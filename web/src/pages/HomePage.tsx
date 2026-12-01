@@ -85,22 +85,28 @@ export default function HomePage() {
     setLoading(true)
     setError(null)
     setHealthError(false)
+    const isAudio = mediaMode === 'audio'
     void Promise.allSettled([
       libraryList({ limit: 40 }),
       downloadsListFiltered({ status: 'completed' }),
-      tmdbRecommendations(),
-      tmdbTrending(),
-      musicTrending({ limit: 16 }),
+      isAudio ? Promise.resolve<TmdbRecommendation[]>([]) : tmdbRecommendations(),
+      isAudio ? Promise.resolve<TmdbMatch[]>([]) : tmdbTrending(),
+      isAudio ? musicTrending({ limit: 16 }) : Promise.resolve<Awaited<ReturnType<typeof musicTrending>>>([]),
       getHealth(),
     ])
       .then(([libResult, doneResult, recResult, trendResult, albumResult, healthResult]) => {
-        const sectionResults: HomeSectionResult[] = [
-          { section: 'continue', status: libResult.status },
-          { section: 'recent', status: doneResult.status },
-          { section: 'recommended', status: recResult.status },
-          { section: 'trending', status: trendResult.status },
-          { section: 'music', status: albumResult.status },
-        ]
+        const sectionResults: HomeSectionResult[] = isAudio
+          ? [
+              { section: 'continue', status: libResult.status },
+              { section: 'recent', status: doneResult.status },
+              { section: 'music', status: albumResult.status },
+            ]
+          : [
+              { section: 'continue', status: libResult.status },
+              { section: 'recent', status: doneResult.status },
+              { section: 'recommended', status: recResult.status },
+              { section: 'trending', status: trendResult.status },
+            ]
         const failed = failedHomeSections(sectionResults)
         setSectionErrors(failed)
         setError(allHomeSectionsFailed(sectionResults) ? t('home.loadFailed') : null)
@@ -108,14 +114,17 @@ export default function HomePage() {
         // transient outage must not erase usable content already on screen.
         setLibrary(previous => preserveOnFailure(previous, libResult))
         setCompleted(previous => preserveOnFailure(previous, doneResult))
-        setRecs(previous => preserveOnFailure(previous, recResult))
-        setTrending(previous => preserveOnFailure(previous, trendResult))
-        setAlbums(previous => preserveOnFailure(previous, albumResult))
+        if (!isAudio) {
+          setRecs(previous => preserveOnFailure(previous, recResult))
+          setTrending(previous => preserveOnFailure(previous, trendResult))
+        } else {
+          setAlbums(previous => preserveOnFailure(previous, albumResult))
+        }
         setHealthError(healthResult.status === 'rejected')
         setHealth(healthResult.status === 'fulfilled' ? healthResult.value : null)
       })
       .finally(() => setLoading(false))
-  }, [t])
+  }, [t, mediaMode])
 
   useEffect(() => { reload() }, [reload, revealHidden])
 
@@ -342,7 +351,7 @@ export default function HomePage() {
                     >
                       <div className="aspect-square bg-surface-tertiary relative">
                         {a.artwork
-                          ? <img src={a.artwork} alt="" className="w-full h-full object-cover" />
+                          ? <img src={a.artwork} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                           : <Music2 className="w-10 h-10 m-auto text-text-muted" />}
                       </div>
                       <div className="p-2">
@@ -397,7 +406,7 @@ function TmdbPoster({ m, because }: { readonly m: TmdbMatch; readonly because?: 
       title={because ? t('home.because', { title: because }) : m.title}
     >
       <div className="aspect-[2/3] bg-surface-tertiary relative">
-        {m.posterUrl && <img src={m.posterUrl} alt="" className="w-full h-full object-cover" />}
+        {m.posterUrl && <img src={m.posterUrl} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />}
         <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity">
           <Search className="w-7 h-7 text-green-400" />
         </span>

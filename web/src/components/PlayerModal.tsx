@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Loader2, AlertCircle, Maximize2 } from 'lucide-react'
 import {
@@ -14,7 +14,6 @@ import { useScrollLock } from '../lib/useScrollLock'
 import { useSwipe } from '../lib/useSwipe'
 import { useIncognito } from '../lib/incognito'
 import { useAuth } from '../auth/AuthContext'
-import FilePreviewModal from './FilePreviewModal'
 import { detectViewerKind } from './viewer/viewerKind'
 import { previewRawURL } from '../api/preview'
 import { useHoverThumb } from './FileThumbHover'
@@ -22,8 +21,10 @@ import { parseEpisodeTag, type FileType } from './player/playerFormat'
 import { useSubtitles } from './player/useSubtitles'
 import { computeMediaUrls } from './player/mediaUrls'
 import { seamlessAudioAvailable } from './player/hlsAudioTracks'
-import DownloadModal from './DownloadModal'
 import { useToast } from './Toast'
+
+const FilePreviewModal = lazy(() => import('./FilePreviewModal'))
+const DownloadModal = lazy(() => import('./DownloadModal'))
 import type { PlayerModalProps } from './player/playerTypes'
 import { minimizedOrFullClass, shellProps, renderPlayerHeader } from './player/PlayerHeader'
 import { renderTorrentInfoModal } from './player/TorrentInfoSheet'
@@ -580,15 +581,17 @@ export default function PlayerModal({
         const imageFiles = info.files.filter(f => detectViewerKind(f.path) === 'image')
         const imageStart = Math.max(0, imageFiles.findIndex(f => f.index === previewFileIdx))
         return (
-          <FilePreviewModal
-            infoHash={info.infoHash}
-            fileIdx={previewFileIdx}
-            filePath={info.files[previewFileIdx].path}
-            fileSize={info.files[previewFileIdx].size}
-            imageItems={imageFiles.map(f => ({ label: f.path, url: previewRawURL(info.infoHash, f.index) }))}
-            imageStart={imageStart}
-            onClose={() => setPreviewFileIdx(null)}
-          />
+          <Suspense fallback={null}>
+            <FilePreviewModal
+              infoHash={info.infoHash}
+              fileIdx={previewFileIdx}
+              filePath={info.files[previewFileIdx].path}
+              fileSize={info.files[previewFileIdx].size}
+              imageItems={imageFiles.map(f => ({ label: f.path, url: previewRawURL(info.infoHash, f.index) }))}
+              imageStart={imageStart}
+              onClose={() => setPreviewFileIdx(null)}
+            />
+          </Suspense>
         )
       })()}
       {/* Nested download modal (📁↓ per file / "cache on server"). The
@@ -599,12 +602,14 @@ export default function PlayerModal({
           onKeyDown={e => e.stopPropagation()}
           role="presentation"
         >
-          <DownloadModal
-            result={playerDownload.result}
-            initialFileIndices={playerDownload.indices}
-            nested
-            onClose={() => setPlayerDownload(null)}
-          />
+          <Suspense fallback={null}>
+            <DownloadModal
+              result={playerDownload.result}
+              initialFileIndices={playerDownload.indices}
+              nested
+              onClose={() => setPlayerDownload(null)}
+            />
+          </Suspense>
         </div>
       )}
       {hoverThumb.popover}

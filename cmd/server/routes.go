@@ -146,6 +146,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	router.Use(metrics.HTTPMiddleware())
 
 	router.Use(corsMiddleware())
+	router.Use(middleware.Gzip())
 	if deps.cfg.IsEdge() {
 		deps.edgeRelay = mustEdgeRelay(deps.cfg.Node.PrimaryURL)
 		// Must precede route registration: gin only applies middleware to routes

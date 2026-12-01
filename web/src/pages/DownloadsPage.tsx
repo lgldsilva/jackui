@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { UploadCloud } from 'lucide-react'
 import NavHeader from '../components/NavHeader'
@@ -15,11 +15,12 @@ import {
   LocalMount, localMounts, SearchResult,
 } from '../api/client'
 import { newPendingDeletes, reconcile } from '../lib/downloadsReconcile'
-import PromoteModal from '../components/PromoteModal'
-import DownloadInspectModal from '../components/DownloadInspectModal'
-import DownloadModal from '../components/DownloadModal'
-import AddTorrentModal from '../components/AddTorrentModal'
 import { useAuth } from '../auth/AuthContext'
+
+const PromoteModal = lazy(() => import('../components/PromoteModal'))
+const DownloadInspectModal = lazy(() => import('../components/DownloadInspectModal'))
+const DownloadModal = lazy(() => import('../components/DownloadModal'))
+const AddTorrentModal = lazy(() => import('../components/AddTorrentModal'))
 import { type CompletedFilterKey } from '../components/downloads/CompletedFilterChips'
 import { type Tab, DOWNLOAD_TABS } from '../components/downloads/tabs'
 import { useDownloadDragDrop } from '../components/downloads/useDownloadDragDrop'
@@ -224,8 +225,15 @@ export default function DownloadsPage() {
     return () => { mountedRef.current = false }
   }, [])
 
-  // Reload when filters/sort change (debounced for search)
+  const filterMountedRef = useRef(false)
+
+  // Reload when filters/sort change (debounced for search). Skip the initial
+  // mount run because the mount effect above already fires reloadDownloads().
   useEffect(() => {
+    if (!filterMountedRef.current) {
+      filterMountedRef.current = true
+      return
+    }
     if (!mountedRef.current) return
     if (filterSearch !== undefined && filterTimeoutRef.current) {
       clearTimeout(filterTimeoutRef.current)
@@ -401,51 +409,55 @@ export default function DownloadsPage() {
         />
       </main>
 
-      {/* Modal de promove — navegador de subpastas + nova pasta + keep-seeding.
-          Aceita single (1 item) ou batch (N selecionados). Backend cria subdirs
-          inexistentes via os.MkdirAll. */}
-      <PromoteModal
-        items={promoteTargets}
-        onClose={() => setPromoteTargets(null)}
-        onPromoted={onPromoted}
-      />
+      <Suspense fallback={null}>
+        {promoteTargets && (
+          <PromoteModal
+            items={promoteTargets}
+            onClose={() => setPromoteTargets(null)}
+            onPromoted={onPromoted}
+          />
+        )}
 
-      {/* Detailed download inspection modal (with recheck, files list and stop seed) */}
-      <DownloadInspectModal
-        download={inspectTarget}
-        onClose={() => setQuery({ inspect: null }, { replace: true })}
-        siblings={inspectTarget ? items.filter(i => i.infoHash === inspectTarget.infoHash) : []}
-        onAdopted={() => { reloadDownloadsRef.current().catch(() => {}) }}
-        onMutated={(updated) => {
-          setItems(prev => prev.map(item => item.id === updated.id ? updated : item))
-        }}
-        onDeleted={() => {
-          setItems(prev => prev.filter(item => item.id !== inspectTarget?.id))
-          setQuery({ inspect: null }, { replace: true })
-        }}
-        onPromote={onPromote}
-        onPlay={onPlay}
-      />
+        {inspectTarget && (
+          <DownloadInspectModal
+            download={inspectTarget}
+            onClose={() => setQuery({ inspect: null }, { replace: true })}
+            siblings={items.filter(i => i.infoHash === inspectTarget.infoHash)}
+            onAdopted={() => { reloadDownloadsRef.current().catch(() => {}) }}
+            onMutated={(updated) => {
+              setItems(prev => prev.map(item => item.id === updated.id ? updated : item))
+            }}
+            onDeleted={() => {
+              setItems(prev => prev.filter(item => item.id !== inspectTarget.id))
+              setQuery({ inspect: null }, { replace: true })
+            }}
+            onPromote={onPromote}
+            onPlay={onPlay}
+          />
+        )}
 
-      {/* Add torrents via drag & dropped files or magnet link */}
-      <AddTorrentModal
-        isOpen={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        preloadFiles={preloadFiles}
-        onAdded={(result) => {
-          setDownloadTarget(result)
-        }}
-      />
+        {showAddModal && (
+          <AddTorrentModal
+            isOpen={showAddModal}
+            onClose={() => setShowAddModal(false)}
+            preloadFiles={preloadFiles}
+            onAdded={(result) => {
+              setDownloadTarget(result)
+            }}
+          />
+        )}
 
-      {/* Modal to configure the download of a single torrent resolved from search or dragged in */}
-      <DownloadModal
-        result={downloadTarget}
-        onClose={() => {
-          setDownloadTarget(null)
-          reloadDownloadsRef.current().catch(() => {})
-          loadTorrents().catch(() => {})
-        }}
-      />
+        {downloadTarget && (
+          <DownloadModal
+            result={downloadTarget}
+            onClose={() => {
+              setDownloadTarget(null)
+              reloadDownloadsRef.current().catch(() => {})
+              loadTorrents().catch(() => {})
+            }}
+          />
+        )}
+      </Suspense>
 
       {/* Global actions (mobile) */}
       <BulkActionsSheet

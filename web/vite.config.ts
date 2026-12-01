@@ -10,10 +10,11 @@ export default defineConfig({
       output: {
         manualChunks: {
           // Isolate hls.js so it lands in its own long-cache chunk, loaded only
-          // when the (lazy) player mounts — not in the initial bundle.
+          // when MSE HLS is actually attached — not in the initial/player bundle.
           hls: ['hls.js'],
-          // Framework vendor split for stable long-term caching.
+          // Framework & utility vendor splits for stable long-term caching.
           'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          vendor: ['axios', 'i18next', 'react-i18next'],
         },
       },
     },

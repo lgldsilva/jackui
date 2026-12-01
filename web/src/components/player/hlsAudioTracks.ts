@@ -1,4 +1,4 @@
-import Hls from 'hls.js'
+import type Hls from 'hls.js'
 
 // Phase 8 (HLS master): switch the audio track WITHOUT recreating the player when the HLS
 // master exposes EXT-X-MEDIA TYPE=AUDIO renditions (backend with
@@ -46,8 +46,9 @@ export function nativeAudioCount(video: VideoWithAudioTracks | null): number {
 // single source of subtitles, otherwise EXT-X-MEDIA TYPE=SUBTITLES would double the subtitle on
 // Chrome/Firefox (Phase 8c). Outside the component so its complexity isn't inflated.
 export function wireHlsAudioSubs(hls: Hls, onHlsAudioCount?: (n: number) => void): void {
-  hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => onHlsAudioCount?.(hls.audioTracks.length))
-  hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => { hls.subtitleTrack = -1 })
+  const events = (hls.constructor as typeof Hls).Events
+  hls.on(events.AUDIO_TRACKS_UPDATED, () => onHlsAudioCount?.(hls.audioTracks.length))
+  hls.on(events.SUBTITLE_TRACKS_UPDATED, () => { hls.subtitleTrack = -1 })
 }
 
 // applyAudioSelection applies the track (position) on the active engine without recreating anything:

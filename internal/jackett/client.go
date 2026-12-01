@@ -52,10 +52,11 @@ func readCapped(body io.Reader, max int64, what string) ([]byte, error) {
 
 type Client struct {
 	// mu guards url/apiKey: PUT /api/config swaps them while searches run.
-	mu     sync.RWMutex
-	url    string
-	apiKey string
-	http   *http.Client
+	mu          sync.RWMutex
+	url         string
+	apiKey      string
+	http        *http.Client
+	searchCache *searchCache
 }
 
 // Endpoint returns the current Jackett base URL and API key as one consistent
@@ -69,9 +70,12 @@ func (c *Client) Endpoint() (baseURL, apiKey string) {
 // SetEndpoint atomically replaces the Jackett base URL and API key.
 func (c *Client) SetEndpoint(baseURL, apiKey string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.url = strings.TrimRight(baseURL, "/")
 	c.apiKey = apiKey
+	c.mu.Unlock()
+	if c.searchCache != nil {
+		c.searchCache.clear()
+	}
 }
 
 // stripAPIKey removes the apikey query param from a Jackett download link before
@@ -151,9 +155,10 @@ type jackettIndexer struct {
 
 func New(apiURL, apiKey string) *Client {
 	return &Client{
-		url:    strings.TrimRight(apiURL, "/"),
-		apiKey: apiKey,
-		http:   &http.Client{Timeout: 150 * time.Second},
+		url:         strings.TrimRight(apiURL, "/"),
+		apiKey:      apiKey,
+		http:        &http.Client{Timeout: 150 * time.Second},
+		searchCache: newSearchCache(searchCacheTTL, searchCacheMaxEntries),
 	}
 }
 
@@ -163,8 +168,20 @@ func (c *Client) Search(query, category string, indexers []string) ([]Result, er
 
 // SearchContext is Search bound to ctx: cancelling it aborts the in-flight
 // request and the retry backoff (a search can otherwise take minutes).
+// Identical queries within searchCacheTTL are served from a bounded in-memory
+// cache and concurrent duplicates are coalesced via singleflight.
 func (c *Client) SearchContext(ctx context.Context, query, category string, indexers []string) ([]Result, error) {
 	base, apiKey := c.Endpoint()
+	if c.searchCache == nil {
+		return c.searchLive(ctx, base, apiKey, query, category, indexers)
+	}
+	key := searchCacheKey(base, query, category, indexers)
+	return c.searchCache.do(ctx, key, func() ([]Result, error) {
+		return c.searchLive(ctx, base, apiKey, query, category, indexers)
+	})
+}
+
+func (c *Client) searchLive(ctx context.Context, base, apiKey, query, category string, indexers []string) ([]Result, error) {
 	indexer := "all"
 	if len(indexers) > 0 && indexers[0] != "" && indexers[0] != "all" {
 		indexer = strings.Join(indexers, ",")

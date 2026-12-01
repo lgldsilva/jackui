@@ -105,26 +105,36 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // On mount: check if auth is enabled, then try to restore session
+  // On mount: check if auth is enabled and restore session in parallel when a
+  // stored access token exists (cuts 1 RTT off the initial render waterfall).
   useEffect(() => {
     const restore = async () => {
+      const access = load<string>(ACCESS_KEY, '')
+      const cfgPromise = api.get<{ enabled: boolean }>('/auth/config')
+      const mePromise = access ? api.get<AuthUser>('/auth/me') : null
+
+      let authEnabled = false
       try {
-        const { data: cfg } = await api.get<{ enabled: boolean }>('/auth/config')
+        const { data: cfg } = await cfgPromise
+        authEnabled = cfg.enabled
         setEnabled(cfg.enabled)
-        if (!cfg.enabled) {
-          setLoading(false)
-          return
-        }
       } catch {
         setEnabled(false)
+        setLoading(false)
+        // Consume any rejection on the speculative /auth/me request.
+        mePromise?.catch(() => {})
+        return
+      }
+
+      if (!authEnabled) {
+        mePromise?.catch(() => {})
         setLoading(false)
         return
       }
 
-      const access = load<string>(ACCESS_KEY, '')
-      if (access) {
+      if (mePromise) {
         try {
-          const { data } = await api.get<AuthUser>('/auth/me')
+          const { data } = await mePromise
           setUser(data)
         } catch (meErr) {
           const restored = await bootstrapMeAfterFailure(meErr)

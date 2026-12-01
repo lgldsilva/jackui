@@ -32,6 +32,7 @@ vi.mock('../../api/client', () => ({
   fetchMediaToken: mocks.fetchMediaToken,
   transcodeCapabilities: mocks.transcodeCapabilities,
   pickTorrentSource: mocks.pickTorrentSource,
+  isLocalHash: (h: string) => h.startsWith('local-'),
 }))
 
 const HASH_A = 'a'.repeat(40)

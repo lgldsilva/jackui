@@ -11,7 +11,7 @@ import {
   isLocalHash,
   withToken,
 } from '../../api/client'
-import Hls from 'hls.js'
+import type Hls from 'hls.js'
 import type { ErrorData } from 'hls.js'
 import { hlsFatalAction, startGapNudgeTarget } from './playerHooks'
 import { canPlayNativeHls } from './playerFormat'
@@ -232,7 +232,11 @@ export function computeMediaUrls(input: MediaUrlInput) {
 // reference to it (a destroyed Hls must not be reused by menus/audio switching).
 export function recoverHlsFatal(hls: Hls, data: ErrorData): boolean {
   if (!data.fatal) return false
-  switch (hlsFatalAction(data.type, Hls.ErrorTypes)) {
+  const errorTypes = (hls.constructor as typeof Hls).ErrorTypes ?? {
+    NETWORK_ERROR: 'networkError',
+    MEDIA_ERROR: 'mediaError',
+  }
+  switch (hlsFatalAction(data.type, errorTypes)) {
     case 'startLoad': hls.startLoad(); return false
     case 'recoverMedia': hls.recoverMediaError(); return false
     default: hls.destroy(); return true

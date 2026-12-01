@@ -10,6 +10,26 @@ import { useAuth } from '../auth/AuthContext'
 const POLL_ACTIVE_MS = 1000
 const POLL_IDLE_MS = 5000
 
+function transfersEqual(a: readonly TransferSnapshot[], b: readonly TransferSnapshot[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]
+    const y = b[i]
+    if (
+      x.id !== y.id ||
+      x.status !== y.status ||
+      x.bytesDone !== y.bytesDone ||
+      x.bytesTotal !== y.bytesTotal ||
+      x.filesDone !== y.filesDone ||
+      x.ratePerSec !== y.ratePerSec ||
+      x.error !== y.error
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 type TransfersAPI = {
   readonly transfers: readonly TransferSnapshot[]
   /** Force an immediate refresh — call right after kicking off a move/promote. */
@@ -42,7 +62,7 @@ export function TransfersProvider({ children }: TransfersProviderProps) {
     try {
       const list = await transfersList()
       if (stopped.current || my !== gen.current) return
-      setTransfers(list)
+      setTransfers((prev) => (transfersEqual(prev, list) ? prev : list))
       // Keep polling fast while anything is still running OR queued.
       next = list.some((t) => t.status === 'running' || t.status === 'queued') ? POLL_ACTIVE_MS : POLL_IDLE_MS
     } catch {
@@ -81,7 +101,7 @@ export function TransfersProvider({ children }: TransfersProviderProps) {
     stopped.current = false
     if (!user) {
       // Logged out: stop polling and clear any leftover jobs.
-      setTransfers([])
+      setTransfers((prev) => (prev.length === 0 ? prev : []))
       return () => { stopped.current = true }
     }
     firePoll()
