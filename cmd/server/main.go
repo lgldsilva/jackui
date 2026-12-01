@@ -25,6 +25,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/config"
 	appdb "github.com/lgldsilva/jackui/internal/db"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/events"
 	"github.com/lgldsilva/jackui/internal/handlers"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
@@ -142,6 +143,7 @@ type appDeps struct {
 	localCache       *localcache.Cache
 	transferTracker  *transfer.Tracker
 	pendingTransfers *transfer.Store // persisted move/promote intents → resumed on boot
+	eventHub         *events.Hub
 	// restart is signalled by the gluetun forwarded-port watcher when the VPN
 	// port changes. main's select drains it and runs the SAME graceful shutdown
 	// as a SIGTERM (instead of os.Exit, which skipped every cleanup), then the
@@ -309,6 +311,11 @@ func bootstrapApp() *appDeps {
 	// Global move/copy progress tracker, shared by the post-download move (worker)
 	// and the Local-tab/promote/AI moves (handlers) → the Transfers dock.
 	deps.transferTracker = transfer.New(deps.cfg.Stream.MaxConcurrentTransfers)
+	deps.eventHub = events.NewHub()
+	deps.addCleanup(deps.eventHub.Close)
+	deps.transferTracker.SetOnChange(func(userID int) {
+		deps.eventHub.PublishUser(userID, "transfers", map[string]bool{"changed": true})
+	})
 	deps.webSearch = imagesearch.Default()
 	deps.mlr = mailer.New(deps.cfg.SMTP)
 	deps.restart = make(chan struct{}, 1)

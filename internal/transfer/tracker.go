@@ -68,8 +68,9 @@ type Snapshot struct {
 type Job struct {
 	now func() time.Time // clock seam for tests
 
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx      context.Context
+	cancel   context.CancelFunc
+	onChange func(userID int)
 
 	mu         sync.Mutex
 	id         string
@@ -180,9 +181,14 @@ func (j *Job) finish(s Status, msg string) {
 		j.updatedAt = j.now()
 	}
 	cancel := j.cancel
+	onChange := j.onChange
+	uid := j.userID
 	j.mu.Unlock()
 	if cancel != nil {
 		cancel() // release the context now that the job is terminal
+	}
+	if onChange != nil {
+		onChange(uid)
 	}
 }
 
@@ -220,9 +226,14 @@ func (j *Job) markCanceled() bool {
 	j.status = StatusCanceled
 	j.updatedAt = j.now()
 	cancel := j.cancel
+	onChange := j.onChange
+	uid := j.userID
 	j.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if onChange != nil {
+		onChange(uid)
 	}
 	return true
 }
@@ -316,7 +327,19 @@ type Tracker struct {
 
 	// sem bounds concurrent Submit() jobs; the rest wait (queued). nil = unbounded
 	// (e.g. a hand-built Tracker in tests that only uses Start()).
-	sem chan struct{}
+	sem      chan struct{}
+	onChange func(userID int)
+}
+
+// SetOnChange registers an optional callback fired on job start/finish/cancel
+// so an SSE hub can notify connected clients without polling.
+func (t *Tracker) SetOnChange(fn func(userID int)) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.onChange = fn
+	t.mu.Unlock()
 }
 
 // New returns a Tracker using the wall clock. maxConcurrent (optional, default 3)
@@ -349,14 +372,18 @@ func (t *Tracker) startJob(userID int, label, kind string, filesTotal int, bytes
 	t.seq++
 	now := t.now()
 	ctx, cancel := context.WithCancel(context.Background())
+	onChange := t.onChange
 	j := &Job{
 		now: t.now, id: idFor(t.seq, now), label: label, kind: kind, userID: userID,
 		status: status, filesTotal: filesTotal, bytesTotal: bytesTotal,
-		startedAt: now, updatedAt: now, ctx: ctx, cancel: cancel,
+		startedAt: now, updatedAt: now, ctx: ctx, cancel: cancel, onChange: onChange,
 	}
 	t.jobs = append(t.jobs, j)
 	t.pruneLocked(now)
 	t.mu.Unlock()
+	if onChange != nil {
+		onChange(userID)
+	}
 	return j
 }
 

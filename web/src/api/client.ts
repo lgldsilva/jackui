@@ -3,6 +3,7 @@
 // (`import { api, withToken, ... } from '../api/client'`) keep working
 // while the module is split by domain. See [[feedback-no-god-files]].
 import { api } from './http'
+import { swrFetch } from '../lib/swrCache'
 export { api }
 // Pure re-export (symbols not used internally here) — `export…from` avoids the
 // Sonar S7763 smell (importing just to re-export).
@@ -157,10 +158,11 @@ export const searchTorrents = async (
   return data
 }
 
-export const getIndexers = async (): Promise<Indexer[]> => {
-  const { data } = await api.get<Indexer[]>('/indexers')
-  return data
-}
+export const getIndexers = (): Promise<Indexer[]> =>
+  swrFetch('search:indexers', async () => {
+    const { data } = await api.get<Indexer[]>('/indexers')
+    return data
+  }, 60_000)
 
 export type SystemStatus = {
   status: string

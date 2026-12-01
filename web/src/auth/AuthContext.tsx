@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useMemo, R
 import type { InternalAxiosRequestConfig } from 'axios'
 import api, { passkeyAuthenticate, clearMediaToken, sessionLifecycle } from '../api/client'
 import { load, save, remove } from '../lib/storage'
+import { invalidateSWR } from '../lib/swrCache'
 import { isIncognito, resetIncognitoFlag, clearIncognitoData } from '../lib/incognito'
 import { setRevealHidden } from '../lib/reveal'
 import { clearPlaylistSnapshot } from '../components/player/playlistSnapshot'
@@ -317,6 +318,7 @@ function clearTokens() {
   setRevealHidden(false)
   // User-scoped UI state must not leak into the next session either.
   purgeUserScopedUiKeys()
+  invalidateSWR()
 }
 
 // Sweep of user-scoped UI keys on logout (keep this list explicit and

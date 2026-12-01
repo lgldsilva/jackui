@@ -65,6 +65,7 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, fmt.Sprintf("failed to delete: %s", err.Error()))
 			return
 		}
+		b.InvalidatePath(abs)
 		removed := purgeLinkedTorrents(dls, s, linked)
 		c.JSON(http.StatusOK, gin.H{"message": "deleted successfully", "torrentsRemoved": removed})
 	}

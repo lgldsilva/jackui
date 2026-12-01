@@ -87,6 +87,8 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 			return
 		}
 		relinkMovedTorrents(dls, s, srcAbs, dstAbs)
+		b.InvalidatePath(srcAbs)
+		b.InvalidatePath(dstAbs)
 		job.Done()
 	})
 	c.JSON(http.StatusAccepted, gin.H{"moved": moved, "jobId": job.ID(), "async": true})

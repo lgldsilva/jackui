@@ -6,15 +6,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/lgldsilva/jackui/internal/config"
 )
 
-// countingScan returns a listScan whose directory reads are counted.
+// countingScan returns a listScan whose directory reads are counted safely across workers.
 func countingScan(ctx context.Context, reads *int) *listScan {
+	var mu sync.Mutex
 	return newListScan(ctx, func(dir string) ([]os.DirEntry, error) {
+		mu.Lock()
 		*reads++
+		mu.Unlock()
 		return os.ReadDir(dir)
 	})
 }

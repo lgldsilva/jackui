@@ -53,6 +53,7 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 		if !ok {
 			return
 		}
+		b.InvalidatePath(absDir)
 		c.JSON(http.StatusCreated, gin.H{"uploaded": finalName, "path": filepath.Join(path, finalName)})
 	}
 }

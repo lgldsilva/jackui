@@ -1,4 +1,5 @@
 import { api } from './http'
+import { invalidateSWR, swrFetch } from '../lib/swrCache'
 
 // ─── TMDB enrichment ──────────────────────────────────────────────────────
 
@@ -63,18 +64,20 @@ export type TmdbGenre = { id: number; name: string }
 
 // tmdbTrending returns the trending list. With year/genre it switches to TMDB
 // /discover (filtered); without, the weekly trending (carrying ↑/↓ direction).
-export const tmdbTrending = async (opts?: { year?: number; genre?: number }): Promise<TmdbMatch[]> => {
-  try {
-    const params = new URLSearchParams()
-    if (opts?.year) params.set('year', String(opts.year))
-    if (opts?.genre) params.set('genre', String(opts.genre))
-    const qs = params.toString()
-    const path = qs ? `/tmdb/trending?${qs}` : '/tmdb/trending'
-    const { data } = await api.get<TmdbMatch[]>(path, { validateStatus: () => true })
-    return Array.isArray(data) ? data : []
-  } catch {
-    return []
-  }
+export const tmdbTrending = (opts?: { year?: number; genre?: number }): Promise<TmdbMatch[]> => {
+  const params = new URLSearchParams()
+  if (opts?.year) params.set('year', String(opts.year))
+  if (opts?.genre) params.set('genre', String(opts.genre))
+  const qs = params.toString()
+  const path = qs ? `/tmdb/trending?${qs}` : '/tmdb/trending'
+  return swrFetch(`tmdb:trending:${qs}`, async () => {
+    try {
+      const { data } = await api.get<TmdbMatch[]>(path, { validateStatus: () => true })
+      return Array.isArray(data) ? data : []
+    } catch {
+      return []
+    }
+  }, 180_000)
 }
 
 // A recommendation is a TMDB match plus why it surfaced (the watched title that
@@ -87,20 +90,22 @@ export type TmdbRecommendation = TmdbMatch & {
 // tmdbRecommendations returns personalized recommendations derived from the
 // user's watched library. Empty array when TMDB is disabled or nothing has been
 // watched yet — the Discover page just hides the section.
-export const tmdbRecommendations = async (): Promise<TmdbRecommendation[]> => {
-  try {
-    const { data } = await api.get<TmdbRecommendation[]>('/recommendations', { validateStatus: () => true })
-    return Array.isArray(data) ? data : []
-  } catch {
-    return []
-  }
-}
+export const tmdbRecommendations = (): Promise<TmdbRecommendation[]> =>
+  swrFetch('tmdb:recs', async () => {
+    try {
+      const { data } = await api.get<TmdbRecommendation[]>('/recommendations', { validateStatus: () => true })
+      return Array.isArray(data) ? data : []
+    } catch {
+      return []
+    }
+  }, 120_000)
 
 // tmdbDismissRecommendation persists a per-user "never show me this again" for a
 // recommended title. The server excludes it from every future rebuild, so the
 // dismissal is durable (unlike a client-only hide that a reload would undo).
 // Best-effort: the UI removes the card optimistically and tolerates a failure.
 export const tmdbDismissRecommendation = async (kind: 'movie' | 'tv', tmdbId: number): Promise<void> => {
+  invalidateSWR('tmdb:recs')
   await api.post('/recommendations/dismiss', { kind, tmdbId }, { validateStatus: () => true })
 }
 

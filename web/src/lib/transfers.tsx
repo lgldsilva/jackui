@@ -1,14 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from 'react'
 import { transfersList, transferCancel, type TransferSnapshot } from '../api/transfers'
 import { useAuth } from '../auth/AuthContext'
+import { isServerEventsConnected, subscribeServerEvent } from './eventStream'
 
 // TransfersProvider polls GET /api/transfers and exposes the live move/copy jobs
 // to the global Transfers dock. Polling is self-driving: fast (~1s) while any job
-// is present, slow (~5s) when idle — background polling is required because the
-// post-download move starts server-side with no frontend action to trigger it.
+// is present, slow (~5s, or ~30s safety-net while /api/events SSE is connected)
+// when idle.
 
 const POLL_ACTIVE_MS = 1000
 const POLL_IDLE_MS = 5000
+const POLL_IDLE_SSE_MS = 30000
 
 function transfersEqual(a: readonly TransferSnapshot[], b: readonly TransferSnapshot[]): boolean {
   if (a.length !== b.length) return false
@@ -64,7 +66,8 @@ export function TransfersProvider({ children }: TransfersProviderProps) {
       if (stopped.current || my !== gen.current) return
       setTransfers((prev) => (transfersEqual(prev, list) ? prev : list))
       // Keep polling fast while anything is still running OR queued.
-      next = list.some((t) => t.status === 'running' || t.status === 'queued') ? POLL_ACTIVE_MS : POLL_IDLE_MS
+      const hasActive = list.some((t) => t.status === 'running' || t.status === 'queued')
+      next = hasActive ? POLL_ACTIVE_MS : (isServerEventsConnected() ? POLL_IDLE_SSE_MS : POLL_IDLE_MS)
     } catch {
       // transient (e.g. token refresh) — back off to idle and try again
     }
@@ -105,6 +108,9 @@ export function TransfersProvider({ children }: TransfersProviderProps) {
       return () => { stopped.current = true }
     }
     firePoll()
+    const unsubSSE = subscribeServerEvent('transfers', () => {
+      if (!stopped.current && !document.hidden) firePoll()
+    })
     // Resumes the poll when the tab comes back (while paused: timer.current null).
     const onVisible = () => {
       if (!document.hidden && !timer.current && !stopped.current) firePoll()
@@ -113,6 +119,7 @@ export function TransfersProvider({ children }: TransfersProviderProps) {
     return () => {
       stopped.current = true
       gen.current += 1
+      unsubSSE()
       if (timer.current) { clearTimeout(timer.current); timer.current = null }
       document.removeEventListener('visibilitychange', onVisible)
     }

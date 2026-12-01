@@ -29,6 +29,7 @@ import type { PlayerModalProps } from './player/playerTypes'
 import { minimizedOrFullClass, shellProps, renderPlayerHeader } from './player/PlayerHeader'
 import { renderTorrentInfoModal } from './player/TorrentInfoSheet'
 import { renderPlaylistBar } from './player/PlaylistBar'
+import { createPlaybackProgressStore } from './player/playbackProgressStore'
 import { VideoErrorOverlay } from './player/VideoErrorOverlay'
 import { ActiveStreamView } from './player/ActiveStreamView'
 import { usePlayerDownloads } from './player/usePlayerDownloads'
@@ -197,12 +198,14 @@ export default function PlayerModal({
   const watchedRef = useRef(0)            // accumulated playback time (seconds)
   const lastTickRef = useRef<number>(0)   // last currentTime sample (for delta)
   const AUTO_FAV_THRESHOLD = 5 * 60       // 5 minutes
-  // Playback state
-  const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(0)
-  const [bufferedEnd, setBufferedEnd] = useState(0)
-  // All buffered TimeRanges as [start, end] pairs (seconds).
-  const [bufferedRanges, setBufferedRanges] = useState<Array<[number, number]>>([])
+  // Playback state isolated in an external store so ~4 Hz timeupdate ticks
+  // never re-render PlayerModal, PlayerHeader, or FilePickerSidebar.
+  const [progressStore] = useState(createPlaybackProgressStore)
+  const setCurrentTime = progressStore.setCurrentTime
+  const setDuration = progressStore.setDuration
+  const setBufferedEnd = progressStore.setBufferedEnd
+  const setBufferedRanges = progressStore.setBufferedRanges
+  const getBufferedEnd = () => progressStore.getSnapshot().bufferedEnd
   const videoRef = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   // Swipe down on the header bar minimizes the player to its PiP card.
@@ -357,7 +360,7 @@ export default function PlayerModal({
   // chain, Safari silent-failure backstop). Called AFTER computeMediaUrls so it
   // sees the resolved streamURL/isTranscoded.
   const { videoDiagnostic, handleVideoError } = useVideoFallback({
-    videoRef, info, probe, selectedFile, audioMode, bufferedEnd, streamURL, isTranscoded,
+    videoRef, info, probe, selectedFile, audioMode, getBufferedEnd, streamURL, isTranscoded,
     transcodeAudio, forceH264, burnSubTrack, transcodeFallbackAttempted, videoError,
     burnRoutingActive: burnSubFileId !== null, setBurnFailed, caps,
     audioAutoRef, bufferRetryRef,
@@ -496,10 +499,7 @@ export default function PlayerModal({
               mediaToken={mediaToken}
               serverReady={serverReady}
               videoError={videoError}
-              currentTime={currentTime}
-              duration={duration}
-              bufferedEnd={bufferedEnd}
-              bufferedRanges={bufferedRanges}
+              progressStore={progressStore}
               disableNativeAutoplay={disableNativeAutoplay}
               showResumePrompt={showResumePrompt}
               resumePosition={resumePosition}

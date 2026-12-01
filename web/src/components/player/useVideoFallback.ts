@@ -15,7 +15,8 @@ export function useVideoFallback(deps: {
   probe: StreamProbe | null
   selectedFile: number
   audioMode: boolean
-  bufferedEnd: number
+  bufferedEnd?: number
+  getBufferedEnd?: () => number
   streamURL: string
   isTranscoded: boolean
   transcodeAudio: number | null
@@ -43,7 +44,7 @@ export function useVideoFallback(deps: {
   setLastErrorDiag: Setter<Record<string, unknown> | null>
 }) {
   const {
-    videoRef, info, probe, selectedFile, audioMode, bufferedEnd, streamURL, isTranscoded,
+    videoRef, info, probe, selectedFile, audioMode, bufferedEnd, getBufferedEnd, streamURL, isTranscoded,
     transcodeAudio, forceH264, burnSubTrack, transcodeFallbackAttempted, videoError,
     burnRoutingActive, setBurnFailed, caps,
     audioAutoRef, bufferRetryRef,
@@ -175,7 +176,7 @@ export function useVideoFallback(deps: {
   // fallback while ffmpeg was still producing, causing a reload storm.
   useHevcBackstop({
     videoRef, info, selectedFile, audioMode, transcodeAudio, forceH264, burnSubTrack,
-    transcodeFallbackAttempted, videoError, bufferedEnd, needsTranscode: probe?.needsTranscode, caps, videoDiagnostic,
+    transcodeFallbackAttempted, videoError, bufferedEnd, getBufferedEnd, needsTranscode: probe?.needsTranscode, caps, videoDiagnostic,
     setTranscodeFallbackAttempted, setForceH264,
   })
 

@@ -477,6 +477,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     return detectKind(current.result.title, current.result.categoryId, mediaMode)
   })()
 
+  const handleProgress = useCallback((s: number) => { lastTimeRef.current = s }, [])
+
   return (
     <Ctx.Provider value={api}>
       {children}
@@ -508,7 +510,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
           audioMode={currentKind === 'audio'}
           fullViewport={deepLinkMode && currentKind !== 'audio'}
           onHome={close}
-          onProgress={(s) => { lastTimeRef.current = s }}
+          onProgress={handleProgress}
         />
         </Suspense>
       )}

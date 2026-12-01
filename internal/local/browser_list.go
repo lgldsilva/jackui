@@ -7,7 +7,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
+
+// listDirConcurrency bounds concurrent subdirectory inspections (inspectDir +
+// isFolderLocked) during a single List call — speeds up rclone/FUSE mounts by
+// overlapping round-trips without flooding the mount daemon.
+const listDirConcurrency = 8
 
 // List returns directory entries at relPath inside the given mount.
 // Files are flagged isPlayable when extension matches a known video/audio type.
@@ -18,7 +24,23 @@ func (b *Browser) List(mountName, relPath string) ([]Entry, error) {
 // ListContext is List bound to a request: a cancelled ctx stops the listing
 // between entries and returns ctx.Err().
 func (b *Browser) ListContext(ctx context.Context, mountName, relPath string) ([]Entry, error) {
-	return b.list(newListScan(ctx, os.ReadDir), mountName, relPath)
+	abs, err := b.ResolvePath(mountName, relPath)
+	if err != nil {
+		return nil, err
+	}
+	if b.listCache != nil {
+		if cached, ok := b.listCache.get(abs); ok {
+			return cached, nil
+		}
+	}
+	entries, err := b.list(newListScan(ctx, os.ReadDir), mountName, relPath)
+	if err != nil {
+		return nil, err
+	}
+	if b.listCache != nil {
+		b.listCache.set(abs, entries)
+	}
+	return entries, nil
 }
 
 func (b *Browser) list(scan *listScan, mountName, relPath string) ([]Entry, error) {
@@ -44,20 +66,84 @@ func (b *Browser) list(scan *listScan, mountName, relPath string) ([]Entry, erro
 	prefix := filepath.Clean("/" + relPath)
 	prefix = strings.TrimPrefix(prefix, "/")
 
-	out := make([]Entry, 0, len(dirEntries))
-	for _, de := range dirEntries {
-		if err := scan.ctx.Err(); err != nil {
-			return nil, err
-		}
-		if entry, ok := scan.buildEntry(abs, prefix, de); ok {
-			out = append(out, entry)
-		}
+	out, err := scan.buildEntries(abs, prefix, dirEntries)
+	if err != nil {
+		return nil, err
 	}
 
 	// Directories first, then files; alphabetical within each group.
 	sort.SliceStable(out, func(i, j int) bool { return lessEntry(out[i], out[j]) })
 
 	return out, nil
+}
+
+func (s *listScan) buildEntries(abs, prefix string, dirEntries []os.DirEntry) ([]Entry, error) {
+	out := make([]Entry, 0, len(dirEntries))
+	var dirs []os.DirEntry
+	for _, de := range dirEntries {
+		if err := s.ctx.Err(); err != nil {
+			return nil, err
+		}
+		if de.IsDir() && !strings.HasPrefix(de.Name(), ".") {
+			dirs = append(dirs, de)
+			continue
+		}
+		if entry, ok := s.buildEntry(abs, prefix, de); ok {
+			out = append(out, entry)
+		}
+	}
+	if len(dirs) == 0 {
+		return out, nil
+	}
+	if len(dirs) == 1 {
+		if entry, ok := s.buildEntry(abs, prefix, dirs[0]); ok {
+			out = append(out, entry)
+		}
+		return out, s.ctx.Err()
+	}
+	dirResults := s.buildDirsConcurrent(abs, prefix, dirs)
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return append(out, dirResults...), nil
+}
+
+func (s *listScan) buildDirsConcurrent(abs, prefix string, dirs []os.DirEntry) []Entry {
+	workers := min(listDirConcurrency, len(dirs))
+	type slot struct {
+		entry Entry
+		ok    bool
+	}
+	results := make([]slot, len(dirs))
+	jobs := make(chan int, len(dirs))
+	for i := range dirs {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				if s.ctx.Err() != nil {
+					return
+				}
+				e, ok := s.buildEntry(abs, prefix, dirs[i])
+				results[i] = slot{entry: e, ok: ok}
+			}
+		}()
+	}
+	wg.Wait()
+
+	out := make([]Entry, 0, len(dirs))
+	for _, r := range results {
+		if r.ok {
+			out = append(out, r.entry)
+		}
+	}
+	return out
 }
 
 // buildEntry materializes a directory entry, returning ok=false for entries

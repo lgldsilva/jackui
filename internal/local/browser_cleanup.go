@@ -115,6 +115,9 @@ func (b *Browser) RemoveEmptyDirs(mountName, relPath string) (int, error) {
 			removed++
 		}
 	}
+	if removed > 0 {
+		b.InvalidatePath(startAbs)
+	}
 	return removed, nil
 }
 
@@ -152,11 +155,16 @@ func (b *Browser) SetFolderLock(mountName, relPath string, locked bool) error {
 		if err != nil {
 			return err
 		}
-		return f.Close()
+		if err := f.Close(); err != nil {
+			return err
+		}
+		b.InvalidatePath(abs)
+		return nil
 	}
 	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	b.InvalidatePath(abs)
 	return nil
 }
 

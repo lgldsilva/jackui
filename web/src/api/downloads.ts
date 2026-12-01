@@ -1,4 +1,5 @@
 import { api } from './http'
+import { swrFetch } from '../lib/swrCache'
 import { BATCH_CAPS, runChunked } from '../lib/batchChunk'
 import type { TorrentInfo, PromotePreviewEntry, StreamFile } from './client'
 
@@ -325,15 +326,17 @@ export const downloadBatchDelete = async (
   return data
 }
 
-export const downloadTrackers = async (): Promise<string[]> => {
-  const { data } = await api.get<string[]>('/downloads/trackers')
-  return data || []
-}
+export const downloadTrackers = (): Promise<string[]> =>
+  swrFetch('downloads:trackers', async () => {
+    const { data } = await api.get<string[]>('/downloads/trackers')
+    return data || []
+  }, 30_000)
 
-export const downloadCategories = async (): Promise<string[]> => {
-  const { data } = await api.get<string[]>('/downloads/categories')
-  return data || []
-}
+export const downloadCategories = (): Promise<string[]> =>
+  swrFetch('downloads:categories', async () => {
+    const { data } = await api.get<string[]>('/downloads/categories')
+    return data || []
+  }, 30_000)
 
 export const downloadRecheck = async (id: number): Promise<DownloadEntry> => {
   const { data } = await api.post<DownloadEntry>(`/downloads/${id}/recheck`)

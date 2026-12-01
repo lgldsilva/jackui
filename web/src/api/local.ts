@@ -9,6 +9,7 @@
 // external import breaks. The shared base (pseudo-hash + "view as user") lives
 // in ./local-base to avoid cycles with the siblings.
 import { api, withToken } from './http'
+import { swrFetch } from '../lib/swrCache'
 import { audioCapsParam } from '../lib/audioCaps'
 import { isIOS } from './stream-browser'
 import { streamSubtrackURL } from './stream-urls'
@@ -180,10 +181,11 @@ export type LocalEntry = {
   incomplete?: boolean // download in progress (a .part file, or a dir holding one)
 }
 
-export const localMounts = async (): Promise<LocalMount[]> => {
-  const { data } = await api.get<LocalMount[]>('/local/mounts')
-  return data || []
-}
+export const localMounts = (): Promise<LocalMount[]> =>
+  swrFetch('local:mounts', async () => {
+    const { data } = await api.get<LocalMount[]>('/local/mounts')
+    return data || []
+  }, 60_000)
 
 export const localList = async (mount: string, path: string): Promise<LocalEntry[]> => {
   const params = appendViewAs(new URLSearchParams({ mount, path }))

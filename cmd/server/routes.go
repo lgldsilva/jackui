@@ -402,6 +402,7 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	if deps.cfg.IsEdge() {
 		registerEdgeProxyRoutes(api, deps)
 	} else {
+		api.GET("/events", handlers.EventsStream(deps.eventHub))
 		api.GET("/transfers", handlers.TransfersList(deps.transferTracker))
 		api.DELETE("/transfers/:id", handlers.TransfersCancel(deps.transferTracker))
 		registerLocalRoutes(api, deps)
