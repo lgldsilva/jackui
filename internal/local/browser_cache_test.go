@@ -79,3 +79,50 @@ func TestBrowserListConcurrentSubdirs(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserListCacheOverlappingMounts(t *testing.T) {
+	root := t.TempDir()
+	movies := filepath.Join(root, "movies")
+	if err := os.Mkdir(movies, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(movies, "a.mkv"), []byte("a"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	b := NewBrowser([]config.ExternalMount{{Name: "all", Path: root}, {Name: "movies", Path: movies}})
+	a, err := b.List("all", "movies")
+	if err != nil || len(a) != 1 || a[0].Path != "movies/a.mkv" {
+		t.Fatalf("all: %v %v", a, err)
+	}
+	a, err = b.List("movies", "")
+	if err != nil || len(a) != 1 || a[0].Path != "a.mkv" {
+		t.Fatalf("movies: %v %v", a, err)
+	}
+	if err := os.Remove(filepath.Join(movies, "a.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	b.InvalidatePath(filepath.Join(movies, "a.mkv"))
+	for _, m := range []struct{ name, path string }{{"all", "movies"}, {"movies", ""}} {
+		a, err = b.List(m.name, m.path)
+		if err != nil || len(a) != 0 {
+			t.Fatalf("%s: %v %v", m.name, a, err)
+		}
+	}
+}
+
+func TestDirListCacheInvalidationRejectsStaleScansAndAncestors(t *testing.T) {
+	c := newDirListCache(time.Minute, 20)
+	root := t.TempDir()
+	dir := filepath.Join(root, "a", "b")
+	file := filepath.Join(dir, "file")
+	_, _, generation := c.get("scan")
+	c.set("ancestor", root, []Entry{{Name: "old"}}, generation)
+	c.set("parent", dir, []Entry{{Name: "old"}}, generation)
+	c.invalidatePath(file)
+	c.set("scan", dir, []Entry{{Name: "stale"}}, generation)
+	for _, key := range []string{"ancestor", "parent", "scan"} {
+		if _, ok, _ := c.get(key); ok {
+			t.Fatalf("%s survived invalidation", key)
+		}
+	}
+}

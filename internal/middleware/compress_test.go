@@ -109,3 +109,18 @@ func TestGzipSkipsNonGzipClientsAndMedia(t *testing.T) {
 		})
 	}
 }
+
+func TestAcceptsGzipQuality(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{
+		{"gzip", true}, {"br, gzip;q=0.5", true}, {"gzip;q=0", false}, {"gzip;q=0.0", false}, {"x-gzip", false}, {"gzip;q=invalid", false},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			if got := acceptsGzip(tc.header); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

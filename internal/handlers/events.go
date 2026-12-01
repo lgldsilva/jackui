@@ -21,7 +21,10 @@ func EventsStream(hub *events.Hub) gin.HandlerFunc {
 			c.Status(http.StatusServiceUnavailable)
 			return
 		}
-		userID, _, _ := auth.UserIDFromCtx(c)
+		userID, isAdmin, _ := auth.UserIDFromCtx(c)
+		if isAdmin {
+			userID = 0
+		}
 
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
@@ -29,11 +32,11 @@ func EventsStream(hub *events.Hub) gin.HandlerFunc {
 		c.Header("X-Accel-Buffering", "no")
 		c.Status(http.StatusOK)
 
-		_, _ = fmt.Fprint(c.Writer, ": connected\n\n")
-		c.Writer.Flush()
-
 		ch, unsub := hub.Subscribe(userID)
 		defer unsub()
+
+		_, _ = fmt.Fprint(c.Writer, ": connected\n\n")
+		c.Writer.Flush()
 
 		ticker := time.NewTicker(sseHeartbeatInterval)
 		defer ticker.Stop()

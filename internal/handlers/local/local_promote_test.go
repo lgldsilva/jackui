@@ -1,8 +1,11 @@
 package local
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -139,5 +142,38 @@ func TestClampPromoteDst(t *testing.T) {
 	// Parent traversal via ".." → flattened.
 	if dst, _ := clampPromoteDst("/base/../etc/x", base, flatDst, flatDir); dst != flatDst {
 		t.Fatalf("parent-traversal not flattened: dst=%q", dst)
+	}
+}
+
+func TestPromoteInvalidatesSourceAndDestinationListings(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	dst := filepath.Join(root, "dst")
+	for _, d := range []string{src, dst} {
+		if err := os.Mkdir(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(src, "a.mkv"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	b := lb.NewBrowser([]config.ExternalMount{{Name: "media", Path: root}})
+	for _, p := range []string{"src", "dst"} {
+		if _, err := b.List("media", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deps := &promoteDstDeps{ctx: context.Background(), base: root, mount: "media"}
+	if err := promoteOnePath(b, deps, "media", "src/a.mkv", dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path  string
+		count int
+	}{{"src", 0}, {"dst", 1}} {
+		entries, err := b.List("media", tc.path)
+		if err != nil || len(entries) != tc.count {
+			t.Fatalf("%s: %v %v", tc.path, entries, err)
+		}
 	}
 }

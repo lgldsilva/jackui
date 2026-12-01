@@ -189,7 +189,7 @@ export function useStreamSession(deps: {
   // Poll progress every 2s while modal is open for active (incomplete) torrents.
   // Local files and already-complete torrents never change download progress.
   const activeHash = info?.infoHash ?? ''
-  const shouldPollInfo = !!activeHash && !isLocalHash(activeHash) && (info?.progress ?? 0) < 100
+  const shouldPollInfo = !!activeHash && !isLocalHash(activeHash) && (info?.progress ?? 0) < 1
   useEffect(() => {
     pollHashRef.current = activeHash
   }, [activeHash])

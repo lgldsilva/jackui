@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
@@ -57,6 +58,7 @@ type Client struct {
 	apiKey      string
 	http        *http.Client
 	searchCache *searchCache
+	endpointGen atomic.Uint64
 }
 
 // Endpoint returns the current Jackett base URL and API key as one consistent
@@ -72,10 +74,11 @@ func (c *Client) SetEndpoint(baseURL, apiKey string) {
 	c.mu.Lock()
 	c.url = strings.TrimRight(baseURL, "/")
 	c.apiKey = apiKey
-	c.mu.Unlock()
+	c.endpointGen.Add(1)
 	if c.searchCache != nil {
 		c.searchCache.clear()
 	}
+	c.mu.Unlock()
 }
 
 // stripAPIKey removes the apikey query param from a Jackett download link before
@@ -171,13 +174,15 @@ func (c *Client) Search(query, category string, indexers []string) ([]Result, er
 // Identical queries within searchCacheTTL are served from a bounded in-memory
 // cache and concurrent duplicates are coalesced via singleflight.
 func (c *Client) SearchContext(ctx context.Context, query, category string, indexers []string) ([]Result, error) {
-	base, apiKey := c.Endpoint()
+	c.mu.RLock()
+	base, apiKey, gen := c.url, c.apiKey, c.endpointGen.Load()
+	c.mu.RUnlock()
 	if c.searchCache == nil {
 		return c.searchLive(ctx, base, apiKey, query, category, indexers)
 	}
-	key := searchCacheKey(base, query, category, indexers)
-	return c.searchCache.do(ctx, key, func() ([]Result, error) {
-		return c.searchLive(ctx, base, apiKey, query, category, indexers)
+	key := fmt.Sprintf("%d\x00%s", gen, searchCacheKey(base, query, category, indexers))
+	return c.searchCache.do(ctx, key, gen, func(sharedCtx context.Context) ([]Result, error) {
+		return c.searchLive(sharedCtx, base, apiKey, query, category, indexers)
 	})
 }
 

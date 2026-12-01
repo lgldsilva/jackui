@@ -419,11 +419,17 @@ func serveUntilShutdown(deps *appDeps, srv *http.Server) {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := shutdownHTTP(shutdownCtx, srv, deps.eventHub); err != nil {
 		log.Printf("HTTP shutdown error: %v", err)
 	}
 	waitInFlightTransfers(deps)
 	log.Printf("HTTP server stopped — running cleanups (anacrolix, stores, worker)...")
+}
+
+// shutdownHTTP closes event streams before draining HTTP connections.
+func shutdownHTTP(ctx context.Context, srv *http.Server, hub *events.Hub) error {
+	hub.Close()
+	return srv.Shutdown(ctx)
 }
 
 // waitInFlightTransfers gives active moves a bounded drain window before stores close.

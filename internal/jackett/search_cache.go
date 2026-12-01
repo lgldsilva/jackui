@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -22,12 +20,13 @@ type cachedSearch struct {
 }
 
 type searchCache struct {
-	ttl     time.Duration
-	maxSize int
-	now     func() time.Time
-	mu      sync.Mutex
-	entries map[string]cachedSearch
-	flight  singleflight.Group
+	ttl        time.Duration
+	maxSize    int
+	now        func() time.Time
+	mu         sync.Mutex
+	entries    map[string]cachedSearch
+	flights    map[string]*searchFlight
+	generation uint64
 }
 
 func newSearchCache(ttl time.Duration, maxSize int) *searchCache {
@@ -36,6 +35,7 @@ func newSearchCache(ttl time.Duration, maxSize int) *searchCache {
 		maxSize: maxSize,
 		now:     time.Now,
 		entries: make(map[string]cachedSearch),
+		flights: make(map[string]*searchFlight),
 	}
 }
 
@@ -94,27 +94,69 @@ func (sc *searchCache) evictLocked(now time.Time) {
 func (sc *searchCache) clear() {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	sc.generation++
 	clear(sc.entries)
 }
 
-func (sc *searchCache) do(ctx context.Context, key string, fn func() ([]Result, error)) ([]Result, error) {
-	if cached, ok := sc.get(key); ok {
-		return cached, nil
+type searchFlight struct {
+	key        string
+	generation uint64
+	done       chan struct{}
+	cancel     context.CancelFunc
+	waiters    int
+	results    []Result
+	err        error
+}
+
+func (sc *searchCache) do(ctx context.Context, key string, generation uint64, fn func(context.Context) ([]Result, error)) ([]Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	ch := sc.flight.DoChan(key, func() (any, error) {
-		res, err := fn()
-		if err == nil {
-			sc.set(key, res)
-		}
-		return res, err
-	})
+	sc.mu.Lock()
+	if e, ok := sc.entries[key]; ok && !sc.now().After(e.expiresAt) {
+		sc.mu.Unlock()
+		return slices.Clone(e.results), nil
+	}
+	f := sc.flights[key]
+	if f == nil {
+		shared, cancel := context.WithCancel(context.Background())
+		f = &searchFlight{key: key, generation: generation, done: make(chan struct{}), cancel: cancel}
+		sc.flights[key] = f
+		go sc.runFlight(shared, f, fn)
+	}
+	f.waiters++
+	sc.mu.Unlock()
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
-	case r := <-ch:
-		if r.Err != nil {
-			return nil, r.Err
+		sc.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 && sc.flights[key] == f {
+			delete(sc.flights, key)
+			f.cancel()
 		}
-		return slices.Clone(r.Val.([]Result)), nil
+		sc.mu.Unlock()
+		return nil, ctx.Err()
+	case <-f.done:
+		return slices.Clone(f.results), f.err
 	}
+}
+
+// runFlight owns the upstream request and publishes its result under the cache lock.
+func (sc *searchCache) runFlight(ctx context.Context, f *searchFlight, fn func(context.Context) ([]Result, error)) {
+	results, err := fn(ctx)
+	sc.mu.Lock()
+	f.results, f.err = results, err
+	if sc.flights[f.key] == f {
+		delete(sc.flights, f.key)
+		if err == nil && f.generation == sc.generation {
+			now := sc.now()
+			if len(sc.entries) >= sc.maxSize {
+				sc.evictLocked(now)
+			}
+			sc.entries[f.key] = cachedSearch{results: slices.Clone(results), expiresAt: now.Add(sc.ttl)}
+		}
+	}
+	close(f.done)
+	sc.mu.Unlock()
+	f.cancel()
 }

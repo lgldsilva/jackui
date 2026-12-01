@@ -14,16 +14,18 @@ const (
 )
 
 type cachedDirListing struct {
+	abs       string
 	entries   []Entry
 	expiresAt time.Time
 }
 
 type dirListCache struct {
-	ttl     time.Duration
-	maxSize int
-	now     func() time.Time
-	mu      sync.Mutex
-	entries map[string]cachedDirListing
+	ttl        time.Duration
+	maxSize    int
+	now        func() time.Time
+	mu         sync.Mutex
+	entries    map[string]cachedDirListing
+	generation uint64
 }
 
 func newDirListCache(ttl time.Duration, maxSize int) *dirListCache {
@@ -35,28 +37,32 @@ func newDirListCache(ttl time.Duration, maxSize int) *dirListCache {
 	}
 }
 
-func (c *dirListCache) get(abs string) ([]Entry, bool) {
+func (c *dirListCache) get(abs string) ([]Entry, bool, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[abs]
 	if !ok {
-		return nil, false
+		return nil, false, c.generation
 	}
 	if c.now().After(e.expiresAt) {
 		delete(c.entries, abs)
-		return nil, false
+		return nil, false, c.generation
 	}
-	return slices.Clone(e.entries), true
+	return slices.Clone(e.entries), true, c.generation
 }
 
-func (c *dirListCache) set(abs string, entries []Entry) {
+func (c *dirListCache) set(key, abs string, entries []Entry, generation uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if generation != c.generation {
+		return
+	}
 	now := c.now()
 	if len(c.entries) >= c.maxSize {
 		c.evictLocked(now)
 	}
-	c.entries[abs] = cachedDirListing{
+	c.entries[key] = cachedDirListing{
+		abs:       abs,
 		entries:   slices.Clone(entries),
 		expiresAt: now.Add(c.ttl),
 	}
@@ -82,21 +88,25 @@ func (c *dirListCache) evictLocked(now time.Time) {
 
 func (c *dirListCache) invalidatePath(abs string) {
 	abs = filepath.Clean(abs)
-	parent := filepath.Dir(abs)
-	prefix := abs + string(filepath.Separator)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.entries, abs)
-	delete(c.entries, parent)
-	for k := range c.entries {
-		if strings.HasPrefix(k, prefix) {
+	c.generation++
+	for k, e := range c.entries {
+		if withinPath(abs, e.abs) || withinPath(e.abs, abs) {
 			delete(c.entries, k)
 		}
 	}
+
+}
+
+func withinPath(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (c *dirListCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.generation++
 	clear(c.entries)
 }

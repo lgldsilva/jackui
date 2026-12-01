@@ -78,7 +78,7 @@ export default function SearchPage() {
   // off is allowed, so the two toggles are independent.
   const [preferDual, setPreferDual] = usePersistedState<boolean>('search.preferDual', false)
   const [dualOnly, setDualOnly] = usePersistedState<boolean>('search.dualOnly', false)
-  const sentinelRef = useRef<HTMLDivElement>(null)
+  const [sentinelEl, setSentinelEl] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     getIndexers().then(setIndexers).catch(() => {})
@@ -121,14 +121,13 @@ export default function SearchPage() {
   // IntersectionObserver — load more results as user scrolls near bottom
   const hasActiveResults = (tabs.find(t => t.id === activeId)?.results.length ?? 0) > 0
   useEffect(() => {
-    const sentinel = sentinelRef.current
-    if (!sentinel || !hasActiveResults) return
+    if (!sentinelEl || !hasActiveResults) return
     const obs = new IntersectionObserver((entries) => {
       if (entries[0].isIntersecting) setVisible(v => v + PAGE_SIZE)
     }, { rootMargin: '400px' })
-    obs.observe(sentinel)
+    obs.observe(sentinelEl)
     return () => obs.disconnect()
-  }, [activeId, hasActiveResults])
+  }, [activeId, hasActiveResults, sentinelEl])
 
   const updateTab = useCallback((id: string, patch: Partial<TabState>) => {
     setTabs(prev => prev.map(t => t.id === id ? { ...t, ...patch } : t))
@@ -526,7 +525,7 @@ export default function SearchPage() {
             visible={visible}
             groupSeries={groupSeries}
             renderCard={renderResultCard}
-            sentinelRef={sentinelRef}
+            sentinelRef={setSentinelEl}
           />
         )}
 

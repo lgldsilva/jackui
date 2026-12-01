@@ -9,7 +9,7 @@
 // external import breaks. The shared base (pseudo-hash + "view as user") lives
 // in ./local-base to avoid cycles with the siblings.
 import { api, withToken } from './http'
-import { swrFetch } from '../lib/swrCache'
+import { invalidateSWR, swrFetch } from '../lib/swrCache'
 import { audioCapsParam } from '../lib/audioCaps'
 import { isIOS } from './stream-browser'
 import { streamSubtrackURL } from './stream-urls'
@@ -168,6 +168,7 @@ export const getMounts = async (): Promise<ExternalMount[]> => {
 
 export const updateMounts = async (mounts: ExternalMount[]): Promise<void> => {
   await api.put('/mounts', mounts)
+  invalidateSWR('local:mounts')
 }
 export type LocalEntry = {
   name: string

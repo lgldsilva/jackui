@@ -280,6 +280,7 @@ func deleteDuplicates(ctx context.Context, b *lb.Browser, dls *downloads.Store, 
 			errs = append(errs, p+": "+rmErr.Error())
 			continue
 		}
+		b.InvalidatePath(abs)
 		purgeLinkedTorrents(dls, s, linked)
 		deleted++
 	}

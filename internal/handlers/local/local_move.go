@@ -232,6 +232,8 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "renomear: "+err.Error())
 			return
 		}
+		b.InvalidatePath(srcAbs)
+		b.InvalidatePath(dstAbs)
 		relinked := relinkMovedTorrents(dls, s, srcAbs, dstAbs)
 		c.JSON(http.StatusOK, gin.H{"renamed": filepath.Base(dstAbs), "relinked": relinked})
 	}

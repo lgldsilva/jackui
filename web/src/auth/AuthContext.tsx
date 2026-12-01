@@ -112,7 +112,10 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     const restore = async () => {
       const access = load<string>(ACCESS_KEY, '')
       const cfgPromise = api.get<{ enabled: boolean }>('/auth/config')
-      const mePromise = access ? api.get<AuthUser>('/auth/me') : null
+      const mePromise = access ? api.get<AuthUser>('/auth/me').then(
+        res => ({ ok: true as const, data: res.data }),
+        err => ({ ok: false as const, err }),
+      ) : null
 
       let authEnabled = false
       try {
@@ -122,23 +125,20 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       } catch {
         setEnabled(false)
         setLoading(false)
-        // Consume any rejection on the speculative /auth/me request.
-        mePromise?.catch(() => {})
         return
       }
 
       if (!authEnabled) {
-        mePromise?.catch(() => {})
         setLoading(false)
         return
       }
 
       if (mePromise) {
-        try {
-          const { data } = await mePromise
-          setUser(data)
-        } catch (meErr) {
-          const restored = await bootstrapMeAfterFailure(meErr)
+        const result = await mePromise
+        if (result.ok) {
+          setUser(result.data)
+        } else {
+          const restored = await bootstrapMeAfterFailure(result.err)
           if (restored) setUser(restored)
         }
       }

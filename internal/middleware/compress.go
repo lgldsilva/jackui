@@ -3,7 +3,9 @@ package middleware
 import (
 	"compress/gzip"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -38,7 +40,7 @@ func shouldSkipGzipRequest(r *http.Request) bool {
 	if r.Method == http.MethodHead {
 		return true
 	}
-	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+	if !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 		return true
 	}
 	if r.Header.Get("Range") != "" || r.Header.Get("Upgrade") != "" {
@@ -52,6 +54,26 @@ func shouldSkipGzipRequest(r *http.Request) bool {
 		strings.HasPrefix(p, "/api/local/file") ||
 		strings.HasPrefix(p, "/api/local/hls/") ||
 		strings.HasPrefix(p, "/api/preview/")
+}
+
+func acceptsGzip(header string) bool {
+	for _, token := range strings.Split(header, ",") {
+		parts := strings.Split(token, ";")
+		if !strings.EqualFold(strings.TrimSpace(parts[0]), "gzip") {
+			continue
+		}
+		for _, param := range parts[1:] {
+			pair := strings.SplitN(strings.TrimSpace(param), "=", 2)
+			if len(pair) == 2 && strings.EqualFold(strings.TrimSpace(pair[0]), "q") {
+				q, err := strconv.ParseFloat(strings.TrimSpace(pair[1]), 64)
+				if err != nil || math.IsNaN(q) || q <= 0 || q > 1 {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func isCompressibleType(ct string) bool {

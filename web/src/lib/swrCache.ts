@@ -15,6 +15,7 @@ type CacheEntry<T> = {
 }
 
 const store = new Map<string, CacheEntry<unknown>>()
+let generation = 0
 const inflight = new Map<string, Promise<unknown>>()
 
 export function swrFetch<T>(
@@ -44,13 +45,14 @@ export function swrFetch<T>(
 function runFetch<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
   const pending = inflight.get(key) as Promise<T> | undefined
   if (pending) return pending
+  const started = generation
   const p = fetcher()
     .then((value) => {
-      store.set(key, { value, updatedAt: Date.now() })
+      if (started === generation || inflight.get(key) === p) store.set(key, { value, updatedAt: Date.now() })
       return value
     })
     .finally(() => {
-      inflight.delete(key)
+      if (inflight.get(key) === p) inflight.delete(key)
     })
   inflight.set(key, p)
   return p
@@ -58,6 +60,10 @@ function runFetch<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
 
 /** Invalidate all cached entries whose key starts with `prefix`. */
 export function invalidateSWR(prefix = ''): void {
+  generation++
+  for (const k of inflight.keys()) {
+    if (k.startsWith(prefix)) inflight.delete(k)
+  }
   if (!prefix) {
     store.clear()
     return

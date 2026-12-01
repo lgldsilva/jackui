@@ -28,17 +28,21 @@ func (b *Browser) ListContext(ctx context.Context, mountName, relPath string) ([
 	if err != nil {
 		return nil, err
 	}
+	key := abs + "\x00" + strings.TrimPrefix(filepath.Clean("/"+relPath), "/")
+	var generation uint64
 	if b.listCache != nil {
-		if cached, ok := b.listCache.get(abs); ok {
+		cached, ok, gen := b.listCache.get(key)
+		if ok {
 			return cached, nil
 		}
+		generation = gen
 	}
 	entries, err := b.list(newListScan(ctx, os.ReadDir), mountName, relPath)
 	if err != nil {
 		return nil, err
 	}
 	if b.listCache != nil {
-		b.listCache.set(abs, entries)
+		b.listCache.set(key, abs, entries, generation)
 	}
 	return entries, nil
 }

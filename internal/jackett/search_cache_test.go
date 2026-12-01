@@ -116,3 +116,79 @@ func TestSearchCacheSingleflightDeduplicatesConcurrent(t *testing.T) {
 		t.Fatalf("expected 1 deduplicated upstream call, got %d", hits.Load())
 	}
 }
+
+func TestSearchCacheWaiterCancellation(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+			_ = json.NewEncoder(w).Encode(jackettResponse{Results: []jackettResult{{Title: "ok"}}})
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	client := New(srv.URL, "key")
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	second := make(chan error, 1)
+	go func() { _, err := client.SearchContext(ctx, "q", "", nil); first <- err }()
+	<-started
+	go func() { _, err := client.SearchContext(context.Background(), "q", "", nil); second <- err }()
+	deadline := time.After(2 * time.Second)
+	for {
+		client.searchCache.mu.Lock()
+		waiters := 0
+		for _, f := range client.searchCache.flights {
+			waiters = f.waiters
+		}
+		client.searchCache.mu.Unlock()
+		if waiters == 2 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("second caller did not join")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	cancel()
+	if err := <-first; err != context.Canceled {
+		t.Fatalf("first: %v", err)
+	}
+	close(release)
+	if err := <-second; err != nil {
+		t.Fatalf("second: %v", err)
+	}
+}
+
+func TestSearchEndpointGenerationWhileInflight(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.URL.Query().Get("apikey")
+		if key == "old" {
+			close(started)
+			<-release
+		}
+		_ = json.NewEncoder(w).Encode(jackettResponse{Results: []jackettResult{{Title: key}}})
+	}))
+	defer srv.Close()
+	client := New(srv.URL, "old")
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = client.Search("q", "", nil) }()
+	<-started
+	client.SetEndpoint(srv.URL, "new")
+	res, err := client.Search("q", "", nil)
+	if err != nil || len(res) != 1 || res[0].Title != "new" {
+		t.Fatalf("new: %v %v", res, err)
+	}
+	close(release)
+	<-done
+	res, err = client.Search("q", "", nil)
+	if err != nil || len(res) != 1 || res[0].Title != "new" {
+		t.Fatalf("cached: %v %v", res, err)
+	}
+}

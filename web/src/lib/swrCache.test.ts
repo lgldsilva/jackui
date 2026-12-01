@@ -54,3 +54,27 @@ describe('swrCache', () => {
     expect(swrCacheSize()).toBe(1)
   })
 })
+
+it('isolates old in-flight responses after invalidation', async () => {
+  let finishOld!: (value: string) => void
+  let finishNew!: (value: string) => void
+  const old = swrFetch('account', () => new Promise<string>(resolve => { finishOld = resolve }), 5000)
+  invalidateSWR()
+  const current = swrFetch('account', () => new Promise<string>(resolve => { finishNew = resolve }), 5000)
+  finishOld('old')
+  await old
+  const joined = swrFetch('account', async () => 'wrong', 5000)
+  finishNew('new')
+  expect(await current).toBe('new')
+  expect(await joined).toBe('new')
+  expect(await swrFetch('account', async () => 'wrong', 5000)).toBe('new')
+})
+
+it('keeps unrelated in-flight fetches cacheable on prefix invalidation', async () => {
+  let finish!: (value: string) => void
+  const pending = swrFetch('other:key', () => new Promise<string>(resolve => { finish = resolve }), 5000)
+  invalidateSWR('local:mounts')
+  finish('value')
+  await pending
+  expect(await swrFetch('other:key', async () => 'refetched', 5000)).toBe('value')
+})

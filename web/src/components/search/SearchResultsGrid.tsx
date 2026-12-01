@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { Layers } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { SearchResult } from '../../api/client'
@@ -9,7 +9,7 @@ type Props = {
   readonly visible: number
   readonly groupSeries: boolean
   readonly renderCard: (result: SearchResult, key: string) => ReactNode
-  readonly sentinelRef: RefObject<HTMLDivElement>
+  readonly sentinelRef: Ref<HTMLDivElement>
 }
 
 // Results grid paginated by infinite scroll. Extracted from SearchPage
