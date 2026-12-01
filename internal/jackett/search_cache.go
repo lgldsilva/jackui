@@ -46,33 +46,6 @@ func searchCacheKey(baseURL, query, category string, indexers []string) string {
 	return baseURL + "\x00" + strings.ToLower(strings.TrimSpace(query)) + "\x00" + category + "\x00" + strings.Join(idx, ",")
 }
 
-func (sc *searchCache) get(key string) ([]Result, bool) {
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	e, ok := sc.entries[key]
-	if !ok {
-		return nil, false
-	}
-	if sc.now().After(e.expiresAt) {
-		delete(sc.entries, key)
-		return nil, false
-	}
-	return slices.Clone(e.results), true
-}
-
-func (sc *searchCache) set(key string, results []Result) {
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	now := sc.now()
-	if len(sc.entries) >= sc.maxSize {
-		sc.evictLocked(now)
-	}
-	sc.entries[key] = cachedSearch{
-		results:   slices.Clone(results),
-		expiresAt: now.Add(sc.ttl),
-	}
-}
-
 func (sc *searchCache) evictLocked(now time.Time) {
 	var oldestKey string
 	var oldestExp time.Time

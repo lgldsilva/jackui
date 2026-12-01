@@ -192,3 +192,42 @@ func TestSearchEndpointGenerationWhileInflight(t *testing.T) {
 		t.Fatalf("cached: %v %v", res, err)
 	}
 }
+
+func TestSearchCacheEvictionAndCanceledContext(t *testing.T) {
+	cache := newSearchCache(time.Minute, 2)
+	now := time.Now()
+	cache.now = func() time.Time { return now }
+	fetch := func(ctx context.Context) ([]Result, error) { return []Result{{Title: "cached"}}, nil }
+	for _, key := range []string{"a", "b"} {
+		if _, err := cache.do(context.Background(), key, 0, fetch); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+	}
+	if _, err := cache.do(context.Background(), "c", 0, fetch); err != nil {
+		t.Fatal(err)
+	}
+	cache.mu.Lock()
+	_, a := cache.entries["a"]
+	_, b := cache.entries["b"]
+	_, c := cache.entries["c"]
+	cache.mu.Unlock()
+	if a || !b || !c {
+		t.Fatalf("eviction a=%v b=%v c=%v", a, b, c)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, err := cache.do(context.Background(), "d", 0, fetch); err != nil {
+		t.Fatal(err)
+	}
+	cache.mu.Lock()
+	count := len(cache.entries)
+	cache.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("expired entries remain: %d", count)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := cache.do(ctx, "cancel", 0, fetch); err != context.Canceled {
+		t.Fatalf("canceled: %v", err)
+	}
+}

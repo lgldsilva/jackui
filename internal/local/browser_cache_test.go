@@ -126,3 +126,32 @@ func TestDirListCacheInvalidationRejectsStaleScansAndAncestors(t *testing.T) {
 		}
 	}
 }
+
+func TestDirCacheEvictionExpiryAndClear(t *testing.T) {
+	c := newDirListCache(time.Minute, 2)
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	c.set("a", "/a", []Entry{{Name: "a"}}, 0)
+	now = now.Add(time.Second)
+	c.set("b", "/b", []Entry{{Name: "b"}}, 0)
+	now = now.Add(time.Second)
+	c.set("c", "/c", []Entry{{Name: "c"}}, 0)
+	if _, ok, _ := c.get("a"); ok {
+		t.Fatal("oldest entry survived eviction")
+	}
+	if _, ok, _ := c.get("b"); !ok {
+		t.Fatal("newer entry was evicted")
+	}
+	now = now.Add(2 * time.Minute)
+	c.set("d", "/d", []Entry{{Name: "d"}}, 0)
+	if _, ok, _ := c.get("b"); ok {
+		t.Fatal("expired entry survived eviction")
+	}
+	if _, ok, _ := c.get("d"); !ok {
+		t.Fatal("new entry missing")
+	}
+	c.clear()
+	if _, ok, _ := c.get("d"); ok {
+		t.Fatal("entry survived clear")
+	}
+}

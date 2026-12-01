@@ -65,3 +65,27 @@ func TestHubSlowConsumerDoesNotBlockAndCloseExits(t *testing.T) {
 		t.Fatal("expected channel closed after Hub.Close")
 	}
 }
+
+func TestHubIgnoresInvalidEventsAndClosedSubscriptions(t *testing.T) {
+	var absent *Hub
+	absent.PublishAll("event", nil)
+	h := NewHub()
+	ch, unsub := h.Subscribe(1)
+	h.PublishAll("", nil)
+	h.PublishAll("bad", make(chan int))
+	select {
+	case ev := <-ch:
+		t.Fatalf("unexpected event: %v", ev)
+	default:
+	}
+	unsub()
+	unsub()
+	h.Close()
+	h.Close()
+	closed, done := h.Subscribe(1)
+	done()
+	if _, ok := <-closed; ok {
+		t.Fatal("subscription after close must be closed")
+	}
+	h.PublishAll("late", nil)
+}
