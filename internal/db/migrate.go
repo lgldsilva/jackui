@@ -62,7 +62,7 @@ func migrateUp(pool *sql.DB, fsys fs.FS) error {
 	default:
 		latest, lerr := latestMigrationVersion(fsys)
 		if lerr != nil {
-			return lerr
+			return fmt.Errorf("read embedded migrations: %w", lerr)
 		}
 		if version > latest {
 			log.Printf("WARNING: schema version %d is newer than this binary's %d — migrations are additive; roll this deployment forward to a release that embeds version %d (image rollback kept the newer schema)", version, latest, version)
@@ -82,7 +82,7 @@ func migrateUp(pool *sql.DB, fsys fs.FS) error {
 func dirtySchemaError(version uint, fsys fs.FS) error {
 	latest, err := latestMigrationVersion(fsys)
 	if err != nil {
-		return err
+		return fmt.Errorf("read embedded migrations: %w", err)
 	}
 	return fmt.Errorf("schema version %d is dirty (a migration failed): the highest version this binary embeds is %d; "+
 		"golang-migrate records (target, dirty=true) when a migration fails, so first SELECT version, dirty FROM schema_migrations; "+
