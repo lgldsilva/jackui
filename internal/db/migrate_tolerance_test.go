@@ -58,8 +58,9 @@ var migtolSchemaSeq atomic.Int64
 // lockedAdminConn opens the admin handle on base and holds, on a dedicated
 // connection, the cross-process advisory lock that serialises the
 // database-global CREATE EXTENSION the migrations run (see migtolAdvisoryKey).
-// The caller must defer the returned unlock while using conn, and close admin
-// when done.
+// The caller must defer the returned function — it releases the advisory lock
+// and closes conn (admin.Close does not reclaim a checked-out *sql.Conn) —
+// and close admin when done.
 func lockedAdminConn(t *testing.T, base string, ctx context.Context) (*sql.DB, *sql.Conn, func()) {
 	t.Helper()
 	admin, err := sql.Open("pgx", base)
@@ -75,6 +76,7 @@ func lockedAdminConn(t *testing.T, base string, ctx context.Context) (*sql.DB, *
 	}
 	return admin, conn, func() {
 		_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock($1)", migtolAdvisoryKey)
+		_ = conn.Close()
 	}
 }
 
@@ -95,6 +97,10 @@ func newMigratedPool(t *testing.T, fsys fs.FS) *sql.DB {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	admin, conn, unlock := lockedAdminConn(t, base, ctx)
+	// Each resource registers its cleanup the moment it exists, so a Fatalf
+	// at any point below unwinds everything acquired so far (a failed setup
+	// must not leak the admin handle or the schema).
+	t.Cleanup(func() { _ = admin.Close() })
 	defer unlock()
 	// DROP first: a schema left by a killed run still holds its tables even
 	// though its t.Cleanup never ran.
@@ -106,17 +112,14 @@ func newMigratedPool(t *testing.T, fsys fs.FS) *sql.DB {
 	if _, err := conn.ExecContext(ctx, "CREATE SCHEMA "+q); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
-	// Registered before the pool exists so a Fatalf below cannot leak the
-	// schema or the admin handle.
 	t.Cleanup(func() {
 		_, _ = admin.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+q+" CASCADE")
-		_ = admin.Close()
 	})
 	pool, err := sql.Open("pgx", withTestSearchPath(t, base, schema))
 	if err != nil {
 		t.Fatalf("open pool: %v", err)
 	}
-	t.Cleanup(func() { _ = pool.Close() }) // LIFO: closes before the drop above
+	t.Cleanup(func() { _ = pool.Close() }) // LIFO: pool → schema → admin
 	if err := migrateUp(pool, fsys); err != nil {
 		t.Fatalf("seed migrateUp: %v", err)
 	}
@@ -259,8 +262,15 @@ func assertDirtyActionable(t *testing.T, pool *sql.DB, fsys fs.FS, dirtyVersion 
 	for _, want := range []string{
 		"schema_migrations",
 		fmt.Sprintf("the highest version this binary embeds is %d", srcLatest),
+		// Both remedies, with the branch semantics from docs/CICD.md: keep
+		// the failed version when the DDL is fully applied, restore the
+		// previous one when it is fully reverted.
+		"(a) DDL fully applied",
 		"UPDATE schema_migrations SET dirty = false",
+		"the row stays at the failed version",
+		"(b) DDL fully reverted",
 		"UPDATE schema_migrations SET version = <previous>, dirty = false",
+		"the next boot re-applies it",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("error must mention %q, got: %s", want, msg)
