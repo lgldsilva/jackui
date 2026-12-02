@@ -21,7 +21,8 @@ permissions: {}
 
 jobs:
   deploy:
-    uses: LGLDS/workflows/.github/workflows/deploy.yml@v0.3.0
+    # v0.3.0 — pinned by SHA (SonarCloud S7637: no mobile refs in `uses`)
+    uses: LGLDS/workflows/.github/workflows/deploy.yml@37eb41c55a5317e04cebe361485b8868d3db1228
     with:
       # compose project name on the host (NOT "jackui" — reusing it would spawn
       # a parallel project and duplicate containers)
@@ -29,4 +30,8 @@ jobs:
       compose_file: /portainer/Files/AppData/Config/vpn-gateway/docker-compose.yml
       # narrow the up to the app service; gluetun/postgres stay untouched
       services: jackui
-    secrets: inherit
+    # explicit secrets only (SonarCloud S7635: no `secrets: inherit`); both are
+    # optional — the reusable's notify step is a no-op when unset
+    secrets:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
