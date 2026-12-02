@@ -33,6 +33,7 @@ coverage_floor_check() {
 		printf 'baseline file missing: %s — measured total %s%%\n' "$baseline_file" "$total" >&2
 		return 2
 	fi
+	[[ -r "$baseline_file" ]] || { printf 'cannot read baseline %s — measured total %s%%\n' "$baseline_file" "$total" >&2; return 2; }
 	baseline="$(<"$baseline_file")"
 	[[ "$baseline" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { printf "baseline is not a number: '%s'\n" "$baseline" >&2; return 2; }
 	if [[ "$update" == 1 ]]; then
