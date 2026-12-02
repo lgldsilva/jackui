@@ -4,6 +4,7 @@ const getMock = vi.fn()
 const postMock = vi.fn()
 vi.mock('./http', () => ({
   api: { get: (...a: unknown[]) => getMock(...a), post: (...a: unknown[]) => postMock(...a) },
+  authTransition: (config: Record<string, unknown> = {}) => ({ timeout: 10_000, ...config, skipAuthRefresh: true }),
 }))
 
 import { oauthExchange, oauthProviders } from './auth'
@@ -31,13 +32,21 @@ describe('oauthExchange', () => {
   it('returns the session bundle', async () => {
     postMock.mockResolvedValue({ data: bundle })
     await expect(oauthExchange('ex-1')).resolves.toEqual(bundle)
-    expect(postMock).toHaveBeenCalledWith('/auth/oauth/exchange', { code: 'ex-1', totp: '' })
+    expect(postMock).toHaveBeenCalledWith(
+      '/auth/oauth/exchange',
+      { code: 'ex-1', totp: '' },
+      expect.objectContaining({ skipAuthRefresh: true, timeout: 10_000 }),
+    )
   })
 
   it('forwards a TOTP on the MFA retry', async () => {
     postMock.mockResolvedValue({ data: bundle })
     await oauthExchange('ex-1', '123456')
-    expect(postMock).toHaveBeenCalledWith('/auth/oauth/exchange', { code: 'ex-1', totp: '123456' })
+    expect(postMock).toHaveBeenCalledWith(
+      '/auth/oauth/exchange',
+      { code: 'ex-1', totp: '123456' },
+      expect.objectContaining({ skipAuthRefresh: true, timeout: 10_000 }),
+    )
   })
 
   it('throws mfaRequired in the same shape as password login', async () => {

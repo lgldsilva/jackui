@@ -28,7 +28,7 @@ describe('server event connection', () => {
     const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller } })
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, body })
     vi.stubGlobal('fetch', fetchMock)
-    localStorage.setItem('jackui:jackui.auth.access', JSON.stringify('token'))
+    localStorage.setItem('jackui:auth.access', JSON.stringify('token'))
     const received = vi.fn()
     const removeBad = subscribeServerEvent('transfers', () => { throw new Error('listener failed') })
     const removeGood = subscribeServerEvent('transfers', received)

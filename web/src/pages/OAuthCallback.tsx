@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, AlertCircle } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
-import { oauthExchange } from '../api/client'
 import { takeReturnPath } from '../lib/returnPath'
 
 function AuthErrorBanner({ message }: { readonly message: string }) {
@@ -80,7 +79,7 @@ function Finishing() {
 export default function OAuthCallbackPage() {
   const { t } = useTranslation()
   const nav = useNavigate()
-  const { completeOAuthLogin } = useAuth()
+  const { loginWithOAuth } = useAuth()
   const [params] = useSearchParams()
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -93,9 +92,8 @@ export default function OAuthCallbackPage() {
       nav('/login?oauthError=' + (params.get('oauthError') || 'state'), { replace: true })
       return
     }
-    oauthExchange(code)
-      .then(bundle => {
-        completeOAuthLogin(bundle)
+    loginWithOAuth(code)
+      .then(() => {
         nav(takeReturnPath('/'), { replace: true })
       })
       .catch((err: any) => {
@@ -116,8 +114,7 @@ export default function OAuthCallbackPage() {
     setBusy(true)
     setError('')
     try {
-      const bundle = await oauthExchange(code, totp)
-      completeOAuthLogin(bundle)
+      await loginWithOAuth(code, totp)
       nav(takeReturnPath('/'), { replace: true })
     } catch (err: any) {
       setError(err?.response?.data?.error || t('login.invalid_code'))

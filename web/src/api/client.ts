@@ -3,11 +3,11 @@
 // (`import { api, withToken, ... } from '../api/client'`) keep working
 // while the module is split by domain. See [[feedback-no-god-files]].
 import { api } from './http'
-import { swrFetch } from '../lib/swrCache'
+import { invalidateSWR, swrFetch } from '../lib/swrCache'
 export { api }
 // Pure re-export (symbols not used internally here) — `export…from` avoids the
 // Sonar S7763 smell (importing just to re-export).
-export { withToken, fetchMediaToken, clearMediaToken, MAGNET_PREFIX, sessionLifecycle } from './http'
+export { withToken, fetchMediaToken, clearMediaToken, MAGNET_PREFIX, sessionLifecycle, authTransition } from './http'
 
 // Extracted domains (re-exported to keep call-sites on '../api/client').
 export * from './auth'
@@ -224,6 +224,7 @@ export const getConfig = async (): Promise<AppConfig> => {
 
 export const saveConfig = async (config: AppConfig): Promise<void> => {
   await api.put('/config', config)
+  invalidateSWR('search:indexers')
 }
 
 export const testJackettConnection = async (

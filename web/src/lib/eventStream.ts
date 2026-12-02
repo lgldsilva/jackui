@@ -1,6 +1,6 @@
 import { load } from './storage'
 
-const ACCESS_KEY = 'jackui.auth.access'
+const ACCESS_KEY = 'auth.access'
 const MIN_BACKOFF_MS = 2000
 const MAX_BACKOFF_MS = 30000
 

@@ -1,5 +1,6 @@
 import { api } from './http'
-import { invalidateSWR, swrFetch } from '../lib/swrCache'
+import { getSWRSessionGeneration, invalidateSWR, swrFetch } from '../lib/swrCache'
+import { isRevealHidden } from '../lib/reveal'
 
 // ─── TMDB enrichment ──────────────────────────────────────────────────────
 
@@ -90,23 +91,63 @@ export type TmdbRecommendation = TmdbMatch & {
 // tmdbRecommendations returns personalized recommendations derived from the
 // user's watched library. Empty array when TMDB is disabled or nothing has been
 // watched yet — the Discover page just hides the section.
-export const tmdbRecommendations = (): Promise<TmdbRecommendation[]> =>
-  swrFetch('tmdb:recs', async () => {
+type RecommendationsSession = {
+  generation: number
+  version: number
+  pending: Set<Promise<void>>
+}
+let recommendationsSession: RecommendationsSession | null = null
+
+function currentRecommendationsSession(): RecommendationsSession {
+  const generation = getSWRSessionGeneration()
+  if (!recommendationsSession || recommendationsSession.generation !== generation) {
+    recommendationsSession = { generation, version: 0, pending: new Set() }
+  }
+  return recommendationsSession
+}
+
+export const tmdbRecommendations = async (): Promise<TmdbRecommendation[]> => {
+  const reveal = isRevealHidden()
+  const key = `tmdb:recs:${reveal ? 'revealed' : 'hidden'}`
+  const session = currentRecommendationsSession()
+  for (;;) {
+    const version = session.version
+    await Promise.all(session.pending)
+    if (session.generation !== getSWRSessionGeneration()) return []
+    if (version !== session.version) continue
+    let recommendations: TmdbRecommendation[]
     try {
-      const { data } = await api.get<TmdbRecommendation[]>('/recommendations', { validateStatus: () => true })
-      return Array.isArray(data) ? data : []
+      recommendations = await swrFetch(key, async () => {
+        const { data } = await api.get<TmdbRecommendation[]>('/recommendations', {
+          headers: { 'X-JackUI-Reveal-Hidden': reveal ? '1' : '0' },
+          sessionGeneration: session.generation,
+        } as import('axios').AxiosRequestConfig & { sessionGeneration: number })
+        return Array.isArray(data) ? data : []
+      }, 120_000)
     } catch {
       return []
     }
-  }, 120_000)
+    if (session.generation !== getSWRSessionGeneration()) return []
+    if (version === session.version) return recommendations
+  }
+}
 
-// tmdbDismissRecommendation persists a per-user "never show me this again" for a
-// recommended title. The server excludes it from every future rebuild, so the
-// dismissal is durable (unlike a client-only hide that a reload would undo).
-// Best-effort: the UI removes the card optimistically and tolerates a failure.
+// Dismissals coordinate readers in the same login session; logout retires them.
 export const tmdbDismissRecommendation = async (kind: 'movie' | 'tv', tmdbId: number): Promise<void> => {
+  const session = currentRecommendationsSession()
+  session.version++
   invalidateSWR('tmdb:recs')
-  await api.post('/recommendations/dismiss', { kind, tmdbId }, { validateStatus: () => true })
+  const request = api.post('/recommendations/dismiss', { kind, tmdbId }, { sessionGeneration: session.generation } as import('axios').AxiosRequestConfig & { sessionGeneration: number })
+  const settled = request.then(() => {}, () => {})
+  session.pending.add(settled)
+  try {
+    const response = await request
+    if (response.status < 200 || response.status >= 300) throw new Error(`Dismiss failed (${response.status})`)
+  } finally {
+    session.pending.delete(settled)
+    session.version++
+    if (session.generation === getSWRSessionGeneration()) invalidateSWR('tmdb:recs')
+  }
 }
 
 // tmdbGenres returns the merged movie+tv genre list for the Discover filter.

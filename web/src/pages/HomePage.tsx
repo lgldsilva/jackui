@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, CheckCircle2, Clock, Download, Flame, Music2, Play, Search, Sparkles } from 'lucide-react'
@@ -27,7 +27,7 @@ import { homeIsEmpty, homePlayFileIndex, pickContinueWatching, pickRecentlyCompl
 import { allHomeSectionsFailed, failedHomeSections, preserveOnFailure, type HomeSection, type HomeSectionResult } from '../lib/homeHealth'
 import { artBustsFromBatch, artPresenceFromBatch, mergeArtBustMaps, mergeArtPresence } from '../lib/artPresence'
 import { useMediaMode } from '../lib/mediaMode'
-import { useRevealHidden } from '../lib/reveal'
+import { isRevealHidden, useRevealHidden } from '../lib/reveal'
 import { musicTrending, type MusicAlbum } from '../api/music'
 
 function libraryResult(e: LibraryEntry): SearchResult {
@@ -72,6 +72,8 @@ export default function HomePage() {
   // keeps the stale revealed list until a manual reload (LibraryPage, Downloads,
   // Favorites and Local already re-fetch on the flip).
   const [revealHidden] = useRevealHidden()
+  const reloadSeq = useRef(0)
+  const previousReveal = useRef(revealHidden)
 
   // Old bookmarks were `/?q=` on Search-as-home. Preserve them.
   useEffect(() => {
@@ -82,6 +84,9 @@ export default function HomePage() {
   }, [params, navigate])
 
   const reload = useCallback(() => {
+    const seq = ++reloadSeq.current
+    const reveal = isRevealHidden()
+    const isCurrent = () => seq === reloadSeq.current && isRevealHidden() === reveal
     setLoading(true)
     setError(null)
     setHealthError(false)
@@ -95,6 +100,7 @@ export default function HomePage() {
       getHealth(),
     ])
       .then(([libResult, doneResult, recResult, trendResult, albumResult, healthResult]) => {
+        if (!isCurrent()) return
         const sectionResults: HomeSectionResult[] = isAudio
           ? [
               { section: 'continue', status: libResult.status },
@@ -123,10 +129,19 @@ export default function HomePage() {
         setHealthError(healthResult.status === 'rejected')
         setHealth(healthResult.status === 'fulfilled' ? healthResult.value : null)
       })
-      .finally(() => setLoading(false))
+      .finally(() => { if (isCurrent()) setLoading(false) })
   }, [t, mediaMode])
 
-  useEffect(() => { reload() }, [reload, revealHidden])
+  useEffect(() => {
+    if (previousReveal.current && !revealHidden) {
+      setLibrary([])
+      setCompleted([])
+      setRecs([])
+    }
+    previousReveal.current = revealHidden
+    reload()
+    return () => { reloadSeq.current++ }
+  }, [reload, revealHidden])
 
   // Art presence/busts from the batch resolve (Perf #8 pattern, like Library):
   // presence=true mounts the art GET with a bust, presence=false skips it.
@@ -148,7 +163,10 @@ export default function HomePage() {
       items.push({ hash: row.infoHash, name: row.name, file: -1 })
     }
     if (items.length === 0) return
+    let cancelled = false
+    const reveal = isRevealHidden()
     resolveArtBatch(items).then(results => {
+      if (cancelled || isRevealHidden() !== reveal) return
       // resolveArtBatch swallows network/5xx into {} and the server answers one
       // entry per valid hash — an empty map with items sent means the batch
       // genuinely failed: legacy art loading instead of a blank presence map.
@@ -158,8 +176,9 @@ export default function HomePage() {
       const busts = artBustsFromBatch(results)
       if (Object.keys(busts).length > 0) setArtBustMap(prev => mergeArtBustMaps(prev, busts))
       setArtMode('ok')
-    }).catch(() => setArtMode('failed'))
-  }, [library, completed])
+    }).catch(() => { if (!cancelled && isRevealHidden() === reveal) setArtMode('failed') })
+    return () => { cancelled = true }
+  }, [library, completed, revealHidden])
 
   const continueWatching = pickContinueWatching(library)
   const recent = pickRecentlyCompleted(completed)

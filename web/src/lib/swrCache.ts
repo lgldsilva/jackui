@@ -16,6 +16,10 @@ type CacheEntry<T> = {
 
 const store = new Map<string, CacheEntry<unknown>>()
 let generation = 0
+let sessionGeneration = 0
+
+/** Changes whenever the entire user-scoped cache is invalidated. */
+export function getSWRSessionGeneration(): number { return sessionGeneration }
 const inflight = new Map<string, Promise<unknown>>()
 
 export function swrFetch<T>(
@@ -65,6 +69,7 @@ export function invalidateSWR(prefix = ''): void {
     if (k.startsWith(prefix)) inflight.delete(k)
   }
   if (!prefix) {
+    sessionGeneration++
     store.clear()
     return
   }

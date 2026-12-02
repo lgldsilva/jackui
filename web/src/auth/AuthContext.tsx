@@ -1,12 +1,20 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react'
 import type { InternalAxiosRequestConfig } from 'axios'
-import api, { passkeyAuthenticate, clearMediaToken, sessionLifecycle } from '../api/client'
+import api, { passkeyAuthenticate, oauthExchange, clearMediaToken } from '../api/client'
+import { authTransition } from '../api/http'
 import { load, save, remove } from '../lib/storage'
-import { invalidateSWR } from '../lib/swrCache'
+import { getSWRSessionGeneration, invalidateSWR } from '../lib/swrCache'
 import { isIncognito, resetIncognitoFlag, clearIncognitoData } from '../lib/incognito'
 import { setRevealHidden } from '../lib/reveal'
 import { clearPlaylistSnapshot } from '../components/player/playlistSnapshot'
 import { REFRESH_MAX_ATTEMPTS, httpStatusOf, isAuthRejection, refreshBackoffMs, shouldAttemptRefresh, shouldBootstrapRefresh } from './refreshPolicy'
+import {
+  advanceSessionEpoch,
+  getActiveTabEpoch,
+  isSessionEpochCurrent,
+  subscribeCrossTabSessionChange,
+  withAuthCookieLock,
+} from './sessionLock'
 
 export type Role = 'admin' | 'user' | 'guest'
 
@@ -37,9 +45,23 @@ type AuthContextValue = {
   readonly isAuthenticated: boolean
   readonly login: (username: string, password: string, remember: boolean, totp?: string) => Promise<void>
   readonly loginWithPasskey: (username: string, remember: boolean) => Promise<void>
+  readonly loginWithOAuth: (code: string, totp?: string) => Promise<void>
   readonly completeOAuthLogin: (bundle: { access: string; refresh: string; user: AuthUser }) => void
   readonly logout: () => Promise<void>
   readonly refresh: () => Promise<void>
+}
+
+type ScopedRequestConfig = InternalAxiosRequestConfig & {
+  _retry?: boolean
+  skipAuthRefresh?: boolean
+  sessionGeneration?: number
+  sessionEpoch?: string
+}
+
+function isStaleSessionRequest(config: ScopedRequestConfig | undefined): boolean {
+  if (!config) return false
+  if (config.sessionGeneration !== undefined && config.sessionGeneration !== getSWRSessionGeneration()) return true
+  return !isSessionEpochCurrent(config.sessionEpoch)
 }
 
 const Ctx = createContext<AuthContextValue | null>(null)
@@ -51,9 +73,16 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [enabled, setEnabled] = useState(true) // assume enabled until config arrives
 
-  // Inject Authorization header on every API request
+  // Inject Authorization header and tag the active session epoch on every API request
   useEffect(() => {
     const reqInt = api.interceptors.request.use((config) => {
+      const scoped = config as ScopedRequestConfig
+      if (!scoped.skipAuthRefresh) {
+        scoped.sessionEpoch ??= getActiveTabEpoch()
+        if (isStaleSessionRequest(scoped)) {
+          throw new Error('Session changed')
+        }
+      }
       const access = load<string>(ACCESS_KEY, '')
       if (access) config.headers.Authorization = `Bearer ${access}`
       return config
@@ -66,19 +95,16 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     const respInt = api.interceptors.response.use(
       (res) => res,
       async (error) => {
-        const original = error.config as
-          | (InternalAxiosRequestConfig & { _retry?: boolean; skipAuthRefresh?: boolean })
-          | undefined
+        const original = error.config as ScopedRequestConfig | undefined
         // Don't try to refresh when the refresh call ITSELF 401s — that would
         // recurse into another refresh (request storm). Let it fall through to
         // logout instead.
+        if (isStaleSessionRequest(original)) throw error
         const isRefreshCall = typeof original?.url === 'string' && original.url.includes('/auth/refresh')
-        // Best-effort session-lifecycle calls (logout / incognito cleanup &
-        // heartbeat, marked skipAuthRefresh via sessionLifecycle()) must NOT
-        // re-enter the refresh path: logout() calls DELETE /user/incognito,
-        // which on a dead session 401s → refresh → 401 → logout() → …
-        // infinite mutual recursion (the app never reaches login). Marked
-        // calls fail straight through to their caller's try/catch.
+        // Best-effort session-lifecycle / auth-transition calls (marked
+        // skipAuthRefresh) must NOT re-enter the refresh path: logout() or a
+        // 401 from login/passkey/OAuth inside the auth cookie lock would
+        // recurse or deadlock on the exclusive lock.
         if (shouldAttemptRefresh({
           status: error.response?.status,
           retried: !!original?._retry,
@@ -89,14 +115,17 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
           original._retry = true
           try {
             await refreshTokens()
+            if (isStaleSessionRequest(original)) throw error
             const access = load<string>(ACCESS_KEY, '')
             original.headers.Authorization = `Bearer ${access}`
-            return api(original)
+            return await api(original)
           } catch (refreshErr) {
             // Only log out on a GENUINE auth rejection. A transient refresh
             // failure (backend down during a deploy, network blip) must NOT drop
             // the session — that was forcing a re-login on every deploy.
-            if (refreshAuthFailed(refreshErr)) await logout()
+            if ((refreshAuthFailed(refreshErr) || isAuthRejection(httpStatusOf(refreshErr))) && !isStaleSessionRequest(original)) {
+              await logoutIfEpoch(original.sessionEpoch)
+            }
           }
         }
         throw error
@@ -106,10 +135,38 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Sync cross-tab session transitions (another tab logged out or logged in as
+  // another user): drop stale SWR/media caches and reload or clear user state.
+  useEffect(() => {
+    let active = true
+    const unsub = subscribeCrossTabSessionChange(() => {
+      clearMediaToken()
+      invalidateSWR()
+      const access = load<string>(ACCESS_KEY, '')
+      if (!access) {
+        setUser(null)
+        return
+      }
+      const syncEpoch = getActiveTabEpoch()
+      api.get<AuthUser>('/auth/me')
+        .then(({ data }) => {
+          if (active && isSessionEpochCurrent(syncEpoch)) setUser(data)
+        })
+        .catch(() => {
+          if (active && isSessionEpochCurrent(syncEpoch) && !load<string>(ACCESS_KEY, '')) setUser(null)
+        })
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [])
+
   // On mount: check if auth is enabled and restore session in parallel when a
   // stored access token exists (cuts 1 RTT off the initial render waterfall).
   useEffect(() => {
     const restore = async () => {
+      const restoreEpoch = getActiveTabEpoch()
       const access = load<string>(ACCESS_KEY, '')
       const cfgPromise = api.get<{ enabled: boolean }>('/auth/config')
       const mePromise = access ? api.get<AuthUser>('/auth/me').then(
@@ -136,10 +193,10 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       if (mePromise) {
         const result = await mePromise
         if (result.ok) {
-          setUser(result.data)
+          if (isSessionEpochCurrent(restoreEpoch)) setUser(result.data)
         } else {
-          const restored = await bootstrapMeAfterFailure(result.err)
-          if (restored) setUser(restored)
+          const restored = await bootstrapMeAfterFailure(result.err, restoreEpoch)
+          if (restored && isSessionEpochCurrent(restoreEpoch)) setUser(restored)
         }
       }
       setLoading(false)
@@ -148,46 +205,72 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const login = useCallback(async (username: string, password: string, remember: boolean, totp?: string) => {
-    const { data } = await api.post<TokenBundle>('/auth/login', { username, password, remember, totp: totp || '' })
-    save(ACCESS_KEY, data.access)
+  const commitSession = useCallback((access: string, nextUser: AuthUser) => {
+    save(ACCESS_KEY, access)
     // The refresh rides the httpOnly cookie now (issue #201); wipe any
     // legacy localStorage copy so it can't outlive its rotation.
     remove(REFRESH_KEY)
-    setUser(data.user)
+    clearMediaToken()
+    invalidateSWR()
+    advanceSessionEpoch()
+    setUser(nextUser)
   }, [])
+
+  const login = useCallback(async (username: string, password: string, remember: boolean, totp?: string) => {
+    await withAuthCookieLock(async () => {
+      const { data } = await api.post<TokenBundle>(
+        '/auth/login',
+        { username, password, remember, totp: totp || '' },
+        authTransition(),
+      )
+      commitSession(data.access, data.user)
+    })
+  }, [commitSession])
 
   const loginWithPasskey = useCallback(async (username: string, remember: boolean) => {
-    const data = await passkeyAuthenticate(username, remember)
-    save(ACCESS_KEY, data.access)
-    remove(REFRESH_KEY)
-    setUser(data.user)
-  }, [])
+    let committed = false
+    const data = await passkeyAuthenticate(username, remember, (bundle) => {
+      committed = true
+      commitSession(bundle.access, bundle.user)
+    })
+    if (!committed) commitSession(data.access, data.user)
+  }, [commitSession])
 
-  // Session ready from the Google OAuth flow (the bundle was already exchanged for the
-  // single-use code at /auth/oauth/exchange).
+  const loginWithOAuth = useCallback(async (code: string, totp?: string) => {
+    await withAuthCookieLock(async () => {
+      const bundle = await oauthExchange(code, totp)
+      commitSession(bundle.access, bundle.user)
+    })
+  }, [commitSession])
+
+  // Session ready from an already-exchanged OAuth bundle (kept for callers/tests).
   const completeOAuthLogin = useCallback((bundle: { access: string; refresh: string; user: AuthUser }) => {
-    save(ACCESS_KEY, bundle.access)
-    remove(REFRESH_KEY)
-    setUser(bundle.user)
+    commitSession(bundle.access, bundle.user)
+  }, [commitSession])
+
+  const logoutIfEpoch = useCallback(async (expectedEpoch?: string) => {
+    // Purge server-side incognito rows in parallel so it never delays entering
+    // the cross-tab auth cookie lock queue.
+    const incognitoCleanup = isIncognito() && (expectedEpoch === undefined || isSessionEpochCurrent(expectedEpoch))
+      ? clearIncognitoData().catch(() => { /* ignore */ })
+      : null
+    await withAuthCookieLock(async () => {
+      if (expectedEpoch !== undefined && !isSessionEpochCurrent(expectedEpoch)) return
+      // Legacy body refresh when a pre-cookie session has one; the cookie
+      // carries it otherwise (backend reads both, issue #201).
+      const refresh = load<string>(REFRESH_KEY, '')
+      // Marked via authTransition() (skipAuthRefresh + timeout) so a 401 from
+      // /auth/logout never re-enters refresh and deadlocks on the cookie lock.
+      try { await api.post('/auth/logout', { refresh }, authTransition()) } catch { /* ignore */ }
+      clearTokens()
+      setUser(null)
+    })
+    if (incognitoCleanup) await incognitoCleanup
   }, [])
 
   const logout = useCallback(async () => {
-    // Purge server-side incognito rows while the access token is still valid
-    // (belt-and-suspenders with Logout's Optional claims path).
-    if (isIncognito()) {
-      try { await clearIncognitoData() } catch { /* ignore */ }
-    }
-    // Legacy body refresh when a pre-cookie session has one; the cookie
-    // carries it otherwise (backend reads both, issue #201).
-    const refresh = load<string>(REFRESH_KEY, '')
-    // Marks the call as lifecycle: the 401 interceptor must not react to a
-    // 401 from /auth/logout (the token is already dead in an expired session) — otherwise
-    // logout re-enters refresh and the loop returns. Best-effort by design.
-    try { await api.post('/auth/logout', { refresh }, sessionLifecycle()) } catch { /* ignore */ }
-    clearTokens()
-    setUser(null)
-  }, [])
+    await logoutIfEpoch()
+  }, [logoutIfEpoch])
 
   const refresh = useCallback(async () => { await refreshTokens() }, [])
 
@@ -200,10 +283,11 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     isAuthenticated: !enabled || user !== null,
     login,
     loginWithPasskey,
+    loginWithOAuth,
     completeOAuthLogin,
     logout,
     refresh,
-  }), [user, loading, enabled, login, loginWithPasskey, completeOAuthLogin, logout, refresh])
+  }), [user, loading, enabled, login, loginWithPasskey, loginWithOAuth, completeOAuthLogin, logout, refresh])
 
   return (
     <Ctx.Provider value={ctx}>
@@ -233,7 +317,7 @@ export function getRefreshToken(): string {
 // issues a new one), so if N parallel requests each refresh, the 2nd+ send an
 // already-consumed token → 401 → spurious logout. Sharing one in-flight promise
 // makes all callers await the same rotation.
-let refreshInFlight: Promise<void> | null = null
+let refreshInFlight: { generation: number; epoch: string; promise: Promise<void> } | null = null
 
 // RefreshError distinguishes WHY a refresh failed. authFailed=true means the
 // session is genuinely invalid (no refresh token, or the server returned
@@ -251,9 +335,14 @@ function refreshAuthFailed(e: unknown): boolean {
 }
 
 async function refreshTokens(): Promise<void> {
-  if (refreshInFlight) return refreshInFlight
-  refreshInFlight = doRefresh().finally(() => { refreshInFlight = null })
-  return refreshInFlight
+  const generation = getSWRSessionGeneration()
+  const epoch = getActiveTabEpoch()
+  if (refreshInFlight?.generation === generation && refreshInFlight.epoch === epoch) {
+    return refreshInFlight.promise
+  }
+  const promise = doRefresh(generation, epoch)
+  refreshInFlight = { generation, epoch, promise }
+  try { await promise } finally { if (refreshInFlight?.promise === promise) refreshInFlight = null }
 }
 
 // bootstrapMeAfterFailure is restore()'s own refresh fallback after /auth/me
@@ -263,46 +352,71 @@ async function refreshTokens(): Promise<void> {
 // skipped (5xx/transport — the deploy window) are bootstrapped here with the
 // retry/backoff ladder; on a real rejection the session is dropped.
 // Returns the restored user, or null when the session could not be recovered.
-async function bootstrapMeAfterFailure(meErr: unknown): Promise<AuthUser | null> {
+async function clearTokensIfEpoch(expectedEpoch: string): Promise<void> {
+  await withAuthCookieLock(async () => {
+    if (isSessionEpochCurrent(expectedEpoch)) clearTokens()
+  })
+}
+
+async function bootstrapMeAfterFailure(meErr: unknown, restoreEpoch: string): Promise<AuthUser | null> {
   if (!shouldBootstrapRefresh(meErr)) {
-    if (refreshAuthFailed(meErr)) clearTokens()
+    if (refreshAuthFailed(meErr)) await clearTokensIfEpoch(restoreEpoch)
     return null
   }
   try {
     await refreshTokens()
+    if (!isSessionEpochCurrent(restoreEpoch)) return null
     const { data } = await api.get<AuthUser>('/auth/me')
-    return data
+    return isSessionEpochCurrent(restoreEpoch) ? data : null
   } catch (e) {
     // Only drop the session on a genuine auth rejection. On a transient
     // failure (backend mid-deploy) keep the tokens so a retry/reload
     // recovers instead of forcing a re-login.
-    if (refreshAuthFailed(e)) clearTokens()
+    if (refreshAuthFailed(e)) await clearTokensIfEpoch(restoreEpoch)
     return null
   }
 }
 
-async function doRefresh(): Promise<void> {
-  // The refresh token lives in an httpOnly cookie now (issue #201) — the
-  // body carries only a LEGACY localStorage copy for sessions logged in
-  // before the migration; empty is normal, the backend falls back to the
-  // cookie. On success the legacy copy is dropped: the cookie now owns it.
-  const legacyRefresh = load<string>(REFRESH_KEY, '')
-  // Retry transient failures: the backend's rotation grace window makes a
-  // re-sent (possibly already-consumed) token reissue a fresh pair instead of
-  // revoking, so retrying across a deploy's restart window is safe.
-  for (let attempt = 0; attempt < REFRESH_MAX_ATTEMPTS; attempt++) {
-    try {
-      const { data } = await api.post<TokenBundle>('/auth/refresh', { refresh: legacyRefresh })
-      save(ACCESS_KEY, data.access)
-      if (legacyRefresh) remove(REFRESH_KEY)
-      return
-    } catch (e) {
-      if (isAuthRejection(httpStatusOf(e))) throw new RefreshError(true)
-      if (attempt === REFRESH_MAX_ATTEMPTS - 1) throw new RefreshError(false)
-      await new Promise((r) => setTimeout(r, refreshBackoffMs(attempt)))
-    }
+function assertRefreshSession(generation: number, epoch: string): void {
+  if (generation !== getSWRSessionGeneration() || !isSessionEpochCurrent(epoch)) {
+    throw new RefreshError(false)
   }
-  throw new RefreshError(false)
+}
+
+async function doRefresh(generation: number, epoch: string): Promise<void> {
+  const initialAccess = load<string>(ACCESS_KEY, '')
+  return withAuthCookieLock(async () => {
+    assertRefreshSession(generation, epoch)
+    // Another tab may have already rotated the access token for this same
+    // session epoch while we waited for the exclusive cookie lock.
+    const currentAccess = load<string>(ACCESS_KEY, '')
+    if (initialAccess && currentAccess && currentAccess !== initialAccess) {
+      return
+    }
+    // The refresh token lives in an httpOnly cookie now (issue #201) — the
+    // body carries only a LEGACY localStorage copy for sessions logged in
+    // before the migration; empty is normal, the backend falls back to the
+    // cookie. On success the legacy copy is dropped: the cookie now owns it.
+    const legacyRefresh = load<string>(REFRESH_KEY, '')
+    // Hold the exclusive cookie lock across all retry attempts + backoffs so
+    // an older attempt can never consume a newly created session's cookie.
+    for (let attempt = 0; attempt < REFRESH_MAX_ATTEMPTS; attempt++) {
+      assertRefreshSession(generation, epoch)
+      try {
+        const { data } = await api.post<TokenBundle>('/auth/refresh', { refresh: legacyRefresh }, authTransition())
+        assertRefreshSession(generation, epoch)
+        save(ACCESS_KEY, data.access)
+        if (legacyRefresh) remove(REFRESH_KEY)
+        return
+      } catch (e) {
+        assertRefreshSession(generation, epoch)
+        if (isAuthRejection(httpStatusOf(e))) throw new RefreshError(true)
+        if (attempt === REFRESH_MAX_ATTEMPTS - 1) throw new RefreshError(false)
+        await new Promise((r) => setTimeout(r, refreshBackoffMs(attempt)))
+      }
+    }
+    throw new RefreshError(false)
+  })
 }
 
 function clearTokens() {
@@ -319,6 +433,7 @@ function clearTokens() {
   // User-scoped UI state must not leak into the next session either.
   purgeUserScopedUiKeys()
   invalidateSWR()
+  advanceSessionEpoch()
 }
 
 // Sweep of user-scoped UI keys on logout (keep this list explicit and

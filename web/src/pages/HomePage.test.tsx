@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -94,6 +94,58 @@ describe('HomePage resilience', () => {
     rejectRetry(new Error('library unavailable'))
     await screen.findByText("Couldn't load Home")
     expect(screen.getByText('Previously playing')).toBeInTheDocument()
+  })
+
+  it('does not restore any hidden rail after the curtain closes', async () => {
+    let finishRecs!: (items: Awaited<ReturnType<typeof tmdbRecommendations>>) => void
+    let finishLibrary!: (items: Awaited<ReturnType<typeof libraryList>>) => void
+    let finishDownloads!: (items: Awaited<ReturnType<typeof downloadsListFiltered>>) => void
+    setRevealHidden(true)
+    vi.mocked(tmdbRecommendations).mockImplementationOnce(() => new Promise(resolve => { finishRecs = resolve })).mockResolvedValue([])
+    vi.mocked(libraryList).mockImplementationOnce(() => new Promise(resolve => { finishLibrary = resolve })).mockResolvedValue([])
+    vi.mocked(downloadsListFiltered).mockImplementationOnce(() => new Promise(resolve => { finishDownloads = resolve })).mockResolvedValue([])
+    renderHome()
+    await waitFor(() => expect(vi.mocked(tmdbRecommendations)).toHaveBeenCalledTimes(1))
+    act(() => setRevealHidden(false))
+    await waitFor(() => expect(vi.mocked(tmdbRecommendations)).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      finishRecs([{ tmdbId: 1, title: 'Secret recommendation', year: 2020, posterUrl: '', overview: '', voteAverage: 0, kind: 'movie', becauseOf: 'Hidden seed' }])
+      finishLibrary([{ id: 1, userId: 1, infoHash: 'hash', magnet: 'magnet:?xt=urn:btih:hash', name: 'Hidden library title', primaryFileIndex: 0, lastFileIndex: 0, totalSize: 100, resumeSeconds: 20, durationSeconds: 100, kind: 'video', lastPlayedAt: 'now', addedAt: 'now' }])
+      finishDownloads([{ id: 2, userId: 1, infoHash: 'hash', fileIndex: 0, filePath: 'x', fileSize: 100, name: 'Hidden download title', magnet: '', status: 'completed', bytesDownloaded: 100, progress: 1, createdAt: 'now' }])
+    })
+    for (const name of ['Secret recommendation', 'Hidden library title', 'Hidden download title', 'Hidden seed']) expect(screen.queryByText(name)).not.toBeInTheDocument()
+  })
+
+  it('does not apply a closed-curtain response after opening it', async () => {
+    let finish!: (items: Awaited<ReturnType<typeof libraryList>>) => void
+    vi.mocked(libraryList).mockImplementationOnce(() => new Promise(resolve => { finish = resolve })).mockResolvedValue([])
+    vi.mocked(downloadsListFiltered).mockResolvedValue([])
+    vi.mocked(tmdbRecommendations).mockResolvedValue([])
+    renderHome()
+    await waitFor(() => expect(vi.mocked(libraryList)).toHaveBeenCalledTimes(1))
+    act(() => setRevealHidden(true))
+    await waitFor(() => expect(vi.mocked(libraryList)).toHaveBeenCalledTimes(2))
+    await act(async () => finish([{ id: 1, userId: 1, infoHash: 'hash', magnet: '', name: 'Stale closed title', primaryFileIndex: 0, lastFileIndex: 0, totalSize: 1, resumeSeconds: 0, durationSeconds: 1, kind: 'video', lastPlayedAt: 'now', addedAt: 'now' }]))
+    expect(screen.queryByText('Stale closed title')).not.toBeInTheDocument()
+  })
+
+  it('does not show a dismissed card when Home mounts during the dismiss request', async () => {
+    const { api } = await import('../api/http')
+    const actual = await import('../api/tmdb')
+    let finish!: (value: unknown) => void
+    vi.spyOn(api, 'post').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    let persisted = false
+    const get = vi.spyOn(api, 'get').mockImplementation(async () => ({ data: persisted ? [] : [{ tmdbId: 8, title: 'Dismissed recommendation', kind: 'movie' }] }))
+    vi.mocked(tmdbRecommendations).mockImplementation(actual.tmdbRecommendations)
+    const dismiss = actual.tmdbDismissRecommendation('movie', 8)
+    renderHome()
+    await waitFor(() => expect(vi.mocked(tmdbRecommendations)).toHaveBeenCalledTimes(1))
+    expect(get).not.toHaveBeenCalled()
+    persisted = true
+    await act(async () => { finish({ status: 200, data: {} }); await dismiss })
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('Dismissed recommendation')).not.toBeInTheDocument()
+    vi.restoreAllMocks()
   })
 
   // THE stale-Continue-rail bug: the Continue Watching rail used to keep the

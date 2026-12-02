@@ -516,6 +516,7 @@ var edgeProxyPaths = []string{
 	"/stream/art/*path",
 	"/downloads", "/downloads/*path",
 	"/transfers", "/transfers/*path",
+	"/events",
 	"/promote/*path",
 	"/local/*path",
 }
