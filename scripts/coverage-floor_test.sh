@@ -12,6 +12,7 @@ trap 'rm -rf "$TMP"' EXIT
 failed=0
 passed=0
 skipped=0
+readonly SKIP_RC=77 # any rc the helper never returns
 
 run_case() {
 	local name=$1 rc=0
@@ -19,7 +20,7 @@ run_case() {
 	"$@" || rc=$?
 	case "$rc" in
 		0) passed=$((passed + 1)) ;;
-		77) skipped=$((skipped + 1)); printf 'SKIP: %s\n' "$name" ;;
+		"$SKIP_RC") skipped=$((skipped + 1)); printf 'SKIP: %s\n' "$name" ;;
 		*) printf 'FAIL: %s\n' "$name" >&2; failed=$((failed + 1)) ;;
 	esac
 }
@@ -76,7 +77,7 @@ run_case 'update refuses a drop within tolerance' case_check '1:78.4:1:78.5:78.5
 run_case 'update keeps the floor when equal' case_check '0:78.5:1:78.5:78.5:updated to 78.5%'
 run_case 'missing baseline fails clearly' case_check '2:78.5:0:missing::measured total'
 unreadable_baseline() {
-	[[ $(id -u) -ne 0 ]] || return 77
+	[[ $(id -u) -ne 0 ]] || return "$SKIP_RC"
 	local dir baseline out rc=0
 	dir="$(mktemp -d "${TMP}/unreadable.XXXXXX")"
 	baseline="${dir}/baseline.txt"
@@ -93,7 +94,7 @@ run_case 'update without ARTIFACT_DIR writes only the baseline' case_check '0:78
 run_case 'update skips the artifact copy when the dir is missing' case_check '0:78.6:1:78.5:78.6:artifact copy skipped:missing'
 
 unwritable_artifact_dir() {
-	[[ $(id -u) -ne 0 ]] || return 77
+	[[ $(id -u) -ne 0 ]] || return "$SKIP_RC"
 	local dir baseline out rc=0 artifact_dir
 	dir="$(mktemp -d "${TMP}/artifact-unwritable.XXXXXX")"
 	baseline="${dir}/baseline.txt"
@@ -103,12 +104,12 @@ unwritable_artifact_dir() {
 	chmod 555 "$artifact_dir"
 	out="$(ARTIFACT_DIR="$artifact_dir" bash -c 'source "$1"; coverage_floor_check 78.6 "$2" 1' _ "$HELPER" "$baseline" 2>&1)" || rc=$?
 	chmod 755 "$artifact_dir"
-	[[ $rc -eq 1 && "$out" == *'cannot write'* && "$out" != *updated* ]]
+	[[ $rc -eq 1 && "$out" == *'cannot write'* && "$out" == *'baseline '* && "$out" == *'was written'* && "$out" != *updated* ]]
 }
 run_case 'update fails clearly on an unwritable artifact dir' unwritable_artifact_dir
 
 unwritable_baseline() {
-	[[ $(id -u) -ne 0 ]] || return 77
+	[[ $(id -u) -ne 0 ]] || return "$SKIP_RC"
 	local dir baseline out rc=0
 	dir="$(mktemp -d "${TMP}/unwritable.XXXXXX")"
 	baseline="${dir}/baseline.txt"
@@ -145,7 +146,7 @@ strict_equal() {
 run_case 'equal passes under set -euo pipefail' strict_equal
 
 real_profile() {
-	if ! command -v go >/dev/null 2>&1; then return 77; fi
+	if ! command -v go >/dev/null 2>&1; then return "$SKIP_RC"; fi
 	local dir total out
 	dir="$(mktemp -d "${TMP}/covprobe.XXXXXX")"
 	out="$(timeout 120 bash -c '
@@ -153,7 +154,7 @@ real_profile() {
 		out="$(go mod init covprobe 2>&1)" || { printf "%s\\n" "$out" >&2; exit 1; }
 		printf "package covprobe\\nfunc Value() int { return 1 }\\n" >probe.go
 		printf "package covprobe\\nimport \\\"testing\\\"\\nfunc TestValue(t *testing.T) { if Value()!=1 { t.Fatal(\\\"bad\\\") } }\\n" >probe_test.go
-		out="$(env GOPROXY=off GOFLAGS= GOTOOLCHAIN=local go test -timeout 60s -coverprofile=coverage.out . 2>&1)" || { printf "%s\\n" "$out" >&2; exit 1; }
+		out="$(env GOPROXY=off GOFLAGS= GOWORK=off GOTOOLCHAIN=local go test -timeout 60s -coverprofile=coverage.out . 2>&1)" || { printf "%s\\n" "$out" >&2; exit 1; }
 	' _ "$dir" 2>&1)" || { printf '%s\n' "$out" >&2; return 1; }
 	total="$(cd "$dir" && bash -c 'source "$1"; coverage_total "$2"' _ "$HELPER" "$dir/coverage.out")"
 	if [[ -z "$total" ]]; then printf 'real profile produced no total\n' >&2; return 1; fi

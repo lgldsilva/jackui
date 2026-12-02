@@ -1,7 +1,10 @@
 coverage_total() {
 	local out rc=0
 	out="$(go tool cover -func="$1")" || rc=$?
-	if ((rc != 0)); then printf 'go tool cover failed for %s\n' "$1" >&2; return "${rc}"; fi
+	if ((rc != 0)); then
+		printf 'go tool cover failed for %s\n' "$1" >&2
+		return "${rc}"
+	fi
 	printf '%s\n' "$out" | LC_ALL=C awk '/^total:/ { gsub(/[%()]/, "", $3); print $3 }'
 }
 
@@ -20,14 +23,17 @@ coverage_floor_write() {
 
 coverage_floor_update() {
 	local total=$1 baseline_file=$2 baseline=$3 rounded artifact_file
-	if printf '%s %s\n' "$total" "$baseline" | LC_ALL=C awk '{ exit !($1 < $2 - 1e-9) }'; then printf 'refusing to lower the floor: %s%% < %s%% (force it by editing the file)\n' "$total" "$baseline" >&2; return 1; fi
+	if printf '%s %s\n' "$total" "$baseline" | LC_ALL=C awk '{ exit !($1 < $2 - 1e-9) }'; then
+		printf 'refusing to lower the floor: %s%% < %s%% (force it by editing the file)\n' "$total" "$baseline" >&2
+		return 1
+	fi
 	rounded="$(printf '%s\n' "$total" | LC_ALL=C awk '{ v = $1 * 10; printf "%.1f", int(v) / 10 }')"
 	[[ "$rounded" =~ ^[0-9]+\.[0-9]$ ]] || { printf 'cannot round total %s\n' "$total" >&2; return 1; }
 	coverage_floor_write "$rounded" "$baseline_file" "baseline $baseline_file" || return 1
 	if [[ -n "${ARTIFACT_DIR:-}" ]]; then
 		if [[ -d "$ARTIFACT_DIR" ]]; then
 			artifact_file="${ARTIFACT_DIR}/go-coverage-baseline.txt"
-			coverage_floor_write "$rounded" "$artifact_file" "$artifact_file" || return 1
+			coverage_floor_write "$rounded" "$artifact_file" "$artifact_file" || { printf 'baseline %s was written\n' "$baseline_file" >&2; return 1; }
 		else
 			printf 'ARTIFACT_DIR %s is not a directory — artifact copy skipped (baseline %s was written)\n' "$ARTIFACT_DIR" "$baseline_file" >&2
 		fi
