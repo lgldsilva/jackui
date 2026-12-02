@@ -47,10 +47,12 @@ func IsRotational(path string) bool {
 	if err := syscall.Stat(path, &st); err != nil {
 		return false
 	}
-	// st.Dev is uint64 on Linux (the only platform this project builds for):
-	// device numbers are inherently unsigned, so the value feeds straight into
-	// major/minor extraction with no sign handling or wrapping risk.
-	devMajor, devMinor := unix.Major(st.Dev), unix.Minor(st.Dev)
+	// st.Dev is uint64 on Linux, int32 on darwin; unix.Major/Minor take
+	// uint64. The conversion is an identity on Linux — device numbers are
+	// inherently unsigned, so there is no sign handling or wrapping risk —
+	// and off-Linux it only makes the package compile: the /sys Readlink
+	// below fails and this returns false, as the contract promises.
+	devMajor, devMinor := unix.Major(uint64(st.Dev)), unix.Minor(uint64(st.Dev))
 	// /sys/dev/block/MAJ:MIN symlinks to …/block/<disk>[/<part>].
 	link, err := os.Readlink(fmt.Sprintf("/sys/dev/block/%d:%d", devMajor, devMinor))
 	if err != nil {
