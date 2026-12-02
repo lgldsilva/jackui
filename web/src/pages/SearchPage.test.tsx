@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import SearchPage from './SearchPage'
@@ -20,12 +20,13 @@ vi.mock('../api/client', async () => {
 })
 
 // Capture the SSE search URL without a real EventSource (jsdom has none).
+let streamCallbacks: import('../lib/searchStream').SearchStreamCallbacks
 const openSearchStreamMock = vi.fn((_url: string) => ({ close: vi.fn() }))
 vi.mock('../lib/searchStream', async () => {
   const actual = await vi.importActual<typeof import('../lib/searchStream')>('../lib/searchStream')
   return {
     ...actual,
-    openSearchStream: (url: string) => openSearchStreamMock(url),
+    openSearchStream: (url: string, callbacks: import('../lib/searchStream').SearchStreamCallbacks) => { streamCallbacks = callbacks; return openSearchStreamMock(url) },
   }
 })
 
@@ -232,4 +233,22 @@ describe('SearchPage — dual-audio params on the search calls', () => {
     await userEvent.click(screen.getByRole('button', { name: /prefer dual/i }))
     expect(openSearchStreamMock).not.toHaveBeenCalled()
   })
+})
+
+
+it('observes a sentinel that appears after later search results arrive', async () => {
+  localStorage.clear()
+  const observe = vi.fn((_element: Element) => {})
+  const disconnect = vi.fn()
+  vi.stubGlobal('IntersectionObserver', class { observe = observe; disconnect = disconnect; unobserve = vi.fn() })
+  render(<MemoryRouter><SearchPage /></MemoryRouter>)
+  await userEvent.type(screen.getByPlaceholderText(/search torrents/i), 'example{Enter}')
+  const result = (n: number) => ({ title: `Film ${n}`, tracker: 'tracker', category: 'Movies', categoryId: 2000, size: 1000, seeders: 2, leechers: 1, age: '1h', infoHash: String(n).padStart(40, '0'), magnetUri: '', link: '', publishDate: '' })
+  act(() => { streamCallbacks.onResult(result(1)) })
+  expect(observe.mock.calls.some(([el]) => el.classList.contains('py-6'))).toBe(false)
+  act(() => { for (let n = 2; n <= 61; n++) streamCallbacks.onResult(result(n)) })
+  await waitFor(() => expect(observe.mock.calls.some(([el]) => el.classList.contains('py-6'))).toBe(true))
+  cleanup()
+  expect(disconnect).toHaveBeenCalled()
+  vi.unstubAllGlobals()
 })

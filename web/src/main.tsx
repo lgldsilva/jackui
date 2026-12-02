@@ -25,12 +25,14 @@ registerServiceWorker()
 // Last-resort feedback for rejections no handler caught (see the module doc).
 installUnhandledRejectionToast((msg) => notify(msg, 'error'))
 
-import './lib/i18n'
+import { i18nReady } from './lib/i18n'
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
-  </React.StrictMode>,
-)
+void i18nReady.finally(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </React.StrictMode>,
+  )
+})

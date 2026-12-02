@@ -204,3 +204,21 @@ func TestLocalFolderLockRoundtrip(t *testing.T) {
 		t.Errorf("unlocked empty folder not cleaned (removed=%d)", n)
 	}
 }
+
+func TestLocalRenameInvalidatesListing(t *testing.T) {
+	router, b, _, root := newRenameRouter(t)
+	if err := os.WriteFile(filepath.Join(root, "old.mkv"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := b.List("Meus downloads", ""); err != nil || len(entries) != 1 {
+		t.Fatalf("before: %v %v", entries, err)
+	}
+	w := postJSON(t, router, "/api/local/rename", gin.H{"mount": "Meus downloads", "path": "old.mkv", "newName": "new.mkv"})
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	entries, err := b.List("Meus downloads", "")
+	if err != nil || len(entries) != 1 || entries[0].Name != "new.mkv" {
+		t.Fatalf("after: %v %v", entries, err)
+	}
+}

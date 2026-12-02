@@ -32,6 +32,7 @@ vi.mock('../../api/client', () => ({
   fetchMediaToken: mocks.fetchMediaToken,
   transcodeCapabilities: mocks.transcodeCapabilities,
   pickTorrentSource: mocks.pickTorrentSource,
+  isLocalHash: (h: string) => h.startsWith('local-'),
 }))
 
 const HASH_A = 'a'.repeat(40)
@@ -174,4 +175,16 @@ describe('useStreamSession — progress poll staleness guard', () => {
 
     expect(deps.setInfo).toHaveBeenCalledWith(expect.objectContaining({ infoHash: HASH_A, progress: 0.6 }))
   })
+})
+
+it('stops progress polling when a torrent reaches completion', async () => {
+  mocks.streamInfo.mockReset().mockResolvedValue(torrent(HASH_A, 1))
+  const deps = makeDeps()
+  const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, info: torrent(HASH_A, 0.9) } })
+  await tick()
+  expect(mocks.streamInfo).toHaveBeenCalledTimes(1)
+  rerender({ ...deps, info: torrent(HASH_A, 1) })
+  await tick()
+  await tick()
+  expect(mocks.streamInfo).toHaveBeenCalledTimes(1)
 })

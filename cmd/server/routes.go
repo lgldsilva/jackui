@@ -146,6 +146,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	router.Use(metrics.HTTPMiddleware())
 
 	router.Use(corsMiddleware())
+	router.Use(middleware.Gzip())
 	if deps.cfg.IsEdge() {
 		deps.edgeRelay = mustEdgeRelay(deps.cfg.Node.PrimaryURL)
 		// Must precede route registration: gin only applies middleware to routes
@@ -401,6 +402,7 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	if deps.cfg.IsEdge() {
 		registerEdgeProxyRoutes(api, deps)
 	} else {
+		api.GET("/events", handlers.EventsStream(deps.eventHub))
 		api.GET("/transfers", handlers.TransfersList(deps.transferTracker))
 		api.DELETE("/transfers/:id", handlers.TransfersCancel(deps.transferTracker))
 		registerLocalRoutes(api, deps)
@@ -514,6 +516,7 @@ var edgeProxyPaths = []string{
 	"/stream/art/*path",
 	"/downloads", "/downloads/*path",
 	"/transfers", "/transfers/*path",
+	"/events",
 	"/promote/*path",
 	"/local/*path",
 }

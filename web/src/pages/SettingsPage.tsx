@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
@@ -17,19 +17,20 @@ import {
 } from '../api/client'
 import { useEnumQueryParam } from '../lib/useQueryState'
 import { useScrollRestoration } from '../lib/useScrollRestoration'
-import StreamCacheCard from '../components/StreamCacheCard'
-import StreamSettingsCard from '../components/StreamSettingsCard'
-import DownloadsQueueCard from '../components/DownloadsQueueCard'
-import ExternalMountsCard from '../components/ExternalMountsCard'
-import TranscodeCapabilitiesCard from '../components/TranscodeCapabilitiesCard'
-import ActiveTranscodesCard from '../components/ActiveTranscodesCard'
-import AIBenchmarkCard from '../components/AIBenchmarkCard'
 import ErrorBoundary from '../components/ErrorBoundary'
 import { Sheet } from '../components/Sheet'
-import AccountTab from './settings/AccountTab'
 import GeneralTab from './settings/GeneralTab'
 import { useAuth } from '../auth/AuthContext'
 import { errMessage } from '../lib/errMessage'
+
+const StreamCacheCard = lazy(() => import('../components/StreamCacheCard'))
+const StreamSettingsCard = lazy(() => import('../components/StreamSettingsCard'))
+const DownloadsQueueCard = lazy(() => import('../components/DownloadsQueueCard'))
+const ExternalMountsCard = lazy(() => import('../components/ExternalMountsCard'))
+const TranscodeCapabilitiesCard = lazy(() => import('../components/TranscodeCapabilitiesCard'))
+const ActiveTranscodesCard = lazy(() => import('../components/ActiveTranscodesCard'))
+const AIBenchmarkCard = lazy(() => import('../components/AIBenchmarkCard'))
+const AccountTab = lazy(() => import('./settings/AccountTab'))
 
 const DEFAULT_CLIENT: DownloadClientFull = {
   id: '', name: '', type: 'qbittorrent', url: '', username: '', password: '', default: false,
@@ -254,6 +255,7 @@ export default function SettingsPage() {
       </div>
 
       <main id="main-content" tabIndex={-1} className="max-w-5xl xl:max-w-6xl 2xl:max-w-[min(95vw,1600px)] mx-auto px-4 py-6 flex flex-col gap-6">
+        <Suspense fallback={<div className="flex justify-center py-8"><Loader2 className="w-6 h-6 animate-spin text-text-muted" /></div>}>
         {saveResult && (
           <div className={`flex items-center gap-2 rounded-xl p-3 text-sm ${
             saveResult === 'success'
@@ -393,6 +395,7 @@ export default function SettingsPage() {
         {activeTab === 'ia' && (
           <ErrorBoundary title={t('settings.error_ai_card')}><AIBenchmarkCard /></ErrorBoundary>
         )}
+        </Suspense>
       </main>
 
       {/* Client edit modal */}

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronLeft } from 'lucide-react'
 import { TorrentInfo, StreamProbe, isLocalHash } from '../../api/client'
@@ -9,6 +10,7 @@ import { VideoPlayerElement } from './VideoPlayerElement'
 import { FilePickerSidebar } from './FilePickerSidebar'
 import { PlaylistTracksSidebar } from './PlaylistTracksSidebar'
 import { PlayerControlsPanel } from './PlayerControlsPanel'
+import { type PlaybackProgressStore, createPlaybackProgressStore, usePlaybackProgressSnapshot } from './playbackProgressStore'
 import { SimpleAudioPlayer } from './SimpleAudioPlayer'
 import { SimpleAudioControls } from './SimpleAudioControls'
 import { AudioCoverArt } from './AudioCoverArt'
@@ -44,10 +46,11 @@ export function ActiveStreamView(props: Readonly<{
   mediaToken: string
   serverReady: boolean
   videoError: boolean
-  currentTime: number
-  duration: number
-  bufferedEnd: number
-  bufferedRanges: Array<[number, number]>
+  progressStore?: PlaybackProgressStore
+  currentTime?: number
+  duration?: number
+  bufferedEnd?: number
+  bufferedRanges?: Array<[number, number]>
   disableNativeAutoplay: boolean
   showResumePrompt: boolean
   resumePosition: number | null
@@ -113,7 +116,7 @@ export function ActiveStreamView(props: Readonly<{
     subs, videoUrls, downloads, trackOrder, aggregate, hoverThumb,
     info, selectedFile, playlist, minimized, sidebarOpen, audioMode,
     videoRef, audioRef, selectedFileRef, activeMediaRef,
-    mediaToken, serverReady, videoError, currentTime, duration, bufferedEnd, bufferedRanges,
+    mediaToken, serverReady, videoError, progressStore,
     disableNativeAutoplay, showResumePrompt, resumePosition, transcodeFallbackAttempted,
     probe, subEnabled, showMobileOpts, playbackSpeed,
     currentFile, currentEp, videoFiles, mediaFileIndices, mediaCursor,
@@ -128,6 +131,12 @@ export function ActiveStreamView(props: Readonly<{
     playFile, onToggleShuffle, onCycleRepeat, onPlaylistJump,
   } = props
   const { t } = useTranslation()
+  const [defaultProgressStore] = useState(createPlaybackProgressStore)
+  const snapshot = usePlaybackProgressSnapshot(progressStore ?? defaultProgressStore)
+  const { currentTime, duration, bufferedEnd, bufferedRanges } = progressStore ? snapshot : {
+    currentTime: props.currentTime ?? snapshot.currentTime, duration: props.duration ?? snapshot.duration,
+    bufferedEnd: props.bufferedEnd ?? snapshot.bufferedEnd, bufferedRanges: props.bufferedRanges ?? snapshot.bufferedRanges,
+  }
   const {
     subOpen, subResults, subLoading, subError, subActive, subOffset, autoSource,
     embeddedSub, customSubName, sidecars, sidecarIdx, subtitleLabel,

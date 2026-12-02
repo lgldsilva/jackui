@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Loader2, AlertCircle, Maximize2 } from 'lucide-react'
 import {
@@ -14,7 +14,6 @@ import { useScrollLock } from '../lib/useScrollLock'
 import { useSwipe } from '../lib/useSwipe'
 import { useIncognito } from '../lib/incognito'
 import { useAuth } from '../auth/AuthContext'
-import FilePreviewModal from './FilePreviewModal'
 import { detectViewerKind } from './viewer/viewerKind'
 import { previewRawURL } from '../api/preview'
 import { useHoverThumb } from './FileThumbHover'
@@ -22,12 +21,15 @@ import { parseEpisodeTag, type FileType } from './player/playerFormat'
 import { useSubtitles } from './player/useSubtitles'
 import { computeMediaUrls } from './player/mediaUrls'
 import { seamlessAudioAvailable } from './player/hlsAudioTracks'
-import DownloadModal from './DownloadModal'
 import { useToast } from './Toast'
+
+const FilePreviewModal = lazy(() => import('./FilePreviewModal'))
+const DownloadModal = lazy(() => import('./DownloadModal'))
 import type { PlayerModalProps } from './player/playerTypes'
 import { minimizedOrFullClass, shellProps, renderPlayerHeader } from './player/PlayerHeader'
 import { renderTorrentInfoModal } from './player/TorrentInfoSheet'
 import { renderPlaylistBar } from './player/PlaylistBar'
+import { createPlaybackProgressStore } from './player/playbackProgressStore'
 import { VideoErrorOverlay } from './player/VideoErrorOverlay'
 import { ActiveStreamView } from './player/ActiveStreamView'
 import { usePlayerDownloads } from './player/usePlayerDownloads'
@@ -196,12 +198,14 @@ export default function PlayerModal({
   const watchedRef = useRef(0)            // accumulated playback time (seconds)
   const lastTickRef = useRef<number>(0)   // last currentTime sample (for delta)
   const AUTO_FAV_THRESHOLD = 5 * 60       // 5 minutes
-  // Playback state
-  const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(0)
-  const [bufferedEnd, setBufferedEnd] = useState(0)
-  // All buffered TimeRanges as [start, end] pairs (seconds).
-  const [bufferedRanges, setBufferedRanges] = useState<Array<[number, number]>>([])
+  // Playback state isolated in an external store so ~4 Hz timeupdate ticks
+  // never re-render PlayerModal, PlayerHeader, or FilePickerSidebar.
+  const [progressStore] = useState(createPlaybackProgressStore)
+  const setCurrentTime = progressStore.setCurrentTime
+  const setDuration = progressStore.setDuration
+  const setBufferedEnd = progressStore.setBufferedEnd
+  const setBufferedRanges = progressStore.setBufferedRanges
+  const getBufferedEnd = () => progressStore.getSnapshot().bufferedEnd
   const videoRef = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   // Swipe down on the header bar minimizes the player to its PiP card.
@@ -356,7 +360,7 @@ export default function PlayerModal({
   // chain, Safari silent-failure backstop). Called AFTER computeMediaUrls so it
   // sees the resolved streamURL/isTranscoded.
   const { videoDiagnostic, handleVideoError } = useVideoFallback({
-    videoRef, info, probe, selectedFile, audioMode, bufferedEnd, streamURL, isTranscoded,
+    videoRef, info, probe, selectedFile, audioMode, getBufferedEnd, streamURL, isTranscoded,
     transcodeAudio, forceH264, burnSubTrack, transcodeFallbackAttempted, videoError,
     burnRoutingActive: burnSubFileId !== null, setBurnFailed, caps,
     audioAutoRef, bufferRetryRef,
@@ -495,10 +499,7 @@ export default function PlayerModal({
               mediaToken={mediaToken}
               serverReady={serverReady}
               videoError={videoError}
-              currentTime={currentTime}
-              duration={duration}
-              bufferedEnd={bufferedEnd}
-              bufferedRanges={bufferedRanges}
+              progressStore={progressStore}
               disableNativeAutoplay={disableNativeAutoplay}
               showResumePrompt={showResumePrompt}
               resumePosition={resumePosition}
@@ -580,15 +581,17 @@ export default function PlayerModal({
         const imageFiles = info.files.filter(f => detectViewerKind(f.path) === 'image')
         const imageStart = Math.max(0, imageFiles.findIndex(f => f.index === previewFileIdx))
         return (
-          <FilePreviewModal
-            infoHash={info.infoHash}
-            fileIdx={previewFileIdx}
-            filePath={info.files[previewFileIdx].path}
-            fileSize={info.files[previewFileIdx].size}
-            imageItems={imageFiles.map(f => ({ label: f.path, url: previewRawURL(info.infoHash, f.index) }))}
-            imageStart={imageStart}
-            onClose={() => setPreviewFileIdx(null)}
-          />
+          <Suspense fallback={null}>
+            <FilePreviewModal
+              infoHash={info.infoHash}
+              fileIdx={previewFileIdx}
+              filePath={info.files[previewFileIdx].path}
+              fileSize={info.files[previewFileIdx].size}
+              imageItems={imageFiles.map(f => ({ label: f.path, url: previewRawURL(info.infoHash, f.index) }))}
+              imageStart={imageStart}
+              onClose={() => setPreviewFileIdx(null)}
+            />
+          </Suspense>
         )
       })()}
       {/* Nested download modal (📁↓ per file / "cache on server"). The
@@ -599,12 +602,14 @@ export default function PlayerModal({
           onKeyDown={e => e.stopPropagation()}
           role="presentation"
         >
-          <DownloadModal
-            result={playerDownload.result}
-            initialFileIndices={playerDownload.indices}
-            nested
-            onClose={() => setPlayerDownload(null)}
-          />
+          <Suspense fallback={null}>
+            <DownloadModal
+              result={playerDownload.result}
+              initialFileIndices={playerDownload.indices}
+              nested
+              onClose={() => setPlayerDownload(null)}
+            />
+          </Suspense>
         </div>
       )}
       {hoverThumb.popover}

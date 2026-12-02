@@ -238,3 +238,22 @@ func TestDeleteDuplicates_FailedLinkLookup_KeepsFile(t *testing.T) {
 		t.Fatalf("file was deleted despite a failed link lookup: %v", err)
 	}
 }
+
+func TestDeleteDuplicatesInvalidatesListing(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "dup.txt")
+	if err := os.WriteFile(file, []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	b := lb.NewBrowser([]config.ExternalMount{{Name: "Downloads", Path: root}})
+	if entries, err := b.List("Downloads", ""); err != nil || len(entries) != 1 {
+		t.Fatalf("before: %v %v", entries, err)
+	}
+	n, errs := deleteDuplicates(context.Background(), b, nil, nil, "Downloads", root, []string{"dup.txt"})
+	if n != 1 || len(errs) != 0 {
+		t.Fatalf("delete: %d %v", n, errs)
+	}
+	if entries, err := b.List("Downloads", ""); err != nil || len(entries) != 0 {
+		t.Fatalf("after: %v %v", entries, err)
+	}
+}

@@ -43,8 +43,9 @@ const (
 // Per-user result cache: each build fans out up to recMaxSeeds TMDB calls, so we
 // memoize the assembled list briefly instead of redoing it on every page open.
 var (
-	recCacheMu sync.Mutex
-	recCache   = map[int]recCacheEntry{}
+	recCacheMu    sync.Mutex
+	recCache      = map[int]recCacheEntry{}
+	recCacheEpoch uint64
 )
 
 type recCacheEntry struct {
@@ -66,8 +67,18 @@ func recCacheGet(userID int, reveal bool, now time.Time) ([]recItem, bool) {
 	return e.items, true
 }
 
-func recCachePut(userID int, reveal bool, items []recItem, now time.Time) {
+func recCacheGeneration() uint64 {
 	recCacheMu.Lock()
+	defer recCacheMu.Unlock()
+	return recCacheEpoch
+}
+
+func recCachePutIfCurrent(userID int, reveal bool, items []recItem, now time.Time, generation uint64) {
+	recCacheMu.Lock()
+	defer recCacheMu.Unlock()
+	if generation != recCacheEpoch {
+		return
+	}
 	// Drop expired entries on write so the map can't grow unbounded across users
 	// (cheap: len is bounded by the user base, swept only on cache-miss writes).
 	for uid, e := range recCache {
@@ -76,7 +87,6 @@ func recCachePut(userID int, reveal bool, items []recItem, now time.Time) {
 		}
 	}
 	recCache[userID] = recCacheEntry{at: now, reveal: reveal, items: items}
-	recCacheMu.Unlock()
 }
 
 // recCacheInvalidate drops the user's memoized result so the next GET rebuilds
@@ -85,6 +95,7 @@ func recCachePut(userID int, reveal bool, items []recItem, now time.Time) {
 func recCacheInvalidate(userID int) {
 	recCacheMu.Lock()
 	delete(recCache, userID)
+	recCacheEpoch++
 	recCacheMu.Unlock()
 }
 
@@ -116,6 +127,7 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 		reveal := middleware.IsRevealHidden(ctx)
 
 		now := time.Now()
+		generation := recCacheGeneration()
 		if cached, ok := recCacheGet(userID, reveal, now); ok {
 			ctx.JSON(http.StatusOK, cached)
 			return
@@ -149,7 +161,7 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 			httpshared.RespondErrorMessage(ctx, http.StatusServiceUnavailable, ErrTMDBDisabled)
 			return
 		}
-		recCachePut(userID, reveal, out, now)
+		recCachePutIfCurrent(userID, reveal, out, now, generation)
 		ctx.JSON(http.StatusOK, out)
 	}
 }

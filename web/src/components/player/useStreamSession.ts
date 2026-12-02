@@ -12,10 +12,16 @@ import {
   subtitlesEnabled,
   fetchMediaToken,
   transcodeCapabilities,
+  isLocalHash,
 } from '../../api/client'
 import { clientLog } from '../../lib/diag'
+import { useVisiblePolling } from '../../lib/useVisiblePolling'
 import { chooseInitialFile } from './playerEffects'
 import type { TFn } from './playerTypes'
+
+// Server ffmpeg/GPU capabilities are static for the process lifetime — cache
+// once per browser session so re-opening the player doesn't re-fetch them.
+let cachedTranscodeCaps: TranscodeCapabilities | null | undefined
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 
@@ -58,7 +64,6 @@ export function useStreamSession(deps: {
   // switch (see the [result] effect) and suppresses the start overlay.
   const everReadyRef = useRef(false)
   const prevAudioModeRef = useRef(audioMode)
-  const pollRef = useRef<ReturnType<typeof globalThis.setInterval> | null>(null)
   // Staleness guard for the progress poll (mirrors DownloadsPage's loadSeqRef):
   // the hash the current poll belongs to. An in-flight streamInfo tick from the
   // PREVIOUS track resolves after the switch — without the guard it would stomp
@@ -137,9 +142,15 @@ export function useStreamSession(deps: {
 
     // Check whether subtitles backend is configured
     subtitlesEnabled().then(v => { if (!cancelled) setSubEnabled(v) }).catch(() => { if (!cancelled) setSubEnabled(false) })
-    // Cache transcode capabilities once per modal — used by HEVC auto-fallback decision.
+    // Cache transcode capabilities once per browser session — used by HEVC auto-fallback decision.
     if (!caps) {
-      transcodeCapabilities().then(c => { if (!cancelled) setCaps(c) }).catch(() => { if (!cancelled) setCaps(null) })
+      if (cachedTranscodeCaps !== undefined) {
+        setCaps(cachedTranscodeCaps)
+      } else {
+        transcodeCapabilities()
+          .then(c => { cachedTranscodeCaps = c; if (!cancelled) setCaps(c) })
+          .catch(() => { if (!cancelled) setCaps(null) })
+      }
     }
 
     return () => { cancelled = true }
@@ -175,30 +186,23 @@ export function useStreamSession(deps: {
     if (info && selectedFile >= 0) everReadyRef.current = true
   }, [info, selectedFile])
 
-  // Poll progress every 2s while modal is open
+  // Poll progress every 2s while modal is open for active (incomplete) torrents.
+  // Local files and already-complete torrents never change download progress.
+  const activeHash = info?.infoHash ?? ''
+  const shouldPollInfo = !!activeHash && !isLocalHash(activeHash) && (info?.progress ?? 0) < 1
   useEffect(() => {
-    if (!info?.infoHash) return
-    const hash = info.infoHash
-    pollHashRef.current = hash
-    const tick = () => {
-      // Skip while the tab is hidden (background audio is the common case): each
-      // streamInfo rebuilds the torrent's buildInfo (dozens of BytesCompleted
-      // on a multi-file pack). Resumes updating on its own when the tab regains focus.
-      if (document.hidden) return
-      streamInfo(hash)
-        .then(latest => {
-          // Stale tick: this poll was started for a hash that is no longer the
-          // current one (track/playlist switch happened mid-flight) — drop it.
-          if (pollHashRef.current !== hash) return
-          setInfo(latest)
-        })
-        .catch(() => {})
-    }
-    pollRef.current = globalThis.setInterval(tick, 2000)
-    return () => {
-      if (pollRef.current) globalThis.clearInterval(pollRef.current)
-    }
-  }, [info?.infoHash])
+    pollHashRef.current = activeHash
+  }, [activeHash])
+  useVisiblePolling(() => {
+    if (!activeHash) return
+    const hash = activeHash
+    return streamInfo(hash)
+      .then(latest => {
+        if (pollHashRef.current !== hash) return
+        setInfo(latest)
+      })
+      .catch(() => {})
+  }, 2000, shouldPollInfo)
 
   // Viewer lease: hold a lease on the active torrent while it's open and release
   // it when the hash changes (playlist/autoplay reuses this instance) or on

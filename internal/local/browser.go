@@ -39,12 +39,31 @@ type Mount struct {
 }
 
 type Browser struct {
-	mu     sync.RWMutex
-	mounts []config.ExternalMount
+	mu        sync.RWMutex
+	mounts    []config.ExternalMount
+	listCache *dirListCache
 }
 
 func NewBrowser(mounts []config.ExternalMount) *Browser {
-	return &Browser{mounts: mounts}
+	return &Browser{
+		mounts:    mounts,
+		listCache: newDirListCache(listCacheTTL, listCacheMaxEntries),
+	}
+}
+
+// InvalidatePath drops cached directory listings for abs, its parent, and any
+// cached descendants. Safe to call on a Browser with a nil cache.
+func (b *Browser) InvalidatePath(abs string) {
+	if b != nil && b.listCache != nil && abs != "" {
+		b.listCache.invalidatePath(abs)
+	}
+}
+
+// InvalidateAll drops all cached directory listings.
+func (b *Browser) InvalidateAll() {
+	if b != nil && b.listCache != nil {
+		b.listCache.clear()
+	}
 }
 
 // snapshot returns the current mount slice under a read lock. SetMounts replaces
@@ -62,6 +81,7 @@ func (b *Browser) SetMounts(mounts []config.ExternalMount) {
 	b.mu.Lock()
 	b.mounts = mounts
 	b.mu.Unlock()
+	b.InvalidateAll()
 }
 
 // Config returns a copy of the raw mount config (admin-only; includes AllowedUsers).

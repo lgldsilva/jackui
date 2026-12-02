@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { FileVideo, ChevronRight, ChevronDown, List, FolderTree } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo } from '../../api/client'
@@ -39,7 +39,7 @@ type FileView = 'list' | 'tree'
 // collapsible folder TREE (season packs / discographies / huge torrents). The
 // tree auto-expands to reveal the currently selected file when opened. Both
 // views share the same file-row visual (FileRow), filters and type counts.
-export function FilePickerSidebar({
+export const FilePickerSidebar = memo(function FilePickerSidebar({
   info,
   videoFiles,
   selectedFile,
@@ -64,18 +64,24 @@ export function FilePickerSidebar({
   // Default: remember the last choice; first time = Lista (don't surprise
   // existing users). Tree is opt-in even when the torrent has subfolders.
   const [view, setView] = usePersistedState<FileView>('player.fileView', 'list')
-  const treeable = hasSubdirs(info.files)
+  const treeable = useMemo(() => hasSubdirs(info.files), [info.files])
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const filterLower = fileFilter.trim().toLowerCase()
-  const typeCounts = { video: 0, audio: 0, other: 0 }
-  for (const f of info.files) typeCounts[fileType(f)]++
+  const typeCounts = useMemo(() => {
+    const counts = { video: 0, audio: 0, other: 0 }
+    for (const f of info.files) counts[fileType(f)]++
+    return counts
+  }, [info.files])
   // Shared with useMediaQueue (PlayerModal) — the prev/next buttons follow
   // exactly this display order.
-  const filteredFiles = filterAndSortFiles(info.files, {
-    filter: fileFilter, typeFilter: fileTypeFilter,
-    sortBySize: fileSortBySize, sizeDesc: fileSizeDesc,
-  })
+  const filteredFiles = useMemo(
+    () => filterAndSortFiles(info.files, {
+      filter: fileFilter, typeFilter: fileTypeFilter,
+      sortBySize: fileSortBySize, sizeDesc: fileSizeDesc,
+    }),
+    [info.files, fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc],
+  )
   // Renders in batches (reveals more on scroll/click) — it used to cut at 100 and
   // hide the rest behind the filter. Resets the batch when torrent/filter/order changes.
   const reveal = useIncrementalReveal(
@@ -278,4 +284,4 @@ export function FilePickerSidebar({
       )}
     </aside>
   )
-}
+})

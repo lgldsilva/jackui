@@ -87,6 +87,8 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 			return
 		}
 		relinkMovedTorrents(dls, s, srcAbs, dstAbs)
+		b.InvalidatePath(srcAbs)
+		b.InvalidatePath(dstAbs)
 		job.Done()
 	})
 	c.JSON(http.StatusAccepted, gin.H{"moved": moved, "jobId": job.ID(), "async": true})
@@ -230,6 +232,8 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "renomear: "+err.Error())
 			return
 		}
+		b.InvalidatePath(srcAbs)
+		b.InvalidatePath(dstAbs)
 		relinked := relinkMovedTorrents(dls, s, srcAbs, dstAbs)
 		c.JSON(http.StatusOK, gin.H{"renamed": filepath.Base(dstAbs), "relinked": relinked})
 	}

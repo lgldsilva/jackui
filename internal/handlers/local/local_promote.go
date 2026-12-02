@@ -196,6 +196,8 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 		_ = os.Remove(filepath.Dir(dst))
 		return gin.H{"path": scopedRel, httpshared.ErrorField: "move file: " + err.Error()}
 	}
+	b.InvalidatePath(src)
+	b.InvalidatePath(dst)
 	relinkMovedTorrents(deps.dls, deps.s, src, dst)
 	return nil
 }

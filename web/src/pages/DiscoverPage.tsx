@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, useCallback } from 'react'
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { Flame, Search, Star, Film, Tv, X, TrendingUp, TrendingDown, Sparkles, Wand2, Clapperboard, ChevronDown } from 'lucide-react'
 import NavHeader from '../components/NavHeader'
 import TrailerModal from '../components/TrailerModal'
 import { tmdbTrending, tmdbGenres, tmdbRecommendations, tmdbDismissRecommendation, tmdbVideos, TmdbMatch, TmdbGenre, TmdbRecommendation } from '../api/client'
-import { groupRecommendations, removeRec, RecGroup } from '../lib/recsGroup'
+import { groupRecommendations, recIdentity, removeRec, RecGroup } from '../lib/recsGroup'
 import { dedupeMatches } from '../lib/dedupeMatches'
 import { usePersistedState } from '../lib/storage'
 import { useQueryParam, useEnumQueryParam } from '../lib/useQueryState'
@@ -13,8 +13,11 @@ import { useScrollRestoration } from '../lib/useScrollRestoration'
 import { useLatestRequest } from '../lib/useLatestRequest'
 import { newTabProps, searchHref } from '../lib/cardNav'
 import { useMediaMode } from '../lib/mediaMode'
+import { isRevealHidden, useRevealHidden } from '../lib/reveal'
 import { MusicDiscoverView } from '../components/MusicDiscoverView'
 import { AsyncState } from '../components/AsyncState'
+import { notifyError } from '../components/Toast'
+import { getSWRSessionGeneration } from '../lib/swrCache'
 
 // searchQuery builds the seed string a poster click uses (and the href a new tab
 // opens). Torrent releases are named by the ORIGINAL title, not the pt-BR one —
@@ -209,6 +212,8 @@ export default function DiscoverPage() {
   const setGenre = (n: number) => setGenreStr(n ? String(n) : '')
   const [genres, setGenres] = useState<TmdbGenre[]>([])
   const [recs, setRecs] = useState<TmdbRecommendation[]>([])
+  const dismissed = useRef(new Set<string>())
+  const [revealHidden] = useRevealHidden()
   const [trailer, setTrailer] = useState<{ videoKey: string; title: string } | null>(null)
   const [noTrailer, setNoTrailer] = useState<Set<string>>(new Set())
   // Collapsed topic keys, persisted as an array (usePersistedState JSON-serializes,
@@ -237,8 +242,26 @@ export default function DiscoverPage() {
   // its last item goes — recGroups is re-derived from `recs`) and persists the
   // "never again" on the server so a rebuild won't bring it back.
   const dismissRec = (r: TmdbRecommendation) => {
+    const key = recIdentity(r.kind, r.tmdbId)
+    const session = getSWRSessionGeneration()
+    const reveal = isRevealHidden()
+    dismissed.current.add(key)
     setRecs(prev => removeRec(prev, r.kind, r.tmdbId))
-    void tmdbDismissRecommendation(r.kind, r.tmdbId)
+    void tmdbDismissRecommendation(r.kind, r.tmdbId).catch(err => {
+      if (session !== getSWRSessionGeneration()) return
+      dismissed.current.delete(key)
+      if (isRevealHidden() === reveal) {
+        setRecs(prev => prev.some(item => recIdentity(item.kind, item.tmdbId) === key) ? prev : [...prev, r])
+      } else {
+        const currentReveal = isRevealHidden()
+        void tmdbRecommendations().then(list => {
+          if (session === getSWRSessionGeneration() && isRevealHidden() === currentReveal) {
+            setRecs(dedupeMatches(list).filter(item => !dismissed.current.has(recIdentity(item.kind, item.tmdbId))))
+          }
+        })
+      }
+      notifyError(err)
+    })
   }
 
   // openTrailer probes the title's videos on demand (session-cached in the API
@@ -257,13 +280,16 @@ export default function DiscoverPage() {
     tmdbGenres().then(setGenres).catch(() => setGenres([]))
   }, [])
 
-  // Personalized recommendations from the watched library (loaded once, best-
-  // effort). Empty → the section just doesn't render.
+  // Refresh personalized recommendations whenever the hidden curtain changes.
   useEffect(() => {
-    // Dedupe by (kind, tmdbId) so no two cards share a React key even if the
-    // server (or a response cached before the dedupe fix) returns a repeat.
-    tmdbRecommendations().then(l => setRecs(dedupeMatches(l))).catch(() => setRecs([]))
-  }, [])
+    let cancelled = false
+    const reveal = isRevealHidden()
+    setRecs([])
+    tmdbRecommendations()
+      .then(list => { if (!cancelled && isRevealHidden() === reveal) setRecs(dedupeMatches(list).filter(item => !dismissed.current.has(recIdentity(item.kind, item.tmdbId)))) })
+      .catch(() => { if (!cancelled && isRevealHidden() === reveal) setRecs([]) })
+    return () => { cancelled = true }
+  }, [revealHidden])
 
   // A slow response for a previous year/genre must not replace the current one.
   const trendingReq = useLatestRequest()

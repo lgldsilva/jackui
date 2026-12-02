@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setRevealHidden } from '../lib/reveal'
-import { withToken } from './http'
+import { api, withToken } from './http'
 
 describe('withToken media credentials', () => {
   beforeEach(() => {
@@ -27,4 +27,17 @@ describe('withToken media credentials', () => {
   it('removes stale revealHidden after the curtain closes', () => {
     expect(withToken('/api/local/file?mount=M&revealHidden=1&path=p')).toBe('/api/local/file?mount=M&path=p')
   })
+})
+
+
+it('preserves a captured closed-curtain header if reveal changes before dispatch', async () => {
+  setRevealHidden(false)
+  const adapter = vi.fn(async (config: import('axios').InternalAxiosRequestConfig) => ({
+    data: [], status: 200, statusText: 'OK', headers: {}, config,
+  }))
+  const request = api.get('/recommendations', { headers: { 'X-JackUI-Reveal-Hidden': '0' }, adapter })
+  setRevealHidden(true)
+  await request
+  expect(adapter.mock.calls[0][0].headers.get('X-JackUI-Reveal-Hidden')).toBe('0')
+  setRevealHidden(false)
 })

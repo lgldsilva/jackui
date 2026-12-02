@@ -3,6 +3,12 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { TransfersProvider, useTransfers } from './transfers'
 
+const sse = vi.hoisted(() => ({ connected: false, callback: null as null | (() => void) }))
+vi.mock('./eventStream', () => ({
+  isServerEventsConnected: () => sse.connected,
+  subscribeServerEvent: (_name: string, cb: () => void) => { sse.callback = cb; return () => { sse.callback = null } },
+}))
+
 const list = vi.fn()
 vi.mock('../api/transfers', () => ({
   transfersList: () => list(),
@@ -21,6 +27,8 @@ let pending: Array<(v: unknown[]) => void> = []
 beforeEach(() => {
   vi.useFakeTimers()
   pending = []
+  sse.connected = false
+  sse.callback = null
   list.mockImplementation(() => new Promise((r) => pending.push(r)))
 })
 afterEach(() => {
@@ -103,4 +111,33 @@ describe('TransfersProvider polling', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     expect(list).toHaveBeenCalledTimes(2) // backed off to idle and retried
   })
+})
+
+
+it('uses the idle SSE interval and refreshes immediately on an event', async () => {
+  sse.connected = true
+  renderHook(() => useTransfers(), { wrapper })
+  await act(async () => { pending.splice(0).forEach(r => r([])) })
+  list.mockClear()
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(list).not.toHaveBeenCalled()
+  act(() => { sse.callback?.() })
+  expect(list).toHaveBeenCalledTimes(1)
+  await act(async () => { pending.splice(0).forEach(r => r([])) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+  expect(list).toHaveBeenCalledTimes(2)
+})
+
+it('preserves identical snapshots and publishes changed progress', async () => {
+  const { result } = renderHook(() => useTransfers(), { wrapper })
+  const job = { id: 'a', status: 'done', bytesDone: 1, bytesTotal: 2, filesDone: 0, ratePerSec: 0, error: '' }
+  await act(async () => { pending.splice(0).forEach(r => r([job])) })
+  const previous = result.current.transfers
+  act(() => result.current.bump())
+  await act(async () => { pending.splice(0).forEach(r => r([{ ...job }])) })
+  expect(result.current.transfers).toBe(previous)
+  act(() => result.current.bump())
+  await act(async () => { pending.splice(0).forEach(r => r([{ ...job, bytesDone: 2 }])) })
+  expect(result.current.transfers).not.toBe(previous)
+  expect(result.current.transfers[0].bytesDone).toBe(2)
 })

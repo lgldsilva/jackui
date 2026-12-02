@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
 
 // Listing budgets for the nested ".part" scan. A finished library holds no
@@ -24,11 +25,25 @@ type dirReader func(string) ([]os.DirEntry, error)
 type listScan struct {
 	ctx     context.Context
 	readDir dirReader
-	budget  int // nested directory reads left for the whole listing
+	budget  atomic.Int32 // nested directory reads left for the whole listing
 }
 
 func newListScan(ctx context.Context, readDir dirReader) *listScan {
-	return &listScan{ctx: ctx, readDir: readDir, budget: partScanDirsPerListing}
+	s := &listScan{ctx: ctx, readDir: readDir}
+	s.budget.Store(partScanDirsPerListing)
+	return s
+}
+
+func (s *listScan) takeBudget() bool {
+	for {
+		cur := s.budget.Load()
+		if cur <= 0 {
+			return false
+		}
+		if s.budget.CompareAndSwap(cur, cur-1) {
+			return true
+		}
+	}
 }
 
 // inspectDir returns the number of non-hidden entries directly inside dirAbs and
@@ -50,11 +65,10 @@ func (s *listScan) inspectDir(dirAbs string) (children int, incomplete bool) {
 // budget or the request is cancelled. Unreadable directories are skipped.
 func (s *listScan) nestedHasPart(queue []string) bool {
 	left := partScanDirsPerEntry
-	for len(queue) > 0 && left > 0 && s.budget > 0 && s.ctx.Err() == nil {
+	for len(queue) > 0 && left > 0 && s.ctx.Err() == nil && s.takeBudget() {
 		dir := queue[0]
 		queue = queue[1:]
 		left--
-		s.budget--
 		des, err := s.readDir(dir)
 		if err != nil {
 			continue

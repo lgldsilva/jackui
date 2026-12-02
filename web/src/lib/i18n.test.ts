@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest'
 import i18n from './i18n'
 
 describe('i18n runtime (i18next 27 / react-i18next 18)', () => {
-  it('loads both locales', async () => {
+  it('lazy-loads each locale on demand', async () => {
     await i18n.changeLanguage('pt-BR')
     expect(i18n.hasResourceBundle('pt-BR', 'translation')).toBe(true)
+    await i18n.changeLanguage('en-US')
     expect(i18n.hasResourceBundle('en-US', 'translation')).toBe(true)
   })
 

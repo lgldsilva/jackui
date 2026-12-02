@@ -1,12 +1,13 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { SearchX, X, Filter } from 'lucide-react'
 import SearchBar from '../components/SearchBar'
 import ResultCard, { refreshFavoritesCache } from '../components/ResultCard'
-import DownloadModal from '../components/DownloadModal'
 import { usePlayer } from '../components/PlayerProvider'
-import PlaylistPickerModal from '../components/PlaylistPickerModal'
-import TorrentContentsModal from '../components/TorrentContentsModal'
+
+const DownloadModal = lazy(() => import('../components/DownloadModal'))
+const PlaylistPickerModal = lazy(() => import('../components/PlaylistPickerModal'))
+const TorrentContentsModal = lazy(() => import('../components/TorrentContentsModal'))
 import { useScrollRestoration } from '../lib/useScrollRestoration'
 import NavHeader from '../components/NavHeader'
 import { Sheet } from '../components/Sheet'
@@ -21,7 +22,6 @@ import { useMediaMode } from '../lib/mediaMode'
 import { MusicSearchFilterToggle } from '../components/MusicSearchFilterToggle'
 import { DualAudioToggles, type DualAudioPrefKey } from '../components/search/DualAudioToggles'
 import { useSwipe } from '../lib/useSwipe'
-import { uid } from '../lib/uid'
 import { useTranslation, Trans } from 'react-i18next'
 
 import { hydrateTabs, persistTabs, newTab, nextTabId, FILTER_DEFAULTS_KEY, type FilterDefaults, type TabState } from '../lib/searchTabs'
@@ -78,7 +78,7 @@ export default function SearchPage() {
   // off is allowed, so the two toggles are independent.
   const [preferDual, setPreferDual] = usePersistedState<boolean>('search.preferDual', false)
   const [dualOnly, setDualOnly] = usePersistedState<boolean>('search.dualOnly', false)
-  const sentinelRef = useRef<HTMLDivElement>(null)
+  const [sentinelEl, setSentinelEl] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     getIndexers().then(setIndexers).catch(() => {})
@@ -119,15 +119,15 @@ export default function SearchPage() {
   useEffect(() => { setVisible(PAGE_SIZE) }, [activeId])
 
   // IntersectionObserver — load more results as user scrolls near bottom
+  const hasActiveResults = (tabs.find(t => t.id === activeId)?.results.length ?? 0) > 0
   useEffect(() => {
-    const sentinel = sentinelRef.current
-    if (!sentinel) return
+    if (!sentinelEl || !hasActiveResults) return
     const obs = new IntersectionObserver((entries) => {
       if (entries[0].isIntersecting) setVisible(v => v + PAGE_SIZE)
     }, { rootMargin: '400px' })
-    obs.observe(sentinel)
+    obs.observe(sentinelEl)
     return () => obs.disconnect()
-  }, [activeId, tabs])
+  }, [activeId, hasActiveResults, sentinelEl])
 
   const updateTab = useCallback((id: string, patch: Partial<TabState>) => {
     setTabs(prev => prev.map(t => t.id === id ? { ...t, ...patch } : t))
@@ -350,6 +350,12 @@ export default function SearchPage() {
     })
   }
 
+  const handlePlayCard = useCallback((r: SearchResult) => { playSingle(r) }, [playSingle])
+  const handleAddCardToPlaylist = useCallback((r: SearchResult) => {
+    setPlaylistTargetFile(null)
+    setPlaylistTarget(r)
+  }, [])
+
   // Shared result-card renderer, reused by the flat list and the grouped layout
   // so both paths get the exact same actions (download/play/playlist/explore).
   const renderResultCard = (result: SearchResult, key: string) => (
@@ -357,8 +363,8 @@ export default function SearchPage() {
       key={key}
       result={result}
       onDownload={setDownloadTarget}
-      onPlay={(r) => playSingle(r)}
-      onAddToPlaylist={(r) => { setPlaylistTargetFile(null); setPlaylistTarget(r) }}
+      onPlay={handlePlayCard}
+      onAddToPlaylist={handleAddCardToPlaylist}
       onExploreContents={setContentsTarget}
     />
   )
@@ -508,7 +514,7 @@ export default function SearchPage() {
         {/* Loading skeletons */}
         {isSearching && !hasResults && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {Array.from({ length: 9 }, () => uid()).map(key => <SkeletonCard key={key} />)}
+            {Array.from({ length: 9 }, (_, i) => <SkeletonCard key={i} />)}
           </div>
         )}
 
@@ -519,7 +525,7 @@ export default function SearchPage() {
             visible={visible}
             groupSeries={groupSeries}
             renderCard={renderResultCard}
-            sentinelRef={sentinelRef}
+            sentinelRef={setSentinelEl}
           />
         )}
 
@@ -576,27 +582,33 @@ export default function SearchPage() {
         </div>
       </Sheet>
 
-      <DownloadModal result={downloadTarget} onClose={() => setDownloadTarget(null)} />
-      <PlaylistPickerModal
-        result={playlistTarget}
-        fileIndex={playlistTargetFile?.index}
-        fileTitle={playlistTargetFile?.title}
-        onClose={() => { setPlaylistTarget(null); setPlaylistTargetFile(null) }}
-      />
-      <TorrentContentsModal
-        result={contentsTarget}
-        onClose={() => setContentsTarget(null)}
-        onPlayFile={(r, fileIdx) => {
-          setContentsTarget(null)
-          playSingle(r, fileIdx)
-        }}
-        onDownload={(r) => { setContentsTarget(null); setDownloadTarget(r) }}
-        onAddFileToPlaylist={(r, fileIdx, title) => {
-          setContentsTarget(null)
-          setPlaylistTargetFile({ index: fileIdx, title })
-          setPlaylistTarget(r)
-        }}
-      />
+      <Suspense fallback={null}>
+        {downloadTarget && <DownloadModal result={downloadTarget} onClose={() => setDownloadTarget(null)} />}
+        {playlistTarget && (
+          <PlaylistPickerModal
+            result={playlistTarget}
+            fileIndex={playlistTargetFile?.index}
+            fileTitle={playlistTargetFile?.title}
+            onClose={() => { setPlaylistTarget(null); setPlaylistTargetFile(null) }}
+          />
+        )}
+        {contentsTarget && (
+          <TorrentContentsModal
+            result={contentsTarget}
+            onClose={() => setContentsTarget(null)}
+            onPlayFile={(r, fileIdx) => {
+              setContentsTarget(null)
+              playSingle(r, fileIdx)
+            }}
+            onDownload={(r) => { setContentsTarget(null); setDownloadTarget(r) }}
+            onAddFileToPlaylist={(r, fileIdx, title) => {
+              setContentsTarget(null)
+              setPlaylistTargetFile({ index: fileIdx, title })
+              setPlaylistTarget(r)
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   )
 }

@@ -4,28 +4,17 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import '../test-setup'
 
-const oauthExchange = vi.fn()
-const completeOAuthLogin = vi.fn()
-vi.mock('../api/client', () => ({
-  oauthExchange: (...a: unknown[]) => oauthExchange(...a),
-}))
+const loginWithOAuth = vi.fn()
 vi.mock('../auth/AuthContext', () => ({
-  useAuth: () => ({ completeOAuthLogin }),
+  useAuth: () => ({ loginWithOAuth }),
 }))
 
 import OAuthCallbackPage from './OAuthCallback'
 
 afterEach(() => {
   cleanup()
-  oauthExchange.mockReset()
-  completeOAuthLogin.mockReset()
+  loginWithOAuth.mockReset()
 })
-
-const bundle = {
-  access: 'acc',
-  refresh: 'ref',
-  user: { id: 1, username: 'luiz', role: 'user', createdAt: '2026-01-01T00:00:00Z' },
-}
 
 function renderAt(path: string) {
   return render(
@@ -43,7 +32,7 @@ describe('OAuthCallbackPage', () => {
   it('bounces to login when the exchange code is missing', async () => {
     renderAt('/auth/google/callback')
     expect(await screen.findByText('login-page')).toBeInTheDocument()
-    expect(oauthExchange).not.toHaveBeenCalled()
+    expect(loginWithOAuth).not.toHaveBeenCalled()
   })
 
   it('preserves a provider oauthError slug when bouncing without a code', async () => {
@@ -52,15 +41,14 @@ describe('OAuthCallbackPage', () => {
   })
 
   it('completes the session and goes home on a successful exchange', async () => {
-    oauthExchange.mockResolvedValue(bundle)
+    loginWithOAuth.mockResolvedValue(undefined)
     renderAt('/auth/google/callback?code=ex-1')
     expect(await screen.findByText('home-page')).toBeInTheDocument()
-    expect(completeOAuthLogin).toHaveBeenCalledWith(bundle)
-    expect(oauthExchange).toHaveBeenCalledWith('ex-1')
+    expect(loginWithOAuth).toHaveBeenCalledWith('ex-1')
   })
 
   it('shows the backend error and a path back to login', async () => {
-    oauthExchange.mockRejectedValue({ response: { data: { error: 'expired code' } } })
+    loginWithOAuth.mockRejectedValue({ response: { data: { error: 'expired code' } } })
     renderAt('/auth/google/callback?code=ex-1')
     expect(await screen.findByText('expired code')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Go to login' }))
@@ -68,26 +56,25 @@ describe('OAuthCallbackPage', () => {
   })
 
   it('falls back to the generic login-failed copy', async () => {
-    oauthExchange.mockRejectedValue(new Error('network'))
+    loginWithOAuth.mockRejectedValue(new Error('network'))
     renderAt('/auth/google/callback?code=ex-1')
     expect(await screen.findByText('Login failed')).toBeInTheDocument()
   })
 
   it('challenges MFA, retries with TOTP, then completes', async () => {
-    oauthExchange
+    loginWithOAuth
       .mockRejectedValueOnce({ response: { data: { mfaRequired: true } } })
-      .mockResolvedValueOnce(bundle)
+      .mockResolvedValueOnce(undefined)
     renderAt('/auth/google/callback?code=ex-1')
     expect(await screen.findByText('MFA or recovery code')).toBeInTheDocument()
     await userEvent.type(screen.getByPlaceholderText('000000 or xxxx-xxxx'), '123456')
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    await waitFor(() => expect(completeOAuthLogin).toHaveBeenCalledWith(bundle))
-    expect(oauthExchange).toHaveBeenLastCalledWith('ex-1', '123456')
+    await waitFor(() => expect(loginWithOAuth).toHaveBeenLastCalledWith('ex-1', '123456'))
     expect(await screen.findByText('home-page')).toBeInTheDocument()
   })
 
   it('keeps the MFA prompt after a wrong TOTP', async () => {
-    oauthExchange
+    loginWithOAuth
       .mockRejectedValueOnce({ response: { data: { mfaRequired: true } } })
       .mockRejectedValueOnce({ response: { data: { error: 'bad totp' } } })
     renderAt('/auth/google/callback?code=ex-1')
@@ -98,7 +85,7 @@ describe('OAuthCallbackPage', () => {
   })
 
   it('falls back to invalid_code when the MFA retry has no message', async () => {
-    oauthExchange
+    loginWithOAuth
       .mockRejectedValueOnce({ response: { data: { mfaRequired: true } } })
       .mockRejectedValueOnce(new Error('network'))
     renderAt('/auth/google/callback?code=ex-1')

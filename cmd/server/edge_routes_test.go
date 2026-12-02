@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +57,7 @@ func TestEdgeRouterRelaysToPrimary(t *testing.T) {
 		{http.MethodGet, "/api/downloads/destinations"},
 		{http.MethodPut, "/api/downloads/settings"},
 		{http.MethodGet, "/api/transfers"},
+		{http.MethodGet, "/api/events"},
 		{http.MethodGet, "/api/promote/destinations"},
 		{http.MethodGet, "/api/local/list?mount=m&path=p"},
 		{http.MethodGet, "/api/local/hls/index.m3u8?mount=m&path=p"},
@@ -155,5 +158,64 @@ func TestEdgeRelaysDevicePairing(t *testing.T) {
 	}
 	if len(seen) != 4 {
 		t.Fatalf("primary saw %v, want the 4 pairing calls", seen)
+	}
+}
+
+func TestEdgeRelaysEventStreamWithoutBuffering(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	release := make(chan struct{})
+	manager := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), time.Minute)
+	access, _, err := manager.SignAccess(&auth.User{ID: 1, Username: "u", Role: auth.RoleUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+access {
+			t.Errorf("authorization not forwarded")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Test-Relay", "present")
+		_, _ = io.WriteString(w, "event: transfers\n\n")
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	defer primary.Close()
+	deps := routerDeps(t, config.NodeConfig{Role: config.NodeRoleEdge, PrimaryURL: primary.URL})
+	deps.tokenMgr = manager
+	edge := httptest.NewServer(setupRouter(deps))
+	defer edge.Close()
+	defer close(release)
+	client := &http.Client{Timeout: 3 * time.Second}
+	for _, token := range []string{"", "Bearer invalid"} {
+		invalid, _ := http.NewRequest(http.MethodGet, edge.URL+"/api/events", nil)
+		if token != "" {
+			invalid.Header.Set("Authorization", token)
+		}
+		res, err := client.Do(invalid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("unauthorized status %d", res.StatusCode)
+		}
+	}
+	req, _ := http.NewRequest(http.MethodGet, edge.URL+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer "+access)
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("content type %q", res.Header.Get("Content-Type"))
+	}
+	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "no-cache" || res.Header.Get("X-Test-Relay") != "present" {
+		t.Fatalf("status/headers: %d %v", res.StatusCode, res.Header)
+	}
+	line, err := bufio.NewReader(res.Body).ReadString('\n')
+	if err != nil || line != "event: transfers\n" {
+		t.Fatalf("frame: %q %v", line, err)
 	}
 }

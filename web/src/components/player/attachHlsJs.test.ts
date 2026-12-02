@@ -31,7 +31,7 @@ function setup() {
   const onHls = vi.fn()
   const onAudio = vi.fn()
   const video = document.createElement('video')
-  const cleanup = attachHlsJs(video, '/m.m3u8', onAudio, hlsRef as never, onHls)
+  const cleanup = attachHlsJs(video, '/m.m3u8', onAudio, hlsRef as never, onHls, FakeHls as never)
   return { hlsRef, onHls, onAudio, cleanup, hls: instances[instances.length - 1] }
 }
 

@@ -3,7 +3,7 @@ import { Volume2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo, streamArtworkURL, streamArtURL, resolveArt, isLocalHash, parseLocalHash, localAudioCoverURL, isIOS } from '../../api/client'
 import { clientLog } from '../../lib/diag'
-import Hls from 'hls.js'
+import type Hls from 'hls.js'
 import { useAirPlay } from './playerHooks'
 import { canPlayNativeHls, audioElementKey } from './playerFormat'
 import { shouldShowStartOverlay, shouldShowStartAudioOverlay } from './playerOverlay'
@@ -141,7 +141,7 @@ function AudioCoverArt({ audioMode, info, selectedFile, mediaToken }: {
 // of the component to keep VideoPlayerElement's cognitive complexity
 // well below the gate (the && chain weighed on the component body).
 function shouldAttachHlsJs(streamURL: string): boolean {
-  return !!streamURL && streamURL.includes('.m3u8') && !canPlayNativeHls() && Hls.isSupported()
+  return !!streamURL && streamURL.includes('.m3u8') && !canPlayNativeHls()
 }
 
 // audioPreload: iOS/Safari (WebKit) doesn't fetch direct-play audio data without a gesture
@@ -183,10 +183,11 @@ export function attachHlsJs(
   onHlsAudioCount: ((n: number) => void) | undefined,
   hlsRef: React.MutableRefObject<Hls | null>,
   onHls: (hls: Hls | null) => void,
+  HlsCtor: typeof Hls,
 ): () => void {
   // Modest forward buffer: on-demand transcode + seek-restart — requesting
   // fragments far from the transcoder forces an expensive restart.
-  const hls = new Hls({
+  const hls = new HlsCtor({
     enableWorker: true,
     lowLatencyMode: false,
     startPosition: 0,
@@ -213,8 +214,8 @@ export function attachHlsJs(
     onHlsAudioCount?.(0)
     if (destroy) hls.destroy()
   }
-  hls.on(Hls.Events.ERROR, (_evt, data) => { if (recoverHlsFatal(hls, data)) release(false) })
-  hls.on(Hls.Events.MANIFEST_PARSED, () => { tryAutoplayMutedFallback(video) })
+  hls.on(HlsCtor.Events.ERROR, (_evt, data) => { if (recoverHlsFatal(hls, data)) release(false) })
+  hls.on(HlsCtor.Events.MANIFEST_PARSED, () => { tryAutoplayMutedFallback(video) })
   wireHlsAudioSubs(hls, onHlsAudioCount)
   hlsRef.current = hls
   onHls(hls)
@@ -282,7 +283,16 @@ export function VideoPlayerElement({
   useEffect(() => {
     const v = videoRef.current
     if (!v || !useHlsJs || !streamURL) return
-    return attachHlsJs(v, streamURL, onHlsAudioCount, hlsRef, setHlsInstance)
+    let cancelled = false
+    let cleanup: (() => void) | undefined
+    void import('hls.js').then(({ default: HlsCtor }) => {
+      if (cancelled || !HlsCtor.isSupported()) return
+      cleanup = attachHlsJs(v, streamURL, onHlsAudioCount, hlsRef, setHlsInstance, HlsCtor)
+    })
+    return () => {
+      cancelled = true
+      cleanup?.()
+    }
   }, [videoRef, streamURL, useHlsJs, onHlsAudioCount])
 
   useSeamlessAudio({ videoRef, hlsRef, engineActive, useHlsJs, streamURL, seamlessAudioIndex, probeAudioTracks, onHlsAudioCount })

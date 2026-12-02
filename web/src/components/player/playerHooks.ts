@@ -693,7 +693,8 @@ type HevcBackstopOpts = {
   readonly burnSubTrack: number | null
   readonly transcodeFallbackAttempted: boolean
   readonly videoError: boolean
-  readonly bufferedEnd: number
+  readonly bufferedEnd?: number
+  readonly getBufferedEnd?: () => number
   // From the ffprobe (#16): true=codec needs transcode, false=browser-safe,
   // undefined=probe hasn't arrived yet. Locks the backstop when it's already known that the
   // codec is browser-safe — then a stall is network/moov, not codec rejection.
@@ -759,7 +760,7 @@ export function hlsFatalAction(
 // verbatim from PlayerModal — same 20s window, same gating, same deps.
 export function useHevcBackstop(opts: HevcBackstopOpts) {
   const { videoRef, info, selectedFile, audioMode, transcodeAudio, forceH264, burnSubTrack,
-    transcodeFallbackAttempted, videoError, bufferedEnd, needsTranscode, caps, videoDiagnostic,
+    transcodeFallbackAttempted, videoError, bufferedEnd = 0, getBufferedEnd, needsTranscode, caps, videoDiagnostic,
     setTranscodeFallbackAttempted, setForceH264 } = opts
   useEffect(() => {
     if (!info?.infoHash || selectedFile < 0) return
@@ -769,9 +770,10 @@ export function useHevcBackstop(opts: HevcBackstopOpts) {
     const timer = globalThis.setTimeout(() => {
       const v = videoRef.current
       if (!v) return
-      const stuck = backstopStuck(v.readyState, v.currentTime, bufferedEnd)
+      const liveBufferedEnd = getBufferedEnd ? getBufferedEnd() : bufferedEnd
+      const stuck = backstopStuck(v.readyState, v.currentTime, liveBufferedEnd)
       const hasEncoder = !!(caps && (caps.hasNvidia || caps.hasVaapi || caps.hasQsv))
-      clientLog('info', 'player', '20s backstop tick', { stuck, readyState: v.readyState, currentTime: v.currentTime, bufferedEnd, needsTranscode, src: v.currentSrc })
+      clientLog('info', 'player', '20s backstop tick', { stuck, readyState: v.readyState, currentTime: v.currentTime, bufferedEnd: liveBufferedEnd, needsTranscode, src: v.currentSrc })
       if (stuck) {
         // Did the probe (#16) already confirm a browser-safe codec (H264/AAC/MP4)? Then
         // this stall (readyState 0, buffered ~0) is a network/moov problem — e.g.:
@@ -779,7 +781,7 @@ export function useHevcBackstop(opts: HevcBackstopOpts) {
         // failure. Transcoding H264→H264 reading the SAME cold source doesn't speed
         // anything up and only adds latency. Don't fire the fallback.
         if (needsTranscode === false) {
-          clientLog('info', 'player', 'backstop skipped — codec browser-safe (probe); stall is network/moov, not codec', { needsTranscode, readyState: v.readyState, bufferedEnd })
+          clientLog('info', 'player', 'backstop skipped — codec browser-safe (probe); stall is network/moov, not codec', { needsTranscode, readyState: v.readyState, bufferedEnd: liveBufferedEnd })
           return
         }
         if (backstopShouldFire(stuck, needsTranscode, hasEncoder)) {

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getStatus } from '../api/client'
 import { DEGRADED_POLL_MS, isReadOnlyDegraded } from '../lib/degraded'
+import { useVisiblePolling } from '../lib/useVisiblePolling'
 import { StatusBanner } from './StatusBanner'
 
 /** Read-only notice for an edge node whose primary database is unreachable. */
@@ -9,17 +10,17 @@ export function DegradedBanner() {
   const { t } = useTranslation()
   const [degraded, setDegraded] = useState(false)
 
-  useEffect(() => {
-    let alive = true
-    const poll = () => {
-      getStatus()
-        .then((s) => { if (alive) setDegraded(isReadOnlyDegraded(s)) })
-        .catch(() => { /* node unreachable: other error states cover it */ })
-    }
-    poll()
-    const id = globalThis.setInterval(poll, DEGRADED_POLL_MS)
-    return () => { alive = false; globalThis.clearInterval(id) }
+  const poll = useCallback(() => {
+    return getStatus()
+      .then((s) => { setDegraded(isReadOnlyDegraded(s)) })
+      .catch(() => { /* node unreachable: other error states cover it */ })
   }, [])
+
+  useEffect(() => {
+    void poll()
+  }, [poll])
+
+  useVisiblePolling(poll, DEGRADED_POLL_MS)
 
   if (!degraded) return null
   return (

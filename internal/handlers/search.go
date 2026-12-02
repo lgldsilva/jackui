@@ -107,7 +107,7 @@ func Search(client *jackett.Client, store *history.Store, favs *streamer.Favorit
 		includeAll := isAdmin && queryBool(c, "all")
 		enricher := buildEnricher(c.Request.Context(), favs, dls, userID, includeAll, middleware.IsRevealHidden(c))
 
-		liveResults, liveErr := client.Search(query, c.Query("category"), indexers)
+		liveResults, liveErr := client.SearchContext(c.Request.Context(), query, c.Query("category"), indexers)
 		saveHistory(store, query, liveResults, userID, liveErr, c)
 		merged := searchMerged(c.Request.Context(), store, query, userID, includeAll, liveResults, enricher)
 

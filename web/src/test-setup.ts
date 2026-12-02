@@ -21,5 +21,6 @@ vi.stubGlobal(
 )
 
 // Initializes i18n so useTranslation() resolves keys correctly
-import './lib/i18n'
+import { i18nReady } from './lib/i18n'
+await i18nReady
 

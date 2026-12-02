@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -309,4 +310,22 @@ func TestWaitIdleNilTracker(t *testing.T) {
 	if !tr.WaitIdle(context.Background()) {
 		t.Error("WaitIdle on nil should return true")
 	}
+}
+
+func TestOnChangeFiresForOwnedJobs(t *testing.T) {
+	tr := New()
+	var got []int
+	tr.SetOnChange(func(id int) { got = append(got, id) })
+	first := tr.StartFor(7, "a", "move", 1, 1)
+	first.Done()
+	second := tr.StartFor(9, "b", "move", 1, 1)
+	if !tr.Cancel(second.ID(), 9, false) {
+		t.Fatal("cancel failed")
+	}
+	want := []int{7, 7, 9, 9}
+	if !slices.Equal(got, want) {
+		t.Fatalf("notifications: %v, want %v", got, want)
+	}
+	var nilTracker *Tracker
+	nilTracker.SetOnChange(func(int) { t.Fatal("nil tracker called callback") })
 }

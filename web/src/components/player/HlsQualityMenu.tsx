@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import Hls from 'hls.js'
+import type Hls from 'hls.js'
 
 export type HlsLevelInfo = { readonly index: number; readonly height: number; readonly bitrate: number }
 
@@ -31,11 +31,12 @@ export function HlsQualityMenu({ hls }: { readonly hls: Hls | null }) {
       setCurrent(hls.currentLevel)
     }
     sync()
-    hls.on(Hls.Events.LEVEL_SWITCHED, sync)
-    hls.on(Hls.Events.MANIFEST_PARSED, sync)
+    const events = (hls.constructor as typeof Hls).Events
+    hls.on(events.LEVEL_SWITCHED, sync)
+    hls.on(events.MANIFEST_PARSED, sync)
     return () => {
-      hls.off(Hls.Events.LEVEL_SWITCHED, sync)
-      hls.off(Hls.Events.MANIFEST_PARSED, sync)
+      hls.off(events.LEVEL_SWITCHED, sync)
+      hls.off(events.MANIFEST_PARSED, sync)
     }
   }, [hls])
 

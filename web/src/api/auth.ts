@@ -1,4 +1,5 @@
-import { api } from './http'
+import { api, authTransition } from './http'
+import { withAuthCookieLock } from '../auth/sessionLock'
 
 // ── Auth: account + admin user management ────────────────────────────────────
 export type AdminUser = {
@@ -186,9 +187,18 @@ export type PasskeyTokenBundle = {
 }
 
 // passkeyAuthenticate runs the login assertion ceremony (public) and returns the
-// token bundle. The caller (AuthContext) persists the tokens + sets the user.
-export const passkeyAuthenticate = async (username: string, remember: boolean): Promise<PasskeyTokenBundle> => {
-  const { data } = await api.post<{ options: any; session: string }>('/auth/passkey/login/begin', { username })
+// token bundle. The WebAuthn prompt runs outside the cross-tab auth cookie lock;
+// only /auth/passkey/login/finish + the caller's session commit run inside the lock.
+export const passkeyAuthenticate = async (
+  username: string,
+  remember: boolean,
+  onCommit?: (bundle: PasskeyTokenBundle) => void,
+): Promise<PasskeyTokenBundle> => {
+  const { data } = await api.post<{ options: any; session: string }>(
+    '/auth/passkey/login/begin',
+    { username },
+    authTransition(),
+  )
   const pk = data.options.publicKey
   pk.challenge = b64urlToBuf(pk.challenge)
   if (Array.isArray(pk.allowCredentials)) {
@@ -208,10 +218,15 @@ export const passkeyAuthenticate = async (username: string, remember: boolean): 
       userHandle: r.userHandle ? bufToB64url(r.userHandle) : '',
     },
   }
-  const { data: bundle } = await api.post<PasskeyTokenBundle>('/auth/passkey/login/finish', body, {
-    params: { username, session: data.session, remember: remember ? '1' : '' },
+  return withAuthCookieLock(async () => {
+    const { data: bundle } = await api.post<PasskeyTokenBundle>(
+      '/auth/passkey/login/finish',
+      body,
+      authTransition({ params: { username, session: data.session, remember: remember ? '1' : '' } }),
+    )
+    onCommit?.(bundle)
+    return bundle
   })
-  return bundle
 }
 
 // ── Google OAuth ("Sign in with Google") ─────────────────────────────────────
@@ -240,10 +255,11 @@ export type OAuthBundle = {
   }
 }
 export const oauthExchange = async (code: string, totp?: string): Promise<OAuthBundle> => {
-  const { data } = await api.post<OAuthBundle & { mfaRequired?: boolean }>('/auth/oauth/exchange', {
-    code,
-    totp: totp || '',
-  })
+  const { data } = await api.post<OAuthBundle & { mfaRequired?: boolean }>(
+    '/auth/oauth/exchange',
+    { code, totp: totp || '' },
+    authTransition(),
+  )
   if (data.mfaRequired) {
     // Mirrors the password-login convention: the caller sees mfaRequired on
     // err.response.data and shows the TOTP step.

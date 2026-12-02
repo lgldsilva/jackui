@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,7 +165,7 @@ func TestRecCache_PutSweepsExpired(t *testing.T) {
 	recCacheMu.Unlock()
 
 	// A later Put (past TTL) must sweep the stale entry while keeping the new one.
-	recCachePut(91002, false, []recItem{{Match: m(1, "X", 1)}}, base.Add(recTTL+time.Minute))
+	recCachePutIfCurrent(91002, false, []recItem{{Match: m(1, "X", 1)}}, base.Add(recTTL+time.Minute), recCacheGeneration())
 
 	recCacheMu.Lock()
 	_, oldThere := recCache[91001]
@@ -180,7 +181,7 @@ func TestRecCache_PutSweepsExpired(t *testing.T) {
 
 func TestRecCache_HitAndExpiry(t *testing.T) {
 	base := time.Now()
-	recCachePut(4242, false, []recItem{{Match: m(1, "X", 1)}}, base)
+	recCachePutIfCurrent(4242, false, []recItem{{Match: m(1, "X", 1)}}, base, recCacheGeneration())
 
 	if _, ok := recCacheGet(4242, false, base.Add(time.Minute)); !ok {
 		t.Error("expected cache hit within TTL")
@@ -192,7 +193,7 @@ func TestRecCache_HitAndExpiry(t *testing.T) {
 
 func TestRecCacheGet_RevealMismatchIsMiss(t *testing.T) {
 	now := time.Now()
-	recCachePut(91010, true, []recItem{{Match: m(1, "X", 1)}}, now)
+	recCachePutIfCurrent(91010, true, []recItem{{Match: m(1, "X", 1)}}, now, recCacheGeneration())
 	defer func() { recCacheMu.Lock(); delete(recCache, 91010); recCacheMu.Unlock() }()
 
 	if _, ok := recCacheGet(91010, true, now); !ok {
@@ -245,5 +246,25 @@ func TestFavoriteSeedEntries_ListsNamesPerUser(t *testing.T) {
 	}
 	if other := favoriteSeedEntries(context.Background(), s, 999, false); len(other) != 0 {
 		t.Errorf("favourites are per-user; another user should get none, got %d", len(other))
+	}
+}
+
+func TestRecCacheRejectsBuildStartedBeforeDismissal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	lib := newRecLib(t)
+	const userID = 0
+	recCacheInvalidate(userID)
+	generation := recCacheGeneration()
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/recommendations/dismiss", strings.NewReader(`{"tmdbId":10,"kind":"movie"}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	DismissRecommendation(lib)(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("dismiss status: %d", recorder.Code)
+	}
+	recCachePutIfCurrent(userID, false, []recItem{{Match: m(10, "Dismissed", 1)}}, time.Now(), generation)
+	if _, ok := recCacheGet(userID, false, time.Now()); ok {
+		t.Fatal("stale build repopulated cache after dismissal")
 	}
 }

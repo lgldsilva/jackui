@@ -375,6 +375,8 @@ function LibraryCard({
               src={match.posterUrl}
               alt=""
               aria-hidden
+              loading="lazy"
+              decoding="async"
               className="absolute inset-0 w-full h-full object-cover scale-110 blur-md opacity-50"
             />
             <img

@@ -1,6 +1,7 @@
 import axios, { AxiosError, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios'
 import { isIncognito } from '../lib/incognito'
 import { isRevealHidden } from '../lib/reveal'
+import { AUTH_REQUEST_TIMEOUT_MS } from '../auth/sessionLock'
 import { isRetryableGet, retryDelayMs, RETRY_MAX } from './retry'
 
 export const MAGNET_PREFIX = 'magnet:?xt=urn:btih:'
@@ -15,6 +16,14 @@ export const MAGNET_PREFIX = 'magnet:?xt=urn:btih:'
 // (they are fire-and-forget by design).
 export function sessionLifecycle(config: AxiosRequestConfig = {}): AxiosRequestConfig {
   return { ...config, skipAuthRefresh: true } as AxiosRequestConfig
+}
+
+// authTransition marks auth cookie-mutating calls (login, passkey, OAuth
+// exchange, logout, refresh) with skipAuthRefresh + a bounded HTTP timeout so
+// a 401 inside the cross-tab auth cookie lock never re-enters refresh and
+// deadlocks on the same exclusive lock.
+export function authTransition(config: AxiosRequestConfig = {}): AxiosRequestConfig {
+  return { timeout: AUTH_REQUEST_TIMEOUT_MS, ...config, skipAuthRefresh: true } as AxiosRequestConfig
 }
 
 // Exported so diagnostic shippers (lib/diag.ts) can post without re-wiring
@@ -36,7 +45,7 @@ api.interceptors.request.use((config) => {
   }
   // When the hidden curtain is open (easter egg), let the backend include
   // hidden favourites / Continue Watching / downloads / local entries.
-  if (isRevealHidden()) {
+  if (!config.headers.has('X-JackUI-Reveal-Hidden') && isRevealHidden()) {
     config.headers['X-JackUI-Reveal-Hidden'] = '1'
   }
   return config
