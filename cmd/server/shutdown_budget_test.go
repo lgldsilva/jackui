@@ -13,6 +13,8 @@ import (
 	"github.com/lgldsilva/jackui/internal/events"
 )
 
+// This checks the named shutdown budget against jackui's compose grace period.
+// It cannot detect duration literals at context.WithTimeout call sites; V3's grep does that.
 func TestShutdownBudgetFitsComposeGrace(t *testing.T) {
 	path := filepath.Join("..", "..", "docker-compose.yml")
 	data, err := os.ReadFile(path)
@@ -21,10 +23,12 @@ func TestShutdownBudgetFitsComposeGrace(t *testing.T) {
 	}
 	lines := strings.Split(string(data), "\n")
 	inJackUI := false
+	serviceFound := false
 	var raw string
 	for _, line := range lines {
 		if strings.TrimSpace(line) == "jackui:" && strings.HasPrefix(line, "  jackui:") {
 			inJackUI = true
+			serviceFound = true
 			continue
 		}
 		if inJackUI && strings.HasPrefix(line, "  ") && len(line) > 2 && line[2] != ' ' {
@@ -36,8 +40,11 @@ func TestShutdownBudgetFitsComposeGrace(t *testing.T) {
 			break
 		}
 	}
+	if !serviceFound {
+		t.Fatal("jackui service not found in docker-compose.yml")
+	}
 	if raw == "" {
-		t.Fatalf("jackui stop_grace_period missing (raw value %q)", raw)
+		t.Fatal("jackui stop_grace_period missing under the jackui service")
 	}
 	value := strings.TrimSpace(strings.SplitN(raw, "#", 2)[0])
 	value = strings.Trim(value, "\"'")
@@ -71,7 +78,9 @@ func TestShutdownHTTPClosesServer(t *testing.T) {
 	<-ready
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	_ = shutdownHTTP(ctx, ts.Config, events.NewHub())
+	if err := shutdownHTTP(ctx, ts.Config, events.NewHub()); err != nil {
+		t.Fatalf("designed drain expiry returned an error: %v", err)
+	}
 	select {
 	case <-handlerDone:
 	case <-time.After(time.Second):
