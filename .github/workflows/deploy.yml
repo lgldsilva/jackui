@@ -17,7 +17,12 @@ name: deploy
 on:
   workflow_dispatch:
 
-permissions: {}
+# the reusable job requests contents:read + actions:read (stale-run guard hits
+# the run API) — a caller with `permissions: {}` makes the escalation fail at
+# startup with a bare "workflow file issue" run
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   deploy:
