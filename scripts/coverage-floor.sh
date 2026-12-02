@@ -9,17 +9,17 @@ coverage_total() {
 }
 
 coverage_floor_update() {
-	local total=$1 baseline_file=$2 baseline=$3 value
+	local total=$1 baseline_file=$2 baseline=$3 rounded
 	if printf '%s %s\n' "$total" "$baseline" | LC_ALL=C awk '{ exit !($1 < $2 - 1e-9) }'; then
 		printf 'refusing to lower the floor: %s%% < %s%% (force it by editing the file)\n' "$total" "$baseline" >&2
 		return 1
 	fi
-	value="$(printf '%s\n' "$total" | LC_ALL=C awk '{ v = $1 * 10; printf "%.1f", int(v) / 10 }')"
-	printf '%s\n' "$value" >"$baseline_file"
+	rounded="$(printf '%s\n' "$total" | LC_ALL=C awk '{ v = $1 * 10; printf "%.1f", int(v) / 10 }')"
+	printf '%s\n' "$rounded" >"$baseline_file" || { printf 'cannot write baseline %s\n' "$baseline_file" >&2; return 1; }
 	if [[ -n "${ARTIFACT_DIR:-}" && -d "$ARTIFACT_DIR" && -w "$ARTIFACT_DIR" ]]; then
-		printf '%s\n' "$value" >"${ARTIFACT_DIR}/go-coverage-baseline.txt"
+		printf '%s\n' "$rounded" >"${ARTIFACT_DIR}/go-coverage-baseline.txt" || { printf 'cannot write %s\n' "${ARTIFACT_DIR}/go-coverage-baseline.txt" >&2; return 1; }
 	fi
-	printf 'go coverage baseline updated to %s%%\n' "$value"
+	printf 'go coverage baseline updated to %s%%\n' "$rounded"
 }
 
 coverage_floor_check() {
