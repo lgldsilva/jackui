@@ -27,7 +27,7 @@ permissions:
 jobs:
   deploy:
     # v0.3.1 — pinned by SHA (SonarCloud S7637: no mobile refs in `uses`)
-    uses: LGLDS/workflows/.github/workflows/deploy.yml@4521cfd1787632ff4838611e774197e6cc6b8e66
+    uses: LGLDS/workflows/.github/workflows/deploy.yml@88259a5366719fcc7e956381f0a3781d4a0d6e21
     with:
       # compose project name on the host (NOT "jackui" — reusing it would spawn
       # a parallel project and duplicate containers)
