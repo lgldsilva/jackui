@@ -8,12 +8,40 @@ coverage_total() {
 	printf '%s\n' "$out" | LC_ALL=C awk '/^total:/ { gsub(/[%()]/, "", $3); print $3 }'
 }
 
+coverage_floor_update() {
+	local total=$1 baseline_file=$2 baseline=$3 value
+	if printf '%s %s\n' "$total" "$baseline" | LC_ALL=C awk '{ exit !($1 < $2 - 1e-9) }'; then
+		printf 'refusing to lower the floor: %s%% < %s%% (force it by editing the file)\n' "$total" "$baseline" >&2
+		return 1
+	fi
+	value="$(printf '%s\n' "$total" | LC_ALL=C awk '{ v = $1 * 10; printf "%.1f", int(v) / 10 }')"
+	printf '%s\n' "$value" >"$baseline_file"
+	if [[ -n "${ARTIFACT_DIR:-}" && -d "$ARTIFACT_DIR" && -w "$ARTIFACT_DIR" ]]; then
+		printf '%s\n' "$value" >"${ARTIFACT_DIR}/go-coverage-baseline.txt"
+	fi
+	printf 'go coverage baseline updated to %s%%\n' "$value"
+}
+
 coverage_floor_check() {
-	local total=$1 baseline_file=$2 update=${3:-0}
+	local total=$1 baseline_file=$2 update=${3:-0} baseline
 	[[ "$total" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { printf "coverage total is not a number: '%s'\n" "$total" >&2; return 2; }
 	case "$update" in
 		0|1) ;;
 		*) printf 'UPDATE_COVERAGE_BASELINE must be 0 or 1\n' >&2; return 64 ;;
 	esac
-	return 0
+	if [[ ! -f "$baseline_file" ]]; then
+		printf 'baseline file missing: %s — measured total %s%%\n' "$baseline_file" "$total" >&2
+		return 2
+	fi
+	baseline="$(<"$baseline_file")"
+	[[ "$baseline" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { printf "baseline is not a number: '%s'\n" "$baseline" >&2; return 2; }
+	if [[ "$update" == 1 ]]; then
+		coverage_floor_update "$total" "$baseline_file" "$baseline"
+		return
+	fi
+	if printf '%s %s\n' "$total" "$baseline" | LC_ALL=C awk '{ exit !($1 < $2 - 0.2 - 1e-9) }'; then
+		printf 'go coverage %s%% is below the floor %s%% (tolerance 0.2)\n' "$total" "$baseline" >&2
+		return 1
+	fi
+	printf 'go coverage %s%% meets the floor %s%%\n' "$total" "$baseline"
 }
