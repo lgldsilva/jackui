@@ -134,12 +134,13 @@ applied one. This is what makes an image rollback survivable.
 
 ### Symptom
 
-- After rolling the deployment back to a previous image, boot fails with
-  `PostgreSQL migrate failed` and, with `restart: unless-stopped`, the
-  container crash-loops (the old binary does not embed the schema version the
-  newer release applied).
-- Or the primary refuses to boot because a migration failed mid-DDL and the
-  schema is marked dirty.
+- **On an image without this fix**, after rolling the deployment back to a
+  previous image, boot failed with `PostgreSQL migrate failed` and, with
+  `restart: unless-stopped`, the container crash-looped (the old binary did not
+  embed the schema version the newer release applied).
+- The primary refuses to boot because a migration failed mid-DDL and the schema
+  is marked dirty (this one is still true: a dirty schema is always refused,
+  by design).
 
 ### What the binary does now
 
