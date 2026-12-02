@@ -122,6 +122,59 @@ make deploy-auto-vpn    # + gluetun overlay
 > The author's production instance runs **behind gluetun** (`network_mode: container:gluetun`).
 > `watchForwardedPort` in `cmd/server/wiring.go` triggers a graceful restart to rebind when the VPN port rotates.
 
+## Schema rollback runbook
+
+Migrations live in `internal/db/migrations` and are embedded in the binary.
+The primary runs them at boot (`internal/db/migrate.go`); edges only check the
+schema (`appdb.CheckSchema`) and tolerate a newer primary.
+
+**Rule: migrations are additive and N-1 compatible; destructive changes need two
+releases.** Add a new `NNNN_name.up.sql` (and its `.down.sql`), never rewrite an
+applied one. This is what makes an image rollback survivable.
+
+### Symptom
+
+- After rolling the deployment back to a previous image, boot fails with
+  `PostgreSQL migrate failed` and, with `restart: unless-stopped`, the
+  container crash-loops (the old binary does not embed the schema version the
+  newer release applied).
+- Or the primary refuses to boot because a migration failed mid-DDL and the
+  schema is marked dirty.
+
+### What the binary does now
+
+- **Newer schema, not dirty:** one `WARNING: schema version <have> is newer
+  than this binary's <want> ...` line and the server **boots normally**
+  (migrations are additive; the fix is to roll the deployment forward to a
+  release that embeds that version).
+- **Dirty schema:** boot is **refused** with an actionable error naming the
+  current version, the highest version the binary embeds and the manual remedy
+  below (before the fix this surfaced as the raw golang-migrate message).
+
+### Manual procedure
+
+Connect to Postgres and inspect the state:
+
+```sql
+SELECT version, dirty FROM schema_migrations;
+```
+
+- **Version newer than the binary, not dirty:** nothing to fix in the database —
+  roll the deployment forward to a release that embeds that migration version.
+- **`dirty = true`:** golang-migrate records `(target, dirty=true)` when a
+  migration fails, so first `SELECT version, dirty FROM schema_migrations;` and
+  inspect the failed migration's DDL by hand; then:
+  - **(a) DDL fully applied** → `UPDATE schema_migrations SET dirty = false;`
+    (the row stays at the failed version — the equivalent of
+    `force <version>`);
+  - **(b) DDL fully reverted** → `UPDATE schema_migrations SET version =
+    <previous>, dirty = false;` (the equivalent of `force <previous>`, so the
+    next boot re-applies it).
+
+  Never point `version` at a migration whose DDL is NOT fully applied, and
+  never skip a migration that IS applied; the binary never runs `Down` or
+  `Force` for you.
+
 ## Local quality gates (before opening a PR)
 
 ```bash
