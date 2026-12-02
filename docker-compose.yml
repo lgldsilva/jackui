@@ -4,10 +4,8 @@ services:
     container_name: jackui
     restart: unless-stopped
     user: "${UID:-1000}:${GID:-1000}"
-    # Graceful shutdown: 30s for the app to handle SIGTERM, stop the HTTP server and
-    # run the defers (anacrolix.Client.Close commits the piece state to the bolt DB;
-    # without this, a restart made anacrolix re-download already-written pieces).
-    stop_grace_period: 30s
+    # Graceful shutdown budget: 5s HTTP drain + 20s transfers + 20s cleanup + 5s margin.
+    stop_grace_period: 50s
     # Resource caps — 4-core/15G host shared with Jackett/Ollama/Jellyfin/*arr.
     # Transcode is GPU (NVENC), so CPU/RAM stay modest; a runaway can't starve
     # the host. deploy.resources (not legacy mem_limit) so it merges cleanly with

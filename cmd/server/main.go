@@ -166,7 +166,7 @@ func (d *appDeps) addCleanup(fn func()) {
 // boot reconciles state (RescueStuckMoving, resumeSeeding, piece verify).
 const (
 	cleanupHardDeadline  = 20 * time.Second
-	httpDrainTimeout     = 25 * time.Second
+	httpDrainTimeout     = 5 * time.Second
 	transferDrainTimeout = 20 * time.Second
 	shutdownMargin       = 5 * time.Second
 )
@@ -439,7 +439,18 @@ func serveUntilShutdown(deps *appDeps, srv *http.Server) {
 // shutdownHTTP closes event streams before draining HTTP connections.
 func shutdownHTTP(ctx context.Context, srv *http.Server, hub *events.Hub) error {
 	hub.Close()
-	return srv.Shutdown(ctx)
+	err := srv.Shutdown(ctx)
+	closeErr := srv.Close()
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		if closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
+		return err
+	}
+	if err != nil {
+		slog.Info("HTTP drain window elapsed; closed remaining connections", "drain", httpDrainTimeout)
+	}
+	return closeErr
 }
 
 // waitInFlightTransfers gives active moves a bounded drain window before stores close.
