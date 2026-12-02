@@ -1,0 +1,32 @@
+name: deploy
+# Manual deploy on the homeserver deploy runner (jackui-deploy-1, repo-level).
+#
+# The compose project is `vpn-gateway` ON THE HOST (/portainer/Files/AppData/
+# Config/vpn-gateway): jackui shares the gluetun network namespace and its
+# hand-file compose cannot run from a repo checkout (see the ATENÇÃO note in
+# the host compose). The reusable targets that project narrowed to the
+# `jackui` service, so gluetun/postgres are only health-checked, never
+# recreated.
+#
+# APP_TAG = dispatched ref: dispatch a v* release tag to deploy exactly that
+# image (release.yml publishes ghcr.io/lgldsilva/jackui:<version> for every
+# release, amd64+arm64). Dispatching a ref without a matching image tag fails
+# the pull (safe no-op). Rollback = re-dispatch the previous v* tag.
+# Without APP_TAG (manual `docker compose up -d` on the host) the fallback tag
+# is :nvidia, matching the pre-workflow behavior.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  deploy:
+    uses: LGLDS/workflows/.github/workflows/deploy.yml@v0.3.0
+    with:
+      # compose project name on the host (NOT "jackui" — reusing it would spawn
+      # a parallel project and duplicate containers)
+      app_name: vpn-gateway
+      compose_file: /portainer/Files/AppData/Config/vpn-gateway/docker-compose.yml
+      # narrow the up to the app service; gluetun/postgres stay untouched
+      services: jackui
+    secrets: inherit
