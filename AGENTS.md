@@ -66,7 +66,8 @@ scenarios found while operating the project.
   announcing to the DHT/trackers while the VPN/network is down.
 - The watchdog forces `os.Exit(0)` once the deadline is exceeded, allowing Docker
   to recreate the container; the next boot reconciles state via
-  `RescueStuckMoving`, `resumeSeeding` and piece verification.
+  `RescueStuckMoving`, `resumeSeeding` and piece verification. The shutdown budget fits
+  `stop_grace_period`; `TestShutdownBudgetFitsComposeGrace` enforces it.
 
 ### Log sanitization
 
