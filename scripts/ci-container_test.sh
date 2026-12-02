@@ -77,10 +77,12 @@ test_workflow_runs_this_suite() {
 }
 
 test_coverage_floor_is_checked_after_coverprofile() {
-	local coverage_line floor_line
+	local coverage_line total_line floor_line race_line
 	coverage_line="$(grep -n -- '-coverprofile=' "${CONTAINER_SCRIPT}" | head -1 | cut -d: -f1)"
+	total_line="$(grep -nE '^[[:space:]]*total="\$\(coverage_total ' "${CONTAINER_SCRIPT}" | head -1 | cut -d: -f1)"
 	floor_line="$(grep -n 'coverage_floor_check ' "${CONTAINER_SCRIPT}" | head -1 | cut -d: -f1)"
-	[[ -n "$coverage_line" && -n "$floor_line" && "$coverage_line" -lt "$floor_line" ]] || fail 'coverage floor check must follow the coverprofile test'
+	race_line="$(grep -n '^[[:space:]]*go test -race' "${CONTAINER_SCRIPT}" | head -1 | cut -d: -f1)"
+	[[ -n "$coverage_line" && -n "$total_line" && -n "$floor_line" && -n "$race_line" && "$coverage_line" -lt "$total_line" && "$total_line" -lt "$floor_line" && "$floor_line" -lt "$race_line" ]] || fail 'coverage total and floor check must follow coverprofile and precede race gates'
 	assert_lines_contain "${CONTAINER_SCRIPT}" '^[[:space:]]*coverage_floor_check ' '"${UPDATE_COVERAGE_BASELINE:-0}"'
 	assert_lines_contain "${CONTAINER_SCRIPT}" '^[[:space:]]*source ' 'coverage-floor.sh'
 	assert_lines_contain "${PROJECT_ROOT}/Dockerfile.ci" '^COPY scripts/coverage-floor\.sh' 'scripts/go-coverage-baseline.txt'
