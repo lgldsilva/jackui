@@ -12,6 +12,9 @@ export function emptyWatched(): WatchedAccumulator {
 // hash check cannot discriminate them — `resetForNewResult`'s explicit reset is
 // the guard there; both mechanisms stay.
 export function accumulateWatched(w: WatchedAccumulator, hash: string | null, delta: number): void {
+  if (hash !== w.hash) {
+    w.hash = hash
+    w.seconds = 0
+  }
   if (delta > 0 && delta < 2) w.seconds += delta
-  w.hash = hash
 }

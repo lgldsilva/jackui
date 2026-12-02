@@ -267,6 +267,8 @@ export default function PlayerModal({
     setLibraryEntryID(null)
     setResumePosition(null)
     lastResumeSaveRef.current = 0
+    watchedRef.current = emptyWatched() // result change must not leak A's watch time into B
+    lastTickRef.current = 0
     setTranscodeAudio(null)
     setSeamlessAudio(null)
     setHlsAudioCount(0)
