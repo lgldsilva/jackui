@@ -20,11 +20,11 @@ export function installChunkReloadGuard(deps: Dependencies): () => void {
     try {
       if (!deps.storage || deps.storage.getItem(CHUNK_RELOADED_FLAG)) return
       deps.storage.setItem(CHUNK_RELOADED_FLAG, '1')
-      _event.preventDefault()
-      deps.reload()
     } catch {
       return
     }
+    _event.preventDefault()
+    deps.reload()
   }
   deps.addEventListener('vite:preloadError', listener)
   return () => deps.removeEventListener('vite:preloadError', listener)
