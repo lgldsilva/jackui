@@ -150,7 +150,11 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setUser(null)
       setSessionVersion((v) => v + 1)
       const access = load<string>(ACCESS_KEY, '')
-      if (!access) return
+      if (!access) {
+        setLoading(false)
+        return
+      }
+      setLoading(true)
       const syncEpoch = getActiveTabEpoch()
       api.get<AuthUser>('/auth/me')
         .then(({ data }) => {
@@ -161,6 +165,9 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
         })
         .catch(() => {
           if (active && isSessionEpochCurrent(syncEpoch) && !load<string>(ACCESS_KEY, '')) setUser(null)
+        })
+        .finally(() => {
+          if (active && isSessionEpochCurrent(syncEpoch)) setLoading(false)
         })
     })
     return () => {
