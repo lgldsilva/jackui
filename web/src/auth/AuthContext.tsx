@@ -228,6 +228,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     invalidateSWR()
     advanceSessionEpoch()
     setUser(nextUser)
+    setLoading(false)
   }, [])
 
   const login = useCallback(async (username: string, password: string, remember: boolean, totp?: string) => {
@@ -278,6 +279,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       try { await api.post('/auth/logout', { refresh }, authTransition()) } catch { /* ignore */ }
       clearTokens()
       setUser(null)
+      setLoading(false)
     })
     if (incognitoCleanup) await incognitoCleanup
   }, [])
