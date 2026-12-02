@@ -45,7 +45,7 @@ func quotedSchema(t *testing.T, schema string) string {
 	return strconv.Quote(schema)
 }
 
-// Same key as dbtest's advisoryKey (internal/dbtest/dbtest.go:218-220): the
+// Same key as dbtest's advisoryKey constant (internal/dbtest/dbtest.go:34): the
 // lock serialises, across test processes, the database-global
 // CREATE EXTENSION IF NOT EXISTS unaccent (0001_extensions.up.sql:6) and
 // public.immutable_unaccent (0003_history_fts.up.sql:15-16). golang-migrate's
@@ -54,6 +54,29 @@ func quotedSchema(t *testing.T, schema string) string {
 const migtolAdvisoryKey = 913371
 
 var migtolSchemaSeq atomic.Int64
+
+// lockedAdminConn opens the admin handle on base and holds, on a dedicated
+// connection, the cross-process advisory lock that serialises the
+// database-global CREATE EXTENSION the migrations run (see migtolAdvisoryKey).
+// The caller must defer the returned unlock while using conn, and close admin
+// when done.
+func lockedAdminConn(t *testing.T, base string, ctx context.Context) (*sql.DB, *sql.Conn, func()) {
+	t.Helper()
+	admin, err := sql.Open("pgx", base)
+	if err != nil {
+		t.Fatalf("open admin: %v", err)
+	}
+	conn, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatalf("admin conn: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migtolAdvisoryKey); err != nil {
+		t.Fatalf("advisory lock: %v", err)
+	}
+	return admin, conn, func() {
+		_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock($1)", migtolAdvisoryKey)
+	}
+}
 
 // newMigratedPool creates a private schema (dropped in t.Cleanup) and returns
 // the pool already used to seed it with migrateUp(pool, fsys) — the seeding
@@ -71,20 +94,8 @@ func newMigratedPool(t *testing.T, fsys fs.FS) *sql.DB {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	admin, err := sql.Open("pgx", base)
-	if err != nil {
-		t.Fatalf("open admin: %v", err)
-	}
-	// A dedicated connection holds the advisory lock for the whole setup.
-	conn, err := admin.Conn(ctx)
-	if err != nil {
-		t.Fatalf("admin conn: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migtolAdvisoryKey); err != nil {
-		t.Fatalf("advisory lock: %v", err)
-	}
-	defer func() { _, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock($1)", migtolAdvisoryKey) }()
+	admin, conn, unlock := lockedAdminConn(t, base, ctx)
+	defer unlock()
 	// DROP first: a schema left by a killed run still holds its tables even
 	// though its t.Cleanup never ran.
 	schema := fmt.Sprintf("migtol_%d_%d", time.Now().UnixNano(), migtolSchemaSeq.Add(1))
@@ -95,23 +106,29 @@ func newMigratedPool(t *testing.T, fsys fs.FS) *sql.DB {
 	if _, err := conn.ExecContext(ctx, "CREATE SCHEMA "+q); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
-	pool, err := sql.Open("pgx", withTestSearchPath(base, schema))
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	if err := migrateUp(pool, fsys); err != nil {
-		t.Fatalf("seed migrateUp: %v", err)
-	}
+	// Registered before the pool exists so a Fatalf below cannot leak the
+	// schema or the admin handle.
 	t.Cleanup(func() {
-		_ = pool.Close()
 		_, _ = admin.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+q+" CASCADE")
 		_ = admin.Close()
 	})
+	pool, err := sql.Open("pgx", withTestSearchPath(t, base, schema))
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	t.Cleanup(func() { _ = pool.Close() }) // LIFO: closes before the drop above
+	if err := migrateUp(pool, fsys); err != nil {
+		t.Fatalf("seed migrateUp: %v", err)
+	}
 	return pool
 }
 
-func withTestSearchPath(base, schema string) string {
-	u, _ := url.Parse(base)
+func withTestSearchPath(t *testing.T, base, schema string) string {
+	t.Helper()
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatalf("parse test database URL: %v", err)
+	}
 	q := u.Query()
 	q.Set("search_path", schema+",public")
 	u.RawQuery = q.Encode()
@@ -239,7 +256,12 @@ func assertDirtyActionable(t *testing.T, pool *sql.DB, fsys fs.FS, dirtyVersion 
 	if err != nil {
 		t.Fatalf("latestMigrationVersion: %v", err)
 	}
-	for _, want := range []string{"schema_migrations", strconv.FormatUint(uint64(srcLatest), 10)} {
+	for _, want := range []string{
+		"schema_migrations",
+		fmt.Sprintf("the highest version this binary embeds is %d", srcLatest),
+		"UPDATE schema_migrations SET dirty = false",
+		"UPDATE schema_migrations SET version = <previous>, dirty = false",
+	} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("error must mention %q, got: %s", want, msg)
 		}
@@ -269,5 +291,35 @@ func TestMigrateBehindAppliesPending(t *testing.T) {
 	}
 	if err := pool.Ping(); err != nil {
 		t.Fatalf("pool must survive migrateUp (m.Close would kill it): %v", err)
+	}
+}
+
+// TestMigrateUnreadableVersionRefusesUp: contract branch 2 — any Version()
+// error other than ErrNilVersion must abort with 'read schema version:' and
+// never fall through to Up(). The version column is made unreadable (type
+// changed to text, then a non-numeric value — so the driver's scan into uint
+// fails; a numeric text value would still convert, and dropping the table is
+// the undefined_table case, not a read error).
+func TestMigrateUnreadableVersionRefusesUp(t *testing.T) {
+	pool := newMigratedPool(t, migrationsFS)
+	if _, err := pool.Exec(`ALTER TABLE schema_migrations ALTER COLUMN version TYPE text`); err != nil {
+		t.Fatalf("make version unreadable: %v", err)
+	}
+	if _, err := pool.Exec(`UPDATE schema_migrations SET version = 'not-a-version'`); err != nil {
+		t.Fatalf("corrupt version value: %v", err)
+	}
+	err := migrateUp(pool, migrationsFS)
+	if err == nil || !strings.HasPrefix(err.Error(), "read schema version:") {
+		t.Fatalf("unreadable version must abort with 'read schema version:', got: %v", err)
+	}
+	// Up must not have run: the table keeps its single, untouched original row.
+	var count int
+	var version string
+	var dirty bool
+	if err := pool.QueryRow(`SELECT version, dirty, count(*) OVER () FROM schema_migrations`).Scan(&version, &dirty, &count); err != nil {
+		t.Fatalf("read schema_migrations after refusal: %v", err)
+	}
+	if count != 1 || version != "not-a-version" || dirty {
+		t.Fatalf("schema_migrations changed: rows=%d version=%q dirty=%v; want 1 row, untouched", count, version, dirty)
 	}
 }
