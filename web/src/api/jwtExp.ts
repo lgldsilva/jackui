@@ -8,7 +8,7 @@ export function jwtExpiry(token: string): number | null {
     const bytes = Uint8Array.from(binary, character => character.charCodeAt(0))
     const decoded = new TextDecoder().decode(bytes)
     const exp: unknown = JSON.parse(decoded).exp
-    return typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : null
+    return typeof exp === 'number' && Number.isFinite(exp) && Number.isFinite(exp * 1000) && exp > 0 ? exp * 1000 : null
   } catch {
     return null
   }

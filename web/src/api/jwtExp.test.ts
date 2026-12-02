@@ -61,6 +61,10 @@ describe('jwtExpiry', () => {
     expect(jwtExpiry(jsonToken({ exp: true }))).toBeNull()
   })
 
+  it('returns null when exp overflows to Infinity', () => {
+    expect(jwtExpiry(jsonToken({ exp: 1e306 }))).toBeNull()
+  })
+
   it('returns null for garbage', () => {
     for (const token of ['', 'a.b', 'a.b.c.d', 'a.A.c']) expect(jwtExpiry(token)).toBeNull()
   })
