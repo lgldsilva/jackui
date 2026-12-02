@@ -85,6 +85,7 @@ func respondIfLocked(c *gin.Context, lockout *auth.Lockout, username string) boo
 	return true
 }
 
+// login/device-session/OAuth responder; refresh and media tokens use rejectInactiveAccount.
 func respondIfInactive(c *gin.Context, status auth.Status) bool {
 	switch status {
 	case auth.StatusPending:
@@ -222,9 +223,7 @@ func refreshOutcomeOK(ctx context.Context, c *gin.Context, store *auth.Store, us
 		return false
 	}
 	// Disabled/pending accounts must not keep renewing access.
-	if user.Status != auth.StatusActive && user.Status != "" {
-		_ = store.RevokeAllSessions(ctx, user.ID)
-		httpshared.RespondErrorMessageFields(c, http.StatusForbidden, "account inactive", gin.H{"status": string(user.Status)})
+	if rejectInactiveAccount(ctx, c, store, user) {
 		return false
 	}
 	return true
@@ -253,16 +252,25 @@ func issueTokenPair(ctx context.Context, store *auth.Store, tm *auth.TokenManage
 // refresh (the new query string makes <video> treat the src as a new media);
 // the media token survives the entire playback session so the URL doesn't
 // change mid-stream. Caller must be authenticated via Required middleware.
+// Inactive accounts are refused exactly like refresh: 403 "account inactive"
+// with the status, and every refresh session revoked.
 func MediaToken(store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// Detached, like refresh and DeviceToken: a client that drops must not
+		// cancel the revocation below nor fail the user lookup.
+		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+		defer cancel()
 		claims, ok := auth.ClaimsFromCtx(c)
 		if !ok {
 			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, errNotAuthenticated)
 			return
 		}
-		user, err := store.GetUserByID(c.Request.Context(), claims.UserID)
+		user, err := store.GetUserByID(ctx, claims.UserID)
 		if err != nil || user == nil {
 			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "user not found")
+			return
+		}
+		if rejectInactiveAccount(ctx, c, store, user) {
 			return
 		}
 		// A paired device must not shed amr=device by re-minting here.
