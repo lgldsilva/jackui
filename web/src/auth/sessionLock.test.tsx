@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -66,9 +67,11 @@ describe('withAuthCookieLock', () => {
       order.push('first-end')
     })
 
+    await waitFor(() => expect(releaseFirst).toBeDefined())
+
     const timedOut = withAuthCookieLock(async () => {
       order.push('should-not-run')
-    }, { acquireTimeoutMs: 25 })
+    }, { acquireTimeoutMs: 60 })
 
     await expect(timedOut).rejects.toBeInstanceOf(AuthLockTimeoutError)
 
@@ -428,6 +431,51 @@ describe('AuthProvider cross-tab & lock coordination', () => {
 
       expect(posted).toEqual(['/auth/logout', '/auth/login'])
       expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('token-c'))
+    } finally {
+      api.defaults.adapter = originalAdapter
+    }
+  })
+
+  it('remounts children to drop stale account UI state on cross-tab account switch', async () => {
+    localStorage.setItem('jackui:auth.access', JSON.stringify('token-a'))
+    const originalAdapter = api.defaults.adapter
+    api.defaults.adapter = async (config) => {
+      const url = String(config.url)
+      if (url === '/auth/config') return { data: { enabled: true }, status: 200, statusText: 'OK', headers: {}, config }
+      if (url === '/auth/me') {
+        const authHeader = String(config.headers.Authorization ?? '')
+        const username = authHeader.includes('token-b') ? 'bob' : 'alice'
+        return {
+          data: { id: username === 'bob' ? 2 : 1, username, role: 'user', createdAt: '2026-01-01T00:00:00Z' },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+      }
+      return { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+    }
+
+    let mounts = 0
+    function MountedProbe() {
+      const { user } = useAuth()
+      useEffect(() => { mounts += 1 }, [])
+      return <span>{user?.username ?? 'anon'}</span>
+    }
+
+    try {
+      const { findByText } = render(<AuthProvider><MountedProbe /></AuthProvider>)
+      expect(await findByText('alice')).toBeInTheDocument()
+      const mountsBefore = mounts
+
+      localStorage.setItem('jackui:auth.access', JSON.stringify('token-b'))
+      localStorage.setItem('jackui:auth.epoch', JSON.stringify('epoch-bob'))
+      act(() => {
+        window.dispatchEvent(new StorageEvent('storage', { key: 'jackui:auth.epoch' }))
+      })
+
+      expect(await findByText('bob')).toBeInTheDocument()
+      expect(mounts).toBeGreaterThan(mountsBefore)
     } finally {
       api.defaults.adapter = originalAdapter
     }

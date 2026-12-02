@@ -10,6 +10,7 @@ const ACCESS_STORAGE_KEY = 'jackui:auth.access'
 const FALLBACK_LOCK_STORAGE_KEY = 'jackui:auth.cookie.lock'
 const FALLBACK_LOCK_TTL_MS = 50_000
 const FALLBACK_POLL_MS = 15
+const FALLBACK_CONFIRM_MS = 25
 const BROADCAST_CHANNEL_NAME = 'jackui-auth-epoch-v1'
 
 export class AuthLockTimeoutError extends Error {
@@ -125,18 +126,18 @@ function readFallbackLease(): FallbackLease | null {
   return null
 }
 
-function tryAcquireFallbackLease(owner: string): boolean {
+function claimFallbackLease(owner: string): 'claimed' | 'busy' | 'unavailable' {
   const now = Date.now()
   const existing = readFallbackLease()
   if (existing && existing.owner !== owner && existing.expiresAt > now) {
-    return false
+    return 'busy'
   }
   try {
     const lease: FallbackLease = { owner, expiresAt: now + FALLBACK_LOCK_TTL_MS }
     localStorage.setItem(FALLBACK_LOCK_STORAGE_KEY, JSON.stringify(lease))
-    return readFallbackLease()?.owner === owner
+    return readFallbackLease()?.owner === owner ? 'claimed' : 'busy'
   } catch {
-    return true
+    return 'unavailable'
   }
 }
 
@@ -151,10 +152,24 @@ function releaseFallbackLease(owner: string): void {
 }
 
 async function acquireFallbackLease(owner: string, deadline: number, timeoutMs: number): Promise<void> {
-  while (!tryAcquireFallbackLease(owner)) {
+  while (true) {
+    const state = claimFallbackLease(owner)
+    if (state === 'unavailable') return
+    if (state === 'claimed') {
+      // Two-phase contention check: wait a short window and verify our owner
+      // still holds the lease so two tabs writing simultaneously cannot both proceed.
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        releaseFallbackLease(owner)
+        throw new AuthLockTimeoutError(timeoutMs)
+      }
+      await new Promise((r) => setTimeout(r, Math.min(FALLBACK_CONFIRM_MS, remaining)))
+      if (readFallbackLease()?.owner === owner) return
+    }
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new AuthLockTimeoutError(timeoutMs)
-    await new Promise((r) => setTimeout(r, Math.min(FALLBACK_POLL_MS, remaining)))
+    const backoff = FALLBACK_POLL_MS + Math.floor(Math.random() * FALLBACK_POLL_MS)
+    await new Promise((r) => setTimeout(r, Math.min(backoff, remaining)))
   }
 }
 

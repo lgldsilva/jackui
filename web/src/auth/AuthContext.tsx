@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react'
+import { createContext, Fragment, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react'
 import type { InternalAxiosRequestConfig } from 'axios'
 import api, { passkeyAuthenticate, oauthExchange, clearMediaToken } from '../api/client'
 import { authTransition } from '../api/http'
@@ -72,6 +72,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [enabled, setEnabled] = useState(true) // assume enabled until config arrives
+  const [sessionVersion, setSessionVersion] = useState(0)
 
   // Inject Authorization header and tag the active session epoch on every API request
   useEffect(() => {
@@ -136,21 +137,27 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   }, [])
 
   // Sync cross-tab session transitions (another tab logged out or logged in as
-  // another user): drop stale SWR/media caches and reload or clear user state.
+  // another user): drop stale SWR/media/player caches, remount user-scoped UI
+  // via sessionVersion, and reload or clear user state.
   useEffect(() => {
     let active = true
     const unsub = subscribeCrossTabSessionChange(() => {
       clearMediaToken()
+      clearPlaylistSnapshot()
+      resetIncognitoFlag()
+      setRevealHidden(false)
       invalidateSWR()
+      setUser(null)
+      setSessionVersion((v) => v + 1)
       const access = load<string>(ACCESS_KEY, '')
-      if (!access) {
-        setUser(null)
-        return
-      }
+      if (!access) return
       const syncEpoch = getActiveTabEpoch()
       api.get<AuthUser>('/auth/me')
         .then(({ data }) => {
-          if (active && isSessionEpochCurrent(syncEpoch)) setUser(data)
+          if (active && isSessionEpochCurrent(syncEpoch)) {
+            setUser(data)
+            setSessionVersion((v) => v + 1)
+          }
         })
         .catch(() => {
           if (active && isSessionEpochCurrent(syncEpoch) && !load<string>(ACCESS_KEY, '')) setUser(null)
@@ -291,7 +298,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 
   return (
     <Ctx.Provider value={ctx}>
-      {children}
+      <Fragment key={sessionVersion}>{children}</Fragment>
     </Ctx.Provider>
   )
 }
@@ -340,9 +347,9 @@ async function refreshTokens(): Promise<void> {
   if (refreshInFlight?.generation === generation && refreshInFlight.epoch === epoch) {
     return refreshInFlight.promise
   }
-  const promise = doRefresh(generation, epoch)
-  refreshInFlight = { generation, epoch, promise }
-  try { await promise } finally { if (refreshInFlight?.promise === promise) refreshInFlight = null }
+  const entry = { generation, epoch, promise: doRefresh(generation, epoch) }
+  refreshInFlight = entry
+  try { await entry.promise } finally { if (refreshInFlight === entry) refreshInFlight = null }
 }
 
 // bootstrapMeAfterFailure is restore()'s own refresh fallback after /auth/me
