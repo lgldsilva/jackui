@@ -3,6 +3,7 @@ package transcode
 import (
 	"bytes"
 	"log"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +21,15 @@ func TestLaunchExitLogQuotesSessionKey(t *testing.T) {
 		log.SetFlags(prevFlags)
 	})
 
+	// false(1) exits non-zero immediately; LookPath keeps the stand-in
+	// portable (/bin/false on Linux, /usr/bin/false on darwin).
+	falseBin, err := exec.LookPath("false")
+	if err != nil {
+		t.Skipf("false(1) not on PATH: %v", err)
+	}
 	s := &HLSSession{
 		Key:  "abc\nhls: forged entry",
-		spec: &encodeSpec{vod: true, ffmpegPath: "/bin/false"},
+		spec: &encodeSpec{vod: true, ffmpegPath: falseBin},
 	}
 	if err := s.launch(0); err != nil {
 		t.Fatalf("launch: %v", err)
