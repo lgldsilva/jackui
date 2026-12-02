@@ -14,7 +14,7 @@ import (
 )
 
 // This checks the named shutdown budget against jackui's compose grace period.
-// It cannot detect duration literals at context.WithTimeout call sites; V3's grep does that.
+// It cannot detect duration literals at context.WithTimeout call sites; call sites must use the constants (verified by the grep documented in the PR, not by CI).
 func TestShutdownBudgetFitsComposeGrace(t *testing.T) {
 	path := filepath.Join("..", "..", "docker-compose.yml")
 	data, err := os.ReadFile(path)

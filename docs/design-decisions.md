@@ -300,8 +300,7 @@ spooled before the destination is created, and the spooled-to-destination copy i
 interrupted by closing the client connection. However, cleanup does not wait for HTTP
 handler goroutines: an upload still copying when the process exits may leave a truncated
 file at its final name, and any handler longer than 5s can unwind concurrently with store
-and client teardown. A handler blocked before consuming a request body is not cancelled
-until its next write. `waitInFlightTransfers` tracks move/promote jobs, not HTTP handlers.
+and client teardown. After `Close()`, request contexts for body-less requests or requests whose body was already consumed are cancelled through the connection's background read; a handler blocked before consuming a body is only released when the client closes or the socket is torn down. `waitInFlightTransfers` tracks move/promote jobs, not HTTP handlers.
 
 ---
 
