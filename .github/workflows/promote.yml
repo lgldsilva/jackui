@@ -47,19 +47,24 @@ jobs:
 
       - name: Record current :nvidia digest (rollback reference)
         run: |
-          old="$(crane digest ghcr.io/lgldsilva/jackui:nvidia 2>/dev/null || echo none)"
+          old="$(docker buildx imagetools inspect ghcr.io/lgldsilva/jackui:nvidia --format '{{.Manifest.Digest}}' 2>/dev/null || echo none)"
           echo "old_digest=$old" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Promote (crane copy by digest)
+      - name: Promote (re-point :nvidia by digest)
         run: |
-          crane copy \
-            "ghcr.io/lgldsilva/jackui:${VERSION}" \
-            "ghcr.io/lgldsilva/jackui:nvidia"
+          case "$VERSION" in
+            sha256:*) src="ghcr.io/lgldsilva/jackui@$VERSION" ;;
+            *)        src="ghcr.io/lgldsilva/jackui:$VERSION" ;;
+          esac
+          docker buildx imagetools create -t "ghcr.io/lgldsilva/jackui:nvidia" "$src"
 
       - name: Verify and report
         run: |
-          new="$(crane digest ghcr.io/lgldsilva/jackui:nvidia)"
-          want="$(crane digest "ghcr.io/lgldsilva/jackui:${VERSION}")"
+          new="$(docker buildx imagetools inspect ghcr.io/lgldsilva/jackui:nvidia --format '{{.Manifest.Digest}}')"
+          case "$VERSION" in
+            sha256:*) want="$VERSION" ;;
+            *) want="$(docker buildx imagetools inspect "ghcr.io/lgldsilva/jackui:$VERSION" --format '{{.Manifest.Digest}}')" ;;
+          esac
           [ "$new" = "$want" ] || { echo "::error::digest pós-copy divergiu ($new != $want)"; exit 1; }
           {
             echo "## Promote concluído"
