@@ -217,6 +217,34 @@ async function getRefreshCookie(ctx: BrowserContext): Promise<string | undefined
   return cookies.find((c) => c.name === 'jackui_refresh')?.value
 }
 
+// After loginViaForm lands on '/', the Home document (HomePage.tsx calls
+// tmdbRecommendations on mount) fires a background /api/recommendations fetch
+// while the lazy route chunks finish evaluating — under CI load it can land
+// tens of milliseconds later, AFTER these tests arm their 401 flag and refresh
+// latch. When that happens the "held" refresh is claimed by the document the
+// next full-page goto() destroys: the browser releases that document's auth
+// cookie Web Lock mid-hold, the harness gate is orphaned, and the other tab
+// proceeds unserialized (the flake in CI run 46867695898). Wait until the
+// harness has seen those background fetches go quiet, so arming the flag
+// afterwards can only affect fetches issued by the document that survives the
+// goto and holds the lock until release.
+async function settleBackgroundRecommendations(harness: AuthHarness): Promise<void> {
+  const deadline = Date.now() + 5_000
+  let seen = -1
+  let changedAt = Date.now()
+  while (Date.now() < deadline) {
+    const count = harness.recommendationsAuthHeaders.length
+    if (count !== seen) {
+      seen = count
+      changedAt = Date.now()
+    } else if (seen > 0 && Date.now() - changedAt >= 200) {
+      return
+    }
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  throw new Error('background /api/recommendations fetches never settled')
+}
+
 async function loginViaForm(page: Page, baseURL: string, username: string) {
   await page.goto(`${baseURL}/login`)
   await page.locator('input[type="text"]').first().fill(username)
@@ -236,6 +264,7 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       await loginViaForm(tabA, harness.baseURL, 'alice')
       expect(await getRefreshCookie(ctx)).toBe('refresh-alice')
 
+      await settleBackgroundRecommendations(harness)
       harness.setRecommendations401For('access-alice')
       const refreshLatch = harness.holdNextRefresh()
 
@@ -278,6 +307,9 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       await tabB.goto(`${harness.baseURL}/`)
       await expect(tabB).not.toHaveURL(/\/login/)
 
+      // Both tabs are on '/' here; let both Home documents settle their
+      // background recommendations fetch before arming the latch.
+      await settleBackgroundRecommendations(harness)
       harness.setRecommendations401For('access-alice')
       const refreshLatch = harness.holdNextRefresh()
 
@@ -312,6 +344,7 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       const tabB = await ctx.newPage()
 
       await loginViaForm(tabA, harness.baseURL, 'alice')
+      await settleBackgroundRecommendations(harness)
       harness.setRecommendations401For('access-alice')
       const refreshLatch = harness.holdNextRefresh()
 
@@ -378,6 +411,10 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       await expect.poll(() => tabA.evaluate(() => localStorage.getItem('jackui:auth.access'))).toBe(
         JSON.stringify('access-alice-rotated-1'),
       )
+      // Let the interceptor's retried recommendations fetch (and any other
+      // background fetch on this document) settle before arming the second
+      // latch.
+      await settleBackgroundRecommendations(harness)
 
       // Now hold a second refresh on Tab A, and finish the WebAuthn prompt on Tab B.
       harness.setRecommendations401For('access-alice-rotated-1')
@@ -409,6 +446,7 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       const tabB = await ctx.newPage()
 
       await loginViaForm(tabA, harness.baseURL, 'alice')
+      await settleBackgroundRecommendations(harness)
       const tabARecHeaders: string[] = []
       tabA.on('request', (req) => {
         if (new URL(req.url()).pathname === '/api/recommendations') {
