@@ -423,13 +423,18 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       // Tab B logs in as Bob while Tab A's /api/recommendations request is in flight.
       await loginViaForm(tabB, harness.baseURL, 'bob')
       expect(await getRefreshCookie(ctx)).toBe('refresh-bob')
+      // Wait for Tab A's cross-tab remount under Bob to settle before releasing Alice's 401.
+      await tabA.waitForTimeout(200)
+      const countBeforeRelease = tabARecHeaders.length
 
-      // Tab A's epoch-A request now receives 401: it must NOT retry with Bearer access-bob.
+      // Tab A's epoch-A request now receives 401: it must NOT refresh or retry with Bearer access-bob.
       recsLatch.release()
       await navA
       await tabA.waitForTimeout(200)
 
-      expect(tabARecHeaders).toEqual(['Bearer access-alice'])
+      expect(tabARecHeaders[0]).toBe('Bearer access-alice')
+      expect(tabARecHeaders.length).toBe(countBeforeRelease)
+      expect(harness.events.some((e) => e.startsWith('refresh-start:'))).toBe(false)
       expect(await getRefreshCookie(ctx)).toBe('refresh-bob')
     } finally {
       await ctx.close()

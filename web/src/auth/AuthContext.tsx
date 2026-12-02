@@ -390,7 +390,7 @@ function assertRefreshSession(generation: number, epoch: string): void {
   }
 }
 
-async function doRefresh(generation: number, epoch: string): Promise<void> {
+function doRefresh(generation: number, epoch: string): Promise<void> {
   const initialAccess = load<string>(ACCESS_KEY, '')
   return withAuthCookieLock(async () => {
     assertRefreshSession(generation, epoch)

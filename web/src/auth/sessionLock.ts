@@ -24,9 +24,18 @@ let epochSeq = 0
 let activeTabEpoch: string | null = null
 let fallbackQueue: Promise<void> = Promise.resolve()
 
+function randomUint32(): number {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const buf = new Uint32Array(1)
+    globalThis.crypto.getRandomValues(buf)
+    return buf[0]
+  }
+  return (Date.now() ^ (epochSeq * 2654435761)) >>> 0
+}
+
 function makeId(prefix: string): string {
   epochSeq += 1
-  return `${prefix}-${Date.now()}-${epochSeq}-${Math.random().toString(36).slice(2, 8)}`
+  return `${prefix}-${Date.now()}-${epochSeq}-${randomUint32().toString(36)}`
 }
 
 export function getPersistedSessionEpoch(): string {
@@ -168,7 +177,7 @@ async function acquireFallbackLease(owner: string, deadline: number, timeoutMs: 
     }
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new AuthLockTimeoutError(timeoutMs)
-    const backoff = FALLBACK_POLL_MS + Math.floor(Math.random() * FALLBACK_POLL_MS)
+    const backoff = FALLBACK_POLL_MS + (randomUint32() % FALLBACK_POLL_MS)
     await new Promise((r) => setTimeout(r, Math.min(backoff, remaining)))
   }
 }
