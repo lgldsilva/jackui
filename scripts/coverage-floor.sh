@@ -16,8 +16,12 @@ coverage_floor_update() {
 	fi
 	rounded="$(printf '%s\n' "$total" | LC_ALL=C awk '{ v = $1 * 10; printf "%.1f", int(v) / 10 }')"
 	printf '%s\n' "$rounded" >"$baseline_file" || { printf 'cannot write baseline %s\n' "$baseline_file" >&2; return 1; }
-	if [[ -n "${ARTIFACT_DIR:-}" && -d "$ARTIFACT_DIR" && -w "$ARTIFACT_DIR" ]]; then
-		printf '%s\n' "$rounded" >"${ARTIFACT_DIR}/go-coverage-baseline.txt" || { printf 'cannot write %s\n' "${ARTIFACT_DIR}/go-coverage-baseline.txt" >&2; return 1; }
+	if [[ -n "${ARTIFACT_DIR:-}" ]]; then
+		if [[ -d "$ARTIFACT_DIR" ]]; then
+			printf '%s\n' "$rounded" >"${ARTIFACT_DIR}/go-coverage-baseline.txt" || { printf 'cannot write %s\n' "${ARTIFACT_DIR}/go-coverage-baseline.txt" >&2; return 1; }
+		else
+			printf 'ARTIFACT_DIR %s is not a writable directory — copy skipped\n' "$ARTIFACT_DIR" >&2
+		fi
 	fi
 	printf 'go coverage baseline updated to %s%%\n' "$rounded"
 }
