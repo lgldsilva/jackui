@@ -91,6 +91,9 @@ COPY electron ./electron
 # tests (docs/api/openapi.yaml read from cmd/server via ../../docs).
 COPY docs/api/openapi.yaml ./docs/api/openapi.yaml
 COPY scripts/ci-container.sh ./scripts/ci-container.sh
+# The compose file feeds TestShutdownBudgetFitsComposeGrace (cmd/server reads it
+# via ../../docker-compose.yml); the stack itself runs docker-compose.ci.yml.
+COPY docker-compose.yml ./docker-compose.yml
 # Workflow definitions feed the CI-wiring guard in internal/dbtest.
 COPY .github/workflows ./.github/workflows
 
