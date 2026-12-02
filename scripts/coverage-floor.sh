@@ -8,26 +8,43 @@ coverage_total() {
 	printf '%s\n' "$out" | LC_ALL=C awk '/^total:/ { gsub(/[%()]/, "", $3); print $3 }'
 }
 
+coverage_floor_write() {
+	local value=$1 path=$2 label=$3 directory
+	directory=${path%/*}
+	[[ "$directory" == "$path" ]] && directory=.
+	if [[ ( -e "$path" && ! -w "$path" ) || ! -w "$directory" ]]; then
+		printf 'cannot write %s\n' "$label" >&2
+		return 1
+	fi
+	if ! printf '%s\n' "$value" >"${path}.tmp" || ! mv -f -- "${path}.tmp" "$path"; then
+		rm -f -- "${path}.tmp"
+		printf 'cannot write %s\n' "$label" >&2
+		return 1
+	fi
+}
+
 coverage_floor_update() {
-	local total=$1 baseline_file=$2 baseline=$3 rounded
+	local total=$1 baseline_file=$2 baseline=$3 rounded artifact_file
 	if printf '%s %s\n' "$total" "$baseline" | LC_ALL=C awk '{ exit !($1 < $2 - 1e-9) }'; then
 		printf 'refusing to lower the floor: %s%% < %s%% (force it by editing the file)\n' "$total" "$baseline" >&2
 		return 1
 	fi
 	rounded="$(printf '%s\n' "$total" | LC_ALL=C awk '{ v = $1 * 10; printf "%.1f", int(v) / 10 }')"
-	printf '%s\n' "$rounded" >"$baseline_file" || { printf 'cannot write baseline %s\n' "$baseline_file" >&2; return 1; }
+	[[ "$rounded" =~ ^[0-9]+\.[0-9]$ ]] || { printf 'cannot round total %s\n' "$total" >&2; return 1; }
+	coverage_floor_write "$rounded" "$baseline_file" "baseline $baseline_file" || return 1
 	if [[ -n "${ARTIFACT_DIR:-}" ]]; then
 		if [[ -d "$ARTIFACT_DIR" ]]; then
-			printf '%s\n' "$rounded" >"${ARTIFACT_DIR}/go-coverage-baseline.txt" || { printf 'cannot write %s\n' "${ARTIFACT_DIR}/go-coverage-baseline.txt" >&2; return 1; }
+			artifact_file="${ARTIFACT_DIR}/go-coverage-baseline.txt"
+			coverage_floor_write "$rounded" "$artifact_file" "$artifact_file" || return 1
 		else
-			printf 'ARTIFACT_DIR %s is not a writable directory — copy skipped\n' "$ARTIFACT_DIR" >&2
+			printf 'ARTIFACT_DIR %s is not a directory — artifact copy skipped (baseline %s was written)\n' "$ARTIFACT_DIR" "$baseline_file" >&2
 		fi
 	fi
 	printf 'go coverage baseline updated to %s%%\n' "$rounded"
 }
 
 coverage_floor_check() {
-	local total=$1 baseline_file=$2 update=${3:-0} baseline
+	local total=$1 baseline_file=$2 update=${3:-0} baseline tolerance=0.2
 	[[ "$total" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { printf "coverage total is not a number: '%s'\n" "$total" >&2; return 2; }
 	case "$update" in
 		0|1) ;;
@@ -44,8 +61,8 @@ coverage_floor_check() {
 		coverage_floor_update "$total" "$baseline_file" "$baseline"
 		return
 	fi
-	if printf '%s %s\n' "$total" "$baseline" | LC_ALL=C awk '{ exit !($1 < $2 - 0.2 - 1e-9) }'; then
-		printf 'go coverage %s%% is below the floor %s%% (tolerance 0.2)\n' "$total" "$baseline" >&2
+	if printf '%s %s\n' "$total" "$baseline" | LC_ALL=C awk -v t="$tolerance" '{ exit !($1 < $2 - t - 1e-9) }'; then
+		printf 'go coverage %s%% is below the floor %s%% (tolerance %s)\n' "$total" "$baseline" "$tolerance" >&2
 		return 1
 	fi
 	printf 'go coverage %s%% meets the floor %s%%\n' "$total" "$baseline"
