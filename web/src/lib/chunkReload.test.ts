@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_RELOADED_FLAG, installChunkReloadGuard } from './chunkReload'
+import { CHUNK_RELOADED_FLAG, getSafeSessionStorage, installChunkReloadGuard } from './chunkReload'
 
 type Listener = (event: Event) => void
 function setup(storage: Pick<Storage, 'getItem' | 'setItem'> | null = makeStorage()) {
@@ -22,6 +22,20 @@ function makeEvent() {
     preventDefault() { this.defaultPrevented = true },
   } as Event & { defaultPrevented: boolean }
 }
+
+describe('getSafeSessionStorage', () => {
+  it('returns the sessionStorage when available', () => {
+    expect(getSafeSessionStorage()).toBe(window.sessionStorage)
+  })
+  it('returns null when the storage is denied', () => {
+    const storage = vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('denied') })
+    try {
+      expect(getSafeSessionStorage()).toBeNull()
+    } finally {
+      storage.mockRestore()
+    }
+  })
+})
 
 describe('installChunkReloadGuard', () => {
   it('reloads once per tab session', () => {
