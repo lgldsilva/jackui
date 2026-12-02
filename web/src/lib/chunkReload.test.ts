@@ -8,7 +8,7 @@ function setup(storage: Pick<Storage, 'getItem' | 'setItem'> | null = makeStorag
   const addEventListener = vi.fn((_type: string, fn: Listener) => { listener = fn })
   const removeEventListener = vi.fn()
   const uninstall = installChunkReloadGuard({ reload, storage, addEventListener, removeEventListener })
-  return { reload, storage, addEventListener, removeEventListener, uninstall, fire: () => listener?.(new Event('vite:preloadError')) }
+  return { reload, storage, addEventListener, removeEventListener, uninstall, fire: (event: Event) => listener?.(event) }
 }
 function makeStorage(initial = new Map<string, string>()) {
   return {
@@ -16,42 +16,60 @@ function makeStorage(initial = new Map<string, string>()) {
     setItem: (key: string, value: string) => { initial.set(key, value) },
   }
 }
+function makeEvent() {
+  return {
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true },
+  } as Event & { defaultPrevented: boolean }
+}
 
 describe('installChunkReloadGuard', () => {
   it('reloads once per tab session', () => {
-    const setupResult = setup()
-    setupResult.fire()
-    expect(setupResult.reload).toHaveBeenCalledTimes(1)
-    expect(setupResult.storage?.getItem(CHUNK_RELOADED_FLAG)).toBe('1')
-    setupResult.fire()
-    expect(setupResult.reload).toHaveBeenCalledTimes(1)
+    const result = setup()
+    const event = makeEvent()
+    result.fire(event)
+    expect(result.addEventListener).toHaveBeenCalledWith('vite:preloadError', expect.any(Function))
+    expect(event.defaultPrevented).toBe(true)
+    expect(result.reload).toHaveBeenCalledTimes(1)
+    expect(result.storage?.getItem(CHUNK_RELOADED_FLAG)).toBe('1')
+    result.fire(makeEvent())
+    expect(result.reload).toHaveBeenCalledTimes(1)
   })
   it('does not reload when the flag is already set', () => {
     const storage = makeStorage(new Map([[CHUNK_RELOADED_FLAG, '1']]))
     const result = setup(storage)
-    result.fire()
+    const event = makeEvent()
+    result.fire(event)
+    expect(event.defaultPrevented).toBe(false)
     expect(result.reload).not.toHaveBeenCalled()
   })
   it('does not reload when storage is unavailable', () => {
     const result = setup(null)
-    result.fire()
+    const event = makeEvent()
+    result.fire(event)
+    expect(event.defaultPrevented).toBe(false)
     expect(result.reload).not.toHaveBeenCalled()
   })
   it('does not reload when the flag cannot be stored', () => {
     const storage = { ...makeStorage(), setItem: () => { throw new Error('blocked') } }
     const result = setup(storage)
-    result.fire()
+    const event = makeEvent()
+    result.fire(event)
+    expect(event.defaultPrevented).toBe(false)
     expect(result.reload).not.toHaveBeenCalled()
   })
   it('does not reload when the flag cannot be read', () => {
     const storage = { ...makeStorage(), getItem: () => { throw new Error('blocked') } }
     const result = setup(storage)
-    result.fire()
+    const event = makeEvent()
+    result.fire(event)
+    expect(event.defaultPrevented).toBe(false)
     expect(result.reload).not.toHaveBeenCalled()
   })
   it('unsubscribe removes the listener', () => {
     const result = setup()
+    const listener = result.addEventListener.mock.calls[0][1]
     result.uninstall()
-    expect(result.removeEventListener).toHaveBeenCalledWith('vite:preloadError', expect.any(Function))
+    expect(result.removeEventListener).toHaveBeenCalledWith('vite:preloadError', listener)
   })
 })

@@ -24,8 +24,7 @@ import PlayerProvider, { usePlayer } from './PlayerProvider'
 
 const HASH = 'a'.repeat(40)
 const result = { title: 'Show', infoHash: HASH, magnetUri: `magnet:?xt=urn:btih:${HASH}` } as never
-let errorListener: ((event: Event) => void) | null = null
-const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+let consoleError: ReturnType<typeof vi.spyOn> | undefined
 
 function PageProbe() { return <span data-testid="page-probe" /> }
 function PlayerProbe() {
@@ -35,23 +34,23 @@ function PlayerProbe() {
 
 afterEach(() => {
   cleanup()
-  consoleError.mockRestore()
-  if (errorListener) window.removeEventListener('error', errorListener)
-  errorListener = null
+  consoleError?.mockRestore()
+  consoleError = undefined
 })
 
 describe('PlayerProvider error boundary', () => {
   it('keeps the page mounted and closes the player when the player throws', async () => {
+    consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     await i18n.changeLanguage('en-US')
     render(<MemoryRouter><PlayerProvider><PageProbe /><PlayerProbe /></PlayerProvider></MemoryRouter>)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open player' })) })
-    expect.soft(screen.getByTestId('player')).toBeInTheDocument()
+    expect.soft(screen.queryByTestId('player')).toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Crash player' })) })
     await screen.findByText('The player could not be opened')
     const closeBtn = await screen.findByRole('button', { name: 'Close' })
-    expect.soft(screen.getByTestId('page-probe')).toBeInTheDocument()
+    expect.soft(screen.queryByTestId('page-probe')).toBeInTheDocument()
     fireEvent.click(closeBtn)
-    expect.soft(screen.getByTestId('page-probe')).toBeInTheDocument()
+    expect.soft(screen.queryByTestId('page-probe')).toBeInTheDocument()
     expect.soft(screen.queryByTestId('player')).toBeNull()
     expect.soft(screen.queryByText('The player could not be opened')).toBeNull()
     expect.soft(screen.queryByRole('button', { name: 'Close' })).toBeNull()
