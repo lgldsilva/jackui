@@ -149,6 +149,11 @@ type HLSSession struct {
 	// the idle GC and every client retry fails instantly with no relaunch.
 	// Cleared on relaunch. Guarded by s.mu.
 	exitErr error
+
+	// afterStart is a per-session test seam (nil in production): it runs
+	// between cmd.Start and launch's dead re-check so a test can land a
+	// stop() there without a global that other tests' goroutines observe.
+	afterStart func(*exec.Cmd)
 }
 
 // NewHLSManager constructs a manager rooted at baseDir/hls/. The directory
