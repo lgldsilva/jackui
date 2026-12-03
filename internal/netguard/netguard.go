@@ -10,18 +10,64 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 )
 
 // IsBlockedIP reports whether an IP is off-limits for server-side fetches
-// (SSRF protection): loopback, private RFC1918/ULA, link-local, and the
-// unspecified address. The fetched URLs are public, so blocking these doesn't
-// hurt legitimate use but stops a caller from making the server probe the
-// internal homelab network or metadata endpoints.
+// (SSRF protection): loopback, private RFC1918/ULA, link-local, multicast, the
+// unspecified address, and the special-purpose ranges in nonPublicNets. The
+// fetched URLs are public, so blocking these doesn't hurt legitimate use but
+// stops a caller from making the server probe the internal homelab network or
+// metadata endpoints.
 func IsBlockedIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if addr, ok := netip.AddrFromSlice(ip); ok {
+		addr = addr.Unmap()
+		for _, n := range nonPublicNets {
+			if n.Contains(addr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nonPublicNets are special-purpose ranges the net.IP predicates miss: carrier
+// and reserved IPv4 space, plus IPv6 prefixes that embed an IPv4 address
+// (NAT64, 6to4, Teredo, IPv4-compatible) and could carry a private one. These
+// are blocked whole, so an IPv6-only host behind DNS64 can't fetch IPv4-only
+// sites: deliberate, since every deployment has IPv4 egress.
+//
+// Built from bytes rather than CIDR strings: the values are fixed IANA
+// special-purpose blocks, not addresses this code connects to.
+var nonPublicNets = []netip.Prefix{
+	v4(0, 0, 0, 0, 8),                 // "this network"
+	v4(100, 64, 0, 0, 10),             // CGNAT (carrier NAT, Tailscale)
+	v4(192, 0, 0, 0, 24),              // IETF protocol assignments
+	v4(198, 18, 0, 0, 15),             // benchmarking
+	v4(240, 0, 0, 0, 4),               // reserved + limited broadcast
+	v6(96),                            // IPv4-compatible (deprecated)
+	v6(96, 0, 0x64, 0xff, 0x9b),       // NAT64 well-known prefix
+	v6(48, 0, 0x64, 0xff, 0x9b, 0, 1), // local-use NAT64
+	v6(32, 0x20, 0x01),                // Teredo
+	v6(16, 0x20, 0x02),                // 6to4
+	v6(10, 0xfe, 0xc0),                // site-local (deprecated)
+}
+
+func v4(a, b, c, d byte, bits int) netip.Prefix {
+	return netip.PrefixFrom(netip.AddrFrom4([4]byte{a, b, c, d}), bits)
+}
+
+// v6 builds an IPv6 prefix of the given length from its leading bytes.
+func v6(bits int, lead ...byte) netip.Prefix {
+	var a [16]byte
+	copy(a[:], lead)
+	return netip.PrefixFrom(netip.AddrFrom16(a), bits)
 }
 
 // sameAddr compares two host:port strings case-insensitively on the host.

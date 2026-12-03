@@ -339,14 +339,18 @@ func (s *Streamer) MetadataCache() *MetadataCache { return s.cache }
 
 // UpdateJackett refreshes the trusted Jackett address used by the SSRF guard
 // and the apikey injected into its download links. Called after the user
-// changes the Jackett config via the API. An unparseable URL keeps the
-// previous address; the key is always replaced.
+// changes the Jackett config via the API. An unparseable URL clears the
+// address (nothing Jackett-specific is trusted); the key is always replaced.
 func (s *Streamer) UpdateJackett(rawURL, apiKey string) {
 	s.jackettMu.Lock()
 	defer s.jackettMu.Unlock()
-	if addr, ok := JackettAddrFromURL(rawURL); ok {
-		s.cfg.JackettAddr = addr
+	// Fail closed: an unusable URL clears the address instead of leaving the
+	// previous host trusted (and receiving the new apikey).
+	addr, ok := JackettAddrFromURL(rawURL)
+	if !ok && rawURL != "" {
+		log.Printf("[WARN] streamer: Jackett URL has no usable host:port; no Jackett address is trusted until it is fixed")
 	}
+	s.cfg.JackettAddr = addr
 	s.cfg.JackettAPIKey = apiKey
 }
 

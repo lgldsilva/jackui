@@ -65,7 +65,8 @@ func (w *Worker) resolveAndTrackDownload(ctx context.Context, d Download) (*trac
 	// ensureActiveWithFallback recovers via a bare info_hash magnet.
 	hash, err := w.ensureActiveWithFallback(ctx, &d)
 	if err != nil {
-		w.failOrRetry(ctx, d, "load torrent: "+err.Error())
+		log.Printf("downloads: #%d load torrent: %q", d.ID, err.Error())
+		w.failOrRetry(ctx, d, loadTorrentFailure(err))
 		return nil, "", false
 	}
 	t, ok := w.streamer.Client().Torrent(hash)
@@ -249,7 +250,7 @@ func (w *Worker) ensureActiveWithFallback(ctx context.Context, d *Download) (met
 	log.Printf("downloads: #%d source failed (%v) — retrying via info_hash magnet", d.ID, err)
 	h2, err2 := w.ensureActive(ctx, *d, alt)
 	if err2 != nil {
-		return hash, fmt.Errorf("%v; info_hash fallback also failed: %w", err, err2)
+		return hash, fmt.Errorf("%w; info_hash fallback also failed: %w", err, err2)
 	}
 	if uerr := w.store.SetActiveMagnet(w.writeCtx(), d.UserID, d.ID, alt); uerr != nil {
 		log.Printf("downloads: #%d persist fallback magnet failed: %v", d.ID, uerr)

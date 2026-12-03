@@ -16,10 +16,10 @@ func TestUpdateJackett(t *testing.T) {
 	if addr, key := s.jackett(); addr != "10.0.0.5:443" || key != "k2" {
 		t.Errorf("jackett() = %q,%q, want 10.0.0.5:443,k2", addr, key)
 	}
-	// Unparseable URL leaves the previous address untouched.
+	// Unparseable URL fails closed: the previous host is no longer trusted.
 	s.UpdateJackett("://broken", "k3")
-	if addr, _ := s.jackett(); addr != "10.0.0.5:443" {
-		t.Errorf("addr after bad url = %q, want unchanged 10.0.0.5:443", addr)
+	if addr, _ := s.jackett(); addr != "" {
+		t.Errorf("addr after bad url = %q, want empty", addr)
 	}
 }
 
