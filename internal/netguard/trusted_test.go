@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,41 @@ func TestParseTrustedAddrs(t *testing.T) {
 		if !reflect.DeepEqual(addrs, tc.addrs) || !reflect.DeepEqual(invalid, tc.invalid) {
 			t.Errorf("ParseTrustedAddrs(%q) = %q, %q; want %q, %q", tc.raw, addrs, invalid, tc.addrs, tc.invalid)
 		}
+	}
+}
+
+// Greptile P1 on #322: a host whose first address is unreachable must still be
+// reached through its other validated addresses.
+func TestDialFirstFallsBackToNextAddress(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	ips := []net.IPAddr{{IP: net.ParseIP("127.0.0.2")}, {IP: net.ParseIP("127.0.0.1")}} // nothing on .2
+
+	conn, err := dialFirst(context.Background(), "tcp", ips, port)
+	if err != nil {
+		t.Fatalf("second address should be dialled after the first fails: %v", err)
+	}
+	_ = conn.Close()
+}
+
+func TestDialFirstReportsEveryFailure(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	_ = ln.Close()
+	ips := []net.IPAddr{{IP: net.ParseIP("127.0.0.2")}, {IP: net.ParseIP("127.0.0.1")}}
+
+	_, err = dialFirst(context.Background(), "tcp", ips, port)
+	if err == nil || !strings.Contains(err.Error(), "127.0.0.2") || !strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("err = %v, want both addresses' failures", err)
+	}
+	if _, err := dialFirst(context.Background(), "tcp", nil, port); err == nil {
+		t.Fatal("no addresses must be an error")
 	}
 }

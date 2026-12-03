@@ -136,7 +136,7 @@ func followRedirect(resp *http.Response) (*torrentResolution, string, *convertEr
 func magnetResolution(magnetURI string) (*torrentResolution, *convertErr) {
 	mi, err := metainfo.ParseMagnetUri(magnetURI)
 	if err != nil {
-		log.Printf("[WARN] convert: indexer redirected to an unparsable magnet: %v", err)
+		log.Printf("[WARN] convert: indexer redirected to an unparsable magnet: %q", err.Error())
 		return nil, &convertErr{http.StatusBadGateway, "invalid indexer magnet"}
 	}
 	return &torrentResolution{
@@ -151,7 +151,7 @@ func magnetResolution(magnetURI string) (*torrentResolution, *convertErr) {
 func parseTorrentResponse(resp *http.Response) (*torrentResolution, *convertErr) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		log.Printf("[WARN] convert: .torrent fetch to %s returned HTTP %d", responseHost(resp), resp.StatusCode)
+		log.Printf("[WARN] convert: .torrent fetch to %q returned HTTP %d", responseHost(resp), resp.StatusCode)
 		return nil, &convertErr{http.StatusBadGateway, errFetchFailed}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTorrentBytes))
@@ -161,7 +161,7 @@ func parseTorrentResponse(resp *http.Response) (*torrentResolution, *convertErr)
 	mi, err := metainfo.Load(bytes.NewReader(data))
 	if err != nil {
 		// The parser error describes the target's bytes; keep it server-side.
-		log.Printf("[WARN] convert: body from %s is not a .torrent: %v", responseHost(resp), err)
+		log.Printf("[WARN] convert: body from %q is not a .torrent: %q", responseHost(resp), err.Error())
 		return nil, &convertErr{http.StatusBadRequest, "failed to read torrent metainfo"}
 	}
 	name := ""

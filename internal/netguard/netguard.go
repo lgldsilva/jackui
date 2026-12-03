@@ -6,6 +6,7 @@ package netguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -69,8 +70,8 @@ func NewTransport(trusted ...string) *http.Transport {
 }
 
 // DialContext resolves addr, refuses it when any resolved IP is non-public
-// (unless addr is exactly one of trusted), and dials the IP it validated so a
-// DNS rebind between check and connect can't swap the target.
+// (unless addr is exactly one of trusted), and dials only the IPs it validated
+// so a DNS rebind between check and connect can't swap the target.
 func DialContext(ctx context.Context, network, addr string, trusted ...string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -87,6 +88,27 @@ func DialContext(ctx context.Context, network, addr string, trusted ...string) (
 			}
 		}
 	}
+	return dialFirst(ctx, network, ips, port)
+}
+
+// dialFirst tries the validated addresses in resolver order and returns the
+// first connection, like net.Dialer does for a hostname: a host whose first
+// record is unreachable (e.g. AAAA in a container without IPv6) still works.
+func dialFirst(ctx context.Context, network string, ips []net.IPAddr, port string) (net.Conn, error) {
 	d := net.Dialer{Timeout: dialTimeout}
-	return d.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	var errs []error
+	for _, ip := range ips {
+		conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		errs = append(errs, err)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if len(errs) == 0 {
+		return nil, errors.New("no addresses to dial")
+	}
+	return nil, errors.Join(errs...)
 }

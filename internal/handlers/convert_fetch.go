@@ -47,7 +47,7 @@ func newConvertClient(trusted []string) *http.Client {
 func logFetchFailure(target string, err error) {
 	var blocked *netguard.BlockedAddrError
 	if errors.As(err, &blocked) {
-		log.Printf("[WARN] convert: refused .torrent fetch to non-public %s (%s); add it to %s if it is a trusted .torrent source",
+		log.Printf("[WARN] convert: refused .torrent fetch to non-public %q (%s); add it to %s if it is a trusted .torrent source",
 			blocked.Addr, blocked.IP, netguard.TrustedAddrsEnv)
 		return
 	}
@@ -55,7 +55,7 @@ func logFetchFailure(target string, err error) {
 	if errors.As(err, &uerr) {
 		err = uerr.Err
 	}
-	log.Printf("[WARN] convert: .torrent fetch to %s failed: %v", fetchHost(target), err)
+	log.Printf("[WARN] convert: .torrent fetch to %q failed: %q", fetchHost(target), err.Error())
 }
 
 func responseHost(resp *http.Response) string {
