@@ -292,15 +292,15 @@ func (s *Streamer) addFromCapturedMagnet(magnet string, ds *DownloadStorageSpec)
 
 func (s *Streamer) addFromTorrentResponse(resp *http.Response, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf(".torrent URL returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("%w from %s: HTTP %d", ErrTorrentFetch, responseHost(resp), resp.StatusCode)
 	}
 	mi, err := metainfo.Load(io.LimitReader(resp.Body, 8*1024*1024))
 	if err != nil {
-		return nil, fmt.Errorf("parse .torrent: %w", err)
+		return nil, fmt.Errorf("%w from %s: parse: %w", ErrTorrentFetch, responseHost(resp), err)
 	}
 	spec, err := torrent.TorrentSpecFromMetaInfoErr(mi)
 	if err != nil {
-		return nil, fmt.Errorf("metainfo spec: %w", err)
+		return nil, fmt.Errorf("%w from %s: metainfo spec: %w", ErrTorrentFetch, responseHost(resp), err)
 	}
 	if ds != nil {
 		spec.Storage = s.downloadStorage(*ds)
@@ -327,7 +327,7 @@ func (s *Streamer) addFromTorrentURL(ctx context.Context, torrentURL string, ds 
 
 	req, err := http.NewRequestWithContext(ctx, "GET", torrentURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return nil, torrentFetchErr(urlHost(torrentURL), err)
 	}
 	// Retry transient failures AND 404: an indexer that just published a release
 	// often 404s the .torrent link for a few seconds before it propagates — the
@@ -336,7 +336,7 @@ func (s *Streamer) addFromTorrentURL(ctx context.Context, torrentURL string, ds 
 		RetryOn: httpretry.RetryOnStatuses(http.StatusNotFound),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("fetch torrent URL: %w", err)
+		return nil, torrentFetchErr(urlHost(torrentURL), err)
 	}
 	defer resp.Body.Close()
 

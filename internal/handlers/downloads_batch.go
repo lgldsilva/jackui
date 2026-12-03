@@ -211,7 +211,7 @@ func recheckPrepare(c *gin.Context, store *downloads.Store, s *streamer.Streamer
 		_, err := s.EnsureActive(ctx, d.Magnet)
 		cancel()
 		if err != nil {
-			httpshared.RespondError(c, http.StatusBadGateway, err)
+			respondAddError(c, http.StatusBadGateway, err)
 			return nil, h, false
 		}
 	}
