@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, lazy, Suspense, ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import ErrorBoundary from './ErrorBoundary'
+import i18n from '../lib/i18n'
 import { SearchResult, PlaylistItem, streamAdd, isLocalHash, parseLocalHash } from '../api/client'
 import { detectKind } from '../lib/playable'
 import { clientLog } from '../lib/diag'
@@ -488,6 +490,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
           between full and minimized via the header button, and playback
           survives navigation since this provider lives above the router. */}
       {current && (
+        <ErrorBoundary title={i18n.t('player.loadErrorTitle')} onReset={close}>
         <Suspense fallback={null}>
         <PlayerModal
           key={currentKind === 'audio' ? 'audio' : 'video'}
@@ -513,6 +516,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
           onProgress={handleProgress}
         />
         </Suspense>
+        </ErrorBoundary>
       )}
     </Ctx.Provider>
   )

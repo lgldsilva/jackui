@@ -7,7 +7,13 @@ import { bootRouteRestore } from './lib/bootRoute'
 import { registerServiceWorker } from './lib/push'
 import { installUnhandledRejectionToast } from './lib/unhandledRejection'
 import { notify } from './components/Toast'
+import ErrorBoundary from './components/ErrorBoundary'
+import i18n, { i18nReady } from './lib/i18n'
+import { getSafeSessionStorage, installChunkReloadGuard } from './lib/chunkReload'
 import './index.css'
+
+installChunkReloadGuard({ reload: () => window.location.reload(), storage: getSafeSessionStorage(),
+  addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window) })
 
 // Set the dark class + color-scheme BEFORE React renders so the first paint
 // already matches the user's stored choice (avoids a flash of the wrong theme).
@@ -25,13 +31,13 @@ registerServiceWorker()
 // Last-resort feedback for rejections no handler caught (see the module doc).
 installUnhandledRejectionToast((msg) => notify(msg, 'error'))
 
-import { i18nReady } from './lib/i18n'
-
 void i18nReady.finally(() => {
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <BrowserRouter>
-        <App />
+        <ErrorBoundary title={i18n.t('common.errorTitle')}>
+          <App />
+        </ErrorBoundary>
       </BrowserRouter>
     </React.StrictMode>,
   )
