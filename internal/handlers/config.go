@@ -99,8 +99,9 @@ func UpdateConfig(cfg *config.Config, configPath string, jackettClient *jackett.
 			jackettClient.SetEndpoint(jackettURL, jackettKey)
 		}
 		// Update the SSRF guard's trusted address + injected apikey so torrent
-		// fetches follow the new Jackett config.
-		if streamSrv != nil && req.Jackett.URL != "" {
+		// fetches follow the saved Jackett config — including a cleared URL,
+		// which must stop trusting the previous host.
+		if streamSrv != nil {
 			streamSrv.UpdateJackett(jackettURL, jackettKey)
 		}
 

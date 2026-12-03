@@ -35,7 +35,9 @@ func IsBlockedIP(ip net.IP) bool {
 
 // nonPublicNets are special-purpose ranges the net.IP predicates miss: carrier
 // and reserved IPv4 space, plus IPv6 prefixes that embed an IPv4 address
-// (NAT64, 6to4, Teredo, IPv4-compatible) and could carry a private one.
+// (NAT64, 6to4, Teredo, IPv4-compatible) and could carry a private one. These
+// are blocked whole, so an IPv6-only host behind DNS64 can't fetch IPv4-only
+// sites: deliberate, since every deployment has IPv4 egress.
 var nonPublicNets = mustCIDRs(
 	"0.0.0.0/8",      // "this network"
 	"100.64.0.0/10",  // CGNAT (carrier NAT, Tailscale)
