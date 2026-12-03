@@ -60,7 +60,8 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 	rep := g.Members[0]
 	hash, err := w.ensureActiveWithFallback(ctx, &rep)
 	if err != nil {
-		w.failOrRetryGroup(ctx, g, "load torrent: "+err.Error())
+		log.Printf("downloads: group #%d (%s) load torrent: %v", rep.ID, rep.InfoHash, err)
+		w.failOrRetryGroup(ctx, g, loadTorrentFailure(err))
 		return
 	}
 	t, ok := w.streamer.Client().Torrent(hash)
