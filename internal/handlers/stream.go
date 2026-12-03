@@ -72,7 +72,8 @@ func respondAddError(c *gin.Context, status int, err error) {
 // cut to scheme://host (path and query may hold credentials), a magnet to its
 // first 80 bytes.
 func sourcePreview(src string) string {
-	if u, err := url.Parse(strings.TrimSpace(src)); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(src), "\ufeff") // same BOM the streamer strips
+	if u, err := url.Parse(trimmed); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
 		return u.Scheme + "://" + u.Host
 	}
 	if len(src) > 80 {

@@ -2,16 +2,19 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -121,6 +124,7 @@ func TestSourcePreview(t *testing.T) {
 	cases := map[string]string{
 		"https://jackett.lan:9117/dl/x?apikey=K&path=P": "https://jackett.lan:9117",
 		"  http://10.0.0.1:9/x.torrent":                 "http://10.0.0.1:9",
+		"\ufeffhttps://t.lan/dl/x?passkey=P":            "https://t.lan",
 		"magnet:?xt=urn:btih:abc":                       "magnet:?xt=urn:btih:abc",
 		long:                                            long[:80] + "...",
 	}
@@ -128,5 +132,28 @@ func TestSourcePreview(t *testing.T) {
 		if got := sourcePreview(in); got != want {
 			t.Errorf("sourcePreview(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The downloads recheck re-attaches a dropped torrent from its stored source,
+// which for a stripped Jackett /dl/ link gets the apikey injected again.
+func TestDownloadsRecheck_FetchFailureIsGeneric(t *testing.T) {
+	jackett := closedLoopbackAddr(t)
+	s := streamer.NewForTesting()
+	s.UpdateJackett("http://"+jackett, "SUPERSECRETKEY")
+	store := dedupStore(t)
+	d, err := store.Create(context.Background(), downloads.Download{
+		UserID: 1, InfoHash: hgAValidHash, Name: "x", Magnet: "http://" + jackett + "/dl/x",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	c, w := dedupCtx(t, 1, "alice", "")
+	c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(d.ID)}}
+
+	DownloadsRecheck(store, s)(c)
+
+	if w.Code != http.StatusBadGateway || w.Body.String() != genericStreamAddFetchFailure {
+		t.Fatalf("status %d body %s, want 502 %s", w.Code, w.Body.String(), genericStreamAddFetchFailure)
 	}
 }

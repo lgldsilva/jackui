@@ -81,3 +81,15 @@ func TestFetchHostHelpers(t *testing.T) {
 		t.Errorf("responseHost(no request) = %q", got)
 	}
 }
+
+// A source net/http can't even turn into a request is still a fetch failure,
+// without echoing the raw URL back.
+func TestAddFromTorrentURL_UnparseableURL(t *testing.T) {
+	_, err := NewForTesting().addFromTorrentURL(context.Background(), "http://%zz/x?apikey=K", nil)
+	if !errors.Is(err, ErrTorrentFetch) || !strings.Contains(err.Error(), "(unparseable URL)") {
+		t.Fatalf("err = %v, want ErrTorrentFetch naming an unparseable URL", err)
+	}
+	if strings.Contains(err.Error(), "apikey") {
+		t.Fatalf("raw URL leaked: %q", err.Error())
+	}
+}
