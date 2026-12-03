@@ -1,0 +1,89 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api, clearMediaToken, fetchMediaToken } from './http'
+import type { AxiosAdapter, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
+
+const T0 = Date.UTC(2026, 0, 1)
+const mkToken = (expSeconds: number) => {
+  const encode = (value: string) => btoa(value).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+  return `${encode(JSON.stringify({ alg: 'none', typ: 'JWT' }))}.${encode(JSON.stringify({ exp: expSeconds }))}.sig`
+}
+const response = (token: string) => ({
+  data: { token }, status: 200, statusText: 'OK', headers: {}, config: {} as InternalAxiosRequestConfig,
+} satisfies AxiosResponse)
+
+describe('fetchMediaToken expiry cache', () => {
+  let originalAdapter: typeof api.defaults.adapter
+  let adapter: ReturnType<typeof vi.fn<AxiosAdapter>>
+  const expiring = mkToken(T0 / 1000 + 10 * 60)
+  const fresh = mkToken(T0 / 1000 + 6 * 60 * 60)
+
+  beforeEach(() => {
+    clearMediaToken()
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    originalAdapter = api.defaults.adapter
+    adapter = vi.fn<AxiosAdapter>().mockImplementation(async config => ({ ...response(fresh), config }))
+    api.defaults.adapter = adapter
+  })
+  afterEach(() => {
+    api.defaults.adapter = originalAdapter
+    vi.useRealTimers()
+  })
+
+  const sequence = () => {
+    adapter.mockImplementationOnce(async config => ({ ...response(expiring), config }))
+      .mockImplementationOnce(async config => ({ ...response(fresh), config }))
+  }
+
+  it('refetches when the cached token is about to expire', async () => {
+    sequence()
+    await fetchMediaToken()
+    vi.setSystemTime(T0 + 60_000)
+    await expect(fetchMediaToken()).resolves.toBe(fresh)
+    expect(adapter).toHaveBeenCalledTimes(2)
+    await fetchMediaToken()
+    expect(adapter).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses the cache while the token has hours left', async () => {
+    const token = mkToken(T0 / 1000 + 5 * 60 * 60)
+    adapter.mockImplementationOnce(async config => ({ ...response(token), config }))
+    await fetchMediaToken()
+    await fetchMediaToken()
+    expect(adapter).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an undecodable token as expired', async () => {
+    adapter.mockImplementationOnce(async config => ({ ...response('not-a-jwt'), config }))
+    await fetchMediaToken()
+    await fetchMediaToken()
+    expect(adapter).toHaveBeenCalledTimes(2)
+  })
+
+  it('clearMediaToken forces a refetch', async () => {
+    await fetchMediaToken()
+    clearMediaToken()
+    await fetchMediaToken()
+    expect(adapter).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps exactly 30 minutes cached and drops below', async () => {
+    const token = mkToken(T0 / 1000 + 30 * 60)
+    adapter.mockImplementationOnce(async config => ({ ...response(token), config }))
+    await fetchMediaToken()
+    await fetchMediaToken()
+    expect(adapter).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(T0 + 1)
+    await fetchMediaToken()
+    expect(adapter).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares one in-flight request between concurrent callers on renewal', async () => {
+    sequence()
+    await fetchMediaToken()
+    vi.setSystemTime(T0 + 60_000)
+    const values = await Promise.all([fetchMediaToken(), fetchMediaToken()])
+    expect(adapter).toHaveBeenCalledTimes(2)
+    expect(values).toEqual([fresh, fresh])
+  })
+})
