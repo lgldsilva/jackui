@@ -38,7 +38,8 @@ func TestEnvExampleDocumentsEveryJackuiVar(t *testing.T) {
 
 	example, err := os.ReadFile(filepath.Join(root, ".env.example"))
 	if err != nil {
-		t.Fatalf("read .env.example: %v", err)
+		t.Fatalf("read .env.example at the repo root (%v) — if this runs in a CI image, "+
+			"make sure the image copies .env.example (see Dockerfile.ci)", err)
 	}
 	documented := map[string]bool{}
 	for _, m := range envExampleEntryRe.FindAllStringSubmatch(string(example), -1) {
