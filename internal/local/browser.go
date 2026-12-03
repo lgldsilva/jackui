@@ -1,8 +1,6 @@
 package local
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -189,53 +187,6 @@ func effectivePath(m config.ExternalMount, username string) string {
 	return m.Path
 }
 
-// ResolvePath joins mount.Path with relPath safely, rejecting any attempt
-// to escape the mount root via "..", absolute paths, or symlink-like trickery.
-// Returns the absolute path on disk.
-func (b *Browser) ResolvePath(mountName, relPath string) (string, error) {
-	return b.ResolvePathFor(mountName, relPath, "")
-}
-
-// ResolvePathFor is like ResolvePath but respects UserSubpath mounts for the given user.
-func (b *Browser) ResolvePathFor(mountName, relPath, username string) (string, error) {
-	mount, ok := b.findMount(mountName)
-	if !ok {
-		return "", fmt.Errorf("mount %q not found", mountName)
-	}
-	mount.Path = effectivePath(mount, username)
-
-	if filepath.IsAbs(relPath) {
-		return "", fmt.Errorf("path must be relative to mount root")
-	}
-
-	if hasPathTraversal(relPath) {
-		return "", fmt.Errorf("path traversal rejected")
-	}
-
-	clean := filepath.Clean("/" + relPath)
-	clean = strings.TrimPrefix(clean, "/")
-
-	mountAbs, err := filepath.Abs(mount.Path)
-	if err != nil {
-		return "", fmt.Errorf("invalid mount path: %w", err)
-	}
-
-	abs := filepath.Join(mountAbs, clean)
-
-	if !isUnderDir(abs, mountAbs) {
-		return "", fmt.Errorf("path traversal rejected")
-	}
-
-	mountReal := symlinkOrSelf(mountAbs)
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		if !isUnderDir(resolved, mountReal) {
-			return "", fmt.Errorf("path traversal rejected (symlink escape)")
-		}
-	}
-
-	return abs, nil
-}
-
 // IsUserSubpath reports whether the named mount uses per-user subdirectories.
 func (b *Browser) IsUserSubpath(mountName string) bool {
 	m, ok := b.findMount(mountName)
@@ -266,29 +217,4 @@ func (b *Browser) StripUserScope(mountName, username string, entries []Entry) []
 		entries[i].Path = strings.TrimPrefix(entries[i].Path, prefix)
 	}
 	return entries
-}
-
-func hasPathTraversal(relPath string) bool {
-	if relPath == "" {
-		return false
-	}
-	normalized := strings.ReplaceAll(relPath, "\\", "/")
-	for _, segment := range strings.Split(normalized, "/") {
-		if segment == ".." {
-			return true
-		}
-	}
-	return false
-}
-
-func isUnderDir(abs, dir string) bool {
-	return abs == dir || strings.HasPrefix(abs, dir+string(os.PathSeparator))
-}
-
-func symlinkOrSelf(path string) string {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return path
-	}
-	return resolved
 }

@@ -46,6 +46,11 @@ type Config struct {
 	// persist separates what config.yaml holds from the env-merged values in
 	// this struct; nil for a Config that did not come from Load.
 	persist *persistState
+	// envWarnings holds the env overrides Load ignored as invalid.
+	envWarnings []Warning
+	// fileWarnings holds config.yaml values that were invalid before Load's
+	// defaults replaced them (e.g. downloads_queue.max_active: -4 → 3).
+	fileWarnings []Warning
 }
 
 // SMTPConfig configures outbound email (password reset, email verification,
@@ -331,6 +336,7 @@ func Load(path string) (*Config, error) {
 			if err := cfg.Node.Validate(); err != nil {
 				return nil, err
 			}
+			cfg.logWarnings()
 			if saveErr := cfg.Save(path); saveErr != nil {
 				return nil, fmt.Errorf("failed to create default config: %w", saveErr)
 			}
@@ -349,6 +355,7 @@ func Load(path string) (*Config, error) {
 	}
 
 	applySubtitlesDefaults(&cfg, data)
+	cfg.fileWarnings = cfg.Validate() // before the env layer applies defaults
 
 	if err := applyEnvLayer(&cfg); err != nil {
 		return nil, err
@@ -356,6 +363,7 @@ func Load(path string) (*Config, error) {
 	if err := cfg.Node.Validate(); err != nil {
 		return nil, err
 	}
+	cfg.logWarnings()
 
 	return &cfg, nil
 }

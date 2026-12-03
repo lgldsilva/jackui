@@ -201,11 +201,7 @@ func applyJackettEnv(cfg *Config) {
 }
 
 func applyStreamEnv(cfg *Config) {
-	if v := os.Getenv("JACKUI_PORT"); v != "" {
-		if p, err := strconv.Atoi(v); err == nil && p > 0 {
-			cfg.Port = p
-		}
-	}
+	applyEnvPositiveInt(&cfg.Port, "JACKUI_PORT")
 	if v := os.Getenv("JACKUI_STREAM_DIR"); v != "" {
 		cfg.Stream.DataDir = v
 	}
@@ -215,18 +211,10 @@ func applyStreamEnv(cfg *Config) {
 	if v := os.Getenv("JACKUI_SHARED_DIR"); v != "" {
 		cfg.Stream.SharedDir = v
 	}
-	if v := os.Getenv("JACKUI_STREAM_MAX_GB"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			cfg.Stream.MaxCacheGB = n
-		}
-	}
+	applyEnvInt(&cfg.Stream.MaxCacheGB, "JACKUI_STREAM_MAX_GB")
 	// JACKUI_VIEWER_LEASE_MINUTES bounds the viewer-lease TTL (0 → default 120;
 	// negatives fall back to the default — the TTL cannot be disabled).
-	if v := os.Getenv("JACKUI_VIEWER_LEASE_MINUTES"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			cfg.Stream.ViewerLeaseMinutes = n
-		}
-	}
+	applyEnvInt(&cfg.Stream.ViewerLeaseMinutes, "JACKUI_VIEWER_LEASE_MINUTES")
 	applyStreamPerfEnv(cfg)
 }
 
@@ -254,26 +242,6 @@ func applyStreamPerfEnv(cfg *Config) {
 	}
 }
 
-func applyEnvInt(target *int, name string) {
-	if n, ok := envInt(name); ok && n >= 0 {
-		*target = n
-	}
-}
-
-// applyEnvPositiveInt sets *target from a strictly-positive env int. A 0,
-// negative or non-numeric value is ignored (keeps the current value/default).
-func applyEnvPositiveInt(target *int, name string) {
-	if n, ok := envInt(name); ok && n > 0 {
-		*target = n
-	}
-}
-
-func applyEnvInt64MB(target *int64, name string) {
-	if n, ok := envInt(name); ok && n >= 0 {
-		*target = int64(n) * 1024 * 1024
-	}
-}
-
 // splitCSV splits a comma-separated list, ignoring spaces and empty
 // entries. Returns nil when no items remain.
 func splitCSV(v string) []string {
@@ -284,19 +252,6 @@ func splitCSV(v string) []string {
 		}
 	}
 	return out
-}
-
-// envInt reads an integer env var. Returns (0,false) when absent or invalid.
-func envInt(name string) (int, bool) {
-	v := os.Getenv(name)
-	if v == "" {
-		return 0, false
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return 0, false
-	}
-	return n, true
 }
 
 func applyAuthEnv(cfg *Config) {
