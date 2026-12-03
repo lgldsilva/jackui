@@ -95,7 +95,8 @@ func pathUnder(filePath, prefix string) bool {
 	if prefix == "" {
 		return false
 	}
-	return filePath == prefix || strings.HasPrefix(filePath, prefix+string(os.PathSeparator))
+	sep := string(os.PathSeparator) // trim first so a root prefix ("/") does not become "//"
+	return filePath == prefix || strings.HasPrefix(filePath, strings.TrimSuffix(prefix, sep)+sep)
 }
 
 // buildHiddenDownloadFilter assembles the hidden filter from all sources,

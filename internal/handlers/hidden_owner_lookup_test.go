@@ -60,3 +60,23 @@ func TestHiddenLocalPrefixes_CancelledRequestStillScopesOwner(t *testing.T) {
 		t.Errorf("prefixes = %q, want to contain %q", got, want)
 	}
 }
+
+// The fail-closed fallback can yield a filesystem-root prefix (a UserSubpath
+// mount rooted at "/"); descendants must still match.
+func TestPathUnder_RootAndSiblingPrefixes(t *testing.T) {
+	cases := []struct {
+		file, prefix string
+		want         bool
+	}{
+		{"/bob/private/movie.mkv", "/", true},
+		{"/a/movies/x.mkv", "/a/movies", true},
+		{"/a/movies", "/a/movies", true},
+		{"/a/movies-extra/x.mkv", "/a/movies", false},
+		{"/a/x.mkv", "", false},
+	}
+	for _, c := range cases {
+		if got := pathUnder(c.file, c.prefix); got != c.want {
+			t.Errorf("pathUnder(%q, %q) = %v, want %v", c.file, c.prefix, got, c.want)
+		}
+	}
+}
