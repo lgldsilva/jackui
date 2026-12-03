@@ -77,6 +77,9 @@ seed_ui_dist() {
 run_go_gates() {
 	[[ -z "$(gofmt -l .)" ]]
 	go vet ./cmd/... ./internal/...
+	# The e2e specs carry the e2e build tag, so the line above never sees them;
+	# vet them on their own so a broken suite fails here, not in the smoke job.
+	go vet -tags e2e ./e2e/
 	go test -p 4 -timeout 20m -coverprofile="${ARTIFACT_DIR}/coverage.out" ./cmd/... ./internal/...
 	total="$(coverage_total "${ARTIFACT_DIR}/coverage.out")"
 	coverage_floor_check "${total}" "${SCRIPT_DIR}/go-coverage-baseline.txt" "${UPDATE_COVERAGE_BASELINE:-0}"

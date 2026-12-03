@@ -31,11 +31,33 @@ assert_lines_contain() {
 }
 
 test_go_gates_cover_cmd() {
-	assert_lines_contain "${CONTAINER_SCRIPT}" '^[[:space:]]*go vet ' './cmd/...'
+	assert_lines_contain "${CONTAINER_SCRIPT}" '^[[:space:]]*go vet \./' './cmd/...'
 	assert_lines_contain "${CONTAINER_SCRIPT}" '^[[:space:]]*go test .*-coverprofile' './cmd/...'
 	assert_lines_contain "${MAKEFILE}" '^GO_TEST_PKGS[[:space:]]*:?=' './cmd/...'
 	assert_lines_contain "${MAKEFILE}" '^[[:space:]]*@?go test ' '$(GO_'
 	! grep -En '^[[:space:]]*@?go (vet|test) .*\./internal/\.\.\.' "${MAKEFILE}" || fail 'Makefile hardcodes an internal-only Go package list'
+}
+
+# The e2e specs only compile under -tags e2e; the gate must vet them inside the
+# Go gates, and the CI image must ship their sources for it to see them.
+test_go_gates_vet_e2e_suite() {
+	local body
+	body="$(awk '/^run_go_gates\(\) \{$/ {on = 1; next} on && /^\}$/ {exit} on' "${CONTAINER_SCRIPT}")"
+	grep -Eq '^[[:space:]]*go vet -tags e2e \./e2e/$' <<<"${body}" || fail 'run_go_gates does not vet the e2e suite with -tags e2e'
+	grep -Eq '^COPY e2e/' "${PROJECT_ROOT}/Dockerfile.ci" || fail 'Dockerfile.ci does not copy the e2e suite into the CI image'
+}
+
+# The smoke job runs the Go route suite against the server it boots, with the
+# per-run credentials, before the Playwright pages.
+test_e2e_smoke_runs_go_suite() {
+	local go_line pw_line
+	go_line="$(grep -n '^[[:space:]]*run_go_suite$' "${E2E_SMOKE_SCRIPT}" | head -1 | cut -d: -f1 || true)"
+	pw_line="$(grep -n 'npm run e2e' "${E2E_SMOKE_SCRIPT}" | head -1 | cut -d: -f1 || true)"
+	[[ -n "${go_line}" && -n "${pw_line}" ]] || fail 'e2e-smoke.sh does not run the Go e2e suite and the page smoke'
+	((go_line < pw_line)) || fail 'e2e-smoke.sh runs the Go e2e suite after the page smoke'
+	assert_lines_contain "${E2E_SMOKE_SCRIPT}" '^[[:space:]]*go test .*\./e2e/' '-tags e2e'
+	grep -Fq 'E2E_ADMIN_PASSWORD="${ADMIN_PASSWORD}"' <(awk '/^run_go_suite\(\) \{$/ {on = 1; next} on && /^\}$/ {exit} on' "${E2E_SMOKE_SCRIPT}") ||
+		fail 'run_go_suite does not pass the per-run admin credentials'
 }
 
 # cmd/server embeds ui/dist, which a fresh checkout does not have: without the
@@ -168,6 +190,8 @@ test_e2e_smoke_local_run_is_opt_in() {
 }
 
 test_go_gates_cover_cmd
+test_go_gates_vet_e2e_suite
+test_e2e_smoke_runs_go_suite
 test_coverage_floor_is_checked_after_coverprofile
 test_ui_dist_is_seeded_before_go_gates
 test_race_detector_gate
