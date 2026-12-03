@@ -126,6 +126,8 @@ func TestSourcePreview(t *testing.T) {
 		"  http://10.0.0.1:9/x.torrent":                 "http://10.0.0.1:9",
 		"\ufeffhttps://t.lan/dl/x?passkey=P":            "https://t.lan",
 		"magnet:?xt=urn:btih:abc":                       "magnet:?xt=urn:btih:abc",
+		"https://tracker.example/PRIVATEPASS/%zz":       "(unparseable http(s) URL)",
+		"HTTP://tracker.example/PRIVATEPASS/%zz":        "(unparseable http(s) URL)",
 		long:                                            long[:80] + "...",
 	}
 	for in, want := range cases {

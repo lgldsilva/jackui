@@ -73,13 +73,18 @@ func respondAddError(c *gin.Context, status int, err error) {
 // first 80 bytes.
 func sourcePreview(src string) string {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(src), "\ufeff") // same BOM the streamer strips
-	if u, err := url.Parse(trimmed); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		u, err := url.Parse(trimmed)
+		if err != nil {
+			return "(unparseable http(s) URL)" // its raw text may hold a passkey
+		}
 		return u.Scheme + "://" + u.Host
 	}
-	if len(src) > 80 {
-		return src[:80] + "..."
+	if len(trimmed) > 80 {
+		return trimmed[:80] + "..."
 	}
-	return src
+	return trimmed
 }
 
 // StreamAdd handles POST /api/stream/add — registers a magnet, waits for metadata.
