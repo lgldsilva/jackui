@@ -164,6 +164,13 @@ test_jackett_endpoint_is_scoped_to_smoke() {
 	grep -Eq '^[[:space:]]*JACKETT_URL=http://127\.0\.0\.1:9 "\$\{SERVER_BIN\}"' "${SCRIPT_DIR}/ci-container.sh" || fail 'smoke process does not isolate the Jackett endpoint'
 }
 
+test_baseline_update_reaches_container() {
+	# shellcheck disable=SC2016 # The compose file must contain this literal interpolation.
+	sed -n '/^  ci:/,/^  [a-z]/p' "${PROJECT_ROOT}/docker-compose.ci.yml" | grep -Fq 'UPDATE_COVERAGE_BASELINE: ${UPDATE_COVERAGE_BASELINE:-0}' || fail 'ci service does not forward UPDATE_COVERAGE_BASELINE (update mode would never run)'
+	# shellcheck disable=SC2016 # The container script must read this literal variable reference.
+	grep -Fq '"${UPDATE_COVERAGE_BASELINE:-0}"' "${SCRIPT_DIR}/ci-container.sh" || fail 'ci-container.sh does not read UPDATE_COVERAGE_BASELINE'
+}
+
 test_workflow_prepares_artifact_directory() {
 	grep -Fq 'scripts/ci-arm_test.sh' "${PROJECT_ROOT}/.github/workflows/ci.yml" || fail 'workflow does not gate the host-side CI orchestrator tests'
 	# shellcheck disable=SC2016 # The workflow must contain this literal variable reference.
@@ -325,6 +332,7 @@ test_index_snapshot_boundary
 test_conflict_and_artifact_fail_closed
 test_artifact_directory_must_be_empty
 test_jackett_endpoint_is_scoped_to_smoke
+test_baseline_update_reaches_container
 test_workflow_prepares_artifact_directory
 test_cleanup_is_scoped
 test_cleanup_failures_are_not_masked
