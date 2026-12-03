@@ -32,7 +32,7 @@ func applyEnvLayer(cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to snapshot config: %w", err)
 	}
-	applyEnvOverrides(cfg)
+	cfg.envWarnings = applyEnvOverridesCollecting(cfg)
 	effective, err := toNode(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to snapshot config: %w", err)

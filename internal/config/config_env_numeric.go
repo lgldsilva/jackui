@@ -1,0 +1,67 @@
+package config
+
+import (
+	"math"
+	"os"
+	"strconv"
+)
+
+// Numeric env overrides. Every invalid value is ignored (the current value or
+// default is kept, as before) and recorded via recordEnvWarning so Load logs it.
+
+// applyEnvInt sets *target from a non-negative env int. An invalid or
+// negative value is ignored (keeps the current value) and recorded as a
+// boot warning.
+func applyEnvInt(target *int, name string) {
+	if n, ok := envInt(name); ok {
+		if n < 0 {
+			recordEnvWarning(name, os.Getenv(name), "must be >= 0; ignored")
+			return
+		}
+		*target = n
+	}
+}
+
+// applyEnvPositiveInt sets *target from a strictly-positive env int. A 0,
+// negative or non-numeric value is ignored (keeps the current value/default)
+// and recorded as a boot warning.
+func applyEnvPositiveInt(target *int, name string) {
+	if n, ok := envInt(name); ok {
+		if n <= 0 {
+			recordEnvWarning(name, os.Getenv(name), "must be > 0; ignored")
+			return
+		}
+		*target = n
+	}
+}
+
+const mib = 1024 * 1024
+
+// applyEnvInt64MB sets *target (bytes) from a non-negative env int in MB.
+func applyEnvInt64MB(target *int64, name string) {
+	n, ok := envInt(name)
+	switch {
+	case !ok:
+	case n < 0:
+		recordEnvWarning(name, os.Getenv(name), "must be >= 0; ignored")
+	case int64(n) > math.MaxInt64/mib:
+		recordEnvWarning(name, os.Getenv(name), "too large; ignored")
+	default:
+		*target = int64(n) * mib
+	}
+}
+
+// envInt reads an integer env var. Returns (0,false) when absent or invalid;
+// an invalid value is recorded as a boot warning.
+func envInt(name string) (int, bool) {
+	v := os.Getenv(name)
+	if v == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		recordEnvWarning(name, v, "not an integer; ignored")
+		return 0, false
+	}
+	return n, true
+}
