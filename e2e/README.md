@@ -50,7 +50,8 @@ docker run --rm --network <stack_network> \
 ## Expected-status convention
 
 The reference stack is the one `scripts/e2e-smoke.sh` boots (auth on,
-`JACKUI_SHARED_DIR` set, Jackett pointed at a dead port, empty database).
+`JACKUI_SHARED_DIR` set, Jackett pointed at a dead port, ffmpeg/ffprobe on
+`PATH`, empty database).
 Every table entry pins the handler's contract for a deterministic probe:
 empty stores, no external providers (Jackett/TMDB/AI point at dead
 endpoints on the reference stack), well-formed-but-nonexistent placeholders

@@ -74,6 +74,13 @@ require_network_opt_in() {
 		fail 'refusing to run outside CI: the smoke server starts a BitTorrent client (peer port + DHT) on this host network; set E2E_ALLOW_HOST_NETWORK=1 to accept that'
 }
 
+# The Go route suite pins the transcode routes of a real deployment, whose
+# image always carries ffmpeg/ffprobe; without them those routes answer 500.
+require_ffmpeg() {
+	command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
+		fail 'ffmpeg and ffprobe must be on PATH (the reference stack ships them)'
+}
+
 # Never run the tests against a process this script did not start.
 require_free_port() {
 	if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
@@ -134,6 +141,7 @@ main() {
 	require_disposable_database
 	require_network_opt_in
 	require_free_port
+	require_ffmpeg
 	trap cleanup EXIT INT TERM
 	ADMIN_PASSWORD="$(openssl rand -hex 16)"
 	JWT_SECRET="$(openssl rand -hex 32)"

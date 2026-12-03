@@ -58,6 +58,9 @@ test_e2e_smoke_runs_go_suite() {
 	assert_lines_contain "${E2E_SMOKE_SCRIPT}" '^[[:space:]]*go test .*\./e2e/' '-tags e2e'
 	grep -Fq 'E2E_ADMIN_PASSWORD="${ADMIN_PASSWORD}"' <(awk '/^run_go_suite\(\) \{$/ {on = 1; next} on && /^\}$/ {exit} on' "${E2E_SMOKE_SCRIPT}") ||
 		fail 'run_go_suite does not pass the per-run admin credentials'
+	grep -Eq '^[[:space:]]*require_ffmpeg$' "${E2E_SMOKE_SCRIPT}" || fail 'e2e smoke does not require ffmpeg for the transcode route pins'
+	awk '/^  e2e-smoke:$/ {on = 1; next} on && /^  [a-z][a-z0-9-]*:$/ {exit} on' "${PROJECT_ROOT}/.github/workflows/ci.yml" | grep -Eq 'apt-get install .*ffmpeg' ||
+		fail 'e2e-smoke job does not install ffmpeg'
 }
 
 # cmd/server embeds ui/dist, which a fresh checkout does not have: without the
