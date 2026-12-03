@@ -60,12 +60,14 @@ func collectHiddenLocalPaths(parent context.Context, s *streamer.Streamer, userI
 	return owned, nil
 }
 
-// allMountRoots is the fail-closed prefix set: every configured mount root.
+// allMountRoots is the fail-closed prefix set: every configured mount root,
+// read from the raw config so restricted (AllowedUsers) mounts and duplicate
+// names are covered too.
 func allMountRoots(b *local.Browser) []string {
-	mounts := b.Mounts()
+	mounts := b.Config()
 	out := make([]string, 0, len(mounts))
 	for _, m := range mounts {
-		if root, err := b.JoinPathFor(m.Name, "", ""); err == nil && root != "" {
+		if root, err := filepath.Abs(m.Path); err == nil && m.Path != "" {
 			out = append(out, root)
 		}
 	}

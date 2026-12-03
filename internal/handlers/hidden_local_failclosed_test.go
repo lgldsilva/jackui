@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
@@ -109,5 +110,22 @@ func TestDownloadsListAll_OwnerLookupFailureScope(t *testing.T) {
 	}
 	if containsHash(got, hashOutside) {
 		t.Errorf("admin view should over-block the whole UserSubpath mount while the owner is unknown")
+	}
+}
+
+// The fail-closed set must include restricted mounts (AllowedUsers), which the
+// public mount listing omits.
+func TestDownloadsList_HiddenPathsReadErrorCoversRestrictedMounts(t *testing.T) {
+	f := newDLHiddenFixture(t)
+	vault := t.TempDir()
+	f.browser.SetMounts(append(f.browser.Config(), config.ExternalMount{Name: "Vault", Path: vault, AllowedUsers: []string{"alice"}}))
+	if err := f.fav.SetLocalPathHidden(context.Background(), f.alice, "Vault", "secret", true); err != nil {
+		t.Fatalf("SetLocalPathHidden: %v", err)
+	}
+	f.createDL(t, f.alice, hashSecret, "VaultSecret", filepath.Join(vault, "secret", "movie.mkv"))
+	breakFavorites(t, f)
+
+	if containsHash(f.listFor(t, f.alice, false), hashSecret) {
+		t.Errorf("hidden download on a restricted mount leaked when the hidden list could not be read")
 	}
 }
