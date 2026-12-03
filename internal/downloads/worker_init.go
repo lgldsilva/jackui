@@ -65,7 +65,7 @@ func (w *Worker) resolveAndTrackDownload(ctx context.Context, d Download) (*trac
 	// ensureActiveWithFallback recovers via a bare info_hash magnet.
 	hash, err := w.ensureActiveWithFallback(ctx, &d)
 	if err != nil {
-		log.Printf("downloads: #%d load torrent: %v", d.ID, err)
+		log.Printf("downloads: #%d load torrent: %q", d.ID, err.Error())
 		w.failOrRetry(ctx, d, loadTorrentFailure(err))
 		return nil, "", false
 	}

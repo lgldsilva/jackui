@@ -20,6 +20,10 @@ func TestRedactToken_FetchCredentials(t *testing.T) {
 		{"/x?q=a&passkey=P", "/x?q=a&passkey=REDACTED"},
 		{"/x?apiKey=K", "/x?apiKey=REDACTED"},
 		{"/x?q=matrix&page=2", "/x?q=matrix&page=2"},
+		// net/url decodes query names, so an encoded name still reaches the handler.
+		{"/api/convert/torrent-to-magnet?%75rl=https%3A%2F%2Fx%2FSECRET", "/api/convert/torrent-to-magnet?%75rl=REDACTED"},
+		{"/x?%55%52%4c=https%3A%2F%2Fx%2FSECRET", "/x?%55%52%4c=REDACTED"},
+		{"/x?%61pi%6Bey=K", "/x?%61pi%6Bey=REDACTED"},
 	}
 	for _, c := range cases {
 		if got := RedactToken(c.in); got != c.want {

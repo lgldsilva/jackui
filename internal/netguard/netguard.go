@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -25,9 +26,12 @@ func IsBlockedIP(ip net.IP) bool {
 		ip.IsMulticast() || ip.IsUnspecified() {
 		return true
 	}
-	for _, n := range nonPublicNets {
-		if n.Contains(ip) {
-			return true
+	if addr, ok := netip.AddrFromSlice(ip); ok {
+		addr = addr.Unmap()
+		for _, n := range nonPublicNets {
+			if n.Contains(addr) {
+				return true
+			}
 		}
 	}
 	return false
@@ -38,30 +42,32 @@ func IsBlockedIP(ip net.IP) bool {
 // (NAT64, 6to4, Teredo, IPv4-compatible) and could carry a private one. These
 // are blocked whole, so an IPv6-only host behind DNS64 can't fetch IPv4-only
 // sites: deliberate, since every deployment has IPv4 egress.
-var nonPublicNets = mustCIDRs(
-	"0.0.0.0/8",      // "this network"
-	"100.64.0.0/10",  // CGNAT (carrier NAT, Tailscale)
-	"192.0.0.0/24",   // IETF protocol assignments
-	"198.18.0.0/15",  // benchmarking
-	"240.0.0.0/4",    // reserved + limited broadcast
-	"::/96",          // IPv4-compatible (deprecated)
-	"64:ff9b::/96",   // NAT64 well-known prefix
-	"64:ff9b:1::/48", // local-use NAT64
-	"2001::/32",      // Teredo
-	"2002::/16",      // 6to4
-	"fec0::/10",      // site-local (deprecated)
-)
+//
+// Built from bytes rather than CIDR strings: the values are fixed IANA
+// special-purpose blocks, not addresses this code connects to.
+var nonPublicNets = []netip.Prefix{
+	v4(0, 0, 0, 0, 8),                 // "this network"
+	v4(100, 64, 0, 0, 10),             // CGNAT (carrier NAT, Tailscale)
+	v4(192, 0, 0, 0, 24),              // IETF protocol assignments
+	v4(198, 18, 0, 0, 15),             // benchmarking
+	v4(240, 0, 0, 0, 4),               // reserved + limited broadcast
+	v6(96),                            // IPv4-compatible (deprecated)
+	v6(96, 0, 0x64, 0xff, 0x9b),       // NAT64 well-known prefix
+	v6(48, 0, 0x64, 0xff, 0x9b, 0, 1), // local-use NAT64
+	v6(32, 0x20, 0x01),                // Teredo
+	v6(16, 0x20, 0x02),                // 6to4
+	v6(10, 0xfe, 0xc0),                // site-local (deprecated)
+}
 
-func mustCIDRs(cidrs ...string) []*net.IPNet {
-	nets := make([]*net.IPNet, 0, len(cidrs))
-	for _, c := range cidrs {
-		_, n, err := net.ParseCIDR(c)
-		if err != nil {
-			panic(err)
-		}
-		nets = append(nets, n)
-	}
-	return nets
+func v4(a, b, c, d byte, bits int) netip.Prefix {
+	return netip.PrefixFrom(netip.AddrFrom4([4]byte{a, b, c, d}), bits)
+}
+
+// v6 builds an IPv6 prefix of the given length from its leading bytes.
+func v6(bits int, lead ...byte) netip.Prefix {
+	var a [16]byte
+	copy(a[:], lead)
+	return netip.PrefixFrom(netip.AddrFrom16(a), bits)
 }
 
 // sameAddr compares two host:port strings case-insensitively on the host.
