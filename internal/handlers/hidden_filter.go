@@ -136,7 +136,9 @@ func hiddenLocalPrefixes(ctx context.Context, s *streamer.Streamer, b *local.Bro
 	out := make([]string, 0, len(owned))
 	for _, hp := range owned {
 		username := uc.get(ctx, authStore, hp.UserID)
-		abs, err := b.ResolvePathFor(hp.Mount, hp.Path, username)
+		// Lexical join, not ResolvePathFor: a resolve error (dead FUSE mount,
+		// dangling symlink) must not drop the prefix and open the curtain.
+		abs, err := b.JoinPathFor(hp.Mount, hp.Path, username)
 		if err != nil || abs == "" {
 			continue
 		}
