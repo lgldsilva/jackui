@@ -132,13 +132,15 @@ func hiddenLocalPrefixes(ctx context.Context, s *streamer.Streamer, b *local.Bro
 	if len(owned) == 0 {
 		return nil
 	}
+	// Detached: a cancelled request must not turn the owner lookup into ""
+	// (which on a UserSubpath mount builds the wrong prefix).
+	dctx, dcancel := httpshared.DetachedCtx(ctx)
+	defer dcancel()
 	uc := userCache{}
 	out := make([]string, 0, len(owned))
 	for _, hp := range owned {
-		username := uc.get(ctx, authStore, hp.UserID)
-		// Lexical join, not ResolvePathFor: a resolve error (dead FUSE mount,
-		// dangling symlink) must not drop the prefix and open the curtain.
-		abs, err := b.JoinPathFor(hp.Mount, hp.Path, username)
+		username, ok := uc.ownerUsername(dctx, authStore, hp.UserID)
+		abs, err := hiddenPrefixFor(b, hp, username, ok)
 		if err != nil || abs == "" {
 			continue
 		}
