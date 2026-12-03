@@ -15,13 +15,51 @@ import (
 )
 
 // IsBlockedIP reports whether an IP is off-limits for server-side fetches
-// (SSRF protection): loopback, private RFC1918/ULA, link-local, and the
-// unspecified address. The fetched URLs are public, so blocking these doesn't
-// hurt legitimate use but stops a caller from making the server probe the
-// internal homelab network or metadata endpoints.
+// (SSRF protection): loopback, private RFC1918/ULA, link-local, multicast, the
+// unspecified address, and the special-purpose ranges in nonPublicNets. The
+// fetched URLs are public, so blocking these doesn't hurt legitimate use but
+// stops a caller from making the server probe the internal homelab network or
+// metadata endpoints.
 func IsBlockedIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	for _, n := range nonPublicNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// nonPublicNets are special-purpose ranges the net.IP predicates miss: carrier
+// and reserved IPv4 space, plus IPv6 prefixes that embed an IPv4 address
+// (NAT64, 6to4, Teredo, IPv4-compatible) and could carry a private one.
+var nonPublicNets = mustCIDRs(
+	"0.0.0.0/8",      // "this network"
+	"100.64.0.0/10",  // CGNAT (carrier NAT, Tailscale)
+	"192.0.0.0/24",   // IETF protocol assignments
+	"198.18.0.0/15",  // benchmarking
+	"240.0.0.0/4",    // reserved + limited broadcast
+	"::/96",          // IPv4-compatible (deprecated)
+	"64:ff9b::/96",   // NAT64 well-known prefix
+	"64:ff9b:1::/48", // local-use NAT64
+	"2001::/32",      // Teredo
+	"2002::/16",      // 6to4
+	"fec0::/10",      // site-local (deprecated)
+)
+
+func mustCIDRs(cidrs ...string) []*net.IPNet {
+	nets := make([]*net.IPNet, 0, len(cidrs))
+	for _, c := range cidrs {
+		_, n, err := net.ParseCIDR(c)
+		if err != nil {
+			panic(err)
+		}
+		nets = append(nets, n)
+	}
+	return nets
 }
 
 // sameAddr compares two host:port strings case-insensitively on the host.
