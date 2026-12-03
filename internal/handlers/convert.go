@@ -5,12 +5,11 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -22,53 +21,8 @@ import (
 
 const extTorrent = ".torrent"
 
-// maxRedirects caps the redirect chain we follow manually (see ssrfSafeClient).
+// maxRedirects caps the redirect chain we follow manually (see newConvertClient).
 const maxRedirects = 10
-
-// ssrfSafeClient fetches the user-supplied .torrent URL. The download is capped
-// at maxTorrentBytes (shared with import.go) so a hostile URL can't stream
-// gigabytes into RAM. The Dialer.Control
-// hook runs AFTER DNS resolution with the concrete destination IP, so it blocks
-// loopback and link-local / cloud-metadata targets even under DNS rebinding,
-// while still allowing the private LAN (Jackett at 192.168.x and public
-// trackers keep working).
-//
-// CheckRedirect returns ErrUseLastResponse so the client NEVER follows a redirect
-// on its own: indexer links (Jackett /dl/magnetdownload, /dl/damagnet) answer with
-// a 302 to a `magnet:` URI, and the default client would try to dial the `magnet`
-// scheme (no host) and fail with a 502. resolveTorrentToMagnet inspects each hop
-// instead — capturing a magnet Location, or following http(s) ones manually (still
-// through this SSRF-guarded transport).
-var ssrfSafeClient = &http.Client{
-	Timeout: 30 * time.Second,
-	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
-	Transport: &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout: 10 * time.Second,
-			Control: func(_, address string, _ syscall.RawConn) error {
-				host, _, err := net.SplitHostPort(address)
-				if err != nil {
-					return err
-				}
-				ip := net.ParseIP(host)
-				if ip == nil || isBlockedFetchIP(ip) {
-					return fmt.Errorf("destination address not allowed")
-				}
-				return nil
-			},
-		}).DialContext,
-	},
-}
-
-// isBlockedFetchIP rejects loopback (127.0.0.0/8, ::1), link-local incl. the
-// 169.254.169.254 cloud-metadata endpoint (169.254.0.0/16, fe80::/10) and the
-// unspecified address. Private LAN ranges stay allowed on purpose.
-func isBlockedFetchIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsUnspecified() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
-}
 
 // validateFetchScheme allows only http/https, blocking file://, gopher://, etc.
 func validateFetchScheme(raw string) error {
@@ -82,7 +36,10 @@ func validateFetchScheme(raw string) error {
 	return nil
 }
 
-func ConvertTorrentToMagnet() gin.HandlerFunc {
+// ConvertTorrentToMagnet resolves a .torrent URL to a magnet. trusted returns,
+// per request, the host:port entries the SSRF guard lets through (it follows
+// runtime Jackett config changes).
+func ConvertTorrentToMagnet(trusted func() []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		torrentURL := c.Query("url")
 		if torrentURL == "" {
@@ -90,7 +47,8 @@ func ConvertTorrentToMagnet() gin.HandlerFunc {
 			return
 		}
 
-		res, cerr := resolveTorrentToMagnet(torrentURL)
+		client := newConvertClient(trusted())
+		res, cerr := resolveTorrentToMagnet(c.Request.Context(), client, torrentURL)
 		if cerr != nil {
 			httpshared.RespondErrorMessage(c, cerr.Code, cerr.Message)
 			return
@@ -118,17 +76,18 @@ type torrentResolution struct {
 }
 
 // resolveTorrentToMagnet fetches torrentURL, following http(s) redirects manually
-// (the client never auto-follows — see ssrfSafeClient). A `magnet:` redirect is
+// (the client never auto-follows — see newConvertClient). A `magnet:` redirect is
 // captured directly; otherwise the final 200 body is parsed as a .torrent.
-func resolveTorrentToMagnet(torrentURL string) (*torrentResolution, *convertErr) {
+func resolveTorrentToMagnet(ctx context.Context, client *http.Client, torrentURL string) (*torrentResolution, *convertErr) {
 	current := torrentURL
 	for hop := 0; hop < maxRedirects; hop++ {
 		if err := validateFetchScheme(current); err != nil {
 			return nil, &convertErr{http.StatusBadRequest, err.Error()}
 		}
-		resp, err := ssrfSafeClient.Get(current)
+		resp, err := fetchHop(ctx, client, current)
 		if err != nil {
-			return nil, &convertErr{http.StatusBadGateway, fmt.Sprintf("failed to download .torrent: %v", err)}
+			logFetchFailure(current, err)
+			return nil, &convertErr{http.StatusBadGateway, errFetchFailed}
 		}
 		if !isRedirectStatus(resp.StatusCode) {
 			return parseTorrentResponse(resp)
@@ -191,7 +150,8 @@ func magnetResolution(magnetURI string) (*torrentResolution, *convertErr) {
 func parseTorrentResponse(resp *http.Response) (*torrentResolution, *convertErr) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, &convertErr{http.StatusBadGateway, fmt.Sprintf("server returned error %d", resp.StatusCode)}
+		log.Printf("[WARN] convert: .torrent fetch to %s returned HTTP %d", responseHost(resp), resp.StatusCode)
+		return nil, &convertErr{http.StatusBadGateway, errFetchFailed}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTorrentBytes))
 	if err != nil {
@@ -199,7 +159,9 @@ func parseTorrentResponse(resp *http.Response) (*torrentResolution, *convertErr)
 	}
 	mi, err := metainfo.Load(bytes.NewReader(data))
 	if err != nil {
-		return nil, &convertErr{http.StatusBadRequest, fmt.Sprintf("failed to read torrent metainfo: %v", err)}
+		// The parser error describes the target's bytes; keep it server-side.
+		log.Printf("[WARN] convert: body from %s is not a .torrent: %v", responseHost(resp), err)
+		return nil, &convertErr{http.StatusBadRequest, "failed to read torrent metainfo"}
 	}
 	name := ""
 	if info, err := mi.UnmarshalInfo(); err == nil && info.Name != "" {

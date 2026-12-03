@@ -134,6 +134,7 @@ func prepareStreamConfig(cfg *config.Config, restart chan<- struct{}) streamer.C
 	if addr, ok := streamer.JackettAddrFromURL(cfg.Jackett.URL); ok {
 		sc.JackettAddr = addr
 	}
+	sc.TrustedFetchAddrs = trustedFetchAddrsFromEnv()
 	// Inbound BitTorrent peer port. Behind a VPN it must be the provider's
 	// forwarded port (read from gluetun) so peers can reach us — seeds public
 	// torrents properly and improves leech. 0 → streamer default (51469).

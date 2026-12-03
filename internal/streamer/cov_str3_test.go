@@ -229,7 +229,7 @@ func Test_str3_InjectJackettAPIKey(t *testing.T) {
 
 func Test_str3_NewSSRFGuardedClientWiring(t *testing.T) {
 	var captured string
-	c := newSSRFGuardedClient("jackett.lan", &captured)
+	c := newSSRFGuardedClient([]string{"jackett.lan:80"}, &captured)
 	if c == nil {
 		t.Fatal("nil client")
 	}

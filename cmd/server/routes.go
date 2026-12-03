@@ -255,7 +255,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		api.POST("/download", handlers.Download(deps.cfg))
 		api.GET("/clients", handlers.GetClients(deps.cfg))
 		api.GET("/proxy/torrent", handlers.ProxyTorrentDownload(deps.jackettClient))
-		api.GET("/convert/torrent-to-magnet", handlers.ConvertTorrentToMagnet())
+		api.GET("/convert/torrent-to-magnet", handlers.ConvertTorrentToMagnet(deps.trustedFetchAddrs))
 		api.GET("/convert/magnet-to-torrent", handlers.ConvertMagnetToTorrent(deps.streamSrv))
 
 		adminAPI := registerAdminRoutes(api, deps)
