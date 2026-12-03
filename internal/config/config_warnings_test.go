@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,21 +33,25 @@ func findWarning(ws []Warning, name string) (Warning, bool) {
 }
 
 func TestLoadWarnsAboutInvalidNumericEnv(t *testing.T) {
+	stream := func(f func(*StreamConfig) int64) func(*Config) int64 {
+		return func(c *Config) int64 { return f(&c.Stream) }
+	}
 	cases := []struct {
 		name, raw, reason string
+		field             func(*Config) int64 // the value the env var targets
 	}{
-		{"JACKUI_DL_MAX_ACTIVE", "abc", "not an integer"},
-		{"JACKUI_DL_MAX_STALLS", "-1", "must be >= 0"},
-		{"JACKUI_MAX_UPLOAD_MB", "0", "must be > 0"},
-		{"JACKUI_STREAM_DOWN_MBPS", "fast", "not an integer"},
-		{"JACKUI_STREAM_UP_MBPS", "-5", "must be >= 0"},
-		{"JACKUI_STREAM_DOWN_MBPS", "99999999999999", "too large"},
-		{"JACKUI_PORT", "http", "not an integer"},
-		{"JACKUI_STREAM_MAX_GB", "-3", "must be >= 0"},
+		{"JACKUI_DL_MAX_ACTIVE", "abc", "not an integer", func(c *Config) int64 { return int64(c.DownloadsQueue.MaxActive) }},
+		{"JACKUI_DL_MAX_STALLS", "-1", "must be >= 0", func(c *Config) int64 { return int64(c.DownloadsQueue.MaxStalls) }},
+		{"JACKUI_MAX_UPLOAD_MB", "0", "must be > 0", func(c *Config) int64 { return int64(c.External.MaxUploadMB) }},
+		{"JACKUI_STREAM_DOWN_MBPS", "fast", "not an integer", stream(func(s *StreamConfig) int64 { return s.MaxDownloadRate })},
+		{"JACKUI_STREAM_UP_MBPS", "-5", "must be >= 0", stream(func(s *StreamConfig) int64 { return s.MaxUploadRate })},
+		{"JACKUI_STREAM_DOWN_MBPS", "99999999999999", "too large", stream(func(s *StreamConfig) int64 { return s.MaxDownloadRate })},
+		{"JACKUI_PORT", "http", "not an integer", func(c *Config) int64 { return int64(c.Port) }},
+		{"JACKUI_STREAM_MAX_GB", "-3", "must be >= 0", stream(func(s *StreamConfig) int64 { return int64(s.MaxCacheGB) })},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+"="+tc.raw, func(t *testing.T) {
-			defaults := loadFresh(t)
+			want := tc.field(loadFresh(t))
 			t.Setenv(tc.name, tc.raw)
 			cfg := loadFresh(t)
 			w, ok := findWarning(cfg.Warnings(), tc.name)
@@ -56,17 +61,63 @@ func TestLoadWarnsAboutInvalidNumericEnv(t *testing.T) {
 			if w.Value != tc.raw || !strings.Contains(w.Reason, tc.reason) {
 				t.Fatalf("warning = %+v, want value %q and reason containing %q", w, tc.raw, tc.reason)
 			}
-			// The invalid value is still ignored (unchanged behaviour).
-			// Never print the whole Config: it can hold secrets from the env.
-			if cfg.Stream.MaxDownloadRate != defaults.Stream.MaxDownloadRate ||
-				cfg.DownloadsQueue.MaxActive != defaults.DownloadsQueue.MaxActive ||
-				cfg.Port != defaults.Port {
-				t.Fatalf("invalid env value was applied: rate=%d/%d active=%d/%d port=%d/%d",
-					cfg.Stream.MaxDownloadRate, defaults.Stream.MaxDownloadRate,
-					cfg.DownloadsQueue.MaxActive, defaults.DownloadsQueue.MaxActive,
-					cfg.Port, defaults.Port)
+			// The invalid value is still ignored (unchanged behaviour). Never
+			// print the whole Config: it can hold secrets from the env.
+			if got := tc.field(cfg); got != want {
+				t.Fatalf("%s=%q was applied: target = %d, want %d", tc.name, tc.raw, got, want)
 			}
 		})
+	}
+}
+
+func loadYAML(t *testing.T, body string) *Config {
+	t.Helper()
+	t.Setenv("JACKUI_AI_ENABLED", "0")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return cfg
+}
+
+// Load replaces some invalid YAML values with defaults; the warning must
+// still name the value the operator wrote.
+func TestLoadWarnsAboutInvalidYAMLReplacedByDefaults(t *testing.T) {
+	cfg := loadYAML(t, "port: 70000\ndownloads_queue:\n  max_active: -4\nexternal:\n  max_upload_mb: -1\n")
+	ws := cfg.Warnings()
+	for name, value := range map[string]string{
+		"downloads_queue.max_active": "-4",
+		"external.max_upload_mb":     "-1",
+		"port":                       "70000",
+	} {
+		w, ok := findWarning(ws, name)
+		if !ok || w.Value != value {
+			t.Fatalf("want %s=%s warning, got %+v", name, value, ws)
+		}
+	}
+	ports := 0
+	for _, w := range ws {
+		if w.Name == "port" {
+			ports++
+		}
+	}
+	if ports != 1 {
+		t.Fatalf("port warned %d times, want once: %+v", ports, ws)
+	}
+	if cfg.DownloadsQueue.MaxActive != 3 || cfg.External.MaxUploadMB != 65536 {
+		t.Fatalf("defaults changed: max_active=%d max_upload_mb=%d",
+			cfg.DownloadsQueue.MaxActive, cfg.External.MaxUploadMB)
+	}
+}
+
+func TestLoadValidYAMLHasNoWarnings(t *testing.T) {
+	cfg := loadYAML(t, "port: 9000\ndownloads_queue:\n  max_active: 0\n")
+	if ws := cfg.Warnings(); len(ws) != 0 {
+		t.Fatalf("unexpected warnings: %+v", ws)
 	}
 }
 
@@ -103,6 +154,15 @@ func TestValidateFlagsOutOfRangeValues(t *testing.T) {
 		{"stream.max_download_rate", func(c *Config) { c.Stream.MaxDownloadRate = -2 }, "-2"},
 		{"downloads_queue.max_active", func(c *Config) { c.DownloadsQueue.MaxActive = -4 }, "-4"},
 		{"external.local_cache_gb", func(c *Config) { c.External.LocalCacheGB = -1 }, "-1"},
+		{"stream.idle_minutes", func(c *Config) { c.Stream.IdleMinutes = -1 }, "-1"},
+		{"stream.metadata_seconds", func(c *Config) { c.Stream.MetadataSeconds = -1 }, "-1"},
+		{"stream.max_concurrent_transfers", func(c *Config) { c.Stream.MaxConcurrentTransfers = -1 }, "-1"},
+		{"stream.bandwidth_schedules[1].max_download_rate", func(c *Config) {
+			c.Stream.BandwidthSchedules = []BandwidthSchedule{{}, {MaxDownloadRate: -7}}
+		}, "-7"},
+		{"stream.bandwidth_schedules[0].max_upload_rate", func(c *Config) {
+			c.Stream.BandwidthSchedules = []BandwidthSchedule{{MaxUploadRate: -8}}
+		}, "-8"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.field+"="+tc.value, func(t *testing.T) {

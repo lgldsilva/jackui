@@ -48,6 +48,9 @@ type Config struct {
 	persist *persistState
 	// envWarnings holds the env overrides Load ignored as invalid.
 	envWarnings []Warning
+	// fileWarnings holds config.yaml values that were invalid before Load's
+	// defaults replaced them (e.g. downloads_queue.max_active: -4 → 3).
+	fileWarnings []Warning
 }
 
 // SMTPConfig configures outbound email (password reset, email verification,
@@ -352,6 +355,7 @@ func Load(path string) (*Config, error) {
 	}
 
 	applySubtitlesDefaults(&cfg, data)
+	cfg.fileWarnings = cfg.Validate() // before the env layer applies defaults
 
 	if err := applyEnvLayer(&cfg); err != nil {
 		return nil, err

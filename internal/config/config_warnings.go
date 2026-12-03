@@ -78,7 +78,10 @@ type namedInt struct {
 
 func (c *Config) nonNegativeFields() []namedInt {
 	s, q, e := &c.Stream, &c.DownloadsQueue, &c.External
-	return []namedInt{
+	fields := []namedInt{
+		{"stream.idle_minutes", int64(s.IdleMinutes)},
+		{"stream.metadata_seconds", int64(s.MetadataSeconds)},
+		{"stream.max_concurrent_transfers", int64(s.MaxConcurrentTransfers)},
 		{"stream.max_cache_gb", int64(s.MaxCacheGB)},
 		{"stream.viewer_lease_minutes", int64(s.ViewerLeaseMinutes)},
 		{"stream.max_download_rate", s.MaxDownloadRate},
@@ -99,15 +102,33 @@ func (c *Config) nonNegativeFields() []namedInt {
 		{"external.local_readahead_mb", int64(e.LocalReadaheadMB)},
 		{"external.local_cache_gb", int64(e.LocalCacheGB)},
 	}
+	// A negative scheduled rate would silently lift the cap for that window.
+	for i, b := range s.BandwidthSchedules {
+		prefix := "stream.bandwidth_schedules[" + strconv.Itoa(i) + "]."
+		fields = append(fields,
+			namedInt{prefix + "max_download_rate", b.MaxDownloadRate},
+			namedInt{prefix + "max_upload_rate", b.MaxUploadRate})
+	}
+	return fields
 }
 
 func rangeWarning(name string, v int64, reason string) Warning {
 	return Warning{Name: name, Value: strconv.FormatInt(v, 10), Reason: reason}
 }
 
-// Warnings returns the env overrides ignored by Load plus Validate's findings.
+// Warnings returns the env overrides ignored by Load, the invalid config.yaml
+// values seen before defaults replaced them, and Validate's current findings
+// (a value both in the file and still invalid is reported once).
 func (c *Config) Warnings() []Warning {
-	return append(append([]Warning(nil), c.envWarnings...), c.Validate()...)
+	out := append([]Warning(nil), c.envWarnings...)
+	seen := make(map[Warning]bool)
+	for _, w := range append(append([]Warning(nil), c.fileWarnings...), c.Validate()...) {
+		if !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // logWarnings logs every warning with the upper-case ERROR marker so
