@@ -89,6 +89,7 @@ COPY go.mod go.sum .golangci.yml .ci-golangci.patch ./
 COPY package.json package-lock.json ./
 COPY cmd ./cmd
 COPY internal ./internal
+COPY e2e/*.go ./e2e/
 COPY ui ./ui
 COPY web ./web
 COPY electron ./electron

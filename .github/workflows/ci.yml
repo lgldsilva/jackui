@@ -124,9 +124,10 @@ jobs:
         if: ${{ env.SONAR_TOKEN == '' }}
         run: echo "SONAR_TOKEN not set — skipping SonarCloud analysis."
 
-  # Playwright page smoke: every SPA route renders against the real binary
-  # (blank screens, uncaught JS errors, the login form, the anonymous → /login
-  # redirect). Kept out of the ARM stack so the pinned CI image does not carry
+  # E2E smoke against the real binary: the Go HTTP route suite (e2e/, every
+  # API route's pinned status + 401/403 matrix + flows), then the Playwright
+  # page smoke (blank screens, uncaught JS errors, the login form, the
+  # anonymous → /login redirect). Kept out of the ARM stack so the pinned CI image does not carry
   # a browser. Not a required check yet, and skipped on reusable calls so it
   # cannot block a release until it has proven stable.
   e2e-smoke:
@@ -172,7 +173,12 @@ jobs:
         # The lockfile-pinned binary, not npx: nothing is resolved on demand.
         run: ./node_modules/.bin/playwright install --with-deps chromium
 
-      - name: Run the page smoke
+      # The Go suite pins the transcode routes of a real deployment, which
+      # always ships ffmpeg/ffprobe (the runtime images install them).
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+
+      - name: Run the Go API suite and the page smoke
         run: scripts/e2e-smoke.sh
         env:
           E2E_DATABASE_URL: postgres://jackui:jackui_ci_test_only@127.0.0.1:5432/jackui_test?sslmode=disable

@@ -210,10 +210,17 @@ through repository variables.
 The `E2E smoke (Playwright)` job (`e2e-smoke` in `ci.yml`) runs on
 `ubuntu-latest`, outside the ARM image, so the pinned CI image carries no
 browser. It builds the web bundle and the server binary, boots the server with
-auth **enabled** against the job's Postgres service, and runs
+auth **enabled** against the job's Postgres service, then runs two suites
+against it with per-run generated admin credentials. First the Go HTTP route
+specs in `e2e/` (`go test -tags e2e ./e2e/`): every registered API route
+answers its pinned status, anonymous callers get 401, plain users get 403 on
+admin routes, and the register/playlist/session flows round-trip. Then
 `web/e2e/pages.smoke.spec.ts` on Chromium: every SPA route renders with no
 uncaught JS error, protected routes redirect anonymous visitors to `/login`,
-and the admin logs in through the real form. On failure the HTML report,
+and the admin logs in through the real form. The ARM gates also
+`go vet -tags e2e ./e2e/`, so a suite that stops compiling fails there. The
+admin is bootstrapped only on an empty database, so every run needs a fresh
+one. On failure the HTML report,
 traces, screenshots and the server log are uploaded as `jackui-e2e-smoke`.
 
 It is **not a required check** yet and is skipped when `ci.yml` is called from

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Playwright SPA page smoke (web/e2e) against a freshly built server.
+# E2E smoke against a freshly built server: the Go HTTP route suite (e2e/,
+# `go test -tags e2e`) followed by the Playwright SPA page smoke (web/e2e).
 #
 # Builds the web bundle and the server binary, boots the server with auth
-# ENABLED (the spec exercises the login form and the anonymous → /login
-# redirect) on a private port, runs `playwright test`, then stops the server.
+# ENABLED (the specs exercise the login form, the anonymous → /login redirect
+# and the 401/403 matrix) on a private port, runs both suites against it, then
+# stops the server.
 #
 # The server migrates the schema and bootstraps the admin user, so it must
 # only ever see a DISPOSABLE database:
@@ -72,6 +74,13 @@ require_network_opt_in() {
 		fail 'refusing to run outside CI: the smoke server starts a BitTorrent client (peer port + DHT) on this host network; set E2E_ALLOW_HOST_NETWORK=1 to accept that'
 }
 
+# The Go route suite pins the transcode routes of a real deployment, whose
+# image always carries ffmpeg/ffprobe; without them those routes answer 500.
+require_ffmpeg() {
+	command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
+		fail 'ffmpeg and ffprobe must be on PATH (the reference stack ships them)'
+}
+
 # Never run the tests against a process this script did not start.
 require_free_port() {
 	if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
@@ -132,6 +141,7 @@ main() {
 	require_disposable_database
 	require_network_opt_in
 	require_free_port
+	require_ffmpeg
 	trap cleanup EXIT INT TERM
 	ADMIN_PASSWORD="$(openssl rand -hex 16)"
 	JWT_SECRET="$(openssl rand -hex 32)"
@@ -144,9 +154,18 @@ main() {
 	start_server "${log_file}"
 	wait_for_healthz "${log_file}"
 
+	run_go_suite
 	cd "${PROJECT_ROOT}/web"
 	E2E_BASE_URL="${BASE_URL}" E2E_ADMIN_USER="${ADMIN_USER}" E2E_ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
 		npm run e2e -- "$@"
+}
+
+# The Go route specs (e2e/*_test.go, build tag e2e) against the same server.
+# -count=1: results depend on the live stack, never on the test cache.
+run_go_suite() {
+	(cd "${PROJECT_ROOT}" &&
+		E2E_BASE_URL="${BASE_URL}" E2E_ADMIN_USER="${ADMIN_USER}" E2E_ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
+			go test -tags e2e -count=1 ./e2e/)
 }
 
 # Sourced by scripts/ci-container_test.sh to exercise the guards in isolation.

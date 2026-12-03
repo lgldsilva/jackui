@@ -19,7 +19,8 @@ E2E suite for the sweep's route inventory, three layers:
 | `authz_test.go` | 401 for anonymous on every `/api` route, 403 for plain users on admin routes |
 | `flows_test.go` | user journeys: register→delete, playlist lifecycle, login/refresh/logout, favorites folders |
 
-Run with `-tags e2e` so the suite stays out of `go test ./...`.
+Run with `-tags e2e` so the suite stays out of `go test ./...`. CI vets it in
+the ARM Go gates and runs it in the `e2e-smoke` job (see below).
 
 ## Running against a stack
 
@@ -48,6 +49,9 @@ docker run --rm --network <stack_network> \
 
 ## Expected-status convention
 
+The reference stack is the one `scripts/e2e-smoke.sh` boots (auth on,
+`JACKUI_SHARED_DIR` set, Jackett pointed at a dead port, ffmpeg/ffprobe on
+`PATH`, empty database).
 Every table entry pins the handler's contract for a deterministic probe:
 empty stores, no external providers (Jackett/TMDB/AI point at dead
 endpoints on the reference stack), well-formed-but-nonexistent placeholders
@@ -63,8 +67,9 @@ E2E_BASE_URL=http://127.0.0.1:8989 E2E_ADMIN_PASSWORD='…' npm run e2e
 ```
 
 `make e2e-smoke` (`scripts/e2e-smoke.sh`, also the CI `e2e-smoke` job) builds
-and boots a disposable server itself; it only needs `E2E_DATABASE_URL` pointing
-at a throwaway database. See [docs/CICD.md](../docs/CICD.md).
+and boots a disposable server itself, runs the Go route specs above and then
+this page smoke; it only needs `E2E_DATABASE_URL` pointing at a fresh
+throwaway database. See [docs/CICD.md](../docs/CICD.md).
 
 Every page route renders inside `#route-root` with no uncaught JS error;
 protected routes redirect anonymous visitors to `/login`; the admin login
