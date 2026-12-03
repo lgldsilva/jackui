@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/fftest"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/localcache"
 )
@@ -162,9 +162,7 @@ func TestLocalSubtitleExtract_BackgroundExtracting(t *testing.T) {
 // extractEmbeddedVTT must surface an error for a non-media input (covers the
 // ffmpeg error path). Skipped where ffmpeg isn't installed.
 func TestExtractEmbeddedVTT_Error(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not installed")
-	}
+	fftest.Require(t)
 	_, err := extractEmbeddedVTT(context.Background(), filepath.Join(t.TempDir(), "movie.mkv"), 0)
 	if err == nil {
 		t.Fatal("expected an ffmpeg error for a missing/non-media file")
@@ -173,9 +171,7 @@ func TestExtractEmbeddedVTT_Error(t *testing.T) {
 
 // extractAndServe must answer 502 when ffmpeg fails. Skipped without ffmpeg.
 func TestExtractAndServe_ErrorIs502(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not installed")
-	}
+	fftest.Require(t)
 	gin.SetMode(gin.TestMode)
 	abs, _ := statTempFile(t, t.TempDir(), "bad.mkv", []byte("not-media"))
 	w := httptest.NewRecorder()

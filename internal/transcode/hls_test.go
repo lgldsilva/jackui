@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/fftest"
 )
 
 // installFastCapsForTest bypasses the slow per-encoder smoke probe (each
@@ -23,10 +25,7 @@ import (
 // cached value at the end of the test.
 func installFastCapsForTest(t *testing.T) {
 	t.Helper()
-	ffPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skipf("ffmpeg not in PATH: %v", err)
-	}
+	ffPath := fftest.Require(t)
 	stub := &Capabilities{
 		FFmpegPath: ffPath,
 		Encoders: []Encoder{
@@ -50,6 +49,7 @@ func installFastCapsForTest(t *testing.T) {
 // big enough that mdat is non-trivial. Skips test if ffmpeg unavailable.
 func makeSmallMoovAtEndMP4(t *testing.T) string {
 	t.Helper()
+	fftest.Require(t)
 	tmpDir := t.TempDir()
 	out := filepath.Join(tmpDir, "moov_end.mp4")
 	cmd := exec.Command("ffmpeg",
@@ -59,10 +59,10 @@ func makeSmallMoovAtEndMP4(t *testing.T) string {
 		out,
 	)
 	if combined, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg fixture-gen failed: %v: %s", err, combined)
+		fftest.Skipf(t, "ffmpeg fixture-gen failed: %v: %s", err, combined)
 	}
 	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
-		t.Skipf("fixture not generated: %v", err)
+		fftest.Skipf(t, "fixture not generated: %v", err)
 	}
 	return out
 }
@@ -156,6 +156,7 @@ func TestHLSPipelineProducesPlaylistForMP4(t *testing.T) {
 // Keep duration short — testsrc renders ~1s in <3s wall-clock with ultrafast.
 func make4KMoovAtEndMP4(t *testing.T) string {
 	t.Helper()
+	fftest.Require(t)
 	tmpDir := t.TempDir()
 	out := filepath.Join(tmpDir, "src_4k.mp4")
 	cmd := exec.Command("ffmpeg",
@@ -165,10 +166,10 @@ func make4KMoovAtEndMP4(t *testing.T) string {
 		out,
 	)
 	if combined, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg 4K fixture-gen failed: %v: %s", err, combined)
+		fftest.Skipf(t, "ffmpeg 4K fixture-gen failed: %v: %s", err, combined)
 	}
 	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
-		t.Skipf("4K fixture not generated: %v", err)
+		fftest.Skipf(t, "4K fixture not generated: %v", err)
 	}
 	return out
 }

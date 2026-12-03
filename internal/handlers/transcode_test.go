@@ -4,22 +4,21 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/fftest"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 )
 
-// requireFFmpeg skips tests whose handler shells out to ffmpeg. The transcode
+// requireFFmpeg gates tests whose handler shells out to ffmpeg (skip locally,
+// fail under JACKUI_REQUIRE_FFMPEG=1 — see internal/fftest). The transcode
 // capability probe returns 500 ("ffmpeg not found in PATH") on runners without
 // it — product CI (ARM) ships ffmpeg, but the nightly mutation runner is a bare
 // GitHub-hosted image and gremlins runs the whole suite before mutating.
 func requireFFmpeg(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not in PATH")
-	}
+	fftest.Require(t)
 }
 
 func TestTranscodeCapabilities_ReturnsJSON(t *testing.T) {

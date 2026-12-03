@@ -312,6 +312,16 @@ test_dockerfile_copy_is_selective() {
 	done
 }
 
+# internal/fftest turns missing-ffmpeg skips into failures only where ffmpeg is
+# guaranteed: the CI image. The nightly mutation runner has no ffmpeg and runs
+# under CI=true, so no workflow may export JACKUI_REQUIRE_FFMPEG.
+test_ffmpeg_required_only_in_ci_image() {
+	local dockerfile="${PROJECT_ROOT}/Dockerfile.ci"
+	grep -Eq '^[[:space:]]+ffmpeg[[:space:]]*\\$' "${dockerfile}" || fail 'Dockerfile.ci no longer installs ffmpeg'
+	grep -Eq '^ENV JACKUI_REQUIRE_FFMPEG=1$' "${dockerfile}" || fail 'Dockerfile.ci does not require ffmpeg-backed tests (ENV JACKUI_REQUIRE_FFMPEG=1)'
+	! grep -rq 'JACKUI_REQUIRE_FFMPEG' "${PROJECT_ROOT}/.github/workflows" || fail 'a workflow sets JACKUI_REQUIRE_FFMPEG; runners outside Dockerfile.ci have no ffmpeg'
+}
+
 test_no_unauthenticated_coverage_upload() {
 	! grep -qi 'codecov' "${PROJECT_ROOT}/.github/workflows/ci.yml" || fail 'unauthenticated Codecov upload reintroduced; coverage ships only via the SonarCloud artifact'
 }
@@ -339,6 +349,7 @@ test_cleanup_failures_are_not_masked
 test_conflict_never_cleans_unowned_stack
 test_sonar_tls_is_fail_closed
 test_dockerfile_copy_is_selective
+test_ffmpeg_required_only_in_ci_image
 test_no_unauthenticated_coverage_upload
 test_deepwork_ignore_override_is_complete
 test_host_suite_has_no_ripgrep_dependency

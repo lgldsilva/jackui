@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/fftest"
 	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transcode"
@@ -146,8 +147,9 @@ func Test_hgB_ResolveHLSSession_NotFound(t *testing.T) {
 // walking the whole playlist. Needs an encoder (skip without ffmpeg).
 func Test_hgB_ResolveHLSSession_RespawnsFromCompletedFile(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	fftest.Require(t)
 	if _, err := transcode.Probe(context.Background(), true); err != nil || transcode.Cached() == nil {
-		t.Skip("transcode caps unavailable (no ffmpeg?); respawn needs the encoder")
+		fftest.Skipf(t, "transcode caps unavailable (err=%v); respawn needs the encoder", err)
 	}
 	mgr := hgBManager(t)
 	store := newDownloadsStore(t)

@@ -31,6 +31,11 @@ RUN apt-get update \
         make \
     && rm -rf /var/lib/apt/lists/*
 
+# ffmpeg is installed above, so ffmpeg-backed tests must run here: internal/fftest
+# fails (instead of skipping) them when this is set. Not keyed on CI=true, which
+# the ffmpeg-less nightly mutation runner also sets (ci-arm_test.sh guards it).
+ENV JACKUI_REQUIRE_FFMPEG=1
+
 # Copy the pinned Node distribution instead of trusting a mutable apt channel.
 # Install exact npm and golangci-lint releases without dependency lifecycle
 # scripts; the Go module version pins the linter's authoritative module graph.
