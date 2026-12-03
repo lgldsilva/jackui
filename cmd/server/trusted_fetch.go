@@ -21,11 +21,16 @@ func trustedFetchAddrsFromEnv() []string {
 }
 
 // trustedFetchAddrs is what /api/convert/torrent-to-magnet trusts per request:
-// Jackett (following runtime config changes) plus the operator's list. With no
-// streamer there is no Jackett address to trust, so only public targets pass.
+// Jackett (following runtime config changes) plus the operator's list. Converting
+// doesn't need the torrent client, so without a streamer it falls back to the
+// boot-time Jackett address and list rather than trusting nothing.
 func (d *appDeps) trustedFetchAddrs() []string {
-	if d.streamSrv == nil {
-		return nil
+	if d.streamSrv != nil {
+		return d.streamSrv.TrustedFetchAddrs()
 	}
-	return d.streamSrv.TrustedFetchAddrs()
+	var out []string
+	if d.streamCfg.JackettAddr != "" {
+		out = append(out, d.streamCfg.JackettAddr)
+	}
+	return append(out, d.streamCfg.TrustedFetchAddrs...)
 }

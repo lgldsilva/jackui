@@ -62,3 +62,15 @@ func TestPrepareStreamConfigCarriesTrustedFetchAddrs(t *testing.T) {
 		t.Fatalf("JackettAddr = %q, want localhost:9117", sc.JackettAddr)
 	}
 }
+
+// Converting a fetched .torrent doesn't need the torrent client, so a streamer
+// that failed to start must not drop Jackett and the operator's list.
+func TestAppDepsTrustedFetchAddrsWithoutStreamer(t *testing.T) {
+	d := &appDeps{streamCfg: streamer.Config{
+		JackettAddr:       "localhost:9117",
+		TrustedFetchAddrs: []string{"nas.lan:8080"},
+	}}
+	if got, want := d.trustedFetchAddrs(), []string{"localhost:9117", "nas.lan:8080"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("trustedFetchAddrs() = %q, want %q", got, want)
+	}
+}

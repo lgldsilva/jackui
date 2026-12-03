@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -51,11 +52,28 @@ func logFetchFailure(target string, err error) {
 			blocked.Addr, blocked.IP, netguard.TrustedAddrsEnv)
 		return
 	}
-	var uerr *url.Error
-	if errors.As(err, &uerr) {
-		err = uerr.Err
+	log.Printf("[WARN] convert: .torrent fetch to %q failed: %q", fetchHost(target), describeFetchErr(err))
+}
+
+// describeFetchErr keeps only error text that can't carry upstream-controlled
+// content: dial/DNS failures name an address, timeouts name nothing. Anything
+// else (e.g. net/http's "failed to parse Location header", which quotes the raw
+// redirect target and its keys) is reduced to a fixed description.
+func describeFetchErr(err error) string {
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.As(err, &dnsErr):
+		return dnsErr.Error()
+	case errors.As(err, &opErr):
+		return opErr.Error()
+	default:
+		return "request failed (detail withheld: may quote upstream data)"
 	}
-	log.Printf("[WARN] convert: .torrent fetch to %q failed: %q", fetchHost(target), err.Error())
 }
 
 func responseHost(resp *http.Response) string {
