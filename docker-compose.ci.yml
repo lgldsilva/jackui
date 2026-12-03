@@ -36,6 +36,8 @@ services:
       JACKUI_SHARED_DIR: /tmp/jackui-ci-library
       JACKUI_EXTERNAL_MOUNTS: ""
       CI_ARTIFACT_DIR: /artifacts
+      # Host opt-in for the coverage baseline update mode; check mode otherwise.
+      UPDATE_COVERAGE_BASELINE: ${UPDATE_COVERAGE_BASELINE:-0}
     depends_on:
       postgres:
         condition: service_healthy

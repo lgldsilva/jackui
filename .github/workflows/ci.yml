@@ -45,6 +45,7 @@ jobs:
         run: |
           scripts/ci-arm_test.sh
           scripts/ci-container_test.sh
+          scripts/coverage-floor_test.sh
           scripts/release-guard_test.sh
           scripts/dockerfile-lint_test.sh
           scripts/release-images_test.sh

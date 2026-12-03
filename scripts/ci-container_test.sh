@@ -76,6 +76,19 @@ test_workflow_runs_this_suite() {
 	grep -Fq 'scripts/ci-container_test.sh' "${PROJECT_ROOT}/.github/workflows/ci.yml" || fail 'workflow does not run the CI container contract tests'
 }
 
+test_coverage_floor_is_checked_after_coverprofile() {
+	local coverage_line total_line floor_line race_line
+	coverage_line="$(grep -n -- '-coverprofile=' "${CONTAINER_SCRIPT}" | head -1 | cut -d: -f1)"
+	total_line="$(grep -nE '^[[:space:]]*total="\$\(coverage_total ' "${CONTAINER_SCRIPT}" | head -1 | cut -d: -f1)"
+	floor_line="$(grep -nE '^[[:space:]]*coverage_floor_check ' "${CONTAINER_SCRIPT}" | head -1 | cut -d: -f1)"
+	race_line="$(grep -n '^[[:space:]]*go test -race' "${CONTAINER_SCRIPT}" | head -1 | cut -d: -f1)"
+	[[ -n "$coverage_line" && -n "$total_line" && -n "$floor_line" && -n "$race_line" && "$coverage_line" -lt "$total_line" && "$total_line" -lt "$floor_line" && "$floor_line" -lt "$race_line" ]] || fail 'coverage total and floor check must follow coverprofile and precede race gates'
+	assert_lines_contain "${CONTAINER_SCRIPT}" '^[[:space:]]*coverage_floor_check ' '"${UPDATE_COVERAGE_BASELINE:-0}"'
+	assert_lines_contain "${CONTAINER_SCRIPT}" '^[[:space:]]*source ' 'coverage-floor.sh'
+	assert_lines_contain "${PROJECT_ROOT}/Dockerfile.ci" '^COPY scripts/coverage-floor\.sh' 'scripts/go-coverage-baseline.txt'
+	grep -Fq 'scripts/coverage-floor_test.sh' "${PROJECT_ROOT}/.github/workflows/ci.yml" || fail 'workflow does not run coverage floor tests'
+}
+
 # The Playwright page smoke has one entry point shared by CI and `make`, and
 # the web gates above (tsc, eslint) must keep covering the spec itself.
 test_e2e_smoke_is_wired() {
@@ -155,6 +168,7 @@ test_e2e_smoke_local_run_is_opt_in() {
 }
 
 test_go_gates_cover_cmd
+test_coverage_floor_is_checked_after_coverprofile
 test_ui_dist_is_seeded_before_go_gates
 test_race_detector_gate
 test_handlers_race_gate

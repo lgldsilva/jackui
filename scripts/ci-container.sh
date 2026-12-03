@@ -3,6 +3,10 @@
 # so the host orchestrator can retrieve them with `docker compose cp` on failure.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
+source "${SCRIPT_DIR}/coverage-floor.sh"
+
 readonly ARTIFACT_DIR="${CI_ARTIFACT_DIR:-/artifacts}"
 readonly SERVER_BIN=/tmp/jackui-ci-server
 # The race detector multiplies runtime, so it is scoped to the packages that
@@ -69,6 +73,8 @@ run_go_gates() {
 	[[ -z "$(gofmt -l .)" ]]
 	go vet ./cmd/... ./internal/...
 	go test -p 4 -timeout 20m -coverprofile="${ARTIFACT_DIR}/coverage.out" ./cmd/... ./internal/...
+	total="$(coverage_total "${ARTIFACT_DIR}/coverage.out")"
+	coverage_floor_check "${total}" "${SCRIPT_DIR}/go-coverage-baseline.txt" "${UPDATE_COVERAGE_BASELINE:-0}"
 	go test -race -timeout 20m "${RACE_PKGS[@]}"
 	go test -race -timeout 5m -run "${HANDLERS_RACE_RUN}" ./internal/handlers/
 }
