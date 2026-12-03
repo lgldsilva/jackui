@@ -66,7 +66,7 @@ func DedupCheck(s *streamer.Streamer, dls *downloads.Store, b *local.Browser) gi
 		defer cancel()
 		info, err := s.Add(ctx, req.Magnet)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
+			respondAddError(c, http.StatusBadRequest, err)
 			return
 		}
 		var hash metainfo.Hash

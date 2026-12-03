@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -56,6 +57,30 @@ func persistStreamLibrary(c *gin.Context, lib *library.Store, req streamAddReq, 
 	_, _ = lib.Upsert(ctx, library.UpsertInput{UserID: userID, InfoHash: info.InfoHash, Magnet: req.Magnet, Name: info.Name, PrimaryFile: info.PrimaryFile, TotalSize: info.TotalSize, Kind: normalizeKind(req.Kind), Incognito: middleware.IsIncognito(c)})
 }
 
+// respondAddError answers a failed Add/EnsureActive. A .torrent fetch failure
+// gets a fixed message: the source is caller-supplied, so the detail would
+// disclose internal addresses and upstream statuses (it stays in the log).
+func respondAddError(c *gin.Context, status int, err error) {
+	if errors.Is(err, streamer.ErrTorrentFetch) {
+		httpshared.RespondErrorMessage(c, http.StatusBadGateway, streamer.ErrTorrentFetch.Error())
+		return
+	}
+	httpshared.RespondError(c, status, err)
+}
+
+// sourcePreview is enough of a stream source to debug the pipeline: a URL is
+// cut to scheme://host (path and query may hold credentials), a magnet to its
+// first 80 bytes.
+func sourcePreview(src string) string {
+	if u, err := url.Parse(strings.TrimSpace(src)); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		return u.Scheme + "://" + u.Host
+	}
+	if len(src) > 80 {
+		return src[:80] + "..."
+	}
+	return src
+}
+
 // StreamAdd handles POST /api/stream/add — registers a magnet, waits for metadata.
 // Side-effect: persists the magnet in the user's library so they can re-play after restart
 // or from /favorites without going through a new search.
@@ -68,15 +93,10 @@ func StreamAdd(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 		}
 		info, err := s.Add(c.Request.Context(), req.Magnet)
 		if err != nil {
-			// Log enough context to debug pipeline issues without leaking the full magnet
-			preview := req.Magnet
-			if len(preview) > 80 {
-				preview = preview[:80] + "..."
-			}
 			// %q escapes control chars (newlines) so a malformed magnet or a
 			// parser error echoing user input can't forge log entries.
-			log.Printf("[stream/add] failed for %q: %q", preview, err.Error())
-			httpshared.RespondError(c, http.StatusBadGateway, err)
+			log.Printf("[stream/add] failed for %q: %q", sourcePreview(req.Magnet), err.Error())
+			respondAddError(c, http.StatusBadGateway, err)
 			return
 		}
 		// Persist into the user's library (idempotent upsert). Kind comes from the

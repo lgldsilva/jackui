@@ -91,3 +91,42 @@ func TestStreamAddLeak_UpstreamStatusNotEchoed(t *testing.T) {
 		t.Errorf("the status belongs in the server log, got %q", logs)
 	}
 }
+
+// The dedup check resolves the same caller-supplied source before a download.
+func TestDedupCheck_FetchFailureIsGeneric(t *testing.T) {
+	jackett := closedLoopbackAddr(t)
+	s := streamer.NewForTesting()
+	s.UpdateJackett("http://"+jackett, "SUPERSECRETKEY")
+	body, _ := json.Marshal(map[string]string{"magnet": "http://" + jackett + "/dl/x"})
+	c, w := dedupCtx(t, 1, "alice", string(body))
+
+	DedupCheck(s, nil, nil)(c)
+
+	if w.Code != http.StatusBadGateway || w.Body.String() != genericStreamAddFetchFailure {
+		t.Fatalf("status %d body %s, want 502 %s", w.Code, w.Body.String(), genericStreamAddFetchFailure)
+	}
+}
+
+// Errors that are not fetch failures keep their (non-sensitive) detail.
+func TestStreamAdd_NonFetchErrorKeepsDetail(t *testing.T) {
+	w, _ := postStreamAdd(t, streamer.NewForTesting(), "ftp://example.org/x.torrent")
+
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "unsupported source") {
+		t.Fatalf("status %d body %s, want 502 with the unsupported-source detail", w.Code, w.Body.String())
+	}
+}
+
+func TestSourcePreview(t *testing.T) {
+	long := "magnet:?xt=urn:btih:" + strings.Repeat("a", 100)
+	cases := map[string]string{
+		"https://jackett.lan:9117/dl/x?apikey=K&path=P": "https://jackett.lan:9117",
+		"  http://10.0.0.1:9/x.torrent":                 "http://10.0.0.1:9",
+		"magnet:?xt=urn:btih:abc":                       "magnet:?xt=urn:btih:abc",
+		long:                                            long[:80] + "...",
+	}
+	for in, want := range cases {
+		if got := sourcePreview(in); got != want {
+			t.Errorf("sourcePreview(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
