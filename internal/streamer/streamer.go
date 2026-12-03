@@ -89,6 +89,9 @@ type Config struct {
 	// the Jackett box to SSRF, with the apikey attached.
 	JackettAddr   string
 	JackettAPIKey string
+	// TrustedFetchAddrs are extra internal host:port entries (operator knob
+	// JACKUI_TRUSTED_FETCH_ADDRS) the SSRF guard lets through besides Jackett.
+	TrustedFetchAddrs []string
 	// ListenPort is the BitTorrent peer port for inbound connections. 0 → DefaultPeerPort.
 	// Behind a VPN this should be the provider's forwarded port so peers can
 	// reach us (seed + better leech). See resolvePeerPort in main.
@@ -345,6 +348,19 @@ func (s *Streamer) UpdateJackett(rawURL, apiKey string) {
 		s.cfg.JackettAddr = addr
 	}
 	s.cfg.JackettAPIKey = apiKey
+}
+
+// TrustedFetchAddrs returns every host:port the SSRF guard trusts for
+// server-side .torrent fetches: the current Jackett address plus the
+// operator's extra list. Safe for concurrent use; the slice is a copy.
+func (s *Streamer) TrustedFetchAddrs() []string {
+	s.jackettMu.RLock()
+	defer s.jackettMu.RUnlock()
+	out := make([]string, 0, 1+len(s.cfg.TrustedFetchAddrs))
+	if s.cfg.JackettAddr != "" {
+		out = append(out, s.cfg.JackettAddr)
+	}
+	return append(out, s.cfg.TrustedFetchAddrs...)
 }
 
 func (s *Streamer) jackett() (addr, apiKey string) {

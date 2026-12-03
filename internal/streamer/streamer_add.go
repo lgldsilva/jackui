@@ -322,8 +322,7 @@ func (s *Streamer) addFromTorrentURL(ctx context.Context, torrentURL string, ds 
 	var capturedMagnet string
 
 	torrentURL = s.injectJackettAPIKey(torrentURL)
-	jackettAddr, _ := s.jackett()
-	httpClient := newSSRFGuardedClient(jackettAddr, &capturedMagnet)
+	httpClient := newSSRFGuardedClient(s.TrustedFetchAddrs(), &capturedMagnet)
 
 	req, err := http.NewRequestWithContext(ctx, "GET", torrentURL, nil)
 	if err != nil {

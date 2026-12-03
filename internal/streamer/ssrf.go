@@ -44,22 +44,22 @@ func jackettAddrFromParsed(u *url.URL) (string, bool) {
 	return net.JoinHostPort(strings.ToLower(host), port), true
 }
 
-func newSSRFGuardedClient(jackettAddr string, capturedMagnet *string) *http.Client {
+func newSSRFGuardedClient(trusted []string, capturedMagnet *string) *http.Client {
 	return &http.Client{
 		Timeout:   30 * time.Second,
-		Transport: newSSRFTransport(jackettAddr),
+		Transport: newSSRFTransport(trusted...),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return checkRedirect(req, via, capturedMagnet)
 		},
 	}
 }
 
-func newSSRFTransport(jackettAddr string) *http.Transport {
-	return netguard.NewTransport(jackettAddr)
+func newSSRFTransport(trusted ...string) *http.Transport {
+	return netguard.NewTransport(trusted...)
 }
 
-func ssrfDialContext(ctx context.Context, network, addr, jackettAddr string) (net.Conn, error) {
-	return netguard.DialContext(ctx, network, addr, jackettAddr)
+func ssrfDialContext(ctx context.Context, network, addr string, trusted ...string) (net.Conn, error) {
+	return netguard.DialContext(ctx, network, addr, trusted...)
 }
 
 func checkRedirect(req *http.Request, via []*http.Request, capturedMagnet *string) error {

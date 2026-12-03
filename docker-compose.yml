@@ -69,6 +69,7 @@ services:
     environment:
       - JACKETT_URL=${JACKETT_URL:-http://jackett:9117}
       - JACKETT_API_KEY=${JACKETT_API_KEY}
+      - JACKUI_TRUSTED_FETCH_ADDRS=${JACKUI_TRUSTED_FETCH_ADDRS:-}
       - JACKUI_PORT=8989
       # Unified PostgreSQL store (sidecar) — the single source of truth for all
       # app state. ⚠ Behind gluetun (prod), the override in

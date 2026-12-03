@@ -1,12 +1,10 @@
 package handlers
 
 import (
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
@@ -20,7 +18,7 @@ func TestConvertTorrentToMagnet_NoURL(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("GET", "/api/convert/torrent2magnet", nil)
 
-	ConvertTorrentToMagnet()(c)
+	convertHandlerForTest()(c)
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400; body: %s", w.Code, w.Body.String())
@@ -33,7 +31,7 @@ func TestConvertTorrentToMagnet_InvalidURL(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("GET", "/api/convert/torrent2magnet?url=://invalid", nil)
 
-	ConvertTorrentToMagnet()(c)
+	convertHandlerForTest()(c)
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400; body: %s", w.Code, w.Body.String())
@@ -113,22 +111,6 @@ func TestBuildMagnetFromMetainfo_NoName(t *testing.T) {
 	}
 }
 
-func TestIsBlockedFetchIP_Handlers(t *testing.T) {
-	// Duplicate of streamer's test to ensure handler-local version matches
-	if !isBlockedFetchIP(net.ParseIP("127.0.0.1")) {
-		t.Error("loopback should be blocked")
-	}
-	if !isBlockedFetchIP(net.ParseIP("::1")) {
-		t.Error("IPv6 loopback should be blocked")
-	}
-	if !isBlockedFetchIP(net.ParseIP("169.254.1.1")) {
-		t.Error("link-local should be blocked")
-	}
-	if isBlockedFetchIP(net.ParseIP("8.8.8.8")) {
-		t.Error("public DNS should not be blocked")
-	}
-}
-
 func TestValidateFetchScheme_File(t *testing.T) {
 	err := validateFetchScheme("file:///etc/passwd")
 	if err == nil {
@@ -151,7 +133,7 @@ func TestValidateFetchScheme_HTTPS(t *testing.T) {
 }
 
 func TestResolveTorrentToMagnet_InvalidScheme(t *testing.T) {
-	res, cerr := resolveTorrentToMagnet("file:///etc/passwd")
+	res, cerr := resolveUntrusted("file:///etc/passwd")
 	if cerr == nil {
 		t.Error("expected error for file:// scheme")
 	}
@@ -163,7 +145,7 @@ func TestResolveTorrentToMagnet_InvalidScheme(t *testing.T) {
 func TestResolveTorrentToMagnet_BogusHost(t *testing.T) {
 	// 192.0.2.1 is TEST-NET-1 (RFC 5737), guaranteed unroutable — the fetch
 	// ALWAYS fails (timeout/conn refused), never returns a valid torrent.
-	res, cerr := resolveTorrentToMagnet("http://192.0.2.1/nonexistent.torrent")
+	res, cerr := resolveUntrusted("http://192.0.2.1/nonexistent.torrent")
 	if cerr == nil {
 		t.Fatal("unroutable host should return an error, got nil")
 	}
@@ -175,23 +157,8 @@ func TestResolveTorrentToMagnet_BogusHost(t *testing.T) {
 // TestResolveTorrentToMagnet_MagnetRedirect locks the core fix: a Jackett-style
 // /dl/magnetdownload link answers with a 302 → magnet:, which the converter must
 // capture (not try to dial the magnet scheme and 502). Guard for #favorites bug.
-// withLoopbackClient swaps ssrfSafeClient for a permissive one (the SSRF dialer
-// guard blocks 127.0.0.1, where httptest listens) while keeping the manual-follow
-// CheckRedirect. Restores on cleanup.
-func withLoopbackClient(t *testing.T) {
-	t.Helper()
-	old := ssrfSafeClient
-	ssrfSafeClient = &http.Client{
-		Timeout: 5 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	t.Cleanup(func() { ssrfSafeClient = old })
-}
-
+// Runs through the real SSRF guard with the server trusted, as Jackett is.
 func TestResolveTorrentToMagnet_MagnetRedirect(t *testing.T) {
-	withLoopbackClient(t)
 	const hash = "c9a513e47317cd4a8ce2e2f2a2974acbd734ebb3"
 	magnet := "magnet:?xt=urn:btih:" + hash + "&dn=Some+Release&tr=udp%3A%2F%2Ftracker.example%3A1337"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -200,7 +167,7 @@ func TestResolveTorrentToMagnet_MagnetRedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, cerr := resolveTorrentToMagnet(srv.URL + "/dl/magnetdownload")
+	res, cerr := resolveVia(srv, srv.URL+"/dl/magnetdownload")
 	if cerr != nil {
 		t.Fatalf("magnet redirect should resolve, got error: %+v", cerr)
 	}
@@ -218,7 +185,6 @@ func TestResolveTorrentToMagnet_MagnetRedirect(t *testing.T) {
 // TestResolveTorrentToMagnet_FollowsHTTPRedirect ensures an http→http(s) redirect
 // is followed manually and the final .torrent body parsed.
 func TestResolveTorrentToMagnet_FollowsHTTPRedirect(t *testing.T) {
-	withLoopbackClient(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/dl", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Location", "/real.torrent") // relative — resolved against request URL
@@ -235,7 +201,7 @@ func TestResolveTorrentToMagnet_FollowsHTTPRedirect(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	res, cerr := resolveTorrentToMagnet(srv.URL + "/dl")
+	res, cerr := resolveVia(srv, srv.URL+"/dl")
 	if cerr != nil {
 		t.Fatalf("http redirect should be followed, got error: %+v", cerr)
 	}
@@ -279,11 +245,10 @@ func TestBuildMagnetFromMetainfo_FallbackToAnnounce(t *testing.T) {
 	}
 }
 
-// TestResolveTorrentToMagnet_LoopbackBlockedByDialerControl drives the REAL
-// ssrfSafeClient (no loopback swap) at 127.0.0.1 so the Dialer.Control SSRF
-// guard rejects the destination before any connect(2) happens.
+// TestResolveTorrentToMagnet_LoopbackBlockedByDialerControl drives an untrusted
+// client at 127.0.0.1: netguard refuses the destination before connect(2).
 func TestResolveTorrentToMagnet_LoopbackBlockedByDialerControl(t *testing.T) {
-	res, cerr := resolveTorrentToMagnet("http://127.0.0.1:9/x.torrent")
+	res, cerr := resolveUntrusted("http://127.0.0.1:9/x.torrent")
 	if cerr == nil {
 		t.Fatal("loopback fetch should be blocked by the dialer guard, got nil error")
 	}
