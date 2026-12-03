@@ -1,7 +1,9 @@
 package local
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,14 +228,36 @@ func (b *Browser) ResolvePathFor(mountName, relPath, username string) (string, e
 		return "", fmt.Errorf("path traversal rejected")
 	}
 
-	mountReal := symlinkOrSelf(mountAbs)
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		if !isUnderDir(resolved, mountReal) {
-			return "", fmt.Errorf("path traversal rejected (symlink escape)")
-		}
+	if err := checkSymlinkContainment(abs, mountAbs); err != nil {
+		return "", err
 	}
-
 	return abs, nil
+}
+
+// checkSymlinkContainment resolves the nearest existing ancestor of abs (abs
+// itself when it exists) and requires it to stay inside the mount. A target
+// that does not exist yet (mkdir/upload/promote destination) could otherwise
+// escape through a directory symlink higher up the path.
+func checkSymlinkContainment(abs, mountAbs string) error {
+	mountReal := symlinkOrSelf(mountAbs)
+	for p := abs; isUnderDir(p, mountAbs); p = filepath.Dir(p) {
+		_, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("path rejected: %w", err)
+		}
+		// Lstat succeeded, so a resolve failure here is a dangling symlink.
+		resolved, err := filepath.EvalSymlinks(p)
+		if err != nil || !isUnderDir(resolved, mountReal) {
+			return fmt.Errorf("path traversal rejected (symlink escape)")
+		}
+		return nil
+	}
+	// Not even the mount root exists yet (e.g. a fresh UserSubpath dir), so
+	// there is no symlink below it to follow.
+	return nil
 }
 
 // IsUserSubpath reports whether the named mount uses per-user subdirectories.

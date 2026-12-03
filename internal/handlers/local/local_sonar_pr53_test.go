@@ -118,7 +118,9 @@ func TestLocalMoveEntryDestTraversal(t *testing.T) {
 	}
 }
 
-func TestLocalMoveEntryDestDirCreateFails(t *testing.T) {
+// A regular file used as a directory is rejected by the resolver (SEC-3: only
+// "does not exist" lets it fall back to the nearest existing ancestor).
+func TestLocalMoveEntryDestThroughFileRejected(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "a.txt"), []byte("x"))
@@ -126,6 +128,26 @@ func TestLocalMoveEntryDestDirCreateFails(t *testing.T) {
 	b := newTestBrowser("M", dir)
 	handler := LocalMoveEntry(b, nil, streamer.NewForTesting(), transfer.New())
 	w := invokeMove(t, handler, http.MethodPost, "/api/local/move", `{"srcMount":"M","srcPath":"a.txt","dstMount":"M","dstPath":"blocker/sub"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusBadRequest, w.Body.String())
+	}
+}
+
+func TestLocalMoveEntryDestDirCreateFails(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	gin.SetMode(gin.TestMode)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.txt"), []byte("x"))
+	ro := filepath.Join(dir, "ro")
+	if err := os.Mkdir(ro, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
+	b := newTestBrowser("M", dir)
+	handler := LocalMoveEntry(b, nil, streamer.NewForTesting(), transfer.New())
+	w := invokeMove(t, handler, http.MethodPost, "/api/local/move", `{"srcMount":"M","srcPath":"a.txt","dstMount":"M","dstPath":"ro/sub"}`)
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusInternalServerError, w.Body.String())
 	}
