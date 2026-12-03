@@ -19,13 +19,12 @@ func TestLaunchReapsEncoderWhenSessionDiesAfterStart(t *testing.T) {
 	s := &HLSSession{Key: "dies-after-start", Dir: dir, spec: spec}
 
 	var pid int
-	afterFFmpegStart = func(sess *HLSSession, cmd *exec.Cmd) {
+	s.afterStart = func(cmd *exec.Cmd) {
 		pid = cmd.Process.Pid
-		sess.mu.Lock()
-		sess.dead = true
-		sess.mu.Unlock()
+		s.mu.Lock()
+		s.dead = true
+		s.mu.Unlock()
 	}
-	t.Cleanup(func() { afterFFmpegStart = nil })
 
 	if err := s.launch(0); !errors.Is(err, errSessionStopped) {
 		t.Fatalf("launch err = %v, want errSessionStopped", err)

@@ -15,10 +15,6 @@ import (
 	"github.com/lgldsilva/jackui/internal/metrics/events"
 )
 
-// afterFFmpegStart is a test seam: it runs between cmd.Start and the
-// post-Start dead re-check so a test can land a stop() in that window.
-var afterFFmpegStart func(*HLSSession, *exec.Cmd)
-
 // launch starts (or restarts) ffmpeg at segment `startSeg` and wires the exit
 // watcher. Caller must hold no session lock. The watcher only marks the
 // session closed if no newer launch superseded it (generation check), so a
@@ -41,8 +37,8 @@ func (s *HLSSession) launch(startSeg int) error {
 		cancel()
 		return fmt.Errorf("ffmpeg start: %w", err)
 	}
-	if afterFFmpegStart != nil {
-		afterFFmpegStart(s, cmd)
+	if s.afterStart != nil {
+		s.afterStart(cmd)
 	}
 	s.mu.Lock()
 	// Re-check after Start: a reap may have landed in between. stop() already
