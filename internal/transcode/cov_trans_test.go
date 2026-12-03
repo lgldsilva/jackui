@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/fftest"
 )
 
 // transSwapCache replaces the package-level capability cache for the duration of
@@ -163,24 +165,20 @@ func Test_trans_pickPreferred_UnknownBackendUsesMidPriority(t *testing.T) {
 }
 
 // ─── ffmpeg-dependent probe helpers ───────────────────────────────────────────
-// These exercise the real exec paths when ffmpeg is installed; otherwise they
-// skip cleanly so the suite stays green on hosts without ffmpeg.
+// These exercise the real exec paths. They skip on hosts without ffmpeg but
+// fail in the CI image, which requires it (internal/fftest).
 
 func Test_trans_findFFmpegPath(t *testing.T) {
+	fftest.Require(t)
 	p := findFFmpegPath()
-	if p == "" {
-		t.Skip("ffmpeg not in PATH; skipping exec-dependent assertion")
-	}
 	if !strings.Contains(p, "ffmpeg") {
 		t.Errorf("path should reference ffmpeg, got %q", p)
 	}
 }
 
 func Test_trans_readFFmpegVersion(t *testing.T) {
+	fftest.Require(t)
 	ff := findFFmpegPath()
-	if ff == "" {
-		t.Skip("ffmpeg not in PATH")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ver := readFFmpegVersion(ctx, ff)
@@ -190,10 +188,8 @@ func Test_trans_readFFmpegVersion(t *testing.T) {
 }
 
 func Test_trans_listEncoders_And_Decoders(t *testing.T) {
+	fftest.Require(t)
 	ff := findFFmpegPath()
-	if ff == "" {
-		t.Skip("ffmpeg not in PATH")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	encs := listEncoders(ctx, ff)
@@ -211,15 +207,13 @@ func Test_trans_listEncoders_And_Decoders(t *testing.T) {
 }
 
 func Test_trans_smokeTestEncoder_Libx264(t *testing.T) {
+	fftest.Require(t)
 	ff := findFFmpegPath()
-	if ff == "" {
-		t.Skip("ffmpeg not in PATH")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ok, fps, err := smokeTestEncoder(ctx, ff, "libx264")
 	if err != nil {
-		t.Skipf("libx264 smoke test failed in this environment: %v", err)
+		fftest.Skipf(t, "libx264 smoke test failed in this environment: %v", err)
 	}
 	if !ok {
 		t.Error("libx264 should be functional")
@@ -230,10 +224,8 @@ func Test_trans_smokeTestEncoder_Libx264(t *testing.T) {
 }
 
 func Test_trans_smokeTestEncoder_BogusEncoderErrors(t *testing.T) {
+	fftest.Require(t)
 	ff := findFFmpegPath()
-	if ff == "" {
-		t.Skip("ffmpeg not in PATH")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	ok, _, err := smokeTestEncoder(ctx, ff, "definitely_not_a_real_encoder")
@@ -243,9 +235,7 @@ func Test_trans_smokeTestEncoder_BogusEncoderErrors(t *testing.T) {
 }
 
 func Test_trans_Probe_PopulatesCapsWhenFFmpegPresent(t *testing.T) {
-	if findFFmpegPath() == "" {
-		t.Skip("ffmpeg not in PATH")
-	}
+	fftest.Require(t)
 	// Isolate the package cache so we always force a fresh probe and restore after.
 	transSwapCache(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

@@ -8,11 +8,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/fftest"
 )
 
 // make1080pMP4 renders a short 1920x1080 fixture (skips if ffmpeg is absent).
 func make1080pMP4(t *testing.T) string {
 	t.Helper()
+	fftest.Require(t)
 	out := filepath.Join(t.TempDir(), "src_1080p.mp4")
 	cmd := exec.Command("ffmpeg",
 		"-hide_banner", "-loglevel", "error", "-y",
@@ -21,10 +24,10 @@ func make1080pMP4(t *testing.T) string {
 		out,
 	)
 	if combined, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg 1080p fixture-gen failed: %v: %s", err, combined)
+		fftest.Skipf(t, "ffmpeg 1080p fixture-gen failed: %v: %s", err, combined)
 	}
 	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
-		t.Skipf("1080p fixture not generated: %v", err)
+		fftest.Skipf(t, "1080p fixture not generated: %v", err)
 	}
 	return out
 }

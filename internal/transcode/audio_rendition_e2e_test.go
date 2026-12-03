@@ -8,12 +8,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/fftest"
 )
 
 // makeMultiAudioMP4 renders a short clip with video + 2 audio streams (skips if
 // ffmpeg is absent). Streams: 0=video, 1=audio(440Hz), 2=audio(880Hz).
 func makeMultiAudioMP4(t *testing.T) string {
 	t.Helper()
+	fftest.Require(t)
 	out := filepath.Join(t.TempDir(), "multi_audio.mp4")
 	cmd := exec.Command("ffmpeg",
 		"-hide_banner", "-loglevel", "error", "-y",
@@ -25,10 +28,10 @@ func makeMultiAudioMP4(t *testing.T) string {
 		out,
 	)
 	if combined, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg multi-audio fixture-gen failed: %v: %s", err, combined)
+		fftest.Skipf(t, "ffmpeg multi-audio fixture-gen failed: %v: %s", err, combined)
 	}
 	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
-		t.Skipf("multi-audio fixture not generated: %v", err)
+		fftest.Skipf(t, "multi-audio fixture not generated: %v", err)
 	}
 	return out
 }

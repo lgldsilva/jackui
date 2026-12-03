@@ -15,6 +15,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/fftest"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
@@ -193,9 +194,7 @@ func TestLocalProbeTraversal(t *testing.T) {
 
 func TestLocalProbeFFProbeError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	if _, err := os.Stat("/usr/bin/ffprobe"); err != nil {
-		t.Skip("ffprobe not installed")
-	}
+	fftest.Require(t, "ffprobe")
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "v.mkv"), []byte("not a video"))
 	// An already-cancelled request context makes the ffprobe exec fail with no
@@ -279,9 +278,7 @@ func TestLocalTranscodeTraversal(t *testing.T) {
 
 func TestLocalTranscodeError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	if _, err := os.Stat("/usr/bin/ffmpeg"); err != nil {
-		t.Skip("ffmpeg not installed")
-	}
+	fftest.Require(t)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "v.mkv"), []byte("not a video"))
 	b := newTestBrowser("M", dir)

@@ -23,8 +23,10 @@ var envLiteralRe = regexp.MustCompile(`"(JACKUI_[A-Z0-9_]+)"`)
 var envExampleEntryRe = regexp.MustCompile(`(?m)^[ \t]*(?:#[ \t]*)?(JACKUI_[A-Z0-9_]+)=`)
 
 // envInventoryAllowPrefixes lists names that are intentionally absent from
-// .env.example (test-only knobs).
-var envInventoryAllowPrefixes = []string{"JACKUI_TEST_"}
+// .env.example (test-only knobs). JACKUI_REQUIRE_FFMPEG lives in non-test code
+// (internal/fftest is a test-helper package) and is set only by Dockerfile.ci
+// to turn missing-ffmpeg skips into failures; operators never set it.
+var envInventoryAllowPrefixes = []string{"JACKUI_TEST_", "JACKUI_REQUIRE_FFMPEG"}
 
 // TestEnvExampleDocumentsEveryJackuiVar is a ratchet (ARQ-5): every JACKUI_*
 // env var referenced by non-test Go code under cmd/ and internal/ must have an

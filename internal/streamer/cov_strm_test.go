@@ -11,6 +11,7 @@ import (
 
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/lgldsilva/jackui/internal/fftest"
 )
 
 // strmHaveFFmpeg reports whether ffmpeg/ffprobe are on PATH. The probe/extract
@@ -18,12 +19,7 @@ import (
 // rather than fail on CI runners that lack ffmpeg.
 func strmHaveFFmpeg(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not on PATH; skipping ffmpeg-dependent test")
-	}
-	if _, err := exec.LookPath("ffprobe"); err != nil {
-		t.Skip("ffprobe not on PATH; skipping ffprobe-dependent test")
-	}
+	fftest.Require(t, "ffmpeg", "ffprobe")
 }
 
 // strmGenVideo synthesizes a tiny 1-second H.264 + AAC MP4 via ffmpeg's lavfi
@@ -43,7 +39,7 @@ func strmGenVideo(t *testing.T) string {
 		"-y", out,
 	)
 	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg could not synthesize test clip (%v): %s", err, string(b))
+		fftest.Skipf(t, "ffmpeg could not synthesize test clip (%v): %s", err, string(b))
 	}
 	return out
 }
@@ -63,7 +59,7 @@ func strmGenAudioWithArt(t *testing.T) string {
 		"-frames:v", "1", "-y", cover,
 	)
 	if b, err := mkCover.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg could not make cover (%v): %s", err, string(b))
+		fftest.Skipf(t, "ffmpeg could not make cover (%v): %s", err, string(b))
 	}
 	out := filepath.Join(dir, "strm_song.mp3")
 	cmd := exec.Command("ffmpeg",
@@ -78,7 +74,7 @@ func strmGenAudioWithArt(t *testing.T) string {
 		"-y", out,
 	)
 	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg could not synthesize mp3 with art (%v): %s", err, string(b))
+		fftest.Skipf(t, "ffmpeg could not synthesize mp3 with art (%v): %s", err, string(b))
 	}
 	return out
 }
@@ -104,7 +100,7 @@ func strmGenVideoWithSubs(t *testing.T) string {
 		"-y", out,
 	)
 	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg could not synthesize mkv with subs (%v): %s", err, string(b))
+		fftest.Skipf(t, "ffmpeg could not synthesize mkv with subs (%v): %s", err, string(b))
 	}
 	return out
 }
@@ -341,7 +337,7 @@ func Test_strm_ExtractSubtitle_Success(t *testing.T) {
 		t.Fatalf("Probe: %v", err)
 	}
 	if len(res.Subtitles) == 0 {
-		t.Skip("ffmpeg build produced no soft subtitle track")
+		fftest.Skipf(t, "ffmpeg build produced no soft subtitle track")
 	}
 	vtt, err := s.ExtractSubtitle(context.Background(), hash, 0, res.Subtitles[0].Index)
 	if err != nil {
