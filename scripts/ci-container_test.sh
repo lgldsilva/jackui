@@ -11,7 +11,7 @@ readonly PROJECT_ROOT="${SCRIPT_DIR}/.."
 readonly CONTAINER_SCRIPT="${SCRIPT_DIR}/ci-container.sh"
 readonly MAKEFILE="${PROJECT_ROOT}/Makefile"
 readonly E2E_SMOKE_SCRIPT="${SCRIPT_DIR}/e2e-smoke.sh"
-readonly RACE_PKGS=(streamer downloads transcode transfer localcache watchlist config)
+readonly RACE_PKGS=(streamer downloads transcode transfer localcache watchlist config ai localstream metrics tmdb transmissionrpc)
 # internal/handlers is too slow to run whole under the race detector; the gate
 # runs these tests by name instead.
 readonly HANDLERS_RACE_TESTS=(TestConfigHandlers_ConcurrentWritesAndReadsAreRaceFree)
