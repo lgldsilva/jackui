@@ -100,9 +100,10 @@ func TestCoreRoutes(t *testing.T) {
 		// --- misc ---
 		{method: "GET", path: "/api/transcode/capabilities", want: 200},
 		{method: "GET", path: "/api/lyrics", want: 400},
-		// The trending provider (Apple Music RSS) is enabled by default and the
-		// reference stack has egress — the route answers live data.
-		{method: "GET", path: "/api/music/trending", want: 200},
+		// The trending provider (Apple Music RSS) is enabled by default and
+		// keyless, but the stack does not control its egress: live data → 200,
+		// an unreachable upstream → 502.
+		{method: "GET", path: "/api/music/trending", want: 200, orUpstreamDown: true},
 
 		// --- authenticated auth routes ---
 		{method: "GET", path: "/api/auth/me", want: 200},

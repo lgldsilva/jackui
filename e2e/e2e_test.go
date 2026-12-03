@@ -155,6 +155,9 @@ type routeCase struct {
 	path   string
 	body   string
 	want   int
+	// orUpstreamDown also accepts 502 for a route that proxies a keyless
+	// third-party provider the stack cannot pin (egress varies per runner).
+	orUpstreamDown bool
 	// noAuth sends the request without the admin bearer (public routes).
 	noAuth bool
 	// rawCT overrides the JSON Content-Type (multipart probes).
@@ -185,7 +188,7 @@ func runRoutes(t *testing.T, cases []routeCase) {
 			if err != nil {
 				t.Fatalf("%v", err)
 			}
-			if status != tc.want {
+			if status != tc.want && (!tc.orUpstreamDown || status != http.StatusBadGateway) {
 				t.Fatalf("want status %d, got %d (body: %s)", tc.want, status, snippet(respBody))
 			}
 			if strings.Contains(respBody, "endpoint not found") {
