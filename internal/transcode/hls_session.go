@@ -37,13 +37,16 @@ func (s *HLSSession) launch(startSeg int) error {
 		cancel()
 		return fmt.Errorf("ffmpeg start: %w", err)
 	}
+	if s.afterStart != nil {
+		s.afterStart(cmd)
+	}
 	s.mu.Lock()
 	// Re-check after Start: a reap may have landed in between. stop() already
 	// snapshotted the OLD Cmd, so this brand-new encoder is ours to kill.
 	if s.dead {
 		s.mu.Unlock()
-		cancel()
-		_ = cmd.Process.Kill()
+		cancel() // CommandContext kills the process; Wait reaps it.
+		go func() { _ = cmd.Wait() }()
 		return errSessionStopped
 	}
 	s.Cmd = cmd
