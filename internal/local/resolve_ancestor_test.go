@@ -3,6 +3,7 @@ package local
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lgldsilva/jackui/internal/config"
@@ -84,5 +85,42 @@ func TestResolvePath_OtherResolveErrorsRejected(t *testing.T) {
 
 	if _, err := b.ResolvePath("test", "readme.md/child"); err == nil {
 		t.Error("expected a path through a regular file to be rejected")
+	}
+}
+
+func TestResolvePath_RejectErrorHidesHostPath(t *testing.T) {
+	root, b := setupTestMount(t)
+
+	_, err := b.ResolvePath("test", "readme.md/child")
+	if err == nil {
+		t.Fatal("expected rejection")
+	}
+	if strings.Contains(err.Error(), root) || strings.Contains(err.Error(), "/") {
+		t.Errorf("error leaks a host path: %q", err)
+	}
+}
+
+// JoinPathFor is lexical only: it keeps paths ResolvePathFor rejects on disk
+// grounds, but still refuses traversal.
+func TestJoinPathFor_LexicalOnly(t *testing.T) {
+	root, b := setupTestMount(t)
+	symlinkOutside(t, root, "escape")
+
+	for rel, want := range map[string]string{
+		"readme.md/child": filepath.Join(root, "readme.md", "child"),
+		"escape/new":      filepath.Join(root, "escape", "new"),
+	} {
+		got, err := b.JoinPathFor("test", rel, "")
+		if err != nil || got != want {
+			t.Errorf("JoinPathFor(%q) = %q, %v; want %q", rel, got, err, want)
+		}
+	}
+	for _, rel := range []string{"../x", "/etc", "a/../../x"} {
+		if _, err := b.JoinPathFor("test", rel, ""); err == nil {
+			t.Errorf("JoinPathFor(%q): expected traversal rejection", rel)
+		}
+	}
+	if _, err := b.JoinPathFor("nope", "x", ""); err == nil {
+		t.Error("expected unknown mount error")
 	}
 }
