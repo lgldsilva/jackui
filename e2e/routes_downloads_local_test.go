@@ -30,8 +30,8 @@ func TestDownloadsRoutes(t *testing.T) {
 		// priority is a string in the wire format.
 		{method: "PATCH", path: "/api/downloads/" + bogusID + "/priority", body: `{"priority":"1"}`, want: 404},
 		// The reference stack sets JACKUI_SHARED_DIR, so promote reaches the
-		// lookup: an unknown id surfaces as 400 "download not found".
-		{method: "POST", path: "/api/downloads/" + bogusID + "/promote", body: `{}`, want: 400},
+		// lookup: an unknown id surfaces as 404 "download not found".
+		{method: "POST", path: "/api/downloads/" + bogusID + "/promote", body: `{}`, want: 404},
 		{method: "POST", path: "/api/downloads/" + bogusID + "/stop-seed", want: 404},
 
 		{method: "GET", path: "/api/downloads/settings", want: 200},

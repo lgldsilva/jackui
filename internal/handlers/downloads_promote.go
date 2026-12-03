@@ -32,6 +32,10 @@ const (
 	errDownloadNotFound = "download not found"
 )
 
+// errPromoteNotFound lets the single promote answer 404 for a missing row while
+// every other promotePreparePlan failure stays a 400.
+var errPromoteNotFound = errors.New(errDownloadNotFound)
+
 // promoteReq is the body of POST /api/downloads/:id/promote and of the batch handler.
 // targetSubdir is relative to sharedDir; validated against path traversal.
 type promoteReq struct {
@@ -101,7 +105,11 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		o := &promoteOpts{reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
 		plan, err := promotePreparePlan(o)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
+			status := http.StatusBadRequest
+			if errors.Is(err, errPromoteNotFound) {
+				status = http.StatusNotFound
+			}
+			httpshared.RespondError(c, status, err)
 			return
 		}
 		if plan != nil {
@@ -373,7 +381,7 @@ type promotePlan struct {
 func promotePreparePlan(o *promoteOpts) (*promotePlan, error) {
 	d, err := o.store.Get(o.readCtx(), o.userID, o.id)
 	if err != nil || d == nil {
-		return nil, errors.New(errDownloadNotFound)
+		return nil, errPromoteNotFound
 	}
 	if d.Status != downloads.StatusCompleted {
 		return nil, errors.New("only completed downloads can be promoted")
