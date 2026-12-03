@@ -1,0 +1,78 @@
+name: Promote image
+
+# Deploy/rollback por ponteiro no registry: move ghcr.io/lgldsilva/jackui:nvidia
+# para o digest de uma tag/branch/digest informado. O host puxa sozinho
+# (watchtower-jackui, scope jackui, 120s) e o healthcheck do container decide
+# o sucesso — rollback = re-despatch com a versão anterior.
+# Sem self-hosted runner: roda em ubuntu-latest, sem acesso ao homelab.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag, branch ou digest a promover para :nvidia (ex.: v0.110.0 ou sha256:abc...)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: promote-nvidia
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote :nvidia pointer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate input
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          printf '%s' "$VERSION" | grep -Eq '^(v[0-9]+\.[0-9]+\.[0-9]+|sha256:[a-f0-9]{64}|main)$' || {
+            echo "::error::version deve ser vMAJOR.MINOR.PATCH, sha256:<64 hex> ou 'main' (recebido: $VERSION)"
+            exit 1
+          }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Record current :nvidia digest (rollback reference)
+        run: |
+          old="$(docker buildx imagetools inspect ghcr.io/lgldsilva/jackui:nvidia --format '{{.Manifest.Digest}}' 2>/dev/null || echo none)"
+          echo "old_digest=$old" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Promote (re-point :nvidia by digest)
+        run: |
+          case "$VERSION" in
+            sha256:*) src="ghcr.io/lgldsilva/jackui@$VERSION" ;;
+            *)        src="ghcr.io/lgldsilva/jackui:$VERSION" ;;
+          esac
+          docker buildx imagetools create -t "ghcr.io/lgldsilva/jackui:nvidia" "$src"
+
+      - name: Verify and report
+        run: |
+          new="$(docker buildx imagetools inspect ghcr.io/lgldsilva/jackui:nvidia --format '{{.Manifest.Digest}}')"
+          case "$VERSION" in
+            sha256:*) want="$VERSION" ;;
+            *) want="$(docker buildx imagetools inspect "ghcr.io/lgldsilva/jackui:$VERSION" --format '{{.Manifest.Digest}}')" ;;
+          esac
+          [ "$new" = "$want" ] || { echo "::error::digest pós-copy divergiu ($new != $want)"; exit 1; }
+          {
+            echo "## Promote concluído"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| promovido de | \`${VERSION}\` |"
+            echo "| :nvidia (novo) | \`${want}\` |"
+            echo ""
+            echo "O watchtower-jackui no host puxa em até ~120s; rollback = re-dispatch desta workflow com a tag/digest anterior."
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -71,11 +71,10 @@ export function useStreamSession(deps: {
   // switch time) and again by the poll effect itself.
   const pollHashRef = useRef('')
 
-  // Asks for a media token (long-TTL JWT, scope="media") when the player opens.
-  // Required BEFORE mounting <video src> so the URL doesn't change afterwards
-  // (which would make the browser treat it as new media and reset to 0).
-  // A background refresh of the regular access token doesn't affect this one — it
-  // only expires after the whole playback session (6h default).
+  // Asks for a media token when this effect runs (player mount or hash change),
+  // refreshing it when less than 30 min remain. Same-torrent track switches while
+  // mounted do not renew; warm-hold switches may restart the outgoing track once.
+  // It is not refreshed mid-playback of the current result.
   useEffect(() => {
     if (!result) return
     let cancelled = false

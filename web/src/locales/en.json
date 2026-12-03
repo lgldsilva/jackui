@@ -959,6 +959,7 @@
     "epub_chapter_select": "Choose chapter"
   },
   "player": {
+    "loadErrorTitle": "The player could not be opened",
     "view_list": "List view",
     "view_tree": "Folder tree",
     "audioTools": "Equalizer & Lyrics",

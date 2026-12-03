@@ -14,7 +14,13 @@ import (
 
 // LatestMigrationVersion is the highest migration number embedded in this binary.
 func LatestMigrationVersion() (uint, error) {
-	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	return latestMigrationVersion(migrationsFS)
+}
+
+// latestMigrationVersion is LatestMigrationVersion against an injectable
+// filesystem (the seam the tolerance tests use to present a truncated source).
+func latestMigrationVersion(fsys fs.FS) (uint, error) {
+	entries, err := fs.ReadDir(fsys, "migrations")
 	if err != nil {
 		return 0, err
 	}

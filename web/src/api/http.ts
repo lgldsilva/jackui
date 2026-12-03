@@ -3,6 +3,7 @@ import { isIncognito } from '../lib/incognito'
 import { isRevealHidden } from '../lib/reveal'
 import { AUTH_REQUEST_TIMEOUT_MS } from '../auth/sessionLock'
 import { isRetryableGet, retryDelayMs, RETRY_MAX } from './retry'
+import { jwtExpiry } from './jwtExp'
 
 export const MAGNET_PREFIX = 'magnet:?xt=urn:btih:'
 
@@ -116,20 +117,22 @@ export function withToken(url: string, override?: string): string {
 // refreshes of the regular access token (which would swap the query string and
 // knock playback back to 0).
 //
-// SESSION-CACHED (module-level) + single-flight: the media token is valid for
-// the WHOLE session (not per-track), so re-fetching it would return a NEW JWT
-// (different iat/exp) → the URL's `?token=` would change → the browser would reload the
-// <video> (loadstart) and ABORT the pending play() (AbortError) — that was the cause
-// of "play doesn't play on iPhone": a player re-init re-fetched the token and
-// killed playback. With the cache, any re-fetch returns the SAME token
-// → byte-identical streamURL → no reload. Invalidated in clearMediaToken (logout).
-let mediaTokenCache = ''
+// Cached until less than 30 min remain, then refetched when the player effect runs
+// (mount or hash change; same-torrent track switches while mounted do not renew).
+// Never renewed mid-playback of the current result, except warm-hold switches may
+// restart the outgoing track once. Single-flight prevents concurrent renewals.
+const MEDIA_TOKEN_MIN_REMAINING_MS = 30 * 60 * 1000
+let mediaTokenCache: { token: string; exp: number | null } | null = null
 let mediaTokenInFlight: Promise<string> | null = null
 export async function fetchMediaToken(): Promise<string> {
-  if (mediaTokenCache) return mediaTokenCache
+  if (mediaTokenCache && mediaTokenCache.exp !== null && mediaTokenCache.exp - Date.now() >= MEDIA_TOKEN_MIN_REMAINING_MS) return mediaTokenCache.token
   if (mediaTokenInFlight) return mediaTokenInFlight
   mediaTokenInFlight = api.post('/auth/media-token')
-    .then(r => { mediaTokenCache = r.data?.token || ''; return mediaTokenCache })
+    .then(r => {
+      const token = r.data?.token || ''
+      mediaTokenCache = { token, exp: jwtExpiry(token) }
+      return token
+    })
     .finally(() => { mediaTokenInFlight = null })
   return mediaTokenInFlight
 }
@@ -137,7 +140,7 @@ export async function fetchMediaToken(): Promise<string> {
 // clearMediaToken invalidates the cache above — called on logout/auth cleanup
 // (clearTokens) so the next session gets a fresh token.
 export function clearMediaToken() {
-  mediaTokenCache = ''
+  mediaTokenCache = null
   mediaTokenInFlight = null
 }
 

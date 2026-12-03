@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { TorrentInfo, resolveArt } from '../../api/client'
+import { accumulateWatched, type WatchedAccumulator } from './watchedAccumulator'
 import { tryPrefetchNext, updateBufferedRanges, tryAutoFavorite, trySaveResume, trySyncUrlPlayhead, autoDownloadNextFile } from './playerEffects'
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
@@ -21,7 +22,7 @@ export function usePlaybackProgress(deps: {
   autoFavThreshold: number
   libraryEntryID: number | null
   selectedFileRef: React.RefObject<HTMLButtonElement | null>
-  watchedRef: React.MutableRefObject<number>
+  watchedRef: React.MutableRefObject<WatchedAccumulator>
   lastTickRef: React.MutableRefObject<number>
   lastResumeSaveRef: React.MutableRefObject<number>
   prefetchedNextEpRef: React.MutableRefObject<boolean>
@@ -55,13 +56,13 @@ export function usePlaybackProgress(deps: {
     if (!v) return
     const now = v.currentTime
     const delta = now - lastTickRef.current
-    if (delta > 0 && delta < 2) watchedRef.current += delta
+    accumulateWatched(watchedRef.current, info?.infoHash ?? null, delta)
     lastTickRef.current = now
     setCurrentTime(now)
     setDuration(v.duration || 0)
     onProgress?.(now)
     updateBufferedRanges(v, now, setBufferedRanges, setBufferedEnd)
-    tryAutoFavorite(watchedRef.current, isFavorite, autoFavThreshold, info, setIsFavorite)
+    tryAutoFavorite(watchedRef.current.seconds, isFavorite, autoFavThreshold, info, setIsFavorite)
     trySaveResume(now, incognito, libraryEntryID, lastResumeSaveRef, v.duration || 0, selectedFile)
     trySyncUrlPlayhead(now, lastUrlSyncRef)
     tryPrefetchNext({ v, now, nextVideoIdx: mediaQueueNextIdx, info, prefetchedNextEpRef, onPrefetchNextPlaylist, prefetchedPlaylistN1Ref, onPrefetchNextNextPlaylist, prefetchedPlaylistN2Ref })
