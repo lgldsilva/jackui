@@ -119,3 +119,25 @@ func TestRequired(t *testing.T) {
 		t.Error("Required() = true with env unset")
 	}
 }
+
+// The exported wrappers delegate to the seams above; exercise them with a real
+// *testing.T on the non-failing paths (present binary, local skip).
+func TestRequire_ExportedPresent(t *testing.T) {
+	dir := fakeBinPath(t, "ffmpeg")
+	t.Setenv(EnvRequire, "1")
+	if got, want := Require(t), filepath.Join(dir, "ffmpeg"); got != want {
+		t.Errorf("Require = %q, want %q", got, want)
+	}
+}
+
+func TestSkipf_ExportedSkipsLocally(t *testing.T) {
+	t.Setenv(EnvRequire, "")
+	ran := false
+	t.Run("inner", func(t *testing.T) {
+		Skipf(t, "fixture %s unavailable", "x")
+		ran = true
+	})
+	if ran {
+		t.Error("Skipf did not stop the subtest")
+	}
+}
