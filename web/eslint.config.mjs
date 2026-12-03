@@ -42,10 +42,14 @@ export default tseslint.config(
       // Espelha o S3776 do SonarQube (limite 15) que o gate da main aplica —
       // aqui ele quebra JÁ no PR, antes de queimar um ciclo de CI de ~12min.
       'sonarjs/cognitive-complexity': ['error', 15],
-      // Registrada mas desligada: o código tem eslint-disable herdados desta
-      // regra; sem a definição o ESLint erra "rule not found". Ligar (warn) é
-      // um follow-up — hoje o gate é só complexidade.
-      'react-hooks/exhaustive-deps': 'off',
+      // FE-4: hooks lint back on. rules-of-hooks flags real bugs (conditional
+      // hooks), so it is an error. exhaustive-deps stays a warning: each
+      // existing finding changes effect timing if "fixed", so they are fixed
+      // one at a time with a test — never in bulk. The `lint` script's
+      // --max-warnings is the ratchet: it is the warning total measured when
+      // this was turned on; new warnings fail CI, and the number only goes down.
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
     },
   },
   // Playwright page smoke (run by `npm run e2e`): same parser and complexity

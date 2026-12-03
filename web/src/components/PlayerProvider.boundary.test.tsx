@@ -6,13 +6,13 @@ import i18n from '../lib/i18n'
 
 vi.mock('./PlayerModal', async () => {
   const React = await import('react')
-  return {
-    default: (_props: PlayerModalProps) => {
-      const [crashed, setCrashed] = React.useState(false)
-      if (crashed) throw new Error('boom')
-      return <div data-testid="player"><button onClick={() => setCrashed(true)}>Crash player</button></div>
-    },
+  // Named (PascalCase) so rules-of-hooks recognises it as a component.
+  function MockPlayerModal(_props: PlayerModalProps) {
+    const [crashed, setCrashed] = React.useState(false)
+    if (crashed) throw new Error('boom')
+    return <div data-testid="player"><button onClick={() => setCrashed(true)}>Crash player</button></div>
   }
+  return { default: MockPlayerModal }
 })
 vi.mock('../api/client', async (orig) => ({
   ...(await orig<typeof import('../api/client')>()),
