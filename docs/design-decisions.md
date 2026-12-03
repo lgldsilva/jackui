@@ -285,13 +285,22 @@ DHT: nothing resolved"), the HTTP server was already down (eternal **502**), the
 never exited, and `restart: unless-stopped` never recreated it. A real outage. Graceful
 is right, but it MUST be bounded.
 
-**How.** `cmd/server/main.go`: `runCleanup` runs the cleanups in a goroutine; on
-`cleanupHardDeadline` (20s) it logs and `os.Exit(0)` so Docker recycles into a fresh
-instance. The next boot reconciles (`RescueStuckMoving`, `resumeSeeding`, piece verify),
-so forcing exit past a stuck cleanup is safe.
+**How.** `cmd/server/main.go`: HTTP drains for 5s, then `srv.Close()` closes any
+remaining connections; in-flight transfers drain for up to 20s; `runCleanup` runs the
+cleanups in a goroutine and the 20s `cleanupHardDeadline` watchdog logs and calls
+`os.Exit(0)` if cleanup blocks. The shutdown budget is 5s + 20s + 20s + a 5s margin
+(50s), matching the jackui service's `stop_grace_period`. `TestShutdownBudgetFitsComposeGrace`
+keeps the constants and compose setting in sync. The next boot reconciles
+(`RescueStuckMoving`, `resumeSeeding`, piece verify), so forcing exit past a stuck cleanup
+is safe.
 
-**Trade-offs.** A wedged cleanup loses up to ~that window of clean teardown, but the
-alternative (observed) is an unkillable 502. Normal shutdowns finish well inside 20s. (#355)
+**Trade-offs and known gaps.** The HTTP close cuts live transcode/HLS and archive/zip
+responses; Range-capable file responses can be resumed. Multipart uploads are fully
+spooled before the destination is created, and the spooled-to-destination copy is not
+interrupted by closing the client connection. However, cleanup does not wait for HTTP
+handler goroutines: an upload still copying when the process exits may leave a truncated
+file at its final name, and any handler longer than 5s can unwind concurrently with store
+and client teardown. After `Close()`, request contexts for body-less requests or requests whose body was already consumed are cancelled through the connection's background read; a handler blocked before consuming a body is only released when the client closes or the socket is torn down. `waitInFlightTransfers` tracks move/promote jobs, not HTTP handlers.
 
 ---
 

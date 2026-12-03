@@ -164,7 +164,16 @@ func (d *appDeps) addCleanup(fn func()) {
 // but never exited, so `restart: unless-stopped` never recreated it. Bounding it
 // + forcing os.Exit lets Docker recycle into a fresh, working instance; the next
 // boot reconciles state (RescueStuckMoving, resumeSeeding, piece verify).
-const cleanupHardDeadline = 20 * time.Second
+const (
+	cleanupHardDeadline  = 20 * time.Second
+	httpDrainTimeout     = 5 * time.Second
+	transferDrainTimeout = 20 * time.Second
+	shutdownMargin       = 5 * time.Second
+)
+
+func shutdownBudget() time.Duration {
+	return httpDrainTimeout + transferDrainTimeout + cleanupHardDeadline + shutdownMargin
+}
 
 func (d *appDeps) runCleanup() {
 	done := make(chan struct{})
@@ -417,7 +426,8 @@ func serveUntilShutdown(deps *appDeps, srv *http.Server) {
 		log.Printf("VPN forwarded port changed — graceful shutdown for rebind (restart policy recreates the process)...")
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	log.Printf("graceful shutdown starting (budget %s: http drain %s + transfers %s + cleanup %s + margin %s)", shutdownBudget(), httpDrainTimeout, transferDrainTimeout, cleanupHardDeadline, shutdownMargin)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), httpDrainTimeout)
 	defer cancel()
 	if err := shutdownHTTP(shutdownCtx, srv, deps.eventHub); err != nil {
 		log.Printf("HTTP shutdown error: %v", err)
@@ -429,7 +439,18 @@ func serveUntilShutdown(deps *appDeps, srv *http.Server) {
 // shutdownHTTP closes event streams before draining HTTP connections.
 func shutdownHTTP(ctx context.Context, srv *http.Server, hub *events.Hub) error {
 	hub.Close()
-	return srv.Shutdown(ctx)
+	err := srv.Shutdown(ctx)
+	closeErr := srv.Close()
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		if closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
+		return err
+	}
+	if err != nil {
+		slog.Info("HTTP drain window elapsed; closed remaining connections", "drain", httpDrainTimeout)
+	}
+	return closeErr
 }
 
 // waitInFlightTransfers gives active moves a bounded drain window before stores close.
@@ -438,8 +459,8 @@ func waitInFlightTransfers(deps *appDeps) {
 	if n == 0 {
 		return
 	}
-	log.Printf("Waiting for %d in-flight transfer(s) (up to 20s)...", n)
-	waitCtx, waitCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	log.Printf("Waiting for %d in-flight transfer(s) (up to %s)...", n, transferDrainTimeout)
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), transferDrainTimeout)
 	defer waitCancel()
 	if deps.transferTracker.WaitIdle(waitCtx) {
 		log.Printf("Transfers completed.")
