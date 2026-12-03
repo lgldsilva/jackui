@@ -141,7 +141,7 @@ All variables below accept empty/unset as "use default". Application defaults ar
 | | `JACKUI_DL_PER_USER_MAX` | `0` | Max concurrent downloads per user (`0` = no per-user limit) |
 | | `JACKUI_DL_MAX_CONCURRENT_VERIFY` | `1` | Max disk-bound piece rechecks running at once (independent of `JACKUI_DL_MAX_ACTIVE`) |
 | | `JACKUI_DL_STALL_MIN` | — | Stall timeout (minutes) |
-| | `JACKUI_DL_MAX_STALLS` | — | Max stalls before abort |
+| | `JACKUI_DL_MAX_STALLS` | `3` | Stalls before the download is paused (0 = never pause) |
 | | `JACKUI_DL_AGING_STEP_MIN` | — | Aging step interval (minutes) |
 | | `JACKUI_DL_AGING_CAP` | — | Aging cap |
 | | `JACKUI_DL_ROTATION` | `0` | Automatic source rotation: on a no-seed stall, try alternative sources via Jackett before demoting (`1`/`true`) |

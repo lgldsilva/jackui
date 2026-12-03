@@ -88,3 +88,41 @@ func TestActiveEnvOverrides_ReportsQueueKeys(t *testing.T) {
 		t.Fatalf("expected queue env key reported, got %q", out["JACKUI_DL_MAX_ACTIVE"])
 	}
 }
+
+// JACKUI_DL_MAX_STALLS=0 means "never pause, cycle forever" (the scheduler
+// skips the pause when MaxStalls is 0); it must not be turned into the default.
+func TestApplyDownloadsQueueEnv_MaxStallsZeroFromEnvMeansNeverPause(t *testing.T) {
+	t.Setenv("JACKUI_DL_MAX_STALLS", "0")
+	cfg := &Config{DownloadsQueue: DownloadsQueueConfig{MaxStalls: 5}}
+	applyDownloadsQueueEnv(cfg)
+	if got := cfg.DownloadsQueue.MaxStalls; got != 0 {
+		t.Fatalf("JACKUI_DL_MAX_STALLS=0 must keep 0 (never pause), got %d", got)
+	}
+}
+
+// A 0 coming from config.yaml stays "unset → 3": Save writes absent keys back as
+// 0, so honouring it would silently switch existing installs to never-pause.
+func TestApplyDownloadsQueueEnv_MaxStallsZeroFromFileDefaults(t *testing.T) {
+	t.Setenv("JACKUI_DL_MAX_STALLS", "")
+	cfg := &Config{}
+	applyDownloadsQueueEnv(cfg)
+	if got := cfg.DownloadsQueue.MaxStalls; got != 3 {
+		t.Fatalf("file max_stalls 0 must default to 3, got %d", got)
+	}
+}
+
+func TestApplyDownloadsQueueEnv_NegativeMaxStallsDefaults(t *testing.T) {
+	t.Setenv("JACKUI_DL_MAX_STALLS", "-1")
+	cfg := &Config{}
+	applyDownloadsQueueEnv(cfg)
+	takeEnvWarnings()
+	if got := cfg.DownloadsQueue.MaxStalls; got != 3 {
+		t.Fatalf("negative JACKUI_DL_MAX_STALLS must fall back to 3, got %d", got)
+	}
+	t.Setenv("JACKUI_DL_MAX_STALLS", "")
+	cfg = &Config{DownloadsQueue: DownloadsQueueConfig{MaxStalls: -2}}
+	applyDownloadsQueueEnv(cfg)
+	if got := cfg.DownloadsQueue.MaxStalls; got != 3 {
+		t.Fatalf("negative file max_stalls must fall back to 3, got %d", got)
+	}
+}
