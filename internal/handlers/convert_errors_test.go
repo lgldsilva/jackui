@@ -70,7 +70,7 @@ func TestResolveTorrentToMagnet_InvalidIndexerMagnet(t *testing.T) {
 	defer srv.Close()
 
 	_, cerr := resolveVia(srv, srv.URL+"/dl/magnetdownload")
-	if cerr == nil || cerr.Code != http.StatusBadGateway || !strings.Contains(cerr.Message, "invalid indexer magnet") {
+	if cerr == nil || cerr.Code != http.StatusBadGateway || cerr.Message != "invalid indexer magnet" {
 		t.Fatalf("cerr = %+v, want 502 invalid-indexer-magnet", cerr)
 	}
 }

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"net"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -195,5 +197,39 @@ func TestConvertSSRF_TrustedDialFailureLogsHostOnly(t *testing.T) {
 	}
 	if strings.Contains(out, "SECRET") || strings.Contains(out, "/x.torrent") {
 		t.Errorf("log must not carry path or query: %q", out)
+	}
+}
+
+// The fetch is bound to the caller's request: a client that disconnects must
+// not keep a slow upstream fetch running for the full client timeout.
+func TestConvertSSRF_FetchFollowsRequestContext(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	trustServer(t, srv)
+	captureLog(t)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	c.Request = httptest.NewRequest(http.MethodGet,
+		"/api/convert/torrent-to-magnet?url="+url.QueryEscape(srv.URL+"/slow.torrent"), nil).WithContext(ctx)
+
+	start := time.Now()
+	convertHandlerForTest()(c)
+
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("fetch outlived the request context: %v", elapsed)
+	}
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", w.Code)
 	}
 }

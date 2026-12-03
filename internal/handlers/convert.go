@@ -101,7 +101,7 @@ func resolveTorrentToMagnet(ctx context.Context, client *http.Client, torrentURL
 		}
 		current = next
 	}
-	return nil, &convertErr{http.StatusBadGateway, "muitos redirects ao resolver .torrent"}
+	return nil, &convertErr{http.StatusBadGateway, "too many redirects resolving .torrent"}
 }
 
 func isRedirectStatus(code int) bool {
@@ -136,7 +136,8 @@ func followRedirect(resp *http.Response) (*torrentResolution, string, *convertEr
 func magnetResolution(magnetURI string) (*torrentResolution, *convertErr) {
 	mi, err := metainfo.ParseMagnetUri(magnetURI)
 	if err != nil {
-		return nil, &convertErr{http.StatusBadGateway, fmt.Sprintf("invalid indexer magnet: %v", err)}
+		log.Printf("[WARN] convert: indexer redirected to an unparsable magnet: %v", err)
+		return nil, &convertErr{http.StatusBadGateway, "invalid indexer magnet"}
 	}
 	return &torrentResolution{
 		magnet:   magnetURI,

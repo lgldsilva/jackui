@@ -245,9 +245,8 @@ func TestBuildMagnetFromMetainfo_FallbackToAnnounce(t *testing.T) {
 	}
 }
 
-// TestResolveTorrentToMagnet_LoopbackBlockedByDialerControl drives the REAL
-// ssrfSafeClient (no loopback swap) at 127.0.0.1 so the Dialer.Control SSRF
-// guard rejects the destination before any connect(2) happens.
+// TestResolveTorrentToMagnet_LoopbackBlockedByDialerControl drives an untrusted
+// client at 127.0.0.1: netguard refuses the destination before connect(2).
 func TestResolveTorrentToMagnet_LoopbackBlockedByDialerControl(t *testing.T) {
 	res, cerr := resolveUntrusted("http://127.0.0.1:9/x.torrent")
 	if cerr == nil {
