@@ -202,6 +202,12 @@ func LocalSetHidden(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, ErrMissingMountOrPathParam)
 			return
 		}
+		// A root-like path is ignored by every curtain reader; refuse to store
+		// it (unhide stays allowed to clean up legacy rows).
+		if req.Hidden && normLocalRel(req.Path) == "" {
+			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "cannot hide a mount root")
+			return
+		}
 		if !CheckMountAccess(b, c, req.Mount) {
 			return
 		}

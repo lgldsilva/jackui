@@ -129,3 +129,26 @@ func TestDownloadsList_HiddenPathsReadErrorCoversRestrictedMounts(t *testing.T) 
 		t.Errorf("hidden download on a restricted mount leaked when the hidden list could not be read")
 	}
 }
+
+// A stored path that normalises to the mount root is ignored by the local
+// browser; it must not hide the whole (shared) mount from the downloads lists.
+func TestDownloadsListAll_RootLikeHiddenPathIgnored(t *testing.T) {
+	for _, p := range []string{"/", ".", "./", "..", "/.."} {
+		t.Run(p, func(t *testing.T) {
+			f := newDLHiddenFixture(t)
+			if err := f.fav.SetLocalPathHidden(context.Background(), f.bob, "Movies", p, true); err != nil {
+				t.Fatalf("SetLocalPathHidden: %v", err)
+			}
+			f.createDL(t, f.alice, hashSibling, "AliceMovie", filepath.Join(f.mount, "public", "movie.mkv"))
+			f.createDL(t, f.bob, hashOutside, "BobMovie", filepath.Join(f.mount, "bob-stuff", "movie.mkv"))
+
+			got := f.listAll(t, false)
+			if !containsHash(got, hashSibling) {
+				t.Errorf("hidden path %q hid alice's download on the shared mount", p)
+			}
+			if !containsHash(got, hashOutside) {
+				t.Errorf("hidden path %q hid bob's own non-hidden download", p)
+			}
+		})
+	}
+}

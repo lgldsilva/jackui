@@ -5,6 +5,7 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
@@ -67,12 +68,18 @@ func allMountRoots(b *local.Browser) []string {
 	mounts := b.Config()
 	out := make([]string, 0, len(mounts))
 	for _, m := range mounts {
-		if root, err := filepath.Abs(m.Path); err == nil && m.Path != "" {
+		if m.Path == "" {
+			continue
+		}
+		if root, err := filepath.Abs(m.Path); err == nil {
 			out = append(out, root)
 		}
 	}
 	return out
 }
+
+// unknownHiddenMounts records mounts already logged as unknown (per process).
+var unknownHiddenMounts sync.Map
 
 // prefixResolver turns hidden entries into prefixes for one request, caching
 // owner lookups — failures included, so an auth outage costs one query and one
@@ -90,8 +97,17 @@ func (r *prefixResolver) prefix(hp streamer.HiddenLocalPathOwned) (string, bool)
 	if err != nil || root == "" {
 		// The mount is gone from the config: no live mount path can sit under
 		// it, and its old on-disk location is unknown, so there is nothing to
-		// match. Logged so a renamed mount is visible.
-		log.Printf("hidden curtain: hidden entry on unknown mount %q skipped: %v", hp.Mount, err)
+		// match. Logged once per mount so a renamed mount is visible without
+		// flooding the polled downloads endpoint.
+		if _, seen := unknownHiddenMounts.LoadOrStore(hp.Mount, true); !seen {
+			log.Printf("hidden curtain: hidden entries on unknown mount %q skipped: %v", hp.Mount, err)
+		}
+		return "", false
+	}
+	rel := normHiddenRel(hp.Path)
+	if rel == "" {
+		// Mirrors the local browser, which ignores root-like entries ("/", ".",
+		// ".."): honouring one would hide a whole shared mount from every user.
 		return "", false
 	}
 	username, known := r.owner(hp.UserID)
@@ -102,7 +118,7 @@ func (r *prefixResolver) prefix(hp streamer.HiddenLocalPathOwned) (string, bool)
 	}
 	// Lexical join, not ResolvePathFor: a resolve error (dead FUSE mount,
 	// dangling symlink) must not drop the prefix and open the curtain.
-	abs, err := r.b.JoinPathFor(hp.Mount, normHiddenRel(hp.Path), username)
+	abs, err := r.b.JoinPathFor(hp.Mount, rel, username)
 	if err != nil || abs == "" {
 		log.Printf("hidden curtain: cannot join hidden path %q on mount %q (failing closed to the mount root): %v", hp.Path, hp.Mount, err)
 		return root, true
