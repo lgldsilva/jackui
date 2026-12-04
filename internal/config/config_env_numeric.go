@@ -9,17 +9,20 @@ import (
 // Numeric env overrides. Every invalid value is ignored (the current value or
 // default is kept, as before) and recorded via recordEnvWarning so Load logs it.
 
-// applyEnvInt sets *target from a non-negative env int. An invalid or
-// negative value is ignored (keeps the current value) and recorded as a
-// boot warning.
-func applyEnvInt(target *int, name string) {
-	if n, ok := envInt(name); ok {
-		if n < 0 {
-			recordEnvWarning(name, os.Getenv(name), "must be >= 0; ignored")
-			return
-		}
-		*target = n
+// applyEnvInt sets *target from a non-negative env int and reports whether it
+// did. An invalid or negative value is ignored (keeps the current value) and
+// recorded as a boot warning.
+func applyEnvInt(target *int, name string) bool {
+	n, ok := envInt(name)
+	if !ok {
+		return false
 	}
+	if n < 0 {
+		recordEnvWarning(name, os.Getenv(name), "must be >= 0; ignored")
+		return false
+	}
+	*target = n
+	return true
 }
 
 // applyEnvPositiveInt sets *target from a strictly-positive env int. A 0,

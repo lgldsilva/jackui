@@ -86,6 +86,19 @@ func validateDownloadsQueue(b *downloadsQueueBody) string {
 	return ""
 }
 
+// validateDownloadsQueueAgainst lets an unchanged maxStalls=0 through: only
+// JACKUI_DL_MAX_STALLS=0 (never pause) yields it, and GET echoes it back, so
+// rejecting it would block saving every other knob. A NEW 0 stays rejected —
+// config.yaml cannot persist it (a file 0 reloads as the default).
+func validateDownloadsQueueAgainst(cfg *config.Config, b *downloadsQueueBody) string {
+	if b.MaxStalls == 0 && cfg.DownloadsQueueSnapshot().MaxStalls == 0 {
+		probe := *b
+		probe.MaxStalls = 1
+		return validateDownloadsQueue(&probe)
+	}
+	return validateDownloadsQueue(b)
+}
+
 func applyDownloadsQueue(cfg *config.Config, b *downloadsQueueBody) {
 	cfg.DownloadsQueue.MaxActive = b.MaxActive
 	cfg.DownloadsQueue.PerUserMaxActive = b.PerUserMaxActive
@@ -118,7 +131,7 @@ func DownloadsUpdateSettings(cfg *config.Config, configPath string, setVerifyCon
 		if b.MaxConcurrentVerify == 0 {
 			b.MaxConcurrentVerify = 1
 		}
-		if msg := validateDownloadsQueue(&b); msg != "" {
+		if msg := validateDownloadsQueueAgainst(cfg, &b); msg != "" {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, msg)
 			return
 		}

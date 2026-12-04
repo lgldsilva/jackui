@@ -125,7 +125,7 @@ type DownloadsQueueConfig struct {
 	// multi-GB rehash runs on the bulk HDD. Default 1 (safe for spinning disks).
 	MaxConcurrentVerify int  `yaml:"max_concurrent_verify"`
 	StallThresholdMin   int  `yaml:"stall_threshold_min"` // no-progress+no-seed minutes before a demote; default 30
-	MaxStalls           int  `yaml:"max_stalls"`          // stalls before pausing the download; default 3 (0 = cycle forever)
+	MaxStalls           int  `yaml:"max_stalls"`          // stalls before pausing; 0/unset → 3 (only JACKUI_DL_MAX_STALLS=0 means never pause)
 	AgingStepMin        int  `yaml:"aging_step_min"`      // queue aging: minutes waited per +1 bonus; default 60
 	AgingCap            int  `yaml:"aging_cap"`           // ceiling on the aging bonus; default 150
 	RotationEnabled     bool `yaml:"rotation_enabled"`    // Phase 2: auto source rotation via Jackett; default false

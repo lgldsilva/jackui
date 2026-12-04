@@ -157,3 +157,26 @@ func TestDownloadsUpdateSettings_Success_NewCode(t *testing.T) {
 		t.Error("config file must be written")
 	}
 }
+
+// JACKUI_DL_MAX_STALLS=0 (never pause) is echoed by GET; saving the other knobs
+// with it unchanged must succeed, while choosing 0 from the UI stays rejected.
+func TestDownloadsUpdateSettings_KeepsEnvNeverPauseStalls(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	body := `{"maxActive":4,"maxConcurrentVerify":1,"stallThresholdMin":5,"maxStalls":0}`
+
+	cfg := queueConfigForTest()
+	cfg.DownloadsQueue.MaxStalls = 0
+	w := invokeCoverageHandler(t, DownloadsUpdateSettings(cfg, configPath, nil), http.MethodPut, "/api/downloads/settings", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("unchanged maxStalls=0: status = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	if q := cfg.DownloadsQueueSnapshot(); q.MaxStalls != 0 || q.MaxActive != 4 {
+		t.Fatalf("settings not applied as sent: %+v", q)
+	}
+
+	w = invokeCoverageHandler(t, DownloadsUpdateSettings(queueConfigForTest(), configPath, nil), http.MethodPut, "/api/downloads/settings", body)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("new maxStalls=0: status = %d, want 400", w.Code)
+	}
+}
