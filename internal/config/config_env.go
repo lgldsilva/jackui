@@ -111,7 +111,7 @@ func applyDownloadsQueueEnv(cfg *Config) {
 	applyEnvInt(&cfg.DownloadsQueue.PerUserMaxActive, "JACKUI_DL_PER_USER_MAX")
 	applyEnvInt(&cfg.DownloadsQueue.MaxConcurrentVerify, "JACKUI_DL_MAX_CONCURRENT_VERIFY")
 	applyEnvInt(&cfg.DownloadsQueue.StallThresholdMin, "JACKUI_DL_STALL_MIN")
-	applyEnvInt(&cfg.DownloadsQueue.MaxStalls, "JACKUI_DL_MAX_STALLS")
+	stallsFromEnv := applyEnvInt(&cfg.DownloadsQueue.MaxStalls, "JACKUI_DL_MAX_STALLS")
 	applyEnvInt(&cfg.DownloadsQueue.AgingStepMin, "JACKUI_DL_AGING_STEP_MIN")
 	applyEnvInt(&cfg.DownloadsQueue.AgingCap, "JACKUI_DL_AGING_CAP")
 	if v := os.Getenv("JACKUI_DL_ROTATION"); v == "1" || strings.EqualFold(v, "true") {
@@ -132,7 +132,9 @@ func applyDownloadsQueueEnv(cfg *Config) {
 	if cfg.DownloadsQueue.StallThresholdMin <= 0 {
 		cfg.DownloadsQueue.StallThresholdMin = 30
 	}
-	if cfg.DownloadsQueue.MaxStalls <= 0 {
+	// Only the env can pin 0 (never pause): Save writes a key absent from
+	// config.yaml back as 0, so a file 0 is indistinguishable from "unset".
+	if cfg.DownloadsQueue.MaxStalls < 0 || (cfg.DownloadsQueue.MaxStalls == 0 && !stallsFromEnv) {
 		cfg.DownloadsQueue.MaxStalls = 3 // user chose "pause after N stalls"
 	}
 	if cfg.DownloadsQueue.AgingStepMin <= 0 {
