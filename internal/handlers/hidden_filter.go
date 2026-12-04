@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
@@ -95,7 +94,8 @@ func pathUnder(filePath, prefix string) bool {
 	if prefix == "" {
 		return false
 	}
-	return filePath == prefix || strings.HasPrefix(filePath, prefix+string(os.PathSeparator))
+	sep := string(os.PathSeparator) // trim first so a root prefix ("/") does not become "//"
+	return filePath == prefix || strings.HasPrefix(filePath, strings.TrimSuffix(prefix, sep)+sep)
 }
 
 // buildHiddenDownloadFilter assembles the hidden filter from all sources,
@@ -118,58 +118,6 @@ func buildHiddenDownloadFilter(c *gin.Context, s *streamer.Streamer, b *local.Br
 	}
 	f.prefixes = hiddenLocalPrefixes(c.Request.Context(), s, b, authStore, userID, includeAll)
 	return f
-}
-
-// hiddenLocalPrefixes resolves the user's (or, for includeAll, every user's)
-// hidden local (mount, path) entries to absolute on-disk path prefixes, so a
-// download whose file lives under a hidden local folder can be matched by path.
-// Resolution honours UserSubpath mounts by resolving under the OWNER's scope.
-func hiddenLocalPrefixes(ctx context.Context, s *streamer.Streamer, b *local.Browser, authStore *auth.Store, userID int, includeAll bool) []string {
-	if b == nil {
-		return nil
-	}
-	owned := collectHiddenLocalPaths(ctx, s, userID, includeAll)
-	if len(owned) == 0 {
-		return nil
-	}
-	uc := userCache{}
-	out := make([]string, 0, len(owned))
-	for _, hp := range owned {
-		username := uc.get(ctx, authStore, hp.UserID)
-		// Lexical join, not ResolvePathFor: a resolve error (dead FUSE mount,
-		// dangling symlink) must not drop the prefix and open the curtain.
-		abs, err := b.JoinPathFor(hp.Mount, hp.Path, username)
-		if err != nil || abs == "" {
-			continue
-		}
-		out = append(out, abs)
-	}
-	return out
-}
-
-// collectHiddenLocalPaths fetches the hidden local paths for a single user, or
-// for everyone when includeAll is set (admin view).
-func collectHiddenLocalPaths(parent context.Context, s *streamer.Streamer, userID int, includeAll bool) []streamer.HiddenLocalPathOwned {
-	// Detached: whether the curtain holds must not depend on the request staying
-	// connected (a cancelled read used to read as "nothing hidden").
-	ctx, cancel := httpshared.DetachedCtx(parent)
-	defer cancel()
-	if includeAll {
-		all, err := s.Favorites().HiddenLocalPathsAll(ctx)
-		if err != nil {
-			return nil
-		}
-		return all
-	}
-	paths, err := s.Favorites().HiddenLocalPaths(ctx, userID)
-	if err != nil {
-		return nil
-	}
-	owned := make([]streamer.HiddenLocalPathOwned, 0, len(paths))
-	for _, p := range paths {
-		owned = append(owned, streamer.HiddenLocalPathOwned{UserID: userID, Mount: p.Mount, Path: p.Path})
-	}
-	return owned
 }
 
 // dropHiddenDownloads removes downloads hidden by any curtain source (favourite
