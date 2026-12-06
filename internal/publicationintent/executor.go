@@ -494,7 +494,7 @@ func (e *Executor) executeObserved(k *leaseKeeper, principalID int64, in Intent)
 					}
 					reason := fmt.Sprintf("%v", uploadErr)
 					if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, reason) }); failErr != nil {
-						return in, fmt.Errorf("%w (failed to persist terminal state: %v)", uploadErr, failErr)
+						return in, fmt.Errorf("%w (failed to persist terminal state: %w)", uploadErr, failErr)
 					}
 				}
 				return in, k.cause(uploadErr)
@@ -656,7 +656,7 @@ func (e *Executor) publish(k *leaseKeeper, principalID int64, in Intent) (Remote
 		}
 		failed, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, ErrSourceMismatch.Error()) })
 		if failErr != nil {
-			return RemoteObject{}, fmt.Errorf("%w (failed to persist terminal state: %v)", ErrSourceMismatch, failErr)
+			return RemoteObject{}, fmt.Errorf("%w (failed to persist terminal state: %w)", ErrSourceMismatch, failErr)
 		}
 		_ = failed
 		return RemoteObject{}, ErrSourceMismatch
@@ -732,7 +732,7 @@ func (e *Executor) publishStream(k *leaseKeeper, principalID int64, in Intent) (
 	}
 	reason := fmt.Sprintf("%v", err)
 	if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, reason) }); failErr != nil {
-		return remote, fmt.Errorf("%w (failed to persist terminal state: %v)", err, failErr)
+		return remote, fmt.Errorf("%w (failed to persist terminal state: %w)", err, failErr)
 	}
 	return remote, err
 }
@@ -756,7 +756,20 @@ type leaseKeeper struct {
 	// effectAuth re-validates the principal before a provider side effect; it
 	// is installed on every context handed to the provider (fenced).
 	effectAuth func(context.Context) error
+	// deadline is the LOCAL end of the lease: the start of the last confirmed
+	// renewal + ttl (the database's expiry, set later by that renewal, can
+	// only follow it). watch fails the keeper at the deadline, independently
+	// of a renewal still blocked (or waiting behind a commit): the provider
+	// cannot check a fencing token, so this is the fence on its effects.
+	// It assumes this host's monotonic clock runs with the database's: a
+	// host suspended or paused (the monotonic clock stops) wakes with a
+	// deadline later than the real expiry.
+	deadline time.Time
+	watch    *time.Timer
 }
+
+// errLocalDeadline: no renewal was confirmed before the local deadline.
+var errLocalDeadline = fmt.Errorf("publication lease: no renewal confirmed before the local deadline: %w", ErrLeaseLost)
 
 // startLeaseHeartbeat renews the lease once synchronously (proving it is still
 // valid right before I/O) and then keeps renewing it until stop.
@@ -780,18 +793,49 @@ func (k *leaseKeeper) renewOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	renewCtx, cancel := context.WithTimeout(ctx, k.ttl)
+	start := time.Now()
+	k.mu.Lock()
+	deadline := k.deadline
+	k.mu.Unlock()
+	if deadline.IsZero() {
+		deadline = start.Add(k.ttl) // the first renewal: bounded by one TTL
+	}
+	renewCtx, cancel := context.WithDeadline(ctx, deadline)
 	renewed, err := k.store.Renew(renewCtx, lease, k.ttl)
 	cancel()
 	if err != nil {
-		err = fmt.Errorf("publication lease renewal failed: %w", err)
+		if !time.Now().Before(deadline) {
+			err = fmt.Errorf("%w (%v)", errLocalDeadline, err)
+		} else {
+			err = fmt.Errorf("publication lease renewal failed: %w", err)
+		}
 		k.fail(err)
 		return err
 	}
 	k.mu.Lock()
 	k.lease = renewed
+	k.deadline = start.Add(k.ttl)
+	if k.watch == nil {
+		k.watch = time.AfterFunc(time.Until(k.deadline), k.expire)
+	} else {
+		k.watch.Reset(time.Until(k.deadline))
+	}
 	k.mu.Unlock()
 	return nil
+}
+
+// expire fails the keeper once the local deadline has passed (a re-armed
+// timer that fires early, racing a renewal, finds a later deadline and
+// does nothing — the check only matters in that microsecond race).
+// Renewals are also bounded by the deadline, which the watchdog makes
+// redundant after the first renewal.
+func (k *leaseKeeper) expire() {
+	k.mu.Lock()
+	passed := !time.Now().Before(k.deadline)
+	k.mu.Unlock()
+	if passed {
+		k.fail(errLocalDeadline)
+	}
 }
 
 func (k *leaseKeeper) run() {
@@ -816,9 +860,13 @@ func (k *leaseKeeper) run() {
 	}
 }
 
+// fail records the first failure and ends the effects: a later failure,
+// such as the cancelled renewal the deadline caused, never replaces it.
 func (k *leaseKeeper) fail(err error) {
 	k.mu.Lock()
-	k.leaseErr = err
+	if k.leaseErr == nil {
+		k.leaseErr = err
+	}
 	k.mu.Unlock()
 	k.cancel()
 }
@@ -870,7 +918,9 @@ func (k *leaseKeeper) commit(fn func(Lease) (Intent, error)) (Intent, error) {
 		if errors.Is(err, ErrLeaseLost) {
 			k.fail(err)
 		}
-		return in, err
+		// A commit cut off by the lost lease (the deadline cancelled it)
+		// reports the loss, not the cancellation it caused.
+		return in, k.cause(err)
 	}
 	k.mu.Lock()
 	k.lease = leaseFromIntent(in)
@@ -895,7 +945,7 @@ func (k *leaseKeeper) commitLease(fn func(Lease) (Lease, error)) error {
 		if errors.Is(err, ErrLeaseLost) {
 			k.fail(err)
 		}
-		return err
+		return k.cause(err)
 	}
 	k.mu.Lock()
 	k.lease = next
@@ -907,6 +957,11 @@ func (k *leaseKeeper) commitLease(fn func(Lease) (Lease, error)) error {
 func (k *leaseKeeper) stop() (Lease, error) {
 	close(k.stopCh)
 	<-k.done
+	k.mu.Lock()
+	if k.watch != nil {
+		k.watch.Stop()
+	}
+	k.mu.Unlock()
 	k.cancel()
 	return k.current()
 }
