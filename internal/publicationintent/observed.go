@@ -59,6 +59,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lgldsilva/jackui/internal/publicationpieces"
 	"github.com/lgldsilva/jackui/internal/publicationsource"
@@ -321,7 +322,8 @@ func sanitizeSourceFailure(err error) error {
 		publicationsource.ErrAdmission, publicationsource.ErrClosed, publicationsource.ErrBusy,
 		publicationsource.ErrStalled, publicationsource.ErrReadFailed, publicationsource.ErrRebuildExhausted,
 		publicationsource.ErrInvalid, publicationsource.ErrStreamPolicy, publicationsource.ErrPiecesPolicy,
-		publicationsource.ErrBinding, publicationsource.ErrBudget,
+		publicationsource.ErrBinding, publicationsource.ErrBudget, publicationsource.ErrStorage,
+		syscall.ENOSPC, syscall.EDQUOT,
 	} {
 		if errors.Is(err, class) {
 			safe.classes = append(safe.classes, class)

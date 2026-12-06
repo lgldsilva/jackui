@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/lgldsilva/jackui/internal/publicationsource"
 	"github.com/lgldsilva/jackui/internal/publicationverify"
 )
 
@@ -921,5 +924,22 @@ func TestUploadObservedOnlyCleanSourceCanRetryProviderFailure(t *testing.T) {
 			}
 			assertNoSensitiveText(t, err, secret)
 		})
+	}
+}
+
+// A storage fault of the source keeps its class (and the errno that says
+// which) through sanitization, while the raw error and its path do not.
+func TestSanitizedSourceFailureKeepsTheStorageClass(t *testing.T) {
+	const private = "/private/cache/dir"
+	for _, errno := range []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT} {
+		raw := fmt.Errorf("%w: writing a chunk: %w", publicationsource.ErrStorage, &os.PathError{Op: "write", Path: private, Err: errno})
+		got := sanitizeSourceFailure(raw)
+		if !errors.Is(got, publicationsource.ErrStorage) || !errors.Is(got, errno) {
+			t.Fatalf("sanitized %v lost the storage class or %v", got, errno)
+		}
+		var pathErr *os.PathError
+		if errors.As(got, &pathErr) || strings.Contains(got.Error(), private) {
+			t.Fatalf("sanitized error %q still carries the raw path error", got)
+		}
 	}
 }

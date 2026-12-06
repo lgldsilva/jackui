@@ -33,8 +33,9 @@ import (
 // true ONLY when the body delivered exactly the declared size from byte zero
 // with no terminal error, and the size asked IS the declared size. It is
 // NOT an independent digest of the source (see the publicationpieces package
-// doc), and it proves no lease and no journal (see publicationintent's
-// observed.go): nothing may publish on it. A pass that stopped short,
+// doc), and on its own it proves no lease and no journal: only the
+// Executor's journaling and exact-revision readback (publicationintent's
+// observed.go) may close a publication on it. A pass that stopped short,
 // failed, stalled or was cut by Close answers ("", false), before and after
 // Close; a complete pass keeps answering the same digest after Close,
 // however many times it is asked.

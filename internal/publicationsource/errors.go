@@ -12,6 +12,7 @@ var (
 	ErrStalled          = errors.New("torrent reader stalled")
 	ErrReadFailed       = errors.New("reading the torrent source failed")
 	ErrRebuildExhausted = errors.New("torrent client rebuild budget exhausted")
+	ErrStorage          = errors.New("the source's local storage refused a write")
 
 	ErrInvalid      = errors.New("invalid publication pieces stream argument")
 	ErrStreamPolicy = errors.New("refused by the publicationstream envelope policy")

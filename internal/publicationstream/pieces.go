@@ -110,6 +110,10 @@ func (s *Source) OpenPieceReader(ctx context.Context) (*PieceReader, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
+	if ferr := s.storageFault(); ferr != nil {
+		s.mu.Unlock()
+		return nil, ferr
+	}
 	if s.active {
 		s.mu.Unlock()
 		return nil, ErrBusy
@@ -192,10 +196,12 @@ func (p *PieceReader) ReadPiece(ctx context.Context, index int, buf []byte) erro
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
+	stopFault := context.AfterFunc(p.src.faultCtx, cancel)
+	defer stopFault()
 	// One classification for both paths (blocked and completed): closed
 	// state is read synchronously, never inferred from the async callback;
-	// then the call's context, the attempt's, the stall deadline, and only
-	// then the read's own outcome.
+	// then the call's context, the attempt's, the Source's storage fault,
+	// the stall deadline, and only then the read's own outcome.
 	if err := p.classify(ctx, rctx, index, nil); err != nil {
 		return err
 	}
@@ -218,8 +224,10 @@ func (p *PieceReader) ReadPiece(ctx context.Context, index int, buf []byte) erro
 // synchronously — the attempt context is cancelled by an asynchronous
 // callback, so it is not consulted for this), the call's context (its own
 // error: a deadline is DeadlineExceeded, a cancel is Canceled), the
-// attempt's context, the stall deadline (a piece that did not complete, or
-// completed only after it, is a stall), then the read's error.
+// attempt's context, the Source's storage fault (terminal, and it refuses
+// even a read that completed: Body checks the same order — closed, attempt,
+// fault — before every read), the stall deadline (a piece that did not
+// complete, or completed only after it, is a stall), then the read's error.
 func (p *PieceReader) classify(ctx, rctx context.Context, index int, err error) error {
 	if p.isClosed() || p.src.isClosed() {
 		return ErrClosed
@@ -232,6 +240,9 @@ func (p *PieceReader) classify(ctx, rctx context.Context, index int, err error) 
 	}
 	if aerr := p.ctx.Err(); aerr != nil {
 		return unavailable(aerr)
+	}
+	if ferr := p.src.storageFault(); ferr != nil {
+		return unavailable(ferr)
 	}
 	if cause := context.Cause(rctx); errors.Is(cause, errPieceStalled) {
 		return fmt.Errorf("%w: piece %d: %w: no complete piece within %s", ErrPieceUnavailable, index, ErrStalled, p.src.stallIn)

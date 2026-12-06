@@ -49,7 +49,8 @@
 // A read waits under the attempt's context, the call's context and a stall
 // deadline; whichever ends first ends the pass with no digest (a stall as
 // ErrStalled, a closed Source as ErrClosed, a cancelled attempt as the
-// context's error). Reader.Close ends the PASS, not only the piece reader:
+// context's error, a storage that refused a write or promotion as
+// ErrStorage with the storage's cause). Reader.Close ends the PASS, not only the piece reader:
 // the rest of a verified, partly delivered piece is never delivered, no
 // digest is observed afterwards, a Read in progress is interrupted and
 // waited for, and the budget reservation is returned only after the pass
@@ -115,12 +116,15 @@
 // so publicationintent.UploadObserved can take that evidence after it
 // closed the body — and only then: a pass that did not end cleanly yields
 // none. UploadObserved checks the body's Origin against the request before
-// anything is read or sent, and on every restart. That evidence is NOT
-// integrable: it proves no lease and no journal, no readback expectation is
-// produced from it (see publicationintent/observed.go), and nothing may
-// publish on it. Nothing opens a Body outside tests: no stager, executor,
-// queue or configuration reaches it, and the manifest_sha256 path is
-// untouched.
+// anything is read or sent, and on every restart. That evidence ALONE
+// proves no lease, no journal and nothing about the receiver: it is what one
+// body delivered. Through publicationintent's Executor (pieces mode) it is
+// journaled under the intent lease (0015), the readback expectation is
+// derived from that journal only, and the intent closes remote_verified only
+// after a full readback of the exact revision matches (0017) — see
+// publicationintent/observed.go. Nothing opens a Body outside tests: no
+// production ProvenStager, queue or configuration reaches it, and the
+// manifest_sha256 path is untouched.
 package publicationpiecesstream
 
 import (

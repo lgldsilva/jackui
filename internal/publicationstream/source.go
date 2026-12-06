@@ -96,6 +96,10 @@ var (
 	ErrReadFailed = publicationsource.ErrReadFailed
 	// ErrRebuildExhausted: a stall needs a client rebuild but the budget is spent.
 	ErrRebuildExhausted = publicationsource.ErrRebuildExhausted
+	// ErrStorage: the bounded storage refused a chunk write or a piece
+	// promotion (ENOSPC, EDQUOT, a short write, ...). Terminal for the Source;
+	// the wrapped cause is the storage's own error.
+	ErrStorage = publicationsource.ErrStorage
 
 	defaultStallTimeout = 15 * time.Second
 	maxReaddsPerStall   = 2
@@ -181,6 +185,10 @@ type Config struct {
 	Budget *diskbudget.Coordinator
 	// Logger receives warnings; nil discards.
 	Logger *slog.Logger
+
+	// wrapStorage is the test seam of the same name on Source, set from New
+	// so a test can inject storage faults into the first client too.
+	wrapStorage func(storage.ClientImpl) storage.ClientImpl
 }
 
 // Source is one torrent opened over a bounded cache. It serves one Body at a
@@ -226,6 +234,12 @@ type Source struct {
 
 	stalls        atomic.Int64
 	storageErrors atomic.Int64
+
+	// faultCtx is cancelled, with the cause, by the first chunk write or
+	// piece promotion the storage refuses (storagefault.go). Set by New.
+	faultCtx    context.Context
+	faultCancel context.CancelCauseFunc
+	faultLogged atomic.Bool
 
 	// recoveryHook is a test seam called from Body.Read right before a
 	// stalled or failed read decides its recovery. nil in production.
@@ -380,21 +394,25 @@ func New(ctx context.Context, cfg Config) (*Source, error) {
 		return nil, fmt.Errorf("%w: cache dir %s already holds %d bytes, above the configured capacity of %d; raise Capacity or remove the directory (nothing was deleted)", ErrAdmission, cacheDir, filled, cfg.Capacity)
 	}
 	lctx, cancel := context.WithCancel(ctx)
+	fctx, fcancel := newFaultState()
 	s := &Source{
 		cfg: Config{Metainfo: bytes.Clone(cfg.Metainfo), CacheDir: cacheDir, Capacity: cfg.Capacity, Readahead: cfg.Readahead,
 			Peers: append([]string(nil), cfg.Peers...), AllowNonLoopbackPeers: cfg.AllowNonLoopbackPeers, StallTimeout: cfg.StallTimeout, MaxRebuilds: cfg.MaxRebuilds},
-		mi:         mi,
-		info:       info,
-		peers:      peers,
-		stallIn:    cfg.StallTimeout,
-		maxRebuild: max(cfg.MaxRebuilds, 1),
-		readahead:  readahead,
-		logger:     logger,
-		fc:         fc,
-		budget:     reservation,
-		capFn:      func() (int64, bool) { return cfg.Capacity, true },
-		ctx:        lctx,
-		cancel:     cancel,
+		mi:          mi,
+		info:        info,
+		peers:       peers,
+		stallIn:     cfg.StallTimeout,
+		maxRebuild:  max(cfg.MaxRebuilds, 1),
+		readahead:   readahead,
+		logger:      logger,
+		fc:          fc,
+		budget:      reservation,
+		capFn:       func() (int64, bool) { return cfg.Capacity, true },
+		ctx:         lctx,
+		cancel:      cancel,
+		wrapStorage: cfg.wrapStorage,
+		faultCtx:    fctx,
+		faultCancel: fcancel,
 	}
 	cl, t, err := s.startClient(lctx)
 	if err != nil {
@@ -628,6 +646,8 @@ func (s *Source) startClient(ctx context.Context) (*torrent.Client, *torrent.Tor
 	if s.wrapStorage != nil {
 		impl = s.wrapStorage(impl)
 	}
+	// Outermost, so a fault injected by the test seam is recorded like a real one.
+	impl = faultStorage{ClientImpl: impl, src: s}
 	// Re-hash whatever the cache still holds against the torrent's piece
 	// hashes (bounded by Capacity): a resumed cache never trusts its index.
 	// This is NOT Torrent.VerifyDataContext: that check ends with the storage's
@@ -971,6 +991,10 @@ func (s *Source) progress() {
 // must not give the reserved budget back (unreserveRebuild is for a rebuild
 // that installed nothing only).
 func (s *Source) rebuild(ctx context.Context) (installed bool, err error) {
+	// A storage that refuses writes is not recovered by a new client over it.
+	if ferr := s.storageFault(); ferr != nil {
+		return false, ferr
+	}
 	s.mu.Lock()
 	oldCl, oldT := s.client, s.torrent
 	s.mu.Unlock()
@@ -1085,6 +1109,10 @@ func (f *File) OpenContext(ctx context.Context) (*Body, error) {
 	if s.closed || s.torrent == nil {
 		s.mu.Unlock()
 		return nil, ErrClosed
+	}
+	if ferr := s.storageFault(); ferr != nil {
+		s.mu.Unlock()
+		return nil, ferr
 	}
 	if s.active {
 		s.mu.Unlock()
@@ -1207,6 +1235,14 @@ func (b *Body) Read(p []byte) (int, error) {
 			b.mu.Unlock()
 			return 0, b.attemptEnded(offset)
 		}
+		// Checked synchronously before every read: bytes already in the
+		// cache are served without consulting the read's context, so the
+		// asynchronous wake below alone would let a faulted Source keep
+		// delivering them.
+		if ferr := b.src.storageFault(); ferr != nil {
+			b.mu.Unlock()
+			return 0, b.fail(offset, ferr)
+		}
 		r := b.r
 		if r == nil {
 			// Terminal: the reader was closed for a recovery that then
@@ -1220,6 +1256,10 @@ func (b *Body) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		rctx, cancel := context.WithCancel(b.ctx)
+		// A storage fault wakes a read blocked on data that is not coming. The
+		// callback runs asynchronously (in its own goroutine), so it only
+		// shortens the wait; the checks before and after the read decide.
+		stopFault := context.AfterFunc(b.src.faultCtx, cancel)
 		b.readCancel = cancel
 		// The stall clock of THIS read starts now: time the consumer spent
 		// not reading is not a stall of the peer.
@@ -1227,6 +1267,7 @@ func (b *Body) Read(p []byte) (int, error) {
 		b.mu.Unlock()
 		r.SetContext(rctx)
 		n, err := r.Read(p)
+		stopFault()
 		cancel()
 		b.mu.Lock()
 		b.readCancel = nil
@@ -1252,6 +1293,11 @@ func (b *Body) Read(p []byte) (int, error) {
 		// the reader reported, and never as a stall.
 		if b.ctx.Err() != nil {
 			return 0, b.attemptEnded(offset)
+		}
+		// A storage fault is terminal: no stall, retry or rebuild over a
+		// storage that refuses writes.
+		if ferr := b.src.storageFault(); ferr != nil {
+			return 0, b.fail(offset, ferr)
 		}
 		action, reason := stallNone, ""
 		if b.last.Load() == 0 {
@@ -1286,6 +1332,12 @@ func (b *Body) Read(p []byte) (int, error) {
 					b.src.unreserveRebuild()
 				}
 				return 0, b.attemptEnded(offset)
+			}
+			if ferr := b.src.storageFault(); ferr != nil {
+				if !installed {
+					b.src.unreserveRebuild()
+				}
+				return 0, b.fail(offset, ferr)
 			}
 			if rerr != nil {
 				return 0, b.fail(offset, fmt.Errorf("%w: %w", ErrStalled, rerr))
