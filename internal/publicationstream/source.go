@@ -33,8 +33,9 @@
 //   - A 404 on the receiver's resumable session means restarting from byte
 //     zero; the restart budget lives in publicationintent.StreamUpload.
 //   - Disk admission is OPT-IN: Config.Budget (a diskbudget coordinator, nil
-//     by default) reserves Capacity bytes before New touches the cache
-//     directory or starts a client, and the reservation is released on every
+//     by default) reserves what the cache may still allocate (Capacity minus
+//     what a resumed cache already allocated) before New creates or opens the
+//     cache directory or starts a client, and the reservation is released on every
 //     New error path and by Close. It is an admission condition over a
 //     shared domain, never a physical quota: the filesystem stays the only
 //     hard cap.
@@ -149,18 +150,31 @@ type Config struct {
 	MaxRebuilds int
 	// Budget is the OPTIONAL diskbudget coordinator of the storage domain the
 	// cache directory lives on. nil keeps today's behavior exactly: New
-	// consults nothing and holds nothing. When it is set, New reserves
-	// Capacity bytes (the estimate; the coordinator adds the domain's margin
-	// on top) in the budgetNamespace BEFORE ANY SIDE EFFECT: the cache
-	// directory is not yet inspected, created or opened and no torrent client
-	// was started. A refused reservation ends New with ErrAdmission wrapping
-	// the coordinator's own reason (ErrInsufficient, ErrMeasure, ...), having
+	// consults nothing and holds nothing. When it is set, New reserves what
+	// the cache may still allocate — Capacity minus the bytes a resumed cache
+	// directory already has allocated on disk (measured read-only; a sparse
+	// file's holes stay charged; the coordinator adds the domain's margin on
+	// top) — in the budgetNamespace BEFORE ANY SIDE EFFECT: the cache
+	// directory has only been inspected and measured read-only (Lstat), not
+	// yet created or opened, and no torrent client was started. A
+	// hard-linked file is charged in full (evicting it frees nothing).
+	// A refused reservation ends New with ErrAdmission wrapping the
+	// coordinator's own reason (ErrInsufficient, ErrMeasure, ...), having
 	// created nothing; a taken reservation is released on every New error
 	// path and again, idempotently, by Close. The reservation is taken after
-	// the lexical validation of CacheDir ("..", symlink, non-directory — all
-	// read-only checks) and before the first filesystem side effect
-	// (MkdirAll, the filecache, the client), so an obviously invalid CacheDir
-	// never occupies Capacity on the coordinator, not even for an instant.
+	// the lexical validation of CacheDir ("..", symlink, a non-directory
+	// parent — all read-only checks) and before the first filesystem side
+	// effect (MkdirAll, the filecache, the client), so an obviously invalid
+	// CacheDir never occupies a reservation on the coordinator, not even for
+	// an instant.
+	//
+	// A cache that changes between that measurement and the cache being
+	// opened (another writer of the directory) is refused with ErrAdmission:
+	// bytes that appeared were never charged, and bytes that disappeared
+	// before the probe were discounted and also counted free. Nothing is
+	// deleted. On a copy-on-write filesystem with snapshots or reflinks,
+	// rewriting an already allocated region allocates new blocks the discount
+	// did not charge.
 	//
 	// This is ADMISSION, not a physical quota: Capacity bounds the cache
 	// accounting but on-disk usage can exceed it slightly, the estimate is
@@ -323,21 +337,31 @@ func New(ctx context.Context, cfg Config) (*Source, error) {
 	// storage writes through it, so a link is a way around the pre-existing
 	// cache check below.) This inspection is READ-ONLY (Lstat only), so it
 	// may run before the reservation: an obviously invalid CacheDir never
-	// occupies Capacity on the coordinator, not even for an instant.
+	// occupies a reservation on the coordinator, not even for an instant.
 	if _, err := inspectCacheDir(cacheDir, false); err != nil {
 		return nil, err
 	}
 	// Opt-in disk admission, taken AFTER the lexical validation above and
 	// BEFORE the first filesystem side effect (MkdirAll, the filecache, the
 	// client): everything before this point ran only on the metainfo, the
-	// peers, the numbers and read-only Lstats. The estimate is the cache
-	// bound at its peak (see Config.Budget: it is an admission estimate, not
-	// a physical quota). A refusal here ends New having created nothing; a
-	// taken reservation is released by every error path below and by the
-	// Source's Close.
+	// peers, the numbers and read-only Lstats. The estimate is what the cache
+	// may still allocate up to its bound (see Config.Budget: it is an
+	// admission estimate, not a physical quota). A refusal here ends New
+	// having created nothing; a taken reservation is released by every error
+	// path below and by the Source's Close.
+	//
+	// A resumed cache already occupies its allocated bytes — statfs no longer
+	// reports them free — so only what the cache may still allocate is
+	// charged: Capacity minus the bytes already allocated, measured here,
+	// read-only, before the reservation. Bytes that appear after this
+	// measurement were not charged: the cache is refused below if it grew.
 	var reservation *diskbudget.Reservation
+	var usage cacheUsage
 	if cfg.Budget != nil {
-		r, rerr := cfg.Budget.Reserve(ctx, budgetNamespace, cfg.Capacity)
+		if usage, err = measureCache(cacheDir); err != nil {
+			return nil, err
+		}
+		r, rerr := cfg.Budget.Reserve(ctx, budgetNamespace, max(cfg.Capacity-usage.allocated, 0))
 		if rerr != nil {
 			return nil, fmt.Errorf("%w: disk budget: %w", ErrAdmission, rerr)
 		}
@@ -392,6 +416,20 @@ func New(ctx context.Context, cfg Config) (*Source, error) {
 	// as found for the operator to raise Capacity or remove it.
 	if filled := fc.Info().Filled; filled > cfg.Capacity {
 		return nil, fmt.Errorf("%w: cache dir %s already holds %d bytes, above the configured capacity of %d; raise Capacity or remove the directory (nothing was deleted)", ErrAdmission, cacheDir, filled, cfg.Capacity)
+	}
+	if reservation != nil {
+		// The reservation was sized on the measurement above: bytes that
+		// appeared since were never charged, and bytes that disappeared before
+		// the coordinator's probe were both discounted and counted free. Any
+		// change is refused (fail closed; a retry measures again). On any
+		// filesystem a cache written shortly before can still change on its
+		// own (delayed allocation, writeback metadata, XFS trimming its
+		// speculative preallocation, ZFS/btrfs commits).
+		if now, err := measureCache(cacheDir); err != nil {
+			return nil, err
+		} else if now != usage {
+			return nil, fmt.Errorf("%w: cache dir %s changed from %d to %d bytes (%d to %d allocated) while it was being opened; its disk reservation no longer matches it (nothing was deleted)", ErrAdmission, cacheDir, usage.logical, now.logical, usage.allocated, now.allocated)
+		}
 	}
 	lctx, cancel := context.WithCancel(ctx)
 	fctx, fcancel := newFaultState()

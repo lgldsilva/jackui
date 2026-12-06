@@ -102,7 +102,8 @@ type Config struct {
 	Capacity     int64
 	StallTimeout time.Duration
 	// DiskBudget, when set, is the coordinator of CacheRoot's storage domain:
-	// each body's Source reserves Capacity on it.
+	// each body's Source reserves what its cache may still allocate, up to
+	// Capacity.
 	DiskBudget *diskbudget.Coordinator
 	// Memory admits the piece buffers of the open bodies.
 	Memory *publicationpiecesstream.MemoryBudget
