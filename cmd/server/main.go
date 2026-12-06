@@ -366,6 +366,10 @@ func bootstrapApp() *appDeps {
 }
 
 func initLocalCache(deps *appDeps) {
+	if deps.cfg.External.DisableLocalCache {
+		log.Printf("Whole-file local prefetch cache: disabled by configuration")
+		return
+	}
 	// Dedicated cache for pre-fetching whole files from slow mounts (rclone).
 	cache, err := localcache.New(filepath.Join(deps.streamCfg.DataDir, "local-cache"), deps.cfg.External.LocalCacheGB)
 	if err != nil {

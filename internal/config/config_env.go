@@ -28,6 +28,11 @@ func applyEnvOverrides(cfg *Config) {
 	applyEnvPositiveInt(&cfg.External.MaxUploadMB, "JACKUI_MAX_UPLOAD_MB")
 	applyEnvPositiveInt(&cfg.External.LocalReadaheadMB, "JACKUI_LOCAL_READAHEAD_MB")
 	applyEnvPositiveInt(&cfg.External.LocalCacheGB, "JACKUI_LOCAL_CACHE_GB")
+	if v, ok := os.LookupEnv("JACKUI_DISABLE_LOCAL_CACHE"); ok {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.External.DisableLocalCache = b
+		}
+	}
 	if v := os.Getenv("JACKUI_TRUSTED_PROXIES"); v != "" {
 		cfg.TrustedProxies = splitCSV(v)
 	}

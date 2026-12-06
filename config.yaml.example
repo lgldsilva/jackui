@@ -1,4 +1,14 @@
 port: 8989
+
+# Local mount playback/cache behavior. Whole-file prefetch remains enabled by
+# default with the existing 50 GiB cache cap; set disable_local_cache: true
+# (or JACKUI_DISABLE_LOCAL_CACHE=true) to disable it without changing that cap.
+# JACKUI_EDGE_LOCAL_PLAYBACK is separately default-off. Even when set true, the
+# edge currently returns unavailable for configured libraries until a verified
+# mount/provider/version serving guard is wired; it does not enable playback.
+external:
+  disable_local_cache: false
+
 jackett:
   url: http://localhost:9117
   api_key: YOUR_API_KEY_HERE

@@ -13,6 +13,7 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/edgeproxy"
 	"github.com/lgldsilva/jackui/internal/gluetun"
 	"github.com/lgldsilva/jackui/internal/handlers"
@@ -518,7 +519,6 @@ var edgeProxyPaths = []string{
 	"/transfers", "/transfers/*path",
 	"/events",
 	"/promote/*path",
-	"/local/*path",
 }
 
 func mustEdgeRelay(primaryURL string) gin.HandlerFunc {
@@ -533,7 +533,76 @@ func registerEdgeProxyRoutes(api *gin.RouterGroup, deps *appDeps) {
 	for _, p := range edgeProxyPaths {
 		api.Any(p, deps.edgeRelay)
 	}
-	log.Printf("Edge node: relaying %v to %s", edgeProxyPaths, deps.cfg.Node.PrimaryURL)
+	// Keep exactly one local wildcard route in Gin's tree. It dispatches only
+	// explicitly eligible read requests; every mutation and legacy request
+	// still uses the relay. Eligible playback currently fails closed because no
+	// mount/provider/version guard is wired into production.
+	api.Any("/local/*path", edgeLocalPlaybackOrRelay(deps))
+	log.Printf("Edge node: relaying %v plus guarded local routes to %s", edgeProxyPaths, deps.cfg.Node.PrimaryURL)
+}
+
+func edgeLocalPlaybackOrRelay(deps *appDeps) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if deps.cfg == nil || !deps.cfg.Node.EdgeLocalPlayback || !edgePlaybackReadPath(c.Request.Method, c.Param("path")) {
+			deps.edgeRelay(c)
+			return
+		}
+		mount, path := c.Query("mount"), c.Query("path")
+		if mount == "" || path == "" {
+			// Existing LocalHLSMaster emits mount+path on every segment URL.
+			// Without them a segment cannot be bound to a configured library or
+			// object version, so the opt-in edge must not silently relay it.
+			if c.Param("path") == "/hls/seg" {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "edge playback segment source context unavailable"})
+				return
+			}
+			deps.edgeRelay(c)
+			return
+		}
+		_, selected, ambiguous := configuredPlaybackLibrary(deps.cfg.External.Mounts, mount)
+		if ambiguous {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "edge playback unavailable"})
+			return
+		}
+		if !selected {
+			deps.edgeRelay(c)
+			return
+		}
+		// Do not relay/fail over for a selected library. Mount health alone is
+		// insufficient: provider identity, object version and descriptor binding
+		// are not yet integrated into the serving path.
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "edge playback guard unavailable"})
+	}
+}
+
+func edgePlaybackReadPath(method, path string) bool {
+	if method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
+	switch path {
+	case "/file", "/hls/index.m3u8", "/hls/seg":
+		return true
+	default:
+		return false
+	}
+}
+
+func configuredPlaybackLibrary(mounts []config.ExternalMount, alias string) (libraryID string, selected, ambiguous bool) {
+	if alias == "" {
+		return "", false, false
+	}
+	matches := 0
+	for _, mount := range mounts {
+		if mount.Name != alias {
+			continue
+		}
+		matches++
+		libraryID = mount.PlaybackLibraryID
+	}
+	if matches > 1 {
+		return "", false, true
+	}
+	return libraryID, libraryID != "", false
 }
 
 // watchlistKickerDep mirrors downloadRemoverDep: an edge node runs no watchlist

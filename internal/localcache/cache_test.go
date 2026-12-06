@@ -48,6 +48,17 @@ func cacheAndRun(c *Cache, mount, path, srcAbs string, size int64) {
 	c.runJob(job{key: key(mount, path), srcAbs: srcAbs})
 }
 
+func TestNewZeroLimitKeepsLegacy50GiBCap(t *testing.T) {
+	c, err := New(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.maxBytes != 50<<30 {
+		t.Fatalf("zero maxGB produced cap %d bytes, want legacy 50 GiB (%d)", c.maxBytes, int64(50)<<30)
+	}
+}
+
 func TestEnqueueCopiesAndBecomesReady(t *testing.T) {
 	root := t.TempDir()
 	src := t.TempDir()

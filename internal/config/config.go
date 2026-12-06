@@ -152,13 +152,17 @@ type ExternalConfig struct {
 	// slow mounts (rclone/Drive) to local disk for instant, seekable, EIO-proof
 	// playback. LRU eviction keeps it under the cap. 0 → 50 GiB default.
 	LocalCacheGB int `yaml:"local_cache_gb"`
+	// DisableLocalCache disables whole-file prefetch entirely. It is separate
+	// from LocalCacheGB because zero means the existing 50 GiB default.
+	DisableLocalCache bool `yaml:"disable_local_cache"`
 }
 
 type ExternalMount struct {
-	Name         string   `yaml:"name" json:"name"`                  // Display name shown in the UI ("External HDD", "NAS")
-	Path         string   `yaml:"path" json:"path"`                  // Absolute path inside the container
-	AllowedUsers []string `yaml:"allowed_users" json:"allowedUsers"` // Empty = visible to all; otherwise only these usernames
-	UserSubpath  bool     `yaml:"user_subpath" json:"userSubpath"`   // When true, each user sees/writes only their own subdir
+	Name              string   `yaml:"name" json:"name"`                  // Display name shown in the UI ("External HDD", "NAS")
+	PlaybackLibraryID string   `yaml:"playback_library_id" json:"-"`      // Explicit edge-playback library identifier; never inferred from mount name.
+	Path              string   `yaml:"path" json:"path"`                  // Absolute path inside the container
+	AllowedUsers      []string `yaml:"allowed_users" json:"allowedUsers"` // Empty = visible to all; otherwise only these usernames
+	UserSubpath       bool     `yaml:"user_subpath" json:"userSubpath"`   // When true, each user sees/writes only their own subdir
 }
 
 type NotificationsConfig struct {
