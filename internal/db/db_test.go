@@ -380,3 +380,35 @@ func TestMigration0021RoundTrip(t *testing.T) {
 	}
 	check("after up", 3)
 }
+
+func TestMigration0022RoundTrip(t *testing.T) {
+	pool := dbtest.NewIsolatedDB(t)
+	down, err := os.ReadFile("migrations/0022_publication_intents_node_queue.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := os.ReadFile("migrations/0022_publication_intents_node_queue.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	check := func(stage string, want bool) {
+		t.Helper()
+		var present bool
+		if err := pool.QueryRowContext(ctx, `SELECT to_regclass('idx_publication_intents_node_queue') IS NOT NULL`).Scan(&present); err != nil {
+			t.Fatal(err)
+		}
+		if present != want {
+			t.Fatalf("%s: index present=%t, want %t", stage, present, want)
+		}
+	}
+	check("after migrate", true)
+	if _, err := pool.ExecContext(ctx, string(down)); err != nil {
+		t.Fatalf("down 0022: %v", err)
+	}
+	check("after down", false)
+	if _, err := pool.ExecContext(ctx, string(up)); err != nil {
+		t.Fatalf("up 0022 again: %v", err)
+	}
+	check("after up", true)
+}

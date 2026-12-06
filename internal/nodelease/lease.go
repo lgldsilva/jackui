@@ -59,9 +59,10 @@ func New(db *sql.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
+// MinTTL and MaxTTL bound the TTL Acquire and Renew accept.
 const (
-	minTTL = time.Second
-	maxTTL = 10 * time.Minute
+	MinTTL = time.Second
+	MaxTTL = 10 * time.Minute
 )
 
 var nodeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -71,7 +72,7 @@ var nodeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // characters (the same rule the 0018 CHECK enforces).
 func ValidNodeID(id string) bool { return nodeIDPattern.MatchString(id) }
 
-func validTTL(ttl time.Duration) bool { return ttl >= minTTL && ttl <= maxTTL }
+func validTTL(ttl time.Duration) bool { return ttl >= MinTTL && ttl <= MaxTTL }
 
 func validLease(l Lease) bool {
 	return ValidNodeID(l.NodeID) && strings.TrimSpace(l.InstanceID) != "" && l.Epoch > 0
