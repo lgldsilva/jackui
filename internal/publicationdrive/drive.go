@@ -230,8 +230,9 @@ func (p *Provider) Capabilities(ctx context.Context, account string) (publicatio
 }
 
 // sessionState resolves the physical destination and loads the persisted
-// session, rejecting — before any network call — a session that was opened for
-// another folder/drive (logical destination remapped, object moved).
+// session, rejecting — before any call that writes or reads the object (the
+// guard's own read-only checks aside) — a session that was opened for another
+// folder/drive (logical destination remapped, object moved).
 func (p *Provider) sessionState(ctx context.Context, account, destination, key string) (DriveDestination, UploadState, error) {
 	physical, err := p.resolveDestination(ctx, account, destination)
 	if err != nil {

@@ -445,3 +445,36 @@ func TestMigration0023RoundTrip(t *testing.T) {
 	}
 	check("after up", true)
 }
+
+func TestMigration0024RoundTrip(t *testing.T) {
+	pool := dbtest.NewIsolatedDB(t)
+	down, err := os.ReadFile("migrations/0024_publication_drive_destinations.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := os.ReadFile("migrations/0024_publication_drive_destinations.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	check := func(stage string, want bool) {
+		t.Helper()
+		var present bool
+		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables
+		 WHERE table_schema = current_schema() AND table_name = 'publication_drive_destinations')`).Scan(&present); err != nil {
+			t.Fatal(err)
+		}
+		if present != want {
+			t.Fatalf("%s: table present=%t, want %t", stage, present, want)
+		}
+	}
+	check("after migrate", true)
+	if _, err := pool.ExecContext(ctx, string(down)); err != nil {
+		t.Fatalf("down 0024: %v", err)
+	}
+	check("after down", false)
+	if _, err := pool.ExecContext(ctx, string(up)); err != nil {
+		t.Fatalf("up 0024 again: %v", err)
+	}
+	check("after up", true)
+}
