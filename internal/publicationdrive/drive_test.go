@@ -20,6 +20,7 @@ import (
 
 type memoryState struct {
 	state        UploadState
+	saves        []UploadState // every state saved, in order
 	destinations map[string]string
 	// destinationLookup overrides DestinationForFile (e.g. ambiguous journal).
 	destinationLookup func(context.Context, string, string, string) (string, error)
@@ -37,6 +38,7 @@ func (m *memoryState) Load(context.Context, string, string, string) (UploadState
 }
 func (m *memoryState) Save(_ context.Context, account, destination, _ string, s UploadState) error {
 	m.state = s
+	m.saves = append(m.saves, s)
 	if m.destinations == nil {
 		m.destinations = map[string]string{}
 	}
@@ -162,7 +164,8 @@ func TestProviderResumableUploadIdempotencyAndExactPinnedRevision(t *testing.T) 
 // Drive's documented 409 on initiation (pre-generated id already exists) is
 // reconciled only with journal evidence of the revision this operation
 // created, and then reported as an EXPLICIT reconciliation (the body was not
-// read); without it the recovery is inconclusive. No byte is sent either way.
+// read). No byte is sent. Without the evidence the body is uploaded again as
+// a new revision (drive_lostack_test.go).
 func TestProviderInitiation409RequiresPersistedRevisionEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -170,7 +173,6 @@ func TestProviderInitiation409RequiresPersistedRevisionEvidence(t *testing.T) {
 		wantErr  error
 	}{
 		{"with evidence", "r1", publicationintent.ErrCompletionReconciled},
-		{"without evidence", "", ErrRevisionUnproven},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var initiates, dataPuts int

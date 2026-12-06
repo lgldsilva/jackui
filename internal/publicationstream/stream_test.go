@@ -215,7 +215,12 @@ func (o *fakeObject) addRevision(id string, data []byte, makeHead bool) {
 }
 
 type fakeSession struct {
-	id       string
+	id string
+	// fileID is the file the session writes (== id for a create session);
+	// update marks a resumable UPDATE session, whose completion adds a new
+	// head revision to the existing object instead of creating it.
+	fileID   string
+	update   bool
 	name     string
 	total    int64
 	received int64
@@ -265,6 +270,8 @@ type fakeDrive struct {
 	// the object exists but the receiver gives no evidence of its revision.
 	omitRevision bool
 	lostAcks     int
+	updates      int // resumable UPDATE sessions initiated
+	updatePuts   int // UPDATE sessions completed
 	// onProbe, when set, runs after a status probe is counted and before it
 	// is answered: a barrier the test uses to change the world (revoke
 	// authorization, swap the head) while the uploader waits on the probe.
@@ -385,7 +392,7 @@ func (d *fakeDrive) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		d.mu.Lock()
 		if o := d.objects[meta.ID]; o != nil {
-			lost := d.loseFinalACK
+			lost := d.loseFinalACK || d.lostAcks > 0
 			d.mu.Unlock()
 			// After a lost final acknowledgement a re-initiation (session gone,
 			// object kept) is the scenario under test, not a fixture mistake.
@@ -396,11 +403,13 @@ func (d *fakeDrive) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.initiated++
-		sess := &fakeSession{id: meta.ID, name: meta.Name, total: total}
+		sess := &fakeSession{id: meta.ID, fileID: meta.ID, name: meta.Name, total: total}
 		d.sessions[meta.ID] = sess
 		d.mu.Unlock()
 		w.Header().Set("Location", d.srv.URL+"/session/"+sess.id)
 		w.WriteHeader(http.StatusOK)
+	case strings.HasPrefix(r.URL.Path, "/upload/files/") && r.Method == http.MethodPatch:
+		d.initiateUpdate(w, r)
 	case strings.HasPrefix(r.URL.Path, "/session/") && r.Method == http.MethodPut:
 		d.putSession(w, r)
 	// Metadata is exactly GET /files/<id>; revision paths
@@ -516,7 +525,7 @@ func (d *fakeDrive) putSession(w http.ResponseWriter, r *http.Request) {
 		if !probe {
 			_, _ = io.Copy(io.Discard, r.Body)
 		}
-		d.completedJSON(w, d.objects[sess.id])
+		d.completedJSON(w, d.objects[sess.fileID])
 		return
 	}
 	if probe {
@@ -629,14 +638,21 @@ func (d *fakeDrive) putSession(w http.ResponseWriter, r *http.Request) {
 	}
 	d.nextID++
 	rev := fmt.Sprintf("revision-%d", d.nextID)
-	o := &fakeObject{id: id, name: sess.name, byRev: map[string]*fakeRevision{}}
-	o.addRevision(rev, data, true)
-	d.objects[id] = o
-	d.byName[sess.name] = o
+	o := d.objects[sess.fileID]
+	if sess.update {
+		o.addRevision(rev, data, true)
+		d.updatePuts++
+	} else {
+		o = &fakeObject{id: id, name: sess.name, byRev: map[string]*fakeRevision{}}
+		o.addRevision(rev, data, true)
+		d.objects[id] = o
+		d.byName[sess.name] = o
+	}
 	sess.completedRev = rev
 	lost := d.loseFinalACK
-	if lost {
+	if lost { // one-shot: the next completion answers
 		d.lostAcks++
+		d.loseFinalACK = false
 	}
 	d.mu.Unlock()
 	if lost {
@@ -645,6 +661,37 @@ func (d *fakeDrive) putSession(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	d.completedJSON(w, o)
+}
+
+// initiateUpdate opens a resumable UPDATE session on an existing file: its
+// completion adds a new head revision (see putSession).
+func (d *fakeDrive) initiateUpdate(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(r.URL.Path, "/upload/files/")
+	_, _ = io.Copy(io.Discard, r.Body)
+	var total int64
+	if _, err := fmt.Sscanf(r.Header.Get("X-Upload-Content-Length"), "%d", &total); err != nil || r.URL.Query().Get("uploadType") != "resumable" {
+		d.t.Errorf("update initiation length=%q uploadType=%q", r.Header.Get("X-Upload-Content-Length"), r.URL.Query().Get("uploadType"))
+	}
+	d.mu.Lock()
+	o := d.objects[id]
+	if o == nil {
+		d.mu.Unlock()
+		http.NotFound(w, r)
+		return
+	}
+	d.updates++
+	sess := &fakeSession{id: fmt.Sprintf("%s-update-%d", id, d.updates), fileID: id, update: true, name: o.name, total: total}
+	d.sessions[sess.id] = sess
+	d.mu.Unlock()
+	w.Header().Set("Location", d.srv.URL+"/session/"+sess.id)
+	w.WriteHeader(http.StatusOK)
+}
+
+// updateCounters reports the UPDATE sessions initiated and completed.
+func (d *fakeDrive) updateCounters() (initiated, completed int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.updates, d.updatePuts
 }
 
 // completedJSON is the 200 body of a finished resumable session.

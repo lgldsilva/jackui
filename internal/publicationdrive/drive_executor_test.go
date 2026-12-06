@@ -59,11 +59,16 @@ type executorDrive struct {
 	// dataPUT409: the data PUT consumes the whole body and then answers 409
 	// (the pre-generated id is new, so the session initiates normally).
 	dataPUT409 bool
+	// head is the file's current head revision (default executorRev); an
+	// update session's completion makes it executorRecoveredRev.
+	head string
 }
+
+const executorRecoveredRev = "revision-executor-recovered"
 
 func newExecutorDrive(t *testing.T, content []byte) *executorDrive {
 	t.Helper()
-	d := &executorDrive{content: content}
+	d := &executorDrive{content: content, head: executorRev}
 	d.srv = httptest.NewServer(http.HandlerFunc(d.serve))
 	t.Cleanup(d.srv.Close)
 	return d
@@ -88,7 +93,10 @@ func (d *executorDrive) provider(state StateStore) *Provider {
 
 func (d *executorDrive) fileJSON() string {
 	size := len(d.content)
-	return `{"id":"` + executorFile + `","size":"` + fmt.Sprint(size) + `","mimeType":"application/octet-stream","headRevisionId":"` + executorRev + `","parents":["folder-id"]}`
+	d.mu.Lock()
+	head := d.head
+	d.mu.Unlock()
+	return `{"id":"` + executorFile + `","size":"` + fmt.Sprint(size) + `","mimeType":"application/octet-stream","headRevisionId":"` + head + `","parents":["folder-id"]}`
 }
 
 func (d *executorDrive) serve(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +107,10 @@ func (d *executorDrive) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	filePath := "/files/" + executorFile
 	revPath := filePath + "/revisions/" + executorRev
+	if rev := strings.TrimPrefix(r.URL.Path, filePath+"/revisions/"); rev == executorRecoveredRev {
+		revPath = r.URL.Path
+	}
+	revID := strings.TrimPrefix(revPath, filePath+"/revisions/")
 	switch {
 	case r.URL.Path == "/about":
 		d.record("about")
@@ -124,7 +136,7 @@ func (d *executorDrive) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == revPath:
 		keep := atomic.LoadInt32(&d.patches) > 0
 		d.record(fmt.Sprintf("revision:keep=%t", keep))
-		_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"size":"%d","keepForever":%t}`, executorRev, len(d.content), keep))
+		_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"size":"%d","keepForever":%t}`, revID, len(d.content), keep))
 	case r.Method == http.MethodPatch && r.URL.Path == revPath:
 		// The pin must be exactly keepForever=true on the journaled revision:
 		// any other body is refused, so a missing or altered pin fails the test
@@ -136,8 +148,31 @@ func (d *executorDrive) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		atomic.AddInt32(&d.patches, 1)
-		d.record("revision:patch")
-		_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"size":"%d","keepForever":true}`, executorRev, len(d.content)))
+		d.record("revision:patch:" + revID)
+		_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"size":"%d","keepForever":true}`, revID, len(d.content)))
+	case r.Method == http.MethodPatch && r.URL.Path == "/upload/files/"+executorFile:
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Query().Get("uploadType") != "resumable" || r.Header.Get("X-Upload-Content-Length") != fmt.Sprint(len(d.content)) {
+			d.record("unexpected:update-initiate")
+			http.Error(w, "bad update initiation", http.StatusBadRequest)
+			return
+		}
+		d.record("update:initiate")
+		w.Header().Set("Location", d.srv.URL+"/session/update")
+		w.WriteHeader(http.StatusOK)
+	case r.Method == http.MethodPut && r.URL.Path == "/session/update":
+		n, _ := io.Copy(io.Discard, r.Body)
+		if strings.HasPrefix(r.Header.Get("Content-Range"), "bytes */") {
+			d.record("update:probe:308")
+			w.WriteHeader(http.StatusPermanentRedirect)
+			return
+		}
+		atomic.AddInt64(&d.bodyBytes, n)
+		d.record("update:DATA-PUT")
+		d.mu.Lock()
+		d.head = executorRecoveredRev
+		d.mu.Unlock()
+		_, _ = io.WriteString(w, `{"id":"`+executorFile+`","size":"`+fmt.Sprint(len(d.content))+`","headRevisionId":"`+executorRecoveredRev+`"}`)
 	case r.Method == http.MethodGet && r.URL.Path == "/files/generateIds":
 		d.record("generateIds")
 		_, _ = io.WriteString(w, `{"ids":["`+executorFile+`"]}`)
@@ -232,6 +267,13 @@ func (allowAuthorizer) Authorize(context.Context, publicationintent.Authorizatio
 // and the resumable session, which has expired on Drive since.
 func seedDriveJournal(t *testing.T, db *sql.DB, account, destination, intentID, sessionURL string) {
 	t.Helper()
+	seedDriveJournalRevision(t, db, account, destination, intentID, sessionURL, executorRev)
+}
+
+// seedDriveJournalRevision is seedDriveJournal with the journaled revision
+// given ("" for a lost acknowledgement: no evidence of the created revision).
+func seedDriveJournalRevision(t *testing.T, db *sql.DB, account, destination, intentID, sessionURL, revision string) {
+	t.Helper()
 	key := "publication-intent:" + intentID
 	journal := &SQLStateStore{key: []byte("0123456789abcdef0123456789abcdef")}
 	ciphertext, err := journal.encrypt(account, destination, key, "folder-id", sessionURL)
@@ -239,7 +281,7 @@ func seedDriveJournal(t *testing.T, db *sql.DB, account, destination, intentID, 
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(context.Background(), `INSERT INTO publication_drive_uploads(account_id,destination_id,idempotency_key,drive_file_id,drive_folder_id,drive_id,revision_id,fencing_token,resumable_session_ciphertext) VALUES($1,$2,$3,$4,'folder-id','',$5,1,$6)`,
-		account, destination, key, executorFile, executorRev, ciphertext); err != nil {
+		account, destination, key, executorFile, revision, ciphertext); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -309,7 +351,7 @@ func TestExecutorSnapshot409ThroughDriveAdapterReconcilesWithoutResendingBody(t 
 	// the body, never a new file id. (Every metadata/revision read of the
 	// adapter is preceded by its own account check, hence the "about" events.)
 	events := d.snapshotEvents()
-	prefix := []string{"about", "about", "metadata:404", "about", "session:probe:404", "initiate:409", "about", "metadata:200", "about", "revision:keep=false", "revision:patch", "about", "metadata:200"}
+	prefix := []string{"about", "about", "metadata:404", "about", "session:probe:404", "initiate:409", "about", "metadata:200", "about", "revision:keep=false", "revision:patch:" + executorRev, "about", "metadata:200"}
 	if len(events) < len(prefix) || strings.Join(events[:len(prefix)], " ") != strings.Join(prefix, " ") {
 		t.Fatalf("events=%v\nwant prefix %v (lookup 404, expired-session probe, 409, pin of the journaled revision)", events, prefix)
 	}
@@ -325,7 +367,7 @@ func TestExecutorSnapshot409ThroughDriveAdapterReconcilesWithoutResendingBody(t 
 		switch event {
 		case "metadata:404":
 			misses++
-		case "revision:patch":
+		case "revision:patch:" + executorRev:
 			patchAt = i
 		case "revision:media":
 			mediaAt = i

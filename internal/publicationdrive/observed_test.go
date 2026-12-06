@@ -194,7 +194,14 @@ type fakeDrive struct {
 	headAdvanceTo   string
 	headAdvanceKeep bool
 	pinHeadChecked  bool
+	// recovered: an update session (the lost-acknowledgement recovery)
+	// received the whole body; the head is then observedRecoveredRev, which
+	// is pinned and served like the original revision.
+	recovered, recoveredPinned bool
+	updatePUTs                 int
 }
+
+const observedRecoveredRev = "revision-observed-recovered"
 
 func (f *fakeDrive) handler(t *testing.T, srvURL func() string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -268,6 +275,41 @@ func (f *fakeDrive) handler(t *testing.T, srvURL func() string) http.HandlerFunc
 			f.dataPUTs++
 			f.mu.Unlock()
 			_, _ = io.WriteString(w, `{"id":"pregenerated-file-id","size":"`+size+`","headRevisionId":"`+driveRevision+`"}`)
+		case r.URL.Path == "/upload/files/pregenerated-file-id" && r.Method == http.MethodPatch:
+			w.Header().Set("Location", srvURL()+"/session/update")
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/session/update" && r.Method == http.MethodPut:
+			if r.Header.Get("Content-Range") == "bytes */"+size {
+				w.WriteHeader(308) // nothing received: offset 0
+				return
+			}
+			got, err := io.ReadAll(r.Body)
+			if err != nil || r.Header.Get("Content-Range") != "bytes 0-"+strconv.Itoa(len(content)-1)+"/"+size || !bytes.Equal(got, content) {
+				t.Errorf("update PUT range=%q carried %d bytes (err %v), want the whole body from byte zero", r.Header.Get("Content-Range"), len(got), err)
+				http.Error(w, "bad update body", http.StatusBadRequest)
+				return
+			}
+			f.mu.Lock()
+			f.recovered = true
+			f.updatePUTs++
+			f.mu.Unlock()
+			_, _ = io.WriteString(w, `{"id":"pregenerated-file-id","size":"`+size+`","headRevisionId":"`+observedRecoveredRev+`"}`)
+		case r.URL.Path == "/files/pregenerated-file-id/revisions/"+observedRecoveredRev && r.Method == http.MethodPatch:
+			f.mu.Lock()
+			f.recoveredPinned = true
+			f.mu.Unlock()
+			_, _ = io.WriteString(w, `{"id":"`+observedRecoveredRev+`","size":"`+size+`","keepForever":true}`)
+		case r.URL.Path == "/files/pregenerated-file-id/revisions/"+observedRecoveredRev && r.URL.Query().Get("alt") == "media":
+			f.mu.Lock()
+			f.mediaGETs++
+			served := append([]byte(nil), f.served...)
+			f.mu.Unlock()
+			_, _ = w.Write(served)
+		case r.URL.Path == "/files/pregenerated-file-id/revisions/"+observedRecoveredRev:
+			f.mu.Lock()
+			keep := strconv.FormatBool(f.recoveredPinned)
+			f.mu.Unlock()
+			_, _ = io.WriteString(w, `{"id":"`+observedRecoveredRev+`","size":"`+size+`","keepForever":`+keep+`}`)
 		case r.URL.Path == "/files/pregenerated-file-id" && r.Method == http.MethodGet:
 			head := f.currentHead()
 			_, _ = io.WriteString(w, `{"id":"pregenerated-file-id","size":"`+size+`","mimeType":"video/mp4","headRevisionId":"`+head+`","parents":["folder-id"]}`)
@@ -304,6 +346,9 @@ func (f *fakeDrive) handler(t *testing.T, srvURL func() string) http.HandlerFunc
 func (f *fakeDrive) currentHead() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.recovered {
+		return observedRecoveredRev
+	}
 	if f.headAdvanceTo == "" || !f.pinned {
 		return driveRevision
 	}

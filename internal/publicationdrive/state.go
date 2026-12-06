@@ -31,6 +31,10 @@ type UploadState struct {
 	DriveID    string
 	RevisionID string
 	SessionURL string
+	// UnprovenHead is the head the file had before a lost-acknowledgement
+	// recovery's update session: a completion naming it proves nothing
+	// about this operation's bytes. Saves never erase it.
+	UnprovenHead string
 }
 
 // MatchesDestination reports whether the session was opened for this physical
@@ -72,7 +76,7 @@ func (s *SQLStateStore) Load(ctx context.Context, account, destination, key stri
 	}
 	var state UploadState
 	var encrypted sql.NullString
-	err := s.DB.QueryRowContext(ctx, `SELECT drive_file_id, drive_folder_id, drive_id, revision_id, resumable_session_ciphertext FROM publication_drive_uploads WHERE account_id=$1 AND destination_id=$2 AND idempotency_key=$3`, account, destination, key).Scan(&state.FileID, &state.FolderID, &state.DriveID, &state.RevisionID, &encrypted)
+	err := s.DB.QueryRowContext(ctx, `SELECT drive_file_id, drive_folder_id, drive_id, revision_id, unproven_head_id, resumable_session_ciphertext FROM publication_drive_uploads WHERE account_id=$1 AND destination_id=$2 AND idempotency_key=$3`, account, destination, key).Scan(&state.FileID, &state.FolderID, &state.DriveID, &state.RevisionID, &state.UnprovenHead, &encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return state, nil
 	}
@@ -170,11 +174,12 @@ func (s *SQLStateStore) Save(ctx context.Context, account, destination, key stri
 	// first revision recorded for it; a write that tries to change them affects
 	// zero rows and fails closed. The unique (account_id, drive_file_id) index
 	// rejects the same file id under another destination/key.
-	result, err := tx.ExecContext(ctx, `INSERT INTO publication_drive_uploads(account_id,destination_id,idempotency_key,drive_file_id,drive_folder_id,drive_id,revision_id,fencing_token,resumable_session_ciphertext) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(account_id,destination_id,idempotency_key) DO UPDATE SET fencing_token=EXCLUDED.fencing_token,
+	result, err := tx.ExecContext(ctx, `INSERT INTO publication_drive_uploads(account_id,destination_id,idempotency_key,drive_file_id,drive_folder_id,drive_id,revision_id,fencing_token,resumable_session_ciphertext,unproven_head_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(account_id,destination_id,idempotency_key) DO UPDATE SET fencing_token=EXCLUDED.fencing_token,
 	 revision_id=COALESCE(NULLIF(EXCLUDED.revision_id,''),publication_drive_uploads.revision_id),
+	 unproven_head_id=COALESCE(NULLIF(EXCLUDED.unproven_head_id,''),publication_drive_uploads.unproven_head_id),
 	 resumable_session_ciphertext=COALESCE(EXCLUDED.resumable_session_ciphertext,publication_drive_uploads.resumable_session_ciphertext),
 	 updated_at=now()
-	 WHERE publication_drive_uploads.drive_file_id=EXCLUDED.drive_file_id AND publication_drive_uploads.drive_folder_id=EXCLUDED.drive_folder_id AND publication_drive_uploads.drive_id=EXCLUDED.drive_id AND publication_drive_uploads.fencing_token<=EXCLUDED.fencing_token AND (publication_drive_uploads.revision_id='' OR EXCLUDED.revision_id='' OR publication_drive_uploads.revision_id=EXCLUDED.revision_id)`, account, destination, key, state.FileID, state.FolderID, state.DriveID, state.RevisionID, fence, ciphertext)
+	 WHERE publication_drive_uploads.drive_file_id=EXCLUDED.drive_file_id AND publication_drive_uploads.drive_folder_id=EXCLUDED.drive_folder_id AND publication_drive_uploads.drive_id=EXCLUDED.drive_id AND publication_drive_uploads.fencing_token<=EXCLUDED.fencing_token AND (publication_drive_uploads.revision_id='' OR EXCLUDED.revision_id='' OR publication_drive_uploads.revision_id=EXCLUDED.revision_id)`, account, destination, key, state.FileID, state.FolderID, state.DriveID, state.RevisionID, fence, ciphertext, state.UnprovenHead)
 	if err != nil {
 		return err
 	}

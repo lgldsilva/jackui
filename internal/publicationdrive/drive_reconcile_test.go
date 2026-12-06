@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -18,7 +19,8 @@ import (
 // status probe of a completed session (200/201) and the 409 of a re-initiation
 // for a file id that already exists. Both may only reconcile the revision the
 // journal ALREADY holds for this operation; the head the probe reports is not
-// evidence. Every mutation (journal write, session initiation, keepForever
+// evidence (without a journaled revision the body is uploaded again as a new
+// revision — drive_lostack_test.go). Every mutation (journal write, session initiation, keepForever
 // pin) is preceded by the effect authorization carried on the context.
 
 const (
@@ -45,11 +47,28 @@ type reconcileDrive struct {
 	// onProbe / onInitiate run once, inside the handler, before it answers:
 	// barriers for revoking authorization while the uploader waits.
 	onProbe, onInitiate func()
+	// The lost-acknowledgement recovery: an update session on the same file
+	// id. updateRevision is what its completion reports (empty: omitted);
+	// headAfterUpdate is the file's head after it (default updateRevision).
+	updateInitiations, updatePuts   int32
+	updateRevision, headAfterUpdate string
+	onUpdateInitiate                func()
+	headless                        bool     // file metadata reports no head revision
+	movedAway                       bool     // the file now lives in another folder
+	updateDoneOnProbe               bool     // every update probe answers complete
+	updateDoneProbes                int32    // the next N update probes answer complete
+	updateExpired                   int32    // the next N update probes answer 404
+	updateRange                     string   // the update probe's 308 Range header
+	updateDataRanges                []string // Content-Range of each update data PUT (under mu)
+	mu                              sync.Mutex
+	pinned                          map[string]bool // revisions PATCHed keepForever
 }
+
+const recoveredRev = "revision-recovered"
 
 func newReconcileDrive(t *testing.T) *reconcileDrive {
 	t.Helper()
-	d := &reconcileDrive{sessionLive: true, objectExists: true, head: originalRev}
+	d := &reconcileDrive{sessionLive: true, objectExists: true, head: originalRev, updateRevision: recoveredRev, pinned: map[string]bool{}}
 	d.srv = httptest.NewServer(http.HandlerFunc(d.serve))
 	t.Cleanup(d.srv.Close)
 	return d
@@ -66,15 +85,75 @@ func (d *reconcileDrive) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"user":{"emailAddress":"`+reconcileAccount+`"}}`)
 	case r.URL.Path == "/files/"+reconcileFile && r.Method == http.MethodGet && r.URL.Query().Get("alt") == "":
 		atomic.AddInt32(&d.metadataGets, 1)
-		_, _ = io.WriteString(w, `{"id":"`+reconcileFile+`","size":"3","mimeType":"application/octet-stream","headRevisionId":"`+d.head+`","parents":["`+reconcileFolder+`"]}`)
-	case r.URL.Path == "/files/"+reconcileFile+"/revisions/"+originalRev && r.Method == http.MethodGet:
+		d.mu.Lock()
+		head := d.head
+		if d.headless {
+			head = ""
+		}
+		d.mu.Unlock()
+		parent := reconcileFolder
+		if d.movedAway {
+			parent = "another-folder"
+		}
+		_, _ = io.WriteString(w, `{"id":"`+reconcileFile+`","size":"3","mimeType":"application/octet-stream","headRevisionId":"`+head+`","parents":["`+parent+`"]}`)
+	case strings.HasPrefix(r.URL.Path, "/files/"+reconcileFile+"/revisions/") && r.Method == http.MethodGet:
 		atomic.AddInt32(&d.revisionGets, 1)
-		keep := atomic.LoadInt32(&d.patches) > 0
-		_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"size":"3","keepForever":%t}`, originalRev, keep))
-	case r.URL.Path == "/files/"+reconcileFile+"/revisions/"+originalRev && r.Method == http.MethodPatch:
+		rev := strings.TrimPrefix(r.URL.Path, "/files/"+reconcileFile+"/revisions/")
+		d.mu.Lock()
+		keep := d.pinned[rev]
+		d.mu.Unlock()
+		_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"size":"3","keepForever":%t}`, rev, keep))
+	case strings.HasPrefix(r.URL.Path, "/files/"+reconcileFile+"/revisions/") && r.Method == http.MethodPatch:
 		_, _ = io.Copy(io.Discard, r.Body)
+		rev := strings.TrimPrefix(r.URL.Path, "/files/"+reconcileFile+"/revisions/")
 		atomic.AddInt32(&d.patches, 1)
-		_, _ = io.WriteString(w, `{"id":"`+originalRev+`","size":"3","keepForever":true}`)
+		d.mu.Lock()
+		d.pinned[rev] = true
+		d.mu.Unlock()
+		_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"size":"3","keepForever":true}`, rev))
+	case r.URL.Path == "/upload/files/"+reconcileFile && r.Method == http.MethodPatch:
+		atomic.AddInt32(&d.updateInitiations, 1)
+		if hook := d.onUpdateInitiate; hook != nil {
+			d.onUpdateInitiate = nil
+			hook()
+		}
+		if r.URL.Query().Get("uploadType") != "resumable" || r.Header.Get("X-Upload-Content-Length") != "3" {
+			http.Error(w, "bad update initiation", http.StatusBadRequest)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Location", d.srv.URL+"/session/update")
+		w.WriteHeader(http.StatusOK)
+	case r.URL.Path == "/session/update" && r.Method == http.MethodPut:
+		atomic.AddInt32(&d.updatePuts, 1)
+		if strings.HasPrefix(r.Header.Get("Content-Range"), "bytes */") {
+			if atomic.AddInt32(&d.updateExpired, -1) >= 0 {
+				http.Error(w, "update session expired", http.StatusNotFound)
+				return
+			}
+			if d.updateDoneOnProbe || atomic.AddInt32(&d.updateDoneProbes, -1) >= 0 {
+				_, _ = io.WriteString(w, `{"id":"`+reconcileFile+`","size":"3","headRevisionId":"`+recoveredRev+`"}`)
+				return
+			}
+			if d.updateRange != "" {
+				w.Header().Set("Range", d.updateRange)
+			}
+			w.WriteHeader(http.StatusPermanentRedirect)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		d.mu.Lock()
+		d.updateDataRanges = append(d.updateDataRanges, r.Header.Get("Content-Range"))
+		d.head = d.updateRevision
+		if d.headAfterUpdate != "" {
+			d.head = d.headAfterUpdate
+		}
+		d.mu.Unlock()
+		rev := ""
+		if d.updateRevision != "" {
+			rev = `,"headRevisionId":"` + d.updateRevision + `"`
+		}
+		_, _ = io.WriteString(w, `{"id":"`+reconcileFile+`","size":"3"`+rev+`}`)
 	case r.URL.Path == "/files/generateIds":
 		_, _ = io.WriteString(w, `{"ids":["`+reconcileFile+`"]}`)
 	case r.URL.Path == "/upload/files" && r.Method == http.MethodPost:
@@ -108,7 +187,9 @@ func (d *reconcileDrive) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			head := ""
 			if !d.omitRevision {
+				d.mu.Lock()
 				head = `,"headRevisionId":"` + d.head + `"`
+				d.mu.Unlock()
 			}
 			_, _ = io.WriteString(w, `{"id":"`+reconcileFile+`","size":"3"`+head+`}`)
 			return
@@ -141,30 +222,8 @@ func journaledState(session string) UploadState {
 	return UploadState{FileID: reconcileFile, FolderID: reconcileFolder, RevisionID: originalRev, SessionURL: session}
 }
 
-// TestProviderCompletedSessionWithoutJournaledRevisionIsUnproven: the lost
-// acknowledgement left no revision in the journal. The probe's head must not
-// be promoted, journaled, adopted or pinned, and the body is not read.
-func TestProviderCompletedSessionWithoutJournaledRevisionIsUnproven(t *testing.T) {
-	for _, omit := range []bool{false, true} {
-		d := newReconcileDrive(t)
-		d.sessionCompleted, d.omitRevision = true, omit
-		state := &memoryState{state: UploadState{FileID: reconcileFile, FolderID: reconcileFolder, SessionURL: d.srv.URL + "/session/opaque"}}
-		body := &countingBody{}
-		_, err := d.provider(state).Upload(context.Background(), reconcileAccount, reconcileFolder, reconcileKey, 3, body)
-		if !errors.Is(err, ErrRevisionUnproven) {
-			t.Fatalf("omitRevision=%t err=%v, want ErrRevisionUnproven", omit, err)
-		}
-		if state.state.RevisionID != "" {
-			t.Fatalf("omitRevision=%t: probe head %q written to the journal as the original revision", omit, state.state.RevisionID)
-		}
-		if init, patches, meta := d.counts(); init != 0 || patches != 0 || meta != 0 {
-			t.Fatalf("omitRevision=%t effects: initiations=%d patches=%d metadataGets=%d, want none", omit, init, patches, meta)
-		}
-		if body.n != 0 {
-			t.Fatalf("body read on an unproven reconciliation")
-		}
-	}
-}
+// The lost acknowledgement (no journaled revision) is recovered by a new
+// revision: see drive_lostack_test.go.
 
 // TestProviderSwappedHeadIsRefusedBeforeAnyPin: the journal holds the original
 // revision and the probe reports a foreign head. Nothing is adopted, journaled
@@ -227,13 +286,6 @@ func TestProviderCompletedSessionAnd409ReconcileTheJournaledRevisionExplicitly(t
 				t.Fatalf("journal revision=%q", state.state.RevisionID)
 			}
 		})
-	}
-	// Without the journaled revision the 409 stays inconclusive.
-	d := newReconcileDrive(t)
-	d.sessionLive = false
-	state := &memoryState{state: UploadState{FileID: reconcileFile, FolderID: reconcileFolder, SessionURL: d.srv.URL + "/session/opaque"}}
-	if _, err := d.provider(state).Upload(context.Background(), reconcileAccount, reconcileFolder, reconcileKey, 3, strings.NewReader("abc")); !errors.Is(err, ErrRevisionUnproven) {
-		t.Fatalf("409 without journal revision err=%v, want ErrRevisionUnproven", err)
 	}
 }
 

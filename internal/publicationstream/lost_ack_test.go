@@ -27,10 +27,11 @@ import (
 //     ErrCompletionReconciled, never as ErrIncompleteStream, and never turns
 //     into a terminal failure;
 //   - the ONLY revision a reconciliation may use is the one already journaled
-//     for this operation. A lost acknowledgement leaves no such evidence, so
-//     the recovery is inconclusive (ErrRevisionUnproven): the probe's head is
-//     never written to the journal, never adopted, never pinned, and the
-//     intent stays resumable without re-sending;
+//     for this operation. A lost acknowledgement leaves no such evidence: the
+//     probe's head is never written to the journal, adopted or pinned; the
+//     body is streamed again into an UPDATE session of the same file and the
+//     revision that completion reports is the one journaled and pinned (a
+//     completion without a revision stays ErrRevisionUnproven);
 //   - a head swapped after the original revision was journaled is refused
 //     before any pin: the foreign revision is neither adopted nor pinned, and
 //     the journaled revision is left untouched;
@@ -113,29 +114,35 @@ func inconclusive(t *testing.T, err error) {
 	}
 }
 
-// TestStreamUploadLostFinalACKIsUnprovenAndAdoptsNothing: the acknowledgement
-// is lost, so the journal holds no revision. Whatever the receiver answers on
-// the next attempt — a completed session with or without a revision, an
-// expired session (409), a head rewritten with the same or another size — the
-// result is inconclusive and nothing is adopted, journaled, pinned or re-sent.
-func TestStreamUploadLostFinalACKIsUnprovenAndAdoptsNothing(t *testing.T) {
+// TestStreamUploadLostFinalACKIsRecoveredByANewRevision: the acknowledgement
+// is lost, so the journal holds no revision. On the next attempt the head the
+// receiver reports is never adopted: the body is streamed again, in full,
+// into an UPDATE session of the same file, and the revision its completion
+// reports is the one journaled and pinned — whether the completed session
+// reports its head, the session expired (409), or someone rewrote the head
+// with the same size. A completion that omits the revision stays unproven
+// (nothing journaled or pinned), and an object of ANOTHER size is refused
+// before anything is sent.
+func TestStreamUploadLostFinalACKIsRecoveredByANewRevision(t *testing.T) {
+	const (
+		recovers = iota
+		unproven
+		refused
+	)
 	cases := []struct {
-		name  string
-		after func(t *testing.T, d *fakeDrive, key string, size int64, original []byte)
-		// unproven: the completed object still has the manifest size, so the
-		// refusal is the missing revision evidence. An object of ANOTHER size
-		// is refused earlier by the identity/size check.
-		unproven bool
+		name    string
+		after   func(t *testing.T, d *fakeDrive, key string, size int64, original []byte)
+		outcome int
 	}{
-		{"completed session reports its head", func(*testing.T, *fakeDrive, string, int64, []byte) {}, true},
-		{"completed session omits the revision", func(_ *testing.T, d *fakeDrive, _ string, _ int64, _ []byte) { d.setOmitRevision(true) }, true},
-		{"session expired", func(_ *testing.T, d *fakeDrive, key string, _ int64, _ []byte) { d.dropSession(key) }, true},
+		{"completed session reports its head", func(*testing.T, *fakeDrive, string, int64, []byte) {}, recovers},
+		{"completed session omits the revision", func(_ *testing.T, d *fakeDrive, _ string, _ int64, _ []byte) { d.setOmitRevision(true) }, unproven},
+		{"session expired", func(_ *testing.T, d *fakeDrive, key string, _ int64, _ []byte) { d.dropSession(key) }, recovers},
 		{"head rewritten with the same size", func(_ *testing.T, d *fakeDrive, key string, _ int64, original []byte) {
 			d.swapHead(key, tampered(original))
-		}, true},
+		}, recovers},
 		{"head rewritten with another size", func(_ *testing.T, d *fakeDrive, key string, size int64, original []byte) {
 			d.swapHead(key, original[:size-1])
-		}, false},
+		}, refused},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -156,26 +163,43 @@ func TestStreamUploadLostFinalACKIsUnprovenAndAdoptsNothing(t *testing.T) {
 				t.Fatalf("journal recorded revision %q from a response that never arrived", rev)
 			}
 			tc.after(t, h.drive, key, st.Size, obj.bytes())
+			prior := h.drive.object(key).head
 
 			remote, err := publicationintent.StreamUpload(context.Background(), p, st, streamRequest(st.boundStager, key), nil, publicationintent.DefaultStreamRestarts)
-			inconclusive(t, err)
-			if tc.unproven && !errors.Is(err, publicationdrive.ErrRevisionUnproven) {
-				t.Fatalf("err=%v, want ErrRevisionUnproven", err)
+			_, _, dataPuts, _, _, bodyBytes := h.drive.counters()
+			updates, _ := h.drive.updateCounters()
+			bodies := st.opened()
+			if tc.outcome != recovers {
+				inconclusive(t, err)
+				if tc.outcome == unproven && !errors.Is(err, publicationdrive.ErrRevisionUnproven) {
+					t.Fatalf("err=%v, want ErrRevisionUnproven", err)
+				}
+				if remote != (publicationintent.RemoteObject{}) || journalRevision(t, h.state, "folder-id", key) != "" || len(h.drive.pinned()) != 0 {
+					t.Fatalf("remote=%+v journal=%q pinned=%v, want nothing adopted, journaled or pinned", remote, journalRevision(t, h.state, "folder-id", key), h.drive.pinned())
+				}
+				if tc.outcome == refused && (updates != 0 || dataPuts != 1 || bodyBytes != st.Size || bodies[1].Offset() != 0) {
+					t.Fatalf("updates=%d dataPuts=%d bodyBytes=%d offsets=%v, want nothing re-sent", updates, dataPuts, bodyBytes, offsetsOf(bodies))
+				}
+				return
 			}
-			if remote != (publicationintent.RemoteObject{}) {
-				t.Fatalf("remote=%+v, want none: no revision was ever proven", remote)
+			if err != nil {
+				t.Fatalf("err=%v, want the recovered upload", err)
 			}
-			if rev := journalRevision(t, h.state, "folder-id", key); rev != "" {
-				t.Fatalf("journal revision=%q: the probe head was written as the original revision", rev)
+			head := h.drive.object(key).head
+			if remote.ObjectID != obj.id || remote.Version != head || head == prior {
+				t.Fatalf("remote=%+v head=%s prior=%s, want the NEW revision, never the prior head", remote, head, prior)
 			}
-			if pinned := h.drive.pinned(); len(pinned) != 0 {
-				t.Fatalf("revisions pinned=%v, want none", pinned)
+			if rev := journalRevision(t, h.state, "folder-id", key); rev != head {
+				t.Fatalf("journal revision=%q want %q", rev, head)
 			}
-			if bodies := st.opened(); len(bodies) != 2 || bodies[1].Offset() != 0 {
-				t.Fatalf("bodies=%d offsets=%v, want the second body unread", len(bodies), offsetsOf(bodies))
+			if pinned := h.drive.pinned(); len(pinned) != 1 || pinned[0] != obj.id+"/"+head {
+				t.Fatalf("pinned=%v, want only the new revision", pinned)
 			}
-			if _, _, dataPuts, _, _, bodyBytes := h.drive.counters(); dataPuts != 1 || bodyBytes != st.Size {
-				t.Fatalf("dataPuts=%d bodyBytes=%d, want nothing re-sent", dataPuts, bodyBytes)
+			if len(bodies) != 2 || bodies[1].Offset() != st.Size || updates != 1 || dataPuts != 2 || bodyBytes != 2*st.Size {
+				t.Fatalf("bodies=%d offsets=%v updates=%d dataPuts=%d bodyBytes=%d, want the body streamed again once, in full", len(bodies), offsetsOf(bodies), updates, dataPuts, bodyBytes)
+			}
+			if got := h.drive.object(key).revision(head); got == nil || !bytes.Equal(got.data, obj.revision(obj.order[0]).data) {
+				t.Fatal("the new revision does not hold the file's bytes")
 			}
 		})
 	}
@@ -485,11 +509,13 @@ func TestExecutorResumesJournaledRevisionThroughProbeAndProvesByReadback(t *test
 	}
 }
 
-// TestExecutorLostFinalACKStaysResumableAndNeverAdoptsTheHead: without a
-// journaled revision the recovery is inconclusive on every attempt; the head
-// the probe reports is neither journaled nor adopted nor pinned, and the file
-// is never re-sent.
-func TestExecutorLostFinalACKStaysResumableAndNeverAdoptsTheHead(t *testing.T) {
+// TestExecutorLostFinalACKRecoversWithANewRevisionAndNeverAdoptsTheHead:
+// without a journaled revision, and with the file rewritten before the retry,
+// the executor streams the body again into an update session and closes
+// remote_verified on the revision that update created — the rewritten head is
+// neither journaled, adopted nor pinned, and the readback attests the
+// manifest's bytes.
+func TestExecutorLostFinalACKRecoversWithANewRevisionAndNeverAdoptsTheHead(t *testing.T) {
 	h, e := newLostAckE2E(t, 1)
 	h.drive.armLostFinalACK()
 	if _, err := e.execute("worker-1"); err == nil {
@@ -499,30 +525,28 @@ func TestExecutorLostFinalACKStaysResumableAndNeverAdoptsTheHead(t *testing.T) {
 	}
 	assertResumable(t, e.current(t), publicationintent.Publishing)
 	obj := h.drive.object(e.key)
-	h.drive.swapHead(e.key, tampered(obj.bytes())) // someone rewrites the file before the retry
+	foreign := h.drive.swapHead(e.key, tampered(obj.bytes())) // someone rewrites the file before the retry
 
-	_, err := e.execute("worker-2")
-	inconclusive(t, err)
-	if !errors.Is(err, publicationdrive.ErrRevisionUnproven) {
-		t.Fatalf("err=%v, want ErrRevisionUnproven", err)
+	in, err := e.execute("worker-2")
+	if err != nil {
+		t.Fatalf("second Execute: %v", err)
 	}
-	in := e.current(t)
-	assertResumable(t, in, publicationintent.Publishing)
-	if in.Remote != nil {
-		t.Fatalf("remote=%+v adopted without revision evidence", in.Remote)
+	head := h.drive.object(e.key).head
+	if in.State != publicationintent.RemoteVerified || in.Remote == nil || in.Remote.Version != head || head == foreign {
+		t.Fatalf("state=%s remote=%+v head=%s foreign=%s, want remote_verified at the new revision", in.State, in.Remote, head, foreign)
 	}
-	if rev := e.journalRevision(t); rev != "" {
-		t.Fatalf("journal revision=%q: the probe head was written as the original revision", rev)
+	if in.Verification == nil || in.Verification.Digest != e.st.digest {
+		t.Fatalf("verification=%+v, want the manifest digest read back", in.Verification)
 	}
-	if pinned := h.drive.pinned(); len(pinned) != 0 {
-		t.Fatalf("pinned=%v, want none", pinned)
+	if rev := e.journalRevision(t); rev != head {
+		t.Fatalf("journal revision=%q want %q", rev, head)
+	}
+	if pinned := h.drive.pinned(); len(pinned) != 1 || pinned[0] != obj.id+"/"+head {
+		t.Fatalf("pinned=%v, want only the new revision (never %s)", pinned, foreign)
 	}
 	bodies := e.st.opened()
-	if len(bodies) != 2 || bodies[1].Offset() != 0 {
-		t.Fatalf("bodies=%d offsets=%v, want the second body unread", len(bodies), offsetsOf(bodies))
-	}
-	if _, _, dataPuts, _, _, bodyBytes := h.drive.counters(); dataPuts != 1 || bodyBytes != e.st.Size {
-		t.Fatalf("dataPuts=%d bodyBytes=%d, want the file sent exactly once", dataPuts, bodyBytes)
+	if updates, _ := h.drive.updateCounters(); len(bodies) != 2 || bodies[1].Offset() != e.st.Size || updates != 1 {
+		t.Fatalf("bodies=%d offsets=%v updates=%d, want the second body streamed in full into one update", len(bodies), offsetsOf(bodies), updates)
 	}
 }
 

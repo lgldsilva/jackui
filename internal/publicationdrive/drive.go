@@ -29,10 +29,13 @@ var (
 	// physical folder/drive than the one the logical destination resolves to
 	// now. Nothing is sent until an operator reconciles the remap.
 	ErrDestinationChanged = errors.New("Drive destination changed since the upload session was opened")
-	// ErrRevisionUnproven: a Drive object exists for this operation but the
-	// journal holds no evidence of the revision this operation created (crash
-	// between the remote upload and the journal write). Pinning the current
-	// head could authenticate someone else's bytes, so recovery is inconclusive.
+	// ErrRevisionUnproven: nothing proves which revision this call's bytes
+	// created — a completion that does not report it, or a fresh update
+	// session that is already complete. Pinning the current head could
+	// authenticate someone else's bytes, so nothing is adopted. A lost
+	// acknowledgement (the object exists, the journal holds no revision) is
+	// NOT this error: the body is uploaded again as a new revision
+	// (recoverWithNewRevision); this error is left for the next attempt.
 	ErrRevisionUnproven = errors.New("Drive upload recovery without evidence of the created revision")
 	// ErrStalled: a request body or response body stopped making progress for
 	// longer than the streaming idle timeout.
@@ -246,10 +249,10 @@ func (p *Provider) sessionState(ctx context.Context, account, destination, key s
 
 // LookupByIdempotencyKey recovers a completed create. The revision returned is
 // always the one the journal recorded for this operation's bytes, never the
-// file's current head. Without that evidence the result is inconclusive
-// (ErrRevisionUnproven) unless a session still exists, in which case the caller
-// is told "not found" so Upload resumes the session and captures the revision
-// from Drive's own completion response.
+// file's current head. Without that evidence the caller is told "not found":
+// Upload then resumes the session, or — the create completed but its
+// acknowledgement was lost — uploads the body again as a new revision whose
+// completion response is the evidence (recoverWithNewRevision).
 func (p *Provider) LookupByIdempotencyKey(ctx context.Context, account, destination, key string) (publicationintent.RemoteObject, bool, error) {
 	client, base, _, err := p.config()
 	if err != nil || ctx == nil || account == "" || destination == "" || key == "" {
@@ -266,10 +269,9 @@ func (p *Provider) LookupByIdempotencyKey(ctx context.Context, account, destinat
 		return publicationintent.RemoteObject{}, false, nil
 	}
 	if state.RevisionID == "" {
-		if state.SessionURL != "" {
-			return publicationintent.RemoteObject{}, false, nil
-		}
-		return publicationintent.RemoteObject{}, false, ErrRevisionUnproven
+		// No evidence of the revision this operation created: "not found",
+		// so Upload resumes the session or recovers with a new revision.
+		return publicationintent.RemoteObject{}, false, nil
 	}
 	if err := p.checkAccount(ctx, client, base, account); err != nil {
 		return publicationintent.RemoteObject{}, false, err
@@ -306,6 +308,7 @@ func (p *Provider) Upload(ctx context.Context, account, destination, key string,
 	if err := p.checkAccount(ctx, client, base, account); err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
+	op := uploadOp{c: client, base: base, uploadBase: uploadBase, account: account, destination: destination, key: key, size: size, physical: physical}
 	if state.FileID == "" {
 		state.FolderID, state.DriveID = physical.FolderID, physical.DriveID
 		state.FileID, err = p.generateID(ctx, client, base)
@@ -319,7 +322,7 @@ func (p *Provider) Upload(ctx context.Context, account, destination, key string,
 	if state.SessionURL == "" {
 		state.SessionURL, err = p.reinitiate(ctx, client, uploadBase, state.FileID, physical.FolderID, key, size)
 		if isHTTP(err, http.StatusConflict) {
-			return p.reconcileExisting(ctx, client, base, account, state, size, physical)
+			return p.reconcile(ctx, op, state, body, nil)
 		}
 		if err != nil {
 			return publicationintent.RemoteObject{}, err
@@ -338,7 +341,7 @@ func (p *Provider) Upload(ctx context.Context, account, destination, key string,
 		// internally; the body is still at byte zero.
 		state.SessionURL, err = p.reinitiate(ctx, client, uploadBase, state.FileID, physical.FolderID, key, size)
 		if isHTTP(err, http.StatusConflict) {
-			return p.reconcileExisting(ctx, client, base, account, state, size, physical)
+			return p.reconcile(ctx, op, state, body, nil)
 		}
 		if err != nil {
 			return publicationintent.RemoteObject{}, err
@@ -354,7 +357,7 @@ func (p *Provider) Upload(ctx context.Context, account, destination, key string,
 	// never ErrCompletionReconciled, whose contract says the body was not read
 	// and whose streaming handling skips Verify.
 	if isHTTP(err, http.StatusConflict) && !consumed {
-		return p.reconcileExisting(ctx, client, base, account, state, size, physical)
+		return p.reconcile(ctx, op, state, body, nil)
 	}
 	// A 404 after body bytes were consumed is returned as sessionExpiredError
 	// (RestartFromSource): the caller restarts from byte zero of its snapshot.
@@ -365,26 +368,139 @@ func (p *Provider) Upload(ctx context.Context, account, destination, key string,
 		return publicationintent.RemoteObject{}, errors.New("Drive upload response identity or size mismatch")
 	}
 	if !consumed {
-		return p.reconcileCompletedSession(ctx, client, base, account, state, remote.HeadRevisionID, size, physical)
+		return p.reconcile(ctx, op, state, body, &remote)
 	}
-	// Capture the revision Drive created for these bytes from the completion
-	// response itself, and journal it before anything else.
-	if remote.HeadRevisionID == "" {
+	return p.finishUpload(ctx, op, state, remote)
+}
+
+// uploadOp is one Upload's resolved operation.
+type uploadOp struct {
+	c                                           *http.Client
+	base, uploadBase, account, destination, key string
+	size                                        int64
+	physical                                    DriveDestination
+}
+
+// finishUpload takes the revision Drive created for THIS call's bytes from
+// the completion response itself, journals it before anything else, then
+// pins it while it is still the head.
+func (p *Provider) finishUpload(ctx context.Context, op uploadOp, state UploadState, remote fileMeta) (publicationintent.RemoteObject, error) {
+	if remote.HeadRevisionID == "" || remote.HeadRevisionID == state.UnprovenHead {
+		// No revision, or the head a recovery found before its update (on
+		// this call or a resumed one): nothing proves it is these bytes'.
 		return publicationintent.RemoteObject{}, ErrRevisionUnproven
 	}
 	state.RevisionID = remote.HeadRevisionID
-	if err := p.saveState(ctx, account, destination, key, state); err != nil {
+	if err := p.saveState(ctx, op.account, op.destination, op.key, state); err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
-	meta, err := p.getFile(ctx, client, base, account, remote.ID)
+	meta, err := p.getFile(ctx, op.c, op.base, op.account, remote.ID)
 	if err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
-	revision, err := p.pinRevision(ctx, client, base, account, meta, remote.HeadRevisionID, size, physical)
+	revision, err := p.pinRevision(ctx, op.c, op.base, op.account, meta, remote.HeadRevisionID, op.size, op.physical)
 	if err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
-	return publicationintent.RemoteObject{AccountID: account, ObjectID: remote.ID, Version: revision}, nil
+	return publicationintent.RemoteObject{AccountID: op.account, ObjectID: remote.ID, Version: revision}, nil
+}
+
+// reconcile handles an upload whose object already exists while THIS call
+// read no body: a completed session's status probe (probe != nil) or a 409
+// for the pre-generated id. With the revision journaled it is an explicit
+// reconciliation of exactly that revision; without it (the acknowledgement
+// was lost) the body — still unread — is uploaded again as a new revision.
+func (p *Provider) reconcile(ctx context.Context, op uploadOp, state UploadState, body io.Reader, probe *fileMeta) (publicationintent.RemoteObject, error) {
+	if state.RevisionID == "" {
+		return p.recoverWithNewRevision(ctx, op, state, body)
+	}
+	if probe != nil {
+		return p.reconcileCompletedSession(ctx, op.c, op.base, op.account, state, probe.HeadRevisionID, op.size, op.physical)
+	}
+	return p.reconcileExisting(ctx, op.c, op.base, op.account, state, op.size, op.physical)
+}
+
+// recoverWithNewRevision recovers a lost acknowledgement without adopting
+// anything: the file this operation created holds a revision no journal
+// proves, so the body is uploaded again through a resumable UPDATE session
+// on the same file id, and the revision is taken from that completion
+// response (finishUpload). The head found before the update — the unproven
+// revision — is journaled WITH the update session (UnprovenHead), so a
+// completion naming it is refused on this call and on any later attempt
+// that resumes the session; it is never journaled as this operation's
+// revision or pinned (Drive drops unpinned revisions on its own schedule).
+// Only the latest unproven head is kept. The file
+// must still be in the authorized destination; every effect is authorized
+// and the update session is journaled before any byte is sent. A lost
+// acknowledgement of the update itself recovers the same way next time.
+//
+// What it cannot exclude: the file exists and is reachable, so a third party
+// that writes it between the update's commit and its completion response
+// may be the revision that response names (the create path has no such
+// window: the file does not exist yet); and the file may be moved out of
+// the destination after the check and before the data PUT — the bytes are
+// then written there, though pinRevision refuses to attest them.
+func (p *Provider) recoverWithNewRevision(ctx context.Context, op uploadOp, state UploadState, body io.Reader) (publicationintent.RemoteObject, error) {
+	meta, err := p.getFile(ctx, op.c, op.base, op.account, state.FileID)
+	if err != nil {
+		return publicationintent.RemoteObject{}, err
+	}
+	if err := inDestination(meta, op.physical); err != nil {
+		return publicationintent.RemoteObject{}, err
+	}
+	if meta.HeadRevisionID == "" {
+		// Without the head the update would supersede, nothing could tell a
+		// completion naming it from this call's own revision.
+		return publicationintent.RemoteObject{}, ErrRevisionUnproven
+	}
+	if err := p.authorizeEffect(ctx); err != nil {
+		return publicationintent.RemoteObject{}, err
+	}
+	session, err := p.initiateUpdate(ctx, op.c, op.uploadBase, state.FileID, op.size)
+	if err != nil {
+		return publicationintent.RemoteObject{}, err
+	}
+	state.SessionURL, state.UnprovenHead = session, meta.HeadRevisionID
+	if err := p.saveState(ctx, op.account, op.destination, op.key, state); err != nil {
+		return publicationintent.RemoteObject{}, err
+	}
+	remote, consumed, err := p.transfer(ctx, op.c, op.uploadBase, session, state.FileID, op.size, body)
+	if err != nil {
+		return publicationintent.RemoteObject{}, err
+	}
+	if !consumed || remote.ID != state.FileID || remote.Size != op.size {
+		// A fresh update session already complete, or an answer for another
+		// object: nothing proves which revision is this call's. (A completion
+		// naming the unproven head is refused by finishUpload.)
+		return publicationintent.RemoteObject{}, ErrRevisionUnproven
+	}
+	return p.finishUpload(ctx, op, state, remote)
+}
+
+// initiateUpdate opens a resumable session that uploads a new revision of
+// an existing file, changing none of its metadata.
+func (p *Provider) initiateUpdate(ctx context.Context, c *http.Client, uploadBase, id string, size int64) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, uploadBase+"/files/"+url.PathEscape(id)+"?uploadType=resumable&fields=id%2Csize%2CheadRevisionId&supportsAllDrives=true", strings.NewReader("{}"))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+p.Token)
+	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	req.Header.Set("X-Upload-Content-Type", "application/octet-stream")
+	req.Header.Set("X-Upload-Content-Length", strconv.FormatInt(size, 10))
+	resp, err := p.do(ctx, c, req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", httpStatus(resp)
+	}
+	location := resp.Header.Get("Location")
+	if !p.validSessionURL(location, uploadBase) {
+		return "", errors.New("Drive returned untrusted resumable session URL")
+	}
+	return location, nil
 }
 
 type fileMeta struct {
