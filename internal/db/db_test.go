@@ -286,3 +286,51 @@ func TestMigration0019RoundTrip(t *testing.T) {
 		t.Fatalf("pre-0019 lease after up: owner=%v revision=%d, want cleared at revision 2", owner, revision)
 	}
 }
+
+// 0020 creates node_downloads with its guard functions and triggers; down
+// removes all of them and leaves the legacy downloads table alone.
+func TestMigration0020RoundTrip(t *testing.T) {
+	pool := dbtest.NewIsolatedDB(t)
+	down, err := os.ReadFile("migrations/0020_node_downloads.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := os.ReadFile("migrations/0020_node_downloads.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const probe = `SELECT
+	 to_regclass('node_downloads') IS NOT NULL,
+	 to_regclass('downloads') IS NOT NULL,
+	 (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+	  WHERE p.proname IN ('node_downloads_ownership_guard', 'node_downloads_node_fence', 'node_downloads_no_delete_active', 'node_downloads_no_truncate_active')
+	  AND n.nspname = current_schema()),
+	 (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal
+	  AND tgname IN ('trg_node_downloads_1_ownership_guard', 'trg_node_downloads_2_node_fence', 'trg_node_downloads_no_delete_active', 'trg_node_downloads_no_truncate_active')
+	  AND tgrelid = COALESCE(to_regclass('node_downloads'), 0))`
+	check := func(stage string, want bool) {
+		t.Helper()
+		var table, legacy bool
+		var fns, trgs int
+		if err := pool.QueryRowContext(ctx, probe).Scan(&table, &legacy, &fns, &trgs); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		if want {
+			n = 4
+		}
+		if table != want || !legacy || fns != n || trgs != n {
+			t.Fatalf("%s: table=%t legacy=%t functions=%d triggers=%d, want table=%t legacy=true %d/%d", stage, table, legacy, fns, trgs, want, n, n)
+		}
+	}
+	check("after migrate", true)
+	if _, err := pool.ExecContext(ctx, string(down)); err != nil {
+		t.Fatalf("down 0020: %v", err)
+	}
+	check("after down", false)
+	if _, err := pool.ExecContext(ctx, string(up)); err != nil {
+		t.Fatalf("up 0020 again: %v", err)
+	}
+	check("after up", true)
+}
