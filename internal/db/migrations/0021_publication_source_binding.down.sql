@@ -1,0 +1,6 @@
+DROP TRIGGER IF EXISTS trg_publication_intents_source_tuple_immutable ON publication_intents;
+DROP FUNCTION IF EXISTS publication_intents_source_tuple_immutable();
+DROP TRIGGER IF EXISTS trg_publication_intent_origin_immutable ON publication_intent_origins;
+DROP FUNCTION IF EXISTS publication_intent_origin_immutable();
+DROP TRIGGER IF EXISTS trg_publication_intent_origin_binding ON publication_intent_origins;
+DROP FUNCTION IF EXISTS publication_intent_origin_binding_guard();

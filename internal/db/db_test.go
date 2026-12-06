@@ -186,8 +186,10 @@ func TestMigration0018RoundTrip(t *testing.T) {
 	 to_regclass('node_instances') IS NOT NULL,
 	 (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 	  WHERE p.proname IN ('node_instances_epoch_guard', 'node_instances_no_delete') AND n.nspname = current_schema()),
-	 (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal
-	  AND tgname IN ('trg_node_instances_epoch_guard', 'trg_node_instances_no_delete', 'trg_node_instances_no_truncate')
+	 (SELECT count(*) FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid
+	  JOIN pg_namespace tn ON tn.oid = c.relnamespace
+	  WHERE NOT tg.tgisinternal AND tn.nspname = current_schema()
+	  AND tg.tgname IN ('trg_node_instances_epoch_guard', 'trg_node_instances_no_delete', 'trg_node_instances_no_truncate')
 	  AND tgrelid = COALESCE(to_regclass('node_instances'), 0))`
 	check := func(stage string, wantTable, wantGuards bool) {
 		t.Helper()
@@ -236,8 +238,10 @@ func TestMigration0019RoundTrip(t *testing.T) {
 	  AND conrelid = to_regclass('publication_intents')),
 	 (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 	  WHERE p.proname IN ('publication_intents_node_fence', 'publication_intents_source_node_immutable', 'node_lease_assert_live') AND n.nspname = current_schema()),
-	 (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal
-	  AND tgname IN ('trg_publication_intents_node_fence', 'trg_publication_intents_source_node_immutable')
+	 (SELECT count(*) FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid
+	  JOIN pg_namespace tn ON tn.oid = c.relnamespace
+	  WHERE NOT tg.tgisinternal AND tn.nspname = current_schema()
+	  AND tg.tgname IN ('trg_publication_intents_node_fence', 'trg_publication_intents_source_node_immutable')
 	  AND tgrelid = to_regclass('publication_intents'))`
 	check := func(stage string, want int) {
 		t.Helper()
@@ -306,8 +310,10 @@ func TestMigration0020RoundTrip(t *testing.T) {
 	 (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 	  WHERE p.proname IN ('node_downloads_ownership_guard', 'node_downloads_node_fence', 'node_downloads_no_delete_active', 'node_downloads_no_truncate_active')
 	  AND n.nspname = current_schema()),
-	 (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal
-	  AND tgname IN ('trg_node_downloads_1_ownership_guard', 'trg_node_downloads_2_node_fence', 'trg_node_downloads_no_delete_active', 'trg_node_downloads_no_truncate_active')
+	 (SELECT count(*) FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid
+	  JOIN pg_namespace tn ON tn.oid = c.relnamespace
+	  WHERE NOT tg.tgisinternal AND tn.nspname = current_schema()
+	  AND tg.tgname IN ('trg_node_downloads_1_ownership_guard', 'trg_node_downloads_2_node_fence', 'trg_node_downloads_no_delete_active', 'trg_node_downloads_no_truncate_active')
 	  AND tgrelid = COALESCE(to_regclass('node_downloads'), 0))`
 	check := func(stage string, want bool) {
 		t.Helper()
@@ -333,4 +339,44 @@ func TestMigration0020RoundTrip(t *testing.T) {
 		t.Fatalf("up 0020 again: %v", err)
 	}
 	check("after up", true)
+}
+
+func TestMigration0021RoundTrip(t *testing.T) {
+	pool := dbtest.NewIsolatedDB(t)
+	down, err := os.ReadFile("migrations/0021_publication_source_binding.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := os.ReadFile("migrations/0021_publication_source_binding.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const probe = `SELECT
+	 (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+	  WHERE p.proname IN ('publication_intent_origin_binding_guard', 'publication_intent_origin_immutable', 'publication_intents_source_tuple_immutable')
+	  AND n.nspname = current_schema()),
+	 (SELECT count(*) FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid
+	  JOIN pg_namespace tn ON tn.oid = c.relnamespace
+	  WHERE NOT tg.tgisinternal AND tn.nspname = current_schema()
+	  AND tg.tgname IN ('trg_publication_intent_origin_binding', 'trg_publication_intent_origin_immutable', 'trg_publication_intents_source_tuple_immutable'))`
+	check := func(stage string, want int) {
+		t.Helper()
+		var fns, trgs int
+		if err := pool.QueryRowContext(ctx, probe).Scan(&fns, &trgs); err != nil {
+			t.Fatal(err)
+		}
+		if fns != want || trgs != want {
+			t.Fatalf("%s: functions=%d triggers=%d, want %d/%d", stage, fns, trgs, want, want)
+		}
+	}
+	check("after migrate", 3)
+	if _, err := pool.ExecContext(ctx, string(down)); err != nil {
+		t.Fatalf("down 0021: %v", err)
+	}
+	check("after down", 0)
+	if _, err := pool.ExecContext(ctx, string(up)); err != nil {
+		t.Fatalf("up 0021 again: %v", err)
+	}
+	check("after up", 3)
 }

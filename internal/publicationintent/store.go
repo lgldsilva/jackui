@@ -32,9 +32,23 @@ var (
 // ErrLeaseLost and nodelease.ErrLeaseLost.
 var ErrNodeLeaseLost = fmt.Errorf("%w: %w", ErrLeaseLost, nodelease.ErrLeaseLost)
 
-// nodeFenceSQLState is raised by the 0019 trigger when a write keeps an
-// intent lease without a live lease of the intent's source node.
-const nodeFenceSQLState = "JKN01"
+const (
+	// nodeFenceSQLState is raised by the 0019 trigger when a write keeps an
+	// intent lease without a live lease of the intent's source node.
+	nodeFenceSQLState = "JKN01"
+	// sourceBoundSQLState is raised by the 0021 guard when a source tuple is
+	// already bound to another admitted origin.
+	sourceBoundSQLState = "JKS01"
+)
+
+// sourceBound maps 0021's refusal of a second origin for one source tuple.
+func sourceBound(err error) error {
+	var coded interface{ SQLState() string }
+	if errors.As(err, &coded) && coded.SQLState() == sourceBoundSQLState {
+		return fmt.Errorf("%w: the source is already bound to another admitted origin", ErrSourceMismatch)
+	}
+	return err
+}
 
 // NodeFenced maps the 0019 fence refusal to ErrNodeLeaseLost (other errors
 // pass through). It matches the driver error by its SQLSTATE method, so
@@ -181,7 +195,9 @@ func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 	// origin are committed together or not at all — a torrent intent can never
 	// exist without its origin, and a conflicting duplicate never leaves an
 	// origin row behind.
-	tx, err := s.db.BeginTx(ctx, nil)
+	// READ COMMITTED explicitly: 0021's source-binding guard needs a fresh
+	// snapshot after its advisory lock, whatever the server's default.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return Intent{}, err
 	}
@@ -204,7 +220,7 @@ func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 		 (intent_id, owner_id, info_hash, file_index, file_offset, file_length)
 		 VALUES ($1,$2,$3,$4,$5,$6)`,
 			in.ID, in.OwnerID, in.Origin.InfoHash, in.Origin.FileIndex, in.Origin.Offset, in.Origin.Length); err != nil {
-			return Intent{}, err
+			return Intent{}, sourceBound(err)
 		}
 		out.Origin = &OriginIdentity{InfoHash: in.Origin.InfoHash, FileIndex: in.Origin.FileIndex, Offset: in.Origin.Offset, Length: in.Origin.Length}
 	}
