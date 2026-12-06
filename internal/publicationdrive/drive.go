@@ -1,6 +1,14 @@
 // Package publicationdrive implements a capability-gated Google Drive v3
 // adapter for blob files. Upload state is persisted before network side effects;
 // resumable session URLs are bearer secrets and SQLStateStore encrypts them.
+// A lost upload acknowledgement is recovered by uploading a new revision of
+// the same file id (recoverWithNewRevision); SQLDestinationGuard (migration
+// 0024) is the production DestinationGuard.
+//
+// EXPERIMENTAL and not wired: nothing in cmd/ constructs a Provider,
+// SQLStateStore or SQLDestinationGuard. No test contacts the real Drive API;
+// the network tests use an httptest fake (AllowLoopbackHTTP), so how the real
+// Drive answers an update session's completion is unverified.
 package publicationdrive
 
 import (
@@ -704,7 +712,9 @@ func (p *Provider) saveState(ctx context.Context, account, destination, key stri
 // already exists) when the session is gone. Like the completed-session probe
 // it reads no body, so it is reported as an explicit reconciliation. The file
 // is accepted only with journal evidence of the revision this operation
-// created; without it the recovery is inconclusive.
+// created. reconcile sends a journal without a revision to
+// recoverWithNewRevision first, so the ErrRevisionUnproven branch below is a
+// defensive guard, not a reachable path.
 func (p *Provider) reconcileExisting(ctx context.Context, c *http.Client, base, account string, state UploadState, size int64, destination DriveDestination) (publicationintent.RemoteObject, error) {
 	if state.RevisionID == "" {
 		return publicationintent.RemoteObject{}, ErrRevisionUnproven
@@ -904,8 +914,9 @@ func decodeUploadResponse(resp *http.Response, id string) (fileMeta, error) {
 // readback while being someone else's revision. The only acceptable revision
 // is therefore the one ALREADY journaled for this operation (written from the
 // completion response before a later failure). A head that differs from it is
-// refused before any effect. Without a journaled revision the recovery is
-// inconclusive (ErrRevisionUnproven) and nothing is written, adopted or pinned.
+// refused before any effect. A journal without a revision never gets here
+// (reconcile sends it to recoverWithNewRevision); the ErrRevisionUnproven
+// branch is a defensive guard that writes, adopts and pins nothing.
 func (p *Provider) reconcileCompletedSession(ctx context.Context, c *http.Client, base, account string, state UploadState, probeHead string, size int64, destination DriveDestination) (publicationintent.RemoteObject, error) {
 	if state.RevisionID == "" {
 		return publicationintent.RemoteObject{}, ErrRevisionUnproven

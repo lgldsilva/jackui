@@ -1,13 +1,15 @@
-// Package publicationpiecesstream is the FIRST, isolated integration slice
-// between publicationstream (a bounded-cache torrent reader over loopback
+// Package publicationpiecesstream is the integration layer between publicationstream (a bounded-cache torrent reader over loopback
 // peers) and publicationpieces (a v1 piece-proving reader over a PieceSource).
 // It closes the two gaps the reviewers of those packages left open: a common
 // envelope policy, and a PieceSource adapter over the real torrent reader.
 //
-// It is constructed ONLY by tests. Nothing in the server, the publication
-// worker, publicationintent, publicationdrive or any queue imports this
-// package; no configuration turns it on. Wiring it into a publication path
-// is a later, explicit decision that must revisit every "not" below.
+// It is constructed only by internal/publicationbridge (the production
+// ProvenStager of torrent_v1_pieces) and by tests. Nothing in cmd/ or the
+// server constructs a bridge Stager and no configuration turns one on, so
+// nothing reaches this package in a running server. Through the bridge, the
+// Executor's observed cycle is tested end to end against a fake Drive
+// (publicationdrive/bridge_e2e_test.go). Wiring it into the server is a
+// later, explicit decision that must revisit every "not" below.
 //
 // # Envelope policy: an intersection, never a reconciliation
 //
@@ -98,10 +100,11 @@
 // own configuration (client buffers, Capacity) and treat this budget as the
 // piece-buffer share only.
 //
-// # Not done in this slice
+// # Not done here
 //
-// No wiring into publicationintent's Executor, StreamUpload or the worker;
-// no Drive; no queues; no persisted state; no stall recovery; no
+// No wiring of its own: the Executor reaches it only through
+// publicationbridge; StreamUpload (manifest mode) never does. No persisted
+// state; no stall recovery; no
 // manifest/ExternalDigest for the published bytes (the pass yields a
 // StreamDigest, and a policy that needs an independent digest must not
 // publish without one).
@@ -122,8 +125,8 @@
 // journaled under the intent lease (0015), the readback expectation is
 // derived from that journal only, and the intent closes remote_verified only
 // after a full readback of the exact revision matches (0017) — see
-// publicationintent/observed.go. Nothing opens a Body outside tests: no
-// production ProvenStager, queue or configuration reaches it, and the
+// publicationintent/observed.go. Outside tests only publicationbridge opens
+// a Body, and nothing in the server constructs the bridge; the
 // manifest_sha256 path is untouched.
 package publicationpiecesstream
 

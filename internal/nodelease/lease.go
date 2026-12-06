@@ -1,8 +1,9 @@
 // Package nodelease is the node-identity lease for a multi-node deployment:
 // at most ONE live process instance may act as a given node_id, and every
 // acquisition advances a per-node epoch that node-scoped writes can fence
-// on. EXPERIMENTAL and not wired: publicationintent fences intent claims and
-// leased writes on it (0019), but nothing in cmd/ or the workers acquires one.
+// on. EXPERIMENTAL and not wired: publicationintent (0019) and nodedownloads
+// (0020) fence their writes on it and publicationworker renews one it is
+// given, but nothing in cmd/ or the workers acquires one.
 //
 // What it proves: two processes configured with the same node_id cannot both
 // hold the lease while it is live (the second gets ErrNodeBusy); a holder

@@ -40,9 +40,10 @@
 //     shared domain, never a physical quota: the filesystem stays the only
 //     hard cap.
 //
-// Disabled by default: nothing in the server constructs a Source. It only
-// takes effect when an operator wires a Stager into publicationintent.Executor
-// (StreamStager is nil by default). Admission is explicit: the torrent must
+// Disabled by default: nothing in the server constructs a Source. In code it
+// is constructed by tests and by internal/publicationbridge (the Executor's
+// ObservedStager, torrent_v1_pieces), which nothing in cmd/ constructs;
+// StreamStager (manifest mode) is nil by default and no configuration sets it. Admission is explicit: the torrent must
 // carry v1 piece hashes, peers are given as IP:port literals, non-loopback
 // peers are refused unless allowed, and no tracker, DHT, PEX, LSD, webseed or
 // uTP is ever contacted. This package does not validate any real Drive API;

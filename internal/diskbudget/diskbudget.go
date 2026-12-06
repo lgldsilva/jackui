@@ -1,4 +1,4 @@
-// Package diskbudget is an ISOLATED admission coordinator for the free space
+// Package diskbudget is a self-contained admission coordinator for the free space
 // of one explicit local storage domain.
 //
 // # Wiring
@@ -6,9 +6,10 @@
 // The single, OPT-IN wiring point is publicationstream.Config.Budget: a nil
 // coordinator means the caller never consults this package, exactly the
 // pre-wiring behavior; a set one makes New reserve before its first side
-// effect and release on every error path and on Close. Everything else in
-// the server, the worker, the storage wrappers and the promotion paths still
-// does not import it; broader wiring remains gated on a separately proven
+// effect and release on every error path and on Close. publicationbridge only
+// forwards its Config.DiskBudget there. Nothing in cmd/ constructs a
+// coordinator, and the server, the workers, the storage wrappers and the
+// promotion paths do not import it; broader wiring remains gated on a separately proven
 // quota/volume and on coverage those slices do not have.
 //
 // # What it does

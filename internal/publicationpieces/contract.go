@@ -34,8 +34,8 @@ const (
 var contractSettleHook func(piece, call int)
 
 // VerifyPieceSourceContract checks that source honours the PieceSource
-// contract for every piece of file's range, and is the test the future cache
-// adapter must run — under the race detector, see below. For each piece:
+// contract for every piece of file's range, and is the test the cache adapter
+// (internal/publicationpiecesstream) must run — under the race detector, see below. For each piece:
 //
 //   - ReadPiece fills a buffer of the piece's effective length and returns
 //     nil, and the bytes hash to the metainfo's piece hash (whole, correct);

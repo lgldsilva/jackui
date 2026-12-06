@@ -23,8 +23,8 @@ var errPieceStalled = errors.New("piece read stalled")
 // bounded cache: the piece's bytes over the CONCATENATION of every file, so a
 // piece that straddles a file boundary carries both neighbours' bytes. It is
 // the torrent-side half of the publicationpieces PieceSource adapter
-// (internal/publicationpiecesstream); it is NOT wired into any queue, Drive or
-// server path, and nothing constructs it outside tests.
+// (internal/publicationpiecesstream), reached outside tests only through
+// internal/publicationbridge, which nothing in the server constructs.
 //
 // # What a call guarantees
 //

@@ -1,5 +1,7 @@
 // Package publicationfence carries a database-issued publication fencing token
 // through provider calls so provider-side durable journals can reject stale workers.
+// Used only by publicationintent and publicationdrive; nothing in cmd/
+// reaches it.
 package publicationfence
 
 import "context"

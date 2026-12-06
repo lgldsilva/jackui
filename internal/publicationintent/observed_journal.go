@@ -63,7 +63,7 @@ type JournaledDigest struct {
 
 // ObservedDigestStore persists ObservedPass evidence in
 // publication_observed_digests under the intent's lease. It shares the
-// isolated publication schema with Store and performs no provider I/O.
+// publication tables with Store and performs no provider I/O.
 type ObservedDigestStore struct{ db *sql.DB }
 
 func NewObservedDigestStore(db *sql.DB) (*ObservedDigestStore, error) {

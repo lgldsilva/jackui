@@ -1,6 +1,9 @@
 // Package publicationverify verifies a published immutable provider object
 // against the identity, version, size, and full SHA-256 digest recorded for it.
-// It contains no provider credentials or production adapter.
+// It contains no provider credentials; the Drive adapter that serves it is
+// publicationdrive (ReadOnlyVerify and the Provider's exact-revision reads).
+// Used only by publicationintent and publicationdrive; nothing in cmd/
+// reaches it.
 package publicationverify
 
 import (

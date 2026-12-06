@@ -1,11 +1,12 @@
 // Package publicationpieces derives integrity evidence for publishing ONE
 // file of a BitTorrent v1 torrent that has no prior SHA-256 of its own.
 //
-// It is an isolated, disabled-by-default slice: nothing in the server, the
-// publication worker, publicationintent or publicationstream constructs
-// anything here. The only composition with publicationstream is the adapter
-// in internal/publicationpiecesstream, which is itself constructed only by
-// tests: nothing links it to a queue, Drive or the server. Bytes reach the
+// It is disabled by default: nothing in the server constructs anything here
+// (publicationintent uses only its error sentinels; publicationbridge also
+// calls CheckRawBounds and reads MaxMetainfoBytes). The only composition
+// with publicationstream is the adapter in internal/publicationpiecesstream,
+// constructed only by internal/publicationbridge — itself not constructed by
+// the server — and by tests. Bytes reach the
 // reader only through the PieceSource interface: in-memory in this package's
 // tests, and — through that adapter — whole pieces of a loopback torrent over
 // publicationstream's bounded cache in the adapter's tests.

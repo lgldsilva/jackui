@@ -1,6 +1,14 @@
-// Package publicationintent persists staged publication metadata and leases in
-// an isolated PostgreSQL schema. It performs no provider I/O and never deletes
-// or mutates staged source files.
+// Package publicationintent persists publication intents, their leases and the
+// observed-digest and verification journals (tables of the shared schema,
+// among migrations 0012-0024, applied by appdb.Migrate when a primary boots),
+// and its Executor runs one intent's provider effects (upload, readback) under
+// the intent lease and the node lease; those effects end at the intent
+// lease's LOCAL deadline (start of the last confirmed renewal + TTL). It never
+// deletes or mutates staged source files.
+//
+// EXPERIMENTAL and not wired: nothing in cmd/ constructs a Store or an
+// Executor; publicationworker.Run is the Executor's only caller and is itself
+// uncalled.
 package publicationintent
 
 import (
@@ -101,8 +109,8 @@ type Intent struct {
 	// publication_intent_origins before any I/O. NIL for manifest intents AND
 	// for intents returned by Claim/leasedUpdate even in pieces mode — only
 	// Get and Create hydrate it; the pieces executor captures Origin once
-	// (from Get) and restores it on return. Slice 3/3 must hydrate Origin
-	// under lease.
+	// (from Get) and restores it on return; Origin is immutable (0016,
+	// guarded by 0021), so it is not hydrated under lease.
 	Origin       *OriginIdentity
 	State        State
 	Revision     int64
