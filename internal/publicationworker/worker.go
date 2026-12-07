@@ -21,10 +21,16 @@
 // the listing meanwhile so it never hides newer intents; a pass that
 // finishes nothing waits Poll.
 //
-// What it does NOT prove: anything the Executor does (each operation is
-// fenced in the database on the node lease, which is what keeps a stale
-// worker's writes out — stopping early only saves effort); Run against the
-// real nodelease and publicationintent stores end to end; how promptly it
+// End to end (real PostgreSQL, the real nodelease and publicationintent
+// stores and Executor; an in-memory provider and a file stager): every
+// intent of the node is published and verified exactly once, another node's
+// is untouched, and a takeover mid-upload stops the worker with ErrNodeLost
+// while the new holder's worker finishes the intent with a single object.
+//
+// What it does NOT prove: anything the Executor does beyond that (each
+// operation is fenced in the database on the node lease, which is what keeps
+// a stale worker's writes out — stopping early only saves effort); a real
+// provider, stager or the streaming/observed paths; how promptly it
 // stops beyond the Executor's own honouring of its context (Run waits for
 // the Execute in flight, with no time limit of its own, and Execute's
 // cleanup may add a few seconds); a local clock that runs at the database's
