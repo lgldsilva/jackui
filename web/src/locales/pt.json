@@ -1213,7 +1213,14 @@
         "ai": "IA"
       }
     },
-    "audioTrackTranscodeHint": "— clicar transcoda via FFmpeg, perde seek"
+    "audioTrackTranscodeHint": "— clicar transcoda via FFmpeg, perde seek",
+    "open": {
+      "title": "Abrir player",
+      "here": "Abrir aqui",
+      "newTab": "Abrir em nova aba",
+      "copyLink": "Copiar link",
+      "copied": "Link copiado"
+    }
   },
   "reclassify": {
     "title_folder": "Reclassificar pasta via IA",

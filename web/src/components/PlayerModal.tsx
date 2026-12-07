@@ -42,6 +42,7 @@ import { useFullscreen } from './player/useFullscreen'
 import { useFavorites } from './player/useFavorites'
 import { usePlayerTransport } from './player/usePlayerTransport'
 import { usePlaybackProgress } from './player/usePlaybackProgress'
+import { popOutToNewTab } from './player/popOut'
 
 export type { PlaylistMeta } from './player/playerTypes'
 
@@ -433,7 +434,8 @@ export default function PlayerModal({
             </div>
           </div>
         )}
-        {renderPlayerHeader({ minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo: () => setShowInfo(true), headerRef, fullViewport, onHome, t })}
+        {renderPlayerHeader({ minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo: () => setShowInfo(true), headerRef, fullViewport, onHome, t,
+          onOpenNewTab: () => popOutToNewTab({ hash: info?.infoHash || result.infoHash, result, fileIndex: selectedFile, media: (audioMode ? audioRef.current : null) ?? videoRef.current }) })}
         {!minimized && showInfo && info && renderTorrentInfoModal({
           info, result, isTranscoded, encoderLabel,
           onClose: () => setShowInfo(false),

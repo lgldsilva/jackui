@@ -15,6 +15,16 @@ describe('playHref', () => {
   it('works with a local pseudo-hash', () => {
     expect(playHref('local-Zm9v')).toBe('/?play=local-Zm9v')
   })
+  it('carries magnet (with trackers), name and kind as m/n/k', () => {
+    const magnet = 'magnet:?xt=urn:btih:abc&tr=udp://t.example:80'
+    const p = new URLSearchParams(playHref('abc', undefined, undefined, { magnet, name: 'Show S01', kind: 'video' }).slice(2))
+    expect(p.get('m')).toBe(magnet)
+    expect(p.get('n')).toBe('Show S01')
+    expect(p.get('k')).toBe('video')
+  })
+  it('omits a bare magnet and a name equal to the hash', () => {
+    expect(playHref('abc', undefined, undefined, { magnet: 'magnet:?xt=urn:btih:abc', name: 'abc' })).toBe('/?play=abc')
+  })
 })
 
 describe('searchHref', () => {
