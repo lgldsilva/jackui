@@ -325,7 +325,7 @@ func (e *Executor) Execute(ctx context.Context, principalID int64, intentID, wor
 	expected := publicationverify.Expectation{AccountID: in.TargetAccountID, ObjectID: in.Remote.ObjectID, Version: in.Remote.Version, Size: in.ContentSize, SHA256: in.ContentDigest}
 	verified, err := publicationverify.Verify(keeper.fenced(), verifier, expected)
 	if err != nil {
-		return in, keeper.cause(err)
+		return e.failReadback(keeper, in, err)
 	}
 	if verified.AccountID != in.TargetAccountID || verified.ObjectID != in.Remote.ObjectID || verified.Version != in.Remote.Version || verified.Size != in.ContentSize {
 		return in, ErrVerificationBlocked
@@ -429,9 +429,10 @@ func providerOperationKey(in Intent) string { return "publication-intent:" + in.
 // that conflicts with the upload journal (ErrConflict — identity row gone or
 // naming another object), a readback that fails (e.g. ErrDigestMismatch, or
 // a metadata failure when the Drive head advanced past the journaled
-// revision) or a verdict that differs from the expectation all fail closed —
-// the intent stays remote_created and is never re-derived from a live
-// observation alone.
+// revision) or a verdict that differs from the expectation all fail closed:
+// the intent is never verified nor re-derived from a live observation alone.
+// It stays remote_created, except for a digest mismatch at the exact pinned
+// revision, which is terminal (failReadback).
 func (e *Executor) executeObserved(k *leaseKeeper, principalID int64, in Intent) (Intent, error) {
 	// The admitted origin is immutable: capture it ONCE (Claimed intents do
 	// not carry it — only Get reconstructs it — and every commit below
@@ -596,7 +597,7 @@ func (e *Executor) executeObserved(k *leaseKeeper, principalID int64, in Intent)
 	verifier := authorizedVerifier{principalID: principalID, intent: in, authorizer: e.Authorizer, provider: e.Provider}
 	verified, err := publicationverify.Verify(k.fenced(), verifier, expected)
 	if err != nil {
-		return in, k.cause(err)
+		return e.failReadback(k, in, err)
 	}
 	if verified.AccountID != expected.AccountID || verified.ObjectID != expected.ObjectID || verified.Version != expected.Version || verified.Size != expected.Size {
 		return in, ErrVerificationBlocked
@@ -964,6 +965,29 @@ func (k *leaseKeeper) stop() (Lease, error) {
 	k.mu.Unlock()
 	k.cancel()
 	return k.current()
+}
+
+// readbackMismatchReason is the stored failure of an intent whose exact
+// pinned revision holds other bytes than the evidence: fixed text, so the
+// journal never carries what the provider served.
+const readbackMismatchReason = "readback of the pinned revision does not match the expected content"
+
+// failReadback classifies a failed readback. Bytes that hash to another
+// digest at the exact pinned revision are terminal: that revision is
+// immutable, so every retry would download the whole object to disagree
+// again. The intent fails with a fixed reason; its remote identity stays
+// journaled for reconciliation and nothing is deleted. Anything else (a
+// metadata or version disagreement, a transport error, a lost lease) leaves
+// the intent remote_created and resumable.
+func (e *Executor) failReadback(k *leaseKeeper, in Intent, err error) (Intent, error) {
+	if k.err() != nil || !errors.Is(err, publicationverify.ErrDigestMismatch) {
+		return in, k.cause(err)
+	}
+	failed, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, readbackMismatchReason) })
+	if failErr != nil {
+		return in, fmt.Errorf("%w (failed to persist terminal state: %w)", err, failErr)
+	}
+	return failed, err
 }
 
 // checkNode refuses, before any provider call, an executor without a

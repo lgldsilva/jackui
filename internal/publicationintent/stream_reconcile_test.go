@@ -216,17 +216,19 @@ func TestExecutorStreamReconciledCompletionWithForeignBytesIsNeverPublished(t *t
 	if err == nil || !errors.Is(err, publicationverify.ErrDigestMismatch) {
 		t.Fatalf("Execute err=%v, want the exact readback digest mismatch", err)
 	}
-	// Journaled for reconciliation, neither failed nor verified.
-	if in.State != RemoteCreated || in.Failure != "" || in.Verification != nil || in.Remote == nil || in.Remote.Version != "generation-foreign" {
+	// Terminal, never verified, with the remote journaled for reconciliation:
+	// the pinned revision is immutable, so a retry could only disagree again.
+	if in.State != Failed || in.Failure != readbackMismatchReason || in.Verification != nil || in.Remote == nil || in.Remote.Version != "generation-foreign" {
 		t.Fatalf("state=%s failure=%q remote=%+v verification=%+v", in.State, in.Failure, in.Remote, in.Verification)
 	}
-	// The next attempt reports the same disagreement and sends nothing.
+	_, _, reads := provider.counts()
+	// The next attempt is refused before any provider I/O.
 	again, err := executor.Execute(context.Background(), 0, created.ID, "worker-2")
-	if err == nil || !errors.Is(err, publicationverify.ErrDigestMismatch) || again.State != RemoteCreated || again.Verification != nil {
+	if err == nil || again.State != Failed || again.Verification != nil {
 		t.Fatalf("second Execute: state=%s verification=%+v err=%v", again.State, again.Verification, err)
 	}
-	if uploads, _, _ := provider.counts(); uploads != 0 {
-		t.Fatalf("uploads=%d, want the body never uploaded", uploads)
+	if uploads, _, r := provider.counts(); uploads != 0 || r != reads {
+		t.Fatalf("uploads=%d reads %d→%d, want the body never uploaded nor read again", uploads, reads, r)
 	}
 }
 
@@ -1079,8 +1081,8 @@ func TestExecutorStreamDisagreementWithCanceledCloseIsResumable(t *testing.T) {
 // On the retry the idempotency lookup finds the object the provider holds
 // under the operation key; its identity is journaled for reconciliation, the
 // exact-version readback rejects the bytes with ErrDigestMismatch, the intent
-// is never RemoteVerified and the body is never resent — on this attempt or
-// the next.
+// fails terminally (never RemoteVerified) and the body is never resent nor
+// read again — on this attempt or the next.
 func TestExecutorStreamDivergentBytesWithUncleanCloseResumeRejectsThemOnRetry(t *testing.T) {
 	manifest := []byte("the manifest bytes, which the source did not deliver")
 	foreign := bytes.Repeat([]byte{0xa5}, len(manifest))
@@ -1135,15 +1137,15 @@ func TestExecutorStreamDivergentBytesWithUncleanCloseResumeRejectsThemOnRetry(t 
 			if !errors.Is(err, publicationverify.ErrDigestMismatch) || again.State == RemoteVerified || again.Verification != nil {
 				t.Fatalf("second Execute: state=%s verification=%+v err=%v, want ErrDigestMismatch and never verified", again.State, again.Verification, err)
 			}
-			if again.State != RemoteCreated || again.Remote == nil || again.Remote.Version == "" {
-				t.Fatalf("second Execute: state=%s remote=%+v, want the remote identity journaled for reconciliation", again.State, again.Remote)
+			if again.State != Failed || again.Remote == nil || again.Remote.Version == "" {
+				t.Fatalf("second Execute: state=%s remote=%+v, want failed with the remote identity journaled for reconciliation", again.State, again.Remote)
 			}
 			in, err = store.Get(context.Background(), created.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if in.State != RemoteCreated || in.Remote == nil || in.Verification != nil || in.Failure != "" {
-				t.Fatalf("journal state=%s remote=%+v failure=%q verification=%+v, want remote_created, unverified, not failed", in.State, in.Remote, in.Failure, in.Verification)
+			if in.State != Failed || in.Remote == nil || in.Verification != nil || in.Failure != readbackMismatchReason {
+				t.Fatalf("journal state=%s remote=%+v failure=%q verification=%+v, want failed, unverified, remote kept", in.State, in.Remote, in.Failure, in.Verification)
 			}
 			if uploads, keyLookups, reads := provider.counts(); uploads != 1 || keyLookups != 2 || reads == 0 {
 				t.Fatalf("uploads=%d keyLookups=%d reads=%d, want the lookup hit, the readback and NO resend", uploads, keyLookups, reads)
@@ -1152,13 +1154,14 @@ func TestExecutorStreamDivergentBytesWithUncleanCloseResumeRejectsThemOnRetry(t 
 				t.Fatalf("opens=%d, want the source never reopened", opens)
 			}
 
-			// A third attempt changes nothing: still rejected, still no resend.
+			// A third attempt is refused before any provider I/O.
+			_, _, reads := provider.counts()
 			third, err := executor.Execute(context.Background(), 0, created.ID, "worker-3")
-			if !errors.Is(err, publicationverify.ErrDigestMismatch) || third.State != RemoteCreated || third.Verification != nil {
+			if err == nil || third.State != Failed || third.Verification != nil {
 				t.Fatalf("third Execute: state=%s verification=%+v err=%v", third.State, third.Verification, err)
 			}
-			if uploads, _, _ := provider.counts(); uploads != 1 || stager.opens != 1 {
-				t.Fatalf("uploads=%d opens=%d, want the body never resent", uploads, stager.opens)
+			if uploads, _, r := provider.counts(); uploads != 1 || stager.opens != 1 || r != reads {
+				t.Fatalf("uploads=%d opens=%d reads %d→%d, want the body never resent nor read again", uploads, stager.opens, reads, r)
 			}
 		})
 	}
