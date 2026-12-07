@@ -41,8 +41,10 @@
 // allowed to publish (the Executor's Authorizer re-checks it); or that the
 // Execute errors it logs carry no secrets (they are logged as returned). An
 // intent whose lease another worker of the node keeps winning is skipped
-// without backoff. It never acquires or releases the node lease: its caller
-// owns it.
+// without backoff. Run never acquires or releases the node lease: its caller
+// owns it. Supervise is that caller: it acquires the node (waiting while
+// another instance holds it), builds an Executor per lease, runs the worker,
+// acquires again after a loss and releases the node when it stops.
 package publicationworker
 
 import (
