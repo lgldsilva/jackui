@@ -24,6 +24,7 @@ package publicationintent
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +69,19 @@ func TestPostgresCreateEvidenceModeFailsClosed(t *testing.T) {
 		"torrent short infohash":  func(in Intent) Intent { in.Origin.InfoHash = "aaaa"; return in },
 		"torrent uppercase hash":  func(in Intent) Intent { in.Origin.InfoHash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; return in },
 		"mode wrong case":         func(in Intent) Intent { in.EvidenceMode = "MANIFEST_SHA256"; return in },
+		// Execute refuses a non-SHA-256 pieces intent before the claim, so one
+		// admitted would never be claimed nor failed: refused here instead.
+		"torrent sha1 digest": func(in Intent) Intent {
+			in.DigestAlgorithm, in.ContentDigest = "sha1", strings.Repeat("ab", 20)
+			return in
+		},
+		"torrent md5 digest": func(in Intent) Intent {
+			in.DigestAlgorithm, in.ContentDigest = "md5", strings.Repeat("ab", 16)
+			return in
+		},
+		// The bytes published are the origin's: a declared size that differs
+		// could never pass the size check of the readback.
+		"torrent size differs from origin": func(in Intent) Intent { in.ContentSize = in.Origin.Length + 1; return in },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

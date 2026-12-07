@@ -682,7 +682,16 @@ func validInitial(i Intent) bool {
 		// The observed-digest journal (0015) floors the pass owner at > 0;
 		// refusing owner 0 in the pieces mode at admission is more honest
 		// than failing later, mid-publish, at the journal.
-		(mode != EvidenceTorrentV1Pieces || i.OwnerID > 0)
+		(mode != EvidenceTorrentV1Pieces || validPiecesInitial(i))
+}
+
+// validPiecesInitial is the pieces-mode admission floor beyond the origin
+// itself. Execute refuses a non-SHA-256 intent before the claim and the
+// published bytes are exactly the origin's, so an intent failing either rule
+// could never be claimed (nor failed) or never pass the readback's size
+// check: admitting it would leave the worker retrying it forever.
+func validPiecesInitial(i Intent) bool {
+	return i.OwnerID > 0 && strings.ToLower(i.DigestAlgorithm) == "sha256" && i.Origin != nil && i.ContentSize == i.Origin.Length
 }
 
 // scanOrigin reconstructs one persisted OriginIdentity. A row that no longer
