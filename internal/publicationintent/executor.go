@@ -419,7 +419,9 @@ func providerOperationKey(in Intent) string { return "publication-intent:" + in.
 //
 // Failure semantics mirror the streaming path: an authorization refusal,
 // cancellation, deadline, transport or source failure leaves the intent
-// resumable with no evidence; a proven origin mismatch is terminal; a
+// resumable with no evidence; a proven origin mismatch is terminal — on the
+// upload AND on the attempt-0 re-observation pass of a remote_created intent
+// (failReobservation; the remote identity stays journaled); a
 // provider success whose pass is not complete (ErrIncompleteStream) is
 // terminal after the remote identity is journaled for reconciliation; and a
 // reconciled completion (the provider read nothing) is accepted only with a
@@ -565,10 +567,11 @@ func (e *Executor) executeObserved(k *leaseKeeper, principalID int64, in Intent)
 			// No pass in this call: the identity came from a reconciliation or a
 			// recovery, or a previous worker crashed between the identity commit
 			// and the journal commit. Re-read the source in full — the digest of
-			// that fresh pass (attempt 0) is the evidence.
+			// that fresh pass (attempt 0) is the evidence. A proven mismatch
+			// here is terminal (failReobservation), as on the upload path.
 			p, observeErr := ObservePass(k.fenced(), e.ObservedStager, req, guard)
 			if observeErr != nil {
-				return in, k.cause(observeErr)
+				return in, e.failReobservation(k, observeErr)
 			}
 			pass = p
 		}
@@ -990,6 +993,23 @@ func terminalSourceReason(err error) string {
 		return sourceMismatchReason
 	}
 	return incompleteStreamReason
+}
+
+// failReobservation classifies a failed re-observation pass of a
+// remote_created intent. A PROVEN source mismatch is terminal, exactly as on
+// the upload path: the intent fails with the fixed reason and its remote
+// identity stays journaled for reconciliation (nothing is deleted). A lost
+// lease, a refusal, a cancellation or a deadline — even reported next to the
+// mismatch — and every other failure stay resumable.
+func (e *Executor) failReobservation(k *leaseKeeper, err error) error {
+	if k.err() != nil || !errors.Is(err, ErrSourceMismatch) || errors.Is(err, ErrUnauthorized) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return k.cause(err)
+	}
+	if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, sourceMismatchReason) }); failErr != nil {
+		return fmt.Errorf("%w (failed to persist terminal state: %w)", err, failErr)
+	}
+	return err
 }
 
 // NodeLease is the node lease the executor claims and fences with (the zero
