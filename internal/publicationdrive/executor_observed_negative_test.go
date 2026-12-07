@@ -4,9 +4,10 @@ package publicationdrive
 // the store-level tests prove RecordObservedVerification's own guards, but
 // only these prove that the EXECUTOR lets the provider readback decide
 // whether the intent closes. Each one runs the whole cycle (upload → journal
-// → readback) and asserts the intent stays at remote_created with no
-// verification recorded, the journaled evidence intact, and no write beyond
-// the original upload.
+// → readback) and asserts the intent never closes: no verification
+// recorded, the journaled evidence intact, and no write beyond the original
+// upload. It stays remote_created, except after a digest mismatch at the
+// pinned revision, which fails it terminally.
 
 import (
 	"bytes"
@@ -76,13 +77,19 @@ func newPiecesE2E(t *testing.T, content []byte, id string) piecesE2E {
 // the adapter's own pin PATCH).
 func (e piecesE2E) assertHeldAtRemoteCreated(t *testing.T, content []byte) {
 	t.Helper()
+	e.assertNotClosed(t, content, publicationintent.RemoteCreated)
+}
+
+// assertNotClosed is assertHeldAtRemoteCreated for any unverified state.
+func (e piecesE2E) assertNotClosed(t *testing.T, content []byte, want publicationintent.State) {
+	t.Helper()
 	ctx := context.Background()
 	in, err := e.intents.Get(ctx, e.created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if in.State != publicationintent.RemoteCreated || in.Verification != nil {
-		t.Fatalf("state=%s verification=%+v, want remote_created with nothing verified", in.State, in.Verification)
+	if in.State != want || in.Verification != nil || in.Remote == nil {
+		t.Fatalf("state=%s verification=%+v remote=%+v, want %s with nothing verified and the remote kept", in.State, in.Verification, in.Remote, want)
 	}
 	rows, err := e.journal.ForIntent(ctx, e.created.ID)
 	if err != nil {
@@ -101,9 +108,10 @@ func (e piecesE2E) assertHeldAtRemoteCreated(t *testing.T, content []byte) {
 
 // The pinned revision Drive serves back does not hash to the journaled
 // digest (same size, one byte flipped). The executor must refuse to close:
-// the readback verdict, not the journal, decides WHETHER the intent closes,
-// and a resume must not close it either.
-func TestExecutorPiecesCycleTamperedReadbackStaysRemoteCreated(t *testing.T) {
+// the readback verdict, not the journal, decides WHETHER the intent closes.
+// The revision is immutable, so the intent fails terminally and a resume
+// neither closes it nor reads the revision again.
+func TestExecutorPiecesCycleTamperedReadbackFailsWithoutClosing(t *testing.T) {
 	content := bytes.Repeat([]byte("tampered readback must not close, "), 64)
 	e := newPiecesE2E(t, content, "intent-drive-tampered-readback")
 	tampered := append([]byte(nil), content...)
@@ -116,7 +124,7 @@ func TestExecutorPiecesCycleTamperedReadbackStaysRemoteCreated(t *testing.T) {
 	if !errors.Is(err, publicationverify.ErrDigestMismatch) {
 		t.Fatalf("Execute err=%v, want ErrDigestMismatch from the exact-revision readback", err)
 	}
-	e.assertHeldAtRemoteCreated(t, content)
+	e.assertNotClosed(t, content, publicationintent.Failed)
 	e.fake.mu.Lock()
 	media := e.fake.mediaGETs
 	e.fake.mu.Unlock()
@@ -124,16 +132,15 @@ func TestExecutorPiecesCycleTamperedReadbackStaysRemoteCreated(t *testing.T) {
 		t.Fatalf("mediaGETs=%d, want the one full read that produced the mismatch", media)
 	}
 
-	_, err = e.executor.Execute(context.Background(), e.created.OwnerID, e.created.ID, "worker-tampered-resume")
-	if !errors.Is(err, publicationverify.ErrDigestMismatch) {
-		t.Fatalf("resume err=%v, want the same ErrDigestMismatch (no close on retry)", err)
+	if _, err = e.executor.Execute(context.Background(), e.created.OwnerID, e.created.ID, "worker-tampered-resume"); err == nil {
+		t.Fatal("resume of a failed intent succeeded")
 	}
-	e.assertHeldAtRemoteCreated(t, content)
+	e.assertNotClosed(t, content, publicationintent.Failed)
 	e.fake.mu.Lock()
 	media = e.fake.mediaGETs
 	e.fake.mu.Unlock()
-	if media != 2 {
-		t.Fatalf("mediaGETs=%d after resume, want the resume to re-read the revision once (2 total)", media)
+	if media != 1 {
+		t.Fatalf("mediaGETs=%d after resume, want the revision never read again", media)
 	}
 }
 
