@@ -128,7 +128,7 @@ func provenReadbackShape(readback publicationverify.Result) bool {
 // lockObservedVerifiable locks the intent row, CAS-checks the lease and
 // requires a pieces intent at remote_created with a pinned remote version.
 func lockObservedVerifiable(ctx context.Context, tx *sql.Tx, lease Lease) (Intent, error) {
-	in, err := scanIntent(tx.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1 FOR UPDATE`, lease.IntentID))
+	in, err := scanIntent(tx.QueryRowContext(ctx, qIntentByIDForUpdate, lease.IntentID))
 	if err != nil {
 		return Intent{}, err
 	}
@@ -227,7 +227,7 @@ func closeObservedVerified(ctx context.Context, tx *sql.Tx, lease Lease, observe
 	} else if n != 1 {
 		return Intent{}, ErrLeaseLost
 	}
-	out, err := scanIntent(tx.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1`, lease.IntentID))
+	out, err := scanIntent(tx.QueryRowContext(ctx, qIntentByID, lease.IntentID))
 	if err != nil {
 		return Intent{}, err
 	}

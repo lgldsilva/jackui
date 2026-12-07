@@ -192,8 +192,7 @@ func (s *ObservedDigestStore) ForIntent(ctx context.Context, intentID string) ([
 	if !s.valid() || ctx == nil || intentID == "" {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+observedDigestColumns+` FROM publication_observed_digests
-	 WHERE intent_id=$1 ORDER BY file_index, attempt`, intentID)
+	rows, err := s.db.QueryContext(ctx, qObservedDigestsByIntent, intentID)
 	if err != nil {
 		return nil, err
 	}
@@ -216,9 +215,7 @@ func (s *ObservedDigestStore) Latest(ctx context.Context, intentID string, origi
 	if !s.valid() || ctx == nil || intentID == "" || !origin.valid() {
 		return JournaledDigest{}, false, ErrInvalid
 	}
-	j, err := scanObservedDigest(s.db.QueryRowContext(ctx, `SELECT `+observedDigestColumns+` FROM publication_observed_digests
-	 WHERE intent_id=$1 AND info_hash=$2 AND file_index=$3 AND file_offset=$4 AND file_length=$5
-	 ORDER BY attempt DESC LIMIT 1`,
+	j, err := scanObservedDigest(s.db.QueryRowContext(ctx, qLatestObservedDigest,
 		intentID, origin.InfoHash, origin.FileIndex, origin.Offset, origin.Length))
 	if errors.Is(err, ErrNotFound) {
 		return JournaledDigest{}, false, nil

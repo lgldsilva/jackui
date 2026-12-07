@@ -23,7 +23,7 @@ type observedRecord struct {
 // pin exactly (account, destination, idempotency key, file id) with
 // revision_id equal to the submitted revision.
 func (r *observedRecord) lockIntent() error {
-	in, err := scanIntent(r.tx.QueryRowContext(r.ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1 FOR UPDATE`, r.lease.IntentID))
+	in, err := scanIntent(r.tx.QueryRowContext(r.ctx, qIntentByIDForUpdate, r.lease.IntentID))
 	if err != nil {
 		return err
 	}
@@ -83,8 +83,7 @@ func (r *observedRecord) insert() (bool, error) {
 
 // matchExisting compares the attempt's existing row with the submission.
 func (r *observedRecord) matchExisting(o OriginIdentity) error {
-	existing, err := scanObservedDigest(r.tx.QueryRowContext(r.ctx, `SELECT `+observedDigestColumns+` FROM publication_observed_digests
-	 WHERE intent_id=$1 AND info_hash=$2 AND file_index=$3 AND attempt=$4`,
+	existing, err := scanObservedDigest(r.tx.QueryRowContext(r.ctx, qObservedDigestByAttempt,
 		r.lease.IntentID, o.InfoHash, o.FileIndex, r.pass.Attempt()))
 	if err != nil {
 		return err
@@ -114,7 +113,7 @@ func (r *observedRecord) advanceLease() (Lease, error) {
 	} else if n != 1 {
 		return Lease{}, ErrLeaseLost
 	}
-	out, err := scanIntent(r.tx.QueryRowContext(r.ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1`, r.lease.IntentID))
+	out, err := scanIntent(r.tx.QueryRowContext(r.ctx, qIntentByID, r.lease.IntentID))
 	if err != nil {
 		return Lease{}, err
 	}

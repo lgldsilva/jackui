@@ -210,12 +210,7 @@ func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 		return Intent{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := `INSERT INTO publication_intents
-	(id,idempotency_key,owner_id,source_node_id,source_path,asset_id,asset_version,destination_id,target_account_id,
-	 content_size,content_digest_algorithm,content_digest,evidence_mode,state,revision)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'staged',1)
-	ON CONFLICT DO NOTHING RETURNING ` + intentColumns
-	out, err := scanIntent(tx.QueryRowContext(ctx, q, in.ID, in.IdempotencyKey, in.OwnerID, in.SourceNodeID, in.SourcePath,
+	out, err := scanIntent(tx.QueryRowContext(ctx, qInsertIntent, in.ID, in.IdempotencyKey, in.OwnerID, in.SourceNodeID, in.SourcePath,
 		in.AssetID, in.AssetVersion, in.DestinationID, in.TargetAccountID, in.ContentSize, strings.ToLower(in.DigestAlgorithm), strings.ToLower(in.ContentDigest), mode))
 	if errors.Is(err, ErrNotFound) {
 		return Intent{}, ErrConflict
@@ -242,7 +237,7 @@ func (s *Store) Get(ctx context.Context, id string) (Intent, error) {
 	if !s.valid() || ctx == nil || id == "" {
 		return Intent{}, ErrInvalid
 	}
-	in, err := scanIntent(s.db.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1`, id))
+	in, err := scanIntent(s.db.QueryRowContext(ctx, qIntentByID, id))
 	if err != nil {
 		return Intent{}, err
 	}
@@ -291,12 +286,7 @@ func (s *Store) Claim(ctx context.Context, id string, node nodelease.Lease, work
 	if source != node.NodeID {
 		return Intent{}, ErrNodeMismatch
 	}
-	q := `UPDATE publication_intents SET lease_owner=$2, lease_expires_at=clock_timestamp()+($3 * interval '1 second'),
-	 lease_node_instance=$5, lease_node_epoch=$6,
-	 fencing_token=fencing_token+1, revision=revision+1, updated_at=clock_timestamp()
-	 WHERE id=$1 AND source_node_id=$4 AND state IN ('staged','publishing','remote_created')
-	 AND (lease_expires_at IS NULL OR lease_expires_at<=clock_timestamp()) RETURNING ` + intentColumns
-	in, err := scanIntent(s.db.QueryRowContext(ctx, q, id, workerID, ttl.Seconds(), node.NodeID, node.InstanceID, node.Epoch))
+	in, err := scanIntent(s.db.QueryRowContext(ctx, qClaimIntent, id, workerID, ttl.Seconds(), node.NodeID, node.InstanceID, node.Epoch))
 	if errors.Is(err, ErrNotFound) {
 		return Intent{}, ErrLeaseUnavailable
 	}
@@ -346,7 +336,7 @@ func (s *Store) StartPublishing(ctx context.Context, lease Lease) (Intent, error
 	if !s.valid() || ctx == nil || !validLease(lease) {
 		return Intent{}, ErrInvalid
 	}
-	return s.leasedUpdate(ctx, lease, `state='publishing'`, nil, func(in Intent) error {
+	return s.leasedUpdate(ctx, lease, qLeasedPublishing, nil, func(in Intent) error {
 		if in.State != Staged {
 			return ErrInvalid
 		}
@@ -368,10 +358,8 @@ func (s *Store) RecordRemoteCreated(ctx context.Context, lease Lease, remote Rem
 	if remote.ChecksumAlgorithm != "" && !validDigest(remote.ChecksumAlgorithm, remote.Checksum) {
 		return Intent{}, ErrInvalid
 	}
-	set := `state='remote_created', remote_account_id=$5, remote_object_id=$6, remote_version=$7,
-	 remote_checksum_algorithm=COALESCE($8,remote_checksum_algorithm), remote_checksum=COALESCE($9,remote_checksum)`
 	args := []any{remote.AccountID, remote.ObjectID, nullable(remote.Version), nullable(strings.ToLower(remote.ChecksumAlgorithm)), nullableDigest(remote.ChecksumAlgorithm, remote.Checksum)}
-	return s.leasedUpdate(ctx, lease, set, args, func(in Intent) error {
+	return s.leasedUpdate(ctx, lease, qLeasedRemoteCreated, args, func(in Intent) error {
 		if remote.AccountID != in.TargetAccountID {
 			return ErrInvalid
 		}
@@ -397,8 +385,7 @@ func (s *Store) RecordVerification(ctx context.Context, lease Lease, evidence Ve
 		return Intent{}, ErrInvalid
 	}
 	args := []any{evidence.Method, strings.ToLower(evidence.Algorithm), strings.ToLower(evidence.Digest)}
-	return s.leasedUpdate(ctx, lease, `state='remote_verified', verification_method=$5, verification_algorithm=$6,
-	 verification_digest=$7, verified_at=now()`, args, func(in Intent) error {
+	return s.leasedUpdate(ctx, lease, qLeasedRemoteVerified, args, func(in Intent) error {
 		if in.EvidenceMode == EvidenceTorrentV1Pieces {
 			// The manifest rule would compare ContentDigest, which in the
 			// observed mode is the METAINFO's digest (an admission artifact),
@@ -424,7 +411,7 @@ func (s *Store) Fail(ctx context.Context, lease Lease, reason string) (Intent, e
 	if !s.valid() || ctx == nil || !validLease(lease) || strings.TrimSpace(reason) == "" {
 		return Intent{}, ErrInvalid
 	}
-	return s.leasedUpdate(ctx, lease, `state='failed', failure=$5`, []any{reason}, func(in Intent) error {
+	return s.leasedUpdate(ctx, lease, qLeasedFailed, []any{reason}, func(in Intent) error {
 		if in.State == RemoteVerified || in.State == Failed {
 			return ErrInvalid
 		}
@@ -457,7 +444,7 @@ func (s *Store) RecordVisibility(ctx context.Context, obs VisibilityObservation)
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	in, err := scanIntent(tx.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1 FOR SHARE`, obs.IntentID))
+	in, err := scanIntent(tx.QueryRowContext(ctx, qIntentByIDForShare, obs.IntentID))
 	if err != nil {
 		return err
 	}
@@ -522,11 +509,12 @@ func (s *Store) Visibilities(ctx context.Context, id string) ([]VisibilityObserv
 	return out, rows.Err()
 }
 
-// leasedUpdate runs a CAS commit under the lease. The expiry check uses
-// clock_timestamp() after the FOR UPDATE row lock has been acquired: the lease
+// leasedUpdate runs a CAS commit under the lease. query is one of the
+// qLeased* constants (leasedUpdateHead + SET clause + leasedUpdateTail). The
+// expiry check uses clock_timestamp() after the FOR UPDATE row lock has been acquired: the lease
 // may have expired while this transaction waited for the lock, and now() would
 // still report the time the wait started.
-func (s *Store) leasedUpdate(ctx context.Context, lease Lease, set string, args []any, validate func(Intent) error) (Intent, error) {
+func (s *Store) leasedUpdate(ctx context.Context, lease Lease, query string, args []any, validate func(Intent) error) (Intent, error) {
 	if ctx == nil || !validLease(lease) {
 		return Intent{}, ErrInvalid
 	}
@@ -535,7 +523,7 @@ func (s *Store) leasedUpdate(ctx context.Context, lease Lease, set string, args 
 		return Intent{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	in, err := scanIntent(tx.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1 FOR UPDATE`, lease.IntentID))
+	in, err := scanIntent(tx.QueryRowContext(ctx, qIntentByIDForUpdate, lease.IntentID))
 	if err != nil {
 		return Intent{}, err
 	}
@@ -545,7 +533,6 @@ func (s *Store) leasedUpdate(ctx context.Context, lease Lease, set string, args 
 	if err := validate(in); err != nil {
 		return Intent{}, err
 	}
-	query := `UPDATE publication_intents SET ` + set + `, revision=revision+1, updated_at=now() WHERE id=$1 AND revision=$2 AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at>clock_timestamp()`
 	params := []any{lease.IntentID, lease.Revision, lease.WorkerID, lease.FencingToken}
 	params = append(params, args...)
 	res, err := tx.ExecContext(ctx, query, params...)
@@ -559,7 +546,7 @@ func (s *Store) leasedUpdate(ctx context.Context, lease Lease, set string, args 
 	if n != 1 {
 		return Intent{}, ErrLeaseLost
 	}
-	out, err := scanIntent(tx.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1`, lease.IntentID))
+	out, err := scanIntent(tx.QueryRowContext(ctx, qIntentByID, lease.IntentID))
 	if err != nil {
 		return Intent{}, err
 	}

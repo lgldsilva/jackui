@@ -121,8 +121,7 @@ func (s *Store) Enqueue(ctx context.Context, j Job) (Job, error) {
 		j.FileIndex < -2 || (j.State != "" && j.State != Queued) || j.ClaimInstance != "" || j.ClaimEpoch != 0 || j.FencingToken != 0 {
 		return Job{}, ErrInvalid
 	}
-	out, err := scanJob(s.db.QueryRowContext(ctx, `INSERT INTO node_downloads (node_id, user_id, info_hash, file_index, state)
-	 VALUES ($1, $2, $3, $4, 'queued') RETURNING `+jobColumns, j.NodeID, j.UserID, j.InfoHash, j.FileIndex))
+	out, err := scanJob(s.db.QueryRowContext(ctx, qEnqueueJob, j.NodeID, j.UserID, j.InfoHash, j.FileIndex))
 	if sqlState(err) == uniqueSQLState {
 		return Job{}, ErrConflict
 	}
@@ -137,12 +136,7 @@ func (s *Store) ClaimNext(ctx context.Context, l nodelease.Lease) (Job, error) {
 	if s == nil || ctx == nil || !l.Valid() {
 		return Job{}, ErrInvalid
 	}
-	j, err := scanJob(s.db.QueryRowContext(ctx, `UPDATE node_downloads
-	 SET state = 'active', claim_instance = $2, claim_epoch = $3, fencing_token = fencing_token + 1, updated_at = clock_timestamp()
-	 WHERE id = (SELECT id FROM node_downloads
-	  WHERE node_id = $1 AND (state = 'queued' OR (state = 'active' AND claim_epoch < $3))
-	  ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-	 RETURNING `+jobColumns, l.NodeID, l.InstanceID, l.Epoch))
+	j, err := scanJob(s.db.QueryRowContext(ctx, qClaimJob, l.NodeID, l.InstanceID, l.Epoch))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, s.noJobOrLost(ctx, l)
 	}
@@ -170,9 +164,7 @@ func (s *Store) SetState(ctx context.Context, l nodelease.Lease, id int64, to St
 	if s == nil || ctx == nil || !l.Valid() || id <= 0 || (to != Completed && to != Failed && to != Cancelled) {
 		return Job{}, ErrInvalid
 	}
-	j, err := scanJob(s.db.QueryRowContext(ctx, `UPDATE node_downloads SET state = $5, updated_at = clock_timestamp()
-	 WHERE id = $1 AND node_id = $2 AND claim_instance = $3 AND claim_epoch = $4 AND state = 'active'
-	 RETURNING `+jobColumns, id, l.NodeID, l.InstanceID, l.Epoch, string(to)))
+	j, err := scanJob(s.db.QueryRowContext(ctx, qTransitionJob, id, l.NodeID, l.InstanceID, l.Epoch, string(to)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, s.whyNotHeld(ctx, l, id)
 	}
@@ -184,7 +176,7 @@ func (s *Store) SetState(ctx context.Context, l nodelease.Lease, id int64, to St
 // the caller's node claimed, ErrLeaseLost; anything else (another node, not
 // claimed yet, an older claim), ErrNotHeld.
 func (s *Store) whyNotHeld(ctx context.Context, l nodelease.Lease, id int64) error {
-	j, err := scanJob(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM node_downloads WHERE id = $1`, id))
+	j, err := scanJob(s.db.QueryRowContext(ctx, qJobByID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoJob
 	}
@@ -208,7 +200,7 @@ func (s *Store) ForNode(ctx context.Context, nodeID string) ([]Job, error) {
 	if s == nil || ctx == nil || !nodelease.ValidNodeID(nodeID) {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+jobColumns+` FROM node_downloads WHERE node_id = $1 ORDER BY created_at, id`, nodeID)
+	rows, err := s.db.QueryContext(ctx, qJobsByNode, nodeID)
 	if err != nil {
 		return nil, err
 	}

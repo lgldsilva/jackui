@@ -111,14 +111,7 @@ func (s *Store) Acquire(ctx context.Context, nodeID string, ttl time.Duration) (
 	if err != nil {
 		return Lease{}, err
 	}
-	l, err := scanLease(s.db.QueryRowContext(ctx, `INSERT INTO node_instances
-	 (node_id, instance_id, epoch, lease_expires_at, acquired_at, renewed_at)
-	 VALUES ($1, $2, 1, clock_timestamp() + ($3 * interval '1 second'), clock_timestamp(), clock_timestamp())
-	 ON CONFLICT (node_id) DO UPDATE SET instance_id = EXCLUDED.instance_id, epoch = node_instances.epoch + 1,
-	  lease_expires_at = clock_timestamp() + ($3 * interval '1 second'),
-	  acquired_at = clock_timestamp(), renewed_at = clock_timestamp()
-	 WHERE node_instances.lease_expires_at <= clock_timestamp()
-	 RETURNING `+leaseColumns, nodeID, instanceID, ttl.Seconds()))
+	l, err := scanLease(s.db.QueryRowContext(ctx, qAcquireLease, nodeID, instanceID, ttl.Seconds()))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Lease{}, ErrNodeBusy
 	}
@@ -146,9 +139,7 @@ func (s *Store) Renew(ctx context.Context, l Lease, ttl time.Duration) (Lease, e
 	var out Lease
 	err := s.withLiveRow(ctx, l, func(tx *sql.Tx) error {
 		var err error
-		out, err = scanLease(tx.QueryRowContext(ctx, `UPDATE node_instances
-		 SET lease_expires_at = clock_timestamp() + ($2 * interval '1 second'), renewed_at = clock_timestamp()
-		 WHERE node_id = $1 RETURNING `+leaseColumns, l.NodeID, ttl.Seconds()))
+		out, err = scanLease(tx.QueryRowContext(ctx, qRenewLease, l.NodeID, ttl.Seconds()))
 		return err
 	})
 	return out, err

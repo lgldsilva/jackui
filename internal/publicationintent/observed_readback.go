@@ -96,7 +96,7 @@ func (s *ObservedDigestStore) ReadbackExpectation(ctx context.Context, intentID 
 	if !found {
 		return publicationverify.Expectation{}, ErrNotFound
 	}
-	in, err := scanIntent(s.db.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1`, intentID))
+	in, err := scanIntent(s.db.QueryRowContext(ctx, qIntentByID, intentID))
 	if err != nil {
 		return publicationverify.Expectation{}, err
 	}

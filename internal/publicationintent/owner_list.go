@@ -11,8 +11,7 @@ func (s *Store) ForOwner(ctx context.Context, owner int64, limit int) ([]Intent,
 	if !s.valid() || ctx == nil || limit <= 0 || limit > MaxOwnerList {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+intentColumns+` FROM publication_intents
-	 WHERE owner_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, owner, limit)
+	rows, err := s.db.QueryContext(ctx, qIntentsByOwner, owner, limit)
 	if err != nil {
 		return nil, err
 	}
