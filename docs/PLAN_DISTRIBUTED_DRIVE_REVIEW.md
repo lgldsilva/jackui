@@ -56,7 +56,7 @@ Google quota, revocation, API consistency and later deletion remain possible aft
 
 ## Review audit
 
-- Review 1, `openai-codex/gpt-6.2-sol`: REQUEST_CHANGES; static source inspection, no production tests. Findings incorporated above. Original artifact: `/home/lgldsilva/.pi/agent/sessions/--home-lgldsilva--/subagent-artifacts/fc5bebe3-c7d9-40d6-a254-4dd73a100d79_reviewer_output.md` (local, not a portable project dependency).
+- Review 1, `openai-codex/gpt-6.2-sol`: REQUEST_CHANGES; static source inspection, no production tests. Findings incorporated above.
 
 - Review 2, `openai-codex/gpt-6.2-sol`: REQUEST_CHANGES; static inspection; 10 blocking and 1 minor findings. Amendments recorded above; independent re-review pending.
 
