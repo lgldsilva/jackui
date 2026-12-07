@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -64,7 +65,7 @@ func validID(s string, required bool) bool {
 	if s == "" {
 		return !required
 	}
-	if len(s) > maxIDLen || strings.TrimSpace(s) != s || strings.ContainsAny(s, "/?#%\\") {
+	if len(s) > maxIDLen || !utf8.ValidString(s) || strings.TrimSpace(s) != s || strings.ContainsAny(s, "/?#%\\") {
 		return false
 	}
 	for _, r := range s {

@@ -69,6 +69,7 @@ func TestRegistryRefusesInvalidDestinations(t *testing.T) {
 		"control char":   {AccountID: "a", LogicalID: "l\n", FolderID: "f"},
 		"slash in id":    {AccountID: "a", LogicalID: "l", FolderID: "f/../g"},
 		"query in drive": {AccountID: "a", LogicalID: "l", FolderID: "f", DriveID: "d?x=1"},
+		"invalid utf-8":  {AccountID: "a", LogicalID: "l\xff", FolderID: "f"},
 	} {
 		if err := r.CreateDestination(context.Background(), d); !errors.Is(err, ErrRegistryInvalid) {
 			t.Fatalf("%s: err=%v, want ErrRegistryInvalid", name, err)
