@@ -107,7 +107,10 @@ type Provider struct {
 	BaseURL   string
 	UploadURL string // separate upload host; useful for httptest and enterprise proxies
 	Token     string
-	State     StateStore
+	// Tokens, when set, supplies a fresh access token for every request
+	// (RefreshTokenSource in production) and Token is ignored.
+	Tokens TokenSource
+	State  StateStore
 	// AllowLoopbackHTTP is test-only: it accepts plain http://127.0.0.1|::1
 	// origins so httptest can stand in for the API. Never set it in production:
 	// a misconfigured BaseURL would send the bearer token in cleartext to a
@@ -186,12 +189,21 @@ func boundedTransportOf(tr *http.Transport) (*http.Transport, error) {
 }
 
 func (p *Provider) config() (*http.Client, string, string, error) {
-	if p == nil || strings.TrimSpace(p.Token) == "" || p.State == nil {
+	if p == nil || (strings.TrimSpace(p.Token) == "" && p.Tokens == nil) || p.State == nil {
 		return nil, "", "", ErrUnsupported
 	}
 	c, err := boundedClient(p.Client)
 	if err != nil {
 		return nil, "", "", err
+	}
+	if p.Tokens != nil {
+		// Every request carries the source's current token, overriding the
+		// static Token header the call sites set.
+		base := c.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		c.Transport = &bearerTransport{base: base, src: p.Tokens}
 	}
 	base := strings.TrimRight(p.BaseURL, "/")
 	if base == "" {
