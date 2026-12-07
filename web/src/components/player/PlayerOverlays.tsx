@@ -1,4 +1,4 @@
-import { Loader2, Cpu, ChevronLeft, ChevronRight, Airplay, Play } from 'lucide-react'
+import { Loader2, Cpu, SkipBack, SkipForward, Airplay, Play } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo } from '../../api/client'
 import { formatRate } from '../../lib/format'
@@ -139,33 +139,23 @@ export function MediaNavButtons({ mediaFileIndices, mediaCursor, currentEp, onPr
 }) {
   const { t } = useTranslation()
   if (mediaFileIndices.length <= 1 && !hasPrevMedia && !hasNextMedia) return null
+  // Same footprint as the toolbar icons (ToolbarButton): 40px on touch, 32px on desktop.
+  const btn = 'inline-flex items-center justify-center w-10 h-10 sm:w-8 sm:h-8 flex-shrink-0 rounded-lg text-blue-600 dark:text-blue-300 hover:bg-blue-500/15 transition-colors disabled:opacity-30 disabled:hover:bg-transparent'
   return (
     <>
-      <button
-        onClick={onPrevMedia}
-        disabled={!hasPrevMedia}
-        title={t('player.overlays.prevEpisode')}
-        className="flex items-center gap-1 text-sm sm:text-xs bg-blue-500/20 hover:bg-blue-500/30 text-blue-700 dark:text-blue-300 border border-blue-500/30 px-3 sm:px-2 py-2 sm:py-1.5 min-h-[44px] sm:min-h-0 rounded-lg transition-colors disabled:opacity-30 flex-shrink-0"
-      >
-        <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-        <span className="hidden xs:inline">{t('player.overlays.prevEpShort')}</span>
+      <button onClick={onPrevMedia} disabled={!hasPrevMedia} title={t('player.overlays.prevEpisode')} aria-label={t('player.overlays.prevEpisode')} className={btn}>
+        <SkipBack className="w-4 h-4" />
       </button>
-      <button
-        onClick={onNextMedia}
-        disabled={!hasNextMedia}
-        title={t('player.overlays.nextEpisode')}
-        className="flex items-center gap-1 text-sm sm:text-xs bg-blue-500/20 hover:bg-blue-500/30 text-blue-700 dark:text-blue-300 border border-blue-500/30 px-3 sm:px-2 py-2 sm:py-1.5 min-h-[44px] sm:min-h-0 rounded-lg transition-colors disabled:opacity-30 flex-shrink-0"
-      >
-        <span className="hidden xs:inline">{t('player.overlays.nextEpShort')}</span>
-        <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+      <button onClick={onNextMedia} disabled={!hasNextMedia} title={t('player.overlays.nextEpisode')} aria-label={t('player.overlays.nextEpisode')} className={btn}>
+        <SkipForward className="w-4 h-4" />
       </button>
       {currentEp && (
-        <span className="text-xs text-blue-700 dark:text-blue-300 px-2 py-1 bg-blue-500/10 rounded border border-blue-500/20 font-mono flex-shrink-0">
+        <span className="hidden sm:inline text-[11px] text-blue-700 dark:text-blue-300 px-1.5 py-0.5 bg-blue-500/10 rounded border border-blue-500/20 font-mono flex-shrink-0">
           {currentEp}
         </span>
       )}
       {mediaFileIndices.length > 1 && (
-        <span className="text-xs text-text-muted flex-shrink-0">
+        <span className="hidden sm:inline text-[11px] text-text-muted tabular-nums flex-shrink-0 px-1">
           {mediaCursor + 1}/{mediaFileIndices.length}
         </span>
       )}

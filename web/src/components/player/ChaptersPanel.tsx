@@ -51,24 +51,26 @@ export function ChapterNavButtons({ chapters, currentTime, onSeek }: {
 }) {
   const { t } = useTranslation()
   const { prevSec, nextSec } = chapterSeekTargets(chapters, currentTime)
-  const btn = 'flex items-center text-sm sm:text-xs bg-surface-tertiary hover:bg-surface-secondary text-text-secondary hover:text-text-primary border border-default px-2 py-2 sm:py-1.5 min-h-[44px] sm:min-h-0 rounded-lg transition-colors disabled:opacity-30 flex-shrink-0'
+  const btn = 'inline-flex items-center justify-center w-10 h-10 sm:w-8 sm:h-8 flex-shrink-0 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-tertiary transition-colors disabled:opacity-30 disabled:hover:bg-transparent'
   return (
     <>
       <button
         onClick={() => { if (prevSec !== null) onSeek(prevSec) }}
         disabled={prevSec === null}
         title={t('player.chapters.prev')}
+        aria-label={t('player.chapters.prev')}
         className={btn}
       >
-        <ChevronsLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+        <ChevronsLeft className="w-4 h-4" />
       </button>
       <button
         onClick={() => { if (nextSec !== null) onSeek(nextSec) }}
         disabled={nextSec === null}
         title={t('player.chapters.next')}
+        aria-label={t('player.chapters.next')}
         className={btn}
       >
-        <ChevronsRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+        <ChevronsRight className="w-4 h-4" />
       </button>
     </>
   )

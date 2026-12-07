@@ -5,6 +5,7 @@ import { StreamFavorite, FavoriteFolder, DownloadEntry } from '../../api/client'
 import Thumbnail from '../Thumbnail'
 import SeedBadge from '../SeedBadge'
 import { newTabProps, playHref } from '../../lib/cardNav'
+import { PlayLink } from '../PlayLink'
 import { formatDate } from '../../lib/format'
 
 type FavoriteCardProps = {
@@ -119,19 +120,28 @@ export default function FavoriteCard(p: FavoriteCardProps) {
       </div>
 
       <div className="flex gap-1.5 mt-auto pt-2 border-t border-default">
-        <button
-          onClick={e => { e.stopPropagation(); p.onPlay() }}
-          disabled={!fav.magnet}
-          title={fav.magnet ? t('favorites.playTooltip') : t('favorites.magnetNotSaved')}
-          className={`flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg flex-1 justify-center transition-colors ${
-            fav.magnet
-              ? 'bg-green-500/20 hover:bg-green-500/30 text-green-700 dark:text-green-300 border border-green-500/30'
-              : 'bg-surface-tertiary/30 text-text-muted cursor-not-allowed'
-          }`}
-        >
-          <Play className="w-3.5 h-3.5" />
-          {t('favorites.play')}
-        </button>
+        {fav.magnet ? (
+          <PlayLink
+            href={playHref(fav.infoHash, undefined, undefined, { magnet: fav.magnet, name: fav.name })}
+            onPlay={() => p.onPlay()}
+            stopPropagation
+            chooserTitle={fav.name}
+            title={t('favorites.playTooltip')}
+            className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg flex-1 justify-center transition-colors bg-green-500/20 hover:bg-green-500/30 text-green-700 dark:text-green-300 border border-green-500/30"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {t('favorites.play')}
+          </PlayLink>
+        ) : (
+          <button
+            disabled
+            title={t('favorites.magnetNotSaved')}
+            className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg flex-1 justify-center transition-colors bg-surface-tertiary/30 text-text-muted cursor-not-allowed"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {t('favorites.play')}
+          </button>
+        )}
         {/* Download — opens the unified modal (destination + file/tree
             selection), same as search/history. */}
         <button
