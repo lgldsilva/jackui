@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { PlayLink } from './PlayLink'
 
+const toast = vi.hoisted(() => ({ notify: vi.fn() }))
+vi.mock('./Toast', () => ({ notify: toast.notify }))
+
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
 const HREF = '/?play=abc'
@@ -71,5 +74,31 @@ describe('PlayLink', () => {
     fireEvent.contextMenu(link)
     expect(handlers.onTouchStart).toHaveBeenCalled()
     expect(onContextMenu).toHaveBeenCalled()
+  })
+
+  it('chooser: "copy link" copies the absolute deep-link and confirms', async () => {
+    vi.useFakeTimers()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const { onPlay, link } = setup({ chooserTitle: 'Copy me' })
+    fireEvent.touchStart(link, { touches: [{ clientX: 5, clientY: 5 }] })
+    act(() => { vi.advanceTimersByTime(600) })
+    fireEvent.touchEnd(link)
+    vi.useRealTimers()
+    fireEvent.click(screen.getByText(/copy link|copiar link/i))
+    await act(async () => { await Promise.resolve() })
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}${HREF}`)
+    expect(toast.notify).toHaveBeenCalledWith(expect.any(String), 'success')
+    expect(onPlay).not.toHaveBeenCalled()
+  })
+
+  it('chooser: "open here" plays in-app', () => {
+    vi.useFakeTimers()
+    const { onPlay, link } = setup()
+    fireEvent.touchStart(link, { touches: [{ clientX: 5, clientY: 5 }] })
+    act(() => { vi.advanceTimersByTime(600) })
+    fireEvent.touchEnd(link)
+    fireEvent.click(screen.getByText(/open here|abrir aqui/i))
+    expect(onPlay).toHaveBeenCalledOnce()
   })
 })

@@ -149,6 +149,10 @@ export function resolveDeepLinkPlay(
   ]).then(([visible, revealed]) => {
     if (shouldBlockHiddenDeepLink(hash, visible, revealed)) return
     playResolvedFromLibrary(visible, hash, fIdx, initialSeek, play, hint)
+  }).catch(() => {
+    // Both lists already default to [] on failure, so this only catches a throw
+    // in the gate/play callback — fail closed (don't auto-play) rather than
+    // leave an unhandled rejection.
   })
 }
 

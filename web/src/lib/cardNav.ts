@@ -40,7 +40,7 @@ export function playHref(hash: string, fileIdx?: number, seekSec?: number, hint?
   if (fileIdx !== undefined && fileIdx >= 0) p.set('f', String(fileIdx))
   if (seekSec && seekSec > 0) p.set('t', String(Math.floor(seekSec)))
   // A bare `magnet:?xt=urn:btih:<hash>` adds nothing the hash doesn't already say.
-  if (hint?.magnet && hint.magnet.includes('&')) p.set('m', hint.magnet)
+  if (hint?.magnet?.includes('&')) p.set('m', hint.magnet)
   if (hint?.name && hint.name !== hash) p.set('n', hint.name)
   if (hint?.kind) p.set('k', hint.kind)
   return `/?${p.toString()}`
