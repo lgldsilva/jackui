@@ -92,8 +92,10 @@ has() {
 	grep -q "${mode}" -- "${pattern}" "${WORKFLOW}"
 }
 
-has -E '^  pull_request_target:' ||
-	fail 'workflow must run on pull_request_target (base-branch code only)'
+has -E '^  pull_request:' ||
+	fail 'workflow must run on pull_request (pull_request_target is blocked on public repos)'
+has -F 'ref: ${{ github.event.pull_request.base.sha }}' ||
+	fail 'workflow must pin checkout to the PR base commit (base-branch policy only)'
 has -E '^permissions: \{\}$' ||
 	fail 'workflow-level permissions must be empty'
 # shellcheck disable=SC2016 # Literal GitHub expressions, not shell expansions.
