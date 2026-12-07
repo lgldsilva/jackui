@@ -24,6 +24,7 @@ func applyEnvOverrides(cfg *Config) {
 	applyAIEnv(cfg)
 	applyDownloadsQueueEnv(cfg)
 	applyNodeEnv(cfg)
+	applyPublicationEnv(cfg)
 
 	applyEnvPositiveInt(&cfg.External.MaxUploadMB, "JACKUI_MAX_UPLOAD_MB")
 	applyEnvPositiveInt(&cfg.External.LocalReadaheadMB, "JACKUI_LOCAL_READAHEAD_MB")

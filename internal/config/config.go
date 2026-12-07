@@ -43,6 +43,10 @@ type Config struct {
 	// keep a node on edge after the operator drops JACKUI_NODE_ROLE.
 	Node NodeConfig `yaml:"-"`
 
+	// Publication is the experimental Drive publication pipeline. Env-only and
+	// off by default.
+	Publication PublicationConfig `yaml:"-"`
+
 	// persist separates what config.yaml holds from the env-merged values in
 	// this struct; nil for a Config that did not come from Load.
 	persist *persistState
@@ -340,6 +344,9 @@ func Load(path string) (*Config, error) {
 			if err := cfg.Node.Validate(); err != nil {
 				return nil, err
 			}
+			if err := cfg.Publication.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
+				return nil, err
+			}
 			cfg.logWarnings()
 			if saveErr := cfg.Save(path); saveErr != nil {
 				return nil, fmt.Errorf("failed to create default config: %w", saveErr)
@@ -365,6 +372,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.Node.Validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.Publication.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
 		return nil, err
 	}
 	cfg.logWarnings()
