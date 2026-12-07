@@ -117,3 +117,38 @@ func TestRegistryGrantsAndRevokes(t *testing.T) {
 		t.Fatalf("revoke twice: %v", err)
 	}
 }
+
+// A user sees only the enabled destinations they hold a grant for, without
+// the Drive folder they map to.
+func TestRegistryListsTheDestinationsGrantedToAUser(t *testing.T) {
+	r, user := newRegistry(t)
+	ctx := context.Background()
+	for _, d := range []Destination{
+		{AccountID: "acct", LogicalID: "library", FolderID: "f1", Enabled: true},
+		{AccountID: "acct", LogicalID: "archive", FolderID: "f2", Enabled: true},
+		{AccountID: "acct", LogicalID: "off", FolderID: "f3", Enabled: false},
+	} {
+		if err := r.CreateDestination(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alice, bob := user("alice", "user", "active"), user("bob", "user", "active")
+	for _, l := range []string{"library", "off"} {
+		if err := r.Grant(ctx, alice, "acct", l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Grant(ctx, bob, "acct", "archive"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.GrantedTo(ctx, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != (UserDestination{AccountID: "acct", LogicalID: "library"}) {
+		t.Fatalf("alice=%+v, want only acct/library", got)
+	}
+	if got, err := r.GrantedTo(ctx, 0); err != nil || len(got) != 0 {
+		t.Fatalf("user 0: %+v err=%v", got, err)
+	}
+}

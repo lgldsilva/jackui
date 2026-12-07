@@ -201,3 +201,34 @@ func (r *Registry) Revoke(ctx context.Context, userID int64, account, logical st
 	return affected(r.db.ExecContext(ctx, `DELETE FROM publication_drive_grants
 	 WHERE user_id = $1 AND account_id = $2 AND logical_id = $3`, userID, account, logical))
 }
+
+// UserDestination is what a user may publish to: no Drive folder.
+type UserDestination struct {
+	AccountID string `json:"accountId"`
+	LogicalID string `json:"logicalId"`
+}
+
+// GrantedTo lists the enabled destinations userID holds a grant for. It
+// does not check the user's role or status: SQLAuthorizer does, on every
+// publication.
+func (r *Registry) GrantedTo(ctx context.Context, userID int64) ([]UserDestination, error) {
+	out := []UserDestination{}
+	if userID <= 0 {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT g.account_id, g.logical_id FROM publication_drive_grants g
+	 JOIN publication_drive_destinations d ON d.account_id = g.account_id AND d.logical_id = g.logical_id
+	 WHERE g.user_id = $1 AND d.enabled ORDER BY g.account_id, g.logical_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d UserDestination
+		if err := rows.Scan(&d.AccountID, &d.LogicalID); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
