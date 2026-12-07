@@ -7,8 +7,9 @@
 // per-body cache.
 //
 // EXPERIMENTAL and not wired: nothing in the server constructs a Stager, and
-// no configuration turns one on. The Executor that would call it still needs
-// a production Drive provider and destination guard (separate items).
+// no configuration turns one on. The Executor that would call it has a
+// production Drive provider and destination guard (publicationdrive) but no
+// production publicationintent.Authorizer yet.
 //
 // What it proves (tests, real loopback seeder, real PostgreSQL for the
 // journal): a body is opened only for this node, only for a tuple the
