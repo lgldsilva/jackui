@@ -272,31 +272,34 @@ func (p *bparser) topDict(depth int) (*topWalk, error) {
 	p.pos++
 	out := &topWalk{}
 	var last keySpan
-	for {
-		if p.atEnd() {
-			return out, nil
-		}
+	for !p.atEnd() {
 		k, err := p.nextKey(last)
 		if err != nil {
 			return nil, err
 		}
 		last = k
 		out.keyCount++
-		if keyIs(k.b, "info") {
-			if out.info, err = p.infoDict(depth + 1); err != nil {
-				return nil, err
-			}
-		} else {
-			// An EMPTY `piece layers` dictionary carries no v2 data: the
-			// library writes one for every pure v1 torrent it serializes
-			// (the streamer's cached .torrent files). Only a non-empty one
-			// marks a v2/hybrid document.
-			out.pieceLayers = out.pieceLayers || (keyIs(k.b, "piece layers") && !p.emptyDictAhead())
-			if err = p.skip(depth + 1); err != nil {
-				return nil, err
-			}
+		if err := p.topValue(depth, k, out); err != nil {
+			return nil, err
 		}
 	}
+	return out, nil
+}
+
+// topValue reads the value of top-level key k: "info" is reduced to its
+// facts, everything else is skipped.
+func (p *bparser) topValue(depth int, k keySpan, out *topWalk) error {
+	if keyIs(k.b, "info") {
+		info, err := p.infoDict(depth + 1)
+		out.info = info
+		return err
+	}
+	// An EMPTY `piece layers` dictionary carries no v2 data: the
+	// library writes one for every pure v1 torrent it serializes
+	// (the streamer's cached .torrent files). Only a non-empty one
+	// marks a v2/hybrid document.
+	out.pieceLayers = out.pieceLayers || (keyIs(k.b, "piece layers") && !p.emptyDictAhead())
+	return p.skip(depth + 1)
 }
 
 // skip validates one value structurally (same rules as the kept values)
@@ -316,33 +319,41 @@ func (p *bparser) skip(depth int) error {
 		return err
 	case c == 'l':
 		p.pos++
-		for {
-			if p.atEnd() {
-				return nil
-			}
-			if err := p.skip(depth + 1); err != nil {
-				return err
-			}
-		}
+		return p.skipListItems(depth)
 	case c == 'd':
 		p.pos++
-		var last keySpan
-		for {
-			if p.atEnd() {
-				return nil
-			}
-			k, err := p.nextKey(last)
-			if err != nil {
-				return err
-			}
-			last = k
-			if err := p.skip(depth + 1); err != nil {
-				return err
-			}
-		}
+		return p.skipDictEntries(depth)
 	default:
 		return structureErr("unknown value type %q at offset %d", c, p.pos)
 	}
+}
+
+// skipListItems skips the items of a list whose 'l' was consumed, through
+// its terminator.
+func (p *bparser) skipListItems(depth int) error {
+	for !p.atEnd() {
+		if err := p.skip(depth + 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// skipDictEntries skips the entries of a dictionary whose 'd' was consumed,
+// through its terminator, enforcing the strictly increasing key order.
+func (p *bparser) skipDictEntries(depth int) error {
+	var last keySpan
+	for !p.atEnd() {
+		k, err := p.nextKey(last)
+		if err != nil {
+			return err
+		}
+		last = k
+		if err := p.skip(depth + 1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // value reads one value and keeps it as a scalar: an integer, a byte-string
@@ -396,37 +407,51 @@ func (p *bparser) infoDict(depth int) (*infoFacts, error) {
 			return nil, err
 		}
 		last = k
-		if !keyIs(k.b, infoKeys...) {
-			return nil, structureErr("info key %s is not part of a pure v1 info dict", describe(k.b, k.offset))
-		}
-		if keyIs(k.b, "files") {
-			out.files.present = true // a non-list leaves no lengths: refused as such
-			if out.fileLengths, err = p.filesList(depth + 1); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		v, err := p.value(depth + 1)
-		if err != nil {
+		if err := p.infoEntry(depth, k, out); err != nil {
 			return nil, err
 		}
-		switch {
-		case keyIs(k.b, "piece length"):
-			out.pieceLength = v
-		case keyIs(k.b, "pieces"):
-			out.pieces = v
-		case keyIs(k.b, "name"):
-			out.name = v
-		case keyIs(k.b, "length"):
-			out.single = v
-		case keyIs(k.b, "private"):
-			out.private = v
-		default: // name.utf-8, source
-			if out.strings == nil {
-				out.strings = map[string]scalar{}
-			}
-			out.strings[string(k.b)] = v
+	}
+}
+
+// infoEntry reads the value of info key k into out: the key must be in the
+// closed set of a pure v1 info dict; `files` is read by filesList, every
+// other key is kept as a scalar.
+func (p *bparser) infoEntry(depth int, k keySpan, out *infoFacts) error {
+	if !keyIs(k.b, infoKeys...) {
+		return structureErr("info key %s is not part of a pure v1 info dict", describe(k.b, k.offset))
+	}
+	if keyIs(k.b, "files") {
+		out.files.present = true // a non-list leaves no lengths: refused as such
+		lengths, err := p.filesList(depth + 1)
+		out.fileLengths = lengths
+		return err
+	}
+	v, err := p.value(depth + 1)
+	if err != nil {
+		return err
+	}
+	out.keep(k.b, v)
+	return nil
+}
+
+// keep records the scalar v of the info key k.
+func (out *infoFacts) keep(k []byte, v scalar) {
+	switch {
+	case keyIs(k, "piece length"):
+		out.pieceLength = v
+	case keyIs(k, "pieces"):
+		out.pieces = v
+	case keyIs(k, "name"):
+		out.name = v
+	case keyIs(k, "length"):
+		out.single = v
+	case keyIs(k, "private"):
+		out.private = v
+	default: // name.utf-8, source
+		if out.strings == nil {
+			out.strings = map[string]scalar{}
 		}
+		out.strings[string(k)] = v
 	}
 }
 
@@ -475,40 +500,59 @@ func (p *bparser) fileEntry(depth, file int) (int64, error) {
 		return 0, err
 	}
 	p.pos++ // 'd', checked by the caller
-	var length scalar
-	haveLength, havePath := false, false
+	var fe fileEntryFacts
 	var last keySpan
-	for {
-		if p.atEnd() {
-			break
-		}
+	for !p.atEnd() {
 		k, err := p.nextKey(last)
 		if err != nil {
 			return 0, err
 		}
 		last = k
-		if !keyIs(k.b, fileKeys...) {
-			return 0, structureErr("file %d key %s is not part of a pure v1 file entry", file, describe(k.b, k.offset))
-		}
-		if keyIs(k.b, "length") {
-			if length, err = p.value(depth + 1); err != nil {
-				return 0, err
-			}
-			haveLength = true
-			continue
-		}
-		if err := p.pathList(depth+1, file, k.b, k.offset); err != nil {
+		if err := p.fileEntryKey(depth, file, k, &fe); err != nil {
 			return 0, err
 		}
-		havePath = true
 	}
-	if !havePath {
+	return fe.result(file)
+}
+
+// fileEntryFacts is what the walk keeps of one file entry.
+type fileEntryFacts struct {
+	length     scalar
+	haveLength bool
+	havePath   bool
+}
+
+// fileEntryKey reads the value of file entry key k into fe: the key must be
+// in the closed set of a pure v1 file entry.
+func (p *bparser) fileEntryKey(depth, file int, k keySpan, fe *fileEntryFacts) error {
+	if !keyIs(k.b, fileKeys...) {
+		return structureErr("file %d key %s is not part of a pure v1 file entry", file, describe(k.b, k.offset))
+	}
+	if keyIs(k.b, "length") {
+		v, err := p.value(depth + 1)
+		if err != nil {
+			return err
+		}
+		fe.length, fe.haveLength = v, true
+		return nil
+	}
+	if err := p.pathList(depth+1, file, k.b, k.offset); err != nil {
+		return err
+	}
+	fe.havePath = true
+	return nil
+}
+
+// result is the entry's length once every key was read: a path is required
+// and the length must be a non-negative integer.
+func (fe *fileEntryFacts) result(file int) (int64, error) {
+	if !fe.havePath {
 		return 0, structureErr("file %d has no path", file)
 	}
-	if !haveLength || length.kind != 'i' || length.n < 0 {
+	if !fe.haveLength || fe.length.kind != 'i' || fe.length.n < 0 {
 		return 0, structureErr("file %d length must be a non-negative integer", file)
 	}
-	return length.n, nil
+	return fe.length.n, nil
 }
 
 // pathList validates a `path` or `path.utf-8` value in place: a non-empty
@@ -527,33 +571,40 @@ func (p *bparser) pathList(depth, file int, key []byte, keyOffset int) error {
 	}
 	p.pos++
 	elems := 0
-	for {
-		if p.atEnd() {
-			if elems == 0 {
-				return structureErr("file %d %s must be a non-empty list", file, describe(key, keyOffset))
-			}
-			return nil
-		}
-		if p.pos >= len(p.b) {
-			return structureErr("unterminated list")
-		}
-		elemOffset := p.pos
-		if p.b[p.pos] < '0' || p.b[p.pos] > '9' {
-			return structureErr("file %d %s has an invalid element (not a byte string) at offset %d", file, describe(key, keyOffset), elemOffset)
-		}
-		s, err := p.str()
-		if err != nil {
+	for !p.atEnd() {
+		if err := p.pathElement(file, key, keyOffset); err != nil {
 			return err
 		}
 		elems++
-		p.pathElements++
-		if p.pathElements > MaxPathElements {
-			return structureErr("file %d %s: the info dict carries more than %d path elements, above the limit of %d", file, describe(key, keyOffset), MaxPathElements, MaxPathElements)
-		}
-		if len(s) == 0 || bytes.ContainsAny(s, "/\\\x00") || string(s) == "." || string(s) == ".." {
-			return structureErr("file %d %s has an invalid element %s", file, describe(key, keyOffset), describe(s, elemOffset))
-		}
 	}
+	if elems == 0 {
+		return structureErr("file %d %s must be a non-empty list", file, describe(key, keyOffset))
+	}
+	return nil
+}
+
+// pathElement reads and validates one element of a `path` or `path.utf-8`
+// list, counting it against MaxPathElements; nothing is kept.
+func (p *bparser) pathElement(file int, key []byte, keyOffset int) error {
+	if p.pos >= len(p.b) {
+		return structureErr("unterminated list")
+	}
+	elemOffset := p.pos
+	if p.b[p.pos] < '0' || p.b[p.pos] > '9' {
+		return structureErr("file %d %s has an invalid element (not a byte string) at offset %d", file, describe(key, keyOffset), elemOffset)
+	}
+	s, err := p.str()
+	if err != nil {
+		return err
+	}
+	p.pathElements++
+	if p.pathElements > MaxPathElements {
+		return structureErr("file %d %s: the info dict carries more than %d path elements, above the limit of %d", file, describe(key, keyOffset), MaxPathElements, MaxPathElements)
+	}
+	if len(s) == 0 || bytes.ContainsAny(s, "/\\\x00") || string(s) == "." || string(s) == ".." {
+		return structureErr("file %d %s has an invalid element %s", file, describe(key, keyOffset), describe(s, elemOffset))
+	}
+	return nil
 }
 
 // digits reads a canonical non-negative decimal run: at least one digit, no
@@ -687,36 +738,57 @@ func validateRawMetainfo(doc []byte) (*rawInfo, error) {
 	if info == nil || len(info.bytes) == 0 {
 		return nil, admissionErr("metainfo has no info dict (magnet links are not accepted)")
 	}
+	if err := info.checkGeometry(); err != nil {
+		return nil, err
+	}
+	if err := info.checkNaming(); err != nil {
+		return nil, err
+	}
+	return info.layout()
+}
+
+// checkGeometry enforces the piece length and the pieces block.
+func (info *infoFacts) checkGeometry() error {
 	if !info.pieceLength.present {
-		return nil, admissionErr("info has no piece length")
+		return admissionErr("info has no piece length")
 	}
 	if info.pieceLength.kind != 'i' || info.pieceLength.n <= 0 {
-		return nil, admissionErr("piece length must be a positive integer")
+		return admissionErr("piece length must be a positive integer")
 	}
-	pieceLength := info.pieceLength.n
-	if pieceLength > MaxPieceLength {
-		return nil, admissionErr("piece length %d exceeds the limit of %d", pieceLength, MaxPieceLength)
+	if info.pieceLength.n > MaxPieceLength {
+		return admissionErr("piece length %d exceeds the limit of %d", info.pieceLength.n, MaxPieceLength)
 	}
 	if !info.pieces.present {
-		return nil, admissionErr("info has no pieces")
+		return admissionErr("info has no pieces")
 	}
 	if info.pieces.kind != 's' || len(info.pieces.s) == 0 || len(info.pieces.s)%metainfo.HashSize != 0 {
-		return nil, admissionErr("pieces must be a non-empty byte string of %d-byte hashes", metainfo.HashSize)
+		return admissionErr("pieces must be a non-empty byte string of %d-byte hashes", metainfo.HashSize)
 	}
+	return nil
+}
+
+// checkNaming enforces name, the optional byte-string keys and private.
+func (info *infoFacts) checkNaming() error {
 	if !info.name.present {
-		return nil, admissionErr("info has no name")
+		return admissionErr("info has no name")
 	}
 	if info.name.kind != 's' || len(info.name.s) == 0 {
-		return nil, admissionErr("name must be a non-empty byte string")
+		return admissionErr("name must be a non-empty byte string")
 	}
 	for _, k := range []string{"name.utf-8", "source"} {
 		if v, ok := info.strings[k]; ok && v.kind != 's' {
-			return nil, admissionErr("%s must be a byte string", k)
+			return admissionErr("%s must be a byte string", k)
 		}
 	}
 	if info.private.present && (info.private.kind != 'i' || (info.private.n != 0 && info.private.n != 1)) {
-		return nil, admissionErr("private must be 0 or 1")
+		return admissionErr("private must be 0 or 1")
 	}
+	return nil
+}
+
+// layout enforces exactly one of `length` and `files` and builds the
+// rawInfo of a dict whose geometry and naming were already checked.
+func (info *infoFacts) layout() (*rawInfo, error) {
 	switch {
 	case info.single.present && info.files.present:
 		return nil, admissionErr("info carries both length and files; the layout is ambiguous")
@@ -726,7 +798,7 @@ func validateRawMetainfo(doc []byte) (*rawInfo, error) {
 	// The pieces block is cloned because the binding keeps it for the life of
 	// every reader over it; the identity bytes alias the document and are
 	// used only within BindV1File.
-	out := &rawInfo{bytes: info.bytes, pieceLength: pieceLength, pieces: bytes.Clone(info.pieces.s)}
+	out := &rawInfo{bytes: info.bytes, pieceLength: info.pieceLength.n, pieces: bytes.Clone(info.pieces.s)}
 	if info.single.present {
 		if info.single.kind != 'i' || info.single.n < 0 {
 			return nil, admissionErr("length must be a non-negative integer")

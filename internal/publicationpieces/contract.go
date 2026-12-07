@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/anacrolix/torrent/metainfo"
 )
 
 // Contract-settle window of VerifyPieceSourceContract: how long after each
@@ -123,58 +125,92 @@ func VerifyPieceSourceContract(ctx context.Context, source PieceSource, file *V1
 		return ErrInvalid
 	}
 	first, last := file.PieceRange()
-	buf, snap, second, firstSnap := make([]byte, file.pieceLength), make([]byte, file.pieceLength), make([]byte, file.pieceLength), make([]byte, file.pieceLength)
+	bufs := contractBuffers{
+		piece: make([]byte, file.pieceLength), snap: make([]byte, file.pieceLength),
+		second: make([]byte, file.pieceLength), firstSnap: make([]byte, file.pieceLength),
+	}
 	timer := time.NewTimer(contractSettle)
 	defer timer.Stop()
 	for index := first; index <= last; index++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		n := int(file.pieceLen(index))
-		piece, snap, second, firstSnap := buf[:n], snap[:n], second[:n], firstSnap[:n]
-		want, ok := file.pieceHash(index)
-		if !ok {
-			return fmt.Errorf("%w: piece %d carries no v1 hash", ErrAdmission, index)
-		}
-		// Call 1: snapshotted the moment it returned, then judged whole and
-		// correct FROM the snapshot, then watched for the settle window.
-		fill(piece, contractFillFirst)
-		if err := source.ReadPiece(ctx, index, piece); err != nil {
-			return fmt.Errorf("piece %d: ReadPiece: %w", index, err)
-		}
-		copy(snap, piece) // the window's snapshot: first thing after the return
-		if got := hashPiece(snap); !bytes.Equal(got[:], want[:]) {
-			return fmt.Errorf("%w: piece %d (contract: bytes returned do not hash to the metainfo)", ErrPieceMismatch, index)
-		}
-		if err := settle(ctx, timer, index, 1); err != nil {
+		if err := verifyContractPiece(ctx, source, file, timer, index, bufs); err != nil {
 			return err
 		}
-		if !bytes.Equal(piece, snap) {
-			return fmt.Errorf("piece %d: buffer modified after ReadPiece returned; the source must finish every write before returning", index)
-		}
-		// Call 2: into a differently filled buffer, byte-identical to the
-		// first call's content. The copy taken first is of the FIRST buffer,
-		// not of the buffer just returned: the contract allows a later call to
-		// touch a retained buffer, so the first buffer may have been written to
-		// INSIDE this call, and this copy is the reference its window is judged
-		// against. The second buffer gets no copy of its own; it is compared
-		// directly with the first call's snapshot, which stays its reference for
-		// the window. Both buffers are then watched, each against its own
-		// reference.
-		fill(second, contractFillSecond)
-		if err := source.ReadPiece(ctx, index, second); err != nil {
-			return fmt.Errorf("piece %d: second call: %w", index, err)
-		}
-		copy(firstSnap, piece) // this window's snapshot: first thing after the return
-		if !bytes.Equal(second, snap) {
-			return fmt.Errorf("piece %d: second call returned different bytes", index)
-		}
-		if err := settle(ctx, timer, index, 2); err != nil {
-			return err
-		}
-		if !bytes.Equal(second, snap) || !bytes.Equal(piece, firstSnap) {
-			return fmt.Errorf("piece %d: buffer modified after ReadPiece returned (after the second call)", index)
-		}
+	}
+	return nil
+}
+
+// contractBuffers are the checker's four piece-sized buffers: the first
+// call's buffer and its snapshot, the second call's buffer and the first
+// buffer's snapshot taken after the second call.
+type contractBuffers struct {
+	piece, snap, second, firstSnap []byte
+}
+
+// sized returns the buffers cut to the length of one piece.
+func (b contractBuffers) sized(n int) contractBuffers {
+	return contractBuffers{piece: b.piece[:n], snap: b.snap[:n], second: b.second[:n], firstSnap: b.firstSnap[:n]}
+}
+
+// verifyContractPiece runs both contract calls for one piece.
+func verifyContractPiece(ctx context.Context, source PieceSource, file *V1File, timer *time.Timer, index int, all contractBuffers) error {
+	b := all.sized(int(file.pieceLen(index)))
+	want, ok := file.pieceHash(index)
+	if !ok {
+		return fmt.Errorf("%w: piece %d carries no v1 hash", ErrAdmission, index)
+	}
+	if err := contractFirstCall(ctx, source, timer, index, b, want); err != nil {
+		return err
+	}
+	return contractSecondCall(ctx, source, timer, index, b)
+}
+
+// contractFirstCall is call 1: snapshotted the moment it returned, then
+// judged whole and correct FROM the snapshot, then watched for the settle
+// window.
+func contractFirstCall(ctx context.Context, source PieceSource, timer *time.Timer, index int, b contractBuffers, want metainfo.Hash) error {
+	fill(b.piece, contractFillFirst)
+	if err := source.ReadPiece(ctx, index, b.piece); err != nil {
+		return fmt.Errorf("piece %d: ReadPiece: %w", index, err)
+	}
+	copy(b.snap, b.piece) // the window's snapshot: first thing after the return
+	if got := hashPiece(b.snap); !bytes.Equal(got[:], want[:]) {
+		return fmt.Errorf("%w: piece %d (contract: bytes returned do not hash to the metainfo)", ErrPieceMismatch, index)
+	}
+	if err := settle(ctx, timer, index, 1); err != nil {
+		return err
+	}
+	if !bytes.Equal(b.piece, b.snap) {
+		return fmt.Errorf("piece %d: buffer modified after ReadPiece returned; the source must finish every write before returning", index)
+	}
+	return nil
+}
+
+// contractSecondCall is call 2: into a differently filled buffer,
+// byte-identical to the first call's content. The copy taken first is of
+// the FIRST buffer, not of the buffer just returned: the contract allows a
+// later call to touch a retained buffer, so the first buffer may have been
+// written to INSIDE this call, and this copy is the reference its window is
+// judged against. The second buffer gets no copy of its own; it is compared
+// directly with the first call's snapshot, which stays its reference for
+// the window. Both buffers are then watched, each against its own
+// reference.
+func contractSecondCall(ctx context.Context, source PieceSource, timer *time.Timer, index int, b contractBuffers) error {
+	fill(b.second, contractFillSecond)
+	if err := source.ReadPiece(ctx, index, b.second); err != nil {
+		return fmt.Errorf("piece %d: second call: %w", index, err)
+	}
+	copy(b.firstSnap, b.piece) // this window's snapshot: first thing after the return
+	if !bytes.Equal(b.second, b.snap) {
+		return fmt.Errorf("piece %d: second call returned different bytes", index)
+	}
+	if err := settle(ctx, timer, index, 2); err != nil {
+		return err
+	}
+	if !bytes.Equal(b.second, b.snap) || !bytes.Equal(b.piece, b.firstSnap) {
+		return fmt.Errorf("piece %d: buffer modified after ReadPiece returned (after the second call)", index)
 	}
 	return nil
 }

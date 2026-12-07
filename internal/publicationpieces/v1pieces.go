@@ -213,7 +213,7 @@ type V1File struct {
 // internally consistent.
 func (f *V1File) valid() bool {
 	return f != nil && f.bound && len(f.hashes) > 0 && len(f.hashes)%metainfo.HashSize == 0 &&
-		f.length > 0 && f.pieceLength > 0 && f.pieceLength <= MaxPieceLength && f.total > 0 && f.total <= math.MaxInt64 &&
+		f.length > 0 && f.pieceLength > 0 && f.pieceLength <= MaxPieceLength && f.total > 0 &&
 		f.offset >= 0 && f.offset <= f.total-f.length && f.index >= 0 &&
 		f.first >= 0 && f.last >= f.first && f.last < len(f.hashes)/metainfo.HashSize &&
 		f.first == int(f.offset/f.pieceLength) && f.last == int((f.offset+f.length-1)/f.pieceLength)
