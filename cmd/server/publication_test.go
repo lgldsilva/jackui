@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/dbtest"
 	"github.com/lgldsilva/jackui/internal/nodelease"
+	"github.com/lgldsilva/jackui/internal/publicationworker"
 )
 
 func publicationCfg(t *testing.T) config.PublicationConfig {
@@ -131,17 +134,24 @@ func TestPublicationSupervisorHoldsTheNodeUntilClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Watch the lease row without competing for it.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		l, err := nodes.Acquire(context.Background(), "node-pubwire", nodelease.MinTTL)
+		var live bool
+		err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM node_instances WHERE node_id = $1 AND lease_expires_at > now())`, "node-pubwire").Scan(&live)
 		if err != nil {
-			break // held by the supervisor
+			t.Fatal(err)
 		}
-		_ = nodes.Release(context.Background(), l)
+		if live {
+			break
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("the supervisor never took the node")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := nodes.Acquire(context.Background(), "node-pubwire", nodelease.MinTTL); err == nil {
+		t.Fatal("the node was free while the supervisor ran")
 	}
 	pub.close()
 	if _, err := nodes.Acquire(context.Background(), "node-pubwire", nodelease.MinTTL); err != nil {
@@ -158,5 +168,35 @@ func TestNewPublicationRefusesADisabledOrInvalidConfig(t *testing.T) {
 	cfg.Publication = publicationCfg(t)
 	if _, err := newPublication(cfg, db, t.TempDir(), 42069, &fakeTorrents{}); err == nil {
 		t.Fatal("built a pipeline with auth off")
+	}
+}
+
+// A supervisor that stops on an error is started again, not left dead
+// while the routes keep accepting intents.
+func TestPublicationRestartsAStoppedSupervisor(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	cfg := &config.Config{Publication: publicationCfg(t)}
+	cfg.Auth.Enabled = true
+	pub, err := newPublication(cfg, db, t.TempDir(), 42069, &fakeTorrents{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var builds atomic.Int32
+	real := pub.sup.NewExecutor
+	pub.sup.NewExecutor = func(l nodelease.Lease) (publicationworker.Executor, error) {
+		if builds.Add(1) == 1 {
+			return nil, errors.New("first build fails")
+		}
+		return real(l)
+	}
+	pub.restartWait = 10 * time.Millisecond
+	pub.start()
+	defer pub.close()
+	deadline := time.Now().Add(10 * time.Second)
+	for builds.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the supervisor was not restarted after it stopped")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

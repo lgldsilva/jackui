@@ -43,7 +43,8 @@ const (
 	publicationBodyCapacity = 256 << 20
 	publicationMemory       = 64 << 20
 	publicationStall        = 2 * time.Minute
-	publicationStopTimeout  = 10 * time.Second
+	publicationStopTimeout  = 5 * time.Second
+	publicationRestartWait  = 30 * time.Second
 )
 
 type publicationApp struct {
@@ -52,6 +53,9 @@ type publicationApp struct {
 	requests *publicationrequest.Service
 	stager   *publicationbridge.Stager
 	sup      publicationworker.SupervisorConfig
+
+	// restartWait is the pause before a stopped supervisor starts again.
+	restartWait time.Duration
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -184,7 +188,8 @@ func (noManifestStager) Open(context.Context, string, string, string, string) (i
 	return nil, fmt.Errorf("%w: this node publishes torrent pieces intents only", publicationintent.ErrProviderCapability)
 }
 
-// start runs the supervisor in the background; close stops it.
+// start runs the supervisor in the background, starting it again after a
+// pause whenever it stops on an error; close stops it.
 func (a *publicationApp) start() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -193,10 +198,20 @@ func (a *publicationApp) start() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel, a.done = cancel, make(chan struct{})
+	wait := a.restartWait
+	if wait <= 0 {
+		wait = publicationRestartWait
+	}
 	go func() {
 		defer close(a.done)
-		if err := publicationworker.Supervise(ctx, a.sup); err != nil {
-			slog.Error("publication supervisor stopped", "err", err)
+		for ctx.Err() == nil {
+			if err := publicationworker.Supervise(ctx, a.sup); err != nil && ctx.Err() == nil {
+				slog.Error("publication supervisor stopped; restarting", "err", err, "in", wait)
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(wait):
+			}
 		}
 	}()
 }
