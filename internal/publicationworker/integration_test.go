@@ -230,8 +230,10 @@ func TestRunPublishesTheNodesIntentsOverTheRealStores(t *testing.T) {
 }
 
 // A takeover of the node mid-upload stops the worker with ErrNodeLost and
-// leaves the intent unfinished; the new holder's worker then finishes it
-// with a single object on the provider.
+// leaves the intent unfinished; the new holder's worker then finishes it.
+// The old worker's upload ends on its cancelled context without reading the
+// body, so this does not exercise the database fencing of a stale commit
+// (publicationintent's node fence tests do) nor the key dedupe.
 func TestATakeoverMidUploadStopsTheWorkerAndTheNewHolderFinishes(t *testing.T) {
 	c := newChain(t)
 	ctx := context.Background()
@@ -244,7 +246,13 @@ func TestATakeoverMidUploadStopsTheWorkerAndTheNewHolderFinishes(t *testing.T) {
 	entered := c.provider.entered
 
 	_, done := start(c.config(old))
-	<-entered
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("the worker stopped before uploading: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no upload started within 10s")
+	}
 	if err := c.nodes.Release(ctx, old); err != nil {
 		t.Fatal(err)
 	}

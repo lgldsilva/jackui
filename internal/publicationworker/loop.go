@@ -102,7 +102,9 @@ func (w *worker) execute(c publicationintent.Candidate) bool {
 		return false
 	case errors.Is(err, publicationintent.ErrNodeMismatch):
 		// Every intent listed here has this node as its source: the
-		// Executor serves another node, and would refuse them all.
+		// Executor serves another node, and would refuse them all. Run
+		// refuses that at start; this stays as a guard for an Executor
+		// whose node changes afterwards.
 		w.cfg.Logger.Error("publication worker: the executor serves another node; stopping", "node", w.cfg.Node.NodeID)
 		w.stop(fmt.Errorf("%w: the executor's node lease is not %s", ErrInvalid, w.cfg.Node.NodeID))
 		return false

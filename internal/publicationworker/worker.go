@@ -27,7 +27,7 @@
 // stores and Executor; an in-memory provider and a file stager): every
 // intent of the node is published and verified exactly once, another node's
 // is untouched, and a takeover mid-upload stops the worker with ErrNodeLost
-// while the new holder's worker finishes the intent with a single object.
+// while the new holder's worker finishes the intent.
 //
 // What it does NOT prove: anything the Executor does beyond that (each
 // operation is fenced in the database on the node lease, which is what keeps
