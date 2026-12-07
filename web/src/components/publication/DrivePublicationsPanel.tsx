@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { CloudUpload, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react'
 import { listPublications, type Publication } from '../../api/publication'
 import type { DownloadEntry } from '../../api/client'
-import { publicationAssetId, publicationTone } from '../../lib/publication'
+import { downloadAssetId, publicationTone } from '../../lib/publication'
 import { formatBytes } from '../../lib/format'
 import { usePublication } from './PublicationContext'
 
@@ -12,7 +12,7 @@ const POLL_MS = 15_000
 // DrivePublicationsPanel lists the user's publications while any is pending.
 export function DrivePublicationsPanel({ downloads }: { readonly downloads: readonly DownloadEntry[] }) {
   const { t } = useTranslation()
-  const names = useMemo(() => new Map(downloads.map(d => [publicationAssetId(d.infoHash, d.fileIndex), d.name])), [downloads])
+  const names = useMemo(() => new Map(downloads.map(d => [downloadAssetId(d), d.name])), [downloads])
   const nameOf = (assetId: string) => names.get(assetId)
   const ctx = usePublication()
   const [items, setItems] = useState<Publication[]>([])

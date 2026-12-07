@@ -59,3 +59,9 @@ export function parseDestinationKey(key: string): DestinationRef | null {
 export function publicationAssetId(infoHash: string, fileIndex: number): string {
   return `torrent:${infoHash.toLowerCase()}:${fileIndex}`
 }
+
+// downloadAssetId is the asset id a download row publishes as: a
+// whole-torrent row of a one-file torrent publishes file 0.
+export function downloadAssetId(d: { readonly infoHash: string; readonly fileIndex: number }): string {
+  return publicationAssetId(d.infoHash, d.fileIndex === WHOLE_TORRENT ? 0 : d.fileIndex)
+}

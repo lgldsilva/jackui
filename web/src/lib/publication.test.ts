@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { publicationAssetId, canPublish, publicationErrorKey, publicationTone, destinationKey, parseDestinationKey } from './publication'
+import { downloadAssetId, publicationAssetId, canPublish, publicationErrorKey, publicationTone, destinationKey, parseDestinationKey } from './publication'
 
 const done = { userId: 5, fileIndex: 2, status: 'completed' as const, fileSize: 10 }
 
@@ -50,5 +50,12 @@ describe('destinationKey', () => {
 describe('publicationAssetId', () => {
   it('matches the backend asset id of a torrent file', () => {
     expect(publicationAssetId('ABCDEF0123456789ABCDEF0123456789ABCDEF01', 3)).toBe('torrent:abcdef0123456789abcdef0123456789abcdef01:3')
+  })
+})
+
+describe('downloadAssetId', () => {
+  it('names a whole-torrent row as file 0, as the server publishes it', () => {
+    expect(downloadAssetId({ infoHash: 'AB', fileIndex: -2 })).toBe('torrent:ab:0')
+    expect(downloadAssetId({ infoHash: 'ab', fileIndex: 4 })).toBe('torrent:ab:4')
   })
 })

@@ -107,6 +107,9 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 		if gerr == nil && existing.OwnerID == userID {
 			return existing, nil
 		}
+		if gerr != nil && !errors.Is(gerr, publicationintent.ErrNotFound) {
+			return publicationintent.Intent{}, gerr
+		}
 		// Not this request's intent: the journal's one-intent-per
 		// (owner, logical destination, asset) rule matched another one.
 		return publicationintent.Intent{}, ErrDuplicate

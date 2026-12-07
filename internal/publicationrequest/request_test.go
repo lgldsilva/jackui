@@ -249,3 +249,26 @@ func TestPublishDownloadReportsTheSameDestinationNameInAnotherAccount(t *testing
 		t.Fatalf("err=%v, want ErrDuplicate", err)
 	}
 }
+
+type conflictIntents struct{ getErr error }
+
+func (conflictIntents) Create(context.Context, publicationintent.Intent) (publicationintent.Intent, error) {
+	return publicationintent.Intent{}, publicationintent.ErrConflict
+}
+func (c conflictIntents) Get(context.Context, string) (publicationintent.Intent, error) {
+	return publicationintent.Intent{}, c.getErr
+}
+
+// A failed lookup after a conflict is that failure, not a duplicate.
+func TestPublishDownloadKeepsALookupFailure(t *testing.T) {
+	doc, hash, sizes := torrentFixture(t)
+	dls := fakeDownloads{1: {ID: 1, UserID: 5, InfoHash: hash.HexString(), FileIndex: 1, FileSize: sizes[1], Status: downloads.StatusCompleted}}
+	blip := errors.New("db blip")
+	svc, err := New(Config{NodeID: "node-pub", Downloads: dls, Metainfo: fakeMetainfo{hash: doc}, Authorizer: authz{}, Intents: conflictIntents{getErr: blip}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PublishDownload(context.Background(), 5, 1, "acct", "library"); !errors.Is(err, blip) || errors.Is(err, ErrDuplicate) {
+		t.Fatalf("err=%v, want the lookup failure", err)
+	}
+}
