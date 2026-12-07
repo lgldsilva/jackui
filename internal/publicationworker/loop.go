@@ -115,6 +115,18 @@ func (w *worker) execute(c publicationintent.Candidate) bool {
 		return true
 	case errors.Is(err, publicationintent.ErrLeaseUnavailable), errors.Is(err, publicationintent.ErrLeaseLost):
 		return false // another worker holds or took the intent
+	case errors.Is(err, publicationintent.ErrAuthorizationRefused):
+		// A definitive refusal (no grant, inactive owner, disabled
+		// destination), not an authorizer that could not answer: a grant
+		// rarely comes back within RetryBase, so wait RetryMax at once. Not
+		// terminal — a restored grant resumes the intent.
+		r := w.retry[c.IntentID]
+		r.failures++
+		r.next = time.Now().Add(w.cfg.RetryMax)
+		w.retry[c.IntentID] = r
+		w.cfg.Logger.Warn("publication worker: authorization refused for the intent's owner; backing off", "intent", c.IntentID,
+			"owner", c.OwnerID, "failures", r.failures, "retry_in", w.cfg.RetryMax.String())
+		return false
 	}
 	r := w.retry[c.IntentID]
 	r.failures++

@@ -314,7 +314,7 @@ func sanitizeSourceFailure(err error) error {
 	}
 	safe := &sourceFailure{kind: "failed"}
 	for _, class := range [...]error{
-		ErrUnauthorized, context.Canceled, context.DeadlineExceeded,
+		ErrUnauthorized, ErrAuthorizationRefused, context.Canceled, context.DeadlineExceeded,
 		ErrInvalid, ErrSourceMismatch, ErrIncompleteStream, ErrStreamSource,
 		io.EOF, io.ErrUnexpectedEOF, io.ErrClosedPipe, io.ErrNoProgress,
 		publicationpieces.ErrInvalid, publicationpieces.ErrAdmission, publicationpieces.ErrPassClosed,

@@ -14,8 +14,9 @@ import (
 
 // ErrNotGranted: the principal may not publish to this destination (no
 // grant, a user that is not active, a guest, or a disabled or unknown
-// destination).
-var ErrNotGranted = errors.New("publicationdrive: principal not granted this destination")
+// destination). It is a publicationintent.ErrAuthorizationRefused, so the
+// Executor's callers can tell it from a database failure.
+var ErrNotGranted = fmt.Errorf("publicationdrive: principal not granted this destination (%w)", publicationintent.ErrAuthorizationRefused)
 
 // MaxAuthorizerTTL bounds how long a revocation may wait for a cached
 // grant to expire.

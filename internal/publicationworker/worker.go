@@ -17,7 +17,10 @@
 // Executor holding another instance or epoch of the node is refused before
 // anything runs); an
 // intent another worker holds is skipped; a terminal outcome —
-// (RemoteVerified|Failed, with or without an error) — is finished; any
+// (RemoteVerified|Failed, with or without an error) — is finished; an
+// intent whose owner the Authorizer definitively refused
+// (publicationintent.ErrAuthorizationRefused, e.g. no Drive grant) is logged
+// as a refusal and waits RetryMax at once, never terminal; any
 // other failing or unfinished
 // intent is retried after a per-intent exponential backoff, excluded from
 // the listing meanwhile so it never hides newer intents; a pass that

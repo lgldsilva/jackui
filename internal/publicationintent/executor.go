@@ -25,6 +25,12 @@ var (
 	ErrSourceMismatch     = errors.New("staged source does not match immutable intent manifest")
 	ErrUnsupportedDigest  = errors.New("executor requires SHA-256 source evidence")
 	ErrResponseLost       = errors.New("provider response was lost after remote side effect")
+	// ErrAuthorizationRefused is an Authorizer's DEFINITIVE refusal (no
+	// grant, inactive principal, disabled destination). Authorizers wrap it
+	// so callers can tell a refusal from an authorizer that could not answer
+	// (an outage): both reach the caller under ErrUnauthorized, with the
+	// authorizer's own error kept in the chain.
+	ErrAuthorizationRefused = errors.New("publication authorizer refused the principal")
 )
 
 // Capabilities are promises made by an adapter, not facts proven by this
@@ -343,7 +349,7 @@ func (e *Executor) authorize(ctx context.Context, principalID int64, in Intent) 
 		return ErrUnauthorized
 	}
 	if err := e.Authorizer.Authorize(ctx, Authorization{PrincipalID: principalID, DestinationID: in.DestinationID, AccountID: in.TargetAccountID}); err != nil {
-		return fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		return fmt.Errorf("%w: %w", ErrUnauthorized, err)
 	}
 	return ctx.Err()
 }
@@ -631,7 +637,7 @@ type authorizerReadGuard struct {
 
 func (g authorizerReadGuard) AuthorizeRead(ctx context.Context) error {
 	if err := g.authorizer.Authorize(ctx, g.bind); err != nil {
-		return fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		return fmt.Errorf("%w: %w", ErrUnauthorized, err)
 	}
 	return ctx.Err()
 }
@@ -1124,7 +1130,7 @@ func (r authorizedReadCloser) Close() error {
 
 func (r authorizedReadCloser) Read(p []byte) (int, error) {
 	if err := r.authorizer.Authorize(r.ctx, r.bind); err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		return 0, fmt.Errorf("%w: %w", ErrUnauthorized, err)
 	}
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
@@ -1145,7 +1151,7 @@ func (v authorizedVerifier) bind() Authorization {
 
 func (v authorizedVerifier) Lookup(ctx context.Context, accountID, objectID string) (publicationverify.Metadata, error) {
 	if err := v.authorizer.Authorize(ctx, v.bind()); err != nil {
-		return publicationverify.Metadata{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		return publicationverify.Metadata{}, fmt.Errorf("%w: %w", ErrUnauthorized, err)
 	}
 	if v.intent.Remote == nil || accountID != v.intent.TargetAccountID || objectID != v.intent.Remote.ObjectID {
 		return publicationverify.Metadata{}, ErrVerificationBlocked
@@ -1154,7 +1160,7 @@ func (v authorizedVerifier) Lookup(ctx context.Context, accountID, objectID stri
 }
 func (v authorizedVerifier) OpenVersion(ctx context.Context, accountID, objectID, version string) (io.ReadCloser, error) {
 	if err := v.authorizer.Authorize(ctx, v.bind()); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnauthorized, err)
 	}
 	if accountID != v.intent.TargetAccountID || v.intent.Remote == nil || objectID != v.intent.Remote.ObjectID || version != v.intent.Remote.Version {
 		return nil, ErrVerificationBlocked

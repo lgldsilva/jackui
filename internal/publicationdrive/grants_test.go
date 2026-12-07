@@ -208,8 +208,26 @@ func TestSQLAuthorizerReturnsADatabaseFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := a.Authorize(ctx, bindOf(1, "acct", "library"))
-	if err == nil || errors.Is(err, ErrNotGranted) {
+	if err == nil || errors.Is(err, ErrNotGranted) || errors.Is(err, publicationintent.ErrAuthorizationRefused) {
 		t.Fatalf("err=%v, want the database error, not a refusal", err)
+	}
+}
+
+// A refusal is publicationintent's definitive refusal class, so the
+// Executor's callers can tell it from a database failure (which is not).
+func TestNotGrantedIsAnAuthorizationRefusal(t *testing.T) {
+	if !errors.Is(ErrNotGranted, publicationintent.ErrAuthorizationRefused) {
+		t.Fatalf("ErrNotGranted=%v, want it classified as publicationintent.ErrAuthorizationRefused", ErrNotGranted)
+	}
+}
+
+// The provider's pre-mutation re-check keeps the authorizer's error in the
+// chain next to ErrUnauthorized: a refusal stays a refusal.
+func TestAuthorizeEffectKeepsTheRefusalClass(t *testing.T) {
+	ctx := publicationintent.WithEffectAuthorization(context.Background(), func(context.Context) error { return ErrNotGranted })
+	err := (&Provider{}).authorizeEffect(ctx)
+	if !errors.Is(err, publicationintent.ErrUnauthorized) || !errors.Is(err, ErrNotGranted) {
+		t.Fatalf("err=%v, want ErrUnauthorized AND ErrNotGranted in the chain", err)
 	}
 }
 

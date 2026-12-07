@@ -696,7 +696,7 @@ func (p *Provider) initiate(ctx context.Context, c *http.Client, uploadBase, id,
 // authorizeEffect re-checks the principal immediately before a mutation.
 func (p *Provider) authorizeEffect(ctx context.Context) error {
 	if err := publicationintent.AuthorizeEffect(ctx); err != nil {
-		return fmt.Errorf("%w: %v", publicationintent.ErrUnauthorized, err)
+		return fmt.Errorf("%w: %w", publicationintent.ErrUnauthorized, err)
 	}
 	return ctx.Err()
 }
