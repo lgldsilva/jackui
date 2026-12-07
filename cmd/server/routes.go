@@ -260,6 +260,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		api.GET("/convert/magnet-to-torrent", handlers.ConvertMagnetToTorrent(deps.streamSrv))
 
 		adminAPI := registerAdminRoutes(api, deps)
+		registerPublicationRoutes(api, adminAPI, deps)
 
 		api.GET("/status", handlers.Status(deps.jackettClient, deps.historyStore))
 

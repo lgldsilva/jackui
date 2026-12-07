@@ -149,7 +149,10 @@ type appDeps struct {
 	// as a SIGTERM (instead of os.Exit, which skipped every cleanup), then the
 	// process exits and `restart: unless-stopped` recreates us to rebind.
 	restart chan struct{}
-	cleanup []func()
+	// publication is the experimental Drive publication pipeline; nil unless
+	// JACKUI_PUBLICATION_ENABLED on an authenticated primary.
+	publication *publicationApp
+	cleanup     []func()
 }
 
 func (d *appDeps) addCleanup(fn func()) {
@@ -353,6 +356,7 @@ func bootstrapApp() *appDeps {
 	deps.promoteDests = buildPromoteDests(deps.cfg)
 	deps.destinations = newDestinationService(deps)
 	initHLSManager(deps)
+	initPublication(deps)
 	if deps.cfg.IsEdge() {
 		// The boot purge wipes EVERY user's incognito rows — on an edge that would
 		// kill sessions live on the primary. Keep only the TTL loop for its own.
