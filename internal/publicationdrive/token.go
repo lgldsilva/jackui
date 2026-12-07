@@ -104,13 +104,19 @@ func (s *RefreshTokenSource) refresh(ctx context.Context, endpoint string) (stri
 		return "", 0, errTokenRefresh
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	client := s.Client
-	if client == nil {
-		client = &http.Client{Transport: boundedTransport, Timeout: tokenTimeout}
+	client := &http.Client{Transport: boundedTransport, Timeout: tokenTimeout}
+	if s.Client != nil {
+		copied := *s.Client
+		client = &copied
 	}
+	// Never follow a redirect: it would resend the credentials elsewhere.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", 0, fmt.Errorf("%w: %w", errTokenRefresh, context.Cause(ctx))
+		if ctx.Err() != nil {
+			return "", 0, fmt.Errorf("%w: %w", errTokenRefresh, context.Cause(ctx))
+		}
+		return "", 0, fmt.Errorf("%w: token endpoint unreachable", errTokenRefresh)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

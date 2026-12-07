@@ -143,3 +143,33 @@ func TestProviderNeedsATokenOrATokenSource(t *testing.T) {
 		t.Fatal("a provider without credentials acted")
 	}
 }
+
+// A redirect from the token endpoint is not followed: following a 307 would
+// resend the refresh token and client secret to wherever it points.
+func TestRefreshTokenSourceDoesNotFollowRedirects(t *testing.T) {
+	var leaked sync.Mutex
+	hits := 0
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked.Lock()
+		hits++
+		leaked.Unlock()
+	}))
+	t.Cleanup(elsewhere.Close)
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirect.Close)
+	src := &RefreshTokenSource{ClientID: "a", ClientSecret: "b", RefreshToken: "c", Endpoint: redirect.URL, AllowLoopbackHTTP: true}
+	_, err := src.AccessToken(context.Background())
+	if err == nil {
+		t.Fatal("a redirected refresh succeeded")
+	}
+	if strings.Contains(err.Error(), "%!") {
+		t.Fatalf("garbled error: %v", err)
+	}
+	leaked.Lock()
+	defer leaked.Unlock()
+	if hits != 0 {
+		t.Fatalf("the refresh form was resent to the redirect target %d times", hits)
+	}
+}
