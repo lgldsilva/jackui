@@ -64,7 +64,7 @@ ALTER TABLE publication_intents
         ((observed_digest IS NULL) OR
             (observed_digest_algorithm = 'sha256' AND
              observed_digest ~ '^[0-9a-f]{64}$' AND
-             observed_drive_revision_id <> '')) AND
+             char_length(observed_drive_revision_id) > 0)) AND
         ((observed_digest IS NULL) OR state = 'remote_verified')
     );
 
@@ -177,8 +177,8 @@ $$;
 ALTER TABLE publication_visibility
     ADD CONSTRAINT publication_visibility_visible_method_check CHECK (
         (status <> 'visible') OR
-        (remote_account_id IS NOT NULL AND remote_account_id <> '' AND remote_object_id IS NOT NULL AND remote_object_id <> '' AND
-         remote_version IS NOT NULL AND remote_version <> '' AND
+        (remote_account_id IS NOT NULL AND char_length(remote_account_id) > 0 AND remote_object_id IS NOT NULL AND char_length(remote_object_id) > 0 AND
+         remote_version IS NOT NULL AND char_length(remote_version) > 0 AND
          evidence_method IN ('exact_version_full_read', 'observed_sha256_full_read_v1') AND
          evidence_algorithm IS NOT NULL AND evidence_algorithm IN ('md5','sha1','sha256') AND evidence_digest IS NOT NULL));
 

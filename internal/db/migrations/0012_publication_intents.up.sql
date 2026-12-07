@@ -2,16 +2,16 @@
 -- do not query these tables, so older binaries cannot mistake intents for jobs.
 CREATE TABLE publication_intents (
     id TEXT PRIMARY KEY,
-    idempotency_key TEXT NOT NULL CHECK (idempotency_key <> ''),
+    idempotency_key TEXT NOT NULL CHECK (char_length(idempotency_key) > 0),
     -- Historical principal identifier is retained as an audit value. No FK:
     -- deleting a user must not erase/block the durable publication journal.
     owner_id BIGINT NOT NULL,
-    source_node_id TEXT NOT NULL CHECK (source_node_id <> ''),
-    source_path TEXT NOT NULL CHECK (source_path <> ''),
-    asset_id TEXT NOT NULL CHECK (asset_id <> ''),
-    asset_version TEXT NOT NULL CHECK (asset_version <> ''),
-    destination_id TEXT NOT NULL CHECK (destination_id <> ''),
-    target_account_id TEXT NOT NULL CHECK (target_account_id <> ''),
+    source_node_id TEXT NOT NULL CHECK (char_length(source_node_id) > 0),
+    source_path TEXT NOT NULL CHECK (char_length(source_path) > 0),
+    asset_id TEXT NOT NULL CHECK (char_length(asset_id) > 0),
+    asset_version TEXT NOT NULL CHECK (char_length(asset_version) > 0),
+    destination_id TEXT NOT NULL CHECK (char_length(destination_id) > 0),
+    target_account_id TEXT NOT NULL CHECK (char_length(target_account_id) > 0),
     content_size BIGINT NOT NULL CHECK (content_size >= 0),
     content_digest_algorithm TEXT NOT NULL CHECK (content_digest_algorithm IN ('md5', 'sha1', 'sha256')),
     content_digest TEXT NOT NULL,
@@ -45,9 +45,9 @@ CREATE TABLE publication_intents (
         (remote_checksum_algorithm = 'md5' AND remote_checksum ~ '^[0-9a-fA-F]{32}$') OR
         (remote_checksum_algorithm = 'sha1' AND remote_checksum ~ '^[0-9a-fA-F]{40}$') OR
         (remote_checksum_algorithm = 'sha256' AND remote_checksum ~ '^[0-9a-fA-F]{64}$')),
-    CHECK ((remote_version IS NULL) OR remote_version <> ''),
+    CHECK ((remote_version IS NULL) OR char_length(remote_version) > 0),
     CHECK ((state NOT IN ('remote_created', 'remote_verified')) OR
-        (remote_account_id IS NOT NULL AND remote_account_id <> '' AND remote_object_id IS NOT NULL AND remote_object_id <> '')),
+        (remote_account_id IS NOT NULL AND char_length(remote_account_id) > 0 AND remote_object_id IS NOT NULL AND char_length(remote_object_id) > 0)),
     CHECK (
         (state <> 'remote_verified') OR
         (remote_version IS NOT NULL AND verification_method IS NOT NULL AND verification_method = 'exact_version_full_read' AND
@@ -57,8 +57,8 @@ CREATE TABLE publication_intents (
     CHECK ((verification_algorithm IS NULL) = (verification_digest IS NULL)),
     CHECK ((verification_method IS NULL) = (verification_digest IS NULL)),
     CHECK ((lease_owner IS NULL) = (lease_expires_at IS NULL)),
-    CHECK ((lease_owner IS NULL) OR (lease_owner <> '' AND fencing_token > 0)),
-    CHECK ((state <> 'failed') OR (failure IS NOT NULL AND failure <> ''))
+    CHECK ((lease_owner IS NULL) OR (char_length(lease_owner) > 0 AND fencing_token > 0)),
+    CHECK ((state <> 'failed') OR (failure IS NOT NULL AND char_length(failure) > 0))
 );
 CREATE INDEX idx_publication_intents_state_updated ON publication_intents(state, updated_at);
 CREATE INDEX idx_publication_intents_lease_expiry ON publication_intents(lease_expires_at) WHERE lease_expires_at IS NOT NULL;
@@ -70,7 +70,7 @@ CREATE UNIQUE INDEX idx_publication_intents_remote_identity
 -- state: one verified remote object may be visible in zero, one, or many mounts.
 CREATE TABLE publication_visibility (
     intent_id TEXT NOT NULL REFERENCES publication_intents(id),
-    node_id TEXT NOT NULL CHECK (node_id <> ''),
+    node_id TEXT NOT NULL CHECK (char_length(node_id) > 0),
     status TEXT NOT NULL CHECK (status IN ('visible', 'unavailable', 'stale')),
     remote_account_id TEXT,
     remote_object_id TEXT,
@@ -85,8 +85,8 @@ CREATE TABLE publication_visibility (
     observed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (intent_id, node_id),
     CHECK ((status <> 'visible') OR
-        (remote_account_id IS NOT NULL AND remote_account_id <> '' AND remote_object_id IS NOT NULL AND remote_object_id <> '' AND
-         remote_version IS NOT NULL AND remote_version <> '' AND evidence_method = 'exact_version_full_read' AND
+        (remote_account_id IS NOT NULL AND char_length(remote_account_id) > 0 AND remote_object_id IS NOT NULL AND char_length(remote_object_id) > 0 AND
+         remote_version IS NOT NULL AND char_length(remote_version) > 0 AND evidence_method = 'exact_version_full_read' AND
          evidence_algorithm IS NOT NULL AND evidence_algorithm IN ('md5','sha1','sha256') AND evidence_digest IS NOT NULL)),
     CHECK ((status <> 'visible') OR
         (evidence_algorithm = 'md5' AND evidence_digest ~ '^[0-9a-fA-F]{32}$') OR

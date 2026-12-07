@@ -11,7 +11,7 @@
 -- triggers or drop the table.
 CREATE TABLE node_instances (
     node_id          TEXT PRIMARY KEY CHECK (node_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
-    instance_id      TEXT NOT NULL CHECK (btrim(instance_id) <> ''),
+    instance_id      TEXT NOT NULL CHECK (char_length(btrim(instance_id)) > 0),
     epoch            BIGINT NOT NULL CHECK (epoch > 0),
     lease_expires_at TIMESTAMPTZ NOT NULL,
     acquired_at      TIMESTAMPTZ NOT NULL,

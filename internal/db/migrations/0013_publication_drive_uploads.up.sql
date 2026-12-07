@@ -7,11 +7,11 @@
 -- revision Drive reported for the bytes this journal created (captured from the
 -- upload response); recovery without it is treated as inconclusive.
 CREATE TABLE publication_drive_uploads (
-    account_id TEXT NOT NULL CHECK (account_id <> ''),
-    destination_id TEXT NOT NULL CHECK (destination_id <> ''),
-    idempotency_key TEXT NOT NULL CHECK (idempotency_key <> ''),
-    drive_file_id TEXT NOT NULL CHECK (drive_file_id <> ''),
-    drive_folder_id TEXT NOT NULL CHECK (drive_folder_id <> ''),
+    account_id TEXT NOT NULL CHECK (char_length(account_id) > 0),
+    destination_id TEXT NOT NULL CHECK (char_length(destination_id) > 0),
+    idempotency_key TEXT NOT NULL CHECK (char_length(idempotency_key) > 0),
+    drive_file_id TEXT NOT NULL CHECK (char_length(drive_file_id) > 0),
+    drive_folder_id TEXT NOT NULL CHECK (char_length(drive_folder_id) > 0),
     drive_id TEXT NOT NULL DEFAULT '',
     revision_id TEXT NOT NULL DEFAULT '',
     fencing_token BIGINT NOT NULL DEFAULT 0 CHECK (fencing_token >= 0),

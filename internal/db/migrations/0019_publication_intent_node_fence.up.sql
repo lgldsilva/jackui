@@ -31,7 +31,7 @@ ALTER TABLE publication_intents
     ADD COLUMN lease_node_epoch BIGINT,
     ADD CONSTRAINT publication_intents_lease_node_chk CHECK (
         (lease_node_instance IS NULL) = (lease_node_epoch IS NULL)
-        AND (lease_node_instance IS NULL OR (btrim(lease_node_instance) <> '' AND lease_node_epoch > 0))
+        AND (lease_node_instance IS NULL OR (char_length(btrim(lease_node_instance)) > 0 AND lease_node_epoch > 0))
         AND (lease_owner IS NULL OR lease_node_instance IS NOT NULL)
     );
 

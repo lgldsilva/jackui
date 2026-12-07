@@ -36,7 +36,7 @@ CREATE TABLE node_downloads (
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     CHECK ((claim_instance IS NULL) = (claim_epoch IS NULL)),
-    CHECK (claim_instance IS NULL OR (btrim(claim_instance) <> '' AND claim_epoch > 0 AND fencing_token > 0)),
+    CHECK (claim_instance IS NULL OR (char_length(btrim(claim_instance)) > 0 AND claim_epoch > 0 AND fencing_token > 0)),
     -- queued = never claimed; active = claimed. Terminal states keep the
     -- claim that finished them as a record.
     CHECK (state <> 'queued' OR claim_instance IS NULL),

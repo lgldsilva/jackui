@@ -42,9 +42,9 @@ $$;
 CREATE TABLE publication_observed_digests (
     intent_id TEXT NOT NULL,
     owner_id BIGINT NOT NULL CHECK (owner_id > 0),
-    destination_id TEXT NOT NULL CHECK (destination_id <> ''),
-    idempotency_key TEXT NOT NULL CHECK (idempotency_key <> ''),
-    drive_revision_id TEXT NOT NULL CHECK (drive_revision_id <> ''),
+    destination_id TEXT NOT NULL CHECK (char_length(destination_id) > 0),
+    idempotency_key TEXT NOT NULL CHECK (char_length(idempotency_key) > 0),
+    drive_revision_id TEXT NOT NULL CHECK (char_length(drive_revision_id) > 0),
     info_hash TEXT NOT NULL CHECK (info_hash ~ '^[0-9a-f]{40}$'),
     file_index INT NOT NULL CHECK (file_index >= 0),
     file_offset BIGINT NOT NULL CHECK (file_offset >= 0),

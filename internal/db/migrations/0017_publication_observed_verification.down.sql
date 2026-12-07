@@ -67,6 +67,6 @@ $$;
 ALTER TABLE publication_visibility
     ADD CONSTRAINT publication_visibility_visible_method_check CHECK (
         (status <> 'visible') OR
-        (remote_account_id IS NOT NULL AND remote_account_id <> '' AND remote_object_id IS NOT NULL AND remote_object_id <> '' AND
-         remote_version IS NOT NULL AND remote_version <> '' AND evidence_method = 'exact_version_full_read' AND
+        (remote_account_id IS NOT NULL AND char_length(remote_account_id) > 0 AND remote_object_id IS NOT NULL AND char_length(remote_object_id) > 0 AND
+         remote_version IS NOT NULL AND char_length(remote_version) > 0 AND evidence_method = 'exact_version_full_read' AND
          evidence_algorithm IS NOT NULL AND evidence_algorithm IN ('md5','sha1','sha256') AND evidence_digest IS NOT NULL));
