@@ -20,7 +20,7 @@ import (
 // unknown file, ambiguous reverse lookup, stale fence, expired lease, intent
 // not publishing, or account/destination/folder diverging from the persisted
 // binding.
-var ErrState = errors.New("Google Drive upload state unavailable")
+var ErrState = errors.New("google Drive upload state unavailable")
 
 // UploadState is one intent's provider session. FileID, FolderID and DriveID
 // bind the pre-generated file to the physical folder resolved when the session
@@ -144,33 +144,17 @@ func (s *SQLStateStore) Save(ctx context.Context, account, destination, key stri
 	if fence <= 0 || intentID == key || intentID == "" {
 		return ErrState
 	}
-	var ciphertext any
-	if state.SessionURL != "" {
-		value, err := s.encrypt(account, destination, key, state.FolderID, state.SessionURL)
-		if err != nil {
-			return err
-		}
-		ciphertext = value
+	ciphertext, err := s.sessionCiphertext(account, destination, key, state)
+	if err != nil {
+		return err
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var currentFence int64
-	var active bool
-	var intentAccount, intentDestination, intentState string
-	if err := tx.QueryRowContext(ctx, `SELECT fencing_token,lease_expires_at>clock_timestamp(),target_account_id,destination_id,state FROM publication_intents WHERE id=$1 FOR UPDATE`, intentID).Scan(&currentFence, &active, &intentAccount, &intentDestination, &intentState); err != nil {
-		return ErrState
-	}
-	if currentFence != fence || !active {
-		// The caller's intent lease is stale or expired: keep the lost-lease
-		// class so the worker skips the intent (another worker may hold it)
-		// instead of backing off on an opaque state error.
-		return fmt.Errorf("%w: %w", ErrState, publicationintent.ErrLeaseLost)
-	}
-	if intentAccount != account || intentDestination != destination || intentState != "publishing" {
-		return ErrState
+	if err := lockBoundIntent(ctx, tx, intentID, fence, account, destination); err != nil {
+		return err
 	}
 	// This row pins the revision the intent is later verified against, so it
 	// is written under the 0019 node fence too: a no-op touch of the leased
@@ -200,6 +184,41 @@ func (s *SQLStateStore) Save(ctx context.Context, account, destination, key stri
 		return ErrState
 	}
 	return tx.Commit()
+}
+
+// sessionCiphertext encrypts the resumable session URL for the journal; an
+// empty URL is stored as NULL (nil), which keeps the persisted one on update.
+func (s *SQLStateStore) sessionCiphertext(account, destination, key string, state UploadState) (any, error) {
+	if state.SessionURL == "" {
+		return nil, nil
+	}
+	value, err := s.encrypt(account, destination, key, state.FolderID, state.SessionURL)
+	if err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+// lockBoundIntent row-locks the intent and checks that the caller still holds
+// its lease under the same fencing token and that the intent is publishing
+// under the same account and logical destination as the journal write.
+func lockBoundIntent(ctx context.Context, tx *sql.Tx, intentID string, fence int64, account, destination string) error {
+	var currentFence int64
+	var active bool
+	var intentAccount, intentDestination, intentState string
+	if err := tx.QueryRowContext(ctx, `SELECT fencing_token,lease_expires_at>clock_timestamp(),target_account_id,destination_id,state FROM publication_intents WHERE id=$1 FOR UPDATE`, intentID).Scan(&currentFence, &active, &intentAccount, &intentDestination, &intentState); err != nil {
+		return ErrState
+	}
+	if currentFence != fence || !active {
+		// The caller's intent lease is stale or expired: keep the lost-lease
+		// class so the worker skips the intent (another worker may hold it)
+		// instead of backing off on an opaque state error.
+		return fmt.Errorf("%w: %w", ErrState, publicationintent.ErrLeaseLost)
+	}
+	if intentAccount != account || intentDestination != destination || intentState != "publishing" {
+		return ErrState
+	}
+	return nil
 }
 
 func (s *SQLStateStore) crypt() (cipher.AEAD, error) {

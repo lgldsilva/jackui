@@ -27,7 +27,7 @@ const (
 	tokenTimeout       = 30 * time.Second
 )
 
-var errTokenRefresh = errors.New("Drive access token refresh failed")
+var errTokenRefresh = errors.New("drive access token refresh failed")
 
 // RefreshTokenSource trades a long-lived OAuth refresh token (installed-app
 // or web client) for short-lived access tokens at Google's token endpoint,

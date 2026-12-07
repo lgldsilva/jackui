@@ -32,12 +32,12 @@ import (
 )
 
 var (
-	ErrUnsupported = errors.New("Google Drive operation unavailable or unsupported")
-	ErrTransport   = errors.New("Google Drive transport failed")
+	ErrUnsupported = errors.New("google Drive operation unavailable or unsupported")
+	ErrTransport   = errors.New("google Drive transport failed")
 	// ErrDestinationChanged: the persisted session was opened for another
 	// physical folder/drive than the one the logical destination resolves to
 	// now. Nothing is sent until an operator reconciles the remap.
-	ErrDestinationChanged = errors.New("Drive destination changed since the upload session was opened")
+	ErrDestinationChanged = errors.New("drive destination changed since the upload session was opened")
 	// ErrRevisionUnproven: nothing proves which revision this call's bytes
 	// created — a completion that does not report it, or a fresh update
 	// session that is already complete. Pinning the current head could
@@ -45,15 +45,15 @@ var (
 	// acknowledgement (the object exists, the journal holds no revision) is
 	// NOT this error: the body is uploaded again as a new revision
 	// (recoverWithNewRevision); this error is left for the next attempt.
-	ErrRevisionUnproven = errors.New("Drive upload recovery without evidence of the created revision")
+	ErrRevisionUnproven = errors.New("drive upload recovery without evidence of the created revision")
 	// ErrStalled: a request body or response body stopped making progress for
 	// longer than the streaming idle timeout.
-	ErrStalled = errors.New("Drive transfer stalled: no progress within the idle timeout")
+	ErrStalled = errors.New("drive transfer stalled: no progress within the idle timeout")
 	// ErrSourceFailed: the upload SOURCE (the staged body) failed to read
 	// while Drive was receiving, for a reason that is neither the principal's
 	// authorization nor a cancellation or deadline. The body's own message
 	// is never published: it may carry a path, a session URL or a token.
-	ErrSourceFailed = errors.New("Drive upload source failed to read")
+	ErrSourceFailed = errors.New("drive upload source failed to read")
 	// ErrSourceUnsettled: Drive answered success for the data PUT while the
 	// source was not proven to have been read to its end cleanly — a read of
 	// the body was still in course, or the bytes the COMPLETED reads delivered
@@ -62,7 +62,7 @@ var (
 	// returns from the body's Read, so a success seen then proves nothing
 	// about the source: it is refused, nothing is journaled, and the bytes
 	// already sent cannot be recalled.
-	ErrSourceUnsettled = errors.New("Drive answered before the upload source was fully and cleanly read; success not accepted")
+	ErrSourceUnsettled = errors.New("drive answered before the upload source was fully and cleanly read; success not accepted")
 )
 
 const defaultAPI = "https://www.googleapis.com/drive/v3"
@@ -315,86 +315,6 @@ func (p *Provider) LookupByIdempotencyKey(ctx context.Context, account, destinat
 	return publicationintent.RemoteObject{AccountID: account, ObjectID: meta.ID, Version: revision}, true, nil
 }
 
-func (p *Provider) Upload(ctx context.Context, account, destination, key string, size int64, body io.Reader) (publicationintent.RemoteObject, error) {
-	client, base, uploadBase, err := p.config()
-	if err != nil || ctx == nil || account == "" || destination == "" || key == "" || size < 0 || body == nil {
-		return publicationintent.RemoteObject{}, ErrUnsupported
-	}
-	if !p.EnableWrites || p.DestinationGuard == nil {
-		return publicationintent.RemoteObject{}, ErrUnsupported
-	}
-	physical, state, err := p.sessionState(ctx, account, destination, key)
-	if err != nil {
-		return publicationintent.RemoteObject{}, err
-	}
-	if err := p.checkAccount(ctx, client, base, account); err != nil {
-		return publicationintent.RemoteObject{}, err
-	}
-	op := uploadOp{c: client, base: base, uploadBase: uploadBase, account: account, destination: destination, key: key, size: size, physical: physical}
-	if state.FileID == "" {
-		state.FolderID, state.DriveID = physical.FolderID, physical.DriveID
-		state.FileID, err = p.generateID(ctx, client, base)
-		if err != nil {
-			return publicationintent.RemoteObject{}, err
-		}
-		if err := p.saveState(ctx, account, destination, key, state); err != nil {
-			return publicationintent.RemoteObject{}, err
-		} // durable before initiation
-	}
-	if state.SessionURL == "" {
-		state.SessionURL, err = p.reinitiate(ctx, client, uploadBase, state.FileID, physical.FolderID, key, size)
-		if isHTTP(err, http.StatusConflict) {
-			return p.reconcile(ctx, op, state, body, nil)
-		}
-		if err != nil {
-			return publicationintent.RemoteObject{}, err
-		}
-		if err := p.saveState(ctx, account, destination, key, state); err != nil {
-			return publicationintent.RemoteObject{}, err
-		}
-	}
-	if !p.validSessionURL(state.SessionURL, uploadBase) {
-		return publicationintent.RemoteObject{}, ErrUnsupported
-	}
-	remote, consumed, err := p.transfer(ctx, client, uploadBase, state.SessionURL, state.FileID, size, body)
-	var expired *sessionExpiredError
-	if errors.As(err, &expired) && !expired.consumed {
-		// Only the status probe (sent before any body byte is read) may restart
-		// internally; the body is still at byte zero.
-		state.SessionURL, err = p.reinitiate(ctx, client, uploadBase, state.FileID, physical.FolderID, key, size)
-		if isHTTP(err, http.StatusConflict) {
-			return p.reconcile(ctx, op, state, body, nil)
-		}
-		if err != nil {
-			return publicationintent.RemoteObject{}, err
-		}
-		if err = p.saveState(ctx, account, destination, key, state); err != nil {
-			return publicationintent.RemoteObject{}, err
-		}
-		remote, consumed, err = p.transfer(ctx, client, uploadBase, state.SessionURL, state.FileID, size, body)
-	}
-	// Drive's documented 409 is a reconciliation only when THIS call read no
-	// body (the probe, or a re-initiation after it). A 409 from the data PUT
-	// (consumed) arrives after the body was sent: it is a conflict to surface,
-	// never ErrCompletionReconciled, whose contract says the body was not read
-	// and whose streaming handling skips Verify.
-	if isHTTP(err, http.StatusConflict) && !consumed {
-		return p.reconcile(ctx, op, state, body, nil)
-	}
-	// A 404 after body bytes were consumed is returned as sessionExpiredError
-	// (RestartFromSource): the caller restarts from byte zero of its snapshot.
-	if err != nil {
-		return publicationintent.RemoteObject{}, err
-	}
-	if remote.ID != state.FileID || remote.Size != size {
-		return publicationintent.RemoteObject{}, errors.New("Drive upload response identity or size mismatch")
-	}
-	if !consumed {
-		return p.reconcile(ctx, op, state, body, &remote)
-	}
-	return p.finishUpload(ctx, op, state, remote)
-}
-
 // uploadOp is one Upload's resolved operation.
 type uploadOp struct {
 	c                                           *http.Client
@@ -520,7 +440,7 @@ func (p *Provider) initiateUpdate(ctx context.Context, c *http.Client, uploadBas
 	}
 	location := resp.Header.Get("Location")
 	if !p.validSessionURL(location, uploadBase) {
-		return "", errors.New("Drive returned untrusted resumable session URL")
+		return "", errors.New("drive returned untrusted resumable session URL")
 	}
 	return location, nil
 }
@@ -553,7 +473,7 @@ func (p *Provider) resolveDestination(ctx context.Context, account, logical stri
 // physical destination and is not trashed.
 func inDestination(m fileMeta, d DriveDestination) error {
 	if m.Trashed || !containsString(m.Parents, d.FolderID) || (d.DriveID != "" && m.DriveID != d.DriveID) {
-		return errors.New("Drive object is outside authorized destination")
+		return errors.New("drive object is outside authorized destination")
 	}
 	return nil
 }
@@ -639,7 +559,7 @@ func (p *Provider) checkAccount(ctx context.Context, c *http.Client, base, accou
 		return err
 	}
 	if !strings.EqualFold(b.User.Email, account) {
-		return errors.New("Drive authenticated account mismatch")
+		return errors.New("drive authenticated account mismatch")
 	}
 	return nil
 }
@@ -664,7 +584,7 @@ func (p *Provider) generateID(ctx context.Context, c *http.Client, base string) 
 		return "", err
 	}
 	if len(b.IDs) != 1 || b.IDs[0] == "" {
-		return "", errors.New("Drive generateIds returned invalid result")
+		return "", errors.New("drive generateIds returned invalid result")
 	}
 	return b.IDs[0], nil
 }
@@ -688,7 +608,7 @@ func (p *Provider) initiate(ctx context.Context, c *http.Client, uploadBase, id,
 	}
 	location := resp.Header.Get("Location")
 	if !p.validSessionURL(location, uploadBase) {
-		return "", errors.New("Drive returned untrusted resumable session URL")
+		return "", errors.New("drive returned untrusted resumable session URL")
 	}
 	return location, nil
 }
@@ -770,150 +690,13 @@ func (p *Provider) validSessionURL(raw, uploadBase string) bool {
 	return u.Scheme == b.Scheme && strings.EqualFold(u.Host, b.Host) && strings.HasPrefix(u.Path, "/")
 }
 
-// sessionExpiredError reports a 404 from the resumable session endpoint.
-// consumed=false: the status probe (before any body byte) — safe to restart in
-// place. consumed=true: the data PUT after body bytes were read — the caller
-// must restart from byte zero of its source (RestartFromSource).
-type sessionExpiredError struct{ consumed bool }
-
-func (*sessionExpiredError) Error() string           { return "Drive resumable session expired" }
-func (*sessionExpiredError) RestartFromSource() bool { return true }
-
-// transfer resumes one resumable session. consumed reports whether THIS call
-// sent body bytes to Drive: false means the status probe found the session
-// already complete and the caller's body was never read (a lost final
-// acknowledgement), which is a reconciliation, not an upload of this body.
-func (p *Provider) transfer(ctx context.Context, c *http.Client, uploadBase, session, id string, size int64, body io.Reader) (remote fileMeta, consumed bool, err error) {
-	if !p.validSessionURL(session, uploadBase) {
-		return fileMeta{}, false, ErrUnsupported
-	}
-	// The body's own read failures are remembered, so a refusal the SOURCE
-	// raised while Drive read (an authorization guard, a cancellation) keeps
-	// its classification through the transport below.
-	src := &bodyReadTracker{body: body}
-	probe, err := http.NewRequestWithContext(ctx, http.MethodPut, session, nil)
-	if err != nil {
-		return fileMeta{}, false, err
-	}
-	probe.Header.Set("Authorization", "Bearer "+p.Token)
-	probe.Header.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
-	resp, err := p.do(ctx, c, probe)
-	if err != nil {
-		return fileMeta{}, false, err
-	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
-		defer resp.Body.Close()
-		meta, err := decodeUploadResponse(resp, id)
-		return meta, false, err
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		defer resp.Body.Close()
-		return fileMeta{}, false, &sessionExpiredError{}
-	}
-	if resp.StatusCode != 308 {
-		defer resp.Body.Close()
-		return fileMeta{}, false, httpStatus(resp)
-	}
-	offset := int64(0)
-	if raw := resp.Header.Get("Range"); raw != "" {
-		// "bytes=0-<end>": the acknowledged prefix, parsed explicitly instead of
-		// with an Sscanf dummy variable, so the header's shape is not guessed at.
-		_, rest, ok := strings.Cut(raw, "bytes=0-")
-		end, parseErr := int64(-1), error(nil)
-		if ok {
-			end, parseErr = strconv.ParseInt(rest, 10, 64)
-		}
-		if !ok || parseErr != nil || end < 0 || end >= size {
-			resp.Body.Close()
-			return fileMeta{}, false, errors.New("invalid Drive resumable offset")
-		}
-		offset = end + 1
-	}
-	if err := resp.Body.Close(); err != nil {
-		return fileMeta{}, false, err
-	}
-	if offset > 0 {
-		_, copyErr := io.CopyN(io.Discard, src, offset)
-		// A source that failed (an authorization guard, a cancellation, a
-		// deadline, any other read error) is reported as itself, sanitized —
-		// ALSO when CopyN reports success: it does once the count is reached,
-		// even if the read that reached it returned a failure together with the
-		// last bytes (n>0 with an error is legal for an io.Reader), and even
-		// when that failure wraps io.EOF. The data PUT must not start on a
-		// body that failed, whatever it would deliver on the next read.
-		if failed := src.failure(); failed != nil {
-			return fileMeta{}, false, failed
-		}
-		if copyErr != nil {
-			return fileMeta{}, false, errors.New("staged source shorter than Drive acknowledged offset")
-		}
-	}
-	remaining := size - offset
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, session, io.LimitReader(src, remaining))
-	if err != nil {
-		return fileMeta{}, false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+p.Token)
-	req.ContentLength = remaining
-	if remaining > 0 {
-		req.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, size-1, size))
-	} else {
-		req.Header.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
-	}
-	src.beginPut()
-	resp, err = p.do(ctx, c, req)
-	if err != nil {
-		// The transport reports a body that stopped producing bytes as a send
-		// failure; when the cause was the source's own failure, that failure
-		// is the result — never the sanitized transport error.
-		src.stop()
-		if failed := src.failure(); failed != nil {
-			return fileMeta{}, true, failed
-		}
-		return fileMeta{}, true, err
-	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
-		// The response may arrive BEFORE the transport's writer returned from
-		// the body's last Read. failure() only sees reads that returned, so a
-		// clean-looking 200 proves nothing until the body is at rest and the
-		// completed reads add up to the announced remainder. Otherwise the
-		// success is refused: consumed (bytes were sent), no meta to journal.
-		// Closing the response cancels the request's context and releases the
-		// connection; the read in course is NOT waited for — it ends when the
-		// source returns (a cooperative source, once its owner closes it; a
-		// source stuck in Read keeps that transport goroutine) — and no new
-		// read may begin (stop). Nothing here recalls the bytes already sent.
-		if err := src.settle(remaining); err != nil {
-			resp.Body.Close()
-			return fileMeta{}, true, err
-		}
-		defer resp.Body.Close()
-		meta, err := decodeUploadResponse(resp, id)
-		return meta, true, err
-	}
-	src.stop()
-	if failed := src.failure(); failed != nil {
-		resp.Body.Close()
-		return fileMeta{}, true, failed
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusNotFound:
-		// Body bytes may already have been consumed: never reuse this reader.
-		return fileMeta{}, true, &sessionExpiredError{consumed: true}
-	case http.StatusConflict:
-		return fileMeta{}, true, httpStatus(resp)
-	}
-	return fileMeta{}, true, httpStatus(resp)
-}
-
 func decodeUploadResponse(resp *http.Response, id string) (fileMeta, error) {
 	var m fileMeta
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&m); err != nil {
 		return fileMeta{}, err
 	}
 	if m.ID != id {
-		return fileMeta{}, errors.New("Drive resumable response returned unexpected file ID")
+		return fileMeta{}, errors.New("drive resumable response returned unexpected file ID")
 	}
 	return m, nil
 }
@@ -935,7 +718,7 @@ func (p *Provider) reconcileCompletedSession(ctx context.Context, c *http.Client
 		return publicationintent.RemoteObject{}, ErrRevisionUnproven
 	}
 	if probeHead != "" && probeHead != state.RevisionID {
-		return publicationintent.RemoteObject{}, errors.New("Drive head changed since the upload was journaled; revision unproven")
+		return publicationintent.RemoteObject{}, errors.New("drive head changed since the upload was journaled; revision unproven")
 	}
 	remote, err := p.reconcileJournaled(ctx, c, base, account, state, size, destination)
 	if err != nil {
@@ -960,57 +743,21 @@ func (p *Provider) pinRevision(ctx context.Context, c *http.Client, base, accoun
 	// revision means the file was rewritten since; refuse before pinning
 	// anything (not the foreign head, and not ours under a changed file).
 	if file.HeadRevisionID != "" && file.HeadRevisionID != revisionID {
-		return "", errors.New("Drive head changed during revision pin")
+		return "", errors.New("drive head changed during revision pin")
 	}
 	revision, err := p.getRevision(ctx, c, base, account, file.ID, revisionID)
 	if err != nil {
 		return "", err
 	}
 	if revision.Size != file.Size || (wantSize >= 0 && revision.Size != wantSize) {
-		return "", errors.New("Drive revision size mismatch")
+		return "", errors.New("drive revision size mismatch")
 	}
 	if !revision.Keep {
-		if err := p.authorizeEffect(ctx); err != nil {
+		if err := p.keepRevisionForever(ctx, c, base, file.ID, revision); err != nil {
 			return "", err
 		}
-		patchURL := base + "/files/" + url.PathEscape(file.ID) + "/revisions/" + url.PathEscape(revision.ID) + "?fields=id%2CkeepForever%2Csize&supportsAllDrives=true"
-		patch, err := http.NewRequestWithContext(ctx, http.MethodPatch, patchURL, bytes.NewBufferString(`{"keepForever":true}`))
-		if err != nil {
-			return "", err
-		}
-		patch.Header.Set("Authorization", "Bearer "+p.Token)
-		patch.Header.Set("Content-Type", "application/json")
-		patched, err := p.do(ctx, c, patch)
-		if err != nil {
-			return "", err
-		}
-		var result revisionMeta
-		decodeErr := json.NewDecoder(io.LimitReader(patched.Body, 64<<10)).Decode(&result)
-		closeErr := patched.Body.Close()
-		if decodeErr != nil {
-			return "", decodeErr
-		}
-		if closeErr != nil {
-			return "", closeErr
-		}
-		if patched.StatusCode != http.StatusOK {
-			return "", httpStatus(patched)
-		}
-		if result.ID != revision.ID || !result.Keep || result.Size != revision.Size {
-			return "", errors.New("Drive did not confirm immutable revision retention")
-		}
 	}
-	latest, err := p.getFile(ctx, c, base, account, file.ID)
-	if err != nil {
-		return "", err
-	}
-	if err := inDestination(latest, destination); err != nil {
-		return "", err
-	}
-	if latest.HeadRevisionID != revision.ID || latest.Size != revision.Size {
-		return "", errors.New("Drive head changed during revision pin")
-	}
-	return revision.ID, nil
+	return p.confirmPinnedHead(ctx, c, base, account, file.ID, revision, destination)
 }
 
 type revisionMeta struct {
@@ -1067,14 +814,14 @@ func (p *Provider) Lookup(ctx context.Context, accountID, objectID string) (publ
 		return publicationverify.Metadata{}, err
 	}
 	if m.HeadRevisionID == "" {
-		return publicationverify.Metadata{}, errors.New("Drive file has no head revision")
+		return publicationverify.Metadata{}, errors.New("drive file has no head revision")
 	}
 	revision, err := p.getRevision(ctx, c, base, accountID, objectID, m.HeadRevisionID)
 	if err != nil {
 		return publicationverify.Metadata{}, err
 	}
 	if !revision.Keep || revision.Size != m.Size {
-		return publicationverify.Metadata{}, errors.New("Drive head revision is not retained or size mismatched")
+		return publicationverify.Metadata{}, errors.New("drive head revision is not retained or size mismatched")
 	}
 	return publicationverify.Metadata{AccountID: accountID, ObjectID: m.ID, Version: m.HeadRevisionID, Size: revision.Size}, nil
 }
@@ -1124,7 +871,7 @@ func (p *Provider) OpenVersion(ctx context.Context, accountID, objectID, revisio
 		return nil, err
 	}
 	if revision.ID != revisionID || !revision.Keep {
-		return nil, errors.New("Drive revision is not immutable/retained")
+		return nil, errors.New("drive revision is not immutable/retained")
 	}
 	// The verifier supplies the exact revision ID persisted as Remote.Version.
 	u := base + "/files/" + url.PathEscape(objectID) + "/revisions/" + url.PathEscape(revisionID) + "?alt=media&supportsAllDrives=true"
@@ -1248,10 +995,10 @@ func (b *progressBody) Close() error {
 
 func sanitizeTransport(err error) error {
 	if errors.Is(err, context.Canceled) {
-		return fmt.Errorf("Drive request canceled: %w", context.Canceled)
+		return fmt.Errorf("drive request canceled: %w", context.Canceled)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("Drive request timed out: %w", context.DeadlineExceeded)
+		return fmt.Errorf("drive request timed out: %w", context.DeadlineExceeded)
 	}
 	return ErrTransport
 }
@@ -1294,7 +1041,7 @@ type bodyReadTracker struct {
 
 // errSourceStopped is what a Read gets once the adapter stopped the body.
 // It is not recorded as a source failure: it is the adapter's own refusal.
-var errSourceStopped = errors.New("Drive upload body is no longer readable")
+var errSourceStopped = errors.New("drive upload body is no longer readable")
 
 func (t *bodyReadTracker) Read(p []byte) (int, error) {
 	t.mu.Lock()

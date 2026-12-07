@@ -14,10 +14,10 @@ import (
 var (
 	// ErrDestinationUnknown: no ENABLED mapping of this logical destination
 	// for this account. Nothing was asked of Drive.
-	ErrDestinationUnknown = fmt.Errorf("Drive destination not configured or disabled: %w", ErrUnsupported)
+	ErrDestinationUnknown = fmt.Errorf("drive destination not configured or disabled: %w", ErrUnsupported)
 	// ErrDestinationInvalid: the mapped folder is missing, trashed, not a
 	// folder, or lives in another drive than the mapping names.
-	ErrDestinationInvalid = fmt.Errorf("Drive destination folder unusable: %w", ErrUnsupported)
+	ErrDestinationInvalid = fmt.Errorf("drive destination folder unusable: %w", ErrUnsupported)
 )
 
 const folderMimeType = "application/vnd.google-apps.folder"
@@ -78,7 +78,7 @@ func (g *SQLDestinationGuard) ResolveDriveDestination(ctx context.Context, accou
 		return DriveDestination{}, ErrDestinationUnknown
 	}
 	if err != nil {
-		return DriveDestination{}, fmt.Errorf("Drive destination lookup failed: %w", err)
+		return DriveDestination{}, fmt.Errorf("drive destination lookup failed: %w", err)
 	}
 	if err := g.folders.CheckFolder(ctx, account, d); err != nil {
 		return DriveDestination{}, err
