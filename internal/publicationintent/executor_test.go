@@ -872,6 +872,7 @@ func TestExecuteRefusesTorrentModeWithoutClaimOrIO(t *testing.T) {
 	in := torrentFixture("executor-refuses-pieces")
 	in.SourcePath = path
 	in.ContentSize = int64(len(content))
+	in.Origin.Length = in.ContentSize // a pieces intent publishes exactly its origin
 	created, err := store.Create(ctx, in)
 	if err != nil {
 		t.Fatal(err)
