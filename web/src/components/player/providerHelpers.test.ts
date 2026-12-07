@@ -90,6 +90,20 @@ describe('magnetMatchesHash', () => {
   })
 })
 
+describe('parsePlayHint sanitizes the magnet (SSRF guard)', () => {
+  it('drops web sources, peers and non-http/udp trackers; keeps xt, dn, tr', () => {
+    const evil = `magnet:?xt=urn:btih:${H}&dn=Movie&tr=udp://t.example:1337&tr=https://t2.example/announce`
+      + '&xs=http://192.168.0.100:81/x&as=http://10.0.0.1/a&ws=http://127.0.0.1:8989/&x.pe=10.0.0.2:6881&tr=file:///etc/passwd'
+    const m = parsePlayHint(H, evil, null, null).magnet!
+    const p = new URLSearchParams(m.slice('magnet:?'.length))
+    expect(m.startsWith('magnet:?')).toBe(true)
+    expect(p.getAll('xt')).toEqual([`urn:btih:${H}`])
+    expect(p.get('dn')).toBe('Movie')
+    expect(p.getAll('tr')).toEqual(['udp://t.example:1337', 'https://t2.example/announce'])
+    for (const k of ['xs', 'as', 'ws', 'x.pe']) expect(p.has(k)).toBe(false)
+  })
+})
+
 describe('parsePlayHint', () => {
   it('drops a magnet for other content but keeps name/kind', () => {
     const h = parsePlayHint(H, `magnet:?xt=urn:btih:${'b'.repeat(40)}`, 'Name', 'audio')

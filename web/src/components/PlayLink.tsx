@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type TouchEvent } from 'react'
 import { anchorNavProps } from '../lib/cardNav'
 import { useLongPress, type LongPressHandlers } from '../lib/useLongPress'
@@ -69,10 +70,12 @@ export function PlayLink({
     <>
       <a
         href={href}
-        className={className}
+        // Every PlayLink has a long-press (its own chooser or the parent's menu):
+        // keep iOS' link-preview callout from popping over it.
+        className={className ? `[-webkit-touch-callout:none] ${className}` : '[-webkit-touch-callout:none]'}
         title={title}
         aria-label={aria['aria-label']}
-        style={touchChooser ? { WebkitTouchCallout: 'none', ...style } : style}
+        style={style}
         onClick={onClick}
         onAuxClick={stop}
         onContextMenu={onContextMenu}
@@ -83,8 +86,11 @@ export function PlayLink({
       >
         {children}
       </a>
-      {touchChooser && (
-        <PlayOpenSheet open={chooserOpen} onClose={() => setChooserOpen(false)} href={href} onPlay={onPlay} title={chooserTitle} />
+      {/* Portal: the link often sits in an <h3> or a transformed card; the sheet
+          must not become part of the heading's name or be clipped by it. */}
+      {touchChooser && chooserOpen && createPortal(
+        <PlayOpenSheet open onClose={() => setChooserOpen(false)} href={href} onPlay={onPlay} title={chooserTitle} />,
+        document.body,
       )}
     </>
   )

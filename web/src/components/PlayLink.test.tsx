@@ -101,4 +101,21 @@ describe('PlayLink', () => {
     fireEvent.click(screen.getByText(/open here|abrir aqui/i))
     expect(onPlay).toHaveBeenCalledOnce()
   })
+
+  it('the chooser sheet is portalled to <body> (not inside the link\'s parent)', () => {
+    vi.useFakeTimers()
+    const { link } = setup()
+    fireEvent.touchStart(link, { touches: [{ clientX: 5, clientY: 5 }] })
+    act(() => { vi.advanceTimersByTime(600) })
+    fireEvent.touchEnd(link)
+    vi.useRealTimers()
+    const dialog = screen.getByRole('dialog')
+    expect(link.parentElement?.contains(dialog)).toBe(false)
+  })
+
+  it('suppresses the iOS callout even when the parent owns the long-press', () => {
+    const lp = { onTouchStart: vi.fn(), onTouchMove: vi.fn(), onTouchEnd: vi.fn(), onContextMenu: vi.fn() }
+    render(<PlayLink href={HREF} onPlay={vi.fn()} longPress={lp}>x</PlayLink>)
+    expect(screen.getByRole('link').className).toContain('[-webkit-touch-callout:none]')
+  })
 })

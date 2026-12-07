@@ -91,11 +91,29 @@ export function magnetMatchesHash(magnet: string, hash: string): boolean {
   return params.getAll('xt').some(xt => xt.toLowerCase() === want)
 }
 
+// Trackers a hint may carry. Anything else in a crafted `?m=` (xs/as/ws web
+// sources, x.pe peers, odd tracker schemes) would make the SERVER fetch or dial
+// attacker-chosen addresses on a single click, so the hint magnet is rebuilt
+// from an allowlist instead of being passed through.
+const HINT_TRACKER_RE = /^(https?|udp):\/\/[^\s]+$/i
+
+// sanitizeHintMagnet keeps only xt (this hash), dn and http(s)/udp tr params.
+export function sanitizeHintMagnet(magnet: string, hash: string): string | undefined {
+  if (!magnetMatchesHash(magnet, hash)) return undefined
+  const src = new URLSearchParams(magnet.slice('magnet:?'.length))
+  const out = new URLSearchParams()
+  out.append('xt', `urn:btih:${hash.toLowerCase()}`)
+  const dn = src.get('dn')
+  if (dn) out.append('dn', dn)
+  for (const tr of src.getAll('tr')) if (HINT_TRACKER_RE.test(tr)) out.append('tr', tr)
+  return `magnet:?${out.toString()}`
+}
+
 // parsePlayHint validates the transient `m`/`n`/`k` deep-link params for `hash`.
-// An `m` that doesn't match the hash is dropped (name/kind still apply).
+// An `m` that doesn't match the hash is dropped; a matching one is sanitized (name/kind still apply).
 export function parsePlayHint(hash: string, m: string | null, n: string | null, k: string | null): PlayHint {
   return {
-    magnet: m && magnetMatchesHash(m, hash) ? m : undefined,
+    magnet: m ? sanitizeHintMagnet(m, hash) : undefined,
     name: n?.trim() || undefined,
     kind: k === 'audio' || k === 'video' ? k : undefined,
   }
