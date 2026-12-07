@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
 	"github.com/lgldsilva/jackui/internal/nodelease"
+	"github.com/lgldsilva/jackui/internal/publicationdrive"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 	"github.com/lgldsilva/jackui/internal/publicationverify"
 )
@@ -116,6 +118,8 @@ type allowAll struct{}
 func (allowAll) Authorize(context.Context, publicationintent.Authorization) error { return nil }
 
 type chain struct {
+	db       *sql.DB
+	authz    publicationintent.Authorizer
 	nodes    *nodelease.Store
 	intents  *publicationintent.Store
 	provider *memProvider
@@ -133,7 +137,7 @@ func newChain(t *testing.T) *chain {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &chain{nodes: nodes, intents: intents, provider: newMemProvider(), dir: t.TempDir()}
+	return &chain{db: db, authz: allowAll{}, nodes: nodes, intents: intents, provider: newMemProvider(), dir: t.TempDir()}
 }
 
 // stage writes a source file and creates its intent.
@@ -157,7 +161,7 @@ func (c *chain) stage(t *testing.T, id, node string, owner int64) {
 
 func (c *chain) config(node nodelease.Lease) Config {
 	exec := &publicationintent.Executor{Store: c.intents, Provider: c.provider, Stager: fileStager{node: node.NodeID},
-		Authorizer: allowAll{}, LeaseTTL: 2 * time.Second, Node: node, SnapshotDir: c.dir}
+		Authorizer: c.authz, LeaseTTL: 2 * time.Second, Node: node, SnapshotDir: c.dir}
 	return Config{Node: node, NodeTTL: 3 * time.Second, Leases: c.nodes, Intents: c.intents, Executor: exec,
 		WorkerID: "worker-int", Poll: 20 * time.Millisecond, RetryBase: 50 * time.Millisecond, RetryMax: 200 * time.Millisecond}
 }
@@ -283,5 +287,73 @@ func TestATakeoverMidUploadStopsTheWorkerAndTheNewHolderFinishes(t *testing.T) {
 	}
 	if n := c.provider.count(); n != 1 {
 		t.Fatalf("uploads=%d, want exactly 1", n)
+	}
+}
+
+// With the production SQLAuthorizer (no cache): an owner without a grant
+// publishes nothing, a granted owner publishes, and revoking the grant
+// while the upload waits keeps any object from being created.
+func TestRunHonoursTheSQLAuthorizer(t *testing.T) {
+	c := newChain(t)
+	ctx := context.Background()
+	authz, err := publicationdrive.NewSQLAuthorizer(c.db, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.authz = authz
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := c.db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO publication_drive_destinations (account_id, logical_id, folder_id) VALUES ('account-int', 'dest-int', 'folder-int')`)
+	var granted, stranger int64
+	for name, id := range map[string]*int64{"granted": &granted, "stranger": &stranger} {
+		if err := c.db.QueryRowContext(ctx, `INSERT INTO users (username, password_hash, role, status) VALUES ($1, 'x', 'user', 'active') RETURNING id`, name).Scan(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO publication_drive_grants (user_id, account_id, logical_id) VALUES ($1, 'account-int', 'dest-int')`, granted)
+	lease, err := c.nodes.Acquire(ctx, "node-int", 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.stage(t, "int-granted", "node-int", granted)
+	c.stage(t, "int-stranger", "node-int", stranger)
+	c.stage(t, "int-revoked", "node-int", granted)
+
+	// Hold every upload until the grant of int-revoked's owner is gone.
+	c.provider.gate, c.provider.entered = make(chan struct{}), make(chan struct{})
+	entered := c.provider.entered
+	stop, done := start(c.config(lease))
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("the worker stopped before uploading: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no upload started within 10s")
+	}
+	exec(`DELETE FROM publication_drive_grants WHERE user_id = $1`, granted)
+	c.provider.mu.Lock()
+	close(c.provider.gate)
+	c.provider.gate = nil
+	c.provider.mu.Unlock()
+	time.Sleep(500 * time.Millisecond)
+	if n := c.provider.count(); n != 0 {
+		t.Fatalf("uploads=%d after the revocation, want none", n)
+	}
+	exec(`INSERT INTO publication_drive_grants (user_id, account_id, logical_id) VALUES ($1, 'account-int', 'dest-int')`, granted)
+	eventually(t, "granted intents verified", func() bool {
+		return c.state(t, "int-granted") == publicationintent.RemoteVerified && c.state(t, "int-revoked") == publicationintent.RemoteVerified
+	})
+	if err := stop(); err != nil {
+		t.Fatalf("Run err=%v", err)
+	}
+	if st := c.state(t, "int-stranger"); st == publicationintent.RemoteVerified {
+		t.Fatal("an owner without a grant published")
+	}
+	if n := c.provider.count(); n != 2 {
+		t.Fatalf("uploads=%d, want the two granted intents only", n)
 	}
 }

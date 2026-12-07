@@ -3,10 +3,11 @@
 // resumable session URLs are bearer secrets and SQLStateStore encrypts them.
 // A lost upload acknowledgement is recovered by uploading a new revision of
 // the same file id (recoverWithNewRevision); SQLDestinationGuard (migration
-// 0024) is the production DestinationGuard.
+// 0024) is the production DestinationGuard and SQLAuthorizer (migration
+// 0025, per-destination grants) the production publicationintent.Authorizer.
 //
 // EXPERIMENTAL and not wired: nothing in cmd/ constructs a Provider,
-// SQLStateStore or SQLDestinationGuard. No test contacts the real Drive API;
+// SQLStateStore, SQLDestinationGuard or SQLAuthorizer. No test contacts the real Drive API;
 // the network tests use an httptest fake (AllowLoopbackHTTP), so how the real
 // Drive answers an update session's completion is unverified.
 package publicationdrive

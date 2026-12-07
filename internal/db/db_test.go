@@ -468,13 +468,62 @@ func TestMigration0024RoundTrip(t *testing.T) {
 			t.Fatalf("%s: table present=%t, want %t", stage, present, want)
 		}
 	}
+	// 0025's grants reference this table: migrate down in order, as
+	// golang-migrate does, and back up.
+	grantsDown, err := os.ReadFile("migrations/0025_publication_drive_grants.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantsUp, err := os.ReadFile("migrations/0025_publication_drive_grants.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	check("after migrate", true)
+	if _, err := pool.ExecContext(ctx, string(grantsDown)); err != nil {
+		t.Fatalf("down 0025: %v", err)
+	}
 	if _, err := pool.ExecContext(ctx, string(down)); err != nil {
 		t.Fatalf("down 0024: %v", err)
 	}
 	check("after down", false)
 	if _, err := pool.ExecContext(ctx, string(up)); err != nil {
 		t.Fatalf("up 0024 again: %v", err)
+	}
+	if _, err := pool.ExecContext(ctx, string(grantsUp)); err != nil {
+		t.Fatalf("up 0025 again: %v", err)
+	}
+	check("after up", true)
+}
+
+func TestMigration0025RoundTrip(t *testing.T) {
+	pool := dbtest.NewIsolatedDB(t)
+	down, err := os.ReadFile("migrations/0025_publication_drive_grants.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := os.ReadFile("migrations/0025_publication_drive_grants.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	check := func(stage string, want bool) {
+		t.Helper()
+		var present bool
+		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables
+		 WHERE table_schema = current_schema() AND table_name = 'publication_drive_grants')`).Scan(&present); err != nil {
+			t.Fatal(err)
+		}
+		if present != want {
+			t.Fatalf("%s: table present=%t, want %t", stage, present, want)
+		}
+	}
+	check("after migrate", true)
+	if _, err := pool.ExecContext(ctx, string(down)); err != nil {
+		t.Fatalf("down 0025: %v", err)
+	}
+	check("after down", false)
+	if _, err := pool.ExecContext(ctx, string(up)); err != nil {
+		t.Fatalf("up 0025 again: %v", err)
 	}
 	check("after up", true)
 }
