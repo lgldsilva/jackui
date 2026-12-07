@@ -361,7 +361,7 @@ func BindV1File(metainfoBytes []byte, approvedInfoHash metainfo.Hash, fileIndex 
 // What the walk kept bounds this decode: keys are in the library's own set,
 // at most MaxFiles entries and MaxPathElements path elements exist, and the
 // node budget was enforced before it. Pure v1 is asserted again on the typed
-// view; `piece layers` is refused on the raw document.
+// view; a non-empty `piece layers` is refused on the raw document.
 func crossCheckTyped(raw *rawInfo, approvedInfoHash metainfo.Hash) error {
 	var info metainfo.Info
 	if err := bencode.Unmarshal(raw.bytes, &info); err != nil {

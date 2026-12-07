@@ -28,7 +28,7 @@ func TestWalkRetainsNoTopLevelKeys(t *testing.T) {
 	for i := 0; i < n; i++ {
 		fmt.Fprintf(&top, "8:k%07di1e", i) // zero-padded: strictly increasing, all after "info"
 	}
-	top.WriteString("12:piece layersde")
+	top.WriteString("12:piece layersd1:a1:be") // non-empty: v2 data
 	top.WriteString("e")
 	doc := []byte(top.String())
 	if len(doc) > MaxMetainfoBytes {

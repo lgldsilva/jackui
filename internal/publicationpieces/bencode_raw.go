@@ -167,7 +167,8 @@ func (p *bparser) enter(depth int) error {
 }
 
 // topWalk is the result of walking a metainfo document: the info dict's
-// facts (nil without an info key), whether `piece layers` is present, and
+// facts (nil without an info key), whether a NON-EMPTY `piece layers` is
+// present, and
 // the walk's counters. No top-level key NAME is retained: the top-level
 // dictionary may be as wide as the node budget, and a name kept per key
 // would make the walk's memory follow that width.
@@ -179,8 +180,8 @@ type topWalk struct {
 	kept        int64
 }
 
-// has reports whether the walk saw a key it had to remember. Only `piece
-// layers` is remembered (it refuses the document); every other key returns
+// has reports whether the walk saw a key it had to remember. Only a
+// non-empty `piece layers` is remembered (it refuses the document); every other key returns
 // false, because nothing downstream reads it.
 func (w *topWalk) has(key string) bool { return key == "piece layers" && w.pieceLayers }
 
@@ -244,6 +245,12 @@ func keyIs(k []byte, names ...string) bool {
 	return false
 }
 
+// emptyDictAhead reports, without consuming anything, whether the next value
+// is exactly the empty dictionary "de".
+func (p *bparser) emptyDictAhead() bool {
+	return p.pos+1 < len(p.b) && p.b[p.pos] == 'd' && p.b[p.pos+1] == 'e'
+}
+
 // atEnd reports whether p.pos is the dictionary terminator and consumes it.
 func (p *bparser) atEnd() bool {
 	if p.pos < len(p.b) && p.b[p.pos] == 'e' {
@@ -280,7 +287,11 @@ func (p *bparser) topDict(depth int) (*topWalk, error) {
 				return nil, err
 			}
 		} else {
-			out.pieceLayers = out.pieceLayers || keyIs(k.b, "piece layers")
+			// An EMPTY `piece layers` dictionary carries no v2 data: the
+			// library writes one for every pure v1 torrent it serializes
+			// (the streamer's cached .torrent files). Only a non-empty one
+			// marks a v2/hybrid document.
+			out.pieceLayers = out.pieceLayers || (keyIs(k.b, "piece layers") && !p.emptyDictAhead())
 			if err = p.skip(depth + 1); err != nil {
 				return nil, err
 			}
@@ -654,7 +665,8 @@ func admissionErr(format string, args ...any) error {
 // raw info facts. Every refusal is an ErrAdmission naming the rule.
 //
 // Top-level rules, all that the identity needs: the document is ONE canonical
-// dictionary, `piece layers` is absent (v2/hybrid) and `info` is present and
+// dictionary, `piece layers` is absent or an empty dictionary (a non-empty
+// one is v2/hybrid data) and `info` is present and
 // a dictionary. No other top-level field is typed-checked or materialized:
 // none is part of the identity (the infohash covers the info dict only) and
 // nothing here reads them, so a document the library's metainfo.Load would

@@ -22,7 +22,7 @@ func TestAnEnvelopeOnlyRefusalIsNotTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := bencode.Marshal(map[string]any{"info": bencode.Bytes(mi.InfoBytes), "piece layers": map[string]string{}})
+	doc, err := bencode.Marshal(map[string]any{"info": bencode.Bytes(mi.InfoBytes), "piece layers": map[string]string{"a": "b"}}) // non-empty: v2 data
 	if err != nil {
 		t.Fatal(err)
 	}
