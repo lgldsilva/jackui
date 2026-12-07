@@ -8,9 +8,20 @@ import {
 } from '../api/client'
 import NavHeader from '../components/NavHeader'
 import { usePlayer } from '../components/PlayerProvider'
-import { newTabProps, playHref } from '../lib/cardNav'
+import { playHref } from '../lib/cardNav'
+import { PlayLink } from '../components/PlayLink'
 import { notifyError } from '../components/Toast'
 import { useLatestRequest } from '../lib/useLatestRequest'
+
+const ITEM_TITLE_CLASS = 'text-sm text-text-primary group-hover:text-green-400 transition-colors text-left font-medium truncate block w-full rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500'
+const ITEM_PLAY_CLASS = 'flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:p-1 text-green-400 hover:text-green-500 dark:hover:text-green-300 flex-shrink-0'
+
+// itemHref is the player deep-link of a playlist item. Opened in a fresh tab it
+// restores the whole playlist from the persisted snapshot when this item is in
+// it; otherwise it plays the item alone with its magnet + title.
+function itemHref(it: PlaylistItem): string {
+  return playHref(it.infoHash, it.fileIndex, undefined, { magnet: it.magnet, name: it.title })
+}
 
 export default function PlaylistDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -210,28 +221,49 @@ export default function PlaylistDetailPage() {
                       ctrl/middle → new tab via newTabProps). This way the sibling
                       buttons (↑/↓, Play, Trash) never end up nested inside
                       another interactive. */}
-                  <button
-                    type="button"
-                    {...newTabProps(it.infoHash ? playHref(it.infoHash, it.fileIndex) : `/playlists/${playlistID}`, () => startAt(idx))}
-                    className="text-sm text-text-primary group-hover:text-green-400 transition-colors text-left font-medium truncate block w-full rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500"
-                    title={it.title}
-                  >
-                    {idx + 1}. {it.title}
-                  </button>
+                  {it.infoHash ? (
+                    <PlayLink
+                      href={itemHref(it)}
+                      onPlay={() => startAt(idx)}
+                      chooserTitle={it.title}
+                      className={ITEM_TITLE_CLASS}
+                      title={it.title}
+                    >
+                      {idx + 1}. {it.title}
+                    </PlayLink>
+                  ) : (
+                    <button type="button" onClick={() => startAt(idx)} className={ITEM_TITLE_CLASS} title={it.title}>
+                      {idx + 1}. {it.title}
+                    </button>
+                  )}
                   {it.infoHash && (
                     <p className="text-[10px] text-text-muted mt-0.5 font-mono">
                       {it.infoHash.slice(0, 16)}...
                     </p>
                   )}
                 </div>
-                <button
-                  onClick={(e) => { e.stopPropagation(); startAt(idx) }}
-                  title={t('playlists.play_from_here')}
-                  aria-label={t('playlists.play_from_here')}
-                  className="flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:p-1 text-green-400 hover:text-green-500 dark:hover:text-green-300 flex-shrink-0"
-                >
-                  <Play className="w-4 h-4" />
-                </button>
+                {it.infoHash ? (
+                  <PlayLink
+                    href={itemHref(it)}
+                    onPlay={() => startAt(idx)}
+                    stopPropagation
+                    chooserTitle={it.title}
+                    title={t('playlists.play_from_here')}
+                    aria-label={t('playlists.play_from_here')}
+                    className={ITEM_PLAY_CLASS}
+                  >
+                    <Play className="w-4 h-4" />
+                  </PlayLink>
+                ) : (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); startAt(idx) }}
+                    title={t('playlists.play_from_here')}
+                    aria-label={t('playlists.play_from_here')}
+                    className={ITEM_PLAY_CLASS}
+                  >
+                    <Play className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   onClick={(e) => { e.stopPropagation(); void removeItem(it) }}
                   title={t('playlists.remove_item')}

@@ -21,7 +21,8 @@ import {
   tmdbRecommendations,
   tmdbTrending,
 } from '../api/client'
-import { newTabProps, playHref, searchHref } from '../lib/cardNav'
+import { newTabProps, playHintOf, playHref, searchHref } from '../lib/cardNav'
+import { PlayLink } from '../components/PlayLink'
 import { formatDuration } from '../lib/format'
 import { homeIsEmpty, homePlayFileIndex, pickContinueWatching, pickRecentlyCompleted } from '../lib/homeHub'
 import { allHomeSectionsFailed, failedHomeSections, preserveOnFailure, type HomeSection, type HomeSectionResult } from '../lib/homeHealth'
@@ -301,13 +302,14 @@ export default function HomePage() {
             <HomeRail title={t('home.continue')} href="/library" seeAllLabel={t('home.seeAll')} empty={continueWatching.length === 0}>
               {continueWatching.map(e => {
                 const fileIdx = homePlayFileIndex(e)
-                const href = playHref(e.infoHash, fileIdx, e.resumeSeconds)
+                const href = playHref(e.infoHash, fileIdx, e.resumeSeconds, playHintOf(libraryResult(e)))
                 const ratio = e.durationSeconds > 0 ? Math.min(1, e.resumeSeconds / e.durationSeconds) : 0
                 return (
-                  <button
+                  <PlayLink
                     key={e.id}
-                    type="button"
-                    {...newTabProps(href, () => playSingle(libraryResult(e), fileIdx))}
+                    href={href}
+                    onPlay={() => playSingle(libraryResult(e), fileIdx)}
+                    chooserTitle={e.name}
                     className={`${homeCardClass()} card text-left p-0 overflow-hidden group`}
                   >
                     <div className="aspect-[2/3] bg-surface-tertiary relative">
@@ -328,17 +330,18 @@ export default function HomePage() {
                         </p>
                       )}
                     </div>
-                  </button>
+                  </PlayLink>
                 )
               })}
             </HomeRail>
 
             <HomeRail title={t('home.recentlyAdded')} href="/downloads" seeAllLabel={t('home.seeAll')} empty={recent.length === 0}>
               {recent.map(d => (
-                <button
+                <PlayLink
                   key={d.id}
-                  type="button"
-                  {...newTabProps(playHref(d.infoHash, d.fileIndex >= 0 ? d.fileIndex : undefined), () => playSingle(downloadResult(d), d.fileIndex >= 0 ? d.fileIndex : undefined))}
+                  href={playHref(d.infoHash, d.fileIndex >= 0 ? d.fileIndex : undefined, undefined, playHintOf(downloadResult(d)))}
+                  onPlay={() => playSingle(downloadResult(d), d.fileIndex >= 0 ? d.fileIndex : undefined)}
+                  chooserTitle={d.name}
                   className={`${homeCardClass()} card text-left p-0 overflow-hidden group`}
                 >
                   <div className="aspect-[2/3] bg-surface-tertiary relative">
@@ -353,7 +356,7 @@ export default function HomePage() {
                   <div className="p-2">
                     <p className="text-xs text-text-primary line-clamp-2">{d.name}</p>
                   </div>
-                </button>
+                </PlayLink>
               ))}
             </HomeRail>
 

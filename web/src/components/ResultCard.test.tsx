@@ -49,15 +49,16 @@ describe('ResultCard — structure', () => {
     expect(container.querySelector('button.card')).toBeNull()
   })
 
-  it('clickable card: static wrapper (no role) + title becomes the primary button', () => {
+  it('playable card: static wrapper (no role) + title becomes the primary link to the player deep-link', () => {
     const { container } = render(
       <ResultCard result={makeResult()} onDownload={vi.fn()} onPlay={vi.fn()} />,
     )
     const card = container.querySelector('div.card')!
     expect(card).not.toHaveAttribute('role')
     expect(card).not.toHaveAttribute('tabIndex')
-    const titleBtn = screen.getByRole('button', { name: /Test\.Movie\.2024/ })
-    expect(titleBtn).toBeInTheDocument()
+    // A real <a href> so the browser's right-click "Open link in new tab" works.
+    const titleLink = screen.getByRole('link', { name: /Test\.Movie\.2024/ })
+    expect(titleLink.getAttribute('href')).toMatch(/^\/\?play=deadbeef/)
   })
 
   it('non-clickable card: title stays plain text (no button)', () => {
@@ -86,26 +87,24 @@ describe('ResultCard — structure', () => {
 })
 
 describe('ResultCard — keyboard interaction', () => {
-  it('Enter on the title button calls onPlay', async () => {
+  it('Enter on the title link calls onPlay', async () => {
     const user = userEvent.setup()
     const onPlay = vi.fn()
     render(
       <ResultCard result={makeResult()} onDownload={vi.fn()} onPlay={onPlay} />,
     )
-    screen.getByRole('button', { name: /Test\.Movie\.2024/ }).focus()
+    screen.getByRole('link', { name: /Test\.Movie\.2024/ }).focus()
     await user.keyboard('{Enter}')
     expect(onPlay).toHaveBeenCalledTimes(1)
   })
 
-  it('Space on the title button calls onPlay', async () => {
-    const user = userEvent.setup()
-    const onPlay = vi.fn()
+  it('the deep-link carries the magnet (with trackers) and title for a fresh tab', () => {
     render(
-      <ResultCard result={makeResult()} onDownload={vi.fn()} onPlay={onPlay} />,
+      <ResultCard result={makeResult()} onDownload={vi.fn()} onPlay={vi.fn()} />,
     )
-    screen.getByRole('button', { name: /Test\.Movie\.2024/ }).focus()
-    await user.keyboard(' ')
-    expect(onPlay).toHaveBeenCalledTimes(1)
+    const href = screen.getByRole('link', { name: 'Play' }).getAttribute('href')!
+    const p = new URLSearchParams(href.slice(2))
+    expect(p.get('n')).toBe(makeResult().title)
   })
 
   it('without onPlay but with onExploreContents, the title button explores', async () => {
@@ -124,8 +123,8 @@ describe('ResultCard — keyboard interaction', () => {
     render(
       <ResultCard result={makeResult()} onDownload={vi.fn()} onPlay={onPlay} />,
     )
-    // "Play" button (exact text)
-    const playBtn = screen.getByRole('button', { name: 'Play' })
+    // "Play" link (exact text)
+    const playBtn = screen.getByRole('link', { name: 'Play' })
     playBtn.focus()
     await user.keyboard('{Enter}')
     expect(onPlay).toHaveBeenCalledTimes(1)

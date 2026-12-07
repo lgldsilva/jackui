@@ -1,0 +1,75 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { PlayLink } from './PlayLink'
+
+afterEach(() => { cleanup(); vi.useRealTimers() })
+
+const HREF = '/?play=abc'
+
+function setup(props: Partial<React.ComponentProps<typeof PlayLink>> = {}) {
+  const onPlay = vi.fn()
+  render(<PlayLink href={HREF} onPlay={onPlay} {...props}>Play</PlayLink>)
+  return { onPlay, link: screen.getByRole('link', { name: 'Play' }) }
+}
+
+describe('PlayLink', () => {
+  beforeEach(() => { vi.stubGlobal('open', vi.fn()) })
+
+  it('is a real anchor to the deep-link (native right-click menu)', () => {
+    const { link } = setup()
+    expect(link.getAttribute('href')).toBe(HREF)
+  })
+
+  it('plays in-app on a plain left-click', () => {
+    const { onPlay, link } = setup()
+    const notPrevented = fireEvent.click(link, { button: 0 })
+    expect(onPlay).toHaveBeenCalledOnce()
+    expect(notPrevented).toBe(false)
+  })
+
+  it('leaves modified clicks to the browser (new tab)', () => {
+    const { onPlay, link } = setup()
+    const notPrevented = fireEvent.click(link, { button: 0, ctrlKey: true })
+    expect(onPlay).not.toHaveBeenCalled()
+    expect(notPrevented).toBe(true)
+  })
+
+  it('does not hijack a mouse right-click', () => {
+    const { link } = setup()
+    expect(fireEvent.contextMenu(link)).toBe(true)
+  })
+
+  it('stops propagation to a clickable parent when asked', () => {
+    const parent = vi.fn()
+    const onPlay = vi.fn()
+    render(<div role="presentation" onClick={parent}><PlayLink href={HREF} onPlay={onPlay} stopPropagation>Play</PlayLink></div>)
+    fireEvent.click(screen.getByRole('link'), { button: 0 })
+    expect(onPlay).toHaveBeenCalledOnce()
+    expect(parent).not.toHaveBeenCalled()
+  })
+
+  it('long-press on touch opens the chooser; the trailing click does not play', () => {
+    vi.useFakeTimers()
+    const { onPlay, link } = setup({ chooserTitle: 'My Show' })
+    fireEvent.touchStart(link, { touches: [{ clientX: 5, clientY: 5 }] })
+    // Android's mid-hold contextmenu is suppressed (our sheet replaces it).
+    expect(fireEvent.contextMenu(link)).toBe(false)
+    act(() => { vi.advanceTimersByTime(600) })
+    fireEvent.touchEnd(link)
+    fireEvent.click(link, { button: 0 })
+    expect(onPlay).not.toHaveBeenCalled()
+    expect(screen.getByText('My Show')).toBeTruthy()
+    fireEvent.click(screen.getByText(/new tab|nova aba/i))
+    expect(globalThis.open).toHaveBeenCalledWith(HREF, '_blank', 'noopener')
+  })
+
+  it('a parent-owned long-press replaces the built-in chooser', () => {
+    const onContextMenu = vi.fn()
+    const handlers = { onTouchStart: vi.fn(), onTouchMove: vi.fn(), onTouchEnd: vi.fn(), onContextMenu }
+    const { link } = setup({ longPress: handlers })
+    fireEvent.touchStart(link, { touches: [{ clientX: 1, clientY: 1 }] })
+    fireEvent.contextMenu(link)
+    expect(handlers.onTouchStart).toHaveBeenCalled()
+    expect(onContextMenu).toHaveBeenCalled()
+  })
+})

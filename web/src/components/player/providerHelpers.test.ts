@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { parseFileIndex, parsePositiveInt, applyPlayHash, fileParam, urlFileSwitch, type PlayUrlDeps } from './providerHelpers'
+import { parseFileIndex, parsePositiveInt, applyPlayHash, fileParam, urlFileSwitch, magnetMatchesHash, parsePlayHint, playResolvedFromLibrary, type PlayUrlDeps } from './providerHelpers'
 
 function deps(over: Partial<PlayUrlDeps> = {}): PlayUrlDeps {
   return {
@@ -75,5 +75,51 @@ describe('urlFileSwitch', () => {
     ['removed ?f', H, null, { hash: H, file: '0' }],
   ])('no switch: %s', (_n, h, f, last) => {
     expect(urlFileSwitch(h, f, last)).toBeUndefined()
+  })
+})
+
+const H = 'a'.repeat(40)
+
+describe('magnetMatchesHash', () => {
+  it('accepts a magnet whose btih is the hash (case-insensitive)', () => {
+    expect(magnetMatchesHash(`magnet:?xt=urn:btih:${H.toUpperCase()}&tr=x`, H)).toBe(true)
+  })
+  it('rejects a different hash or a non-magnet', () => {
+    expect(magnetMatchesHash(`magnet:?xt=urn:btih:${'b'.repeat(40)}`, H)).toBe(false)
+    expect(magnetMatchesHash(`https://evil/?xt=urn:btih:${H}`, H)).toBe(false)
+  })
+})
+
+describe('parsePlayHint', () => {
+  it('drops a magnet for other content but keeps name/kind', () => {
+    const h = parsePlayHint(H, `magnet:?xt=urn:btih:${'b'.repeat(40)}`, 'Name', 'audio')
+    expect(h).toEqual({ magnet: undefined, name: 'Name', kind: 'audio' })
+  })
+  it('ignores an unknown kind and blank name', () => {
+    expect(parsePlayHint(H, null, '  ', 'other')).toEqual({ magnet: undefined, name: undefined, kind: undefined })
+  })
+})
+
+describe('playResolvedFromLibrary with a hint', () => {
+  const magnet = `magnet:?xt=urn:btih:${H}&tr=udp://t:1`
+  it('uses the hint when the hash is not in the library', () => {
+    const play = vi.fn()
+    playResolvedFromLibrary([], H, 2, undefined, play, { magnet, name: 'From search', kind: 'audio' })
+    const [r, f] = play.mock.calls[0]
+    expect(r.magnetUri).toBe(magnet)
+    expect(r.title).toBe('From search')
+    expect(r.mediaKind).toBe('audio')
+    expect(f).toBe(2)
+  })
+  it('prefers the library entry over the hint', () => {
+    const play = vi.fn()
+    playResolvedFromLibrary([{ infoHash: H, name: 'Lib', magnet: 'magnet:?xt=urn:btih:lib' }], H, undefined, undefined, play, { magnet, name: 'Hint' })
+    expect(play.mock.calls[0][0].title).toBe('Lib')
+    expect(play.mock.calls[0][0].magnetUri).toBe('magnet:?xt=urn:btih:lib')
+  })
+  it('falls back to a bare magnet without hint', () => {
+    const play = vi.fn()
+    playResolvedFromLibrary([], H, undefined, undefined, play)
+    expect(play.mock.calls[0][0].magnetUri).toBe(`magnet:?xt=urn:btih:${H}`)
   })
 })

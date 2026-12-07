@@ -23,14 +23,32 @@ export function openInNewTab(href: string): void {
   globalThis.open(href, '_blank', 'noopener')
 }
 
+// PlayHint carries what a fresh tab can't recover from the bare hash when the
+// item isn't in the library: the full magnet (with its `tr=` trackers), the
+// display name and the media kind. Emitted as `m`/`n`/`k`; PlayerProvider strips
+// them from the URL once playback starts.
+export type PlayHint = {
+  readonly magnet?: string
+  readonly name?: string
+  readonly kind?: 'audio' | 'video'
+}
+
 // playHref builds the player deep-link. Works for torrents (40-hex info hash)
 // and local files (`local-<base64>` pseudo-hash) — both are valid `play` values.
-export function playHref(hash: string, fileIdx?: number, seekSec?: number): string {
+export function playHref(hash: string, fileIdx?: number, seekSec?: number, hint?: PlayHint): string {
   const p = new URLSearchParams({ play: hash })
   if (fileIdx !== undefined && fileIdx >= 0) p.set('f', String(fileIdx))
   if (seekSec && seekSec > 0) p.set('t', String(Math.floor(seekSec)))
+  // A bare `magnet:?xt=urn:btih:<hash>` adds nothing the hash doesn't already say.
+  if (hint?.magnet && hint.magnet.includes('&')) p.set('m', hint.magnet)
+  if (hint?.name && hint.name !== hash) p.set('n', hint.name)
+  if (hint?.kind) p.set('k', hint.kind)
   return `/?${p.toString()}`
 }
+
+// PLAY_HINT_PARAMS are the transient deep-link params (see PlayHint) that must
+// not survive in the address bar or in the persisted last route.
+export const PLAY_HINT_PARAMS = ['m', 'n', 'k'] as const
 
 // searchHref builds the "seed the search" deep-link used by trending/history
 // cards (`/search?q=QUERY`).
@@ -75,4 +93,10 @@ export function newTabProps(href: string, onActivate: () => void) {
       }
     },
   }
+}
+
+// playHintOf builds the PlayHint of a search-result-shaped item.
+export function playHintOf(r: { readonly magnetUri?: string; readonly title?: string; readonly mediaKind?: string }): PlayHint {
+  const kind = r.mediaKind === 'audio' || r.mediaKind === 'video' ? r.mediaKind : undefined
+  return { magnet: r.magnetUri || undefined, name: r.title || undefined, kind }
 }

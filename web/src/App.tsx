@@ -35,6 +35,7 @@ import { TransfersProvider } from './lib/transfers'
 import TransfersDock from './components/TransfersDock'
 import { DegradedBanner } from './components/DegradedBanner'
 import SkipLink from './components/SkipLink'
+import { PLAY_HINT_PARAMS } from './lib/cardNav'
 
 function ProtectedRoute({ children }: { readonly children: React.ReactNode }) {
   const { isAuthenticated, loading } = useAuth()
@@ -97,6 +98,7 @@ function RouteRestorer() {
     // wipe the whole search when play= was present, losing mount/path if a song was playing.)
     const params = new URLSearchParams(location.search)
     params.delete('play'); params.delete('f'); params.delete('t')
+    for (const k of PLAY_HINT_PARAMS) params.delete(k)
     const qs = params.toString()
     save('lastRoute', location.pathname + (qs ? `?${qs}` : ''))
   }, [location.pathname, location.search])
