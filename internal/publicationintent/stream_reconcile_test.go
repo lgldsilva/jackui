@@ -1021,7 +1021,7 @@ func TestExecutorStreamDisagreementWithGenericCloseKeepsTheContentVerdict(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if in.State != Failed || in.Remote == nil || !strings.Contains(in.Failure, ErrSourceMismatch.Error()) || strings.Contains(in.Failure, detail) {
+	if in.State != Failed || in.Remote == nil || in.Failure != sourceMismatchReason || strings.Contains(in.Failure, detail) {
 		t.Fatalf("journal state=%s remote=%+v failure=%q, want failed with the content verdict as reason and no close detail", in.State, in.Remote, in.Failure)
 	}
 	if uploads, _, reads := provider.counts(); uploads != 1 || reads != 0 {

@@ -493,7 +493,7 @@ func (e *Executor) executeObserved(k *leaseKeeper, principalID int64, in Intent)
 							return in, recErr
 						}
 					}
-					reason := fmt.Sprintf("%v", uploadErr)
+					reason := terminalSourceReason(uploadErr)
 					if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, reason) }); failErr != nil {
 						return in, fmt.Errorf("%w (failed to persist terminal state: %w)", uploadErr, failErr)
 					}
@@ -655,7 +655,7 @@ func (e *Executor) publish(k *leaseKeeper, principalID int64, in Intent) (Remote
 		if !errors.Is(snapErr, ErrSourceMismatch) {
 			return RemoteObject{}, fmt.Errorf("read staged source: %w (close: %v)", snapErr, closeErr)
 		}
-		failed, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, ErrSourceMismatch.Error()) })
+		failed, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, sourceMismatchReason) })
 		if failErr != nil {
 			return RemoteObject{}, fmt.Errorf("%w (failed to persist terminal state: %w)", ErrSourceMismatch, failErr)
 		}
@@ -731,7 +731,7 @@ func (e *Executor) publishStream(k *leaseKeeper, principalID int64, in Intent) (
 			return remote, recErr
 		}
 	}
-	reason := fmt.Sprintf("%v", err)
+	reason := terminalSourceReason(err)
 	if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, reason) }); failErr != nil {
 		return remote, fmt.Errorf("%w (failed to persist terminal state: %w)", err, failErr)
 	}
@@ -971,6 +971,26 @@ func (k *leaseKeeper) stop() (Lease, error) {
 // pinned revision holds other bytes than the evidence: fixed text, so the
 // journal never carries what the provider served.
 const readbackMismatchReason = "readback of the pinned revision does not match the expected content"
+
+// sourceMismatchReason and incompleteStreamReason are the stored failures of
+// the two terminal source verdicts. Fixed text: the error that carried the
+// verdict may be the sanitized source projection ("streaming body failed"),
+// or name an origin, a staging path or the provider's object id — none of
+// which belongs in the journal (the remote identity, when known, is
+// journaled on its own columns).
+const (
+	sourceMismatchReason   = "source mismatch: the staged source does not match the intent's immutable source"
+	incompleteStreamReason = "incomplete stream: the source pass did not deliver exactly the declared size; the remote object is left for reconciliation"
+)
+
+// terminalSourceReason maps a terminal source verdict to its fixed reason; a
+// mismatch outranks an incomplete pass reported with it.
+func terminalSourceReason(err error) string {
+	if errors.Is(err, ErrSourceMismatch) {
+		return sourceMismatchReason
+	}
+	return incompleteStreamReason
+}
 
 // NodeLease is the node lease the executor claims and fences with (the zero
 // Lease for a nil Executor).
