@@ -109,6 +109,13 @@ func TestSQLAuthorizerRefusesInvalidArguments(t *testing.T) {
 	if _, err := NewSQLAuthorizer(db, -time.Second); err == nil {
 		t.Fatal("negative ttl accepted")
 	}
+	// A revocation must not wait longer than MaxAuthorizerTTL.
+	if _, err := NewSQLAuthorizer(db, MaxAuthorizerTTL+time.Second); err == nil {
+		t.Fatal("a ttl past MaxAuthorizerTTL accepted")
+	}
+	if _, err := NewSQLAuthorizer(db, MaxAuthorizerTTL); err != nil {
+		t.Fatalf("MaxAuthorizerTTL refused: %v", err)
+	}
 	a, _ := newTestAuthorizer(t, db)
 	for name, b := range map[string]publicationintent.Authorization{
 		"negative user": bindOf(-1, "acct", "library"),

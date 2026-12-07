@@ -17,6 +17,10 @@ import (
 // destination).
 var ErrNotGranted = errors.New("publicationdrive: principal not granted this destination")
 
+// MaxAuthorizerTTL bounds how long a revocation may wait for a cached
+// grant to expire.
+const MaxAuthorizerTTL = time.Minute
+
 // defaultMaxCached bounds the positive cache of an SQLAuthorizer.
 const defaultMaxCached = 1024
 
@@ -45,10 +49,10 @@ type SQLAuthorizer struct {
 var _ publicationintent.Authorizer = (*SQLAuthorizer)(nil)
 
 // NewSQLAuthorizer returns an authorizer over db that caches grants for
-// ttl (0 disables the cache).
+// ttl (0 disables the cache; at most MaxAuthorizerTTL).
 func NewSQLAuthorizer(db *sql.DB, ttl time.Duration) (*SQLAuthorizer, error) {
-	if db == nil || ttl < 0 {
-		return nil, fmt.Errorf("publicationdrive: authorizer needs a database and a non-negative ttl")
+	if db == nil || ttl < 0 || ttl > MaxAuthorizerTTL {
+		return nil, fmt.Errorf("publicationdrive: authorizer needs a database and a ttl in [0, %s]", MaxAuthorizerTTL)
 	}
 	return &SQLAuthorizer{db: db, ttl: ttl, now: time.Now, maxEntries: defaultMaxCached,
 		cache: map[publicationintent.Authorization]time.Time{}}, nil
