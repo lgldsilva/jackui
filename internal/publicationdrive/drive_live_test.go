@@ -99,7 +99,9 @@ func (l *lossyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (e liveEnv) provider(state StateStore, tr http.RoundTripper) *Provider {
-	return &Provider{Client: &http.Client{Transport: tr}, Token: e.token, State: state, EnableWrites: true,
+	// A client Timeout is required: the adapter refuses a custom RoundTripper
+	// (the lossy one) it cannot bound itself.
+	return &Provider{Client: &http.Client{Transport: tr, Timeout: 5 * time.Minute}, Token: e.token, State: state, EnableWrites: true,
 		DestinationGuard: liveGuard{logical: "live-probe", dest: e.dest}}
 }
 
