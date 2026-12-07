@@ -5,6 +5,7 @@ import { LocalCacheButton } from './LocalCacheButton'
 import { serverDownloadIcon } from './playerFormat'
 import { ToolbarButton } from './ToolbarButton'
 import { usePopover } from './usePopover'
+import { useAnchoredPosition } from './anchoredPosition'
 
 type PlayerDownloadMenuProps = {
   readonly infoHash: string
@@ -26,6 +27,7 @@ export function PlayerDownloadMenu(p: PlayerDownloadMenuProps) {
   const { t } = useTranslation()
   const pop = usePopover()
   const local = isLocalHash(p.infoHash)
+  const anchored = useAnchoredPosition(pop.open, pop.ref)
   return (
     <div ref={pop.ref} className="relative">
       <ToolbarButton
@@ -34,19 +36,19 @@ export function PlayerDownloadMenu(p: PlayerDownloadMenuProps) {
         active={pop.open || p.serverDownloadSuccess}
         activeClass={p.serverDownloadSuccess && !pop.open ? 'text-emerald-500 bg-emerald-500/15' : undefined}
         onClick={pop.toggle}
-        aria-haspopup="menu"
         aria-expanded={pop.open}
       />
       {pop.open && (
-        <div role="menu" className="absolute right-0 bottom-full mb-2 z-40 min-w-[14rem] rounded-xl border border-strong bg-surface shadow-2xl py-1 flex flex-col">
+        // A plain group of buttons, not role="menu": no arrow-key roving to
+        // implement, and keyboardLayering would otherwise swallow player keys.
+        <div role="group" aria-label={t('player.controls.downloadMenu')} style={anchored} className="z-[60] min-w-[14rem] overflow-y-auto rounded-xl border border-strong bg-surface shadow-2xl py-1 flex flex-col">
           {local ? (
             // Local/rclone file: no torrent to queue — cache the whole file instead.
             <div className="px-3 py-2"><LocalCacheButton hash={p.infoHash} /></div>
           ) : (
             <button
               type="button"
-              role="menuitem"
-              onClick={() => { p.handleServerDownload(); pop.close() }}
+              onClick={() => { p.handleServerDownload(); pop.closeAndFocus() }}
               disabled={p.serverDownloadLoading || p.serverDownloadSuccess}
               title={t('player.controls.serverDownloadTitle')}
               className={ITEM}
@@ -57,15 +59,14 @@ export function PlayerDownloadMenu(p: PlayerDownloadMenuProps) {
               {p.serverDownloadSuccess ? t('player.controls.added') : t('player.controls.serverDownload')}
             </button>
           )}
-          <a role="menuitem" href={p.streamURL} download onClick={pop.close} className={ITEM}>
+          <a href={p.streamURL} download onClick={pop.closeAndFocus} className={ITEM}>
             <Download className="w-3.5 h-3.5 text-text-muted" />
             {t('player.controls.downloadDirect')}
           </a>
           {globalThis.electronAPI && (
             <button
               type="button"
-              role="menuitem"
-              onClick={() => { p.handleLocalDownload(); pop.close() }}
+              onClick={() => { p.handleLocalDownload(); pop.closeAndFocus() }}
               disabled={p.localDownloadLoading}
               title={t('player.controls.localDownloadTitle')}
               className={ITEM}

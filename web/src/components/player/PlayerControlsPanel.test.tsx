@@ -1,10 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MediaTrack, StreamProbe, TorrentInfo } from '../../api/stream-types'
 import i18n from '../../lib/i18n'
 import { PlayerControlsPanel } from './PlayerControlsPanel'
 
+const media = vi.hoisted(() => ({ mobile: false }))
+vi.mock('../../lib/useMediaQuery', () => ({ useIsMobile: () => media.mobile, useMediaQuery: () => false }))
+
 beforeAll(async () => { await i18n.changeLanguage('en-US') })
+beforeEach(() => { media.mobile = false })
 afterEach(cleanup)
 
 const info: TorrentInfo = {
@@ -88,9 +92,67 @@ describe('PlayerControlsPanel toolbar', () => {
   it('download menu queues the torrent on the server', () => {
     const props = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Download' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /server/i }))
+    const group = screen.getByRole('group', { name: 'Download' })
+    // Direct download is a real <a download> to the stream URL.
+    expect(within(group).getByRole('link').getAttribute('href')).toBe('/s')
+    fireEvent.click(within(group).getByRole('button', { name: /server/i }))
     expect(props.handleServerDownload).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('group', { name: 'Download' })).toBeNull()
+    // The chosen item unmounts with the panel: focus goes back to the trigger.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Download' }))
+  })
+
+  it('a local file has no "download on server" (cache instead)', () => {
+    setup({ info: { ...info, infoHash: 'local-Zm9v' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+    expect(screen.queryByRole('button', { name: /server/i })).toBeNull()
+  })
+
+  it('the offset chip resets the subtitle offset', () => {
+    const props = setup({ subActive: 'blob:x', subOffset: -0.3, resetSubOffset: vi.fn() })
+    fireEvent.click(screen.getByRole('button', { name: /-0\.3s/ }))
+    expect(props.resetSubOffset).toHaveBeenCalledOnce()
+  })
+
+  it('clicking inside the ⚙ popover keeps it open; outside closes it', () => {
+    setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    fireEvent.pointerDown(within(dialog).getByRole('button', { name: '2x' }))
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
+  })
+
+  it('Escape hands focus back to the ⚙ trigger', () => {
+    setup()
+    const trigger = screen.getByRole('button', { name: 'Settings' })
+    fireEvent.click(trigger)
+    act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('on mobile ⚙ opens as a bottom sheet (not the anchored popover)', () => {
+    media.mobile = true
+    const props = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const sheet = screen.getByRole('dialog', { name: 'Settings' })
+    expect(sheet.getAttribute('style') ?? '').not.toContain('position: fixed')
+    fireEvent.click(within(sheet).getByRole('button', { name: '0.75x' }))
+    expect(props.setPlaybackSpeed).toHaveBeenCalledWith(0.75)
+  })
+
+  it('Escape closes the external-player menu without reaching the player shell', () => {
+    const shellKey = vi.fn()
+    document.addEventListener('keydown', shellKey)
+    setup()
+    const trigger = screen.getByRole('button', { name: /choose/i })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     expect(screen.queryByRole('menu')).toBeNull()
+    expect(shellKey).not.toHaveBeenCalled()
+    document.removeEventListener('keydown', shellKey)
   })
 
   it('hides fullscreen and episode time in audio mode', () => {

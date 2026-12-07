@@ -56,7 +56,7 @@ export function FileListToolbar(p: FileListToolbarProps) {
         <select
           value={p.fileTypeFilter}
           onChange={e => p.setFileTypeFilter(e.target.value as FileType)}
-          aria-label={t('player.files.typeAll')}
+          aria-label={t('player.files.typeFilter')}
           className={SELECT}
         >
           {shownTypes.map(o => <option key={o.key} value={o.key}>{o.label} ({o.count})</option>)}
@@ -64,7 +64,7 @@ export function FileListToolbar(p: FileListToolbarProps) {
       )}
       {/* Size sort is meaningless in the tree (order is hierarchical). */}
       {(p.view === 'list' || !p.treeable) && (
-        <select value={p.sort} onChange={e => p.setSort(e.target.value as FileSort)} aria-label={t('player.files.sortDefault')} className={SELECT}>
+        <select value={p.sort} onChange={e => p.setSort(e.target.value as FileSort)} aria-label={t('player.files.sort')} className={SELECT}>
           <option value="default">{t('player.files.sortDefault')}</option>
           <option value="size-desc">{t('player.files.sortLargest')}</option>
           <option value="size-asc">{t('player.files.sortSmallest')}</option>

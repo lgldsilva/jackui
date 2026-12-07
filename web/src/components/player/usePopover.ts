@@ -17,6 +17,9 @@ export function usePopover() {
       if (e.key !== 'Escape') return
       e.stopPropagation()
       setOpen(false)
+      // Hand focus back to the trigger (first button in the wrapper) instead of
+      // letting it fall to <body>.
+      ref.current?.querySelector<HTMLElement>('button')?.focus()
     }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey, true)
@@ -28,5 +31,11 @@ export function usePopover() {
 
   const toggle = useCallback(() => setOpen(o => !o), [])
   const close = useCallback(() => setOpen(false), [])
-  return { open, setOpen, toggle, close, ref }
+  // closeAndFocus: for item handlers — the chosen item unmounts with the panel,
+  // so hand focus back to the trigger instead of letting it fall to <body>.
+  const closeAndFocus = useCallback(() => {
+    setOpen(false)
+    ref.current?.querySelector<HTMLElement>('button')?.focus()
+  }, [])
+  return { open, setOpen, toggle, close, closeAndFocus, ref }
 }

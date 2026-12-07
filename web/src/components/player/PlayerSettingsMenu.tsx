@@ -6,6 +6,7 @@ import { useIsMobile } from '../../lib/useMediaQuery'
 import { SPEED_OPTIONS } from './playerFormat'
 import { ToolbarButton } from './ToolbarButton'
 import { usePopover } from './usePopover'
+import { useAnchoredPosition } from './anchoredPosition'
 
 export type SubOffsetControls = {
   readonly value: number
@@ -78,6 +79,7 @@ export function SubOffsetSection({ value, adjust, reset }: SubOffsetControls) {
 export function PlayerSettingsMenu({ playbackSpeed, setPlaybackSpeed, subOffset, children, pop }: PlayerSettingsMenuProps) {
   const { t } = useTranslation()
   const isMobile = useIsMobile()
+  const anchored = useAnchoredPosition(pop.open && !isMobile, pop.ref)
   const body = (
     <>
       <SpeedSection value={playbackSpeed} onChange={setPlaybackSpeed} />
@@ -99,7 +101,8 @@ export function PlayerSettingsMenu({ playbackSpeed, setPlaybackSpeed, subOffset,
         <div
           role="dialog"
           aria-label={t('player.settings.title')}
-          className="absolute right-0 bottom-full mb-2 z-40 w-[min(24rem,calc(100vw-2rem))] max-h-[min(60vh,32rem)] overflow-y-auto rounded-xl border border-strong bg-surface shadow-2xl"
+          style={anchored}
+          className="z-[60] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-strong bg-surface shadow-2xl"
         >
           {body}
         </div>

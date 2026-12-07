@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, ChevronDown, Check, Copy } from 'lucide-react'
 import { usePersistedState } from '../../lib/storage'
 import { ToolbarButton } from './ToolbarButton'
+import { usePopover } from './usePopover'
 import {
   type ExternalPlayer,
   type ExternalPlayerURLs,
@@ -38,29 +39,20 @@ type ExternalPlayerMenuProps = {
 // from externalPlayers.build() over the media URLs.
 export function ExternalPlayerMenu({ urls, compact = false }: ExternalPlayerMenuProps) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
+  // Outside-click + Escape (Escape closes only this menu, not the player).
+  const { open, setOpen, closeAndFocus, ref: containerRef } = usePopover()
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [preferredId, setPreferredId] = usePersistedState<string | null>('player.externalApp', null)
-  const containerRef = useRef<HTMLDivElement>(null)
 
   const players = availableExternalPlayers(urls)
   const primary = resolveExternalPlayer(urls, preferredId)
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [open])
 
   // activate runs the player's action. Returns to keep complexity flat: the
   // clipboard branch shows a transient "Copied" tick; the link branch opens the
   // app via its scheme (same target the old <a> used).
   const activate = useCallback((p: ExternalPlayer) => {
     setPreferredId(p.id)
-    setOpen(false)
+    closeAndFocus()
     const value = p.build(urls)
     if (!value) return
     if (p.kind === 'clipboard') {
@@ -72,7 +64,7 @@ export function ExternalPlayerMenu({ urls, compact = false }: ExternalPlayerMenu
     // Open the app via its scheme/playlist. Same effect as clicking the old
     // <a href>: a new tab/navigation hands off to the OS handler.
     globalThis.open(value, '_blank', 'noopener')
-  }, [urls, setPreferredId])
+  }, [urls, setPreferredId, closeAndFocus])
 
   if (!primary || players.length === 0) return null
 

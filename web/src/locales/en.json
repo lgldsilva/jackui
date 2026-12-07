@@ -1069,16 +1069,13 @@
       "next": "Next",
       "repeat": "Repeat",
       "repeatMode": "Repeat: {{mode}}",
-      "subtitle": "Subtitle",
       "delaySub": "Delay subtitle by 0.1s",
       "advanceSub": "Advance subtitle by 0.1s",
       "resetOffset": "Reset offset",
       "speedHint": "Playback speed (pitch preserved — voice won't sound robotic)",
       "buffer": "Buffer",
-      "ahead": "ahead",
       "seekBar": "Seek",
       "fullscreenTitle": "Fullscreen (F)",
-      "fullscreen": "Fullscreen",
       "serverDownloadTitle": "Save the full download on the server (Background Download)",
       "added": "Added!",
       "serverDownload": "Download on server",
@@ -1086,7 +1083,6 @@
       "downloading": "Downloading…",
       "localDownload": "Download locally",
       "downloadDirect": "Direct download",
-      "download": "Download",
       "downloadMenu": "Download"
     },
     "localCache": {
@@ -1117,7 +1113,8 @@
       "showMore": "Show more ({{count}} of {{total}})",
       "treeLabel": "File tree",
       "downloadFolder": "Download this folder",
-      "previewInline": "Preview inline"
+      "previewInline": "Preview inline",
+      "typeFilter": "Filter by type"
     },
     "video": {
       "subtitleTrackLabel": "Portuguese (BR)",
@@ -1138,9 +1135,7 @@
       "fallbackSlowSource": "Retrying via server transcode — source is slow",
       "transcodingActive": "Transcoding active — the first frames take longer",
       "prevEpisode": "Previous episode",
-      "prevEpShort": "Prev ep.",
       "nextEpisode": "Next episode",
-      "nextEpShort": "Next",
       "convertingGpu": "Converting via GPU",
       "airplayActive": "Streaming via AirPlay",
       "airplayIdle": "Stream via AirPlay",

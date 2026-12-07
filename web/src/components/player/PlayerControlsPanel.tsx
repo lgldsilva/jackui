@@ -132,8 +132,12 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
             hasNextMedia={p.hasNextMedia}
           />
         )}
+        {/* Chapter nav only from sm up: on a phone the row can't fit it next
+            to the actions, and the chapter list is in ⚙ anyway. */}
         {!audioMode && chapters.length > 1 && (
-          <ChapterNavButtons chapters={chapters} currentTime={p.currentTime} onSeek={p.onSeek} />
+          <span className="hidden sm:contents">
+            <ChapterNavButtons chapters={chapters} currentTime={p.currentTime} onSeek={p.onSeek} />
+          </span>
         )}
         {!audioMode && (
           <span className="text-xs text-text-secondary font-mono tabular-nums flex-shrink-0 px-1 hidden min-[440px]:inline">
@@ -148,6 +152,7 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
               type="button"
               onClick={p.resetSubOffset}
               title={t('player.controls.resetOffset')}
+              aria-label={`${t('player.controls.resetOffset')} (${subOffset > 0 ? '+' : ''}${subOffset.toFixed(1)}s)`}
               className="hidden min-[400px]:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums px-2 py-1 rounded-full bg-surface-secondary border border-default text-text-secondary hover:text-text-primary"
             >
               {subOffset > 0 ? '+' : ''}{subOffset.toFixed(1)}s <RotateCcw className="w-3 h-3" />
@@ -205,6 +210,8 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
               label={t('player.controls.fullscreenTitle')}
               icon={<Maximize2 className="w-4 h-4" />}
               onClick={p.handleRequestFullscreen}
+              // <380px the row is full; the native video controls have fullscreen too.
+              className="hidden min-[380px]:inline-flex"
             />
           )}
           {/* External players: VLC/IINA/Infuse + Copy URL, icon-only here. */}
