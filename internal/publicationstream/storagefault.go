@@ -2,6 +2,7 @@ package publicationstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -101,7 +102,35 @@ func (s *Source) faultPiece(p storage.PieceImpl) storage.PieceImpl {
 	return fp
 }
 
+// errStorageClosed refuses a storage mutation the torrent library issues
+// after Close: its connection goroutines may outlive Client.Close, and the
+// cache must not change once the Source handed its disk reservation back.
+// It is not a storage fault.
+var errStorageClosed = errors.New("publicationstream: source closed; storage mutation refused")
+
+// closeStorage waits for the mutations in flight and refuses every later one.
+func (s *Source) closeStorage() {
+	s.storeGate.Lock()
+	s.storeClosed = true
+	s.storeGate.Unlock()
+}
+
+// enterStorage admits a mutation, or reports false once Close fenced the
+// storage; an admitted caller must call s.storeGate.RUnlock when done.
+func (s *Source) enterStorage() bool {
+	s.storeGate.RLock()
+	if s.storeClosed {
+		s.storeGate.RUnlock()
+		return false
+	}
+	return true
+}
+
 func (p faultPiece) WriteAt(b []byte, off int64) (int, error) {
+	if !p.src.enterStorage() {
+		return 0, errStorageClosed
+	}
+	defer p.src.storeGate.RUnlock()
 	n, err := p.PieceImpl.WriteAt(b, off)
 	if err == nil && n < len(b) {
 		err = io.ErrShortWrite
@@ -112,7 +141,21 @@ func (p faultPiece) WriteAt(b []byte, off int64) (int, error) {
 	return n, err
 }
 
+// MarkNotComplete only removes data, but it is still a cache change the
+// hasher may issue after Client.Close: it is fenced like the writes.
+func (p faultPiece) MarkNotComplete() error {
+	if !p.src.enterStorage() {
+		return errStorageClosed
+	}
+	defer p.src.storeGate.RUnlock()
+	return p.PieceImpl.MarkNotComplete()
+}
+
 func (p faultPiece) MarkComplete() error {
+	if !p.src.enterStorage() {
+		return errStorageClosed
+	}
+	defer p.src.storeGate.RUnlock()
 	err := p.PieceImpl.MarkComplete()
 	if err != nil {
 		p.src.recordStorageFault("promoting a hashed piece", err)

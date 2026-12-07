@@ -254,6 +254,12 @@ type Source struct {
 	faultCtx    context.Context
 	faultCancel context.CancelCauseFunc
 	faultLogged atomic.Bool
+	// storeGate fences the storage mutations (chunk writes, promotions)
+	// against Close: they hold it shared, Close takes it exclusively after
+	// the client teardown and sets storeClosed, so none is in flight or
+	// accepted once the disk reservation is handed back (storagefault.go).
+	storeGate   sync.RWMutex
+	storeClosed bool
 
 	// recoveryHook is a test seam called from Body.Read right before a
 	// stalled or failed read decides its recovery. nil in production.
@@ -837,6 +843,7 @@ func (s *Source) Close() error {
 	if cl != nil {
 		terr = errors.Join(cl.Close()...)
 	}
+	s.closeStorage()
 	if s.budget != nil {
 		if s.releaseHook != nil {
 			s.releaseHook()
