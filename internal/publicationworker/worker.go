@@ -13,7 +13,9 @@
 // fenced on the node, or no renewal confirmed before the LOCAL deadline:
 // start of the last confirmed renewal + NodeTTL, a hanging renewal
 // included), returning ErrNodeLost; an Executor bound to another node, or
-// a TTL the lease store refuses at start, stops it with ErrInvalid; an
+// a TTL the lease store refuses at start, stops it with ErrInvalid (an
+// Executor holding another instance or epoch of the node is refused before
+// anything runs); an
 // intent another worker holds is skipped; a terminal outcome —
 // (RemoteVerified|Failed, with or without an error) — is finished; any
 // other failing or unfinished
@@ -63,9 +65,12 @@ var (
 	ErrNodeLost = fmt.Errorf("publicationworker: node lease lost: %w", nodelease.ErrLeaseLost)
 )
 
-// Executor runs one intent (publicationintent.Executor).
+// Executor runs one intent (publicationintent.Executor). NodeLease is the
+// node lease it claims and fences with: it must be the same instance and
+// epoch as Config.Node.
 type Executor interface {
 	Execute(ctx context.Context, principalID int64, intentID, workerID string) (publicationintent.Intent, error)
+	NodeLease() nodelease.Lease
 }
 
 // Intents lists a node's claimable intents (publicationintent.Store).
@@ -135,6 +140,9 @@ func withDefaults(cfg Config) (Config, error) {
 		strings.TrimSpace(cfg.WorkerID) == "" || cfg.Batch < 0 || cfg.Batch > publicationintent.MaxCandidates ||
 		cfg.Poll < 0 || cfg.RetryBase < 0 || cfg.RetryMax < 0 {
 		return cfg, ErrInvalid
+	}
+	if n := cfg.Executor.NodeLease(); n.NodeID != cfg.Node.NodeID || n.InstanceID != cfg.Node.InstanceID || n.Epoch != cfg.Node.Epoch {
+		return cfg, fmt.Errorf("%w: the executor's node lease is not this worker's", ErrInvalid)
 	}
 	if cfg.Poll == 0 {
 		cfg.Poll = 30 * time.Second

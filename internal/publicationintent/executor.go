@@ -972,6 +972,15 @@ func (k *leaseKeeper) stop() (Lease, error) {
 // journal never carries what the provider served.
 const readbackMismatchReason = "readback of the pinned revision does not match the expected content"
 
+// NodeLease is the node lease the executor claims and fences with (the zero
+// Lease for a nil Executor).
+func (e *Executor) NodeLease() nodelease.Lease {
+	if e == nil {
+		return nodelease.Lease{}
+	}
+	return e.Node
+}
+
 // failReadback classifies a failed readback. Bytes that hash to another
 // digest at the exact pinned revision are terminal: that revision is
 // immutable, so every retry would download the whole object to disagree

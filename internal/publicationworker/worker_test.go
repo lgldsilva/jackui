@@ -55,3 +55,30 @@ func TestRunValidatesTheConfig(t *testing.T) {
 		t.Fatalf("an invalid config renewed %d / listed %d times", renews, lists)
 	}
 }
+
+// An Executor built with another instance (or epoch) of the node would have
+// every Claim fenced: Run refuses it as a configuration error before
+// renewing or listing anything, instead of reporting a lost node.
+func TestRunRefusesAnExecutorOfAnotherInstanceOfTheNode(t *testing.T) {
+	for name, other := range map[string]nodelease.Lease{
+		"other node":     {NodeID: "node-x", InstanceID: lease.InstanceID, Epoch: lease.Epoch},
+		"other instance": {NodeID: lease.NodeID, InstanceID: "instance-x", Epoch: lease.Epoch},
+		"other epoch":    {NodeID: lease.NodeID, InstanceID: lease.InstanceID, Epoch: lease.Epoch + 1},
+	} {
+		f := &fakes{execNode: &other}
+		if err := Run(context.Background(), f.config()); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s: err=%v, want ErrInvalid", name, err)
+		}
+		if _, renews, lists := f.snapshot(); renews != 0 || lists != 0 {
+			t.Fatalf("%s: renewed %d / listed %d times", name, renews, lists)
+		}
+	}
+	// Only the identity is compared: the expiry the Executor saw is older
+	// than any renewal's.
+	same := lease
+	same.ExpiresAt = time.Now().Add(-time.Hour)
+	f := &fakes{execNode: &same, listed: []publicationintent.Candidate{{IntentID: "a", OwnerID: 1}}}
+	if err := runFor(t, f.config(), func() bool { return f.count("a") >= 1 }); err != nil {
+		t.Fatalf("same identity, older expiry: err=%v", err)
+	}
+}

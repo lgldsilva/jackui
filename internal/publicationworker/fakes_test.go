@@ -44,6 +44,16 @@ type fakes struct {
 	hangFrom int
 	leases   []nodelease.Lease
 	nodes    []string
+	// execNode, when set, is the node lease the Executor reports instead of
+	// the worker's own.
+	execNode *nodelease.Lease
+}
+
+func (f *fakes) NodeLease() nodelease.Lease {
+	if f.execNode != nil {
+		return *f.execNode
+	}
+	return lease
 }
 
 func (f *fakes) ClaimableForNode(_ context.Context, node string, limit int, exclude []string) ([]publicationintent.Candidate, error) {
