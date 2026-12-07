@@ -1,0 +1,118 @@
+package publicationdrive
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/lgldsilva/jackui/internal/dbtest"
+)
+
+func newRegistry(t *testing.T) (*Registry, func(string, string, string) int64) {
+	t.Helper()
+	db := dbtest.NewIsolatedDB(t)
+	r, err := NewRegistry(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, func(name, role, status string) int64 { return insertUser(t, db, name, role, status) }
+}
+
+func TestRegistryCreatesListsTogglesAndDeletesDestinations(t *testing.T) {
+	r, _ := newRegistry(t)
+	ctx := context.Background()
+	d := Destination{AccountID: "acct@example.com", LogicalID: "library", FolderID: "folder-1", Enabled: true}
+	if err := r.CreateDestination(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CreateDestination(ctx, d); !errors.Is(err, ErrRegistryExists) {
+		t.Fatalf("duplicate: err=%v, want ErrRegistryExists", err)
+	}
+	if err := r.CreateDestination(ctx, Destination{AccountID: "acct@example.com", LogicalID: "shared", FolderID: "folder-2", DriveID: "drive-9"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := r.Destinations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].LogicalID != "library" || !list[0].Enabled || list[1].DriveID != "drive-9" || list[1].Enabled || list[0].CreatedAt.IsZero() {
+		t.Fatalf("list=%+v", list)
+	}
+	if err := r.SetDestinationEnabled(ctx, "acct@example.com", "shared", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetDestinationEnabled(ctx, "acct@example.com", "missing", true); !errors.Is(err, ErrRegistryNotFound) {
+		t.Fatalf("toggle missing: %v", err)
+	}
+	if err := r.DeleteDestination(ctx, "acct@example.com", "library"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DeleteDestination(ctx, "acct@example.com", "library"); !errors.Is(err, ErrRegistryNotFound) {
+		t.Fatalf("delete twice: %v", err)
+	}
+	if list, _ = r.Destinations(ctx); len(list) != 1 || !list[0].Enabled {
+		t.Fatalf("after delete/toggle: %+v", list)
+	}
+}
+
+func TestRegistryRefusesInvalidDestinations(t *testing.T) {
+	r, _ := newRegistry(t)
+	long := string(make([]byte, 300))
+	for name, d := range map[string]Destination{
+		"no account":     {LogicalID: "l", FolderID: "f"},
+		"no logical":     {AccountID: "a", FolderID: "f"},
+		"no folder":      {AccountID: "a", LogicalID: "l"},
+		"root alias":     {AccountID: "a", LogicalID: "l", FolderID: "root"},
+		"padded":         {AccountID: " a", LogicalID: "l", FolderID: "f"},
+		"padded drive":   {AccountID: "a", LogicalID: "l", FolderID: "f", DriveID: "d "},
+		"too long":       {AccountID: "a", LogicalID: long, FolderID: "f"},
+		"control char":   {AccountID: "a", LogicalID: "l\n", FolderID: "f"},
+		"slash in id":    {AccountID: "a", LogicalID: "l", FolderID: "f/../g"},
+		"query in drive": {AccountID: "a", LogicalID: "l", FolderID: "f", DriveID: "d?x=1"},
+	} {
+		if err := r.CreateDestination(context.Background(), d); !errors.Is(err, ErrRegistryInvalid) {
+			t.Fatalf("%s: err=%v, want ErrRegistryInvalid", name, err)
+		}
+	}
+}
+
+func TestRegistryGrantsAndRevokes(t *testing.T) {
+	r, user := newRegistry(t)
+	ctx := context.Background()
+	if err := r.CreateDestination(ctx, Destination{AccountID: "acct", LogicalID: "library", FolderID: "f", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	alice := user("alice", "user", "active")
+	if err := r.Grant(ctx, alice, "acct", "library"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Grant(ctx, alice, "acct", "library"); !errors.Is(err, ErrRegistryExists) {
+		t.Fatalf("duplicate grant: %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"unknown destination": func() error { return r.Grant(ctx, alice, "acct", "missing") },
+		"unknown user":        func() error { return r.Grant(ctx, 999_999, "acct", "library") },
+	} {
+		if err := call(); !errors.Is(err, ErrRegistryNotFound) {
+			t.Fatalf("%s: err=%v, want ErrRegistryNotFound", name, err)
+		}
+	}
+	for name, id := range map[string]int64{"anonymous user 0": 0, "negative": -1} {
+		if err := r.Grant(ctx, id, "acct", "library"); !errors.Is(err, ErrRegistryInvalid) {
+			t.Fatalf("%s: err=%v, want ErrRegistryInvalid", name, err)
+		}
+	}
+	grants, err := r.Grants(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grants) != 1 || grants[0].UserID != alice || grants[0].Username != "alice" || grants[0].AccountID != "acct" || grants[0].LogicalID != "library" || grants[0].CreatedAt.IsZero() {
+		t.Fatalf("grants=%+v", grants)
+	}
+	if err := r.Revoke(ctx, alice, "acct", "library"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Revoke(ctx, alice, "acct", "library"); !errors.Is(err, ErrRegistryNotFound) {
+		t.Fatalf("revoke twice: %v", err)
+	}
+}
