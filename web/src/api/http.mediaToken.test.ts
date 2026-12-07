@@ -86,4 +86,24 @@ describe('fetchMediaToken expiry cache', () => {
     expect(adapter).toHaveBeenCalledTimes(2)
     expect(values).toEqual([fresh, fresh])
   })
+
+  // Regression: with auth disabled the server never registers
+  // /api/auth/media-token, so the POST 404s. That is "no token needed", not a
+  // failure — the player used to show "Failed to start stream" while playing.
+  it('resolves to an empty token when the server has no media-token route (auth off)', async () => {
+    adapter.mockImplementationOnce(async config => {
+      const err = Object.assign(new Error('Request failed with status code 404'), {
+        isAxiosError: true, config, response: { status: 404, data: {}, statusText: 'Not Found', headers: {}, config },
+      })
+      throw err
+    })
+    await expect(fetchMediaToken()).resolves.toBe('')
+  })
+
+  it('still rejects on other failures', async () => {
+    adapter.mockImplementationOnce(async config => {
+      throw Object.assign(new Error('boom'), { isAxiosError: true, config, response: { status: 500, data: {}, statusText: 'x', headers: {}, config } })
+    })
+    await expect(fetchMediaToken()).rejects.toThrow()
+  })
 })

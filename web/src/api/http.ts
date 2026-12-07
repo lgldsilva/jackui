@@ -133,6 +133,13 @@ export async function fetchMediaToken(): Promise<string> {
       mediaTokenCache = { token, exp: jwtExpiry(token) }
       return token
     })
+    // With auth disabled the server doesn't register this route at all: a 404
+    // means "no token needed" (media URLs go without ?token=), not a failure.
+    // Not cached, so turning auth on later is picked up on the next open.
+    .catch((err: unknown) => {
+      if ((err as { response?: { status?: number } })?.response?.status === 404) return ''
+      throw err
+    })
     .finally(() => { mediaTokenInFlight = null })
   return mediaTokenInFlight
 }
