@@ -70,7 +70,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/missinggo/v2/filecache"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
@@ -287,50 +286,11 @@ type Stats struct {
 // cache re-hashed. Cached pieces found in CacheDir are re-hashed against the
 // torrent's piece hashes before New returns; nothing is downloaded here.
 func New(ctx context.Context, cfg Config) (*Source, error) {
-	if ctx == nil {
-		return nil, ErrAdmission
-	}
-	if len(cfg.Metainfo) == 0 || strings.TrimSpace(cfg.CacheDir) == "" || cfg.Capacity <= 0 || len(cfg.Peers) == 0 {
-		return nil, fmt.Errorf("%w: metainfo, cache dir, capacity and peers are required", ErrAdmission)
-	}
-	mi, info, err := AdmitMetainfo(cfg.Metainfo)
+	adm, err := admitConfig(ctx, &cfg)
 	if err != nil {
 		return nil, err
 	}
-	peers, err := parsePeers(cfg.Peers, cfg.AllowNonLoopbackPeers)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.StallTimeout <= 0 {
-		cfg.StallTimeout = defaultStallTimeout
-	}
-	if cfg.MaxRebuilds < 0 {
-		return nil, fmt.Errorf("%w: negative MaxRebuilds", ErrAdmission)
-	}
-	// Capacity and Readahead are checked against the torrent's piece length,
-	// known since the metainfo was parsed: strictly static, so they run
-	// BEFORE anything is created, opened or re-hashed (see effectiveReadahead).
-	readahead, err := effectiveReadahead(cfg.Capacity, cfg.Readahead, info.PieceLength)
-	if err != nil {
-		return nil, err
-	}
-	logger := cfg.Logger
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
-	}
-	// CacheDir is validated BEFORE anything is created, and every later
-	// operation (creation, link checks, the cache, Stats) uses this one
-	// canonical path. A ".." element is refused outright: filepath.Clean
-	// would rewrite it lexically while the OS resolves it through the
-	// directories (and links) actually traversed, so the two could name
-	// different directories.
-	if hasDotDot(cfg.CacheDir) {
-		return nil, fmt.Errorf("%w: cache dir %q contains a .. element; give the path without ..", ErrAdmission, cfg.CacheDir)
-	}
-	cacheDir, err := filepath.Abs(cfg.CacheDir)
-	if err != nil {
-		return nil, fmt.Errorf("%w: cache dir: %v", ErrAdmission, err)
-	}
+	cacheDir := adm.cacheDir
 	// The part of the path that already exists is inspected first: a cache
 	// dir reached through a symbolic link is refused before anything is
 	// created in the link's target. (The filecache scan does not follow
@@ -342,31 +302,9 @@ func New(ctx context.Context, cfg Config) (*Source, error) {
 	if _, err := inspectCacheDir(cacheDir, false); err != nil {
 		return nil, err
 	}
-	// Opt-in disk admission, taken AFTER the lexical validation above and
-	// BEFORE the first filesystem side effect (MkdirAll, the filecache, the
-	// client): everything before this point ran only on the metainfo, the
-	// peers, the numbers and read-only Lstats. The estimate is what the cache
-	// may still allocate up to its bound (see Config.Budget: it is an
-	// admission estimate, not a physical quota). A refusal here ends New
-	// having created nothing; a taken reservation is released by every error
-	// path below and by the Source's Close.
-	//
-	// A resumed cache already occupies its allocated bytes — statfs no longer
-	// reports them free — so only what the cache may still allocate is
-	// charged: Capacity minus the bytes already allocated, measured here,
-	// read-only, before the reservation. Bytes that appear after this
-	// measurement were not charged: the cache is refused below if it grew.
-	var reservation *diskbudget.Reservation
-	var usage cacheUsage
-	if cfg.Budget != nil {
-		if usage, err = measureCache(cacheDir); err != nil {
-			return nil, err
-		}
-		r, rerr := cfg.Budget.Reserve(ctx, budgetNamespace, max(cfg.Capacity-usage.allocated, 0))
-		if rerr != nil {
-			return nil, fmt.Errorf("%w: disk budget: %w", ErrAdmission, rerr)
-		}
-		reservation = r
+	reservation, usage, err := reserveCacheBudget(ctx, cfg, cacheDir)
+	if err != nil {
+		return nil, err
 	}
 	admitted := false
 	defer func() {
@@ -374,62 +312,13 @@ func New(ctx context.Context, cfg Config) (*Source, error) {
 			reservation.Release()
 		}
 	}()
-	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return nil, fmt.Errorf("%w: cache dir: %v", ErrAdmission, err)
-	}
-	before, err := inspectCacheDir(cacheDir, true)
+	fc, err := openCacheDir(cacheDir, cfg.Capacity)
 	if err != nil {
 		return nil, err
-	}
-	// Links INSIDE the pre-existing tree are refused before the cache is
-	// handed to the dependency: their content escapes the filecache's
-	// accounting, and the storage opens pieces through them, so a piece the
-	// re-hash rejects could be deleted OUTSIDE the cache. Nothing is
-	// deleted here either: the tree is left exactly as found.
-	if err := rejectTreeLinks(cacheDir); err != nil {
-		return nil, err
-	}
-	fc, err := filecache.NewCache(cacheDir)
-	if err != nil {
-		return nil, fmt.Errorf("%w: filecache: %v", ErrAdmission, err)
-	}
-	fc.SetCapacity(cfg.Capacity)
-	// Both checks repeated once the cache is open, the directory's identity
-	// compared with what was inspected: a swap observed in between is
-	// refused. This does not make the checks resistant to a concurrent swap
-	// (TOCTOU) — see the package doc.
-	after, err := inspectCacheDir(cacheDir, true)
-	if err != nil {
-		return nil, err
-	}
-	if !os.SameFile(before, after) {
-		return nil, fmt.Errorf("%w: cache dir %s changed while it was being opened; refusing to use it", ErrAdmission, cacheDir)
-	}
-	if err := rejectTreeLinks(cacheDir); err != nil {
-		return nil, err
-	}
-	// A pre-existing cache above the configured capacity fails closed HERE,
-	// before the client starts and before any piece is re-hashed. NewCache
-	// indexed the directory with no limit (Info() waits for that scan) and
-	// SetCapacity only moves the limit: left alone, the oversized content would
-	// be re-hashed whole and then trimmed by the next write, under the
-	// verification's feet. Nothing is deleted: the directory is left exactly
-	// as found for the operator to raise Capacity or remove it.
-	if filled := fc.Info().Filled; filled > cfg.Capacity {
-		return nil, fmt.Errorf("%w: cache dir %s already holds %d bytes, above the configured capacity of %d; raise Capacity or remove the directory (nothing was deleted)", ErrAdmission, cacheDir, filled, cfg.Capacity)
 	}
 	if reservation != nil {
-		// The reservation was sized on the measurement above: bytes that
-		// appeared since were never charged, and bytes that disappeared before
-		// the coordinator's probe were both discounted and counted free. Any
-		// change is refused (fail closed; a retry measures again). On any
-		// filesystem a cache written shortly before can still change on its
-		// own (delayed allocation, writeback metadata, XFS trimming its
-		// speculative preallocation, ZFS/btrfs commits).
-		if now, err := measureCache(cacheDir); err != nil {
+		if err := checkCacheUnchanged(cacheDir, usage); err != nil {
 			return nil, err
-		} else if now != usage {
-			return nil, fmt.Errorf("%w: cache dir %s changed from %d to %d bytes (%d to %d allocated) while it was being opened; its disk reservation no longer matches it (nothing was deleted)", ErrAdmission, cacheDir, usage.logical, now.logical, usage.allocated, now.allocated)
 		}
 	}
 	lctx, cancel := context.WithCancel(ctx)
@@ -437,13 +326,13 @@ func New(ctx context.Context, cfg Config) (*Source, error) {
 	s := &Source{
 		cfg: Config{Metainfo: bytes.Clone(cfg.Metainfo), CacheDir: cacheDir, Capacity: cfg.Capacity, Readahead: cfg.Readahead,
 			Peers: append([]string(nil), cfg.Peers...), AllowNonLoopbackPeers: cfg.AllowNonLoopbackPeers, StallTimeout: cfg.StallTimeout, MaxRebuilds: cfg.MaxRebuilds},
-		mi:          mi,
-		info:        info,
-		peers:       peers,
+		mi:          adm.mi,
+		info:        adm.info,
+		peers:       adm.peers,
 		stallIn:     cfg.StallTimeout,
 		maxRebuild:  max(cfg.MaxRebuilds, 1),
-		readahead:   readahead,
-		logger:      logger,
+		readahead:   adm.readahead,
+		logger:      adm.logger,
 		fc:          fc,
 		budget:      reservation,
 		capFn:       func() (int64, bool) { return cfg.Capacity, true },
@@ -459,7 +348,7 @@ func New(ctx context.Context, cfg Config) (*Source, error) {
 		return nil, err
 	}
 	s.client, s.torrent = cl, t
-	t.AddPeers(peers)
+	t.AddPeers(adm.peers)
 	admitted = true // success: the reservation now belongs to Close
 	return s, nil
 }
@@ -581,19 +470,12 @@ func inspectCacheDir(dir string, all bool) (os.FileInfo, error) {
 			continue
 		}
 		cur = filepath.Join(cur, c)
-		fi, err := os.Lstat(cur)
-		if os.IsNotExist(err) && !all {
-			// The first missing component: what exists was inspected.
-			return nil, nil
-		}
+		fi, stop, err := inspectCacheComponent(abs, cur, i == len(components)-1, all)
 		if err != nil {
-			return nil, fmt.Errorf("%w: cache dir %s: %v", ErrAdmission, abs, err)
+			return nil, err
 		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%w: cache dir %s is reached through the symbolic link %s; configure a cache dir whose path has no links", ErrAdmission, abs, cur)
-		}
-		if !fi.IsDir() && (i != len(components)-1 || all) {
-			return nil, fmt.Errorf("%w: cache dir %s: %s is not a directory", ErrAdmission, abs, cur)
+		if stop {
+			return nil, nil
 		}
 		last = fi
 	}
@@ -756,28 +638,8 @@ func verifyCachedPieces(ctx context.Context, impl storage.ClientImpl, info *meta
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		mp := info.Piece(i)
-		v1Opt := mp.V1Hash()
-		v1 := v1Opt.UnwrapPtr()
-		if v1 == nil {
-			return fmt.Errorf("piece %d carries no v1 hash", i)
-		}
-		var pieceHash g.Option[[]byte]
-		pieceHash.Set(v1[:])
-		p := ti.PieceWithHash(mp, pieceHash)
-		if c := p.Completion(); !c.Ok || !c.Complete {
-			continue
-		}
-		match, err := pieceMatches(ctx, p, mp.Length(), *v1)
-		if err != nil {
-			// Only the context ends a hash before its end (pieceMatches folds
-			// every other failure into a mismatch). The piece keeps its state.
+		if err := verifyCachedPiece(ctx, ti, info, i); err != nil {
 			return err
-		}
-		if !match {
-			if err := p.MarkNotComplete(); err != nil {
-				return fmt.Errorf("piece %d failed verification and could not be dropped: %w", i, err)
-			}
 		}
 	}
 	return nil
@@ -1242,167 +1104,29 @@ func (b *Body) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
+	if !b.enterCycle() {
 		return 0, ErrClosed
 	}
-	// The cycle is entered and its watchdog registered under one lock: a
-	// Close that sees active > 0 knows the watchdog is registered too, so its
-	// wait for it (after the cycle) really waits. Registered outside the lock,
-	// Close could find nothing to wait for and return while the watchdog was
-	// about to start.
-	b.active++
-	if b.watchdogDone == nil {
-		b.watchdogDone = make(chan struct{})
-		go b.watchdog(b.watchdogDone)
-	}
-	b.mu.Unlock()
 	defer b.leaveCycle()
 	for {
-		b.mu.Lock()
-		if b.closed {
-			b.mu.Unlock()
-			return 0, ErrClosed
-		}
-		offset := b.next
-		// The attempt (or the Source) is done: end before touching the
-		// reader. The reader may already be gone (the rebuild path closes it
-		// before rebuilding), and a Read after that used to call SetContext
-		// on a nil reader.
-		if b.ctx.Err() != nil {
-			b.mu.Unlock()
-			return 0, b.attemptEnded(offset)
-		}
-		// Checked synchronously before every read: bytes already in the
-		// cache are served without consulting the read's context, so the
-		// asynchronous wake below alone would let a faulted Source keep
-		// delivering them.
-		if ferr := b.src.storageFault(); ferr != nil {
-			b.mu.Unlock()
-			return 0, b.fail(offset, ferr)
-		}
-		r := b.r
-		if r == nil {
-			// Terminal: the reader was closed for a recovery that then
-			// failed. Nothing but a successful recovery reopens one, so the
-			// body reports that failure again instead of reading on.
-			err := b.srcErr
-			b.mu.Unlock()
-			if err == nil {
-				err = fmt.Errorf("%w: the torrent reader is gone", ErrReadFailed)
-			}
+		st, err := b.startRead()
+		if err != nil {
 			return 0, err
 		}
-		rctx, cancel := context.WithCancel(b.ctx)
-		// A storage fault wakes a read blocked on data that is not coming. The
-		// callback runs asynchronously (in its own goroutine), so it only
-		// shortens the wait; the checks before and after the read decide.
-		stopFault := context.AfterFunc(b.src.faultCtx, cancel)
-		b.readCancel = cancel
-		// The stall clock of THIS read starts now: time the consumer spent
-		// not reading is not a stall of the peer.
-		b.last.Store(time.Now().UnixNano())
-		b.mu.Unlock()
-		r.SetContext(rctx)
-		n, err := r.Read(p)
-		stopFault()
-		cancel()
-		b.mu.Lock()
-		b.readCancel = nil
-		closed := b.closed
-		b.mu.Unlock()
+		n, closed, err := b.readOnce(st, p)
 		if closed {
 			// Close is waiting for this cycle to end: no recovery after it.
 			return 0, ErrClosed
 		}
 		if n > 0 {
-			b.mu.Lock()
-			b.next += int64(n)
-			b.hash.Write(p[:n])
-			b.retries = 0
-			b.mu.Unlock()
-			b.progress()
+			b.deliver(p[:n])
 			return n, err
 		}
 		if err == io.EOF {
 			return 0, io.EOF
 		}
-		// The attempt was cancelled or the Source closed: end now, whatever
-		// the reader reported, and never as a stall.
-		if b.ctx.Err() != nil {
-			return 0, b.attemptEnded(offset)
-		}
-		// A storage fault is terminal: no stall, retry or rebuild over a
-		// storage that refuses writes.
-		if ferr := b.src.storageFault(); ferr != nil {
-			return 0, b.fail(offset, ferr)
-		}
-		action, reason := stallNone, ""
-		if b.last.Load() == 0 {
-			// The watchdog cancelled this read: decide here, in the reading
-			// goroutine, what the stall recovery is.
-			b.callRecoveryHook("stall")
-			action, reason = b.src.stallDecision()
-			b.stall.Add(1)
-		} else if action, reason = stallNone, ""; err == nil {
-			continue
-		} else {
-			b.callRecoveryHook("storage")
-		}
-		switch action {
-		case stallReadd:
-			b.src.addPeers()
-			b.rearm()
-			b.src.logger.Warn("reader stalled; re-added peers", "offset", offset, "reason", reason)
-			continue
-		case stallRebuild:
-			b.closeReader()
-			// The rebuild runs under the ATTEMPT's context: cancelling the
-			// attempt or closing the body ends it where it is (cache re-hash
-			// included) instead of after the verification budget.
-			installed, rerr := b.src.rebuild(b.ctx)
-			if b.ctx.Err() != nil {
-				// A rebuild that installed nothing gives its reserved budget
-				// back; one that already swapped the client keeps it spent. The
-				// read ends as a cancellation (or as ErrClosed when the body
-				// was closed), never as a stall, either way.
-				if !installed {
-					b.src.unreserveRebuild()
-				}
-				return 0, b.attemptEnded(offset)
-			}
-			if ferr := b.src.storageFault(); ferr != nil {
-				if !installed {
-					b.src.unreserveRebuild()
-				}
-				return 0, b.fail(offset, ferr)
-			}
-			if rerr != nil {
-				return 0, b.fail(offset, fmt.Errorf("%w: %w", ErrStalled, rerr))
-			}
-			if oerr := b.openReaderAt(offset); oerr != nil {
-				return 0, b.fail(offset, fmt.Errorf("re-opening reader after client rebuild: %w", oerr))
-			}
-			b.rearm()
-			b.src.logger.Warn("reader stalled; rebuilt client", "offset", offset, "reason", reason)
-			continue
-		case stallFail:
-			return 0, b.fail(offset, fmt.Errorf("%w at offset %d: %s", ErrStalled, offset, reason))
-		}
-		// Not a stall: a storage read error (evicted piece) or a torrent
-		// error. Re-open the reader at the same offset a bounded number of
-		// times before giving up.
-		b.src.storageErrors.Add(1)
-		b.mu.Lock()
-		b.retries++
-		retries := b.retries
-		b.mu.Unlock()
-		if retries > maxReadRetries {
-			return 0, b.fail(offset, fmt.Errorf("%w at offset %d after %d retries: %v", ErrReadFailed, offset, maxReadRetries, err))
-		}
-		if oerr := b.openReaderAt(offset); oerr != nil {
-			return 0, b.fail(offset, fmt.Errorf("%w: re-opening reader: %v", ErrReadFailed, oerr))
+		if rerr := b.recoverRead(st.offset, err); rerr != nil {
+			return 0, rerr
 		}
 	}
 }

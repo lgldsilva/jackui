@@ -83,15 +83,9 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	if ctx == nil || userID <= 0 || strings.TrimSpace(account) == "" || strings.TrimSpace(logical) == "" {
 		return publicationintent.Intent{}, ErrInvalid
 	}
-	dl, err := s.cfg.Downloads.Get(ctx, int(userID), downloadID)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && dl == nil) {
-		return publicationintent.Intent{}, ErrNotFound
-	}
+	dl, err := s.completedDownload(ctx, userID, downloadID)
 	if err != nil {
 		return publicationintent.Intent{}, err
-	}
-	if dl.Status != downloads.StatusCompleted || (dl.FileIndex < 0 && dl.FileIndex != downloads.FileIndexWholeTorrent) {
-		return publicationintent.Intent{}, ErrNotReady
 	}
 	bind := publicationintent.Authorization{PrincipalID: userID, DestinationID: logical, AccountID: account}
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
@@ -103,18 +97,40 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	}
 	created, err := s.cfg.Intents.Create(ctx, in)
 	if errors.Is(err, publicationintent.ErrConflict) {
-		existing, gerr := s.cfg.Intents.Get(ctx, in.ID)
-		if gerr == nil && existing.OwnerID == userID {
-			return existing, nil
-		}
-		if gerr != nil && !errors.Is(gerr, publicationintent.ErrNotFound) {
-			return publicationintent.Intent{}, gerr
-		}
-		// Not this request's intent: the journal's one-intent-per
-		// (owner, logical destination, asset) rule matched another one.
-		return publicationintent.Intent{}, ErrDuplicate
+		return s.existingIntent(ctx, userID, in.ID)
 	}
 	return created, err
+}
+
+// completedDownload reads the user's download and requires it completed and
+// naming one file (or the whole-torrent sentinel).
+func (s *Service) completedDownload(ctx context.Context, userID int64, downloadID int) (*downloads.Download, error) {
+	dl, err := s.cfg.Downloads.Get(ctx, int(userID), downloadID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && dl == nil) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if dl.Status != downloads.StatusCompleted || (dl.FileIndex < 0 && dl.FileIndex != downloads.FileIndexWholeTorrent) {
+		return nil, ErrNotReady
+	}
+	return dl, nil
+}
+
+// existingIntent resolves a Create conflict: the user's own intent with that
+// id is returned as is; anything else is a duplicate publication.
+func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (publicationintent.Intent, error) {
+	existing, gerr := s.cfg.Intents.Get(ctx, id)
+	if gerr == nil && existing.OwnerID == userID {
+		return existing, nil
+	}
+	if gerr != nil && !errors.Is(gerr, publicationintent.ErrNotFound) {
+		return publicationintent.Intent{}, gerr
+	}
+	// Not this request's intent: the journal's one-intent-per
+	// (owner, logical destination, asset) rule matched another one.
+	return publicationintent.Intent{}, ErrDuplicate
 }
 
 // intentFor admits the download's file in the cached .torrent and builds

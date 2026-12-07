@@ -66,17 +66,7 @@ type publicationApp struct {
 // DataDir (its cached .torrent files live in <DataDir>/.metainfo) and
 // peerPort the node's own BitTorrent port, reached over loopback.
 func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPort int, torrents torrentActivator) (*publicationApp, error) {
-	if cfg == nil || !cfg.Publication.Enabled {
-		return nil, errors.New("publication: disabled")
-	}
-	p := cfg.Publication
-	if err := p.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
-		return nil, err
-	}
-	if db == nil || torrents == nil || peerPort <= 0 || peerPort > 65535 {
-		return nil, errors.New("publication: needs the database, the torrent client and its peer port")
-	}
-	key, err := p.Key()
+	p, key, err := admitPublication(cfg, db, peerPort, torrents)
 	if err != nil {
 		return nil, err
 	}
@@ -88,58 +78,29 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 	if err != nil {
 		return nil, err
 	}
-	intents, err := publicationintent.NewPostgresStore(db)
+	st, err := openPublicationStores(db, key)
 	if err != nil {
 		return nil, err
 	}
-	journal, err := publicationintent.NewObservedDigestStore(db)
+	provider, err := newPublicationProvider(db, p, st.state)
 	if err != nil {
 		return nil, err
 	}
-	authorizer, err := publicationdrive.NewSQLAuthorizer(db, publicationAuthorizeTTL)
-	if err != nil {
-		return nil, err
-	}
-	registry, err := publicationdrive.NewRegistry(db)
-	if err != nil {
-		return nil, err
-	}
-	state, err := publicationdrive.NewSQLStateStore(db, key)
-	if err != nil {
-		return nil, err
-	}
-	provider := &publicationdrive.Provider{State: state, EnableWrites: true,
-		Tokens: &publicationdrive.RefreshTokenSource{ClientID: p.DriveClientID, ClientSecret: p.DriveClientSecret, RefreshToken: p.DriveRefreshToken}}
-	guard, err := publicationdrive.NewSQLDestinationGuard(db, provider)
-	if err != nil {
-		return nil, err
-	}
-	provider.DestinationGuard = guard
 	metainfo := publicationbridge.DirMetainfo{Dir: metaDir}
-	stager, err := publicationbridge.New(publicationbridge.Config{NodeID: p.NodeID, Origins: intents, Metainfo: metainfo,
+	stager, err := publicationbridge.New(publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: metainfo,
 		Peers:     []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(peerPort))},
 		CacheRoot: cacheRoot, Capacity: publicationBodyCapacity, StallTimeout: publicationStall,
 		Memory: publicationpiecesstream.NewMemoryBudget(publicationMemory)})
 	if err != nil {
 		return nil, err
 	}
-	dls, err := downloads.New(db)
+	requests, nodes, err := newPublicationRequests(db, p, metainfo, st)
 	if err != nil {
 		_ = stager.Close()
 		return nil, err
 	}
-	requests, err := publicationrequest.New(publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo,
-		Authorizer: authorizer, Intents: intents})
-	if err != nil {
-		_ = stager.Close()
-		return nil, err
-	}
-	nodes, err := nodelease.New(db)
-	if err != nil {
-		_ = stager.Close()
-		return nil, err
-	}
-	app := &publicationApp{registry: registry, intents: intents, requests: requests, stager: stager}
+	intents, journal, authorizer := st.intents, st.journal, st.authorizer
+	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stager: stager}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
 		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher"},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
@@ -148,6 +109,90 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 				LeaseTTL: publicationIntentTTL, Node: lease}, nil
 		}}
 	return app, nil
+}
+
+// admitPublication runs newPublication's checks that create nothing: the
+// flag, the config's own validation, the dependencies and the state key.
+func admitPublication(cfg *config.Config, db *sql.DB, peerPort int, torrents torrentActivator) (config.PublicationConfig, []byte, error) {
+	if cfg == nil || !cfg.Publication.Enabled {
+		return config.PublicationConfig{}, nil, errors.New("publication: disabled")
+	}
+	p := cfg.Publication
+	if err := p.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
+		return config.PublicationConfig{}, nil, err
+	}
+	if db == nil || torrents == nil || peerPort <= 0 || peerPort > 65535 {
+		return config.PublicationConfig{}, nil, errors.New("publication: needs the database, the torrent client and its peer port")
+	}
+	key, err := p.Key()
+	if err != nil {
+		return config.PublicationConfig{}, nil, err
+	}
+	return p, key, nil
+}
+
+// publicationStores are the pipeline's PostgreSQL stores.
+type publicationStores struct {
+	intents    *publicationintent.Store
+	journal    *publicationintent.ObservedDigestStore
+	authorizer *publicationdrive.SQLAuthorizer
+	registry   *publicationdrive.Registry
+	state      *publicationdrive.SQLStateStore
+}
+
+// openPublicationStores opens the stores in a fixed order and stops at the
+// first that fails.
+func openPublicationStores(db *sql.DB, key []byte) (publicationStores, error) {
+	var st publicationStores
+	var err error
+	if st.intents, err = publicationintent.NewPostgresStore(db); err != nil {
+		return publicationStores{}, err
+	}
+	if st.journal, err = publicationintent.NewObservedDigestStore(db); err != nil {
+		return publicationStores{}, err
+	}
+	if st.authorizer, err = publicationdrive.NewSQLAuthorizer(db, publicationAuthorizeTTL); err != nil {
+		return publicationStores{}, err
+	}
+	if st.registry, err = publicationdrive.NewRegistry(db); err != nil {
+		return publicationStores{}, err
+	}
+	if st.state, err = publicationdrive.NewSQLStateStore(db, key); err != nil {
+		return publicationStores{}, err
+	}
+	return st, nil
+}
+
+// newPublicationProvider is the write-enabled Drive provider, guarded by the
+// destinations table.
+func newPublicationProvider(db *sql.DB, p config.PublicationConfig, state *publicationdrive.SQLStateStore) (*publicationdrive.Provider, error) {
+	provider := &publicationdrive.Provider{State: state, EnableWrites: true,
+		Tokens: &publicationdrive.RefreshTokenSource{ClientID: p.DriveClientID, ClientSecret: p.DriveClientSecret, RefreshToken: p.DriveRefreshToken}}
+	guard, err := publicationdrive.NewSQLDestinationGuard(db, provider)
+	if err != nil {
+		return nil, err
+	}
+	provider.DestinationGuard = guard
+	return provider, nil
+}
+
+// newPublicationRequests builds the user request service and the node lease
+// store; the caller closes the stager when it fails.
+func newPublicationRequests(db *sql.DB, p config.PublicationConfig, metainfo publicationbridge.DirMetainfo, st publicationStores) (*publicationrequest.Service, *nodelease.Store, error) {
+	dls, err := downloads.New(db)
+	if err != nil {
+		return nil, nil, err
+	}
+	requests, err := publicationrequest.New(publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo,
+		Authorizer: st.authorizer, Intents: st.intents})
+	if err != nil {
+		return nil, nil, err
+	}
+	nodes, err := nodelease.New(db)
+	if err != nil {
+		return nil, nil, err
+	}
+	return requests, nodes, nil
 }
 
 // initPublication composes and starts the pipeline when it is enabled. The
