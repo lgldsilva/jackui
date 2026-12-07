@@ -15,6 +15,7 @@
 package publicationrequest
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -86,7 +87,7 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
-	if dl.Status != downloads.StatusCompleted || dl.FileIndex < 0 || dl.FileSize <= 0 {
+	if dl.Status != downloads.StatusCompleted || (dl.FileIndex < 0 && dl.FileIndex != downloads.FileIndexWholeTorrent) {
 		return publicationintent.Intent{}, ErrNotReady
 	}
 	bind := publicationintent.Authorization{PrincipalID: userID, DestinationID: logical, AccountID: account}
@@ -121,13 +122,17 @@ func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Dow
 		}
 		return publicationintent.Intent{}, ErrSource
 	}
-	adm, err := publicationpiecesstream.Admit(doc, hash, dl.FileIndex, dl.FileSize)
+	index, size, err := singleFile(doc, dl)
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
+	adm, err := publicationpiecesstream.Admit(doc, hash, index, size)
 	if err != nil {
 		return publicationintent.Intent{}, ErrSource
 	}
 	f := adm.File()
 	infoHash := hash.HexString()
-	key := fmt.Sprintf("publication/v1/torrent/%d/%s/%d/%s/%s", userID, infoHash, dl.FileIndex, account, logical)
+	key := fmt.Sprintf("publication/v1/torrent/%d/%s/%d/%s/%s", userID, infoHash, f.FileIndex(), account, logical)
 	sum := sha256.Sum256([]byte(key))
 	docSum := sha256.Sum256(doc)
 	return publicationintent.Intent{
@@ -137,8 +142,8 @@ func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Dow
 		SourceNodeID:   s.cfg.NodeID,
 		// A logical path: the stager reads through the torrent client, never
 		// this path, and no filesystem layout is stored.
-		SourcePath:      fmt.Sprintf("torrent/%s/%d", infoHash, dl.FileIndex),
-		AssetID:         fmt.Sprintf("torrent:%s:%d", infoHash, dl.FileIndex),
+		SourcePath:      fmt.Sprintf("torrent/%s/%d", infoHash, f.FileIndex()),
+		AssetID:         fmt.Sprintf("torrent:%s:%d", infoHash, f.FileIndex()),
 		AssetVersion:    infoHash,
 		DestinationID:   logical,
 		TargetAccountID: account,
@@ -148,4 +153,28 @@ func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Dow
 		EvidenceMode:    publicationintent.EvidenceTorrentV1Pieces,
 		Origin:          &publicationintent.OriginIdentity{InfoHash: infoHash, FileIndex: f.FileIndex(), Offset: f.Offset(), Length: f.Length()},
 	}, nil
+}
+
+// singleFile returns the file a download row names and its size. A
+// whole-torrent row (how the UI stores a one-file torrent picked whole)
+// names file 0 when the torrent holds exactly one file; a pack is refused.
+func singleFile(doc []byte, dl *downloads.Download) (int, int64, error) {
+	if dl.FileIndex >= 0 {
+		if dl.FileSize <= 0 {
+			return 0, 0, ErrNotReady
+		}
+		return dl.FileIndex, dl.FileSize, nil
+	}
+	mi, err := metainfo.Load(bytes.NewReader(doc))
+	if err != nil {
+		return 0, 0, ErrSource
+	}
+	info, err := mi.UnmarshalInfo()
+	if err != nil {
+		return 0, 0, ErrSource
+	}
+	if len(info.Files) > 1 {
+		return 0, 0, ErrNotReady
+	}
+	return 0, info.TotalLength(), nil
 }

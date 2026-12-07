@@ -1,5 +1,8 @@
 // Pure helpers for the experimental "Publish to Drive" feature.
 
+// Mirrors downloads' FileIndexWholeTorrent sentinel.
+const WHOLE_TORRENT = -2
+
 export type PublicationTone = 'ok' | 'error' | 'pending'
 
 export type PublishableDownload = {
@@ -10,9 +13,10 @@ export type PublishableDownload = {
 }
 
 // The backend publishes only the caller's own completed single-file rows
-// (not the whole-torrent or "best file" sentinels).
+// (or a whole-torrent row, which the server accepts for a one-file torrent;
+// the "best file" sentinel is never final).
 export function canPublish(d: PublishableDownload, currentUserId: number | undefined): boolean {
-  return currentUserId !== undefined && d.userId === currentUserId && d.status === 'completed' && d.fileIndex >= 0 && d.fileSize > 0
+  return currentUserId !== undefined && d.userId === currentUserId && d.status === 'completed' && (d.fileIndex >= 0 || d.fileIndex === WHOLE_TORRENT) && d.fileSize > 0
 }
 
 export function publicationTone(state: string): PublicationTone {

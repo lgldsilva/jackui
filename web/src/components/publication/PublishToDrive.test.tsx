@@ -76,7 +76,7 @@ describe('Publish to Drive', () => {
     cleanup()
 
     vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue(destinations)
-    for (const d of [entry({ userId: 6 }), entry({ status: 'downloading' }), entry({ fileIndex: -2 })]) {
+    for (const d of [entry({ userId: 6 }), entry({ status: 'downloading' }), entry({ fileIndex: -1 })]) {
       card(d)
       await waitFor(() => expect(pubApi.listPublicationDestinations).toHaveBeenCalled())
       await new Promise(r => setTimeout(r, 0))

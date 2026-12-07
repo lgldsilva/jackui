@@ -7,11 +7,13 @@ describe('canPublish', () => {
   it('accepts the caller’s own completed single file', () => {
     expect(canPublish(done, 5)).toBe(true)
   })
+  it('accepts a whole-torrent row (the server resolves a one-file torrent)', () => {
+    expect(canPublish({ ...done, fileIndex: -2 }, 5)).toBe(true)
+  })
   it('refuses anything else', () => {
     expect(canPublish({ ...done, userId: 6 }, 5)).toBe(false)
     expect(canPublish(done, undefined)).toBe(false)
     expect(canPublish({ ...done, status: 'downloading' }, 5)).toBe(false)
-    expect(canPublish({ ...done, fileIndex: -2 }, 5)).toBe(false)
     expect(canPublish({ ...done, fileIndex: -1 }, 5)).toBe(false)
     expect(canPublish({ ...done, fileSize: 0 }, 5)).toBe(false)
   })

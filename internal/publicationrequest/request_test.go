@@ -183,3 +183,55 @@ func TestNewRefusesAnIncompleteConfig(t *testing.T) {
 		}
 	}
 }
+
+// singleFileTorrent builds a v1 .torrent holding one file (no files list).
+func singleFileTorrent(t *testing.T, size int) ([]byte, metainfo.Hash) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "movie.mkv")
+	if err := os.WriteFile(path, bytes.Repeat([]byte{7}, size), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info := metainfo.Info{PieceLength: 16 << 10}
+	if err := info.BuildFromFilePath(path); err != nil {
+		t.Fatal(err)
+	}
+	infoBytes, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi := metainfo.MetaInfo{InfoBytes: infoBytes}
+	var buf bytes.Buffer
+	if err := mi.Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes(), mi.HashInfoBytes()
+}
+
+// The UI stores a one-file torrent picked whole as a whole-torrent row; it
+// publishes as file 0, the same intent a file-0 row would create.
+func TestPublishDownloadAcceptsAWholeRowOfASingleFileTorrent(t *testing.T) {
+	doc, hash := singleFileTorrent(t, 50_000)
+	store, err := publicationintent.NewPostgresStore(dbtest.NewIsolatedDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dls := fakeDownloads{
+		7: {ID: 7, UserID: 5, InfoHash: hash.HexString(), FileIndex: downloads.FileIndexWholeTorrent, FileSize: 50_000, Status: downloads.StatusCompleted},
+		8: {ID: 8, UserID: 5, InfoHash: hash.HexString(), FileIndex: 0, FileSize: 50_000, Status: downloads.StatusCompleted},
+	}
+	svc, err := New(Config{NodeID: "node-pub", Downloads: dls, Metainfo: fakeMetainfo{hash: doc}, Authorizer: authz{}, Intents: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, err := svc.PublishDownload(context.Background(), 5, 7, "acct", "library")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.Origin == nil || whole.Origin.FileIndex != 0 || whole.Origin.Length != 50_000 || whole.ContentSize != 50_000 {
+		t.Fatalf("intent=%+v origin=%+v, want file 0 of 50000 bytes", whole, whole.Origin)
+	}
+	file0, err := svc.PublishDownload(context.Background(), 5, 8, "acct", "library")
+	if err != nil || file0.ID != whole.ID {
+		t.Fatalf("file-0 row: id=%s err=%v, want the same intent %s", file0.ID, err, whole.ID)
+	}
+}

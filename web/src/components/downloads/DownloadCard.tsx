@@ -281,7 +281,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
             label={t('downloads.page.stopSeed')}
           />
         )}
-        {publication && canPublish(d, user?.id) && (
+        {publication && canPublish(d, user?.id) && !(isWholeTorrent && wholeFileCount > 1) && (
           <ActionButton
             onClick={() => publication.open(d)}
             disabled={busy}
