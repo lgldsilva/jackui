@@ -1,0 +1,57 @@
+// Pure helpers for the experimental "Publish to Drive" feature.
+
+export type PublicationTone = 'ok' | 'error' | 'pending'
+
+export type PublishableDownload = {
+  readonly userId: number
+  readonly fileIndex: number
+  readonly status: string
+  readonly fileSize: number
+}
+
+// The backend publishes only the caller's own completed single-file rows
+// (not the whole-torrent or "best file" sentinels).
+export function canPublish(d: PublishableDownload, currentUserId: number | undefined): boolean {
+  return currentUserId !== undefined && d.userId === currentUserId && d.status === 'completed' && d.fileIndex >= 0 && d.fileSize > 0
+}
+
+export function publicationTone(state: string): PublicationTone {
+  if (state === 'remote_verified') return 'ok'
+  if (state === 'failed') return 'error'
+  return 'pending'
+}
+
+const errorKeys: Record<number, string> = {
+  403: 'publication.errors.notAllowed',
+  404: 'publication.errors.notFound',
+  409: 'publication.errors.notReady',
+  422: 'publication.errors.source',
+}
+
+export function publicationErrorKey(status: number | undefined): string {
+  return (status !== undefined && errorKeys[status]) || 'publication.errors.generic'
+}
+
+export type DestinationRef = { readonly accountId: string; readonly logicalId: string }
+
+// A <select> value for a destination; JSON keeps ids with any character apart.
+export function destinationKey(d: DestinationRef): string {
+  return JSON.stringify([d.accountId, d.logicalId])
+}
+
+export function parseDestinationKey(key: string): DestinationRef | null {
+  try {
+    const v: unknown = JSON.parse(key)
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'string') {
+      return { accountId: v[0], logicalId: v[1] }
+    }
+  } catch {
+    // not a key we produced
+  }
+  return null
+}
+
+// publicationAssetId mirrors the backend's asset id (publicationrequest).
+export function publicationAssetId(infoHash: string, fileIndex: number): string {
+  return `torrent:${infoHash.toLowerCase()}:${fileIndex}`
+}

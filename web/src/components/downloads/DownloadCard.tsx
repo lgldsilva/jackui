@@ -3,7 +3,7 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Loader2, Pause, Play, Trash2, CheckCircle2, AlertCircle, Clock, Users,
-  ArrowDownCircle, ArrowUpCircle, Info, HardDrive, AlertTriangle, Folder,
+  ArrowDownCircle, ArrowUpCircle, Info, HardDrive, AlertTriangle, Folder, CloudUpload,
 } from 'lucide-react'
 import type { DownloadEntry, TorrentInfo, DownloadPriority } from '../../api/client'
 import { WHOLE_TORRENT_FILE_INDEX } from '../../api/client'
@@ -13,6 +13,8 @@ import { KindBadge } from './KindBadge'
 import { DownloadStatusBadge } from './DownloadStatusBadge'
 import { PriorityBadge } from './PriorityBadge'
 import { ActionButton } from './ActionButton'
+import { usePublication } from '../publication/PublicationContext'
+import { canPublish } from '../../lib/publication'
 
 function downloadBorderClass(completed: boolean, failed: boolean, paused: boolean, moving = false): string {
   if (completed) return 'border-green-500/30 hover:border-green-500/50'
@@ -72,8 +74,9 @@ type DownloadCardProps = {
 
 // DownloadCard — Premium redesigned background download card.
 export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected, multiFile, onToggleSelected, onPause, onResume, onDelete, onPromote, onStopSeed, onPlay, onInspect, onSetPriority, onOpenLocal }: DownloadCardProps) {
-  const { isGuest } = useAuth()
+  const { isGuest, user } = useAuth()
   const { t } = useTranslation()
+  const publication = usePublication()
   // WHOLE torrent item (sentinel): ONE card with aggregate progress.
   const isWholeTorrent = d.fileIndex === WHOLE_TORRENT_FILE_INDEX
   const wholeFileCount = live?.files?.length ?? 0
@@ -276,6 +279,15 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
             variant="neutral"
             icon={<Pause className="w-3.5 h-3.5" />}
             label={t('downloads.page.stopSeed')}
+          />
+        )}
+        {publication && canPublish(d, user?.id) && (
+          <ActionButton
+            onClick={() => publication.open(d)}
+            disabled={busy}
+            variant="info"
+            icon={<CloudUpload className="w-3.5 h-3.5" />}
+            label={t('publication.button')}
           />
         )}
         {isCompleted && onOpenLocal && (

@@ -1953,5 +1953,26 @@
   "degraded": {
     "title": "Main server unreachable — read-only mode",
     "body": "You can keep searching and playing. Saving progress, favorites, lists and downloads come back when the main server returns."
+  },
+  "publication": {
+    "button": "Publish to Drive",
+    "title": "Publish to Google Drive",
+    "experimental": "Experimental: the file is uploaded to Drive from the torrent's verified pieces.",
+    "destination": "Destination",
+    "publish": "Publish",
+    "queued": "Publication queued. Follow its status in the publications list.",
+    "panelTitle": "Drive publications",
+    "state": {
+      "ok": "Published",
+      "error": "Failed",
+      "pending": "In progress"
+    },
+    "errors": {
+      "notAllowed": "You are not allowed to publish to this destination.",
+      "notFound": "Download not found.",
+      "notReady": "Only a single completed file can be published.",
+      "source": "This server cannot prove the file against its .torrent.",
+      "generic": "Could not publish right now. Try again."
+    }
   }
 }
