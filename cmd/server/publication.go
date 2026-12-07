@@ -61,7 +61,7 @@ type publicationApp struct {
 // newPublication composes the pipeline. streamDataDir is the streamer's
 // DataDir (its cached .torrent files live in <DataDir>/.metainfo) and
 // peerPort the node's own BitTorrent port, reached over loopback.
-func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPort int) (*publicationApp, error) {
+func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPort int, torrents torrentActivator) (*publicationApp, error) {
 	if cfg == nil || !cfg.Publication.Enabled {
 		return nil, errors.New("publication: disabled")
 	}
@@ -69,8 +69,8 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 	if err := p.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
 		return nil, err
 	}
-	if db == nil || peerPort <= 0 || peerPort > 65535 {
-		return nil, errors.New("publication: needs the database and the node's peer port")
+	if db == nil || torrents == nil || peerPort <= 0 || peerPort > 65535 {
+		return nil, errors.New("publication: needs the database, the torrent client and its peer port")
 	}
 	key, err := p.Key()
 	if err != nil {
@@ -140,7 +140,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher"},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
 			return &publicationintent.Executor{Store: intents, Provider: provider, Stager: noManifestStager{},
-				ObservedStager: stager, ObservedDigests: journal, Authorizer: authorizer,
+				ObservedStager: activatingStager{inner: stager, origins: intents, torrents: torrents}, ObservedDigests: journal, Authorizer: authorizer,
 				LeaseTTL: publicationIntentTTL, Node: lease}, nil
 		}}
 	return app, nil
@@ -156,7 +156,7 @@ func initPublication(deps *appDeps) {
 	if deps.streamSrv == nil {
 		log.Fatalf("publication: needs the torrent client")
 	}
-	pub, err := newPublication(deps.cfg, deps.db, deps.streamCfg.DataDir, deps.streamSrv.ListenPort())
+	pub, err := newPublication(deps.cfg, deps.db, deps.streamCfg.DataDir, deps.streamSrv.ListenPort(), deps.streamSrv)
 	if err != nil {
 		log.Fatalf("publication: %v", err)
 	}
