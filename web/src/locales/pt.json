@@ -1073,8 +1073,6 @@
       "delaySub": "Atrasar legenda em 0.1s",
       "advanceSub": "Adiantar legenda em 0.1s",
       "resetOffset": "Resetar offset",
-      "hideOptions": "Ocultar opções",
-      "showOptions": "Opções (legendas · status · baixar)",
       "speedHint": "Velocidade de reprodução (pitch preservado — voz não fica robotizada)",
       "buffer": "Buffer",
       "ahead": "à frente",
@@ -1088,7 +1086,8 @@
       "downloading": "Baixando…",
       "localDownload": "Baixar Local",
       "downloadDirect": "Baixar direto",
-      "download": "Baixar"
+      "download": "Baixar",
+      "downloadMenu": "Baixar"
     },
     "localCache": {
       "cache": "Cachear localmente",
@@ -1220,6 +1219,21 @@
       "newTab": "Abrir em nova aba",
       "copyLink": "Copiar link",
       "copied": "Link copiado"
+    },
+    "settings": {
+      "title": "Configurações",
+      "speed": "Velocidade",
+      "subOffset": "Sincronia da legenda",
+      "audioTracks": "Faixas de áudio"
+    },
+    "stats": {
+      "download": "Download",
+      "upload": "Upload",
+      "torrentProgress": "Progresso do torrent",
+      "swarm": "Seeders / peers",
+      "fileDownloaded": "Baixado deste arquivo",
+      "more": "Mais detalhes",
+      "less": "Menos detalhes"
     }
   },
   "reclassify": {

@@ -1,17 +1,20 @@
-import { Loader2, Users, Activity, Subtitles, Maximize2, Minus, Plus, RotateCcw, FastForward, ChevronDown, ChevronRight, Laptop, Download } from 'lucide-react'
+import { Loader2, Subtitles, Maximize2, RotateCcw, AudioLines } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { TorrentInfo, Subtitle, StreamProbe, SidecarSubtitle, isLocalHash } from '../../api/client'
+import { TorrentInfo, Subtitle, StreamProbe, SidecarSubtitle } from '../../api/client'
 import type { AutoSubPick } from './playerHooks'
-import { LocalCacheButton } from './LocalCacheButton'
 import { ExternalPlayerMenu } from './ExternalPlayerMenu'
-import { formatRate } from '../../lib/format'
-import { formatSize, subtitleButtonTitle, subtitleBtnClass, serverDownloadIcon, SPEED_OPTIONS } from './playerFormat'
+import { subtitleButtonTitle } from './playerFormat'
 import { MediaNavButtons } from './PlayerOverlays'
 import { EmbeddedTracksPanel } from './EmbeddedTracksPanel'
 import { ChaptersPanel, ChapterNavButtons } from './ChaptersPanel'
 import { Sheet } from '../Sheet'
 import { SubtitlePicker } from './SubtitlePicker'
 import { SeekPreviewBar } from './SeekPreviewBar'
+import { ToolbarButton } from './ToolbarButton'
+import { PlayerStatsLine } from './PlayerStatsLine'
+import { PlayerDownloadMenu } from './PlayerDownloadMenu'
+import { PlayerSettingsMenu } from './PlayerSettingsMenu'
+import { usePopover } from './usePopover'
 
 type PlayerControlsPanelProps = {
   readonly info: TorrentInfo
@@ -30,7 +33,6 @@ type PlayerControlsPanelProps = {
   readonly bufferedRanges: Array<[number, number]>
   readonly subActive: string | null
   readonly subOffset: number
-  readonly showMobileOpts: boolean
   readonly playbackSpeed: number
   readonly probe: StreamProbe | null
   readonly onSeek: (sec: number) => void
@@ -67,7 +69,6 @@ type PlayerControlsPanelProps = {
   readonly formatTime: (s: number) => string
   readonly adjustSubOffset: (delta: number) => void
   readonly resetSubOffset: () => void
-  readonly setShowMobileOpts: (fn: (prev: boolean) => boolean) => void
   readonly setPlaybackSpeed: (v: number) => void
   readonly clearCustomSub: () => void
   readonly setForceH264: (fn: (prev: boolean) => boolean) => void
@@ -86,338 +87,171 @@ type PlayerControlsPanelProps = {
   readonly pickSubtitle: (s: Subtitle) => void
 }
 
-// Everything below the <video> when expanded: transport row (series nav + time
-// + subtitle offset), the mobile "Options" collapse, the status/buffer bar, the
-// embedded-tracks panel, the action bar (subtitle/VLC/download), and the
-// OpenSubtitles picker. Hidden entirely while minimized.
-export function PlayerControlsPanel({
-  info,
-  audioMode,
-  currentFile,
-  mediaFileIndices,
-  mediaCursor,
-  onPrevMedia,
-  onNextMedia,
-  hasPrevMedia,
-  hasNextMedia,
-  currentEp,
-  currentTime,
-  duration,
-  bufferedEnd,
-  bufferedRanges,
-  subActive,
-  subOffset,
-  showMobileOpts,
-  playbackSpeed,
-  probe,
-  onSeek,
-  sidecars,
-  activeAudioIndex,
-  selectAudio,
-  seamlessAudioOn,
-  forceH264,
-  burnSubTrack,
-  isTranscoded,
-  sidecarIdx,
-  embeddedSub,
-  subEnabled,
-  autoSource,
-  subLoading,
-  subtitleLabel,
-  vlcURL,
-  iinaURL,
-  infuseURL,
-  directURL,
-  streamURL,
-  serverDownloadLoading,
-  serverDownloadSuccess,
-  subOpen,
-  customSubName,
-  subError,
-  subResults,
-  autoSub,
-  autoFailed,
-  formatTime,
-  adjustSubOffset,
-  resetSubOffset,
-  setShowMobileOpts,
-  setPlaybackSpeed,
-  clearCustomSub,
-  setForceH264,
-  setBurnSubTrack,
-  setSidecarIdx,
-  setEmbeddedSub,
-  setSubActive,
-  setAutoSource,
-  openSubtitlePanel,
-  handleRequestFullscreen,
-  handleServerDownload,
-  handleLocalDownload,
-  localDownloadLoading,
-  setSubOpen,
-  handleCustomSubtitleUpload,
-  pickSubtitle,
-}: PlayerControlsPanelProps) {
+// Everything below the <video> when expanded, top to bottom:
+//   1. seek strip (buffer + torrent progress, hover preview)
+//   2. ONE toolbar row: episode/chapter nav + time on the left, icon-only
+//      actions on the right (subtitles, audio, ⚙, fullscreen, open in…, ⬇)
+//   3. one discreet stats line
+// Speed, subtitle sync, embedded tracks, transcode toggles and chapters live in
+// the ⚙ menu (popover on desktop, bottom sheet on mobile). Hidden while minimized.
+export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
   const { t } = useTranslation()
+  const settings = usePopover()
+  const { info, audioMode, probe, subActive, subOffset } = p
+  const chapters = probe?.chapters ?? []
+  const hasTracks = !!probe && (probe.audio.length > 0 || probe.subtitles.length > 0)
+  const multiAudio = (probe?.audio.length ?? 0) > 1
+  const subOn = !!subActive || p.embeddedSub !== null || p.sidecarIdx !== null || !!p.autoSub
   return (
     <>
-      {/* Transport row — ONE line. The native <video controls> already
-          provides the seek bar, play/pause and ±skip, so we keep only
-          what it lacks: series navigation (prev/next episode) and a time
-          readout. "Back to start" / "resume" are now offered as a prompt
-          on play (see resume overlay); ±10s removed (native bar seeks).
-          Hidden in audio mode (no episode nav, the native controls already
-          show the time) unless a subtitle offset control needs to show —
-          frees a whole row for the track list. */}
-      {(!audioMode || subActive) && (
-      <div className="px-3 sm:px-4 py-2 bg-surface border-b border-default flex items-center gap-2 min-w-0">
-        <MediaNavButtons
-          mediaFileIndices={mediaFileIndices}
-          mediaCursor={mediaCursor}
-          currentEp={currentEp}
-          onPrevMedia={onPrevMedia}
-          onNextMedia={onNextMedia}
-          hasPrevMedia={hasPrevMedia}
-          hasNextMedia={hasNextMedia}
+      <div className="px-3 sm:px-4 pt-2.5 pb-1 bg-surface">
+        <SeekPreviewBar
+          duration={p.duration}
+          currentTime={p.currentTime}
+          bufferedRanges={p.bufferedRanges}
+          torrentProgress={p.currentFile?.progress || 0}
+          infoHash={info.infoHash}
+          fileIndex={p.currentFile?.index ?? -1}
+          formatTime={p.formatTime}
+          onSeek={p.onSeek}
         />
-        {/* Chapter prev/next — only when the probe found real chapters */}
-        {!audioMode && (probe?.chapters?.length ?? 0) > 1 && (
-          <ChapterNavButtons chapters={probe!.chapters!} currentTime={currentTime} onSeek={onSeek} />
-        )}
-        <span className="text-xs text-text-secondary ml-auto font-mono tabular-nums flex-shrink-0">
-          {formatTime(currentTime)} <span className="text-text-muted">/</span> {formatTime(duration)}
-        </span>
-
-        {/* Subtitle offset controls — only visible when sub active */}
-        {subActive && (
-          <div className="flex items-center gap-1 ml-auto bg-surface-secondary border border-default rounded-lg px-2 py-0.5">
-            <span className="text-[10px] text-text-muted uppercase tracking-wide mr-1">{t('player.controls.subtitle')}</span>
-            <button
-              onClick={() => adjustSubOffset(-0.1)}
-              title={t('player.controls.delaySub')}
-              className="text-text-secondary hover:text-blue-400 p-1 transition-colors"
-            >
-              <Minus className="w-3 h-3" />
-            </button>
-            <span className="text-xs text-text-primary font-mono tabular-nums min-w-[40px] text-center">
-              {subOffset >= 0 ? '+' : ''}{subOffset.toFixed(1)}s
-            </span>
-            <button
-              onClick={() => adjustSubOffset(0.1)}
-              title={t('player.controls.advanceSub')}
-              className="text-text-secondary hover:text-blue-400 p-1 transition-colors"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-            {subOffset !== 0 && (
-              <button
-                onClick={resetSubOffset}
-                title={t('player.controls.resetOffset')}
-                className="text-text-muted hover:text-text-primary p-1 transition-colors"
-              >
-                <RotateCcw className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-        )}
       </div>
-      )}
 
-      {/* Mobile-only toggle that collapses everything below (status,
-          transcode controls, subtitle picker, VLC/download) so the file
-          list sits right under the video. Desktop shows it all inline. */}
-      <button
-        onClick={() => setShowMobileOpts(v => !v)}
-        className="sm:hidden flex items-center justify-center gap-1.5 w-full px-4 py-2.5 border-b border-default bg-surface/40 text-text-primary text-sm active:bg-surface-secondary"
-      >
-        {showMobileOpts ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-        {showMobileOpts ? t('player.controls.hideOptions') : t('player.controls.showOptions')}
-      </button>
-
-      {/* Secondary controls — collapsed on mobile unless toggled, always
-          shown on desktop. */}
-      <div className={showMobileOpts ? 'flex flex-col' : 'hidden sm:flex sm:flex-col'}>
-        {/* Status bar with buffer + torrent progress. `relative` lets the
-            hover preview bubble (absolute) anchor inside this container. */}
-        <div className="relative px-3 sm:px-4 py-3 bg-surface/50 border-b border-default flex flex-col gap-2 text-xs">
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="flex items-center gap-1.5 text-text-primary">
-              <Users className="w-3.5 h-3.5 text-green-400" />
-              {info.seeders} <span className="text-text-muted hidden sm:inline">seeders</span>
-              <span className="text-text-muted">/</span> {info.peers} <span className="text-text-muted hidden sm:inline">peers</span>
-            </span>
-            <span className="flex items-center gap-1.5 text-text-primary">
-              <Activity className="w-3.5 h-3.5 text-blue-400" />
-              {(info.progress * 100).toFixed(1)}%<span className="text-text-muted hidden sm:inline ml-1">torrent</span>
-            </span>
-            <span className="flex items-center gap-1.5 text-text-primary tabular-nums">
-              <span className="text-green-400">↓</span> {formatRate(info.downRate)}
-              <span className="text-yellow-400 ml-1">↑</span> {formatRate(info.upRate)}
-            </span>
-            <label className="flex items-center gap-1 text-text-secondary" title={t('player.controls.speedHint')}>
-              <FastForward className="w-3.5 h-3.5 text-text-muted" />
-              <select
-                value={playbackSpeed}
-                onChange={e => setPlaybackSpeed(Number.parseFloat(e.target.value))}
-                className="bg-surface-secondary border border-default rounded px-1 py-0.5 text-xs text-text-primary tabular-nums focus:outline-none focus:border-green-500"
-              >
-                {SPEED_OPTIONS.map(s => (
-                  <option key={s} value={s}>{s}x</option>
-                ))}
-              </select>
-            </label>
-            {currentFile && (
-              <span className="text-text-secondary">
-                {formatSize(currentFile.downloaded)} / {formatSize(currentFile.size)}
-              </span>
-            )}
-            {bufferedEnd > 0 && duration > 0 && (
-              <span className="text-text-secondary ml-auto">
-                {t('player.controls.buffer')}: <span className="text-blue-400">{formatTime(bufferedEnd - currentTime)}</span> {t('player.controls.ahead')}
-              </span>
-            )}
-          </div>
-          {/* Clickable seek strip + hover preview. Native <video controls>
-              still own the in-element bar; this is the JackUI chrome on top. */}
-          <SeekPreviewBar
-            duration={duration}
-            currentTime={currentTime}
-            bufferedRanges={bufferedRanges}
-            torrentProgress={currentFile?.progress || 0}
-            infoHash={info.infoHash}
-            fileIndex={currentFile?.index ?? -1}
-            formatTime={formatTime}
-            onSeek={onSeek}
-          />
-        </div>
-
-        {/* Embedded tracks (audio + subtitles inside the file) */}
-        {probe && (probe.audio.length > 0 || probe.subtitles.length > 0) && (
-          <EmbeddedTracksPanel
-            probe={probe}
-            sidecars={sidecars}
-            activeAudioIndex={activeAudioIndex}
-            selectAudio={selectAudio}
-            seamlessAudioOn={seamlessAudioOn}
-            forceH264={forceH264}
-            burnSubTrack={burnSubTrack}
-            isTranscoded={isTranscoded}
-            sidecarIdx={sidecarIdx}
-            embeddedSub={embeddedSub}
-            clearCustomSub={clearCustomSub}
-            setForceH264={setForceH264}
-            setBurnSubTrack={setBurnSubTrack}
-            setSidecarIdx={setSidecarIdx}
-            setEmbeddedSub={setEmbeddedSub}
-            setSubActive={setSubActive}
-            setAutoSource={setAutoSource}
+      <div className="px-2 sm:px-3 py-1 bg-surface border-b border-default flex items-center gap-1 min-w-0">
+        {/* Left group shrinks first (overflow-hidden) so the action icons on
+            the right never get pushed off a narrow phone screen. */}
+        <div className="flex items-center gap-1 min-w-0 overflow-hidden">
+        {!audioMode && (
+          <MediaNavButtons
+            mediaFileIndices={p.mediaFileIndices}
+            mediaCursor={p.mediaCursor}
+            currentEp={p.currentEp}
+            onPrevMedia={p.onPrevMedia}
+            onNextMedia={p.onNextMedia}
+            hasPrevMedia={p.hasPrevMedia}
+            hasNextMedia={p.hasNextMedia}
           />
         )}
-
-        {/* Chapter markers — only worth showing when there's more than one */}
-        {probe?.chapters && probe.chapters.length > 1 && (
-          <ChaptersPanel
-            chapters={probe.chapters}
-            currentTime={currentTime}
-            onSeek={onSeek}
-            formatTime={formatTime}
-          />
+        {!audioMode && chapters.length > 1 && (
+          <ChapterNavButtons chapters={chapters} currentTime={p.currentTime} onSeek={p.onSeek} />
         )}
-
-        {/* Action bar */}
-        <div className="px-3 sm:px-4 py-3 flex items-center gap-2 flex-wrap">
-          <button
-            onClick={openSubtitlePanel}
-            disabled={!subEnabled}
-            title={subtitleButtonTitle(subEnabled, autoSource)}
-            className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg transition-colors border ${subtitleBtnClass(subActive, embeddedSub, autoSource, subEnabled)}`}
-          >
-            {subLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Subtitles className="w-3.5 h-3.5" />}
-            {subtitleLabel}
-          </button>
-          <button
-            onClick={handleRequestFullscreen}
-            title={t('player.controls.fullscreenTitle')}
-            className="flex items-center gap-1.5 text-xs bg-surface-tertiary hover:bg-surface-tertiary text-text-primary px-3 py-1.5 rounded-lg transition-colors"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            {t('player.controls.fullscreen')}
-          </button>
-          {/* External players consolidated into a single "Open in ▾" split
-              button (VLC/IINA/Infuse + Copy URL). It remembers the last choice
-              so the primary click reopens it; the caret switches. Each entry
-              builds the SAME scheme/playlist URL as the old per-app buttons. */}
-          <ExternalPlayerMenu urls={{ vlcURL, iinaURL: iinaURL ?? '', infuseURL: infuseURL ?? '', directURL }} />
-          {isLocalHash(info.infoHash) ? (
-            // Local/rclone file: there's no torrent to "baixar no servidor".
-            // Instead, cache the whole file to local disk (instant + seekable).
-            <LocalCacheButton hash={info.infoHash} />
-          ) : (
-            <button
-              onClick={handleServerDownload}
-              disabled={serverDownloadLoading || serverDownloadSuccess}
-              className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg transition-colors border ${
-                serverDownloadSuccess
-                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-                  : 'bg-green-500/20 hover:bg-green-500/30 text-green-700 dark:text-green-300 border-green-500/30'
-              }`}
-              title={t('player.controls.serverDownloadTitle')}
-            >
-              {serverDownloadIcon(serverDownloadLoading, serverDownloadSuccess)}
-              <span>
-                {serverDownloadSuccess ? t('player.controls.added') : t('player.controls.serverDownload')}
-              </span>
-            </button>
-          )}
-          {globalThis.electronAPI && (
-            <button
-              onClick={handleLocalDownload}
-              disabled={localDownloadLoading}
-              className="flex items-center gap-1.5 text-xs bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 px-3 py-1.5 rounded-lg transition-colors"
-              title={t('player.controls.localDownloadTitle')}
-            >
-              <Laptop className="w-3.5 h-3.5" />
-              {localDownloadLoading ? t('player.controls.downloading') : t('player.controls.localDownload')}
-            </button>
-          )}
-          <a
-            href={streamURL}
-            download
-            className="flex items-center gap-1.5 text-xs bg-surface-tertiary hover:bg-surface-tertiary text-text-primary px-3 py-1.5 rounded-lg transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t('player.controls.downloadDirect')}</span>
-            <span className="sm:hidden">{t('player.controls.download')}</span>
-          </a>
-          <span className="text-xs text-text-muted ml-auto hidden sm:block">
-            {info.files.length} {info.files.length === 1 ? t('player.files.file') : t('player.files.files')} • {formatSize(info.totalSize)}
+        {!audioMode && (
+          <span className="text-xs text-text-secondary font-mono tabular-nums flex-shrink-0 px-1 hidden min-[440px]:inline">
+            {p.formatTime(p.currentTime)} <span className="text-text-muted">/</span> {p.formatTime(p.duration)}
           </span>
+        )}
         </div>
 
+        <div className="ml-auto flex items-center gap-0.5 sm:gap-1 flex-shrink-0">
+          {subActive && subOffset !== 0 && (
+            <button
+              type="button"
+              onClick={p.resetSubOffset}
+              title={t('player.controls.resetOffset')}
+              className="hidden min-[400px]:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums px-2 py-1 rounded-full bg-surface-secondary border border-default text-text-secondary hover:text-text-primary"
+            >
+              {subOffset > 0 ? '+' : ''}{subOffset.toFixed(1)}s <RotateCcw className="w-3 h-3" />
+            </button>
+          )}
+          <ToolbarButton
+            label={`${p.subtitleLabel} — ${subtitleButtonTitle(p.subEnabled, p.autoSource)}`}
+            icon={p.subLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Subtitles className="w-4 h-4" />}
+            active={subOn}
+            activeClass="text-emerald-500 dark:text-emerald-300 bg-emerald-500/15"
+            onClick={p.openSubtitlePanel}
+            disabled={!p.subEnabled}
+          />
+          {multiAudio && (
+            <ToolbarButton
+              label={t('player.settings.audioTracks')}
+              icon={<AudioLines className="w-4 h-4" />}
+              active={p.activeAudioIndex !== null}
+              onClick={() => settings.setOpen(true)}
+            />
+          )}
+          <PlayerSettingsMenu
+            pop={settings}
+            playbackSpeed={p.playbackSpeed}
+            setPlaybackSpeed={p.setPlaybackSpeed}
+            subOffset={subActive ? { value: subOffset, adjust: p.adjustSubOffset, reset: p.resetSubOffset } : null}
+          >
+            {hasTracks && (
+              <EmbeddedTracksPanel
+                probe={probe}
+                sidecars={p.sidecars}
+                activeAudioIndex={p.activeAudioIndex}
+                selectAudio={p.selectAudio}
+                seamlessAudioOn={p.seamlessAudioOn}
+                forceH264={p.forceH264}
+                burnSubTrack={p.burnSubTrack}
+                isTranscoded={p.isTranscoded}
+                sidecarIdx={p.sidecarIdx}
+                embeddedSub={p.embeddedSub}
+                clearCustomSub={p.clearCustomSub}
+                setForceH264={p.setForceH264}
+                setBurnSubTrack={p.setBurnSubTrack}
+                setSidecarIdx={p.setSidecarIdx}
+                setEmbeddedSub={p.setEmbeddedSub}
+                setSubActive={p.setSubActive}
+                setAutoSource={p.setAutoSource}
+              />
+            )}
+            {chapters.length > 1 && (
+              <ChaptersPanel chapters={chapters} currentTime={p.currentTime} onSeek={p.onSeek} formatTime={p.formatTime} />
+            )}
+          </PlayerSettingsMenu>
+          {!audioMode && (
+            <ToolbarButton
+              label={t('player.controls.fullscreenTitle')}
+              icon={<Maximize2 className="w-4 h-4" />}
+              onClick={p.handleRequestFullscreen}
+            />
+          )}
+          {/* External players: VLC/IINA/Infuse + Copy URL, icon-only here. */}
+          <ExternalPlayerMenu compact urls={{ vlcURL: p.vlcURL, iinaURL: p.iinaURL ?? '', infuseURL: p.infuseURL ?? '', directURL: p.directURL }} />
+          <PlayerDownloadMenu
+            infoHash={info.infoHash}
+            streamURL={p.streamURL}
+            serverDownloadLoading={p.serverDownloadLoading}
+            serverDownloadSuccess={p.serverDownloadSuccess}
+            handleServerDownload={p.handleServerDownload}
+            handleLocalDownload={p.handleLocalDownload}
+            localDownloadLoading={p.localDownloadLoading}
+          />
+        </div>
       </div>
+
+      <PlayerStatsLine
+        info={info}
+        currentFile={p.currentFile}
+        currentTime={p.currentTime}
+        duration={p.duration}
+        bufferedEnd={p.bufferedEnd}
+        formatTime={p.formatTime}
+      />
 
       {/* Subtitle picker — bottom-sheet on mobile (list AND filter reachable,
           which the embedded panel below the fold didn't allow) and centered card
           on desktop. z-[60] to sit above the player modal. */}
       <Sheet
-        open={subOpen}
-        onClose={() => setSubOpen(false)}
+        open={p.subOpen}
+        onClose={() => p.setSubOpen(false)}
         title={t('player.subtitles.sheetTitle')}
         icon={<Subtitles className="w-4 h-4 text-blue-400" />}
         zClass="z-[60]"
       >
         <SubtitlePicker
-          handleCustomSubtitleUpload={handleCustomSubtitleUpload}
-          customSubName={customSubName}
-          clearCustomSub={clearCustomSub}
-          subLoading={subLoading}
-          subError={subError}
-          subResults={subResults}
+          handleCustomSubtitleUpload={p.handleCustomSubtitleUpload}
+          customSubName={p.customSubName}
+          clearCustomSub={p.clearCustomSub}
+          subLoading={p.subLoading}
+          subError={p.subError}
+          subResults={p.subResults}
           subActive={subActive}
-          pickSubtitle={pickSubtitle}
-          setSubActive={setSubActive}
-          autoSub={autoSub}
-          autoFailed={autoFailed}
+          pickSubtitle={p.pickSubtitle}
+          setSubActive={p.setSubActive}
+          autoSub={p.autoSub}
+          autoFailed={p.autoFailed}
         />
       </Sheet>
     </>

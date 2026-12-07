@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { FileVideo, ChevronRight, ChevronDown, List, FolderTree } from 'lucide-react'
+import { FileVideo, ChevronRight, ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo } from '../../api/client'
 import { useHoverThumb } from '../FileThumbHover'
@@ -9,6 +9,7 @@ import { fileType, filterAndSortFiles, type FileType } from './playerFormat'
 import { FileRow } from './FileRow'
 import { FileTree } from './FileTree'
 import { useIncrementalReveal } from './useIncrementalReveal'
+import { FileListToolbar, type FileSort, type FileView } from './FileListToolbar'
 
 type FilePickerSidebarProps = {
   readonly info: TorrentInfo
@@ -32,7 +33,6 @@ type FilePickerSidebarProps = {
   readonly onDownloadDir?: (dirPath: string) => void
 }
 
-type FileView = 'list' | 'tree'
 
 // File picker — right sidebar on lg+, stacked panel below on mobile.
 // Two views (persisted): a flat LIST (series-aware sort, extras last) and a
@@ -116,15 +116,8 @@ export const FilePickerSidebar = memo(function FilePickerSidebar({
     })
   }, [view, treeable, info.infoHash, fileFilter, fileTypeFilter, selectedPath])
 
-  const viewBtnClass = (active: boolean) =>
-    `flex items-center gap-1 px-2 py-1 rounded text-[11px] border transition-colors ${
-      active
-        ? 'bg-green-500/20 text-green-700 dark:text-green-300 border-green-500/40'
-        : 'bg-surface text-text-secondary border-default hover:bg-surface-tertiary/60'
-    }`
-
   // Current sort as a single select value (avoids a nested ternary in the JSX).
-  let sortValue: 'default' | 'size-desc' | 'size-asc' = 'default'
+  let sortValue: FileSort = 'default'
   if (fileSortBySize) sortValue = fileSizeDesc ? 'size-desc' : 'size-asc'
 
   return (
@@ -148,88 +141,22 @@ export const FilePickerSidebar = memo(function FilePickerSidebar({
           <ChevronRight className="w-4 h-4" />
         </span>
       </button>
-      {info.files.length > 6 && (
-        <div className="px-3 py-2 border-b border-default flex-shrink-0">
-          <input
-            type="text"
-            value={fileFilter}
-            onChange={e => setFileFilter(e.target.value)}
-            placeholder={t('player.files.filterPlaceholder')}
-            className="w-full bg-surface border border-default rounded px-3 py-2 sm:py-1 text-sm sm:text-xs text-text-primary placeholder-gray-500 focus:outline-none focus:border-green-500"
-          />
-        </div>
-      )}
-      <div className="px-3 py-2 border-b border-default flex-shrink-0 flex items-center gap-1.5 flex-wrap">
-        {([
-          { key: 'all' as const, label: t('player.files.typeAll'), count: info.files.length },
-          { key: 'video' as const, label: t('player.files.typeVideo'), count: typeCounts.video },
-          { key: 'audio' as const, label: t('player.files.typeAudio'), count: typeCounts.audio },
-          { key: 'other' as const, label: t('player.files.typeOther'), count: typeCounts.other },
-        ])
-          .filter(o => o.key === 'all' || o.count > 0)
-          .map(o => (
-            <button
-              key={o.key}
-              onClick={() => setFileTypeFilter(o.key)}
-              className={`px-2 py-1 rounded text-[11px] border transition-colors ${
-                fileTypeFilter === o.key
-                  ? 'bg-green-500/20 text-green-700 dark:text-green-300 border-green-500/40'
-                  : 'bg-surface text-text-secondary border-default hover:bg-surface-tertiary/60'
-              }`}
-            >
-              {o.label} <span className="tabular-nums opacity-70">{o.count}</span>
-            </button>
-          ))}
-        <div className="flex-1" />
-        {/* List ⇄ Tree toggle — only worth showing when the torrent has folders.
-            Size sort is meaningless in the tree (order is hierarchical), so it
-            hides in tree mode. */}
-        {treeable && (
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setView('list')}
-              title={t('player.view_list')}
-              aria-label={t('player.view_list')}
-              aria-pressed={view === 'list'}
-              className={viewBtnClass(view === 'list')}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setView('tree')}
-              title={t('player.view_tree')}
-              aria-label={t('player.view_tree')}
-              aria-pressed={view === 'tree'}
-              className={viewBtnClass(view === 'tree')}
-            >
-              <FolderTree className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-        {(view === 'list' || !treeable) && (
-          // Sort combo — one order at a time, so a <select> (native,
-          // usable on iOS) instead of loose buttons that wrapped to another line.
-          <select
-            value={sortValue}
-            onChange={e => {
-              const v = e.target.value
-              if (v === 'default') { setFileSortBySize(false); setFileSizeDesc(true) }
-              else { setFileSortBySize(true); setFileSizeDesc(v === 'size-desc') }
-            }}
-            title={t('player.files.sort')}
-            aria-label={t('player.files.sort')}
-            className={`px-2 py-1 rounded text-[11px] border transition-colors cursor-pointer focus:outline-none ${
-              fileSortBySize
-                ? 'bg-green-500/20 text-green-700 dark:text-green-300 border-green-500/40'
-                : 'bg-surface text-text-secondary border-default hover:bg-surface-tertiary/60'
-            }`}
-          >
-            <option value="default">{t('player.files.sortDefault')}</option>
-            <option value="size-desc">{t('player.files.sortLargest')}</option>
-            <option value="size-asc">{t('player.files.sortSmallest')}</option>
-          </select>
-        )}
-      </div>
+      <FileListToolbar
+        totalFiles={info.files.length}
+        fileFilter={fileFilter}
+        setFileFilter={setFileFilter}
+        typeCounts={typeCounts}
+        fileTypeFilter={fileTypeFilter}
+        setFileTypeFilter={setFileTypeFilter}
+        treeable={treeable}
+        view={view}
+        setView={setView}
+        sort={sortValue}
+        setSort={(v) => {
+          if (v === 'default') { setFileSortBySize(false); setFileSizeDesc(true) }
+          else { setFileSortBySize(true); setFileSizeDesc(v === 'size-desc') }
+        }}
+      />
       {view === 'tree' && treeable ? (
         <FileTree
           info={info}

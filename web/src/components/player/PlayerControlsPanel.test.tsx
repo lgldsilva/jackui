@@ -1,0 +1,100 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { MediaTrack, StreamProbe, TorrentInfo } from '../../api/stream-types'
+import i18n from '../../lib/i18n'
+import { PlayerControlsPanel } from './PlayerControlsPanel'
+
+beforeAll(async () => { await i18n.changeLanguage('en-US') })
+afterEach(cleanup)
+
+const info: TorrentInfo = {
+  infoHash: 'a'.repeat(40), name: 'Show', totalSize: 2048, files: [],
+  peers: 7, seeders: 3, downRate: 1024, upRate: 0, progress: 0.5, primaryFile: 0,
+}
+
+const track = (index: number, language: string): MediaTrack => ({ index, language, codec: 'aac' } as MediaTrack)
+
+type Props = Parameters<typeof PlayerControlsPanel>[0]
+
+function setup(over: Partial<Props> = {}) {
+  const noop = () => {}
+  const props = {
+    info, audioMode: false, currentFile: null, mediaFileIndices: [], mediaCursor: 0,
+    onPrevMedia: noop, onNextMedia: noop, hasPrevMedia: false, hasNextMedia: false, currentEp: null,
+    currentTime: 10, duration: 100, bufferedEnd: 40, bufferedRanges: [], subActive: null, subOffset: 0,
+    playbackSpeed: 1, probe: null, onSeek: noop, sidecars: [], activeAudioIndex: null, selectAudio: noop,
+    seamlessAudioOn: false, forceH264: false, burnSubTrack: null, isTranscoded: false, sidecarIdx: null,
+    embeddedSub: null, subEnabled: true, autoSource: null, subLoading: false, subtitleLabel: 'Subtitles',
+    vlcURL: 'vlc://x', directURL: 'http://x', streamURL: '/s', serverDownloadLoading: false,
+    serverDownloadSuccess: false, subOpen: false, customSubName: null, subError: '', subResults: [],
+    autoSub: null, autoFailed: false, formatTime: (s: number) => `${s}s`, adjustSubOffset: noop,
+    resetSubOffset: noop, setPlaybackSpeed: vi.fn(), clearCustomSub: noop, setForceH264: noop,
+    setBurnSubTrack: noop, setSidecarIdx: noop, setEmbeddedSub: noop, setSubActive: noop, setAutoSource: noop,
+    openSubtitlePanel: vi.fn(), handleRequestFullscreen: vi.fn(), handleServerDownload: vi.fn(),
+    handleLocalDownload: noop, localDownloadLoading: false, setSubOpen: noop,
+    handleCustomSubtitleUpload: noop, pickSubtitle: noop,
+    ...over,
+  } as Props
+  render(<PlayerControlsPanel {...props} />)
+  return props
+}
+
+describe('PlayerControlsPanel toolbar', () => {
+  it('has no mobile "Options" collapse any more — actions sit in one toolbar', () => {
+    setup()
+    expect(screen.queryByText(/Options/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument()
+  })
+
+  it('shows the audio-track shortcut only with 2+ audio tracks', () => {
+    setup({ probe: { audio: [track(1, 'eng')], subtitles: [] } as StreamProbe })
+    expect(screen.queryByRole('button', { name: 'Audio tracks' })).toBeNull()
+    cleanup()
+    setup({ probe: { audio: [track(1, 'eng'), track(2, 'por')], subtitles: [] } as StreamProbe })
+    fireEvent.click(screen.getByRole('button', { name: 'Audio tracks' }))
+    // Opens the ⚙ menu, which holds the track pickers.
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByText('POR')).toBeInTheDocument()
+  })
+
+  it('speed lives in ⚙ and calls setPlaybackSpeed', () => {
+    const props = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '1.5x' }))
+    expect(props.setPlaybackSpeed).toHaveBeenCalledWith(1.5)
+  })
+
+  it('Escape closes the ⚙ popover without reaching the player shell', () => {
+    const shellKey = vi.fn()
+    document.addEventListener('keydown', shellKey)
+    setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
+    expect(shellKey).not.toHaveBeenCalled()
+    document.removeEventListener('keydown', shellKey)
+  })
+
+  it('subtitle sync controls appear in ⚙ only while an external subtitle is active', () => {
+    setup({ subActive: 'blob:x', subOffset: 0.5 })
+    // Toolbar chip: current offset, click resets it.
+    expect(screen.getByRole('button', { name: /\+0\.5s/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(within(screen.getByRole('dialog', { name: 'Settings' })).getByText('+0.5s')).toBeInTheDocument()
+  })
+
+  it('download menu queues the torrent on the server', () => {
+    const props = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /server/i }))
+    expect(props.handleServerDownload).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('hides fullscreen and episode time in audio mode', () => {
+    setup({ audioMode: true })
+    expect(screen.queryByRole('button', { name: /fullscreen/i })).toBeNull()
+  })
+})
