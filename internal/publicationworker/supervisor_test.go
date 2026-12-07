@@ -151,3 +151,47 @@ func TestSuperviseStopsOnAConfigurationError(t *testing.T) {
 		}
 	}
 }
+
+// flakyRenewals fails the first Renew after each Acquire: a database blip
+// the worker reads as a lost node while the lease row is still live.
+type flakyRenewals struct {
+	*nodelease.Store
+	mu     sync.Mutex
+	failed map[string]bool
+}
+
+func (f *flakyRenewals) Renew(ctx context.Context, l nodelease.Lease, ttl time.Duration) (nodelease.Lease, error) {
+	f.mu.Lock()
+	first := !f.failed[l.InstanceID]
+	f.failed[l.InstanceID] = true
+	f.mu.Unlock()
+	if first {
+		return nodelease.Lease{}, errors.New("database blip")
+	}
+	return f.Store.Renew(ctx, l, ttl)
+}
+
+// A lease the worker gave up on after a transient renewal failure is
+// released at once, so the supervisor re-acquires the node without waiting
+// for the old lease to expire.
+func TestSuperviseReleasesALeaseItGaveUpOn(t *testing.T) {
+	nodes, err := nodelease.New(dbtest.NewIsolatedDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &builds{}
+	cfg := supervisorConfig(nodes, b)
+	cfg.NodeTTL = time.Minute // the old lease would hold the node for a minute
+	cfg.Nodes = &flakyRenewals{Store: nodes, failed: map[string]bool{}}
+	stop := superviseInBackground(cfg)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(b.snapshot()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("built %d executors in 5s, want the node re-acquired well before the TTL", len(b.snapshot()))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}

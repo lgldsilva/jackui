@@ -63,20 +63,29 @@ func Supervise(ctx context.Context, cfg SupervisorConfig) error {
 			wait(ctx, cfg.RetryWait)
 			continue
 		}
-		err = runLease(ctx, cfg, lease)
+		// The lease is released on every way out, ErrNodeLost included: the
+		// worker also gives up on a lease it could not CONFIRM (a renewal
+		// that failed or hung), whose row may still be live and would hold
+		// the node until it expires. Release is fenced on the instance and
+		// epoch, so a lease really taken over is left alone.
+		err = runLeaseReleasing(ctx, cfg, lease, logger)
 		switch {
 		case errors.Is(err, ErrNodeLost):
 			logger.Warn("publication supervisor: node lease lost; acquiring again", "node", cfg.NodeID)
 			wait(ctx, cfg.RetryWait)
 		case err != nil:
-			release(ctx, cfg.Nodes, lease, logger)
 			return err
 		default:
-			release(ctx, cfg.Nodes, lease, logger)
 			return nil
 		}
 	}
 	return nil
+}
+
+// runLeaseReleasing runs lease and releases it afterwards, even on a panic.
+func runLeaseReleasing(ctx context.Context, cfg SupervisorConfig, lease nodelease.Lease, logger *slog.Logger) error {
+	defer release(ctx, cfg.Nodes, lease, logger)
+	return runLease(ctx, cfg, lease)
 }
 
 // runLease builds the Executor for lease and runs the worker on it.
