@@ -205,16 +205,9 @@ func (c *Coordinator) Reserve(ctx context.Context, namespace string, estimate in
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCancelled, err)
 	}
-	namespace = strings.TrimSpace(namespace)
-	if namespace == "" {
-		return nil, fmt.Errorf("%w: domain %q", ErrNamespace, c.domain)
-	}
-	if estimate < 0 {
-		return nil, fmt.Errorf("%w: domain %q namespace %q: a negative estimate %d", ErrOverflow, c.domain, namespace, estimate)
-	}
-	need := estimate + c.margin
-	if need < 0 { // estimate and margin are non-negative: a negative sum is the wrap
-		return nil, fmt.Errorf("%w: domain %q namespace %q: %d bytes plus a margin of %d", ErrOverflow, c.domain, namespace, estimate, c.margin)
+	namespace, need, err := c.admissionNeed(namespace, estimate)
+	if err != nil {
+		return nil, err
 	}
 
 	select {
@@ -235,15 +228,9 @@ func (c *Coordinator) Reserve(ctx context.Context, namespace string, estimate in
 	inflightAtMeasure := c.inflight
 	c.mu.Unlock()
 
-	available, err := c.probe(ctx)
-	if ctxErr := ctx.Err(); ctxErr != nil || (err != nil && errors.Is(err, ctx.Err())) {
-		return nil, fmt.Errorf("%w: domain %q namespace %q: %w", ErrCancelled, c.domain, namespace, ctx.Err())
-	}
+	available, err := c.measure(ctx, namespace)
 	if err != nil {
-		return nil, fmt.Errorf("%w: domain %q namespace %q: %w", ErrMeasure, c.domain, namespace, err)
-	}
-	if available < 0 {
-		return nil, fmt.Errorf("%w: domain %q namespace %q: the probe reported %d available bytes", ErrMeasure, c.domain, namespace, available)
+		return nil, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -272,6 +259,41 @@ func (c *Coordinator) Reserve(ctx context.Context, namespace string, estimate in
 	c.inflight += need
 	c.byNS[namespace] += need
 	return &Reservation{state: &reservationState{c: c, namespace: namespace, estimate: estimate, held: need}}, nil
+}
+
+// admissionNeed validates the request before any wait: it returns the
+// trimmed namespace and the bytes to charge (estimate plus the margin),
+// refusing an empty namespace, a negative estimate or a sum that wraps.
+func (c *Coordinator) admissionNeed(namespace string, estimate int64) (string, int64, error) {
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		return "", 0, fmt.Errorf("%w: domain %q", ErrNamespace, c.domain)
+	}
+	if estimate < 0 {
+		return "", 0, fmt.Errorf("%w: domain %q namespace %q: a negative estimate %d", ErrOverflow, c.domain, namespace, estimate)
+	}
+	need := estimate + c.margin
+	if need < 0 { // estimate and margin are non-negative: a negative sum is the wrap
+		return "", 0, fmt.Errorf("%w: domain %q namespace %q: %d bytes plus a margin of %d", ErrOverflow, c.domain, namespace, estimate, c.margin)
+	}
+	return namespace, need, nil
+}
+
+// measure runs the probe and classifies its outcome: a context that ended
+// (or a probe error caused by it) is ErrCancelled, any other probe failure
+// or a negative figure is ErrMeasure.
+func (c *Coordinator) measure(ctx context.Context, namespace string) (int64, error) {
+	available, err := c.probe(ctx)
+	if ctxErr := ctx.Err(); ctxErr != nil || (err != nil && errors.Is(err, ctx.Err())) {
+		return 0, fmt.Errorf("%w: domain %q namespace %q: %w", ErrCancelled, c.domain, namespace, ctx.Err())
+	}
+	if err != nil {
+		return 0, fmt.Errorf("%w: domain %q namespace %q: %w", ErrMeasure, c.domain, namespace, err)
+	}
+	if available < 0 {
+		return 0, fmt.Errorf("%w: domain %q namespace %q: the probe reported %d available bytes", ErrMeasure, c.domain, namespace, available)
+	}
+	return available, nil
 }
 
 // Reservation is one charged admission. Release it exactly once, when the

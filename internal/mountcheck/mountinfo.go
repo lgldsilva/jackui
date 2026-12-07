@@ -161,6 +161,30 @@ func parseLine(line string) (Mount, error) {
 	if separator < 6 || len(fields) < separator+4 {
 		return Mount{}, errors.New("missing required fields or separator")
 	}
+	m, err := parseMountFields(fields)
+	if err != nil {
+		return Mount{}, err
+	}
+	mountOpts, err := optionReadOnly(fields[5])
+	if err != nil {
+		return Mount{}, fmt.Errorf("invalid mount options: %w", err)
+	}
+	m.FSType = fields[separator+1]
+	m.Source, err = unescape(fields[separator+2])
+	if err != nil {
+		return Mount{}, fmt.Errorf("invalid source: %w", err)
+	}
+	superOpts, err := optionReadOnly(fields[separator+3])
+	if err != nil {
+		return Mount{}, fmt.Errorf("invalid super options: %w", err)
+	}
+	m.ReadOnly = mountOpts || superOpts
+	return m, nil
+}
+
+// parseMountFields reads the first five fields of a mountinfo line: mount
+// id, parent id, device number, filesystem root and mount point.
+func parseMountFields(fields []string) (Mount, error) {
 	id, err := strconv.Atoi(fields[0])
 	if err != nil || id <= 0 {
 		return Mount{}, errors.New("invalid mount id")
@@ -181,23 +205,7 @@ func parseLine(line string) (Mount, error) {
 	if err != nil || !cleanAbsolute(point) {
 		return Mount{}, errors.New("invalid mount point")
 	}
-	mountOpts, err := optionReadOnly(fields[5])
-	if err != nil {
-		return Mount{}, fmt.Errorf("invalid mount options: %w", err)
-	}
-	fsType := fields[separator+1]
-	source, err := unescape(fields[separator+2])
-	if err != nil {
-		return Mount{}, fmt.Errorf("invalid source: %w", err)
-	}
-	superOpts, err := optionReadOnly(fields[separator+3])
-	if err != nil {
-		return Mount{}, fmt.Errorf("invalid super options: %w", err)
-	}
-	return Mount{
-		ID: id, ParentID: parent, Root: root, Point: point,
-		FSType: fsType, Source: source, ReadOnly: mountOpts || superOpts,
-	}, nil
+	return Mount{ID: id, ParentID: parent, Root: root, Point: point}, nil
 }
 
 func validDeviceNumber(value string) bool {
