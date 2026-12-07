@@ -16,6 +16,10 @@ const publicationViewer = "publication"
 
 const publicationActivateTimeout = 90 * time.Second
 
+// publicationLeaseRenew renews the viewer lease well inside the streamer's
+// lease TTL (2h by default) and idle timeout.
+const publicationLeaseRenew = 5 * time.Minute
+
 var errTorrentInactive = errors.New("publication: the torrent could not be activated on this node")
 
 // torrentActivator is the node's torrent client (streamer.Streamer).
@@ -40,6 +44,8 @@ type activatingStager struct {
 	inner    publicationintent.ProvenStager
 	origins  originResolver
 	torrents torrentActivator
+	// renewEvery is the lease renewal period; zero means publicationLeaseRenew.
+	renewEvery time.Duration
 }
 
 func (s activatingStager) OpenProvenBody(ctx context.Context, nodeID, sourcePath, assetID, assetVersion string) (publicationintent.ProvenBody, error) {
@@ -57,7 +63,11 @@ func (s activatingStager) OpenProvenBody(ctx context.Context, nodeID, sourcePath
 		return nil, errTorrentInactive
 	}
 	s.torrents.AcquireViewerFor(h, publicationViewer)
-	release := func() { s.torrents.ReleaseViewerFor(h, publicationViewer) }
+	stop := s.renew(h)
+	release := func() {
+		stop()
+		s.torrents.ReleaseViewerFor(h, publicationViewer)
+	}
 	body, err := s.inner.OpenProvenBody(ctx, nodeID, sourcePath, assetID, assetVersion)
 	if err != nil {
 		release()
@@ -79,4 +89,31 @@ func (b *heldBody) Close() error {
 		b.release()
 	})
 	return b.err
+}
+
+// renew keeps the lease fresh until the returned stop is called: the body
+// reads through the loopback peer, which never renews it. Acquire then
+// Release stamps the lease and leaves the count unchanged.
+func (s activatingStager) renew(h metainfo.Hash) (stop func()) {
+	every := s.renewEvery
+	if every <= 0 {
+		every = publicationLeaseRenew
+	}
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				s.torrents.AcquireViewerFor(h, publicationViewer)
+				s.torrents.ReleaseViewerFor(h, publicationViewer)
+			}
+		}
+	}()
+	return func() { close(done); <-finished }
 }
