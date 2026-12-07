@@ -1970,7 +1970,7 @@
     "errors": {
       "notAllowed": "You are not allowed to publish to this destination.",
       "notFound": "Download not found.",
-      "notReady": "Only a single completed file can be published.",
+      "notReady": "Cannot publish: the file is not a single completed file, or it is already published to a destination with that name.",
       "source": "This server cannot prove the file against its .torrent.",
       "generic": "Could not publish right now. Try again."
     }

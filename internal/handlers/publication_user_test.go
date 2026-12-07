@@ -89,6 +89,7 @@ func TestPublicationUserRoutesMapErrors(t *testing.T) {
 		"not found":   {publicationrequest.ErrNotFound, http.StatusNotFound},
 		"not ready":   {publicationrequest.ErrNotReady, http.StatusConflict},
 		"source":      {publicationrequest.ErrSource, http.StatusUnprocessableEntity},
+		"duplicate":   {publicationrequest.ErrDuplicate, http.StatusConflict},
 		"not allowed": {fmt.Errorf("%w: %w", publicationrequest.ErrNotAllowed, errors.New("db detail")), http.StatusForbidden},
 		"internal":    {errors.New("pq: connection refused at 10.0.0.1"), http.StatusInternalServerError},
 	} {

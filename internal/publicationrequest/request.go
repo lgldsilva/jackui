@@ -38,6 +38,9 @@ var (
 	ErrNotReady   = errors.New("publicationrequest: download not completed or not a single file")
 	ErrSource     = errors.New("publicationrequest: the cached .torrent does not admit the file")
 	ErrNotAllowed = errors.New("publicationrequest: not allowed to publish to this destination")
+	// ErrDuplicate: the user already has a publication of this file to a
+	// destination with the same logical name (in another account).
+	ErrDuplicate = errors.New("publicationrequest: this file already has a publication to a destination with that name")
 )
 
 // Downloads reads one download of a user (downloads.Store).
@@ -104,6 +107,9 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 		if gerr == nil && existing.OwnerID == userID {
 			return existing, nil
 		}
+		// Not this request's intent: the journal's one-intent-per
+		// (owner, logical destination, asset) rule matched another one.
+		return publicationintent.Intent{}, ErrDuplicate
 	}
 	return created, err
 }

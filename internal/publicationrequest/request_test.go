@@ -235,3 +235,17 @@ func TestPublishDownloadAcceptsAWholeRowOfASingleFileTorrent(t *testing.T) {
 		t.Fatalf("file-0 row: id=%s err=%v, want the same intent %s", file0.ID, err, whole.ID)
 	}
 }
+
+// The journal keeps one intent per (owner, logical destination, asset):
+// the same file to the same logical name in another account is a clear
+// conflict, never an internal error.
+func TestPublishDownloadReportsTheSameDestinationNameInAnotherAccount(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	if _, err := e.svc.PublishDownload(ctx, 5, 1, "acct-a", "movies"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.PublishDownload(ctx, 5, 1, "acct-b", "movies"); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("err=%v, want ErrDuplicate", err)
+	}
+}

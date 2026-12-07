@@ -1970,7 +1970,7 @@
     "errors": {
       "notAllowed": "Você não tem permissão para publicar neste destino.",
       "notFound": "Download não encontrado.",
-      "notReady": "Só é possível publicar um arquivo único já concluído.",
+      "notReady": "Não dá para publicar: o arquivo não é um arquivo único concluído ou já foi publicado num destino com esse nome.",
       "source": "Este servidor não consegue provar o arquivo contra o .torrent.",
       "generic": "Não foi possível publicar agora. Tente novamente."
     }

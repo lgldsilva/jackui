@@ -120,6 +120,8 @@ func respondPublication(c *gin.Context, err error) {
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, "download not found")
 	case errors.Is(err, publicationrequest.ErrNotReady):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "the download is not a completed single file")
+	case errors.Is(err, publicationrequest.ErrDuplicate):
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "this file is already published to a destination with that name")
 	case errors.Is(err, publicationrequest.ErrSource):
 		httpshared.RespondErrorMessage(c, http.StatusUnprocessableEntity, "this node cannot prove the file against its .torrent")
 	case errors.Is(err, publicationrequest.ErrNotAllowed):
