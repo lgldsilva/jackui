@@ -43,6 +43,10 @@ type Config struct {
 	// keep a node on edge after the operator drops JACKUI_NODE_ROLE.
 	Node NodeConfig `yaml:"-"`
 
+	// Publication is the experimental Drive publication pipeline. Env-only and
+	// off by default.
+	Publication PublicationConfig `yaml:"-"`
+
 	// persist separates what config.yaml holds from the env-merged values in
 	// this struct; nil for a Config that did not come from Load.
 	persist *persistState
@@ -152,13 +156,17 @@ type ExternalConfig struct {
 	// slow mounts (rclone/Drive) to local disk for instant, seekable, EIO-proof
 	// playback. LRU eviction keeps it under the cap. 0 → 50 GiB default.
 	LocalCacheGB int `yaml:"local_cache_gb"`
+	// DisableLocalCache disables whole-file prefetch entirely. It is separate
+	// from LocalCacheGB because zero means the existing 50 GiB default.
+	DisableLocalCache bool `yaml:"disable_local_cache"`
 }
 
 type ExternalMount struct {
-	Name         string   `yaml:"name" json:"name"`                  // Display name shown in the UI ("External HDD", "NAS")
-	Path         string   `yaml:"path" json:"path"`                  // Absolute path inside the container
-	AllowedUsers []string `yaml:"allowed_users" json:"allowedUsers"` // Empty = visible to all; otherwise only these usernames
-	UserSubpath  bool     `yaml:"user_subpath" json:"userSubpath"`   // When true, each user sees/writes only their own subdir
+	Name              string   `yaml:"name" json:"name"`                  // Display name shown in the UI ("External HDD", "NAS")
+	PlaybackLibraryID string   `yaml:"playback_library_id" json:"-"`      // Explicit edge-playback library identifier; never inferred from mount name.
+	Path              string   `yaml:"path" json:"path"`                  // Absolute path inside the container
+	AllowedUsers      []string `yaml:"allowed_users" json:"allowedUsers"` // Empty = visible to all; otherwise only these usernames
+	UserSubpath       bool     `yaml:"user_subpath" json:"userSubpath"`   // When true, each user sees/writes only their own subdir
 }
 
 type NotificationsConfig struct {
@@ -336,6 +344,9 @@ func Load(path string) (*Config, error) {
 			if err := cfg.Node.Validate(); err != nil {
 				return nil, err
 			}
+			if err := cfg.Publication.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
+				return nil, err
+			}
 			cfg.logWarnings()
 			if saveErr := cfg.Save(path); saveErr != nil {
 				return nil, fmt.Errorf("failed to create default config: %w", saveErr)
@@ -361,6 +372,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.Node.Validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.Publication.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
 		return nil, err
 	}
 	cfg.logWarnings()

@@ -79,6 +79,30 @@ func TestEdgeRouterRelaysToPrimary(t *testing.T) {
 		t.Fatalf("primary saw %d requests, want %d: %v", len(seen), len(relayed), seen)
 	}
 
+	// Reads/mutations against primary-owned mounts are relayed regardless of
+	// method; torrent previews and stream status remain node-local. This is a
+	// characterization contract, not an endorsement of any new Drive behavior.
+	localMutations := []struct{ method, path string }{
+		{http.MethodPost, "/api/local/move"},
+		{http.MethodDelete, "/api/local/file?mount=m&path=p"},
+		{http.MethodPost, "/api/local/upload?mount=m&path=p"},
+	}
+	for _, rq := range localMutations {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(rq.method, rq.path, nil))
+		if w.Body.String() != "from-primary" {
+			t.Errorf("%s %s not relayed: %d %q", rq.method, rq.path, w.Code, w.Body.String())
+		}
+	}
+	if len(seen) != len(relayed)+len(localMutations) {
+		t.Fatalf("local mutations not relayed: %v", seen)
+	}
+	for i, rq := range localMutations {
+		if got, want := seen[len(relayed)+i], rq.method+" "+rq.path; got != want {
+			t.Errorf("primary request[%d] = %q, want %q", i, got, want)
+		}
+	}
+
 	// Streaming, and previews of a torrent file, stay on the edge.
 	for _, p := range []string{"/api/stream/active", "/api/preview/comic?hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&idx=0"} {
 		w := httptest.NewRecorder()
@@ -87,7 +111,7 @@ func TestEdgeRouterRelaysToPrimary(t *testing.T) {
 			t.Fatalf("%s must be served by the edge itself", p)
 		}
 	}
-	if len(seen) != len(relayed) {
+	if len(seen) != len(relayed)+3 {
 		t.Fatalf("stream route reached the primary: %v", seen)
 	}
 }
@@ -158,6 +182,80 @@ func TestEdgeRelaysDevicePairing(t *testing.T) {
 	}
 	if len(seen) != 4 {
 		t.Fatalf("primary saw %v, want the 4 pairing calls", seen)
+	}
+}
+
+func TestEdgeRelayKeepsAuthBoundaryForLocalReadsAndMutations(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	seen := 0
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer primary.Close()
+
+	deps := routerDeps(t, config.NodeConfig{Role: config.NodeRoleEdge, PrimaryURL: primary.URL})
+	store, err := auth.New(dbtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.authStore = store
+	deps.tokenMgr = auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), time.Minute)
+	r := setupRouter(deps)
+
+	for _, rq := range []struct{ method, path string }{
+		{http.MethodGet, "/api/local/list?mount=m"},
+		{http.MethodDelete, "/api/local/file?mount=m&path=file"},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(rq.method, rq.path, nil))
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("unauthenticated %s %s status %d, want 401", rq.method, rq.path, w.Code)
+		}
+	}
+	if seen != 0 {
+		t.Fatalf("unauthenticated requests reached primary %d times", seen)
+	}
+}
+
+func TestEdgeMediaTokenCanRelayReadsButNotMutations(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	seen := make(chan string, 2)
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer primary.Close()
+
+	manager := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), time.Minute)
+	media, _, err := manager.SignMedia(&auth.User{ID: 7, Username: "viewer", Role: auth.RoleUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := routerDeps(t, config.NodeConfig{Role: config.NodeRoleEdge, PrimaryURL: primary.URL})
+	deps.tokenMgr = manager
+	r := setupRouter(deps)
+
+	read := httptest.NewRecorder()
+	r.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/api/local/file?mount=m&path=movie.mp4&token="+media, nil))
+	if read.Code != http.StatusNoContent {
+		t.Fatalf("media-token GET status %d, want 204", read.Code)
+	}
+	if got := <-seen; got != "GET /api/local/file" {
+		t.Fatalf("primary received %q", got)
+	}
+
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/api/local/file?mount=m&path=movie.mp4&token="+media, nil))
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("media-token %s status %d, want 401", method, w.Code)
+		}
+	}
+	select {
+	case got := <-seen:
+		t.Fatalf("mutation reached primary: %q", got)
+	default:
 	}
 }
 

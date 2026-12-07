@@ -90,6 +90,50 @@ func TestSave_AIProviderKeysFromEnvStayOut(t *testing.T) {
 
 // An absent auto_fetch key means ON; a save of something else must not turn it
 // into an explicit false, and an explicit runtime false must stick.
+func TestLoadLocalCacheDisableEnvPrecedenceAndPersistence(t *testing.T) {
+	path := writeConfigFile(t, "external:\n  disable_local_cache: false\n  local_cache_gb: 0\n")
+	t.Setenv("JACKUI_DISABLE_LOCAL_CACHE", "false")
+	if err := os.Unsetenv("JACKUI_DISABLE_LOCAL_CACHE"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.External.DisableLocalCache || cfg.External.LocalCacheGB != 0 {
+		t.Fatalf("legacy file config=%+v; want disable=false and 0/default cap semantics", cfg.External)
+	}
+
+	t.Setenv("JACKUI_DISABLE_LOCAL_CACHE", "true")
+	overlaid, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !overlaid.External.DisableLocalCache {
+		t.Fatal("true environment override did not take precedence over YAML false")
+	}
+	if err := overlaid.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	persisted := readFile(t, path)
+	if !strings.Contains(persisted, "disable_local_cache: false") || strings.Contains(persisted, "disable_local_cache: true") {
+		t.Fatalf("environment overlay leaked into persisted YAML:\n%s", persisted)
+	}
+
+	path = writeConfigFile(t, "external:\n  disable_local_cache: true\n  local_cache_gb: 0\n")
+	t.Setenv("JACKUI_DISABLE_LOCAL_CACHE", "false")
+	underlaid, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if underlaid.External.DisableLocalCache {
+		t.Fatal("explicit false environment override did not take precedence over YAML true")
+	}
+	if underlaid.External.LocalCacheGB != 0 {
+		t.Fatalf("LocalCacheGB=%d; zero must retain existing default-cap semantics", underlaid.External.LocalCacheGB)
+	}
+}
+
 func TestSave_AbsentAutoFetchStaysOn(t *testing.T) {
 	path := writeConfigFile(t, "port: 8989\n")
 	cfg, err := Load(path)

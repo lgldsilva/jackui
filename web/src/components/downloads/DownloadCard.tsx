@@ -13,6 +13,7 @@ import { KindBadge } from './KindBadge'
 import { DownloadStatusBadge } from './DownloadStatusBadge'
 import { PriorityBadge } from './PriorityBadge'
 import { ActionButton } from './ActionButton'
+import { PublishToDriveButton } from '../publication/PublishToDriveButton'
 
 function downloadBorderClass(completed: boolean, failed: boolean, paused: boolean, moving = false): string {
   if (completed) return 'border-green-500/30 hover:border-green-500/50'
@@ -278,6 +279,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
             label={t('downloads.page.stopSeed')}
           />
         )}
+        <PublishToDriveButton d={d} busy={busy} liveFileCount={wholeFileCount} />
         {isCompleted && onOpenLocal && (
           <ActionButton
             onClick={onOpenLocal}

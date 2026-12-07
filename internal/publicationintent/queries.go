@@ -1,0 +1,38 @@
+package publicationintent
+
+// Query constants: every statement is a compile-time constant (column lists
+// are constants too) and every value is a bind parameter.
+const (
+	qIntentByID          = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1`
+	qIntentByIDForShare  = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1 FOR SHARE`
+	qIntentByIDForUpdate = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1 FOR UPDATE`
+	qIntentsByOwner      = `SELECT ` + intentColumns + ` FROM publication_intents
+	 WHERE owner_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`
+	qLatestObservedDigest = `SELECT ` + observedDigestColumns + ` FROM publication_observed_digests
+	 WHERE intent_id=$1 AND info_hash=$2 AND file_index=$3 AND file_offset=$4 AND file_length=$5
+	 ORDER BY attempt DESC LIMIT 1`
+	qObservedDigestByAttempt = `SELECT ` + observedDigestColumns + ` FROM publication_observed_digests
+	 WHERE intent_id=$1 AND info_hash=$2 AND file_index=$3 AND attempt=$4`
+	qObservedDigestsByIntent = `SELECT ` + observedDigestColumns + ` FROM publication_observed_digests
+	 WHERE intent_id=$1 ORDER BY file_index, attempt`
+	qInsertIntent = `INSERT INTO publication_intents
+	(id,idempotency_key,owner_id,source_node_id,source_path,asset_id,asset_version,destination_id,target_account_id,
+	 content_size,content_digest_algorithm,content_digest,evidence_mode,state,revision)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'staged',1)
+	ON CONFLICT DO NOTHING RETURNING ` + intentColumns
+	qClaimIntent = `UPDATE publication_intents SET lease_owner=$2, lease_expires_at=clock_timestamp()+($3 * interval '1 second'),
+	 lease_node_instance=$5, lease_node_epoch=$6,
+	 fencing_token=fencing_token+1, revision=revision+1, updated_at=clock_timestamp()
+	 WHERE id=$1 AND source_node_id=$4 AND state IN ('staged','publishing','remote_created')
+	 AND (lease_expires_at IS NULL OR lease_expires_at<=clock_timestamp()) RETURNING ` + intentColumns
+	setRemoteCreated = `state='remote_created', remote_account_id=$5, remote_object_id=$6, remote_version=$7,
+	 remote_checksum_algorithm=COALESCE($8,remote_checksum_algorithm), remote_checksum=COALESCE($9,remote_checksum)`
+	setRemoteVerified = `state='remote_verified', verification_method=$5, verification_algorithm=$6,
+	 verification_digest=$7, verified_at=now()`
+	leasedUpdateHead      = `UPDATE publication_intents SET `
+	leasedUpdateTail      = `, revision=revision+1, updated_at=now() WHERE id=$1 AND revision=$2 AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at>clock_timestamp()`
+	qLeasedPublishing     = leasedUpdateHead + `state='publishing'` + leasedUpdateTail
+	qLeasedRemoteCreated  = leasedUpdateHead + setRemoteCreated + leasedUpdateTail
+	qLeasedRemoteVerified = leasedUpdateHead + setRemoteVerified + leasedUpdateTail
+	qLeasedFailed         = leasedUpdateHead + `state='failed', failure=$5` + leasedUpdateTail
+)

@@ -30,6 +30,8 @@ import { useDownloadActions } from '../components/downloads/useDownloadActions'
 import { useDownloadsPoll } from '../components/downloads/useDownloadsPoll'
 import { DownloadsLoadErrorBanner } from '../components/downloads/DownloadsLoadErrorBanner'
 import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
+import { PublicationProvider } from '../components/publication/PublicationContext'
+import { DrivePublicationsPanel } from '../components/publication/DrivePublicationsPanel'
 import { GlobalActionToolbar } from '../components/downloads/GlobalActionToolbar'
 import { DownloadsFiltersBar } from '../components/downloads/DownloadsFiltersBar'
 import { DownloadsTabsBar } from '../components/downloads/DownloadsTabsBar'
@@ -45,7 +47,7 @@ export { countTorrents, groupByHash, completedViewCounts } from '../lib/download
 // Premium Downloads & Network Dashboard
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export default function DownloadsPage() {
+function DownloadsPageContent() {
   const [items, setItems] = useState<DownloadEntry[]>([])
   // Multi-select of completed downloads for batch promote. Set of IDs.
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -302,6 +304,7 @@ export default function DownloadsPage() {
           activeValue={activeValue}
           queueSubtitle={queueSubtitle}
         />
+        <DrivePublicationsPanel downloads={items} />
 
         {/* ═══════════════ Global Action Toolbar ═══════════════ */}
         <GlobalActionToolbar
@@ -489,4 +492,10 @@ export default function DownloadsPage() {
       )}
     </section>
   )
+}
+
+// The publication provider wraps the page so download cards can offer
+// "Publish to Drive" without threading props through every tab.
+export default function DownloadsPage() {
+  return <PublicationProvider><DownloadsPageContent /></PublicationProvider>
 }
