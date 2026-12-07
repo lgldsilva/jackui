@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
-	github.com/anacrolix/generics v0.2.0
+	github.com/anacrolix/generics v0.3.0
 	github.com/anacrolix/log v0.17.1-0.20251118025802-918f1157b7bb
 	github.com/anacrolix/missinggo/v2 v2.12.0
 	github.com/anacrolix/torrent v1.63.0
