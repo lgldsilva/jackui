@@ -101,7 +101,6 @@ export default function PlayerModal({
   useScrollLock(!minimized)
   const shellRef = usePlayerShellFocus(minimized)
   // Mobile: secondary controls collapsed behind an "Options" toggle.
-  const [showMobileOpts, setShowMobileOpts] = useState(false)
   // Subtitles backend configured? (feature flag; the rest of the subtitle
   // cluster lives in useSubtitles.)
   const [subEnabled, setSubEnabled] = useState(false)
@@ -511,7 +510,6 @@ export default function PlayerModal({
               transcodeFallbackAttempted={transcodeFallbackAttempted}
               probe={probe}
               subEnabled={subEnabled}
-              showMobileOpts={showMobileOpts}
               playbackSpeed={playbackSpeed}
               currentFile={currentFile}
               currentEp={currentEp}
@@ -535,7 +533,6 @@ export default function PlayerModal({
               setShowResumePrompt={setShowResumePrompt}
               setResumePosition={setResumePosition}
               setVideoError={setVideoError}
-              setShowMobileOpts={setShowMobileOpts}
               setPlaybackSpeed={setPlaybackSpeed}
               setForceH264={setForceH264}
               setBurnSubTrack={setBurnSubTrack}

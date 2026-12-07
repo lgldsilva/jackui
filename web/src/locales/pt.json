@@ -1069,18 +1069,13 @@
       "next": "Próxima",
       "repeat": "Repetir",
       "repeatMode": "Repetir: {{mode}}",
-      "subtitle": "Legenda",
       "delaySub": "Atrasar legenda em 0.1s",
       "advanceSub": "Adiantar legenda em 0.1s",
       "resetOffset": "Resetar offset",
-      "hideOptions": "Ocultar opções",
-      "showOptions": "Opções (legendas · status · baixar)",
       "speedHint": "Velocidade de reprodução (pitch preservado — voz não fica robotizada)",
       "buffer": "Buffer",
-      "ahead": "à frente",
       "seekBar": "Busca",
       "fullscreenTitle": "Tela cheia (F)",
-      "fullscreen": "Tela cheia",
       "serverDownloadTitle": "Salvar download completo no servidor (Background Download)",
       "added": "Adicionado!",
       "serverDownload": "Baixar no Servidor",
@@ -1088,7 +1083,7 @@
       "downloading": "Baixando…",
       "localDownload": "Baixar Local",
       "downloadDirect": "Baixar direto",
-      "download": "Baixar"
+      "downloadMenu": "Baixar"
     },
     "localCache": {
       "cache": "Cachear localmente",
@@ -1118,7 +1113,8 @@
       "showMore": "Mostrar mais ({{count}} de {{total}})",
       "treeLabel": "Árvore de arquivos",
       "downloadFolder": "Baixar esta pasta",
-      "previewInline": "Visualizar inline"
+      "previewInline": "Visualizar inline",
+      "typeFilter": "Filtrar por tipo"
     },
     "video": {
       "subtitleTrackLabel": "Português (BR)",
@@ -1139,9 +1135,7 @@
       "fallbackSlowSource": "Tentando via transcodificação no servidor — fonte lenta",
       "transcodingActive": "Transcoding ativo — primeiros frames demoram mais",
       "prevEpisode": "Episódio anterior",
-      "prevEpShort": "Ep ant.",
       "nextEpisode": "Próximo episódio",
-      "nextEpShort": "Próx.",
       "convertingGpu": "Convertendo via GPU",
       "airplayActive": "Transmitindo via AirPlay",
       "airplayIdle": "Transmitir via AirPlay",
@@ -1220,6 +1214,21 @@
       "newTab": "Abrir em nova aba",
       "copyLink": "Copiar link",
       "copied": "Link copiado"
+    },
+    "settings": {
+      "title": "Configurações",
+      "speed": "Velocidade",
+      "subOffset": "Sincronia da legenda",
+      "audioTracks": "Faixas de áudio"
+    },
+    "stats": {
+      "download": "Download",
+      "upload": "Upload",
+      "torrentProgress": "Progresso do torrent",
+      "swarm": "Seeders / peers",
+      "fileDownloaded": "Baixado deste arquivo",
+      "more": "Mais detalhes",
+      "less": "Menos detalhes"
     }
   },
   "reclassify": {

@@ -57,7 +57,6 @@ export function ActiveStreamView(props: Readonly<{
   transcodeFallbackAttempted: boolean
   probe: StreamProbe | null
   subEnabled: boolean
-  showMobileOpts: boolean
   playbackSpeed: number
   currentFile: TorrentInfo['files'][number] | null | undefined
   currentEp: string | null
@@ -84,7 +83,6 @@ export function ActiveStreamView(props: Readonly<{
   setShowResumePrompt: Setter<boolean>
   setResumePosition: Setter<number | null>
   setVideoError: Setter<boolean>
-  setShowMobileOpts: Setter<boolean>
   setPlaybackSpeed: Setter<number>
   setForceH264: Setter<boolean>
   setBurnSubTrack: Setter<number | null>
@@ -118,12 +116,12 @@ export function ActiveStreamView(props: Readonly<{
     videoRef, audioRef, selectedFileRef, activeMediaRef,
     mediaToken, serverReady, videoError, progressStore,
     disableNativeAutoplay, showResumePrompt, resumePosition, transcodeFallbackAttempted,
-    probe, subEnabled, showMobileOpts, playbackSpeed,
+    probe, subEnabled, playbackSpeed,
     currentFile, currentEp, videoFiles, mediaFileIndices, mediaCursor,
     fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc,
     activeAudioIndex, selectAudio, seamlessAudioOn, seamlessAudioIndex, onHlsAudioCount,
     forceH264, burnSubTrack, shuffle, repeat, audioDirectSrc,
-    setShowResumePrompt, setResumePosition, setVideoError, setShowMobileOpts, setPlaybackSpeed,
+    setShowResumePrompt, setResumePosition, setVideoError, setPlaybackSpeed,
     setForceH264, setBurnSubTrack, setFileFilter, setFileTypeFilter,
     setFileSortBySize, setFileSizeDesc, setSidebarOpen, setPreviewFileIdx,
     renderVideoError, videoDiagnostic, onVideoError, onTimeUpdate, onVideoEnded, onVideoCanPlay,
@@ -290,7 +288,6 @@ export function ActiveStreamView(props: Readonly<{
           bufferedRanges={bufferedRanges}
           subActive={subActive}
           subOffset={subOffset}
-          showMobileOpts={showMobileOpts}
           playbackSpeed={playbackSpeed}
           probe={probe}
           onSeek={(sec) => { const el = activeMediaRef.current; if (el && Number.isFinite(sec)) el.currentTime = sec }}
@@ -323,7 +320,6 @@ export function ActiveStreamView(props: Readonly<{
           formatTime={formatTime}
           adjustSubOffset={adjustSubOffset}
           resetSubOffset={resetSubOffset}
-          setShowMobileOpts={setShowMobileOpts}
           setPlaybackSpeed={setPlaybackSpeed}
           clearCustomSub={clearCustomSub}
           setForceH264={setForceH264}
