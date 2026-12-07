@@ -29,6 +29,8 @@ type PlayLinkProps = {
 // ctrl/cmd-click and drag-to-tab-bar all work. A plain left-click plays in-app.
 // On touch, a long-press opens PlayOpenSheet instead of the OS link callout
 // (inconsistent across platforms and absent in an installed PWA).
+const swallow = (e: { stopPropagation: () => void }) => e.stopPropagation()
+
 export function PlayLink({
   href, onPlay, children, className, title, style,
   stopPropagation = false, longPress, chooserTitle, ...aria
@@ -88,8 +90,12 @@ export function PlayLink({
       </a>
       {/* Portal: the link often sits in an <h3> or a transformed card; the sheet
           must not become part of the heading's name or be clipped by it. */}
+      {/* React events still bubble through a portal to the link's React
+          ancestors (e.g. a card whose own click/Enter plays): stop them here. */}
       {touchChooser && chooserOpen && createPortal(
-        <PlayOpenSheet open onClose={() => setChooserOpen(false)} href={href} onPlay={onPlay} title={chooserTitle} />,
+        <div role="presentation" className="contents" onClick={swallow} onKeyDown={swallow} onAuxClick={swallow}>
+          <PlayOpenSheet open onClose={() => setChooserOpen(false)} href={href} onPlay={onPlay} title={chooserTitle} />
+        </div>,
         document.body,
       )}
     </>

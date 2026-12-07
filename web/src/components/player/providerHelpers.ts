@@ -96,6 +96,36 @@ export function magnetMatchesHash(magnet: string, hash: string): boolean {
 // attacker-chosen addresses on a single click, so the hint magnet is rebuilt
 // from an allowlist instead of being passed through.
 const HINT_TRACKER_RE = /^(https?|udp):\/\/[^\s]+$/i
+const LOCAL_SUFFIX_RE = /(^|\.)(localhost|lan|local|internal|home\.arpa|intranet|corp)$/i
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
+
+function isPrivateIPv4(a: number, b: number): boolean {
+  return a === 0 || a === 10 || a === 127 || a >= 224
+    || (a === 100 && b >= 64 && b <= 127) // CGNAT
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+}
+
+// isPublicTrackerHost: a tracker announce is a server-side GET/UDP packet, so a
+// hint must not point it into the LAN. Only public IPv4 literals and names
+// with an alphabetic TLD that isn't a local-only suffix pass; IPv6 literals and
+// bare numeric hosts (e.g. 2130706433 = 127.0.0.1) are refused outright.
+export function isPublicTrackerHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '')
+  if (!h || h.startsWith('[') || LOCAL_SUFFIX_RE.test(h)) return false
+  const v4 = IPV4_RE.exec(h)
+  if (v4) {
+    const o = v4.slice(1).map(Number)
+    return o.every(n => n <= 255) && !isPrivateIPv4(o[0], o[1])
+  }
+  return /\.[a-z][a-z0-9-]*$/.test(h)
+}
+
+function trackerHost(tr: string): string | undefined {
+  // udp:// isn't a "special" scheme, so parse it as http to get a hostname.
+  try { return new URL(tr.replace(/^udp:/i, 'http:')).hostname } catch { return undefined }
+}
 
 // sanitizeHintMagnet keeps only xt (this hash), dn and http(s)/udp tr params.
 export function sanitizeHintMagnet(magnet: string, hash: string): string | undefined {
@@ -105,7 +135,10 @@ export function sanitizeHintMagnet(magnet: string, hash: string): string | undef
   out.append('xt', `urn:btih:${hash.toLowerCase()}`)
   const dn = src.get('dn')
   if (dn) out.append('dn', dn)
-  for (const tr of src.getAll('tr')) if (HINT_TRACKER_RE.test(tr)) out.append('tr', tr)
+  for (const tr of src.getAll('tr')) {
+    const host = HINT_TRACKER_RE.test(tr) ? trackerHost(tr) : undefined
+    if (host && isPublicTrackerHost(host)) out.append('tr', tr)
+  }
   return `magnet:?${out.toString()}`
 }
 

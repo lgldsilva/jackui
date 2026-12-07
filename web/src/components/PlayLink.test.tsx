@@ -118,4 +118,25 @@ describe('PlayLink', () => {
     render(<PlayLink href={HREF} onPlay={vi.fn()} longPress={lp}>x</PlayLink>)
     expect(screen.getByRole('link').className).toContain('[-webkit-touch-callout:none]')
   })
+
+  it('clicks and keys inside the portalled sheet don\'t reach the link\'s React parents', () => {
+    vi.useFakeTimers()
+    const parentClick = vi.fn()
+    const parentKey = vi.fn()
+    render(
+      <div role="presentation" onClick={parentClick} onKeyDown={parentKey}>
+        <PlayLink href={HREF} onPlay={vi.fn()} stopPropagation>x</PlayLink>
+      </div>,
+    )
+    const link = screen.getByRole('link')
+    fireEvent.touchStart(link, { touches: [{ clientX: 5, clientY: 5 }] })
+    act(() => { vi.advanceTimersByTime(600) })
+    fireEvent.touchEnd(link)
+    vi.useRealTimers()
+    const dialog = screen.getByRole('dialog')
+    fireEvent.keyDown(dialog, { key: 'Enter' })
+    fireEvent.click(screen.getByText(/new tab|nova aba/i))
+    expect(parentClick).not.toHaveBeenCalled()
+    expect(parentKey).not.toHaveBeenCalled()
+  })
 })

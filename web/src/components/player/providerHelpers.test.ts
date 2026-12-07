@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { parseFileIndex, parsePositiveInt, applyPlayHash, fileParam, urlFileSwitch, magnetMatchesHash, parsePlayHint, playResolvedFromLibrary, type PlayUrlDeps } from './providerHelpers'
+import { parseFileIndex, parsePositiveInt, applyPlayHash, fileParam, urlFileSwitch, magnetMatchesHash, parsePlayHint, isPublicTrackerHost, playResolvedFromLibrary, type PlayUrlDeps } from './providerHelpers'
 
 function deps(over: Partial<PlayUrlDeps> = {}): PlayUrlDeps {
   return {
@@ -92,15 +92,30 @@ describe('magnetMatchesHash', () => {
 
 describe('parsePlayHint sanitizes the magnet (SSRF guard)', () => {
   it('drops web sources, peers and non-http/udp trackers; keeps xt, dn, tr', () => {
-    const evil = `magnet:?xt=urn:btih:${H}&dn=Movie&tr=udp://t.example:1337&tr=https://t2.example/announce`
+    const evil = `magnet:?xt=urn:btih:${H}&dn=Movie&tr=udp://t.example.com:1337&tr=https://t2.example.org/announce`
       + '&xs=http://192.168.0.100:81/x&as=http://10.0.0.1/a&ws=http://127.0.0.1:8989/&x.pe=10.0.0.2:6881&tr=file:///etc/passwd'
     const m = parsePlayHint(H, evil, null, null).magnet!
     const p = new URLSearchParams(m.slice('magnet:?'.length))
     expect(m.startsWith('magnet:?')).toBe(true)
     expect(p.getAll('xt')).toEqual([`urn:btih:${H}`])
     expect(p.get('dn')).toBe('Movie')
-    expect(p.getAll('tr')).toEqual(['udp://t.example:1337', 'https://t2.example/announce'])
+    expect(p.getAll('tr')).toEqual(['udp://t.example.com:1337', 'https://t2.example.org/announce'])
     for (const k of ['xs', 'as', 'ws', 'x.pe']) expect(p.has(k)).toBe(false)
+  })
+})
+
+describe('isPublicTrackerHost', () => {
+  it.each([
+    ['tracker.opentrackr.org', true], ['open.demonii.com', true], ['93.158.213.92', true],
+    ['localhost', false], ['127.0.0.1', false], ['10.1.2.3', false], ['172.20.0.1', false],
+    ['192.168.0.100', false], ['169.254.1.1', false], ['100.64.0.1', false], ['0.0.0.0', false],
+    ['[::1]', false], ['[fd00::1]', false], ['nas.lan', false], ['printer.local', false],
+    ['gitea.internal', false], ['2130706433', false], ['intranet', false], ['999.1.1.1', false],
+  ])('%s → %s', (host, ok) => { expect(isPublicTrackerHost(host)).toBe(ok) })
+
+  it('a LAN tracker in a crafted hint is dropped, public ones kept', () => {
+    const m = parsePlayHint(H, `magnet:?xt=urn:btih:${H}&tr=http://192.168.0.100:81/x&tr=udp://127.0.0.1:6969&tr=http://2130706433/a&tr=udp://tracker.opentrackr.org:1337/announce`, null, null).magnet!
+    expect(new URLSearchParams(m.slice(8)).getAll('tr')).toEqual(['udp://tracker.opentrackr.org:1337/announce'])
   })
 })
 
