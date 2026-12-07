@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -131,7 +132,9 @@ func (s *SQLStateStore) DestinationForFile(ctx context.Context, account, fileID 
 // current and the lease unexpired (clock_timestamp: measured after the row lock
 // is acquired, not when the statement started waiting), and the intent must be
 // publishing under the same provider account and logical destination as this
-// write. Any divergence is rejected before any network side effect.
+// write. Any divergence is rejected before any network side effect: a stale
+// fence or an expired lease as ErrState wrapping publicationintent.ErrLeaseLost,
+// a misbound row as ErrState alone.
 func (s *SQLStateStore) Save(ctx context.Context, account, destination, key string, state UploadState) error {
 	if s == nil || s.DB == nil || ctx == nil || account == "" || destination == "" || key == "" || state.FileID == "" || state.FolderID == "" {
 		return ErrState
@@ -160,7 +163,13 @@ func (s *SQLStateStore) Save(ctx context.Context, account, destination, key stri
 	if err := tx.QueryRowContext(ctx, `SELECT fencing_token,lease_expires_at>clock_timestamp(),target_account_id,destination_id,state FROM publication_intents WHERE id=$1 FOR UPDATE`, intentID).Scan(&currentFence, &active, &intentAccount, &intentDestination, &intentState); err != nil {
 		return ErrState
 	}
-	if currentFence != fence || !active || intentAccount != account || intentDestination != destination || intentState != "publishing" {
+	if currentFence != fence || !active {
+		// The caller's intent lease is stale or expired: keep the lost-lease
+		// class so the worker skips the intent (another worker may hold it)
+		// instead of backing off on an opaque state error.
+		return fmt.Errorf("%w: %w", ErrState, publicationintent.ErrLeaseLost)
+	}
+	if intentAccount != account || intentDestination != destination || intentState != "publishing" {
 		return ErrState
 	}
 	// This row pins the revision the intent is later verified against, so it

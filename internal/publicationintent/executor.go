@@ -794,6 +794,18 @@ func startLeaseHeartbeat(ctx context.Context, store *Store, lease Lease, ttl tim
 	return k, nil
 }
 
+// renewalFailure classifies a failed renewal. Past the local deadline the
+// lease is lost whatever the renewal said, and the renewal's own error stays
+// in the chain: a node fence (ErrNodeLeaseLost) must keep reading as
+// nodelease.ErrLeaseLost, so the worker stops instead of skipping the
+// intent. Before the deadline the renewal's error is the cause.
+func renewalFailure(err error, pastDeadline bool) error {
+	if pastDeadline {
+		return fmt.Errorf("%w (%w)", errLocalDeadline, err)
+	}
+	return fmt.Errorf("publication lease renewal failed: %w", err)
+}
+
 func (k *leaseKeeper) renewOnce(ctx context.Context) error {
 	k.op.Lock()
 	defer k.op.Unlock()
@@ -814,11 +826,7 @@ func (k *leaseKeeper) renewOnce(ctx context.Context) error {
 	renewed, err := k.store.Renew(renewCtx, lease, k.ttl)
 	cancel()
 	if err != nil {
-		if !time.Now().Before(deadline) {
-			err = fmt.Errorf("%w (%v)", errLocalDeadline, err)
-		} else {
-			err = fmt.Errorf("publication lease renewal failed: %w", err)
-		}
+		err = renewalFailure(err, !time.Now().Before(deadline))
 		k.fail(err)
 		return err
 	}

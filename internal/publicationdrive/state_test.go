@@ -106,8 +106,8 @@ func TestSQLStateStorePersistsEncryptedResumableSession(t *testing.T) {
 	}
 	staleCtx := publicationfence.WithToken(ctx, fence)
 	state.SessionURL = "https://upload.example.invalid/session/stale"
-	if err := store.Save(staleCtx, "acct", "folder", providerKey, state); !errors.Is(err, ErrState) {
-		t.Fatalf("stale fence save err=%v", err)
+	if err := store.Save(staleCtx, "acct", "folder", providerKey, state); !errors.Is(err, ErrState) || !errors.Is(err, publicationintent.ErrLeaseLost) {
+		t.Fatalf("stale fence save err=%v, want ErrState carrying publicationintent.ErrLeaseLost", err)
 	}
 	state.SessionURL = "https://upload.example.invalid/session/new"
 	freshCtx := publicationfence.WithToken(ctx, second.Lease.FencingToken)
@@ -199,12 +199,12 @@ func TestSQLStateStoreSaveBindsRowToIntentAndPhysicalDestination(t *testing.T) {
 		"other account":     {"other-acct", "dest"},
 		"other destination": {"acct", "other-dest"},
 	} {
-		if err := store.Save(fenced, tc.account, tc.destination, key, state); !errors.Is(err, ErrState) {
-			t.Fatalf("%s err=%v", name, err)
+		if err := store.Save(fenced, tc.account, tc.destination, key, state); !errors.Is(err, ErrState) || errors.Is(err, publicationintent.ErrLeaseLost) {
+			t.Fatalf("%s err=%v, want ErrState and not a lost lease", name, err)
 		}
 	}
-	if err := store.Save(publicationfence.WithToken(ctx, started.FencingToken+7), "acct", "dest", key, state); !errors.Is(err, ErrState) {
-		t.Fatalf("stale fence err=%v", err)
+	if err := store.Save(publicationfence.WithToken(ctx, started.FencingToken+7), "acct", "dest", key, state); !errors.Is(err, ErrState) || !errors.Is(err, publicationintent.ErrLeaseLost) {
+		t.Fatalf("stale fence err=%v, want ErrState carrying publicationintent.ErrLeaseLost", err)
 	}
 	if err := store.Save(fenced, "acct", "dest", key, UploadState{FileID: "file-1"}); !errors.Is(err, ErrState) {
 		t.Fatalf("unbound folder err=%v", err)
@@ -236,6 +236,13 @@ func TestSQLStateStoreSaveBindsRowToIntentAndPhysicalDestination(t *testing.T) {
 	}
 	if destination, err := store.DestinationForFile(ctx, "acct", "file-1"); err != nil || destination != "dest" {
 		t.Fatalf("reverse lookup dest=%q err=%v", destination, err)
+	}
+	// The current fence on an EXPIRED lease is a lost lease too.
+	if _, err := db.ExecContext(ctx, `UPDATE publication_intents SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, intent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(fenced, "acct", "dest", key, state); !errors.Is(err, ErrState) || !errors.Is(err, publicationintent.ErrLeaseLost) {
+		t.Fatalf("expired lease err=%v, want ErrState carrying publicationintent.ErrLeaseLost", err)
 	}
 	// Even without the unique index, an ambiguous reverse lookup fails closed.
 	if _, err := db.ExecContext(ctx, `DROP INDEX publication_drive_uploads_account_file_idx`); err != nil {

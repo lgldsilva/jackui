@@ -50,3 +50,34 @@ func TestARefusedIntentIsLoggedAsARefusalAndBacksOffAtMax(t *testing.T) {
 		t.Fatalf("logs=%q, want exactly the refused intent logged as an authorization refusal", logs)
 	}
 }
+
+// The Drive journal refusing a stale fence or an expired intent lease is a
+// lost intent lease: skipped without backoff, the node kept.
+func TestADriveStaleFenceIsSkippedAsALostIntentLease(t *testing.T) {
+	lost := fmt.Errorf("%w: %w", publicationdrive.ErrState, publicationintent.ErrLeaseLost)
+	f := &fakes{results: map[string]error{"a": lost}, states: map[string]publicationintent.State{"a": publicationintent.Publishing}}
+	stopped := false
+	w := newTestWorker(t, f.config())
+	w.stop = func(error) { stopped = true }
+	if w.execute(publicationintent.Candidate{IntentID: "a", OwnerID: 1}) || stopped {
+		t.Fatalf("stopped=%v, want the intent skipped and the worker running", stopped)
+	}
+	if _, ok := w.retry["a"]; ok {
+		t.Fatal("a lost intent lease was backed off")
+	}
+}
+
+// A renewal that failed past the local deadline because the NODE was fenced
+// carries both classes; the node class wins and the worker stops.
+func TestADeadlineRenewalFencedOnTheNodeStopsTheWorker(t *testing.T) {
+	deadline := fmt.Errorf("publication lease: no renewal confirmed before the local deadline: %w", publicationintent.ErrLeaseLost)
+	fenced := fmt.Errorf("%w (%w)", deadline, publicationintent.ErrNodeLeaseLost)
+	f := &fakes{results: map[string]error{"a": fenced}, states: map[string]publicationintent.State{"a": publicationintent.Publishing}}
+	var cause error
+	w := newTestWorker(t, f.config())
+	w.stop = func(err error) { cause = err }
+	w.execute(publicationintent.Candidate{IntentID: "a", OwnerID: 1})
+	if !errors.Is(cause, ErrNodeLost) {
+		t.Fatalf("stop cause=%v, want ErrNodeLost", cause)
+	}
+}
