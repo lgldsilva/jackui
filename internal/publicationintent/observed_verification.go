@@ -88,10 +88,7 @@ func (s *Store) RecordObservedVerification(ctx context.Context, lease Lease, rea
 	// fabricated or foreign verdict fails there — and since the verdict is
 	// only ever COMPARED, never recorded from, the caller still cannot
 	// choose what closes the intent.
-	if !s.valid() || ctx == nil || !validLease(lease) ||
-		strings.TrimSpace(readback.AccountID) == "" || strings.TrimSpace(readback.ObjectID) == "" ||
-		strings.TrimSpace(readback.Version) == "" || readback.Size <= 0 ||
-		!validDigest(EvidenceAlgorithmSHA256, readback.SHA256) {
+	if !s.valid() || ctx == nil || !validLease(lease) || !provenReadbackShape(readback) {
 		return Intent{}, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -99,6 +96,38 @@ func (s *Store) RecordObservedVerification(ctx context.Context, lease Lease, rea
 		return Intent{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	in, err := lockObservedVerifiable(ctx, tx, lease)
+	if err != nil {
+		return Intent{}, err
+	}
+	observed, err := journaledEvidenceFor(ctx, tx, lease, in, readback)
+	if err != nil {
+		return Intent{}, err
+	}
+	if err := checkUploadIdentity(ctx, tx, in); err != nil {
+		return Intent{}, err
+	}
+	out, err := closeObservedVerified(ctx, tx, lease, observed)
+	if err != nil {
+		return Intent{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Intent{}, err
+	}
+	return out, nil
+}
+
+// provenReadbackShape reports whether a readback verdict is present: an
+// account, object, version, positive size and a SHA-256 digest.
+func provenReadbackShape(readback publicationverify.Result) bool {
+	return strings.TrimSpace(readback.AccountID) != "" && strings.TrimSpace(readback.ObjectID) != "" &&
+		strings.TrimSpace(readback.Version) != "" && readback.Size > 0 &&
+		validDigest(EvidenceAlgorithmSHA256, readback.SHA256)
+}
+
+// lockObservedVerifiable locks the intent row, CAS-checks the lease and
+// requires a pieces intent at remote_created with a pinned remote version.
+func lockObservedVerifiable(ctx context.Context, tx *sql.Tx, lease Lease) (Intent, error) {
 	in, err := scanIntent(tx.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1 FOR UPDATE`, lease.IntentID))
 	if err != nil {
 		return Intent{}, err
@@ -119,19 +148,23 @@ func (s *Store) RecordObservedVerification(ctx context.Context, lease Lease, rea
 	if in.State != RemoteCreated || in.Remote == nil || in.Remote.Version == "" {
 		return Intent{}, ErrVerificationBlocked
 	}
-	// Derive the evidence from the journal ONLY: the highest-attempt pass for
-	// the intent's single admitted origin. The origin is joined through
-	// publication_intent_origins so a journal row over another origin can
-	// never close this intent.
+	return in, nil
+}
+
+// journaledEvidenceFor derives the evidence from the journal ONLY: the
+// highest-attempt pass for the intent's single admitted origin. The origin is
+// joined through publication_intent_origins so a journal row over another
+// origin can never close this intent.
+func journaledEvidenceFor(ctx context.Context, tx *sql.Tx, lease Lease, in Intent, readback publicationverify.Result) (JournaledDigest, error) {
 	observed, found, err := latestJournaledForOrigin(ctx, tx, lease.IntentID)
 	if err != nil {
-		return Intent{}, err
+		return JournaledDigest{}, err
 	}
 	if !found {
-		return Intent{}, ErrVerificationBlocked
+		return JournaledDigest{}, ErrVerificationBlocked
 	}
 	if observed.DriveRevisionID != in.Remote.Version {
-		return Intent{}, ErrConflict
+		return JournaledDigest{}, ErrConflict
 	}
 	// The caller's verdict must describe EXACTLY the journaled pass — same
 	// revision, same size, same digest — over the identity the intent pins.
@@ -141,8 +174,14 @@ func (s *Store) RecordObservedVerification(ctx context.Context, lease Lease, rea
 	if readback.Version != observed.DriveRevisionID || readback.Size != observed.Pass.Size() ||
 		!strings.EqualFold(readback.SHA256, observed.Pass.SHA256()) ||
 		readback.AccountID != in.TargetAccountID || readback.ObjectID != in.Remote.ObjectID {
-		return Intent{}, ErrConflict
+		return JournaledDigest{}, ErrConflict
 	}
+	return observed, nil
+}
+
+// checkUploadIdentity re-checks the Drive upload journal's identity row for
+// the intent's canonical provider operation key.
+func checkUploadIdentity(ctx context.Context, tx *sql.Tx, in Intent) error {
 	// The upload journal must still pin the digest's IDENTITY for the
 	// intent's canonical provider operation key. The head REVISION may have
 	// advanced (a later edit created a newer generation of the same object):
@@ -155,18 +194,24 @@ func (s *Store) RecordObservedVerification(ctx context.Context, lease Lease, rea
 	// journaled revision's bytes were the ones verified. Only a vanished
 	// identity row or a row naming ANOTHER object is a conflict here.
 	var headObject string
-	err = tx.QueryRowContext(ctx, `SELECT drive_file_id FROM publication_drive_uploads
+	err := tx.QueryRowContext(ctx, `SELECT drive_file_id FROM publication_drive_uploads
 	 WHERE account_id=$1 AND destination_id=$2 AND idempotency_key=$3`,
 		in.TargetAccountID, in.DestinationID, providerOperationKey(in)).Scan(&headObject)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Intent{}, ErrConflict
+		return ErrConflict
 	}
 	if err != nil {
-		return Intent{}, err
+		return err
 	}
 	if headObject != in.Remote.ObjectID {
-		return Intent{}, ErrConflict
+		return ErrConflict
 	}
+	return nil
+}
+
+// closeObservedVerified is the lease CAS that records the journaled evidence
+// and moves the intent to remote_verified; it returns the refreshed intent.
+func closeObservedVerified(ctx context.Context, tx *sql.Tx, lease Lease, observed JournaledDigest) (Intent, error) {
 	res, err := tx.ExecContext(ctx, `UPDATE publication_intents SET state='remote_verified',
 	 verification_method=$2, verification_algorithm=$3, verification_digest=$4, verified_at=now(),
 	 observed_digest_algorithm=$3, observed_digest=$4, observed_drive_revision_id=$5, observed_at=now(),
@@ -188,9 +233,6 @@ func (s *Store) RecordObservedVerification(ctx context.Context, lease Lease, rea
 	}
 	if out.Lease == nil || out.Lease.WorkerID != lease.WorkerID || out.Lease.FencingToken != lease.FencingToken {
 		return Intent{}, ErrLeaseLost
-	}
-	if err := tx.Commit(); err != nil {
-		return Intent{}, err
 	}
 	return out, nil
 }

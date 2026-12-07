@@ -449,7 +449,7 @@ func (s *Store) Fail(ctx context.Context, lease Lease, reason string) (Intent, e
 // (not remote_verified through RecordObservedVerification) refuses every
 // visible observation.
 func (s *Store) RecordVisibility(ctx context.Context, obs VisibilityObservation) error {
-	if !s.valid() || ctx == nil || obs.IntentID == "" || strings.TrimSpace(obs.NodeID) == "" || obs.ObservationSeq <= 0 || obs.ObservedAt.IsZero() || (obs.Status != VisibilityVisible && obs.Status != VisibilityUnavailable && obs.Status != VisibilityStale) {
+	if !s.valid() || ctx == nil || obs.IntentID == "" || strings.TrimSpace(obs.NodeID) == "" || obs.ObservationSeq <= 0 || obs.ObservedAt.IsZero() || !validVisibilityStatus(obs.Status) {
 		return ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -464,31 +464,14 @@ func (s *Store) RecordVisibility(ctx context.Context, obs VisibilityObservation)
 	if in.State != RemoteVerified || in.Remote == nil {
 		return ErrInvalid
 	}
-	var account, object, version, method, algorithm, digest any
+	var cols visibilityColumns
 	if obs.Status == VisibilityVisible {
-		if obs.Remote == nil || obs.Evidence == nil || in.Remote == nil || in.Remote.Version == "" ||
-			obs.Remote.AccountID != in.Remote.AccountID || obs.Remote.ObjectID != in.Remote.ObjectID || obs.Remote.Version != in.Remote.Version {
-			return ErrInvalid
+		if cols, err = visibleColumns(in, obs); err != nil {
+			return err
 		}
-		var wantMethod, wantAlgorithm, wantDigest string
-		if in.EvidenceMode == EvidenceTorrentV1Pieces {
-			if in.Observed == nil {
-				return ErrInvalid
-			}
-			// The observed mode's OWN method and digest: an observation is held to
-			// the journaled OBSERVED digest that closed the intent, never to the
-			// metainfo's digest in ContentDigest, and never to the manifest rule's
-			// exact_version_full_read method.
-			wantMethod, wantAlgorithm, wantDigest = EvidenceObservedFullReadV1, in.Observed.Algorithm, in.Observed.Digest
-		} else {
-			wantMethod, wantAlgorithm, wantDigest = EvidenceExactVersionFullRead, in.DigestAlgorithm, in.ContentDigest
-		}
-		if obs.Evidence.Method != wantMethod || !strings.EqualFold(obs.Evidence.Algorithm, wantAlgorithm) || !strings.EqualFold(obs.Evidence.Digest, wantDigest) {
-			return ErrInvalid
-		}
-		account, object, version = obs.Remote.AccountID, obs.Remote.ObjectID, obs.Remote.Version
-		method, algorithm, digest = obs.Evidence.Method, strings.ToLower(obs.Evidence.Algorithm), strings.ToLower(obs.Evidence.Digest)
 	}
+	account, object, version := cols.account, cols.object, cols.version
+	method, algorithm, digest := cols.method, cols.algorithm, cols.digest
 	observedAt := obs.ObservedAt.UTC()
 	result, err := tx.ExecContext(ctx, `INSERT INTO publication_visibility
 	 (intent_id,node_id,status,remote_account_id,remote_object_id,remote_version,evidence_method,evidence_algorithm,evidence_digest,observation_seq,observed_at)
@@ -588,14 +571,9 @@ func (s *Store) leasedUpdate(ctx context.Context, lease Lease, set string, args 
 
 func scanIntent(row interface{ Scan(...any) error }) (Intent, error) {
 	var in Intent
-	var ra, ro, rv, rca, rc sql.NullString
-	var vm, va, vd, failure sql.NullString
-	var verifiedAt, leaseExpires sql.NullTime
-	var leaseOwner sql.NullString
-	var oa, od, odr sql.NullString
-	var observedAt sql.NullTime
+	var n intentNullables
 	err := row.Scan(&in.ID, &in.IdempotencyKey, &in.OwnerID, &in.SourceNodeID, &in.SourcePath, &in.AssetID, &in.AssetVersion, &in.DestinationID,
-		&in.TargetAccountID, &in.ContentSize, &in.DigestAlgorithm, &in.ContentDigest, &in.EvidenceMode, &in.State, &in.Revision, &ra, &ro, &rv, &rca, &rc, &vm, &va, &vd, &verifiedAt, &oa, &od, &odr, &observedAt, &leaseOwner, &leaseExpires, &in.FencingToken, &failure, &in.CreatedAt, &in.UpdatedAt)
+		&in.TargetAccountID, &in.ContentSize, &in.DigestAlgorithm, &in.ContentDigest, &in.EvidenceMode, &in.State, &in.Revision, &n.ra, &n.ro, &n.rv, &n.rca, &n.rc, &n.vm, &n.va, &n.vd, &n.verifiedAt, &n.oa, &n.od, &n.odr, &n.observedAt, &n.leaseOwner, &n.leaseExpires, &in.FencingToken, &n.failure, &in.CreatedAt, &in.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Intent{}, ErrNotFound
@@ -607,41 +585,8 @@ func scanIntent(row interface{ Scan(...any) error }) (Intent, error) {
 	if !knownEvidenceMode(in.EvidenceMode) {
 		return Intent{}, ErrInvalid
 	}
-	if ra.Valid {
-		if !ro.Valid {
-			return Intent{}, ErrInvalid
-		}
-		in.Remote = &RemoteObject{AccountID: ra.String, ObjectID: ro.String}
-		if rv.Valid {
-			in.Remote.Version = rv.String
-		}
-		if rca.Valid {
-			in.Remote.ChecksumAlgorithm = rca.String
-			in.Remote.Checksum = rc.String
-		}
-	}
-	if vm.Valid {
-		if !va.Valid || !vd.Valid || !verifiedAt.Valid {
-			return Intent{}, ErrInvalid
-		}
-		in.Verification = &Verification{Method: vm.String, Algorithm: va.String, Digest: vd.String, VerifiedAt: verifiedAt.Time}
-	}
-	if od.Valid {
-		// The four observed_* columns are NULL together or set together
-		// (0017's parity CHECK); a row that half-reports them is corrupt.
-		if !oa.Valid || !odr.Valid || !observedAt.Valid {
-			return Intent{}, ErrInvalid
-		}
-		in.Observed = &ObservedEvidence{Algorithm: oa.String, Digest: od.String, DriveRevisionID: odr.String, VerifiedAt: observedAt.Time}
-	}
-	if leaseOwner.Valid {
-		if !leaseExpires.Valid {
-			return Intent{}, ErrInvalid
-		}
-		in.Lease = &Lease{IntentID: in.ID, WorkerID: leaseOwner.String, FencingToken: in.FencingToken, Revision: in.Revision, ExpiresAt: leaseExpires.Time}
-	}
-	if failure.Valid {
-		in.Failure = failure.String
+	if err := n.apply(&in); err != nil {
+		return Intent{}, err
 	}
 	in.DigestAlgorithm = strings.ToLower(in.DigestAlgorithm)
 	in.ContentDigest = strings.ToLower(in.ContentDigest)

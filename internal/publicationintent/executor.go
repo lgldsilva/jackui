@@ -158,17 +158,8 @@ func (e *Executor) observedRestarts() int {
 // Every authorization denial returns Intent{} to the caller; the persisted
 // journal is read separately by an authorized path.
 func (e *Executor) Execute(ctx context.Context, principalID int64, intentID, workerID string) (result Intent, err error) {
-	if e == nil || e.Store == nil || e.Provider == nil || e.Stager == nil || e.Authorizer == nil || ctx == nil || intentID == "" || workerID == "" {
-		return Intent{}, ErrInvalid
-	}
-	in, err := e.Store.Get(ctx, intentID)
+	in, err := e.loadAuthorized(ctx, principalID, intentID, workerID)
 	if err != nil {
-		return Intent{}, err
-	}
-	if in.OwnerID != principalID {
-		return Intent{}, ErrUnauthorized
-	}
-	if err = e.authorize(ctx, principalID, in); err != nil {
 		return Intent{}, err
 	}
 	if in.State == RemoteVerified {
@@ -177,39 +168,11 @@ func (e *Executor) Execute(ctx context.Context, principalID int64, intentID, wor
 	if in.State == Failed {
 		return in, ErrInvalid
 	}
-	// After authorization (a denied principal gets Intent{}, not a node
-	// error) and the terminal reads, but before any provider call.
-	if err = e.checkNode(in); err != nil {
-		return in, err
-	}
-	// publicationverify currently proves a full SHA-256 read of an exact
-	// provider version. Do not upload content for which this verifier cannot
-	// produce the required evidence.
-	if in.DigestAlgorithm != "sha256" {
-		return in, ErrUnsupportedDigest
-	}
-	// Observed-evidence execution runs the pieces cycle below ONLY when the
-	// executor was built for it (proven stager AND journal store). Running
-	// the manifest rule on a pieces intent would hash the staged source
-	// against the METAINFO digest (an admission artifact) and terminally fail
-	// the intent, and on the streaming path the bytes would reach the
-	// provider before the mismatch surfaced — so half a pieces executor is
-	// refused exactly like no pieces executor, before the claim, before any
-	// provider call, before any byte is read or sent.
-	if in.EvidenceMode == EvidenceTorrentV1Pieces && (e.ObservedStager == nil || e.ObservedDigests == nil) {
-		return in, ErrVerificationBlocked
-	}
-	caps, err := e.Provider.Capabilities(ctx, in.TargetAccountID)
+	caps, err := e.preflight(ctx, in)
 	if err != nil {
 		return in, err
 	}
-	if !caps.ExactVersionRead || (in.State == Staged && !caps.IdempotentCreateByKey) {
-		return in, ErrProviderCapability
-	}
-	ttl := e.LeaseTTL
-	if ttl == 0 {
-		ttl = 45 * time.Second
-	}
+	ttl := e.leaseTTL()
 	claimed, err := e.Store.Claim(ctx, intentID, e.Node, workerID, ttl)
 	if err != nil {
 		return in, err
@@ -225,19 +188,7 @@ func (e *Executor) Execute(ctx context.Context, principalID int64, intentID, wor
 	if err != nil {
 		return in, err
 	}
-	defer func() {
-		lease, _ := keeper.stop()
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = e.Store.Release(cleanupCtx, lease)
-		if errors.Is(err, ErrUnauthorized) {
-			result = Intent{}
-			return
-		}
-		if latest, getErr := e.Store.Get(cleanupCtx, intentID); getErr == nil {
-			result = latest
-		}
-	}()
+	defer func() { result = e.finishExecute(keeper, intentID, result, err) }()
 
 	// torrent_v1_pieces runs the observed cycle: upload → identity → the
 	// journaled observed digest → the readback of the exact revision → the
@@ -247,101 +198,7 @@ func (e *Executor) Execute(ctx context.Context, principalID int64, intentID, wor
 	if in.EvidenceMode == EvidenceTorrentV1Pieces {
 		return e.executeObserved(keeper, principalID, in)
 	}
-
-	if in.State == Staged {
-		in, err = keeper.commit(func(l Lease) (Intent, error) { return e.Store.StartPublishing(keeper.ctx, l) })
-		if err != nil {
-			return in, err
-		}
-	}
-	if in.State == Publishing {
-		if err = e.authorize(keeper.ctx, principalID, in); err != nil {
-			return in, err
-		}
-		remote, found, lookupErr := e.Provider.LookupByIdempotencyKey(keeper.fenced(), in.TargetAccountID, in.DestinationID, providerOperationKey(in))
-		if lookupErr != nil {
-			return in, keeper.cause(lookupErr)
-		}
-		if !found {
-			if !caps.IdempotentCreateByKey {
-				return in, ErrProviderCapability
-			}
-			if err = e.authorize(keeper.ctx, principalID, in); err != nil {
-				return in, err
-			}
-			remote, err = e.publish(keeper, principalID, in)
-			if reconciliationOnly(err) {
-				// The provider read nothing from the body (completed-session
-				// probe or documented 409) and reports an explicit reconciliation
-				// for snapshot and streaming sources alike. It is accepted only
-				// with identity AND a pinned version: an absent version would be
-				// resolved from the current head below, which a reconciliation
-				// must never do.
-				if remote.AccountID != in.TargetAccountID || strings.TrimSpace(remote.ObjectID) == "" || strings.TrimSpace(remote.Version) == "" {
-					return in, fmt.Errorf("%w: no pinned version for the remote object; left for reconciliation", err)
-				}
-				err = nil
-			}
-			if err != nil {
-				return in, err
-			}
-		}
-		// One common path for a remote the provider created now, reconciled
-		// now, or found by the lookup: identity, then authorization (the
-		// lookup may have run entirely without a provider-side check, e.g.
-		// with an already retained revision), then the commit.
-		if remote.AccountID != in.TargetAccountID || strings.TrimSpace(remote.ObjectID) == "" {
-			return in, ErrProviderCapability
-		}
-		if err = e.authorize(keeper.ctx, principalID, in); err != nil {
-			return in, err
-		}
-		// Persist the remote identity (including the revision the adapter
-		// captured for the bytes it created) before anything else.
-		in, err = keeper.commit(func(l Lease) (Intent, error) { return e.Store.RecordRemoteCreated(keeper.ctx, l, remote) })
-		if err != nil {
-			return in, err
-		}
-	}
-	if in.State != RemoteCreated {
-		return in, ErrInvalid
-	}
-	if err = e.authorize(keeper.ctx, principalID, in); err != nil {
-		return in, err
-	}
-	if in.Remote == nil {
-		return in, ErrVerificationBlocked
-	}
-	if in.Remote.Version == "" {
-		metadata, lookupErr := e.Provider.Lookup(keeper.fenced(), in.Remote.AccountID, in.Remote.ObjectID)
-		if lookupErr != nil {
-			return in, keeper.cause(lookupErr)
-		}
-		if metadata.AccountID != in.TargetAccountID || metadata.ObjectID != in.Remote.ObjectID || metadata.Version == "" || metadata.Size != in.ContentSize {
-			return in, ErrVerificationBlocked
-		}
-		in, err = keeper.commit(func(l Lease) (Intent, error) {
-			return e.Store.RecordRemoteCreated(keeper.ctx, l, RemoteObject{AccountID: metadata.AccountID, ObjectID: metadata.ObjectID, Version: metadata.Version})
-		})
-		if err != nil {
-			return in, err
-		}
-	}
-	verifier := authorizedVerifier{principalID: principalID, intent: in, authorizer: e.Authorizer, provider: e.Provider}
-	expected := publicationverify.Expectation{AccountID: in.TargetAccountID, ObjectID: in.Remote.ObjectID, Version: in.Remote.Version, Size: in.ContentSize, SHA256: in.ContentDigest}
-	verified, err := publicationverify.Verify(keeper.fenced(), verifier, expected)
-	if err != nil {
-		return e.failReadback(keeper, in, err)
-	}
-	if verified.AccountID != in.TargetAccountID || verified.ObjectID != in.Remote.ObjectID || verified.Version != in.Remote.Version || verified.Size != in.ContentSize {
-		return in, ErrVerificationBlocked
-	}
-	proof := Verification{Method: EvidenceExactVersionFullRead, Algorithm: "sha256", Digest: verified.SHA256, VerifiedAt: time.Now().UTC()}
-	in, err = keeper.commit(func(l Lease) (Intent, error) { return e.Store.RecordVerification(keeper.ctx, l, proof) })
-	if err != nil {
-		return in, err
-	}
-	return in, nil
+	return e.executeManifest(keeper, principalID, in, caps)
 }
 
 func (e *Executor) authorize(ctx context.Context, principalID int64, in Intent) error {
@@ -409,222 +266,6 @@ func markerOnly(err error) bool {
 
 func providerOperationKey(in Intent) string { return "publication-intent:" + in.ID }
 
-// executeObserved runs the torrent_v1_pieces cycle under k's lease: the
-// upload is a sequence of PROVEN bodies (UploadObserved), the identity is
-// recorded, and the pass's OBSERVED digest is journaled (migration 0015)
-// through the same lease, each commit rebinding the keeper to the revision
-// it advanced. Fatia 3/3 CLOSES the cycle: the readback expectation is
-// derived ONLY from the journaled record (ReadbackExpectation), the exact
-// revision is read back in full (publicationverify.Verify through the
-// authorized verifier), and a passing readback is recorded durably by
-// RecordObservedVerification (migration 0017) — the recorded evidence is
-// read back FROM the journal inside that transaction, so the executor's
-// verdict decides WHETHER to close, the journal decides WHAT. The intent
-// then ends at remote_verified, closed in SQL by
-// publication_intents_close_check and the pieces journal trigger.
-//
-// Failure semantics mirror the streaming path: an authorization refusal,
-// cancellation, deadline, transport or source failure leaves the intent
-// resumable with no evidence; a proven origin mismatch is terminal — on the
-// upload AND on the attempt-0 re-observation pass of a remote_created intent
-// (failReobservation; the remote identity stays journaled); a
-// provider success whose pass is not complete (ErrIncompleteStream) is
-// terminal after the remote identity is journaled for reconciliation; and a
-// reconciled completion (the provider read nothing) is accepted only with a
-// revision its own Drive journal pins — the digest then comes from a fresh
-// observation pass (attempt 0), never from the untouched attempt. The
-// readback then decides whether the intent closes: a readback expectation
-// that conflicts with the upload journal (ErrConflict — identity row gone or
-// naming another object), a readback that fails (e.g. ErrDigestMismatch, or
-// a metadata failure when the Drive head advanced past the journaled
-// revision) or a verdict that differs from the expectation all fail closed:
-// the intent is never verified nor re-derived from a live observation alone.
-// It stays remote_created, except for a digest mismatch at the exact pinned
-// revision, which is terminal (failReadback).
-func (e *Executor) executeObserved(k *leaseKeeper, principalID int64, in Intent) (Intent, error) {
-	// The admitted origin is immutable: capture it ONCE (Claimed intents do
-	// not carry it — only Get reconstructs it — and every commit below
-	// reassigns `in` from a store row that omits it).
-	if in.Origin == nil {
-		full, err := e.Store.Get(k.ctx, in.ID)
-		if err != nil {
-			return in, err
-		}
-		if full.Origin == nil {
-			return in, ErrInvalid
-		}
-		in.Origin = full.Origin
-	}
-	origin := *in.Origin
-	req := ObservedRequest{OwnerID: in.OwnerID, IntentID: in.ID,
-		NodeID: in.SourceNodeID, SourcePath: in.SourcePath, AssetID: in.AssetID, AssetVersion: in.AssetVersion,
-		AccountID: in.TargetAccountID, DestinationID: in.DestinationID, Key: providerOperationKey(in), Origin: *in.Origin}
-	guard := authorizerReadGuard{authorizer: e.Authorizer, bind: Authorization{PrincipalID: principalID, DestinationID: in.DestinationID, AccountID: in.TargetAccountID}}
-	// pass carries the evidence of the attempt whose pass completed in THIS
-	// call; an attempt that did not end cleanly yields none.
-	var pass ObservedPass
-	hasPass := false
-
-	if in.State == Staged {
-		var err error
-		in, err = k.commit(func(l Lease) (Intent, error) { return e.Store.StartPublishing(k.ctx, l) })
-		if err != nil {
-			return in, err
-		}
-	}
-	if in.State == Publishing {
-		if err := e.authorize(k.ctx, principalID, in); err != nil {
-			return in, err
-		}
-		remote, found, lookupErr := e.Provider.LookupByIdempotencyKey(k.fenced(), in.TargetAccountID, in.DestinationID, providerOperationKey(in))
-		if lookupErr != nil {
-			return in, k.cause(lookupErr)
-		}
-		if !found {
-			obs, uploadErr := UploadObserved(k.fenced(), e.Provider, e.ObservedStager, req, guard, e.observedRestarts())
-			remote = obs.Remote()
-			if reconciliationOnly(uploadErr) {
-				// The provider read nothing from the body and reports an
-				// explicit reconciliation: accepted only with identity AND a
-				// pinned version, exactly like the streaming path.
-				if remote.AccountID != in.TargetAccountID || strings.TrimSpace(remote.ObjectID) == "" || strings.TrimSpace(remote.Version) == "" {
-					return in, fmt.Errorf("%w: no pinned version for the remote object; left for reconciliation", uploadErr)
-				}
-			} else if uploadErr != nil {
-				if errors.Is(uploadErr, ErrSourceMismatch) || errors.Is(uploadErr, ErrIncompleteStream) {
-					// A proven mismatch is terminal; an incomplete pass behind a
-					// provider success is terminal too, but the identity the
-					// provider reported is journaled first so reconciliation can
-					// find the object (nothing is ever deleted here).
-					if remote.AccountID == in.TargetAccountID && strings.TrimSpace(remote.ObjectID) != "" {
-						if _, recErr := k.commit(func(l Lease) (Intent, error) { return e.Store.RecordRemoteCreated(k.ctx, l, remote) }); recErr != nil {
-							return in, recErr
-						}
-					}
-					reason := terminalSourceReason(uploadErr)
-					if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, reason) }); failErr != nil {
-						return in, fmt.Errorf("%w (failed to persist terminal state: %w)", uploadErr, failErr)
-					}
-				}
-				return in, k.cause(uploadErr)
-			} else {
-				if obs.Pass().Complete() {
-					pass, hasPass = obs.Pass(), true
-				}
-			}
-		}
-		// One common path for a remote the provider created now, reconciled
-		// now, or found by the lookup: identity, then authorization (the
-		// lookup may have run entirely without a provider-side check), then
-		// the commit.
-		if remote.AccountID != in.TargetAccountID || strings.TrimSpace(remote.ObjectID) == "" {
-			return in, ErrProviderCapability
-		}
-		if err := e.authorize(k.ctx, principalID, in); err != nil {
-			return in, err
-		}
-		var err error
-		in, err = k.commit(func(l Lease) (Intent, error) { return e.Store.RecordRemoteCreated(k.ctx, l, remote) })
-		if err != nil {
-			return in, err
-		}
-	}
-	if in.State != RemoteCreated {
-		return in, ErrInvalid
-	}
-	if err := e.authorize(k.ctx, principalID, in); err != nil {
-		return in, err
-	}
-	if in.Remote == nil {
-		return in, ErrVerificationBlocked
-	}
-	if in.Remote.Version == "" {
-		metadata, lookupErr := e.Provider.Lookup(k.fenced(), in.TargetAccountID, in.Remote.ObjectID)
-		if lookupErr != nil {
-			return in, k.cause(lookupErr)
-		}
-		if metadata.AccountID != in.TargetAccountID || metadata.ObjectID != in.Remote.ObjectID || metadata.Version == "" || metadata.Size != in.ContentSize {
-			return in, ErrVerificationBlocked
-		}
-		var err error
-		in, err = k.commit(func(l Lease) (Intent, error) {
-			return e.Store.RecordRemoteCreated(k.ctx, l, RemoteObject{AccountID: metadata.AccountID, ObjectID: metadata.ObjectID, Version: metadata.Version})
-		})
-		if err != nil {
-			return in, err
-		}
-	}
-
-	// Journal the observed evidence for the intent's single origin. Evidence
-	// already durable wins: an identical re-record is a no-op, so on resume
-	// with evidence journaled there is nothing left to observe or upload —
-	// the cycle goes straight to the readback below.
-	//
-	// SLICE 3/3: nothing journaled here means "re-observe" (a fresh attempt-0
-	// pass, journaled under this lease) — exactly the ErrNotFound case
-	// ReadbackExpectation would answer below. From this state on, the
-	// readback expectation is derived ONLY from the journaled record, and
-	// ErrConflict (the upload journal's identity row vanished or names another
-	// object) fails closed — never re-derived from a live observation.
-	if _, journaled, err := e.ObservedDigests.Latest(k.ctx, in.ID, origin); err != nil {
-		return in, err
-	} else if !journaled {
-		if !hasPass {
-			// No pass in this call: the identity came from a reconciliation or a
-			// recovery, or a previous worker crashed between the identity commit
-			// and the journal commit. Re-read the source in full — the digest of
-			// that fresh pass (attempt 0) is the evidence. A proven mismatch
-			// here is terminal (failReobservation), as on the upload path.
-			p, observeErr := ObservePass(k.fenced(), e.ObservedStager, req, guard)
-			if observeErr != nil {
-				return in, e.failReobservation(k, observeErr)
-			}
-			pass = p
-		}
-		remote := RemoteObject{AccountID: in.TargetAccountID, ObjectID: in.Remote.ObjectID, Version: in.Remote.Version}
-		if err := k.commitLease(func(l Lease) (Lease, error) {
-			_, next, err := e.ObservedDigests.Record(k.ctx, l, pass, remote)
-			return next, err
-		}); err != nil {
-			return in, err
-		}
-	}
-	in.Origin = &origin
-
-	// The readback expectation: derived ONLY from the journal — never from a
-	// live observation. ErrConflict is deliberate (the journaled digest must
-	// never be verified against another object; see ReadbackExpectation);
-	// ErrNotFound cannot follow the journal step above but is still refused
-	// rather than substituted with anything.
-	expected, err := e.ObservedDigests.ReadbackExpectation(k.ctx, in.ID, origin)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return in, ErrVerificationBlocked
-		}
-		return in, err
-	}
-	verifier := authorizedVerifier{principalID: principalID, intent: in, authorizer: e.Authorizer, provider: e.Provider}
-	verified, err := publicationverify.Verify(k.fenced(), verifier, expected)
-	if err != nil {
-		return e.failReadback(k, in, err)
-	}
-	if verified.AccountID != expected.AccountID || verified.ObjectID != expected.ObjectID || verified.Version != expected.Version || verified.Size != expected.Size {
-		return in, ErrVerificationBlocked
-	}
-	// Durable close: RecordObservedVerification re-derives the evidence from
-	// the journal inside its own lease CAS, so the readback verdict above
-	// decided only WHETHER to close. The SQL guards (0017) re-check the
-	// recorded shape independently.
-	in, err = k.commit(func(l Lease) (Intent, error) { return e.Store.RecordObservedVerification(k.ctx, l, verified) })
-	if err != nil {
-		return in, err
-	}
-	if in.State != RemoteVerified {
-		return in, ErrInvalid
-	}
-	return in, nil
-}
-
 // authorizerReadGuard is the ReadGuard the executor installs between the
 // provider and a proven body: it re-checks the principal before every read
 // and cannot transform, drop or add a byte. Its refusal keeps
@@ -651,25 +292,9 @@ func (e *Executor) publish(k *leaseKeeper, principalID int64, in Intent) (Remote
 	if e.StreamStager != nil {
 		return e.publishStream(k, principalID, in)
 	}
-	source, openErr := e.Stager.Open(k.fenced(), in.SourceNodeID, in.SourcePath, in.AssetID, in.AssetVersion)
-	if openErr != nil {
-		return RemoteObject{}, k.cause(openErr)
-	}
-	snapshot, snapErr := captureSnapshot(e.SnapshotDir, authorizedReadCloser{ctx: k.fenced(), reader: source, authorizer: e.Authorizer, bind: Authorization{PrincipalID: principalID, DestinationID: in.DestinationID, AccountID: in.TargetAccountID}}, in.ContentSize, in.ContentDigest)
-	closeErr := source.Close()
-	if snapErr != nil {
-		if errors.Is(snapErr, ErrUnauthorized) || errors.Is(snapErr, context.Canceled) || errors.Is(snapErr, context.DeadlineExceeded) {
-			return RemoteObject{}, k.cause(snapErr)
-		}
-		if !errors.Is(snapErr, ErrSourceMismatch) {
-			return RemoteObject{}, fmt.Errorf("read staged source: %w (close: %v)", snapErr, closeErr)
-		}
-		failed, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, sourceMismatchReason) })
-		if failErr != nil {
-			return RemoteObject{}, fmt.Errorf("%w (failed to persist terminal state: %w)", ErrSourceMismatch, failErr)
-		}
-		_ = failed
-		return RemoteObject{}, ErrSourceMismatch
+	snapshot, err := e.validatedSnapshot(k, principalID, in)
+	if err != nil {
+		return RemoteObject{}, err
 	}
 	defer snapshot.close()
 	bind := Authorization{PrincipalID: principalID, DestinationID: in.DestinationID, AccountID: in.TargetAccountID}
@@ -701,7 +326,33 @@ func (e *Executor) publish(k *leaseKeeper, principalID int64, in Intent) (Remote
 	}
 }
 
-// publishStream uploads through StreamingStager bodies. The source is proven
+// validatedSnapshot opens the staged source and captures an immutable
+// snapshot proven against the manifest. A proven mismatch is terminal; an
+// authorization denial, a cancellation or a deadline leaves the intent
+// resumable.
+func (e *Executor) validatedSnapshot(k *leaseKeeper, principalID int64, in Intent) (*sourceSnapshot, error) {
+	source, openErr := e.Stager.Open(k.fenced(), in.SourceNodeID, in.SourcePath, in.AssetID, in.AssetVersion)
+	if openErr != nil {
+		return nil, k.cause(openErr)
+	}
+	snapshot, snapErr := captureSnapshot(e.SnapshotDir, authorizedReadCloser{ctx: k.fenced(), reader: source, authorizer: e.Authorizer, bind: Authorization{PrincipalID: principalID, DestinationID: in.DestinationID, AccountID: in.TargetAccountID}}, in.ContentSize, in.ContentDigest)
+	closeErr := source.Close()
+	if snapErr == nil {
+		return snapshot, nil
+	}
+	if errors.Is(snapErr, ErrUnauthorized) || errors.Is(snapErr, context.Canceled) || errors.Is(snapErr, context.DeadlineExceeded) {
+		return nil, k.cause(snapErr)
+	}
+	if !errors.Is(snapErr, ErrSourceMismatch) {
+		return nil, fmt.Errorf("read staged source: %w (close: %v)", snapErr, closeErr)
+	}
+	if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, sourceMismatchReason) }); failErr != nil {
+		return nil, fmt.Errorf("%w (failed to persist terminal state: %w)", ErrSourceMismatch, failErr)
+	}
+	return nil, ErrSourceMismatch
+}
+
+// publishStream uploads through StreamingStager bodies.The source is proven
 // against the manifest only after the bytes were sent: a disagreement is
 // terminal, and the remote object the provider created is journaled first so
 // reconciliation can find it (nothing is ever deleted here). An authorization

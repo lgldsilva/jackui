@@ -107,101 +107,141 @@ func StreamUpload(ctx context.Context, provider UploadProvider, stager Streaming
 	if maxRestarts < 0 {
 		maxRestarts = 0
 	}
+	u := streamUploader{ctx: ctx, provider: provider, stager: stager, req: req, wrap: wrap}
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return RemoteObject{}, err
 		}
-		body, err := stager.OpenBody(ctx, req.NodeID, req.SourcePath, req.AssetID, req.AssetVersion)
-		if err != nil {
-			return RemoteObject{}, err
+		remote, retry, err := u.attempt(attempt < maxRestarts)
+		if !retry {
+			return remote, err
 		}
-		if body == nil {
-			return RemoteObject{}, ErrInvalid
-		}
-		var reader io.Reader = body
-		if wrap != nil {
-			reader = wrap(body)
-		}
-		remote, uploadErr := provider.Upload(ctx, req.AccountID, req.DestinationID, req.Key, req.Size, io.LimitReader(reader, req.Size))
-		closeErr := body.Close()
-		if errors.Is(uploadErr, ErrCompletionReconciled) {
-			// Explicitly not a pass over the source: Verify is not consulted and
-			// the body (unread) is already closed. The caller decides whether the
-			// evidence suffices; the stream adds nothing to it. A failed Close is
-			// kept in the tree WITH the marker: the result is then not a
-			// marker-only reconciliation, and a Close refused with ErrUnauthorized
-			// stays visible to errors.Is.
-			if closeErr != nil {
-				uploadErr = errors.Join(uploadErr, closeErr)
-			}
-			return remote, uploadErr
-		}
-		if uploadErr == nil {
-			verifyErr := body.Verify(req.Size, req.Digest)
-			switch {
-			case verifyErr == nil:
-				// The pass agreed with the manifest, but a failed Close is still a
-				// failure of this attempt and is returned WITH the remote object:
-				// never a bare nil, which would let the caller commit RemoteCreated
-				// on an attempt that ended in an authorization refusal (or any
-				// other close failure). The verified bytes are already remote and
-				// the provider's idempotency key lets the next attempt resume.
-				if closeErr != nil {
-					return remote, fmt.Errorf("streaming body closed with a failure after a verified pass: %w", closeErr)
-				}
-				return remote, nil
-			}
-			// The pass disagreed with the manifest (or could not be judged).
-			// A Close that refused authorization, or that was canceled / hit its
-			// deadline, outranks that content verdict — exactly the set
-			// publishStream treats as resumable: the result carries that sentinel
-			// ALONE, no remote identity is handed back and nothing is journaled —
-			// the intent stays resumable and the next attempt re-judges the pass.
-			// The close error's own text is not echoed. Authorization has the
-			// highest priority. A GENERIC close failure is none of these and never
-			// replaces the content verdict: it is dropped here so the reason the
-			// caller persists stays the content verdict, without close details.
-			switch {
-			case errors.Is(closeErr, ErrUnauthorized):
-				return RemoteObject{}, fmt.Errorf("%w: streaming body refused to close after the pass", ErrUnauthorized)
-			case errors.Is(closeErr, context.Canceled):
-				return RemoteObject{}, fmt.Errorf("%w: streaming body was canceled while closing after the pass", context.Canceled)
-			case errors.Is(closeErr, context.DeadlineExceeded):
-				return RemoteObject{}, fmt.Errorf("%w: streaming body exceeded its deadline while closing after the pass", context.DeadlineExceeded)
-			}
-			switch verifyErr := verifyErr; {
-			case errors.Is(verifyErr, ErrSourceMismatch):
-				return remote, fmt.Errorf("%w: streamed bytes disagree with the manifest; remote object %q is left for reconciliation", ErrSourceMismatch, remote.ObjectID)
-			case errors.Is(verifyErr, ErrIncompleteStream):
-				return remote, fmt.Errorf("%w (%d bytes): remote object %q is left for reconciliation", ErrIncompleteStream, req.Size, remote.ObjectID)
-			default:
-				return remote, verifyErr
-			}
-		}
-		// The source's own verdicts are known before the restart decision and
-		// they VETO it, never authorize it — the same contract as
-		// uploadObservedAttempt: a provider error that satisfies RestartRequired
-		// only because a close failure was joined to it (or a source error that
-		// itself implements the interface) must not turn an attempt whose source
-		// or close failed into another pass over the same bytes, when the remote
-		// result of THIS one is uncertain.
-		var srcErr error
-		if src, ok := body.(sourceErrorer); ok {
-			srcErr = src.SourceError()
-		}
-		if closeErr != nil && ctx.Err() == nil {
-			// The pass ended abnormally; keep both the provider error and the
-			// close failure as causes, so neither is hidden from errors.Is/As.
+	}
+}
+
+// streamUploader carries the arguments StreamUpload shares across attempts.
+type streamUploader struct {
+	ctx      context.Context
+	provider UploadProvider
+	stager   StreamingStager
+	req      StreamRequest
+	wrap     func(io.Reader) io.Reader
+}
+
+// attempt runs one upload from a fresh body. retry=true asks StreamUpload for
+// another attempt from byte zero; mayRestart says whether the budget allows it.
+func (u streamUploader) attempt(mayRestart bool) (RemoteObject, bool, error) {
+	req := u.req
+	body, err := u.stager.OpenBody(u.ctx, req.NodeID, req.SourcePath, req.AssetID, req.AssetVersion)
+	if err != nil {
+		return RemoteObject{}, false, err
+	}
+	if body == nil {
+		return RemoteObject{}, false, ErrInvalid
+	}
+	var reader io.Reader = body
+	if u.wrap != nil {
+		reader = u.wrap(body)
+	}
+	remote, uploadErr := u.provider.Upload(u.ctx, req.AccountID, req.DestinationID, req.Key, req.Size, io.LimitReader(reader, req.Size))
+	closeErr := body.Close()
+	if errors.Is(uploadErr, ErrCompletionReconciled) {
+		// Explicitly not a pass over the source: Verify is not consulted and
+		// the body (unread) is already closed. The caller decides whether the
+		// evidence suffices; the stream adds nothing to it. A failed Close is
+		// kept in the tree WITH the marker: the result is then not a
+		// marker-only reconciliation, and a Close refused with ErrUnauthorized
+		// stays visible to errors.Is.
+		if closeErr != nil {
 			uploadErr = errors.Join(uploadErr, closeErr)
 		}
-		var restart RestartRequired
-		if attempt < maxRestarts && srcErr == nil && closeErr == nil &&
-			errors.As(uploadErr, &restart) && restart.RestartFromSource() && ctx.Err() == nil && !errors.Is(uploadErr, ErrUnauthorized) {
-			continue
-		}
-		if srcErr != nil && !errors.Is(uploadErr, ErrUnauthorized) {
-			return RemoteObject{}, fmt.Errorf("%w: %w", ErrStreamSource, srcErr)
-		}
-		return RemoteObject{}, uploadErr
+		return remote, false, uploadErr
 	}
+	if uploadErr == nil {
+		remote, err := judgeStreamPass(body, req, remote, closeErr)
+		return remote, false, err
+	}
+	return failedStreamAttempt(u.ctx, body, uploadErr, closeErr, mayRestart)
+}
+
+// judgeStreamPass decides an attempt the provider answered with success by
+// the body's own pass.
+func judgeStreamPass(body StreamingBody, req StreamRequest, remote RemoteObject, closeErr error) (RemoteObject, error) {
+	verifyErr := body.Verify(req.Size, req.Digest)
+	if verifyErr == nil {
+		// The pass agreed with the manifest, but a failed Close is still a
+		// failure of this attempt and is returned WITH the remote object:
+		// never a bare nil, which would let the caller commit RemoteCreated
+		// on an attempt that ended in an authorization refusal (or any
+		// other close failure). The verified bytes are already remote and
+		// the provider's idempotency key lets the next attempt resume.
+		if closeErr != nil {
+			return remote, fmt.Errorf("streaming body closed with a failure after a verified pass: %w", closeErr)
+		}
+		return remote, nil
+	}
+	// The pass disagreed with the manifest (or could not be judged).
+	if err := closeOutranksVerdict(closeErr); err != nil {
+		return RemoteObject{}, err
+	}
+	switch {
+	case errors.Is(verifyErr, ErrSourceMismatch):
+		return remote, fmt.Errorf("%w: streamed bytes disagree with the manifest; remote object %q is left for reconciliation", ErrSourceMismatch, remote.ObjectID)
+	case errors.Is(verifyErr, ErrIncompleteStream):
+		return remote, fmt.Errorf("%w (%d bytes): remote object %q is left for reconciliation", ErrIncompleteStream, req.Size, remote.ObjectID)
+	default:
+		return remote, verifyErr
+	}
+}
+
+// closeOutranksVerdict returns the sentinel of a Close that refused
+// authorization, or that was canceled / hit its deadline: it outranks the
+// content verdict — exactly the set publishStream treats as resumable: the
+// result carries that sentinel ALONE, no remote identity is handed back and
+// nothing is journaled — the intent stays resumable and the next attempt
+// re-judges the pass. The close error's own text is not echoed.
+// Authorization has the highest priority. A GENERIC close failure is none of
+// these and never replaces the content verdict (nil): it is dropped so the
+// reason the caller persists stays the content verdict, without close
+// details.
+func closeOutranksVerdict(closeErr error) error {
+	switch {
+	case errors.Is(closeErr, ErrUnauthorized):
+		return fmt.Errorf("%w: streaming body refused to close after the pass", ErrUnauthorized)
+	case errors.Is(closeErr, context.Canceled):
+		return fmt.Errorf("%w: streaming body was canceled while closing after the pass", context.Canceled)
+	case errors.Is(closeErr, context.DeadlineExceeded):
+		return fmt.Errorf("%w: streaming body exceeded its deadline while closing after the pass", context.DeadlineExceeded)
+	}
+	return nil
+}
+
+// failedStreamAttempt classifies an attempt the provider failed: a restart
+// from byte zero (retry=true) or the attempt's error.
+func failedStreamAttempt(ctx context.Context, body StreamingBody, uploadErr, closeErr error, mayRestart bool) (RemoteObject, bool, error) {
+	// The source's own verdicts are known before the restart decision and
+	// they VETO it, never authorize it — the same contract as
+	// uploadObservedAttempt: a provider error that satisfies RestartRequired
+	// only because a close failure was joined to it (or a source error that
+	// itself implements the interface) must not turn an attempt whose source
+	// or close failed into another pass over the same bytes, when the remote
+	// result of THIS one is uncertain.
+	var srcErr error
+	if src, ok := body.(sourceErrorer); ok {
+		srcErr = src.SourceError()
+	}
+	if closeErr != nil && ctx.Err() == nil {
+		// The pass ended abnormally; keep both the provider error and the
+		// close failure as causes, so neither is hidden from errors.Is/As.
+		uploadErr = errors.Join(uploadErr, closeErr)
+	}
+	var restart RestartRequired
+	if mayRestart && srcErr == nil && closeErr == nil &&
+		errors.As(uploadErr, &restart) && restart.RestartFromSource() && ctx.Err() == nil && !errors.Is(uploadErr, ErrUnauthorized) {
+		return RemoteObject{}, true, nil
+	}
+	if srcErr != nil && !errors.Is(uploadErr, ErrUnauthorized) {
+		return RemoteObject{}, false, fmt.Errorf("%w: %w", ErrStreamSource, srcErr)
+	}
+	return RemoteObject{}, false, uploadErr
 }

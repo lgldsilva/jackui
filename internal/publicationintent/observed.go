@@ -460,54 +460,98 @@ func uploadObservedAttempt(ctx context.Context, provider UploadProvider, stager 
 
 	// The provider's own decision is authoritative only on a clean source.
 	// Keep it distinct from read, source and close verdicts, all vetoes.
-	reconciled := errors.Is(uploadErr, ErrCompletionReconciled)
-	var srcErr error
-	if !reconciled {
+	a := observedAttempt{ctx: ctx, req: req, attempt: attempt, size: size, body: body, obs: obs,
+		uploadErr: uploadErr, readErr: readErr, closeErr: closeErr,
+		reconciled: errors.Is(uploadErr, ErrCompletionReconciled)}
+	if !a.reconciled {
 		if src, ok := body.(sourceErrorer); ok {
-			srcErr = sanitizeSourceFailure(src.SourceError())
+			a.srcErr = sanitizeSourceFailure(src.SourceError())
 		}
 	}
 	if uploadErr != nil {
-		var restart RestartRequired
-		if mayRestart && !reconciled && readErr == nil && srcErr == nil && closeErr == nil && ctx.Err() == nil &&
-			!errors.Is(uploadErr, ErrUnauthorized) && !errors.Is(uploadErr, context.Canceled) && !errors.Is(uploadErr, context.DeadlineExceeded) &&
-			errors.As(uploadErr, &restart) && restart.RestartFromSource() && ctx.Err() == nil {
+		if a.restartable(mayRestart) {
 			return Observation{}, true, nil
 		}
-		if closeErr != nil {
-			uploadErr = errors.Join(uploadErr, fmt.Errorf("%w: %w", ErrStreamSource, closeErr))
-		}
-		// A provider that already attests the source verdict (ErrStreamSource)
-		// is relaying the failure of THIS body it witnessed itself — its
-		// single-line, sanitized result is the verdict, and repeating it here
-		// would join a second line and bury the provider's own classification.
-		if !errors.Is(uploadErr, ErrUnauthorized) && !errors.Is(uploadErr, ErrStreamSource) {
-			if srcErr != nil {
-				uploadErr = errors.Join(uploadErr, fmt.Errorf("%w: %w", ErrStreamSource, srcErr))
-			} else if readErr != nil {
-				uploadErr = errors.Join(uploadErr, fmt.Errorf("%w: %w", ErrStreamSource, readErr))
-			}
-		}
-		return obs, false, uploadErr
+		return obs, false, a.failure()
 	}
-	if err := ctx.Err(); err != nil {
-		return obs, false, err
+	obs, err = a.success()
+	return obs, false, err
+}
+
+// observedAttempt carries the verdicts of one settled upload attempt: the
+// provider's result and the read, source and close verdicts of its body.
+type observedAttempt struct {
+	ctx        context.Context
+	req        ObservedRequest
+	attempt    int
+	size       int64
+	body       ProvenBody
+	obs        Observation
+	uploadErr  error
+	readErr    error
+	srcErr     error
+	closeErr   error
+	reconciled bool
+}
+
+// restartable reports whether a failed attempt may restart from byte zero:
+// only a clean source, a live context and a provider asking for a restart.
+func (a observedAttempt) restartable(mayRestart bool) bool {
+	if !mayRestart || a.reconciled || a.readErr != nil || a.srcErr != nil || a.closeErr != nil || a.ctx.Err() != nil {
+		return false
 	}
-	if closeErr != nil {
-		return obs, false, fmt.Errorf("%w: closed with a failure (%w) after the provider's success", ErrStreamSource, closeErr)
+	if errors.Is(a.uploadErr, ErrUnauthorized) || errors.Is(a.uploadErr, context.Canceled) || errors.Is(a.uploadErr, context.DeadlineExceeded) {
+		return false
 	}
-	if srcErr != nil || readErr != nil {
-		return obs, false, fmt.Errorf("%w: the source %w (remote object %q is left unproven)", ErrStreamSource, errors.Join(srcErr, readErr), remote.ObjectID)
+	var restart RestartRequired
+	return errors.As(a.uploadErr, &restart) && restart.RestartFromSource() && a.ctx.Err() == nil
+}
+
+// failure is the error of an attempt the provider failed.
+func (a observedAttempt) failure() error {
+	uploadErr := a.uploadErr
+	if a.closeErr != nil {
+		uploadErr = errors.Join(uploadErr, fmt.Errorf("%w: %w", ErrStreamSource, a.closeErr))
 	}
-	digest, complete := body.Observed(size)
+	// A provider that already attests the source verdict (ErrStreamSource)
+	// is relaying the failure of THIS body it witnessed itself — its
+	// single-line, sanitized result is the verdict, and repeating it here
+	// would join a second line and bury the provider's own classification.
+	if errors.Is(uploadErr, ErrUnauthorized) || errors.Is(uploadErr, ErrStreamSource) {
+		return uploadErr
+	}
+	switch {
+	case a.srcErr != nil:
+		uploadErr = errors.Join(uploadErr, fmt.Errorf("%w: %w", ErrStreamSource, a.srcErr))
+	case a.readErr != nil:
+		uploadErr = errors.Join(uploadErr, fmt.Errorf("%w: %w", ErrStreamSource, a.readErr))
+	}
+	return uploadErr
+}
+
+// success judges an attempt the provider answered with success: evidence is
+// emitted only for a live context, a clean close and source, and a complete
+// pass.
+func (a observedAttempt) success() (Observation, error) {
+	obs := a.obs
+	if err := a.ctx.Err(); err != nil {
+		return obs, err
+	}
+	if a.closeErr != nil {
+		return obs, fmt.Errorf("%w: closed with a failure (%w) after the provider's success", ErrStreamSource, a.closeErr)
+	}
+	if a.srcErr != nil || a.readErr != nil {
+		return obs, fmt.Errorf("%w: the source %w (remote object %q is left unproven)", ErrStreamSource, errors.Join(a.srcErr, a.readErr), obs.remote.ObjectID)
+	}
+	digest, complete := a.body.Observed(a.size)
 	if !complete || !validDigest(EvidenceAlgorithmSHA256, digest) {
-		return obs, false, fmt.Errorf("%w: the pass did not deliver exactly %d bytes; remote object %q is left for reconciliation", ErrIncompleteStream, size, remote.ObjectID)
+		return obs, fmt.Errorf("%w: the pass did not deliver exactly %d bytes; remote object %q is left for reconciliation", ErrIncompleteStream, a.size, obs.remote.ObjectID)
 	}
-	if err := ctx.Err(); err != nil {
-		return obs, false, err
+	if err := a.ctx.Err(); err != nil {
+		return obs, err
 	}
-	obs.pass = newPass(req, size, digest, attempt)
-	return obs, false, nil
+	obs.pass = newPass(a.req, a.size, digest, a.attempt)
+	return obs, nil
 }
 
 // guardedBody applies the ReadGuard before every read of the body and

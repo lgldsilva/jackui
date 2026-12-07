@@ -167,95 +167,22 @@ func (s *ObservedDigestStore) Record(ctx context.Context, lease Lease, pass Obse
 		return false, Lease{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	in, err := scanIntent(tx.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1 FOR UPDATE`, lease.IntentID))
+	rec := observedRecord{ctx: ctx, tx: tx, lease: lease, pass: pass, remote: remote}
+	if err := rec.lockIntent(); err != nil {
+		return false, Lease{}, err
+	}
+	created, err := rec.insert()
 	if err != nil {
 		return false, Lease{}, err
 	}
-	if in.Lease == nil || in.Lease.WorkerID != lease.WorkerID || in.Lease.FencingToken != lease.FencingToken || in.Revision != lease.Revision {
-		return false, Lease{}, ErrLeaseLost
-	}
-	if in.OwnerID != pass.OwnerID() {
-		return false, Lease{}, ErrInvalid
-	}
-	if in.State != Publishing && in.State != RemoteCreated {
-		return false, Lease{}, ErrInvalid
-	}
-	if remote.AccountID != in.TargetAccountID {
-		return false, Lease{}, ErrInvalid
-	}
-	// Bind the digest to the JOURNALED revision: the Drive upload journal
-	// (0013) must pin exactly (account, destination, idempotency key, file
-	// id) with revision_id equal to the submitted revision.
-	var journaledRevision string
-	err = tx.QueryRowContext(ctx, `SELECT revision_id FROM publication_drive_uploads
-	 WHERE account_id=$1 AND destination_id=$2 AND idempotency_key=$3 AND drive_file_id=$4`,
-		remote.AccountID, in.DestinationID, providerOperationKey(in), remote.ObjectID).Scan(&journaledRevision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, Lease{}, ErrConflict
-	}
+	next, err := rec.advanceLease()
 	if err != nil {
 		return false, Lease{}, err
-	}
-	if journaledRevision != remote.Version {
-		return false, Lease{}, ErrConflict
-	}
-	o := pass.Origin()
-	res, err := tx.ExecContext(ctx, `INSERT INTO publication_observed_digests
-	 (intent_id, owner_id, destination_id, idempotency_key, drive_revision_id, info_hash, file_index, file_offset, file_length, evidence_version, digest_algorithm, digest, attempt)
-	 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-	 ON CONFLICT (intent_id, info_hash, file_index, attempt) DO NOTHING`,
-		lease.IntentID, pass.OwnerID(), in.DestinationID, in.IdempotencyKey, remote.Version,
-		o.InfoHash, o.FileIndex, o.Offset, o.Length,
-		EvidenceVersion, EvidenceAlgorithmSHA256, pass.SHA256(), pass.Attempt())
-	if err != nil {
-		return false, Lease{}, err
-	}
-	created := false
-	if n, err := res.RowsAffected(); err != nil {
-		return false, Lease{}, err
-	} else if n == 0 {
-		// The attempt already has a row: identical evidence and identity is an
-		// idempotent no-op; any divergence is a conflict.
-		existing, err := scanObservedDigest(tx.QueryRowContext(ctx, `SELECT `+observedDigestColumns+` FROM publication_observed_digests
-		 WHERE intent_id=$1 AND info_hash=$2 AND file_index=$3 AND attempt=$4`,
-			lease.IntentID, o.InfoHash, o.FileIndex, pass.Attempt()))
-		if err != nil {
-			return false, Lease{}, err
-		}
-		if existing.Pass.SHA256() != pass.SHA256() || existing.Pass.Size() != pass.Size() || existing.Pass.Origin() != o ||
-			existing.Pass.OwnerID() != pass.OwnerID() || existing.Pass.IntentID() != lease.IntentID ||
-			existing.DestinationID != in.DestinationID || existing.IdempotencyKey != in.IdempotencyKey ||
-			existing.DriveRevisionID != remote.Version {
-			return false, Lease{}, ErrConflict
-		}
-	} else {
-		created = true
-	}
-	// CAS commit of the lease: only the lease's exact revision, worker,
-	// fencing token and an unexpired expiry (clock_timestamp(), not now(),
-	// after the lock wait) may advance the intent alongside the insert.
-	upd, err := tx.ExecContext(ctx, `UPDATE publication_intents SET revision=revision+1, updated_at=clock_timestamp()
-	 WHERE id=$1 AND revision=$2 AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at>clock_timestamp()`,
-		lease.IntentID, lease.Revision, lease.WorkerID, lease.FencingToken)
-	if err != nil {
-		return false, Lease{}, NodeFenced(err)
-	}
-	if n, err := upd.RowsAffected(); err != nil {
-		return false, Lease{}, err
-	} else if n != 1 {
-		return false, Lease{}, ErrLeaseLost
-	}
-	out, err := scanIntent(tx.QueryRowContext(ctx, `SELECT `+intentColumns+` FROM publication_intents WHERE id=$1`, lease.IntentID))
-	if err != nil {
-		return false, Lease{}, err
-	}
-	if out.Lease == nil || out.Lease.WorkerID != lease.WorkerID || out.Lease.FencingToken != lease.FencingToken {
-		return false, Lease{}, ErrLeaseLost
 	}
 	if err := tx.Commit(); err != nil {
 		return false, Lease{}, err
 	}
-	return created, *out.Lease, nil
+	return created, next, nil
 }
 
 // ForIntent returns every journaled pass of the intent's origins, ordered by
