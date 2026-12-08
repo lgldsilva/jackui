@@ -14,6 +14,7 @@ type intentNullables struct {
 	leaseOwner               sql.NullString
 	oa, od, odr              sql.NullString
 	observedAt               sql.NullTime
+	seedDownload             sql.NullInt64
 }
 
 // apply rebuilds the optional parts of the intent from the nullable columns,
@@ -33,6 +34,10 @@ func (n *intentNullables) apply(in *Intent) error {
 	}
 	if n.failure.Valid {
 		in.Failure = n.failure.String
+	}
+	if n.seedDownload.Valid {
+		id := n.seedDownload.Int64
+		in.SeedDownloadID = &id
 	}
 	return nil
 }

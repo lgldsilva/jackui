@@ -16,7 +16,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete, onTorrentPlay,
   onPause, onResume, onDelete, onPromote, onStopSeed, onSetPriority,
   onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany,
-  selected, onToggleSelected, onPlay, onInspect, openLocalFor, loading,
+  selected, onToggleSelected, onPlay, onInspect, openLocalFor, loading, extraItems = 0,
 }: {
   /** Torrents rendered as standalone TorrentCards in this tab. */
   readonly torrents: TorrentInfo[]
@@ -53,6 +53,8 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   readonly onInspect: (d: DownloadEntry) => void
   readonly openLocalFor: (d: DownloadEntry) => (() => void) | undefined
   readonly loading?: boolean
+  /** Cards rendered next to this list (Drive publications); any means not empty. */
+  readonly extraItems?: number
 }) {
   const { t } = useTranslation()
   const live = liveTorrents ?? torrents
@@ -62,7 +64,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
     if (next.has(key)) next.delete(key); else next.add(key)
     return next
   })
-  const empty = torrents.length === 0 && downloads.length === 0 && !loading
+  const empty = torrents.length === 0 && downloads.length === 0 && extraItems === 0 && !loading
 
   // How many downloads share each infoHash → distinguishes multi-file torrent
   // (>1) from single-file. Applies to ALL sections (downloading/queue/completed/…),

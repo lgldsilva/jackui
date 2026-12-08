@@ -36,6 +36,10 @@ const (
 // every other promotePreparePlan failure stays a 400.
 var errPromoteNotFound = errors.New(errDownloadNotFound)
 
+// errPromoteDriveSeed refuses to promote a row seeding a Drive publication:
+// its file IS the copy on the rclone mount, and the move would delete it.
+var errPromoteDriveSeed = errors.New("this download seeds a Drive publication; stop the seed first")
+
 // promoteReq is the body of POST /api/downloads/:id/promote and of the batch handler.
 // targetSubdir is relative to sharedDir; validated against path traversal.
 type promoteReq struct {
@@ -106,8 +110,11 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		plan, err := promotePreparePlan(o)
 		if err != nil {
 			status := http.StatusBadRequest
-			if errors.Is(err, errPromoteNotFound) {
+			switch {
+			case errors.Is(err, errPromoteNotFound):
 				status = http.StatusNotFound
+			case errors.Is(err, errPromoteDriveSeed):
+				status = http.StatusConflict
 			}
 			httpshared.RespondError(c, status, err)
 			return
@@ -386,6 +393,9 @@ func promotePreparePlan(o *promoteOpts) (*promotePlan, error) {
 	if d.Status != downloads.StatusCompleted {
 		return nil, errors.New("only completed downloads can be promoted")
 	}
+	if d.KeepSeeding {
+		return nil, errPromoteDriveSeed
+	}
 	if d.FilePath == "" {
 		return nil, errors.New("file_path empty — nothing to promote")
 	}
@@ -424,6 +434,9 @@ func promotePreparePlan(o *promoteOpts) (*promotePlan, error) {
 // transfer job (background); job may be nil (reporting becomes a no-op).
 // lh.MovePathJob handles both file AND directory (whole-torrent is a folder).
 func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
+	if p.d != nil && p.d.KeepSeeding {
+		return errPromoteDriveSeed // never move a Drive copy, even on a resumed plan
+	}
 	if err := lh.MovePathJob(p.src, p.dst, p.srcInfo, job, p.files, p.bytes); err != nil {
 		return errors.New("move file: " + err.Error())
 	}

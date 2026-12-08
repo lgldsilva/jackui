@@ -154,6 +154,7 @@ func (s *Streamer) dropIdleTorrents(now time.Time) []metainfo.Hash {
 		log.Printf("streamer: dropping idle torrent %s (%s)", e.t.Name(), h.HexString()[:8])
 		stamps = append(stamps, accessStamp{e.t.Name(), e.lastAccess})
 		delete(s.active, h)
+		s.forgetRelocatedLocked(h)
 		victims = append(victims, e.t)
 		dropped = append(dropped, h)
 	}

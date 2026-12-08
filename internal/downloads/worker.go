@@ -320,7 +320,9 @@ func registerExistingDownloads(cfg WorkerConfig) {
 // the worker re-moves it. A healthy completed row (file present, or no cache
 // source) is left alone. Extracted to keep registerExistingDownloads flat.
 func rescueOrphanCompletion(cfg WorkerConfig, d Download) {
-	if !isOrphanedCompletion(d, cfg.DataDir) {
+	// A kept seed points at an external copy (e.g. a Drive mount that may not
+	// be up yet): never re-download it into the cache.
+	if d.KeepSeeding || !isOrphanedCompletion(d, cfg.DataDir) {
 		return
 	}
 	if err := cfg.Store.SetStatus(context.Background(), d.UserID, d.ID, StatusQueued); err != nil {
@@ -365,6 +367,7 @@ func (w *Worker) reconcileCompletedSeeding() {
 // dropCompletedNonSeedHandles drops any active client handle for a COMPLETED
 // download that is NOT a configured seed-tracker. Survives upgrades where
 // download-to-bulk left the torrent open (and UI polls kept lastAccess warm).
+// A keep_seeding row is pinned in the streamer instead (keepSeedingHash).
 func (w *Worker) dropCompletedNonSeedHandles() {
 	all, err := w.store.ListAll(w.readCtx())
 	if err != nil {
@@ -379,7 +382,7 @@ func (w *Worker) dropCompletedNonSeedHandles() {
 		if err := h.FromHexString(d.InfoHash); err != nil {
 			continue
 		}
-		if w.streamer.MatchesSeedTrackerCached(h) {
+		if w.pinKeptSeed(d, h) || w.streamer.MatchesSeedTrackerCached(h) {
 			continue
 		}
 		w.dropTorrent(h)
@@ -434,7 +437,8 @@ func (w *Worker) autoSeedCompletedWithContext(ctx context.Context) {
 
 // shouldAutoSeed reports whether a completed download row is a candidate for the
 // boot-time auto-seed pass. It filters out rows without info_hash, rows the user
-// explicitly stopped, and rows whose tracker is not a configured seed-tracker.
+// explicitly stopped, and rows that neither keep seeding (KeepSeeding) nor have
+// a configured seed-tracker.
 func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 	if d.Status != StatusCompleted || d.InfoHash == "" || d.SeedStoppedAt != nil {
 		return false
@@ -443,7 +447,17 @@ func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 	if err := h.FromHexString(d.InfoHash); err != nil {
 		return false
 	}
-	return matches(h)
+	return d.KeepSeeding || matches(h)
+}
+
+// pinKeptSeed pins a keep_seeding row's torrent (unless the user stopped it)
+// so the streamer keeps it like a seed-tracker torrent; reports whether it did.
+func (w *Worker) pinKeptSeed(d Download, h metainfo.Hash) bool {
+	if !d.KeepSeeding || d.SeedStoppedAt != nil {
+		return false
+	}
+	w.streamer.PinSeed(h)
+	return true
 }
 
 // Stop signals the worker to exit and blocks until the loop returns. Safe to

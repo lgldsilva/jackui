@@ -31,7 +31,8 @@ import { useDownloadsPoll } from '../components/downloads/useDownloadsPoll'
 import { DownloadsLoadErrorBanner } from '../components/downloads/DownloadsLoadErrorBanner'
 import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
 import { PublicationProvider } from '../components/publication/PublicationContext'
-import { DrivePublicationsPanel } from '../components/publication/DrivePublicationsPanel'
+import { useDriveTabPublications } from '../components/publication/useDrivePublications'
+import { addPublicationCounts } from '../lib/drivePublications'
 import { GlobalActionToolbar } from '../components/downloads/GlobalActionToolbar'
 import { DownloadsFiltersBar } from '../components/downloads/DownloadsFiltersBar'
 import { DownloadsTabsBar } from '../components/downloads/DownloadsTabsBar'
@@ -119,7 +120,7 @@ function DownloadsPageContent() {
   const showFilters = filtersParam === '1'
   const filterTimeoutRef = useRef<ReturnType<typeof setTimeout>>()
   // Admin mode: toggle between own downloads and all users' downloads
-  const { isAdmin, isGuest } = useAuth()
+  const { isAdmin, isGuest, user } = useAuth()
   const [usersParam, setUsersParam] = useQueryParam('users')
   const showAllUsers = isAdmin && usersParam === 'all'
   const [availableUsers, setAvailableUsers] = useState<DownloadUserEntry[]>([])
@@ -257,7 +258,9 @@ function DownloadsPageContent() {
     totalDown, totalUp, totalPeers, queueSubtitle, activeValue,
     tabCounts, tabDownloads, tabTorrents,
     seedingCountForTab, onDiskCountForTab, hasCompletedForTab, effectiveCompletedFilter,
-  } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter })
+  } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId: showAllUsers ? user?.id : undefined })
+  // Drive publications: cards in the list and part of the tab badges.
+  const drive = useDriveTabPublications(activeTab)
 
   // ─── Actions ──────────────────────────────────────────────────────────────
 
@@ -304,7 +307,6 @@ function DownloadsPageContent() {
           activeValue={activeValue}
           queueSubtitle={queueSubtitle}
         />
-        <DrivePublicationsPanel downloads={items} />
 
         {/* ═══════════════ Global Action Toolbar ═══════════════ */}
         <GlobalActionToolbar
@@ -353,7 +355,7 @@ function DownloadsPageContent() {
         <DownloadsTabsBar
           activeTab={activeTab}
           setActiveTab={setActiveTab}
-          tabCounts={tabCounts}
+          tabCounts={addPublicationCounts(tabCounts, drive.items)}
           isAdmin={isAdmin}
           isGuest={isGuest}
           showAllUsers={showAllUsers}
@@ -398,6 +400,7 @@ function DownloadsPageContent() {
           onDeleteMany={onDeleteMany}
           onStopSeedMany={onStopSeedMany}
           onRetryMany={onRetryMany}
+          drive={drive}
           onSetPriority={onSetPriority}
           limitDownKB={limitDownKB}
           limitUpKB={limitUpKB}

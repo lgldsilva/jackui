@@ -1,0 +1,113 @@
+// Pure helpers for showing Drive publications inside the Downloads list.
+import type { Publication, PublicationDestination } from '../api/publication'
+import type { Tab } from '../components/downloads/tabs'
+import { destinationKey, publicationTone, type DestinationRef } from './publication'
+
+type PubState = Pick<Publication, 'state'>
+type SeedFields = Pick<Publication, 'seedRequested' | 'seeding' | 'seedError'>
+
+// Which Downloads tab a publication belongs to, besides "all". Every state that
+// is neither verified nor failed (staged, publishing, remote_created, ...) is
+// still in flight, so it shows under "downloading".
+function tabOf(p: PubState): Tab {
+  const tone = publicationTone(p.state)
+  if (tone === 'ok') return 'completed'
+  if (tone === 'error') return 'failed'
+  return 'downloading'
+}
+
+// publicationsForTab filters the publications shown under a Downloads tab:
+// all → every one; downloading/completed/failed → by state; paused and
+// network → none (a publication is never paused, the network tab has no list).
+export function publicationsForTab<T extends PubState>(list: readonly T[], tab: Tab): T[] {
+  if (tab === 'all') return [...list]
+  if (tab === 'paused' || tab === 'network') return []
+  return list.filter(p => tabOf(p) === tab)
+}
+
+export type SeedStatus = 'seeding' | 'waiting' | 'off'
+
+// seedStatus maps the seed flags to what the card says.
+export function seedStatus(p: SeedFields): SeedStatus {
+  if (p.seeding) return 'seeding'
+  if (p.seedRequested) return 'waiting'
+  return 'off'
+}
+
+export type SeedAction = 'start' | 'stop' | null
+
+// seedAction is the seed button a card offers: only a swarm publication to a
+// seedable destination may seed from Drive; a failed one can only stop.
+export function seedAction(p: Pick<Publication, 'state' | 'sourceMode' | 'seedRequested' | 'seeding'>, seedable: boolean): SeedAction {
+  if (p.sourceMode !== 'swarm') return null
+  if (p.seedRequested || p.seeding) return 'stop'
+  if (!seedable || publicationTone(p.state) === 'error') return null
+  return 'start'
+}
+
+// needsPolling is true while anything on screen can still change soon: an
+// upload in flight, or a seed start/stop the node has not applied yet. A seed
+// stuck on an error (permanent or backed off) is left to the idle rate.
+export function needsPolling(list: readonly (PubState & SeedFields)[]): boolean {
+  return list.some(p => publicationTone(p.state) === 'pending' || seedPending(p))
+}
+
+function seedPending(p: SeedFields): boolean {
+  return Boolean(p.seedRequested) !== Boolean(p.seeding) && !p.seedError
+}
+
+// tabShowsPublications is false for the tabs that never list a publication.
+export function tabShowsPublications(tab: Tab): boolean {
+  return tab !== 'paused' && tab !== 'network'
+}
+
+// addPublicationCounts adds to each tab badge the publications it lists.
+export function addPublicationCounts(counts: Readonly<Record<Tab, number>>, list: readonly PubState[]): Record<Tab, number> {
+  const out = { ...counts }
+  for (const tab of Object.keys(out) as Tab[]) out[tab] += publicationsForTab(list, tab).length
+  return out
+}
+
+type SeedRow = { readonly keepSeeding?: boolean }
+
+// withoutDriveSeeds drops the download rows that only exist to seed a Drive
+// publication: the caller's Google Drive card already stands for them. Only in
+// the admin all-users view (allUsersViewerId = the admin's id) do other users'
+// seed rows stay, since they have no card here (tagged, without Promote).
+// Undefined (own view, or auth off with no user) hides every seed row.
+export function withoutDriveSeeds<T extends SeedRow & { readonly userId: number }>(rows: readonly T[], allUsersViewerId: number | undefined): T[] {
+  return rows.filter(d => !d.keepSeeding || (allUsersViewerId !== undefined && d.userId !== allUsersViewerId))
+}
+
+// promotable keeps the rows that may be promoted: promoting a Drive seed row
+// would move the file off the Drive mount and delete the Drive copy.
+export function promotable<T extends SeedRow>(rows: readonly T[]): T[] {
+  return rows.filter(d => !d.keepSeeding)
+}
+
+// isSeedableDestination tells whether the destination `ref` points at can seed.
+export function isSeedableDestination(dests: readonly PublicationDestination[], ref: DestinationRef | null): boolean {
+  if (!ref) return false
+  const key = destinationKey(ref)
+  return dests.some(d => d.seedable === true && destinationKey(d) === key)
+}
+
+export type SeedErrorMessage = { readonly key: string } | { readonly text: string }
+
+function serverMessage(data: unknown): string {
+  if (typeof data !== 'object' || data === null) return ''
+  const msg = (data as { error?: unknown }).error
+  return typeof msg === 'string' ? msg.trim() : ''
+}
+
+// seedErrorMessage explains a refused seed/unseed: fixed texts for an unknown
+// publication (404) and an unseedable destination (422 without details);
+// otherwise the server's own message (e.g. a 409 for a failed or non-direct
+// publication), or a generic one.
+export function seedErrorMessage(status: number | undefined, data: unknown): SeedErrorMessage {
+  if (status === 404) return { key: 'publication.seed.errors.notFound' }
+  const text = serverMessage(data)
+  if (text) return { text }
+  if (status === 422) return { key: 'publication.seed.errors.notSeedable' }
+  return { key: 'publication.seed.errors.generic' }
+}

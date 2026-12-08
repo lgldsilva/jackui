@@ -34,6 +34,13 @@ describe('buildDirectRequests', () => {
       { magnet: 'magnet:?xt=urn:btih:AB', infoHash: 'abcd', fileIndex: 3, accountId: 'me@example.com', logicalId: 'library' },
     ])
   })
+  it('asks to keep seeding from Drive only when seed is on', () => {
+    const src = { magnet: 'm', infoHash: 'AB' }
+    expect(buildDirectRequests(src, [1], dest, true)).toEqual([
+      { magnet: 'm', infoHash: 'ab', fileIndex: 1, accountId: 'me@example.com', logicalId: 'library', seed: true },
+    ])
+    expect(buildDirectRequests(src, [1], dest, false)[0]).not.toHaveProperty('seed')
+  })
 })
 
 describe('summariseDirectResults', () => {

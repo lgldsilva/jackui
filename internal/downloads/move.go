@@ -133,7 +133,7 @@ func (w *Worker) reseedAfterCompletion(d Download, renamed bool) {
 		log.Printf("downloads: #%d %q complete; torrent still in use by another row — not dropped/reseeded", d.ID, d.Name)
 		return
 	}
-	if !w.streamer.MatchesSeedTrackerCached(h) {
+	if !w.streamer.MatchesSeedTrackerCached(h) && !w.streamer.IsSeedPinned(h) {
 		// Public/indexer swarms: stop seeding and release mmap/RSS.
 		w.dropTorrent(h)
 		log.Printf("downloads: #%d %q dropped after complete (not a seed-tracker)", d.ID, d.Name)

@@ -143,6 +143,7 @@ func (s *Streamer) dropIfStillIdle(hash metainfo.Hash, e *entry) {
 		return
 	}
 	delete(s.active, hash)
+	s.forgetRelocatedLocked(hash)
 	e.dropTimer = nil
 	s.mu.Unlock()
 	log.Printf("streamer: dropping stream-only torrent %s (%s) — no viewers", e.t.Name(), hash.HexString()[:8])

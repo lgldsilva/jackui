@@ -117,6 +117,20 @@ describe('useDownloadActions', () => {
     return { result, state }
   }
 
+  it('never promotes a Drive seed row', () => {
+    const seed = dl({ id: 3, infoHash: 'c', status: 'completed', keepSeeding: true })
+    const done = dl({ id: 4, infoHash: 'e', status: 'completed' })
+    const { result, state } = setup({ items: [seed, done], selected: new Set([3, 4]) })
+    act(() => result.current.onPromote(seed))
+    expect(state.setPromoteTargets).not.toHaveBeenCalled()
+    act(() => result.current.onPromoteMany([seed, done]))
+    expect(state.setPromoteTargets).toHaveBeenLastCalledWith([done])
+    act(() => result.current.onPromoteSelected())
+    expect(state.setPromoteTargets).toHaveBeenLastCalledWith([done])
+    act(() => result.current.handleToggleSelectAll())
+    expect(state.setSelected).toHaveBeenLastCalledWith(new Set([4]))
+  })
+
   it('onDelete pausa, dropa stream e remove otimista', async () => {
     const { result, state } = setup()
     await act(async () => { await result.current.onDelete(1) })

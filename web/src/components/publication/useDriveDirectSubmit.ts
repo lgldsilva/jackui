@@ -20,6 +20,8 @@ export type DriveSubmitInput = {
   readonly files: StreamFile[] | null
   readonly selected: ReadonlySet<number>
   readonly dest: DestinationRef
+  // Ask every created publication to keep seeding from Drive.
+  readonly seed?: boolean
 }
 
 export type DriveSubmitOutcome = {
@@ -69,14 +71,14 @@ async function publishOne(req: Parameters<typeof publishDirect>[0]): Promise<Dir
 // one POST /publication/direct per selected file (capped at MAX_DIRECT_FILES).
 export function useDriveDirectSubmit() {
   const { t } = useTranslation()
-  return useCallback(async ({ result, files, selected, dest }: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
+  return useCallback(async ({ result, files, selected, dest, seed = false }: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
     const destLabel = t('downloads.dest.driveOption', { name: dest.logicalId })
     const check = checkDirectSelection(files, selected)
     if (!check.ok) {
       return { created: 0, destLabel, error: t(`publication.direct.validation.${check.reason}`, { max: MAX_DIRECT_FILES }) }
     }
     const source = await resolveSource(result)
-    const results = await mapLimit(buildDirectRequests(source, check.indices, dest), CONCURRENCY, publishOne)
+    const results = await mapLimit(buildDirectRequests(source, check.indices, dest, seed), CONCURRENCY, publishOne)
     const summary = summariseDirectResults(results)
     return { created: summary.created, destLabel, error: summary.failed > 0 ? failureText(t, summary) : null }
   }, [t])

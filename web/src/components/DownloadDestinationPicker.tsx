@@ -4,11 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { DownloadDestination, downloadDestinations, downloadDestBrowse } from '../api/client'
 import type { DestinationRef } from '../lib/publication'
 import { driveOptionValue, parseDriveOptionValue } from '../lib/driveDirect'
+import { isSeedableDestination } from '../lib/drivePublications'
 import { useDriveDestinations } from './publication/useDriveDestinations'
 
 // drive is set when the user picked a Google Drive destination instead of a
 // homelab folder (destBase/destSubdir are then empty).
-export type Picked = { destBase: string; destSubdir: string; drive: DestinationRef | null }
+// seed asks the Drive publications to keep seeding from Drive (seedable destinations only).
+export type Picked = { destBase: string; destSubdir: string; drive: DestinationRef | null; seed: boolean }
 
 // DownloadDestinationPicker lets the user choose WHERE a download lands: a
 // writable destination (mount / promote dir) plus an optional subfolder browsed
@@ -27,6 +29,9 @@ export default function DownloadDestinationPicker({ onChange }: { readonly onCha
   const drives = useDriveDestinations()
   const drive = parseDriveOptionValue(base)
   const localBase = drive ? '' : base
+  const [seedChecked, setSeedChecked] = useState(false)
+  const seedable = isSeedableDestination(drives, drive)
+  const seed = seedable && seedChecked
 
   useEffect(() => {
     downloadDestinations().then(setDests).catch(() => {})
@@ -50,9 +55,9 @@ export default function DownloadDestinationPicker({ onChange }: { readonly onCha
     finalSub = path ? `${path}/${trimmed}` : trimmed
   }
   useEffect(() => {
-    onChange({ destBase: localBase, destSubdir: localBase ? finalSub : '', drive: parseDriveOptionValue(base) })
+    onChange({ destBase: localBase, destSubdir: localBase ? finalSub : '', drive: parseDriveOptionValue(base), seed })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, finalSub])
+  }, [base, finalSub, seed])
 
   const crumbs = path ? path.split('/') : []
 
@@ -64,7 +69,7 @@ export default function DownloadDestinationPicker({ onChange }: { readonly onCha
       <select
         id="dl-dest-base"
         value={base}
-        onChange={(e) => { setBase(e.target.value); setPath(''); setNewFolder('') }}
+        onChange={(e) => { setBase(e.target.value); setPath(''); setNewFolder(''); setSeedChecked(false) }}
         className="input-field"
       >
         <optgroup label={t('downloads.dest.homelabGroup')}>
@@ -86,6 +91,12 @@ export default function DownloadDestinationPicker({ onChange }: { readonly onCha
 
       {drive && (
         <p className="text-[11px] text-text-muted mt-1.5">{t('downloads.dest.driveHint', { account: drive.accountId })}</p>
+      )}
+      {seedable && (
+        <label className="flex items-center gap-2 text-xs text-text-primary mt-1.5 cursor-pointer">
+          <input type="checkbox" checked={seedChecked} onChange={(e) => setSeedChecked(e.target.checked)} className="accent-cyan-500" />
+          {t('downloads.dest.driveSeed')}
+        </label>
       )}
 
       {localBase && (

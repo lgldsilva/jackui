@@ -17,8 +17,8 @@ import (
 // authentication: these routes decide who may publish where.
 //
 //	GET    /publication/drive/destinations
-//	POST   /publication/drive/destinations                    {accountId, logicalId, folderId, driveId, enabled}
-//	PATCH  /publication/drive/destinations/:account/:logical  {enabled}
+//	POST   /publication/drive/destinations                    {accountId, logicalId, folderId, driveId, enabled, seedPath}
+//	PATCH  /publication/drive/destinations/:account/:logical  {enabled?, seedPath?}
 //	DELETE /publication/drive/destinations/:account/:logical
 //	GET    /publication/drive/grants
 //	POST   /publication/drive/grants                          {userId, accountId, logicalId}
@@ -74,16 +74,27 @@ func publicationDestinationCreate(reg *publicationdrive.Registry) gin.HandlerFun
 	}
 }
 
+// publicationDestinationEnable changes a destination's enabled flag and/or
+// its seed path (where its folder is mounted on the primary; "" clears it).
 func publicationDestinationEnable(reg *publicationdrive.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			Enabled *bool `json:"enabled"`
+			Enabled  *bool   `json:"enabled"`
+			SeedPath *string `json:"seedPath"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
+		if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.SeedPath == nil) {
 			respondRegistry(c, publicationdrive.ErrRegistryInvalid, 0)
 			return
 		}
-		respondRegistry(c, reg.SetDestinationEnabled(c.Request.Context(), c.Param("account"), c.Param("logical"), *req.Enabled), http.StatusNoContent)
+		ctx, account, logical := c.Request.Context(), c.Param("account"), c.Param("logical")
+		var err error
+		if req.SeedPath != nil {
+			err = reg.SetDestinationSeedPath(ctx, account, logical, *req.SeedPath)
+		}
+		if err == nil && req.Enabled != nil {
+			err = reg.SetDestinationEnabled(ctx, account, logical, *req.Enabled)
+		}
+		respondRegistry(c, err, http.StatusNoContent)
 	}
 }
 

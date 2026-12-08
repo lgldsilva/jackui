@@ -154,7 +154,7 @@ func (s *Streamer) addMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torr
 	if ds != nil {
 		spec.Storage = s.downloadStorage(*ds)
 	}
-	t, err := s.addSpec(spec)
+	t, _, err := s.addSpec(spec)
 	if err != nil {
 		return nil, fmt.Errorf("add magnet: %w", err)
 	}
@@ -170,12 +170,13 @@ var errZeroInfoHash = errors.New("invalid torrent: zero info hash")
 // magnet:?xt=urn:btih:000…0, which the bare-magnet auto-add of the playlist/HLS
 // routes builds straight from the URL. gin.Recovery() turned the panic into a
 // 500 with an empty body; as an error the callers answer their normal 404.
-func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (*torrent.Torrent, error) {
+// isNew is false when the client already held the torrent: the spec's storage
+// was then ignored and the existing handle came back.
+func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew bool, err error) {
 	if spec.InfoHash.IsZero() && !spec.InfoHashV2.Ok {
-		return nil, errZeroInfoHash
+		return nil, false, errZeroInfoHash
 	}
-	t, _, err := s.client.AddTorrentSpec(spec)
-	return t, err
+	return s.client.AddTorrentSpec(spec)
 }
 
 // addCachedMetainfo adds a torrent from its cached .torrent file. When the
@@ -185,6 +186,7 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (*torrent.Torrent, error) 
 // Falls back to the default storage otherwise.
 func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Hash, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
 	spec := torrent.TorrentSpecFromMetaInfo(cached)
+	relocated := false
 	switch {
 	case ds != nil:
 		spec.Storage = s.downloadStorage(*ds)
@@ -192,13 +194,19 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 		if info, err := cached.UnmarshalInfo(); err == nil {
 			if st := s.relocatedStorage(&info, hash); st != nil {
 				spec.Storage = st
+				relocated = true
 				log.Printf("streamer: seeding %s from relocated storage (file outside cache)", hash.HexString()[:8])
 			}
 		}
 	}
-	t, err := s.addSpec(spec)
+	t, isNew, err := s.addSpec(spec)
 	if err != nil {
 		return nil, fmt.Errorf("add cached metainfo: %w", err)
+	}
+	if isNew {
+		// An existing handle (a stream, a metainfo resolve) keeps the storage
+		// it was opened with: only a new one says where it reads from.
+		s.markRelocated(hash, t, relocated)
 	}
 	return t, nil
 }
@@ -305,7 +313,8 @@ func (s *Streamer) addFromTorrentResponse(resp *http.Response, ds *DownloadStora
 	if ds != nil {
 		spec.Storage = s.downloadStorage(*ds)
 	}
-	return s.addSpec(spec)
+	t, _, err := s.addSpec(spec)
+	return t, err
 }
 
 // addFromTorrentURL handles a HTTP(S) URL that may either:

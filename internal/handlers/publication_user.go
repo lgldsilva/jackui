@@ -31,6 +31,9 @@ type PublicationUserDeps struct {
 	Destinations interface {
 		GrantedTo(ctx context.Context, userID int64) ([]publicationdrive.UserDestination, error)
 	}
+	// Seeds turns seeding from Drive on and off (nil: the seed routes are
+	// not mounted and POST /direct ignores "seed").
+	Seeds PublicationSeeds
 	// UserOf returns the authenticated caller (auth.UserIDFromCtx).
 	UserOf func(*gin.Context) (int64, bool)
 }
@@ -49,6 +52,8 @@ type PublicationProgress interface {
 //	POST   /publication/intents        {downloadId, accountId, logicalId}
 //	POST   /publication/direct         {magnet, infoHash, fileIndex, accountId, logicalId}
 //	DELETE /publication/intents/:id    cancel while staged or publishing
+//	POST   /publication/intents/:id/seed   keep seeding from Drive (direct only)
+//	DELETE /publication/intents/:id/seed   stop seeding from Drive
 func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	p := g.Group("/publication", publicationCaller(deps.UserOf))
 	view := func(in publicationintent.Intent) publicationView { return viewOf(in, deps.Progress) }
@@ -90,6 +95,9 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		c.JSON(http.StatusCreated, view(in))
 	})
 	p.POST("/direct", func(c *gin.Context) { publishDirect(c, deps, view) })
+	if deps.Seeds != nil {
+		registerPublicationSeed(p, deps.Seeds, view)
+	}
 	p.DELETE("/intents/:id", func(c *gin.Context) {
 		in, err := deps.Intents.Cancel(c.Request.Context(), c.GetInt64(publicationUserKey), c.Param("id"))
 		switch {
@@ -112,6 +120,8 @@ func publishDirect(c *gin.Context, deps PublicationUserDeps, view func(publicati
 		FileIndex int    `json:"fileIndex"`
 		AccountID string `json:"accountId"`
 		LogicalID string `json:"logicalId"`
+		// Seed asks to keep seeding from Drive once published (optional).
+		Seed bool `json:"seed"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid publication request")
@@ -122,6 +132,9 @@ func publishDirect(c *gin.Context, deps PublicationUserDeps, view func(publicati
 	if err != nil {
 		respondPublication(c, err)
 		return
+	}
+	if req.Seed && deps.Seeds != nil {
+		in = requestSeedAfterPublish(c, deps.Seeds, in)
 	}
 	c.JSON(http.StatusCreated, view(in))
 }
@@ -158,12 +171,19 @@ type publicationView struct {
 	// (from a completed download); the path itself stays private.
 	SourceMode    string `json:"sourceMode"`
 	ProgressBytes *int64 `json:"progressBytes,omitempty"`
+	// SeedRequested: the owner asked to keep seeding from Drive; Seeding:
+	// the primary links a seeding download to it; SeedError: why it cannot
+	// yet (retried every minute).
+	SeedRequested bool   `json:"seedRequested"`
+	Seeding       bool   `json:"seeding"`
+	SeedError     string `json:"seedError,omitempty"`
 }
 
 func viewOf(in publicationintent.Intent, progress PublicationProgress) publicationView {
 	v := publicationView{ID: in.ID, State: string(in.State), AccountID: in.TargetAccountID, LogicalID: in.DestinationID,
 		AssetID: in.AssetID, ContentSize: in.ContentSize, Failure: in.Failure, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-		Name: in.DisplayName, SourceMode: "local_seed"}
+		Name: in.DisplayName, SourceMode: "local_seed",
+		SeedRequested: in.SeedRequested, Seeding: in.SeedDownloadID != nil, SeedError: in.SeedError}
 	if publicationrequest.IsSwarmSource(in.SourcePath) {
 		v.SourceMode = "swarm"
 	}

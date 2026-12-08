@@ -138,8 +138,9 @@ func (s *Streamer) persistMetainfo(t *torrent.Torrent) {
 // still refuses, though, when a viewer lease or a background download holds
 // the torrent; in that case it returns the refusal error so the handler can
 // answer 409 instead of faking success. ErrTorrentNotActive = idempotent
-// (already gone).
+// (already gone). It also lifts a PinSeed, so the stop sticks.
 func (s *Streamer) DropSeed(hash metainfo.Hash) error {
+	s.UnpinSeed(hash)
 	if s.seeds != nil {
 		// Explicit user action: the persisted record must go even if the caller
 		// disconnects (a dropped delete resurrects the seed on the next boot).

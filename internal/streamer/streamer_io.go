@@ -213,6 +213,7 @@ func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 		return errRecentlyRead
 	}
 	delete(s.active, hash)
+	s.forgetRelocatedLocked(hash)
 	s.mu.Unlock()
 	e.t.Drop()
 	s.purgeVerifiedFiles(hash)

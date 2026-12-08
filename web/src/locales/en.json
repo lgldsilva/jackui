@@ -503,7 +503,8 @@
       "homelabGroup": "Homelab disk",
       "driveGroup": "Google Drive",
       "driveOption": "Google Drive · {{name}}",
-      "driveHint": "The server downloads the selected files from the swarm and uploads them straight to Google Drive ({{account}}), without keeping a local copy. One upload per file."
+      "driveHint": "The server downloads the selected files from the swarm and uploads them straight to Google Drive ({{account}}), without keeping a local copy. One upload per file.",
+      "driveSeed": "Keep seeding from Drive"
     },
     "whole_torrent_queued": "Whole torrent queued — {{count}} files, {{size}}",
     "whole_torrent_badge": "Whole torrent",
@@ -2074,8 +2075,7 @@
     "experimental": "Experimental: the file is uploaded to Drive from the torrent's verified pieces.",
     "destination": "Destination",
     "publish": "Publish",
-    "queued": "Publication queued. Follow its status in the publications list.",
-    "panelTitle": "Drive publications",
+    "queued": "Publication queued. Follow its status in the downloads list.",
     "state": {
       "ok": "Published",
       "error": "Failed",
@@ -2111,6 +2111,25 @@
       },
       "allFailed": "Could not send to Google Drive: {{reason}}.",
       "partialFailed": "{{failed}} of {{total}} files could not be sent to Google Drive: {{reason}}."
+    },
+    "card": {
+      "driveTag": "Google Drive",
+      "driveSeedTag": "Google Drive seed",
+      "more_one": "+{{count}} more Drive publication",
+      "more_other": "+{{count}} more Drive publications"
+    },
+    "seed": {
+      "seeding": "Seeding from Drive",
+      "waiting": "Waiting to seed",
+      "start": "Seed from Drive",
+      "startTitle": "Keep seeding this file by reading it back from Google Drive",
+      "stop": "Stop seeding",
+      "failed": "Could not seed from Drive: {{reason}}",
+      "errors": {
+        "notFound": "Publication not found.",
+        "notSeedable": "This Drive destination cannot seed.",
+        "generic": "Could not change seeding right now. Try again."
+      }
     }
   }
 }

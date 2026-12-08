@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { DownloadEntry, TorrentInfo } from '../../api/client'
 import { applyDownloadSort } from '../../lib/downloadSort'
 import { countTorrents, completedViewCounts } from '../../lib/downloadGroups'
+import { withoutDriveSeeds } from '../../lib/drivePublications'
 import type { CompletedFilterKey } from './CompletedFilterChips'
 import type { Tab, TabDownloads, TabTorrents } from './tabs'
 
@@ -18,8 +19,13 @@ export function useDownloadsView(params: {
   readonly maxActive: number
   readonly activeTab: Tab
   readonly completedFilter: CompletedFilterKey
+  // The admin's id in the all-users view: other users' Drive seed rows stay
+  // listed there. Undefined hides every Drive seed row.
+  readonly allUsersViewerId?: number
 }) {
-  const { items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter } = params
+  const { items: allItems, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId } = params
+  // The caller's rows that only seed a Drive publication are shown by its Google Drive card.
+  const items = useMemo(() => withoutDriveSeeds(allItems, allUsersViewerId), [allItems, allUsersViewerId])
   const { t } = useTranslation()
 
   // Hides the STREAMING card when ANY download row exists for the same
@@ -28,7 +34,9 @@ export function useDownloadsView(params: {
   // download card (both saying 4GB/4GB) — an obvious duplicate. Now the download
   // row is the canonical source and the streaming card only shows for torrents that were NOT
   // enqueued as a background download (pure stream).
-  const bgHashes = new Set(items.map(d => d.infoHash))
+  // Every row counts here, Drive seed rows included: their live torrent must not
+  // come back as a streaming card.
+  const bgHashes = new Set(allItems.map(d => d.infoHash))
   const displayTorrents = torrents.filter(t => !bgHashes.has(t.infoHash))
 
   // Torrent status helpers

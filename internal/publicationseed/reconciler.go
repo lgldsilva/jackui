@@ -1,0 +1,250 @@
+// Package publicationseed keeps seeding, on the PRIMARY node, the torrents of
+// direct Drive publications whose owner asked for it: the published copy is
+// read back from the destination's Drive folder, mounted on the primary at
+// the destination's seed_path, through a completed keep_seeding downloads row
+// (the streamer's relocated seed storage verifies and seeds it in place).
+// v1 seeds single-file torrents only (the relocated storage needs file 0).
+package publicationseed
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/anacrolix/torrent/metainfo"
+
+	"github.com/lgldsilva/jackui/internal/boundedfs"
+	"github.com/lgldsilva/jackui/internal/downloads"
+)
+
+const (
+	// DefaultInterval is the reconcile period.
+	DefaultInterval = time.Minute
+	// activateTimeout bounds a metadata resolve or a torrent activation.
+	activateTimeout = 90 * time.Second
+	// resolveBackoff spaces the metadata resolves of a torrent that failed.
+	resolveBackoff = 10 * time.Minute
+)
+
+// Candidate is a verified direct publication asked to seed, not linked yet,
+// whose destination is enabled and has a seed_path.
+type Candidate struct {
+	IntentID    string
+	OwnerID     int64
+	SourcePath  string
+	DisplayName string
+	ContentSize int64
+	SeedPath    string
+	SeedError   string
+}
+
+// Link is an intent linked to the downloads row it seeds through.
+type Link struct {
+	IntentID   string
+	OwnerID    int64
+	SourcePath string
+	Requested  bool
+	DownloadID int64
+	SeedError  string
+}
+
+// Intents is the reconciler's view of publication_intents.
+type Intents interface {
+	Pending(ctx context.Context) ([]Candidate, error)
+	Linked(ctx context.Context) ([]Link, error)
+	// SetError records why a requested intent is not seeding ("" = healthy).
+	SetError(ctx context.Context, intentID, reason string) error
+	// Link records downloadID unless the request was withdrawn meanwhile
+	// (false).
+	Link(ctx context.Context, intentID string, downloadID int64) (bool, error)
+	// Unlink clears the link of a withdrawn request.
+	Unlink(ctx context.Context, intentID string, downloadID int64) error
+	// Forget clears the link AND the request (the user removed or stopped
+	// the seed's row) and records why.
+	Forget(ctx context.Context, intentID string, downloadID int64, reason string) error
+	// MarkUnseedable sets reason on unlinked requests whose destination is
+	// no longer enabled with a seed_path.
+	MarkUnseedable(ctx context.Context, reason string) error
+	// OrphanSeeds lists the keep_seeding rows no intent links (past a grace
+	// period covering a row being created and linked).
+	OrphanSeeds(ctx context.Context) ([]downloads.Download, error)
+	// SeedRoots lists every destination seed_path (disabled ones too: their
+	// linked seeds still read the mount).
+	SeedRoots(ctx context.Context) ([]string, error)
+}
+
+// RootSetter receives the seed roots whose stats must be bounded
+// (boundedfs.DriveMounts).
+type RootSetter interface{ SetRoots(roots []string) }
+
+// Downloads is the subset of downloads.Store the reconciler uses.
+type Downloads interface {
+	CreateSeedingFromFile(ctx context.Context, d downloads.Download) (*downloads.Download, error)
+	Get(ctx context.Context, userID, id int) (*downloads.Download, error)
+	DeleteScoped(ctx context.Context, userID, id int, isAdmin bool) (*downloads.Download, error)
+	OtherCompletedRow(ctx context.Context, infoHash string, exceptID int) (bool, error)
+}
+
+// Seeder is the subset of streamer.Streamer the reconciler uses.
+type Seeder interface {
+	PinSeed(metainfo.Hash)
+	UnpinSeed(metainfo.Hash)
+	Drop(metainfo.Hash)
+	DropSeed(metainfo.Hash) error
+	EnsureActive(ctx context.Context, magnet string) (metainfo.Hash, error)
+	ResolveMetainfo(ctx context.Context, magnet string) (metainfo.Hash, error)
+	CachedFileCount(metainfo.Hash) (int, bool)
+	IsRelocated(metainfo.Hash) bool
+	MatchesSeedTrackerCached(metainfo.Hash) bool
+}
+
+// Locker makes one reconciler act at a time across nodes (two primaries
+// overlap during a start-first rollout).
+type Locker interface {
+	// TryLock takes the lock without waiting; release is set when ok.
+	TryLock(ctx context.Context) (release func(), ok bool, err error)
+}
+
+// Reconciler links seed requests to seeding downloads rows, keeps them
+// active and undoes them.
+type Reconciler struct {
+	Intents   Intents
+	Downloads Downloads
+	Seeder    Seeder
+	// Lock, when set, must be held for a tick to run.
+	Lock Locker
+	// Roots, when set, gets the seed roots every tick.
+	Roots RootSetter
+	// Interval defaults to DefaultInterval; StatTimeout to
+	// boundedfs.DefaultTimeout.
+	Interval    time.Duration
+	StatTimeout time.Duration
+
+	once       sync.Once
+	fs         *boundedfs.FS
+	now        func() time.Time
+	wg         sync.WaitGroup
+	mu         sync.Mutex
+	activating map[metainfo.Hash]bool
+	resolving  map[metainfo.Hash]bool
+	retryAt    map[metainfo.Hash]time.Time
+}
+
+func (r *Reconciler) init() {
+	r.once.Do(func() {
+		r.fs = boundedfs.New(r.StatTimeout)
+		if r.now == nil {
+			r.now = time.Now
+		}
+		r.activating = map[metainfo.Hash]bool{}
+		r.resolving = map[metainfo.Hash]bool{}
+		r.retryAt = map[metainfo.Hash]time.Time{}
+	})
+}
+
+// Run reconciles once at start and then every Interval until ctx ends; it
+// waits for the background work it started before returning.
+func (r *Reconciler) Run(ctx context.Context) {
+	defer r.wg.Wait()
+	interval := r.Interval
+	if interval <= 0 {
+		interval = DefaultInterval
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		r.Tick(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Tick runs one pass under the lock: the existing links (withdrawn
+// requests, removed seeds, health), the orphan rows, then the pending
+// requests. Metadata resolves and activations it starts run in the
+// background (local to this node's streamer) and outlive the lock.
+func (r *Reconciler) Tick(ctx context.Context) {
+	r.init()
+	r.publishRoots(ctx)
+	if r.Lock != nil {
+		release, ok, err := r.Lock.TryLock(ctx)
+		if err != nil {
+			slog.Error("publicationseed: take the reconcile lock", "err", err)
+			return
+		}
+		if !ok {
+			slog.Debug("publicationseed: another node is reconciling")
+			return
+		}
+		defer release()
+	}
+	r.tick(ctx)
+}
+
+// publishRoots refreshes the paths whose stats are bounded on this node
+// (the streamer reads the mounts whether or not this node holds the lock).
+func (r *Reconciler) publishRoots(ctx context.Context) {
+	if r.Roots == nil {
+		return
+	}
+	roots, err := r.Intents.SeedRoots(ctx)
+	if err != nil {
+		slog.Error("publicationseed: list seed roots", "err", err)
+		return
+	}
+	r.Roots.SetRoots(roots)
+}
+
+func (r *Reconciler) tick(ctx context.Context) {
+	if err := r.Intents.MarkUnseedable(ctx, errNotSeedable.Error()); err != nil {
+		slog.Error("publicationseed: mark unseedable requests", "err", err)
+	}
+	if links, err := r.Intents.Linked(ctx); err != nil {
+		slog.Error("publicationseed: list linked seeds", "err", err)
+	} else {
+		r.reconcileLinks(ctx, links)
+	}
+	pending, err := r.Intents.Pending(ctx)
+	if err != nil {
+		slog.Error("publicationseed: list pending seeds", "err", err)
+		return
+	}
+	mounts := map[string]error{}
+	for _, c := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := r.seed(ctx, c, mounts); err != nil {
+			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
+		}
+	}
+}
+
+// mountAlive stats a destination's seed_path once per tick, bounded.
+func (r *Reconciler) mountAlive(seedPath string, mounts map[string]error) error {
+	if err, seen := mounts[seedPath]; seen {
+		return err
+	}
+	st, err := r.fs.Stat(seedPath)
+	if err != nil || !st.IsDir() {
+		err = errMountUnavailable
+	}
+	mounts[seedPath] = err
+	return err
+}
+
+func bareMagnet(h metainfo.Hash) string { return "magnet:?xt=urn:btih:" + h.HexString() }
+
+// setError records reason for an intent when it changed.
+func (r *Reconciler) setError(ctx context.Context, intentID, current, reason string) {
+	if current == reason {
+		return
+	}
+	if err := r.Intents.SetError(ctx, intentID, reason); err != nil {
+		slog.Error("publicationseed: record seed error", "intent", intentID, "err", err)
+	}
+}

@@ -108,8 +108,13 @@ func (w *Worker) hashTrackedLocked(hash metainfo.Hash) bool {
 	return false
 }
 
-// dropTorrent drops a torrent via the injected seam (nil-safe).
+// dropTorrent drops a torrent via the injected seam (nil-safe). A torrent the
+// streamer pins as a kept seed (PinSeed: a Drive copy) is spared, like a
+// seed-tracker torrent; only an explicit DropSeed stops it.
 func (w *Worker) dropTorrent(h metainfo.Hash) {
+	if w.streamer != nil && w.streamer.IsSeedPinned(h) {
+		return
+	}
 	if w.drop != nil {
 		w.drop(h)
 	}

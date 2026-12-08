@@ -85,3 +85,14 @@ describe('Publish to Drive', () => {
     }
   })
 })
+
+describe('Drive seed download rows', () => {
+  it('are tagged and never offer Promote', async () => {
+    render(<PublicationProvider>
+      <DownloadCard d={entry({ userId: 9, keepSeeding: true })} busy={false} onPause={vi.fn()} onResume={vi.fn()} onDelete={vi.fn()} onPromote={vi.fn()} />
+    </PublicationProvider>)
+    expect(screen.getByText(i18n.t('publication.card.driveSeedTag'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: new RegExp(i18n.t('downloads.page.promote')) })).toBeNull()
+    await waitFor(() => expect(pubApi.listPublicationDestinations).toHaveBeenCalled())
+  })
+})

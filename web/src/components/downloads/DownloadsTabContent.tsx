@@ -4,6 +4,9 @@ import { ActiveTab } from './ActiveTab'
 import { SeedingTab } from './SeedingTab'
 import { NetworkTab } from './NetworkTab'
 import type { Tab, TabDownloads, TabTorrents } from './tabs'
+import { DrivePublicationList } from '../publication/DrivePublicationList'
+import type { DriveTabPublications } from '../publication/useDrivePublications'
+import { publicationsForTab } from '../../lib/drivePublications'
 
 // DownloadsTabContent — the body under the tab bar: the completed-view filter
 // chips, the active/seeding lists for a status tab, or the network panel. Pure
@@ -52,6 +55,7 @@ export function DownloadsTabContent(props: {
   readonly totalDown: number
   readonly totalUp: number
   readonly totalPeers: number
+  readonly drive: DriveTabPublications
 }) {
   const {
     activeTab, torrentsLoaded, hasCompletedForTab, completedFilter, setCompletedFilter,
@@ -61,7 +65,7 @@ export function DownloadsTabContent(props: {
     onPause, onResume, onDelete, onPlay, onInspect, openLocalFor,
     onPromote, onStopSeed, onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany, onSetPriority,
     limitDownKB, limitUpKB, setLimitDownKB, setLimitUpKB, limitsSaving, limitsMsg, onSaveLimits,
-    totalDown, totalUp, totalPeers,
+    totalDown, totalUp, totalPeers, drive,
   } = props
   return (
     <div className="min-h-[300px]">
@@ -101,6 +105,8 @@ export function DownloadsTabContent(props: {
             openLocalFor={openLocalFor}
             />
           )}
+          {/* Drive publications for this tab, tagged "Google Drive". */}
+          <DrivePublicationList activeTab={activeTab} downloads={tabDownloads.all} drive={drive} />
           {/* Background downloads for this tab */}
           <SeedingTab
             torrents={[]}
@@ -131,6 +137,7 @@ export function DownloadsTabContent(props: {
             onInspect={onInspect}
             openLocalFor={openLocalFor}
             loading={loading}
+            extraItems={publicationsForTab(drive.items, activeTab).length}
           />
         </>
       )}
