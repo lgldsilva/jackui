@@ -2,6 +2,7 @@ package publicationbridge
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -45,7 +46,7 @@ func TestSwarmStagerReadsWithPrivatePeersBlocked(t *testing.T) {
 	sw.StallTimeout = 30 * time.Second
 	s := fx.stager(t, func(c *Config) {
 		c.Swarm = &sw
-		c.TrackerAllowed = func(tr string) bool { return !strings.Contains(tr, "lan.example") }
+		c.TrackerAllowed = func(_ context.Context, tr string) bool { return !strings.Contains(tr, "lan.example") }
 	})
 	pass, err := publicationintent.ObservePass(withTimeout(t), s, fx.request(1), nil)
 	if err != nil {
@@ -77,9 +78,9 @@ func TestSwarmForMergesTheMetainfoTrackers(t *testing.T) {
 	sw.Trackers = []string{"http://b.example/announce", "udp://own.example:2/announce"}
 	s := fx.stager(t, func(c *Config) {
 		c.Swarm = &sw
-		c.TrackerAllowed = func(tr string) bool { return !strings.Contains(tr, "lan.example") }
+		c.TrackerAllowed = func(_ context.Context, tr string) bool { return !strings.Contains(tr, "lan.example") }
 	})
-	got := s.swarmFor(doc.Bytes())
+	got := s.swarmFor(context.Background(), doc.Bytes())
 	want := []string{"http://b.example/announce", "udp://own.example:2/announce", "udp://a.example:1/announce", "https://c.example/announce"}
 	if !slices.Equal(got.Trackers, want) {
 		t.Fatalf("trackers %v, want %v", got.Trackers, want)
@@ -87,7 +88,7 @@ func TestSwarmForMergesTheMetainfoTrackers(t *testing.T) {
 	if !got.BlockPrivatePeers || got == s.cfg.Swarm {
 		t.Fatalf("swarmFor must return a copy of the stager's config: %+v", got)
 	}
-	if loop := fx.stager(t, nil); loop.swarmFor(doc.Bytes()) != nil {
+	if loop := fx.stager(t, nil); loop.swarmFor(context.Background(), doc.Bytes()) != nil {
 		t.Fatal("loopback mode got a swarm config")
 	}
 }
@@ -106,7 +107,7 @@ func TestSwarmForDropsPrivateTrackersByDefault(t *testing.T) {
 	}
 	sw := publicationstream.DefaultSwarmConfig()
 	s := fx.stager(t, func(c *Config) { c.Swarm = &sw })
-	if got := s.swarmFor(doc.Bytes()).Trackers; !slices.Equal(got, []string{"http://93.184.216.34/announce"}) {
+	if got := s.swarmFor(context.Background(), doc.Bytes()).Trackers; !slices.Equal(got, []string{"http://93.184.216.34/announce"}) {
 		t.Fatalf("trackers %v, want only the public one", got)
 	}
 }

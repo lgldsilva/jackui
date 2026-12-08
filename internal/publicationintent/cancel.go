@@ -25,17 +25,17 @@ func (s *Store) Cancel(ctx context.Context, owner int64, id string) (Intent, err
 	return Intent{}, s.whyNotOwned(ctx, owner, id)
 }
 
-// Restage stages the owner's failed intent again (a cancelled one, or one
-// that failed before the provider reported a remote identity), so asking
-// to publish it once more runs it. ErrNotFound when the owner has no such
-// intent, ErrConflict when it is not failed or already has a remote.
+// Restage stages the owner's cancelled intent again (never one that failed
+// for another reason, nor one with a remote identity), so asking to publish
+// it once more runs it. ErrNotFound when the owner has no such intent,
+// ErrConflict otherwise.
 func (s *Store) Restage(ctx context.Context, owner int64, id string) (Intent, error) {
 	if !s.valid() || ctx == nil || owner <= 0 || id == "" {
 		return Intent{}, ErrInvalid
 	}
-	out, err := scanIntent(s.db.QueryRowContext(ctx, qRestageIntent, id, owner))
+	out, err := scanIntent(s.db.QueryRowContext(ctx, qRestageIntent, id, owner, CancelledFailure))
 	if !errors.Is(err, ErrNotFound) {
-		return out, err
+		return out, NodeFenced(err)
 	}
 	return Intent{}, s.whyNotOwned(ctx, owner, id)
 }

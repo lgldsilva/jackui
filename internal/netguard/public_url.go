@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"sync"
 	"time"
 )
 
@@ -43,4 +44,34 @@ func PublicURLHost(ctx context.Context, r HostResolver, raw string) bool {
 		}
 	}
 	return true
+}
+
+// MaxCheckedURLs caps how many URLs PublicURLs checks: a torrent may list
+// hundreds of trackers, and each check can take a DNS lookup.
+const MaxCheckedURLs = 32
+
+// PublicURLs returns, in order, the first MaxCheckedURLs of urls that allowed
+// accepts (nil: PublicURLHost), checking them concurrently so a slow
+// nameserver costs one lookup timeout, not one per URL. ctx cancels the
+// checks.
+func PublicURLs(ctx context.Context, urls []string, allowed func(context.Context, string) bool) []string {
+	if allowed == nil {
+		allowed = func(ctx context.Context, u string) bool { return PublicURLHost(ctx, nil, u) }
+	}
+	if len(urls) > MaxCheckedURLs {
+		urls = urls[:MaxCheckedURLs]
+	}
+	ok := make([]bool, len(urls))
+	var wg sync.WaitGroup
+	for i, u := range urls {
+		wg.Go(func() { ok[i] = allowed(ctx, u) })
+	}
+	wg.Wait()
+	out := make([]string, 0, len(urls))
+	for i, u := range urls {
+		if ok[i] {
+			out = append(out, u)
+		}
+	}
+	return out
 }

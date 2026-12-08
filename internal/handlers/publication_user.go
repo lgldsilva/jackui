@@ -190,7 +190,7 @@ func respondPublication(c *gin.Context, err error) {
 	case errors.Is(err, publicationrequest.ErrNotAllowed):
 		httpshared.RespondErrorMessage(c, http.StatusForbidden, "not allowed to publish to this destination")
 	case errors.Is(err, publicationrequest.ErrFinal):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "this publication failed after reaching Drive and cannot be retried")
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "this publication failed and cannot be retried")
 	case errors.Is(err, publicationrequest.ErrPrivate):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "private torrents cannot be sent to Drive from this node")
 	case errors.Is(err, publicationrequest.ErrUnavailable):

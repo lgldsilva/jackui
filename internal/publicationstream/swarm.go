@@ -128,6 +128,9 @@ func (s *Source) clientConfig() *torrent.ClientConfig {
 	if sw.BlockPrivatePeers {
 		cfg.IPBlocklist = newPeerBlocklist(s.peers)
 	}
+	// Trackers are checked again when contacted, not only when vetted.
+	cfg.TrackerDialContext = guardedTrackerDial
+	cfg.TrackerListenPacket = guardedListenPacket
 	if sw.UploadRateLimit > 0 {
 		cfg.NoUpload = false
 		cfg.UploadRateLimiter = rate.NewLimiter(rate.Limit(sw.UploadRateLimit), 0)

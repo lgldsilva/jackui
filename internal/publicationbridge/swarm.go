@@ -29,7 +29,7 @@ func cloneSwarm(c *publicationstream.SwarmConfig) *publicationstream.SwarmConfig
 // was already loaded by the admission, so a parse error cannot happen in
 // practice and would only drop the metainfo's trackers. nil in loopback
 // mode.
-func (s *Stager) swarmFor(doc []byte) *publicationstream.SwarmConfig {
+func (s *Stager) swarmFor(ctx context.Context, doc []byte) *publicationstream.SwarmConfig {
 	out := cloneSwarm(s.cfg.Swarm)
 	if out == nil {
 		return nil
@@ -38,14 +38,12 @@ func (s *Stager) swarmFor(doc []byte) *publicationstream.SwarmConfig {
 	if err != nil {
 		return out
 	}
-	allowed := s.cfg.TrackerAllowed
-	if allowed == nil {
-		allowed = func(tr string) bool { return netguard.PublicURLHost(context.Background(), nil, tr) }
-	}
+	var candidates []string
 	for _, tr := range mi.UpvertedAnnounceList().DistinctValues() {
-		if publicationstream.ValidTracker(tr) == nil && !slices.Contains(out.Trackers, tr) && allowed(tr) {
-			out.Trackers = append(out.Trackers, tr)
+		if publicationstream.ValidTracker(tr) == nil && !slices.Contains(out.Trackers, tr) {
+			candidates = append(candidates, tr)
 		}
 	}
+	out.Trackers = append(out.Trackers, netguard.PublicURLs(ctx, candidates, s.cfg.TrackerAllowed)...)
 	return out
 }

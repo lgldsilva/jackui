@@ -121,7 +121,7 @@ type Config struct {
 	Swarm *publicationstream.SwarmConfig
 	// TrackerAllowed vets each metainfo tracker before a swarm Source may
 	// announce to it (nil: netguard.PublicURLHost — never a private address).
-	TrackerAllowed func(tracker string) bool
+	TrackerAllowed func(ctx context.Context, tracker string) bool
 }
 
 // Stager is a publicationintent.ProvenStager. Safe for concurrent use.

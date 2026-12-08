@@ -49,8 +49,9 @@ var (
 	// ErrPrivate: a private torrent's trackers carry the account's passkey,
 	// which this node must not announce from its address.
 	ErrPrivate = errors.New("publicationrequest: private torrents are not published from this node")
-	// ErrFinal: the publication failed after the provider created the
-	// object; it is not run again.
+	// ErrFinal: the publication failed for a reason other than a
+	// cancellation (or after the provider created the object); it is not run
+	// again.
 	ErrFinal = errors.New("publicationrequest: this publication failed and cannot be retried")
 )
 
@@ -150,8 +151,8 @@ func (s *Service) completedDownload(ctx context.Context, userID int64, downloadI
 }
 
 // existingIntent resolves a Create conflict: the user's own intent with that
-// id is returned (staged again when it had failed before reaching the
-// provider); anything else is a duplicate publication.
+// id is returned (staged again when the user had cancelled it); anything
+// else is a duplicate publication.
 func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (publicationintent.Intent, error) {
 	existing, gerr := s.cfg.Intents.Get(ctx, id)
 	if gerr == nil && existing.OwnerID == userID {
@@ -160,10 +161,14 @@ func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (
 		}
 		// Asked again after a cancellation or an early failure: run it again.
 		again, err := s.cfg.Intents.Restage(ctx, userID, id)
-		if errors.Is(err, publicationintent.ErrConflict) {
-			return publicationintent.Intent{}, ErrFinal
+		if !errors.Is(err, publicationintent.ErrConflict) {
+			return again, err
 		}
-		return again, err
+		// A concurrent request may have restaged it first.
+		if now, gerr := s.cfg.Intents.Get(ctx, id); gerr == nil && now.State != publicationintent.Failed {
+			return now, nil
+		}
+		return publicationintent.Intent{}, ErrFinal
 	}
 	if gerr != nil && !errors.Is(gerr, publicationintent.ErrNotFound) {
 		return publicationintent.Intent{}, gerr

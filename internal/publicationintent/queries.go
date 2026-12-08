@@ -26,12 +26,16 @@ const (
 	 lease_owner=NULL, lease_expires_at=NULL, lease_node_instance=NULL, lease_node_epoch=NULL,
 	 revision=revision+1, updated_at=clock_timestamp()
 	 WHERE id=$1 AND owner_id=$2 AND state IN ('staged','publishing') RETURNING ` + intentColumns
-	// qRestageIntent stages a failed intent again while no remote identity
-	// was recorded (the provider's journal still finds any object an earlier
-	// attempt created, by the same operation key).
+	// qRestageIntent stages a CANCELLED intent again while no remote
+	// identity was recorded (the provider's journal still finds any object an
+	// earlier attempt created, by the same operation key). Other failures are
+	// terminal on purpose (a proven source mismatch). Any leftover lease is
+	// cleared like Cancel does: the revision bump fences a straggler, and a
+	// lease of a dead node instance would otherwise trip the node fence.
 	qRestageIntent = `UPDATE publication_intents SET state='staged', failure=NULL,
+	 lease_owner=NULL, lease_expires_at=NULL, lease_node_instance=NULL, lease_node_epoch=NULL,
 	 revision=revision+1, updated_at=clock_timestamp()
-	 WHERE id=$1 AND owner_id=$2 AND state='failed' AND remote_object_id IS NULL RETURNING ` + intentColumns
+	 WHERE id=$1 AND owner_id=$2 AND state='failed' AND failure=$3 AND remote_object_id IS NULL RETURNING ` + intentColumns
 	qIntentOwner = `SELECT owner_id FROM publication_intents WHERE id=$1`
 	qClaimIntent = `UPDATE publication_intents SET lease_owner=$2, lease_expires_at=clock_timestamp()+($3 * interval '1 second'),
 	 lease_node_instance=$5, lease_node_epoch=$6,

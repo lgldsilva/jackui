@@ -78,6 +78,15 @@ func TestDropProbeEntry(t *testing.T) {
 		}
 	})
 
+	t.Run("waiting Add keeps it", func(t *testing.T) {
+		s, e, hash := setup(t)
+		s.beginAddWait(hash)
+		s.dropProbeEntry(hash, e, e.lastAccess)
+		if !isActive(s, hash) {
+			t.Error("entry another Add is waiting on must NOT be dropped")
+		}
+	})
+
 	t.Run("nil probe entry is a no-op", func(t *testing.T) {
 		s, _, hash := setup(t)
 		s.dropProbeEntry(hash, nil, time.Time{})

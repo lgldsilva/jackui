@@ -57,11 +57,11 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
-	magnet = s.resolvableMagnet(ctx, hash, magnet)
 	bind := publicationintent.Authorization{PrincipalID: userID, DestinationID: r.Logical, AccountID: r.Account}
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
 		return publicationintent.Intent{}, fmt.Errorf("%w: %w", ErrNotAllowed, err)
 	}
+	magnet = s.resolvableMagnet(ctx, hash, magnet)
 	t, err := s.directFile(ctx, hash, magnet, r.FileIndex)
 	if err != nil {
 		return publicationintent.Intent{}, err
@@ -113,14 +113,8 @@ func (s *Service) resolvableMagnet(ctx context.Context, hash metainfo.Hash, magn
 	if err != nil {
 		return out
 	}
-	allowed := s.cfg.TrackerAllowed
-	if allowed == nil {
-		allowed = func(ctx context.Context, tr string) bool { return netguard.PublicURLHost(ctx, nil, tr) }
-	}
-	for _, tr := range m.Trackers {
-		if allowed(ctx, tr) {
-			out += "&tr=" + url.QueryEscape(tr)
-		}
+	for _, tr := range netguard.PublicURLs(ctx, m.Trackers, s.cfg.TrackerAllowed) {
+		out += "&tr=" + url.QueryEscape(tr)
 	}
 	return out
 }

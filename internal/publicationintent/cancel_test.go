@@ -90,14 +90,35 @@ func TestPostgresRestageAFailedIntent(t *testing.T) {
 	if _, err := store.Restage(ctx, in.OwnerID+1, in.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("another owner: err=%v, want ErrNotFound", err)
 	}
+	// A leftover lease (worker failed the intent, then died before Release)
+	// is cleared.
+	if _, err := db.ExecContext(ctx, `UPDATE publication_intents SET state='staged', failure=NULL WHERE id=$1`, in.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Claim(ctx, in.ID, nodeLeaseOf(t, db, in.SourceNodeID), "worker-a", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE publication_intents SET state='failed', failure='cancelled' WHERE id=$1`, in.ID); err != nil {
+		t.Fatal(err)
+	}
 	again, err := store.Restage(ctx, in.OwnerID, in.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if again.Lease != nil {
+		t.Fatalf("restaged intent kept lease %+v", again.Lease)
+	}
 	if again.State != Staged || again.Failure != "" || again.Revision <= cancelled.Revision {
 		t.Fatalf("restaged=%+v, want staged without a failure at a new revision", again)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE publication_intents SET state='failed', failure='x', remote_account_id='a', remote_object_id='o' WHERE id=$1`, in.ID); err != nil {
+	// A failure other than a cancellation is terminal.
+	if _, err := db.ExecContext(ctx, `UPDATE publication_intents SET state='failed', failure='source_mismatch' WHERE id=$1`, in.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Restage(ctx, in.OwnerID, in.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("restaging a source mismatch: err=%v, want ErrConflict", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE publication_intents SET state='failed', failure='cancelled', remote_account_id='a', remote_object_id='o' WHERE id=$1`, in.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Restage(ctx, in.OwnerID, in.ID); !errors.Is(err, ErrConflict) {
