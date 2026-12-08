@@ -80,7 +80,8 @@ func (s *Stager) acquire(ctx context.Context, adm *publicationpiecesstream.Admit
 	srcCtx, cancel := context.WithCancel(s.ctx)
 	stop := context.AfterFunc(ctx, cancel)
 	src, err := publicationstream.New(srcCtx, publicationstream.Config{Metainfo: adm.Metainfo(), CacheDir: e.dir,
-		Capacity: s.cfg.Capacity, Peers: s.cfg.Peers, StallTimeout: s.cfg.StallTimeout, Budget: s.cfg.DiskBudget})
+		Capacity: s.cfg.Capacity, Peers: s.cfg.Peers, StallTimeout: s.cfg.StallTimeout, Budget: s.cfg.DiskBudget,
+		Swarm: s.swarmFor(adm.Metainfo())})
 	attemptLive := stop()
 	s.mu.Lock()
 	e.src, e.cancel = src, cancel

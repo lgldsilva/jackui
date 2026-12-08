@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/missinggo/v2/filecache"
@@ -27,6 +28,8 @@ type admittedConfig struct {
 	readahead int64
 	logger    *slog.Logger
 	cacheDir  string
+	swarm     *SwarmConfig  // normalized copy; nil in loopback mode
+	stallIn   time.Duration // the watchdog's stall timeout
 }
 
 // admitConfig runs every check of New that depends only on cfg, in New's
@@ -35,19 +38,29 @@ func admitConfig(ctx context.Context, cfg *Config) (admittedConfig, error) {
 	if ctx == nil {
 		return admittedConfig{}, ErrAdmission
 	}
-	if len(cfg.Metainfo) == 0 || strings.TrimSpace(cfg.CacheDir) == "" || cfg.Capacity <= 0 || len(cfg.Peers) == 0 {
-		return admittedConfig{}, fmt.Errorf("%w: metainfo, cache dir, capacity and peers are required", ErrAdmission)
+	if len(cfg.Metainfo) == 0 || strings.TrimSpace(cfg.CacheDir) == "" || cfg.Capacity <= 0 || (len(cfg.Peers) == 0 && cfg.Swarm == nil) {
+		return admittedConfig{}, fmt.Errorf("%w: metainfo, cache dir, capacity and peers (or swarm mode) are required", ErrAdmission)
+	}
+	swarm, err := normalizeSwarm(cfg.Swarm)
+	if err != nil {
+		return admittedConfig{}, err
 	}
 	mi, info, err := AdmitMetainfo(cfg.Metainfo)
 	if err != nil {
 		return admittedConfig{}, err
 	}
-	peers, err := parsePeers(cfg.Peers, cfg.AllowNonLoopbackPeers)
+	peers, err := parsePeers(cfg.Peers, cfg.AllowNonLoopbackPeers, swarm != nil)
 	if err != nil {
 		return admittedConfig{}, err
 	}
 	if cfg.StallTimeout <= 0 {
 		cfg.StallTimeout = defaultStallTimeout
+	}
+	stallIn := cfg.StallTimeout
+	if swarm != nil {
+		// A stall is only a checkpoint in swarm mode: never let the first
+		// one come after the whole swarm budget.
+		stallIn = min(stallIn, swarm.StallTimeout)
 	}
 	if cfg.MaxRebuilds < 0 {
 		return admittedConfig{}, fmt.Errorf("%w: negative MaxRebuilds", ErrAdmission)
@@ -76,7 +89,7 @@ func admitConfig(ctx context.Context, cfg *Config) (admittedConfig, error) {
 	if err != nil {
 		return admittedConfig{}, fmt.Errorf("%w: cache dir: %v", ErrAdmission, err)
 	}
-	return admittedConfig{mi: mi, info: info, peers: peers, readahead: readahead, logger: logger, cacheDir: cacheDir}, nil
+	return admittedConfig{mi: mi, info: info, peers: peers, readahead: readahead, logger: logger, cacheDir: cacheDir, swarm: swarm, stallIn: stallIn}, nil
 }
 
 // reserveCacheBudget takes the opt-in disk admission (nil reservation when

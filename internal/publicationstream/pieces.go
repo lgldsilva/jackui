@@ -48,7 +48,8 @@ var errPieceStalled = errors.New("piece read stalled")
 // # Cancellation and stalls
 //
 // A read waits under three contexts: the attempt's (OpenPieceReader), the
-// call's (ctx) and a stall deadline of the Source's StallTimeout. Whichever
+// call's (ctx) and a stall deadline of the Source's StallTimeout (in swarm
+// mode, SwarmConfig.StallTimeout: discovery may take minutes). Whichever
 // ends first ends the read: the attempt cancelled or the Source closed is
 // reported as ErrClosed / the context's error, a stall as ErrStalled. The
 // stall clock is per PIECE: like Body.Read, a read returns only when its
@@ -192,7 +193,7 @@ func (p *PieceReader) ReadPiece(ctx context.Context, index int, buf []byte) erro
 	// Three contexts end this read: the attempt (and the Source), the call,
 	// and the stall deadline. The stall is a cause so it can be told from a
 	// cancelled attempt.
-	rctx, cancel := context.WithTimeoutCause(p.ctx, p.src.stallIn, errPieceStalled)
+	rctx, cancel := context.WithTimeoutCause(p.ctx, p.src.pieceStallTimeout(), errPieceStalled)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
@@ -245,7 +246,7 @@ func (p *PieceReader) classify(ctx, rctx context.Context, index int, err error) 
 		return unavailable(ferr)
 	}
 	if cause := context.Cause(rctx); errors.Is(cause, errPieceStalled) {
-		return fmt.Errorf("%w: piece %d: %w: no complete piece within %s", ErrPieceUnavailable, index, ErrStalled, p.src.stallIn)
+		return fmt.Errorf("%w: piece %d: %w: no complete piece within %s", ErrPieceUnavailable, index, ErrStalled, p.src.pieceStallTimeout())
 	}
 	if err != nil {
 		return unavailable(err)

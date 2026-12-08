@@ -1,5 +1,5 @@
 // Package publicationpiecesstream is the integration layer between publicationstream (a bounded-cache torrent reader over loopback
-// peers) and publicationpieces (a v1 piece-proving reader over a PieceSource).
+// peers, or over the torrent's swarm in swarm mode) and publicationpieces (a v1 piece-proving reader over a PieceSource).
 // It closes the two gaps the reviewers of those packages left open: a common
 // envelope policy, and a PieceSource adapter over the real torrent reader.
 //
@@ -66,7 +66,8 @@
 // asynchronous context callback alone — but the Reader must still be closed
 // to release the slot and the reservation. There is NO
 // stall recovery here (no peer re-add, no client rebuild): a stalled piece
-// fails fast. Cancellation is cooperative with the torrent reader's wait, not
+// fails at its stall deadline (in swarm mode SwarmConfig.StallTimeout, long
+// enough for discovery). Cancellation is cooperative with the torrent reader's wait, not
 // with a cache read in progress.
 //
 // # Memory: how a piece is bounded, and what the budget does and does not bound
