@@ -78,7 +78,7 @@ func TestRelocatedStorageBoundsMountStats(t *testing.T) {
 	hang := func(string) (os.FileInfo, error) { <-release; return nil, nil }
 	s.mountFS = boundedfs.NewWith(20*time.Millisecond, hang, hang)
 	start := time.Now()
-	if st := s.relocatedStorage(info, metainfo.Hash{}); st != nil {
+	if s.relocatedStorage(info, metainfo.Hash{}) != nil {
 		t.Fatal("a hung mount must not relocate the torrent")
 	}
 	s.fileLayoutResolver = func(metainfo.Hash, []string) map[int]string { return map[int]string{0: "/mnt/x"} }

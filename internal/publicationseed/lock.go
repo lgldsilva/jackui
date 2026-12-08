@@ -8,8 +8,11 @@ import (
 	"time"
 )
 
-// qLockKey names the reconciler's session-level advisory lock.
-const qLockKey = `hashtext('jackui.publicationseed')`
+// The reconciler's session-level advisory lock, keyed by name.
+const (
+	qTryLock = `SELECT pg_try_advisory_lock(hashtext('jackui.publicationseed'))`
+	qUnlock  = `SELECT pg_advisory_unlock(hashtext('jackui.publicationseed'))`
+)
 
 // PGLock is a Locker over a PostgreSQL session advisory lock, held on a
 // dedicated connection for the duration of a tick: two primaries overlapping
@@ -27,7 +30,7 @@ func (l *PGLock) TryLock(ctx context.Context) (func(), bool, error) {
 		return nil, false, err
 	}
 	var ok bool
-	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(`+qLockKey+`)`).Scan(&ok); err != nil || !ok {
+	if err := conn.QueryRowContext(ctx, qTryLock).Scan(&ok); err != nil || !ok {
 		_ = conn.Close()
 		return nil, false, err
 	}
@@ -36,7 +39,7 @@ func (l *PGLock) TryLock(ctx context.Context) (func(), bool, error) {
 		// the connection, which frees the lock too.
 		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.ExecContext(uctx, `SELECT pg_advisory_unlock(`+qLockKey+`)`); err != nil {
+		if _, err := conn.ExecContext(uctx, qUnlock); err != nil {
 			slog.Warn("publicationseed: release the reconcile lock", "err", err)
 			// Discard the connection (it may still hold the lock).
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })

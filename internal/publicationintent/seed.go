@@ -22,21 +22,6 @@ var (
 // publication (that package imports this one).
 const swarmSourcePrefix = "swarm/"
 
-const (
-	// qRequestSeed asks the primary to keep seeding the owner's direct
-	// publication from its Drive copy. The flag is seed metadata, not a
-	// publication transition: revision and lease are left alone.
-	qRequestSeed = `UPDATE publication_intents i SET seed_requested=true, seed_error=''
-	 WHERE i.id=$1 AND i.owner_id=$2 AND i.source_path LIKE 'swarm/%' AND i.state <> 'failed'
-	 AND EXISTS (SELECT 1 FROM publication_drive_destinations d
-	   WHERE d.account_id = i.target_account_id AND d.logical_id = i.destination_id AND d.enabled AND d.seed_path <> '')
-	 RETURNING ` + intentColumns
-	// qStopSeed withdraws the request; the primary's reconciler then drops
-	// the seed and unlinks seed_download_id.
-	qStopSeed = `UPDATE publication_intents SET seed_requested=false, seed_error=''
-	 WHERE id=$1 AND owner_id=$2 RETURNING ` + intentColumns
-)
-
 // RequestSeed marks the owner's direct publication to be seeded from its
 // Drive copy once verified. ErrNotFound when the owner has no such intent,
 // ErrNotSwarmSource for a publication of a completed download, ErrConflict

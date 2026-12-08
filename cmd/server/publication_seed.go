@@ -36,7 +36,7 @@ func startPublicationSeed(deps *appDeps) {
 
 // runPublicationSeed runs r in the background and registers its stop.
 func runPublicationSeed(deps *appDeps, r *publicationseed.Reconciler) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background()) //NOSONAR: S2486 — cancel is owned by the cleanup registered below
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
