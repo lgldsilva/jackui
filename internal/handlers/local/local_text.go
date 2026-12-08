@@ -32,37 +32,51 @@ func LocalMkdir(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		relPath := cleanName
-		if req.ParentPath != "" {
-			relPath = filepath.ToSlash(filepath.Join(req.ParentPath, cleanName))
-		}
-		if (req.ParentPath != "" && AbortIfLocalPathHidden(c, s, req.Mount, req.ParentPath)) ||
-			AbortIfLocalPathHidden(c, s, req.Mount, relPath) {
+		relPath := joinRelPath(req.ParentPath, cleanName)
+		if !mkdirAllowed(b, s, c, req, relPath) {
 			return
 		}
-		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
-			return
-		}
-		parentAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.ParentPath))
-		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
-			return
-		}
-		if !ensureParentDir(c, parentAbs) {
-			return
-		}
-		targetAbs := filepath.Join(parentAbs, cleanName)
-		if _, err := os.Stat(targetAbs); err == nil {
-			httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
-			return
-		}
-		if err := os.Mkdir(targetAbs, 0o755); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to create folder")
-			return
-		}
-		b.InvalidatePath(parentAbs)
-		c.JSON(http.StatusCreated, gin.H{"created": cleanName, "path": relPath})
+		createSubdir(b, c, req, cleanName, relPath)
 	}
+}
+
+func joinRelPath(parent, name string) string {
+	if parent == "" {
+		return name
+	}
+	return filepath.ToSlash(filepath.Join(parent, name))
+}
+
+func mkdirAllowed(b *lb.Browser, s *streamer.Streamer, c *gin.Context, req mkdirReq, relPath string) bool {
+	if req.ParentPath != "" && AbortIfLocalPathHidden(c, s, req.Mount, req.ParentPath) {
+		return false
+	}
+	if AbortIfLocalPathHidden(c, s, req.Mount, relPath) {
+		return false
+	}
+	return CheckMountAccess(b, c, req.Mount) && canModifyMount(c, req.Mount)
+}
+
+func createSubdir(b *lb.Browser, c *gin.Context, req mkdirReq, cleanName, relPath string) {
+	parentAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.ParentPath))
+	if err != nil {
+		httpshared.RespondError(c, http.StatusBadRequest, err)
+		return
+	}
+	if !ensureParentDir(c, parentAbs) {
+		return
+	}
+	targetAbs := filepath.Join(parentAbs, cleanName)
+	if _, err := os.Stat(targetAbs); err == nil {
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
+		return
+	}
+	if err := os.Mkdir(targetAbs, 0o755); err != nil {
+		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to create folder")
+		return
+	}
+	b.InvalidatePath(parentAbs)
+	c.JSON(http.StatusCreated, gin.H{"created": cleanName, "path": relPath})
 }
 
 func bindMkdirReq(c *gin.Context) (mkdirReq, string, bool) {
