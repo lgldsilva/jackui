@@ -42,6 +42,7 @@ import { useFullscreen } from './player/useFullscreen'
 import { useFavorites } from './player/useFavorites'
 import { usePlayerTransport } from './player/usePlayerTransport'
 import { usePlaybackProgress } from './player/usePlaybackProgress'
+import { popOutToNewTab } from './player/popOut'
 
 export type { PlaylistMeta } from './player/playerTypes'
 
@@ -100,7 +101,6 @@ export default function PlayerModal({
   useScrollLock(!minimized)
   const shellRef = usePlayerShellFocus(minimized)
   // Mobile: secondary controls collapsed behind an "Options" toggle.
-  const [showMobileOpts, setShowMobileOpts] = useState(false)
   // Subtitles backend configured? (feature flag; the rest of the subtitle
   // cluster lives in useSubtitles.)
   const [subEnabled, setSubEnabled] = useState(false)
@@ -433,7 +433,8 @@ export default function PlayerModal({
             </div>
           </div>
         )}
-        {renderPlayerHeader({ minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo: () => setShowInfo(true), headerRef, fullViewport, onHome, t })}
+        {renderPlayerHeader({ minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo: () => setShowInfo(true), headerRef, fullViewport, onHome, t,
+          onOpenNewTab: () => popOutToNewTab({ hash: info?.infoHash || result.infoHash, result, fileIndex: selectedFile, media: (audioMode ? audioRef.current : null) ?? videoRef.current }) })}
         {!minimized && showInfo && info && renderTorrentInfoModal({
           info, result, isTranscoded, encoderLabel,
           onClose: () => setShowInfo(false),
@@ -509,7 +510,6 @@ export default function PlayerModal({
               transcodeFallbackAttempted={transcodeFallbackAttempted}
               probe={probe}
               subEnabled={subEnabled}
-              showMobileOpts={showMobileOpts}
               playbackSpeed={playbackSpeed}
               currentFile={currentFile}
               currentEp={currentEp}
@@ -533,7 +533,6 @@ export default function PlayerModal({
               setShowResumePrompt={setShowResumePrompt}
               setResumePosition={setResumePosition}
               setVideoError={setVideoError}
-              setShowMobileOpts={setShowMobileOpts}
               setPlaybackSpeed={setPlaybackSpeed}
               setForceH264={setForceH264}
               setBurnSubTrack={setBurnSubTrack}

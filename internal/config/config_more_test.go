@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -38,12 +39,96 @@ func TestApplyEnvOverrides_LocalReadaheadMB_InvalidIgnored(t *testing.T) {
 	}
 }
 
+func TestEdgeLocalPlaybackFlagAndExplicitMountLibraryConfig(t *testing.T) {
+	t.Setenv("JACKUI_EDGE_LOCAL_PLAYBACK", "false")
+	if err := os.Unsetenv("JACKUI_EDGE_LOCAL_PLAYBACK"); err != nil {
+		t.Fatal(err)
+	}
+	path := writeConfigFile(t, "external:\n  mounts:\n    - name: Drive\n      path: /mnt/drive\n      playback_library_id: library-main\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Node.EdgeLocalPlayback {
+		t.Fatal("edge playback flag must default off")
+	}
+	if len(cfg.External.Mounts) != 1 || cfg.External.Mounts[0].PlaybackLibraryID != "library-main" {
+		t.Fatalf("explicit library config not loaded: %+v", cfg.External.Mounts)
+	}
+
+	t.Setenv("JACKUI_EDGE_LOCAL_PLAYBACK", "true")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Node.EdgeLocalPlayback {
+		t.Fatal("explicit environment opt-in did not enable edge routing flag")
+	}
+	t.Setenv("JACKUI_EDGE_LOCAL_PLAYBACK", "false")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Node.EdgeLocalPlayback {
+		t.Fatal("explicit false environment value did not disable edge routing flag")
+	}
+}
+
 func TestApplyEnvOverrides_LocalCacheGB(t *testing.T) {
 	cfg := &Config{}
 	t.Setenv("JACKUI_LOCAL_CACHE_GB", "120")
 	applyEnvOverrides(cfg)
 	if cfg.External.LocalCacheGB != 120 {
 		t.Fatalf("LocalCacheGB = %d, want 120", cfg.External.LocalCacheGB)
+	}
+}
+
+func TestDisableLocalCacheIsExplicitAndDefaultPreservesPrefetch(t *testing.T) {
+	t.Setenv("JACKUI_DISABLE_LOCAL_CACHE", "false")
+	if err := os.Unsetenv("JACKUI_DISABLE_LOCAL_CACHE"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{}
+	if err := applyEnvLayer(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.External.DisableLocalCache {
+		t.Fatal("cache disabled by default; zero-value config must preserve current prefetch")
+	}
+
+	t.Setenv("JACKUI_DISABLE_LOCAL_CACHE", "true")
+	cfg = &Config{}
+	if err := applyEnvLayer(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.External.DisableLocalCache {
+		t.Fatal("explicit true did not disable prefetch")
+	}
+	if cfg.External.LocalCacheGB != 0 {
+		t.Fatalf("disable option reused/changing LocalCacheGB = %d", cfg.External.LocalCacheGB)
+	}
+
+	t.Setenv("JACKUI_DISABLE_LOCAL_CACHE", "false")
+	cfg = &Config{External: ExternalConfig{DisableLocalCache: true}}
+	if err := applyEnvLayer(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.External.DisableLocalCache {
+		t.Fatal("explicit false did not restore the configured default behavior")
+	}
+}
+
+func TestDisableLocalCacheRejectsInvalidEnvironmentValue(t *testing.T) {
+	t.Setenv("JACKUI_DISABLE_LOCAL_CACHE", "sometimes")
+	if err := applyEnvLayer(&Config{}); err == nil {
+		t.Fatal("invalid disable flag should fail config loading")
+	}
+}
+
+func TestEdgeLocalPlaybackRejectsInvalidEnvironmentValue(t *testing.T) {
+	t.Setenv("JACKUI_EDGE_LOCAL_PLAYBACK", "sometimes")
+	if err := applyEnvLayer(&Config{}); err == nil {
+		t.Fatal("invalid edge playback flag should fail config loading")
 	}
 }
 

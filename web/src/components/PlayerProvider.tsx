@@ -18,8 +18,10 @@ import {
   applyPlayHash,
   fileParam,
   urlFileSwitch,
+  parsePlayHint,
   type PlayUrlDeps,
 } from './player/providerHelpers'
+import { PLAY_HINT_PARAMS } from '../lib/cardNav'
 
 // Re-exported so the provider module keeps its original public surface.
 export { parsePositiveInt, parsePositiveFloat, parseFileIndex } from './player/providerHelpers'
@@ -406,7 +408,10 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       handleClearedPlayUrl(realHash(), deps)
       return
     }
-    applyPlayHash(hash, fileUrlParam, timeUrlParam, deps)
+    // `m`/`n`/`k` (PlayHint) are read straight from the real URL: they're
+    // one-shot hints for this resolve, not state the effect should react to.
+    const hp = new URLSearchParams(globalThis.location.search)
+    applyPlayHash(hash, fileUrlParam, timeUrlParam, deps, parsePlayHint(hash, hp.get('m'), hp.get('n'), hp.get('k')))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playUrlParam, fileUrlParam])
 
@@ -418,6 +423,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     lastSyncedHashRef.current = newHash
     lastSyncedFileRef.current = newFile
     const params = new URLSearchParams(globalThis.location.search)
+    // The deep-link hint has served its purpose once playback state exists.
+    for (const k of PLAY_HINT_PARAMS) params.delete(k)
     if (newHash) {
       params.set('play', newHash)
       if (newFile === null) params.delete('f')

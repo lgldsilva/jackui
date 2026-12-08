@@ -1,4 +1,4 @@
-import { X, Play, Cpu, Heart, EyeOff, Eye, Info, Maximize2, Minimize2, Home } from 'lucide-react'
+import { X, Play, Cpu, Heart, EyeOff, Eye, Info, Maximize2, Minimize2, Home, ExternalLink } from 'lucide-react'
 import { SearchResult, TorrentInfo, TranscodeCapabilities } from '../../api/client'
 import type { TFn } from './playerTypes'
 import { PLAYER_SHELL_ATTR, isFromNestedDialog } from '../../lib/keyboardLayering'
@@ -91,9 +91,11 @@ export function renderPlayerHeader(props: {
   headerRef: React.RefObject<HTMLDivElement>
   fullViewport?: boolean
   onHome?: () => void
+  /** Reopen this playback in a new browser tab (hidden in the deep-link tab). */
+  onOpenNewTab?: () => void
   t: TFn
 }) {
-  const { minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo, headerRef, fullViewport, onHome, t } = props
+  const { minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo, headerRef, fullViewport, onHome, onOpenNewTab, t } = props
   if (minimized) return null
   return (
     <div ref={headerRef} className="flex items-center justify-between px-4 pb-4 pt-statusbar sm:!pt-4 border-b border-default flex-shrink-0 touch-pan-y">
@@ -107,6 +109,7 @@ export function renderPlayerHeader(props: {
         {info && <button onClick={onShowInfo} title={t('player.modal.torrentInfo')} className="text-text-secondary hover:text-text-primary transition-colors"><Info className="w-5 h-5" /></button>}
         {info && <button onClick={toggleFavorite} title={isFavorite ? t('player.modal.removeFavorite') : t('player.modal.addFavorite')} className={`transition-colors ${isFavorite ? 'text-pink-400 hover:text-pink-500 dark:hover:text-pink-300' : 'text-text-muted hover:text-pink-400'}`}><Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} /></button>}
         <button onClick={() => setIncognito(!incognito)} title={incognito ? t('player.modal.incognitoActive') : t('player.modal.incognitoEnable')} className={`transition-colors ${incognito ? 'text-amber-400 hover:text-amber-500 dark:hover:text-amber-300' : 'text-text-secondary hover:text-text-primary'}`}>{incognito ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>
+        {onOpenNewTab && !fullViewport && <button onClick={onOpenNewTab} title={t('player.open.newTab')} aria-label={t('player.open.newTab')} className="text-text-secondary hover:text-text-primary transition-colors"><ExternalLink className="w-4 h-4" /></button>}
         {fullViewport
           ? (
             // Deep-link tab dedicated to playback: the only navigation affordance

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Play, Library as LibraryIcon, CheckCircle2, Clock, X, Trash2, Info, Download as DownloadIcon, MoreVertical } from 'lucide-react'
+import { Play, Library as LibraryIcon, CheckCircle2, Clock, X, Trash2, Info, Download as DownloadIcon, MoreVertical, ExternalLink } from 'lucide-react'
 import NavHeader from '../components/NavHeader'
 import { usePlayer } from '../components/PlayerProvider'
 import { libraryList, libraryDelete, libraryDeleteAll, LibraryEntry, streamArtURL, resolveArt, resolveArtBatch, SearchResult } from '../api/client'
@@ -18,7 +18,8 @@ import { formatDuration } from '../lib/format'
 import { useThumbnail } from '../lib/useThumbnail'
 import { usePersistedState } from '../lib/storage'
 import { useScrollRestoration } from '../lib/useScrollRestoration'
-import { newTabProps, playHref } from '../lib/cardNav'
+import { openInNewTab, playHintOf, playHref, swallowClick } from '../lib/cardNav'
+import { PlayLink } from '../components/PlayLink'
 import {
   artBustsFromBatch,
   artPresenceFromBatch,
@@ -300,7 +301,7 @@ function LibraryCard({
   // primaryFileIndex → let the server decide) plus the resume position, so a
   // middle/ctrl-click reopens the same episode at the same spot.
   const playFileIdx = entry.lastFileIndex >= 0 ? entry.lastFileIndex : entry.primaryFileIndex
-  const href = playHref(entry.infoHash, playFileIdx, entry.resumeSeconds)
+  const href = playHref(entry.infoHash, playFileIdx, entry.resumeSeconds, playHintOf({ magnetUri: entry.magnet, title: entry.name, mediaKind: entry.kind }))
 
   // When batch said art exists but the <img> 204s/404s, re-run resolve once.
   // (Batch already covers cold miss; this is mid-session / cache-bust miss.)
@@ -320,16 +321,16 @@ function LibraryCard({
 
   return (
     <>
-    <button
-      type="button"
+    <PlayLink
+      href={href}
+      onPlay={onPlay}
+      longPress={longPress}
       className="card flex flex-col gap-2 hover:bg-surface-secondary/80 transition-colors text-left p-3 relative group cursor-pointer"
-      {...newTabProps(href, onPlay)}
-      {...longPress}
     >
       {/* Mobile context-menu trigger (⋮) — opens the actions Sheet. Target >=44px.
           Hidden on desktop: the hover actions below are enough. */}
       <button
-        onClick={(ev) => { ev.stopPropagation(); setMenuOpen(true) }}
+        onClick={(ev) => { swallowClick(ev); setMenuOpen(true) }}
         title={t('library.actions')}
         aria-label={t('library.actions')}
         className="sm:hidden absolute top-1 right-1 z-20 flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-text-primary hover:bg-surface/60 transition-colors"
@@ -339,7 +340,7 @@ function LibraryCard({
       {/* Per-card delete — desktop only (mobile uses the context menu). Stops
           click propagation so it doesn't start playback. */}
       <button
-        onClick={(ev) => { ev.stopPropagation(); onRemove() }}
+        onClick={(ev) => { swallowClick(ev); onRemove() }}
         title={t('library.removeTooltip')}
         className="hidden sm:block absolute -top-2.5 -right-2.5 z-20 p-1 rounded-full bg-surface-tertiary text-text-secondary hover:text-red-400 hover:bg-surface-secondary border border-strong shadow transition-colors"
       >
@@ -348,14 +349,14 @@ function LibraryCard({
       {/* Files/details — desktop only; on mobile they're in the context menu. */}
       <div className="hidden sm:flex absolute top-1.5 left-1.5 z-10 items-center gap-1">
         <button
-          onClick={(ev) => { ev.stopPropagation(); onDetails() }}
+          onClick={(ev) => { swallowClick(ev); onDetails() }}
           title={t('library.filesTooltip')}
           className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-surface/85 text-text-primary hover:bg-surface text-[10px] transition-colors"
         >
           <Info className="w-3.5 h-3.5" /> {t('library.files')}
         </button>
         <button
-          onClick={(ev) => { ev.stopPropagation(); onDownload() }}
+          onClick={(ev) => { swallowClick(ev); onDownload() }}
           title={t('library.downloadTooltip')}
           className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-surface/85 text-cyan-700 dark:text-cyan-300 hover:bg-surface text-[10px] transition-colors"
         >
@@ -424,10 +425,10 @@ function LibraryCard({
           </p>
         </>
       )}
-    </button>
+    </PlayLink>
 
-    {/* Mobile context menu (⋮ / long-press). Sits OUTSIDE the card <button>
-        to avoid nesting buttons (invalid HTML). The Sheet is a fixed overlay. */}
+    {/* Mobile context menu (⋮ / long-press). Sits OUTSIDE the card link so its
+        buttons aren't nested inside it. The Sheet is a fixed overlay. */}
     <Sheet
       open={menuOpen}
       onClose={() => setMenuOpen(false)}
@@ -440,6 +441,12 @@ function LibraryCard({
           className="flex items-center gap-3 px-3 min-h-[44px] rounded-lg text-sm text-text-primary hover:bg-surface-tertiary transition-colors"
         >
           <Play className="w-4 h-4 text-green-400 flex-shrink-0" /> {t('library.play')}
+        </button>
+        <button
+          onClick={() => { setMenuOpen(false); openInNewTab(href) }}
+          className="flex items-center gap-3 px-3 min-h-[44px] rounded-lg text-sm text-text-primary hover:bg-surface-tertiary transition-colors"
+        >
+          <ExternalLink className="w-4 h-4 text-blue-400 flex-shrink-0" /> {t('player.open.newTab')}
         </button>
         <button
           onClick={() => { setMenuOpen(false); onDetails() }}

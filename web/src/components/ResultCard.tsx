@@ -5,7 +5,9 @@ import MoreActionsMenu, { type MoreActionItem } from './MoreActionsMenu'
 import { SearchResult, AudioFlags, TmdbMatch, favoriteAdd, favoriteRemove, tmdbMatch, convertTorrentToMagnet, downloadTorrentForResult } from '../api/client'
 import { buildFavoritePayload } from '../lib/favoritePayload'
 import i18n from '../lib/i18n'
-import { playHref, newTabProps, swallowClick } from '../lib/cardNav'
+import { playHref, playHintOf, swallowClick } from '../lib/cardNav'
+import { PlayLink } from './PlayLink'
+import { copyToClipboard } from '../lib/clipboard'
 import { formatBytes } from '../lib/format'
 import { notify, notifyError } from './Toast'
 import QualityBadges from './QualityBadges'
@@ -29,20 +31,6 @@ type ResultCardProps = {
   readonly refreshedAt?: string | null
 }
 
-async function copyToClipboard(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    const el = document.createElement('textarea')
-    el.value = text
-    document.body.appendChild(el)
-    el.select()
-    // execCommand is deprecated, but it's the only copy fallback when
-    // navigator.clipboard fails (non-HTTPS context / old browser).
-    document.execCommand('copy') // NOSONAR
-    el.remove()
-  }
-}
 
 // Only magnet URIs may be handed to location.href. The magnet comes from the
 // API (result.magnetUri, indexer-influenced), so it is untrusted input: a
@@ -203,7 +191,15 @@ function renderCardTitle(
   titleAttr: string,
   toggleFavorite: (e: React.MouseEvent) => void,
   favResolving: boolean,
-): React.ReactNode {
+  playLinkHref: string | null,
+): React.ReactNode { // NOSONAR: positional render helper, every arg is distinct card state
+  const titleClass = 'block w-full text-left line-clamp-2 break-words hover:text-green-400 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500'
+  let titleNode: React.ReactNode = result.title
+  if (cardAction && playLinkHref) {
+    titleNode = <PlayLink href={playLinkHref} onPlay={cardAction} className={titleClass} chooserTitle={result.title}>{result.title}</PlayLink>
+  } else if (cardAction) {
+    titleNode = <button type="button" onClick={cardAction} className={titleClass}>{result.title}</button>
+  }
   return (
     <div className="flex items-start justify-between gap-2">
       {renderArtSection(tmdb)}
@@ -211,17 +207,7 @@ function renderCardTitle(
           wrapper is a static container, so sibling buttons/anchors (favorite,
           IMDb, Play...) never end up nested inside another interactive. */}
       <h3 className={`text-sm font-medium text-text-primary flex-1 min-w-0 ${cardAction ? '' : 'line-clamp-2 break-words'}`} title={titleAttr}>
-        {cardAction ? (
-          <button
-            type="button"
-            onClick={cardAction}
-            className="block w-full text-left line-clamp-2 break-words hover:text-green-400 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500"
-          >
-            {result.title}
-          </button>
-        ) : (
-          result.title
-        )}
+        {titleNode}
         {tmdb && (
           <span className="block text-[11px] font-normal text-text-secondary mt-0.5 line-clamp-2">
               {tmdb.kind === 'tv' ? '📺' : '🎬'} {tmdb.title}{tmdb.year ? ` (${tmdb.year})` : ''}
@@ -402,31 +388,24 @@ function buildCardMoreItems(props: RenderCardActionsProps): MoreActionItem[] {
   return items
 }
 
+const PLAY_BTN_CLASS = 'flex items-center gap-1 text-xs bg-purple-500/20 hover:bg-purple-500/30 text-purple-700 dark:text-purple-300 border border-purple-500/30 px-2.5 py-1.5 rounded-lg transition-colors'
+
 function renderCardActions(props: RenderCardActionsProps): React.ReactNode {
   const { canPlay, playLinkHref, canDownload, onPlay, onDownload, result } = props
-  const playNavProps = canPlay && playLinkHref ? newTabProps(playLinkHref, () => onPlay?.(result)) : null
   const moreItems = buildCardMoreItems(props)
 
   return (
     <div className="flex gap-1.5 mt-auto pt-1 border-t border-default flex-wrap items-center">
-      {canPlay && (
-          <button
-            onClick={(e) => {
-              swallowClick(e)
-              if (playNavProps) {
-                playNavProps.onClick(e)
-                return
-              }
-              onPlay?.(result)
-            }}
-            onAuxClick={playNavProps ? (e) => {
-              swallowClick(e)
-              playNavProps.onAuxClick(e)
-            } : undefined}
-            title={i18n.t('search.play_stream')} className="flex items-center gap-1 text-xs bg-purple-500/20 hover:bg-purple-500/30 text-purple-700 dark:text-purple-300 border border-purple-500/30 px-2.5 py-1.5 rounded-lg transition-colors">
+      {canPlay && (playLinkHref ? (
+        <PlayLink href={playLinkHref} onPlay={() => onPlay?.(result)} stopPropagation chooserTitle={result.title}
+          title={i18n.t('search.play_stream')} className={PLAY_BTN_CLASS}>
+          <Play className="w-3.5 h-3.5 fill-current" />Play
+        </PlayLink>
+      ) : (
+        <button onClick={(e) => { swallowClick(e); onPlay?.(result) }} title={i18n.t('search.play_stream')} className={PLAY_BTN_CLASS}>
           <Play className="w-3.5 h-3.5 fill-current" />Play
         </button>
-      )}
+      ))}
       {canDownload && (
         <button onClick={(e) => { swallowClick(e); onDownload(result) }} title={i18n.t('search.send_to_client')} className="flex items-center gap-1 text-xs btn-primary py-1.5 px-2.5 flex-1 justify-center min-w-[80px]">
           <ExternalLink className="w-3.5 h-3.5" />{i18n.t('search.client')}
@@ -550,7 +529,7 @@ export default memo(function ResultCard({ result, onDownload, onPlay, onAddToPla
   // result.playable comes from the backend. The `true` fallback keeps legacy behavior
   // for syntheticResult / deep links that build SearchResult without the field.
   const canPlay = !!(hasSource && onPlay && (result.playable ?? true))
-  const playLinkHref = canPlay && result.infoHash ? playHref(result.infoHash) : null
+  const playLinkHref = canPlay && result.infoHash ? playHref(result.infoHash, undefined, undefined, playHintOf(result)) : null
   const shell = buildCardShell(result, tmdb, canPlay, hasSource, onPlay, onExploreContents)
 
   return (
@@ -560,7 +539,7 @@ export default memo(function ResultCard({ result, onDownload, onPlay, onAddToPla
       style={shell.cardTapStyle}
       title={shell.cardTitle}
     >
-      {renderCardTitle(tmdb, result, actions.isFavorited, shell.handleCardClick, shell.titleAttr, actions.toggleFavorite, actions.favResolving)}
+      {renderCardTitle(tmdb, result, actions.isFavorited, shell.handleCardClick, shell.titleAttr, actions.toggleFavorite, actions.favResolving, canPlay ? playLinkHref : null)}
       <QualityBadges quality={result.quality} />
       {renderAudioFlagBadges(result)}
       {renderCategoryBadges(result)}

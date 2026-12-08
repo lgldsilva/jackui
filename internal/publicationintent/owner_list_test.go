@@ -1,0 +1,61 @@
+package publicationintent
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/lgldsilva/jackui/internal/dbtest"
+)
+
+// An owner sees only their own intents, newest first, up to the limit.
+func TestForOwnerListsOnlyTheOwnersIntentsNewestFirst(t *testing.T) {
+	store, err := NewPostgresStore(dbtest.NewIsolatedDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for i, owner := range []int64{7, 8, 7, 7} {
+		in := stagedFixture()
+		id := "owner-list-" + string(rune('a'+i))
+		in.ID, in.IdempotencyKey, in.AssetID, in.OwnerID = id, "key-"+id, "asset-"+id, owner
+		if _, err := store.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.ForOwner(ctx, 7, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].ID != "owner-list-d" || got[2].ID != "owner-list-a" {
+		t.Fatalf("owner 7: %v, want d, c, a", ids(intentsAsCandidates(got)))
+	}
+	for _, in := range got {
+		if in.OwnerID != 7 {
+			t.Fatalf("listed another owner's intent %+v", in)
+		}
+	}
+	if got, err := store.ForOwner(ctx, 7, 2); err != nil || len(got) != 2 {
+		t.Fatalf("limit 2: %d err=%v", len(got), err)
+	}
+	if got, err := store.ForOwner(ctx, 99, 10); err != nil || len(got) != 0 {
+		t.Fatalf("owner without intents: %d err=%v", len(got), err)
+	}
+	for name, call := range map[string]func() error{
+		"zero limit": func() error { _, err := store.ForOwner(ctx, 7, 0); return err },
+		"huge limit": func() error { _, err := store.ForOwner(ctx, 7, MaxOwnerList+1); return err },
+		"nil store":  func() error { _, err := (*Store)(nil).ForOwner(ctx, 7, 1); return err },
+	} {
+		if err := call(); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s: err=%v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+func intentsAsCandidates(in []Intent) []Candidate {
+	out := make([]Candidate, 0, len(in))
+	for _, i := range in {
+		out = append(out, Candidate{IntentID: i.ID, OwnerID: i.OwnerID})
+	}
+	return out
+}

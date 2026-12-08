@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +21,9 @@ const (
 // NodeConfig selects this process's role in a multi-node deployment.
 type NodeConfig struct {
 	Role string
+	// EdgeLocalPlayback is an opt-in request-routing flag. It defaults off;
+	// without a verified playback guard, eligible edge reads fail closed.
+	EdgeLocalPlayback bool
 	// PrimaryURL is the base URL (scheme://host[:port]) the edge forwards
 	// download/destination requests to. Required when Role is "edge".
 	PrimaryURL string
@@ -37,6 +41,11 @@ func (c *Config) NodeRoleName() string {
 }
 
 func applyNodeEnv(cfg *Config) {
+	if v, ok := os.LookupEnv("JACKUI_EDGE_LOCAL_PLAYBACK"); ok {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.Node.EdgeLocalPlayback = b
+		}
+	}
 	if v := os.Getenv("JACKUI_NODE_ROLE"); v != "" {
 		cfg.Node.Role = strings.ToLower(strings.TrimSpace(v))
 	}

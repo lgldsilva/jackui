@@ -5,11 +5,12 @@ name: Dependabot auto-merge
 # majors never; critical dependencies on the script's denylist never). GitHub then merges only after the required checks of the main
 # branch protection are green — that is the real safety gate.
 #
-# pull_request_target runs the workflow and the policy script from the BASE
-# branch, so a PR cannot change the policy that judges it. The PR head is never
-# checked out or executed; fetch-metadata reads the PR through the API only.
+# pull_request is used instead of pull_request_target (blocked by default on
+# public repos since 2026-12-02). The policy script is checked out explicitly
+# from the PR base commit so a PR cannot alter the policy that judges it, and
+# the job runs only for Dependabot PRs originating in this repository.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions: {}
@@ -35,10 +36,11 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      # Base-branch checkout (the pull_request_target default), only for the
-      # policy script. No credentials are left in .git.
+      # Explicit base-commit checkout only for the policy script, so a PR
+      # cannot alter scripts/dependabot-automerge.sh. No credentials in .git.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           sparse-checkout: scripts/dependabot-automerge.sh
           sparse-checkout-cone-mode: false

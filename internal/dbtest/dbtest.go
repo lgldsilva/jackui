@@ -124,7 +124,8 @@ func NewDB(t *testing.T) *sql.DB {
 // NewIsolatedDB returns a pool scoped to a PRIVATE, freshly-migrated schema,
 // dropped on cleanup. Slower than NewDB (full migration per call) — use it only
 // for the rare tests that mutate the schema itself (e.g. DROP TABLE to force a
-// store error), which can't share NewDB's process-wide schema.
+// store error), which can't share NewDB's process-wide schema, and for tests
+// of node_instances, which NewDB never cleans (see buildTruncate).
 func NewIsolatedDB(t *testing.T) *sql.DB {
 	t.Helper()
 	base := requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true")
@@ -268,11 +269,15 @@ func createGlobals(ctx context.Context, conn *sql.Conn) error {
 }
 
 // buildTruncate assembles a single TRUNCATE over every base table in the schema
-// (except golang-migrate's bookkeeping), CASCADE so FK order doesn't matter.
+// (except golang-migrate's bookkeeping and node_instances, whose 0018 guard
+// refuses TRUNCATE because it would reset node epochs), CASCADE so FK order
+// doesn't matter. node_instances therefore is NOT cleaned between NewDB tests:
+// tests of it use NewIsolatedDB.
 func buildTruncate(ctx context.Context, db *sql.DB, schema string) (string, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT table_name FROM information_schema.tables
-		WHERE table_schema = $1 AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'`, schema)
+		WHERE table_schema = $1 AND table_type = 'BASE TABLE'
+		  AND table_name NOT IN ('schema_migrations', 'node_instances')`, schema)
 	if err != nil {
 		return "", err
 	}

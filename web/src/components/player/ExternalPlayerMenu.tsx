@@ -1,7 +1,9 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, ChevronDown, Check, Copy } from 'lucide-react'
 import { usePersistedState } from '../../lib/storage'
+import { ToolbarButton } from './ToolbarButton'
+import { usePopover } from './usePopover'
 import {
   type ExternalPlayer,
   type ExternalPlayerURLs,
@@ -20,6 +22,9 @@ function itemIcon(p: ExternalPlayer, copied: boolean) {
 
 type ExternalPlayerMenuProps = {
   readonly urls: ExternalPlayerURLs
+  /** Icon-only trigger (player toolbar): one button that opens the list; the
+   *  menu marks the remembered default. */
+  readonly compact?: boolean
 }
 
 // Split button "Open in ▾" that replaces the row of per-app buttons
@@ -32,31 +37,22 @@ type ExternalPlayerMenuProps = {
 // 'link' player navigates to its scheme/playlist URL; the 'clipboard' item
 // copies the direct stream URL. No URL/scheme logic lives here — it all comes
 // from externalPlayers.build() over the media URLs.
-export function ExternalPlayerMenu({ urls }: ExternalPlayerMenuProps) {
+export function ExternalPlayerMenu({ urls, compact = false }: ExternalPlayerMenuProps) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
+  // Outside-click + Escape (Escape closes only this menu, not the player).
+  const { open, setOpen, closeAndFocus, ref: containerRef } = usePopover()
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [preferredId, setPreferredId] = usePersistedState<string | null>('player.externalApp', null)
-  const containerRef = useRef<HTMLDivElement>(null)
 
   const players = availableExternalPlayers(urls)
   const primary = resolveExternalPlayer(urls, preferredId)
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [open])
 
   // activate runs the player's action. Returns to keep complexity flat: the
   // clipboard branch shows a transient "Copied" tick; the link branch opens the
   // app via its scheme (same target the old <a> used).
   const activate = useCallback((p: ExternalPlayer) => {
     setPreferredId(p.id)
-    setOpen(false)
+    closeAndFocus()
     const value = p.build(urls)
     if (!value) return
     if (p.kind === 'clipboard') {
@@ -68,9 +64,49 @@ export function ExternalPlayerMenu({ urls }: ExternalPlayerMenuProps) {
     // Open the app via its scheme/playlist. Same effect as clicking the old
     // <a href>: a new tab/navigation hands off to the OS handler.
     globalThis.open(value, '_blank', 'noopener')
-  }, [urls, setPreferredId])
+  }, [urls, setPreferredId, closeAndFocus])
 
   if (!primary || players.length === 0) return null
+
+  const menu = open && (
+    <div
+      role="menu"
+      className={`absolute ${compact ? 'right-0' : 'left-0'} bottom-full mb-1 min-w-[200px] bg-surface-secondary border border-default rounded-lg shadow-xl z-50 py-1`}
+    >
+      {players.map(p => (
+        <button
+          key={p.id}
+          type="button"
+          role="menuitem"
+          onClick={() => activate(p)}
+          title={t(p.hintKey)}
+          className="w-full flex items-center gap-2 px-3 py-2.5 sm:py-2 text-sm sm:text-xs text-left text-text-primary hover:bg-surface-tertiary transition-colors"
+        >
+          {itemIcon(p, copiedId === p.id)}
+          <span className="flex-1">{t(p.labelKey)}</span>
+          {preferredId === p.id && p.kind !== 'clipboard' && (
+            <span className="text-[10px] text-text-muted uppercase tracking-wide">{t('player.external.default')}</span>
+          )}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (compact) {
+    return (
+      <div ref={containerRef} className="relative inline-flex">
+        <ToolbarButton
+          label={t('player.external.choose')}
+          icon={copiedId ? <Check className="w-4 h-4 text-green-400" /> : <ExternalLink className="w-4 h-4" />}
+          active={open}
+          onClick={() => setOpen(o => !o)}
+          aria-haspopup="menu"
+          aria-expanded={open}
+        />
+        {menu}
+      </div>
+    )
+  }
 
   return (
     <div ref={containerRef} className="relative inline-flex">
@@ -100,29 +136,7 @@ export function ExternalPlayerMenu({ urls }: ExternalPlayerMenuProps) {
         </button>
       </div>
 
-      {open && (
-        <div
-          role="menu"
-          className="absolute left-0 bottom-full mb-1 min-w-[200px] bg-surface-secondary border border-default rounded-lg shadow-xl z-50 py-1"
-        >
-          {players.map(p => (
-            <button
-              key={p.id}
-              type="button"
-              role="menuitem"
-              onClick={() => activate(p)}
-              title={t(p.hintKey)}
-              className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-text-primary hover:bg-surface-tertiary transition-colors"
-            >
-              {itemIcon(p, copiedId === p.id)}
-              <span className="flex-1">{t(p.labelKey)}</span>
-              {preferredId === p.id && p.kind !== 'clipboard' && (
-                <span className="text-[10px] text-text-muted uppercase tracking-wide">{t('player.external.default')}</span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
+      {menu}
     </div>
   )
 }

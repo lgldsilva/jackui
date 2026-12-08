@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -28,6 +30,13 @@ var saveMu sync.Mutex
 // applyEnvLayer overlays the environment on a config that so far holds only
 // file values, remembering both layers so Save never writes the env one back.
 func applyEnvLayer(cfg *Config) error {
+	for _, name := range []string{"JACKUI_DISABLE_LOCAL_CACHE", "JACKUI_EDGE_LOCAL_PLAYBACK"} {
+		if v, ok := os.LookupEnv(name); ok {
+			if _, err := strconv.ParseBool(v); err != nil {
+				return fmt.Errorf("invalid %s %q: expected true or false", name, v)
+			}
+		}
+	}
 	file, err := toNode(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to snapshot config: %w", err)

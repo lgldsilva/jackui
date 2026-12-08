@@ -136,15 +136,6 @@ export function subtitleButtonTitle(enabled: boolean, source: string | null): st
   return i18n.t('player.subtitles.searchPt')
 }
 
-export function subtitleBtnClass(active: string | null, embedded: number | null, source: string | null, enabled: boolean): string {
-  if (active || embedded !== null) {
-    if (source === 'embedded' || source === 'hash') return 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-    return 'bg-green-500/20 text-green-400 border-green-500/30'
-  }
-  if (enabled) return 'bg-blue-500/20 hover:bg-blue-500/30 text-blue-700 dark:text-blue-300 border-blue-500/30'
-  return 'bg-surface-tertiary/50 text-text-muted border-default cursor-not-allowed opacity-50'
-}
-
 export function serverDownloadIcon(loading: boolean, success: boolean): React.ReactNode {
   if (loading) return <Loader2 className="w-3.5 h-3.5 animate-spin" />
   if (success) return <Check className="w-3.5 h-3.5" />

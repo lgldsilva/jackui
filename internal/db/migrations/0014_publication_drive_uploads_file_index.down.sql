@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS publication_drive_uploads_account_file_idx;
