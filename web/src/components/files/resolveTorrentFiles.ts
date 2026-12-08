@@ -12,7 +12,8 @@ export type ResolvedFiles =
 
 /**
  * Resolves a torrent's file list for the download picker: metadata cache first
- * (instant when the torrent was played/downloaded before), then streamAdd.
+ * (instant when the torrent was played/downloaded before), then streamAdd —
+ * also when the cache answers with no files.
  * A streamAdd failure keeps ITS message (fallbackFailed only when it has
  * none); an add that succeeds without files yields notYet. Never rejects.
  */
@@ -26,7 +27,9 @@ export async function resolveTorrentFiles(
   const source = magnet || result.link || ''
   let info: TorrentInfo | null = null
   if (infoHash) info = await deps.metadata(infoHash).catch(() => null)
-  if (!info && source) {
+  // A cached entry without files (a health-probe-only row on older servers,
+  // which browsers may keep for a day) is not metadata: resolve it.
+  if (!info?.files?.length && source) {
     try {
       info = await deps.add(source)
     } catch (e) {

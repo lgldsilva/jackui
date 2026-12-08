@@ -91,7 +91,9 @@ func (m *MetadataCache) Close() error { return nil }
 
 // Get returns a cached snapshot or nil if not present. Never returns error for
 // "not found" — the caller treats nil as "no cache" and falls through to the
-// live torrent client.
+// live torrent client. SetHealth and SetArt create rows before the torrent's
+// metadata is known; such a row has no files and is a miss too, or a caller
+// would stop resolving on an empty file list.
 func (m *MetadataCache) Get(ctx context.Context, infoHash string) *CachedMeta {
 	if m == nil {
 		return nil
@@ -103,8 +105,8 @@ func (m *MetadataCache) Get(ctx context.Context, infoHash string) *CachedMeta {
 		return nil
 	}
 	cm.InfoHash = infoHash
-	if err := json.Unmarshal([]byte(filesJSON), &cm.Files); err != nil {
-		return nil
+	if err := json.Unmarshal([]byte(filesJSON), &cm.Files); err != nil || len(cm.Files) == 0 {
+		return nil // no row, a corrupt row, or a health/art-only row: not metadata
 	}
 	return &cm
 }
@@ -147,8 +149,8 @@ func (m *MetadataCache) GetBatch(ctx context.Context, hashes []string) map[strin
 		if err := rows.Scan(&cm.InfoHash, &cm.Name, &cm.TotalSize, &filesJSON, &cm.PrimaryFile, &cm.CachedAt); err != nil {
 			continue
 		}
-		if err := json.Unmarshal([]byte(filesJSON), &cm.Files); err != nil {
-			continue
+		if err := json.Unmarshal([]byte(filesJSON), &cm.Files); err != nil || len(cm.Files) == 0 {
+			continue // health/art-only row: a miss, same as Get
 		}
 		out[cm.InfoHash] = &cm
 	}

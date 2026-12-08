@@ -27,6 +27,7 @@ func TestBuildArtQuery_FromCache(t *testing.T) {
 	_ = cache.Set(context.Background(), &streamer.TorrentInfo{
 		InfoHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Name:     "Test Movie 2024",
+		Files:    []streamer.FileInfo{{Path: "Test Movie 2024.mkv", Size: 1}},
 	})
 
 	w := httptest.NewRecorder()
