@@ -960,7 +960,29 @@
     "epub_loading": "Abrindo o livro... (de um torrent, pode aguardar o download das partes)",
     "epub_empty": "EPUB sem capítulos legíveis.",
     "epub_chapter": "Capítulo {{n}}",
-    "epub_chapter_select": "Escolher capítulo"
+    "epub_chapter_select": "Escolher capítulo",
+    "rendered": "Visualização",
+    "raw": "Código",
+    "table": "Tabela",
+    "tree": "Árvore",
+    "copy": "Copiar",
+    "wrap": "Quebra de linha",
+    "line_count": "{{count}} linhas",
+    "row_count": "{{count}} linhas",
+    "filter_rows": "Filtrar linhas...",
+    "sandboxed_html": "Preview HTML isolado (sem scripts)",
+    "mermaid_error": "Erro ao renderizar diagrama Mermaid",
+    "editor": {
+      "viewMode": "Visualizar",
+      "editMode": "Editar",
+      "splitPreview": "Preview dividido",
+      "save": "Salvar",
+      "saving": "Salvando...",
+      "saved": "Salvo",
+      "unsaved": "Não salvo",
+      "discardConfirm": "Descartar alterações não salvas?",
+      "ariaLabel": "Editor de texto"
+    }
   },
   "player": {
     "loadErrorTitle": "Não foi possível abrir o player",
@@ -1396,7 +1418,9 @@
       "all": "Todos",
       "video": "Vídeo",
       "audio": "Áudio",
-      "other": "Outros"
+      "other": "Outros",
+      "image": "Imagens",
+      "document": "Documentos"
     },
     "status": {
       "all": "Todos",
@@ -1530,6 +1554,76 @@
       "titleSingle": "Promover arquivo local",
       "selectedSameDest": "<b>{{count}}</b> arquivos selecionados — mesmo destino para todos",
       "sourceLabel": "Origem: <mono>{{name}}</mono>"
+    },
+    "view": {
+      "label": "Modo de visualização",
+      "list": "Lista detalhada",
+      "compact": "Lista compacta",
+      "grid": "Grade de miniaturas"
+    },
+    "thumbSize": {
+      "label": "Tamanho das miniaturas",
+      "sm": "Pequeno",
+      "md": "Médio",
+      "lg": "Grande",
+      "xl": "Extra grande",
+      "short": {
+        "sm": "P",
+        "md": "M",
+        "lg": "G",
+        "xl": "GG"
+      }
+    },
+    "nav": {
+      "back": "Voltar",
+      "forward": "Avançar"
+    },
+    "tree": {
+      "title": "Pastas",
+      "ariaLabel": "Árvore de pastas",
+      "expand": "Expandir pasta",
+      "collapse": "Recolher pasta",
+      "noSubfolders": "Sem subpastas"
+    },
+    "grid": {
+      "ariaLabel": "Grade de arquivos"
+    },
+    "dragDrop": {
+      "dropToUpload": "Solte arquivos aqui para enviar",
+      "uploading": "Enviando {{name}}..."
+    },
+    "ctx": {
+      "open": "Abrir",
+      "openNewTab": "Abrir em nova aba",
+      "preview": "Visualizar",
+      "edit": "Editar",
+      "download": "Baixar",
+      "copyPath": "Copiar caminho",
+      "pathCopied": "Caminho copiado",
+      "newFolder": "Nova pasta",
+      "newFile": "Novo arquivo",
+      "selectAll": "Selecionar tudo"
+    },
+    "inspector": {
+      "title": "Detalhes",
+      "toggle": "Alternar painel de detalhes",
+      "empty": "Selecione um item para ver os detalhes",
+      "multiSelected": "{{count}} itens selecionados",
+      "folder": "Pasta",
+      "file": "Arquivo",
+      "items": "Itens",
+      "size": "Tamanho",
+      "modified": "Modificado",
+      "path": "Caminho"
+    },
+    "newEntry": {
+      "folderTitle": "Nova pasta",
+      "fileTitle": "Novo arquivo",
+      "folderName": "Nome da pasta",
+      "fileName": "Nome do arquivo",
+      "folderPlaceholder": "Ex.: Documentos",
+      "filePlaceholder": "Ex.: notas.md",
+      "create": "Criar"
     }
   },
   "library": {

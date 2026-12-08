@@ -8,12 +8,19 @@ type Props = {
   readonly visible: LocalEntry[]
   readonly reveal: IncrementalReveal
   readonly activeMount: string
+  readonly compact?: boolean
+  readonly focusedPath?: string | null
   readonly selectMode: boolean
   readonly selected: Set<string>
   readonly canManipulate: boolean
   readonly isAdmin: boolean
   readonly hiddenSet: Set<string>
   readonly onOpen: (e: LocalEntry) => void
+  readonly onModifierClick?: (ev: React.MouseEvent, e: LocalEntry) => boolean
+  readonly onContextMenu?: (ev: React.MouseEvent, e: LocalEntry) => void
+  readonly onEmptyContextMenu?: (ev: React.MouseEvent) => void
+  readonly onDragStart?: (ev: React.DragEvent, e: LocalEntry) => void
+  readonly onDropIntoFolder?: (paths: string[], destDir: string) => void
   readonly onEnterSelect: (e: LocalEntry) => void
   readonly onToggleSelect: (e: LocalEntry) => void
   readonly onRename: (e: LocalEntry) => void
@@ -26,22 +33,35 @@ type Props = {
 }
 
 export function LocalEntryList({
-  visible, reveal, activeMount, selectMode, selected, canManipulate, isAdmin, hiddenSet,
-  onOpen, onEnterSelect, onToggleSelect, onRename, onPromote, onReclassify, onMove, onLock, onDelete, onToggleHidden,
+  visible, reveal, activeMount, compact = false, focusedPath = null,
+  selectMode, selected, canManipulate, isAdmin, hiddenSet,
+  onOpen, onModifierClick, onContextMenu, onEmptyContextMenu, onDragStart, onDropIntoFolder,
+  onEnterSelect, onToggleSelect, onRename, onPromote, onReclassify, onMove, onLock, onDelete, onToggleHidden,
 }: Props) {
   const { t } = useTranslation()
   return (
-    <ul className={`flex-1 min-h-0 overflow-y-auto divide-y divide-default bg-surface-secondary/50 rounded-xl border border-default ${selectMode ? 'pb-20' : ''}`}>
+    <ul
+      onContextMenu={(ev) => {
+        if (ev.target === ev.currentTarget) onEmptyContextMenu?.(ev)
+      }}
+      className={`flex-1 min-h-0 overflow-y-auto divide-y divide-default bg-surface-secondary/50 rounded-xl border border-default ${selectMode ? 'pb-20' : ''}`}
+    >
       {visible.slice(0, reveal.visible).map((e) => (
         <EntryRow
           key={e.path}
           entry={e}
           mount={activeMount}
+          compact={compact}
+          focused={focusedPath === e.path}
           selectMode={selectMode}
           selected={selected.has(e.path)}
           canManipulate={canManipulate}
           isAdmin={isAdmin}
           onOpen={onOpen}
+          onModifierClick={onModifierClick}
+          onContextMenu={onContextMenu}
+          onDragStart={onDragStart}
+          onDropIntoFolder={onDropIntoFolder}
           onEnterSelect={onEnterSelect}
           onToggleSelect={onToggleSelect}
           onRename={onRename}
@@ -54,8 +74,6 @@ export function LocalEntryList({
           onToggleHidden={onToggleHidden}
         />
       ))}
-      {/* Windowing sentinel: reveals one more batch when scrolled to it;
-          the button is the fallback (click) — same pattern as Search/Favorites. */}
       {reveal.hasMore && (
         <li className="px-2 pt-1 pb-2">
           <div ref={reveal.sentinelRef}>

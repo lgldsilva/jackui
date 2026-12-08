@@ -265,6 +265,33 @@ export const localRename = async (
   return data
 }
 
+// localMkdir creates a new subdirectory inside a writable mount.
+export const localMkdir = async (
+  mount: string,
+  parentPath: string,
+  name: string,
+): Promise<{ created: string; path: string }> => {
+  const { data } = await api.post<{ created: string; path: string }>(
+    withViewAs('/local/mkdir'),
+    { mount, parentPath, name },
+  )
+  return data
+}
+
+// localWriteText creates or atomically saves a UTF-8 text/markdown/code file.
+export const localWriteText = async (
+  mount: string,
+  path: string,
+  content: string,
+  opts?: { createOnly?: boolean; expectedModTime?: string },
+): Promise<{ path: string; size: number; modTime: string }> => {
+  const { data } = await api.put<{ path: string; size: number; modTime: string }>(
+    withViewAs('/local/text'),
+    { mount, path, content, ...opts },
+  )
+  return data
+}
+
 // localSetFolderLock pins/unpins a folder so "clean empty" keeps it (.keep marker).
 export const localSetFolderLock = async (mount: string, path: string, locked: boolean): Promise<void> => {
   await api.post(withViewAs('/local/lock'), { mount, path, locked })
@@ -294,11 +321,12 @@ export const localVideoURL = (mount: string, path: string): string => {
   return NATIVE_VIDEO_EXTS.has(ext) ? localFileURL(mount, path) : localTranscodeURL(mount, path)
 }
 
-// localThumbURL returns an early-frame JPEG preview for a local video file
-// (204 server-side for non-videos / undecodable files; <img> onError falls back
-// to the generic icon).
-export const localThumbURL = (mount: string, path: string): string => {
+// localThumbURL returns a JPEG preview for a local video, image or HEIC file
+// (204 server-side for unsupported / undecodable files; <img> onError falls back
+// to the generic icon). Optional width maps to backend cache buckets (160/320/640/1600).
+export const localThumbURL = (mount: string, path: string, width?: 160 | 320 | 640 | 1600): string => {
   const params = appendViewAs(new URLSearchParams({ mount, path }))
+  if (width) params.set('w', String(width))
   return withToken(`/api/local/thumb?${params}`)
 }
 

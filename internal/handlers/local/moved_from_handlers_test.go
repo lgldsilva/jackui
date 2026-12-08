@@ -1028,8 +1028,8 @@ func Test_hgC_ThumbCachePath_StableForSameInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	cacheDir := filepath.Join(dir, "cache")
-	p1 := thumbCachePath(cacheDir, f, 10)
-	p2 := thumbCachePath(cacheDir, f, 10)
+	p1 := thumbCachePath(cacheDir, f, 10, 320)
+	p2 := thumbCachePath(cacheDir, f, 10, 320)
 	if p1 != p2 {
 		t.Errorf("path not stable: %q vs %q", p1, p2)
 	}
@@ -1039,9 +1039,12 @@ func Test_hgC_ThumbCachePath_StableForSameInputs(t *testing.T) {
 	if filepath.Dir(p1) != cacheDir {
 		t.Errorf("dir = %q, want %q", filepath.Dir(p1), cacheDir)
 	}
-	// Different timestamp arg => different cache key.
-	if thumbCachePath(cacheDir, f, 99) == p1 {
+	// Different timestamp or width arg => different cache key.
+	if thumbCachePath(cacheDir, f, 99, 320) == p1 {
 		t.Error("expected different key for different `at`")
+	}
+	if thumbCachePath(cacheDir, f, 10, 640) == p1 {
+		t.Error("expected different key for different `width`")
 	}
 }
 
