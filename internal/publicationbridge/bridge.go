@@ -2,17 +2,21 @@
 // torrent_v1_pieces publication mode: it binds the tuple an intent names
 // (node, staged path, asset, version) to the origin journaled at the
 // intent's Create, admits the node's cached .torrent for that origin under
-// both envelope policies, and serves the file as a proven body read from
-// the node's OWN torrent client over loopback (publicationstream) into a
-// per-body cache.
+// both envelope policies, and serves the file as a proven body read into a
+// per-body bounded cache (publicationstream). In loopback mode (Config.Swarm
+// nil) the bytes come from the node's OWN torrent client over loopback
+// (Config.Peers); in swarm mode (Config.Swarm set) they come from the
+// torrent's swarm, announcing to Swarm.Trackers plus the metainfo's own
+// trackers, with Peers optional. A caller that needs both modes builds two
+// Stagers over distinct CacheRoots.
 //
 // EXPERIMENTAL and not wired: nothing in the server constructs a Stager, and
 // no configuration turns one on. The Executor that would call it has a
 // production Drive provider, destination guard and Authorizer
 // (publicationdrive); none of them is wired either.
 //
-// What it proves (tests, real loopback seeder, real PostgreSQL for the
-// journal): a body is opened only for this node, only for a tuple the
+// What it proves (tests, real loopback seeder — in swarm mode too, as an
+// exempt static peer — real PostgreSQL for the journal): a body is opened only for this node, only for a tuple the
 // journal binds to exactly one origin (since migration 0021 the database
 // refuses binding a tuple to a second origin at Create), only over a
 // .torrent whose infohash is the origin's and that both policies admit with
@@ -36,8 +40,9 @@
 // The binding is first-come (migration 0021): whoever creates intents must
 // authorize the source tuple for the owner before Create.
 //
-// What it does NOT prove or bound: that the node's client seeds the torrent
-// (without a seeder the pass stalls and fails, ErrStalled); disk across
+// What it does NOT prove or bound: that the node's client seeds the torrent,
+// or that the swarm has a seeder (without one the pass stalls and fails,
+// ErrStalled — in swarm mode after Swarm.StallTimeout); disk across
 // bodies (each open body may use about Capacity on top of the node's own
 // copy, and the number of open bodies is bounded only by the distinct
 // torrents being published — set DiskBudget to admit them against the
@@ -63,6 +68,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 	"github.com/lgldsilva/jackui/internal/publicationpiecesstream"
 	"github.com/lgldsilva/jackui/internal/publicationsource"
+	"github.com/lgldsilva/jackui/internal/publicationstream"
 )
 
 var (
@@ -94,6 +100,7 @@ type Config struct {
 	Origins  OriginResolver
 	Metainfo MetainfoStore
 	// Peers are the node's own torrent client, as loopback IP:port literals.
+	// Required in loopback mode; optional in swarm mode (Swarm set).
 	Peers []string
 	// CacheRoot is an existing directory owned by this Stager alone, reached
 	// through no symbolic link: each open body gets <CacheRoot>/<infohash>,
@@ -108,6 +115,13 @@ type Config struct {
 	DiskBudget *diskbudget.Coordinator
 	// Memory admits the piece buffers of the open bodies.
 	Memory *publicationpiecesstream.MemoryBudget
+	// Swarm, when set, opens every body's Source in swarm mode: its pieces
+	// come from the torrent's swarm, announcing to Swarm.Trackers plus the
+	// admitted metainfo's own trackers. nil is loopback mode (Peers only).
+	Swarm *publicationstream.SwarmConfig
+	// TrackerAllowed vets each metainfo tracker before a swarm Source may
+	// announce to it (nil: netguard.PublicURLHost — never a private address).
+	TrackerAllowed func(ctx context.Context, tracker string) bool
 }
 
 // Stager is a publicationintent.ProvenStager. Safe for concurrent use.
@@ -133,14 +147,15 @@ var _ publicationintent.ProvenStager = (*Stager)(nil)
 
 // New validates cfg and returns a Stager. It opens nothing.
 func New(cfg Config) (*Stager, error) {
-	if !nodelease.ValidNodeID(cfg.NodeID) || cfg.Origins == nil || cfg.Metainfo == nil || len(cfg.Peers) == 0 ||
+	if !nodelease.ValidNodeID(cfg.NodeID) || cfg.Origins == nil || cfg.Metainfo == nil || (len(cfg.Peers) == 0 && cfg.Swarm == nil) ||
 		cfg.Memory == nil || cfg.Capacity <= 0 {
-		return nil, fmt.Errorf("%w: node, origins, metainfo, peers, memory budget and capacity are required", ErrInvalid)
+		return nil, fmt.Errorf("%w: node, origins, metainfo, peers (or swarm mode), memory budget and capacity are required", ErrInvalid)
 	}
 	if err := validCacheRoot(cfg.CacheRoot); err != nil {
 		return nil, err
 	}
 	cfg.Peers = append([]string(nil), cfg.Peers...)
+	cfg.Swarm = cloneSwarm(cfg.Swarm)
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Stager{cfg: cfg, ctx: ctx, cancel: cancel, open: map[metainfo.Hash]*entry{}}, nil
 }

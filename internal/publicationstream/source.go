@@ -29,7 +29,9 @@
 //   - A reader that waits for a piece with no connected peer blocks forever;
 //     every read runs under a cancellable context with a stall watchdog, and
 //     the stall ends in a bounded decision (re-add peers, rebuild the client
-//     over the same storage when the only peers are loopback, or fail fast).
+//     over the same storage when the only peers are loopback, or fail fast;
+//     in swarm mode, keep waiting for discovered peers up to the swarm
+//     StallTimeout, then fail).
 //   - A 404 on the receiver's resumable session means restarting from byte
 //     zero; the restart budget lives in publicationintent.StreamUpload.
 //   - Disk admission is OPT-IN: Config.Budget (a diskbudget coordinator, nil
@@ -44,10 +46,22 @@
 // is constructed by tests and by internal/publicationbridge (the Executor's
 // ObservedStager, torrent_v1_pieces), which nothing in cmd/ constructs;
 // StreamStager (manifest mode) is nil by default and no configuration sets it. Admission is explicit: the torrent must
-// carry v1 piece hashes, peers are given as IP:port literals, non-loopback
-// peers are refused unless allowed, and no tracker, DHT, PEX, LSD, webseed or
-// uTP is ever contacted. This package does not validate any real Drive API;
-// its tests use a loopback seeder and a simulated HTTP receiver.
+// carry v1 piece hashes and static peers are given as IP:port literals,
+// non-loopback ones refused unless allowed.
+//
+// Two modes. LOOPBACK (Config.Swarm nil, the default): the static peers —
+// the node's own client seeding a completed download — are the only peers;
+// the client listens on loopback only and no tracker, DHT, PEX, LSD, webseed
+// or uTP is ever contacted. SWARM (Config.Swarm set): the pieces come from
+// the torrent's real swarm — trackers (the metainfo's plus
+// SwarmConfig.Trackers), PEX and optionally the DHT find the peers, the
+// client listens on every IPv4 interface, static peers are optional, and
+// with BlockPrivatePeers an IP blocklist refuses non-public peer addresses
+// (netguard.IsBlockedIP) except the static peers' IPs. Both modes go through
+// the same bounded cache, so the whole file is never stored; LSD, webseeds
+// and uTP stay off, and nothing is uploaded unless
+// SwarmConfig.UploadRateLimit is set. This package does not validate any
+// real Drive API; its tests use local seeders and a simulated HTTP receiver.
 package publicationstream
 
 import (
@@ -134,10 +148,13 @@ type Config struct {
 	// Readahead is how far ahead of the read position pieces are requested.
 	// Zero means Capacity/4 rounded down to whole pieces. Must be ≥ one piece.
 	Readahead int64
-	// Peers are the only addresses ever contacted, as IP:port literals.
+	// Peers are static peers, as IP:port literals. In loopback mode (Swarm
+	// nil) they are the only addresses ever contacted and at least one is
+	// required; in swarm mode they are optional and added on top of what
+	// discovery finds.
 	Peers []string
-	// AllowNonLoopbackPeers permits non-loopback peer addresses. Default
-	// false: this slice is loopback-only until a peer/tracker policy exists.
+	// AllowNonLoopbackPeers permits non-loopback static peer addresses.
+	// Default false: static peers are this node's own client.
 	// With it false, a stall caused by a banned peer may rebuild the torrent
 	// client (the ban list is per client); with it true, a banned peer stays
 	// banned and the stall fails fast instead.
@@ -199,6 +216,11 @@ type Config struct {
 	Budget *diskbudget.Coordinator
 	// Logger receives warnings; nil discards.
 	Logger *slog.Logger
+	// Swarm, when set, is swarm mode: trackers, PEX and optionally the DHT
+	// find peers, the client listens on every IPv4 interface, and a read
+	// waits for discovery up to Swarm.StallTimeout (see SwarmConfig). nil is
+	// loopback mode.
+	Swarm *SwarmConfig
 
 	// wrapStorage is the test seam of the same name on Source, set from New
 	// so a test can inject storage faults into the first client too.
@@ -230,7 +252,8 @@ type Source struct {
 	torrent     *torrent.Torrent
 	rebuilds    int
 	readds      int
-	closedBytes int64 // peer bytes read by clients already closed
+	stallSince  time.Time // swarm mode: start of the current run without data; zero while data flows
+	closedBytes int64     // peer bytes read by clients already closed
 	active      bool
 	closed      bool
 
@@ -285,7 +308,8 @@ type Stats struct {
 	BannedIPs     int
 }
 
-// New validates cfg, opens the cache and starts the loopback torrent client.
+// New validates cfg, opens the cache and starts the torrent client (loopback
+// or swarm mode, see Config.Swarm).
 // Every check that depends only on cfg (the metainfo's geometry, the peers,
 // Capacity and Readahead) runs first and creates nothing; the checks on the
 // cache directory run next, before it is created or opened; only then is the
@@ -331,11 +355,11 @@ func New(ctx context.Context, cfg Config) (*Source, error) {
 	fctx, fcancel := newFaultState()
 	s := &Source{
 		cfg: Config{Metainfo: bytes.Clone(cfg.Metainfo), CacheDir: cacheDir, Capacity: cfg.Capacity, Readahead: cfg.Readahead,
-			Peers: append([]string(nil), cfg.Peers...), AllowNonLoopbackPeers: cfg.AllowNonLoopbackPeers, StallTimeout: cfg.StallTimeout, MaxRebuilds: cfg.MaxRebuilds},
+			Peers: append([]string(nil), cfg.Peers...), AllowNonLoopbackPeers: cfg.AllowNonLoopbackPeers, StallTimeout: cfg.StallTimeout, MaxRebuilds: cfg.MaxRebuilds, Swarm: adm.swarm},
 		mi:          adm.mi,
 		info:        adm.info,
 		peers:       adm.peers,
-		stallIn:     cfg.StallTimeout,
+		stallIn:     adm.stallIn,
 		maxRebuild:  max(cfg.MaxRebuilds, 1),
 		readahead:   adm.readahead,
 		logger:      adm.logger,
@@ -518,7 +542,8 @@ func rejectTreeLinks(dir string) error {
 
 // parsePeers accepts only IP:port literals. Hostnames are refused so the
 // admission decision (loopback or not) is made on the address actually dialed.
-func parsePeers(addrs []string, allowNonLoopback bool) ([]torrent.PeerInfo, error) {
+// allowEmpty is swarm mode, where discovery supplies the peers.
+func parsePeers(addrs []string, allowNonLoopback, allowEmpty bool) ([]torrent.PeerInfo, error) {
 	seen := map[string]bool{}
 	var out []torrent.PeerInfo
 	for _, a := range addrs {
@@ -541,34 +566,22 @@ func parsePeers(addrs []string, allowNonLoopback bool) ([]torrent.PeerInfo, erro
 		seen[key] = true
 		out = append(out, torrent.PeerInfo{Addr: &net.TCPAddr{IP: ip, Port: port}, Source: "I"})
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && !allowEmpty {
 		return nil, fmt.Errorf("%w: no usable peers", ErrAdmission)
 	}
 	return out, nil
 }
 
-// startClient builds a torrent client over the bounded storage. Every
-// discovery mechanism is disabled: the only peers are the ones added
-// explicitly. Used by New and by a rebuild over the same storage. ctx bounds
-// the whole start: the cache re-hash, the client creation and the info wait.
+// startClient builds a torrent client over the bounded storage, configured
+// for the Source's mode (clientConfig): in loopback mode the only peers are
+// the ones added explicitly. Used by New and by a rebuild over the same
+// storage (loopback mode only). ctx bounds the whole start: the cache re-hash, the client creation and the info wait.
 // For a rebuild it is the body's attempt context, so cancelling the attempt
 // ends a rebuild in progress instead of leaving it to the two-minute
 // verification budget. The caller revalidates ctx before installing the
 // returned client.
 func (s *Source) startClient(ctx context.Context) (*torrent.Client, *torrent.Torrent, error) {
-	cfg := torrent.NewDefaultClientConfig()
-	cfg.DisableTrackers = true
-	cfg.NoDHT = true
-	cfg.DisableWebseeds = true
-	cfg.DisableWebtorrent = true
-	cfg.DisablePEX = true
-	cfg.DisableIPv6 = true
-	cfg.DisableUTP = true
-	cfg.NoDefaultPortForwarding = true
-	cfg.LocalServiceDiscovery = nil
-	cfg.SetListenAddr("127.0.0.1:0")
-	cfg.Seed = false
-	cfg.NoUpload = true // publishing and seeding are separate; this node only downloads
+	cfg := s.clientConfig()
 	impl := storage.NewResourcePiecesOpts(s.fc.AsResourceProvider(), storage.ResourcePiecesOpts{Capacity: &s.capFn})
 	if s.wrapStorage != nil {
 		impl = s.wrapStorage(impl)
@@ -597,13 +610,11 @@ func (s *Source) startClient(ctx context.Context) (*torrent.Client, *torrent.Tor
 	if err != nil {
 		return nil, nil, fmt.Errorf("torrent client: %w", err)
 	}
-	for _, a := range cl.ListenAddrs() {
-		if !isLoopbackAddr(a) {
-			cl.Close()
-			return nil, nil, fmt.Errorf("%w: torrent client listening on non-loopback %s", ErrAdmission, a)
-		}
+	if err := checkListenAddrs(cl.ListenAddrs(), s.cfg.Swarm != nil); err != nil {
+		cl.Close()
+		return nil, nil, err
 	}
-	t, err := cl.AddTorrent(s.mi)
+	t, err := cl.AddTorrent(withoutTrackers(s.mi))
 	if err != nil {
 		cl.Close()
 		return nil, nil, fmt.Errorf("adding torrent: %w", err)
@@ -614,6 +625,7 @@ func (s *Source) startClient(ctx context.Context) (*torrent.Client, *torrent.Tor
 		cl.Close()
 		return nil, nil, ctx.Err()
 	}
+	s.addSwarmTrackers(t)
 	t.AddPeers(s.peers)
 	return cl, t, nil
 }
@@ -864,6 +876,9 @@ func (s *Source) stallDecision() (action stallAction, reason string) {
 	peers := len(s.torrent.PeerConns())
 	banned := len(s.client.BadPeerIPs())
 	s.stalls.Add(1)
+	if s.cfg.Swarm != nil {
+		return s.swarmStallDecisionLocked(peers)
+	}
 	switch {
 	case peers == 0 && banned > 0 && !s.cfg.AllowNonLoopbackPeers && s.rebuilds < s.maxRebuild:
 		s.rebuilds++
@@ -878,10 +893,12 @@ func (s *Source) stallDecision() (action stallAction, reason string) {
 	}
 }
 
-// progress resets the per-stall re-add budget once data flows again.
+// progress resets the per-stall re-add budget and the swarm stall clock
+// once data flows again.
 func (s *Source) progress() {
 	s.mu.Lock()
 	s.readds = 0
+	s.stallSince = time.Time{}
 	s.mu.Unlock()
 }
 
@@ -1056,6 +1073,7 @@ const (
 	stallReadd
 	stallRebuild
 	stallFail
+	stallWait // swarm mode: re-add the static peers and keep waiting for discovery
 )
 
 // Body is one sequential pass over a File. It implements

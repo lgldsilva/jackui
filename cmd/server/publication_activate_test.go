@@ -188,3 +188,7 @@ func (l *lockedTorrents) snapshot() []string {
 	defer l.mu.Unlock()
 	return append([]string(nil), l.events...)
 }
+
+func (f *fakeTorrents) ResolveMetainfo(context.Context, string) (metainfo.Hash, error) {
+	return metainfo.Hash{}, errors.New("not resolved in this test")
+}

@@ -124,6 +124,9 @@ type Intent struct {
 	Failure   string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// DisplayName names the remote object (the file's own name); "" keeps
+	// the provider's default. One path component (ValidDisplayName).
+	DisplayName string
 }
 
 type RemoteObject struct {
@@ -185,7 +188,7 @@ const intentColumns = `id, idempotency_key, owner_id, source_node_id, source_pat
  remote_account_id, remote_object_id, remote_version, remote_checksum_algorithm, remote_checksum,
  verification_method, verification_algorithm, verification_digest, verified_at,
  observed_digest_algorithm, observed_digest, observed_drive_revision_id, observed_at,
- lease_owner, lease_expires_at, fencing_token, failure, created_at, updated_at`
+ lease_owner, lease_expires_at, fencing_token, failure, created_at, updated_at, display_name`
 
 func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 	if !s.valid() || ctx == nil || !validInitial(in) {
@@ -211,7 +214,7 @@ func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	out, err := scanIntent(tx.QueryRowContext(ctx, qInsertIntent, in.ID, in.IdempotencyKey, in.OwnerID, in.SourceNodeID, in.SourcePath,
-		in.AssetID, in.AssetVersion, in.DestinationID, in.TargetAccountID, in.ContentSize, strings.ToLower(in.DigestAlgorithm), strings.ToLower(in.ContentDigest), mode))
+		in.AssetID, in.AssetVersion, in.DestinationID, in.TargetAccountID, in.ContentSize, strings.ToLower(in.DigestAlgorithm), strings.ToLower(in.ContentDigest), mode, in.DisplayName))
 	if errors.Is(err, ErrNotFound) {
 		return Intent{}, ErrConflict
 	}
@@ -560,7 +563,7 @@ func scanIntent(row interface{ Scan(...any) error }) (Intent, error) {
 	var in Intent
 	var n intentNullables
 	err := row.Scan(&in.ID, &in.IdempotencyKey, &in.OwnerID, &in.SourceNodeID, &in.SourcePath, &in.AssetID, &in.AssetVersion, &in.DestinationID,
-		&in.TargetAccountID, &in.ContentSize, &in.DigestAlgorithm, &in.ContentDigest, &in.EvidenceMode, &in.State, &in.Revision, &n.ra, &n.ro, &n.rv, &n.rca, &n.rc, &n.vm, &n.va, &n.vd, &n.verifiedAt, &n.oa, &n.od, &n.odr, &n.observedAt, &n.leaseOwner, &n.leaseExpires, &in.FencingToken, &n.failure, &in.CreatedAt, &in.UpdatedAt)
+		&in.TargetAccountID, &in.ContentSize, &in.DigestAlgorithm, &in.ContentDigest, &in.EvidenceMode, &in.State, &in.Revision, &n.ra, &n.ro, &n.rv, &n.rca, &n.rc, &n.vm, &n.va, &n.vd, &n.verifiedAt, &n.oa, &n.od, &n.odr, &n.observedAt, &n.leaseOwner, &n.leaseExpires, &in.FencingToken, &n.failure, &in.CreatedAt, &in.UpdatedAt, &in.DisplayName)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Intent{}, ErrNotFound
@@ -610,7 +613,7 @@ func validInitial(i Intent) bool {
 		mode = EvidenceManifestSHA256
 	}
 	return i.ID != "" && i.IdempotencyKey != "" && i.OwnerID >= 0 && nodelease.ValidNodeID(i.SourceNodeID) && i.SourcePath != "" && i.AssetID != "" && i.AssetVersion != "" && i.DestinationID != "" && i.TargetAccountID != "" && i.ContentSize >= 0 && validDigest(i.DigestAlgorithm, i.ContentDigest) &&
-		validEvidenceMode(mode, i.Origin) &&
+		validEvidenceMode(mode, i.Origin) && (i.DisplayName == "" || ValidDisplayName(i.DisplayName)) &&
 		// The observed-digest journal (0015) floors the pass owner at > 0;
 		// refusing owner 0 in the pieces mode at admission is more honest
 		// than failing later, mid-publish, at the journal.

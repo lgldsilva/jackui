@@ -12,7 +12,9 @@ import {
 } from '../api/client'
 import { Sheet } from './Sheet'
 import { load, save, pushMRU } from '../lib/storage'
-import DownloadDestinationPicker from './DownloadDestinationPicker'
+import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
+import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
+import type { DestinationRef } from '../lib/publication'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { useTorrentFiles } from './files/useTorrentFiles'
 import DedupPrompt from './DedupPrompt'
@@ -152,7 +154,10 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // or external destination (an external client downloads everything, no way to filter).
   const [selectedFiles, setSelectedFiles] = useState<Set<number>>(new Set())
   // Chosen destination for the internal download (#16); empty = default dir.
-  const [dest, setDest] = useState<{ destBase: string; destSubdir: string }>({ destBase: '', destSubdir: '' })
+  const [dest, setDest] = useState<Picked>({ destBase: '', destSubdir: '', drive: null })
+  // A Drive destination is only offered by the internal picker, so it implies the internal client.
+  const driveDest = selectedClientId === INTERNAL_ID ? dest.drive : null
+  const submitDrive = useDriveDirectSubmit()
   const pathInputRef = useRef<HTMLInputElement>(null)
   // clientsLoaded avoids the modal flash while the client list loads.
   const [clientsLoaded, setClientsLoaded] = useState(false)
@@ -216,12 +221,25 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     setSuccess(true)
   }
 
+  // finishDrive streams the selected files from the swarm straight to Drive
+  // (one publication per file); partial failures show next to the success.
+  const finishDrive = async (drive: DestinationRef) => {
+    const out = await submitDrive({ result: result!, files, selected: selectedFiles, dest: drive })
+    if (out.error) setError(out.error)
+    if (out.created === 0) return
+    save(KEY_CLIENT, INTERNAL_ID)
+    setSuccessInfo({ fileCount: out.created, destLabel: out.destLabel, category: undefined, external: false })
+    setSuccess(true)
+  }
+
   const handleDownload = async () => {
     if (!result) return
     setLoading(true)
     setError('')
     try {
-      if (selectedClientId === INTERNAL_ID) {
+      if (driveDest) {
+        await finishDrive(driveDest)
+      } else if (selectedClientId === INTERNAL_ID) {
         // Probe for files already on disk before enqueuing. A match opens the
         // DedupPrompt (the enqueue then happens there); a probe error or no match
         // falls straight through to the normal download.

@@ -49,7 +49,6 @@ func TestPublicationValidate(t *testing.T) {
 		auth bool
 	}{
 		"auth off":       {func(*PublicationConfig) {}, NodeConfig{}, false},
-		"edge node":      {func(*PublicationConfig) {}, NodeConfig{Role: NodeRoleEdge, PrimaryURL: "https://p"}, true},
 		"bad node id":    {func(p *PublicationConfig) { p.NodeID = "Primary 1" }, NodeConfig{}, true},
 		"no client id":   {func(p *PublicationConfig) { p.DriveClientID = "" }, NodeConfig{}, true},
 		"no secret":      {func(p *PublicationConfig) { p.DriveClientSecret = " " }, NodeConfig{}, true},
@@ -58,6 +57,8 @@ func TestPublicationValidate(t *testing.T) {
 		"not base64":     {func(p *PublicationConfig) { p.StateKey = "!!" }, NodeConfig{}, true},
 		"relative cache": {func(p *PublicationConfig) { p.CacheDir = "cache" }, NodeConfig{}, true},
 		"no cache":       {func(p *PublicationConfig) { p.CacheDir = "" }, NodeConfig{}, true},
+		"swarm port":     {func(p *PublicationConfig) { p.SwarmPort = 70000 }, NodeConfig{}, true},
+		"tiny cache":     {func(p *PublicationConfig) { p.CacheMB = 8 }, NodeConfig{}, true},
 	} {
 		p := validPublication(t)
 		tc.mut(&p)
@@ -79,5 +80,45 @@ func TestLoadRefusesAnUnsafePublicationConfig(t *testing.T) {
 	t.Setenv("JACKUI_PUBLICATION_ENABLED", "1")
 	if _, err := Load(t.TempDir() + "/config.yaml"); err == nil || !strings.Contains(err.Error(), "JACKUI_PUBLICATION_ENABLED requires auth") {
 		t.Fatalf("err=%v, want the auth refusal", err)
+	}
+}
+
+// An edge node publishes too (its own node id, its own swarm); private
+// torrents are refused there unless the operator says otherwise, since
+// their trackers carry the primary's passkey.
+func TestPublicationOnAnEdgeNode(t *testing.T) {
+	edge := NodeConfig{Role: NodeRoleEdge, PrimaryURL: "https://p"}
+	p := validPublication(t)
+	if err := p.Validate(edge, true); err != nil {
+		t.Fatalf("edge: %v", err)
+	}
+	if !p.RefusesPrivate(edge) || p.RefusesPrivate(NodeConfig{}) {
+		t.Fatal("private torrents: want refused on the edge and allowed on the primary by default")
+	}
+	no, yes := false, true
+	p.RefusePrivate = &no
+	if p.RefusesPrivate(edge) {
+		t.Fatal("an explicit JACKUI_PUBLICATION_REFUSE_PRIVATE=false is ignored on the edge")
+	}
+	p.RefusePrivate = &yes
+	if !p.RefusesPrivate(NodeConfig{}) {
+		t.Fatal("an explicit JACKUI_PUBLICATION_REFUSE_PRIVATE=true is ignored on the primary")
+	}
+}
+
+func TestPublicationSwarmSettingsFromEnv(t *testing.T) {
+	cfg := &Config{}
+	applyPublicationEnv(cfg)
+	if !cfg.Publication.DirectEnabled() || cfg.Publication.CacheBytes() != defaultPublicationCacheMB<<20 || cfg.Publication.SwarmPort != 0 {
+		t.Fatalf("defaults=%+v", cfg.Publication)
+	}
+	t.Setenv("JACKUI_PUBLICATION_SWARM_PORT", "42070")
+	t.Setenv("JACKUI_PUBLICATION_CACHE_MB", "1024")
+	t.Setenv("JACKUI_PUBLICATION_REFUSE_PRIVATE", "true")
+	t.Setenv("JACKUI_PUBLICATION_DIRECT", "false")
+	applyPublicationEnv(cfg)
+	p := cfg.Publication
+	if p.SwarmPort != 42070 || p.CacheBytes() != 1024<<20 || p.RefusePrivate == nil || !*p.RefusePrivate || p.DirectEnabled() {
+		t.Fatalf("publication=%+v", p)
 	}
 }

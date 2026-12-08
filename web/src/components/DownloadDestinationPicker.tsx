@@ -2,13 +2,20 @@ import { useEffect, useState } from 'react'
 import { Folder, Loader2, Home, ChevronRight, HardDrive } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { DownloadDestination, downloadDestinations, downloadDestBrowse } from '../api/client'
+import type { DestinationRef } from '../lib/publication'
+import { driveOptionValue, parseDriveOptionValue } from '../lib/driveDirect'
+import { useDriveDestinations } from './publication/useDriveDestinations'
 
-type Picked = { destBase: string; destSubdir: string }
+// drive is set when the user picked a Google Drive destination instead of a
+// homelab folder (destBase/destSubdir are then empty).
+export type Picked = { destBase: string; destSubdir: string; drive: DestinationRef | null }
 
 // DownloadDestinationPicker lets the user choose WHERE a download lands: a
 // writable destination (mount / promote dir) plus an optional subfolder browsed
 // from the server. Emits { destBase, destSubdir } via onChange. An empty base
 // means "use the default download dir" (the server's downloadDir/<user>).
+// When Drive publication is on, the same select also lists Google Drive
+// destinations (the node uploads the chosen files straight to Drive).
 export default function DownloadDestinationPicker({ onChange }: { readonly onChange: (v: Picked) => void }) {
   const { t } = useTranslation()
   const [dests, setDests] = useState<DownloadDestination[]>([])
@@ -17,22 +24,25 @@ export default function DownloadDestinationPicker({ onChange }: { readonly onCha
   const [dirs, setDirs] = useState<string[]>([])
   const [newFolder, setNewFolder] = useState('')
   const [loading, setLoading] = useState(false)
+  const drives = useDriveDestinations()
+  const drive = parseDriveOptionValue(base)
+  const localBase = drive ? '' : base
 
   useEffect(() => {
     downloadDestinations().then(setDests).catch(() => {})
   }, [])
 
   useEffect(() => {
-    if (!base) {
+    if (!localBase) {
       setDirs([])
       return
     }
     setLoading(true)
-    downloadDestBrowse(base, path)
+    downloadDestBrowse(localBase, path)
       .then((r) => setDirs(r.dirs || []))
       .catch(() => setDirs([]))
       .finally(() => setLoading(false))
-  }, [base, path])
+  }, [localBase, path])
 
   const trimmed = newFolder.trim()
   let finalSub = path
@@ -40,7 +50,7 @@ export default function DownloadDestinationPicker({ onChange }: { readonly onCha
     finalSub = path ? `${path}/${trimmed}` : trimmed
   }
   useEffect(() => {
-    onChange({ destBase: base, destSubdir: base ? finalSub : '' })
+    onChange({ destBase: localBase, destSubdir: localBase ? finalSub : '', drive: parseDriveOptionValue(base) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, finalSub])
 
@@ -57,13 +67,28 @@ export default function DownloadDestinationPicker({ onChange }: { readonly onCha
         onChange={(e) => { setBase(e.target.value); setPath(''); setNewFolder('') }}
         className="input-field"
       >
-        <option value="">{t('downloads.dest.default')}</option>
-        {dests.map((d) => (
-          <option key={d.path} value={d.path}>{d.name}</option>
-        ))}
+        <optgroup label={t('downloads.dest.homelabGroup')}>
+          <option value="">{t('downloads.dest.default')}</option>
+          {dests.map((d) => (
+            <option key={d.path} value={d.path}>{d.name}</option>
+          ))}
+        </optgroup>
+        {drives.length > 0 && (
+          <optgroup label={t('downloads.dest.driveGroup')}>
+            {drives.map((d) => (
+              <option key={driveOptionValue(d)} value={driveOptionValue(d)} title={d.accountId}>
+                {t('downloads.dest.driveOption', { name: d.logicalId })}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
 
-      {base && (
+      {drive && (
+        <p className="text-[11px] text-text-muted mt-1.5">{t('downloads.dest.driveHint', { account: drive.accountId })}</p>
+      )}
+
+      {localBase && (
         <div className="mt-2 border border-default rounded-lg bg-surface p-2">
           {/* Breadcrumb */}
           <div className="flex items-center gap-1 text-xs text-text-muted flex-wrap mb-1.5">

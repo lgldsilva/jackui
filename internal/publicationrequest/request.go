@@ -1,6 +1,7 @@
-// Package publicationrequest turns a user's request to publish a completed
-// torrent download to a Drive destination into a staged torrent_v1_pieces
-// publication intent.
+// Package publicationrequest turns a user's request to publish one torrent
+// file to a Drive destination into a staged torrent_v1_pieces publication
+// intent: from a completed download (PublishDownload, served by the node's
+// own client) or straight from the swarm (PublishDirect, direct.go).
 //
 // It checks, before creating anything: the download is the user's and
 // completed, names one file (not a whole-torrent row), the user holds a
@@ -41,6 +42,17 @@ var (
 	// ErrDuplicate: the user already has a publication of this file to a
 	// destination with the same logical name (in another account).
 	ErrDuplicate = errors.New("publicationrequest: this file already has a publication to a destination with that name")
+	// ErrUnsupported: this node publishes only completed downloads (no
+	// metainfo resolver is configured).
+	ErrUnsupported = errors.New("publicationrequest: direct publication is not available on this node")
+	ErrUnavailable = errors.New("publicationrequest: the torrent's metadata could not be fetched")
+	// ErrPrivate: a private torrent's trackers carry the account's passkey,
+	// which this node must not announce from its address.
+	ErrPrivate = errors.New("publicationrequest: private torrents are not published from this node")
+	// ErrFinal: the publication failed for a reason other than a
+	// cancellation (or after the provider created the object); it is not run
+	// again.
+	ErrFinal = errors.New("publicationrequest: this publication failed and cannot be retried")
 )
 
 // Downloads reads one download of a user (downloads.Store).
@@ -57,6 +69,7 @@ type MetainfoStore interface {
 type Intents interface {
 	Create(ctx context.Context, in publicationintent.Intent) (publicationintent.Intent, error)
 	Get(ctx context.Context, id string) (publicationintent.Intent, error)
+	Restage(ctx context.Context, owner int64, id string) (publicationintent.Intent, error)
 }
 
 type Config struct {
@@ -66,9 +79,25 @@ type Config struct {
 	Metainfo   MetainfoStore
 	Authorizer publicationintent.Authorizer
 	Intents    Intents
+	// Resolver fetches a torrent's metainfo into Metainfo without downloading
+	// any content; nil disables PublishDirect.
+	Resolver MetainfoResolver
+	// RefusePrivate refuses direct publication of private torrents; such a
+	// node also resolves metainfo without any tracker.
+	RefusePrivate bool
+	// DirectOnly refuses PublishDownload: on an edge node the completed
+	// downloads live on the primary's disk, so only swarm sources are served.
+	DirectOnly bool
+	// TrackerAllowed filters the trackers a direct request's magnet may keep
+	// (nil: netguard.PublicURLHost).
+	TrackerAllowed func(ctx context.Context, tracker string) bool
 }
 
 type Service struct{ cfg Config }
+
+// localSourcePrefix marks an intent served by the node's own client from a
+// completed download.
+const localSourcePrefix = "torrent/"
 
 func New(cfg Config) (*Service, error) {
 	if !nodelease.ValidNodeID(cfg.NodeID) || cfg.Downloads == nil || cfg.Metainfo == nil || cfg.Authorizer == nil || cfg.Intents == nil {
@@ -82,6 +111,9 @@ func New(cfg Config) (*Service, error) {
 func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID int, account, logical string) (publicationintent.Intent, error) {
 	if ctx == nil || userID <= 0 || strings.TrimSpace(account) == "" || strings.TrimSpace(logical) == "" {
 		return publicationintent.Intent{}, ErrInvalid
+	}
+	if s.cfg.DirectOnly {
+		return publicationintent.Intent{}, ErrUnsupported
 	}
 	dl, err := s.completedDownload(ctx, userID, downloadID)
 	if err != nil {
@@ -119,11 +151,24 @@ func (s *Service) completedDownload(ctx context.Context, userID int64, downloadI
 }
 
 // existingIntent resolves a Create conflict: the user's own intent with that
-// id is returned as is; anything else is a duplicate publication.
+// id is returned (staged again when the user had cancelled it); anything
+// else is a duplicate publication.
 func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (publicationintent.Intent, error) {
 	existing, gerr := s.cfg.Intents.Get(ctx, id)
 	if gerr == nil && existing.OwnerID == userID {
-		return existing, nil
+		if existing.State != publicationintent.Failed {
+			return existing, nil
+		}
+		// Asked again after a cancellation or an early failure: run it again.
+		again, err := s.cfg.Intents.Restage(ctx, userID, id)
+		if !errors.Is(err, publicationintent.ErrConflict) {
+			return again, err
+		}
+		// A concurrent request may have restaged it first.
+		if now, gerr := s.cfg.Intents.Get(ctx, id); gerr == nil && now.State != publicationintent.Failed {
+			return now, nil
+		}
+		return publicationintent.Intent{}, ErrFinal
 	}
 	if gerr != nil && !errors.Is(gerr, publicationintent.ErrNotFound) {
 		return publicationintent.Intent{}, gerr
@@ -151,23 +196,45 @@ func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Dow
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
-	adm, err := publicationpiecesstream.Admit(doc, hash, index, size)
+	name := ""
+	if info, err := parseInfo(doc); err == nil {
+		_, name, _ = fileOf(info, index)
+	}
+	return buildIntent(s.cfg.NodeID, userID, account, logical, target{hash: hash, doc: doc, index: index, size: size, name: name, prefix: localSourcePrefix})
+}
+
+// target is one admitted file of a torrent and where its bytes come from.
+type target struct {
+	hash   metainfo.Hash
+	doc    []byte
+	index  int
+	size   int64
+	name   string
+	prefix string
+}
+
+// buildIntent admits the file in doc and builds its intent. The id ignores
+// where the bytes come from: the same file to the same destination is one
+// publication whichever way it was asked for.
+func buildIntent(node string, userID int64, account, logical string, t target) (publicationintent.Intent, error) {
+	adm, err := publicationpiecesstream.Admit(t.doc, t.hash, t.index, t.size)
 	if err != nil {
 		return publicationintent.Intent{}, ErrSource
 	}
 	f := adm.File()
-	infoHash := hash.HexString()
+	infoHash := t.hash.HexString()
 	key := fmt.Sprintf("publication/v1/torrent/%d/%s/%d/%s/%s", userID, infoHash, f.FileIndex(), account, logical)
 	sum := sha256.Sum256([]byte(key))
-	docSum := sha256.Sum256(doc)
+	docSum := sha256.Sum256(t.doc)
 	return publicationintent.Intent{
 		ID:             "pub-" + hex.EncodeToString(sum[:16]),
 		IdempotencyKey: hex.EncodeToString(sum[:]),
 		OwnerID:        userID,
-		SourceNodeID:   s.cfg.NodeID,
-		// A logical path: the stager reads through the torrent client, never
-		// this path, and no filesystem layout is stored.
-		SourcePath:      fmt.Sprintf("torrent/%s/%d", infoHash, f.FileIndex()),
+		SourceNodeID:   node,
+		// A logical path: the stager reads through a torrent client, never
+		// this path; its prefix says which (localSourcePrefix or
+		// swarmSourcePrefix) and no filesystem layout is stored.
+		SourcePath:      fmt.Sprintf("%s%s/%d", t.prefix, infoHash, f.FileIndex()),
 		AssetID:         fmt.Sprintf("torrent:%s:%d", infoHash, f.FileIndex()),
 		AssetVersion:    infoHash,
 		DestinationID:   logical,
@@ -177,6 +244,7 @@ func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Dow
 		ContentDigest:   hex.EncodeToString(docSum[:]),
 		EvidenceMode:    publicationintent.EvidenceTorrentV1Pieces,
 		Origin:          &publicationintent.OriginIdentity{InfoHash: infoHash, FileIndex: f.FileIndex(), Offset: f.Offset(), Length: f.Length()},
+		DisplayName:     t.name,
 	}, nil
 }
 
@@ -190,11 +258,7 @@ func singleFile(doc []byte, dl *downloads.Download) (int, int64, error) {
 		}
 		return dl.FileIndex, dl.FileSize, nil
 	}
-	mi, err := metainfo.Load(bytes.NewReader(doc))
-	if err != nil {
-		return 0, 0, ErrSource
-	}
-	info, err := mi.UnmarshalInfo()
+	info, err := parseInfo(doc)
 	if err != nil {
 		return 0, 0, ErrSource
 	}
@@ -202,4 +266,16 @@ func singleFile(doc []byte, dl *downloads.Download) (int, int64, error) {
 		return 0, 0, ErrNotReady
 	}
 	return 0, info.TotalLength(), nil
+}
+
+func parseInfo(doc []byte) (*metainfo.Info, error) {
+	mi, err := metainfo.Load(bytes.NewReader(doc))
+	if err != nil {
+		return nil, err
+	}
+	info, err := mi.UnmarshalInfo()
+	if err != nil {
+		return nil, err
+	}
+	return &info, nil
 }

@@ -17,9 +17,26 @@ const (
 	 WHERE intent_id=$1 ORDER BY file_index, attempt`
 	qInsertIntent = `INSERT INTO publication_intents
 	(id,idempotency_key,owner_id,source_node_id,source_path,asset_id,asset_version,destination_id,target_account_id,
-	 content_size,content_digest_algorithm,content_digest,evidence_mode,state,revision)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'staged',1)
+	 content_size,content_digest_algorithm,content_digest,evidence_mode,state,revision,display_name)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'staged',1,$14)
 	ON CONFLICT DO NOTHING RETURNING ` + intentColumns
+	// qCancelIntent ends the owner's pending intent; clearing the lease
+	// bumps the revision every lease CAS compares, fencing the worker out.
+	qCancelIntent = `UPDATE publication_intents SET state='failed', failure=$3,
+	 lease_owner=NULL, lease_expires_at=NULL, lease_node_instance=NULL, lease_node_epoch=NULL,
+	 revision=revision+1, updated_at=clock_timestamp()
+	 WHERE id=$1 AND owner_id=$2 AND state IN ('staged','publishing') RETURNING ` + intentColumns
+	// qRestageIntent stages a CANCELLED intent again while no remote
+	// identity was recorded (the provider's journal still finds any object an
+	// earlier attempt created, by the same operation key). Other failures are
+	// terminal on purpose (a proven source mismatch). Any leftover lease is
+	// cleared like Cancel does: the revision bump fences a straggler, and a
+	// lease of a dead node instance would otherwise trip the node fence.
+	qRestageIntent = `UPDATE publication_intents SET state='staged', failure=NULL,
+	 lease_owner=NULL, lease_expires_at=NULL, lease_node_instance=NULL, lease_node_epoch=NULL,
+	 revision=revision+1, updated_at=clock_timestamp()
+	 WHERE id=$1 AND owner_id=$2 AND state='failed' AND failure=$3 AND remote_object_id IS NULL RETURNING ` + intentColumns
+	qIntentOwner = `SELECT owner_id FROM publication_intents WHERE id=$1`
 	qClaimIntent = `UPDATE publication_intents SET lease_owner=$2, lease_expires_at=clock_timestamp()+($3 * interval '1 second'),
 	 lease_node_instance=$5, lease_node_epoch=$6,
 	 fencing_token=fencing_token+1, revision=revision+1, updated_at=clock_timestamp()

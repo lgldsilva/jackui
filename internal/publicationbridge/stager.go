@@ -18,7 +18,7 @@ import (
 // OpenProvenBody implements publicationintent.ProvenStager. In order, each
 // step refusing before the next: the node, the journaled origin, the cached
 // .torrent, both envelope policies and the origin's geometry; only then the
-// torrent's slot, the Source (disk admission, cache, loopback client) and
+// torrent's slot, the Source (disk admission, cache, loopback or swarm client) and
 // the body.
 func (s *Stager) OpenProvenBody(ctx context.Context, nodeID, sourcePath, assetID, assetVersion string) (publicationintent.ProvenBody, error) {
 	if s == nil || ctx == nil {

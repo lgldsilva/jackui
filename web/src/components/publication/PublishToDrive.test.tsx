@@ -46,7 +46,7 @@ afterEach(cleanup)
 
 describe('Publish to Drive', () => {
   it('publishes the user’s completed file to the chosen destination', async () => {
-    vi.mocked(pubApi.publishDownload).mockResolvedValue({ id: 'pub-1', state: 'staged', accountId: 'me@example.com', logicalId: 'archive', assetId: 'x', contentSize: 100, createdAt: '', updatedAt: '' })
+    vi.mocked(pubApi.publishDownload).mockResolvedValue({ id: 'pub-1', state: 'staged', accountId: 'me@example.com', logicalId: 'archive', assetId: 'x', contentSize: 100, name: '', sourceMode: 'local_seed', createdAt: '', updatedAt: '' })
     card(entry())
     const user = userEvent.setup()
     await waitFor(() => expect(button()).toBeInTheDocument())

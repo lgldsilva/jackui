@@ -258,6 +258,9 @@ func (conflictIntents) Create(context.Context, publicationintent.Intent) (public
 func (c conflictIntents) Get(context.Context, string) (publicationintent.Intent, error) {
 	return publicationintent.Intent{}, c.getErr
 }
+func (conflictIntents) Restage(context.Context, int64, string) (publicationintent.Intent, error) {
+	return publicationintent.Intent{}, publicationintent.ErrConflict
+}
 
 // A failed lookup after a conflict is that failure, not a duplicate.
 func TestPublishDownloadKeepsALookupFailure(t *testing.T) {

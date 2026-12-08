@@ -150,6 +150,11 @@ func (b *Body) recoverStall(offset int64, action stallAction, reason string, rea
 		b.rearm()
 		b.src.logger.Warn("reader stalled; re-added peers", "offset", offset, "reason", reason)
 		return nil
+	case stallWait:
+		b.src.addPeers()
+		b.rearm()
+		b.src.logger.Info("reader stalled; waiting for swarm peers", "offset", offset, "reason", reason)
+		return nil
 	case stallRebuild:
 		return b.rebuildAndReopen(offset, reason)
 	case stallFail:

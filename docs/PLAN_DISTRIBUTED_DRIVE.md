@@ -102,3 +102,14 @@ After phase 0, playback, publisher design/isolated implementation, node ownershi
 ## 8. Risks and decisions still open
 
 There is no guarantee of torrent files larger than available ARM staging without a separately validated architecture. No cache setting guarantees a hard bound on open or dirty files. Google API limits, upload throughput, metadata consistency and auth lifetimes require measurement. Seeding from cloud storage can generate heavy reads and violate tracker/IP expectations. Shared DB or home connectivity may remain a dependency. User must approve operational changes and answer the decisions in section 4 before deployment.
+
+## 9. Direct publication (swarm → Drive)
+
+Each node (primary or edge) can publish a torrent file straight to a Drive destination without first downloading it to disk:
+
+- `POST /api/publication/direct` creates one intent per file (`swarm/<hash>/<idx>`, original file name as `display_name`), owned by the node the user is on.
+- The node's swarm stager opens a `publicationstream.Source` in swarm mode (vetted public trackers, PEX, optional DHT, private peer addresses blocked) whose pieces pass through a bounded LRU cache (`JACKUI_PUBLICATION_CACHE_MB`) into the resumable upload; the Executor's observed SHA-256 and the Drive readback prove the bytes as before.
+- Private torrents are refused where `JACKUI_PUBLICATION_REFUSE_PRIVATE` is on (default on the edge); such a node resolves metainfo with no tracker at all.
+- Cancel (`DELETE /api/publication/intents/:id`) fences the running worker through the revision; asking again restages an intent that failed before any remote object was recorded.
+
+Known limits (follow-up issues): a retry re-downloads from piece 0; one swarm Source per fixed swarm port; a pack is published file by file, not as a folder; a cancel during the final chunk can leave an unrecorded object in the destination folder.

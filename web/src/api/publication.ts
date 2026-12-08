@@ -13,6 +13,13 @@ export type Publication = {
   logicalId: string
   assetId: string
   contentSize: number
+  // Original file name inside the torrent; may be ''.
+  name: string
+  // local_seed = published from a completed download; swarm = streamed
+  // straight from the swarm to Drive (POST /publication/direct).
+  sourceMode: 'local_seed' | 'swarm'
+  // Bytes uploaded so far; present only when the node serving the request runs it.
+  progressBytes?: number
   failure?: string
   createdAt: string
   updatedAt: string
@@ -36,5 +43,26 @@ export const listPublications = async (): Promise<Publication[]> => {
 
 export const publishDownload = async (downloadId: number, dest: DestinationRef): Promise<Publication> => {
   const { data } = await api.post<Publication>('/publication/intents', { downloadId, accountId: dest.accountId, logicalId: dest.logicalId })
+  return data
+}
+
+export type DirectPublishInput = {
+  magnet: string
+  infoHash: string
+  fileIndex: number
+  accountId: string
+  logicalId: string
+}
+
+// publishDirect asks the node to download one file from the swarm and upload
+// it straight to Drive, without keeping a local copy.
+export const publishDirect = async (input: DirectPublishInput): Promise<Publication> => {
+  const { data } = await api.post<Publication>('/publication/direct', input)
+  return data
+}
+
+// cancelPublication stops a staged or running publication (409 when too late).
+export const cancelPublication = async (id: string): Promise<Publication> => {
+  const { data } = await api.delete<Publication>(`/publication/intents/${encodeURIComponent(id)}`)
   return data
 }

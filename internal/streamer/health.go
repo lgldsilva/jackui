@@ -233,7 +233,9 @@ func (s *Streamer) dropProbeEntry(hash metainfo.Hash, probeEntry *entry, la0 tim
 	}
 	s.mu.Lock()
 	e, ok := s.active[hash]
-	if !ok || e != probeEntry || !e.lastAccess.Equal(la0) || e.viewers > 0 {
+	// addWaiters: another Add of the same torrent is waiting on this handle
+	// (checked under the same lock as the delete, so none can slip in).
+	if !ok || e != probeEntry || !e.lastAccess.Equal(la0) || e.viewers > 0 || s.addWaiters[hash] > 0 {
 		s.mu.Unlock()
 		return
 	}
