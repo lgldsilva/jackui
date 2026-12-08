@@ -589,7 +589,7 @@ func (p *Provider) generateID(ctx context.Context, c *http.Client, base string) 
 	return b.IDs[0], nil
 }
 func (p *Provider) initiate(ctx context.Context, c *http.Client, uploadBase, id, destination, key string, size int64) (string, error) {
-	metadata, _ := json.Marshal(map[string]any{"id": id, "name": key, "parents": []string{destination}, "mimeType": "application/octet-stream"})
+	metadata, _ := json.Marshal(map[string]any{"id": id, "name": objectName(ctx, key), "parents": []string{destination}, "mimeType": "application/octet-stream"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadBase+"/files?uploadType=resumable&fields=id%2Csize%2CheadRevisionId&supportsAllDrives=true", bytes.NewReader(metadata))
 	if err != nil {
 		return "", err
@@ -1172,3 +1172,13 @@ func isHTTP(err error, status int) bool {
 type apiError struct{ status int }
 
 func (e *apiError) Error() string { return fmt.Sprintf("Drive API HTTP %d", e.status) }
+
+// objectName is the name a new object gets: the intent's display name when
+// the caller supplied a usable one, else the operation key. The key, not the
+// name, stays the journal's and the lookup's identity.
+func objectName(ctx context.Context, key string) string {
+	if name := publicationintent.DisplayNameFrom(ctx); publicationintent.ValidDisplayName(name) {
+		return name
+	}
+	return key
+}
