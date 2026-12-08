@@ -116,11 +116,18 @@ Known limits (follow-up issues): a retry re-downloads from piece 0; one swarm So
 
 ## 10. Seeding from Drive (primary only)
 
-After a direct publication reaches `remote_verified`, its owner may keep seeding the torrent from the copy on Drive instead of from local disk:
+After a direct publication reaches `remote_verified`, its owner may keep seeding the torrent from the copy on Drive instead of from local disk. **v1 supports single-file torrents only.**
 
-- `POST /api/publication/intents/:id/seed` (or `"seed": true` on `POST /api/publication/direct`) sets `seed_requested`; `DELETE …/seed` clears it. Only `swarm/` intents (409 otherwise) whose destination has a `seed_path` (422 otherwise) qualify. Both routes work from either node; intents expose `seedRequested`, `seeding` and `seedError`, destinations `seedable`.
-- An operator sets a destination's `seed_path` (admin `POST`/`PATCH /api/publication/drive/destinations…` `{"seedPath": "/mnt/gdrive/jackui"}`): the directory where its Drive folder is rclone-mounted **on the primary**.
-- The primary's `publicationseed.Reconciler` (every minute) checks `seed_path/display_name` (one path component, no symlink, regular file of `content_size` bytes; else `seed_error`, retried), records a completed `keep_seeding` downloads row pointing at it, pins the torrent in the streamer and activates it. The streamer's relocated storage reads that file read-only and verifies it by hash, so only pieces that match are seeded. A withdrawn request drops the seed and removes the row; a row the user removed clears the request.
-- `keep_seeding` rows are re-pinned and re-seeded at boot like seed-tracker torrents.
+- `POST /api/publication/intents/:id/seed` (or `"seed": true` on `POST /api/publication/direct`) sets `seed_requested`; `DELETE …/seed` clears it. Refusals carry a stable `code`: `not_found` (404), `not_direct_publication` / `publication_failed` / `publication_busy` (409), `destination_not_seedable` (422: disabled or no `seed_path`), `not_granted` (403: the owner lost the destination's grant). Both routes work from either node; intents expose `seedRequested`, `seeding` and `seedError`, destinations `seedable`.
+- An operator sets a destination's `seed_path` (admin `POST`/`PATCH /api/publication/drive/destinations…` `{"seedPath": "/mnt/gdrive/jackui"}`): the directory where its Drive folder is rclone-mounted **on the primary**. It must be an existing directory other than `/` on the node serving the admin request — set it from the primary.
+- The primary's `publicationseed.Reconciler` (every minute):
+  - stats each `seed_path` once per tick with a 5 s deadline (a hung FUSE mount is reported, never waited on);
+  - checks `seed_path/display_name` (one path component, no symlink, regular file of `content_size` bytes);
+  - makes sure the primary caches the torrent's metainfo (`ResolveMetainfo`, bare infohash, 90 s) and that it has ONE file;
+  - records a completed `keep_seeding` downloads row (an existing row is reused only when completed and not stopped), pins the torrent and re-adds it so it opens on the relocated storage, which reads the copy read-only and verifies it by hash;
+  - every tick re-checks live seeds: a missing copy or a torrent not active on the relocated storage sets `seed_error` (and re-activates it), a healthy one clears it;
+  - undoes withdrawn requests (row and torrent kept while another link uses them), forgets requests whose row the user removed, and sweeps `keep_seeding` rows no intent links.
+- Every failure lands in `seed_error` and is retried; rows with an error are scanned after fresh requests.
+- `keep_seeding` rows are re-pinned and re-seeded at boot like seed-tracker torrents; the worker's lifecycle drops spare pinned torrents, and promoting such a row is refused (409) — the move would delete the Drive copy.
 
-Limits: the primary needs the torrent's metainfo (cached when the intent was created on the primary; otherwise fetched from the DHT); pieces that span into other, absent files of a pack are never complete, so a pack's edge pieces are not seeded; reads go through rclone's cache (see §8 on cloud seeding).
+Limits: single-file torrents only (`seeding from Drive supports single-file torrents only`); the metainfo may have to come from the DHT when the intent was created on the edge (`torrent metadata not available yet` until it does); the FIRST activation hash-reads the whole file from Drive (later boots reuse the persisted piece completion); reads go through rclone's cache (see §8 on cloud seeding). Rolling back migration 0027 drops `keep_seeding`, leaving those rows as plain completed downloads pointing at the mount (no longer pinned or re-seeded) — delete them by hand if unwanted.

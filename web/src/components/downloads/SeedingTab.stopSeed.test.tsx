@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SeedingTab } from './SeedingTab'
+import i18n from '../../lib/i18n'
 import type { DownloadEntry } from '../../api/client'
 
 vi.mock('../../auth/AuthContext', async () => {
@@ -84,5 +85,17 @@ describe('SeedingTab — stop & remove on a completed group', () => {
     )
 
     expect(screen.getByRole('button', { name: /parar e remover todos|stop & remove all/i })).toBeInTheDocument()
+  })
+})
+
+describe('SeedingTab — empty state', () => {
+  const emptyTitle = () => screen.queryByText(i18n.t('downloads.page.nothingSeedingOrComplete'))
+  it('shows the empty state with nothing to list', () => {
+    render(<SeedingTab {...noopProps()} torrents={[]} downloads={[]} onStopSeed={vi.fn()} onStopSeedMany={vi.fn()} />)
+    expect(emptyTitle()).toBeInTheDocument()
+  })
+  it('hides it when Drive publication cards are listed next to it', () => {
+    render(<SeedingTab {...noopProps()} torrents={[]} downloads={[]} extraItems={1} onStopSeed={vi.fn()} onStopSeedMany={vi.fn()} />)
+    expect(emptyTitle()).toBeNull()
   })
 })

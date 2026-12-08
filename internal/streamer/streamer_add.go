@@ -185,6 +185,7 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (*torrent.Torrent, error) 
 // Falls back to the default storage otherwise.
 func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Hash, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
 	spec := torrent.TorrentSpecFromMetaInfo(cached)
+	relocated := false
 	switch {
 	case ds != nil:
 		spec.Storage = s.downloadStorage(*ds)
@@ -192,6 +193,7 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 		if info, err := cached.UnmarshalInfo(); err == nil {
 			if st := s.relocatedStorage(&info, hash); st != nil {
 				spec.Storage = st
+				relocated = true
 				log.Printf("streamer: seeding %s from relocated storage (file outside cache)", hash.HexString()[:8])
 			}
 		}
@@ -200,6 +202,7 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 	if err != nil {
 		return nil, fmt.Errorf("add cached metainfo: %w", err)
 	}
+	s.markRelocated(hash, t, relocated)
 	return t, nil
 }
 

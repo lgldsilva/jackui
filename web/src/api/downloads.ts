@@ -32,6 +32,9 @@ export type DownloadEntry = {
   error?: string
   createdAt: string
   promoted?: boolean   // true when file was moved outside the download dir
+  // true for a row created only to seed a Drive publication from the Drive
+  // mount: never promoted, and shown through its Google Drive card instead.
+  keepSeeding?: boolean
   // Queue scheduling
   priority?: 'high' | 'normal' | 'low'
   stalls?: number          // times demoted for no-seed

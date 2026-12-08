@@ -1,3 +1,5 @@
+-- Rolling back leaves the keep_seeding rows as plain completed downloads
+-- pointing at the Drive mount (no longer pinned or re-seeded at boot).
 DROP INDEX IF EXISTS idx_publication_intents_seed;
 ALTER TABLE publication_intents
     DROP COLUMN IF EXISTS seed_error,

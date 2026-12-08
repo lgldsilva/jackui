@@ -163,3 +163,41 @@ func writeCacheFile(t *testing.T, dataDir, name string) {
 		t.Fatal(err)
 	}
 }
+
+// The worker's lifecycle drops (tick untrack, post-completion drop) never drop
+// a torrent the streamer pins as a kept seed, like a seed-tracker torrent.
+func TestDropTorrentSparesPinnedSeeds(t *testing.T) {
+	st := streamer.NewForTesting()
+	w := &Worker{streamer: st}
+	var drops []metainfo.Hash
+	w.drop = func(h metainfo.Hash) { drops = append(drops, h) }
+	pinned, plain := metainfo.Hash{0x1}, metainfo.Hash{0x2}
+	st.PinSeed(pinned)
+	w.dropTorrent(pinned)
+	w.dropTorrent(plain)
+	if len(drops) != 1 || drops[0] != plain {
+		t.Fatalf("drops = %v, want only the unpinned hash", drops)
+	}
+	w.reseedAfterCompletion(Download{ID: 1, InfoHash: plain.HexString()}, false)
+	if len(drops) != 2 {
+		t.Fatalf("a plain completed torrent must still be dropped: %v", drops)
+	}
+}
+
+func TestKeptSeedsListsOnlyKeepSeedingRows(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	kept, err := store.CreateSeedingFromFile(ctx, seedRow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := seedRow()
+	other.FileIndex, other.FilePath = 4, ""
+	if _, err := store.Create(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.KeptSeeds(ctx)
+	if err != nil || len(got) != 1 || got[0].ID != kept.ID {
+		t.Fatalf("KeptSeeds = %+v, %v", got, err)
+	}
+}

@@ -103,3 +103,52 @@ func TestRequestSeedRefusals(t *testing.T) {
 		t.Fatalf("owner 0: err=%v", err)
 	}
 }
+
+// A disabled destination cannot be seeded from, whatever its seed_path.
+func TestRequestSeedNeedsAnEnabledDestination(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	store, in := seedFixture(t, db, "seed-off", "swarm/"+seedTestHash+"/2", "/mnt/gdrive/jackui")
+	if _, err := db.Exec(`UPDATE publication_drive_destinations SET enabled=false`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RequestSeed(context.Background(), in.OwnerID, in.ID); !errors.Is(err, ErrNotSeedable) {
+		t.Fatalf("disabled destination: err=%v, want ErrNotSeedable", err)
+	}
+}
+
+type fakeAuthorizer struct {
+	err  error
+	seen []Authorization
+}
+
+func (f *fakeAuthorizer) Authorize(_ context.Context, b Authorization) error {
+	f.seen = append(f.seen, b)
+	return f.err
+}
+
+// RequestSeed through SeedRequests re-checks the owner's grant for the
+// intent's destination; a refused grant is ErrSeedNotGranted.
+func TestSeedRequestsRecheckTheGrant(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	store, in := seedFixture(t, db, "seed-grant", "swarm/"+seedTestHash+"/2", "/mnt/gdrive/jackui")
+	ctx := context.Background()
+	auth := &fakeAuthorizer{err: ErrAuthorizationRefused}
+	svc := SeedRequests{Store: store, Authorizer: auth}
+	if _, err := svc.RequestSeed(ctx, in.OwnerID, in.ID); !errors.Is(err, ErrSeedNotGranted) {
+		t.Fatalf("refused grant: err=%v", err)
+	}
+	if len(auth.seen) != 1 || auth.seen[0] != (Authorization{PrincipalID: in.OwnerID, DestinationID: in.DestinationID, AccountID: in.TargetAccountID}) {
+		t.Fatalf("authorized %+v", auth.seen)
+	}
+	if _, err := svc.RequestSeed(ctx, in.OwnerID+1, in.ID); !errors.Is(err, ErrNotFound) || len(auth.seen) != 1 {
+		t.Fatalf("another owner: err=%v (must not reach the authorizer)", err)
+	}
+	auth.err = nil
+	out, err := svc.RequestSeed(ctx, in.OwnerID, in.ID)
+	if err != nil || !out.SeedRequested {
+		t.Fatalf("granted: %+v %v", out, err)
+	}
+	if out, err := svc.StopSeed(ctx, in.OwnerID, in.ID); err != nil || out.SeedRequested {
+		t.Fatalf("stop: %+v %v", out, err)
+	}
+}

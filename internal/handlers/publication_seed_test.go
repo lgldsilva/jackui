@@ -25,6 +25,10 @@ func (f *fakeSeeds) seedIntent(owner int64, id string, requested bool) (publicat
 		return publicationintent.Intent{}, publicationintent.ErrNotSeedable
 	case "pub-failed":
 		return publicationintent.Intent{}, publicationintent.ErrConflict
+	case "pub-revoked":
+		return publicationintent.Intent{}, publicationintent.ErrSeedNotGranted
+	case "pub-busy":
+		return publicationintent.Intent{}, publicationintent.ErrNodeLeaseLost
 	}
 	dl := int64(9)
 	return publicationintent.Intent{ID: id, OwnerID: owner, State: publicationintent.RemoteVerified, SourcePath: "swarm/x/3",
@@ -62,10 +66,20 @@ func TestPublicationSeedRoutes(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &view); err != nil || code != http.StatusOK || view["seedRequested"] != false {
 		t.Fatalf("stop: %d %s", code, body)
 	}
-	for id, want := range map[string]int{"pub-gone": 404, "pub-local": 409, "pub-plain": 422, "pub-failed": 409} {
+	for id, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		"pub-gone":    {404, "not_found"},
+		"pub-local":   {409, "not_direct_publication"},
+		"pub-plain":   {422, "destination_not_seedable"},
+		"pub-failed":  {409, "publication_failed"},
+		"pub-revoked": {403, "not_granted"},
+		"pub-busy":    {409, "publication_busy"},
+	} {
 		code, body := call(t, r, http.MethodPost, "/api/publication/intents/"+id+"/seed", "")
-		if code != want || !strings.Contains(body, `"error"`) {
-			t.Fatalf("%s: %d %s, want %d", id, code, body, want)
+		if code != want.status || !strings.Contains(body, `"error"`) || !strings.Contains(body, `"code":"`+want.code+`"`) {
+			t.Fatalf("%s: %d %s, want %d/%s", id, code, body, want.status, want.code)
 		}
 	}
 	if code, _ := call(t, r, http.MethodDelete, "/api/publication/intents/pub-gone/seed", ""); code != http.StatusNotFound {

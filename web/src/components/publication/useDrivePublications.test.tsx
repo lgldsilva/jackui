@@ -36,6 +36,21 @@ describe('useDrivePublications', () => {
     expect(pubApi.listPublications).toHaveBeenCalledTimes(settled + 1)
   })
 
+  it('loads once without polling when poll is off', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub('publishing')])
+    renderHook(() => useDrivePublications(true, 0, false))
+    await advance(60_000)
+    expect(pubApi.listPublications).toHaveBeenCalledTimes(1)
+  })
+
+  it('polls fast while a seed stop is pending', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([{ ...pub('remote_verified'), seedRequested: false, seeding: true }])
+    renderHook(() => useDrivePublications(true, 0))
+    await advance(0)
+    await advance(5_000)
+    expect(pubApi.listPublications).toHaveBeenCalledTimes(2)
+  })
+
   it('does nothing while disabled and stops on unmount', async () => {
     vi.mocked(pubApi.listPublications).mockResolvedValue([pub('publishing')])
     const { unmount, rerender } = renderHook(({ on }) => useDrivePublications(on, 0), { initialProps: { on: false } })

@@ -46,10 +46,34 @@ export function seedAction(p: Pick<Publication, 'state' | 'sourceMode' | 'seedRe
 }
 
 // needsPolling is true while anything on screen can still change by itself:
-// an upload in flight or a requested seed that has not started yet.
+// an upload in flight, or a seed start/stop the node has not applied yet.
 export function needsPolling(list: readonly (PubState & SeedFields)[]): boolean {
-  return list.some(p => publicationTone(p.state) === 'pending' || seedStatus(p) === 'waiting')
+  return list.some(p => publicationTone(p.state) === 'pending' || Boolean(p.seedRequested) !== Boolean(p.seeding))
 }
+
+// tabShowsPublications is false for the tabs that never list a publication.
+export function tabShowsPublications(tab: Tab): boolean {
+  return tab !== 'paused' && tab !== 'network'
+}
+
+// addPublicationCounts adds to each tab badge the publications it lists.
+export function addPublicationCounts(counts: Readonly<Record<Tab, number>>, list: readonly PubState[]): Record<Tab, number> {
+  const out = { ...counts }
+  for (const tab of Object.keys(out) as Tab[]) out[tab] += publicationsForTab(list, tab).length
+  return out
+}
+
+type SeedRow = { readonly keepSeeding?: boolean }
+
+// withoutDriveSeeds drops the download rows that only exist to seed a Drive
+// publication: its Google Drive card already stands for them.
+export function withoutDriveSeeds<T extends SeedRow>(rows: readonly T[]): T[] {
+  return rows.filter(d => !d.keepSeeding)
+}
+
+// promotable keeps the rows that may be promoted: promoting a Drive seed row
+// would move the file off the Drive mount and delete the Drive copy.
+export const promotable = withoutDriveSeeds
 
 // isSeedableDestination tells whether the destination `ref` points at can seed.
 export function isSeedableDestination(dests: readonly PublicationDestination[], ref: DestinationRef | null): boolean {
@@ -58,13 +82,22 @@ export function isSeedableDestination(dests: readonly PublicationDestination[], 
   return dests.some(d => d.seedable === true && destinationKey(d) === key)
 }
 
-const seedErrorKeys: Record<number, string> = {
-  404: 'publication.seed.errors.notFound',
-  409: 'publication.seed.errors.notDirect',
-  422: 'publication.seed.errors.notSeedable',
+export type SeedErrorMessage = { readonly key: string } | { readonly text: string }
+
+function serverMessage(data: unknown): string {
+  if (typeof data !== 'object' || data === null) return ''
+  const msg = (data as { error?: unknown }).error
+  return typeof msg === 'string' ? msg.trim() : ''
 }
 
-// seedErrorKey maps a seed/unseed API status to its message key.
-export function seedErrorKey(status: number | undefined): string {
-  return (status !== undefined && seedErrorKeys[status]) || 'publication.seed.errors.generic'
+// seedErrorMessage explains a refused seed/unseed: fixed texts for an unknown
+// publication (404) and an unseedable destination (422 without details);
+// otherwise the server's own message (e.g. a 409 for a failed or non-direct
+// publication), or a generic one.
+export function seedErrorMessage(status: number | undefined, data: unknown): SeedErrorMessage {
+  if (status === 404) return { key: 'publication.seed.errors.notFound' }
+  const text = serverMessage(data)
+  if (text) return { text }
+  if (status === 422) return { key: 'publication.seed.errors.notSeedable' }
+  return { key: 'publication.seed.errors.generic' }
 }

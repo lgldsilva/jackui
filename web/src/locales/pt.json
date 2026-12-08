@@ -2124,7 +2124,6 @@
       "failed": "Não foi possível semear pelo Drive: {{reason}}",
       "errors": {
         "notFound": "Publicação não encontrada.",
-        "notDirect": "Só um envio direto do swarm pode ser semeado pelo Drive.",
         "notSeedable": "Este destino do Drive não permite semear.",
         "generic": "Não foi possível alterar o seed agora. Tente novamente."
       }

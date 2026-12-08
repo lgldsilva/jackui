@@ -133,9 +133,12 @@ type Streamer struct {
 	// pinnedSeeds are torrents kept seeding regardless of their trackers
 	// (PinSeed); guarded by mu.
 	pinnedSeeds map[metainfo.Hash]struct{}
-	favs        *FavoritesStore // optional — nil disables favorites protection
-	cache       *MetadataCache  // optional — nil disables instant-open snapshots
-	stop        chan struct{}
+	// relocatedTorrents is the handle each hash was last opened with on the
+	// relocated seed storage (IsRelocated); guarded by mu.
+	relocatedTorrents map[metainfo.Hash]*torrent.Torrent
+	favs              *FavoritesStore // optional — nil disables favorites protection
+	cache             *MetadataCache  // optional — nil disables instant-open snapshots
+	stop              chan struct{}
 	// closeOnce makes Close() idempotent: manual shutdown and the GC loop's
 	// teardown can both call it, and close(s.stop) panics on a second close.
 	closeOnce        sync.Once

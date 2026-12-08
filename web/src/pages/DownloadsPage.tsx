@@ -31,6 +31,8 @@ import { useDownloadsPoll } from '../components/downloads/useDownloadsPoll'
 import { DownloadsLoadErrorBanner } from '../components/downloads/DownloadsLoadErrorBanner'
 import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
 import { PublicationProvider } from '../components/publication/PublicationContext'
+import { useDriveTabPublications } from '../components/publication/useDrivePublications'
+import { addPublicationCounts } from '../lib/drivePublications'
 import { GlobalActionToolbar } from '../components/downloads/GlobalActionToolbar'
 import { DownloadsFiltersBar } from '../components/downloads/DownloadsFiltersBar'
 import { DownloadsTabsBar } from '../components/downloads/DownloadsTabsBar'
@@ -257,6 +259,8 @@ function DownloadsPageContent() {
     tabCounts, tabDownloads, tabTorrents,
     seedingCountForTab, onDiskCountForTab, hasCompletedForTab, effectiveCompletedFilter,
   } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter })
+  // Drive publications: cards in the list and part of the tab badges.
+  const drive = useDriveTabPublications(activeTab)
 
   // ─── Actions ──────────────────────────────────────────────────────────────
 
@@ -351,7 +355,7 @@ function DownloadsPageContent() {
         <DownloadsTabsBar
           activeTab={activeTab}
           setActiveTab={setActiveTab}
-          tabCounts={tabCounts}
+          tabCounts={addPublicationCounts(tabCounts, drive.items)}
           isAdmin={isAdmin}
           isGuest={isGuest}
           showAllUsers={showAllUsers}
@@ -396,6 +400,7 @@ function DownloadsPageContent() {
           onDeleteMany={onDeleteMany}
           onStopSeedMany={onStopSeedMany}
           onRetryMany={onRetryMany}
+          drive={drive}
           onSetPriority={onSetPriority}
           limitDownKB={limitDownKB}
           limitUpKB={limitUpKB}

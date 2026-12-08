@@ -54,7 +54,9 @@ type publicationApp struct {
 	requests *publicationrequest.Service
 	stagers  publicationStagers
 	progress *publicationProgress
-	sup      publicationworker.SupervisorConfig
+	// seeds turns seeding from Drive on/off, re-checking the owner's grant.
+	seeds publicationintent.SeedRequests
+	sup   publicationworker.SupervisorConfig
 
 	// restartWait is the pause before a stopped supervisor starts again.
 	restartWait time.Duration
@@ -104,7 +106,8 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 	if stagers.swarm != nil {
 		observed.swarm = stagers.swarm
 	}
-	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress}
+	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress,
+		seeds: publicationintent.SeedRequests{Store: intents, Authorizer: authorizer}}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
 		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher"},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
@@ -345,7 +348,7 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress,
-		Seeds: deps.publication.intents, UserOf: publicationUser})
+		Seeds: deps.publication.seeds, UserOf: publicationUser})
 }
 
 // publicationUser is the signed-in caller; a paired device (TV) never

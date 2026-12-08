@@ -106,3 +106,47 @@ func TestPGIntentsLifecycle(t *testing.T) {
 		t.Fatal("nil db accepted")
 	}
 }
+
+// Requests whose destination is disabled or lost its seed_path get a reason;
+// pending rows with an error sort last so failures don't starve new ones.
+func TestPGIntentsUnseedableAndOrdering(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	s, err := NewPGIntents(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	insertDestination(t, db, "lib", "/mnt/gdrive/jackui", true)
+	insertDestination(t, db, "plain", "", true)
+	insertDestination(t, db, "off", "/mnt/off", false)
+	src := "swarm/" + testHash + "/"
+	insertIntent(t, db, "a-failing", src+"1", "remote_verified", "lib", true)
+	insertIntent(t, db, "b-fresh", src+"2", "remote_verified", "lib", true)
+	insertIntent(t, db, "plain", src+"3", "remote_verified", "plain", true)
+	insertIntent(t, db, "off", src+"4", "remote_verified", "off", true)
+	insertIntent(t, db, "off-not-requested", src+"5", "remote_verified", "off", false)
+	if err := s.SetError(ctx, "a-failing", "file not found on the Drive mount"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.Pending(ctx)
+	if err != nil || len(pending) != 2 || pending[0].IntentID != "b-fresh" || pending[1].IntentID != "a-failing" {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	if err := s.MarkUnseedable(ctx, errNotSeedable.Error()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query(`SELECT id FROM publication_intents WHERE seed_error = $1 ORDER BY id`, errNotSeedable.Error())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var id string
+		_ = rows.Scan(&id)
+		got = append(got, id)
+	}
+	if strings.Join(got, ",") != "off,plain" {
+		t.Fatalf("unseedable = %v", got)
+	}
+}

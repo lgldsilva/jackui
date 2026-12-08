@@ -1,6 +1,9 @@
 package streamer
 
-import "github.com/anacrolix/torrent/metainfo"
+import (
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
+)
 
 // PinSeed marks a torrent as one that must keep seeding whatever its
 // trackers: the idle GC and the viewer-grace drop treat it like a
@@ -29,4 +32,43 @@ func (s *Streamer) IsSeedPinned(hash metainfo.Hash) bool {
 	defer s.mu.Unlock()
 	_, ok := s.pinnedSeeds[hash]
 	return ok
+}
+
+// markRelocated records whether t (hash's handle) was opened on the relocated
+// seed storage (addCachedMetainfo).
+func (s *Streamer) markRelocated(hash metainfo.Hash, t *torrent.Torrent, relocated bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !relocated {
+		delete(s.relocatedTorrents, hash)
+		return
+	}
+	if s.relocatedTorrents == nil {
+		s.relocatedTorrents = make(map[metainfo.Hash]*torrent.Torrent)
+	}
+	s.relocatedTorrents[hash] = t
+}
+
+// IsRelocated reports whether the torrent is active AND its current handle
+// reads its files from outside DataDir (relocatedStorage): a kept seed whose
+// copy was missing at activation runs on the cache storage and reports false.
+func (s *Streamer) IsRelocated(hash metainfo.Hash) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.active[hash]
+	return e != nil && e.t != nil && s.relocatedTorrents[hash] == e.t
+}
+
+// CachedFileCount is the number of files in the torrent's cached metainfo;
+// false when no (readable) metainfo is cached.
+func (s *Streamer) CachedFileCount(hash metainfo.Hash) (int, bool) {
+	mi := s.loadCachedMetainfo(hash)
+	if mi == nil {
+		return 0, false
+	}
+	info, err := mi.UnmarshalInfo()
+	if err != nil {
+		return 0, false
+	}
+	return len(info.UpvertedFiles()), true
 }

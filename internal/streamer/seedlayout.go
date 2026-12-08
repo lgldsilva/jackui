@@ -25,8 +25,7 @@ func (s *Streamer) SetFileLayoutResolver(r FileLayoutResolver) {
 // answering each through the per-file resolver costs a metadata decode of the
 // whole file list plus up to two queries — quadratic on a large pack. The
 // per-file resolver is only the fallback for a streamer wired without the batch
-// one. Any file may be missing (e.g. only one file of a pack is seeded from a
-// copy elsewhere); returns nil when no file resolves (nothing to relocate).
+// one. Returns nil when file 0 does not resolve (nothing to relocate).
 func (s *Streamer) relocatedLayout(info *metainfo.Info, hash metainfo.Hash) map[int]string {
 	if info == nil {
 		return nil
@@ -43,12 +42,14 @@ func (s *Streamer) relocatedLayout(info *metainfo.Info, hash metainfo.Hash) map[
 	}
 	layout := make(map[int]string, len(files))
 	for i := range files {
-		if p, ok := s.filePathResolver(hash, i); ok && p != "" {
+		p, ok := s.filePathResolver(hash, i)
+		if ok && p != "" {
 			layout[i] = p
+			continue
 		}
-	}
-	if len(layout) == 0 {
-		return nil
+		if i == 0 {
+			return nil
+		}
 	}
 	return layout
 }

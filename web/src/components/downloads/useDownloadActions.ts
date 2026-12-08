@@ -12,6 +12,7 @@ import {
 } from '../../api/client'
 import { markDeleted, clearDeleted, type PendingDeletes } from '../../lib/downloadsReconcile'
 import { countTorrents } from '../../lib/downloadGroups'
+import { promotable, withoutDriveSeeds } from '../../lib/drivePublications'
 
 type StatusGroups = {
   downloading: DownloadEntry[]
@@ -102,11 +103,12 @@ export function useDownloadActions(deps: {
   }
   // Opens the promote modal (single or batch). Single: passes just this item;
   // batch: passes all the selected ones. The UI does the rest.
+  // Drive seed rows are never promoted (it would delete the Drive copy).
   const onPromote = (d: DownloadEntry) => {
-    setPromoteTargets([d])
+    if (promotable([d]).length > 0) setPromoteTargets([d])
   }
   const onPromoteSelected = () => {
-    const targets = items.filter(d => selected.has(d.id) && d.status === 'completed')
+    const targets = promotable(items).filter(d => selected.has(d.id) && d.status === 'completed')
     if (targets.length === 0) return
     setPromoteTargets(targets)
   }
@@ -163,7 +165,8 @@ export function useDownloadActions(deps: {
   }
 
   const handleToggleSelectAll = () => {
-    const next = selected.size === items.length ? new Set<number>() : new Set(items.map(d => d.id))
+    const listed = withoutDriveSeeds(items)
+    const next = selected.size === listed.length ? new Set<number>() : new Set(listed.map(d => d.id))
     setSelected(next)
   }
   const onPromoted = (result: { promoted: DownloadEntry[]; failed: { id: number; error: string }[] }) => {
@@ -206,7 +209,10 @@ export function useDownloadActions(deps: {
   }
 
   // ── Torrent-level actions (group of files with the same infoHash) ──
-  const onPromoteMany = (ds: DownloadEntry[]) => { if (ds.length > 0) setPromoteTargets(ds) }
+  const onPromoteMany = (ds: DownloadEntry[]) => {
+    const targets = promotable(ds)
+    if (targets.length > 0) setPromoteTargets(targets)
+  }
   const onDeleteMany = async (ds: DownloadEntry[]) => {
     const ids = ds.map(d => d.id)
     if (ids.length === 0) return

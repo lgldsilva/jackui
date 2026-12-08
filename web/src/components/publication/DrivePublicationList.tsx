@@ -5,21 +5,22 @@ import { publicationsForTab } from '../../lib/drivePublications'
 import type { Tab } from '../downloads/tabs'
 import { usePublication } from './PublicationContext'
 import { DrivePublicationCard } from './DrivePublicationCard'
-import { useDrivePublications } from './useDrivePublications'
+import type { DriveTabPublications } from './useDrivePublications'
 import { usePublicationActions } from './usePublicationActions'
 
 // Enough for the recent ones; older publications stay reachable on Drive.
 const MAX_SHOWN = 20
 
-// DrivePublicationList renders the user's Drive publications as cards inside
-// the Downloads list, filtered by the active tab. Nothing when the feature is
-// off or no publication belongs to the tab.
-export function DrivePublicationList({ activeTab, downloads }: {
+// DrivePublicationList renders the user's Drive publications (loaded by the
+// page) as cards inside the Downloads list, filtered by the active tab.
+// Nothing when the feature is off or no publication belongs to the tab.
+export function DrivePublicationList({ activeTab, downloads, drive }: {
   readonly activeTab: Tab
   readonly downloads: readonly DownloadEntry[]
+  readonly drive: DriveTabPublications
 }) {
   const ctx = usePublication()
-  const { items, reload } = useDrivePublications(ctx !== null, ctx?.version ?? 0)
+  const { items, reload } = drive
   const { busyId, error, cancel, toggleSeed } = usePublicationActions(reload)
   const names = useMemo(() => new Map(downloads.map(d => [downloadAssetId(d), d.name])), [downloads])
   const seedable = useMemo(

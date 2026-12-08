@@ -32,21 +32,35 @@ func registerPublicationSeed(p *gin.RouterGroup, seeds PublicationSeeds, view fu
 	})
 }
 
+// seedRefusals maps the seed errors to a status, a message and a stable
+// error code (the JSON envelope's "code") the UI can branch on.
+var seedRefusals = []struct {
+	err     error
+	status  int
+	message string
+	code    string
+}{
+	{publicationintent.ErrNotFound, http.StatusNotFound, "publication not found", "not_found"},
+	{publicationintent.ErrInvalid, http.StatusNotFound, "publication not found", "not_found"},
+	{publicationintent.ErrNotSwarmSource, http.StatusConflict, "seeding from Drive is only available for direct publications", "not_direct_publication"},
+	{publicationintent.ErrConflict, http.StatusConflict, "the publication failed", "publication_failed"},
+	{publicationintent.ErrLeaseLost, http.StatusConflict, "the publication is busy; retry", "publication_busy"},
+	{publicationintent.ErrNotSeedable, http.StatusUnprocessableEntity, "this destination cannot be seeded from", "destination_not_seedable"},
+	{publicationintent.ErrSeedNotGranted, http.StatusForbidden, "not allowed to publish to this destination", "not_granted"},
+}
+
 func respondSeed(c *gin.Context, in publicationintent.Intent, err error, view func(publicationintent.Intent) publicationView) {
-	switch {
-	case errors.Is(err, publicationintent.ErrNotFound), errors.Is(err, publicationintent.ErrInvalid):
-		httpshared.RespondErrorMessage(c, http.StatusNotFound, "publication not found")
-	case errors.Is(err, publicationintent.ErrNotSwarmSource):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "seeding from Drive is only available for direct publications")
-	case errors.Is(err, publicationintent.ErrConflict):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "the publication failed")
-	case errors.Is(err, publicationintent.ErrNotSeedable):
-		httpshared.RespondErrorMessage(c, http.StatusUnprocessableEntity, "this destination cannot be seeded from")
-	case err != nil:
-		publicationInternal(c, err)
-	default:
+	if err == nil {
 		c.JSON(http.StatusOK, view(in))
+		return
 	}
+	for _, r := range seedRefusals {
+		if errors.Is(err, r.err) {
+			httpshared.RespondErrorMessageFields(c, r.status, r.message, gin.H{httpshared.CodeField: r.code})
+			return
+		}
+	}
+	publicationInternal(c, err)
 }
 
 // requestSeedAfterPublish applies POST /direct's "seed": true. The
@@ -57,7 +71,8 @@ func requestSeedAfterPublish(c *gin.Context, seeds PublicationSeeds, in publicat
 	if err == nil {
 		return out
 	}
-	if !errors.Is(err, publicationintent.ErrNotSeedable) && !errors.Is(err, publicationintent.ErrNotSwarmSource) && !errors.Is(err, publicationintent.ErrConflict) {
+	if !errors.Is(err, publicationintent.ErrNotSeedable) && !errors.Is(err, publicationintent.ErrNotSwarmSource) &&
+		!errors.Is(err, publicationintent.ErrConflict) && !errors.Is(err, publicationintent.ErrSeedNotGranted) {
 		slog.WarnContext(c.Request.Context(), "publication: seed request after publish failed", "intent", in.ID, "err", err)
 	}
 	return in

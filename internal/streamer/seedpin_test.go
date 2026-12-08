@@ -61,3 +61,41 @@ func TestPinSeedOnZeroStreamer(t *testing.T) {
 		t.Fatal("nil torrent must never be kept")
 	}
 }
+
+// IsRelocated reports only the ACTIVE handle that was opened on the relocated
+// seed storage; a later re-add on the cache storage (another *Torrent) is not.
+func TestIsRelocated(t *testing.T) {
+	s := NewForTesting()
+	tor := newTestTorrent(t)
+	h := tor.InfoHash()
+	if s.IsRelocated(h) {
+		t.Fatal("inactive torrent reported relocated")
+	}
+	s.markRelocated(h, tor, true)
+	if s.IsRelocated(h) {
+		t.Fatal("relocated but not active must be false")
+	}
+	s.mu.Lock()
+	s.active[h] = &entry{t: tor}
+	s.mu.Unlock()
+	if !s.IsRelocated(h) {
+		t.Fatal("active relocated handle not reported")
+	}
+	s.markRelocated(h, tor, false)
+	if s.IsRelocated(h) {
+		t.Fatal("a handle re-added on the cache storage is not relocated")
+	}
+}
+
+func TestCachedFileCount(t *testing.T) {
+	dir := t.TempDir()
+	h := metainfo.Hash{0x7}
+	s := &Streamer{metainfoDir: dir}
+	if _, ok := s.CachedFileCount(h); ok {
+		t.Fatal("no cached metainfo must report !ok")
+	}
+	writeCachedMetainfo(t, dir, h, nil)
+	if n, ok := s.CachedFileCount(h); !ok || n != 1 {
+		t.Fatalf("CachedFileCount = %d, %t", n, ok)
+	}
+}

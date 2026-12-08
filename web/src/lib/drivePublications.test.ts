@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Publication } from '../api/publication'
 import {
-  isSeedableDestination, needsPolling, publicationsForTab, seedAction, seedErrorKey, seedStatus,
+  addPublicationCounts, isSeedableDestination, needsPolling, promotable, publicationsForTab, seedAction,
+  seedErrorMessage, seedStatus, tabShowsPublications, withoutDriveSeeds,
 } from './drivePublications'
 import type { Tab } from '../components/downloads/tabs'
 
@@ -61,13 +62,40 @@ describe('seedAction', () => {
 })
 
 describe('needsPolling', () => {
-  it('polls while an upload runs or a seed waits to start', () => {
+  it('polls while an upload runs or a seed start/stop is pending', () => {
     expect(needsPolling([{ state: 'publishing' }])).toBe(true)
     expect(needsPolling([{ state: 'remote_verified', seedRequested: true }])).toBe(true)
+    expect(needsPolling([{ state: 'remote_verified', seedRequested: false, seeding: true }])).toBe(true)
   })
   it('stops when everything is settled', () => {
     expect(needsPolling([])).toBe(false)
     expect(needsPolling([{ state: 'remote_verified', seedRequested: true, seeding: true }, { state: 'failed' }])).toBe(false)
+  })
+})
+
+describe('tabShowsPublications', () => {
+  it('is false only for tabs that never list publications', () => {
+    for (const tab of ['all', 'downloading', 'completed', 'failed'] as const) expect(tabShowsPublications(tab)).toBe(true)
+    expect(tabShowsPublications('paused')).toBe(false)
+    expect(tabShowsPublications('network')).toBe(false)
+  })
+})
+
+describe('addPublicationCounts', () => {
+  it('adds each tab its publications', () => {
+    const counts = { all: 1, downloading: 1, paused: 2, completed: 0, failed: 0, network: 0 }
+    expect(addPublicationCounts(counts, list)).toEqual({ all: 6, downloading: 4, paused: 2, completed: 1, failed: 1, network: 0 })
+    expect(addPublicationCounts(counts, [])).toEqual(counts)
+  })
+})
+
+describe('Drive seed download rows', () => {
+  const rows = [{ id: 1 }, { id: 2, keepSeeding: true }, { id: 3, keepSeeding: false }]
+  it('are hidden from the lists', () => {
+    expect(withoutDriveSeeds(rows).map(r => r.id)).toEqual([1, 3])
+  })
+  it('are never promotable', () => {
+    expect(promotable(rows).map(r => r.id)).toEqual([1, 3])
   })
 })
 
@@ -86,12 +114,19 @@ describe('isSeedableDestination', () => {
   })
 })
 
-describe('seedErrorKey', () => {
-  it('maps the API statuses', () => {
-    expect(seedErrorKey(404)).toBe('publication.seed.errors.notFound')
-    expect(seedErrorKey(409)).toBe('publication.seed.errors.notDirect')
-    expect(seedErrorKey(422)).toBe('publication.seed.errors.notSeedable')
-    expect(seedErrorKey(500)).toBe('publication.seed.errors.generic')
-    expect(seedErrorKey(undefined)).toBe('publication.seed.errors.generic')
+describe('seedErrorMessage', () => {
+  it('maps 404 and 422 to fixed messages', () => {
+    expect(seedErrorMessage(404, { error: 'x' })).toEqual({ key: 'publication.seed.errors.notFound' })
+    expect(seedErrorMessage(422, undefined)).toEqual({ key: 'publication.seed.errors.notSeedable' })
+  })
+  it('prefers the server message otherwise', () => {
+    expect(seedErrorMessage(409, { error: 'publication failed', code: 'failed' })).toEqual({ text: 'publication failed' })
+    expect(seedErrorMessage(422, { error: 'multi-file torrent' })).toEqual({ text: 'multi-file torrent' })
+  })
+  it('falls back to a generic message', () => {
+    expect(seedErrorMessage(409, {})).toEqual({ key: 'publication.seed.errors.generic' })
+    expect(seedErrorMessage(409, { error: '  ' })).toEqual({ key: 'publication.seed.errors.generic' })
+    expect(seedErrorMessage(500, 'oops')).toEqual({ key: 'publication.seed.errors.generic' })
+    expect(seedErrorMessage(undefined, null)).toEqual({ key: 'publication.seed.errors.generic' })
   })
 })

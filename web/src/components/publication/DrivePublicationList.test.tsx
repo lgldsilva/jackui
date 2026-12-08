@@ -7,6 +7,7 @@ import * as pubApi from '../../api/publication'
 import type { Tab } from '../downloads/tabs'
 import { PublicationProvider } from './PublicationContext'
 import { DrivePublicationList } from './DrivePublicationList'
+import { useDriveTabPublications } from './useDrivePublications'
 
 vi.mock('../../api/publication', () => ({
   listPublicationDestinations: vi.fn(),
@@ -28,16 +29,18 @@ function pub(over: Partial<pubApi.Publication> = {}): pubApi.Publication {
   }
 }
 
-function list(tab: Tab = 'all') {
-  return render(
-    <PublicationProvider>
-      <DrivePublicationList activeTab={tab} downloads={[]} />
-    </PublicationProvider>,
-  )
+// Mirrors the Downloads page: it loads the publications, the list renders them.
+function Harness({ tab }: { readonly tab: Tab }) {
+  const drive = useDriveTabPublications(tab)
+  return <DrivePublicationList activeTab={tab} downloads={[]} drive={drive} />
 }
 
-function axiosErr(status: number) {
-  const res = { status, data: {}, statusText: '', headers: {}, config: { headers: new AxiosHeaders() } }
+function list(tab: Tab = 'all') {
+  return render(<PublicationProvider><Harness tab={tab} /></PublicationProvider>)
+}
+
+function axiosErr(status: number, error?: string) {
+  const res = { status, data: error ? { error } : {}, statusText: '', headers: {}, config: { headers: new AxiosHeaders() } }
   return new AxiosError('x', 'ERR', undefined, undefined, res)
 }
 
@@ -91,13 +94,21 @@ describe('DrivePublicationList', () => {
     await waitFor(() => expect(pubApi.stopPublicationSeed).toHaveBeenCalledWith('p1'))
   })
 
-  it('shows a waiting seed and the mapped error of a refused request', async () => {
+  it('shows a waiting seed and the server reason of a refused request', async () => {
     vi.mocked(pubApi.listPublications).mockResolvedValue([pub({ seedRequested: true })])
-    vi.mocked(pubApi.stopPublicationSeed).mockRejectedValue(axiosErr(409))
+    vi.mocked(pubApi.stopPublicationSeed).mockRejectedValue(axiosErr(409, 'publication failed'))
     list()
     expect(await screen.findByText(i18n.t('publication.seed.waiting'))).toBeInTheDocument()
     await userEvent.setup().click(await btn('publication.seed.stop'))
-    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('publication.seed.errors.notDirect'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('publication failed')
+  })
+
+  it('falls back to a generic message when the server gives no reason', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub()])
+    vi.mocked(pubApi.requestPublicationSeed).mockRejectedValue(axiosErr(409))
+    list()
+    await userEvent.setup().click(await btn('publication.seed.start'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('publication.seed.errors.generic'))
   })
 
   it('offers no seed action for a non-seedable destination or a local publication', async () => {

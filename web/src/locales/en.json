@@ -2124,7 +2124,6 @@
       "failed": "Could not seed from Drive: {{reason}}",
       "errors": {
         "notFound": "Publication not found.",
-        "notDirect": "Only a direct upload from the swarm can be seeded from Drive.",
         "notSeedable": "This Drive destination cannot seed.",
         "generic": "Could not change seeding right now. Try again."
       }

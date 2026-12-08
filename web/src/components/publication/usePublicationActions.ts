@@ -2,7 +2,7 @@ import { useState } from 'react'
 import axios from 'axios'
 import { useTranslation } from 'react-i18next'
 import { cancelPublication, requestPublicationSeed, stopPublicationSeed } from '../../api/publication'
-import { seedErrorKey } from '../../lib/drivePublications'
+import { seedErrorMessage } from '../../lib/drivePublications'
 import { errMessage } from '../../lib/errMessage'
 
 export type SeedToggle = 'start' | 'stop'
@@ -28,7 +28,10 @@ export function usePublicationActions(reload: () => unknown) {
 
   const toggleSeed = (id: string, action: SeedToggle) => {
     const call = action === 'start' ? requestPublicationSeed(id) : stopPublicationSeed(id)
-    run(id, call, e => t(seedErrorKey(axios.isAxiosError(e) ? e.response?.status : undefined)))
+    run(id, call, e => {
+      const msg = axios.isAxiosError(e) ? seedErrorMessage(e.response?.status, e.response?.data) : seedErrorMessage(undefined, null)
+      return 'text' in msg ? msg.text : t(msg.key)
+    })
   }
 
   return { busyId, error, cancel, toggleSeed }

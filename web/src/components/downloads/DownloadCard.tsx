@@ -261,7 +261,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
             </select>
           </label>
         )}
-        {!isGuest && isCompleted && onPromote && (
+        {!isGuest && isCompleted && onPromote && !d.keepSeeding && (
           <ActionButton
             onClick={onPromote}
             disabled={busy}

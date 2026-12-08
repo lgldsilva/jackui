@@ -3,6 +3,8 @@ package publicationdrive
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -12,14 +14,15 @@ import (
 func TestRegistrySeedPath(t *testing.T) {
 	r, user := newRegistry(t)
 	ctx := context.Background()
-	if err := r.CreateDestination(ctx, Destination{AccountID: "acct", LogicalID: "library", FolderID: "f1", Enabled: true, SeedPath: "/mnt/gdrive/jackui"}); err != nil {
+	mount, other := t.TempDir(), t.TempDir()
+	if err := r.CreateDestination(ctx, Destination{AccountID: "acct", LogicalID: "library", FolderID: "f1", Enabled: true, SeedPath: mount}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.CreateDestination(ctx, Destination{AccountID: "acct", LogicalID: "plain", FolderID: "f2", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := r.Destinations(ctx)
-	if err != nil || len(list) != 2 || list[0].SeedPath != "/mnt/gdrive/jackui" || list[1].SeedPath != "" {
+	if err != nil || len(list) != 2 || list[0].SeedPath != mount || list[1].SeedPath != "" {
 		t.Fatalf("list=%+v err=%v", list, err)
 	}
 	alice := user("alice", "user", "active")
@@ -32,20 +35,25 @@ func TestRegistrySeedPath(t *testing.T) {
 	if err != nil || len(got) != 2 || !got[0].Seedable || got[1].Seedable {
 		t.Fatalf("granted=%+v err=%v, want library seedable and plain not", got, err)
 	}
-	if err := r.SetDestinationSeedPath(ctx, "acct", "plain", "/mnt/gdrive/plain/"); err != nil {
+	if err := r.SetDestinationSeedPath(ctx, "acct", "plain", other+"/"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.SetDestinationSeedPath(ctx, "acct", "library", ""); err != nil {
 		t.Fatal(err)
 	}
 	list, _ = r.Destinations(ctx)
-	if list[0].SeedPath != "" || list[1].SeedPath != "/mnt/gdrive/plain" {
+	if list[0].SeedPath != "" || list[1].SeedPath != other {
 		t.Fatalf("after set: %+v", list)
 	}
-	if err := r.SetDestinationSeedPath(ctx, "acct", "missing", "/x"); !errors.Is(err, ErrRegistryNotFound) {
+	if err := r.SetDestinationSeedPath(ctx, "acct", "missing", other); !errors.Is(err, ErrRegistryNotFound) {
 		t.Fatalf("missing destination: %v", err)
 	}
-	for _, bad := range []string{"relative", "/a/../b", "/a\x00b", "/" + string(make([]byte, 5000))} {
+	notDir := filepath.Join(other, "file")
+	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"relative", "/a/../b", "/a\x00b", "/" + string(make([]byte, 5000)), "/", "//",
+		filepath.Join(other, "missing"), notDir} {
 		if err := r.SetDestinationSeedPath(ctx, "acct", "plain", bad); !errors.Is(err, ErrRegistryInvalid) {
 			t.Fatalf("seed path %q: err=%v, want ErrRegistryInvalid", bad, err)
 		}
