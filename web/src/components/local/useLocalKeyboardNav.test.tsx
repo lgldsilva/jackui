@@ -16,13 +16,13 @@ const entries: LocalEntry[] = [
 function Harness({ viewMode = 'list' as ViewMode, callbacks }: {
   readonly viewMode?: ViewMode
   readonly callbacks: {
-    onOpen: ReturnType<typeof vi.fn>
-    onQuickPreview: ReturnType<typeof vi.fn>
-    onGoUp: ReturnType<typeof vi.fn>
-    onRename: ReturnType<typeof vi.fn>
-    onDelete: ReturnType<typeof vi.fn>
-    onSelectAll: ReturnType<typeof vi.fn>
-    onClearSelection: ReturnType<typeof vi.fn>
+    onOpen: (e: LocalEntry) => void
+    onQuickPreview: (e: LocalEntry) => void
+    onGoUp: () => void
+    onRename: (e: LocalEntry) => void
+    onDelete: (e: LocalEntry) => void
+    onSelectAll: () => void
+    onClearSelection: () => void
   }
 }) {
   const [selectMode, setSelectMode] = useState(false)
