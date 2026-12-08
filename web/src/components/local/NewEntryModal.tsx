@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FolderPlus, FilePlus } from 'lucide-react'
 import { Sheet } from '../Sheet'
@@ -28,12 +28,14 @@ export function NewEntryModal({ mode, mount, parentPath, onClose, onCreated }: P
   const [initialContent, setInitialContent] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (mode) {
       setName('')
       setInitialContent('')
       setError('')
+      requestAnimationFrame(() => inputRef.current?.focus())
     }
   }, [mode])
 
@@ -89,8 +91,8 @@ export function NewEntryModal({ mode, mount, parentPath, onClose, onCreated }: P
             {mode === 'folder' ? t('local.newEntry.folderName') : t('local.newEntry.fileName')}
           </label>
           <input
+            ref={inputRef}
             type="text"
-            autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={mode === 'folder' ? t('local.newEntry.folderPlaceholder') : t('local.newEntry.filePlaceholder')}

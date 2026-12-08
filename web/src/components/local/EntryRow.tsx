@@ -200,6 +200,8 @@ function EntryRowInner(props: EntryRowProps) {
 
   return (
     <li
+      role="option"
+      aria-selected={selected || focused}
       draggable={isAdmin && !!props.onDragStart}
       onDragStart={(ev) => props.onDragStart?.(ev, e)}
       onDragOver={(ev) => {

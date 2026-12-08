@@ -29,6 +29,7 @@ import {
 } from './entryFormat'
 import { ThumbSize } from './localViewTypes'
 import { DRAG_MIME } from './useLocalDragDrop'
+import { SafeImg } from './SafeImg'
 
 export type EntryCardProps = {
   readonly entry: LocalEntry
@@ -62,7 +63,7 @@ function MediaThumbBox({ src, icon, badge, bgClass }: {
       {!src || failed ? (
         icon
       ) : (
-        <img
+        <SafeImg
           src={src}
           alt=""
           loading="lazy"

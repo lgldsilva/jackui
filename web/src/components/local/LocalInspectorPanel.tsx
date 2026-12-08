@@ -19,6 +19,7 @@ import { LocalEntry, localAudioCoverURL, localFileURL, localThumbURL } from '../
 import { formatBytes, formatDateTime } from '../../lib/format'
 import { detectViewerKind, isEditableTextKind, isViewable } from '../viewer/viewerKind'
 import { fileExtensionLabel, formatCount, isAudio, isImage, isThumbableImage, isVideo } from './entryFormat'
+import { SafeImg } from './SafeImg'
 
 type Props = {
   readonly mount: string
@@ -46,7 +47,7 @@ function InspectorPreview({ entry, mount }: { readonly entry: LocalEntry; readon
   if ((isVideo(entry.name) || (isImage(entry.name) && isThumbableImage(entry.name))) && !failed) {
     return (
       <div className="aspect-video rounded-lg bg-black/30 border border-default overflow-hidden flex items-center justify-center">
-        <img
+        <SafeImg
           key={entry.path}
           src={localThumbURL(mount, entry.path, 640)}
           alt={entry.name}
@@ -59,7 +60,7 @@ function InspectorPreview({ entry, mount }: { readonly entry: LocalEntry; readon
   if (isAudio(entry.name) && !failed) {
     return (
       <div className="aspect-square max-h-44 mx-auto rounded-lg bg-pink-500/10 border border-default overflow-hidden flex items-center justify-center">
-        <img
+        <SafeImg
           key={entry.path}
           src={localAudioCoverURL(mount, entry.path)}
           alt={entry.name}

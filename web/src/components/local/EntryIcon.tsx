@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { LocalEntry, localThumbURL } from '../../api/client'
 import { isVideo, isAudio, isImage, isThumbableImage, isDocument, isArchive } from './entryFormat'
+import { SafeImg } from './SafeImg'
 
 type Props = {
   readonly entry: LocalEntry
@@ -26,7 +27,7 @@ export function EntryIcon({ entry, mount, compact = false }: Props) {
   if (isVideo(entry.name)) {
     if (thumbFailed || compact) return <FileVideo className={`${iconCls} text-purple-400`} />
     return (
-      <img
+      <SafeImg
         src={localThumbURL(mount, entry.path, 160)}
         alt=""
         loading="lazy"
@@ -41,7 +42,7 @@ export function EntryIcon({ entry, mount, compact = false }: Props) {
       return <FileImage className={`${iconCls} text-emerald-400`} />
     }
     return (
-      <img
+      <SafeImg
         src={localThumbURL(mount, entry.path, 160)}
         alt=""
         loading="lazy"

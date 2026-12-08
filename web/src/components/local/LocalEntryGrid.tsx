@@ -72,18 +72,17 @@ export function LocalEntryGrid({
 
   return (
     <div
-      onContextMenu={(ev) => {
-        if (ev.target === ev.currentTarget || ev.target === gridRef.current) {
-          onEmptyContextMenu(ev)
-        }
-      }}
       className={`flex-1 min-h-0 overflow-y-auto bg-surface-secondary/40 rounded-xl border border-default p-3 ${selectMode ? 'pb-20' : ''}`}
     >
       <div
         ref={gridRef}
         role="listbox"
+        tabIndex={-1}
         aria-label={t('local.grid.ariaLabel')}
-        className="grid gap-3"
+        onContextMenu={(ev) => {
+          if (ev.target === ev.currentTarget) onEmptyContextMenu(ev)
+        }}
+        className="grid gap-3 min-h-full content-start"
         style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minPx}px, 1fr))` }}
       >
         {visible.slice(0, reveal.visible).map((e) => (

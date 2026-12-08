@@ -41,6 +41,8 @@ export function LocalEntryList({
   const { t } = useTranslation()
   return (
     <ul
+      role="listbox"
+      aria-label={t('local.view.list')}
       onContextMenu={(ev) => {
         if (ev.target === ev.currentTarget) onEmptyContextMenu?.(ev)
       }}

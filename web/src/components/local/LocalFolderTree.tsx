@@ -120,26 +120,32 @@ export function LocalFolderTree({ mount, activePath, refreshNonce, onNavigate, o
           const isLoading = loadingPaths.has(d.path)
           const isDropTarget = dragOverPath === d.path
           return (
-            <li key={d.path} role="treeitem" aria-expanded={isOpen} aria-selected={isActive}>
+            <li
+              key={d.path}
+              role="treeitem"
+              aria-expanded={isOpen}
+              aria-selected={isActive}
+              onDragOver={(e) => {
+                if (!onDropEntries || !e.dataTransfer.types.includes(DRAG_MIME)) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                if (dragOverPath !== d.path) setDragOverPath(d.path)
+              }}
+              onDragLeave={() => { if (dragOverPath === d.path) setDragOverPath(null) }}
+              onDrop={(e) => {
+                setDragOverPath(null)
+                if (!onDropEntries) return
+                const raw = e.dataTransfer.getData(DRAG_MIME)
+                if (!raw) return
+                e.preventDefault()
+                e.stopPropagation()
+                try {
+                  const paths = JSON.parse(raw) as string[]
+                  if (Array.isArray(paths) && paths.length > 0) onDropEntries(paths, d.path)
+                } catch { /* ignore malformed drag payload */ }
+              }}
+            >
               <div
-                onDragOver={(e) => {
-                  if (!onDropEntries || !e.dataTransfer.types.includes(DRAG_MIME)) return
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'move'
-                  if (dragOverPath !== d.path) setDragOverPath(d.path)
-                }}
-                onDragLeave={() => { if (dragOverPath === d.path) setDragOverPath(null) }}
-                onDrop={(e) => {
-                  setDragOverPath(null)
-                  if (!onDropEntries) return
-                  const raw = e.dataTransfer.getData(DRAG_MIME)
-                  if (!raw) return
-                  e.preventDefault()
-                  try {
-                    const paths = JSON.parse(raw) as string[]
-                    if (Array.isArray(paths) && paths.length > 0) onDropEntries(paths, d.path)
-                  } catch { /* ignore malformed drag payload */ }
-                }}
                 style={{ paddingLeft: `${depth * 12 + 4}px` }}
                 className={`flex items-center gap-1 pr-2 py-1 rounded-md text-xs transition-colors ${
                   isDropTarget

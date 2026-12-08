@@ -383,6 +383,26 @@ export default function LocalPage() {
     updateNavigation(activeMount, '')
   }
 
+  const sectionRef = useRef<HTMLElement>(null)
+  const dragHandlersRef = useRef({ handleOsDragOver, handleOsDragLeave, handleOsDrop })
+  dragHandlersRef.current = { handleOsDragOver, handleOsDragLeave, handleOsDrop }
+
+  useEffect(() => {
+    const el = sectionRef.current
+    if (!el) return
+    const onOver = (ev: DragEvent) => dragHandlersRef.current.handleOsDragOver(ev as unknown as React.DragEvent)
+    const onLeave = (ev: DragEvent) => dragHandlersRef.current.handleOsDragLeave(ev as unknown as React.DragEvent)
+    const onDrop = (ev: DragEvent) => { void dragHandlersRef.current.handleOsDrop(ev as unknown as React.DragEvent) }
+    el.addEventListener('dragover', onOver)
+    el.addEventListener('dragleave', onLeave)
+    el.addEventListener('drop', onDrop)
+    return () => {
+      el.removeEventListener('dragover', onOver)
+      el.removeEventListener('dragleave', onLeave)
+      el.removeEventListener('drop', onDrop)
+    }
+  }, [])
+
   const inspectorEntry = selected.size === 1
     ? visible.find((e) => selected.has(e.path)) ?? focusedEntry
     : focusedEntry
@@ -407,9 +427,7 @@ export default function LocalPage() {
 
         {/* Main browser pane (supports OS file drop to upload) */}
         <section
-          onDragOver={handleOsDragOver}
-          onDragLeave={handleOsDragLeave}
-          onDrop={handleOsDrop}
+          ref={sectionRef}
           className="relative flex-1 min-w-0 min-h-0 flex flex-col gap-3"
         >
           {osDragActive && (
@@ -512,6 +530,9 @@ export default function LocalPage() {
 
           {!loading && !error && activeMount && visible.length === 0 && (
             <div
+              role="listbox"
+              tabIndex={-1}
+              aria-label={t('local.emptyFolder')}
               onContextMenu={openEmptyContextMenu}
               className="flex-1 flex items-center justify-center text-text-muted text-sm rounded-xl border border-dashed border-default"
             >
