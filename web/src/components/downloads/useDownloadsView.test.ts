@@ -55,7 +55,7 @@ describe('useDownloadsView', () => {
   it('hides Drive seed rows and their live torrent', () => {
     const items = [dl({ id: 1, status: 'completed', infoHash: 'a' }), dl({ id: 2, status: 'completed', infoHash: 'd', keepSeeding: true })]
     const torrents = [torrent({ infoHash: 'd', status: 'seeding' })]
-    const { result } = renderHook(() => useDownloadsView({ ...defaultParams, items, torrents, activeTab: 'completed', currentUserId: 1 }))
+    const { result } = renderHook(() => useDownloadsView({ ...defaultParams, items, torrents, activeTab: 'completed' }))
     expect(result.current.tabDownloads.all.map(d => d.id)).toEqual([1])
     expect(result.current.completedDownloads.map(d => d.id)).toEqual([1])
     expect(result.current.tabTorrents.completed).toEqual([])
@@ -63,9 +63,15 @@ describe('useDownloadsView', () => {
     expect(result.current.tabCounts.all).toBe(1)
   })
 
+  it('hides seed rows of any user outside the all-users view (or with auth off)', () => {
+    const items = [dl({ id: 1, status: 'completed', keepSeeding: true }), dl({ id: 2, status: 'completed', userId: 9, keepSeeding: true })]
+    const { result } = renderHook(() => useDownloadsView({ ...defaultParams, items, activeTab: 'completed' }))
+    expect(result.current.tabDownloads.all).toEqual([])
+  })
+
   it('keeps another user’s Drive seed rows (admin all-users view)', () => {
     const items = [dl({ id: 1, status: 'completed', keepSeeding: true }), dl({ id: 2, status: 'completed', userId: 9, keepSeeding: true })]
-    const { result } = renderHook(() => useDownloadsView({ ...defaultParams, items, activeTab: 'completed', currentUserId: 1 }))
+    const { result } = renderHook(() => useDownloadsView({ ...defaultParams, items, activeTab: 'completed', allUsersViewerId: 1 }))
     expect(result.current.tabDownloads.all.map(d => d.id)).toEqual([2])
   })
 

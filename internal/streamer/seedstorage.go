@@ -53,12 +53,15 @@ func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) sto
 	})}
 }
 
-// statFS is the bounded stat for relocated files.
-func (s *Streamer) statFS() *boundedfs.FS {
+// statFS stats relocated files: bounded only under the Drive seed roots
+// (a hung mount reads as missing), plain for local disks.
+func (s *Streamer) statFS() interface {
+	Stat(string) (os.FileInfo, error)
+} {
 	if s.mountFS != nil {
 		return s.mountFS
 	}
-	return boundedfs.Default
+	return boundedfs.DriveMounts
 }
 
 // relocatedPieceCompletion is the shared persistent DB when available, else an
@@ -71,7 +74,7 @@ func (s *Streamer) relocatedPieceCompletion() storage.PieceCompletion {
 }
 
 // outsideDataDir is true only when p0 (file 0's resolved path) is a real file
-// outside DataDir (bounded stat: a hung mount reads as missing).
+// outside DataDir (statFS: on a hung Drive mount it reads as missing).
 func (s *Streamer) outsideDataDir(p0 string) bool {
 	if p0 == "" {
 		return false

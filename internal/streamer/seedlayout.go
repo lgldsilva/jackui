@@ -66,8 +66,8 @@ func infoRelPaths(info *metainfo.Info, files []metainfo.FileInfo) []string {
 }
 
 // regularFilesOnly drops entries that are not existing regular files, so a
-// stale DB row never roots a torrent file at a missing path or a directory. The
-// stat is bounded: a path on a hung mount counts as missing.
+// stale DB row never roots a torrent file at a missing path or a directory. A
+// path on a hung Drive mount counts as missing (statFS).
 func (s *Streamer) regularFilesOnly(layout map[int]string) map[int]string {
 	for i, p := range layout {
 		if p == "" {

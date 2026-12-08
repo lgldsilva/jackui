@@ -98,11 +98,11 @@ describe('Drive seed download rows', () => {
     { id: 1, userId: 5 }, { id: 2, userId: 5, keepSeeding: true },
     { id: 3, userId: 5, keepSeeding: false }, { id: 4, userId: 6, keepSeeding: true },
   ]
-  it('hides only the current user’s (their Drive card stands for them)', () => {
+  it('in the admin all-users view, hides only the viewer’s (their Drive card stands for them)', () => {
     expect(withoutDriveSeeds(rows, 5).map(r => r.id)).toEqual([1, 3, 4])
   })
-  it('hides nothing without a known user', () => {
-    expect(withoutDriveSeeds(rows, undefined).map(r => r.id)).toEqual([1, 2, 3, 4])
+  it('hides every seed row outside that view or without a known user (auth off)', () => {
+    expect(withoutDriveSeeds(rows, undefined).map(r => r.id)).toEqual([1, 3])
   })
   it('are never promotable', () => {
     expect(promotable(rows).map(r => r.id)).toEqual([1, 3])

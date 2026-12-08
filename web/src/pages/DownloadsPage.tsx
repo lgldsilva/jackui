@@ -258,7 +258,7 @@ function DownloadsPageContent() {
     totalDown, totalUp, totalPeers, queueSubtitle, activeValue,
     tabCounts, tabDownloads, tabTorrents,
     seedingCountForTab, onDiskCountForTab, hasCompletedForTab, effectiveCompletedFilter,
-  } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, currentUserId: user?.id })
+  } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId: showAllUsers ? user?.id : undefined })
   // Drive publications: cards in the list and part of the tab badges.
   const drive = useDriveTabPublications(activeTab)
 

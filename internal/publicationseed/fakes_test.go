@@ -26,7 +26,14 @@ type fakeIntents struct {
 	forgets    map[string]string
 	refuse     bool
 	unseedable int
+	roots      []string
 }
+
+func (f *fakeIntents) SeedRoots(context.Context) ([]string, error) { return f.roots, nil }
+
+type fakeRoots struct{ got [][]string }
+
+func (f *fakeRoots) SetRoots(r []string) { f.got = append(f.got, r) }
 
 func (f *fakeIntents) Pending(context.Context) ([]Candidate, error) { return f.pending, nil }
 func (f *fakeIntents) Linked(context.Context) ([]Link, error)       { return f.links, nil }
@@ -55,11 +62,19 @@ func (f *fakeIntents) errsSnapshot() map[string]string {
 }
 
 func (f *fakeIntents) Link(_ context.Context, id string, dl int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.refuse {
 		return false, nil
 	}
 	f.linked[id] = dl
 	return true, nil
+}
+
+func (f *fakeIntents) linkedTo(id string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.linked[id]
 }
 func (f *fakeIntents) Unlink(_ context.Context, id string, _ int64) error {
 	f.unlinks = append(f.unlinks, id)
@@ -123,6 +138,7 @@ type fakeSeeder struct {
 	noMeta    bool          // ResolveMetainfo fails
 	resolves  int           // ResolveMetainfo calls
 	block     chan struct{} // ResolveMetainfo waits on it when set
+	entered   chan struct{} // ResolveMetainfo signals its entry when set (buffered)
 	relocated map[metainfo.Hash]bool
 	relocate  bool // EnsureActive opens on the relocated storage
 	tracker   bool // MatchesSeedTrackerCached
@@ -154,8 +170,11 @@ func (f *fakeSeeder) EnsureActive(_ context.Context, magnet string) (metainfo.Ha
 func (f *fakeSeeder) ResolveMetainfo(_ context.Context, _ string) (metainfo.Hash, error) {
 	f.mu.Lock()
 	f.resolves++
-	block := f.block
+	block, entered := f.block, f.entered
 	f.mu.Unlock()
+	if entered != nil {
+		entered <- struct{}{}
+	}
 	if block != nil {
 		<-block
 	}

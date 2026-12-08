@@ -43,6 +43,7 @@ const (
 	 WHERE d.keep_seeding AND d.created_at < now() - interval '5 minutes'
 	   AND NOT EXISTS (SELECT 1 FROM publication_intents i WHERE i.seed_download_id = d.id)
 	 ORDER BY d.id`
+	qSeedRoots = `SELECT DISTINCT seed_path FROM publication_drive_destinations WHERE seed_path <> '' ORDER BY seed_path`
 )
 
 // PGIntents is Intents over PostgreSQL. Its writes touch only the seed
@@ -133,6 +134,23 @@ func (s *PGIntents) OrphanSeeds(ctx context.Context) ([]downloads.Download, erro
 			return nil, err
 		}
 		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGIntents) SeedRoots(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, qSeedRoots)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
 	}
 	return out, rows.Err()
 }

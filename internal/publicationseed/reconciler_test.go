@@ -114,14 +114,16 @@ func TestTickRefusesMultiFileTorrents(t *testing.T) {
 // it, reports errNoMetadata, and seeds on a later tick once it is cached.
 func TestTickResolvesMetadataInTheBackground(t *testing.T) {
 	r, in, dl, sd := newFakes()
-	sd.files, sd.block = 0, make(chan struct{})
+	sd.files, sd.block, sd.entered = 0, make(chan struct{}), make(chan struct{}, 4)
 	in.pending = []Candidate{candidate(driveCopy(t, 5))}
 	done := make(chan struct{})
 	go func() { r.Tick(context.Background()); r.Tick(context.Background()); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Tick blocked on the metadata resolve")
+	for _, ch := range []chan struct{}{done, sd.entered} {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Tick blocked on the metadata resolve, or the resolve never started")
+		}
 	}
 	if resolves, _, _ := sd.counts(); resolves != 1 || in.errsSnapshot()["pub-1"] != errNoMetadata.Error() || len(dl.created) != 0 {
 		t.Fatalf("resolves=%d errs=%v created=%d (one resolve in flight per torrent)", resolves, in.errsSnapshot(), len(dl.created))
@@ -131,8 +133,8 @@ func TestTickResolvesMetadataInTheBackground(t *testing.T) {
 	in.pending[0].SeedError = errNoMetadata.Error()
 	r.Tick(context.Background())
 	r.wg.Wait()
-	if in.linked["pub-1"] != 1 {
-		t.Fatalf("not seeded once the metainfo is cached: %v", in.linked)
+	if got := in.linkedTo("pub-1"); got != 1 {
+		t.Fatalf("not seeded once the metainfo is cached: %d", got)
 	}
 }
 
@@ -268,4 +270,17 @@ func TestRunTicksUntilCancelled(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// Every tick (even one that does not hold the lock: this node's streamer
+// still reads the mounts) publishes the seed roots whose stats are bounded.
+func TestTickPublishesTheSeedRoots(t *testing.T) {
+	r, in, _, _ := newFakes()
+	roots := &fakeRoots{}
+	r.Roots, r.Lock = roots, &fakeLock{}
+	in.roots = []string{"/mnt/gdrive/jackui"}
+	r.Tick(context.Background())
+	if len(roots.got) != 1 || len(roots.got[0]) != 1 || roots.got[0][0] != "/mnt/gdrive/jackui" {
+		t.Fatalf("roots = %v", roots.got)
+	}
 }

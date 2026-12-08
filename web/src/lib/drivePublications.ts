@@ -70,12 +70,13 @@ export function addPublicationCounts(counts: Readonly<Record<Tab, number>>, list
 
 type SeedRow = { readonly keepSeeding?: boolean }
 
-// withoutDriveSeeds drops the caller's download rows that only exist to seed
-// a Drive publication: its Google Drive card already stands for them. Other
-// users' seed rows (admin all-users view) have no card here, so they stay,
-// tagged and without Promote.
-export function withoutDriveSeeds<T extends SeedRow & { readonly userId: number }>(rows: readonly T[], currentUserId: number | undefined): T[] {
-  return rows.filter(d => !d.keepSeeding || d.userId !== currentUserId)
+// withoutDriveSeeds drops the download rows that only exist to seed a Drive
+// publication: the caller's Google Drive card already stands for them. Only in
+// the admin all-users view (allUsersViewerId = the admin's id) do other users'
+// seed rows stay, since they have no card here (tagged, without Promote).
+// Undefined (own view, or auth off with no user) hides every seed row.
+export function withoutDriveSeeds<T extends SeedRow & { readonly userId: number }>(rows: readonly T[], allUsersViewerId: number | undefined): T[] {
+  return rows.filter(d => !d.keepSeeding || (allUsersViewerId !== undefined && d.userId !== allUsersViewerId))
 }
 
 // promotable keeps the rows that may be promoted: promoting a Drive seed row

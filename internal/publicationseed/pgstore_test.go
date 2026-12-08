@@ -211,3 +211,21 @@ func TestPGLockIsExclusive(t *testing.T) {
 	}
 	release2()
 }
+
+// The seed roots include disabled destinations: their linked seeds still
+// read the mount.
+func TestPGIntentsSeedRoots(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	s, err := NewPGIntents(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertDestination(t, db, "lib", "/mnt/gdrive/jackui", true)
+	insertDestination(t, db, "off", "/mnt/off", false)
+	insertDestination(t, db, "plain", "", true)
+	insertDestination(t, db, "dup", "/mnt/gdrive/jackui", true)
+	got, err := s.SeedRoots(context.Background())
+	if err != nil || strings.Join(got, ",") != "/mnt/gdrive/jackui,/mnt/off" {
+		t.Fatalf("roots = %v, %v", got, err)
+	}
+}

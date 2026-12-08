@@ -188,9 +188,9 @@ func completedFileResolver(deps *appDeps, d *downloads.Store) func(metainfo.Hash
 		if err != nil || path == "" {
 			return "", false
 		}
-		// Bounded: the row may point at a FUSE Drive mount (a kept seed);
-		// a hung mount must not hang the stream or the activation.
-		if st, err := boundedfs.Default.Stat(path); err != nil || st.IsDir() {
+		// Bounded under the Drive seed roots (a kept seed on a FUSE mount
+		// must not hang the stream); plain for local disks.
+		if st, err := boundedfs.DriveMounts.Stat(path); err != nil || st.IsDir() {
 			return "", false
 		}
 		return path, true

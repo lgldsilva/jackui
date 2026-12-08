@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/publicationseed"
 )
 
@@ -29,7 +30,7 @@ func startPublicationSeed(deps *appDeps) {
 		return
 	}
 	runPublicationSeed(deps, &publicationseed.Reconciler{Intents: intents, Downloads: deps.downloadsStore, Seeder: deps.streamSrv,
-		Lock: publicationseed.NewPGLock(deps.db)})
+		Lock: publicationseed.NewPGLock(deps.db), Roots: boundedfs.DriveMounts})
 	slog.Info("publication: seeding from Drive enabled on this primary")
 }
 

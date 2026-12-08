@@ -69,7 +69,14 @@ type Intents interface {
 	// OrphanSeeds lists the keep_seeding rows no intent links (past a grace
 	// period covering a row being created and linked).
 	OrphanSeeds(ctx context.Context) ([]downloads.Download, error)
+	// SeedRoots lists every destination seed_path (disabled ones too: their
+	// linked seeds still read the mount).
+	SeedRoots(ctx context.Context) ([]string, error)
 }
+
+// RootSetter receives the seed roots whose stats must be bounded
+// (boundedfs.DriveMounts).
+type RootSetter interface{ SetRoots(roots []string) }
 
 // Downloads is the subset of downloads.Store the reconciler uses.
 type Downloads interface {
@@ -107,6 +114,8 @@ type Reconciler struct {
 	Seeder    Seeder
 	// Lock, when set, must be held for a tick to run.
 	Lock Locker
+	// Roots, when set, gets the seed roots every tick.
+	Roots RootSetter
 	// Interval defaults to DefaultInterval; StatTimeout to
 	// boundedfs.DefaultTimeout.
 	Interval    time.Duration
@@ -160,6 +169,7 @@ func (r *Reconciler) Run(ctx context.Context) {
 // background (local to this node's streamer) and outlive the lock.
 func (r *Reconciler) Tick(ctx context.Context) {
 	r.init()
+	r.publishRoots(ctx)
 	if r.Lock != nil {
 		release, ok, err := r.Lock.TryLock(ctx)
 		if err != nil {
@@ -173,6 +183,20 @@ func (r *Reconciler) Tick(ctx context.Context) {
 		defer release()
 	}
 	r.tick(ctx)
+}
+
+// publishRoots refreshes the paths whose stats are bounded on this node
+// (the streamer reads the mounts whether or not this node holds the lock).
+func (r *Reconciler) publishRoots(ctx context.Context) {
+	if r.Roots == nil {
+		return
+	}
+	roots, err := r.Intents.SeedRoots(ctx)
+	if err != nil {
+		slog.Error("publicationseed: list seed roots", "err", err)
+		return
+	}
+	r.Roots.SetRoots(roots)
 }
 
 func (r *Reconciler) tick(ctx context.Context) {
