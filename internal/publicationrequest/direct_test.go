@@ -1,0 +1,205 @@
+package publicationrequest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
+
+	"github.com/lgldsilva/jackui/internal/dbtest"
+	"github.com/lgldsilva/jackui/internal/publicationintent"
+)
+
+// fakeResolver stands in for the streamer: resolving a magnet "fetches" the
+// metainfo into the node's cache (the fakeMetainfo map).
+type fakeResolver struct {
+	cache fakeMetainfo
+	docs  map[metainfo.Hash][]byte
+	calls int
+	err   error
+}
+
+func (r *fakeResolver) ResolveMetainfo(_ context.Context, magnet string) (metainfo.Hash, error) {
+	r.calls++
+	if r.err != nil {
+		return metainfo.Hash{}, r.err
+	}
+	m, err := metainfo.ParseMagnetUri(magnet)
+	if err != nil {
+		return metainfo.Hash{}, err
+	}
+	doc, ok := r.docs[m.InfoHash]
+	if !ok {
+		return metainfo.Hash{}, errors.New("no peers")
+	}
+	r.cache[m.InfoHash] = doc
+	return m.InfoHash, nil
+}
+
+type directEnv struct {
+	env
+	resolver *fakeResolver
+	cache    fakeMetainfo
+}
+
+// newDirectEnv starts with an EMPTY metainfo cache: the torrent is only
+// known to the resolver, as for a torrent never downloaded on this node.
+func newDirectEnv(t *testing.T, refusePrivate bool, extra ...[]byte) directEnv {
+	t.Helper()
+	doc, hash, sizes := torrentFixture(t)
+	store, err := publicationintent.NewPostgresStore(dbtest.NewIsolatedDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := fakeMetainfo{}
+	res := &fakeResolver{cache: cache, docs: map[metainfo.Hash][]byte{hash: doc}}
+	for _, d := range extra {
+		mi, err := metainfo.Load(bytes.NewReader(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.docs[mi.HashInfoBytes()] = d
+	}
+	svc, err := New(Config{NodeID: "node-pub", Downloads: fakeDownloads{}, Metainfo: cache, Authorizer: authz{}, Intents: store,
+		Resolver: res, RefusePrivate: refusePrivate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return directEnv{env: env{svc: svc, store: store, hash: hash, sizes: sizes}, resolver: res, cache: cache}
+}
+
+func privateTorrent(t *testing.T) []byte {
+	t.Helper()
+	yes := true
+	info := metainfo.Info{PieceLength: 16 << 10, Name: "secret.bin", Length: 20_000, Private: &yes, Pieces: make([]byte, 40)}
+	infoBytes, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := (&metainfo.MetaInfo{InfoBytes: infoBytes}).Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// A file of a torrent this node never downloaded becomes a swarm intent:
+// the metainfo is fetched once (then cached), the geometry and the name come
+// from it, and asking again returns the same intent.
+func TestPublishDirectCreatesASwarmIntentOnce(t *testing.T) {
+	e := newDirectEnv(t, false)
+	ctx := context.Background()
+	req := DirectRequest{InfoHash: e.hash.HexString(), FileIndex: 1, Account: "acct@example.com", Logical: "library"}
+	in, err := e.svc.PublishDirect(ctx, 5, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := e.hash.HexString()
+	want := publicationintent.OriginIdentity{InfoHash: h, FileIndex: 1, Offset: e.sizes[0], Length: e.sizes[1]}
+	if in.SourcePath != "swarm/"+h+"/1" || in.DisplayName != "b.bin" || in.ContentSize != e.sizes[1] ||
+		in.State != publicationintent.Staged || in.Origin == nil || *in.Origin != want || in.SourceNodeID != "node-pub" {
+		t.Fatalf("intent=%+v origin=%+v, want a staged swarm intent named b.bin at %+v", in, in.Origin, want)
+	}
+	if !IsSwarmSource(in.SourcePath) {
+		t.Fatalf("IsSwarmSource(%q)=false", in.SourcePath)
+	}
+	again, err := e.svc.PublishDirect(ctx, 5, DirectRequest{Magnet: "magnet:?xt=urn:btih:" + h + "&dn=pack", FileIndex: 1, Account: "acct@example.com", Logical: "library"})
+	if err != nil || again.ID != in.ID {
+		t.Fatalf("second request: id=%s err=%v, want %s", again.ID, err, in.ID)
+	}
+	if e.resolver.calls != 1 {
+		t.Fatalf("resolver calls=%d, want 1 (the second request reads the cached metainfo)", e.resolver.calls)
+	}
+}
+
+// A file already published from a completed download is the same
+// publication: the direct request returns that intent, not a second one.
+func TestPublishDirectReturnsTheLocalPublicationOfTheSameFile(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	local, err := e.svc.PublishDownload(ctx, 5, 1, "acct@example.com", "library")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local.DisplayName != "b.bin" || IsSwarmSource(local.SourcePath) {
+		t.Fatalf("local intent name=%q path=%q, want b.bin from the node's copy", local.DisplayName, local.SourcePath)
+	}
+	e.svc.cfg.Resolver = &fakeResolver{}
+	direct, err := e.svc.PublishDirect(ctx, 5, DirectRequest{InfoHash: e.hash.HexString(), FileIndex: 1, Account: "acct@example.com", Logical: "library"})
+	if err != nil || direct.ID != local.ID {
+		t.Fatalf("direct id=%s err=%v, want the local publication %s", direct.ID, err, local.ID)
+	}
+}
+
+func TestPublishDirectRefusals(t *testing.T) {
+	ctx := context.Background()
+	priv := privateTorrent(t)
+	privMI, _ := metainfo.Load(bytes.NewReader(priv))
+	privHash := privMI.HashInfoBytes().HexString()
+	other := "0123456789abcdef0123456789abcdef01234567"
+	for name, tc := range map[string]struct {
+		refusePrivate bool
+		resolveErr    error
+		refuse        error
+		req           func(h string) DirectRequest
+		want          error
+	}{
+		"no hash":  {req: func(string) DirectRequest { return DirectRequest{FileIndex: 0} }, want: ErrInvalid},
+		"bad hash": {req: func(string) DirectRequest { return DirectRequest{InfoHash: "xyz"} }, want: ErrInvalid},
+		"magnet mismatch": {req: func(h string) DirectRequest {
+			return DirectRequest{InfoHash: h, Magnet: "magnet:?xt=urn:btih:" + other}
+		}, want: ErrInvalid},
+		"negative index":     {req: func(h string) DirectRequest { return DirectRequest{InfoHash: h, FileIndex: -1} }, want: ErrInvalid},
+		"index out of range": {req: func(h string) DirectRequest { return DirectRequest{InfoHash: h, FileIndex: 2} }, want: ErrNotReady},
+		"not granted":        {refuse: errors.New("no grant"), req: func(h string) DirectRequest { return DirectRequest{InfoHash: h} }, want: ErrNotAllowed},
+		"metadata unreachable": {resolveErr: errors.New("timeout"),
+			req: func(h string) DirectRequest { return DirectRequest{InfoHash: h} }, want: ErrUnavailable},
+		"private on a node that refuses them": {refusePrivate: true,
+			req: func(string) DirectRequest { return DirectRequest{InfoHash: privHash} }, want: ErrPrivate},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newDirectEnv(t, tc.refusePrivate, priv)
+			e.resolver.err = tc.resolveErr
+			e.svc.cfg.Authorizer = authz{refuse: tc.refuse}
+			r := tc.req(e.hash.HexString())
+			r.Account, r.Logical = "acct@example.com", "library"
+			if _, err := e.svc.PublishDirect(ctx, 5, r); !errors.Is(err, tc.want) {
+				t.Fatalf("err=%v, want %v", err, tc.want)
+			}
+			if list, _ := e.store.ForOwner(ctx, 5, 10); len(list) != 0 {
+				t.Fatalf("a refused request created %d intents", len(list))
+			}
+		})
+	}
+}
+
+// Without a resolver the node does not offer direct publication at all.
+func TestPublishDirectNeedsAResolver(t *testing.T) {
+	e := newEnv(t, nil)
+	if _, err := e.svc.PublishDirect(context.Background(), 5, DirectRequest{InfoHash: e.hash.HexString(), Account: "a@b.c", Logical: "l"}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err=%v, want ErrUnsupported", err)
+	}
+}
+
+func TestDisplayNameOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"movie.mkv":             "movie.mkv",
+		"  spaced.mkv  ":        "spaced.mkv",
+		"a\x00b\nc.mkv":         "abc.mkv",
+		"..":                    "",
+		"":                      "",
+		"with/slash.mkv":        "with_slash.mkv",
+		string(make([]byte, 0)): "",
+	} {
+		if got := cleanDisplayName(in); got != want {
+			t.Errorf("cleanDisplayName(%q)=%q, want %q", in, got, want)
+		}
+	}
+	long := cleanDisplayName(string(bytes.Repeat([]byte("é"), 2000)))
+	if !publicationintent.ValidDisplayName(long) {
+		t.Fatalf("a long name is truncated to a valid one, got %d runes", len([]rune(long)))
+	}
+}

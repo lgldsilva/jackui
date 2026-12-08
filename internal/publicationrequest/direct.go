@@ -1,0 +1,184 @@
+package publicationrequest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/anacrolix/torrent/metainfo"
+
+	"github.com/lgldsilva/jackui/internal/publicationintent"
+)
+
+// MetainfoResolver fetches a torrent's metainfo (from its cache, peers or
+// DHT) into the node's metainfo cache WITHOUT requesting any content
+// (streamer.Streamer.ResolveMetainfo).
+type MetainfoResolver interface {
+	ResolveMetainfo(ctx context.Context, magnet string) (metainfo.Hash, error)
+}
+
+// swarmSourcePrefix marks an intent whose bytes the node fetches from the
+// swarm straight into the upload: nothing is downloaded first.
+const swarmSourcePrefix = "swarm/"
+
+const resolveTimeout = 90 * time.Second
+
+// IsSwarmSource reports whether an intent's source path names a swarm
+// source (PublishDirect) rather than a completed download.
+func IsSwarmSource(sourcePath string) bool { return strings.HasPrefix(sourcePath, swarmSourcePrefix) }
+
+// DirectRequest names one file of a torrent by infohash, magnet or both
+// (they must agree).
+type DirectRequest struct {
+	Magnet    string
+	InfoHash  string
+	FileIndex int
+	Account   string
+	Logical   string
+}
+
+// PublishDirect creates (or returns) the intent publishing one file of a
+// torrent this node need not have downloaded: its bytes will come from the
+// swarm through the publication's bounded cache.
+func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectRequest) (publicationintent.Intent, error) {
+	if s.cfg.Resolver == nil {
+		return publicationintent.Intent{}, ErrUnsupported
+	}
+	if ctx == nil || userID <= 0 || r.FileIndex < 0 || strings.TrimSpace(r.Account) == "" || strings.TrimSpace(r.Logical) == "" {
+		return publicationintent.Intent{}, ErrInvalid
+	}
+	hash, magnet, err := directTarget(r)
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
+	bind := publicationintent.Authorization{PrincipalID: userID, DestinationID: r.Logical, AccountID: r.Account}
+	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
+		return publicationintent.Intent{}, fmt.Errorf("%w: %w", ErrNotAllowed, err)
+	}
+	t, err := s.directFile(ctx, hash, magnet, r.FileIndex)
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
+	in, err := buildIntent(s.cfg.NodeID, userID, r.Account, r.Logical, t)
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
+	created, err := s.cfg.Intents.Create(ctx, in)
+	if errors.Is(err, publicationintent.ErrConflict) {
+		return s.existingIntent(ctx, userID, in.ID)
+	}
+	return created, err
+}
+
+// directTarget validates the request's torrent identity and returns the
+// infohash and the magnet to resolve it with.
+func directTarget(r DirectRequest) (metainfo.Hash, string, error) {
+	var hash metainfo.Hash
+	if r.InfoHash != "" {
+		if err := hash.FromHexString(strings.ToLower(strings.TrimSpace(r.InfoHash))); err != nil {
+			return metainfo.Hash{}, "", ErrInvalid
+		}
+	}
+	if r.Magnet == "" {
+		if r.InfoHash == "" {
+			return metainfo.Hash{}, "", ErrInvalid
+		}
+		return hash, "magnet:?xt=urn:btih:" + hash.HexString(), nil
+	}
+	m, err := metainfo.ParseMagnetUri(r.Magnet)
+	if err != nil || (r.InfoHash != "" && m.InfoHash != hash) {
+		return metainfo.Hash{}, "", ErrInvalid
+	}
+	return m.InfoHash, r.Magnet, nil
+}
+
+// directFile reads (fetching it first when needed) the torrent's metainfo
+// and returns the requested file as a swarm target.
+func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet string, index int) (target, error) {
+	doc, err := s.metainfoFor(ctx, hash, magnet)
+	if err != nil {
+		return target{}, err
+	}
+	info, err := parseInfo(doc)
+	if err != nil {
+		return target{}, ErrSource
+	}
+	if s.cfg.RefusePrivate && info.Private != nil && *info.Private {
+		return target{}, ErrPrivate
+	}
+	size, name, ok := fileOf(info, index)
+	if !ok {
+		return target{}, ErrNotReady
+	}
+	return target{hash: hash, doc: doc, index: index, size: size, name: name, prefix: swarmSourcePrefix}, nil
+}
+
+// metainfoFor returns the cached metainfo, resolving the magnet first when
+// the node does not hold it yet.
+func (s *Service) metainfoFor(ctx context.Context, hash metainfo.Hash, magnet string) ([]byte, error) {
+	if doc, err := s.cfg.Metainfo.Metainfo(ctx, hash); err == nil {
+		return doc, nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	got, err := s.cfg.Resolver.ResolveMetainfo(rctx, magnet)
+	cancel()
+	if err != nil || got != hash {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ErrUnavailable
+	}
+	doc, err := s.cfg.Metainfo.Metainfo(ctx, hash)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	return doc, nil
+}
+
+// fileOf returns the length and display name of file index (a single-file
+// torrent is file 0).
+func fileOf(info *metainfo.Info, index int) (int64, string, bool) {
+	if len(info.Files) == 0 {
+		if index != 0 {
+			return 0, "", false
+		}
+		return info.Length, cleanDisplayName(info.BestName()), true
+	}
+	if index < 0 || index >= len(info.Files) {
+		return 0, "", false
+	}
+	f := info.Files[index]
+	path := f.BestPath()
+	name := ""
+	if len(path) > 0 {
+		name = cleanDisplayName(path[len(path)-1])
+	}
+	return f.Length, name, true
+}
+
+// cleanDisplayName turns a torrent's file name into one usable object name,
+// or "" when nothing usable is left (the provider then keeps its default).
+func cleanDisplayName(name string) string {
+	name = strings.ToValidUTF8(name, "")
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r):
+			return -1
+		case r == '/':
+			return '_'
+		}
+		return r
+	}, name)
+	name = strings.TrimSpace(name)
+	if utf8.RuneCountInString(name) > publicationintent.MaxDisplayName {
+		name = strings.TrimSpace(string([]rune(name)[:publicationintent.MaxDisplayName]))
+	}
+	if !publicationintent.ValidDisplayName(name) {
+		return ""
+	}
+	return name
+}
