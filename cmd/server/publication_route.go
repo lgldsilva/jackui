@@ -27,15 +27,17 @@ func (r sourceRouter) OpenProvenBody(ctx context.Context, nodeID, sourcePath, as
 		inner = r.swarm
 	}
 	body, err := inner.OpenProvenBody(ctx, nodeID, sourcePath, assetID, assetVersion)
-	if err != nil || r.progress == nil {
+	id := publicationintent.IntentIDFrom(ctx)
+	if err != nil || r.progress == nil || id == "" {
 		return body, err
 	}
-	return r.progress.track(sourcePath, body), nil
+	return r.progress.track(id, body), nil
 }
 
-// publicationProgress counts the bytes read from each source body this node
-// has open: the live progress the user routes report. A finished body's
-// counter is removed.
+// publicationProgress counts the bytes read from each upload body this node
+// has open, per intent (publicationintent.WithIntentID): the live progress
+// the user routes report, never another intent's even for the same file.
+// A finished body's counter is removed.
 type publicationProgress struct {
 	mu   sync.Mutex
 	read map[string]*atomic.Int64
@@ -46,25 +48,25 @@ func newPublicationProgress() *publicationProgress {
 }
 
 // BytesRead implements handlers.PublicationProgress.
-func (p *publicationProgress) BytesRead(sourcePath string) (int64, bool) {
+func (p *publicationProgress) BytesRead(intentID string) (int64, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	n, ok := p.read[sourcePath]
+	n, ok := p.read[intentID]
 	if !ok {
 		return 0, false
 	}
 	return n.Load(), true
 }
 
-func (p *publicationProgress) track(sourcePath string, body publicationintent.ProvenBody) publicationintent.ProvenBody {
+func (p *publicationProgress) track(intentID string, body publicationintent.ProvenBody) publicationintent.ProvenBody {
 	n := &atomic.Int64{}
 	p.mu.Lock()
-	p.read[sourcePath] = n
+	p.read[intentID] = n
 	p.mu.Unlock()
 	return &countedBody{ProvenBody: body, n: n, done: func() {
 		p.mu.Lock()
-		if p.read[sourcePath] == n {
-			delete(p.read, sourcePath)
+		if p.read[intentID] == n {
+			delete(p.read, intentID)
 		}
 		p.mu.Unlock()
 	}}
@@ -83,6 +85,10 @@ func (b *countedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// SourceError forwards the body's source failure (UploadObserved reads it
+// through the sourceErrorer interface, which embedding would hide).
+func (b *countedBody) SourceError() error { return sourceError(b.ProvenBody) }
+
 func (b *countedBody) Close() error {
 	err := b.ProvenBody.Close()
 	b.once.Do(b.done)
@@ -90,3 +96,11 @@ func (b *countedBody) Close() error {
 }
 
 var errSwarmDisabled = errors.New("publication: direct (swarm) publication is disabled on this node")
+
+// sourceError is the wrapped body's SourceError, or nil when it has none.
+func sourceError(body publicationintent.ProvenBody) error {
+	if s, ok := body.(interface{ SourceError() error }); ok {
+		return s.SourceError()
+	}
+	return nil
+}

@@ -86,6 +86,9 @@ type heldBody struct {
 	err     error
 }
 
+// SourceError forwards the body's source failure (see countedBody).
+func (b *heldBody) SourceError() error { return sourceError(b.ProvenBody) }
+
 func (b *heldBody) Close() error {
 	b.once.Do(func() {
 		b.err = b.ProvenBody.Close()

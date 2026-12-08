@@ -71,7 +71,11 @@ export function summariseDirectResults(results: readonly DirectResult[]): Direct
 const directErrorKeys: Record<number, string> = {
   400: 'publication.direct.errors.invalid',
   403: 'publication.direct.errors.notAllowed',
+  404: 'publication.direct.errors.notFound',
   409: 'publication.direct.errors.conflict',
+  422: 'publication.direct.errors.unprovable',
+  501: 'publication.direct.errors.unsupported',
+  502: 'publication.direct.errors.metadata',
   503: 'publication.direct.errors.readOnly',
 }
 

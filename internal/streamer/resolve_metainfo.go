@@ -45,9 +45,14 @@ func (s *Streamer) ResolveMetainfo(ctx context.Context, magnet string) (metainfo
 }
 
 // releaseResolved drops the handle a resolve registered, under the probe's
-// guard: same entry, untouched since, no viewer, no download protection.
+// guard: same entry, untouched since, no viewer, no download protection —
+// and no other Add of the same torrent still waiting on it.
 func (s *Streamer) releaseResolved(h metainfo.Hash) {
 	s.mu.Lock()
+	if s.addWaiters[h] > 0 {
+		s.mu.Unlock()
+		return
+	}
 	e := s.active[h]
 	var la time.Time
 	if e != nil {

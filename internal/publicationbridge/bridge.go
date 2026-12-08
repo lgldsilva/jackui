@@ -119,6 +119,9 @@ type Config struct {
 	// come from the torrent's swarm, announcing to Swarm.Trackers plus the
 	// admitted metainfo's own trackers. nil is loopback mode (Peers only).
 	Swarm *publicationstream.SwarmConfig
+	// TrackerAllowed vets each metainfo tracker before a swarm Source may
+	// announce to it (nil: netguard.PublicURLHost — never a private address).
+	TrackerAllowed func(tracker string) bool
 }
 
 // Stager is a publicationintent.ProvenStager. Safe for concurrent use.

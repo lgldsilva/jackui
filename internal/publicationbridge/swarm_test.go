@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +43,10 @@ func TestSwarmStagerReadsWithPrivatePeersBlocked(t *testing.T) {
 	sw := publicationstream.DefaultSwarmConfig()
 	sw.UseDHT = false
 	sw.StallTimeout = 30 * time.Second
-	s := fx.stager(t, func(c *Config) { c.Swarm = &sw })
+	s := fx.stager(t, func(c *Config) {
+		c.Swarm = &sw
+		c.TrackerAllowed = func(tr string) bool { return !strings.Contains(tr, "lan.example") }
+	})
 	pass, err := publicationintent.ObservePass(withTimeout(t), s, fx.request(1), nil)
 	if err != nil {
 		t.Fatalf("ObservePass: %v", err)
@@ -64,14 +68,17 @@ func TestSwarmForMergesTheMetainfoTrackers(t *testing.T) {
 		t.Fatal(err)
 	}
 	mi.Announce = "udp://a.example:1/announce"
-	mi.AnnounceList = [][]string{{"udp://a.example:1/announce", "http://b.example/announce"}, {"https://c.example/announce", "wss://d.example/announce"}}
+	mi.AnnounceList = [][]string{{"udp://a.example:1/announce", "http://b.example/announce"}, {"https://c.example/announce", "wss://d.example/announce", "http://lan.example/announce"}}
 	var doc bytes.Buffer
 	if err := mi.Write(&doc); err != nil {
 		t.Fatal(err)
 	}
 	sw := publicationstream.DefaultSwarmConfig()
 	sw.Trackers = []string{"http://b.example/announce", "udp://own.example:2/announce"}
-	s := fx.stager(t, func(c *Config) { c.Swarm = &sw })
+	s := fx.stager(t, func(c *Config) {
+		c.Swarm = &sw
+		c.TrackerAllowed = func(tr string) bool { return !strings.Contains(tr, "lan.example") }
+	})
 	got := s.swarmFor(doc.Bytes())
 	want := []string{"http://b.example/announce", "udp://own.example:2/announce", "udp://a.example:1/announce", "https://c.example/announce"}
 	if !slices.Equal(got.Trackers, want) {
@@ -82,5 +89,24 @@ func TestSwarmForMergesTheMetainfoTrackers(t *testing.T) {
 	}
 	if loop := fx.stager(t, nil); loop.swarmFor(doc.Bytes()) != nil {
 		t.Fatal("loopback mode got a swarm config")
+	}
+}
+
+// By default a tracker on a private address is never announced to.
+func TestSwarmForDropsPrivateTrackersByDefault(t *testing.T) {
+	fx := buildFixture(t, 13)
+	mi, err := metainfo.Load(bytes.NewReader(fx.doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi.AnnounceList = [][]string{{"http://192.168.0.100:8989/api", "udp://127.0.0.1:6969", "http://93.184.216.34/announce"}}
+	var doc bytes.Buffer
+	if err := mi.Write(&doc); err != nil {
+		t.Fatal(err)
+	}
+	sw := publicationstream.DefaultSwarmConfig()
+	s := fx.stager(t, func(c *Config) { c.Swarm = &sw })
+	if got := s.swarmFor(doc.Bytes()).Trackers; !slices.Equal(got, []string{"http://93.184.216.34/announce"}) {
+		t.Fatalf("trackers %v, want only the public one", got)
 	}
 }

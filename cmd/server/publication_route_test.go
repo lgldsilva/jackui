@@ -52,18 +52,37 @@ func TestPublicationProgressCountsUntilClose(t *testing.T) {
 	var calls []string
 	p := newPublicationProgress()
 	r := sourceRouter{local: stubStager{"local", &calls}, progress: p}
-	body, err := r.OpenProvenBody(context.Background(), "n", "torrent/abc/0", "a", "v")
+	body, err := r.OpenProvenBody(publicationintent.WithIntentID(context.Background(), "pub-a"), "n", "torrent/abc/0", "a", "v")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := io.CopyN(io.Discard, body, 4); err != nil {
 		t.Fatal(err)
 	}
-	if n, ok := p.BytesRead("torrent/abc/0"); !ok || n != 4 {
+	if _, ok := p.BytesRead("pub-b"); ok {
+		t.Fatal("another intent of the same file reports this one's progress")
+	}
+	if n, ok := p.BytesRead("pub-a"); !ok || n != 4 {
 		t.Fatalf("progress=%d,%t want 4", n, ok)
 	}
 	_ = body.Close()
-	if _, ok := p.BytesRead("torrent/abc/0"); ok {
+	if _, ok := p.BytesRead("pub-a"); ok {
 		t.Fatal("a closed body still reports progress")
+	}
+}
+
+type erroringBody struct{ stubBody }
+
+func (erroringBody) SourceError() error { return errors.New("peer gone") }
+
+func TestCountedAndHeldBodiesForwardTheSourceError(t *testing.T) {
+	p := newPublicationProgress()
+	counted := p.track("pub-x", &erroringBody{})
+	held := &heldBody{ProvenBody: &erroringBody{}, release: func() {}}
+	for _, b := range []any{counted, held} {
+		s, ok := b.(interface{ SourceError() error })
+		if !ok || s.SourceError() == nil {
+			t.Fatalf("%T hides the source error", b)
+		}
 	}
 }

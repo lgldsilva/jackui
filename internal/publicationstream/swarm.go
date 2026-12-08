@@ -11,6 +11,7 @@ import (
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/iplist"
+	"github.com/anacrolix/torrent/metainfo"
 	"golang.org/x/time/rate"
 
 	"github.com/lgldsilva/jackui/internal/netguard"
@@ -148,8 +149,18 @@ func checkListenAddrs(addrs []net.Addr, swarm bool) error {
 	return nil
 }
 
-// addSwarmTrackers announces to the configured trackers on top of the ones
-// AddTorrent took from the metainfo. Loopback mode adds none.
+// withoutTrackers is mi without its announce list: the client announces
+// only to SwarmConfig.Trackers, which the caller vetted (a cached metainfo
+// may carry a magnet's tr= URLs, including private addresses or a private
+// tracker's passkey). The info, hence the infohash, is unchanged.
+func withoutTrackers(mi *metainfo.MetaInfo) *metainfo.MetaInfo {
+	out := *mi
+	out.Announce, out.AnnounceList = "", nil
+	return &out
+}
+
+// addSwarmTrackers announces to the configured trackers, the only ones the
+// Source uses (withoutTrackers). Loopback mode adds none.
 func (s *Source) addSwarmTrackers(t *torrent.Torrent) {
 	if s.cfg.Swarm == nil || len(s.cfg.Swarm.Trackers) == 0 {
 		return

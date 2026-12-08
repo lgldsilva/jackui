@@ -2009,7 +2009,11 @@
         "invalid": "requisição inválida",
         "notAllowed": "você não tem permissão para enviar a este destino",
         "conflict": "o arquivo já está sendo enviado ou o torrent não pode ser enviado ao Drive",
-        "readOnly": "o servidor está em modo somente leitura no momento"
+        "readOnly": "o servidor está em modo somente leitura no momento",
+        "notFound": "Publicação não encontrada.",
+        "unprovable": "Este nó não consegue validar o arquivo contra o .torrent.",
+        "unsupported": "Envio direto ao Drive não está disponível neste servidor.",
+        "metadata": "Não foi possível obter os metadados do torrent (sem peers?). Tente novamente mais tarde."
       },
       "allFailed": "Não foi possível enviar ao Google Drive: {{reason}}.",
       "partialFailed": "{{failed}} de {{total}} arquivos não puderam ser enviados ao Google Drive: {{reason}}."

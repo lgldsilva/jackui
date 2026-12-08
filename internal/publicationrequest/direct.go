@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 
+	"github.com/lgldsilva/jackui/internal/netguard"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 )
 
@@ -55,6 +57,7 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
+	magnet = s.resolvableMagnet(ctx, hash, magnet)
 	bind := publicationintent.Authorization{PrincipalID: userID, DestinationID: r.Logical, AccountID: r.Account}
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
 		return publicationintent.Intent{}, fmt.Errorf("%w: %w", ErrNotAllowed, err)
@@ -94,6 +97,32 @@ func directTarget(r DirectRequest) (metainfo.Hash, string, error) {
 		return metainfo.Hash{}, "", ErrInvalid
 	}
 	return m.InfoHash, r.Magnet, nil
+}
+
+// resolvableMagnet is the magnet the node's client may resolve: the
+// infohash plus the request's trackers on public addresses. Peer hints
+// (x.pe) and anything else are dropped — the main client would dial them —
+// and a node refusing private torrents keeps no tracker at all, so a private
+// tracker's passkey URL is never announced from it.
+func (s *Service) resolvableMagnet(ctx context.Context, hash metainfo.Hash, magnet string) string {
+	out := "magnet:?xt=urn:btih:" + hash.HexString()
+	if s.cfg.RefusePrivate {
+		return out
+	}
+	m, err := metainfo.ParseMagnetUri(magnet)
+	if err != nil {
+		return out
+	}
+	allowed := s.cfg.TrackerAllowed
+	if allowed == nil {
+		allowed = func(ctx context.Context, tr string) bool { return netguard.PublicURLHost(ctx, nil, tr) }
+	}
+	for _, tr := range m.Trackers {
+		if allowed(ctx, tr) {
+			out += "&tr=" + url.QueryEscape(tr)
+		}
+	}
+	return out
 }
 
 // directFile reads (fetching it first when needed) the torrent's metainfo

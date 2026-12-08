@@ -614,7 +614,7 @@ func (s *Source) startClient(ctx context.Context) (*torrent.Client, *torrent.Tor
 		cl.Close()
 		return nil, nil, err
 	}
-	t, err := cl.AddTorrent(s.mi)
+	t, err := cl.AddTorrent(withoutTrackers(s.mi))
 	if err != nil {
 		cl.Close()
 		return nil, nil, fmt.Errorf("adding torrent: %w", err)

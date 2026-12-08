@@ -35,9 +35,9 @@ type PublicationUserDeps struct {
 	UserOf func(*gin.Context) (int64, bool)
 }
 
-// PublicationProgress is the node's live read counter per source path.
+// PublicationProgress is the node's live read counter per intent.
 type PublicationProgress interface {
-	BytesRead(sourcePath string) (int64, bool)
+	BytesRead(intentID string) (int64, bool)
 }
 
 // RegisterPublicationUser mounts the routes a signed-in user publishes
@@ -168,7 +168,7 @@ func viewOf(in publicationintent.Intent, progress PublicationProgress) publicati
 		v.SourceMode = "swarm"
 	}
 	if progress != nil && (in.State == publicationintent.Staged || in.State == publicationintent.Publishing) {
-		if n, ok := progress.BytesRead(in.SourcePath); ok {
+		if n, ok := progress.BytesRead(in.ID); ok {
 			v.ProgressBytes = &n
 		}
 	}
@@ -189,6 +189,8 @@ func respondPublication(c *gin.Context, err error) {
 		httpshared.RespondErrorMessage(c, http.StatusUnprocessableEntity, "this node cannot prove the file against its .torrent")
 	case errors.Is(err, publicationrequest.ErrNotAllowed):
 		httpshared.RespondErrorMessage(c, http.StatusForbidden, "not allowed to publish to this destination")
+	case errors.Is(err, publicationrequest.ErrFinal):
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "this publication failed after reaching Drive and cannot be retried")
 	case errors.Is(err, publicationrequest.ErrPrivate):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "private torrents cannot be sent to Drive from this node")
 	case errors.Is(err, publicationrequest.ErrUnavailable):

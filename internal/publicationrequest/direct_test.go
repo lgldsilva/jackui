@@ -20,10 +20,14 @@ type fakeResolver struct {
 	docs  map[metainfo.Hash][]byte
 	calls int
 	err   error
+	seen  *[]string
 }
 
 func (r *fakeResolver) ResolveMetainfo(_ context.Context, magnet string) (metainfo.Hash, error) {
 	r.calls++
+	if r.seen != nil {
+		*r.seen = append(*r.seen, magnet)
+	}
 	if r.err != nil {
 		return metainfo.Hash{}, r.err
 	}
@@ -201,5 +205,59 @@ func TestDisplayNameOf(t *testing.T) {
 	long := cleanDisplayName(string(bytes.Repeat([]byte("é"), 2000)))
 	if !publicationintent.ValidDisplayName(long) {
 		t.Fatalf("a long name is truncated to a valid one, got %d runes", len([]rune(long)))
+	}
+}
+
+// The magnet the node resolves carries only the infohash and the public
+// trackers: no x.pe peers and no tracker on a private address (the main
+// client would contact them), and no tracker at all on a node that refuses
+// private torrents (a private tracker's URL carries the passkey).
+func TestPublishDirectResolvesASanitizedMagnet(t *testing.T) {
+	for _, refuse := range []bool{false, true} {
+		e := newDirectEnv(t, refuse)
+		var seen []string
+		e.resolver.seen = &seen
+		e.svc.cfg.TrackerAllowed = func(_ context.Context, tr string) bool { return tr == "udp://tracker.example:6969" }
+		h := e.hash.HexString()
+		magnet := "magnet:?xt=urn:btih:" + h + "&dn=pack&x.pe=127.0.0.1:1&tr=http%3A%2F%2F192.168.0.100%3A8989%2Fx&tr=udp%3A%2F%2Ftracker.example%3A6969"
+		if _, err := e.svc.PublishDirect(context.Background(), 5, DirectRequest{Magnet: magnet, FileIndex: 0, Account: "a@b.c", Logical: "l"}); err != nil {
+			t.Fatal(err)
+		}
+		want := "magnet:?xt=urn:btih:" + h + "&tr=udp%3A%2F%2Ftracker.example%3A6969"
+		if refuse {
+			want = "magnet:?xt=urn:btih:" + h
+		}
+		if len(seen) != 1 || seen[0] != want {
+			t.Fatalf("refusePrivate=%t: resolved %v, want %q", refuse, seen, want)
+		}
+	}
+}
+
+// Asking again for a publication the user cancelled runs it again instead
+// of returning the cancelled one as if it had been created.
+func TestPublishDirectRestagesACancelledPublication(t *testing.T) {
+	e := newDirectEnv(t, false)
+	ctx := context.Background()
+	req := DirectRequest{InfoHash: e.hash.HexString(), FileIndex: 1, Account: "acct@example.com", Logical: "library"}
+	in, err := e.svc.PublishDirect(ctx, 5, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Cancel(ctx, 5, in.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := e.svc.PublishDirect(ctx, 5, req)
+	if err != nil || again.ID != in.ID || again.State != publicationintent.Staged {
+		t.Fatalf("retry: %+v err=%v, want the same intent staged again", again, err)
+	}
+}
+
+// An edge node publishes only from the swarm: the completed downloads it
+// sees in the shared database live on the primary's disk.
+func TestPublishDownloadOnADirectOnlyNode(t *testing.T) {
+	e := newEnv(t, nil)
+	e.svc.cfg.DirectOnly = true
+	if _, err := e.svc.PublishDownload(context.Background(), 5, 1, "acct@example.com", "library"); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err=%v, want ErrUnsupported", err)
 	}
 }

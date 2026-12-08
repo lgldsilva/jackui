@@ -2009,7 +2009,11 @@
         "invalid": "invalid request",
         "notAllowed": "you are not allowed to upload to this destination",
         "conflict": "the file is already being uploaded or the torrent cannot be sent to Drive",
-        "readOnly": "the server is read-only right now"
+        "readOnly": "the server is read-only right now",
+        "notFound": "Publication not found.",
+        "unprovable": "This node cannot validate the file against its .torrent.",
+        "unsupported": "Sending straight to Drive is not available on this server.",
+        "metadata": "The torrent's metadata could not be fetched (no peers?). Try again later."
       },
       "allFailed": "Could not send to Google Drive: {{reason}}.",
       "partialFailed": "{{failed}} of {{total}} files could not be sent to Google Drive: {{reason}}."

@@ -2,10 +2,12 @@ package publicationbridge
 
 import (
 	"bytes"
+	"context"
 	"slices"
 
 	"github.com/anacrolix/torrent/metainfo"
 
+	"github.com/lgldsilva/jackui/internal/netguard"
 	"github.com/lgldsilva/jackui/internal/publicationstream"
 )
 
@@ -21,8 +23,9 @@ func cloneSwarm(c *publicationstream.SwarmConfig) *publicationstream.SwarmConfig
 
 // swarmFor is the swarm configuration of one body's Source: the stager's,
 // announcing also to the admitted metainfo doc's trackers that swarm mode
-// accepts (AddTorrent announces to the metainfo's own list anyway; listing
-// them here makes the Source's configuration name every tracker). The doc
+// accepts AND TrackerAllowed passes — the Source announces to this list
+// only, never to the metainfo's own (it may carry a magnet's tr= URLs on
+// private addresses). The doc
 // was already loaded by the admission, so a parse error cannot happen in
 // practice and would only drop the metainfo's trackers. nil in loopback
 // mode.
@@ -35,8 +38,12 @@ func (s *Stager) swarmFor(doc []byte) *publicationstream.SwarmConfig {
 	if err != nil {
 		return out
 	}
+	allowed := s.cfg.TrackerAllowed
+	if allowed == nil {
+		allowed = func(tr string) bool { return netguard.PublicURLHost(context.Background(), nil, tr) }
+	}
 	for _, tr := range mi.UpvertedAnnounceList().DistinctValues() {
-		if publicationstream.ValidTracker(tr) == nil && !slices.Contains(out.Trackers, tr) {
+		if publicationstream.ValidTracker(tr) == nil && !slices.Contains(out.Trackers, tr) && allowed(tr) {
 			out.Trackers = append(out.Trackers, tr)
 		}
 	}

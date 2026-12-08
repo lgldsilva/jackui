@@ -129,7 +129,7 @@ func (r *observedRun) publish(in Intent) (Intent, error) {
 
 // upload runs UploadObserved and classifies its result.
 func (r *observedRun) upload(in Intent) (RemoteObject, error) {
-	obs, uploadErr := UploadObserved(WithDisplayName(r.k.fenced(), in.DisplayName), r.e.Provider, r.e.ObservedStager, r.req, r.guard, r.e.observedRestarts())
+	obs, uploadErr := UploadObserved(WithIntentID(WithDisplayName(r.k.fenced(), in.DisplayName), in.ID), r.e.Provider, r.e.ObservedStager, r.req, r.guard, r.e.observedRestarts())
 	remote := obs.Remote()
 	if reconciliationOnly(uploadErr) {
 		// The provider read nothing from the body and reports an

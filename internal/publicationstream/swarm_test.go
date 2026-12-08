@@ -346,3 +346,15 @@ func TestSwarmBodyWaitsForTheSwarmStallTimeout(t *testing.T) {
 		t.Fatalf("only %d stall decisions before failing", st.Stalls)
 	}
 }
+
+func TestWithoutTrackersKeepsTheInfoAndDropsTheAnnounceList(t *testing.T) {
+	mi := &metainfo.MetaInfo{InfoBytes: []byte("d4:name1:xe"), Announce: "http://192.168.0.1/announce?passkey=secret",
+		AnnounceList: [][]string{{"udp://10.0.0.1:1"}}}
+	out := withoutTrackers(mi)
+	if out.Announce != "" || out.AnnounceList != nil || out.HashInfoBytes() != mi.HashInfoBytes() {
+		t.Fatalf("out=%+v", out)
+	}
+	if mi.Announce == "" {
+		t.Fatal("the caller's metainfo was changed")
+	}
+}

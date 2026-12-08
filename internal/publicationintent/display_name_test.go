@@ -32,6 +32,16 @@ func TestPostgresDisplayNameRoundTrip(t *testing.T) {
 	if err != nil || got.DisplayName != in.DisplayName {
 		t.Fatalf("Get name=%q err=%v, want %q", got.DisplayName, err, in.DisplayName)
 	}
+	// A line separator is not a control character to Go nor to the schema.
+	sep := torrentFixture("pub-sep")
+	sep.DisplayName = "line\u2028sep.mkv"
+	if out, err := store.Create(ctx, sep); err != nil || out.DisplayName != sep.DisplayName {
+		t.Fatalf("U+2028 name: %q err=%v", out.DisplayName, err)
+	}
+	// The schema itself refuses a C1 control character (locale-independent).
+	if _, err := db.ExecContext(ctx, `UPDATE publication_intents SET display_name = $1 WHERE id = $2`, "bad\u0085.mkv", sep.ID); err == nil {
+		t.Fatal("the schema accepted a C1 control character")
+	}
 	plain := torrentFixture("pub-unnamed")
 	if out, err := store.Create(ctx, plain); err != nil || out.DisplayName != "" {
 		t.Fatalf("unnamed intent: name=%q err=%v", out.DisplayName, err)
@@ -51,6 +61,7 @@ func TestPostgresDisplayNameRefusesPathsAndOversize(t *testing.T) {
 		"slash":     "dir/file.mkv",
 		"control":   "file\x00.mkv",
 		"newline":   "file\n.mkv",
+		"c1":        "file\u0085.mkv",
 		"oversize":  strings.Repeat("a", 1025),
 		"dot":       ".",
 		"dotdot":    "..",

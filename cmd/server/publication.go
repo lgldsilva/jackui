@@ -234,7 +234,7 @@ func newPublicationRequests(db *sql.DB, cfg *config.Config, metainfo publication
 		return nil, nil, err
 	}
 	rc := publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo,
-		Authorizer: st.authorizer, Intents: st.intents, RefusePrivate: p.RefusesPrivate(cfg.Node)}
+		Authorizer: st.authorizer, Intents: st.intents, RefusePrivate: p.RefusesPrivate(cfg.Node), DirectOnly: cfg.IsEdge()}
 	if p.DirectEnabled() {
 		rc.Resolver = torrents
 	}

@@ -52,7 +52,7 @@ func directRouter(pub *fakePublisher, list *fakeOwnerIntents, progress Publicati
 
 func TestPublicationDirectRoute(t *testing.T) {
 	pub, list := &fakePublisher{}, &fakeOwnerIntents{}
-	r := directRouter(pub, list, fakeProgress{"swarm/x/3": 40})
+	r := directRouter(pub, list, fakeProgress{"pub-d": 40})
 	code, body := call(t, r, http.MethodPost, "/api/publication/direct",
 		`{"magnet":"magnet:?xt=urn:btih:abc","infoHash":"abc","fileIndex":3,"accountId":"acct","logicalId":"library"}`)
 	if code != http.StatusCreated || len(pub.calls) != 1 || pub.calls[0] != "direct 5/abc/magnet:?xt=urn:btih:abc/3/acct/library" {

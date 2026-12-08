@@ -40,3 +40,20 @@ func DisplayNameFrom(ctx context.Context) string {
 	name, _ := ctx.Value(displayNameKey{}).(string)
 	return name
 }
+
+type intentIDKey struct{}
+
+// WithIntentID marks the upload context with the intent it runs for, so a
+// stager can attribute the body it opens (live progress per intent).
+func WithIntentID(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, intentIDKey{}, id)
+}
+
+// IntentIDFrom returns the id WithIntentID stored, or "".
+func IntentIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(intentIDKey{}).(string)
+	return id
+}

@@ -49,6 +49,9 @@ var (
 	// ErrPrivate: a private torrent's trackers carry the account's passkey,
 	// which this node must not announce from its address.
 	ErrPrivate = errors.New("publicationrequest: private torrents are not published from this node")
+	// ErrFinal: the publication failed after the provider created the
+	// object; it is not run again.
+	ErrFinal = errors.New("publicationrequest: this publication failed and cannot be retried")
 )
 
 // Downloads reads one download of a user (downloads.Store).
@@ -65,6 +68,7 @@ type MetainfoStore interface {
 type Intents interface {
 	Create(ctx context.Context, in publicationintent.Intent) (publicationintent.Intent, error)
 	Get(ctx context.Context, id string) (publicationintent.Intent, error)
+	Restage(ctx context.Context, owner int64, id string) (publicationintent.Intent, error)
 }
 
 type Config struct {
@@ -77,8 +81,15 @@ type Config struct {
 	// Resolver fetches a torrent's metainfo into Metainfo without downloading
 	// any content; nil disables PublishDirect.
 	Resolver MetainfoResolver
-	// RefusePrivate refuses direct publication of private torrents.
+	// RefusePrivate refuses direct publication of private torrents; such a
+	// node also resolves metainfo without any tracker.
 	RefusePrivate bool
+	// DirectOnly refuses PublishDownload: on an edge node the completed
+	// downloads live on the primary's disk, so only swarm sources are served.
+	DirectOnly bool
+	// TrackerAllowed filters the trackers a direct request's magnet may keep
+	// (nil: netguard.PublicURLHost).
+	TrackerAllowed func(ctx context.Context, tracker string) bool
 }
 
 type Service struct{ cfg Config }
@@ -99,6 +110,9 @@ func New(cfg Config) (*Service, error) {
 func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID int, account, logical string) (publicationintent.Intent, error) {
 	if ctx == nil || userID <= 0 || strings.TrimSpace(account) == "" || strings.TrimSpace(logical) == "" {
 		return publicationintent.Intent{}, ErrInvalid
+	}
+	if s.cfg.DirectOnly {
+		return publicationintent.Intent{}, ErrUnsupported
 	}
 	dl, err := s.completedDownload(ctx, userID, downloadID)
 	if err != nil {
@@ -136,11 +150,20 @@ func (s *Service) completedDownload(ctx context.Context, userID int64, downloadI
 }
 
 // existingIntent resolves a Create conflict: the user's own intent with that
-// id is returned as is; anything else is a duplicate publication.
+// id is returned (staged again when it had failed before reaching the
+// provider); anything else is a duplicate publication.
 func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (publicationintent.Intent, error) {
 	existing, gerr := s.cfg.Intents.Get(ctx, id)
 	if gerr == nil && existing.OwnerID == userID {
-		return existing, nil
+		if existing.State != publicationintent.Failed {
+			return existing, nil
+		}
+		// Asked again after a cancellation or an early failure: run it again.
+		again, err := s.cfg.Intents.Restage(ctx, userID, id)
+		if errors.Is(err, publicationintent.ErrConflict) {
+			return publicationintent.Intent{}, ErrFinal
+		}
+		return again, err
 	}
 	if gerr != nil && !errors.Is(gerr, publicationintent.ErrNotFound) {
 		return publicationintent.Intent{}, gerr
