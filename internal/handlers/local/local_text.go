@@ -58,20 +58,20 @@ func mkdirAllowed(b *lb.Browser, s *streamer.Streamer, c *gin.Context, req mkdir
 }
 
 func createSubdir(b *lb.Browser, c *gin.Context, req mkdirReq, cleanName, relPath string) {
-	parentAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.ParentPath))
+	targetAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, relPath))
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
 		return
 	}
+	parentAbs := filepath.Dir(targetAbs)
 	if !ensureParentDir(c, parentAbs) {
 		return
 	}
-	targetAbs := filepath.Join(parentAbs, cleanName)
-	if _, err := os.Stat(targetAbs); err == nil {
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
-		return
-	}
 	if err := os.Mkdir(targetAbs, 0o755); err != nil {
+		if os.IsExist(err) {
+			httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
+			return
+		}
 		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to create folder")
 		return
 	}

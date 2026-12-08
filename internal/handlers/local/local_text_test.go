@@ -149,4 +149,59 @@ func TestLocalWriteText_CRUDConcurrencyAndLimits(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin status = %d, want 403", w.Code)
 	}
+
+	// Malformed expectedModTime returns 400
+	w = invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text",
+		map[string]any{"mount": "Data", "path": "doc.md", "content": "ok", "expectedModTime": "not-a-date"}, true)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("bad modTime status = %d, want 400", w.Code)
+	}
+
+	// Missing mount/path returns 400
+	w = invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text",
+		map[string]any{"mount": "", "path": "doc.md", "content": "ok"}, true)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("missing mount status = %d, want 400", w.Code)
+	}
+
+	// Writing to a directory path returns 400
+	if err := os.Mkdir(filepath.Join(dir, "adir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w = invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text",
+		map[string]any{"mount": "Data", "path": "adir", "content": "ok"}, true)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("write dir status = %d, want 400", w.Code)
+	}
+
+	// Missing parent directory returns 404
+	w = invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text",
+		map[string]any{"mount": "Data", "path": "no-such-dir/doc.md", "content": "ok"}, true)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing parent status = %d, want 404", w.Code)
+	}
+
+	// Parent is a file returns 400
+	w = invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text",
+		map[string]any{"mount": "Data", "path": "doc.md/child.txt", "content": "ok"}, true)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("parent is file status = %d, want 400", w.Code)
+	}
+
+	// Mkdir nested inside existing folder + missing parent + missing fields
+	w = invokeJSONHandler(t, LocalMkdir(b, nil), http.MethodPost, "/api/local/mkdir",
+		map[string]any{"mount": "Data", "parentPath": "adir", "name": "nested"}, true)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("nested mkdir status = %d, want 201", w.Code)
+	}
+	w = invokeJSONHandler(t, LocalMkdir(b, nil), http.MethodPost, "/api/local/mkdir",
+		map[string]any{"mount": "Data", "parentPath": "ghost", "name": "sub"}, true)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("mkdir missing parent status = %d, want 404", w.Code)
+	}
+	w = invokeJSONHandler(t, LocalMkdir(b, nil), http.MethodPost, "/api/local/mkdir",
+		map[string]any{"mount": "", "parentPath": "", "name": ""}, true)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("mkdir empty fields status = %d, want 400", w.Code)
+	}
 }

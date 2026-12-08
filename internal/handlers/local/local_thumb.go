@@ -2,8 +2,7 @@ package local
 
 import (
 	"context"
-	// #nosec G505 -- sha1 import is for content hashing (dedup/oshash), not security crypto
-	"crypto/sha1"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"os"
@@ -61,8 +60,21 @@ func classifyThumbKind(path string) thumbMediaKind {
 	}
 }
 
-// heifConvertBinary is overridable in tests.
-var heifConvertBinary = "heif-convert"
+// heifConvertPaths lists fixed system locations for libheif's heif-convert so
+// we never resolve the binary from an untrusted PATH. Overridable in tests.
+var heifConvertPaths = []string{
+	"/usr/bin/heif-convert",
+	"/usr/local/bin/heif-convert",
+}
+
+func resolveHeifConvert() string {
+	for _, p := range heifConvertPaths {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
 
 // parseThumbWidth clamps ?w= to a small fixed set of cache buckets so arbitrary
 // query values cannot blow up the disk cache.
@@ -196,8 +208,8 @@ func thumbCachePath(cacheDir, abs string, at, width int) string {
 	if stat != nil {
 		mtime = stat.ModTime().UnixNano()
 	}
-	// #nosec G401 -- sha1/md5 for content hashing (dedup/oshash), not a security-cryptographic use
-	key := fmt.Sprintf("%x", sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, mtime, at, width))))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, mtime, at, width)))
+	key := fmt.Sprintf("%x", sum[:16])
 	return filepath.Join(cacheDir, key+".jpg")
 }
 
@@ -312,22 +324,22 @@ func captureImageThumb(ctx context.Context, abs string, width int) []byte {
 // HEIC grids and older FFmpeg builds like Ubuntu 22.04 / Debian bookworm) and
 // falls back to ffmpeg (which natively decodes HEIC on FFmpeg 7+).
 func captureHeicThumb(ctx context.Context, abs string, width int) []byte {
-	if _, err := exec.LookPath(heifConvertBinary); err == nil {
-		if data := convertHeicWithLibheif(ctx, abs, width); len(data) > 0 {
+	if bin := resolveHeifConvert(); bin != "" {
+		if data := convertHeicWithLibheif(ctx, bin, abs, width); len(data) > 0 {
 			return data
 		}
 	}
 	return captureImageThumb(ctx, abs, width)
 }
 
-func convertHeicWithLibheif(ctx context.Context, abs string, width int) []byte {
+func convertHeicWithLibheif(ctx context.Context, bin, abs string, width int) []byte {
 	tmpDir, err := os.MkdirTemp("", "jackui-heic-*")
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 	outJpg := filepath.Join(tmpDir, "out.jpg")
-	cmd := exec.CommandContext(ctx, heifConvertBinary, "-q", "88", abs, outJpg)
+	cmd := exec.CommandContext(ctx, bin, "-q", "88", abs, outJpg)
 	if err := cmd.Run(); err != nil {
 		return nil
 	}

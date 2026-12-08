@@ -125,3 +125,92 @@ func TestAllowedUploadExtsAndImageContentTypes(t *testing.T) {
 		t.Errorf("expected .heic content type image/heic, got %q", localMediaContentType[".heic"])
 	}
 }
+
+func TestCaptureHeicThumb_SingleAndMultiImage(t *testing.T) {
+	dir := t.TempDir()
+	heicFile := filepath.Join(dir, "IMG_001.HEIC")
+	if err := os.WriteFile(heicFile, []byte("fake-heic"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake heif-convert that writes out.jpg
+	scriptSingle := filepath.Join(dir, "fake-heif-single")
+	if err := os.WriteFile(scriptSingle, []byte("#!/bin/sh\nprintf '\\377\\330\\377\\331' > \"$4\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Fake heif-convert that writes multi-image out-1.jpg instead of out.jpg
+	scriptMulti := filepath.Join(dir, "fake-heif-multi")
+	if err := os.WriteFile(scriptMulti, []byte("#!/bin/sh\nout=\"${4%.jpg}-1.jpg\"\nprintf '\\377\\330\\377\\331' > \"$out\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	origPaths := heifConvertPaths
+	t.Cleanup(func() { heifConvertPaths = origPaths })
+
+	// 1) Single-image HEIC at full preview width (1600)
+	heifConvertPaths = []string{scriptSingle}
+	if bin := resolveHeifConvert(); bin != scriptSingle {
+		t.Fatalf("resolveHeifConvert() = %q, want %q", bin, scriptSingle)
+	}
+	out := captureHeicThumb(t.Context(), heicFile, 1600)
+	if len(out) == 0 {
+		t.Fatal("expected bytes from single-image fake heif-convert")
+	}
+
+	// 2) Multi-image HEIC (burst/Live Photo) writing out-1.jpg
+	heifConvertPaths = []string{scriptMulti}
+	out2 := captureHeicThumb(t.Context(), heicFile, 1600)
+	if len(out2) == 0 {
+		t.Fatal("expected bytes from multi-image fake heif-convert")
+	}
+
+	// 3) No heif-convert binary available → falls back to ffmpeg (and returns nil for fake bytes)
+	heifConvertPaths = []string{filepath.Join(dir, "missing-heif-convert")}
+	if bin := resolveHeifConvert(); bin != "" {
+		t.Fatalf("expected empty bin, got %q", bin)
+	}
+	_ = captureHeicThumb(t.Context(), heicFile, 320)
+}
+
+func TestLocalThumb_CacheHitAndNegativeMarker(t *testing.T) {
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	origCache := localThumbCacheDir
+	SetLocalThumbCacheDir(cacheDir)
+	t.Cleanup(func() { localThumbCacheDir = origCache })
+
+	corrupt := filepath.Join(dir, "broken.jpg")
+	if err := os.WriteFile(corrupt, []byte("not-a-jpeg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := lb.NewBrowser([]config.ExternalMount{{Name: "Pics", Path: dir}})
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/local/thumb", LocalThumb(b))
+
+	// First request fails decode → 204 and writes negative marker
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/local/thumb?mount=Pics&path=broken.jpg&w=320", nil))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("corrupt thumb status = %d, want 204", w.Code)
+	}
+	// Second request hits negative marker fast path → 204
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/api/local/thumb?mount=Pics&path=broken.jpg&w=320", nil))
+	if w2.Code != http.StatusNoContent {
+		t.Fatalf("negative cached thumb status = %d, want 204", w2.Code)
+	}
+	// Pre-populated cache file → 200 cache hit
+	cp := thumbCachePath(cacheDir, corrupt, 0, 160)
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cp, []byte{0xff, 0xd8, 0xff, 0xd9}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, httptest.NewRequest(http.MethodGet, "/api/local/thumb?mount=Pics&path=broken.jpg&w=160", nil))
+	if w3.Code != http.StatusOK {
+		t.Fatalf("cached thumb status = %d, want 200", w3.Code)
+	}
+}
