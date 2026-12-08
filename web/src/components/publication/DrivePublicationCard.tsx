@@ -46,8 +46,8 @@ function SeedBadge({ status }: { readonly status: SeedStatus }) {
   if (status === 'seeding') {
     return <span className={`${pill} bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30`}><Radio className="w-3 h-3" /> {t('publication.seed.seeding')}</span>
   }
-  if (status === 'waiting') {
-    return <span className={`${pill} bg-surface-tertiary/50 text-text-primary border-strong/50`}><Loader2 className="w-3 h-3 animate-spin" /> {t('publication.seed.waiting')}</span>
+  if (status === 'waiting' || status === 'stopping') {
+    return <span className={`${pill} bg-surface-tertiary/50 text-text-primary border-strong/50`}><Loader2 className="w-3 h-3 animate-spin" /> {t(`publication.seed.${status}`)}</span>
   }
   return null
 }

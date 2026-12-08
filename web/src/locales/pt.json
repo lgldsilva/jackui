@@ -2121,6 +2121,7 @@
     "seed": {
       "seeding": "Semeando pelo Drive",
       "waiting": "Aguardando para semear",
+      "stopping": "Parando o seed…",
       "start": "Semear pelo Drive",
       "startTitle": "Continuar semeando este arquivo lendo-o do Google Drive",
       "stop": "Parar seed",

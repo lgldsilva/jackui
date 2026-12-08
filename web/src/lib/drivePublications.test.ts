@@ -38,6 +38,9 @@ describe('seedStatus', () => {
     expect(seedStatus({ seeding: true, seedRequested: true })).toBe('seeding')
     expect(seedStatus({ seeding: false, seedRequested: true })).toBe('waiting')
     expect(seedStatus({ seeding: false, seedRequested: false })).toBe('off')
+    // Stop requested, the primary has not unlinked the seed yet.
+    expect(seedStatus({ seeding: true, seedRequested: false })).toBe('stopping')
+    expect(seedStatus({ seeding: true })).toBe('stopping')
     expect(seedStatus({})).toBe('off')
   })
 })
@@ -50,8 +53,12 @@ describe('seedAction', () => {
   })
   it('offers stop once seeding was requested or is running', () => {
     expect(seedAction({ ...swarm, seedRequested: true }, true)).toBe('stop')
-    expect(seedAction({ ...swarm, seeding: true }, false)).toBe('stop')
+    expect(seedAction({ ...swarm, seeding: true, seedRequested: true }, false)).toBe('stop')
     expect(seedAction({ ...swarm, state: 'failed', seedRequested: true }, true)).toBe('stop')
+  })
+  it('offers nothing while a stop is being applied', () => {
+    expect(seedAction({ ...swarm, seeding: true, seedRequested: false }, true)).toBeNull()
+    expect(seedAction({ ...swarm, seeding: true }, false)).toBeNull()
   })
   it('offers nothing otherwise', () => {
     expect(seedAction(swarm, false)).toBeNull()
