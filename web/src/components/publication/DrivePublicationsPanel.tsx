@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CloudUpload, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react'
-import { listPublications, type Publication } from '../../api/publication'
+import { CloudUpload } from 'lucide-react'
+import { cancelPublication, listPublications, type Publication } from '../../api/publication'
 import type { DownloadEntry } from '../../api/client'
 import { downloadAssetId, publicationTone } from '../../lib/publication'
-import { formatBytes } from '../../lib/format'
+import { errMessage } from '../../lib/errMessage'
 import { usePublication } from './PublicationContext'
+import { PublicationRow } from './PublicationRow'
 
 const POLL_MS = 15_000
 
@@ -16,6 +17,10 @@ export function DrivePublicationsPanel({ downloads }: { readonly downloads: read
   const nameOf = (assetId: string) => names.get(assetId)
   const ctx = usePublication()
   const [items, setItems] = useState<Publication[]>([])
+  // Bumped after a cancel so the list reloads (and polling restarts).
+  const [reload, setReload] = useState(0)
+  const [cancelling, setCancelling] = useState<string | null>(null)
+  const [cancelError, setCancelError] = useState('')
   const version = ctx?.version ?? 0
   const enabled = ctx !== null
 
@@ -34,7 +39,15 @@ export function DrivePublicationsPanel({ downloads }: { readonly downloads: read
     }
     load()
     return () => { alive = false; if (timer) clearTimeout(timer) }
-  }, [enabled, version])
+  }, [enabled, version, reload])
+
+  const cancel = (id: string) => {
+    setCancelling(id)
+    setCancelError('')
+    cancelPublication(id)
+      .catch(e => setCancelError(t('publication.cancelFailed', { reason: errMessage(e) })))
+      .finally(() => { setCancelling(null); setReload(r => r + 1) })
+  }
 
   if (!enabled || items.length === 0) return null
   return (
@@ -43,23 +56,11 @@ export function DrivePublicationsPanel({ downloads }: { readonly downloads: read
         <CloudUpload className="w-4 h-4" /> {t('publication.panelTitle')}
       </h2>
       <ul className="flex flex-col gap-1">
-        {items.slice(0, 20).map(p => {
-          const tone = publicationTone(p.state)
-          return (
-            <li key={p.id} className="flex items-center gap-2 text-xs">
-              {tone === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 text-green-500 flex-shrink-0" />}
-              {tone === 'error' && <AlertCircle className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />}
-              {tone === 'pending' && <Loader2 className="w-3.5 h-3.5 text-cyan-500 animate-spin flex-shrink-0" />}
-              <span className="text-text-primary truncate min-w-0 flex-1" title={nameOf(p.assetId) ?? p.assetId}>{nameOf(p.assetId) ?? p.assetId}</span>
-              <span className="text-text-muted flex-shrink-0">{p.logicalId}</span>
-              <span className="text-text-muted flex-shrink-0">{formatBytes(p.contentSize)}</span>
-              <span className={`flex-shrink-0 ${tone === 'error' ? 'text-red-500' : 'text-text-secondary'}`} title={p.failure}>
-                {t(`publication.state.${tone}`)}
-              </span>
-            </li>
-          )
-        })}
+        {items.slice(0, 20).map(p => (
+          <PublicationRow key={p.id} p={p} fallbackName={nameOf(p.assetId)} cancelling={cancelling === p.id} onCancel={cancel} />
+        ))}
       </ul>
+      {cancelError && <p role="alert" className="text-xs text-red-500">{cancelError}</p>}
     </section>
   )
 }

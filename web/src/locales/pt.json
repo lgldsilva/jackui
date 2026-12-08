@@ -499,7 +499,11 @@
       "empty": "Nenhuma subpasta aqui",
       "newFolder": "Nova subpasta (opcional)",
       "target": "Destino",
-      "root": "(raiz)"
+      "root": "(raiz)",
+      "homelabGroup": "Disco do homelab",
+      "driveGroup": "Google Drive",
+      "driveOption": "Google Drive · {{name}}",
+      "driveHint": "O servidor baixa os arquivos selecionados do swarm e os envia direto para o Google Drive ({{account}}), sem guardar cópia local. Um envio por arquivo."
     },
     "whole_torrent_queued": "Torrent inteiro enfileirado — {{count}} arquivos, {{size}}",
     "whole_torrent_badge": "Torrent completo",
@@ -1989,6 +1993,26 @@
       "notReady": "Não dá para publicar: o arquivo não é um arquivo único concluído ou já foi publicado num destino com esse nome.",
       "source": "Este servidor não consegue provar o arquivo contra o .torrent.",
       "generic": "Não foi possível publicar agora. Tente novamente."
+    },
+    "cancel": "Cancelar",
+    "cancelAria": "Cancelar o envio de {{name}}",
+    "cancelled": "Cancelado",
+    "cancelFailed": "Não foi possível cancelar: {{reason}}",
+    "progressAria": "Progresso do envio de {{name}}",
+    "direct": {
+      "validation": {
+        "noFiles": "A lista de arquivos ainda não é conhecida. Aguarde os metadados carregarem antes de enviar ao Google Drive.",
+        "empty": "Selecione ao menos um arquivo para enviar ao Google Drive.",
+        "tooMany": "Arquivos demais: selecione no máximo {{max}} arquivos para enviar ao Google Drive de uma vez."
+      },
+      "errors": {
+        "invalid": "requisição inválida",
+        "notAllowed": "você não tem permissão para enviar a este destino",
+        "conflict": "o arquivo já está sendo enviado ou o torrent não pode ser enviado ao Drive",
+        "readOnly": "o servidor está em modo somente leitura no momento"
+      },
+      "allFailed": "Não foi possível enviar ao Google Drive: {{reason}}.",
+      "partialFailed": "{{failed}} de {{total}} arquivos não puderam ser enviados ao Google Drive: {{reason}}."
     }
   }
 }

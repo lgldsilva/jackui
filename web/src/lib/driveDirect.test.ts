@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest'
+import {
+  MAX_DIRECT_FILES, buildDirectRequests, checkDirectSelection, directErrorKey, driveOptionValue,
+  isCancellable, mapLimit, parseDriveOptionValue, progressPercent, summariseDirectResults,
+} from './driveDirect'
+
+const files = [{ index: 0 }, { index: 3 }, { index: 1 }]
+const dest = { accountId: 'me@example.com', logicalId: 'library' }
+
+describe('checkDirectSelection', () => {
+  it('needs a resolved file list', () => {
+    expect(checkDirectSelection(null, new Set([0]))).toEqual({ ok: false, reason: 'noFiles' })
+    expect(checkDirectSelection([], new Set([0]))).toEqual({ ok: false, reason: 'noFiles' })
+  })
+  it('refuses an empty selection, ignoring indices not in the list', () => {
+    expect(checkDirectSelection(files, new Set([9]))).toEqual({ ok: false, reason: 'empty' })
+  })
+  it('returns the selected indices sorted', () => {
+    expect(checkDirectSelection(files, new Set([3, 0, 7]))).toEqual({ ok: true, indices: [0, 3] })
+  })
+  it('caps the selection', () => {
+    expect(checkDirectSelection(files, new Set([0, 1, 3]), 2)).toEqual({ ok: false, reason: 'tooMany' })
+    const many = Array.from({ length: MAX_DIRECT_FILES + 1 }, (_, i) => ({ index: i }))
+    expect(checkDirectSelection(many, new Set(many.map(f => f.index))).ok).toBe(false)
+    expect(checkDirectSelection(many, new Set(many.slice(0, MAX_DIRECT_FILES).map(f => f.index))).ok).toBe(true)
+  })
+})
+
+describe('buildDirectRequests', () => {
+  it('builds one request per file with a lowercase hash', () => {
+    const reqs = buildDirectRequests({ magnet: 'magnet:?xt=urn:btih:AB', infoHash: 'ABCD' }, [0, 3], dest)
+    expect(reqs).toEqual([
+      { magnet: 'magnet:?xt=urn:btih:AB', infoHash: 'abcd', fileIndex: 0, accountId: 'me@example.com', logicalId: 'library' },
+      { magnet: 'magnet:?xt=urn:btih:AB', infoHash: 'abcd', fileIndex: 3, accountId: 'me@example.com', logicalId: 'library' },
+    ])
+  })
+})
+
+describe('summariseDirectResults', () => {
+  it('counts successes and keeps the first failure', () => {
+    expect(summariseDirectResults([
+      { fileIndex: 0, ok: true },
+      { fileIndex: 1, ok: false, status: 409, message: 'private torrent' },
+      { fileIndex: 2, ok: false, status: 503 },
+    ])).toEqual({ created: 1, failed: 2, total: 3, firstFailure: { fileIndex: 1, status: 409, message: 'private torrent' } })
+  })
+  it('has no failure when all succeed', () => {
+    expect(summariseDirectResults([{ fileIndex: 0, ok: true }])).toEqual({ created: 1, failed: 0, total: 1, firstFailure: undefined })
+  })
+})
+
+describe('directErrorKey', () => {
+  it('maps the contract statuses and falls back to generic', () => {
+    expect(directErrorKey(400)).toBe('publication.direct.errors.invalid')
+    expect(directErrorKey(403)).toBe('publication.direct.errors.notAllowed')
+    expect(directErrorKey(409)).toBe('publication.direct.errors.conflict')
+    expect(directErrorKey(503)).toBe('publication.direct.errors.readOnly')
+    expect(directErrorKey(500)).toBe('publication.errors.generic')
+    expect(directErrorKey(undefined)).toBe('publication.errors.generic')
+  })
+})
+
+describe('mapLimit', () => {
+  it('keeps order and never exceeds the limit', async () => {
+    let inFlight = 0
+    let peak = 0
+    const out = await mapLimit([5, 1, 3, 2, 4], 2, async n => {
+      inFlight++
+      peak = Math.max(peak, inFlight)
+      await new Promise(r => setTimeout(r, n))
+      inFlight--
+      return n * 10
+    })
+    expect(out).toEqual([50, 10, 30, 20, 40])
+    expect(peak).toBe(2)
+  })
+  it('handles an empty list', async () => {
+    expect(await mapLimit([], 3, async () => 1)).toEqual([])
+  })
+})
+
+describe('drive option values', () => {
+  it('round-trips and rejects local paths', () => {
+    expect(parseDriveOptionValue(driveOptionValue(dest))).toEqual(dest)
+    expect(parseDriveOptionValue('/mnt/media')).toBeNull()
+    expect(parseDriveOptionValue('')).toBeNull()
+    expect(parseDriveOptionValue('drive:not-json')).toBeNull()
+  })
+})
+
+describe('isCancellable', () => {
+  it('only staged and publishing', () => {
+    expect(isCancellable('staged')).toBe(true)
+    expect(isCancellable('publishing')).toBe(true)
+    for (const s of ['remote_created', 'remote_verified', 'failed', 'claimed']) expect(isCancellable(s)).toBe(false)
+  })
+})
+
+describe('progressPercent', () => {
+  it('is null when unknown', () => {
+    expect(progressPercent(undefined, 100)).toBeNull()
+    expect(progressPercent(10, 0)).toBeNull()
+  })
+  it('clamps and rounds', () => {
+    expect(progressPercent(33, 100)).toBe(33)
+    expect(progressPercent(1, 3)).toBe(33)
+    expect(progressPercent(200, 100)).toBe(100)
+    expect(progressPercent(-5, 100)).toBe(0)
+  })
+})

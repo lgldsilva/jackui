@@ -499,7 +499,11 @@
       "empty": "No subfolders here",
       "newFolder": "New subfolder (optional)",
       "target": "Destination",
-      "root": "(root)"
+      "root": "(root)",
+      "homelabGroup": "Homelab disk",
+      "driveGroup": "Google Drive",
+      "driveOption": "Google Drive · {{name}}",
+      "driveHint": "The server downloads the selected files from the swarm and uploads them straight to Google Drive ({{account}}), without keeping a local copy. One upload per file."
     },
     "whole_torrent_queued": "Whole torrent queued — {{count}} files, {{size}}",
     "whole_torrent_badge": "Whole torrent",
@@ -1989,6 +1993,26 @@
       "notReady": "Cannot publish: the file is not a single completed file, or it is already published to a destination with that name.",
       "source": "This server cannot prove the file against its .torrent.",
       "generic": "Could not publish right now. Try again."
+    },
+    "cancel": "Cancel",
+    "cancelAria": "Cancel the upload of {{name}}",
+    "cancelled": "Cancelled",
+    "cancelFailed": "Could not cancel: {{reason}}",
+    "progressAria": "Upload progress of {{name}}",
+    "direct": {
+      "validation": {
+        "noFiles": "The file list is still unknown. Wait for the metadata to load before sending to Google Drive.",
+        "empty": "Select at least one file to send to Google Drive.",
+        "tooMany": "Too many files: select at most {{max}} files to send to Google Drive at once."
+      },
+      "errors": {
+        "invalid": "invalid request",
+        "notAllowed": "you are not allowed to upload to this destination",
+        "conflict": "the file is already being uploaded or the torrent cannot be sent to Drive",
+        "readOnly": "the server is read-only right now"
+      },
+      "allFailed": "Could not send to Google Drive: {{reason}}.",
+      "partialFailed": "{{failed}} of {{total}} files could not be sent to Google Drive: {{reason}}."
     }
   }
 }
