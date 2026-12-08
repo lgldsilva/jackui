@@ -7,6 +7,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 )
 
 // seed links one candidate: the copy on the mount must be the published
@@ -130,7 +131,7 @@ func (r *Reconciler) activate(ctx context.Context, intentID, current string, has
 		defer cancel()
 		reason := ""
 		if _, err := r.Seeder.EnsureActive(actx, row.SeedSource()); err != nil {
-			slog.Warn("publicationseed: activate the seed", "download", row.ID, "err", err)
+			slog.Warn("publicationseed: activate the seed", "download", row.ID, "err", httpshared.SanitizeForLog(err.Error()))
 			reason = errMountUnavailable.Error()
 		} else if !r.Seeder.IsRelocated(hash) {
 			reason = errInUse.Error()
