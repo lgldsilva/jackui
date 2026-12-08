@@ -2,7 +2,6 @@ package publicationdrive
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -12,9 +11,10 @@ import (
 const maxSeedPathLen = 4096
 
 // cleanSeedPath validates a destination's seed_path: "" (not seedable) or an
-// absolute, traversal-free, EXISTING directory other than "/", returned
-// cleaned. The directory is checked on the node serving the admin request:
-// set it from the primary, where the Drive folder is mounted.
+// absolute, traversal-free path other than "/", returned cleaned. Syntax
+// only: the Drive folder is mounted on the primary while any node may serve
+// the admin request, so existence is not checked here; the seed reconciler
+// reports a missing mount on each request.
 func cleanSeedPath(p string) (string, bool) {
 	if p == "" {
 		return "", true
@@ -29,9 +29,6 @@ func cleanSeedPath(p string) (string, bool) {
 	}
 	clean := filepath.Clean(p)
 	if clean == "/" {
-		return "", false
-	}
-	if st, err := os.Stat(clean); err != nil || !st.IsDir() {
 		return "", false
 	}
 	return clean, true

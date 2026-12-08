@@ -2113,7 +2113,10 @@
       "partialFailed": "{{failed}} de {{total}} arquivos não puderam ser enviados ao Google Drive: {{reason}}."
     },
     "card": {
-      "driveTag": "Google Drive"
+      "driveTag": "Google Drive",
+      "driveSeedTag": "Seed do Google Drive",
+      "more_one": "+{{count}} publicação no Drive a mais",
+      "more_other": "+{{count}} publicações no Drive a mais"
     },
     "seed": {
       "seeding": "Semeando pelo Drive",

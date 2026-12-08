@@ -123,6 +123,13 @@ describe('DrivePublicationList', () => {
     expect(screen.queryByRole('button', { name: i18n.t('publication.seed.start') })).toBeNull()
   })
 
+  it('shows at most 20 cards and how many more there are', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue(Array.from({ length: 23 }, (_, i) => pub({ id: `p${i}`, name: `F${i}` })))
+    list()
+    expect(await screen.findByText(i18n.t('publication.card.more', { count: 3 }))).toBeInTheDocument()
+    expect(screen.getAllByText(i18n.t('publication.card.driveTag'))).toHaveLength(20)
+  })
+
   it('renders nothing when the feature is off', async () => {
     vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue(null)
     vi.mocked(pubApi.listPublications).mockResolvedValue([pub()])

@@ -4,7 +4,7 @@ import type { Tab } from '../components/downloads/tabs'
 import { destinationKey, publicationTone, type DestinationRef } from './publication'
 
 type PubState = Pick<Publication, 'state'>
-type SeedFields = Pick<Publication, 'seedRequested' | 'seeding'>
+type SeedFields = Pick<Publication, 'seedRequested' | 'seeding' | 'seedError'>
 
 // Which Downloads tab a publication belongs to, besides "all". Every state that
 // is neither verified nor failed (staged, publishing, remote_created, ...) is
@@ -45,10 +45,15 @@ export function seedAction(p: Pick<Publication, 'state' | 'sourceMode' | 'seedRe
   return 'start'
 }
 
-// needsPolling is true while anything on screen can still change by itself:
-// an upload in flight, or a seed start/stop the node has not applied yet.
+// needsPolling is true while anything on screen can still change soon: an
+// upload in flight, or a seed start/stop the node has not applied yet. A seed
+// stuck on an error (permanent or backed off) is left to the idle rate.
 export function needsPolling(list: readonly (PubState & SeedFields)[]): boolean {
-  return list.some(p => publicationTone(p.state) === 'pending' || Boolean(p.seedRequested) !== Boolean(p.seeding))
+  return list.some(p => publicationTone(p.state) === 'pending' || seedPending(p))
+}
+
+function seedPending(p: SeedFields): boolean {
+  return Boolean(p.seedRequested) !== Boolean(p.seeding) && !p.seedError
 }
 
 // tabShowsPublications is false for the tabs that never list a publication.
@@ -65,15 +70,19 @@ export function addPublicationCounts(counts: Readonly<Record<Tab, number>>, list
 
 type SeedRow = { readonly keepSeeding?: boolean }
 
-// withoutDriveSeeds drops the download rows that only exist to seed a Drive
-// publication: its Google Drive card already stands for them.
-export function withoutDriveSeeds<T extends SeedRow>(rows: readonly T[]): T[] {
-  return rows.filter(d => !d.keepSeeding)
+// withoutDriveSeeds drops the caller's download rows that only exist to seed
+// a Drive publication: its Google Drive card already stands for them. Other
+// users' seed rows (admin all-users view) have no card here, so they stay,
+// tagged and without Promote.
+export function withoutDriveSeeds<T extends SeedRow & { readonly userId: number }>(rows: readonly T[], currentUserId: number | undefined): T[] {
+  return rows.filter(d => !d.keepSeeding || d.userId !== currentUserId)
 }
 
 // promotable keeps the rows that may be promoted: promoting a Drive seed row
 // would move the file off the Drive mount and delete the Drive copy.
-export const promotable = withoutDriveSeeds
+export function promotable<T extends SeedRow>(rows: readonly T[]): T[] {
+  return rows.filter(d => !d.keepSeeding)
+}
 
 // isSeedableDestination tells whether the destination `ref` points at can seed.
 export function isSeedableDestination(dests: readonly PublicationDestination[], ref: DestinationRef | null): boolean {

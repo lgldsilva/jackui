@@ -14,6 +14,7 @@ import { DownloadStatusBadge } from './DownloadStatusBadge'
 import { PriorityBadge } from './PriorityBadge'
 import { ActionButton } from './ActionButton'
 import { PublishToDriveButton } from '../publication/PublishToDriveButton'
+import { DriveBadge } from '../publication/DrivePublicationCard'
 
 function downloadBorderClass(completed: boolean, failed: boolean, paused: boolean, moving = false): string {
   if (completed) return 'border-green-500/30 hover:border-green-500/50'
@@ -120,6 +121,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
           </h3>
           <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
             <KindBadge kind="server" />
+            {d.keepSeeding && <DriveBadge seed />}
             <DownloadStatusBadge status={d.status} />
             {isWholeTorrent && (
               <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md border font-medium bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30" title={t('downloads.whole_torrent_badge')}>

@@ -12,7 +12,7 @@ import {
 } from '../../api/client'
 import { markDeleted, clearDeleted, type PendingDeletes } from '../../lib/downloadsReconcile'
 import { countTorrents } from '../../lib/downloadGroups'
-import { promotable, withoutDriveSeeds } from '../../lib/drivePublications'
+import { promotable } from '../../lib/drivePublications'
 
 type StatusGroups = {
   downloading: DownloadEntry[]
@@ -165,7 +165,8 @@ export function useDownloadActions(deps: {
   }
 
   const handleToggleSelectAll = () => {
-    const listed = withoutDriveSeeds(items)
+    // Seed rows (hidden or tagged) never join a bulk selection.
+    const listed = promotable(items)
     const next = selected.size === listed.length ? new Set<number>() : new Set(listed.map(d => d.id))
     setSelected(next)
   }

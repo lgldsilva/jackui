@@ -45,7 +45,10 @@ func TestPublicationAdminDestinationSeedPath(t *testing.T) {
 	if d := list(); d.SeedPath != other || d.Enabled {
 		t.Fatalf("after both: %+v", d)
 	}
-	for _, bad := range []string{"x/../y", "/", other + "/missing"} {
+	if code, body := call(t, r, http.MethodPatch, item, `{"seedPath":"/mnt/not-mounted-here"}`); code != http.StatusNoContent {
+		t.Fatalf("a path missing on the serving node: %d %s, want 204", code, body)
+	}
+	for _, bad := range []string{"x/../y", "/", "//"} {
 		if code, _ := call(t, r, http.MethodPatch, item, `{"seedPath":"`+bad+`"}`); code != http.StatusBadRequest {
 			t.Fatalf("bad seed path %q: %d, want 400", bad, code)
 		}

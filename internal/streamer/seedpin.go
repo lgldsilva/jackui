@@ -49,6 +49,11 @@ func (s *Streamer) markRelocated(hash metainfo.Hash, t *torrent.Torrent, relocat
 	s.relocatedTorrents[hash] = t
 }
 
+// forgetRelocatedLocked releases a dropped handle (caller holds s.mu).
+func (s *Streamer) forgetRelocatedLocked(hash metainfo.Hash) {
+	delete(s.relocatedTorrents, hash)
+}
+
 // IsRelocated reports whether the torrent is active AND its current handle
 // reads its files from outside DataDir (relocatedStorage): a kept seed whose
 // copy was missing at activation runs on the cache storage and reports false.

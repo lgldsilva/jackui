@@ -28,7 +28,8 @@ func startPublicationSeed(deps *appDeps) {
 		log.Printf("Warning: seed from Drive disabled: %v", err)
 		return
 	}
-	runPublicationSeed(deps, &publicationseed.Reconciler{Intents: intents, Downloads: deps.downloadsStore, Seeder: deps.streamSrv})
+	runPublicationSeed(deps, &publicationseed.Reconciler{Intents: intents, Downloads: deps.downloadsStore, Seeder: deps.streamSrv,
+		Lock: publicationseed.NewPGLock(deps.db)})
 	slog.Info("publication: seeding from Drive enabled on this primary")
 }
 

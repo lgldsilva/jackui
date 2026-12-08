@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { DownloadEntry } from '../../api/client'
 import { downloadAssetId, destinationKey } from '../../lib/publication'
 import { publicationsForTab } from '../../lib/drivePublications'
@@ -19,6 +20,7 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
   readonly downloads: readonly DownloadEntry[]
   readonly drive: DriveTabPublications
 }) {
+  const { t } = useTranslation()
   const ctx = usePublication()
   const { items, reload } = drive
   const { busyId, error, cancel, toggleSeed } = usePublicationActions(reload)
@@ -28,7 +30,9 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
     [ctx?.destinations],
   )
 
-  const shown = publicationsForTab(items, activeTab).slice(0, MAX_SHOWN)
+  const forTab = publicationsForTab(items, activeTab)
+  const shown = forTab.slice(0, MAX_SHOWN)
+  const hidden = forTab.length - shown.length
   if (ctx === null || shown.length === 0) return null
   return (
     <div className="flex flex-col gap-4 mb-4">
@@ -39,6 +43,7 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
           seedable={seedable.has(destinationKey(p))}
           busy={busyId === p.id} onCancel={cancel} onSeed={toggleSeed} />
       ))}
+      {hidden > 0 && <p className="text-xs text-text-muted text-center">{t('publication.card.more', { count: hidden })}</p>}
     </div>
   )
 }

@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"log"
-	"os"
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/audiometa"
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers"
 	"github.com/lgldsilva/jackui/internal/history"
@@ -188,7 +188,9 @@ func completedFileResolver(deps *appDeps, d *downloads.Store) func(metainfo.Hash
 		if err != nil || path == "" {
 			return "", false
 		}
-		if st, err := os.Stat(path); err != nil || st.IsDir() {
+		// Bounded: the row may point at a FUSE Drive mount (a kept seed);
+		// a hung mount must not hang the stream or the activation.
+		if st, err := boundedfs.Default.Stat(path); err != nil || st.IsDir() {
 			return "", false
 		}
 		return path, true

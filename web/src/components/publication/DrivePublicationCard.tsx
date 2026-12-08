@@ -16,13 +16,14 @@ const borderByTone: Record<PublicationTone, string> = {
   pending: 'border-cyan-500/30 hover:border-cyan-500/50',
 }
 
-// DriveBadge tags a card in the Downloads list as a Google Drive publication.
-export function DriveBadge() {
+// DriveBadge tags a card in the Downloads list as a Google Drive publication
+// (or, with seed, a download row that seeds one from the Drive mount).
+export function DriveBadge({ seed = false }: { readonly seed?: boolean }) {
   const { t } = useTranslation()
   return (
     <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-gradient-to-r from-amber-500/20 to-yellow-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
       <Cloud className="w-2.5 h-2.5" />
-      {t('publication.card.driveTag')}
+      {t(seed ? 'publication.card.driveSeedTag' : 'publication.card.driveTag')}
     </span>
   )
 }

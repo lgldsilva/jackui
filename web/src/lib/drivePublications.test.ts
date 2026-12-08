@@ -71,6 +71,10 @@ describe('needsPolling', () => {
     expect(needsPolling([])).toBe(false)
     expect(needsPolling([{ state: 'remote_verified', seedRequested: true, seeding: true }, { state: 'failed' }])).toBe(false)
   })
+  it('falls back to the idle rate while a seed is stuck on an error', () => {
+    expect(needsPolling([{ state: 'remote_verified', seedRequested: true, seedError: 'multi-file torrent' }])).toBe(false)
+    expect(needsPolling([{ state: 'publishing', seedRequested: true, seedError: 'x' }])).toBe(true)
+  })
 })
 
 describe('tabShowsPublications', () => {
@@ -90,9 +94,15 @@ describe('addPublicationCounts', () => {
 })
 
 describe('Drive seed download rows', () => {
-  const rows = [{ id: 1 }, { id: 2, keepSeeding: true }, { id: 3, keepSeeding: false }]
-  it('are hidden from the lists', () => {
-    expect(withoutDriveSeeds(rows).map(r => r.id)).toEqual([1, 3])
+  const rows = [
+    { id: 1, userId: 5 }, { id: 2, userId: 5, keepSeeding: true },
+    { id: 3, userId: 5, keepSeeding: false }, { id: 4, userId: 6, keepSeeding: true },
+  ]
+  it('hides only the current user’s (their Drive card stands for them)', () => {
+    expect(withoutDriveSeeds(rows, 5).map(r => r.id)).toEqual([1, 3, 4])
+  })
+  it('hides nothing without a known user', () => {
+    expect(withoutDriveSeeds(rows, undefined).map(r => r.id)).toEqual([1, 2, 3, 4])
   })
   it('are never promotable', () => {
     expect(promotable(rows).map(r => r.id)).toEqual([1, 3])

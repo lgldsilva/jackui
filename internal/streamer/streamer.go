@@ -18,6 +18,8 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
+
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 )
 
 // defaultMaxEstablishedConns mirrors the anacrolix client default. We re-apply
@@ -136,9 +138,12 @@ type Streamer struct {
 	// relocatedTorrents is the handle each hash was last opened with on the
 	// relocated seed storage (IsRelocated); guarded by mu.
 	relocatedTorrents map[metainfo.Hash]*torrent.Torrent
-	favs              *FavoritesStore // optional — nil disables favorites protection
-	cache             *MetadataCache  // optional — nil disables instant-open snapshots
-	stop              chan struct{}
+	// mountFS stats relocated files (they may sit on a FUSE Drive mount)
+	// under a deadline; nil = boundedfs.Default.
+	mountFS *boundedfs.FS
+	favs    *FavoritesStore // optional — nil disables favorites protection
+	cache   *MetadataCache  // optional — nil disables instant-open snapshots
+	stop    chan struct{}
 	// closeOnce makes Close() idempotent: manual shutdown and the GC loop's
 	// teardown can both call it, and close(s.stop) panics on a second close.
 	closeOnce        sync.Once

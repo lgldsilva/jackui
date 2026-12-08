@@ -88,19 +88,23 @@ func TestPGIntentsLifecycle(t *testing.T) {
 	if err := db.QueryRow(`SELECT seed_error FROM publication_intents WHERE id='ok'`).Scan(&seedErr); err != nil || seedErr != "" {
 		t.Fatalf("link must clear the error: %q %v", seedErr, err)
 	}
-	if err := s.Unlink(ctx, "ok", 99, true); err != nil {
+	if err := s.Unlink(ctx, "ok", 99); err != nil {
 		t.Fatal(err)
 	}
 	if links, _ = s.Linked(ctx); len(links) != 1 {
 		t.Fatal("unlink of another download id must not apply")
 	}
-	if err := s.Unlink(ctx, "ok", 77, true); err != nil {
+	if err := s.Forget(ctx, "ok", 77, errSeedRemoved.Error()); err != nil {
 		t.Fatal(err)
 	}
 	var requested bool
 	var dl sql.NullInt64
-	if err := db.QueryRow(`SELECT seed_requested, seed_download_id FROM publication_intents WHERE id='ok'`).Scan(&requested, &dl); err != nil || requested || dl.Valid {
-		t.Fatalf("after unlink+clear: requested=%t dl=%v err=%v", requested, dl, err)
+	if err := db.QueryRow(`SELECT seed_requested, seed_download_id, seed_error FROM publication_intents WHERE id='ok'`).Scan(&requested, &dl, &seedErr); err != nil ||
+		requested || dl.Valid || seedErr != errSeedRemoved.Error() {
+		t.Fatalf("after forget: requested=%t dl=%v err=%q %v", requested, dl, seedErr, err)
+	}
+	if ok, _ := s.Link(ctx, "ok", 80); ok {
+		t.Fatal("a forgotten request must not be linked again")
 	}
 	if _, err := NewPGIntents(nil); err == nil {
 		t.Fatal("nil db accepted")
@@ -149,4 +153,61 @@ func TestPGIntentsUnseedableAndOrdering(t *testing.T) {
 	if strings.Join(got, ",") != "off,plain" {
 		t.Fatalf("unseedable = %v", got)
 	}
+}
+
+// Orphans: kept rows no intent links, older than the grace period (a row
+// being created and linked right now is not one).
+func TestPGIntentsOrphanSeeds(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	s, err := NewPGIntents(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	insertDestination(t, db, "lib", "/mnt/gdrive/jackui", true)
+	if _, err := db.Exec(`INSERT INTO users(id, username, password_hash) VALUES (5, 'seed-owner', '')`); err != nil {
+		t.Fatal(err)
+	}
+	add := func(idx int, keep bool, age string) int64 {
+		var id int64
+		if err := db.QueryRow(`INSERT INTO downloads (user_id, info_hash, file_index, file_path, file_size, name, magnet, status, keep_seeding, created_at)
+		 VALUES (5, $1, $2, '/x', 5, 'movie.mkv', 'magnet:?xt=urn:btih:'||$1, 'completed', $3, now() - $4::interval) RETURNING id`,
+			testHash, idx, keep, age).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	orphan := add(0, true, "1 hour")
+	add(1, true, "1 minute") // too young
+	add(2, false, "1 hour")  // a plain download
+	linked := add(3, true, "1 hour")
+	insertIntent(t, db, "pub", "swarm/"+testHash+"/3", "remote_verified", "lib", true)
+	if ok, err := s.Link(ctx, "pub", linked); err != nil || !ok {
+		t.Fatalf("link: %t %v", ok, err)
+	}
+	got, err := s.OrphanSeeds(ctx)
+	if err != nil || len(got) != 1 || int64(got[0].ID) != orphan || got[0].UserID != 5 || got[0].InfoHash != testHash || !got[0].KeepSeeding {
+		t.Fatalf("orphans = %+v, %v", got, err)
+	}
+}
+
+// One reconciler at a time: the advisory lock is exclusive across sessions
+// and released on release.
+func TestPGLockIsExclusive(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	a, b := NewPGLock(db), NewPGLock(db)
+	ctx := context.Background()
+	release, ok, err := a.TryLock(ctx)
+	if err != nil || !ok {
+		t.Fatalf("first lock: %t %v", ok, err)
+	}
+	if _, ok, err := b.TryLock(ctx); err != nil || ok {
+		t.Fatalf("second lock: %t %v, want refused", ok, err)
+	}
+	release()
+	release2, ok, err := b.TryLock(ctx)
+	if err != nil || !ok {
+		t.Fatalf("lock after release: %t %v", ok, err)
+	}
+	release2()
 }

@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
+
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 )
 
 func TestParseSource(t *testing.T) {
@@ -71,39 +71,9 @@ func TestSeedFile(t *testing.T) {
 
 // A hung mount answers within the deadline, and a second stat of the same
 // path does not start another goroutine while the first still hangs.
-func TestBoundedStatTimesOut(t *testing.T) {
-	b := newBoundedStat(20 * time.Millisecond)
-	release := make(chan struct{})
-	var calls atomic.Int32
-	hang := func(string) (os.FileInfo, error) { calls.Add(1); <-release; return nil, nil }
-	start := time.Now()
-	if _, err := b.run("k", "/x", hang); !errors.Is(err, errStatTimeout) {
-		t.Fatalf("err = %v, want timeout", err)
-	}
-	if _, err := b.run("k", "/x", hang); !errors.Is(err, errStatTimeout) || calls.Load() != 1 {
-		t.Fatalf("second stat: err=%v calls=%d, want an immediate timeout and one call", err, calls.Load())
-	}
-	if time.Since(start) > time.Second {
-		t.Fatal("bounded stat did not honour its deadline")
-	}
-	close(release)
-	deadline := time.Now().Add(time.Second)
-	for {
-		b.mu.Lock()
-		busy := b.pending["k"]
-		b.mu.Unlock()
-		if !busy {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the hung stat never cleared")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if fi, err := b.Lstat(t.TempDir()); err != nil || !fi.IsDir() {
-		t.Fatalf("Lstat = %v, %v", fi, err)
-	}
-	if err := checkFile("/x", 1, func(string) (os.FileInfo, error) { return nil, errStatTimeout }); !errors.Is(err, errMountUnavailable) {
+// A stat past its deadline reads as an unavailable mount, not a missing file.
+func TestCheckFileTimeoutIsAnUnavailableMount(t *testing.T) {
+	if err := checkFile("/x", 1, func(string) (os.FileInfo, error) { return nil, boundedfs.ErrTimeout }); !errors.Is(err, errMountUnavailable) {
 		t.Fatalf("timeout must read as an unavailable mount: %v", err)
 	}
 }

@@ -3,8 +3,6 @@ package publicationdrive
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -48,12 +46,12 @@ func TestRegistrySeedPath(t *testing.T) {
 	if err := r.SetDestinationSeedPath(ctx, "acct", "missing", other); !errors.Is(err, ErrRegistryNotFound) {
 		t.Fatalf("missing destination: %v", err)
 	}
-	notDir := filepath.Join(other, "file")
-	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
-		t.Fatal(err)
+	// Syntax only: the mount lives on the primary, the admin request may be
+	// served by another node; the reconciler reports a missing mount.
+	if err := r.SetDestinationSeedPath(ctx, "acct", "plain", "/mnt/not-mounted-here/jackui"); err != nil {
+		t.Fatalf("a path missing on this node must be accepted: %v", err)
 	}
-	for _, bad := range []string{"relative", "/a/../b", "/a\x00b", "/" + string(make([]byte, 5000)), "/", "//",
-		filepath.Join(other, "missing"), notDir} {
+	for _, bad := range []string{"relative", "/a/../b", "/a\x00b", "/" + string(make([]byte, 5000)), "/", "//"} {
 		if err := r.SetDestinationSeedPath(ctx, "acct", "plain", bad); !errors.Is(err, ErrRegistryInvalid) {
 			t.Fatalf("seed path %q: err=%v, want ErrRegistryInvalid", bad, err)
 		}

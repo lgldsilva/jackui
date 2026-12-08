@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/lgldsilva/jackui/internal/downloads"
 )
 
 // maxBatch bounds one tick's scan of the pending requests.
@@ -32,9 +34,15 @@ const (
 	     WHERE d.account_id = i.target_account_id AND d.logical_id = i.destination_id AND d.enabled AND d.seed_path <> '')`
 	qLink = `UPDATE publication_intents SET seed_download_id = $2, seed_error = ''
 	 WHERE id = $1 AND seed_requested AND seed_download_id IS NULL`
-	qUnlink = `UPDATE publication_intents SET seed_download_id = NULL,
-	 seed_requested = CASE WHEN $3 THEN false ELSE seed_requested END
+	qUnlink = `UPDATE publication_intents SET seed_download_id = NULL WHERE id = $1 AND seed_download_id = $2`
+	qForget = `UPDATE publication_intents SET seed_download_id = NULL, seed_requested = false, seed_error = $3
 	 WHERE id = $1 AND seed_download_id = $2`
+	// qOrphans: kept rows no intent links. The grace period skips a row
+	// another reconciler (an overlapping primary) is creating and linking.
+	qOrphans = `SELECT d.id, d.user_id, d.info_hash FROM downloads d
+	 WHERE d.keep_seeding AND d.created_at < now() - interval '5 minutes'
+	   AND NOT EXISTS (SELECT 1 FROM publication_intents i WHERE i.seed_download_id = d.id)
+	 ORDER BY d.id`
 )
 
 // PGIntents is Intents over PostgreSQL. Its writes touch only the seed
@@ -84,10 +92,7 @@ func (s *PGIntents) Linked(ctx context.Context) ([]Link, error) {
 }
 
 func (s *PGIntents) SetError(ctx context.Context, intentID, reason string) error {
-	if len(reason) > maxErrorLen {
-		reason = reason[:maxErrorLen]
-	}
-	_, err := s.db.ExecContext(ctx, qSetError, intentID, reason)
+	_, err := s.db.ExecContext(ctx, qSetError, intentID, truncateError(reason))
 	return err
 }
 
@@ -105,7 +110,36 @@ func (s *PGIntents) Link(ctx context.Context, intentID string, downloadID int64)
 	return n == 1, err
 }
 
-func (s *PGIntents) Unlink(ctx context.Context, intentID string, downloadID int64, clearRequest bool) error {
-	_, err := s.db.ExecContext(ctx, qUnlink, intentID, downloadID, clearRequest)
+func (s *PGIntents) Unlink(ctx context.Context, intentID string, downloadID int64) error {
+	_, err := s.db.ExecContext(ctx, qUnlink, intentID, downloadID)
 	return err
+}
+
+func (s *PGIntents) Forget(ctx context.Context, intentID string, downloadID int64, reason string) error {
+	_, err := s.db.ExecContext(ctx, qForget, intentID, downloadID, truncateError(reason))
+	return err
+}
+
+func (s *PGIntents) OrphanSeeds(ctx context.Context) ([]downloads.Download, error) {
+	rows, err := s.db.QueryContext(ctx, qOrphans)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []downloads.Download
+	for rows.Next() {
+		d := downloads.Download{KeepSeeding: true}
+		if err := rows.Scan(&d.ID, &d.UserID, &d.InfoHash); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func truncateError(reason string) string {
+	if len(reason) > maxErrorLen {
+		return reason[:maxErrorLen]
+	}
+	return reason
 }

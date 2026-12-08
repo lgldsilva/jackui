@@ -244,6 +244,7 @@ func (s *Streamer) dropProbeEntry(hash metainfo.Hash, probeEntry *entry, la0 tim
 		return
 	}
 	delete(s.active, hash)
+	s.forgetRelocatedLocked(hash)
 	s.mu.Unlock()
 	e.t.Drop()
 	s.purgeVerifiedFiles(hash)

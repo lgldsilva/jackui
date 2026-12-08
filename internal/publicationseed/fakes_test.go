@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 
@@ -18,15 +19,20 @@ type fakeIntents struct {
 	mu         sync.Mutex
 	pending    []Candidate
 	links      []Link
+	orphans    []downloads.Download
 	errs       map[string]string
 	linked     map[string]int64
 	unlinks    []string
+	forgets    map[string]string
 	refuse     bool
 	unseedable int
 }
 
 func (f *fakeIntents) Pending(context.Context) ([]Candidate, error) { return f.pending, nil }
 func (f *fakeIntents) Linked(context.Context) ([]Link, error)       { return f.links, nil }
+func (f *fakeIntents) OrphanSeeds(context.Context) ([]downloads.Download, error) {
+	return f.orphans, nil
+}
 func (f *fakeIntents) MarkUnseedable(context.Context, string) error {
 	f.unseedable++
 	return nil
@@ -55,21 +61,31 @@ func (f *fakeIntents) Link(_ context.Context, id string, dl int64) (bool, error)
 	f.linked[id] = dl
 	return true, nil
 }
-func (f *fakeIntents) Unlink(_ context.Context, id string, _ int64, clear bool) error {
-	f.unlinks = append(f.unlinks, id+map[bool]string{true: "+clear", false: ""}[clear])
+func (f *fakeIntents) Unlink(_ context.Context, id string, _ int64) error {
+	f.unlinks = append(f.unlinks, id)
+	return nil
+}
+func (f *fakeIntents) Forget(_ context.Context, id string, _ int64, reason string) error {
+	f.forgets[id] = reason
 	return nil
 }
 
 type fakeDownloads struct {
-	rows     map[int]*downloads.Download
-	created  []downloads.Download
-	deleted  []int
-	nextID   int
-	existing *downloads.Download // returned by CreateSeedingFromFile instead of a new row
+	rows      map[int]*downloads.Download
+	created   []downloads.Download
+	deleted   []int
+	nextID    int
+	existing  *downloads.Download // returned by CreateSeedingFromFile instead of a new row
+	createErr error
+	other     bool        // OtherCompletedRow
+	vanished  map[int]int // Get answers ErrNoRows this many times, then the row
 }
 
 func (f *fakeDownloads) CreateSeedingFromFile(_ context.Context, d downloads.Download) (*downloads.Download, error) {
 	f.created = append(f.created, d)
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
 	if f.existing != nil {
 		return f.existing, nil
 	}
@@ -79,6 +95,10 @@ func (f *fakeDownloads) CreateSeedingFromFile(_ context.Context, d downloads.Dow
 	return &d, nil
 }
 func (f *fakeDownloads) Get(_ context.Context, _, id int) (*downloads.Download, error) {
+	if f.vanished[id] > 0 {
+		f.vanished[id]--
+		return nil, sql.ErrNoRows
+	}
 	if r, ok := f.rows[id]; ok {
 		return r, nil
 	}
@@ -89,14 +109,8 @@ func (f *fakeDownloads) DeleteScoped(_ context.Context, _, id int, _ bool) (*dow
 	delete(f.rows, id)
 	return nil, nil
 }
-func (f *fakeDownloads) KeptSeeds(context.Context) ([]downloads.Download, error) {
-	var out []downloads.Download
-	for _, r := range f.rows {
-		if r.KeepSeeding {
-			out = append(out, *r)
-		}
-	}
-	return out, nil
+func (f *fakeDownloads) OtherCompletedRow(context.Context, string, int) (bool, error) {
+	return f.other, nil
 }
 
 type fakeSeeder struct {
@@ -105,10 +119,13 @@ type fakeSeeder struct {
 	drops     int
 	dropSeed  int
 	ensured   []string
-	files     int  // cached file count; 0 = no metadata
-	noMeta    bool // ResolveMetainfo fails
+	files     int           // cached file count; 0 = no metadata
+	noMeta    bool          // ResolveMetainfo fails
+	resolves  int           // ResolveMetainfo calls
+	block     chan struct{} // ResolveMetainfo waits on it when set
 	relocated map[metainfo.Hash]bool
 	relocate  bool // EnsureActive opens on the relocated storage
+	tracker   bool // MatchesSeedTrackerCached
 }
 
 func newFakeSeeder() *fakeSeeder {
@@ -134,22 +151,69 @@ func (f *fakeSeeder) EnsureActive(_ context.Context, magnet string) (metainfo.Ha
 	f.relocated[h] = f.relocate
 	return h, nil
 }
-func (f *fakeSeeder) ResolveMetainfo(_ context.Context, magnet string) (metainfo.Hash, error) {
+func (f *fakeSeeder) ResolveMetainfo(_ context.Context, _ string) (metainfo.Hash, error) {
+	f.mu.Lock()
+	f.resolves++
+	block := f.block
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.noMeta {
 		return metainfo.Hash{}, errors.New("no peers")
 	}
+	f.files = 1
 	return metainfo.Hash{}, nil
 }
-func (f *fakeSeeder) CachedFileCount(metainfo.Hash) (int, bool) { return f.files, f.files > 0 }
+func (f *fakeSeeder) CachedFileCount(metainfo.Hash) (int, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.files, f.files > 0
+}
 func (f *fakeSeeder) IsRelocated(h metainfo.Hash) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.relocated[h]
 }
+func (f *fakeSeeder) MatchesSeedTrackerCached(metainfo.Hash) bool { return f.tracker }
+
+func (f *fakeSeeder) counts() (resolves, drops, ensured int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.resolves, f.drops, len(f.ensured)
+}
+
+type fakeLock struct {
+	ok       bool
+	err      error
+	released int
+}
+
+func (l *fakeLock) TryLock(context.Context) (func(), bool, error) {
+	if l.err != nil || !l.ok {
+		return nil, false, l.err
+	}
+	return func() { l.released++ }, true, nil
+}
+
+// fakeClock is a settable now().
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *fakeClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
 
 func newFakes() (*Reconciler, *fakeIntents, *fakeDownloads, *fakeSeeder) {
-	in := &fakeIntents{errs: map[string]string{}, linked: map[string]int64{}}
-	dl := &fakeDownloads{rows: map[int]*downloads.Download{}}
+	in := &fakeIntents{errs: map[string]string{}, linked: map[string]int64{}, forgets: map[string]string{}}
+	dl := &fakeDownloads{rows: map[int]*downloads.Download{}, vanished: map[int]int{}}
 	sd := newFakeSeeder()
 	return &Reconciler{Intents: in, Downloads: dl, Seeder: sd}, in, dl, sd
 }

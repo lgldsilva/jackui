@@ -8,6 +8,8 @@ import (
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 )
 
 // relocatedStorage builds a per-torrent file storage whose paths resolve to each
@@ -51,6 +53,14 @@ func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) sto
 	})}
 }
 
+// statFS is the bounded stat for relocated files.
+func (s *Streamer) statFS() *boundedfs.FS {
+	if s.mountFS != nil {
+		return s.mountFS
+	}
+	return boundedfs.Default
+}
+
 // relocatedPieceCompletion is the shared persistent DB when available, else an
 // in-memory map (re-verified on each activation).
 func (s *Streamer) relocatedPieceCompletion() storage.PieceCompletion {
@@ -61,12 +71,12 @@ func (s *Streamer) relocatedPieceCompletion() storage.PieceCompletion {
 }
 
 // outsideDataDir is true only when p0 (file 0's resolved path) is a real file
-// outside DataDir.
+// outside DataDir (bounded stat: a hung mount reads as missing).
 func (s *Streamer) outsideDataDir(p0 string) bool {
 	if p0 == "" {
 		return false
 	}
-	if st, err := os.Stat(p0); err != nil || st.IsDir() {
+	if st, err := s.statFS().Stat(p0); err != nil || st.IsDir() {
 		return false
 	}
 	absData, _ := filepath.Abs(s.cfg.DataDir)

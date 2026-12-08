@@ -36,13 +36,13 @@ func (s *Store) CreateSeedingFromFile(ctx context.Context, d Download) (*Downloa
 	return s.GetByKey(ctx, d.UserID, hash, d.FileIndex)
 }
 
-// KeptSeeds lists every keep_seeding row (any owner): the Drive seeds the
-// publication reconciler created, for its orphan sweep.
-func (s *Store) KeptSeeds(ctx context.Context) ([]Download, error) {
-	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE keep_seeding ORDER BY id")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	return scanSlice(rows)
+// OtherCompletedRow reports whether a completed row other than exceptID (any
+// owner) holds infoHash: the Drive seed reconciler must not stop (nor forget
+// the persisted auto-seed of) a torrent another download still seeds.
+func (s *Store) OtherCompletedRow(ctx context.Context, infoHash string, exceptID int) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
+		WHERE info_hash = ? AND id <> ? AND status = ?)`,
+		strings.ToLower(infoHash), exceptID, StatusCompleted).Scan(&found)
+	return found, err
 }

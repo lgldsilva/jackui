@@ -19,10 +19,12 @@ export function useDownloadsView(params: {
   readonly maxActive: number
   readonly activeTab: Tab
   readonly completedFilter: CompletedFilterKey
+  // Hides this user's Drive seed rows (shown by their Google Drive card).
+  readonly currentUserId?: number
 }) {
-  const { items: allItems, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter } = params
-  // Rows that only seed a Drive publication are shown by its Google Drive card.
-  const items = useMemo(() => withoutDriveSeeds(allItems), [allItems])
+  const { items: allItems, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, currentUserId } = params
+  // The caller's rows that only seed a Drive publication are shown by its Google Drive card.
+  const items = useMemo(() => withoutDriveSeeds(allItems, currentUserId), [allItems, currentUserId])
   const { t } = useTranslation()
 
   // Hides the STREAMING card when ANY download row exists for the same

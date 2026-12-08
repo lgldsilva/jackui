@@ -120,7 +120,7 @@ function DownloadsPageContent() {
   const showFilters = filtersParam === '1'
   const filterTimeoutRef = useRef<ReturnType<typeof setTimeout>>()
   // Admin mode: toggle between own downloads and all users' downloads
-  const { isAdmin, isGuest } = useAuth()
+  const { isAdmin, isGuest, user } = useAuth()
   const [usersParam, setUsersParam] = useQueryParam('users')
   const showAllUsers = isAdmin && usersParam === 'all'
   const [availableUsers, setAvailableUsers] = useState<DownloadUserEntry[]>([])
@@ -258,7 +258,7 @@ function DownloadsPageContent() {
     totalDown, totalUp, totalPeers, queueSubtitle, activeValue,
     tabCounts, tabDownloads, tabTorrents,
     seedingCountForTab, onDiskCountForTab, hasCompletedForTab, effectiveCompletedFilter,
-  } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter })
+  } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, currentUserId: user?.id })
   // Drive publications: cards in the list and part of the tab badges.
   const drive = useDriveTabPublications(activeTab)
 

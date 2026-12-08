@@ -21,9 +21,8 @@ type linkState struct {
 // live is what the still-wanted links hold: their rows and torrents. A row
 // or torrent another live link uses is never removed or stopped.
 type live struct {
-	rows       map[int64]bool
-	hashes     map[metainfo.Hash]bool
-	referenced map[int64]bool
+	rows   map[int64]bool
+	hashes map[metainfo.Hash]bool
 }
 
 func (l live) wanted(st linkState) bool {
@@ -31,8 +30,9 @@ func (l live) wanted(st linkState) bool {
 }
 
 // reconcileLinks undoes the links whose request was withdrawn (stop the seed,
-// remove its row), forgets the requests whose row the user removed, keeps the
-// others healthy, then sweeps the kept rows no intent references.
+// remove its row), forgets the requests whose row the user removed or
+// stopped, keeps the others healthy, then sweeps the kept rows no intent
+// references.
 func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link) {
 	states, lv, ok := r.loadLinks(ctx, links)
 	if !ok {
@@ -44,13 +44,9 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link) {
 			if st.row != nil && !r.release(ctx, st.OwnerID, st.row, st.hash, lv) {
 				continue // the row survived: keep the link and retry next tick
 			}
-			r.unlink(ctx, st.Link, false)
+			r.unlink(ctx, st.Link)
 		case !lv.wanted(st):
-			// The user removed (or stopped) the seed row: forget the request.
-			r.unlink(ctx, st.Link, true)
-			if !lv.hashes[st.hash] {
-				r.Seeder.UnpinSeed(st.hash)
-			}
+			r.forget(ctx, st, lv)
 		default:
 			r.keepHealthy(ctx, st)
 		}
@@ -59,10 +55,9 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link) {
 }
 
 func (r *Reconciler) loadLinks(ctx context.Context, links []Link) ([]linkState, live, bool) {
-	lv := live{rows: map[int64]bool{}, hashes: map[metainfo.Hash]bool{}, referenced: map[int64]bool{}}
+	lv := live{rows: map[int64]bool{}, hashes: map[metainfo.Hash]bool{}}
 	states := make([]linkState, 0, len(links))
 	for _, l := range links {
-		lv.referenced[l.DownloadID] = true
 		st, err := r.loadLink(ctx, l)
 		if err != nil {
 			slog.Error("publicationseed: read the seed row", "intent", l.IntentID, "err", err)
@@ -116,10 +111,30 @@ func (r *Reconciler) keepHealthy(ctx context.Context, st linkState) {
 	r.setError(ctx, st.IntentID, st.SeedError, "")
 }
 
+// forget drops a request whose row the user removed or stopped: that is
+// the user's "stop". A row that seemed gone is re-read first: only a row
+// truly gone (not a transient read) clears the request.
+func (r *Reconciler) forget(ctx context.Context, st linkState, lv live) {
+	reason := errSeedStopped
+	if st.row == nil {
+		again, err := r.loadLink(ctx, st.Link)
+		if err != nil || again == nil || again.row != nil {
+			return // readable again (or unreadable): decide next tick
+		}
+		reason = errSeedRemoved
+	}
+	if err := r.Intents.Forget(ctx, st.IntentID, st.DownloadID, reason.Error()); err != nil {
+		slog.Error("publicationseed: forget the seed", "intent", st.IntentID, "err", err)
+		return
+	}
+	if !lv.hashes[st.hash] {
+		r.Seeder.UnpinSeed(st.hash)
+	}
+}
+
 // release stops seeding a row the reconciler created (kept seed) unless a
-// live link still uses it: drop the torrent unless another live link seeds
-// it, then remove the row. A row the user owned before is only unpinned.
-// False when the row could not be removed.
+// live link still uses it, then removes the row. A row the user owned
+// before is only unpinned. False when the row could not be removed.
 func (r *Reconciler) release(ctx context.Context, owner int64, row *downloads.Download, hash metainfo.Hash, lv live) bool {
 	if lv.rows[int64(row.ID)] {
 		return true
@@ -131,7 +146,7 @@ func (r *Reconciler) release(ctx context.Context, owner int64, row *downloads.Do
 		return true
 	}
 	if !lv.hashes[hash] {
-		_ = r.Seeder.DropSeed(hash) // a refusal (viewer) still unpins; the idle GC reclaims it
+		r.stopSeed(ctx, row, hash)
 	}
 	if _, err := r.Downloads.DeleteScoped(ctx, int(owner), row.ID, false); err != nil {
 		slog.Error("publicationseed: remove the seed row", "download", row.ID, "err", err)
@@ -140,19 +155,29 @@ func (r *Reconciler) release(ctx context.Context, owner int64, row *downloads.Do
 	return true
 }
 
+// stopSeed stops a kept seed's torrent, unless another completed row (any
+// owner) or a seed-tracker still needs it: then it is only unpinned, its
+// persisted auto-seed (shared by info hash) left alone. DropSeed's refusal
+// (a viewer) still unpins; the idle GC reclaims the torrent later.
+func (r *Reconciler) stopSeed(ctx context.Context, row *downloads.Download, hash metainfo.Hash) {
+	other, err := r.Downloads.OtherCompletedRow(ctx, row.InfoHash, row.ID)
+	if err != nil || other || r.Seeder.MatchesSeedTrackerCached(hash) {
+		r.Seeder.UnpinSeed(hash)
+		return
+	}
+	_ = r.Seeder.DropSeed(hash)
+}
+
 // sweepOrphans removes the kept rows no intent links (a crash or a DB error
 // between creating and linking one, a link cleared by hand).
 func (r *Reconciler) sweepOrphans(ctx context.Context, lv live) {
-	kept, err := r.Downloads.KeptSeeds(ctx)
+	orphans, err := r.Intents.OrphanSeeds(ctx)
 	if err != nil {
-		slog.Error("publicationseed: list kept seeds", "err", err)
+		slog.Error("publicationseed: list orphan seeds", "err", err)
 		return
 	}
-	for i := range kept {
-		row := &kept[i]
-		if lv.referenced[int64(row.ID)] {
-			continue
-		}
+	for i := range orphans {
+		row := &orphans[i]
 		var h metainfo.Hash
 		if err := h.FromHexString(row.InfoHash); err != nil {
 			continue
@@ -162,8 +187,8 @@ func (r *Reconciler) sweepOrphans(ctx context.Context, lv live) {
 	}
 }
 
-func (r *Reconciler) unlink(ctx context.Context, l Link, clearRequest bool) {
-	if err := r.Intents.Unlink(ctx, l.IntentID, l.DownloadID, clearRequest); err != nil {
+func (r *Reconciler) unlink(ctx context.Context, l Link) {
+	if err := r.Intents.Unlink(ctx, l.IntentID, l.DownloadID); err != nil {
 		slog.Error("publicationseed: unlink the seed", "intent", l.IntentID, "err", err)
 	}
 }

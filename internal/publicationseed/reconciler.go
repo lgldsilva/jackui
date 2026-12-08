@@ -14,16 +14,17 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/downloads"
 )
 
 const (
 	// DefaultInterval is the reconcile period.
 	DefaultInterval = time.Minute
-	// DefaultStatTimeout bounds one filesystem stat on the Drive mount.
-	DefaultStatTimeout = 5 * time.Second
 	// activateTimeout bounds a metadata resolve or a torrent activation.
 	activateTimeout = 90 * time.Second
+	// resolveBackoff spaces the metadata resolves of a torrent that failed.
+	resolveBackoff = 10 * time.Minute
 )
 
 // Candidate is a verified direct publication asked to seed, not linked yet,
@@ -57,12 +58,17 @@ type Intents interface {
 	// Link records downloadID unless the request was withdrawn meanwhile
 	// (false).
 	Link(ctx context.Context, intentID string, downloadID int64) (bool, error)
-	// Unlink clears the link to downloadID, and the request too when
-	// clearRequest.
-	Unlink(ctx context.Context, intentID string, downloadID int64, clearRequest bool) error
+	// Unlink clears the link of a withdrawn request.
+	Unlink(ctx context.Context, intentID string, downloadID int64) error
+	// Forget clears the link AND the request (the user removed or stopped
+	// the seed's row) and records why.
+	Forget(ctx context.Context, intentID string, downloadID int64, reason string) error
 	// MarkUnseedable sets reason on unlinked requests whose destination is
 	// no longer enabled with a seed_path.
 	MarkUnseedable(ctx context.Context, reason string) error
+	// OrphanSeeds lists the keep_seeding rows no intent links (past a grace
+	// period covering a row being created and linked).
+	OrphanSeeds(ctx context.Context) ([]downloads.Download, error)
 }
 
 // Downloads is the subset of downloads.Store the reconciler uses.
@@ -70,7 +76,7 @@ type Downloads interface {
 	CreateSeedingFromFile(ctx context.Context, d downloads.Download) (*downloads.Download, error)
 	Get(ctx context.Context, userID, id int) (*downloads.Download, error)
 	DeleteScoped(ctx context.Context, userID, id int, isAdmin bool) (*downloads.Download, error)
-	KeptSeeds(ctx context.Context) ([]downloads.Download, error)
+	OtherCompletedRow(ctx context.Context, infoHash string, exceptID int) (bool, error)
 }
 
 // Seeder is the subset of streamer.Streamer the reconciler uses.
@@ -83,6 +89,14 @@ type Seeder interface {
 	ResolveMetainfo(ctx context.Context, magnet string) (metainfo.Hash, error)
 	CachedFileCount(metainfo.Hash) (int, bool)
 	IsRelocated(metainfo.Hash) bool
+	MatchesSeedTrackerCached(metainfo.Hash) bool
+}
+
+// Locker makes one reconciler act at a time across nodes (two primaries
+// overlap during a start-first rollout).
+type Locker interface {
+	// TryLock takes the lock without waiting; release is set when ok.
+	TryLock(ctx context.Context) (release func(), ok bool, err error)
 }
 
 // Reconciler links seed requests to seeding downloads rows, keeps them
@@ -91,30 +105,37 @@ type Reconciler struct {
 	Intents   Intents
 	Downloads Downloads
 	Seeder    Seeder
-	// Interval defaults to DefaultInterval; StatTimeout to DefaultStatTimeout.
+	// Lock, when set, must be held for a tick to run.
+	Lock Locker
+	// Interval defaults to DefaultInterval; StatTimeout to
+	// boundedfs.DefaultTimeout.
 	Interval    time.Duration
 	StatTimeout time.Duration
 
-	once     sync.Once
-	fs       *boundedStat
-	wg       sync.WaitGroup
-	mu       sync.Mutex
-	inflight map[metainfo.Hash]bool
+	once       sync.Once
+	fs         *boundedfs.FS
+	now        func() time.Time
+	wg         sync.WaitGroup
+	mu         sync.Mutex
+	activating map[metainfo.Hash]bool
+	resolving  map[metainfo.Hash]bool
+	retryAt    map[metainfo.Hash]time.Time
 }
 
 func (r *Reconciler) init() {
 	r.once.Do(func() {
-		timeout := r.StatTimeout
-		if timeout <= 0 {
-			timeout = DefaultStatTimeout
+		r.fs = boundedfs.New(r.StatTimeout)
+		if r.now == nil {
+			r.now = time.Now
 		}
-		r.fs = newBoundedStat(timeout)
-		r.inflight = map[metainfo.Hash]bool{}
+		r.activating = map[metainfo.Hash]bool{}
+		r.resolving = map[metainfo.Hash]bool{}
+		r.retryAt = map[metainfo.Hash]time.Time{}
 	})
 }
 
 // Run reconciles once at start and then every Interval until ctx ends; it
-// waits for the activations it started before returning.
+// waits for the background work it started before returning.
 func (r *Reconciler) Run(ctx context.Context) {
 	defer r.wg.Wait()
 	interval := r.Interval
@@ -133,10 +154,28 @@ func (r *Reconciler) Run(ctx context.Context) {
 	}
 }
 
-// Tick runs one pass: the existing links (withdrawn requests, removed seeds,
-// health), the orphan rows, then the pending requests.
+// Tick runs one pass under the lock: the existing links (withdrawn
+// requests, removed seeds, health), the orphan rows, then the pending
+// requests. Metadata resolves and activations it starts run in the
+// background (local to this node's streamer) and outlive the lock.
 func (r *Reconciler) Tick(ctx context.Context) {
 	r.init()
+	if r.Lock != nil {
+		release, ok, err := r.Lock.TryLock(ctx)
+		if err != nil {
+			slog.Error("publicationseed: take the reconcile lock", "err", err)
+			return
+		}
+		if !ok {
+			slog.Debug("publicationseed: another node is reconciling")
+			return
+		}
+		defer release()
+	}
+	r.tick(ctx)
+}
+
+func (r *Reconciler) tick(ctx context.Context) {
 	if err := r.Intents.MarkUnseedable(ctx, errNotSeedable.Error()); err != nil {
 		slog.Error("publicationseed: mark unseedable requests", "err", err)
 	}
@@ -174,61 +213,6 @@ func (r *Reconciler) mountAlive(seedPath string, mounts map[string]error) error 
 	return err
 }
 
-// seed links one candidate: the copy on the mount must be the published
-// file of a single-file torrent whose metainfo this node holds, then a
-// keep_seeding row records it and the torrent is activated on it.
-func (r *Reconciler) seed(ctx context.Context, c Candidate, mounts map[string]error) error {
-	hash, idx, err := parseSource(c.SourcePath)
-	if err != nil {
-		return err
-	}
-	if err := r.mountAlive(c.SeedPath, mounts); err != nil {
-		return err
-	}
-	path, err := seedFile(c.SeedPath, c.DisplayName, c.ContentSize, r.fs.Lstat)
-	if err != nil {
-		return err
-	}
-	if err := r.singleFileMetainfo(ctx, hash); err != nil {
-		return err
-	}
-	row, err := r.Downloads.CreateSeedingFromFile(ctx, downloads.Download{UserID: int(c.OwnerID), InfoHash: hash.HexString(),
-		FileIndex: idx, FilePath: path, FileSize: c.ContentSize, Name: c.DisplayName, Magnet: bareMagnet(hash)})
-	if err != nil {
-		slog.Error("publicationseed: record the seed", "intent", c.IntentID, "err", err)
-		return errMountUnavailable
-	}
-	if row.SeedStoppedAt != nil || (!row.KeepSeeding && row.Status != downloads.StatusCompleted) {
-		return errExisting
-	}
-	linked, err := r.Intents.Link(ctx, c.IntentID, int64(row.ID))
-	if err != nil || !linked {
-		// Withdrawn meanwhile (or a DB error): an unreferenced kept row is
-		// removed by the next tick's orphan sweep.
-		return nil
-	}
-	r.activate(ctx, c.IntentID, "", hash, row)
-	return nil
-}
-
-// singleFileMetainfo makes sure this node caches the torrent's metainfo (so
-// the activation opens it on the relocated storage) and that it has one file.
-func (r *Reconciler) singleFileMetainfo(ctx context.Context, hash metainfo.Hash) error {
-	rctx, cancel := context.WithTimeout(ctx, activateTimeout)
-	defer cancel()
-	if _, err := r.Seeder.ResolveMetainfo(rctx, bareMagnet(hash)); err != nil {
-		return errNoMetadata
-	}
-	n, ok := r.Seeder.CachedFileCount(hash)
-	if !ok {
-		return errNoMetadata
-	}
-	if n != 1 {
-		return errMultiFile
-	}
-	return nil
-}
-
 func bareMagnet(h metainfo.Hash) string { return "magnet:?xt=urn:btih:" + h.HexString() }
 
 // setError records reason for an intent when it changed.
@@ -239,38 +223,4 @@ func (r *Reconciler) setError(ctx context.Context, intentID, current, reason str
 	if err := r.Intents.SetError(ctx, intentID, reason); err != nil {
 		slog.Error("publicationseed: record seed error", "intent", intentID, "err", err)
 	}
-}
-
-// activate pins the torrent and, for a kept seed, re-adds it in the
-// background so it opens on the relocated storage reading the Drive copy;
-// one activation per torrent at a time. The outcome lands in seed_error.
-// A row the owner downloaded himself is only pinned: it has its own data.
-func (r *Reconciler) activate(ctx context.Context, intentID, current string, hash metainfo.Hash, row *downloads.Download) {
-	r.Seeder.PinSeed(hash)
-	if !row.KeepSeeding {
-		return
-	}
-	r.mu.Lock()
-	if r.inflight[hash] {
-		r.mu.Unlock()
-		return
-	}
-	r.inflight[hash] = true
-	r.mu.Unlock()
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
-		defer func() { r.mu.Lock(); delete(r.inflight, hash); r.mu.Unlock() }()
-		// A handle opened earlier (a stream, the metainfo resolve) uses the
-		// cache storage: drop it so the add picks the relocated one.
-		r.Seeder.Drop(hash)
-		actx, cancel := context.WithTimeout(ctx, activateTimeout)
-		defer cancel()
-		reason := ""
-		if _, err := r.Seeder.EnsureActive(actx, row.SeedSource()); err != nil || !r.Seeder.IsRelocated(hash) {
-			slog.Warn("publicationseed: the seed is not reading the Drive copy", "download", row.ID, "err", err)
-			reason = errMountUnavailable.Error()
-		}
-		r.setError(ctx, intentID, current, reason)
-	}()
 }

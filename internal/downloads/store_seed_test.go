@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -184,20 +185,31 @@ func TestDropTorrentSparesPinnedSeeds(t *testing.T) {
 	}
 }
 
-func TestKeptSeedsListsOnlyKeepSeedingRows(t *testing.T) {
+// OtherCompletedRow tells the Drive seed reconciler whether ANOTHER completed
+// row (any owner) still needs a torrent it is about to stop.
+func TestOtherCompletedRow(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	kept, err := store.CreateSeedingFromFile(ctx, seedRow())
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := seedRow()
-	other.FileIndex, other.FilePath = 4, ""
-	if _, err := store.Create(ctx, other); err != nil {
+	if other, err := store.OtherCompletedRow(ctx, seedHash, kept.ID); err != nil || other {
+		t.Fatalf("alone: %t, %v", other, err)
+	}
+	mine := seedRow()
+	mine.UserID, mine.FilePath = 2, ""
+	created, err := store.Create(ctx, mine)
+	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.KeptSeeds(ctx)
-	if err != nil || len(got) != 1 || got[0].ID != kept.ID {
-		t.Fatalf("KeptSeeds = %+v, %v", got, err)
+	if other, _ := store.OtherCompletedRow(ctx, seedHash, kept.ID); other {
+		t.Fatal("a row still downloading does not need the seed")
+	}
+	if err := store.SetStatus(ctx, 2, created.ID, StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	if other, err := store.OtherCompletedRow(ctx, strings.ToUpper(seedHash), kept.ID); err != nil || !other {
+		t.Fatalf("another user's completed row: %t, %v", other, err)
 	}
 }

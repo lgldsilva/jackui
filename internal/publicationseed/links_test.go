@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 )
@@ -28,8 +29,8 @@ func TestTickReconcilesLinks(t *testing.T) {
 	r.Tick(context.Background())
 	r.wg.Wait()
 
-	if strings.Join(in.unlinks, ",") != "stopped,removed+clear,own" {
-		t.Fatalf("unlinks = %v", in.unlinks)
+	if strings.Join(in.unlinks, ",") != "stopped,own" || len(in.forgets) != 1 || in.forgets["removed"] != errSeedRemoved.Error() {
+		t.Fatalf("unlinks = %v forgets = %v", in.unlinks, in.forgets)
 	}
 	if len(dl.deleted) != 1 || dl.deleted[0] != 10 || dl.rows[12] == nil || dl.rows[11] == nil {
 		t.Fatalf("deleted = %v, want only the kept seed row of the withdrawn request", dl.deleted)
@@ -63,8 +64,29 @@ func TestTickUnpinsARemovedSeed(t *testing.T) {
 	sd.pinned[hashOf(t)] = true
 	in.links = []Link{{IntentID: "removed", OwnerID: 5, SourcePath: "swarm/" + testHash + "/0", Requested: true, DownloadID: 99}}
 	r.Tick(context.Background())
-	if sd.pinned[hashOf(t)] || strings.Join(in.unlinks, ",") != "removed+clear" {
-		t.Fatalf("pinned=%v unlinks=%v", sd.pinned, in.unlinks)
+	if sd.pinned[hashOf(t)] || in.forgets["removed"] != errSeedRemoved.Error() {
+		t.Fatalf("pinned=%v forgets=%v", sd.pinned, in.forgets)
+	}
+}
+
+// A row that only seemed gone (it reads back on the re-read) is not
+// forgotten; a row the user stopped is.
+func TestTickForgetsOnlyTrulyRemovedRows(t *testing.T) {
+	r, in, dl, sd := newFakes()
+	stopped := time.Now()
+	root := driveCopy(t, 5)
+	src := "swarm/" + testHash + "/0"
+	dl.rows[10] = &downloads.Download{ID: 10, KeepSeeding: true, InfoHash: testHash, FilePath: filepath.Join(root, "movie.mkv"), FileSize: 5}
+	dl.rows[11] = &downloads.Download{ID: 11, KeepSeeding: true, InfoHash: testHash, SeedStoppedAt: &stopped}
+	dl.vanished[10] = 1
+	sd.relocated[hashOf(t)] = true
+	in.links = []Link{
+		{IntentID: "flaky", OwnerID: 5, SourcePath: src, Requested: true, DownloadID: 10},
+		{IntentID: "stopped", OwnerID: 5, SourcePath: src, Requested: true, DownloadID: 11},
+	}
+	r.Tick(context.Background())
+	if _, forgot := in.forgets["flaky"]; forgot || in.forgets["stopped"] != errSeedStopped.Error() {
+		t.Fatalf("forgets = %v", in.forgets)
 	}
 }
 
@@ -90,13 +112,24 @@ func TestTickReportsSeedHealth(t *testing.T) {
 	}
 }
 
-// A kept row no intent references is dropped and removed.
+// A kept row no intent references (the SQL picks them) is removed; its
+// torrent is stopped only when no other row or seed-tracker needs it.
 func TestTickSweepsOrphanKeptRows(t *testing.T) {
-	r, _, dl, sd := newFakes()
-	dl.rows[20] = &downloads.Download{ID: 20, KeepSeeding: true, InfoHash: testHash}
-	dl.rows[21] = &downloads.Download{ID: 21, InfoHash: testHash} // a normal download: never swept
-	r.Tick(context.Background())
-	if len(dl.deleted) != 1 || dl.deleted[0] != 20 || sd.dropSeed != 1 {
-		t.Fatalf("deleted=%v dropSeed=%d", dl.deleted, sd.dropSeed)
+	for name, tc := range map[string]struct {
+		other, tracker bool
+		dropSeed       int
+	}{
+		"alone":          {dropSeed: 1},
+		"other download": {other: true},
+		"seed-tracker":   {tracker: true},
+	} {
+		r, in, dl, sd := newFakes()
+		dl.other, sd.tracker = tc.other, tc.tracker
+		sd.pinned[hashOf(t)] = true
+		in.orphans = []downloads.Download{{ID: 20, UserID: 5, KeepSeeding: true, InfoHash: testHash}}
+		r.Tick(context.Background())
+		if len(dl.deleted) != 1 || dl.deleted[0] != 20 || sd.dropSeed != tc.dropSeed || sd.pinned[hashOf(t)] {
+			t.Fatalf("%s: deleted=%v dropSeed=%d pinned=%v", name, dl.deleted, sd.dropSeed, sd.pinned)
+		}
 	}
 }
