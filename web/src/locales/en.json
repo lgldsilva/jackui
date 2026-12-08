@@ -960,7 +960,29 @@
     "epub_loading": "Opening the book... (from a torrent this may wait for pieces to download)",
     "epub_empty": "EPUB with no readable chapters.",
     "epub_chapter": "Chapter {{n}}",
-    "epub_chapter_select": "Choose chapter"
+    "epub_chapter_select": "Choose chapter",
+    "rendered": "Rendered",
+    "raw": "Raw",
+    "table": "Table",
+    "tree": "Tree",
+    "copy": "Copy",
+    "wrap": "Word wrap",
+    "line_count": "{{count}} lines",
+    "row_count": "{{count}} rows",
+    "filter_rows": "Filter rows...",
+    "sandboxed_html": "Sandboxed HTML preview (scripts disabled)",
+    "mermaid_error": "Failed to render Mermaid diagram",
+    "editor": {
+      "viewMode": "View",
+      "editMode": "Edit",
+      "splitPreview": "Split preview",
+      "save": "Save",
+      "saving": "Saving...",
+      "saved": "Saved",
+      "unsaved": "Unsaved",
+      "discardConfirm": "Discard unsaved changes?",
+      "ariaLabel": "Text editor"
+    }
   },
   "player": {
     "loadErrorTitle": "The player could not be opened",
@@ -1396,7 +1418,9 @@
       "all": "All",
       "video": "Video",
       "audio": "Audio",
-      "other": "Other"
+      "other": "Other",
+      "image": "Images",
+      "document": "Documents"
     },
     "status": {
       "all": "All",
@@ -1530,6 +1554,76 @@
       "titleSingle": "Promote local file",
       "selectedSameDest": "<b>{{count}}</b> files selected — same destination for all",
       "sourceLabel": "Source: <mono>{{name}}</mono>"
+    },
+    "view": {
+      "label": "View mode",
+      "list": "Details list",
+      "compact": "Compact list",
+      "grid": "Thumbnail grid"
+    },
+    "thumbSize": {
+      "label": "Thumbnail size",
+      "sm": "Small",
+      "md": "Medium",
+      "lg": "Large",
+      "xl": "Extra large",
+      "short": {
+        "sm": "S",
+        "md": "M",
+        "lg": "L",
+        "xl": "XL"
+      }
+    },
+    "nav": {
+      "back": "Back",
+      "forward": "Forward"
+    },
+    "tree": {
+      "title": "Folders",
+      "ariaLabel": "Folder tree",
+      "expand": "Expand folder",
+      "collapse": "Collapse folder",
+      "noSubfolders": "No subfolders"
+    },
+    "grid": {
+      "ariaLabel": "Files grid"
+    },
+    "dragDrop": {
+      "dropToUpload": "Drop files here to upload",
+      "uploading": "Uploading {{name}}..."
+    },
+    "ctx": {
+      "open": "Open",
+      "openNewTab": "Open in new tab",
+      "preview": "Preview",
+      "edit": "Edit",
+      "download": "Download",
+      "copyPath": "Copy path",
+      "pathCopied": "Path copied",
+      "newFolder": "New folder",
+      "newFile": "New file",
+      "selectAll": "Select all"
+    },
+    "inspector": {
+      "title": "Details",
+      "toggle": "Toggle details panel",
+      "empty": "Select an item to view details",
+      "multiSelected": "{{count}} items selected",
+      "folder": "Folder",
+      "file": "File",
+      "items": "Items",
+      "size": "Size",
+      "modified": "Modified",
+      "path": "Path"
+    },
+    "newEntry": {
+      "folderTitle": "New folder",
+      "fileTitle": "New file",
+      "folderName": "Folder name",
+      "fileName": "File name",
+      "folderPlaceholder": "e.g. Documents",
+      "filePlaceholder": "e.g. notes.md",
+      "create": "Create"
     }
   },
   "library": {

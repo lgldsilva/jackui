@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
-import { Search, X, ArrowUp, ArrowDown } from 'lucide-react'
+import { Search, X, ArrowUp, ArrowDown, List, LayoutGrid, AlignJustify } from 'lucide-react'
 import { type LocalStatusFilter } from '../../lib/localFilter'
-import { type KindFilter, type SortKey } from './localViewTypes'
+import { type KindFilter, type SortKey, type ThumbSize, type ViewMode } from './localViewTypes'
 
 type Props = {
   readonly search: string
@@ -17,19 +17,31 @@ type Props = {
   readonly sortKey: SortKey
   readonly sortDir: 'asc' | 'desc'
   readonly onToggleSort: (key: SortKey) => void
+  readonly viewMode: ViewMode
+  readonly onViewModeChange: (m: ViewMode) => void
+  readonly thumbSize: ThumbSize
+  readonly onThumbSizeChange: (s: ThumbSize) => void
 }
 
-// Toolbar: search + select; type + status + sort chips (flex-shrink-0
-// so it stays fixed while the list below scrolls).
+const VIEW_MODES: Array<{ mode: ViewMode; icon: typeof List; labelKey: string }> = [
+  { mode: 'list', icon: List, labelKey: 'local.view.list' },
+  { mode: 'compact', icon: AlignJustify, labelKey: 'local.view.compact' },
+  { mode: 'grid', icon: LayoutGrid, labelKey: 'local.view.grid' },
+]
+
+const THUMB_SIZES: ThumbSize[] = ['sm', 'md', 'lg', 'xl']
+
+// Toolbar: search + view mode + thumb size + select; type + status + sort chips.
 export function LocalToolbar({
   search, onSearchChange, canManipulate, isAdmin, selectMode, onEnterSelectMode,
   kind, onKindChange, statusFilter, onStatusChange, sortKey, sortDir, onToggleSort,
+  viewMode, onViewModeChange, thumbSize, onThumbSizeChange,
 }: Props) {
   const { t } = useTranslation()
   return (
     <div className="flex-shrink-0 flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1 min-w-0">
+      <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+        <div className="relative flex-1 min-w-[180px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted pointer-events-none" />
           <input
             type="text"
@@ -48,6 +60,50 @@ export function LocalToolbar({
             </button>
           )}
         </div>
+
+        {/* View mode switcher */}
+        <div className="flex items-center rounded-lg border border-default bg-surface-secondary p-0.5 flex-shrink-0" role="group" aria-label={t('local.view.label')}>
+          {VIEW_MODES.map(({ mode, icon: Icon, labelKey }) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => onViewModeChange(mode)}
+              title={t(labelKey)}
+              aria-label={t(labelKey)}
+              aria-pressed={viewMode === mode}
+              className={`p-1.5 rounded-md transition-colors ${
+                viewMode === mode
+                  ? 'bg-green-500/15 text-green-400'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+            </button>
+          ))}
+        </div>
+
+        {/* Thumbnail size selector (grid mode only) */}
+        {viewMode === 'grid' && (
+          <div className="flex items-center rounded-lg border border-default bg-surface-secondary p-0.5 text-xs flex-shrink-0" role="group" aria-label={t('local.thumbSize.label')}>
+            {THUMB_SIZES.map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => onThumbSizeChange(sz)}
+                title={t(`local.thumbSize.${sz}`)}
+                aria-pressed={thumbSize === sz}
+                className={`px-2 py-1 rounded-md font-medium uppercase transition-colors ${
+                  thumbSize === sz
+                    ? 'bg-green-500/15 text-green-400'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                {t(`local.thumbSize.short.${sz}`)}
+              </button>
+            ))}
+          </div>
+        )}
+
         {(canManipulate || isAdmin) && !selectMode && (
           <button
             onClick={onEnterSelectMode}
@@ -57,14 +113,11 @@ export function LocalToolbar({
           </button>
         )}
       </div>
-      {/* Two labeled groups (Type / Sort). On mobile they stack
-          (flex-col) with a visible label on each — the chips of
-          both groups used to mix on the same wrapping line, without
-          a label, and it was confusing. On desktop they go back to one line. */}
+
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-text-muted sm:hidden mr-0.5">{t('local.typeLabel')}</span>
-          {(['all', 'video', 'audio', 'other'] as KindFilter[]).map((k) => (
+          {(['all', 'video', 'audio', 'image', 'document', 'other'] as KindFilter[]).map((k) => (
             <button
               key={k}
               onClick={() => onKindChange(k)}

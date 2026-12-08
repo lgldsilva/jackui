@@ -484,6 +484,8 @@ func registerLocalRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.GET("/local/walk", gate, lh.LocalWalk(deps.localBrowser, deps.streamSrv))
 	api.POST("/local/move", lh.LocalMoveEntry(deps.localBrowser, deps.downloadsStore, deps.streamSrv, deps.transferTracker))
 	api.POST("/local/rename", lh.LocalRename(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
+	api.POST("/local/mkdir", lh.LocalMkdir(deps.localBrowser, deps.streamSrv))
+	api.PUT("/local/text", lh.LocalWriteText(deps.localBrowser, deps.streamSrv))
 	api.POST("/local/lock", lh.LocalSetFolderLock(deps.localBrowser, deps.streamSrv))
 	api.POST("/local/upload", gate, lh.LocalUpload(deps.localBrowser, int64(deps.cfg.External.MaxUploadMB)<<20))
 	api.GET("/local/play", gate, lh.LocalPlay(deps.localBrowser, deps.libraryStore, subtitlesAutoDep(deps)))

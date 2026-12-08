@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { useQuerySetter } from '../lib/useQueryState'
-import { X } from 'lucide-react'
+import { X, Upload } from 'lucide-react'
 import NavHeader from '../components/NavHeader'
 import { usePersistedState } from '../lib/storage'
 import { useAuth } from '../auth/AuthContext'
@@ -12,7 +12,7 @@ import LocalPromoteModal from '../components/LocalPromoteModal'
 import ReclassifyFolderModal from '../components/ReclassifyFolderModal'
 import MoveFolderModal from '../components/MoveFolderModal'
 import RenameModal from '../components/RenameModal'
-import { isVideo, isAudio } from '../components/local/entryFormat'
+import { isVideo, isAudio, isImage, isDocument } from '../components/local/entryFormat'
 import { useIncrementalReveal } from '../components/player/useIncrementalReveal'
 import {
   LocalEntry,
@@ -21,6 +21,8 @@ import {
   buildLocalHash,
   localList,
   localMounts,
+  localFileURL,
+  localThumbURL,
   adminListUsers,
   setLocalViewAsUser,
 } from '../api/client'
@@ -28,12 +30,13 @@ import { useRevealHidden } from '../lib/reveal'
 import { useTransfers } from '../lib/transfers'
 import FileProgressBar from '../components/FileProgressBar'
 import FilePreviewModal from '../components/FilePreviewModal'
-import { detectViewerKind } from '../components/viewer/viewerKind'
+import { detectViewerKind, isHeicLike } from '../components/viewer/viewerKind'
 import { previewRawURL } from '../api/preview'
 import { matchesEntryStatus, type LocalStatusFilter } from '../lib/localFilter'
 import { errMessage } from '../lib/errMessage'
 import { isHttpStatus, parentLocalPath } from '../lib/localBrowse'
-import { type SortKey, type KindFilter } from '../components/local/localViewTypes'
+import { openInNewTab } from '../lib/cardNav'
+import { type SortKey, type KindFilter, type ViewMode, type ThumbSize } from '../components/local/localViewTypes'
 import { LocalSidebar } from '../components/local/LocalSidebar'
 import { MountSheet } from '../components/local/MountSheet'
 import { LocalActionBar } from '../components/local/LocalActionBar'
@@ -41,11 +44,20 @@ import { StatusBanner } from '../components/StatusBanner'
 import { LoadingState } from '../components/LoadingState'
 import { LocalToolbar } from '../components/local/LocalToolbar'
 import { LocalEntryList } from '../components/local/LocalEntryList'
+import { LocalEntryGrid } from '../components/local/LocalEntryGrid'
+import { LocalContextMenu, type ContextMenuState } from '../components/local/LocalContextMenu'
+import { LocalInspectorPanel } from '../components/local/LocalInspectorPanel'
+import { NewEntryModal, type NewEntryMode } from '../components/local/NewEntryModal'
+import { localEntryHref } from '../components/local/EntryRow'
 import { useHiddenEntries } from '../components/local/useHiddenEntries'
 import { useLocalUpload } from '../components/local/useLocalUpload'
 import { useLocalOps } from '../components/local/useLocalOps'
 import { useLocalSelection } from '../components/local/useLocalSelection'
 import { useLocalPlayback } from '../components/local/useLocalPlayback'
+import { useLocalKeyboardNav } from '../components/local/useLocalKeyboardNav'
+import { useLocalDragDrop } from '../components/local/useLocalDragDrop'
+
+type NavEntry = { mount: string; path: string }
 
 export default function LocalPage() {
   const { t } = useTranslation()
@@ -59,59 +71,101 @@ export default function LocalPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [showDuplicates, setShowDuplicates] = useState(false)
+  const [refreshNonce, setRefreshNonce] = useState(0)
+
   const [kind, setKind] = usePersistedState<KindFilter>('local.kind', 'all')
   const [statusFilter, setStatusFilter] = usePersistedState<LocalStatusFilter>('local.status', 'all')
   const [sortKey, setSortKey] = usePersistedState<SortKey>('local.sortKey', 'name')
   const [sortDir, setSortDir] = usePersistedState<'asc' | 'desc'>('local.sortDir', 'asc')
+  const [viewMode, setViewMode] = usePersistedState<ViewMode>('local.viewMode', 'list')
+  const [thumbSize, setThumbSize] = usePersistedState<ThumbSize>('local.thumbSize', 'md')
+  const [inspectorOpen, setInspectorOpen] = usePersistedState<boolean>('local.inspectorOpen', false)
 
-  // Files queued for the promote modal: 1 (single, via the row action) or many
-  // (batch selection). The modal applies one destination + AI choice to all in
-  // a single call — no more one-modal-per-file walk.
   const [promoteEntries, setPromoteEntries] = useState<LocalEntry[]>([])
   const [reclassifyItem, setReclassifyItem] = useState<LocalEntry | null>(null)
   const [moveItem, setMoveItem] = useState<LocalEntry | null>(null)
   const [renameItem, setRenameItem] = useState<LocalEntry | null>(null)
-  // Universal viewer for non-playable files (NFO/image/PDF/CBZ/zip/EPUB)
   const [previewEntry, setPreviewEntry] = useState<LocalEntry | null>(null)
+  const [previewStartEdit, setPreviewStartEdit] = useState(false)
+  const [newEntryMode, setNewEntryMode] = useState<NewEntryMode>(null)
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null)
+  const [gridCols, setGridCols] = useState(4)
 
-  // Text search by name (filters the visible list) + mount selector (mobile).
   const [search, setSearch] = useState('')
   const [mountSheetOpen, setMountSheetOpen] = useState(false)
-
-  // Hidden curtain (global easter egg): hidden entries drop from the list unless
-  // it's open.
   const [revealHidden] = useRevealHidden()
 
+  // Local navigation history stack for Back / Forward buttons.
+  const [navHistory, setNavHistory] = useState<NavEntry[]>([])
+  const [navIdx, setNavIdx] = useState(-1)
+  const navViaHistoryRef = useRef(false)
+
   const { isGuest, isAdmin } = useAuth()
-  // Admin "view as user": '' = own space. When set, every /api/local/* call
-  // carries ?user= (the backend re-checks the admin role before honoring it).
   const [viewAsUser, setViewAsUser] = useState('')
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
   const activeMountObj = useMemo(() => mounts.find((m) => m.name === activeMount), [mounts, activeMount])
   const canViewAsUser = isAdmin && !!activeMountObj?.userSubpath
   const canManipulate = !isGuest && activeMount.toLowerCase() === 'meus downloads'
+  const canModify = canManipulate || isAdmin
 
-  // useCallback: the handler passed to the breadcrumb / navigation needs a stable
-  // reference so the rows' React.memo keeps working.
   const updateNavigation = useCallback((newMount: string, newPath: string, replace = false) => {
-    // Atomic two-key update (mount + path) via the shared helper, which merges over
-    // the live query so an active ?play= is preserved.
     setQuery({ mount: newMount || null, path: newPath || null }, { replace })
   }, [setQuery])
 
-  // Folders always show (so navigation never gets filtered away); the kind
-  // filter + sort apply within each group, folders kept on top.
+  // Record mount+path transitions in local back/forward stack.
+  useEffect(() => {
+    if (!activeMount) return
+    if (navViaHistoryRef.current) {
+      navViaHistoryRef.current = false
+      return
+    }
+    setNavHistory((prev) => {
+      const cur = prev[navIdx]
+      if (cur && cur.mount === activeMount && cur.path === path) return prev
+      const next = [...prev.slice(0, navIdx + 1), { mount: activeMount, path }].slice(-50)
+      setNavIdx(next.length - 1)
+      return next
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMount, path])
+
+  const canBack = navIdx > 0
+  const canForward = navIdx >= 0 && navIdx < navHistory.length - 1
+
+  const handleBack = useCallback(() => {
+    if (!canBack) return
+    const target = navHistory[navIdx - 1]
+    navViaHistoryRef.current = true
+    setNavIdx(navIdx - 1)
+    updateNavigation(target.mount, target.path)
+  }, [canBack, navHistory, navIdx, updateNavigation])
+
+  const handleForward = useCallback(() => {
+    if (!canForward) return
+    const target = navHistory[navIdx + 1]
+    navViaHistoryRef.current = true
+    setNavIdx(navIdx + 1)
+    updateNavigation(target.mount, target.path)
+  }, [canForward, navHistory, navIdx, updateNavigation])
+
+  const handleGoUp = useCallback(() => {
+    if (!activeMount || !path) return
+    updateNavigation(activeMount, parentLocalPath(path))
+  }, [activeMount, path, updateNavigation])
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
-    // The status filter (downloading/completed) applies to folders AND files — but only
-    // when ≠ 'all', so by default folder navigation stays free.
     const keep = (e: LocalEntry) =>
       (!q || e.name.toLowerCase().includes(q)) && matchesEntryStatus(e, statusFilter)
     const dirs = entries.filter((e) => e.isDir && keep(e))
     let files = entries.filter((e) => !e.isDir && keep(e))
     if (kind === 'video') files = files.filter((e) => isVideo(e.name))
     else if (kind === 'audio') files = files.filter((e) => isAudio(e.name))
-    else if (kind === 'other') files = files.filter((e) => !isVideo(e.name) && !isAudio(e.name))
+    else if (kind === 'image') files = files.filter((e) => isImage(e.name))
+    else if (kind === 'document') files = files.filter((e) => isDocument(e.name))
+    else if (kind === 'other') {
+      files = files.filter((e) => !isVideo(e.name) && !isAudio(e.name) && !isImage(e.name) && !isDocument(e.name))
+    }
 
     const cmp = (a: LocalEntry, b: LocalEntry) => {
       let r = 0
@@ -123,12 +177,9 @@ export default function LocalPage() {
     return [...dirs.sort(cmp), ...files.sort(cmp)]
   }, [entries, kind, statusFilter, sortKey, sortDir, search])
 
-  // Windowing: renders the list in BATCHES and reveals more as you scroll to the end
-  // (sentinel + IntersectionObserver) — same as Search/Favorites. resetKey goes back to the
-  // 1st batch when the folder/mount or the filters/sort/search change.
   const reveal = useIncrementalReveal(
     visible.length,
-    `${activeMount}|${path}|${kind}|${statusFilter}|${sortKey}|${sortDir}|${search}`,
+    `${activeMount}|${path}|${kind}|${statusFilter}|${sortKey}|${sortDir}|${search}|${viewMode}`,
   )
 
   const toggleSort = (key: SortKey) => {
@@ -136,16 +187,10 @@ export default function LocalPage() {
     else { setSortKey(key); setSortDir(key === 'name' ? 'asc' : 'desc') }
   }
 
-  // reqSeq guards against out-of-order responses: when the user navigates
-  // quickly (or the initial mount load is still in flight), two localList calls
-  // race and the slower one could overwrite the newer result — showing stale or
-  // empty content and a flash. Only the latest request is allowed to commit.
   const reqSeq = useRef(0)
 
-  const refresh = useCallback(() => {
+  const refreshListOnly = useCallback(() => {
     if (!activeMount) return
-    // Sync the client module's view-as state BEFORE any local call so list +
-    // subsequent play/thumb/move/delete all hit the selected user's space.
     setLocalViewAsUser(viewAsUser)
     const seq = ++reqSeq.current
     setLoading(true)
@@ -158,9 +203,6 @@ export default function LocalPage() {
       .catch((e: unknown) => {
         if (seq !== reqSeq.current) return
         setEntries([])
-        // Hidden curtain / missing path: deep-link into a blocked folder returns
-        // the same 404 as a deleted one. Climb to the parent (or mount root)
-        // without saying "hidden" — that would confirm the folder exists.
         if (path && isHttpStatus(e, 404)) {
           updateNavigation(activeMount, parentLocalPath(path), true)
           return
@@ -171,6 +213,11 @@ export default function LocalPage() {
         if (seq === reqSeq.current) setLoading(false)
       })
   }, [activeMount, path, viewAsUser, updateNavigation])
+
+  const refresh = useCallback(() => {
+    setRefreshNonce((n) => n + 1)
+    refreshListOnly()
+  }, [refreshListOnly])
 
   const { requestDelete, requestCleanEmptyDirs, handleToggleLock, requestCacheFolder } =
     useLocalOps(activeMount, path, refresh, setError, setNotice)
@@ -183,26 +230,112 @@ export default function LocalPage() {
     clearSelection, toggleSelect, enterSelect, selectAllVisible, setSelected,
     runBatchDelete, runBatchPromote,
   } = useLocalSelection(entries, visible, activeMount, path, refresh, setError, setPromoteEntries)
-  const handleEntryClick = useLocalPlayback(activeMount, path, visible, updateNavigation, setPreviewEntry)
+
+  const openPreview = useCallback((entry: LocalEntry, startEdit = false) => {
+    setPreviewStartEdit(startEdit)
+    setPreviewEntry(entry)
+  }, [])
+
+  const handleEntryClick = useLocalPlayback(activeMount, path, visible, updateNavigation, (v) => {
+    setPreviewStartEdit(false)
+    setPreviewEntry(v)
+  })
 
   const promoteOne = useCallback((entry: LocalEntry) => setPromoteEntries([entry]), [])
+
+  const modalOpen = !!(
+    previewEntry || renameItem || moveItem || reclassifyItem ||
+    promoteEntries.length > 0 || showDuplicates || newEntryMode || batchMoveOpen
+  )
+
+  const { focusedPath, setFocusedPath, focusedEntry, handleModifierClick } = useLocalKeyboardNav({
+    visible,
+    viewMode,
+    gridCols,
+    enabled: !modalOpen && !ctxMenu,
+    canModify,
+    selectMode,
+    selected,
+    setSelectMode,
+    setSelected,
+    onOpen: handleEntryClick,
+    onQuickPreview: (e) => openPreview(e, false),
+    onGoUp: handleGoUp,
+    onRename: setRenameItem,
+    onDelete: requestDelete,
+    onClearSelection: clearSelection,
+    onSelectAll: selectAllVisible,
+  })
+
+  const {
+    osDragActive,
+    dropUploading,
+    handleDragStartEntry,
+    handleMoveEntriesToFolder,
+    handleOsDragOver,
+    handleOsDragLeave,
+    handleOsDrop,
+  } = useLocalDragDrop({
+    activeMount,
+    path,
+    canUpload: canModify,
+    canMove: isAdmin,
+    selected,
+    onRefresh: refresh,
+    onError: setError,
+    onNotice: setNotice,
+    onClearSelection: clearSelection,
+  })
+
+  const openEntryContextMenu = useCallback((ev: React.MouseEvent, entry: LocalEntry) => {
+    ev.preventDefault()
+    ev.stopPropagation()
+    setFocusedPath(entry.path)
+    setCtxMenu({ x: ev.clientX, y: ev.clientY, entry })
+  }, [setFocusedPath])
+
+  const openEmptyContextMenu = useCallback((ev: React.MouseEvent) => {
+    ev.preventDefault()
+    setCtxMenu({ x: ev.clientX, y: ev.clientY, entry: null })
+  }, [])
+
+  const handleGridCardClick = useCallback((ev: React.MouseEvent, entry: LocalEntry) => {
+    if (handleModifierClick(ev, entry)) return
+    if (selectMode) {
+      toggleSelect(entry)
+      return
+    }
+    setFocusedPath(entry.path)
+  }, [handleModifierClick, selectMode, toggleSelect, setFocusedPath])
+
+  const handleDownloadEntry = useCallback((entry: LocalEntry) => {
+    if (!activeMount || entry.isDir) return
+    const a = document.createElement('a')
+    a.href = localFileURL(activeMount, entry.path)
+    a.download = entry.name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  }, [activeMount])
+
+  const handleCopyPath = useCallback((entry: LocalEntry) => {
+    const full = `${activeMount}/${entry.path}`
+    void navigator.clipboard?.writeText(full).then(() => {
+      setNotice(t('local.ctx.pathCopied'))
+    }).catch(() => {})
+  }, [activeMount, t])
+
+  const handleOpenNewTab = useCallback((entry: LocalEntry) => {
+    const href = localEntryHref(entry, activeMount)
+    if (href) openInNewTab(href)
+  }, [activeMount])
 
   useEffect(() => {
     localMounts()
       .then(setMounts)
-      .catch((e: unknown) => {
-        const msg = errMessage(e)
-        setError(msg)
-      })
+      .catch((e: unknown) => setError(errMessage(e)))
   }, [])
 
-  // Auto-selects the first mount whenever NONE is selected — on the initial land
-  // AND when re-clicking "Local" in the nav (which goes to /local without ?mount=, zeroing
-  // activeMount). Must be REACTIVE, not just on load: on mobile the mount
-  // selector lives INSIDE the `{activeMount && ...}` block, so an empty activeMount
-  // hid the mounts entirely ("click Local 2x and the mounts vanish"). Keeping
-  // a mount always selected avoids that dead state. No loop happens: after
-  // selecting, activeMount is no longer empty and the effect becomes a no-op.
   useEffect(() => {
     if (mounts.length > 0 && !activeMount) {
       updateNavigation(mounts[0].name, '', true)
@@ -211,67 +344,108 @@ export default function LocalPage() {
   }, [mounts, activeMount])
 
   useEffect(() => {
-    setNotice('') // stale "N folders removed" shouldn't linger across navigation
+    setNotice('')
+    refreshListOnly()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMount, path])
+
+  useEffect(() => {
     refresh()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeMount, path, viewAsUser, revealHidden])
+  }, [viewAsUser, revealHidden])
 
-  // Async move/promote now run server-side and report to the Transfers dock; when
-  // the last running transfer finishes, re-list so the browser reflects the new
-  // layout (the source is gone, the destination has the file).
   const { transfers } = useTransfers()
   const prevRunningTransfers = useRef(0)
   useEffect(() => {
-    const running = transfers.filter((t) => t.status === 'running').length
+    const running = transfers.filter((tr) => tr.status === 'running').length
     if (prevRunningTransfers.current > 0 && running === 0) refresh()
     prevRunningTransfers.current = running
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transfers])
 
-  // Load the user list once for the admin "view as user" selector.
   useEffect(() => {
     if (!isAdmin) return
     adminListUsers().then(setAdminUsers).catch(() => setAdminUsers([]))
   }, [isAdmin])
 
-  // Reset the view-as override when leaving the page so other views (e.g. the
-  // player opening a local "continue watching" item) aren't silently scoped to
-  // another user.
   useEffect(() => {
     return () => setLocalViewAsUser('')
   }, [])
 
   const handleSelectMount = (name: string) => {
     updateNavigation(name, '')
-    setViewAsUser('') // back to own space when switching mounts
+    setViewAsUser('')
   }
 
   const handleViewAsUser = (username: string) => {
-    setLocalViewAsUser(username) // module state — takes effect on the next call
+    setLocalViewAsUser(username)
     setViewAsUser(username)
-    updateNavigation(activeMount, '') // jump to the root of the selected user's space
+    updateNavigation(activeMount, '')
   }
+
+  const sectionRef = useRef<HTMLElement>(null)
+  const dragHandlersRef = useRef({ handleOsDragOver, handleOsDragLeave, handleOsDrop })
+  dragHandlersRef.current = { handleOsDragOver, handleOsDragLeave, handleOsDrop }
+
+  useEffect(() => {
+    const el = sectionRef.current
+    if (!el) return
+    const onOver = (ev: DragEvent) => dragHandlersRef.current.handleOsDragOver(ev as unknown as React.DragEvent)
+    const onLeave = (ev: DragEvent) => dragHandlersRef.current.handleOsDragLeave(ev as unknown as React.DragEvent)
+    const onDrop = (ev: DragEvent) => { void dragHandlersRef.current.handleOsDrop(ev as unknown as React.DragEvent) }
+    el.addEventListener('dragover', onOver)
+    el.addEventListener('dragleave', onLeave)
+    el.addEventListener('drop', onDrop)
+    return () => {
+      el.removeEventListener('dragover', onOver)
+      el.removeEventListener('dragleave', onLeave)
+      el.removeEventListener('drop', onDrop)
+    }
+  }, [])
+
+  const inspectorEntry = selected.size === 1
+    ? visible.find((e) => selected.has(e.path)) ?? focusedEntry
+    : focusedEntry
 
   return (
     <div className="h-screen bg-surface flex flex-col overflow-hidden">
       <NavHeader />
-      <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 max-w-7xl 2xl:max-w-[min(95vw,1600px)] mx-auto w-full px-4 py-6 flex flex-col md:flex-row gap-4 md:gap-6">
+      <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 max-w-7xl 2xl:max-w-[min(96vw,1760px)] mx-auto w-full px-4 py-5 flex flex-col md:flex-row gap-4 md:gap-5">
         <LocalSidebar
           mounts={mounts}
           activeMount={activeMount}
+          activePath={path}
+          refreshNonce={refreshNonce}
           onSelectMount={handleSelectMount}
+          onNavigatePath={(p) => updateNavigation(activeMount, p)}
+          onDropEntries={isAdmin ? handleMoveEntriesToFolder : undefined}
           canViewAsUser={canViewAsUser}
           viewAsUser={viewAsUser}
           onViewAsUser={handleViewAsUser}
           adminUsers={adminUsers}
         />
 
-        {/* Content */}
-        <section className="flex-1 min-w-0 min-h-0 flex flex-col gap-4">
+        {/* Main browser pane (supports OS file drop to upload) */}
+        <section
+          ref={sectionRef}
+          className="relative flex-1 min-w-0 min-h-0 flex flex-col gap-3"
+        >
+          {osDragActive && (
+            <div className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-green-400 bg-green-500/10 backdrop-blur-[1px] flex flex-col items-center justify-center gap-2 text-green-300">
+              <Upload className="w-8 h-8" />
+              <p className="text-sm font-medium">{t('local.dragDrop.dropToUpload')}</p>
+            </div>
+          )}
+
           {activeMount && (
             <LocalActionBar
               activeMount={activeMount}
               path={path}
+              canBack={canBack}
+              canForward={canForward}
+              onBack={handleBack}
+              onForward={handleForward}
+              onUp={handleGoUp}
               onNavigate={(p) => updateNavigation(activeMount, p)}
               onOpenMountSheet={() => setMountSheetOpen(true)}
               onRefresh={refresh}
@@ -282,24 +456,30 @@ export default function LocalPage() {
               isAdmin={isAdmin}
               fileInputRef={fileInputRef}
               onUploadPick={handleUploadPick}
-              uploadInFlight={!!upload}
+              uploadInFlight={!!upload || !!dropUploading}
+              onNewFolder={() => setNewEntryMode('folder')}
+              onNewFile={() => setNewEntryMode('file')}
+              inspectorOpen={inspectorOpen}
+              onToggleInspector={() => setInspectorOpen((o) => !o)}
               onCleanEmptyDirs={requestCleanEmptyDirs}
               onShowDuplicates={() => setShowDuplicates(true)}
               onReclassify={setReclassifyItem}
             />
           )}
 
-          {/* Upload progress banner (streamed straight to disk on the backend) —
-              same FileProgressBar component used in the global Transfers dock. */}
-          {upload && (
+          {(upload || dropUploading) && (
             <div className="flex-shrink-0 bg-surface-secondary border border-green-500/30 rounded-xl p-3">
-              <FileProgressBar
-                label={upload.name}
-                status="running"
-                bytesDone={upload.loaded}
-                bytesTotal={upload.total}
-                onCancel={() => uploadAbortRef.current?.abort()}
-              />
+              {upload ? (
+                <FileProgressBar
+                  label={upload.name}
+                  status="running"
+                  bytesDone={upload.loaded}
+                  bytesTotal={upload.total}
+                  onCancel={() => uploadAbortRef.current?.abort()}
+                />
+              ) : (
+                <p className="text-xs text-green-400">{t('local.dragDrop.uploading', { name: dropUploading })}</p>
+              )}
             </div>
           )}
 
@@ -327,12 +507,14 @@ export default function LocalPage() {
               sortKey={sortKey}
               sortDir={sortDir}
               onToggleSort={toggleSort}
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              thumbSize={thumbSize}
+              onThumbSizeChange={setThumbSize}
             />
           )}
 
-          {error && (
-            <StatusBanner variant="error">{error}</StatusBanner>
-          )}
+          {error && <StatusBanner variant="error">{error}</StatusBanner>}
 
           {notice && (
             <StatusBanner
@@ -347,22 +529,56 @@ export default function LocalPage() {
           {loading && <LoadingState size="sm" label={t('local.loading')} />}
 
           {!loading && !error && activeMount && visible.length === 0 && (
-            <div className="text-text-muted text-sm">
+            <div
+              role="listbox"
+              tabIndex={-1}
+              aria-label={t('local.emptyFolder')}
+              onContextMenu={openEmptyContextMenu}
+              className="flex-1 flex items-center justify-center text-text-muted text-sm rounded-xl border border-dashed border-default"
+            >
               {entries.length === 0 ? t('local.emptyFolder') : t('local.noFilterMatch')}
             </div>
           )}
 
-          {!loading && visible.length > 0 && (
+          {!loading && visible.length > 0 && viewMode === 'grid' && (
+            <LocalEntryGrid
+              visible={visible}
+              reveal={reveal}
+              activeMount={activeMount}
+              thumbSize={thumbSize}
+              selectMode={selectMode}
+              selected={selected}
+              focusedPath={focusedPath}
+              hiddenSet={hiddenSet}
+              canModify={isAdmin}
+              onGridColsChange={setGridCols}
+              onCardClick={handleGridCardClick}
+              onCardDoubleClick={handleEntryClick}
+              onContextMenu={openEntryContextMenu}
+              onEmptyContextMenu={openEmptyContextMenu}
+              onDragStart={handleDragStartEntry}
+              onDropIntoFolder={handleMoveEntriesToFolder}
+            />
+          )}
+
+          {!loading && visible.length > 0 && viewMode !== 'grid' && (
             <LocalEntryList
               visible={visible}
               reveal={reveal}
               activeMount={activeMount}
+              compact={viewMode === 'compact'}
+              focusedPath={focusedPath}
               selectMode={selectMode}
               selected={selected}
               canManipulate={canManipulate}
               isAdmin={isAdmin}
               hiddenSet={hiddenSet}
               onOpen={handleEntryClick}
+              onModifierClick={handleModifierClick}
+              onContextMenu={openEntryContextMenu}
+              onEmptyContextMenu={openEmptyContextMenu}
+              onDragStart={handleDragStartEntry}
+              onDropIntoFolder={handleMoveEntriesToFolder}
               onEnterSelect={enterSelect}
               onToggleSelect={toggleSelect}
               onRename={setRenameItem}
@@ -375,25 +591,46 @@ export default function LocalPage() {
             />
           )}
 
-          {/* Universal viewer — clicked non-playable local file */}
+          {/* Universal viewer + editor */}
           {previewEntry && activeMount && (() => {
-            // The folder's image siblings become ←/→ navigation in the viewer.
-            const imageSiblings = visible.filter(x => !x.isDir && detectViewerKind(x.name) === 'image')
-            const imageStart = Math.max(0, imageSiblings.findIndex(x => x.path === previewEntry.path))
+            const imageSiblings = visible.filter((x) => !x.isDir && detectViewerKind(x.name) === 'image')
+            const imageStart = Math.max(0, imageSiblings.findIndex((x) => x.path === previewEntry.path))
             return (
               <FilePreviewModal
                 infoHash={buildLocalHash(activeMount, previewEntry.path)}
                 fileIdx={0}
                 filePath={previewEntry.path}
                 fileSize={previewEntry.size}
-                imageItems={imageSiblings.map(x => ({ label: x.path, url: previewRawURL(buildLocalHash(activeMount, x.path), 0) }))}
+                modTime={previewEntry.modTime}
+                canEdit={canModify}
+                initialEdit={previewStartEdit}
+                onSaved={(meta) => {
+                  setPreviewEntry((cur) => (cur ? { ...cur, size: meta.size, modTime: meta.modTime } : cur))
+                  refresh()
+                }}
+                imageItems={imageSiblings.map((x) => ({
+                  label: x.path,
+                  url: isHeicLike(x.name)
+                    ? localThumbURL(activeMount, x.path, 1600)
+                    : previewRawURL(buildLocalHash(activeMount, x.path), 0),
+                }))}
                 imageStart={imageStart}
-                onClose={() => setPreviewEntry(null)}
+                onClose={() => { setPreviewEntry(null); setPreviewStartEdit(false) }}
               />
             )
           })()}
 
-          {/* Promotion modal — single (1) or batch (N) in one flow */}
+          <NewEntryModal
+            mode={newEntryMode}
+            mount={activeMount}
+            parentPath={path}
+            onClose={() => setNewEntryMode(null)}
+            onCreated={(createdFile) => {
+              refresh()
+              if (createdFile) openPreview(createdFile, true)
+            }}
+          />
+
           <LocalPromoteModal
             mount={activeMount}
             entries={promoteEntries}
@@ -401,7 +638,6 @@ export default function LocalPage() {
             onPromoted={() => { refresh(); clearSelection() }}
           />
 
-          {/* Batch AI reclassification modal */}
           <ReclassifyFolderModal
             mount={activeMount}
             entry={reclassifyItem}
@@ -409,7 +645,6 @@ export default function LocalPage() {
             onDone={() => { setReclassifyItem(null); refresh() }}
           />
 
-          {/* Modal de renomear arquivo/pasta in-place */}
           <RenameModal
             mount={activeMount}
             entry={renameItem}
@@ -417,7 +652,6 @@ export default function LocalPage() {
             onRenamed={refresh}
           />
 
-          {/* Modal de Mover entre mounts — individual (moveItem) ou lote (selectedEntries) */}
           <MoveFolderModal
             mount={activeMount}
             entry={moveItem}
@@ -429,7 +663,6 @@ export default function LocalPage() {
             onMoved={refresh}
           />
 
-          {/* Clean content-duplicates modal (current folder, recursive) */}
           {showDuplicates && activeMount && (
             <DuplicatesModal
               mount={activeMount}
@@ -442,9 +675,48 @@ export default function LocalPage() {
             />
           )}
         </section>
+
+        {inspectorOpen && activeMount && (
+          <LocalInspectorPanel
+            mount={activeMount}
+            entry={inspectorEntry}
+            selectedCount={selected.size}
+            canModify={canModify}
+            onClose={() => setInspectorOpen(false)}
+            onOpen={handleEntryClick}
+            onPreview={(e) => openPreview(e, false)}
+            onEdit={(e) => openPreview(e, true)}
+            onRename={setRenameItem}
+            onDelete={requestDelete}
+          />
+        )}
       </main>
 
-      {/* Batch action bar (selection mode) */}
+      <LocalContextMenu
+        state={ctxMenu}
+        canModify={canModify}
+        isAdmin={isAdmin}
+        hiddenSet={hiddenSet}
+        onClose={() => setCtxMenu(null)}
+        onOpen={handleEntryClick}
+        onOpenNewTab={handleOpenNewTab}
+        onPreview={(e) => openPreview(e, false)}
+        onEdit={(e) => openPreview(e, true)}
+        onDownload={handleDownloadEntry}
+        onCopyPath={handleCopyPath}
+        onRename={setRenameItem}
+        onMove={setMoveItem}
+        onPromote={promoteOne}
+        onReclassify={setReclassifyItem}
+        onLock={handleToggleLock}
+        onToggleHidden={handleToggleHidden}
+        onDelete={requestDelete}
+        onNewFolder={() => setNewEntryMode('folder')}
+        onNewFile={() => setNewEntryMode('file')}
+        onRefresh={refresh}
+        onSelectAll={() => { setSelectMode(true); selectAllVisible() }}
+      />
+
       {selectMode && (
         <BatchActionBar
           count={selected.size}
@@ -452,7 +724,7 @@ export default function LocalPage() {
           allSelected={visible.length > 0 && selected.size === visible.length}
           onSelectAll={selected.size === visible.length ? () => setSelected(new Set()) : selectAllVisible}
           canMove={isAdmin}
-          canPromote={canManipulate || isAdmin}
+          canPromote={canModify}
           onDelete={runBatchDelete}
           onMove={() => setBatchMoveOpen(true)}
           onPromote={runBatchPromote}

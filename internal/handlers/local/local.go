@@ -229,6 +229,10 @@ var localMediaContentType = map[string]string{
 	".wma": "audio/x-ms-wma",
 	".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
 	".mov": "video/quicktime", ".ogv": "video/ogg",
+	".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+	".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
+	".bmp": "image/bmp", ".ico": "image/x-icon", ".tif": "image/tiff",
+	".tiff": "image/tiff", ".heic": "image/heic", ".heif": "image/heif",
 }
 
 // SetLocalFileSecurityHeaders applies the stored-XSS guard for files served
@@ -340,12 +344,21 @@ func LocalWalk(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 }
 
 // LocalUpload handles POST /api/local/upload?mount=NAME&path=REL
-// allowedUploadExts restricts local uploads to media + subtitle types. Serving
-// (LocalFile) already forces download of non-media to block stored XSS;
-// this is defense in depth at the entrance (rejects .html/.js/.svg etc.).
+// allowedUploadExts restricts local uploads to media, image, subtitle and safe
+// document/archive types. Serving (LocalFile) already forces download of active
+// web formats to block stored XSS; keeping .html/.js/.svg out of this allowlist
+// is defense in depth at the entrance.
 var allowedUploadExts = map[string]bool{
 	".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".mov": true,
 	".webm": true, ".ts": true, ".m2ts": true, ".mpg": true, ".mpeg": true,
 	".wmv": true, ".flv": true, ".ogv": true, ".3gp": true,
+	".mp3": true, ".m4a": true, ".aac": true, ".flac": true, ".ogg": true,
+	".wav": true, ".opus": true,
 	".srt": true, ".vtt": true, ".ass": true, ".ssa": true, ".sub": true,
+	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
+	".bmp": true, ".avif": true, ".heic": true, ".heif": true, ".tif": true, ".tiff": true,
+	".pdf": true, ".txt": true, ".md": true, ".markdown": true, ".nfo": true,
+	".csv": true, ".tsv": true, ".json": true, ".yaml": true, ".yml": true,
+	".toml": true, ".ini": true, ".mmd": true, ".mermaid": true,
+	".epub": true, ".cbz": true, ".cbr": true, ".zip": true,
 }

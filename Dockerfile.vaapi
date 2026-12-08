@@ -52,9 +52,8 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 # intel-media-va-driver-non-free covers modern Intel iHD (Gen8+)
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-      ffmpeg ca-certificates tzdata vainfo \
-      mesa-va-drivers \
-      intel-media-va-driver-non-free && \
+      ca-certificates ffmpeg intel-media-va-driver-non-free \
+      libheif-examples mesa-va-drivers tzdata vainfo && \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
     groupadd -g 1000 jackui && \
     useradd -u 1000 -g jackui -d /app -s /bin/bash -m jackui

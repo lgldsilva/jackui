@@ -2,8 +2,7 @@ package local
 
 import (
 	"context"
-	// #nosec G505 -- sha1 import is for content hashing (dedup/oshash), not security crypto
-	"crypto/sha1"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"os"
@@ -20,10 +19,84 @@ import (
 )
 
 // localVideoExts mirrors the frontend's video detection — only these get a
-// frame preview (ffmpeg on a non-video would just fail/waste work).
+// frame preview via ffmpeg seek.
 var localVideoExts = map[string]bool{
 	".mp4": true, ".m4v": true, ".mkv": true, ".avi": true, ".mov": true, ".wmv": true,
 	".webm": true, ".flv": true, ".mpeg": true, ".mpg": true, ".ts": true, ".m2ts": true,
+}
+
+// localHeicExts are Apple HEIF/HEIC still images that Chrome/Firefox cannot
+// decode natively — converted server-side via heif-convert (with ffmpeg fallback).
+var localHeicExts = map[string]bool{
+	".heic": true, ".heif": true,
+}
+
+// localImageExts are standard raster images served as resized JPEG thumbnails.
+var localImageExts = map[string]bool{
+	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
+	".bmp": true, ".avif": true, ".tif": true, ".tiff": true, ".jxl": true,
+}
+
+type thumbMediaKind int
+
+const (
+	thumbKindUnsupported thumbMediaKind = iota
+	thumbKindVideo
+	thumbKindHeic
+	thumbKindImage
+)
+
+func classifyThumbKind(path string) thumbMediaKind {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch {
+	case localVideoExts[ext]:
+		return thumbKindVideo
+	case localHeicExts[ext]:
+		return thumbKindHeic
+	case localImageExts[ext]:
+		return thumbKindImage
+	default:
+		return thumbKindUnsupported
+	}
+}
+
+// heifConvertPaths lists fixed system locations for libheif's heif-convert so
+// we never resolve the binary from an untrusted PATH. Overridable in tests.
+var heifConvertPaths = []string{
+	"/usr/bin/heif-convert",
+	"/usr/local/bin/heif-convert",
+}
+
+func resolveHeifConvert() string {
+	for _, p := range heifConvertPaths {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// parseThumbWidth clamps ?w= to a small fixed set of cache buckets so arbitrary
+// query values cannot blow up the disk cache.
+func parseThumbWidth(c *gin.Context) int {
+	raw := c.Query("w")
+	if raw == "" {
+		return 320
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return 320
+	}
+	switch {
+	case v <= 160:
+		return 160
+	case v <= 320:
+		return 320
+	case v <= 640:
+		return 640
+	default:
+		return 1600
+	}
 }
 
 func LocalThumb(b *lb.Browser) gin.HandlerFunc {
@@ -40,7 +113,8 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 	if !CheckMountAccess(b, c, mount) {
 		return
 	}
-	if !localVideoExts[strings.ToLower(filepath.Ext(path))] {
+	kind := classifyThumbKind(path)
+	if kind == thumbKindUnsupported {
 		c.Status(http.StatusNoContent)
 		return
 	}
@@ -53,9 +127,13 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	at := parseAt(c)
+	at := 0
+	if kind == thumbKindVideo {
+		at = parseAt(c)
+	}
+	width := parseThumbWidth(c)
 	cacheDir := localThumbCacheDir
-	cachePath := thumbCachePath(cacheDir, abs, at)
+	cachePath := thumbCachePath(cacheDir, abs, at, width)
 	if serveCachedThumb(c, cachePath) {
 		return
 	}
@@ -66,7 +144,7 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	out := captureThumb(c, abs, at, cacheDir, cachePath)
+	out := captureThumb(c, kind, abs, at, width, cacheDir, cachePath)
 	if len(out) == 0 {
 		c.Status(http.StatusNoContent)
 		return
@@ -124,10 +202,14 @@ func SetLocalThumbCacheDir(dir string) {
 	}
 }
 
-func thumbCachePath(cacheDir, abs string, at int) string {
+func thumbCachePath(cacheDir, abs string, at, width int) string {
 	stat, _ := os.Stat(abs)
-	// #nosec G401 -- sha1/md5 for content hashing (dedup/oshash), not a security-cryptographic use
-	key := fmt.Sprintf("%x", sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d", abs, stat.ModTime().UnixNano(), at))))
+	var mtime int64
+	if stat != nil {
+		mtime = stat.ModTime().UnixNano()
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, mtime, at, width)))
+	key := fmt.Sprintf("%x", sum[:16])
 	return filepath.Join(cacheDir, key+".jpg")
 }
 
@@ -156,38 +238,25 @@ func serveCachedThumb(c *gin.Context, cachePath string) bool {
 	return true
 }
 
-func captureThumb(c *gin.Context, abs string, at int, cacheDir, cachePath string) []byte {
+func captureThumb(c *gin.Context, kind thumbMediaKind, abs string, at, width int, cacheDir, cachePath string) []byte {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), localThumbTimeout)
 	defer cancel()
-	// Limit concurrent ffmpeg jobs; if the client navigates away before a slot
-	// frees up, bail cheaply rather than piling on more heavy 4K decodes.
+	// Limit concurrent ffmpeg/heif jobs; if the client navigates away before a
+	// slot frees up, bail cheaply rather than piling on heavy decodes.
 	select {
 	case localThumbSem <- struct{}{}:
 		defer func() { <-localThumbSem }()
 	case <-ctx.Done():
 		return nil
 	}
-	seeks := []int{at}
-	if at != 1 {
-		seeks = append(seeks, 1)
-	}
 	var out []byte
-	for _, s := range seeks {
-		// binary fixed/from config; user values are operands of -i or integers; exec without shell
-		cmd := exec.CommandContext(ctx, ffBinary,
-			ffHideBanner, ffLogLevel, "error",
-			"-ss", strconv.Itoa(s),
-			"-i", abs,
-			"-frames:v", "1",
-			"-vf", "scale=320:-2",
-			"-q:v", "5",
-			"-f", "mjpeg",
-			"-y", pipe1,
-		)
-		if data, cerr := cmd.Output(); cerr == nil && len(data) > 0 {
-			out = data
-			break
-		}
+	switch kind {
+	case thumbKindVideo:
+		out = captureVideoFrame(ctx, abs, at, width)
+	case thumbKindHeic:
+		out = captureHeicThumb(ctx, abs, width)
+	case thumbKindImage:
+		out = captureImageThumb(ctx, abs, width)
 	}
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
 	if os.MkdirAll(cacheDir, 0o755) != nil {
@@ -200,11 +269,97 @@ func captureThumb(c *gin.Context, abs string, at int, cacheDir, cachePath string
 		return out
 	}
 	// Persist the FAILURE so repeated listings don't re-run a ~12s decode for a
-	// frame ffmpeg can't produce — but only on a real ffmpeg error/timeout, not
+	// frame ffmpeg can't produce — but only on a real decode error/timeout, not
 	// when the client cancelled (navigated away) before we finished.
 	if ctx.Err() != context.Canceled {
 		// media/cache file; 0644 intentional for readability
 		_ = os.WriteFile(negativeMarkerPath(cachePath), nil, 0o644)
 	}
 	return out
+}
+
+func captureVideoFrame(ctx context.Context, abs string, at, width int) []byte {
+	seeks := []int{at}
+	if at != 1 {
+		seeks = append(seeks, 1)
+	}
+	scale := fmt.Sprintf("scale=%d:-2", width)
+	for _, s := range seeks {
+		// binary fixed/from config; user values are operands of -i or integers; exec without shell
+		cmd := exec.CommandContext(ctx, ffBinary,
+			ffHideBanner, ffLogLevel, "error",
+			"-ss", strconv.Itoa(s),
+			"-i", abs,
+			"-frames:v", "1",
+			"-vf", scale,
+			"-q:v", "5",
+			"-f", "mjpeg",
+			"-y", pipe1,
+		)
+		if data, cerr := cmd.Output(); cerr == nil && len(data) > 0 {
+			return data
+		}
+	}
+	return nil
+}
+
+func captureImageThumb(ctx context.Context, abs string, width int) []byte {
+	scale := fmt.Sprintf("scale='min(%d,iw)':-2", width)
+	cmd := exec.CommandContext(ctx, ffBinary,
+		ffHideBanner, ffLogLevel, "error",
+		"-i", abs,
+		"-frames:v", "1",
+		"-vf", scale,
+		"-q:v", "4",
+		"-f", "mjpeg",
+		"-y", pipe1,
+	)
+	if data, err := cmd.Output(); err == nil && len(data) > 0 {
+		return data
+	}
+	return nil
+}
+
+// captureHeicThumb prefers libheif's heif-convert (reliable for tiled iPhone
+// HEIC grids and older FFmpeg builds like Ubuntu 22.04 / Debian bookworm) and
+// falls back to ffmpeg (which natively decodes HEIC on FFmpeg 7+).
+func captureHeicThumb(ctx context.Context, abs string, width int) []byte {
+	if bin := resolveHeifConvert(); bin != "" {
+		if data := convertHeicWithLibheif(ctx, bin, abs, width); len(data) > 0 {
+			return data
+		}
+	}
+	return captureImageThumb(ctx, abs, width)
+}
+
+func convertHeicWithLibheif(ctx context.Context, bin, abs string, width int) []byte {
+	tmpDir, err := os.MkdirTemp("", "jackui-heic-*")
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	outJpg := filepath.Join(tmpDir, "out.jpg")
+	cmd := exec.CommandContext(ctx, bin, "-q", "88", abs, outJpg)
+	if err := cmd.Run(); err != nil {
+		return nil
+	}
+	// Multi-image HEICs (bursts/Live Photos/depth) write out-1.jpg, out-2.jpg...
+	if _, err := os.Stat(outJpg); err != nil {
+		matches, _ := filepath.Glob(filepath.Join(tmpDir, "out*.jpg"))
+		if len(matches) == 0 {
+			return nil
+		}
+		outJpg = matches[0]
+	}
+	// If the caller wants a smaller thumbnail, scale the converted JPEG with ffmpeg.
+	if width < 1600 {
+		if scaled := captureImageThumb(ctx, outJpg, width); len(scaled) > 0 {
+			return scaled
+		}
+	}
+	data, err := os.ReadFile(outJpg)
+	if err != nil {
+		return nil
+	}
+	return data
 }

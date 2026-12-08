@@ -26,11 +26,17 @@ import { formatCount } from './entryFormat'
 export type EntryRowProps = {
   readonly entry: LocalEntry
   readonly mount: string
+  readonly compact?: boolean
+  readonly focused?: boolean
   readonly selectMode: boolean
   readonly selected: boolean
   readonly canManipulate: boolean
   readonly isAdmin: boolean
   readonly onOpen: (e: LocalEntry) => void
+  readonly onModifierClick?: (ev: React.MouseEvent, e: LocalEntry) => boolean
+  readonly onContextMenu?: (ev: React.MouseEvent, e: LocalEntry) => void
+  readonly onDragStart?: (ev: React.DragEvent, e: LocalEntry) => void
+  readonly onDropIntoFolder?: (paths: string[], destDir: string) => void
   readonly onEnterSelect: (e: LocalEntry) => void
   readonly onToggleSelect: (e: LocalEntry) => void
   readonly onRename: (e: LocalEntry) => void
@@ -132,63 +138,97 @@ function EntryActions({ entry: e, isAdmin, canAct, hidden, onRename, onPromote, 
   )
 }
 
+import { DRAG_MIME } from './useLocalDragDrop'
+
 // "Full screen" deep-link for a row: folder → that folder's browser; playable
 // file → the player via ?play=local-hash. Viewables have no route → ''.
-function localEntryHref(e: LocalEntry, mount: string): string {
+export function localEntryHref(e: LocalEntry, mount: string): string {
   if (e.isDir) return `/local?mount=${encodeURIComponent(mount)}&path=${encodeURIComponent(e.path)}`
   if (e.isPlayable) return playHref(buildLocalHash(mount, e.path))
   return ''
 }
 
-// Row click/context handlers. With href: middle/ctrl/cmd-click and plain
-// right-click open a new tab (normal click runs onActivate); the
-// onContextMenu ignores ctrl/cmd so macOS doesn't open TWO tabs (there, Ctrl+Click
-// fires contextmenu AND click, and ctrl already lands in newTabProps.onClick). Without href
-// (viewable/selection): normal click only.
-function localRowNavProps(href: string, onActivate: () => void) {
-  if (!href) return { onClick: onActivate }
-  return {
-    ...newTabProps(href, onActivate),
-    onContextMenu: (ev: React.MouseEvent) => {
-      if (ev.ctrlKey || ev.metaKey) return
-      ev.preventDefault()
-      openInNewTab(href)
-    },
+function extractDropPaths(ev: React.DragEvent): string[] {
+  const raw = ev.dataTransfer.getData(DRAG_MIME)
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as string[]) : []
+  } catch {
+    return []
   }
 }
 
-// One list row. Extracted so useLongPress can be used per item (hooks can't
-// be called inside a .map). Long-press enters selection mode.
-// React.memo avoids re-rendering every row when only unrelated page state changes
-// (upload in progress, notice, selection of ANOTHER row) — the parent's handlers
-// are stable (useCallback), so the default shallow comparison suffices.
+function rowHighlightClass(dragOver: boolean, selected: boolean, focused: boolean): string {
+  if (dragOver) return 'bg-green-500/20 ring-1 ring-inset ring-green-400'
+  if (selected) return 'bg-green-500/10'
+  if (focused) return 'bg-surface-tertiary/40 ring-1 ring-inset ring-green-400/50'
+  return 'hover:bg-surface-tertiary/20'
+}
+
 function EntryRowInner(props: EntryRowProps) {
   const { t } = useTranslation()
-  const { entry: e, mount, selectMode, selected, canManipulate, isAdmin } = props
-  // Viewable = non-playable but with a universal viewer (NFO/image/PDF/
-  // comics/zip/EPUB). The row stops being "dead": clicking opens the preview.
+  const { entry: e, mount, compact = false, focused = false, selectMode, selected, canManipulate, isAdmin } = props
+  const [dragOver, setDragOver] = useState(false)
   const viewable = !e.isDir && !e.isPlayable && isViewable(e.name)
   const clickable = e.isDir || e.isPlayable || viewable
   const canAct = canManipulate || isAdmin
-  // contextMenu:false: right-click here opens a new tab (handled below), so the
-  // hook must NOT map onContextMenu to "enter select mode" — otherwise the
-  // {...pressHandlers} spread would shadow the new-tab handler. Touch long-press
-  // (onTouchStart) still enters select; desktop has the toolbar "Select".
   const lp = useLongPress(() => props.onEnterSelect(e), { enabled: !selectMode && canAct, contextMenu: false })
   const pressHandlers = selectMode || !canAct ? {} : lp
 
-  // Selection mode doesn't navigate; otherwise derive the deep-link + handlers (see helpers).
   const newTabHref = selectMode ? '' : localEntryHref(e, mount)
   const onActivate = () => (selectMode ? props.onToggleSelect(e) : props.onOpen(e))
-  const navProps = localRowNavProps(newTabHref, onActivate)
+  const navBase = newTabHref ? newTabProps(newTabHref, onActivate) : { onClick: onActivate }
+
+  const handleClick = (ev: React.MouseEvent<HTMLButtonElement>) => {
+    if (props.onModifierClick?.(ev, e)) return
+    navBase.onClick(ev)
+  }
+
+  const handleContextMenu = (ev: React.MouseEvent) => {
+    if (props.onContextMenu) {
+      props.onContextMenu(ev, e)
+      return
+    }
+    if (newTabHref && !ev.ctrlKey && !ev.metaKey) {
+      ev.preventDefault()
+      openInNewTab(newTabHref)
+    }
+  }
+
+  const canAcceptDrop = e.isDir && isAdmin && !!props.onDropIntoFolder
 
   return (
-    <li className={`flex items-center justify-between group ${selected ? 'bg-green-500/10' : 'hover:bg-surface-tertiary/20'}`}>
+    <li
+      role="option"
+      aria-selected={selected || focused}
+      draggable={isAdmin && !!props.onDragStart}
+      onDragStart={(ev) => props.onDragStart?.(ev, e)}
+      onDragOver={(ev) => {
+        if (!canAcceptDrop || !ev.dataTransfer.types.includes(DRAG_MIME)) return
+        ev.preventDefault()
+        ev.dataTransfer.dropEffect = 'move'
+        if (!dragOver) setDragOver(true)
+      }}
+      onDragLeave={() => { if (dragOver) setDragOver(false) }}
+      onDrop={(ev) => {
+        setDragOver(false)
+        if (!canAcceptDrop) return
+        const paths = extractDropPaths(ev)
+        if (paths.length === 0) return
+        ev.preventDefault()
+        ev.stopPropagation()
+        props.onDropIntoFolder?.(paths, e.path)
+      }}
+      onContextMenu={handleContextMenu}
+      className={`flex items-center justify-between group transition-colors ${rowHighlightClass(dragOver, selected, focused)}`}
+    >
       <button
-        {...navProps}
+        onClick={handleClick}
+        onAuxClick={'onAuxClick' in navBase ? navBase.onAuxClick : undefined}
         disabled={!selectMode && !clickable}
         {...pressHandlers}
-        className={`flex-1 min-w-0 flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${
+        className={`flex-1 min-w-0 flex items-center gap-3 px-4 ${compact ? 'py-1.5 text-xs' : 'py-2.5'} text-left transition-colors ${
           selectMode || clickable ? 'cursor-pointer' : 'cursor-default opacity-70'
         }`}
       >
@@ -199,9 +239,9 @@ function EntryRowInner(props: EntryRowProps) {
             {selected && <Check className="w-3.5 h-3.5 text-white" />}
           </span>
         )}
-        <EntryIcon entry={e} mount={mount} />
+        <EntryIcon entry={e} mount={mount} compact={compact} />
         <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-          <span className="text-text-primary font-medium line-clamp-2 [overflow-wrap:anywhere] flex items-center gap-1.5">
+          <span className={`text-text-primary font-medium ${compact ? 'truncate' : 'line-clamp-2 [overflow-wrap:anywhere]'} flex items-center gap-1.5`}>
             {props.hidden && <EyeOff className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" aria-label={t('local.row.hiddenAria')} />}
             {e.locked && <Lock className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" aria-label={t('local.row.keptAria')} />}
             {viewable && <Eye className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" aria-label={t('local.row.viewableAria')} />}

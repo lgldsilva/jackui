@@ -2,24 +2,41 @@ import { useTranslation, Trans } from 'react-i18next'
 import { HardDrive } from 'lucide-react'
 import { LocalMount, AdminUser } from '../../api/client'
 import { MountBadge, MountSpaceLabel } from './MountBadge'
+import { LocalFolderTree } from './LocalFolderTree'
 
 type Props = {
   readonly mounts: LocalMount[]
   readonly activeMount: string
+  readonly activePath: string
+  readonly refreshNonce: number
   readonly onSelectMount: (name: string) => void
+  readonly onNavigatePath: (path: string) => void
+  readonly onDropEntries?: (paths: string[], destDir: string) => void
   readonly canViewAsUser: boolean
   readonly viewAsUser: string
   readonly onViewAsUser: (username: string) => void
   readonly adminUsers: AdminUser[]
 }
 
-// Sidebar — desktop is a fixed left column. On mobile it disappears entirely
-// (hidden) and gives way to a mount dropdown on the breadcrumb bar, which
-// doesn't steal height nor force horizontal chip scrolling.
-export function LocalSidebar({ mounts, activeMount, onSelectMount, canViewAsUser, viewAsUser, onViewAsUser, adminUsers }: Props) {
+// Sidebar — desktop is a fixed left column with mounts + lazy-loaded OS-style
+// folder tree for the active mount. On mobile it disappears and gives way to
+// MountSheet on the breadcrumb bar.
+export function LocalSidebar({
+  mounts,
+  activeMount,
+  activePath,
+  refreshNonce,
+  onSelectMount,
+  onNavigatePath,
+  onDropEntries,
+  canViewAsUser,
+  viewAsUser,
+  onViewAsUser,
+  adminUsers,
+}: Props) {
   const { t } = useTranslation()
   return (
-    <aside className="hidden md:block md:w-56 flex-shrink-0 md:overflow-y-auto">
+    <aside className="hidden md:block md:w-60 flex-shrink-0 md:overflow-y-auto pr-1">
       <h2 className="text-xs uppercase tracking-wider text-text-muted mb-2 md:mb-3">
         {t('local.mounts')}
       </h2>
@@ -53,6 +70,16 @@ export function LocalSidebar({ mounts, activeMount, onSelectMount, canViewAsUser
             )
           })}
         </ul>
+      )}
+
+      {activeMount && (
+        <LocalFolderTree
+          mount={activeMount}
+          activePath={activePath}
+          refreshNonce={refreshNonce}
+          onNavigate={onNavigatePath}
+          onDropEntries={onDropEntries}
+        />
       )}
 
       {canViewAsUser && (
