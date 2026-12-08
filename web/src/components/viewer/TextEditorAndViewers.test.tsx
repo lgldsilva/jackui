@@ -72,6 +72,32 @@ describe('TextViewer', () => {
     render(<TextViewer url="/api/local/file?mount=M&path=a.txt" filePath="a.txt" fileSize={11} kind="text" />)
     await waitFor(() => expect(screen.getByText(/line1/)).toBeInTheDocument())
     fireEvent.click(screen.getByText('viewer.wrap'))
+    fireEvent.click(screen.getByText('viewer.copy'))
+  })
+
+  it('routes csv, json, html, mermaid, and code kinds cleanly', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const u = String(input)
+      if (u.endsWith('.csv')) return Promise.resolve(new Response('A,B\n1,2', { status: 200 }))
+      if (u.endsWith('.json')) return Promise.resolve(new Response('{"k":1}', { status: 200 }))
+      if (u.endsWith('.html')) return Promise.resolve(new Response('<p>hi</p>', { status: 200 }))
+      if (u.endsWith('.mmd')) return Promise.resolve(new Response('flowchart LR\nA-->B', { status: 200 }))
+      return Promise.resolve(new Response('const x = 1', { status: 200 }))
+    })
+    const { rerender } = render(<TextViewer url="/f.csv" filePath="f.csv" fileSize={7} kind="csv" />)
+    await waitFor(() => expect(screen.getByText('1')).toBeInTheDocument())
+
+    rerender(<TextViewer url="/f.json" filePath="f.json" fileSize={7} kind="json" />)
+    await waitFor(() => expect(screen.getByText(/"k"/)).toBeInTheDocument())
+
+    rerender(<TextViewer url="/f.html" filePath="f.html" fileSize={9} kind="html" />)
+    await waitFor(() => expect(screen.getByText('viewer.sandboxed_html')).toBeInTheDocument())
+
+    rerender(<TextViewer url="/f.mmd" filePath="f.mmd" fileSize={18} kind="mermaid" />)
+    await waitFor(() => expect(screen.getByText('mermaid')).toBeInTheDocument())
+
+    rerender(<TextViewer url="/f.ts" filePath="f.ts" fileSize={11} kind="code" />)
+    await waitFor(() => expect(screen.getByText(/viewer\.line_count/)).toBeInTheDocument())
   })
 })
 

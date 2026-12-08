@@ -47,12 +47,16 @@ describe('JsonViewer', () => {
 })
 
 describe('MarkdownViewer', () => {
-  it('renders GFM headings/lists and neutralizes raw script tags', () => {
-    const md = '# Title\n\n- item 1\n\n<script>window.__xss=1</script>'
+  it('renders GFM headings/lists, code blocks, links, toggles raw, and neutralizes raw script tags', () => {
+    const md = '# Title\n\n- item 1\n\n[link](https://example.com)\n\n`inline`\n\n```ts\nconst a = 1\n```\n\n<script>window.__xss=1</script>'
     const { container } = render(<MarkdownViewer content={md} />)
     expect(screen.getByRole('heading', { level: 1, name: 'Title' })).toBeInTheDocument()
     expect(screen.getByText('item 1')).toBeInTheDocument()
+    expect(screen.getByText('inline')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'link' })).toHaveAttribute('target', '_blank')
     expect(container.querySelector('script')).toBeNull()
+    fireEvent.click(screen.getByText('viewer.raw'))
+    expect(screen.getByText(/# Title/)).toBeInTheDocument()
   })
 })
 

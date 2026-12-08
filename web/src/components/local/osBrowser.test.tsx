@@ -1,7 +1,9 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { LocalEntryGrid } from './LocalEntryGrid'
 import { LocalContextMenu } from './LocalContextMenu'
+import { LocalEntryList } from './LocalEntryList'
+import { DRAG_MIME } from './useLocalDragDrop'
 import { fileExtensionLabel, isDocument, isHeicLike, isImage } from './entryFormat'
 import type { LocalEntry } from '../../api/client'
 
@@ -9,11 +11,16 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }))
 
+afterEach(cleanup)
+
 const sampleEntries: LocalEntry[] = [
-  { name: 'Photos', path: 'Photos', isDir: true, size: 0, modTime: '2026-01-01T00:00:00Z', isPlayable: false, childCount: 4 },
+  { name: 'Photos', path: 'Photos', isDir: true, size: 0, modTime: '2026-01-01T00:00:00Z', isPlayable: false, childCount: 4, locked: true },
   { name: 'IMG_001.HEIC', path: 'IMG_001.HEIC', isDir: false, size: 2048, modTime: '2026-01-01T00:00:00Z', isPlayable: false },
-  { name: 'clip.mp4', path: 'clip.mp4', isDir: false, size: 99999, modTime: '2026-01-01T00:00:00Z', isPlayable: true },
+  { name: 'clip.mp4', path: 'clip.mp4', isDir: false, size: 99999, modTime: '2026-01-01T00:00:00Z', isPlayable: true, incomplete: true },
   { name: 'notes.md', path: 'notes.md', isDir: false, size: 512, modTime: '2026-01-01T00:00:00Z', isPlayable: false },
+  { name: 'song.mp3', path: 'song.mp3', isDir: false, size: 3000, modTime: '2026-01-01T00:00:00Z', isPlayable: true },
+  { name: 'pack.zip', path: 'pack.zip', isDir: false, size: 4000, modTime: '2026-01-01T00:00:00Z', isPlayable: false },
+  { name: 'raw.bin', path: 'raw.bin', isDir: false, size: 100, modTime: '2026-01-01T00:00:00Z', isPlayable: false },
 ]
 
 describe('entryFormat helpers', () => {
@@ -56,6 +63,62 @@ describe('LocalEntryGrid', () => {
     const imgs = Array.from(container.querySelectorAll('img')).map((i) => i.getAttribute('src') ?? '')
     expect(imgs.some((src) => src.includes('IMG_001.HEIC') && src.includes('w=640'))).toBe(true)
     expect(imgs.some((src) => src.includes('clip.mp4') && src.includes('w=640'))).toBe(true)
+
+    // Test drop into folder card & Enter activation
+    const options = screen.getAllByRole('option')
+    fireEvent.keyDown(options[0], { key: 'Enter' })
+    fireEvent.dragOver(options[0], { dataTransfer: { types: [DRAG_MIME], dropEffect: '' } })
+    fireEvent.drop(options[0], {
+      dataTransfer: {
+        types: [DRAG_MIME],
+        getData: (m: string) => (m === DRAG_MIME ? JSON.stringify(['clip.mp4']) : ''),
+      },
+    })
+  })
+
+  it('renders LocalEntryList in compact mode with drag-drop and context menu', () => {
+    const onDropIntoFolder = vi.fn()
+    const onContextMenu = vi.fn()
+    render(
+      <LocalEntryList
+        visible={sampleEntries}
+        reveal={{ visible: 50, hasMore: false, remaining: 0, showMore: vi.fn(), sentinelRef: { current: null } }}
+        activeMount="Media"
+        compact={true}
+        focusedPath="notes.md"
+        selectMode={false}
+        selected={new Set(['clip.mp4'])}
+        canManipulate={true}
+        isAdmin={true}
+        hiddenSet={new Set(['raw.bin'])}
+        onOpen={vi.fn()}
+        onModifierClick={vi.fn(() => false)}
+        onContextMenu={onContextMenu}
+        onEmptyContextMenu={vi.fn()}
+        onDragStart={vi.fn()}
+        onDropIntoFolder={onDropIntoFolder}
+        onEnterSelect={vi.fn()}
+        onToggleSelect={vi.fn()}
+        onRename={vi.fn()}
+        onPromote={vi.fn()}
+        onReclassify={vi.fn()}
+        onMove={vi.fn()}
+        onLock={vi.fn()}
+        onDelete={vi.fn()}
+        onToggleHidden={vi.fn()}
+      />,
+    )
+    const options = screen.getAllByRole('option')
+    fireEvent.contextMenu(options[1])
+    expect(onContextMenu).toHaveBeenCalled()
+    fireEvent.dragOver(options[0], { dataTransfer: { types: [DRAG_MIME], dropEffect: '' } })
+    fireEvent.drop(options[0], {
+      dataTransfer: {
+        types: [DRAG_MIME],
+        getData: (m: string) => (m === DRAG_MIME ? JSON.stringify(['notes.md']) : ''),
+      },
+    })
+    expect(onDropIntoFolder).toHaveBeenCalledWith(['notes.md'], 'Photos')
   })
 })
 

@@ -40,7 +40,7 @@ export function LocalFolderTree({ mount, activePath, refreshNonce, onNavigate, o
     localList(mount, dirPath)
       .then((list) => {
         if (genRef.current !== expectedGen) return
-        const dirs = list.filter((e) => e.isDir)
+        const dirs = list.filter((e) => e.isDir && e.path !== dirPath)
         setChildrenByPath((prev) => ({ ...prev, [dirPath]: dirs }))
       })
       .catch(() => {
@@ -110,6 +110,7 @@ export function LocalFolderTree({ mount, activePath, refreshNonce, onNavigate, o
   }
 
   const renderNodes = (parentPath: string, depth: number) => {
+    if (depth > 20) return null
     const dirs = childrenByPath[parentPath]
     if (!dirs || dirs.length === 0) return null
     return (

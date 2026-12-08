@@ -45,12 +45,15 @@ afterEach(() => {
 describe('LocalPage OS File Browser', () => {
   it('loads mount, switches list/compact/grid modes, filters by image/document, toggles inspector, and opens context menu', async () => {
     mockLocalMounts.mockResolvedValue([{ name: 'Media', path: '/media', cacheable: false }])
-    mockLocalList.mockResolvedValue([
-      { name: 'Vacation', path: 'Vacation', isDir: true, size: 0, modTime: '2026-01-01T00:00:00Z', isPlayable: false, childCount: 2 },
-      { name: 'IMG_001.HEIC', path: 'IMG_001.HEIC', isDir: false, size: 4096, modTime: '2026-01-01T00:00:00Z', isPlayable: false },
-      { name: 'clip.mp4', path: 'clip.mp4', isDir: false, size: 8192, modTime: '2026-01-01T00:00:00Z', isPlayable: true },
-      { name: 'readme.md', path: 'readme.md', isDir: false, size: 512, modTime: '2026-01-01T00:00:00Z', isPlayable: false },
-    ])
+    mockLocalList.mockImplementation((_m: string, p: string) => {
+      if (p) return Promise.resolve([])
+      return Promise.resolve([
+        { name: 'Vacation', path: 'Vacation', isDir: true, size: 0, modTime: '2026-01-01T00:00:00Z', isPlayable: false, childCount: 2 },
+        { name: 'IMG_001.HEIC', path: 'IMG_001.HEIC', isDir: false, size: 4096, modTime: '2026-01-01T00:00:00Z', isPlayable: false },
+        { name: 'clip.mp4', path: 'clip.mp4', isDir: false, size: 8192, modTime: '2026-01-01T00:00:00Z', isPlayable: true },
+        { name: 'readme.md', path: 'readme.md', isDir: false, size: 512, modTime: '2026-01-01T00:00:00Z', isPlayable: false },
+      ])
+    })
 
     render(
       <MemoryRouter initialEntries={['/local?mount=Media']}>
@@ -81,8 +84,22 @@ describe('LocalPage OS File Browser', () => {
     expect(screen.getByText('readme.md')).toBeInTheDocument()
     expect(screen.queryByText('IMG_001.HEIC')).not.toBeInTheDocument()
 
+    // Filter by Video / Audio / Other
+    fireEvent.click(screen.getByText('local.kind.video'))
+    expect(screen.getByText('clip.mp4')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('local.kind.audio'))
+    fireEvent.click(screen.getByText('local.kind.other'))
+
     // Reset filter to All
     fireEvent.click(screen.getByText('local.kind.all'))
+
+    // Navigate into folder Vacation -> then Back -> Forward -> Up
+    fireEvent.click(screen.getAllByText('Vacation')[1])
+    await waitFor(() => expect(mockLocalList).toHaveBeenCalledWith('Media', 'Vacation'))
+    fireEvent.click(screen.getByLabelText('local.nav.back'))
+    fireEvent.click(screen.getByLabelText('local.nav.forward'))
+    fireEvent.click(screen.getByLabelText('local.browser.upLevel'))
+    await waitFor(() => expect(screen.getByText('readme.md')).toBeInTheDocument())
 
     // Toggle Inspector panel
     fireEvent.click(screen.getByLabelText('local.inspector.toggle'))
@@ -92,6 +109,15 @@ describe('LocalPage OS File Browser', () => {
     fireEvent.contextMenu(screen.getByText('readme.md'))
     expect(screen.getByRole('menu')).toBeInTheDocument()
     expect(screen.getAllByText('local.ctx.edit').length).toBeGreaterThanOrEqual(2)
+
+    // Copy path from context menu
+    fireEvent.click(screen.getByText('local.ctx.copyPath'))
+
+    // Right-click IMG_001.HEIC and open Preview (exercises HEIC w=1600 imageItems)
+    fireEvent.contextMenu(screen.getByText('IMG_001.HEIC'))
+    fireEvent.click(screen.getAllByText('local.ctx.preview')[0])
+    await waitFor(() => expect(screen.getByTitle('viewer.close')).toBeInTheDocument())
+    fireEvent.click(screen.getByTitle('viewer.close'))
 
     // Open New Folder modal
     fireEvent.click(screen.getByTitle('local.ctx.newFolder'))
