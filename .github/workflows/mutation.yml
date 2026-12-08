@@ -15,7 +15,9 @@
 # Scope: gremlins mutates only packages with fast, self-contained unit tests.
 # The excludes below skip packages that need infra or drive external systems
 # (same rationale as the archived workflow):
-#   - DB-backed (need JACKUI_TEST_DATABASE_URL): db, dbtest, dbutil, streamer
+#   - DB-backed (need JACKUI_TEST_DATABASE_URL): db, dbtest, dbutil, streamer,
+#     nodedownloads, nodelease, publicationdrive, publicationintent,
+#     publicationrequest, publicationseed, publicationstream, publicationworker
 #   - ffmpeg / exec-driven: audiometa, transcode, localstream
 #   - HTTP handlers (httptest-driven, integration-shaped): handlers, middleware
 #   - auth (lockout test → 15 min timeout per mutant): auth
@@ -23,10 +25,14 @@
 #     musictrending, watchlist, transmissionrpc, downloader, downloads, mailer,
 #     push, gluetun, preview, transfer, library, playlists, history, stats, ai
 #   - non-Go / wiring: web, electron, cmd, ui
-# Covered set: config, contentid, diskutil, httpretry, local, localcache,
-# metrics, parser, renamer, version. Expanding to DB-backed downloads/streamer
-# (PROJECT_ANALYSIS P2) is a follow-up: it needs Postgres per mutant run, so it
-# should only land after this baseline's runtime is measured.
+# Covered set: pure/fast unit-tested internal packages (including boundedfs,
+# clientcaps, config, contentid, diskbudget, diskutil, edgeproxy, events,
+# fftest, httpretry, local, localcache, logging, mdns, metrics, mountcheck,
+# netguard, parser, publicationbridge, publicationpieces,
+# publicationpiecesstream, publicationverify, renamer, version). Expanding to
+# DB-backed downloads/streamer/publication* (PROJECT_ANALYSIS P2) is a
+# follow-up: it needs Postgres per mutant run, so it should only land after
+# this baseline's runtime is measured.
 name: Mutation (nightly)
 
 on:
@@ -96,6 +102,14 @@ jobs:
             --exclude-files 'internal/dbtest/.*' \
             --exclude-files 'internal/dbutil/.*' \
             --exclude-files 'internal/streamer/.*' \
+            --exclude-files 'internal/nodedownloads/.*' \
+            --exclude-files 'internal/nodelease/.*' \
+            --exclude-files 'internal/publicationdrive/.*' \
+            --exclude-files 'internal/publicationintent/.*' \
+            --exclude-files 'internal/publicationrequest/.*' \
+            --exclude-files 'internal/publicationseed/.*' \
+            --exclude-files 'internal/publicationstream/.*' \
+            --exclude-files 'internal/publicationworker/.*' \
             --exclude-files 'internal/localstream/.*' \
             --exclude-files 'internal/audiometa/.*' \
             --exclude-files 'internal/transcode/.*' \
