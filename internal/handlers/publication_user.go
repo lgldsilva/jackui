@@ -19,15 +19,25 @@ import (
 type PublicationUserDeps struct {
 	Publisher interface {
 		PublishDownload(ctx context.Context, userID int64, downloadID int, account, logical string) (publicationintent.Intent, error)
+		PublishDirect(ctx context.Context, userID int64, r publicationrequest.DirectRequest) (publicationintent.Intent, error)
 	}
 	Intents interface {
 		ForOwner(ctx context.Context, owner int64, limit int) ([]publicationintent.Intent, error)
+		Cancel(ctx context.Context, owner int64, id string) (publicationintent.Intent, error)
 	}
+	// Progress reports the bytes this node has read for a source being
+	// published (nil: no progress is reported).
+	Progress     PublicationProgress
 	Destinations interface {
 		GrantedTo(ctx context.Context, userID int64) ([]publicationdrive.UserDestination, error)
 	}
 	// UserOf returns the authenticated caller (auth.UserIDFromCtx).
 	UserOf func(*gin.Context) (int64, bool)
+}
+
+// PublicationProgress is the node's live read counter per source path.
+type PublicationProgress interface {
+	BytesRead(sourcePath string) (int64, bool)
 }
 
 // RegisterPublicationUser mounts the routes a signed-in user publishes
@@ -36,9 +46,12 @@ type PublicationUserDeps struct {
 //
 //	GET  /publication/destinations   destinations the caller may publish to
 //	GET  /publication/intents        the caller's publications, newest first
-//	POST /publication/intents        {downloadId, accountId, logicalId}
+//	POST   /publication/intents        {downloadId, accountId, logicalId}
+//	POST   /publication/direct         {magnet, infoHash, fileIndex, accountId, logicalId}
+//	DELETE /publication/intents/:id    cancel while staged or publishing
 func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	p := g.Group("/publication", publicationCaller(deps.UserOf))
+	view := func(in publicationintent.Intent) publicationView { return viewOf(in, deps.Progress) }
 	p.GET("/destinations", func(c *gin.Context) {
 		list, err := deps.Destinations.GrantedTo(c.Request.Context(), c.GetInt64(publicationUserKey))
 		if err != nil {
@@ -55,7 +68,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		}
 		out := make([]publicationView, 0, len(list))
 		for _, in := range list {
-			out = append(out, viewOf(in))
+			out = append(out, view(in))
 		}
 		c.JSON(http.StatusOK, out)
 	})
@@ -74,8 +87,43 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 			respondPublication(c, err)
 			return
 		}
-		c.JSON(http.StatusCreated, viewOf(in))
+		c.JSON(http.StatusCreated, view(in))
 	})
+	p.POST("/direct", func(c *gin.Context) { publishDirect(c, deps, view) })
+	p.DELETE("/intents/:id", func(c *gin.Context) {
+		in, err := deps.Intents.Cancel(c.Request.Context(), c.GetInt64(publicationUserKey), c.Param("id"))
+		switch {
+		case errors.Is(err, publicationintent.ErrNotFound):
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, "publication not found")
+		case errors.Is(err, publicationintent.ErrConflict):
+			httpshared.RespondErrorMessage(c, http.StatusConflict, "the publication can no longer be cancelled")
+		case err != nil:
+			publicationInternal(c, err)
+		default:
+			c.JSON(http.StatusOK, view(in))
+		}
+	})
+}
+
+func publishDirect(c *gin.Context, deps PublicationUserDeps, view func(publicationintent.Intent) publicationView) {
+	var req struct {
+		Magnet    string `json:"magnet"`
+		InfoHash  string `json:"infoHash"`
+		FileIndex int    `json:"fileIndex"`
+		AccountID string `json:"accountId"`
+		LogicalID string `json:"logicalId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid publication request")
+		return
+	}
+	in, err := deps.Publisher.PublishDirect(c.Request.Context(), c.GetInt64(publicationUserKey), publicationrequest.DirectRequest{
+		Magnet: req.Magnet, InfoHash: req.InfoHash, FileIndex: req.FileIndex, Account: req.AccountID, Logical: req.LogicalID})
+	if err != nil {
+		respondPublication(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, view(in))
 }
 
 const publicationUserKey = "publicationUserID"
@@ -105,11 +153,26 @@ type publicationView struct {
 	Failure     string    `json:"failure,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+	Name        string    `json:"name"`
+	// SourceMode is "swarm" (fetched straight from peers) or "local_seed"
+	// (from a completed download); the path itself stays private.
+	SourceMode    string `json:"sourceMode"`
+	ProgressBytes *int64 `json:"progressBytes,omitempty"`
 }
 
-func viewOf(in publicationintent.Intent) publicationView {
-	return publicationView{ID: in.ID, State: string(in.State), AccountID: in.TargetAccountID, LogicalID: in.DestinationID,
-		AssetID: in.AssetID, ContentSize: in.ContentSize, Failure: in.Failure, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt}
+func viewOf(in publicationintent.Intent, progress PublicationProgress) publicationView {
+	v := publicationView{ID: in.ID, State: string(in.State), AccountID: in.TargetAccountID, LogicalID: in.DestinationID,
+		AssetID: in.AssetID, ContentSize: in.ContentSize, Failure: in.Failure, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
+		Name: in.DisplayName, SourceMode: "local_seed"}
+	if publicationrequest.IsSwarmSource(in.SourcePath) {
+		v.SourceMode = "swarm"
+	}
+	if progress != nil && (in.State == publicationintent.Staged || in.State == publicationintent.Publishing) {
+		if n, ok := progress.BytesRead(in.SourcePath); ok {
+			v.ProgressBytes = &n
+		}
+	}
+	return v
 }
 
 func respondPublication(c *gin.Context, err error) {
@@ -126,6 +189,12 @@ func respondPublication(c *gin.Context, err error) {
 		httpshared.RespondErrorMessage(c, http.StatusUnprocessableEntity, "this node cannot prove the file against its .torrent")
 	case errors.Is(err, publicationrequest.ErrNotAllowed):
 		httpshared.RespondErrorMessage(c, http.StatusForbidden, "not allowed to publish to this destination")
+	case errors.Is(err, publicationrequest.ErrPrivate):
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "private torrents cannot be sent to Drive from this node")
+	case errors.Is(err, publicationrequest.ErrUnavailable):
+		httpshared.RespondErrorMessage(c, http.StatusBadGateway, "the torrent's metadata could not be fetched")
+	case errors.Is(err, publicationrequest.ErrUnsupported):
+		httpshared.RespondErrorMessage(c, http.StatusNotImplemented, "direct publication is not available on this node")
 	default:
 		publicationInternal(c, err)
 	}
