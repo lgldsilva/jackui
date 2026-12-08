@@ -20,15 +20,17 @@ import (
 // different torrents can live in different places.
 //
 // Returns nil — caller falls back to the default DataDir storage — when there's
-// no resolver, the layout can't be resolved, or file 0 still lives under DataDir
-// (where the default storage already points). Only relocations OUTSIDE DataDir
-// switch to this storage, so the normal streaming/download paths are unchanged.
+// no resolver, the layout can't be resolved, or every resolved file still lives
+// under DataDir (where the default storage already points). Any ONE file
+// relocated OUTSIDE DataDir switches to this storage (not only file 0: a single
+// file of a pack may be seeded from a copy elsewhere, e.g. a Drive mount), so
+// the normal streaming/download paths are unchanged.
 // Pieces that touch a relocated file are read-only (readOnlyClient): they are
 // verified and seeded from disk but never written. Files that fall back to
 // DataDir stay writable.
 func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) storage.ClientImpl {
 	layout := s.relocatedLayout(info, hash)
-	if !s.outsideDataDir(layout[0]) {
+	if !s.anyOutsideDataDir(layout) {
 		return nil
 	}
 	relocated := newFileIndexSet()
@@ -60,7 +62,18 @@ func (s *Streamer) relocatedPieceCompletion() storage.PieceCompletion {
 	return storage.NewMapPieceCompletion()
 }
 
-// outsideDataDir is true only when p0 (file 0's resolved path) is a real file
+// anyOutsideDataDir reports whether any resolved file is a real file outside
+// DataDir.
+func (s *Streamer) anyOutsideDataDir(layout map[int]string) bool {
+	for _, p := range layout {
+		if s.outsideDataDir(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// outsideDataDir is true only when p0 (a file's resolved path) is a real file
 // outside DataDir.
 func (s *Streamer) outsideDataDir(p0 string) bool {
 	if p0 == "" {

@@ -266,6 +266,7 @@ func initPublication(deps *appDeps) {
 	deps.publication = pub
 	pub.start()
 	deps.addCleanup(pub.close)
+	startPublicationSeed(deps)
 	slog.Warn("EXPERIMENTAL Drive publication enabled", "node", deps.cfg.Publication.NodeID)
 }
 
@@ -343,7 +344,8 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	}
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
-		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress, UserOf: publicationUser})
+		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress,
+		Seeds: deps.publication.intents, UserOf: publicationUser})
 }
 
 // publicationUser is the signed-in caller; a paired device (TV) never

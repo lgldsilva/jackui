@@ -127,6 +127,13 @@ type Intent struct {
 	// DisplayName names the remote object (the file's own name); "" keeps
 	// the provider's default. One path component (ValidDisplayName).
 	DisplayName string
+	// SeedRequested: the owner asked the primary to keep seeding the torrent
+	// from the published copy (direct publications only, see seed.go).
+	// SeedDownloadID is the downloads row the primary seeds through, once
+	// linked; SeedError is why it could not link yet ("" when fine).
+	SeedRequested  bool
+	SeedDownloadID *int64
+	SeedError      string
 }
 
 type RemoteObject struct {
@@ -188,7 +195,8 @@ const intentColumns = `id, idempotency_key, owner_id, source_node_id, source_pat
  remote_account_id, remote_object_id, remote_version, remote_checksum_algorithm, remote_checksum,
  verification_method, verification_algorithm, verification_digest, verified_at,
  observed_digest_algorithm, observed_digest, observed_drive_revision_id, observed_at,
- lease_owner, lease_expires_at, fencing_token, failure, created_at, updated_at, display_name`
+ lease_owner, lease_expires_at, fencing_token, failure, created_at, updated_at, display_name,
+ seed_requested, seed_download_id, seed_error`
 
 func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 	if !s.valid() || ctx == nil || !validInitial(in) {
@@ -563,7 +571,8 @@ func scanIntent(row interface{ Scan(...any) error }) (Intent, error) {
 	var in Intent
 	var n intentNullables
 	err := row.Scan(&in.ID, &in.IdempotencyKey, &in.OwnerID, &in.SourceNodeID, &in.SourcePath, &in.AssetID, &in.AssetVersion, &in.DestinationID,
-		&in.TargetAccountID, &in.ContentSize, &in.DigestAlgorithm, &in.ContentDigest, &in.EvidenceMode, &in.State, &in.Revision, &n.ra, &n.ro, &n.rv, &n.rca, &n.rc, &n.vm, &n.va, &n.vd, &n.verifiedAt, &n.oa, &n.od, &n.odr, &n.observedAt, &n.leaseOwner, &n.leaseExpires, &in.FencingToken, &n.failure, &in.CreatedAt, &in.UpdatedAt, &in.DisplayName)
+		&in.TargetAccountID, &in.ContentSize, &in.DigestAlgorithm, &in.ContentDigest, &in.EvidenceMode, &in.State, &in.Revision, &n.ra, &n.ro, &n.rv, &n.rca, &n.rc, &n.vm, &n.va, &n.vd, &n.verifiedAt, &n.oa, &n.od, &n.odr, &n.observedAt, &n.leaseOwner, &n.leaseExpires, &in.FencingToken, &n.failure, &in.CreatedAt, &in.UpdatedAt, &in.DisplayName,
+		&in.SeedRequested, &n.seedDownload, &in.SeedError)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Intent{}, ErrNotFound

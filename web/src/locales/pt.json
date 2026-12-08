@@ -503,7 +503,8 @@
       "homelabGroup": "Disco do homelab",
       "driveGroup": "Google Drive",
       "driveOption": "Google Drive · {{name}}",
-      "driveHint": "O servidor baixa os arquivos selecionados do swarm e os envia direto para o Google Drive ({{account}}), sem guardar cópia local. Um envio por arquivo."
+      "driveHint": "O servidor baixa os arquivos selecionados do swarm e os envia direto para o Google Drive ({{account}}), sem guardar cópia local. Um envio por arquivo.",
+      "driveSeed": "Continuar semeando pelo Drive"
     },
     "whole_torrent_queued": "Torrent inteiro enfileirado — {{count}} arquivos, {{size}}",
     "whole_torrent_badge": "Torrent completo",
@@ -2074,8 +2075,7 @@
     "experimental": "Experimental: o arquivo é enviado ao Drive a partir das peças verificadas do torrent.",
     "destination": "Destino",
     "publish": "Publicar",
-    "queued": "Publicação na fila. Acompanhe o status na lista de publicações.",
-    "panelTitle": "Publicações no Drive",
+    "queued": "Publicação na fila. Acompanhe o status na lista de downloads.",
     "state": {
       "ok": "Publicado",
       "error": "Falhou",
@@ -2111,6 +2111,23 @@
       },
       "allFailed": "Não foi possível enviar ao Google Drive: {{reason}}.",
       "partialFailed": "{{failed}} de {{total}} arquivos não puderam ser enviados ao Google Drive: {{reason}}."
+    },
+    "card": {
+      "driveTag": "Google Drive"
+    },
+    "seed": {
+      "seeding": "Semeando pelo Drive",
+      "waiting": "Aguardando para semear",
+      "start": "Semear pelo Drive",
+      "startTitle": "Continuar semeando este arquivo lendo-o do Google Drive",
+      "stop": "Parar seed",
+      "failed": "Não foi possível semear pelo Drive: {{reason}}",
+      "errors": {
+        "notFound": "Publicação não encontrada.",
+        "notDirect": "Só um envio direto do swarm pode ser semeado pelo Drive.",
+        "notSeedable": "Este destino do Drive não permite semear.",
+        "generic": "Não foi possível alterar o seed agora. Tente novamente."
+      }
     }
   }
 }

@@ -130,9 +130,12 @@ type Streamer struct {
 	// mu): concurrent Adds of one magnet share a single anacrolix handle, so a
 	// giving-up Add may only Drop it when nobody else is waiting on it.
 	addWaiters map[metainfo.Hash]int
-	favs       *FavoritesStore // optional — nil disables favorites protection
-	cache      *MetadataCache  // optional — nil disables instant-open snapshots
-	stop       chan struct{}
+	// pinnedSeeds are torrents kept seeding regardless of their trackers
+	// (PinSeed); guarded by mu.
+	pinnedSeeds map[metainfo.Hash]struct{}
+	favs        *FavoritesStore // optional — nil disables favorites protection
+	cache       *MetadataCache  // optional — nil disables instant-open snapshots
+	stop        chan struct{}
 	// closeOnce makes Close() idempotent: manual shutdown and the GC loop's
 	// teardown can both call it, and close(s.stop) panics on a second close.
 	closeOnce        sync.Once
@@ -262,12 +265,19 @@ func normalizeSeedTrackers(in []string) []string {
 	return out
 }
 
-// shouldKeepSeeding reports whether the torrent belongs to a configured
-// seed-tracker and must therefore be kept alive instead of dropped. Caller must
-// hold s.mu (reads s.seedTrackers). Matching is a case-insensitive substring of
-// any announce URL — the same announce source buildInfo surfaces to the UI.
+// shouldKeepSeeding reports whether the torrent is pinned (PinSeed) or belongs
+// to a configured seed-tracker, and must therefore be kept alive instead of
+// dropped. Caller must hold s.mu (reads s.pinnedSeeds and s.seedTrackers).
+// Matching is a case-insensitive substring of any announce URL — the same
+// announce source buildInfo surfaces to the UI.
 func (s *Streamer) shouldKeepSeeding(t *torrent.Torrent) bool {
-	if len(s.seedTrackers) == 0 || t == nil {
+	if t == nil {
+		return false
+	}
+	if _, pinned := s.pinnedSeeds[t.InfoHash()]; pinned {
+		return true
+	}
+	if len(s.seedTrackers) == 0 {
 		return false
 	}
 	mi := t.Metainfo()

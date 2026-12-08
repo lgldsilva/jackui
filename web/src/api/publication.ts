@@ -4,7 +4,11 @@ import type { DestinationRef } from '../lib/publication'
 
 // Experimental "Publish to Drive" (backend: JACKUI_PUBLICATION_ENABLED).
 
-export type PublicationDestination = DestinationRef
+export type PublicationDestination = DestinationRef & {
+  // True when this node can keep seeding a file published here by reading it
+  // back from Drive (the destination has a seed path mounted).
+  readonly seedable?: boolean
+}
 
 export type Publication = {
   id: string
@@ -21,6 +25,11 @@ export type Publication = {
   // Bytes uploaded so far; present only when the node serving the request runs it.
   progressBytes?: number
   failure?: string
+  // Seeding from Drive (swarm publications only): requested by the owner,
+  // actually seeding now, and the last reason it could not start.
+  seedRequested?: boolean
+  seeding?: boolean
+  seedError?: string
   createdAt: string
   updatedAt: string
 }
@@ -52,6 +61,8 @@ export type DirectPublishInput = {
   fileIndex: number
   accountId: string
   logicalId: string
+  // Keep seeding the file from Drive once it is published.
+  seed?: boolean
 }
 
 // publishDirect asks the node to download one file from the swarm and upload
@@ -64,5 +75,18 @@ export const publishDirect = async (input: DirectPublishInput): Promise<Publicat
 // cancelPublication stops a staged or running publication (409 when too late).
 export const cancelPublication = async (id: string): Promise<Publication> => {
   const { data } = await api.delete<Publication>(`/publication/intents/${encodeURIComponent(id)}`)
+  return data
+}
+
+// requestPublicationSeed asks the node to seed a published swarm file by
+// reading it back from Drive (404 unknown, 409 not direct, 422 not seedable).
+export const requestPublicationSeed = async (id: string): Promise<Publication> => {
+  const { data } = await api.post<Publication>(`/publication/intents/${encodeURIComponent(id)}/seed`)
+  return data
+}
+
+// stopPublicationSeed stops seeding a publication from Drive.
+export const stopPublicationSeed = async (id: string): Promise<Publication> => {
+  const { data } = await api.delete<Publication>(`/publication/intents/${encodeURIComponent(id)}/seed`)
   return data
 }

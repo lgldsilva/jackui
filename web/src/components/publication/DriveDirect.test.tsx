@@ -7,7 +7,6 @@ import type { SearchResult, StreamFile } from '../../api/client'
 import * as pubApi from '../../api/publication'
 import DownloadDestinationPicker from '../DownloadDestinationPicker'
 import { useDriveDirectSubmit } from './useDriveDirectSubmit'
-import { PublicationRow } from './PublicationRow'
 
 vi.mock('../../api/publication', () => ({
   listPublicationDestinations: vi.fn(),
@@ -48,7 +47,22 @@ describe('DownloadDestinationPicker with Drive', () => {
     const option = await screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) })
     expect(screen.getByRole('group', { name: i18n.t('downloads.dest.homelabGroup') })).toBeInTheDocument()
     await userEvent.setup().selectOptions(screen.getByRole('combobox'), option)
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ destBase: '', destSubdir: '', drive: dest }))
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ destBase: '', destSubdir: '', drive: dest, seed: false }))
+  })
+
+  it('offers the seed checkbox only for a seedable Drive destination', async () => {
+    vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ ...dest, seedable: true }, { accountId: 'x', logicalId: 'plain' }])
+    const onChange = vi.fn()
+    render(<DownloadDestinationPicker onChange={onChange} />)
+    const user = userEvent.setup()
+    const seedLabel = i18n.t('downloads.dest.driveSeed')
+    await user.selectOptions(screen.getByRole('combobox'), await screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'plain' }) }))
+    expect(screen.queryByRole('checkbox', { name: seedLabel })).toBeNull()
+    await user.selectOptions(screen.getByRole('combobox'), screen.getByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) }))
+    const box = screen.getByRole('checkbox', { name: seedLabel })
+    expect(box).not.toBeChecked()
+    await user.click(box)
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ destBase: '', destSubdir: '', drive: dest, seed: true }))
   })
 
   it('offers no Drive group when the feature is off', async () => {
@@ -73,6 +87,15 @@ describe('useDriveDirectSubmit', () => {
     expect(out.error).toBe(i18n.t('publication.direct.partialFailed', { failed: 1, total: 2, reason: 'private torrent refused' }))
   })
 
+  it('passes seed to every created publication when asked', async () => {
+    vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
+    const { result: hook } = renderHook(() => useDriveDirectSubmit())
+    const out = await hook.current({ result, files, selected: new Set([0, 1]), dest, seed: true })
+    expect(out.created).toBe(2)
+    expect(pubApi.publishDirect).toHaveBeenCalledTimes(2)
+    for (const [req] of vi.mocked(pubApi.publishDirect).mock.calls) expect(req).toMatchObject({ seed: true })
+  })
+
   it('refuses more than the cap without calling the server', async () => {
     const many = Array.from({ length: 51 }, (_, i) => ({ index: i, path: `${i}`, size: 1 }) as StreamFile)
     const { result: hook } = renderHook(() => useDriveDirectSubmit())
@@ -88,28 +111,5 @@ describe('useDriveDirectSubmit', () => {
     expect(pubApi.publishDirect).toHaveBeenCalledWith(expect.objectContaining({ magnet: `magnet:?xt=urn:btih:${hash}` }))
     expect(out.created).toBe(0)
     expect(out.error).toBe(i18n.t('publication.direct.allFailed', { reason: i18n.t('publication.direct.errors.readOnly') }))
-  })
-})
-
-describe('PublicationRow', () => {
-  const pub: pubApi.Publication = {
-    id: 'p1', state: 'publishing', accountId: dest.accountId, logicalId: 'library', assetId: `torrent:${hash}:1`,
-    contentSize: 200, name: 'Movie.mkv', sourceMode: 'swarm', progressBytes: 50, createdAt: '', updatedAt: '',
-  }
-
-  it('shows name, progress and a cancel button while publishing', async () => {
-    const onCancel = vi.fn()
-    render(<ul><PublicationRow p={pub} cancelling={false} onCancel={onCancel} /></ul>)
-    expect(screen.getByText('Movie.mkv')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
-    await userEvent.setup().click(screen.getByRole('button', { name: i18n.t('publication.cancelAria', { name: 'Movie.mkv' }) }))
-    expect(onCancel).toHaveBeenCalledWith('p1')
-  })
-
-  it('falls back to the asset id and hides cancel/progress once done', () => {
-    render(<ul><PublicationRow p={{ ...pub, name: '', state: 'remote_verified' }} cancelling={false} onCancel={vi.fn()} /></ul>)
-    expect(screen.getByText(pub.assetId)).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar')).toBeNull()
-    expect(screen.queryByRole('button')).toBeNull()
   })
 })

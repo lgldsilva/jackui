@@ -4,6 +4,7 @@ import { ActiveTab } from './ActiveTab'
 import { SeedingTab } from './SeedingTab'
 import { NetworkTab } from './NetworkTab'
 import type { Tab, TabDownloads, TabTorrents } from './tabs'
+import { DrivePublicationList } from '../publication/DrivePublicationList'
 
 // DownloadsTabContent — the body under the tab bar: the completed-view filter
 // chips, the active/seeding lists for a status tab, or the network panel. Pure
@@ -101,6 +102,8 @@ export function DownloadsTabContent(props: {
             openLocalFor={openLocalFor}
             />
           )}
+          {/* Drive publications for this tab, tagged "Google Drive". */}
+          <DrivePublicationList activeTab={activeTab} downloads={tabDownloads.all} />
           {/* Background downloads for this tab */}
           <SeedingTab
             torrents={[]}

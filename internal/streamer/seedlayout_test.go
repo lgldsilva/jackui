@@ -148,19 +148,55 @@ func TestRelocatedLayout_NilCases(t *testing.T) {
 	if s.relocatedStorage(info, h) != nil {
 		t.Fatal("an empty layout must not relocate")
 	}
-	// File 0 unresolved by the batch resolver → default storage, as before.
-	real := filepath.Join(t.TempDir(), "b.mkv")
-	if err := os.WriteFile(real, []byte("x"), 0o644); err != nil {
+	// Only files resolved UNDER DataDir → default storage.
+	inCache := filepath.Join(s.cfg.DataDir, "MyTorrent", "subdir", "b.mkv")
+	if err := os.MkdirAll(filepath.Dir(inCache), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.SetFileLayoutResolver(func(metainfo.Hash, []string) map[int]string { return map[int]string{1: real} })
+	if err := os.WriteFile(inCache, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.SetFileLayoutResolver(func(metainfo.Hash, []string) map[int]string { return map[int]string{1: inCache} })
 	if s.relocatedStorage(info, h) != nil {
-		t.Fatal("file 0 unresolved must not relocate")
+		t.Fatal("a layout entirely under DataDir must not relocate")
 	}
 }
 
-// Without the batch resolver the per-file one still drives the layout, and a
-// miss on file 0 stops before resolving the rest.
+// Seeding one file of a multi-file torrent from a copy outside DataDir (e.g. a
+// Drive mount): file 0 is unresolved, yet the torrent relocates — the resolved
+// file is read-only, the unresolved ones stay writable under DataDir.
+func TestRelocatedStorage_NonZeroFileOutsideDataDir(t *testing.T) {
+	bulk := t.TempDir()
+	info, paths := manyFileInfo(t, bulk, 3)
+	dataDir := t.TempDir()
+	s := &Streamer{cfg: Config{DataDir: dataDir}}
+	s.SetFileLayoutResolver(func(metainfo.Hash, []string) map[int]string { return map[int]string{2: paths[2]} })
+	st := s.relocatedStorage(info, metainfo.Hash{})
+	if st == nil {
+		t.Fatal("a non-zero file outside DataDir must relocate the torrent")
+	}
+	ti, err := st.OpenTorrent(context.Background(), info, metainfo.Hash{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ti.Close() }()
+	buf := make([]byte, 16)
+	if _, err := openPiece(ti, info, 2).ReadAt(buf, 0); err != nil || !bytes.Equal(buf, bytes.Repeat([]byte("A"), 16)) {
+		t.Fatalf("relocated piece read = %q, %v", buf, err)
+	}
+	if _, err := openPiece(ti, info, 2).WriteAt([]byte("x"), 0); !errors.Is(err, errRelocatedReadOnly) {
+		t.Fatalf("relocated piece write err = %v", err)
+	}
+	if _, err := openPiece(ti, info, 0).WriteAt([]byte("y"), 0); err != nil {
+		t.Fatalf("unresolved file 0 must stay writable under DataDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "Pack", "sub", "f0000.bin")); err != nil {
+		t.Fatalf("file 0 must land under DataDir: %v", err)
+	}
+}
+
+// Without the batch resolver the per-file one still drives the layout; a miss
+// on any file (file 0 included) just leaves it out.
 func TestRelocatedLayout_PerFileFallback(t *testing.T) {
 	bulk := t.TempDir()
 	info, paths := manyFileInfo(t, bulk, 4)
@@ -179,9 +215,15 @@ func TestRelocatedLayout_PerFileFallback(t *testing.T) {
 	}
 
 	calls = 0
+	s.SetFilePathResolver(func(_ metainfo.Hash, idx int) (string, bool) { calls++; return paths[idx], idx == 3 })
+	layout = s.relocatedLayout(info, metainfo.Hash{})
+	if len(layout) != 1 || layout[3] != paths[3] || calls != 4 {
+		t.Fatalf("file 0 miss: layout = %v, calls = %d, want only file 3 after 4 calls", layout, calls)
+	}
+	calls = 0
 	s.SetFilePathResolver(func(metainfo.Hash, int) (string, bool) { calls++; return "", false })
-	if s.relocatedLayout(info, metainfo.Hash{}) != nil || calls != 1 {
-		t.Fatalf("file 0 miss: calls = %d, want 1 and no layout", calls)
+	if s.relocatedLayout(info, metainfo.Hash{}) != nil {
+		t.Fatal("no file resolved must yield no layout")
 	}
 }
 

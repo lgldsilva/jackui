@@ -12,6 +12,8 @@ export type DirectRequest = {
   readonly fileIndex: number
   readonly accountId: string
   readonly logicalId: string
+  // Keep seeding the file from Drive once published (seedable destinations).
+  readonly seed?: true
 }
 
 export type DirectSource = { readonly magnet: string; readonly infoHash: string }
@@ -35,13 +37,14 @@ export function checkDirectSelection(
   return { ok: true, indices }
 }
 
-export function buildDirectRequests(source: DirectSource, indices: readonly number[], dest: DestinationRef): DirectRequest[] {
+export function buildDirectRequests(source: DirectSource, indices: readonly number[], dest: DestinationRef, seed = false): DirectRequest[] {
   return indices.map(fileIndex => ({
     magnet: source.magnet,
     infoHash: source.infoHash.toLowerCase(),
     fileIndex,
     accountId: dest.accountId,
     logicalId: dest.logicalId,
+    ...(seed ? { seed: true as const } : {}),
   }))
 }
 

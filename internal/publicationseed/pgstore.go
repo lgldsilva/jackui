@@ -1,0 +1,101 @@
+package publicationseed
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// maxBatch bounds one tick's scan of either list.
+const maxBatch = 500
+
+// maxErrorLen mirrors 0027's CHECK on seed_error.
+const maxErrorLen = 1024
+
+const (
+	// qPending: verified direct publications asked to seed and not linked,
+	// whose (enabled) destination is mounted on the primary.
+	qPending = `SELECT i.id, i.owner_id, i.source_path, i.display_name, i.content_size, d.seed_path, i.seed_error
+	 FROM publication_intents i JOIN publication_drive_destinations d
+	   ON d.account_id = i.target_account_id AND d.logical_id = i.destination_id
+	 WHERE i.state = 'remote_verified' AND i.seed_requested AND i.seed_download_id IS NULL
+	   AND i.source_path LIKE 'swarm/%' AND d.seed_path <> '' AND d.enabled
+	 ORDER BY i.created_at, i.id LIMIT $1`
+	qLinked = `SELECT id, owner_id, source_path, seed_requested, seed_download_id
+	 FROM publication_intents WHERE seed_download_id IS NOT NULL ORDER BY created_at, id LIMIT $1`
+	qSetError = `UPDATE publication_intents SET seed_error = $2
+	 WHERE id = $1 AND seed_requested AND seed_download_id IS NULL`
+	qLink = `UPDATE publication_intents SET seed_download_id = $2, seed_error = ''
+	 WHERE id = $1 AND seed_requested AND seed_download_id IS NULL`
+	qUnlink = `UPDATE publication_intents SET seed_download_id = NULL,
+	 seed_requested = CASE WHEN $3 THEN false ELSE seed_requested END
+	 WHERE id = $1 AND seed_download_id = $2`
+)
+
+// PGIntents is Intents over PostgreSQL. Its writes touch only the seed
+// columns: never the publication's state, revision or lease.
+type PGIntents struct{ db *sql.DB }
+
+// NewPGIntents wraps the shared pool.
+func NewPGIntents(db *sql.DB) (*PGIntents, error) {
+	if db == nil {
+		return nil, errors.New("publicationseed: no database")
+	}
+	return &PGIntents{db: db}, nil
+}
+
+func (s *PGIntents) Pending(ctx context.Context) ([]Candidate, error) {
+	rows, err := s.db.QueryContext(ctx, qPending, maxBatch)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Candidate
+	for rows.Next() {
+		var c Candidate
+		if err := rows.Scan(&c.IntentID, &c.OwnerID, &c.SourcePath, &c.DisplayName, &c.ContentSize, &c.SeedPath, &c.SeedError); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGIntents) Linked(ctx context.Context) ([]Link, error) {
+	rows, err := s.db.QueryContext(ctx, qLinked, maxBatch)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Link
+	for rows.Next() {
+		var l Link
+		if err := rows.Scan(&l.IntentID, &l.OwnerID, &l.SourcePath, &l.Requested, &l.DownloadID); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGIntents) SetError(ctx context.Context, intentID, reason string) error {
+	if len(reason) > maxErrorLen {
+		reason = reason[:maxErrorLen]
+	}
+	_, err := s.db.ExecContext(ctx, qSetError, intentID, reason)
+	return err
+}
+
+func (s *PGIntents) Link(ctx context.Context, intentID string, downloadID int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx, qLink, intentID, downloadID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+func (s *PGIntents) Unlink(ctx context.Context, intentID string, downloadID int64, clearRequest bool) error {
+	_, err := s.db.ExecContext(ctx, qUnlink, intentID, downloadID, clearRequest)
+	return err
+}

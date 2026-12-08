@@ -1,0 +1,123 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { AxiosError, AxiosHeaders } from 'axios'
+import i18n from '../../lib/i18n'
+import * as pubApi from '../../api/publication'
+import type { Tab } from '../downloads/tabs'
+import { PublicationProvider } from './PublicationContext'
+import { DrivePublicationList } from './DrivePublicationList'
+
+vi.mock('../../api/publication', () => ({
+  listPublicationDestinations: vi.fn(),
+  listPublications: vi.fn(),
+  publishDownload: vi.fn(),
+  cancelPublication: vi.fn(),
+  requestPublicationSeed: vi.fn(),
+  stopPublicationSeed: vi.fn(),
+}))
+
+const hash = 'a'.repeat(40)
+const seedableDest = { accountId: 'me@example.com', logicalId: 'library', seedable: true }
+const plainDest = { accountId: 'me@example.com', logicalId: 'archive', seedable: false }
+
+function pub(over: Partial<pubApi.Publication> = {}): pubApi.Publication {
+  return {
+    id: 'p1', state: 'remote_verified', accountId: 'me@example.com', logicalId: 'library', assetId: `torrent:${hash}:1`,
+    contentSize: 200, name: 'Movie.mkv', sourceMode: 'swarm', createdAt: '', updatedAt: '', ...over,
+  }
+}
+
+function list(tab: Tab = 'all') {
+  return render(
+    <PublicationProvider>
+      <DrivePublicationList activeTab={tab} downloads={[]} />
+    </PublicationProvider>,
+  )
+}
+
+function axiosErr(status: number) {
+  const res = { status, data: {}, statusText: '', headers: {}, config: { headers: new AxiosHeaders() } }
+  return new AxiosError('x', 'ERR', undefined, undefined, res)
+}
+
+const btn = (key: string) => screen.findByRole('button', { name: i18n.t(key) })
+
+beforeEach(() => {
+  vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([seedableDest, plainDest])
+  vi.mocked(pubApi.listPublications).mockReset()
+  vi.mocked(pubApi.requestPublicationSeed).mockReset()
+  vi.mocked(pubApi.stopPublicationSeed).mockReset()
+  vi.mocked(pubApi.cancelPublication).mockReset()
+})
+afterEach(cleanup)
+
+describe('DrivePublicationList', () => {
+  it('renders publishing items with the Drive tag, progress and cancel', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub({ state: 'publishing', progressBytes: 50 })])
+    vi.mocked(pubApi.cancelPublication).mockResolvedValue(pub({ state: 'failed', failure: 'cancelled' }))
+    list('downloading')
+    expect(await screen.findByText('Movie.mkv')).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('publication.card.driveTag'))).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
+    await userEvent.setup().click(await btn('publication.cancel'))
+    await waitFor(() => expect(pubApi.cancelPublication).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(pubApi.listPublications).toHaveBeenCalledTimes(2))
+  })
+
+  it('filters by tab', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub({ state: 'publishing' })])
+    list('completed')
+    await waitFor(() => expect(pubApi.listPublications).toHaveBeenCalled())
+    await new Promise(r => setTimeout(r, 0))
+    expect(screen.queryByText('Movie.mkv')).toBeNull()
+  })
+
+  it('requests seeding from Drive on a seedable destination', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub()])
+    vi.mocked(pubApi.requestPublicationSeed).mockResolvedValue(pub({ seedRequested: true }))
+    list()
+    await userEvent.setup().click(await btn('publication.seed.start'))
+    await waitFor(() => expect(pubApi.requestPublicationSeed).toHaveBeenCalledWith('p1'))
+  })
+
+  it('shows the seed state and stops seeding', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub({ seedRequested: true, seeding: true, seedError: 'disk gone' })])
+    vi.mocked(pubApi.stopPublicationSeed).mockResolvedValue(pub())
+    list()
+    expect(await screen.findByText(i18n.t('publication.seed.seeding'))).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('publication.seed.failed', { reason: 'disk gone' }))).toBeInTheDocument()
+    await userEvent.setup().click(await btn('publication.seed.stop'))
+    await waitFor(() => expect(pubApi.stopPublicationSeed).toHaveBeenCalledWith('p1'))
+  })
+
+  it('shows a waiting seed and the mapped error of a refused request', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub({ seedRequested: true })])
+    vi.mocked(pubApi.stopPublicationSeed).mockRejectedValue(axiosErr(409))
+    list()
+    expect(await screen.findByText(i18n.t('publication.seed.waiting'))).toBeInTheDocument()
+    await userEvent.setup().click(await btn('publication.seed.stop'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('publication.seed.errors.notDirect'))
+  })
+
+  it('offers no seed action for a non-seedable destination or a local publication', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([
+      pub({ id: 'a', name: 'A', logicalId: 'archive' }),
+      pub({ id: 'b', name: 'B', sourceMode: 'local_seed' }),
+      pub({ id: 'c', name: 'C', state: 'failed', failure: 'quota exceeded' }),
+    ])
+    list()
+    expect(await screen.findByText('quota exceeded')).toBeInTheDocument()
+    expect(screen.getByText('A')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: i18n.t('publication.seed.start') })).toBeNull()
+  })
+
+  it('renders nothing when the feature is off', async () => {
+    vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue(null)
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub()])
+    const { container } = list()
+    await waitFor(() => expect(pubApi.listPublicationDestinations).toHaveBeenCalled())
+    expect(container).toBeEmptyDOMElement()
+    expect(pubApi.listPublications).not.toHaveBeenCalled()
+  })
+})

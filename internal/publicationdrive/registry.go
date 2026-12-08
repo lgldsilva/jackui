@@ -29,6 +29,9 @@ type Destination struct {
 	DriveID   string    `json:"driveId"`
 	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"createdAt"`
+	// SeedPath is where the folder is mounted on the PRIMARY ("" = cannot be
+	// seeded from; see SetDestinationSeedPath).
+	SeedPath string `json:"seedPath"`
 }
 
 // Grant is one row of publication_drive_grants, with the user's name.
@@ -95,11 +98,12 @@ const (
 )
 
 func (r *Registry) CreateDestination(ctx context.Context, d Destination) error {
-	if !validKey(d.AccountID, d.LogicalID) || !validID(d.FolderID, true) || d.FolderID == "root" || !validID(d.DriveID, false) {
+	seedPath, seedOK := cleanSeedPath(d.SeedPath)
+	if !validKey(d.AccountID, d.LogicalID) || !validID(d.FolderID, true) || d.FolderID == "root" || !validID(d.DriveID, false) || !seedOK {
 		return ErrRegistryInvalid
 	}
-	_, err := r.db.ExecContext(ctx, `INSERT INTO publication_drive_destinations (account_id, logical_id, folder_id, drive_id, enabled)
-	 VALUES ($1, $2, $3, $4, $5)`, d.AccountID, d.LogicalID, d.FolderID, d.DriveID, d.Enabled)
+	_, err := r.db.ExecContext(ctx, `INSERT INTO publication_drive_destinations (account_id, logical_id, folder_id, drive_id, enabled, seed_path)
+	 VALUES ($1, $2, $3, $4, $5, $6)`, d.AccountID, d.LogicalID, d.FolderID, d.DriveID, d.Enabled, seedPath)
 	switch pgCode(err) {
 	case pgUnique:
 		return ErrRegistryExists
@@ -110,7 +114,7 @@ func (r *Registry) CreateDestination(ctx context.Context, d Destination) error {
 }
 
 func (r *Registry) Destinations(ctx context.Context) ([]Destination, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT account_id, logical_id, folder_id, drive_id, enabled, created_at
+	rows, err := r.db.QueryContext(ctx, `SELECT account_id, logical_id, folder_id, drive_id, enabled, created_at, seed_path
 	 FROM publication_drive_destinations ORDER BY account_id, logical_id`)
 	if err != nil {
 		return nil, err
@@ -119,7 +123,7 @@ func (r *Registry) Destinations(ctx context.Context) ([]Destination, error) {
 	out := []Destination{}
 	for rows.Next() {
 		var d Destination
-		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.FolderID, &d.DriveID, &d.Enabled, &d.CreatedAt); err != nil {
+		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.FolderID, &d.DriveID, &d.Enabled, &d.CreatedAt, &d.SeedPath); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -202,10 +206,13 @@ func (r *Registry) Revoke(ctx context.Context, userID int64, account, logical st
 	 WHERE user_id = $1 AND account_id = $2 AND logical_id = $3`, userID, account, logical))
 }
 
-// UserDestination is what a user may publish to: no Drive folder.
+// UserDestination is what a user may publish to: no Drive folder, and of
+// the seed path only whether one is set.
 type UserDestination struct {
 	AccountID string `json:"accountId"`
 	LogicalID string `json:"logicalId"`
+	// Seedable: a direct publication there can be kept seeding from Drive.
+	Seedable bool `json:"seedable"`
 }
 
 // GrantedTo lists the enabled destinations userID holds a grant for. It
@@ -216,7 +223,7 @@ func (r *Registry) GrantedTo(ctx context.Context, userID int64) ([]UserDestinati
 	if userID <= 0 {
 		return out, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT g.account_id, g.logical_id FROM publication_drive_grants g
+	rows, err := r.db.QueryContext(ctx, `SELECT g.account_id, g.logical_id, d.seed_path <> '' FROM publication_drive_grants g
 	 JOIN publication_drive_destinations d ON d.account_id = g.account_id AND d.logical_id = g.logical_id
 	 WHERE g.user_id = $1 AND d.enabled ORDER BY g.account_id, g.logical_id`, userID)
 	if err != nil {
@@ -225,7 +232,7 @@ func (r *Registry) GrantedTo(ctx context.Context, userID int64) ([]UserDestinati
 	defer rows.Close()
 	for rows.Next() {
 		var d UserDestination
-		if err := rows.Scan(&d.AccountID, &d.LogicalID); err != nil {
+		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.Seedable); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

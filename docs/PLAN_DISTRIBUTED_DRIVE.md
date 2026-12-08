@@ -113,3 +113,14 @@ Each node (primary or edge) can publish a torrent file straight to a Drive desti
 - Cancel (`DELETE /api/publication/intents/:id`) fences the running worker through the revision; asking again restages an intent that failed before any remote object was recorded.
 
 Known limits (follow-up issues): a retry re-downloads from piece 0; one swarm Source per fixed swarm port; a pack is published file by file, not as a folder; a cancel during the final chunk can leave an unrecorded object in the destination folder.
+
+## 10. Seeding from Drive (primary only)
+
+After a direct publication reaches `remote_verified`, its owner may keep seeding the torrent from the copy on Drive instead of from local disk:
+
+- `POST /api/publication/intents/:id/seed` (or `"seed": true` on `POST /api/publication/direct`) sets `seed_requested`; `DELETE …/seed` clears it. Only `swarm/` intents (409 otherwise) whose destination has a `seed_path` (422 otherwise) qualify. Both routes work from either node; intents expose `seedRequested`, `seeding` and `seedError`, destinations `seedable`.
+- An operator sets a destination's `seed_path` (admin `POST`/`PATCH /api/publication/drive/destinations…` `{"seedPath": "/mnt/gdrive/jackui"}`): the directory where its Drive folder is rclone-mounted **on the primary**.
+- The primary's `publicationseed.Reconciler` (every minute) checks `seed_path/display_name` (one path component, no symlink, regular file of `content_size` bytes; else `seed_error`, retried), records a completed `keep_seeding` downloads row pointing at it, pins the torrent in the streamer and activates it. The streamer's relocated storage reads that file read-only and verifies it by hash, so only pieces that match are seeded. A withdrawn request drops the seed and removes the row; a row the user removed clears the request.
+- `keep_seeding` rows are re-pinned and re-seeded at boot like seed-tracker torrents.
+
+Limits: the primary needs the torrent's metainfo (cached when the intent was created on the primary; otherwise fetched from the DHT); pieces that span into other, absent files of a pack are never complete, so a pack's edge pieces are not seeded; reads go through rclone's cache (see §8 on cloud seeding).

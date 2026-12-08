@@ -31,7 +31,6 @@ import { useDownloadsPoll } from '../components/downloads/useDownloadsPoll'
 import { DownloadsLoadErrorBanner } from '../components/downloads/DownloadsLoadErrorBanner'
 import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
 import { PublicationProvider } from '../components/publication/PublicationContext'
-import { DrivePublicationsPanel } from '../components/publication/DrivePublicationsPanel'
 import { GlobalActionToolbar } from '../components/downloads/GlobalActionToolbar'
 import { DownloadsFiltersBar } from '../components/downloads/DownloadsFiltersBar'
 import { DownloadsTabsBar } from '../components/downloads/DownloadsTabsBar'
@@ -304,7 +303,6 @@ function DownloadsPageContent() {
           activeValue={activeValue}
           queueSubtitle={queueSubtitle}
         />
-        <DrivePublicationsPanel downloads={items} />
 
         {/* ═══════════════ Global Action Toolbar ═══════════════ */}
         <GlobalActionToolbar

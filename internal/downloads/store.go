@@ -143,6 +143,10 @@ type Download struct {
 	// row. autoSeedCompleted skips stopped rows on boot so a removed torrent does
 	// not resurrect after restart.
 	SeedStoppedAt *time.Time `json:"seedStoppedAt,omitempty"`
+	// KeepSeeding marks a completed row seeded from a copy outside the download
+	// tree (CreateSeedingFromFile, e.g. a Drive publication): it is pinned and
+	// re-seeded at boot like a seed-tracker torrent, whatever its trackers.
+	KeepSeeding bool `json:"keepSeeding,omitempty"`
 }
 
 // IsWholeTorrent reports whether this row downloads the entire torrent as one
@@ -297,7 +301,7 @@ const dlSelect = `SELECT id, user_id, info_hash, file_index, file_path, file_siz
 	COALESCE(active_magnet, ''), COALESCE(source, ''),
 	COALESCE(dest_base, ''), COALESCE(dest_subdir, ''),
 	COALESCE(completion_dest, ''), COALESCE(linked, 0),
-	seed_stopped_at FROM downloads `
+	seed_stopped_at, keep_seeding FROM downloads `
 
 // HashSetForUser returns all info_hashes the user has in the downloads table
 // as a set. Used by the search handler to enrich SearchResult with isDownloaded

@@ -1,0 +1,51 @@
+package main
+
+import (
+	"context"
+	"log"
+	"log/slog"
+	"time"
+
+	"github.com/lgldsilva/jackui/internal/publicationseed"
+)
+
+// publicationSeedEnabled: the seed-from-Drive reconciler runs only on the
+// primary (the Drive mounts and the downloads worker live there), only with
+// the publication pipeline composed.
+func publicationSeedEnabled(deps *appDeps) bool {
+	return deps.publication != nil && !deps.cfg.IsEdge() && deps.downloadsWkr != nil &&
+		deps.downloadsStore != nil && deps.streamSrv != nil && deps.db != nil
+}
+
+// startPublicationSeed starts the reconciler that keeps seeding verified
+// direct publications from their Drive copy when their owner asks.
+func startPublicationSeed(deps *appDeps) {
+	if !publicationSeedEnabled(deps) {
+		return
+	}
+	intents, err := publicationseed.NewPGIntents(deps.db)
+	if err != nil {
+		log.Printf("Warning: seed from Drive disabled: %v", err)
+		return
+	}
+	runPublicationSeed(deps, &publicationseed.Reconciler{Intents: intents, Downloads: deps.downloadsStore, Seeder: deps.streamSrv})
+	slog.Info("publication: seeding from Drive enabled on this primary")
+}
+
+// runPublicationSeed runs r in the background and registers its stop.
+func runPublicationSeed(deps *appDeps, r *publicationseed.Reconciler) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Run(ctx)
+	}()
+	deps.addCleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(publicationStopTimeout):
+			slog.Warn("publication seed reconciler did not stop in time")
+		}
+	})
+}
