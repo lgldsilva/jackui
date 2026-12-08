@@ -82,6 +82,12 @@ jobs:
           mkdir -p ui/dist
           printf '<!doctype html><title>mutation stub</title>\n' > ui/dist/index.html
 
+      # gremlins runs go test across the full module to gather coverage before
+      # applying --exclude-files; cmd/server/local_cache_init_test.go requires
+      # ffmpeg on PATH (same install step as ci.yml).
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+
       # No threshold: gremlins exits 0 even with live mutants (not a gate).
       - name: gremlins unleash (business logic)
         run: |
