@@ -27,6 +27,9 @@ type torrentActivator interface {
 	EnsureActive(ctx context.Context, magnet string) (metainfo.Hash, error)
 	AcquireViewerFor(h metainfo.Hash, owner string)
 	ReleaseViewerFor(h metainfo.Hash, owner string) (bool, bool)
+	// ResolveMetainfo caches a torrent's metainfo without downloading it
+	// (direct publication).
+	ResolveMetainfo(ctx context.Context, magnet string) (metainfo.Hash, error)
 }
 
 type originResolver interface {

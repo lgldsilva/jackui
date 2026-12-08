@@ -1,10 +1,11 @@
 package main
 
 // Composition of the EXPERIMENTAL Drive publication pipeline
-// (JACKUI_PUBLICATION_*). Built only on a primary with auth on and the flag
-// set; the user routes publish completed torrent downloads, the admin
+// (JACKUI_PUBLICATION_*). Built on any node (primary or edge, each with its
+// own node id) with auth on and the flag set; the user routes publish
+// completed torrent downloads or files straight from the swarm, the admin
 // routes manage destinations and grants, and a supervisor holds this node's
-// lease and runs the worker.
+// lease and runs the worker on this node's own intents.
 
 import (
 	"context"
@@ -33,6 +34,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 	"github.com/lgldsilva/jackui/internal/publicationpiecesstream"
 	"github.com/lgldsilva/jackui/internal/publicationrequest"
+	"github.com/lgldsilva/jackui/internal/publicationstream"
 	"github.com/lgldsilva/jackui/internal/publicationworker"
 )
 
@@ -40,7 +42,6 @@ const (
 	publicationNodeTTL      = 30 * time.Second
 	publicationIntentTTL    = 2 * time.Minute
 	publicationAuthorizeTTL = 5 * time.Second
-	publicationBodyCapacity = 256 << 20
 	publicationMemory       = 64 << 20
 	publicationStall        = 2 * time.Minute
 	publicationStopTimeout  = 5 * time.Second
@@ -51,7 +52,8 @@ type publicationApp struct {
 	registry *publicationdrive.Registry
 	intents  *publicationintent.Store
 	requests *publicationrequest.Service
-	stager   *publicationbridge.Stager
+	stagers  publicationStagers
+	progress *publicationProgress
 	sup      publicationworker.SupervisorConfig
 
 	// restartWait is the pause before a stopped supervisor starts again.
@@ -87,28 +89,75 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		return nil, err
 	}
 	metainfo := publicationbridge.DirMetainfo{Dir: metaDir}
-	stager, err := publicationbridge.New(publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: metainfo,
-		Peers:     []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(peerPort))},
-		CacheRoot: cacheRoot, Capacity: publicationBodyCapacity, StallTimeout: publicationStall,
-		Memory: publicationpiecesstream.NewMemoryBudget(publicationMemory)})
+	stagers, err := newPublicationStagers(p, st.intents, metainfo, cacheRoot, peerPort)
 	if err != nil {
 		return nil, err
 	}
-	requests, nodes, err := newPublicationRequests(db, p, metainfo, st)
+	requests, nodes, err := newPublicationRequests(db, cfg, metainfo, st, torrents)
 	if err != nil {
-		_ = stager.Close()
+		stagers.close()
 		return nil, err
 	}
 	intents, journal, authorizer := st.intents, st.journal, st.authorizer
-	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stager: stager}
+	progress := newPublicationProgress()
+	observed := sourceRouter{local: activatingStager{inner: stagers.local, origins: intents, torrents: torrents}, progress: progress}
+	if stagers.swarm != nil {
+		observed.swarm = stagers.swarm
+	}
+	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
 		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher"},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
 			return &publicationintent.Executor{Store: intents, Provider: provider, Stager: noManifestStager{},
-				ObservedStager: activatingStager{inner: stager, origins: intents, torrents: torrents}, ObservedDigests: journal, Authorizer: authorizer,
+				ObservedStager: observed, ObservedDigests: journal, Authorizer: authorizer,
 				LeaseTTL: publicationIntentTTL, Node: lease}, nil
 		}}
 	return app, nil
+}
+
+// publicationStagers are the node's two body sources: local reads a
+// completed download through the node's own client (loopback peer), swarm
+// (nil when direct publication is off) fetches straight from peers. Each
+// owns its cache root.
+type publicationStagers struct {
+	local, swarm *publicationbridge.Stager
+}
+
+func (s publicationStagers) close() {
+	_ = s.local.Close()
+	if s.swarm != nil {
+		_ = s.swarm.Close()
+	}
+}
+
+func newPublicationStagers(p config.PublicationConfig, origins publicationbridge.OriginResolver, metainfo publicationbridge.DirMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
+	base := publicationbridge.Config{NodeID: p.NodeID, Origins: origins, Metainfo: metainfo,
+		CacheRoot: cacheRoot, Capacity: p.CacheBytes(), StallTimeout: publicationStall,
+		Memory: publicationpiecesstream.NewMemoryBudget(publicationMemory)}
+	local := base
+	local.Peers = []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(peerPort))}
+	ls, err := publicationbridge.New(local)
+	if err != nil {
+		return publicationStagers{}, err
+	}
+	if !p.DirectEnabled() {
+		return publicationStagers{local: ls}, nil
+	}
+	swarmRoot, err := ensureCacheRoot(filepath.Join(cacheRoot, "swarm"))
+	if err != nil {
+		_ = ls.Close()
+		return publicationStagers{}, err
+	}
+	sc := publicationstream.DefaultSwarmConfig()
+	sc.ListenPort = p.SwarmPort
+	swarm := base
+	swarm.CacheRoot, swarm.Swarm = swarmRoot, &sc
+	ss, err := publicationbridge.New(swarm)
+	if err != nil {
+		_ = ls.Close()
+		return publicationStagers{}, err
+	}
+	return publicationStagers{local: ls, swarm: ss}, nil
 }
 
 // admitPublication runs newPublication's checks that create nothing: the
@@ -178,13 +227,18 @@ func newPublicationProvider(db *sql.DB, p config.PublicationConfig, state *publi
 
 // newPublicationRequests builds the user request service and the node lease
 // store; the caller closes the stager when it fails.
-func newPublicationRequests(db *sql.DB, p config.PublicationConfig, metainfo publicationbridge.DirMetainfo, st publicationStores) (*publicationrequest.Service, *nodelease.Store, error) {
+func newPublicationRequests(db *sql.DB, cfg *config.Config, metainfo publicationbridge.DirMetainfo, st publicationStores, torrents torrentActivator) (*publicationrequest.Service, *nodelease.Store, error) {
+	p := cfg.Publication
 	dls, err := downloads.New(db)
 	if err != nil {
 		return nil, nil, err
 	}
-	requests, err := publicationrequest.New(publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo,
-		Authorizer: st.authorizer, Intents: st.intents})
+	rc := publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo,
+		Authorizer: st.authorizer, Intents: st.intents, RefusePrivate: p.RefusesPrivate(cfg.Node)}
+	if p.DirectEnabled() {
+		rc.Resolver = torrents
+	}
+	requests, err := publicationrequest.New(rc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -277,19 +331,19 @@ func (a *publicationApp) close() {
 			slog.Warn("publication supervisor did not stop in time")
 		}
 	}
-	_ = a.stager.Close()
+	a.stagers.close()
 }
 
 // registerPublicationRoutes mounts the pipeline's routes only when it was
 // composed AND auth is on: the admin group is AdminOnly only with a token
 // manager, and the user routes need a real caller.
 func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
-	if deps.publication == nil || deps.tokenMgr == nil || deps.cfg.IsEdge() {
+	if deps.publication == nil || deps.tokenMgr == nil {
 		return
 	}
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
-		Intents: deps.publication.intents, Destinations: deps.publication.registry, UserOf: publicationUser})
+		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress, UserOf: publicationUser})
 }
 
 // publicationUser is the signed-in caller; a paired device (TV) never
