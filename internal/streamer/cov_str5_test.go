@@ -320,10 +320,10 @@ func Test_str5_MetadataCache_SetWithFiles_RoundTrip(t *testing.T) {
 func Test_str5_MetadataCache_Set_Upsert(t *testing.T) {
 	mc := str5NewCache(t)
 
-	if err := mc.Set(context.Background(), &TorrentInfo{InfoHash: "str5up", Name: "old", TotalSize: 1, PrimaryFile: 0}); err != nil {
+	if err := mc.Set(context.Background(), &TorrentInfo{InfoHash: "str5up", Name: "old", TotalSize: 1, PrimaryFile: 0, Files: []FileInfo{{Path: "old.bin", Size: 1}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := mc.Set(context.Background(), &TorrentInfo{InfoHash: "str5up", Name: "new", TotalSize: 99, PrimaryFile: -1}); err != nil {
+	if err := mc.Set(context.Background(), &TorrentInfo{InfoHash: "str5up", Name: "new", TotalSize: 99, PrimaryFile: -1, Files: []FileInfo{{Path: "new.bin", Size: 99}}}); err != nil {
 		t.Fatal(err)
 	}
 	got := mc.Get(context.Background(), "str5up")

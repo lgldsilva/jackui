@@ -16,6 +16,18 @@ describe('resolveTorrentFiles', () => {
 
   // Regression: the add error used to be overwritten by the generic
   // "metadata not yet" message (stale closure over filesError).
+  // Regression: the server answered a health-probe-only cache row as a hit with
+  // no files (and browsers keep that answer for a day). Treating it as final
+  // left every probed search result without a file list, so the Drive
+  // destination could not be used.
+  it('resolves through streamAdd when the cached metadata has no files', async () => {
+    const add = vi.fn(async () => withFiles)
+    const empty = { files: [] } as unknown as TorrentInfo
+    const r = await resolveTorrentFiles({ infoHash: hash }, { metadata: async () => empty, add }, msgs)
+    expect(add).toHaveBeenCalledWith(`magnet:?xt=urn:btih:${hash}`)
+    expect(r.files).toHaveLength(1)
+  })
+
   it('keeps the streamAdd error message', async () => {
     const r = await resolveTorrentFiles(
       { infoHash: hash },
