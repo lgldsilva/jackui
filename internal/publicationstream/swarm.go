@@ -31,8 +31,9 @@ type SwarmConfig struct {
 	// client, so a fixed port admits ONE open Source at a time: a second
 	// New with the same port fails to listen.
 	ListenPort int
-	// Trackers are announce URLs (http, https or udp) added to the ones the
-	// metainfo carries. Duplicates and blanks are dropped.
+	// Trackers are announce URLs (http, https or udp), the only ones the
+	// Source announces to. Every tracker connection is checked when made:
+	// one on a loopback/private address is refused, configured or not.
 	Trackers []string
 	// UseDHT enables the mainline DHT (a private torrent never uses it).
 	UseDHT bool

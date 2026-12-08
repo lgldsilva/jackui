@@ -219,7 +219,7 @@ func TestPublishDirectResolvesASanitizedMagnet(t *testing.T) {
 		e.resolver.seen = &seen
 		e.svc.cfg.TrackerAllowed = func(_ context.Context, tr string) bool { return tr == "udp://tracker.example:6969" }
 		h := e.hash.HexString()
-		magnet := "magnet:?xt=urn:btih:" + h + "&dn=pack&x.pe=127.0.0.1:1&tr=http%3A%2F%2F192.168.0.100%3A8989%2Fx&tr=udp%3A%2F%2Ftracker.example%3A6969"
+		magnet := "magnet:?xt=urn:btih:" + h + "&dn=pack&x.pe=127.0.0.1:1&tr=http%3A%2F%2F192.168.0.100%3A8989%2Fx&tr=udp%3A%2F%2Ftracker.example%3A6969&tr=udp%3A%2F%2Ftracker.example%3A6969"
 		if _, err := e.svc.PublishDirect(context.Background(), 5, DirectRequest{Magnet: magnet, FileIndex: 0, Account: "a@b.c", Logical: "l"}); err != nil {
 			t.Fatal(err)
 		}

@@ -113,7 +113,7 @@ func (s *Service) resolvableMagnet(ctx context.Context, hash metainfo.Hash, magn
 	if err != nil {
 		return out
 	}
-	for _, tr := range netguard.PublicURLs(ctx, m.Trackers, s.cfg.TrackerAllowed) {
+	for _, tr := range netguard.PublicURLs(ctx, distinct(m.Trackers), s.cfg.TrackerAllowed) {
 		out += "&tr=" + url.QueryEscape(tr)
 	}
 	return out
@@ -204,4 +204,17 @@ func cleanDisplayName(name string) string {
 		return ""
 	}
 	return name
+}
+
+// distinct is ss without repeats, in first-seen order.
+func distinct(ss []string) []string {
+	seen := make(map[string]struct{}, len(ss))
+	out := ss[:0:0]
+	for _, v := range ss {
+		if _, dup := seen[v]; !dup {
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	return out
 }
