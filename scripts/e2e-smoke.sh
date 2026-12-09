@@ -136,6 +136,23 @@ wait_for_healthz() {
 	fail "server did not become healthy on ${BASE_URL}"
 }
 
+# The database NAME check cannot see inside the database: a reused
+# `jackui_test` that already holds users makes the server skip bootstrapping
+# this run's admin (it bootstraps only when absent), so every spec then
+# fails login with the per-run password — the opaque 15/40 symptom. Probe
+# the login the suites are about to use, right after healthz, and refuse
+# with the real cause instead. The password is per-run random hex and the
+# username a fixed literal, so the JSON body needs no escaping.
+require_fresh_database_login() {
+	local http_code
+	http_code="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+		-H 'Content-Type: application/json' \
+		--data "{\"username\":\"${ADMIN_USER}\",\"password\":\"${ADMIN_PASSWORD}\"}" \
+		"${BASE_URL}/api/auth/login" || true)"
+	[[ "${http_code}" == "200" ]] ||
+		fail "refusing to run the suites: login with the per-run admin password failed (HTTP ${http_code:-none}) — the database at E2E_DATABASE_URL already has users, so this server did not bootstrap the admin; drop and recreate the disposable database and retry"
+}
+
 main() {
 	local artifact_dir log_file
 	require_disposable_database
@@ -153,6 +170,7 @@ main() {
 	build_artifacts
 	start_server "${log_file}"
 	wait_for_healthz "${log_file}"
+	require_fresh_database_login
 
 	run_go_suite
 	cd "${PROJECT_ROOT}/web"

@@ -142,6 +142,7 @@ type appDeps struct {
 	localStream      *localstream.Registry
 	localCache       *localcache.Cache
 	transferTracker  *transfer.Tracker
+	uploadTracker    *uploadTracker  // in-flight local uploads, drained on shutdown (T1.7)
 	pendingTransfers *transfer.Store // persisted move/promote intents → resumed on boot
 	eventHub         *events.Hub
 	// restart is signalled by the gluetun forwarded-port watcher when the VPN
@@ -168,14 +169,18 @@ func (d *appDeps) addCleanup(fn func()) {
 // + forcing os.Exit lets Docker recycle into a fresh, working instance; the next
 // boot reconciles state (RescueStuckMoving, resumeSeeding, piece verify).
 const (
-	cleanupHardDeadline  = 20 * time.Second
-	httpDrainTimeout     = 5 * time.Second
+	cleanupHardDeadline = 20 * time.Second
+	httpDrainTimeout    = 5 * time.Second
+	// uploadDrainTimeout bounds how long shutdown waits for in-flight local
+	// uploads after the short general HTTP drain expires, before Close()
+	// cuts them (T1.7). The budget below sums every sequential window.
+	uploadDrainTimeout   = 20 * time.Second
 	transferDrainTimeout = 20 * time.Second
 	shutdownMargin       = 5 * time.Second
 )
 
 func shutdownBudget() time.Duration {
-	return httpDrainTimeout + transferDrainTimeout + cleanupHardDeadline + shutdownMargin
+	return httpDrainTimeout + uploadDrainTimeout + transferDrainTimeout + cleanupHardDeadline + shutdownMargin
 }
 
 func (d *appDeps) runCleanup() {
@@ -323,6 +328,7 @@ func bootstrapApp() *appDeps {
 	// Global move/copy progress tracker, shared by the post-download move (worker)
 	// and the Local-tab/promote/AI moves (handlers) → the Transfers dock.
 	deps.transferTracker = transfer.New(deps.cfg.Stream.MaxConcurrentTransfers)
+	deps.uploadTracker = newUploadTracker()
 	deps.eventHub = events.NewHub()
 	deps.addCleanup(deps.eventHub.Close)
 	deps.transferTracker.SetOnChange(func(userID int) {
@@ -437,17 +443,32 @@ func serveUntilShutdown(deps *appDeps, srv *http.Server) {
 	log.Printf("graceful shutdown starting (budget %s: http drain %s + transfers %s + cleanup %s + margin %s)", shutdownBudget(), httpDrainTimeout, transferDrainTimeout, cleanupHardDeadline, shutdownMargin)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), httpDrainTimeout)
 	defer cancel()
-	if err := shutdownHTTP(shutdownCtx, srv, deps.eventHub); err != nil {
+	if err := shutdownHTTP(shutdownCtx, srv, deps.eventHub, deps.uploadTracker, uploadDrainTimeout); err != nil {
 		log.Printf("HTTP shutdown error: %v", err)
 	}
 	waitInFlightTransfers(deps)
 	log.Printf("HTTP server stopped — running cleanups (anacrolix, stores, worker)...")
 }
 
-// shutdownHTTP closes event streams before draining HTTP connections.
-func shutdownHTTP(ctx context.Context, srv *http.Server, hub *events.Hub) error {
+// shutdownHTTP closes event streams before draining HTTP connections. When
+// the short general drain expires with local uploads still in flight, they
+// get their own bounded window (uploadDrain) before Close() cuts them: a
+// long upload that started before the signal lands whole instead of leaving
+// a partial file behind (its handler removes partials on error).
+func shutdownHTTP(ctx context.Context, srv *http.Server, hub *events.Hub, uploads *uploadTracker, uploadDrain time.Duration) error {
 	hub.Close()
 	err := srv.Shutdown(ctx)
+	if n := uploads.ActiveCount(); n > 0 {
+		slog.Info("waiting for in-flight local uploads before closing connections", "uploads", n, "drain", uploadDrain)
+		waitCtx, cancel := context.WithTimeout(context.Background(), uploadDrain)
+		drained := uploads.WaitIdle(waitCtx)
+		cancel()
+		if drained {
+			slog.Info("in-flight local uploads finished during shutdown")
+		} else {
+			slog.Info("upload drain window elapsed; closing remaining connections", "uploads", uploads.ActiveCount())
+		}
+	}
 	closeErr := srv.Close()
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		if closeErr != nil {

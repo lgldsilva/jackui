@@ -17,6 +17,10 @@ JACKUI_CI_EFFECTIVE_IMAGE=""
 CI_IMAGE_EPHEMERAL=0
 CI_STACK_OWNED=0
 CLEANUP_DONE=0
+# JACKUI_CI_* keys whose value came from set_ci_defaults (neither the
+# environment nor .env): warned about by name, because a silent default is
+# how a run ends up on the wrong Docker context (the old "got amd64" hunt).
+CI_DEFAULTED_KEYS=""
 
 trim() {
 	local value
@@ -67,22 +71,37 @@ load_ci_env() {
 set_ci_defaults() {
 	if [[ ! -v JACKUI_CI_DOCKER_CONTEXT ]]; then
 		JACKUI_CI_DOCKER_CONTEXT=default
+		CI_DEFAULTED_KEYS+=" JACKUI_CI_DOCKER_CONTEXT"
 	fi
 	if [[ ! -v JACKUI_CI_COMPOSE_PROJECT ]]; then
 		JACKUI_CI_COMPOSE_PROJECT=jackui-ci
+		CI_DEFAULTED_KEYS+=" JACKUI_CI_COMPOSE_PROJECT"
 	fi
 	if [[ ! -v JACKUI_CI_RUNNER_LABELS ]]; then
 		# shellcheck disable=SC2089 # JSON needs literal double quotes.
 		JACKUI_CI_RUNNER_LABELS='["ubuntu-24.04-arm"]'
+		CI_DEFAULTED_KEYS+=" JACKUI_CI_RUNNER_LABELS"
 	fi
 	if [[ ! -v JACKUI_CI_IMAGE ]]; then
 		JACKUI_CI_IMAGE=jackui-ci:local
+		CI_DEFAULTED_KEYS+=" JACKUI_CI_IMAGE"
 	fi
 	if [[ ! -v JACKUI_CI_POSTGRES_PORT ]]; then
 		JACKUI_CI_POSTGRES_PORT=0
+		CI_DEFAULTED_KEYS+=" JACKUI_CI_POSTGRES_PORT"
 	fi
 	# shellcheck disable=SC2090 # Runner labels intentionally contain JSON quotes.
 	export JACKUI_CI_DOCKER_CONTEXT JACKUI_CI_COMPOSE_PROJECT JACKUI_CI_RUNNER_LABELS JACKUI_CI_IMAGE JACKUI_CI_POSTGRES_PORT
+}
+
+# Names every JACKUI_CI_* key that fell back to a script default (unset in
+# both the environment and .env). A default context silently picks the local
+# daemon — the run then fails minutes in on an architecture or network
+# surprise instead of saying which value was guessed.
+warn_defaulted_ci_keys() {
+	[[ -n "${CI_DEFAULTED_KEYS}" ]] || return 0
+	printf 'warning: JACKUI_CI_* setting(s) defaulted (not set in the environment or .env):%s\n' "${CI_DEFAULTED_KEYS}" >&2
+	printf 'warning: set them in .env (see .env.example) if the defaults are not the intended target\n' >&2
 }
 
 validate_ci_settings() {
@@ -217,6 +236,40 @@ assert_project_unused() {
 	}
 }
 
+# Fail in seconds when containers on this Docker context cannot reach each
+# other: some hosts block container-to-container traffic even on one bridge,
+# which otherwise surfaces only ~10 minutes into `go test` as i/o timeouts
+# against the CI stack's postgres. A throwaway network, one httpd container
+# and one wget client prove the path before the image build starts.
+preflight_container_network() {
+	local suffix net_name server_name attempt ok=0
+	suffix="$(run_suffix)"
+	net_name="jackui-ci-pf-${suffix:0:12}"
+	server_name="${net_name}-srv"
+	printf 'JackUI CI preflight: container-to-container network check on context %s\n' "${JACKUI_CI_DOCKER_CONTEXT}"
+	if ! docker --context "$JACKUI_CI_DOCKER_CONTEXT" network create "${net_name}" >/dev/null 2>&1; then
+		printf 'CI preflight failed: cannot create a disposable network on Docker context %s\n' "${JACKUI_CI_DOCKER_CONTEXT}" >&2
+		return 64
+	fi
+	docker --context "$JACKUI_CI_DOCKER_CONTEXT" run -d --name "${server_name}" --network "${net_name}" \
+		--network-alias server alpine:3.22 sh -c 'mkdir -p /tmp/www && printf preflight-ok > /tmp/www/index.html && exec busybox httpd -f -p 18080 -h /tmp/www' >/dev/null 2>&1
+	# shellcheck disable=SC2034 # the loop count is the retry budget; the index itself is unused.
+	for attempt in $(seq 1 "${JACKUI_CI_PREFLIGHT_ATTEMPTS:-15}"); do
+		if docker --context "$JACKUI_CI_DOCKER_CONTEXT" run --rm --network "${net_name}" alpine:3.22 \
+			wget -qO- http://server:18080/ 2>/dev/null | grep -Fq preflight-ok; then
+			ok=1
+			break
+		fi
+		sleep 1
+	done
+	docker --context "$JACKUI_CI_DOCKER_CONTEXT" rm -f "${server_name}" >/dev/null 2>&1 || true
+	docker --context "$JACKUI_CI_DOCKER_CONTEXT" network rm "${net_name}" >/dev/null 2>&1 || true
+	((ok == 1)) || {
+		printf 'CI preflight failed: containers cannot reach each other on Docker context %s; check the host firewall/bridge before running the full stack\n' "${JACKUI_CI_DOCKER_CONTEXT}" >&2
+		return 64
+	}
+}
+
 prepare_artifacts() {
 	if [[ -z "${CI_ARTIFACT_DIR}" ]]; then
 		CI_ARTIFACT_DIR="$(mktemp -d "${CI_TEMP_ROOT%/}/jackui-ci-artifacts.XXXXXX")"
@@ -290,6 +343,7 @@ main() {
 	}
 	load_ci_env "${PROJECT_ROOT}/.env"
 	set_ci_defaults
+	warn_defaulted_ci_keys
 	validate_ci_settings
 	assert_index_snapshot_ready "${PROJECT_ROOT}"
 	trap 'cleanup "$?"' EXIT INT TERM
@@ -301,6 +355,7 @@ main() {
 	assert_project_unused
 	CI_STACK_OWNED=1
 	CI_IMAGE_EPHEMERAL=1
+	preflight_container_network
 	printf 'JackUI CI: context=%s project=%s image=%s artifacts=%s\n' \
 		"${JACKUI_CI_DOCKER_CONTEXT}" "${JACKUI_CI_EFFECTIVE_PROJECT}" "${JACKUI_CI_EFFECTIVE_IMAGE}" "${CI_ARTIFACT_DIR}"
 	# `pipefail` is enabled globally: tee preserves build/test output in a
