@@ -25,30 +25,42 @@ func initVaultStore(deps *appDeps) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	if !deps.cfg.AtRest.Configured() {
 		refuseOrphanScopesWithoutKey(ctx, deps.db)
+		cancel()
 		return
 	}
-	raw, err := deps.cfg.AtRest.Key()
+	store, err := openVaultStore(ctx, deps)
+	// Cancel before any log.Fatalf: os.Exit would skip a deferred cancel.
+	cancel()
 	if err != nil {
-		log.Fatalf("at-rest: %v", err)
-	}
-	mk, err := vault.NewMasterKey(raw)
-	if err != nil {
-		log.Fatalf("at-rest: %v", err)
-	}
-	store, err := vault.NewStore(deps.db, mk)
-	if err != nil {
-		log.Fatalf("at-rest: %v", err)
-	}
-	if err := store.BootCheck(ctx, deps.cfg.EncryptedMountNames()); err != nil {
 		log.Fatalf("at-rest: %v", err)
 	}
 	deps.vaultStore = store
 	if n := len(deps.cfg.EncryptedMountNames()); n > 0 {
 		log.Printf("At-rest encryption: %d encrypted mount(s) ready", n)
 	}
+}
+
+// openVaultStore builds the key store from the configured master key and runs
+// its boot check against the configured encrypted mounts.
+func openVaultStore(ctx context.Context, deps *appDeps) (*vault.Store, error) {
+	raw, err := deps.cfg.AtRest.Key()
+	if err != nil {
+		return nil, err
+	}
+	mk, err := vault.NewMasterKey(raw)
+	if err != nil {
+		return nil, err
+	}
+	store, err := vault.NewStore(deps.db, mk)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.BootCheck(ctx, deps.cfg.EncryptedMountNames()); err != nil {
+		return nil, err
+	}
+	return store, nil
 }
 
 // refuseOrphanScopesWithoutKey fails closed when the database holds encrypted

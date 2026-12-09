@@ -90,7 +90,6 @@ func scan(root string) (files []string, dirs []string, bytes int64, err error) {
 		if walkErr != nil {
 			return walkErr
 		}
-		name := d.Name()
 		if d.IsDir() {
 			if path != root {
 				rel, rerr := filepath.Rel(root, path)
@@ -101,18 +100,9 @@ func scan(root string) (files []string, dirs []string, bytes int64, err error) {
 			}
 			return nil
 		}
-		// Only regular files: symlinks, FIFOs and devices must never be opened
-		// (a FIFO would block Pause forever, a symlink could pull outside data
-		// into the mount and then remove the link).
-		if !d.Type().IsRegular() || skipEntry(name) {
-			return nil
-		}
-		enc, size, serr := isContainer(path)
-		if serr != nil {
-			return serr
-		}
-		if enc {
-			return nil
+		plain, size, perr := plaintextCandidate(path, d)
+		if perr != nil || !plain {
+			return perr
 		}
 		rel, rerr := filepath.Rel(root, path)
 		if rerr != nil {
@@ -123,6 +113,21 @@ func scan(root string) (files []string, dirs []string, bytes int64, err error) {
 		return nil
 	})
 	return files, dirs, bytes, err
+}
+
+// plaintextCandidate reports whether a walked entry is a plaintext file to
+// migrate, and its size. Only regular files: symlinks, FIFOs and devices must
+// never be opened (a FIFO would block Pause forever, a symlink could pull
+// outside data into the mount and then remove the link).
+func plaintextCandidate(path string, d fs.DirEntry) (bool, int64, error) {
+	if !d.Type().IsRegular() || skipEntry(d.Name()) {
+		return false, 0, nil
+	}
+	enc, size, err := isContainer(path)
+	if err != nil {
+		return false, 0, err
+	}
+	return !enc, size, nil
 }
 
 // skipEntry reports namespace metadata and staging leftovers.
@@ -243,28 +248,9 @@ func writeContainer(ctx context.Context, src, dst string, scopeKey []byte, size 
 	if err != nil {
 		return err
 	}
-	buf := make([]byte, chunkSize)
-	var off int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, rerr := in.Read(buf)
-		if n > 0 {
-			if _, werr := w.WriteAt(buf[:n], off); werr != nil {
-				return werr
-			}
-			off += int64(n)
-			p := *state
-			p.BytesDone += off
-			progress(p)
-		}
-		if errors.Is(rerr, io.EOF) {
-			break
-		}
-		if rerr != nil {
-			return rerr
-		}
+	off, err := copyIntoContainer(ctx, in, w, progress, state)
+	if err != nil {
+		return err
 	}
 	if off != size {
 		return fmt.Errorf("source changed while migrating (%d/%d bytes)", off, size)
@@ -275,6 +261,34 @@ func writeContainer(ctx context.Context, src, dst string, scopeKey []byte, size 
 		}
 	}
 	return w.Close()
+}
+
+// copyIntoContainer streams in into w from offset 0, reporting progress after
+// every chunk, and returns the bytes written.
+func copyIntoContainer(ctx context.Context, in io.Reader, w *atrest.Writer, progress func(Progress), state *Progress) (int64, error) {
+	buf := make([]byte, chunkSize)
+	var off int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return off, err
+		}
+		n, rerr := in.Read(buf)
+		if n > 0 {
+			if _, werr := w.WriteAt(buf[:n], off); werr != nil {
+				return off, werr
+			}
+			off += int64(n)
+			p := *state
+			p.BytesDone += off
+			progress(p)
+		}
+		if errors.Is(rerr, io.EOF) {
+			return off, nil
+		}
+		if rerr != nil {
+			return off, rerr
+		}
+	}
 }
 
 // verifyEqual compares the plaintext source with the decrypted container by

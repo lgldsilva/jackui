@@ -116,9 +116,22 @@ func decryptMount(root, out string, key []byte, verifyOnly bool) (stats, error) 
 	return st, nil
 }
 
+// walker carries the per-run state of one decryptMount recursion.
+type walker struct {
+	ns         *atrestfs.Namespace
+	key        []byte
+	verifyOnly bool
+	st         *stats
+}
+
 // walk recurses through one directory, decrypting every entry.
 func walk(ns *atrestfs.Namespace, rel, out string, key []byte, verifyOnly bool, st *stats) error {
-	entries, err := ns.List(rel)
+	w := walker{ns: ns, key: key, verifyOnly: verifyOnly, st: st}
+	return w.dir(rel, out)
+}
+
+func (w walker) dir(rel, out string) error {
+	entries, err := w.ns.List(rel)
 	if err != nil {
 		return err
 	}
@@ -127,30 +140,43 @@ func walk(ns *atrestfs.Namespace, rel, out string, key []byte, verifyOnly bool, 
 		if rel != "" {
 			child = filepath.ToSlash(filepath.Join(rel, e.Name))
 		}
+		target := filepath.Join(out, filepath.FromSlash(e.Name))
 		if e.IsDir {
-			if !verifyOnly {
-				if err := os.MkdirAll(filepath.Join(out, filepath.FromSlash(e.Name)), 0o755); err != nil {
-					return err
-				}
+			if err := w.mkdir(target); err != nil {
+				return err
 			}
-			subOut := filepath.Join(out, filepath.FromSlash(e.Name))
-			if err := walk(ns, child, subOut, key, verifyOnly, st); err != nil {
-				return fmt.Errorf("%s: %w", child, err)
-			}
-			continue
+			err = w.dir(child, target)
+		} else {
+			err = w.file(child, target)
 		}
-		if disk, derr := ns.Resolve(child); derr == nil {
-			if st, serr := os.Lstat(disk); serr != nil || !st.Mode().IsRegular() {
-				continue // symlinks/devices are never followed or copied
-			}
-		}
-		n, err := copyEntry(ns, child, filepath.Join(out, filepath.FromSlash(e.Name)), key, verifyOnly)
 		if err != nil {
 			return fmt.Errorf("%s: %w", child, err)
 		}
-		st.files++
-		st.bytes += n
 	}
+	return nil
+}
+
+// mkdir creates the output directory, unless only verifying.
+func (w walker) mkdir(target string) error {
+	if w.verifyOnly {
+		return nil
+	}
+	return os.MkdirAll(target, 0o755)
+}
+
+// file copies one regular entry; symlinks/devices are never followed or copied.
+func (w walker) file(child, target string) error {
+	if disk, derr := w.ns.Resolve(child); derr == nil {
+		if st, serr := os.Lstat(disk); serr != nil || !st.Mode().IsRegular() {
+			return nil
+		}
+	}
+	n, err := copyEntry(w.ns, child, target, w.key, w.verifyOnly)
+	if err != nil {
+		return err
+	}
+	w.st.files++
+	w.st.bytes += n
 	return nil
 }
 
@@ -163,60 +189,78 @@ func copyPlain(src io.Reader, dst string, verifyOnly bool) (int64, error) {
 }
 
 func copyEntry(ns *atrestfs.Namespace, rel, dst string, key []byte, verifyOnly bool) (int64, error) {
-	disk, err := ns.Resolve(rel)
-	if err != nil {
-		return 0, err
-	}
-	st, serr := os.Lstat(disk)
-	if serr != nil {
-		return 0, serr
-	}
-	if !st.Mode().IsRegular() {
-		return 0, fmt.Errorf("skipping non-regular entry %q", rel)
-	}
-	f, err := os.Open(disk)
+	f, err := openRegularEntry(ns, rel)
 	if err != nil {
 		return 0, err
 	}
 	defer f.Close()
+	reader, closeReader, err := entryReader(f, key)
+	if err != nil {
+		return 0, err
+	}
+	defer closeReader()
+	return copyPlain(reader, dst, verifyOnly)
+}
+
+// openRegularEntry resolves rel and opens it, refusing non-regular entries.
+func openRegularEntry(ns *atrestfs.Namespace, rel string) (*os.File, error) {
+	disk, err := ns.Resolve(rel)
+	if err != nil {
+		return nil, err
+	}
+	st, serr := os.Lstat(disk)
+	if serr != nil {
+		return nil, serr
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("skipping non-regular entry %q", rel)
+	}
+	return os.Open(disk)
+}
+
+// entryReader returns the plaintext view of f: the file itself for a legacy
+// plaintext entry, or a decrypting reader for a fully sealed container. The
+// returned close func must run before f is closed.
+func entryReader(f *os.File, key []byte) (io.Reader, func(), error) {
+	noop := func() {}
 	raw := make([]byte, atrest.HeaderSize)
 	n, rerr := io.ReadFull(io.NewSectionReader(f, 0, atrest.HeaderSize), raw)
 	// Legacy plaintext files are shorter than a header and have no magic.
 	if n < len(atrest.Magic) || !atrest.IsEncrypted(raw[:n]) {
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return 0, err
+			return nil, noop, err
 		}
-		return copyPlain(f, dst, verifyOnly)
+		return f, noop, nil
 	}
 	if rerr != nil {
-		return 0, fmt.Errorf("damaged container: %w", rerr)
+		return nil, noop, fmt.Errorf("damaged container: %w", rerr)
 	}
-	var reader io.Reader = f
-	if atrest.IsEncrypted(raw) {
-		hdr, perr := atrest.ParseHeader(raw)
-		if perr != nil {
-			return 0, perr
-		}
-		sealed, serr := atrest.UnitsSealed(f, hdr)
-		if serr != nil {
-			return 0, serr
-		}
-		if !sealed {
-			return 0, errors.New("container has unsealed units (incomplete data)")
-		}
-		fileKey, kerr := atrest.UnwrapFileKey(raw, key)
-		if kerr != nil {
-			return 0, kerr
-		}
-		rs := atrest.NewReadSeeker(f, hdr, fileKey, nil)
-		defer rs.Close()
-		reader = rs
+	rs, err := sealedContainerReader(f, raw, key)
+	if err != nil {
+		return nil, noop, err
 	}
-	if verifyOnly {
-		n, err := io.Copy(io.Discard, reader)
-		return n, err
+	return rs, func() { _ = rs.Close() }, nil
+}
+
+// sealedContainerReader opens a decrypting reader over a container whose
+// header is raw, refusing one with unsealed units.
+func sealedContainerReader(f *os.File, raw, key []byte) (*atrest.ReadSeeker, error) {
+	hdr, perr := atrest.ParseHeader(raw)
+	if perr != nil {
+		return nil, perr
 	}
-	return writeOut(reader, dst)
+	sealed, serr := atrest.UnitsSealed(f, hdr)
+	if serr != nil {
+		return nil, serr
+	}
+	if !sealed {
+		return nil, errors.New("container has unsealed units (incomplete data)")
+	}
+	fileKey, kerr := atrest.UnwrapFileKey(raw, key)
+	if kerr != nil {
+		return nil, kerr
+	}
+	return atrest.NewReadSeeker(f, hdr, fileKey, nil), nil
 }
 
 // writeOut streams reader to dst atomically and returns the byte count.

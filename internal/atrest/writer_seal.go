@@ -29,36 +29,44 @@ func (wr *Writer) SealRange(off, length int64) error {
 		end := off + length
 		last := (end - 1) / wr.h.UnitSize
 		for idx := off / wr.h.UnitSize; idx <= last; idx++ {
-			st, ok := wr.pending[idx]
-			if ok {
-				unitStart := idx * wr.h.UnitSize
-				unitLen := UnitPlainLen(idx, wr.h.PlaintextSize, wr.h.UnitSize)
-				from := max(0, off-unitStart)
-				to := min(unitLen, end-unitStart)
-				if !st.covers(from, to) {
-					return fmt.Errorf("%w: unit %d has a hole inside the range", ErrIncomplete, idx)
-				}
-			}
-			if !ok {
-				// Already sealed (resume, or a boundary unit completed by an
-				// earlier piece) is fine; never written is a hole and must not be
-				// recorded as complete data.
-				sealed, err := wr.unitSealed(idx)
-				if err != nil {
-					return err
-				}
-				if !sealed {
-					return fmt.Errorf("%w: unit %d was never written", ErrIncomplete, idx)
-				}
-				continue
-			}
-			if err := wr.sealLocked(idx, st); err != nil {
+			if err := wr.sealRangeUnitLocked(idx, off, end); err != nil {
 				return err
 			}
-			delete(wr.pending, idx)
 		}
 	}
 	return wr.syncLocked()
+}
+
+// sealRangeUnitLocked seals one unit intersecting [off, end) for SealRange. A
+// pending unit must cover its part of the range; a unit with nothing pending
+// must already be sealed. Caller holds wr.mu.
+func (wr *Writer) sealRangeUnitLocked(idx, off, end int64) error {
+	st, ok := wr.pending[idx]
+	if !ok {
+		// Already sealed (resume, or a boundary unit completed by an earlier
+		// piece) is fine; never written is a hole and must not be recorded as
+		// complete data.
+		sealed, err := wr.unitSealed(idx)
+		if err != nil {
+			return err
+		}
+		if !sealed {
+			return fmt.Errorf("%w: unit %d was never written", ErrIncomplete, idx)
+		}
+		return nil
+	}
+	unitStart := idx * wr.h.UnitSize
+	unitLen := UnitPlainLen(idx, wr.h.PlaintextSize, wr.h.UnitSize)
+	from := max(0, off-unitStart)
+	to := min(unitLen, end-unitStart)
+	if !st.covers(from, to) {
+		return fmt.Errorf("%w: unit %d has a hole inside the range", ErrIncomplete, idx)
+	}
+	if err := wr.sealLocked(idx, st); err != nil {
+		return err
+	}
+	delete(wr.pending, idx)
+	return nil
 }
 
 // BytesDurable reports whether every unit intersecting [off, off+length) has

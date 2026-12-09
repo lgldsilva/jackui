@@ -104,27 +104,8 @@ func NewClient(spec Spec) (*Client, error) {
 // OpenTorrent resolves every file path once and returns the torrent storage.
 // Paths are validated before any file is created.
 func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
-	dir := c.spec.TorrentDir(c.spec.BaseDir, info, hash)
-	if len(c.spec.SeedPaths) > 0 {
-		// Relocated seeding: paths are already-protected containers from the
-		// downloads DB, rooted directly at BaseDir (the mount root).
-		dir = c.spec.BaseDir
-	} else if !withinDir(c.spec.BaseDir, dir) {
-		// A custom maker over untrusted metainfo must not root the torrent
-		// outside the configured base, through ".." or an absolute segment.
-		return storage.TorrentImpl{}, fmt.Errorf("%w: torrent dir %q", ErrLayout, dir)
-	}
-	if c.spec.Layout != nil {
-		mapped, err := c.spec.Layout(dir, true)
-		if err != nil {
-			return storage.TorrentImpl{}, err
-		}
-		if !withinDir(c.spec.BaseDir, mapped) {
-			return storage.TorrentImpl{}, fmt.Errorf("%w: mapped dir %q", ErrLayout, mapped)
-		}
-		dir = mapped
-	}
-	if err := rejectSymlinkedComponents(c.spec.BaseDir, dir); err != nil {
+	dir, err := c.torrentDir(info, hash)
+	if err != nil {
 		return storage.TorrentImpl{}, err
 	}
 	files := info.UpvertedFiles()
@@ -140,34 +121,8 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		base:       c.spec.BaseDir,
 	}
 	for i := range files {
-		if len(c.spec.SeedPaths) > 0 {
-			disk, ok := c.spec.SeedPaths[i]
-			if !ok || disk == "" {
-				return storage.TorrentImpl{}, fmt.Errorf("%w: file %d has no seed path", ErrLayout, i)
-			}
-			if !withinDir(c.spec.BaseDir, disk) {
-				return storage.TorrentImpl{}, fmt.Errorf("%w: seed path %q", ErrLayout, disk)
-			}
-			t.paths = append(t.paths, disk)
-			t.sizes = append(t.sizes, files[i].Length)
-			continue
-		}
-		rel := c.spec.FilePath(storage.FilePathMakerOpts{Info: info, File: &files[i]})
-		full := filepath.Join(dir, rel)
-		if !withinDir(dir, full) {
-			return storage.TorrentImpl{}, fmt.Errorf("%w: %q", ErrLayout, rel)
-		}
-		if c.spec.Layout != nil {
-			mapped, err := c.spec.Layout(full, false)
-			if err != nil {
-				return storage.TorrentImpl{}, err
-			}
-			if !withinDir(c.spec.BaseDir, mapped) {
-				return storage.TorrentImpl{}, fmt.Errorf("%w: mapped file %q", ErrLayout, mapped)
-			}
-			full = mapped
-		}
-		if err := rejectSymlinkedComponents(c.spec.BaseDir, full); err != nil {
+		full, err := c.filePath(dir, info, i, &files[i])
+		if err != nil {
 			return storage.TorrentImpl{}, err
 		}
 		t.paths = append(t.paths, full)
@@ -187,6 +142,69 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		Close:        t.close,
 		CloseWriters: t.closeWriters,
 	}, nil
+}
+
+// torrentDir resolves and validates the torrent's root directory.
+func (c *Client) torrentDir(info *metainfo.Info, hash metainfo.Hash) (string, error) {
+	dir := c.spec.TorrentDir(c.spec.BaseDir, info, hash)
+	if len(c.spec.SeedPaths) > 0 {
+		// Relocated seeding: paths are already-protected containers from the
+		// downloads DB, rooted directly at BaseDir (the mount root).
+		dir = c.spec.BaseDir
+	} else if !withinDir(c.spec.BaseDir, dir) {
+		// A custom maker over untrusted metainfo must not root the torrent
+		// outside the configured base, through ".." or an absolute segment.
+		return "", fmt.Errorf("%w: torrent dir %q", ErrLayout, dir)
+	}
+	if c.spec.Layout != nil {
+		mapped, err := c.spec.Layout(dir, true)
+		if err != nil {
+			return "", err
+		}
+		if !withinDir(c.spec.BaseDir, mapped) {
+			return "", fmt.Errorf("%w: mapped dir %q", ErrLayout, mapped)
+		}
+		dir = mapped
+	}
+	if err := rejectSymlinkedComponents(c.spec.BaseDir, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// filePath resolves and validates the on-disk path of file i: its seed path
+// when relocated seeding, otherwise the maker's path under dir (mapped through
+// Layout when set).
+func (c *Client) filePath(dir string, info *metainfo.Info, i int, file *metainfo.FileInfo) (string, error) {
+	if len(c.spec.SeedPaths) > 0 {
+		disk, ok := c.spec.SeedPaths[i]
+		if !ok || disk == "" {
+			return "", fmt.Errorf("%w: file %d has no seed path", ErrLayout, i)
+		}
+		if !withinDir(c.spec.BaseDir, disk) {
+			return "", fmt.Errorf("%w: seed path %q", ErrLayout, disk)
+		}
+		return disk, nil
+	}
+	rel := c.spec.FilePath(storage.FilePathMakerOpts{Info: info, File: file})
+	full := filepath.Join(dir, rel)
+	if !withinDir(dir, full) {
+		return "", fmt.Errorf("%w: %q", ErrLayout, rel)
+	}
+	if c.spec.Layout != nil {
+		mapped, err := c.spec.Layout(full, false)
+		if err != nil {
+			return "", err
+		}
+		if !withinDir(c.spec.BaseDir, mapped) {
+			return "", fmt.Errorf("%w: mapped file %q", ErrLayout, mapped)
+		}
+		full = mapped
+	}
+	if err := rejectSymlinkedComponents(c.spec.BaseDir, full); err != nil {
+		return "", err
+	}
+	return full, nil
 }
 
 // safeTorrentName keeps an untrusted torrent name a single harmless path

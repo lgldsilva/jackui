@@ -34,18 +34,9 @@ func (wr *Writer) ReadAt(p []byte, off int64) (int, error) {
 		cur := off + done
 		idx := cur / wr.h.UnitSize
 		within := cur % wr.h.UnitSize
-		var unit []byte
-		if st, ok := wr.pending[idx]; ok {
-			unit = st.buf
-		} else {
-			loaded, err := wr.loadSealedLocked(idx, scratch)
-			if err != nil {
-				return int(done), err
-			}
-			unit = zeros
-			if loaded {
-				unit = scratch
-			}
+		unit, err := wr.readUnitLocked(idx, scratch, zeros)
+		if err != nil {
+			return int(done), err
 		}
 		avail := UnitPlainLen(idx, size, wr.h.UnitSize) - within
 		if avail <= 0 {
@@ -62,4 +53,21 @@ func (wr *Writer) ReadAt(p []byte, off int64) (int, error) {
 		return int(done), nil
 	}
 	return int(done), io.EOF
+}
+
+// readUnitLocked returns the plaintext of unit idx for ReadAt: the pending
+// buffer, the sealed unit loaded into scratch, or zeros when never written.
+// Caller holds wr.mu.
+func (wr *Writer) readUnitLocked(idx int64, scratch, zeros []byte) ([]byte, error) {
+	if st, ok := wr.pending[idx]; ok {
+		return st.buf, nil
+	}
+	loaded, err := wr.loadSealedLocked(idx, scratch)
+	if err != nil {
+		return nil, err
+	}
+	if loaded {
+		return scratch, nil
+	}
+	return zeros, nil
 }

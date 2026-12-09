@@ -398,20 +398,33 @@ func (n *Namespace) ensureChildDirLocked(parent, name string) (string, error) {
 		if !st.IsDir() {
 			return "", fmt.Errorf("%w: %q is a file", fs.ErrExist, name)
 		}
-		legacy := filepath.Join(parent, name)
-		if err := ensureNoSymlink(n.root, legacy); err != nil {
-			return "", err
-		}
-		if _, merr := os.Lstat(filepath.Join(legacy, atrest.MarkerName)); errors.Is(merr, fs.ErrNotExist) {
-			if err := n.createDirLocked(legacy, name); err != nil {
-				return "", err
-			}
-		}
-		if err := n.addIndexEntryLocked(parent, name, name); err != nil {
-			return "", err
-		}
-		return legacy, nil
+		return n.adoptLegacyDirLocked(parent, name)
 	}
+	return n.createProtectedDirLocked(parent, digest, name)
+}
+
+// adoptLegacyDirLocked protects an existing plaintext directory in place: the
+// marker is written inside it when missing and the parent index records the
+// plaintext name. Caller holds n.mu.
+func (n *Namespace) adoptLegacyDirLocked(parent, name string) (string, error) {
+	legacy := filepath.Join(parent, name)
+	if err := ensureNoSymlink(n.root, legacy); err != nil {
+		return "", err
+	}
+	if _, merr := os.Lstat(filepath.Join(legacy, atrest.MarkerName)); errors.Is(merr, fs.ErrNotExist) {
+		if err := n.createDirLocked(legacy, name); err != nil {
+			return "", err
+		}
+	}
+	if err := n.addIndexEntryLocked(parent, name, name); err != nil {
+		return "", err
+	}
+	return legacy, nil
+}
+
+// createProtectedDirLocked creates a new digest-named directory with its marker
+// and index, then records it in the parent index. Caller holds n.mu.
+func (n *Namespace) createProtectedDirLocked(parent, digest, name string) (string, error) {
 	path := filepath.Join(parent, digest)
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		return "", err

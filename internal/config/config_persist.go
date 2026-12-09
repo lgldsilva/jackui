@@ -82,25 +82,35 @@ func (c *Config) refuseEncryptionDisableLocked() error {
 		if !old.Encrypt {
 			continue
 		}
-		found := false
-		for _, cur := range c.External.Mounts {
-			// A rename keeps the same identity through its path, and still counts
-			// as configured so it is not mistaken for a removal.
-			if cur.Name != old.Name && mountPathKey(cur.Path) != mountPathKey(old.Path) {
-				continue
-			}
-			found = true
-			if cur.Encrypt {
-				continue
-			}
-			return fmt.Errorf("%w: mount %q; migrate its files back before disabling encryption", ErrEncryptionDisable, old.Name)
+		if err := c.refuseEncryptedMountChangeLocked(old); err != nil {
+			return err
 		}
-		// Removing the row would allow re-adding the same path as plaintext on a
-		// later save. Until the scope table can answer this durably (T022), a
-		// configured encrypted mount can only be renamed, not removed.
-		if !found {
-			return fmt.Errorf("%w: mount %q cannot be removed; rename it (keeping encryption) or migrate first", ErrEncryptionDisable, old.Name)
+	}
+	return nil
+}
+
+// refuseEncryptedMountChangeLocked checks one mount config.yaml had encrypted
+// against the in-memory mounts: every match must keep encryption on, and at
+// least one must exist. Caller holds cfgMu read lock.
+func (c *Config) refuseEncryptedMountChangeLocked(old ExternalMount) error {
+	found := false
+	for _, cur := range c.External.Mounts {
+		// A rename keeps the same identity through its path, and still counts
+		// as configured so it is not mistaken for a removal.
+		if cur.Name != old.Name && mountPathKey(cur.Path) != mountPathKey(old.Path) {
+			continue
 		}
+		found = true
+		if cur.Encrypt {
+			continue
+		}
+		return fmt.Errorf("%w: mount %q; migrate its files back before disabling encryption", ErrEncryptionDisable, old.Name)
+	}
+	// Removing the row would allow re-adding the same path as plaintext on a
+	// later save. Until the scope table can answer this durably (T022), a
+	// configured encrypted mount can only be renamed, not removed.
+	if !found {
+		return fmt.Errorf("%w: mount %q cannot be removed; rename it (keeping encryption) or migrate first", ErrEncryptionDisable, old.Name)
 	}
 	return nil
 }
