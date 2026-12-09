@@ -559,7 +559,7 @@ func (p *Provider) checkAccount(ctx context.Context, c *http.Client, base, accou
 		return err
 	}
 	if !strings.EqualFold(b.User.Email, account) {
-		return errors.New("drive authenticated account mismatch")
+		return fmt.Errorf("%w: drive authenticated account mismatch", publicationintent.ErrAccountMismatch)
 	}
 	return nil
 }

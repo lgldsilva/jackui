@@ -29,7 +29,10 @@ type fixturePublisher struct {
 	keyLookups       int
 	readCalls        int
 	loseNextResponse bool
-	afterUpload      func()
+	// accountMismatch makes Upload fail before reading the body with the
+	// terminal account classification (the Drive adapter's checkAccount).
+	accountMismatch bool
+	afterUpload     func()
 	// beforeRead runs after the provider accepted the call but before it reads
 	// the body; it models a mutation of the staging file during the upload.
 	beforeRead func()
@@ -141,6 +144,10 @@ func (p *fixturePublisher) Upload(ctx context.Context, account, destination, key
 		}
 	}
 	p.mu.Lock()
+	if p.accountMismatch {
+		p.mu.Unlock()
+		return RemoteObject{}, fmt.Errorf("%w: fixture authenticated account mismatch", ErrAccountMismatch)
+	}
 	if p.restartFirstUpload || p.expireAlways {
 		p.restartFirstUpload = false
 		p.restarts++
@@ -444,6 +451,28 @@ func TestExecutorRecoversLostCreateResponseUsingIdempotencyKey(t *testing.T) {
 	}
 	if stager.count() != 1 {
 		t.Fatalf("recovery reopened staged source %d times", stager.count())
+	}
+}
+
+// #350: an intent whose destination account differs from the provider's
+// authenticated account can never succeed as-is — the executor must fail it
+// terminally (worker stops backing off), not leave it publishing forever.
+func TestExecutorFailsTerminallyOnAccountMismatch(t *testing.T) {
+	store, executor, provider, _, _, created := executorFixture(t, []byte("account mismatch fixture"))
+	provider.accountMismatch = true
+	got, err := executor.Execute(context.Background(), 0, created.ID, "executor-worker")
+	if !errors.Is(err, ErrAccountMismatch) {
+		t.Fatalf("err=%v, want ErrAccountMismatch", err)
+	}
+	if got.State != Failed {
+		t.Fatalf("result state=%s, want Failed (terminal)", got.State)
+	}
+	persisted, getErr := store.Get(context.Background(), created.ID)
+	if getErr != nil {
+		t.Fatal(getErr)
+	}
+	if persisted.State != Failed || persisted.Failure != accountMismatchReason {
+		t.Fatalf("persisted state=%s failure=%q, want failed/%q", persisted.State, persisted.Failure, accountMismatchReason)
 	}
 }
 

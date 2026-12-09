@@ -47,6 +47,91 @@ func (r *Reconciler) seed(ctx context.Context, c Candidate, mounts map[string]er
 	return nil
 }
 
+// seedPack seeds a multi-file pack (#356): every file of the torrent must
+// be in this verified group with a distinct name on the mount — boundary
+// pieces span files, so a partial pack cannot seed as the original torrent.
+// Each file gets its own keep_seeding row (the completed-layout resolver
+// prefers per-file rows), every intent links to its row, and the torrent
+// activates once, after the last link. All mount files are checked before
+// any row is created; a failure mid-group leaves earlier links in place and
+// the next tick resumes idempotently (CreateSeedingFromFile conflicts do
+// nothing and return the existing row).
+func (r *Reconciler) seedPack(ctx context.Context, group []Candidate, mounts map[string]error) error {
+	hash, _, err := parseSource(group[0].SourcePath)
+	if err != nil {
+		return err
+	}
+	n, ok := r.Seeder.CachedFileCount(hash)
+	if !ok {
+		r.resolveLater(ctx, hash)
+		return errNoMetadata
+	}
+	if n == 1 {
+		// Two verified intents of one single file (e.g. re-publications):
+		// seed each on the single-file path.
+		for _, c := range group {
+			if err := r.seed(ctx, c, mounts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if len(group) != n {
+		return errPackIncomplete
+	}
+	seenIdx := make([]bool, n)
+	seenNames := map[string]bool{}
+	for _, c := range group {
+		_, idx, err := parseSource(c.SourcePath)
+		if err != nil {
+			return err
+		}
+		if idx < 0 || idx >= n || seenIdx[idx] {
+			return errPackIncomplete
+		}
+		seenIdx[idx] = true
+		if seenNames[c.DisplayName] {
+			return errDuplicateSeedName
+		}
+		seenNames[c.DisplayName] = true
+	}
+	if err := r.mountAlive(group[0].SeedPath, mounts); err != nil {
+		return err
+	}
+	paths := make([]string, len(group))
+	for i, c := range group {
+		path, err := seedFile(c.SeedPath, c.DisplayName, c.ContentSize, r.fs.Lstat)
+		if err != nil {
+			return err
+		}
+		paths[i] = path
+	}
+	var firstRow *downloads.Download
+	for i, c := range group {
+		_, idx, _ := parseSource(c.SourcePath) // validated above
+		row, err := r.Downloads.CreateSeedingFromFile(ctx, downloads.Download{UserID: int(c.OwnerID), InfoHash: hash.HexString(),
+			FileIndex: idx, FilePath: paths[i], FileSize: c.ContentSize, Name: c.DisplayName, Magnet: bareMagnet(hash)})
+		if err != nil {
+			slog.Error("publicationseed: record the seed", "intent", c.IntentID, "err", err)
+			return errRecordSeed
+		}
+		if err := usableRow(row); err != nil {
+			return err
+		}
+		linked, err := r.Intents.Link(ctx, c.IntentID, int64(row.ID))
+		if err != nil || !linked {
+			// Withdrawn meanwhile (or a DB error): rows created so far are
+			// unreferenced and removed by a later tick's orphan sweep.
+			return nil
+		}
+		if firstRow == nil {
+			firstRow = row
+		}
+	}
+	r.activate(ctx, group[0].IntentID, group[0].SeedError, hash, firstRow)
+	return nil
+}
+
 // usableRow: a seed links only to a live kept row (the same file published
 // to another destination). The owner's own download of the file is seeded
 // from Downloads, never adopted; any other row is in the way.

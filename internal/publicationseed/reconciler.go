@@ -1,14 +1,18 @@
 // Package publicationseed keeps seeding, on the PRIMARY node, the torrents of
 // direct Drive publications whose owner asked for it: the published copy is
 // read back from the destination's Drive folder, mounted on the primary at
-// the destination's seed_path, through a completed keep_seeding downloads row
+// the destination's seed_path, through completed keep_seeding downloads rows
 // (the streamer's relocated seed storage verifies and seeds it in place).
-// v1 seeds single-file torrents only (the relocated storage needs file 0).
+// A multi-file pack seeds only once EVERY file is verified and present on
+// the mount (one per-file row, distinct mount names): a boundary piece
+// reads across files, so a partial pack would verify against the cache
+// copy instead of the Drive copy.
 package publicationseed
 
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -221,14 +225,105 @@ func (r *Reconciler) tick(ctx context.Context) {
 		return
 	}
 	mounts := map[string]error{}
-	for _, c := range pending {
+	for _, group := range groupCandidates(pending) {
 		if ctx.Err() != nil {
 			return
 		}
+		r.seedGroup(ctx, group, mounts)
+	}
+}
+
+// seedGroup routes one (hash, owner, seed_path) group and records each
+// candidate's refusal on its own intent: a lone candidate of a known
+// multi-file torrent is an incomplete pack (seedPack reports it as such),
+// a multi-candidate group of a single-file torrent seeds each intent on
+// the single-file path with its own error, everything else is a pack.
+func (r *Reconciler) seedGroup(ctx context.Context, group []Candidate, mounts map[string]error) {
+	setAll := func(err error) {
+		for _, c := range group {
+			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
+		}
+	}
+	seedSingle := func(c Candidate) {
 		if err := r.seed(ctx, c, mounts); err != nil {
 			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
 		}
 	}
+	if len(group) > 1 {
+		if hash, _, err := parseSource(group[0].SourcePath); err == nil {
+			if n, ok := r.Seeder.CachedFileCount(hash); ok && n == 1 {
+				for _, c := range group {
+					seedSingle(c)
+				}
+				return
+			}
+		}
+		if err := r.seedPack(ctx, group, mounts); err != nil {
+			setAll(err)
+		}
+		return
+	}
+	c := group[0]
+	if hash, _, err := parseSource(c.SourcePath); err == nil {
+		if n, ok := r.Seeder.CachedFileCount(hash); ok && n > 1 {
+			if err := r.seedPack(ctx, group, mounts); err != nil {
+				setAll(err)
+			}
+			return
+		}
+	}
+	seedSingle(c)
+}
+
+// candidateGroup is the pack identity of pending candidates: one torrent
+// (by infohash), one owner, one destination mount.
+type candidateGroup struct {
+	key   string
+	items []Candidate
+}
+
+// groupCandidates groups pending candidates by (infohash, owner, seed_path)
+// preserving first-appearance order; each group is sorted by file index so
+// rows are created in torrent order. Unparseable sources stay singletons
+// (seed reports the invalid source).
+func groupCandidates(pending []Candidate) [][]Candidate {
+	var groups []*candidateGroup
+	byKey := map[string]*candidateGroup{}
+	for _, c := range pending {
+		key := c.SourcePath + "\x00" + c.SeedPath
+		if hash, _, err := parseSource(c.SourcePath); err == nil {
+			key = hash.HexString() + "\x00" + c.SeedPath + "\x00" + strconv.FormatInt(c.OwnerID, 10)
+		}
+		g, seen := byKey[key]
+		if !seen {
+			g = &candidateGroup{key: key}
+			byKey[key] = g
+			groups = append(groups, g)
+		}
+		g.items = append(g.items, c)
+	}
+	out := make([][]Candidate, 0, len(groups))
+	for _, g := range groups {
+		sortByFileIndex(g.items)
+		out = append(out, g.items)
+	}
+	return out
+}
+
+func sortByFileIndex(items []Candidate) {
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && fileIndexOf(items[j]) < fileIndexOf(items[j-1]); j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+}
+
+func fileIndexOf(c Candidate) int {
+	_, idx, err := parseSource(c.SourcePath)
+	if err != nil {
+		return 0
+	}
+	return idx
 }
 
 // mountAlive stats a destination's seed_path once per tick, bounded.

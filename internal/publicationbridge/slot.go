@@ -21,6 +21,7 @@ type entry struct {
 	dir    string
 	src    *publicationstream.Source
 	cancel context.CancelFunc
+	port   int // allocated swarm listen port (0 = ephemeral/loopback)
 
 	closeOnce   sync.Once
 	releaseOnce sync.Once
@@ -48,6 +49,7 @@ func (e *entry) close() {
 func (e *entry) release() {
 	e.releaseOnce.Do(func() {
 		e.close()
+		e.s.releaseSwarmPort(e.port)
 		_ = os.RemoveAll(e.dir)
 		e.s.mu.Lock()
 		delete(e.s.open, e.hash)
@@ -79,9 +81,14 @@ func (s *Stager) acquire(ctx context.Context, adm *publicationpiecesstream.Admit
 	}
 	srcCtx, cancel := context.WithCancel(s.ctx)
 	stop := context.AfterFunc(ctx, cancel)
+	swarmCfg := s.swarmFor(srcCtx, adm.Metainfo())
+	e.port = s.allocateSwarmPort(swarmCfg)
+	if swarmCfg != nil {
+		swarmCfg.ListenPort = e.port
+	}
 	src, err := publicationstream.New(srcCtx, publicationstream.Config{Metainfo: adm.Metainfo(), CacheDir: e.dir,
 		Capacity: s.cfg.Capacity, Peers: s.cfg.Peers, StallTimeout: s.cfg.StallTimeout, Budget: s.cfg.DiskBudget,
-		Swarm: s.swarmFor(srcCtx, adm.Metainfo())})
+		Swarm: swarmCfg})
 	attemptLive := stop()
 	s.mu.Lock()
 	e.src, e.cancel = src, cancel

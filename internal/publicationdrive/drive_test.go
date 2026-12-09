@@ -252,6 +252,32 @@ func TestProviderFailsClosedOnBadAccountOrRevisionAndRequiresState(t *testing.T)
 	}
 }
 
+// #350: an intent whose destination account differs from the authenticated
+// Drive account must fail with the terminal account-mismatch classification
+// (the executor fails the intent on it instead of backing off forever), and
+// no upload session may be initiated under the wrong account.
+func TestProviderUploadAccountMismatchIsClassified(t *testing.T) {
+	var writes int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/about":
+			_, _ = io.WriteString(w, `{"user":{"emailAddress":"someone-else@example.invalid"}}`)
+		default:
+			writes++
+			w.WriteHeader(http.StatusCreated)
+		}
+	}))
+	defer srv.Close()
+	p := &Provider{Client: srv.Client(), BaseURL: srv.URL, UploadURL: srv.URL + "/upload", Token: "token", State: &memoryState{}, AllowLoopbackHTTP: true, EnableWrites: true, DestinationGuard: fixtureDestinationGuard{}}
+	_, err := p.Upload(context.Background(), "account@example.invalid", "folder", "key", 3, strings.NewReader("abc"))
+	if !errors.Is(err, publicationintent.ErrAccountMismatch) {
+		t.Fatalf("err=%v, want publicationintent.ErrAccountMismatch", err)
+	}
+	if writes != 0 {
+		t.Fatalf("account mismatch still initiated %d write calls", writes)
+	}
+}
+
 func TestProviderRejectsUntrustedSessionURL(t *testing.T) {
 	p := &Provider{BaseURL: "https://www.googleapis.com/drive/v3"}
 	if p.validSessionURL("https://attacker.invalid/upload-session", "https://www.googleapis.com/upload/drive/v3") {

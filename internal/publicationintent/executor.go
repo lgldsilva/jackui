@@ -31,6 +31,12 @@ var (
 	// (an outage): both reach the caller under ErrUnauthorized, with the
 	// authorizer's own error kept in the chain.
 	ErrAuthorizationRefused = errors.New("publication authorizer refused the principal")
+	// ErrAccountMismatch: the provider's authenticated account is not the
+	// intent's destination account (the Drive adapter's checkAccount, or a
+	// readback whose metadata names another account). Retrying under the
+	// same credentials can never succeed, so the executor fails the intent
+	// terminally instead of leaving the worker to back off forever (#350).
+	ErrAccountMismatch = errors.New("provider authenticated account does not match the intent destination account")
 )
 
 // Capabilities are promises made by an adapter, not facts proven by this
@@ -196,9 +202,39 @@ func (e *Executor) Execute(ctx context.Context, principalID int64, intentID, wor
 	// remote_verified only through RecordObservedVerification, whose evidence
 	// is derived from the journal, never from the caller.
 	if in.EvidenceMode == EvidenceTorrentV1Pieces {
-		return e.executeObserved(keeper, principalID, in)
+		result, err = e.executeObserved(keeper, principalID, in)
+	} else {
+		result, err = e.executeManifest(keeper, principalID, in, caps)
 	}
-	return e.executeManifest(keeper, principalID, in, caps)
+	// An account mismatch can never succeed under the same credentials: fail
+	// the intent terminally (under the live lease) instead of leaving it
+	// resumable for the worker to back off on forever.
+	if err != nil && keeper.err() == nil && isAccountMismatch(err) {
+		if failed, failErr := e.failAccountMismatch(keeper, err); failErr == nil {
+			return failed, err
+		}
+	}
+	return result, err
+}
+
+// isAccountMismatch reports the terminal account classification, from either
+// the provider contract above (upload-side checkAccount) or the readback
+// verifier's own identity sentinel (metadata naming another account).
+func isAccountMismatch(err error) bool {
+	return errors.Is(err, ErrAccountMismatch) || errors.Is(err, publicationverify.ErrAccountMismatch)
+}
+
+// accountMismatchReason is the stored failure of an intent failed for an
+// account mismatch: fixed text, so the journal never carries provider
+// account identifiers beyond the intent's own target column.
+const accountMismatchReason = "provider account mismatch: the authenticated account differs from the intent's destination account; re-authenticate with the destination account or retarget the publication"
+
+func (e *Executor) failAccountMismatch(k *leaseKeeper, err error) (Intent, error) {
+	failed, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, accountMismatchReason) })
+	if failErr != nil {
+		return Intent{}, fmt.Errorf("%w (failed to persist terminal state: %w)", err, failErr)
+	}
+	return failed, nil
 }
 
 func (e *Executor) authorize(ctx context.Context, principalID int64, in Intent) error {

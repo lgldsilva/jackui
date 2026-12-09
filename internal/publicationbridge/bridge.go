@@ -138,6 +138,11 @@ type Stager struct {
 	// without a Source is an open in progress (the torrent is already busy).
 	open map[metainfo.Hash]*entry
 
+	// portsMu guards portsInUse, the swarm listen ports allocated to live
+	// Sources from the configured base range (see allocateSwarmPort).
+	portsMu    sync.Mutex
+	portsInUse map[int]bool
+
 	// beforeOpen is a test seam, nil in production: called once the
 	// torrent's slot is taken, before the Source is opened.
 	beforeOpen func()
