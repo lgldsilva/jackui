@@ -64,15 +64,16 @@ function axiosErr(status: number, error?: string) {
 
 const externalClient: DownloadClient = { id: 'qb', name: 'qBittorrent', type: 'qbittorrent', default: false }
 
-const driveOption = () => screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) })
+const driveOptionName = () => i18n.t('downloads.dest.driveOption', { name: 'library' })
 const picker = () => screen.getByRole('combobox', { name: i18n.t('downloads.dest.label') })
 const confirm = () => screen.getByRole('button', { name: i18n.t('downloads.addTorrent.confirmDownloads') })
 
 // The picker only mounts once the client list resolved (internal fallback), so
-// wait for the option before touching it.
-async function chooseDestination(user: ReturnType<typeof userEvent.setup>, option: Promise<HTMLElement>) {
-  const el = await option
-  await user.selectOptions(picker(), el)
+// it waits for the option before touching it. The query is awaited HERE: a
+// finder promise passed as an argument is an unhandled promise (Sonar S9026).
+async function chooseDestination(user: ReturnType<typeof userEvent.setup>, optionName: string) {
+  const option = await screen.findByRole('option', { name: optionName })
+  await user.selectOptions(picker(), option)
 }
 
 function renderModal(preload: File[], onAdded = vi.fn(), onClose = vi.fn()) {
@@ -96,7 +97,7 @@ describe('AddTorrentModal destination', () => {
     const { onAdded } = renderModal(oneFile)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.click(confirm())
 
     await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalledTimes(1))
@@ -118,7 +119,7 @@ describe('AddTorrentModal destination', () => {
     renderModal(oneFile)
     const user = userEvent.setup()
 
-    await chooseDestination(user, screen.findByRole('option', { name: 'Media' }))
+    await chooseDestination(user, 'Media')
     expect(picker()).toHaveAttribute('id', 'add-torrent-dest')
     await user.click(confirm())
 
@@ -133,7 +134,7 @@ describe('AddTorrentModal destination', () => {
     renderModal(oneFile, onAdded)
     const user = userEvent.setup()
 
-    await chooseDestination(user, screen.findByRole('option', { name: 'Media' }))
+    await chooseDestination(user, 'Media')
     await user.click(confirm())
 
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({
@@ -146,7 +147,7 @@ describe('AddTorrentModal destination', () => {
     renderModal(oneFile)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.click(confirm())
 
     expect(await screen.findByText(i18n.t('downloads.addTorrent.driveItemInvalid', {
@@ -164,7 +165,7 @@ describe('AddTorrentModal destination', () => {
     renderModal(twoFiles)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.click(confirm())
 
     expect(await screen.findByText(i18n.t('publication.direct.validation.tooMany', { max: 50 }))).toBeInTheDocument()
@@ -177,7 +178,7 @@ describe('AddTorrentModal destination', () => {
     renderModal(oneFile)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.click(screen.getByRole('checkbox', { name: i18n.t('downloads.dest.driveSeed') }))
     await user.click(confirm())
 
@@ -192,7 +193,7 @@ describe('AddTorrentModal destination', () => {
     const { onAdded } = renderModal(oneFile)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.click(confirm())
 
     expect(await screen.findByText(i18n.t('publication.direct.partialFailed', {
@@ -212,7 +213,7 @@ describe('AddTorrentModal destination', () => {
     renderModal(oneFile)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.click(confirm())
 
     expect(await screen.findByText(i18n.t('publication.direct.allFailed', {
@@ -230,7 +231,7 @@ describe('AddTorrentModal destination', () => {
     renderModal(oneFile)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.selectOptions(screen.getByRole('combobox', { name: i18n.t('downloads.addTorrent.destination') }), 'qb')
     await user.click(confirm())
 
@@ -247,7 +248,7 @@ describe('AddTorrentModal destination', () => {
     const { rerender } = render(<AddTorrentModal isOpen onClose={vi.fn()} onAdded={vi.fn()} preloadFiles={oneFile} />)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     rerender(<AddTorrentModal isOpen onClose={vi.fn()} onAdded={vi.fn()} preloadFiles={[new File(['z'], 'again.torrent')]} />)
 
     await waitFor(() => expect(picker()).toHaveValue(''))
@@ -265,7 +266,7 @@ describe('AddTorrentModal destination', () => {
     const { unmount } = render(<AddTorrentModal isOpen onClose={onClose} onAdded={vi.fn()} preloadFiles={oneFile} />)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.click(confirm())
     await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalled())
     unmount()
@@ -279,7 +280,7 @@ describe('AddTorrentModal destination', () => {
     renderModal(oneFile)
     const user = userEvent.setup()
 
-    await chooseDestination(user, driveOption())
+    await chooseDestination(user, driveOptionName())
     await user.click(screen.getByTitle(i18n.t('downloads.addTorrent.configureFiles')))
     await user.click(screen.getByRole('button', { name: i18n.t('files.none') }))
     await user.click(confirm())
