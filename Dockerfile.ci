@@ -106,5 +106,9 @@ COPY .env.example ./.env.example
 COPY scripts/coverage-floor.sh scripts/go-coverage-baseline.txt ./scripts/
 # Workflow definitions feed the CI-wiring guard in internal/dbtest.
 COPY .github/workflows ./.github/workflows
+# The build definition itself feeds TestDockerfileCICopiesEveryTestReadFile
+# (cmd/server reads it via ../../Dockerfile.ci). Without it the ratchet cannot
+# run inside this image, which is where the full suite runs.
+COPY Dockerfile.ci ./Dockerfile.ci
 
 ENTRYPOINT ["/workspace/scripts/ci-container.sh"]

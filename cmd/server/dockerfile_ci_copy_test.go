@@ -109,9 +109,8 @@ func testReadRepoPaths(t *testing.T, root string) map[string]string {
 		if strings.HasPrefix(rel, "cmd/") || strings.HasPrefix(rel, "internal/") {
 			return // COPY cmd ./cmd and COPY internal ./internal cover these wholesale
 		}
-		if rel == "Dockerfile.ci" {
-			return // this very test reads it; it is the build definition, never copied into the image
-		}
+		// Dockerfile.ci is a candidate on purpose: this test reads it and must
+		// run inside the CI image too, so its own COPY is part of the ratchet.
 		if _, err := os.Stat(abs); err != nil {
 			return
 		}
