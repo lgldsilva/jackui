@@ -298,17 +298,10 @@ func (s *Streamer) addFromCapturedMagnet(magnet string, ds *DownloadStorageSpec)
 	return t, nil
 }
 
-func (s *Streamer) addFromTorrentResponse(resp *http.Response, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w from %s: HTTP %d", ErrTorrentFetch, responseHost(resp), resp.StatusCode)
-	}
-	mi, err := metainfo.Load(io.LimitReader(resp.Body, 8*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("%w from %s: parse: %w", ErrTorrentFetch, responseHost(resp), err)
-	}
+func (s *Streamer) addFromFetchedMetainfo(mi *metainfo.MetaInfo, host string, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
 	spec, err := torrent.TorrentSpecFromMetaInfoErr(mi)
 	if err != nil {
-		return nil, fmt.Errorf("%w from %s: metainfo spec: %w", ErrTorrentFetch, responseHost(resp), err)
+		return nil, fmt.Errorf("%w from %s: metainfo spec: %w", ErrTorrentFetch, host, err)
 	}
 	if ds != nil {
 		spec.Storage = s.downloadStorage(*ds)
@@ -328,6 +321,28 @@ func (s *Streamer) addFromTorrentResponse(resp *http.Response, ds *DownloadStora
 // We detect the magnet redirect via CheckRedirect, capture the magnet URL, and
 // add via AddMagnet instead of trying to fetch.
 func (s *Streamer) addFromTorrentURL(ctx context.Context, torrentURL string, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
+	got, err := s.fetchTorrentURL(ctx, torrentURL)
+	if err != nil {
+		return nil, err
+	}
+	if got.magnet != "" {
+		return s.addFromCapturedMagnet(got.magnet, ds)
+	}
+	return s.addFromFetchedMetainfo(got.mi, got.host, ds)
+}
+
+// fetchedTorrent is what an indexer link answered: a redirect to a magnet OR a
+// parsed .torrent (host names the server that served it, for errors).
+type fetchedTorrent struct {
+	magnet string
+	mi     *metainfo.MetaInfo
+	host   string
+}
+
+// fetchTorrentURL GETs an indexer link through the SSRF guard (netguard) and
+// returns the magnet it redirected to or the parsed .torrent. Errors are
+// ErrTorrentFetch and name the host only.
+func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetchedTorrent, error) {
 	var capturedMagnet string
 
 	torrentURL = s.injectJackettAPIKey(torrentURL)
@@ -335,7 +350,7 @@ func (s *Streamer) addFromTorrentURL(ctx context.Context, torrentURL string, ds 
 
 	req, err := http.NewRequestWithContext(ctx, "GET", torrentURL, nil)
 	if err != nil {
-		return nil, torrentFetchErr(urlHost(torrentURL), err)
+		return fetchedTorrent{}, torrentFetchErr(urlHost(torrentURL), err)
 	}
 	// Retry transient failures AND 404: an indexer that just published a release
 	// often 404s the .torrent link for a few seconds before it propagates — the
@@ -344,12 +359,20 @@ func (s *Streamer) addFromTorrentURL(ctx context.Context, torrentURL string, ds 
 		RetryOn: httpretry.RetryOnStatuses(http.StatusNotFound),
 	})
 	if err != nil {
-		return nil, torrentFetchErr(urlHost(torrentURL), err)
+		return fetchedTorrent{}, torrentFetchErr(urlHost(torrentURL), err)
 	}
 	defer resp.Body.Close()
 
 	if capturedMagnet != "" {
-		return s.addFromCapturedMagnet(capturedMagnet, ds)
+		return fetchedTorrent{magnet: capturedMagnet}, nil
 	}
-	return s.addFromTorrentResponse(resp, ds)
+	host := responseHost(resp)
+	if resp.StatusCode != http.StatusOK {
+		return fetchedTorrent{}, fmt.Errorf("%w from %s: HTTP %d", ErrTorrentFetch, host, resp.StatusCode)
+	}
+	mi, err := metainfo.Load(io.LimitReader(resp.Body, 8*1024*1024))
+	if err != nil {
+		return fetchedTorrent{}, fmt.Errorf("%w from %s: parse: %w", ErrTorrentFetch, host, err)
+	}
+	return fetchedTorrent{mi: mi, host: host}, nil
 }

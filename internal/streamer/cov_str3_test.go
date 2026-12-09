@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -267,34 +266,15 @@ func Test_str3_NewSSRFTransport(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// addFromTorrentResponse / addFromCapturedMagnet — error validation only.
+// addFromFetchedMetainfo / addFromCapturedMagnet — error validation only.
+// (Non-200 and unparseable bodies: TestAddFromTorrentURL_FetchErrorsNameHostOnly.)
 // ---------------------------------------------------------------------------
 
-func Test_str3_AddFromTorrentResponseNon200(t *testing.T) {
+func Test_str3_AddFromFetchedMetainfoBadInfo(t *testing.T) {
 	s := NewForTesting()
-	resp := &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(bytes.NewReader(nil))}
-	if _, err := s.addFromTorrentResponse(resp, nil); err == nil {
-		t.Error("expected error for non-200 .torrent response")
-	}
-}
-
-func Test_str3_AddFromTorrentResponseBadBody(t *testing.T) {
-	// 200 OK but the body is not valid bencode metainfo → metainfo.Load fails.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("this is not a torrent file"))
-	}))
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL)
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	defer resp.Body.Close()
-
-	s := NewForTesting()
-	if _, err := s.addFromTorrentResponse(resp, nil); err == nil {
-		t.Error("expected parse error for non-metainfo body")
+	_, err := s.addFromFetchedMetainfo(&metainfo.MetaInfo{InfoBytes: []byte("not bencode")}, "idx.example", nil)
+	if !errors.Is(err, ErrTorrentFetch) || !strings.Contains(err.Error(), "idx.example") {
+		t.Errorf("err = %v, want ErrTorrentFetch naming the host", err)
 	}
 }
 

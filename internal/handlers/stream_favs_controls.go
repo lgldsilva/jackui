@@ -253,6 +253,7 @@ func StreamFavorite(s *streamer.Streamer) gin.HandlerFunc {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
+		makeFavoritePortable(s, userID, req.InfoHash, req.Magnet)
 		c.JSON(http.StatusOK, gin.H{"message": "favorited"})
 	}
 }
