@@ -4,9 +4,9 @@ services:
     container_name: jackui
     restart: unless-stopped
     user: "${UID:-1000}:${GID:-1000}"
-    # Graceful shutdown budget: 5s HTTP drain + 20s transfers + 20s cleanup + 5s margin.
+    # Graceful shutdown budget: 5s HTTP drain + 20s upload drain + 20s transfers + 20s cleanup + 5s margin.
     # The cleanup window covers anacrolix Client.Close, which commits piece state; without it, a restart re-downloads written pieces.
-    stop_grace_period: 50s
+    stop_grace_period: 75s
     # Resource caps — 4-core/15G host shared with Jackett/Ollama/Jellyfin/*arr.
     # Transcode is GPU (NVENC), so CPU/RAM stay modest; a runaway can't starve
     # the host. deploy.resources (not legacy mem_limit) so it merges cleanly with

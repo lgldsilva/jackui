@@ -192,6 +192,20 @@ test_e2e_smoke_local_run_is_opt_in() {
 	grep -Eq '^[[:space:]]*require_free_port$' "${E2E_SMOKE_SCRIPT}" || fail 'e2e smoke does not check that its port is free'
 }
 
+# A reused disposable-named database that already has users makes the smoke
+# server skip bootstrapping the per-run admin, and both suites then fail
+# login opaquely. The guard probes that login right after healthz (stubbed
+# curl: 200 accepts, anything else refuses naming the reused database).
+test_e2e_guard_refuses_reused_database() {
+	local out
+	out="$(bash -c 'source "$1"; ADMIN_PASSWORD=per-run; curl() { printf "401"; }; require_fresh_database_login' _ "${E2E_SMOKE_SCRIPT}" 2>&1)" &&
+		fail 'e2e fresh-database guard accepts a failed admin login (reused database)'
+	grep -Fq 'already has users' <<<"${out}" || fail 'e2e fresh-database refusal does not name the reused database cause'
+	bash -c 'source "$1"; ADMIN_PASSWORD=per-run; curl() { printf "200"; }; require_fresh_database_login' _ "${E2E_SMOKE_SCRIPT}" ||
+		fail 'e2e fresh-database guard refuses a successful admin login'
+	grep -Eq '^[[:space:]]*require_fresh_database_login$' "${E2E_SMOKE_SCRIPT}" || fail 'e2e smoke never probes the fresh-database login'
+}
+
 test_go_gates_cover_cmd
 test_go_gates_vet_e2e_suite
 test_e2e_smoke_runs_go_suite
@@ -205,4 +219,5 @@ test_e2e_guard_accepts_disposable_databases
 test_e2e_guard_rejects_production_shaped_values
 test_e2e_smoke_skips_reusable_calls
 test_e2e_smoke_local_run_is_opt_in
+test_e2e_guard_refuses_reused_database
 printf 'ci-container contract tests passed\n'

@@ -331,6 +331,70 @@ test_deepwork_ignore_override_is_complete() {
 	grep -Fqx '!.slim/deepwork/**' "${PROJECT_ROOT}/.ignore" || fail '.ignore does not expose deepwork state to repository tools'
 }
 
+test_defaulted_ci_keys_are_warned_by_name() {
+	local env_file output
+	env_file=$(mktemp)
+	printf '%s\n' 'JACKUI_CI_IMAGE=from-file:ci' >"${env_file}"
+	(
+		unset JACKUI_CI_DOCKER_CONTEXT JACKUI_CI_COMPOSE_PROJECT JACKUI_CI_RUNNER_LABELS JACKUI_CI_IMAGE JACKUI_CI_POSTGRES_PORT
+		# shellcheck disable=SC2034 # consumed by set_ci_defaults/warn_defaulted_ci_keys in the sourced script.
+		CI_DEFAULTED_KEYS=""
+		load_ci_env "${env_file}"
+		set_ci_defaults
+		output="$(warn_defaulted_ci_keys 2>&1)"
+		grep -Fq 'JACKUI_CI_DOCKER_CONTEXT' <<<"${output}" || { printf 'defaulted context not warned: %s\n' "${output}" >&2; exit 1; }
+		grep -Fq 'JACKUI_CI_POSTGRES_PORT' <<<"${output}" || { printf 'defaulted port not warned: %s\n' "${output}" >&2; exit 1; }
+		! grep -Fq 'JACKUI_CI_IMAGE' <<<"${output}" || { printf 'file-provided image wrongly warned: %s\n' "${output}" >&2; exit 1; }
+		# A pre-exported key is not a default either.
+		unset JACKUI_CI_DOCKER_CONTEXT JACKUI_CI_COMPOSE_PROJECT JACKUI_CI_RUNNER_LABELS JACKUI_CI_IMAGE JACKUI_CI_POSTGRES_PORT
+		# shellcheck disable=SC2034 # consumed by set_ci_defaults/warn_defaulted_ci_keys in the sourced script.
+		CI_DEFAULTED_KEYS=""
+		export JACKUI_CI_DOCKER_CONTEXT=from-environment
+		set_ci_defaults
+		output="$(warn_defaulted_ci_keys 2>&1)"
+		! grep -Fq 'JACKUI_CI_DOCKER_CONTEXT' <<<"${output}" || { printf 'exported context wrongly warned: %s\n' "${output}" >&2; exit 1; }
+	)
+	rm -f "${env_file}"
+}
+
+test_preflight_container_network() {
+	local call_log
+	call_log=$(mktemp)
+	(
+		# shellcheck disable=SC2034
+		JACKUI_CI_DOCKER_CONTEXT=test-context
+		# shellcheck disable=SC2034
+		JACKUI_CI_PREFLIGHT_ATTEMPTS=2
+		# shellcheck disable=SC2329 # Called indirectly by preflight_container_network.
+		docker() {
+			printf 'docker %s\n' "$*" >>"${call_log}"
+			if [[ " $* " == *' wget '* ]]; then
+				printf 'preflight-ok\n'
+			fi
+		}
+		preflight_container_network
+		grep -Fq 'network create' "${call_log}" || { printf 'preflight never created its network\n' >&2; exit 1; }
+		grep -Fq 'wget -qO- http://server:18080/' "${call_log}" || { printf 'preflight never probed the server container\n' >&2; exit 1; }
+		# Alpine 3.22 busybox has no httpd applet: a server started with it
+		# exits 127 at once and every probe misses. Pin the nc server.
+		grep -Fq 'nc -l -p 18080' "${call_log}" || { printf 'preflight server is not the busybox nc loop\n' >&2; exit 1; }
+		! grep -Fq 'busybox httpd' "${call_log}" || { printf 'preflight server uses busybox httpd, absent from alpine:3.22\n' >&2; exit 1; }
+		grep -Fq 'network rm' "${call_log}" || { printf 'preflight leaked its network on success\n' >&2; exit 1; }
+		: >"${call_log}"
+		# shellcheck disable=SC2329 # Called indirectly by preflight_container_network.
+		docker() {
+			printf 'docker %s\n' "$*" >>"${call_log}"
+			return 0
+		}
+		if preflight_container_network 2>/dev/null; then
+			printf 'preflight accepted unreachable containers\n' >&2
+			exit 1
+		fi
+		grep -Fq 'network rm' "${call_log}" || { printf 'preflight leaked its network on failure\n' >&2; exit 1; }
+	)
+	rm -f "${call_log}"
+}
+
 test_host_suite_has_no_ripgrep_dependency() {
 	! grep -Eq '^[[:space:]]*(![[:space:]]+)?rg[[:space:]]' "${TEST_SCRIPT_DIR}/ci-arm_test.sh" || fail 'host-side CI tests require ripgrep'
 }
@@ -352,5 +416,7 @@ test_dockerfile_copy_is_selective
 test_ffmpeg_required_only_in_ci_image
 test_no_unauthenticated_coverage_upload
 test_deepwork_ignore_override_is_complete
+test_defaulted_ci_keys_are_warned_by_name
+test_preflight_container_network
 test_host_suite_has_no_ripgrep_dependency
 printf 'ci-arm script tests passed\n'

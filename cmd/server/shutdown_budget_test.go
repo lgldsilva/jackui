@@ -57,6 +57,71 @@ func TestShutdownBudgetFitsComposeGrace(t *testing.T) {
 	}
 }
 
+// T1.7: an in-flight local upload must be drained before the server is
+// force-closed — the short general HTTP drain expiring must not cut the
+// upload mid-write. The handler here only finishes once released, after the
+// short drain has expired; the client must still receive its 200.
+func TestShutdownHTTPDrainsInFlightUploadBeforeClose(t *testing.T) {
+	ready := make(chan struct{})
+	release := make(chan struct{})
+	uploads := newUploadTracker()
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer uploads.dec() // the trackUploads middleware's defer, at handler end
+		close(ready)
+		<-release
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("done"))
+	}))
+	ts.Start()
+	defer ts.Close()
+
+	uploads.inc()
+
+	type result struct {
+		status int
+		body   string
+		err    error
+	}
+	clientDone := make(chan result, 1)
+	go func() {
+		resp, err := http.Get(ts.URL)
+		if err != nil {
+			clientDone <- result{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		buf := make([]byte, 4)
+		n, _ := resp.Body.Read(buf)
+		clientDone <- result{status: resp.StatusCode, body: string(buf[:n])}
+	}()
+	<-ready
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		shutdownDone <- shutdownHTTP(ctx, ts.Config, events.NewHub(), uploads, 2*time.Second)
+	}()
+	// Let the short drain expire, then let the upload finish.
+	time.Sleep(80 * time.Millisecond)
+	close(release)
+
+	select {
+	case res := <-clientDone:
+		if res.err != nil {
+			t.Fatalf("upload client was cut off during shutdown: %v", res.err)
+		}
+		if res.status != http.StatusOK || res.body != "done" {
+			t.Fatalf("upload client got status=%d body=%q, want 200 %q", res.status, res.body, "done")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("upload client never answered")
+	}
+	if err := <-shutdownDone; err != nil {
+		t.Fatalf("shutdownHTTP (upload drained) returned error: %v", err)
+	}
+}
+
 func TestShutdownHTTPClosesServer(t *testing.T) {
 	ready := make(chan struct{})
 	handlerDone := make(chan struct{})
@@ -78,7 +143,7 @@ func TestShutdownHTTPClosesServer(t *testing.T) {
 	<-ready
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if err := shutdownHTTP(ctx, ts.Config, events.NewHub()); err != nil {
+	if err := shutdownHTTP(ctx, ts.Config, events.NewHub(), nil, uploadDrainTimeout); err != nil {
 		t.Fatalf("designed drain expiry returned an error: %v", err)
 	}
 	select {

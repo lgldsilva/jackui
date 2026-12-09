@@ -32,7 +32,7 @@ func TestShutdownClosesEventStreamBeforeDrain(t *testing.T) {
 	<-ready
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := shutdownHTTP(ctx, server.Config, hub); err != nil {
+	if err := shutdownHTTP(ctx, server.Config, hub, nil, uploadDrainTimeout); err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
 }
