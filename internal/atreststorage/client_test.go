@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -462,5 +463,79 @@ func TestSymlinkPlantedBetweenReopensIsRejected(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Fatalf("something landed outside the mount: %v", entries[0].Name())
+	}
+}
+
+func TestLayoutMapsPlaintextNames(t *testing.T) {
+	dir := t.TempDir()
+	info := &metainfo.Info{
+		Name:        "Solo",
+		PieceLength: atrest.UnitSize,
+		Length:      atrest.UnitSize,
+		Pieces:      make([]byte, 20),
+	}
+	plain := bytes.Repeat([]byte{3}, atrest.UnitSize)
+	// Map every path to a ".enc" sibling, creating parents like the real
+	// namespace does.
+	layout := func(abs string, dirTarget bool) (string, error) {
+		if dirTarget {
+			if err := os.MkdirAll(abs+".enc", 0o755); err != nil {
+				return "", err
+			}
+			return abs + ".enc", nil
+		}
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			return "", err
+		}
+		return abs + ".enc", nil
+	}
+	cl, err := NewClient(Spec{
+		BaseDir:  dir,
+		ScopeKey: bytes.Repeat([]byte{8}, atrest.KeySize),
+		Layout:   layout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := openEngine(t, cl, info, metainfo.Hash{30})
+	defer tw.Close()
+	p := info.Piece(0)
+	if _, err := tw.Piece(p).WriteAt(plain, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Piece(p).MarkComplete(); err != nil {
+		t.Fatal(err)
+	}
+	mapped := filepath.Join(dir, "Solo.enc", "x.bin.enc")
+	if _, err := os.Stat(mapped); err != nil {
+		// Single-file torrents land under Solo.enc/<name>.enc; the exact file
+		// name is the default maker's, so look for any container in the dir.
+		entries, derr := os.ReadDir(filepath.Join(dir, "Solo.enc"))
+		if derr != nil {
+			t.Fatalf("mapped dir: %v", derr)
+		}
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".enc") {
+				mapped = filepath.Join(dir, "Solo.enc", e.Name())
+				break
+			}
+		}
+	}
+	raw, err := os.ReadFile(mapped)
+	if err != nil {
+		t.Fatalf("mapped container: %v", err)
+	}
+	if !atrest.IsEncrypted(raw) {
+		t.Fatal("mapped file is not a container")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Solo")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("plaintext directory was created")
+	}
+	got := make([]byte, len(plain))
+	if _, err := tw.Piece(p).ReadAt(got, 0); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, plain) {
+		t.Fatal("read through layout differs")
 	}
 }

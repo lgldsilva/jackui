@@ -54,6 +54,14 @@ func (q QueueSettings) sched() SchedSettings {
 	return SchedSettings{MaxActive: q.MaxActive, PerUserMax: q.PerUserMaxActive, AgingStepMin: q.AgingStepMin, AgingCap: q.AgingCap}
 }
 
+// EncryptionResolver decides whether a destination directory belongs to an
+// encrypted mount and, if so, supplies the storage override that writes
+// ciphertext from the first piece. Implemented by the boot wiring; nil keeps
+// every download plaintext.
+type EncryptionResolver interface {
+	EncryptedStorage(baseDir string) (*streamer.EncryptedDownloadStorage, error)
+}
+
 // WorkerConfig groups the dependencies and options for creating a Worker.
 type WorkerConfig struct {
 	Store           *Store
@@ -113,6 +121,7 @@ type Worker struct {
 	pendingWant map[int]*torrent.File
 	// prioMu serializes file-priority changes derived from tracked/pendingWant.
 	// Lock order: prioMu before mu; never take prioMu while holding mu.
+	encrypt EncryptionResolver // nil = no encrypted destinations
 	prioMu  sync.Mutex
 	retries map[int]int // transient init failures per download.ID
 	// removed is a tombstone set of download IDs deleted via Remove(). An init

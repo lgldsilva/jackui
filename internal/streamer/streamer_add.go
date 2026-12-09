@@ -152,7 +152,11 @@ func (s *Streamer) addMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torr
 		return nil, fmt.Errorf("add magnet: %w", err)
 	}
 	if ds != nil {
-		spec.Storage = s.downloadStorage(*ds)
+		st, serr := s.downloadStorage(*ds)
+		if serr != nil {
+			return nil, serr
+		}
+		spec.Storage = st
 	}
 	t, _, err := s.addSpec(spec)
 	if err != nil {
@@ -189,7 +193,11 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 	relocated := false
 	switch {
 	case ds != nil:
-		spec.Storage = s.downloadStorage(*ds)
+		st, serr := s.downloadStorage(*ds)
+		if serr != nil {
+			return nil, serr
+		}
+		spec.Storage = st
 	default:
 		if info, err := cached.UnmarshalInfo(); err == nil {
 			if st := s.relocatedStorage(&info, hash); st != nil {
@@ -304,7 +312,11 @@ func (s *Streamer) addFromFetchedMetainfo(mi *metainfo.MetaInfo, host string, ds
 		return nil, fmt.Errorf("%w from %s: metainfo spec: %w", ErrTorrentFetch, host, err)
 	}
 	if ds != nil {
-		spec.Storage = s.downloadStorage(*ds)
+		st, serr := s.downloadStorage(*ds)
+		if serr != nil {
+			return nil, serr
+		}
+		spec.Storage = st
 	}
 	t, _, err := s.addSpec(spec)
 	return t, err

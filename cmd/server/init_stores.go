@@ -158,6 +158,10 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 		Tracker:         deps.transferTracker,
 	})
 	deps.downloadsWkr = worker
+	if deps.vaultStore != nil {
+		worker.SetEncryptionResolver(newAtRestStorageResolver(deps.vaultStore, deps.cfg.MountsSnapshot))
+		log.Printf("Downloads: encrypted destinations enabled")
+	}
 	worker.Start()
 	deps.addCleanup(worker.Stop)
 	log.Printf("Downloads worker started (tick=2s, ntfy=%q)", deps.cfg.Notifications.NtfyDefaultTopic)

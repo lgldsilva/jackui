@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lgldsilva/jackui/internal/atrestfs"
+	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/vault"
+)
+
+// scopeLookup is the slice of vault.Store the resolver needs; a seam keeps the
+// mount-matching logic testable without Postgres.
+type scopeLookup interface {
+	Scope(ctx context.Context, mountName string) (vault.Scope, []byte, error)
+}
+
+// atrestStorageResolver answers the downloads worker's question "does this
+// destination belong to an encrypted mount?" and, if so, builds the storage
+// override with the mount's key and its name namespace.
+type atrestStorageResolver struct {
+	lookup scopeLookup
+	mounts func() []config.ExternalMount
+
+	mu     sync.Mutex
+	scoped map[string]*scopedNamespace // by mount name
+}
+
+// scopedNamespace caches one mount's namespace and scope key. The key freezes at
+// first use: a rotation needs a restart (the rotation job rewrites headers, not
+// running writers).
+type scopedNamespace struct {
+	ns  *atrestfs.Namespace
+	key []byte
+}
+
+func newAtRestStorageResolver(lookup scopeLookup, mounts func() []config.ExternalMount) *atrestStorageResolver {
+	return &atrestStorageResolver{lookup: lookup, mounts: mounts, scoped: map[string]*scopedNamespace{}}
+}
+
+// EncryptedStorage implements downloads.EncryptionResolver. nil,nil means the
+// destination is plaintext.
+func (r *atrestStorageResolver) EncryptedStorage(baseDir string) (*streamer.EncryptedDownloadStorage, error) {
+	m, ok := encryptedMountFor(r.mounts(), baseDir)
+	if !ok {
+		return nil, nil
+	}
+	scoped, err := r.namespace(m)
+	if err != nil {
+		return nil, err
+	}
+	layout := func(abs string, dir bool) (string, error) {
+		rel, err := filepath.Rel(filepath.Clean(m.Path), filepath.Clean(abs))
+		if err != nil {
+			return "", fmt.Errorf("at-rest layout: %w", err)
+		}
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return "", fmt.Errorf("at-rest layout: %q leaves the mount", abs)
+		}
+		if dir {
+			return scoped.ns.EnsureDir(rel)
+		}
+		return scoped.ns.EnsureFile(rel)
+	}
+	return &streamer.EncryptedDownloadStorage{ScopeKey: scoped.key, Layout: layout}, nil
+}
+
+// namespace opens (once) the mount's protected name namespace.
+func (r *atrestStorageResolver) namespace(m config.ExternalMount) (*scopedNamespace, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s, ok := r.scoped[m.Name]; ok {
+		return s, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, key, err := r.lookup.Scope(ctx, m.Name)
+	if err != nil {
+		return nil, err
+	}
+	ns, err := atrestfs.Open(m.Path, key)
+	if err != nil {
+		return nil, err
+	}
+	s := &scopedNamespace{ns: ns, key: key}
+	r.scoped[m.Name] = s
+	return s, nil
+}
+
+// encryptedMountFor returns the encrypted mount containing path, deepest match
+// first (nested mounts win). Path matching is component-aware: "/mnt/media2" is
+// not inside "/mnt/media".
+func encryptedMountFor(mounts []config.ExternalMount, path string) (config.ExternalMount, bool) {
+	clean := filepath.Clean(path)
+	var best config.ExternalMount
+	bestLen := -1
+	for _, m := range mounts {
+		if !m.Encrypt {
+			continue
+		}
+		root := filepath.Clean(m.Path)
+		if clean != root && !strings.HasPrefix(clean, root+string(os.PathSeparator)) {
+			continue
+		}
+		if len(root) > bestLen {
+			best, bestLen = m, len(root)
+		}
+	}
+	return best, bestLen >= 0
+}

@@ -272,9 +272,14 @@ func (w *Worker) ensureActive(ctx context.Context, d Download, src string) (meta
 	if base == "" {
 		return w.streamer.EnsureActive(ctx, src)
 	}
+	enc, err := w.encryptedStorage(base)
+	if err != nil {
+		return metainfo.Hash{}, err
+	}
 	return w.streamer.EnsureActiveForDownload(ctx, src, streamer.DownloadStorageSpec{
-		BaseDir:  base,
-		Sanitize: sanitizeFolderName,
+		BaseDir:   base,
+		Sanitize:  sanitizeFolderName,
+		Encrypted: enc,
 	})
 }
 

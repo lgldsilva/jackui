@@ -61,6 +61,10 @@ type Spec struct {
 	// Completion persists piece state. nil uses an in-memory map, which forces
 	// a full rehash on every restart.
 	Completion storage.PieceCompletion
+	// Layout maps a plaintext absolute path (dir=true for a directory) to the
+	// protected on-disk path and creates the parents. nil keeps the plaintext
+	// layout (unencrypted-name mounts and tests).
+	Layout func(abs string, dir bool) (string, error)
 }
 
 // Client implements storage.ClientImpl for one encrypted scope.
@@ -100,6 +104,16 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 	if !withinDir(c.spec.BaseDir, dir) {
 		return storage.TorrentImpl{}, fmt.Errorf("%w: torrent dir %q", ErrLayout, dir)
 	}
+	if c.spec.Layout != nil {
+		mapped, err := c.spec.Layout(dir, true)
+		if err != nil {
+			return storage.TorrentImpl{}, err
+		}
+		if !withinDir(c.spec.BaseDir, mapped) {
+			return storage.TorrentImpl{}, fmt.Errorf("%w: mapped dir %q", ErrLayout, mapped)
+		}
+		dir = mapped
+	}
 	if err := rejectSymlinkedComponents(c.spec.BaseDir, dir); err != nil {
 		return storage.TorrentImpl{}, err
 	}
@@ -120,6 +134,16 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		full := filepath.Join(dir, rel)
 		if !withinDir(dir, full) {
 			return storage.TorrentImpl{}, fmt.Errorf("%w: %q", ErrLayout, rel)
+		}
+		if c.spec.Layout != nil {
+			mapped, err := c.spec.Layout(full, false)
+			if err != nil {
+				return storage.TorrentImpl{}, err
+			}
+			if !withinDir(c.spec.BaseDir, mapped) {
+				return storage.TorrentImpl{}, fmt.Errorf("%w: mapped file %q", ErrLayout, mapped)
+			}
+			full = mapped
 		}
 		if err := rejectSymlinkedComponents(c.spec.BaseDir, full); err != nil {
 			return storage.TorrentImpl{}, err

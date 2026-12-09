@@ -50,7 +50,10 @@ func TestDownloadStorage_SingleFilePath(t *testing.T) {
 		Name: "Movie.mkv", PieceLength: piece, Length: int64(len(data)), Pieces: ph[:],
 	})
 
-	ci := s.downloadStorage(DownloadStorageSpec{BaseDir: base})
+	ci, err := s.downloadStorage(DownloadStorageSpec{BaseDir: base})
+	if err != nil {
+		t.Fatalf("downloadStorage: %v", err)
+	}
 	to, err := ci.OpenTorrent(context.Background(), info, hash)
 	if err != nil {
 		t.Fatalf("OpenTorrent: %v", err)
@@ -86,7 +89,10 @@ func TestDownloadStorage_MultiFilePath(t *testing.T) {
 		},
 	})
 
-	ci := s.downloadStorage(DownloadStorageSpec{BaseDir: base})
+	ci, err := s.downloadStorage(DownloadStorageSpec{BaseDir: base})
+	if err != nil {
+		t.Fatalf("downloadStorage: %v", err)
+	}
 	to, err := ci.OpenTorrent(context.Background(), info, hash)
 	if err != nil {
 		t.Fatalf("OpenTorrent: %v", err)
@@ -115,10 +121,13 @@ func TestDownloadStorage_SanitizeApplied(t *testing.T) {
 		Name: "Bad:Name", PieceLength: piece, Length: int64(len(data)), Pieces: ph[:],
 	})
 
-	ci := s.downloadStorage(DownloadStorageSpec{
+	ci, err := s.downloadStorage(DownloadStorageSpec{
 		BaseDir:  base,
 		Sanitize: func(string) string { return "clean" },
 	})
+	if err != nil {
+		t.Fatalf("downloadStorage: %v", err)
+	}
 	to, err := ci.OpenTorrent(context.Background(), info, hash)
 	if err != nil {
 		t.Fatalf("OpenTorrent: %v", err)
@@ -133,5 +142,48 @@ func TestDownloadStorage_SanitizeApplied(t *testing.T) {
 	want := filepath.Join(base, "clean", "Bad:Name")
 	if _, err := os.Stat(want); err != nil {
 		t.Fatalf("expected sanitized dir, file at %q: %v", want, err)
+	}
+}
+
+func TestDownloadStorageEncryptedBranch(t *testing.T) {
+	s := NewForTesting()
+	base := t.TempDir()
+	const piece = 1 << 14
+	data := bytes.Repeat([]byte("y"), piece)
+	ph := metainfo.HashBytes(data)
+	info, hash := buildInfoBytes(t, metainfo.Info{
+		Name: "Movie.mkv", PieceLength: piece, Length: int64(len(data)), Pieces: ph[:],
+	})
+	key := bytes.Repeat([]byte{2}, 32)
+	ci, err := s.downloadStorage(DownloadStorageSpec{
+		BaseDir: base,
+		Encrypted: &EncryptedDownloadStorage{
+			ScopeKey: key,
+			Layout:   func(abs string, _ bool) (string, error) { return abs + ".enc", nil },
+		},
+	})
+	if err != nil {
+		t.Fatalf("encrypted downloadStorage: %v", err)
+	}
+	to, err := ci.OpenTorrent(context.Background(), info, hash)
+	if err != nil {
+		t.Fatalf("OpenTorrent: %v", err)
+	}
+	defer func() { _ = to.Close() }()
+	if _, err := to.Piece(info.Piece(0)).WriteAt(data, 0); err != nil {
+		t.Fatalf("WriteAt: %v", err)
+	}
+	if err := to.Piece(info.Piece(0)).MarkComplete(); err != nil {
+		t.Fatalf("MarkComplete: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "Movie.mkv.enc", "Movie.mkv.enc")); err != nil {
+		t.Fatalf("encrypted container missing: %v", err)
+	}
+	// A missing or short scope key is refused before any file is created.
+	if _, err := s.downloadStorage(DownloadStorageSpec{
+		BaseDir:   t.TempDir(),
+		Encrypted: &EncryptedDownloadStorage{ScopeKey: []byte{1}},
+	}); err == nil {
+		t.Fatal("encrypted storage accepted a short scope key")
 	}
 }

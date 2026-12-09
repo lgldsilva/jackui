@@ -7,6 +7,8 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+
+	"github.com/lgldsilva/jackui/internal/atreststorage"
 )
 
 // DownloadStorageSpec tells the add path to write a torrent's data DIRECTLY to
@@ -25,6 +27,16 @@ import (
 type DownloadStorageSpec struct {
 	BaseDir  string
 	Sanitize func(string) string
+	// Encrypted, when set, writes the torrent's data as ciphertext from the
+	// first piece (atreststorage) instead of plaintext files. Layout maps each
+	// plaintext path to the mount's protected name.
+	Encrypted *EncryptedDownloadStorage
+}
+
+// EncryptedDownloadStorage carries the mount's scope key and its name mapper.
+type EncryptedDownloadStorage struct {
+	ScopeKey []byte
+	Layout   func(abs string, dir bool) (string, error)
 }
 
 // downloadStorage builds a per-torrent file storage rooted at
@@ -32,7 +44,21 @@ type DownloadStorageSpec struct {
 // at completion: single-file → BaseDir/<name>/<name>; multi-file →
 // BaseDir/<name>/<internal/tree>. Piece completion is persistent (shared Bolt)
 // so a restart doesn't re-hash large files on the slow bulk disk.
-func (s *Streamer) downloadStorage(ds DownloadStorageSpec) storage.ClientImpl {
+func (s *Streamer) downloadStorage(ds DownloadStorageSpec) (storage.ClientImpl, error) {
+	if ds.Encrypted != nil {
+		client, err := atreststorage.NewClient(atreststorage.Spec{
+			BaseDir:    ds.BaseDir,
+			TorrentDir: downloadTorrentDirMaker(ds.Sanitize),
+			FilePath:   downloadFileRelPath,
+			ScopeKey:   ds.Encrypted.ScopeKey,
+			Layout:     ds.Encrypted.Layout,
+			Completion: s.dlPieceCompletion,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("encrypted storage: %w", err)
+		}
+		return client, nil
+	}
 	return storage.NewFileOpts(storage.NewFileClientOpts{
 		ClientBaseDir:   ds.BaseDir,
 		PieceCompletion: s.dlPieceCompletion, // nil → NewFileOpts uses a default under BaseDir
@@ -46,7 +72,14 @@ func (s *Streamer) downloadStorage(ds DownloadStorageSpec) storage.ClientImpl {
 		// so the move-on-completion is a no-op. For multi-file it's the internal
 		// tree (without the name root), matching wholeTorrentDest's stripped path.
 		FilePathMaker: downloadFileRelPath,
-	})
+	}), nil
+}
+
+// downloadTorrentDirMaker adapts downloadTorrentDir to anacrolix's maker type.
+func downloadTorrentDirMaker(sanitize func(string) string) storage.TorrentDirFilePathMaker {
+	return func(baseDir string, info *metainfo.Info, _ metainfo.Hash) string {
+		return downloadTorrentDir(baseDir, info.BestName(), sanitize)
+	}
 }
 
 // downloadFileRelPath returns a torrent file's path relative to its TorrentDir.
