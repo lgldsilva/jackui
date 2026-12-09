@@ -124,11 +124,29 @@ export function withToken(url: string, override?: string): string {
 const MEDIA_TOKEN_MIN_REMAINING_MS = 30 * 60 * 1000
 let mediaTokenCache: { token: string; exp: number | null } | null = null
 let mediaTokenInFlight: Promise<string> | null = null
+// Bumped by clearMediaToken: a POST started under an older generation must
+// neither repopulate the cache nor hand its token to a caller of the new
+// session when it lands after the clear.
+let mediaTokenGeneration = 0
+
+// mediaTokenRenewalPending reports whether the next fetchMediaToken call
+// would renew (no cache, undecodable expiry, or <30 min left). The player
+// checks it synchronously before awaiting the fetch: while a renewal is
+// pending it drops the old token first, so a freshly mounted <video src> is
+// never built with the nearly-expired token and swapped a moment later.
+export function mediaTokenRenewalPending(): boolean {
+  if (!mediaTokenCache) return true
+  return !(mediaTokenCache.exp !== null && mediaTokenCache.exp - Date.now() >= MEDIA_TOKEN_MIN_REMAINING_MS)
+}
+
 export async function fetchMediaToken(): Promise<string> {
-  if (mediaTokenCache && mediaTokenCache.exp !== null && mediaTokenCache.exp - Date.now() >= MEDIA_TOKEN_MIN_REMAINING_MS) return mediaTokenCache.token
+  if (!mediaTokenRenewalPending()) return mediaTokenCache?.token ?? ''
   if (mediaTokenInFlight) return mediaTokenInFlight
-  mediaTokenInFlight = api.post('/auth/media-token')
+  const generation = mediaTokenGeneration
+  let promise: Promise<string>
+  promise = api.post('/auth/media-token')
     .then(r => {
+      if (generation !== mediaTokenGeneration) return ''
       const token = r.data?.token || ''
       mediaTokenCache = { token, exp: jwtExpiry(token) }
       return token
@@ -137,16 +155,21 @@ export async function fetchMediaToken(): Promise<string> {
     // means "no token needed" (media URLs go without ?token=), not a failure.
     // Not cached, so turning auth on later is picked up on the next open.
     .catch((err: unknown) => {
+      if (generation !== mediaTokenGeneration) return ''
       if ((err as { response?: { status?: number } })?.response?.status === 404) return ''
       throw err
     })
-    .finally(() => { mediaTokenInFlight = null })
-  return mediaTokenInFlight
+    .finally(() => { if (mediaTokenInFlight === promise) mediaTokenInFlight = null })
+  mediaTokenInFlight = promise
+  return promise
 }
 
 // clearMediaToken invalidates the cache above — called on logout/auth cleanup
-// (clearTokens) so the next session gets a fresh token.
+// (clearTokens) so the next session gets a fresh token. The generation bump
+// also fences any POST still in flight: its late completion resolves to ''
+// and leaves both the cache and a newer single-flight untouched.
 export function clearMediaToken() {
+  mediaTokenGeneration++
   mediaTokenCache = null
   mediaTokenInFlight = null
 }

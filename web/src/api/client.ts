@@ -7,7 +7,7 @@ import { invalidateSWR, swrFetch } from '../lib/swrCache'
 export { api }
 // Pure re-export (symbols not used internally here) — `export…from` avoids the
 // Sonar S7763 smell (importing just to re-export).
-export { withToken, fetchMediaToken, clearMediaToken, MAGNET_PREFIX, sessionLifecycle, authTransition } from './http'
+export { withToken, fetchMediaToken, clearMediaToken, mediaTokenRenewalPending, MAGNET_PREFIX, sessionLifecycle, authTransition } from './http'
 
 // Extracted domains (re-exported to keep call-sites on '../api/client').
 export * from './auth'

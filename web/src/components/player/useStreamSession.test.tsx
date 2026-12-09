@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   streamViewerClose: vi.fn(),
   subtitlesEnabled: vi.fn(),
   fetchMediaToken: vi.fn(),
+  mediaTokenRenewalPending: vi.fn(() => false),
   transcodeCapabilities: vi.fn(),
   pickTorrentSource: vi.fn((r: { magnetUri?: string; link?: string }) => r.magnetUri || r.link || ''),
 }))
@@ -30,6 +31,7 @@ vi.mock('../../api/client', () => ({
   streamViewerClose: mocks.streamViewerClose,
   subtitlesEnabled: mocks.subtitlesEnabled,
   fetchMediaToken: mocks.fetchMediaToken,
+  mediaTokenRenewalPending: mocks.mediaTokenRenewalPending,
   transcodeCapabilities: mocks.transcodeCapabilities,
   pickTorrentSource: mocks.pickTorrentSource,
   isLocalHash: (h: string) => h.startsWith('local-'),
@@ -99,6 +101,7 @@ function makeDeps(): Deps {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  mocks.mediaTokenRenewalPending.mockReset().mockReturnValue(false)
   mocks.streamMetadata.mockResolvedValue(null)
   mocks.streamViewerOpen.mockResolvedValue(undefined)
   mocks.streamViewerClose.mockResolvedValue(undefined)
@@ -175,6 +178,31 @@ describe('useStreamSession — progress poll staleness guard', () => {
 
     expect(deps.setInfo).toHaveBeenCalledWith(expect.objectContaining({ infoHash: HASH_A, progress: 0.6 }))
   })
+})
+
+// T1.6: when the cached media token is about to expire, the renewal POST is
+// pending — the effect must clear the token synchronously, before the POST
+// resolves, so a freshly mounted <video src> is never built with the old
+// (nearly expired) token only to be swapped a moment later mid-playback.
+it('clears the media token synchronously when a renewal is pending', async () => {
+  mocks.mediaTokenRenewalPending.mockReturnValue(true)
+  let resolveToken: (t: string) => void = () => {}
+  mocks.fetchMediaToken.mockImplementationOnce(() => new Promise<string>(res => { resolveToken = res }))
+  const deps = makeDeps()
+  renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+  // The POST is still in flight, yet the old token is already dropped.
+  expect(deps.setMediaToken).toHaveBeenCalledWith('')
+  await act(async () => { resolveToken('renewed-token') })
+  expect(deps.setMediaToken).toHaveBeenCalledWith('renewed-token')
+})
+
+it('keeps the cached media token when no renewal is pending', async () => {
+  mocks.fetchMediaToken.mockResolvedValue('cached-token')
+  const deps = makeDeps()
+  renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+  await flushMicrotasks()
+  expect(deps.setMediaToken).toHaveBeenCalledTimes(1)
+  expect(deps.setMediaToken).toHaveBeenCalledWith('cached-token')
 })
 
 it('stops progress polling when a torrent reaches completion', async () => {

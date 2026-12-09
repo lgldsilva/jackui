@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, clearMediaToken, fetchMediaToken } from './http'
+import { api, clearMediaToken, fetchMediaToken, mediaTokenRenewalPending } from './http'
 import type { AxiosAdapter, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 
 const T0 = Date.UTC(2026, 0, 1)
@@ -105,5 +105,62 @@ describe('fetchMediaToken expiry cache', () => {
       throw Object.assign(new Error('boom'), { isAxiosError: true, config, response: { status: 500, data: {}, statusText: 'x', headers: {}, config } })
     })
     await expect(fetchMediaToken()).rejects.toThrow()
+  })
+
+  // T1.6: the player must know synchronously whether fetchMediaToken will
+  // renew, so it can drop the old token before building a <video src> with it.
+  it('reports renewal pending only when the cache is absent, undecodable or expiring', async () => {
+    expect(mediaTokenRenewalPending()).toBe(true) // nothing cached yet
+    adapter.mockImplementationOnce(async config => ({ ...response(fresh), config }))
+    await fetchMediaToken()
+    expect(mediaTokenRenewalPending()).toBe(false) // hours left
+    vi.setSystemTime(T0 + 6 * 60 * 60 * 1000 - 20 * 60 * 1000)
+    expect(mediaTokenRenewalPending()).toBe(true) // <30 min left → renewal on next fetch
+    clearMediaToken()
+    adapter.mockImplementationOnce(async config => ({ ...response('not-a-jwt'), config }))
+    await fetchMediaToken()
+    expect(mediaTokenRenewalPending()).toBe(true) // undecodable expiry counts as expired
+  })
+
+  // T1.6 pre-existing race: clearMediaToken (logout) landing while a POST is
+  // in flight must not let the late response resurrect the cleared cache —
+  // the next session would inherit the previous session's media token.
+  // The axios request chain reaches the adapter a few microtasks in; flush
+  // before touching the deferred resolvers so they are captured.
+  const flushTicks = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+
+  it('does not resurrect the cache when clearMediaToken lands during an in-flight POST', async () => {
+    let resolvePost: (r: AxiosResponse) => void = () => {}
+    adapter.mockImplementationOnce(() => new Promise<AxiosResponse>(res => { resolvePost = res }))
+    const pending = fetchMediaToken()
+    await flushTicks()
+    clearMediaToken()
+    resolvePost({ ...response(fresh), config: {} as InternalAxiosRequestConfig })
+    await expect(pending).resolves.toBe('')
+    // Cache stayed cleared: the next caller POSTs again instead of reusing
+    // the token fetched under the cleared session.
+    adapter.mockImplementationOnce(async config => ({ ...response(fresh), config }))
+    await expect(fetchMediaToken()).resolves.toBe(fresh)
+    expect(adapter).toHaveBeenCalledTimes(2)
+  })
+
+  it('a stale in-flight completion does not clear the next fetch single-flight', async () => {
+    let resolveFirst: (r: AxiosResponse) => void = () => {}
+    let resolveSecond: (r: AxiosResponse) => void = () => {}
+    adapter
+      .mockImplementationOnce(() => new Promise<AxiosResponse>(res => { resolveFirst = res }))
+      .mockImplementationOnce(() => new Promise<AxiosResponse>(res => { resolveSecond = res }))
+    const first = fetchMediaToken()
+    await flushTicks()
+    clearMediaToken()
+    const second = fetchMediaToken()
+    await flushTicks()
+    resolveSecond({ ...response(fresh), config: {} as InternalAxiosRequestConfig })
+    await expect(second).resolves.toBe(fresh)
+    resolveFirst({ ...response(expiring), config: {} as InternalAxiosRequestConfig })
+    await expect(first).resolves.toBe('')
+    // The second fetch's cache survived the first fetch's late completion.
+    await expect(fetchMediaToken()).resolves.toBe(fresh)
+    expect(adapter).toHaveBeenCalledTimes(2)
   })
 })

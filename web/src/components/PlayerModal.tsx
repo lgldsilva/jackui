@@ -35,7 +35,7 @@ import { ActiveStreamView } from './player/ActiveStreamView'
 import { usePlayerDownloads } from './player/usePlayerDownloads'
 import { usePlayerShellFocus } from './player/usePlayerShellFocus'
 import { useStreamSession } from './player/useStreamSession'
-import { emptyWatched, type WatchedAccumulator } from './player/watchedAccumulator'
+import { emptyWatched } from './player/watchedAccumulator'
 import { useResumePlayback } from './player/useResumePlayback'
 import { useVideoFallback } from './player/useVideoFallback'
 import { useFullscreen } from './player/useFullscreen'
@@ -196,7 +196,9 @@ export default function PlayerModal({
   const hoverThumb = useHoverThumb()
 
   // Favorites — auto-mark after 5min of actual playback (currentTime accumulates)
-  const watchedRef = useRef<WatchedAccumulator>(emptyWatched()) // accumulated playback time + owning hash
+  // Lazy one-time init (the progressStore pattern below): useRef(emptyWatched())
+  // would construct — and discard — a fresh accumulator on every render.
+  const [watchedRef] = useState(() => ({ current: emptyWatched() })) // accumulated playback time + owning hash
   const lastTickRef = useRef<number>(0)   // last currentTime sample (for delta)
   const AUTO_FAV_THRESHOLD = 5 * 60       // 5 minutes
   // Playback state isolated in an external store so ~4 Hz timeupdate ticks

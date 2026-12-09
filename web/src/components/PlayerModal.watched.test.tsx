@@ -119,7 +119,12 @@ describe('PlayerModal watched accumulator', () => {
   it('initialises the accumulator and resets it when the result changes', () => {
     const { rerender } = render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
     const afterMount = vi.mocked(emptyWatched).mock.calls.length
-    expect(afterMount).toBeGreaterThanOrEqual(1) // useRef init (+ result-open reset)
+    expect(afterMount).toBeGreaterThanOrEqual(1) // lazy init (+ result-open reset)
+
+    // Re-renders of the SAME result must not construct (and discard) a fresh
+    // accumulator: the factory runs once for the init, not per render.
+    rerender(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    expect(vi.mocked(emptyWatched).mock.calls.length).toBe(afterMount)
 
     rerender(<PlayerModal result={mkResult('b')} onClose={() => {}} />)
     expect(vi.mocked(emptyWatched).mock.calls.length).toBeGreaterThan(afterMount)
