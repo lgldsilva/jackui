@@ -62,6 +62,22 @@ func scanArchivedIntent(row interface{ Scan(...any) error }) (Intent, error) {
 	return in, nil
 }
 
+// withArchive fills the archive mark of an intent read without it (the
+// RETURNING of a seed request/withdrawal, cancel or restage), so every owner
+// response tells an archived publication apart. A failed read leaves it
+// unset (the response is informational; the archive itself is unaffected).
+func (s *Store) withArchive(ctx context.Context, in Intent, err error) (Intent, error) {
+	if err != nil || in.ID == "" {
+		return in, err
+	}
+	var at sql.NullTime
+	if qerr := s.db.QueryRowContext(ctx, qArchivedAt, in.ID).Scan(&at); qerr == nil && at.Valid {
+		t := at.Time
+		in.ArchivedAt = &t
+	}
+	return in, nil
+}
+
 // Archived reports whether the owner archived the publication (as read by
 // ForOwner, Archive or Unarchive).
 func (in Intent) Archived() bool { return in.ArchivedAt != nil }

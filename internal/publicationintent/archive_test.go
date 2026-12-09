@@ -151,3 +151,24 @@ func TestArchiveIntentRejectsInvalidInput(t *testing.T) {
 		t.Fatalf("empty id: %v", err)
 	}
 }
+
+// Every owner response carries the archive mark, not only the list and the
+// archive routes: a seed request/withdrawal on an archived publication must
+// not read back as unarchived (and "seeding").
+func TestSeedResponsesCarryTheArchive(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	dbtest.SeedUsers(t, db, 7)
+	store, in := seedFixture(t, db, "arch-seed", "swarm/"+seedTestHash+"/0", "/mnt/gdrive/jackui")
+	ctx := context.Background()
+	if _, err := store.Archive(ctx, in.OwnerID, in.ID); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := store.StopSeed(ctx, in.OwnerID, in.ID)
+	if err != nil || !stopped.Archived() {
+		t.Fatalf("StopSeed = %+v, %v; want the archive mark", stopped.ArchivedAt, err)
+	}
+	requested, err := store.RequestSeed(ctx, in.OwnerID, in.ID)
+	if err != nil || !requested.Archived() {
+		t.Fatalf("RequestSeed = %+v, %v; want the archive mark", requested.ArchivedAt, err)
+	}
+}

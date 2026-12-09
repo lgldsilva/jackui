@@ -135,8 +135,9 @@ func (w *Worker) reseedAfterCompletion(d Download, renamed bool) {
 	}
 	if w.archivedMeanwhile(d.ID) {
 		// Archived while its move ran: the row is inactive, so it must not
-		// start seeding now; unarchive re-activates it.
-		w.dropTorrent(h)
+		// start seeding now — nor on the next boot, so the persisted auto-seed
+		// goes too (DropSeed). Unarchive re-activates it.
+		w.dropTorrentSeed(h)
 		log.Printf("downloads: #%d %q complete while archived — not reseeded", d.ID, d.Name)
 		return
 	}

@@ -20,7 +20,7 @@ func (s *Store) Cancel(ctx context.Context, owner int64, id string) (Intent, err
 	}
 	out, err := scanIntent(s.db.QueryRowContext(ctx, qCancelIntent, id, owner, CancelledFailure))
 	if !errors.Is(err, ErrNotFound) {
-		return out, NodeFenced(err)
+		return s.withArchive(ctx, out, NodeFenced(err))
 	}
 	return Intent{}, s.whyNotOwned(ctx, owner, id)
 }
@@ -35,7 +35,7 @@ func (s *Store) Restage(ctx context.Context, owner int64, id string) (Intent, er
 	}
 	out, err := scanIntent(s.db.QueryRowContext(ctx, qRestageIntent, id, owner, CancelledFailure))
 	if !errors.Is(err, ErrNotFound) {
-		return out, NodeFenced(err)
+		return s.withArchive(ctx, out, NodeFenced(err))
 	}
 	return Intent{}, s.whyNotOwned(ctx, owner, id)
 }

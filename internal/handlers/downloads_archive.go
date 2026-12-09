@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -29,7 +30,9 @@ type DownloadArchiver interface {
 // DownloadsArchive handles PUT (archived=true) and DELETE (archived=false)
 // /api/downloads/:id/archive. Archive = stop the seed/download and keep the
 // item to resume later; unarchive = resume it. Idempotent; 404 when the row is
-// not the caller's (an admin may act on any row, like DownloadsDelete).
+// not the caller's (an admin may act on any row, like DownloadsDelete); 409
+// (code seeds_publication) for the row a Drive publication seeds through,
+// whose archive state follows the publication.
 func DownloadsArchive(store *downloads.Store, worker DownloadArchiver, archived bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := strconv.Atoi(c.Param("id"))
@@ -41,6 +44,11 @@ func DownloadsArchive(store *downloads.Store, worker DownloadArchiver, archived 
 		defer cancel()
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)
 		row, err := archiveOne(wctx, store, worker, userID, isAdmin, id, archived)
+		if errors.Is(err, downloads.ErrSeedsPublication) {
+			// The Drive publication owns this row's archive state.
+			c.JSON(http.StatusConflict, gin.H{"error": "archive the Drive publication instead", "code": "seeds_publication"})
+			return
+		}
 		if err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
@@ -56,8 +64,8 @@ func DownloadsArchive(store *downloads.Store, worker DownloadArchiver, archived 
 
 // DownloadsBatchArchive handles POST /api/downloads/batch/archive
 // {ids:[...], archived:bool} → {affected,total,failed}. Same scoping and
-// semantics as the singular route; IDs that are missing or not the caller's
-// land in failed.
+// semantics as the singular route; IDs that are missing, not the caller's or
+// a publication's seed row land in failed.
 func DownloadsBatchArchive(store *downloads.Store, worker DownloadArchiver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {

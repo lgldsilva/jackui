@@ -6,11 +6,14 @@ const (
 	qIntentByID          = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1`
 	qIntentByIDForShare  = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1 FOR SHARE`
 	qIntentByIDForUpdate = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1 FOR UPDATE`
-	qIntentsByOwner      = `SELECT ` + intentColumns + `, a.archived_at FROM publication_intents
-	 LEFT JOIN publication_intent_archives a ON a.intent_id = id
+	qIntentsByOwner      = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents
 	 WHERE owner_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`
-	qIntentByIDArchived = `SELECT ` + intentColumns + `, a.archived_at FROM publication_intents
-	 LEFT JOIN publication_intent_archives a ON a.intent_id = id WHERE id = $1`
+	qIntentByIDArchived = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents WHERE id = $1`
+	// archivedAtOfIntent reads the archive mark of the publication_intents row
+	// being selected (a qualified scalar subquery: no join, no ambiguous id).
+	archivedAtOfIntent = `(SELECT a.archived_at FROM publication_intent_archives a
+	 WHERE a.intent_id = publication_intents.id)`
+	qArchivedAt           = `SELECT archived_at FROM publication_intent_archives WHERE intent_id = $1`
 	qLatestObservedDigest = `SELECT ` + observedDigestColumns + ` FROM publication_observed_digests
 	 WHERE intent_id=$1 AND info_hash=$2 AND file_index=$3 AND file_offset=$4 AND file_length=$5
 	 ORDER BY attempt DESC LIMIT 1`

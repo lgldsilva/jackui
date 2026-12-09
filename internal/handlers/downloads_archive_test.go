@@ -153,3 +153,40 @@ func TestDownloadsBatchArchive(t *testing.T) {
 		t.Fatalf("too many: %d", w.Code)
 	}
 }
+
+// The seed row of a Drive publication follows its publication: the downloads
+// archive route answers 409 and leaves it (and the worker) alone.
+func TestDownloadsArchive_RefusesPublicationSeedRow(t *testing.T) {
+	pool := seededPool(t)
+	store, err := downloads.New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := store.CreateSeedingFromFile(context.Background(), downloads.Download{UserID: 7, InfoHash: delTestHash,
+		FileIndex: 0, FilePath: "/mnt/drive/x.mkv", FileSize: 10, Name: "x.mkv", Magnet: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if _, err := pool.Exec(`INSERT INTO publication_intents (id, idempotency_key, owner_id, source_node_id, source_path, asset_id,
+	 asset_version, destination_id, target_account_id, content_size, content_digest_algorithm, content_digest, state, revision,
+	 display_name, seed_requested, remote_account_id, remote_object_id, remote_version, verification_method, verification_algorithm,
+	 verification_digest, verified_at, seed_download_id)
+	 VALUES ('pub-h', 'key-h', 7, 'node-a', '/src/x', 'asset-h', 'v1', 'dest', 'acct', 5, 'sha256', $1, 'remote_verified', 1,
+	 'x.mkv', true, 'acct', 'obj-h', 'rev', 'exact_version_full_read', 'sha256', $1, now(), $2)`, digest, kept.ID); err != nil {
+		t.Fatalf("insert intent: %v", err)
+	}
+	arch := &fakeArchiver{}
+	r := archiveRouter(store, arch, &auth.Claims{UserID: 7, Role: auth.RoleUser})
+	w := serveArchive(r, "PUT", "/api/downloads/"+itoa(kept.ID)+"/archive", "")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "seeds_publication") {
+		t.Fatalf("status=%d body=%s, want 409 seeds_publication", w.Code, w.Body.String())
+	}
+	b := serveArchive(r, "POST", "/api/downloads/batch/archive", `{"ids":[`+itoa(kept.ID)+`],"archived":true}`)
+	if b.Code != http.StatusOK || !strings.Contains(b.Body.String(), `"affected":0`) {
+		t.Fatalf("batch: status=%d body=%s", b.Code, b.Body.String())
+	}
+	if len(arch.archived) != 0 {
+		t.Fatalf("worker told to archive %v", arch.archived)
+	}
+}

@@ -38,11 +38,18 @@ func (s *Streamer) UnregisterDownload(name string) {
 func (s *Streamer) IsDownloadProtected(name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.downloads[name]; ok {
-		return true
-	}
-	if stripped := strings.TrimSuffix(name, ".part"); stripped != name {
-		if _, ok := s.downloads[stripped]; ok {
+	return s.protectedLocked(name)
+}
+
+// protectedLocked reports whether name (tolerating the single-file ".part"
+// suffix) is a registered download or retained data. Caller holds s.mu.
+func (s *Streamer) protectedLocked(name string) bool {
+	stripped := strings.TrimSuffix(name, ".part")
+	for _, set := range []map[string]struct{}{s.downloads, s.retained} {
+		if _, ok := set[name]; ok {
+			return true
+		}
+		if _, ok := set[stripped]; ok && stripped != name {
 			return true
 		}
 	}
@@ -69,13 +76,65 @@ func (s *Streamer) evictionBlocked(name string) bool {
 			return true
 		}
 	}
-	if _, ok := s.downloads[name]; ok {
-		return true
+	return s.protectedLocked(name)
+}
+
+// RetainFiles keeps name's on-disk data from the cache GC WITHOUT keeping its
+// torrent alive: unlike RegisterDownload, a retained name is invisible to every
+// keep-alive guard (ReleaseViewer, dropIfStillIdle, the idle reaper, drop),
+// which read only the downloads set. The downloads worker retains the data of
+// archived rows: it must survive until the row is unarchived, but nothing may
+// keep downloading or seeding it meanwhile. Idempotent.
+func (s *Streamer) RetainFiles(name string) {
+	if name == "" {
+		return
 	}
-	if stripped != name {
-		if _, ok := s.downloads[stripped]; ok {
-			return true
+	s.mu.Lock()
+	if s.retained == nil {
+		s.retained = make(map[string]struct{})
+	}
+	s.retained[name] = struct{}{}
+	s.mu.Unlock()
+}
+
+// SetRetainedFiles replaces the whole retained set (see RetainFiles). The
+// downloads worker owns it and re-derives it from the archived rows on every
+// archive sweep, so a deleted or unarchived row's retention never leaks.
+func (s *Streamer) SetRetainedFiles(names []string) {
+	set := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		if n != "" {
+			set[n] = struct{}{}
 		}
 	}
-	return false
+	s.mu.Lock()
+	s.retained = set
+	s.mu.Unlock()
+}
+
+// DemoteDownload turns name's keep-alive registration into a retention: its
+// data stays protected from the cache GC, but its torrent can be dropped. Used
+// when the last row that drives a torrent is archived while an inactive row
+// (paused sibling, registered at boot) still holds the name.
+func (s *Streamer) DemoteDownload(name string) {
+	if name == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.downloads, name)
+	if s.retained == nil {
+		s.retained = make(map[string]struct{})
+	}
+	s.retained[name] = struct{}{}
+	s.mu.Unlock()
+}
+
+// HoldsDownload reports whether name is in the keep-alive download set
+// (RegisterDownload) — the set every keep-alive guard reads — as opposed to
+// merely retained (RetainFiles). Exact name, no ".part" tolerance.
+func (s *Streamer) HoldsDownload(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.downloads[name]
+	return ok
 }

@@ -164,6 +164,10 @@ type Streamer struct {
 	// (internal/downloads) maintains this set via RegisterDownload /
 	// UnregisterDownload.
 	downloads map[string]struct{}
+	// retained holds names whose on-disk data must survive the cache GC but
+	// whose torrent must NOT be kept alive (archived downloads; see
+	// RetainFiles). Only eviction (protectedLocked) reads it.
+	retained map[string]struct{}
 	// orphanStrikes counts consecutive gc ticks with more torrent handles in
 	// the anacrolix client than entries in active — the regression detector
 	// for the orphan-torrent retention fix (streamer_add.go). Guarded by mu.

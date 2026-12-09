@@ -147,6 +147,17 @@ type Worker struct {
 	// live swarm.
 	activateSeed func(ctx context.Context, magnet string) error
 
+	// hashLoaded reports whether a torrent is loaded (streamer.IsActive).
+	// A seam so the archive sweep is testable without a live client.
+	hashLoaded func(metainfo.Hash) bool
+	// archiveMu serializes Archive, Unarchive and the archive sweep (see
+	// worker_archive.go). Lock order: archiveMu before prioMu and mu.
+	archiveMu sync.Mutex
+	// quiesced holds the archived rows whose torrent this process already
+	// stopped (guarded by mu); archiveTicks paces the sweep (guarded by mu).
+	quiesced     map[int]struct{}
+	archiveTicks int
+
 	stop   chan struct{}
 	doneWG sync.WaitGroup
 	// life is the worker's own context, cancelled only by Stop(). Reads use it
@@ -269,6 +280,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		pendingWant:     make(map[int]*torrent.File),
 		retries:         make(map[int]int),
 		removed:         make(map[int]struct{}),
+		quiesced:        make(map[int]struct{}),
 		stop:            make(chan struct{}),
 		ntfyBaseURL:     cfg.NtfyBaseURL,
 		ntfyTopic:       cfg.NtfyTopic,
@@ -289,6 +301,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		w.drop = cfg.Streamer.Drop
 		w.dropSeed = cfg.Streamer.DropSeed
 		w.verifyFile = cfg.Streamer.VerifyFile
+		w.hashLoaded = cfg.Streamer.IsActive
 		w.activateSeed = func(ctx context.Context, magnet string) error {
 			_, err := cfg.Streamer.EnsureActive(ctx, magnet)
 			return err
@@ -314,6 +327,8 @@ func registerExistingDownloads(cfg WorkerConfig) {
 		switch {
 		case d.Status == StatusFailed || d.Name == "":
 			continue
+		case d.Archived():
+			bootArchived(cfg, d)
 		case d.Status == StatusMoving:
 			rescueInterruptedMove(cfg, d)
 		case d.Status == StatusCompleted && cfg.DownloadDir != "":
@@ -348,7 +363,7 @@ func rescueOrphanCompletion(cfg WorkerConfig, d Download) {
 // are idempotent (already-moved files are skipped), so a partial move re-runs
 // safely without re-downloading. This is the "retoma no restart" guarantee.
 func rescueInterruptedMove(cfg WorkerConfig, d Download) {
-	cfg.Streamer.RegisterDownload(d.Name)
+	protectForMove(cfg, d)
 	if err := cfg.Store.SetStatus(context.Background(), d.UserID, d.ID, StatusDownloading); err != nil {
 		log.Printf("downloads: failed to rescue interrupted move #%d: %v", d.ID, err)
 		return
