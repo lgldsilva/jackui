@@ -148,6 +148,29 @@ func TestHeaderAccessorsAndSizingFallbacks(t *testing.T) {
 	}
 }
 
+func TestWrapSubkeyIsNotTheScopeKey(t *testing.T) {
+	h, _ := NewHeader(10, UnitSize)
+	scope, fileKey := testKey(t, 1), testKey(t, 2)
+	raw, err := MarshalHeader(h, scope, fileKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Re-seal the file key with the raw scope key: the wrap subkey split must
+	// make the header unopenable.
+	wrapped, err := sealWithNonce(scope, fileKey, fileKeyAAD(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]byte(nil), raw...)
+	copy(bad[wrappedKeyOffset:], wrapped)
+	if _, err := UnwrapFileKey(bad, scope); !errors.Is(err, ErrKey) {
+		t.Fatalf("raw-scope-key header: %v, want ErrKey", err)
+	}
+	if _, err := UnwrapFileKey(raw, scope); err != nil {
+		t.Fatalf("valid header: %v", err)
+	}
+}
+
 func TestNewHeaderValidation(t *testing.T) {
 	if _, err := NewHeader(-1, UnitSize); !errors.Is(err, ErrFormat) {
 		t.Fatalf("negative size: %v", err)

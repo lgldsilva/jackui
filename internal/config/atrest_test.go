@@ -67,6 +67,15 @@ func TestSaveRefusesDisablingEncryption(t *testing.T) {
 	if err := cfg.Save(path); !errors.Is(err, ErrEncryptionDisable) {
 		t.Fatalf("plaintext mount over encrypted path: %v", err)
 	}
+	// Removing the encrypted mount is refused too: otherwise a second save could
+	// re-add the path as plaintext.
+	if _, err := Load(path); err != nil {
+		t.Fatal(err)
+	}
+	cfg.External.Mounts = nil
+	if err := cfg.Save(path); !errors.Is(err, ErrEncryptionDisable) {
+		t.Fatalf("removal of an encrypted mount: %v", err)
+	}
 }
 
 func validMasterKey() string { return base64.StdEncoding.EncodeToString(make([]byte, 32)) }

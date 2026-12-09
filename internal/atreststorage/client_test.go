@@ -425,3 +425,42 @@ func TestSymlinkPlantedAfterOpenIsRejected(t *testing.T) {
 		t.Fatalf("container written outside the mount: %v", entries[0].Name())
 	}
 }
+
+func TestSymlinkPlantedBetweenReopensIsRejected(t *testing.T) {
+	base := t.TempDir()
+	outside := t.TempDir()
+	info := &metainfo.Info{
+		Name:        "Solo",
+		PieceLength: atrest.UnitSize,
+		Length:      atrest.UnitSize,
+		Pieces:      make([]byte, 20),
+	}
+	plain := bytes.Repeat([]byte{7}, atrest.UnitSize)
+	tw := openEngine(t, newTestClient(t, base), info, metainfo.Hash{22})
+	p := info.Piece(0)
+	if _, err := tw.Piece(p).WriteAt(plain, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Piece(p).MarkComplete(); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.CloseWriters(); err != nil {
+		t.Fatal(err)
+	}
+	// Replace the whole torrent directory with a link outside the mount.
+	if err := os.RemoveAll(filepath.Join(base, "Solo")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(base, "Solo")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if _, err := tw.Piece(p).ReadAt(make([]byte, 16), 0); !errors.Is(err, ErrLayout) {
+		t.Fatalf("read through a planted parent symlink: %v, want ErrLayout", err)
+	}
+	if _, err := tw.Piece(p).WriteAt(plain, 0); !errors.Is(err, ErrLayout) {
+		t.Fatalf("re-opened write through a planted symlink: %v, want ErrLayout", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("something landed outside the mount: %v", entries[0].Name())
+	}
+}

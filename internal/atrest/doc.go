@@ -16,12 +16,14 @@
 // openable after being moved by hand.
 //
 // A unit holds UnitSize plaintext bytes, zero padded in the last unit, sealed
-// with AES-256-GCM under a fresh random nonce. Unit n starts at
-// 4096+n*(UnitSize+28), so plaintext offsets map to disk offsets arithmetically.
-// A unit is sealed only when its plaintext is complete; a partially written
-// unit stays in memory (writer) and reads of an unwritten unit return zeros,
-// like a sparse file. That is what lets a torrent encrypt pieces as they arrive
-// out of order without ever leaving plaintext on the mount.
+// with AES-256-GCM under a fresh random nonce and an AAD binding the file
+// identity and unit index. Unit n starts at 4096+n*(UnitSize+28), so plaintext
+// offsets map to disk offsets arithmetically. A unit is sealed when its piece is
+// completed (whole unit) or when it is a piece boundary (zero padded); a
+// partially written unit stays in memory until then. Reads of a never-written
+// unit return zeros, like a sparse file. That is what lets a torrent encrypt
+// pieces as they arrive out of order without ever leaving plaintext on the
+// mount.
 //
 // # Names
 //

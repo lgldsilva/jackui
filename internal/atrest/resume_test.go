@@ -139,6 +139,56 @@ func TestSealRangeSealsPartialUnits(t *testing.T) {
 	}
 }
 
+func TestSealRangeRefusesHoleInsideRange(t *testing.T) {
+	scope, file := testKey(t, 1), testKey(t, 2)
+	size := int64(UnitSize)
+	_, w := newContainer(t, size, scope, file)
+	plain := pattern(size)
+	if _, err := w.WriteAt(plain[:100], 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteAt(plain[200:300], 200); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SealRange(0, size); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("hole inside range: %v, want ErrIncomplete", err)
+	}
+}
+
+func TestCloseSealsCompleteUnits(t *testing.T) {
+	scope, file := testKey(t, 1), testKey(t, 2)
+	dir := t.TempDir()
+	path := dir + "/c.bin"
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := Create(f, UnitSize, scope, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := pattern(UnitSize)
+	if _, err := w.WriteAt(plain, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	f2, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f2.Close()
+	got := make([]byte, UnitSize)
+	if _, err := openPlain(t, f2, scope).ReadAt(got, 0); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(plain) {
+		t.Fatal("Close dropped a complete unit")
+	}
+}
+
 func TestBytesDurableDetectsTruncation(t *testing.T) {
 	scope, file := testKey(t, 1), testKey(t, 2)
 	size := int64(UnitSize)

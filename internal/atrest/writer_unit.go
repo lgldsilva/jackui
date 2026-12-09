@@ -1,10 +1,10 @@
 package atrest
 
 // unitState buffers the plaintext of one unit that is not fully written yet.
-// have tracks which byte spans are real, so "complete" is exact: a unit is
-// sealed only when every byte of its plaintext has been written. Without this,
-// a padded buffer would mark unwritten regions as zeros and a piece could be
-// reported complete before its data arrived.
+// have tracks which byte spans are real, so both checks are exact: completing a
+// whole unit requires every byte, and sealing a piece-boundary range requires
+// every in-range byte (the out-of-range tail is zero padded for the next
+// piece). Without this, a padded buffer would pass holes off as data.
 type unitState struct {
 	buf  []byte
 	have []span
@@ -50,6 +50,19 @@ func (u *unitState) addSpan(s span) {
 		out = append(out, s)
 	}
 	u.have = out
+}
+
+// covers reports whether [from,to) is fully inside one recorded span.
+func (u *unitState) covers(from, to int64) bool {
+	if from >= to {
+		return true
+	}
+	for _, s := range u.have {
+		if s.a <= from && s.b >= to {
+			return true
+		}
+	}
+	return false
 }
 
 // complete reports whether every byte in [0,n) has been written.

@@ -29,14 +29,31 @@ func FuzzWriterRoundTrip(f *testing.F) {
 			return
 		}
 		plain := make([]byte, size)
+		for i := range plain {
+			plain[i] = byte(i*31 + int(offset)%251)
+		}
 		if size > 0 {
 			if _, err := w.WriteAt(plain, 0); err != nil {
 				return
 			}
 		}
 		off, n := abs(offset)%(size+1), abs(length)%(size+1)
-		if err := w.SealRange(off, n); err != nil && !errors.Is(err, ErrIncomplete) && !errors.Is(err, ErrBounds) {
-			t.Fatalf("SealRange(%d,%d): %v", off, n, err)
+		if n > size-off {
+			n = size - off
+		}
+		// Every byte was written, so sealing any range must succeed...
+		if err := w.SealRange(off, n); err != nil {
+			t.Fatalf("SealRange(%d,%d) after writing everything: %v", off, n, err)
+		}
+		// ...and the sealed range must read back as the data written.
+		if n > 0 {
+			buf := make([]byte, n)
+			if _, err := w.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
+				t.Fatalf("read sealed range: %v", err)
+			}
+			if !bytes.Equal(buf, plain[off:off+n]) {
+				t.Fatalf("sealed range %d+%d differs", off, n)
+			}
 		}
 		got := make([]byte, size)
 		if size > 0 {
@@ -71,7 +88,11 @@ func FuzzCrashResume(f *testing.F) {
 			t.Fatal(err)
 		}
 		plain := make([]byte, size)
+		for i := range plain {
+			plain[i] = byte(i*17 + int(seed)%97)
+		}
 		rng := rand.New(rand.NewSource(abs(seed)))
+		sealed := make([]bool, units)
 		for u := int64(0); u < units; u++ {
 			if rng.Intn(2) == 0 {
 				continue
@@ -80,12 +101,28 @@ func FuzzCrashResume(f *testing.F) {
 			if _, err := w.WriteAt(plain[start:start+UnitSize], start); err != nil {
 				t.Fatal(err)
 			}
-			_ = w.SealRange(start, UnitSize)
+			if err := w.SealRange(start, UnitSize); err != nil {
+				t.Fatalf("seal unit %d: %v", u, err)
+			}
+			sealed[u] = true
 		}
 		// Crash: the writer is abandoned; no Close/Flush.
 		w2, err := OpenWriter(m, scope)
 		if err != nil {
 			t.Fatalf("resume: %v", err)
+		}
+		// What was sealed before the crash must still read back, unchanged.
+		for u := int64(0); u < units; u++ {
+			if !sealed[u] {
+				continue
+			}
+			buf := make([]byte, UnitSize)
+			if _, err := w2.ReadAt(buf, u*UnitSize); err != nil && !errors.Is(err, io.EOF) {
+				t.Fatalf("read sealed unit %d after crash: %v", u, err)
+			}
+			if !bytes.Equal(buf, plain[u*UnitSize:(u+1)*UnitSize]) {
+				t.Fatalf("sealed unit %d changed after crash", u)
+			}
 		}
 		for u := int64(0); u < units; u++ {
 			start := u * UnitSize

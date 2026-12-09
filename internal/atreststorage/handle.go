@@ -23,12 +23,11 @@ type fileHandle struct {
 	size int64
 	key  []byte
 
-	mu      sync.Mutex
-	checked bool
-	wf      *os.File
-	w       *atrest.Writer
-	rf      *os.File
-	r       *atrest.Reader
+	mu sync.Mutex
+	wf *os.File
+	w  *atrest.Writer
+	rf *os.File
+	r  *atrest.Reader
 }
 
 // writeAt merges bytes into the container at file offset off.
@@ -156,7 +155,11 @@ func (h *fileHandle) sealRange(off, length int64) error {
 	defer h.mu.Unlock()
 	if h.w == nil {
 		// No write handle: the container exists only if a previous run wrote it.
-		// Open it so the durability check runs against the real file.
+		// Refuse a missing one before creating directories or a header, so a
+		// failed completion never leaves an empty container behind.
+		if _, err := os.Lstat(h.path); errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %q was never written", atrest.ErrIncomplete, h.path)
+		}
 		if _, err := h.openWriterLocked(); err != nil {
 			return err
 		}
@@ -174,31 +177,19 @@ func (h *fileHandle) sealRange(off, length int64) error {
 	return nil
 }
 
-// ensureSafePathLocked re-checks the layout before the first open: a symlink
-// planted after OpenTorrent must not redirect writes outside the mount. The
-// check runs once per handle; openNoSymlink covers the final component at the
-// moment it is opened.
+// ensureSafePathLocked re-walks the layout on EVERY open: a symlink planted
+// after OpenTorrent (or after a CloseWriters) must not redirect reads or writes
+// outside the mount. Opens are rare, so the walk costs nothing worth caching.
 func (h *fileHandle) ensureSafePathLocked() error {
-	if h.checked {
-		return nil
-	}
 	if h.base != "" {
-		if err := rejectSymlinkedComponents(h.base, h.path); err != nil {
-			return err
-		}
+		return rejectSymlinkedComponents(h.base, h.path)
 	}
-	h.checked = true
 	return nil
 }
 
-// openNoSymlink opens path and refuses it when the opened inode is not the path
-// itself (a symlink swapped in between the check and the open). os.OpenFile has
-// no portable O_NOFOLLOW, so compare the handle with an Lstat.
-func openNoSymlink(path string, flag int, perm os.FileMode) (*os.File, error) {
-	f, err := os.OpenFile(path, flag, perm)
-	if err != nil {
-		return nil, err
-	}
+// sameFileCheck refuses a handle whose inode is not the path itself, closing it
+// so nothing can be written through a swapped link.
+func sameFileCheck(f *os.File, path string) (*os.File, error) {
 	fi, statErr := f.Stat()
 	li, linkErr := os.Lstat(path)
 	if statErr != nil || linkErr != nil || li.Mode()&os.ModeSymlink != 0 || !os.SameFile(fi, li) {

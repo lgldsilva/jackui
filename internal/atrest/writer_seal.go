@@ -26,9 +26,19 @@ func (wr *Writer) SealRange(off, length int64) error {
 		return wr.broken
 	}
 	if length > 0 {
-		last := (off + length - 1) / wr.h.UnitSize
+		end := off + length
+		last := (end - 1) / wr.h.UnitSize
 		for idx := off / wr.h.UnitSize; idx <= last; idx++ {
 			st, ok := wr.pending[idx]
+			if ok {
+				unitStart := idx * wr.h.UnitSize
+				unitLen := UnitPlainLen(idx, wr.h.PlaintextSize, wr.h.UnitSize)
+				from := max(0, off-unitStart)
+				to := min(unitLen, end-unitStart)
+				if !st.covers(from, to) {
+					return fmt.Errorf("%w: unit %d has a hole inside the range", ErrIncomplete, idx)
+				}
+			}
 			if !ok {
 				// Already sealed (resume, or a boundary unit completed by an
 				// earlier piece) is fine; never written is a hole and must not be
