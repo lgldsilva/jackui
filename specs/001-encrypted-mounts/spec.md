@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Deixar o arquivo de download encriptado com uma chave do usuário, compartilhável entre usuários, para que quem acessa o volume diretamente fora do JackUI não consiga ler." Decisions taken in review: encryption covers content and file/directory names; no plaintext on the encrypted volume at any moment (including during download); keys are per user and held by the server under a master key from environment configuration; volume-level encryption tools are complementary, not replaced.
+**Input**: User description: "Deixar o arquivo de download encriptado com uma chave do usuário, compartilhável entre usuários, para que quem acessa o volume diretamente fora do JackUI não consiga ler." Decisions taken in review: encryption covers content and file/directory names; no plaintext on the encrypted volume at any moment (including during download); keys are per user and held by the server under a master key from environment configuration; sharing is explicit per item with read-and-edit rights; volume-level encryption tools are complementary, not replaced.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -46,20 +46,21 @@ A user works with files in an encrypted mount exactly as in a plain one: downloa
 
 ---
 
-### User Story 3 - Sharing an encrypted mount between users (Priority: P3)
+### User Story 3 - Sharing an encrypted item with another user (Priority: P3)
 
-Several users share an encrypted mount. A file downloaded by one user is playable by the others allowed on that mount, without re-encrypting anything. When a user is removed from the mount, access is cut on the next request; full cryptographic revocation is an explicit admin action.
+A user grants another user access to a specific file or folder in an encrypted mount. The recipient finds it under "shared with me", can play it and edit it (metadata, subtitles, organizing inside the granted folder), and the owner can revoke at any time. On mounts with per-user subdirectories this is the only way to cross user boundaries; isolation stays the default on every other path.
 
-**Why this priority**: Sharing is the reason keys are per user instead of per mount; without it a per-user key adds cost and no benefit.
+**Why this priority**: Keys are per user; sharing is what makes per-user keys worth their cost. Explicit shares keep per-user isolation meaningful instead of turning it into decoration.
 
-**Independent Test**: Two users on the same encrypted mount; user A downloads, user B plays. Remove B; B can no longer play. Rotate the mount's key; A keeps access and the on-disk ciphertext changes only as part of the rotation job.
+**Independent Test**: Two users on a per-user-subpath encrypted mount; A shares a folder with B; B sees it only under "shared with me", plays a file and renames one inside the grant; A revokes; B is refused on the next request, and no media byte was rewritten.
 
 **Acceptance Scenarios**:
 
-1. **Given** users A and B allowed on an encrypted mount, **When** A downloads an item, **Then** B can browse and play it, and no file content is rewritten to grant B access.
-2. **Given** the same mount, **When** B is removed from the allowed list, **Then** B's next request is refused even though the stored ciphertext still exists.
-3. **Given** a mount with per-user subdirectories, **When** user A accesses it, **Then** A sees only A's encrypted subtree and cannot reach another user's files.
-4. **Given** an administrator triggers a full key rotation for the mount, **When** it completes, **Then** the old key material can no longer open new files and allowed users keep access.
+1. **Given** users A and B allowed on the same encrypted mount, **When** A shares an item or folder with B, **Then** B sees it under "shared with me", can play it and can edit metadata, subtitles and organization inside the grant, with no file content rewritten.
+2. **Given** the same grant, **When** B tries to delete the item or re-share it with someone else, **Then** the system refuses (owner-only actions).
+3. **Given** A revokes the grant, **When** B requests the item, **Then** access is refused on that request.
+4. **Given** a third user C without a grant, **When** C requests the item, **Then** access is refused.
+5. **Given** the administrator rotates the mount key, **When** it completes, **Then** recipients keep access and the old key opens nothing new.
 
 ---
 
@@ -100,16 +101,21 @@ An operator needs the data even if JackUI does not run (server rebuild, disaster
 
 - **Master key absent or invalid at startup with encrypted mounts configured**: the application refuses to serve encrypted mounts (fail closed) and never writes plaintext to them; the error names the configuration source, not the key value.
 - **Out-of-order pieces and partial writes**: a crash leaves at most incomplete pieces; no partially written piece may be reported as complete, and no plaintext may be left on the mount.
+- **Writes smaller than one protected unit** (sidecars, uploads, metadata): must not corrupt or balloon the file; the unit is completed before it is sealed.
 - **Disk full or I/O error mid-write**: the affected item fails visibly; no truncated file is presented as complete; retry or repair is possible.
 - **File written by something else** (external modification, ciphertext replaced): integrity verification fails and the item is reported as damaged, not silently served.
-- **Rename/move across encrypted and plaintext mounts**: the destination's encryption setting governs; the source is decrypted-read and re-encrypted at the destination, never copied as ciphertext into a plain mount or as plaintext into an encrypted one.
-- **Names**: very long names and existing path-length limits; duplicate names differing only by case on case-insensitive volumes; non-ASCII names; names that collide after encryption.
+- **Rename/move across encrypted and plaintext mounts**: the destination's encryption setting governs; the source is decrypted-read and re-encrypted at the destination, never copied as ciphertext into a plain mount or as plaintext into an encrypted one. Moving between two encrypted mounts does not rewrite content.
+- **Names**: very long names, names differing only by case on case-insensitive volumes, non-ASCII names, and collisions after name protection.
 - **Zero-byte files, empty directories, and empty torrents** must work and stay consistent.
 - **Mount already encrypted at the volume layer** (e.g. rclone crypt): not encrypted twice; the per-mount option stays off there.
 - **User removed or disabled while streaming**: the next request is refused; in-flight playback ends at the current session boundary.
 - **Key rotation or recipient change during an active download**: the in-progress item converges to a single consistent key; no mixed file.
 - **Nodes without the key** (edge nodes): they keep relaying to the node that holds the key; they never decrypt.
 - **Cache and temporary artifacts**: streaming segments, thumbnails and temporary staging must never appear on the encrypted mount.
+- **Share target renamed or moved inside the mount**: the grant follows the item.
+- **Share target moved to another mount**: the grant becomes invalid instead of leaking access.
+- **Share to a user who loses access to the mount**: both layers refuse.
+- **Two recipients editing the same file**: a stale write is rejected, never silently overwriting the other edit.
 - **Case of total key loss**: the feature detects it and stops; it never silently re-encrypts over inaccessible data.
 
 ## Requirements *(mandatory)*
@@ -141,49 +147,58 @@ An operator needs the data even if JackUI does not run (server rebuild, disaster
 
 - **FR-013**: Each user MUST have an encryption identity protected by a master key supplied through environment configuration.
 - **FR-014**: Login by password, login by external provider, and an administrator password reset MUST NOT lose access to encrypted content.
-- **FR-015**: Users allowed on a mount MUST access all content of that mount; users not allowed MUST be refused, evaluated per request.
+- **FR-015**: Users allowed on a mount MUST access that mount's own scope; on mounts with per-user subdirectories, content inside another user's subtree MUST require an explicit share.
 - **FR-016**: Granting a user access MUST NOT rewrite file content.
-- **FR-017**: Removing a user MUST take effect on access checks immediately; cryptographic revocation MUST be an explicit, separate admin action with progress and completion reporting.
+- **FR-017**: Removing a user, or revoking a share, MUST take effect on access checks immediately; cryptographic revocation MUST be an explicit, separate admin action with progress and completion reporting.
 - **FR-018**: The system MUST detect a missing, wrong or malformed master key at startup when at least one encrypted mount is configured, and MUST fail closed for those mounts.
 - **FR-019**: Key material MUST never be written to logs, listings, API responses or version control.
 
+**Sharing**
+
+- **FR-020**: An owner MUST be able to share a file or a folder subtree with another user; recipients MUST see grants under a dedicated listing and MUST be able to read and play.
+- **FR-021**: A share MUST grant editing inside the granted scope (metadata, subtitles, organization) without rewriting media content.
+- **FR-022**: Deletion and re-sharing of a shared item MUST remain owner-only.
+- **FR-023**: A grant MUST follow the item across renames and moves inside the mount, and MUST become invalid when the item leaves the mount.
+- **FR-024**: Concurrent edits MUST use optimistic concurrency: a stale write MUST be rejected, never silently overwrite a newer one.
+
 **Parity**
 
-- **FR-020**: Playback, including streaming before completion, seeking, transcoding, and all playback variants, MUST work for encrypted files.
-- **FR-021**: Thumbnails, subtitle extraction (embedded and sidecar), archive preview, text viewing and editing, and metadata reading MUST work for encrypted files.
-- **FR-022**: Integrity verification, seeding after completion, boot-time reconciliation and resumption of unfinished downloads MUST work for encrypted files, without re-downloading verified pieces.
-- **FR-023**: Duplicate detection MUST compare real content, including across encrypted and plaintext mounts.
-- **FR-024**: Rename, move, promote, upload and delete MUST respect the destination mount's encryption setting; cross-setting moves MUST transcode content, never copy raw bytes.
-- **FR-025**: Per-user subdirectory isolation MUST apply to encrypted mounts exactly as to plaintext mounts.
-- **FR-026**: Free-space accounting and listing must remain correct and MUST reflect real on-disk size, including overhead.
+- **FR-025**: Playback, including streaming before completion, seeking, transcoding, and all playback variants, MUST work for encrypted files.
+- **FR-026**: Thumbnails, subtitle extraction (embedded and sidecar), archive preview, text viewing and editing, and metadata reading MUST work for encrypted files.
+- **FR-027**: Integrity verification, seeding after completion, boot-time reconciliation and resumption of unfinished downloads MUST work for encrypted files, without re-downloading verified pieces.
+- **FR-028**: Duplicate detection MUST compare real content, including across encrypted and plaintext mounts.
+- **FR-029**: Rename, move, promote, upload and delete MUST respect the destination mount's encryption setting; cross-setting moves MUST transcode content, never copy raw bytes.
+- **FR-030**: Per-user subdirectory isolation MUST apply to encrypted mounts exactly as to plaintext mounts, except where an explicit share grants access.
+- **FR-031**: Free-space accounting and listing must remain correct and MUST reflect real on-disk size, including overhead.
 
 **Interoperability boundaries**
 
-- **FR-027**: External import automation (*arr / Transmission-style clients) MUST refuse to import from an encrypted mount with an explicit error.
-- **FR-028**: A mount already encrypted at the volume layer MUST be able to stay unencrypted at the application layer; the two are complementary and never combined silently.
-- **FR-029**: Nodes that do not hold the keys MUST keep relaying traffic and MUST NOT decrypt.
+- **FR-032**: External import automation (*arr / Transmission-style clients) MUST refuse to import from an encrypted mount with an explicit error.
+- **FR-033**: A mount already encrypted at the volume layer MUST be able to stay unencrypted at the application layer; the two are complementary and never combined silently.
+- **FR-034**: Nodes that do not hold the keys MUST keep relaying traffic and MUST NOT decrypt.
 
 **Migration and recovery**
 
-- **FR-030**: An administrator MUST be able to start, pause, resume, and monitor a background migration of an existing plaintext library on a mount.
-- **FR-031**: The migration MUST be crash-safe and idempotent: no destination file may appear complete before its content is durable, and the source may be removed only after verification.
-- **FR-032**: Migration MUST not break playback of the file being migrated.
-- **FR-033**: An operator MUST be able to recover the library without a running JackUI, using documented inputs; the result MUST be byte-identical, names included.
-- **FR-034**: Recovery MUST fail loudly on a wrong or missing key and MUST NOT write partial plaintext.
+- **FR-035**: An administrator MUST be able to start, pause, resume, and monitor a background migration of an existing plaintext library on a mount.
+- **FR-036**: The migration MUST be crash-safe and idempotent: no destination file may appear complete before its content is durable, and the source may be removed only after verification.
+- **FR-037**: Migration MUST not break playback of the file being migrated.
+- **FR-038**: An operator MUST be able to recover the library without a running JackUI, using documented inputs; the result MUST be byte-identical, names included.
+- **FR-039**: Recovery MUST fail loudly on a wrong or missing key and MUST NOT write partial plaintext.
 
 **Damage and failure**
 
-- **FR-035**: Corrupted or externally modified ciphertext MUST be reported as damage, never served as valid content.
-- **FR-036**: On any failure, the system MUST prefer refusing the operation over silently falling back to plaintext storage.
+- **FR-040**: Corrupted or externally modified ciphertext MUST be reported as damage, never served as valid content.
+- **FR-041**: On any failure, the system MUST prefer refusing the operation over silently falling back to plaintext storage.
 
 ### Key Entities *(include if feature involves data)*
 
 - **Mount encryption setting**: per mount; on/off, format version in use, and the scope whose key protects its content.
 - **User encryption identity**: per user; the material that lets JackUI open content shared with that user, protected by the master key; survives password reset and external-provider login.
-- **Scope key**: the key that protects one mount, or one user's subtree on a per-user mount; wrapped for each allowed user.
-- **Protected file header**: per file; self-describing metadata (format version, file identity) that lets the file be opened after a move or rename, independent of the database.
+- **Scope key**: the key that protects one mount; wrapped for each user who may open its content.
+- **Protected file header**: per file; self-describing metadata (format version, file identity, protected key material) that lets the file be opened after a move or rename, independent of the database.
+- **Item share**: per (owner, item or folder subtree, recipient); read-and-edit rights; revocable by the owner; follows the item inside the mount.
+- **Recipient grant**: the cryptographic counterpart of a mount allowance or an item share; presence means that user can open the scope's content.
 - **Migration job**: per mount; state (idle, running, paused, completed, failed), progress, per-file outcome, resumable across restarts.
-- **Recipient grant**: per (scope, user); presence means the user can open that scope; grants are added and removed without touching file content.
 
 ## Success Criteria *(mandatory)*
 
@@ -195,14 +210,17 @@ An operator needs the data even if JackUI does not run (server rebuild, disaster
 - **SC-004**: On the ARM CI node, sequential read throughput for encrypted media is at least 70% of the plaintext baseline and playback start is no more than 1 second slower.
 - **SC-005**: 100% of startup attempts with a missing, wrong or malformed master key while encrypted mounts are configured fail closed, with a clear operator-facing error and 0 plaintext bytes written.
 - **SC-006**: A documented offline recovery on a machine without JackUI restores 100% of the sample library byte-identical, names included.
-- **SC-007**: Granting or removing a user's access completes without rewriting file content (0 bytes of media rewritten); a full key rotation, when requested, finishes with all files openable by allowed users and unopenable by the old key.
+- **SC-007**: Granting or revoking access completes without rewriting file content (0 bytes of media rewritten); a full key rotation, when requested, finishes with all files openable by allowed users and unopenable by the old key.
 - **SC-008**: An interrupted migration always resumes to completion with 0 corrupted files and 0 lost files.
+- **SC-009**: Sharing a folder on a per-user-subpath encrypted mount gives the recipient access to 100% of the granted subtree, and revocation takes effect on the next request, with 0 media bytes rewritten.
 
 ## Assumptions
 
-- **Legacy plaintext stays visible**: when encryption is enabled on a mount that already holds plaintext, those files remain listed and playable until migrated.
-- **Migration is admin-triggered**: enabling encryption does not silently start rewriting an existing library; the admin starts the job explicitly.
-- **No per-download override in this feature**: encryption is a property of the mount; forcing encryption into a plaintext mount per download is deferred.
+- **Legacy plaintext stays visible** (confirmed 2026-12-08): when encryption is enabled on a mount that already holds plaintext, those files remain listed and playable until migrated.
+- **Migration is admin-triggered** (confirmed 2026-12-08): enabling encryption does not silently start rewriting an existing library; the admin starts the job explicitly.
+- **Cryptographic revocation is an explicit admin job** (confirmed 2026-12-08): removing a user or revoking a share cuts access immediately, but key rotation with progress/completion reporting only runs when an admin asks for it.
+- **No per-download override in this feature** (confirmed 2026-12-08): encryption is a property of the mount; forcing encryption into a plaintext mount per download is deferred.
+- **Sharing is explicit per item** (confirmed 2026-12-08): on per-user-subpath mounts, allowed users do not see each other's content until the owner shares it; recipients get read-and-edit rights, deletion and re-sharing stay owner-only.
 - **Threat model**: protects against offline access to the volume (stolen disk, backup, provider, shared NAS). It does not protect against a compromised JackUI server, an administrator holding the master key, or an authorized user who re-downloads the content.
 - **Accepted metadata leak**: directory structure, file sizes and timestamps remain visible; names and content do not.
 - **Local cache stays plaintext**: the streaming cache (segments, thumbnails) and temporary staging are local, non-shared, and out of scope for encryption.

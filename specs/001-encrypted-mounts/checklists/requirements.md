@@ -31,7 +31,7 @@
 
 ## Notes
 
-- Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`
-- Three decisions are recorded as assumptions instead of clarification markers, because each has a stated recommended default: legacy plaintext stays visible until migrated, migration is admin-triggered, and per-download override is deferred. Confirm or override them in `/speckit-clarify`.
-- SC-004's 70% throughput and +1s startup thresholds are proposals; they must be re-baselined from the ARM CI measurement before planning closes.
-- Format versioning, self-describing files and the offline recovery path are requirements, not implementation choices: they decide whether the data survives outside the application.
+- Revalidated after clarify on 2026-12-08. Decisions confirmed and recorded in Assumptions: legacy plaintext stays visible until migrated; migration is admin-triggered; cryptographic revocation is an explicit job; no per-download override in v1; sharing is explicit per item with read-and-edit rights, deletion and re-sharing owner-only.
+- US3 and FR-015/FR-020…FR-024 were rewritten for the per-item sharing model, including grants that follow renames inside the mount and become invalid when the item leaves it.
+- SC-004's 70% throughput and +1 s startup thresholds are proposals; they are re-baselined from the ARM measurement in Phase 0 (task T049) before the plan closes.
+- Format versioning, self-describing files and offline recovery are requirements, not implementation choices: they decide whether the data survives outside the application.
