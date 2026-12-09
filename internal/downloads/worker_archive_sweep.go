@@ -83,13 +83,13 @@ func (w *Worker) sweepArchived() {
 		return
 	}
 	w.startSweep()
-	names := w.retainedNames(rows)
 	for _, group := range groupArchivedByHash(rows) {
 		if w.groupNeedsQuiesce(group) {
 			w.quiesceGroup(group)
 		}
 	}
-	w.streamer.SetRetainedFiles(names)
+	// After the quiesce: it may demote a sibling's protection to a retention.
+	w.streamer.SetRetainedFiles(w.retainedNames(rows))
 	w.resumeUnarchived(rows)
 }
 

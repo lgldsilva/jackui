@@ -128,3 +128,21 @@ func TestMaybeSweepArchivedPacing(t *testing.T) {
 		t.Fatalf("seedDrops = %d, want no overlapping sweep", seedDrops)
 	}
 }
+
+// R3-1: when the sweep itself demotes a paused sibling (the archive was made
+// where no worker runs, or before a restart), the retained set it publishes
+// at the end must include that demotion.
+func TestSweepKeepsSiblingItDemotedItself(t *testing.T) {
+	w, store, _ := newSeedDropWorker(t)
+	w.downloadDir = t.TempDir()
+	a := createArchiveRow(t, store, 1, archiveHash, 0, StatusCompleted)
+	b := createArchiveRow(t, store, 1, archiveHash, 1, StatusPaused)
+	w.streamer.RegisterDownload(b.Name)
+
+	mustArchive(t, store, 1, a.ID, false, true) // DB only: no worker Archive call
+	w.sweepArchived()
+
+	if !w.streamer.IsDownloadProtected(b.Name) {
+		t.Fatal("the sibling the sweep demoted must stay protected")
+	}
+}
