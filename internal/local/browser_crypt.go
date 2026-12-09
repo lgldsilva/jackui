@@ -22,6 +22,9 @@ type MountCrypto interface {
 	// EnsurePath creates missing protected parents and returns the on-disk path
 	// for a write. dir selects a directory target; a file target is not created.
 	EnsurePath(abs string, dir bool) (string, error)
+	// WriteFile creates or replaces a file with data, sealed before it becomes
+	// visible. Used by editors once the mount is encrypted.
+	WriteFile(abs string, data []byte) error
 }
 
 // SetCrypto installs the at-rest implementation (nil disables encrypted mounts).
@@ -101,6 +104,42 @@ func (b *Browser) DiskPathForWrite(mount, rel, username string, dir bool) (strin
 	}
 	return abs, nil
 }
+
+// WriteFileFor writes data to rel through the crypto layer (encrypted mounts) or
+// atomically on disk (plaintext mounts).
+func (b *Browser) WriteFileFor(mount, rel, username string, data []byte) error {
+	abs, err := b.ResolvePathFor(mount, rel, username)
+	if err != nil {
+		return err
+	}
+	if b.MountEncrypted(mount) {
+		c := b.cryptoImpl()
+		if c == nil {
+			return ErrEncryptionUnavailable
+		}
+		return c.WriteFile(abs, data)
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(abs), ".jackui-write-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, abs)
+}
+
+// CanWriteEncrypted reports whether encrypted editing is wired.
+func (b *Browser) CanWriteEncrypted() bool { return b.cryptoImpl() != nil }
 
 // cryptoImpl reads the installed implementation under the lock.
 func (b *Browser) cryptoImpl() MountCrypto {

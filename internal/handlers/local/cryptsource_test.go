@@ -33,6 +33,8 @@ func (c *cryptStub) OpenRead(string) (io.ReadSeekCloser, int64, error) {
 
 func (c *cryptStub) EnsurePath(abs string, _ bool) (string, error) { return abs, nil }
 
+func (c *cryptStub) WriteFile(string, []byte) error { return nil }
+
 func encryptedBrowser(t *testing.T, data []byte) (*lb.Browser, *cryptStub) {
 	t.Helper()
 	b := lb.NewBrowser([]config.ExternalMount{{Name: "Media", Path: t.TempDir(), Encrypt: true}})

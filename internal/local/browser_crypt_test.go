@@ -37,6 +37,14 @@ func (f *fakeCrypto) EnsurePath(abs string, dir bool) (string, error) {
 	return abs + ".protected", nil
 }
 
+func (f *fakeCrypto) WriteFile(abs string, data []byte) error {
+	f.ensure = abs
+	if f.fail {
+		return errors.New("boom")
+	}
+	return nil
+}
+
 // closerReader adapts bytes.Reader to io.ReadSeekCloser.
 type closerReader struct{ *bytes.Reader }
 

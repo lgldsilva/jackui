@@ -58,7 +58,7 @@ the plan, not optional.
 - [x] T024 [P] [US2] HLS source through the decrypted view in `internal/handlers/local/local_hls.go`, segments stay on the stream dir
 - [x] T025 [P] [US2] Thumbnails via loopback Range source (HEIC still needs a real path and answers 204) in `internal/handlers/local/local_thumb.go`
 - [ ] T026 [P] [US2] Subtitles (embedded and sidecar) in `internal/handlers/local/local_subtitles.go` and `internal/subtitles/auto.go`
-- [ ] T027 [P] [US2] Text/NFO read and edit in `internal/handlers/local/local_text.go` with optimistic concurrency preserved
+- [x] T027 [P] [US2] Text/NFO read and edit in `internal/handlers/local/local_text.go` (encrypted writes go through Browser.WriteFileFor; optimistic concurrency for plaintext kept)
 - [x] T028 [P] [US2] Archive preview in `internal/handlers/preview.go` and `internal/preview/*`
 - [ ] T029 [P] [US2] Dedup and content identity in `internal/handlers/local/local_dedup.go` and `internal/contentid/contentid.go` (decrypt before hashing; no hard links across settings)
 - [ ] T030 [US2] Seeding, re-verification and `resumeSeeding` for encrypted completed files in `internal/streamer/*` and `cmd/server/init_stores.go`

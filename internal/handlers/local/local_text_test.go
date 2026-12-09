@@ -206,15 +206,23 @@ func TestLocalWriteText_CRUDConcurrencyAndLimits(t *testing.T) {
 	}
 }
 
-func TestLocalWriteTextRefusesEncryptedMount(t *testing.T) {
+func TestLocalWriteTextEncryptedMount(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	b := lb.NewBrowser([]config.ExternalMount{{Name: "Media", Path: t.TempDir(), Encrypt: true}})
-	w := invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text",
-		writeTextReq{Mount: "Media", Path: "note.txt", Content: "x"}, true)
-	if w.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409; body: %s", w.Code, w.Body.String())
+	body := writeTextReq{Mount: "Media", Path: "note.txt", Content: "x"}
+	// No key store: refuse, never write plaintext.
+	w := invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text", body, true)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body: %s", w.Code, w.Body.String())
 	}
 	if !strings.Contains(w.Body.String(), "encrypted") {
-		t.Fatalf("body does not name the encrypted mount: %s", w.Body.String())
+		t.Fatalf("body does not mention encryption: %s", w.Body.String())
+	}
+	// With the crypto layer the write is accepted and routed through it.
+	stub := &cryptStub{}
+	b.SetCrypto(stub)
+	w = invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text", body, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
 	}
 }

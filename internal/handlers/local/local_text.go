@@ -146,9 +146,15 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		if b.MountEncrypted(req.Mount) {
-			// Writing needs the container writer; until that task lands, refuse
-			// instead of ever writing plaintext into an encrypted mount.
-			httpshared.RespondErrorMessage(c, http.StatusConflict, "editing files on encrypted mounts is not available yet")
+			if !b.CanWriteEncrypted() {
+				httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "encrypted editing is not available on this node")
+				return
+			}
+			if err := b.WriteFileFor(req.Mount, req.Path, scopeUser(c), []byte(req.Content)); err != nil {
+				httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save file")
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"path": req.Path, "size": len(req.Content)})
 			return
 		}
 		targetAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.Path))
