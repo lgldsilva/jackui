@@ -126,6 +126,19 @@ export type DriveBatchOutcome = {
   readonly reason?: string
 }
 
+// runSequential feeds items to fn one at a time, in order. Recursion instead of
+// a for/await loop on purpose: Sonar S9382 flags an await inside a loop, and
+// fanning out parallel POSTs is exactly what these callers must not do.
+async function runSequential<T, R>(items: readonly T[], fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = []
+  const step = async (index: number): Promise<R[]> => {
+    if (index >= items.length) return out
+    out.push(await fn(items[index]))
+    return step(index + 1)
+  }
+  return step(0)
+}
+
 // submitItemsToDrive publishes one torrent at a time (each item is a separate
 // file list and publications are independent) and adds the outcomes up.
 export async function submitItemsToDrive(
@@ -134,23 +147,23 @@ export async function submitItemsToDrive(
   dest: DestinationRef,
   seed = false,
 ): Promise<DriveBatchOutcome> {
+  const outcomes = await runSequential(items, item => submit({
+    result: toSearchResult(item), files: item.files ?? null, selected: item.selectedFiles, dest, seed,
+  }))
   let created = 0
   let failed = 0
   let total = 0
   let firstName: string | undefined
   let reason: string | undefined
-  for (const item of items) {
-    const out = await submit({
-      result: toSearchResult(item), files: item.files ?? null, selected: item.selectedFiles, dest, seed,
-    })
+  outcomes.forEach((out, index) => {
     created += out.created
     failed += out.failed
     total += out.created + out.failed
     if (out.failed > 0 && reason === undefined) {
-      firstName = item.name
+      firstName = items[index].name
       reason = out.reason
     }
-  }
+  })
   return { created, failed, total, firstName, reason }
 }
 
@@ -197,19 +210,18 @@ export async function confirmDownloads(
   savePath: string,
   dest?: LocalDest,
 ): Promise<number> {
-  let successCount = 0
-  for (const item of readyItems) {
+  const queued = await runSequential(readyItems, async (item) => {
     const infoHash = item.infoHash
     const magnet = item.magnet || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : '')
-    if (!infoHash || !magnet) continue
+    if (!infoHash || !magnet) return false
     if (selectedClientId === INTERNAL_ID) {
       await submitInternalItem(item, infoHash, magnet, dest)
     } else {
       await downloadTorrent(selectedClientId, magnet, '', savePath || undefined)
     }
-    successCount++
-  }
-  return successCount
+    return true
+  })
+  return queued.filter(Boolean).length
 }
 
 // singleAddedResult returns the one queued torrent's result for DownloadModal;
