@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -21,25 +22,30 @@ import (
 // Edges never hold keys (they relay), and their pool may be a read-only standby,
 // so only the primary runs this.
 func initVaultStore(deps *appDeps) {
-	if deps.db == nil || deps.cfg.IsEdge() {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if !deps.cfg.AtRest.Configured() {
-		refuseOrphanScopesWithoutKey(ctx, deps.db)
-		cancel()
-		return
-	}
-	store, err := openVaultStore(ctx, deps)
+	store, err := bootVault(ctx, deps)
 	// Cancel before any log.Fatalf: os.Exit would skip a deferred cancel.
 	cancel()
 	if err != nil {
 		log.Fatalf("at-rest: %v", err)
 	}
 	deps.vaultStore = store
-	if n := len(deps.cfg.EncryptedMountNames()); n > 0 {
+	if n := len(deps.cfg.EncryptedMountNames()); store != nil && n > 0 {
 		log.Printf("At-rest encryption: %d encrypted mount(s) ready", n)
 	}
+}
+
+// bootVault applies the invariants above and returns the store, or nil when
+// at-rest encryption is not in use on this node. Every refusal is an
+// operator-facing error that names the mount and the variable, never the key.
+func bootVault(ctx context.Context, deps *appDeps) (*vault.Store, error) {
+	if deps.db == nil || deps.cfg.IsEdge() {
+		return nil, nil
+	}
+	if !deps.cfg.AtRest.Configured() {
+		return nil, refuseOrphanScopesWithoutKey(ctx, deps.db)
+	}
+	return openVaultStore(ctx, deps)
 }
 
 // openVaultStore builds the key store from the configured master key and runs
@@ -65,14 +71,14 @@ func openVaultStore(ctx context.Context, deps *appDeps) (*vault.Store, error) {
 
 // refuseOrphanScopesWithoutKey fails closed when the database holds encrypted
 // scopes but no master key is configured.
-func refuseOrphanScopesWithoutKey(ctx context.Context, db *sql.DB) {
+func refuseOrphanScopesWithoutKey(ctx context.Context, db *sql.DB) error {
 	var name string
 	err := db.QueryRowContext(ctx, `SELECT mount_name FROM atrest_scopes ORDER BY mount_name LIMIT 1`).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
-		return
+		return nil
 	}
 	if err != nil {
-		log.Fatalf("at-rest: cannot read stored scopes: %v", err)
+		return fmt.Errorf("cannot read stored scopes: %w", err)
 	}
-	log.Fatalf("at-rest: mount %q has encrypted data but JACKUI_ATREST_MASTER_KEY is not set", name)
+	return fmt.Errorf("mount %q has encrypted data but JACKUI_ATREST_MASTER_KEY is not set", name)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
@@ -164,5 +165,34 @@ func TestStoreBootCheck(t *testing.T) {
 	// An empty list is refused while scopes exist.
 	if err := store.BootCheck(ctx, nil); !errors.Is(err, ErrScopeOrphan) {
 		t.Fatalf("all scopes orphaned: %v", err)
+	}
+}
+
+// T022: a master key that cannot open the stored scopes must fail boot with an
+// operator-facing error, not surface later as a failure on every read.
+func TestStoreBootCheckRefusesWrongMasterKey(t *testing.T) {
+	pool := dbtest.NewIsolatedDB(t)
+	ctx := context.Background()
+	open := func(b byte) *Store {
+		mk, err := NewMasterKey(bytes.Repeat([]byte{b}, KeySize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := NewStore(pool, mk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	right, wrong := open(3), open(9)
+	if _, _, err := right.Scope(ctx, "Media"); err != nil {
+		t.Fatal(err)
+	}
+	err := wrong.BootCheck(ctx, []string{"Media"})
+	if !errors.Is(err, ErrMasterKey) || !strings.Contains(err.Error(), `"Media"`) {
+		t.Fatalf("wrong master key: %v, want ErrMasterKey naming the mount", err)
+	}
+	if err := right.BootCheck(ctx, []string{"Media"}); err != nil {
+		t.Fatalf("right key must still boot: %v", err)
 	}
 }

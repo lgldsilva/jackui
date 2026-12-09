@@ -200,8 +200,9 @@ func (s *Store) ScopeMounts(ctx context.Context) ([]string, error) {
 // BootCheck refuses an orphan scope (a mount with encrypted data that is no
 // longer marked encrypted), so a config edit or a dropped
 // JACKUI_ENCRYPTED_MOUNTS cannot silently serve ciphertext as a plaintext mount.
-// It never creates scopes: doing so at boot made toggling the flag back before
-// any data was encrypted permanently un-bootable.
+// It also proves the master key opens every stored scope. It never creates
+// scopes: doing so at boot made toggling the flag back before any data was
+// encrypted permanently un-bootable.
 func (s *Store) BootCheck(ctx context.Context, encryptedMounts []string) error {
 	stored, err := s.ScopeMounts(ctx)
 	if err != nil {
@@ -215,7 +216,26 @@ func (s *Store) BootCheck(ctx context.Context, encryptedMounts []string) error {
 		if !configured[name] {
 			return fmt.Errorf("%w: mount %q; migrate it back to plaintext or keep it marked encrypted", ErrScopeOrphan, name)
 		}
+		if err := s.checkScopeOpens(ctx, name); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// checkScopeOpens proves the master key opens a stored scope key, so a changed
+// or mistyped JACKUI_ATREST_MASTER_KEY stops the boot with one clear error
+// instead of failing every encrypted read afterwards.
+func (s *Store) checkScopeOpens(ctx context.Context, name string) error {
+	_, sealed, err := s.scopeRow(ctx, name)
+	if err != nil {
+		return fmt.Errorf("vault: read scope of mount %q: %w", name, err)
+	}
+	key, err := s.mk.OpenScopeKey(name, sealed)
+	if err != nil {
+		return fmt.Errorf("%w: it does not open the stored key of mount %q (was JACKUI_ATREST_MASTER_KEY changed?)", ErrMasterKey, name)
+	}
+	clear(key)
 	return nil
 }
 
