@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -150,7 +151,12 @@ func (d PreviewDeps) resolveLocalSource(c *gin.Context) (*previewSrc, bool) {
 func openEncryptedPreview(c *gin.Context, b *local.Browser, mount, scoped, displayPath string) (*previewSrc, bool) {
 	rc, size, err := b.OpenFileFor(mount, scoped, "")
 	if err != nil {
-		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
+			return nil, false
+		}
+		// Never echo a key-store error to the client.
+		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "cannot open the encrypted file")
 		return nil, false
 	}
 	return &previewSrc{

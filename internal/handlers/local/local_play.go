@@ -3,6 +3,9 @@ package local
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
+
 	// #nosec G505 -- sha1 import is for content hashing (dedup/oshash), not security crypto
 	"crypto/sha1"
 	"encoding/base64"
@@ -49,6 +52,9 @@ func resolveLocalFile(b *lb.Browser, c *gin.Context, mount, path string) (string
 	if !CheckMountAccess(b, c, mount) {
 		return "", false
 	}
+	if b.MountEncrypted(mount) {
+		return resolveEncryptedLocalFile(b, c, mount, path)
+	}
 	abs, err := b.ResolvePath(mount, ScopePath(b, c, mount, path))
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
@@ -65,6 +71,30 @@ func resolveLocalFile(b *lb.Browser, c *gin.Context, mount, path string) (string
 	}
 	if stat.IsDir() {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, httpshared.ErrPathIsDir)
+		return "", false
+	}
+	return abs, true
+}
+
+// resolveEncryptedLocalFile validates an encrypted mount entry through the
+// crypto layer: on disk it only exists under a protected name, so a stat of the
+// plaintext path would always miss. The returned path is the logical one; the
+// caller probes the decrypted loopback view, never this path.
+func resolveEncryptedLocalFile(b *lb.Browser, c *gin.Context, mount, path string) (string, bool) {
+	user := scopeUser(c)
+	rc, _, err := b.OpenFileFor(mount, path, user)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
+			return "", false
+		}
+		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "cannot open the encrypted file")
+		return "", false
+	}
+	_ = rc.Close()
+	abs, err := b.ResolvePathFor(mount, path, user)
+	if err != nil {
+		httpshared.RespondError(c, http.StatusBadRequest, err)
 		return "", false
 	}
 	return abs, true

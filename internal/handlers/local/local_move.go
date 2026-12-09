@@ -46,6 +46,12 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 	if !CheckMountAccess(b, c, req.SrcMount) || !CheckMountAccess(b, c, req.DstMount) {
 		return
 	}
+	// A plain rename/copy would land raw plaintext in an encrypted mount (or
+	// carry ciphertext out under protected names). Refused until moves across
+	// encryption settings go through the seal/decrypt transforms (T031).
+	if abortIfEncryptedMountWrite(c, b, req.SrcMount) || abortIfEncryptedMountWrite(c, b, req.DstMount) {
+		return
+	}
 
 	srcAbs, srcStat, dstAbs, ok := resolveMoveEndpoints(b, c, &req)
 	if !ok {
