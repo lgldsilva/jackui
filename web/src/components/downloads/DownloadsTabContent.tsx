@@ -56,6 +56,7 @@ export function DownloadsTabContent(props: {
   readonly totalUp: number
   readonly totalPeers: number
   readonly drive: DriveTabPublications
+  readonly onArchiveMany?: (ds: DownloadEntry[], archived: boolean) => void
 }) {
   const {
     activeTab, torrentsLoaded, hasCompletedForTab, completedFilter, setCompletedFilter,
@@ -65,7 +66,7 @@ export function DownloadsTabContent(props: {
     onPause, onResume, onDelete, onPlay, onInspect, openLocalFor,
     onPromote, onStopSeed, onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany, onSetPriority,
     limitDownKB, limitUpKB, setLimitDownKB, setLimitUpKB, limitsSaving, limitsMsg, onSaveLimits,
-    totalDown, totalUp, totalPeers, drive,
+    totalDown, totalUp, totalPeers, drive, onArchiveMany,
   } = props
   return (
     <div className="min-h-[300px]">
@@ -138,6 +139,8 @@ export function DownloadsTabContent(props: {
             openLocalFor={openLocalFor}
             loading={loading}
             extraItems={publicationsForTab(drive.items, activeTab).length}
+            onArchiveMany={onArchiveMany}
+            archivedView={activeTab === 'archived'}
           />
         </>
       )}

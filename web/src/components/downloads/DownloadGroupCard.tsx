@@ -6,13 +6,15 @@ import { formatBytesPair } from '../../lib/format'
 import { viewGroupFiles, groupStatusCounts, type GroupFileStatusFilter, type GroupFileSortKey, type GroupFileSortDir } from '../../lib/groupFileView'
 import { groupProgress, type CompletedGroup } from '../../lib/downloadGroups'
 import DownloadGroupFilterBar from '../DownloadGroupFilterBar'
+import { ArchiveIconButton } from './ArchiveActions'
 
 // CompletedGroupActions — the promote/stop-seed/remove-all controls for a
 // completed (or seeding) multi-file group. Extracted so DownloadGroupCard stays
 // presentation-only and each lifecycle section supplies the right action set.
-export function CompletedGroupActions({ onPromote, onStopSeed, onDelete, busy }: {
+export function CompletedGroupActions({ onPromote, onStopSeed, onArchive, onDelete, busy }: {
   readonly onPromote: () => void
   readonly onStopSeed?: () => void
+  readonly onArchive?: () => void
   readonly onDelete: () => void
   readonly busy: boolean
 }) {
@@ -27,6 +29,7 @@ export function CompletedGroupActions({ onPromote, onStopSeed, onDelete, busy }:
           <Pause className="w-4 h-4" />
         </button>
       )}
+      {onArchive && <ArchiveIconButton archived={false} onClick={onArchive} disabled={busy} />}
       <button onClick={onDelete} disabled={busy} title={t('downloads.page.removeTorrentFromList')} className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/10 disabled:opacity-50">
         <Trash2 className="w-4 h-4" />
       </button>
@@ -37,11 +40,12 @@ export function CompletedGroupActions({ onPromote, onStopSeed, onDelete, busy }:
 // ActiveGroupActions — torrent-level pause/resume/retry + remove-all for an
 // in-progress multi-file group (Baixando/Fila/Pausados/Erro). Pause/resume act
 // on the whole torrent by infoHash; onRetryFailed re-queues only failed files.
-export function ActiveGroupActions({ paused, onPause, onResume, onRetryFailed, onDelete, busy }: {
+export function ActiveGroupActions({ paused, onPause, onResume, onRetryFailed, onArchive, onDelete, busy }: {
   readonly paused: boolean
   readonly onPause: () => void
   readonly onResume: () => void
   readonly onRetryFailed?: () => void
+  readonly onArchive?: () => void
   readonly onDelete: () => void
   readonly busy: boolean
 }) {
@@ -62,6 +66,7 @@ export function ActiveGroupActions({ paused, onPause, onResume, onRetryFailed, o
           <Pause className="w-4 h-4" />
         </button>
       )}
+      {onArchive && <ArchiveIconButton archived={false} onClick={onArchive} disabled={busy} />}
       <button onClick={onDelete} disabled={busy} title={t('downloads.page.removeTorrentFromList')} className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/10 disabled:opacity-50">
         <Trash2 className="w-4 h-4" />
       </button>

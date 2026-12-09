@@ -94,9 +94,42 @@ describe('tabShowsPublications', () => {
 
 describe('addPublicationCounts', () => {
   it('adds each tab its publications', () => {
-    const counts = { all: 1, downloading: 1, paused: 2, completed: 0, failed: 0, network: 0 }
-    expect(addPublicationCounts(counts, list)).toEqual({ all: 6, downloading: 4, paused: 2, completed: 1, failed: 1, network: 0 })
+    const counts = { all: 1, downloading: 1, paused: 2, completed: 0, failed: 0, archived: 0, network: 0 }
+    expect(addPublicationCounts(counts, list)).toEqual({ all: 6, downloading: 4, paused: 2, completed: 1, failed: 1, archived: 0, network: 0 })
     expect(addPublicationCounts(counts, [])).toEqual(counts)
+  })
+  it('counts an archived publication only under archived', () => {
+    const counts = { all: 0, downloading: 0, paused: 0, completed: 0, failed: 0, archived: 1, network: 0 }
+    const withArchived = [...list, { id: 'old', state: 'remote_verified', archivedAt: '2026-12-01T00:00:00Z' }]
+    expect(addPublicationCounts(counts, withArchived)).toEqual({ all: 5, downloading: 3, paused: 0, completed: 1, failed: 1, archived: 2, network: 0 })
+  })
+})
+
+describe('archived publications', () => {
+  const at = '2026-12-01T00:00:00Z'
+  const mixed = [
+    { id: 'live-ok', state: 'remote_verified' },
+    { id: 'arch-ok', state: 'remote_verified', archivedAt: at },
+    { id: 'arch-run', state: 'publishing', archivedAt: at },
+    { id: 'live-null', state: 'failed', archivedAt: null },
+  ]
+  const tabIds = (tab: Tab) => publicationsForTab(mixed, tab).map(p => p.id)
+  it('appear only under archived, whatever their state', () => {
+    expect(tabIds('archived')).toEqual(['arch-ok', 'arch-run'])
+    expect(tabIds('all')).toEqual(['live-ok', 'live-null'])
+    expect(tabIds('completed')).toEqual(['live-ok'])
+    expect(tabIds('downloading')).toEqual([])
+    expect(tabIds('failed')).toEqual(['live-null'])
+  })
+  it('the archived tab lists publications', () => {
+    expect(tabShowsPublications('archived')).toBe(true)
+  })
+  it('show a parked seed as off, offer only stop, and do not keep polling', () => {
+    const parked = { state: 'remote_verified', sourceMode: 'swarm' as const, seedRequested: true, seeding: false, archivedAt: at }
+    expect(seedStatus(parked)).toBe('off')
+    expect(seedAction(parked, true)).toBe('stop')
+    expect(seedAction({ ...parked, seedRequested: false }, true)).toBeNull()
+    expect(needsPolling([parked, { state: 'publishing', archivedAt: at }])).toBe(false)
   })
 })
 

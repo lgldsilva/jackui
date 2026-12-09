@@ -23,7 +23,7 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
   const { t } = useTranslation()
   const ctx = usePublication()
   const { items, reload } = drive
-  const { busyId, error, cancel, toggleSeed } = usePublicationActions(reload)
+  const { busyId, error, cancel, toggleSeed, toggleArchive } = usePublicationActions(reload)
   const names = useMemo(() => new Map(downloads.map(d => [downloadAssetId(d), d.name])), [downloads])
   const seedable = useMemo(
     () => new Set((ctx?.destinations ?? []).filter(d => d.seedable === true).map(destinationKey)),
@@ -41,7 +41,7 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
         <DrivePublicationCard key={p.id} p={p}
           name={p.name || names.get(p.assetId) || p.assetId}
           seedable={seedable.has(destinationKey(p))}
-          busy={busyId === p.id} onCancel={cancel} onSeed={toggleSeed} />
+          busy={busyId === p.id} onCancel={cancel} onSeed={toggleSeed} onArchive={toggleArchive} />
       ))}
       {hidden > 0 && <p className="text-xs text-text-muted text-center">{t('publication.card.more', { count: hidden })}</p>}
     </div>

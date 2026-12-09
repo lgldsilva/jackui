@@ -16,6 +16,8 @@ vi.mock('../../api/publication', () => ({
   cancelPublication: vi.fn(),
   requestPublicationSeed: vi.fn(),
   stopPublicationSeed: vi.fn(),
+  archivePublication: vi.fn(),
+  unarchivePublication: vi.fn(),
 }))
 
 const hash = 'a'.repeat(40)
@@ -52,6 +54,8 @@ beforeEach(() => {
   vi.mocked(pubApi.requestPublicationSeed).mockReset()
   vi.mocked(pubApi.stopPublicationSeed).mockReset()
   vi.mocked(pubApi.cancelPublication).mockReset()
+  vi.mocked(pubApi.archivePublication).mockReset()
+  vi.mocked(pubApi.unarchivePublication).mockReset()
 })
 afterEach(cleanup)
 
@@ -137,5 +141,33 @@ describe('DrivePublicationList', () => {
     await waitFor(() => expect(pubApi.listPublicationDestinations).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
     expect(pubApi.listPublications).not.toHaveBeenCalled()
+  })
+
+  it('archives a publication and lists it only under archived', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub()])
+    vi.mocked(pubApi.archivePublication).mockResolvedValue(pub({ archivedAt: '2026-12-01T00:00:00Z' }))
+    list('completed')
+    await userEvent.setup().click(await btn('archive.archive'))
+    await waitFor(() => expect(pubApi.archivePublication).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(pubApi.listPublications).toHaveBeenCalledTimes(2))
+  })
+
+  it('unarchives from the archived tab, where a parked seed shows no seed badge', async () => {
+    const at = '2026-12-01T00:00:00Z'
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub({ archivedAt: at, seedRequested: true, seeding: false })])
+    vi.mocked(pubApi.unarchivePublication).mockResolvedValue(pub())
+    list('archived')
+    expect(await screen.findByText('Movie.mkv')).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('publication.seed.waiting'))).toBeNull()
+    await userEvent.setup().click(await btn('archive.unarchive'))
+    await waitFor(() => expect(pubApi.unarchivePublication).toHaveBeenCalledWith('p1'))
+  })
+
+  it('keeps an archived publication out of the other tabs', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub({ archivedAt: '2026-12-01T00:00:00Z' })])
+    list('all')
+    await waitFor(() => expect(pubApi.listPublications).toHaveBeenCalled())
+    await new Promise(r => setTimeout(r, 0))
+    expect(screen.queryByText('Movie.mkv')).toBeNull()
   })
 })

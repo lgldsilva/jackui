@@ -4,6 +4,7 @@ import { DownloadEntry, TorrentInfo } from '../../api/client'
 import { applyDownloadSort } from '../../lib/downloadSort'
 import { countTorrents, completedViewCounts } from '../../lib/downloadGroups'
 import { withoutDriveSeeds } from '../../lib/drivePublications'
+import { splitArchived } from '../../lib/archive'
 import type { CompletedFilterKey } from './CompletedFilterChips'
 import type { Tab, TabDownloads, TabTorrents } from './tabs'
 
@@ -25,7 +26,12 @@ export function useDownloadsView(params: {
 }) {
   const { items: allItems, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId } = params
   // The caller's rows that only seed a Drive publication are shown by its Google Drive card.
-  const items = useMemo(() => withoutDriveSeeds(allItems, allUsersViewerId), [allItems, allUsersViewerId])
+  // Archived rows are listed only under the "Archived" tab: every count, list
+  // and total below works on the live rows.
+  const { live: items, archived } = useMemo(
+    () => splitArchived(withoutDriveSeeds(allItems, allUsersViewerId)),
+    [allItems, allUsersViewerId],
+  )
   const { t } = useTranslation()
 
   // Hides the STREAMING card when ANY download row exists for the same
@@ -57,6 +63,10 @@ export function useDownloadsView(params: {
   const sortedItems = useMemo(
     () => applyDownloadSort(items, sortCol, sortDir),
     [items, sortCol, sortDir],
+  )
+  const sortedArchived = useMemo(
+    () => applyDownloadSort(archived, sortCol, sortDir),
+    [archived, sortCol, sortDir],
   )
 
   // Per-status download groups (memoized — poll every 2s would otherwise rebuild)
@@ -105,6 +115,7 @@ export function useDownloadsView(params: {
     paused:      streamingPausedTorrents.length + countTorrents(downloadsByStatus.paused),
     completed:   seedingTorrents.length + countTorrents(completedDownloads),
     failed:      countTorrents(downloadsByStatus.failed),
+    archived:    countTorrents(archived),
     network:     0,
   }
 
@@ -118,6 +129,7 @@ export function useDownloadsView(params: {
     paused:      downloadsByStatus.paused,
     completed:   completedDownloads,
     failed:      downloadsByStatus.failed,
+    archived:    sortedArchived,
     network:     [],
   }
   const tabTorrents: TabTorrents = {
@@ -126,6 +138,7 @@ export function useDownloadsView(params: {
     paused:      streamingPausedTorrents,
     completed:   seedingTorrents,
     failed:      [],
+    archived:    [],
     network:     [],
   }
 
@@ -133,8 +146,9 @@ export function useDownloadsView(params: {
   // chips can sit at the TOP, above the active cards). Seeding = live torrents
   // not yet on disk + completed groups still seeding; on-disk = completed groups
   // whose torrent is no longer live.
+  // The archived tab has no seeding/on-disk split: nothing seeds there.
   const { seeding: seedingCountForTab, onDisk: onDiskCountForTab } =
-    completedViewCounts(tabDownloads[activeTab], tabTorrents[activeTab])
+    completedViewCounts(activeTab === 'archived' ? [] : tabDownloads[activeTab], tabTorrents[activeTab])
   const hasCompletedForTab = seedingCountForTab > 0 || onDiskCountForTab > 0
   const effectiveCompletedFilter: CompletedFilterKey = hasCompletedForTab ? completedFilter : 'all'
 

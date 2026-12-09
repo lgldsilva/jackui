@@ -2132,5 +2132,26 @@
         "generic": "Could not change seeding right now. Try again."
       }
     }
+  },
+  "archive": {
+    "tab": "Archived",
+    "archive": "Archive",
+    "unarchive": "Unarchive",
+    "archiveTitle": "Archive: stops seeding/downloading and keeps the item to resume later",
+    "unarchiveTitle": "Unarchive: resumes seeding/downloading where it left off",
+    "archiveAllTitle": "Archive the whole torrent: stops seeding/downloading and keeps it to resume later",
+    "unarchiveAllTitle": "Unarchive the whole torrent: resumes seeding/downloading",
+    "archived_one": "{{count}} item archived",
+    "archived_other": "{{count}} items archived",
+    "unarchived_one": "{{count}} item unarchived",
+    "unarchived_other": "{{count}} items unarchived",
+    "archiveFailed_one": "Could not archive {{count}} item",
+    "archiveFailed_other": "Could not archive {{count}} items",
+    "unarchiveFailed_one": "Could not unarchive {{count}} item",
+    "unarchiveFailed_other": "Could not unarchive {{count}} items",
+    "publicationArchiveFailed": "Could not archive the publication: {{reason}}",
+    "publicationUnarchiveFailed": "Could not unarchive the publication: {{reason}}",
+    "emptyTitle": "Nothing archived",
+    "emptyDesc": "Archiving stops an item's seeding/downloading and keeps it here, files included, to resume whenever you want."
   }
 }

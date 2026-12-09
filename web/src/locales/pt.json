@@ -2132,5 +2132,26 @@
         "generic": "Não foi possível alterar o seed agora. Tente novamente."
       }
     }
+  },
+  "archive": {
+    "tab": "Arquivados",
+    "archive": "Arquivar",
+    "unarchive": "Desarquivar",
+    "archiveTitle": "Arquivar: para o seed/download e guarda o item para retomar depois",
+    "unarchiveTitle": "Desarquivar: retoma o seed/download de onde parou",
+    "archiveAllTitle": "Arquivar o torrent inteiro: para o seed/download e guarda para retomar depois",
+    "unarchiveAllTitle": "Desarquivar o torrent inteiro: retoma o seed/download",
+    "archived_one": "{{count}} item arquivado",
+    "archived_other": "{{count}} itens arquivados",
+    "unarchived_one": "{{count}} item desarquivado",
+    "unarchived_other": "{{count}} itens desarquivados",
+    "archiveFailed_one": "Não foi possível arquivar {{count}} item",
+    "archiveFailed_other": "Não foi possível arquivar {{count}} itens",
+    "unarchiveFailed_one": "Não foi possível desarquivar {{count}} item",
+    "unarchiveFailed_other": "Não foi possível desarquivar {{count}} itens",
+    "publicationArchiveFailed": "Não foi possível arquivar a publicação: {{reason}}",
+    "publicationUnarchiveFailed": "Não foi possível desarquivar a publicação: {{reason}}",
+    "emptyTitle": "Nada arquivado",
+    "emptyDesc": "Arquivar para o seed/download de um item e o guarda aqui, com os arquivos, para retomar quando quiser."
   }
 }
