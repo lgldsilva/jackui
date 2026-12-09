@@ -129,12 +129,15 @@ func (s *Streamer) DemoteDownload(name string) {
 	s.mu.Unlock()
 }
 
-// HoldsDownload reports whether name is in the keep-alive download set
-// (RegisterDownload) — the set every keep-alive guard reads — as opposed to
-// merely retained (RetainFiles). Exact name, no ".part" tolerance.
+// HoldsDownload reports whether name (tolerating the single-file ".part"
+// suffix) is in the keep-alive download set (RegisterDownload) — the set
+// every keep-alive guard reads — as opposed to merely retained (RetainFiles).
 func (s *Streamer) HoldsDownload(name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.downloads[name]
+	if _, ok := s.downloads[name]; ok {
+		return true
+	}
+	_, ok := s.downloads[strings.TrimSuffix(name, ".part")]
 	return ok
 }

@@ -150,13 +150,15 @@ type Worker struct {
 	// hashLoaded reports whether a torrent is loaded (streamer.IsActive).
 	// A seam so the archive sweep is testable without a live client.
 	hashLoaded func(metainfo.Hash) bool
+	// liveRowCheck reports whether a row other than exceptID still needs a
+	// torrent (Store.OtherLiveRow). A seam so the sweep's per-torrent cost is
+	// countable in tests.
+	liveRowCheck func(ctx context.Context, infoHash string, exceptID int) (bool, error)
 	// archiveMu serializes Archive, Unarchive and the archive sweep (see
 	// worker_archive.go). Lock order: archiveMu before prioMu and mu.
 	archiveMu sync.Mutex
-	// quiesced holds the archived rows whose torrent this process already
-	// stopped (guarded by mu); archiveTicks paces the sweep (guarded by mu).
-	quiesced     map[int]struct{}
-	archiveTicks int
+	// arch is the archive bookkeeping (worker_archive_sweep.go).
+	arch archiveState
 
 	stop   chan struct{}
 	doneWG sync.WaitGroup
@@ -280,7 +282,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		pendingWant:     make(map[int]*torrent.File),
 		retries:         make(map[int]int),
 		removed:         make(map[int]struct{}),
-		quiesced:        make(map[int]struct{}),
+		arch:            newArchiveState(),
 		stop:            make(chan struct{}),
 		ntfyBaseURL:     cfg.NtfyBaseURL,
 		ntfyTopic:       cfg.NtfyTopic,
@@ -296,6 +298,9 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		moveBackoff:     2 * time.Second,
 		movingActive:    make(map[int]struct{}),
 		movingSince:     make(map[int]time.Time),
+	}
+	if cfg.Store != nil {
+		w.liveRowCheck = cfg.Store.OtherLiveRow
 	}
 	if cfg.Streamer != nil {
 		w.drop = cfg.Streamer.Drop

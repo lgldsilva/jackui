@@ -65,7 +65,7 @@ func TestHoldsDownload(t *testing.T) {
 	s := newProtectionTestStreamer()
 	s.RegisterDownload("a")
 	s.RetainFiles("b")
-	if !s.HoldsDownload("a") || s.HoldsDownload("b") {
+	if !s.HoldsDownload("a") || !s.HoldsDownload("a.part") || s.HoldsDownload("b") {
 		t.Fatal("HoldsDownload must report only keep-alive registrations")
 	}
 }

@@ -71,7 +71,7 @@ func (r *seedDropRecorder) setRefuse(err error) {
 func (w *Worker) isQuiesced(id int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, ok := w.quiesced[id]
+	_, ok := w.arch.quiesced[id]
 	return ok
 }
 
@@ -273,7 +273,7 @@ func TestSetArchivedRefusesPublicationSeedRow(t *testing.T) {
 	if _, err := s.SetArchivedScoped(ctx, 1, kept.ID, true, false); !errors.Is(err, ErrSeedsPublication) {
 		t.Fatalf("unarchive err = %v, want ErrSeedsPublication", err)
 	}
-	if row, err := s.SetArchivedScoped(ctx, 1, kept.ID, false, true); err != nil || !row.Archived() {
-		t.Fatalf("re-archive of an archived row is a no-op: %+v %v", row, err)
+	if row, err := s.SetArchivedScoped(ctx, 1, kept.ID, false, true); !errors.Is(err, ErrSeedsPublication) || !row.Archived() {
+		t.Fatalf("re-archive from the downloads route = %+v, %v; want ErrSeedsPublication, row unchanged", row, err)
 	}
 }

@@ -16,11 +16,11 @@ import (
 // are fixed queries.
 const (
 	sqlArchiveForUser = `UPDATE downloads SET archived_at=COALESCE(archived_at, CURRENT_TIMESTAMP)
-		WHERE id=? AND user_id=? AND NOT ` + sqlSeedsPublication
+		WHERE id=? AND user_id=? AND NOT ` + sqlSeedsPublication + ` RETURNING id`
 	sqlArchiveAny = `UPDATE downloads SET archived_at=COALESCE(archived_at, CURRENT_TIMESTAMP)
-		WHERE id=? AND NOT ` + sqlSeedsPublication
-	sqlUnarchiveForUser = `UPDATE downloads SET archived_at=NULL WHERE id=? AND user_id=? AND NOT ` + sqlSeedsPublication
-	sqlUnarchiveAny     = `UPDATE downloads SET archived_at=NULL WHERE id=? AND NOT ` + sqlSeedsPublication
+		WHERE id=? AND NOT ` + sqlSeedsPublication + ` RETURNING id`
+	sqlUnarchiveForUser = `UPDATE downloads SET archived_at=NULL WHERE id=? AND user_id=? AND NOT ` + sqlSeedsPublication + ` RETURNING id`
+	sqlUnarchiveAny     = `UPDATE downloads SET archived_at=NULL WHERE id=? AND NOT ` + sqlSeedsPublication + ` RETURNING id`
 	// sqlSeedsPublication matches the keep_seeding row a Drive publication
 	// seeds through: its archive state belongs to the publication (PUT/DELETE
 	// /publication/intents/:id/archive flips both together).
@@ -41,14 +41,19 @@ var ErrSeedsPublication = errors.New("downloads: this row seeds a Drive publicat
 // A publication's seed row that would change returns ErrSeedsPublication
 // (with the unchanged row).
 func (s *Store) SetArchivedScoped(ctx context.Context, userID, id int, isAdmin, archived bool) (*Download, error) {
-	if _, err := s.db.ExecContext(ctx, archiveQuery(isAdmin, archived), archiveArgs(id, userID, isAdmin)...); err != nil {
+	// The UPDATE's own outcome decides (not a re-read of archived_at, which a
+	// concurrent flip could change in between): no row updated but the row
+	// is the caller's → only the publication guard can have refused it.
+	var updated int
+	err := s.db.QueryRowContext(ctx, archiveQuery(isAdmin, archived), archiveArgs(id, userID, isAdmin)...).Scan(&updated)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	row, err := s.lookupForDelete(ctx, id, userID, isAdmin)
-	if err == nil && row != nil && row.Archived() != archived {
+	row, lerr := s.lookupForDelete(ctx, id, userID, isAdmin)
+	if lerr == nil && row != nil && errors.Is(err, sql.ErrNoRows) {
 		return row, ErrSeedsPublication
 	}
-	return row, err
+	return row, lerr
 }
 
 func archiveQuery(isAdmin, archived bool) string {
@@ -99,15 +104,45 @@ func (s *Store) OtherLiveRow(ctx context.Context, infoHash string, exceptID int)
 	return found, err
 }
 
-// ListArchived returns every archived row (any owner), for the worker's
-// archive sweep.
-func (s *Store) ListArchived(ctx context.Context) ([]Download, error) {
-	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE archived_at IS NOT NULL ORDER BY id")
+// ListArchivedBrief returns every archived row (any owner) for the worker's
+// archive sweep — only what the sweep reads (id, owner, hash, name, status),
+// grouped by torrent (ordered by info_hash).
+func (s *Store) ListArchivedBrief(ctx context.Context) ([]Download, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, info_hash, name, status FROM downloads
+		WHERE archived_at IS NOT NULL ORDER BY info_hash, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanSlice(rows)
+	var out []Download
+	for rows.Next() {
+		var d Download
+		if err := rows.Scan(&d.ID, &d.UserID, &d.InfoHash, &d.Name, &d.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// LiveStatusesNamed returns the statuses of the non-archived rows of torrent
+// name (any owner): the sweep keeps a demoted name's data retained while one
+// of them still needs it.
+func (s *Store) LiveStatusesNamed(ctx context.Context, name string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT status FROM downloads WHERE name = ? AND archived_at IS NULL`, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var st string
+		if err := rows.Scan(&st); err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
 }
 
 // ArchivedOnlyHashes returns the (lower-case) info hashes whose download rows
