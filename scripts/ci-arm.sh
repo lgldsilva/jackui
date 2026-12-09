@@ -239,8 +239,11 @@ assert_project_unused() {
 # Fail in seconds when containers on this Docker context cannot reach each
 # other: some hosts block container-to-container traffic even on one bridge,
 # which otherwise surfaces only ~10 minutes into `go test` as i/o timeouts
-# against the CI stack's postgres. A throwaway network, one httpd container
-# and one wget client prove the path before the image build starts.
+# against the CI stack's postgres. A throwaway network, one nc server
+# container and one wget client prove the path before the image build
+# starts. The server is a busybox nc loop, not `busybox httpd`: Alpine
+# 3.22 does not ship the httpd applet, so an httpd server container exits
+# 127 immediately and the probe fails on every healthy host.
 preflight_container_network() {
 	local suffix net_name server_name attempt ok=0
 	suffix="$(run_suffix)"
@@ -251,8 +254,12 @@ preflight_container_network() {
 		printf 'CI preflight failed: cannot create a disposable network on Docker context %s\n' "${JACKUI_CI_DOCKER_CONTEXT}" >&2
 		return 64
 	fi
-	docker --context "$JACKUI_CI_DOCKER_CONTEXT" run -d --name "${server_name}" --network "${net_name}" \
-		--network-alias server alpine:3.22 sh -c 'mkdir -p /tmp/www && printf preflight-ok > /tmp/www/index.html && exec busybox httpd -f -p 18080 -h /tmp/www' >/dev/null 2>&1
+	if ! docker --context "$JACKUI_CI_DOCKER_CONTEXT" run -d --name "${server_name}" --network "${net_name}" \
+		--network-alias server alpine:3.22 sh -c 'while true; do printf "HTTP/1.0 200 OK\r\nContent-Length: 12\r\n\r\npreflight-ok" | nc -l -p 18080; done' >/dev/null 2>&1; then
+		printf 'CI preflight failed: cannot start the probe server container on Docker context %s\n' "${JACKUI_CI_DOCKER_CONTEXT}" >&2
+		docker --context "$JACKUI_CI_DOCKER_CONTEXT" network rm "${net_name}" >/dev/null 2>&1 || true
+		return 64
+	fi
 	# shellcheck disable=SC2034 # the loop count is the retry budget; the index itself is unused.
 	for attempt in $(seq 1 "${JACKUI_CI_PREFLIGHT_ATTEMPTS:-15}"); do
 		if docker --context "$JACKUI_CI_DOCKER_CONTEXT" run --rm --network "${net_name}" alpine:3.22 \
@@ -262,6 +269,11 @@ preflight_container_network() {
 		fi
 		sleep 1
 	done
+	if ((ok != 1)); then
+		# The server container's own log separates a dead probe server
+		# (exited at once, e.g. a missing applet) from blocked traffic.
+		docker --context "$JACKUI_CI_DOCKER_CONTEXT" logs --tail 20 "${server_name}" >&2 2>&1 || true
+	fi
 	docker --context "$JACKUI_CI_DOCKER_CONTEXT" rm -f "${server_name}" >/dev/null 2>&1 || true
 	docker --context "$JACKUI_CI_DOCKER_CONTEXT" network rm "${net_name}" >/dev/null 2>&1 || true
 	((ok == 1)) || {

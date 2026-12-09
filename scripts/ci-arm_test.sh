@@ -375,6 +375,10 @@ test_preflight_container_network() {
 		preflight_container_network
 		grep -Fq 'network create' "${call_log}" || { printf 'preflight never created its network\n' >&2; exit 1; }
 		grep -Fq 'wget -qO- http://server:18080/' "${call_log}" || { printf 'preflight never probed the server container\n' >&2; exit 1; }
+		# Alpine 3.22 busybox has no httpd applet: a server started with it
+		# exits 127 at once and every probe misses. Pin the nc server.
+		grep -Fq 'nc -l -p 18080' "${call_log}" || { printf 'preflight server is not the busybox nc loop\n' >&2; exit 1; }
+		! grep -Fq 'busybox httpd' "${call_log}" || { printf 'preflight server uses busybox httpd, absent from alpine:3.22\n' >&2; exit 1; }
 		grep -Fq 'network rm' "${call_log}" || { printf 'preflight leaked its network on success\n' >&2; exit 1; }
 		: >"${call_log}"
 		# shellcheck disable=SC2329 # Called indirectly by preflight_container_network.
