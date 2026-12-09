@@ -859,7 +859,10 @@
       "queuedToLoad": "Torrents queued to load ({{count}})",
       "configureFiles": "Configure individual files",
       "removeTorrent": "Remove torrent",
-      "fileList": "File List"
+      "fileList": "File List",
+      "driveQueued": "{{count}} publication(s) created on Google Drive — track them in Downloads.",
+      "driveNoSource": "This torrent has no magnet or info hash to publish from.",
+      "driveItemInvalid": "\"{{name}}\": {{reason}}"
     },
     "torrentContents": {
       "downloadPickTitle": "Download (choose destination and files)",

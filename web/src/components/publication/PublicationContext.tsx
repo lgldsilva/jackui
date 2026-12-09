@@ -8,6 +8,9 @@ type PublicationCtx = {
   readonly open: (d: DownloadEntry) => void
   // Bumped after each publish so status lists refresh.
   readonly version: number
+  // bump asks the publication lists to reload now (after a direct publish
+  // from another modal, instead of waiting for the next poll).
+  readonly bump: () => void
 }
 
 const Ctx = createContext<PublicationCtx | null>(null)
@@ -28,12 +31,13 @@ export function PublicationProvider({ children }: { readonly children: ReactNode
   }, [])
 
   const open = useCallback((d: DownloadEntry) => setTarget(d), [])
-  const value = useMemo(() => ({ destinations, open, version }), [destinations, open, version])
+  const bump = useCallback(() => setVersion(v => v + 1), [])
+  const value = useMemo(() => ({ destinations, open, version, bump }), [destinations, open, version, bump])
   return (
     <Ctx.Provider value={value}>
       {children}
       <PublishToDriveModal download={target} destinations={destinations}
-        onClose={() => setTarget(null)} onPublished={() => setVersion(v => v + 1)} />
+        onClose={() => setTarget(null)} onPublished={bump} />
     </Ctx.Provider>
   )
 }

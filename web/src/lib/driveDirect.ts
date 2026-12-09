@@ -86,6 +86,16 @@ export function directErrorKey(status: number | undefined): string {
   return (status !== undefined && directErrorKeys[status]) || 'publication.errors.generic'
 }
 
+// failureReason is the user-facing reason of one failed publication: the
+// server's own conflict message when it explains the refusal, the status map
+// otherwise. Shared by the single-result and the batch error texts.
+export function failureReason(
+  t: (key: string) => string,
+  first: { readonly status?: number; readonly message?: string } | undefined,
+): string {
+  return first?.status === 409 && first.message ? first.message : t(directErrorKey(first?.status))
+}
+
 // mapLimit runs fn over items with at most `limit` calls in flight and keeps
 // the results in input order. fn must not throw (wrap failures in its result).
 export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
