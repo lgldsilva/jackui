@@ -130,6 +130,9 @@ func (d PreviewDeps) resolveLocalSource(c *gin.Context) (*previewSrc, bool) {
 	if !lh.CheckMountAccess(d.Local, c, mount) {
 		return nil, false
 	}
+	if d.Local.MountEncrypted(mount) {
+		return openEncryptedPreview(c, d.Local, mount, lh.ScopePath(d.Local, c, mount, path), path)
+	}
 	abs, err := d.Local.ResolvePath(mount, lh.ScopePath(d.Local, c, mount, path))
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
@@ -139,6 +142,31 @@ func (d PreviewDeps) resolveLocalSource(c *gin.Context) (*previewSrc, bool) {
 		return nil, false
 	}
 	return openLocalPreviewFile(c, abs)
+}
+
+// openEncryptedPreview reads an encrypted mount entry through its decrypted
+// view. OpenSeq seeks the same handle back to zero, exactly like the plaintext
+// path: the preview handlers never interleave random and sequential access.
+func openEncryptedPreview(c *gin.Context, b *local.Browser, mount, scoped, displayPath string) (*previewSrc, bool) {
+	rc, size, err := b.OpenFileFor(mount, scoped, "")
+	if err != nil {
+		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		return nil, false
+	}
+	return &previewSrc{
+		src: preview.Source{
+			ReaderAt: preview.NewReaderAt(rc),
+			Size:     size,
+			OpenSeq: func() (io.ReadCloser, error) {
+				if _, err := rc.Seek(0, io.SeekStart); err != nil {
+					return nil, err
+				}
+				return preview.NopCloser(rc), nil
+			},
+		},
+		name:    filepath.Base(displayPath),
+		cleanup: func() { _ = rc.Close() },
+	}, true
 }
 
 func openLocalPreviewFile(c *gin.Context, abs string) (*previewSrc, bool) {

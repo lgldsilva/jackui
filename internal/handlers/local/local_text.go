@@ -58,6 +58,14 @@ func mkdirAllowed(b *lb.Browser, s *streamer.Streamer, c *gin.Context, req mkdir
 }
 
 func createSubdir(b *lb.Browser, c *gin.Context, req mkdirReq, cleanName, relPath string) {
+	if b.MountEncrypted(req.Mount) {
+		if _, err := b.DiskPathForWrite(req.Mount, relPath, scopeUser(c), true); err != nil {
+			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			return
+		}
+		c.JSON(http.StatusCreated, gin.H{"created": cleanName, "path": relPath})
+		return
+	}
 	targetAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, relPath))
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
@@ -135,6 +143,12 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+			return
+		}
+		if b.MountEncrypted(req.Mount) {
+			// Writing needs the container writer; until that task lands, refuse
+			// instead of ever writing plaintext into an encrypted mount.
+			httpshared.RespondErrorMessage(c, http.StatusConflict, "editing files on encrypted mounts is not available yet")
 			return
 		}
 		targetAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.Path))

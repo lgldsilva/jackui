@@ -118,14 +118,46 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	abs, err := resolveLocalAbs(b, mount, ScopePath(b, c, mount, path))
-	if err != nil {
-		httpshared.RespondError(c, http.StatusBadRequest, err)
-		return
-	}
-	if abs == "" {
-		c.Status(http.StatusNotFound)
-		return
+	encrypted := b.MountEncrypted(mount)
+	var abs, captureSrc string
+	if encrypted {
+		// No readable path on disk: validate the entry and hand ffmpeg the
+		// decrypted loopback URL. heif-convert needs a real path, so HEIC
+		// thumbnails are unavailable on encrypted mounts for now.
+		if kind == thumbKindHeic {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		rc, _, oerr := b.OpenFileFor(mount, path, scopeUser(c))
+		if oerr != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		_ = rc.Close()
+		src, serr := serveDecryptedMount(b, mount, path, scopeUser(c))
+		if serr != nil {
+			httpshared.RespondError(c, http.StatusInternalServerError, serr)
+			return
+		}
+		defer src.Close()
+		captureSrc = src.URL()
+		if joined, jerr := b.JoinPathFor(mount, ScopePath(b, c, mount, path), scopeUser(c)); jerr == nil {
+			abs = joined
+		} else {
+			abs = mount + "/" + path
+		}
+	} else {
+		var err error
+		abs, err = resolveLocalAbs(b, mount, ScopePath(b, c, mount, path))
+		if err != nil {
+			httpshared.RespondError(c, http.StatusBadRequest, err)
+			return
+		}
+		if abs == "" {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		captureSrc = abs
 	}
 	at := 0
 	if kind == thumbKindVideo {
@@ -144,7 +176,7 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	out := captureThumb(c, kind, abs, at, width, cacheDir, cachePath)
+	out := captureThumb(c, kind, captureSrc, at, width, cacheDir, cachePath)
 	if len(out) == 0 {
 		c.Status(http.StatusNoContent)
 		return

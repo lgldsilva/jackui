@@ -205,3 +205,16 @@ func TestLocalWriteText_CRUDConcurrencyAndLimits(t *testing.T) {
 		t.Fatalf("mkdir empty fields status = %d, want 400", w.Code)
 	}
 }
+
+func TestLocalWriteTextRefusesEncryptedMount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	b := lb.NewBrowser([]config.ExternalMount{{Name: "Media", Path: t.TempDir(), Encrypt: true}})
+	w := invokeJSONHandler(t, LocalWriteText(b, nil), http.MethodPut, "/api/local/text",
+		writeTextReq{Mount: "Media", Path: "note.txt", Content: "x"}, true)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "encrypted") {
+		t.Fatalf("body does not name the encrypted mount: %s", w.Body.String())
+	}
+}

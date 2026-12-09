@@ -56,10 +56,10 @@ the plan, not optional.
 
 - [x] T023 [P] [US2] Direct play through the decrypted view in `internal/handlers/local/local.go` (size mapping for `Content-Length`/Range)
 - [x] T024 [P] [US2] HLS source through the decrypted view in `internal/handlers/local/local_hls.go`, segments stay on the stream dir
-- [ ] T025 [P] [US2] Thumbnails via loopback Range source in `internal/handlers/local/local_thumb.go`
+- [x] T025 [P] [US2] Thumbnails via loopback Range source (HEIC still needs a real path and answers 204) in `internal/handlers/local/local_thumb.go`
 - [ ] T026 [P] [US2] Subtitles (embedded and sidecar) in `internal/handlers/local/local_subtitles.go` and `internal/subtitles/auto.go`
 - [ ] T027 [P] [US2] Text/NFO read and edit in `internal/handlers/local/local_text.go` with optimistic concurrency preserved
-- [ ] T028 [P] [US2] Archive preview in `internal/handlers/preview.go` and `internal/preview/*`
+- [x] T028 [P] [US2] Archive preview in `internal/handlers/preview.go` and `internal/preview/*`
 - [ ] T029 [P] [US2] Dedup and content identity in `internal/handlers/local/local_dedup.go` and `internal/contentid/contentid.go` (decrypt before hashing; no hard links across settings)
 - [ ] T030 [US2] Seeding, re-verification and `resumeSeeding` for encrypted completed files in `internal/streamer/*` and `cmd/server/init_stores.go`
 - [ ] T031 [US2] Moves, promote and upload across encryption settings in `internal/handlers/local/local_move.go`, `local_promote.go`, `local_upload.go` and `internal/downloads/move.go`
