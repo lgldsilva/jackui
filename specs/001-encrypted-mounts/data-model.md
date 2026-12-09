@@ -132,7 +132,7 @@ master key (env, 32 bytes)                      seals →  per-user X25519 priva
 ## 4. Database entities (migrations after `0027`)
 
 ```sql
--- 0028_atrest_identities
+-- 0029_atrest_identities
 CREATE TABLE atrest_users (
     user_id       BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     public_key    BYTEA NOT NULL,          -- X25519 public
@@ -141,7 +141,7 @@ CREATE TABLE atrest_users (
     rotated_at    TIMESTAMPTZ
 );
 
--- 0029_atrest_scopes
+-- 0030_atrest_scopes
 CREATE TABLE atrest_scopes (
     id            TEXT PRIMARY KEY,
     mount_name    TEXT NOT NULL UNIQUE,
@@ -150,7 +150,7 @@ CREATE TABLE atrest_scopes (
     rotated_at    TIMESTAMPTZ
 );
 
--- 0030_atrest_recipients
+-- 0031_atrest_recipients
 CREATE TABLE atrest_recipients (
     scope_id      TEXT NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
     user_id       BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -159,7 +159,7 @@ CREATE TABLE atrest_recipients (
     PRIMARY KEY (scope_id, user_id)
 );
 
--- 0031_atrest_shares
+-- 0032_atrest_shares
 CREATE TABLE atrest_shares (
     id            TEXT PRIMARY KEY,
     scope_id      TEXT NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
@@ -174,7 +174,7 @@ CREATE TABLE atrest_shares (
     UNIQUE (scope_id, item_id, recipient_user_id)
 );
 
--- 0032_atrest_jobs
+-- 0033_atrest_jobs
 CREATE TABLE atrest_jobs (
     id            TEXT PRIMARY KEY,
     kind          TEXT NOT NULL CHECK (kind IN ('migration','rotation')),

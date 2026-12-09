@@ -32,7 +32,7 @@ the plan, not optional.
 - [x] T008 Implement the writer in `internal/atrest/writer.go` (unit merge for sub-unit writes, seal on completion, `Sync`, no seal-then-rewrite with the same nonce) with `FuzzCrashResume`
 - [x] T009 [P] Implement the name codec in `internal/atrest/names.go` (keyed digest per parent identity, sealed directory marker, sealed per-directory index, listing) with long-name, non-ASCII and case-difference tests
 - [x] T010 Implement the vault keystore in `internal/vault/keys.go` (master key, per-user X25519 identity, mount scope key, wraps, HKDF subkeys) with unit tests and property tests
-- [x] T011 Add migrations `internal/db/migrations/0028_atrest_identities` … `0032_atrest_jobs` and their down migrations; add store tests in `internal/vault/store_test.go` and `internal/dbtest/`
+- [x] T011 Add migrations `internal/db/migrations/0029_atrest_identities` … `0033_atrest_jobs` and their down migrations; add store tests in `internal/vault/store_test.go` and `internal/dbtest/`
 - [x] T012 Implement access evaluation in `internal/vault/access.go` (allowed list, user-subpath ownership, share identity match, admin path) with table tests covering every decision branch
 - [x] T013 Wire encrypted open into `internal/local` (`Browser.OpenFileFor`, `Browser.DiskPathForWrite`, `MountCrypto`) with the name namespace in `internal/atrestfs` and barriers declared for its Resolve/Ensure methods; consumer conversion remains in US2
 - [x] T014 Implement the anacrolix adapter in `internal/atreststorage/client.go` (`storage.ClientImpl` over plaintext files that do not exist, `PieceImpl` that seals on write and fsyncs before `MarkComplete`, readback for verification) with a real-torrent integration test
