@@ -7,9 +7,10 @@ import { publishDirect } from '../../api/publication'
 import type { DestinationRef } from '../../lib/publication'
 import { canonicalInfoHash } from '../../lib/magnet'
 import {
-  MAX_DIRECT_FILES, buildDirectRequests, checkDirectSelection, directErrorKey, mapLimit,
+  MAX_DIRECT_FILES, buildDirectRequests, checkDirectSelection, failureReason, mapLimit,
   summariseDirectResults, type DirectResult, type DirectSource, type DirectSummary,
 } from '../../lib/driveDirect'
+import { usePublication } from './PublicationContext'
 
 // Small concurrency: each request only stages a publication, but a big
 // selection should not hammer the server.
@@ -27,9 +28,15 @@ export type DriveSubmitInput = {
 export type DriveSubmitOutcome = {
   // Publications created; > 0 means the modal shows its success panel.
   readonly created: number
+  // Publications the server refused; a caller batching several torrents adds
+  // these up to report one partial failure.
+  readonly failed: number
   readonly destLabel: string
   // Validation error or failure summary; null when everything went through.
   readonly error: string | null
+  // Why the first refused publication was refused (a batch names its torrent
+  // with this instead of nesting the formatted error).
+  readonly reason?: string
 }
 
 // resolveSource finds the magnet + info hash to publish from. A result that
@@ -47,9 +54,7 @@ async function resolveSource(result: SearchResult): Promise<DirectSource> {
   return { magnet, infoHash }
 }
 
-function failureText(t: TFunction, s: DirectSummary): string {
-  const f = s.firstFailure
-  const reason = f?.status === 409 && f.message ? f.message : t(directErrorKey(f?.status))
+function failureText(t: TFunction, s: DirectSummary, reason: string): string {
   if (s.created === 0) return t('publication.direct.allFailed', { reason })
   return t('publication.direct.partialFailed', { failed: s.failed, total: s.total, reason })
 }
@@ -71,15 +76,27 @@ async function publishOne(req: Parameters<typeof publishDirect>[0]): Promise<Dir
 // one POST /publication/direct per selected file (capped at MAX_DIRECT_FILES).
 export function useDriveDirectSubmit() {
   const { t } = useTranslation()
+  // Publications created here must show up on the Downloads list without
+  // waiting for its slow idle poll; outside the provider this is a no-op.
+  const publications = usePublication()
+  const bump = publications?.bump
   return useCallback(async ({ result, files, selected, dest, seed = false }: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
     const destLabel = t('downloads.dest.driveOption', { name: dest.logicalId })
     const check = checkDirectSelection(files, selected)
     if (!check.ok) {
-      return { created: 0, destLabel, error: t(`publication.direct.validation.${check.reason}`, { max: MAX_DIRECT_FILES }) }
+      return { created: 0, failed: 0, destLabel, error: t(`publication.direct.validation.${check.reason}`, { max: MAX_DIRECT_FILES }) }
     }
     const source = await resolveSource(result)
     const results = await mapLimit(buildDirectRequests(source, check.indices, dest, seed), CONCURRENCY, publishOne)
     const summary = summariseDirectResults(results)
-    return { created: summary.created, destLabel, error: summary.failed > 0 ? failureText(t, summary) : null }
-  }, [t])
+    if (summary.created > 0) bump?.()
+    const reason = summary.failed > 0 ? failureReason(t, summary.firstFailure) : undefined
+    return {
+      created: summary.created,
+      failed: summary.failed,
+      destLabel,
+      error: reason !== undefined ? failureText(t, summary, reason) : null,
+      reason,
+    }
+  }, [t, bump])
 }

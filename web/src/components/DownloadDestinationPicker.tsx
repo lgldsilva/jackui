@@ -18,7 +18,11 @@ export type Picked = { destBase: string; destSubdir: string; drive: DestinationR
 // means "use the default download dir" (the server's downloadDir/<user>).
 // When Drive publication is on, the same select also lists Google Drive
 // destinations (the node uploads the chosen files straight to Drive).
-export default function DownloadDestinationPicker({ onChange }: { readonly onChange: (v: Picked) => void }) {
+// `id` keeps the label bound to the select when two modals mount the picker.
+export default function DownloadDestinationPicker({ onChange, id = 'dl-dest-base' }: {
+  readonly onChange: (v: Picked) => void
+  readonly id?: string
+}) {
   const { t } = useTranslation()
   const [dests, setDests] = useState<DownloadDestination[]>([])
   const [base, setBase] = useState('') // "" = default
@@ -63,11 +67,11 @@ export default function DownloadDestinationPicker({ onChange }: { readonly onCha
 
   return (
     <div>
-      <label htmlFor="dl-dest-base" className="block text-sm font-medium text-text-primary mb-1.5">
+      <label htmlFor={id} className="block text-sm font-medium text-text-primary mb-1.5">
         {t('downloads.dest.label')}
       </label>
       <select
-        id="dl-dest-base"
+        id={id}
         value={base}
         onChange={(e) => { setBase(e.target.value); setPath(''); setNewFolder(''); setSeedChecked(false) }}
         className="input-field"

@@ -15,10 +15,17 @@ import { uid } from '../lib/uid'
 import { errMessage } from '../lib/errMessage'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { defaultSelectedFiles } from '../lib/torrentSelect'
+import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
+import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
+import type { DestinationRef } from '../lib/publication'
 import {
   TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID,
-  renderItemStatus, confirmDownloads, notifyAdded,
+  renderItemStatus, confirmDownloads, singleAddedResult, planDriveItems, drivePlanMessage, submitItemsToDrive,
+  batchFailureMessage,
 } from './AddTorrentModal.helpers'
+
+// No destination chosen yet: the server's default download dir, no Drive.
+const EMPTY_DEST: Picked = { destBase: '', destSubdir: '', drive: null, seed: false }
 
 type Props = {
   readonly isOpen: boolean
@@ -43,12 +50,32 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
   const [savePath, setSavePath] = useState('')
   const [recentPaths, setRecentPaths] = useState<string[]>([])
   const [showRecent, setShowRecent] = useState(false)
+  // Where an internal download lands: a homelab folder or a Drive destination.
+  const [dest, setDest] = useState<Picked>(EMPTY_DEST)
+  // Bumped on every reset so the picker remounts with an empty selection; a
+  // state reset alone would leave the mounted picker showing a Drive base
+  // while `dest.drive` is already null (a "Drive" confirm running locally).
+  const [destEpoch, setDestEpoch] = useState(0)
+  // Publications created by the last confirm (> 0 swaps the success message).
+  const [driveCreated, setDriveCreated] = useState(0)
+  // A Drive destination is only offered by the internal picker, so it implies
+  // the internal client.
+  const driveDest: DestinationRef | null = selectedClientId === INTERNAL_ID ? dest.drive : null
+  const submitDrive = useDriveDirectSubmit()
+  // Auto-close timer of a successful Drive publish or local batch: cleared on
+  // unmount/reopen so a stale one cannot close a modal opened right after.
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current) }, [])
+  // A still-loading torrent has no file list to publish or enqueue: refuse
+  // Confirm until every item resolved (it would be silently dropped).
+  const confirmDisabled = loading || success || items.some(item => item.loading) || items.every(item => item.loading || item.error)
   
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pathInputRef = useRef<HTMLInputElement>(null)
 
   // Load clients and paths when modal opens
   useEffect(() => {
+    if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = undefined }
     if (!isOpen) return
 
     setView('drop_paste')
@@ -56,6 +83,9 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
     setItems([])
     setError('')
     setSuccess(false)
+    setDest(EMPTY_DEST)
+    setDestEpoch(epoch => epoch + 1)
+    setDriveCreated(0)
     setRecentPaths(load<string[]>(KEY_RECENT_PATHS, []))
     setSavePath(load<string>(KEY_PATH, ''))
 
@@ -216,13 +246,33 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
     setItems(prev => prev.map(item => item.id === itemId ? { ...item, selectedFiles: next } : item))
   }
 
+  // submitToDrive publishes each torrent's selected files straight to Drive:
+  // no local download, and no DownloadModal on success (onAdded) — the
+  // publications show up as cards on the Downloads list.
+  const submitToDrive = async (readyItems: TorrentItem[], drive: DestinationRef) => {
+    const plan = planDriveItems(readyItems)
+    if (!plan.ok) {
+      setError(drivePlanMessage(t, plan))
+      return
+    }
+    const out = await submitItemsToDrive(submitDrive, readyItems, drive, dest.seed)
+    if (out.failed > 0) { setError(batchFailureMessage(t, out)); return }
+    if (out.created === 0) { setError(t('publication.errors.generic')); return }
+    save(KEY_CLIENT, INTERNAL_ID)
+    setDriveCreated(out.created)
+    setSuccess(true)
+    closeTimer.current = setTimeout(onClose, 1200)
+  }
+
   const handleConfirmDownloads = async () => {
     const readyItems = items.filter(item => !item.loading && !item.error)
     if (readyItems.length === 0) {
       setError(t('downloads.addTorrent.noValidTorrent'))
       return
     }
-    if (selectedClientId === INTERNAL_ID && readyItems.some(item => (item.files?.length ?? 0) > 0 && item.selectedFiles.size === 0)) {
+    // A Drive submission validates every torrent itself (naming the culprit),
+    // so the generic "select at least one file" check only guards the local queue.
+    if (!driveDest && selectedClientId === INTERNAL_ID && readyItems.some(item => (item.files?.length ?? 0) > 0 && item.selectedFiles.size === 0)) {
       setError(t('downloads.addTorrent.selectOnePerTorrent'))
       return
     }
@@ -230,11 +280,17 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
     setLoading(true)
     setError('')
     try {
-      await confirmDownloads(readyItems, selectedClientId, savePath)
+      if (driveDest) {
+        await submitToDrive(readyItems, driveDest)
+        return
+      }
+      await confirmDownloads(readyItems, selectedClientId, savePath, dest)
       save(KEY_CLIENT, selectedClientId)
       if (savePath.trim()) { save(KEY_PATH, savePath.trim()); pushMRU(KEY_RECENT_PATHS, savePath.trim()) }
       setSuccess(true)
-      notifyAdded(readyItems, onAdded, onClose)
+      const added = singleAddedResult(readyItems)
+      if (added) onAdded(added)
+      else closeTimer.current = setTimeout(onClose, 1200)
     } catch (err: any) {
       setError(errMessage(err) || t('downloads.addTorrent.startError'))
     } finally {
@@ -288,7 +344,7 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
             ) : (
               <button
                 onClick={handleConfirmDownloads}
-                disabled={loading || items.filter(i => !i.loading && !i.error).length === 0 || success}
+                disabled={confirmDisabled}
                 className="flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white px-5 py-2 rounded-xl text-sm font-semibold transition-all duration-200 shadow-lg shadow-emerald-500/10"
               >
                 {loading ? (
@@ -314,9 +370,13 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
           )}
 
           {success && (
-            <div className="flex items-start gap-2 bg-green-500/10 border border-green-500/30 text-green-400 rounded-lg px-3 py-2.5 text-xs">
+            <div role="status" className="flex items-start gap-2 bg-green-500/10 border border-green-500/30 text-green-400 rounded-lg px-3 py-2.5 text-xs">
               <CheckCircle2 className="w-4 h-4 mt-0.5 flex-shrink-0" />
-              <span>{t('downloads.addTorrent.queuedSuccess')}</span>
+              <span>
+                {driveCreated > 0
+                  ? t('downloads.addTorrent.driveQueued', { count: driveCreated })
+                  : t('downloads.addTorrent.queuedSuccess')}
+              </span>
             </div>
           )}
 
@@ -450,6 +510,12 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
                   )}
                 </div>
               </div>
+
+              {/* Destination picker (homelab folder or Google Drive) — internal
+                  client only: an external client downloads everything itself. */}
+              {selectedClientId === INTERNAL_ID && (
+                <DownloadDestinationPicker key={destEpoch} id="add-torrent-dest" onChange={setDest} />
+              )}
 
               {/* Resolved Torrents List */}
               <div className="space-y-2">

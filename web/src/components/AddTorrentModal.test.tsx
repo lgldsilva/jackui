@@ -1,0 +1,285 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { AxiosError, AxiosHeaders } from 'axios'
+import i18n from '../lib/i18n'
+import type { DownloadClient, TorrentInfo } from '../api/client'
+import * as pubApi from '../api/publication'
+import AddTorrentModal from './AddTorrentModal'
+
+// The modal routes a Drive destination through POST /publication/direct (one
+// publication per selected file) and a homelab folder through the internal
+// download queue. Regression: AddTorrentModal used to know only the internal
+// client and external clients, so an uploaded .torrent or a pasted magnet had
+// no way to go straight to Google Drive — only DownloadModal offered it.
+
+const apiMocks = vi.hoisted(() => ({
+  streamAddTorrentFile: vi.fn(),
+  streamAdd: vi.fn(),
+  streamMetadata: vi.fn(async () => null),
+  getClients: vi.fn(async () => [] as { id: string; name: string; type: string; default: boolean }[]),
+  downloadDestinations: vi.fn(async () => [{ name: 'Media', path: '/mnt/media' }]),
+  downloadDestBrowse: vi.fn(async () => ({ dirs: [], path: '' })),
+  downloadCreate: vi.fn(async () => ({ id: 1 })),
+  downloadBatchCreate: vi.fn(async () => ({ created: [], failed: [] })),
+  downloadTorrent: vi.fn(async () => ({})),
+}))
+
+vi.mock('../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
+  return { ...actual, ...apiMocks }
+})
+vi.mock('../api/publication', () => ({
+  listPublicationDestinations: vi.fn(),
+  publishDirect: vi.fn(),
+}))
+
+const dest = { accountId: 'me@example.com', logicalId: 'library' }
+const hash = 'b'.repeat(40)
+const torrentFile = new File(['x'], 'pack.torrent', { type: 'application/x-bittorrent' })
+const oneFile = [torrentFile]
+const otherFile = new File(['y'], 'other.torrent', { type: 'application/x-bittorrent' })
+const twoFiles = [torrentFile, otherFile]
+
+function file(index: number, isVideo: boolean, size = 2_000) {
+  return { index, path: `Pack/f${index}.bin`, size, isVideo, downloaded: 0, progress: 0, priority: 'none' as const }
+}
+
+function info(over: Partial<TorrentInfo> = {}): TorrentInfo {
+  return {
+    infoHash: hash, name: 'Pack', totalSize: 2_000, files: [file(0, false, 10), file(1, true)],
+    peers: 0, seeders: 0, downRate: 0, upRate: 0, progress: 0, primaryFile: 1, ...over,
+  }
+}
+
+// All-video torrent: defaultSelectedFiles selects every file.
+function videos(count: number, infoHash: string): TorrentInfo {
+  return info({ infoHash, files: Array.from({ length: count }, (_, i) => file(i, true)) })
+}
+
+function axiosErr(status: number, error?: string) {
+  const res = { status, data: error ? { error } : {}, statusText: '', headers: {}, config: { headers: new AxiosHeaders() } }
+  return new AxiosError('x', 'ERR', undefined, undefined, res)
+}
+
+const externalClient: DownloadClient = { id: 'qb', name: 'qBittorrent', type: 'qbittorrent', default: false }
+
+const driveOption = () => screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) })
+const picker = () => screen.getByRole('combobox', { name: i18n.t('downloads.dest.label') })
+const confirm = () => screen.getByRole('button', { name: i18n.t('downloads.addTorrent.confirmDownloads') })
+
+// The picker only mounts once the client list resolved (internal fallback), so
+// wait for the option before touching it.
+async function chooseDestination(user: ReturnType<typeof userEvent.setup>, option: Promise<HTMLElement>) {
+  const el = await option
+  await user.selectOptions(picker(), el)
+}
+
+function renderModal(preload: File[], onAdded = vi.fn(), onClose = vi.fn()) {
+  render(<AddTorrentModal isOpen onClose={onClose} onAdded={onAdded} preloadFiles={preload} />)
+  return { onAdded, onClose }
+}
+
+beforeEach(() => {
+  for (const fn of Object.values(apiMocks)) vi.mocked(fn).mockClear()
+  apiMocks.streamAddTorrentFile.mockResolvedValue(info())
+  apiMocks.streamMetadata.mockResolvedValue(null)
+  apiMocks.getClients.mockResolvedValue([])
+  vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([dest])
+  vi.mocked(pubApi.publishDirect).mockReset()
+})
+afterEach(cleanup)
+
+describe('AddTorrentModal destination', () => {
+  it('publishes the selected files straight to the chosen Google Drive destination', async () => {
+    vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
+    const { onAdded } = renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.click(confirm())
+
+    await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalledTimes(1))
+    // The uploaded .torrent has no magnet; the info hash is enough (the node
+    // resolves the metainfo cache-first). Only the video was pre-selected.
+    expect(pubApi.publishDirect).toHaveBeenCalledWith({
+      magnet: `magnet:?xt=urn:btih:${hash}`, infoHash: hash, fileIndex: 1, ...dest,
+    })
+    // A Drive publication is not a local download and must not open DownloadModal.
+    expect(apiMocks.downloadCreate).not.toHaveBeenCalled()
+    expect(apiMocks.downloadBatchCreate).not.toHaveBeenCalled()
+    expect(onAdded).not.toHaveBeenCalled()
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      i18n.t('downloads.addTorrent.driveQueued', { count: 1 }),
+    )
+  })
+
+  it('passes the homelab folder to the internal download queue', async () => {
+    renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, screen.findByRole('option', { name: 'Media' }))
+    expect(picker()).toHaveAttribute('id', 'add-torrent-dest')
+    await user.click(confirm())
+
+    // A subset (one of two files) goes through the batch endpoint.
+    await waitFor(() => expect(apiMocks.downloadBatchCreate).toHaveBeenCalledTimes(1))
+    expect(apiMocks.downloadBatchCreate).toHaveBeenCalledWith(expect.objectContaining({ destBase: '/mnt/media' }))
+    expect(pubApi.publishDirect).not.toHaveBeenCalled()
+  })
+
+  it('opens DownloadModal with the queued torrent for a single local item', async () => {
+    const onAdded = vi.fn()
+    renderModal(oneFile, onAdded)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, screen.findByRole('option', { name: 'Media' }))
+    await user.click(confirm())
+
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Pack', infoHash: hash, magnetUri: `magnet:?xt=urn:btih:${hash}`,
+    })))
+  })
+
+  it('refuses a Drive upload while the file list is unknown', async () => {
+    apiMocks.streamAddTorrentFile.mockResolvedValue(info({ files: [] }))
+    renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.click(confirm())
+
+    expect(await screen.findByText(i18n.t('downloads.addTorrent.driveItemInvalid', {
+      name: 'Pack', reason: i18n.t('publication.direct.validation.noFiles'),
+    }))).toBeInTheDocument()
+    expect(pubApi.publishDirect).not.toHaveBeenCalled()
+  })
+
+  it('refuses a Drive upload above the per-request cap, whatever the torrents', async () => {
+    // Two torrents of 30 videos each: every file is pre-selected and each
+    // torrent is under the cap, but the request total (60) is not.
+    apiMocks.streamAddTorrentFile
+      .mockResolvedValueOnce(videos(30, 'c'.repeat(40)))
+      .mockResolvedValueOnce(videos(30, 'd'.repeat(40)))
+    renderModal(twoFiles)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.click(confirm())
+
+    expect(await screen.findByText(i18n.t('publication.direct.validation.tooMany', { max: 50 }))).toBeInTheDocument()
+    expect(pubApi.publishDirect).not.toHaveBeenCalled()
+  })
+
+  it('passes the seed request to every publication', async () => {
+    vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ ...dest, seedable: true }])
+    vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
+    renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.click(screen.getByRole('checkbox', { name: i18n.t('downloads.dest.driveSeed') }))
+    await user.click(confirm())
+
+    await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalledWith(expect.objectContaining({ seed: true, fileIndex: 1 })))
+  })
+
+  it('keeps the modal open and reports a partial failure', async () => {
+    apiMocks.streamAddTorrentFile.mockResolvedValue(videos(2, hash))
+    vi.mocked(pubApi.publishDirect)
+      .mockResolvedValueOnce({} as pubApi.Publication)
+      .mockRejectedValueOnce(axiosErr(409, 'already published'))
+    const { onAdded } = renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.click(confirm())
+
+    expect(await screen.findByText(i18n.t('publication.direct.partialFailed', {
+      failed: 1,
+      total: 2,
+      reason: i18n.t('downloads.addTorrent.driveItemInvalid', { name: 'Pack', reason: 'already published' }),
+    }))).toBeInTheDocument()
+    // No success panel and no auto-close: the user can fix and retry.
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(onAdded).not.toHaveBeenCalled()
+    await waitFor(() => expect(confirm()).not.toBeDisabled())
+    expect(apiMocks.downloadCreate).not.toHaveBeenCalled()
+  })
+
+  it('reports a total failure without enqueuing anything locally', async () => {
+    vi.mocked(pubApi.publishDirect).mockRejectedValue(axiosErr(503))
+    renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.click(confirm())
+
+    expect(await screen.findByText(i18n.t('publication.direct.allFailed', {
+      reason: i18n.t('downloads.addTorrent.driveItemInvalid', {
+        name: 'Pack', reason: i18n.t('publication.direct.errors.readOnly'),
+      }),
+    }))).toBeInTheDocument()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(apiMocks.downloadCreate).not.toHaveBeenCalled()
+    expect(apiMocks.downloadBatchCreate).not.toHaveBeenCalled()
+  })
+
+  it('drops the Drive destination when the user switches to an external client', async () => {
+    apiMocks.getClients.mockResolvedValue([externalClient])
+    renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.selectOptions(screen.getByRole('combobox', { name: i18n.t('downloads.addTorrent.destination') }), 'qb')
+    await user.click(confirm())
+
+    await waitFor(() => expect(apiMocks.downloadTorrent).toHaveBeenCalledTimes(1))
+    expect(apiMocks.downloadTorrent).toHaveBeenCalledWith('qb', expect.stringContaining('magnet:?xt=urn:btih:'), '', undefined)
+    expect(pubApi.publishDirect).not.toHaveBeenCalled()
+  })
+
+  it('resets the destination when a new drop restarts the modal', async () => {
+    // A second drop while the modal is open re-runs the open effect (the page
+    // passes a new preloadFiles). The mounted picker used to keep showing the
+    // Drive base while `dest` was already reset, so Confirm ran a local
+    // download to the default dir under a "Drive" label.
+    const { rerender } = render(<AddTorrentModal isOpen onClose={vi.fn()} onAdded={vi.fn()} preloadFiles={oneFile} />)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    rerender(<AddTorrentModal isOpen onClose={vi.fn()} onAdded={vi.fn()} preloadFiles={[new File(['z'], 'again.torrent')]} />)
+
+    await waitFor(() => expect(picker()).toHaveValue(''))
+    await user.click(confirm())
+    await waitFor(() => expect(apiMocks.downloadBatchCreate).toHaveBeenCalledTimes(1))
+    expect(pubApi.publishDirect).not.toHaveBeenCalled()
+  })
+
+  it('names the torrent that has no files selected', async () => {
+    apiMocks.streamAddTorrentFile.mockResolvedValue(videos(2, hash))
+    renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.click(screen.getByTitle(i18n.t('downloads.addTorrent.configureFiles')))
+    await user.click(screen.getByRole('button', { name: i18n.t('files.none') }))
+    await user.click(confirm())
+
+    expect(await screen.findByText(i18n.t('downloads.addTorrent.driveItemInvalid', {
+      name: 'Pack', reason: i18n.t('publication.direct.validation.empty'),
+    }))).toBeInTheDocument()
+    expect(pubApi.publishDirect).not.toHaveBeenCalled()
+  })
+
+  it('keeps Confirm disabled while a torrent is still loading', async () => {
+    let resolveInfo!: (v: TorrentInfo) => void
+    apiMocks.streamAddTorrentFile.mockReturnValue(new Promise<TorrentInfo>((resolve) => { resolveInfo = resolve }))
+    renderModal(oneFile)
+
+    const button = await screen.findByRole('button', { name: i18n.t('downloads.addTorrent.confirmDownloads') })
+    expect(button).toBeDisabled()
+    resolveInfo(info())
+    await waitFor(() => expect(button).not.toBeDisabled())
+  })
+})

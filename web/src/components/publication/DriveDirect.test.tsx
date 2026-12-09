@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, renderHook, screen, cleanup, waitFor } from '@testing-library/react'
+import { render, renderHook, screen, cleanup, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, AxiosHeaders } from 'axios'
 import i18n from '../../lib/i18n'
 import type { SearchResult, StreamFile } from '../../api/client'
 import * as pubApi from '../../api/publication'
 import DownloadDestinationPicker from '../DownloadDestinationPicker'
+import { PublicationProvider, usePublication } from './PublicationContext'
 import { useDriveDirectSubmit } from './useDriveDirectSubmit'
 
 vi.mock('../../api/publication', () => ({
@@ -84,6 +85,7 @@ describe('useDriveDirectSubmit', () => {
     expect(pubApi.publishDirect).toHaveBeenCalledTimes(2)
     expect(pubApi.publishDirect).toHaveBeenCalledWith({ magnet: result.magnetUri, infoHash: hash, fileIndex: 0, ...dest })
     expect(out.created).toBe(1)
+    expect(out.failed).toBe(1)
     expect(out.error).toBe(i18n.t('publication.direct.partialFailed', { failed: 1, total: 2, reason: 'private torrent refused' }))
   })
 
@@ -100,7 +102,7 @@ describe('useDriveDirectSubmit', () => {
     const many = Array.from({ length: 51 }, (_, i) => ({ index: i, path: `${i}`, size: 1 }) as StreamFile)
     const { result: hook } = renderHook(() => useDriveDirectSubmit())
     const out = await hook.current({ result, files: many, selected: new Set(many.map(f => f.index)), dest })
-    expect(out).toEqual({ created: 0, destLabel: expect.any(String), error: i18n.t('publication.direct.validation.tooMany', { max: 50 }) })
+    expect(out).toEqual({ created: 0, failed: 0, destLabel: expect.any(String), error: i18n.t('publication.direct.validation.tooMany', { max: 50 }) })
     expect(pubApi.publishDirect).not.toHaveBeenCalled()
   })
 
@@ -111,5 +113,39 @@ describe('useDriveDirectSubmit', () => {
     expect(pubApi.publishDirect).toHaveBeenCalledWith(expect.objectContaining({ magnet: `magnet:?xt=urn:btih:${hash}` }))
     expect(out.created).toBe(0)
     expect(out.error).toBe(i18n.t('publication.direct.allFailed', { reason: i18n.t('publication.direct.errors.readOnly') }))
+  })
+})
+
+describe('useDriveDirectSubmit — publication list refresh', () => {
+  // The Downloads list polls slowly when idle, so a publication created from a
+  // modal must bump the context version to reload it now.
+  function wrapper(seen: number[]) {
+    return function Wrapper({ children }: { readonly children: React.ReactNode }) {
+      return (
+        <PublicationProvider>
+          <VersionProbe seen={seen} />
+          {children}
+        </PublicationProvider>
+      )
+    }
+  }
+  function VersionProbe({ seen }: { readonly seen: number[] }) {
+    seen.push(usePublication()?.version ?? -1)
+    return null
+  }
+
+  it('bumps once when publications were created and never on failure', async () => {
+    const seen: number[] = []
+    const { result: hook } = renderHook(() => useDriveDirectSubmit(), { wrapper: wrapper(seen) })
+    // -1 until the destination list resolves, then the initial version 0.
+    await waitFor(() => expect(seen.at(-1)).toBe(0))
+
+    vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
+    await act(async () => { await hook.current({ result, files, selected: new Set([0]), dest }) })
+    expect(seen.at(-1)).toBe(1)
+
+    vi.mocked(pubApi.publishDirect).mockRejectedValue(axiosErr(503))
+    await act(async () => { await hook.current({ result, files, selected: new Set([0]), dest }) })
+    expect(seen.at(-1)).toBe(1)
   })
 })

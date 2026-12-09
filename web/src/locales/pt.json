@@ -859,7 +859,9 @@
       "queuedToLoad": "Torrents na fila para carregar ({{count}})",
       "configureFiles": "Configurar arquivos individuais",
       "removeTorrent": "Remover torrent",
-      "fileList": "Lista de Arquivos"
+      "fileList": "Lista de Arquivos",
+      "driveQueued": "{{count}} arquivo(s) enviado(s) ao Google Drive — acompanhe em Downloads.",
+      "driveItemInvalid": "\"{{name}}\": {{reason}}"
     },
     "torrentContents": {
       "downloadPickTitle": "Baixar (escolher destino e arquivos)",
