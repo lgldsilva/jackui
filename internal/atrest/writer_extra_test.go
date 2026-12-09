@@ -171,28 +171,32 @@ func TestReadSeekerClose(t *testing.T) {
 
 func TestMetadataRejectsUnknownVersionsAndBadJSON(t *testing.T) {
 	scope := testKey(t, 1)
-	badVersion, err := sealWithNonce(scope, []byte(`{"v":9}`), []byte(markerAAD))
+	metaKey, err := MetaKey(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badVersion, err := sealWithNonce(metaKey, []byte(`{"v":9}`), []byte(markerAAD))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := OpenMarker(scope, badVersion); !errors.Is(err, ErrVersion) {
 		t.Fatalf("marker version: %v", err)
 	}
-	badJSON, err := sealWithNonce(scope, []byte(`{`), []byte(markerAAD))
+	badJSON, err := sealWithNonce(metaKey, []byte(`{`), []byte(markerAAD))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := OpenMarker(scope, badJSON); !errors.Is(err, ErrFormat) {
 		t.Fatal("marker json accepted")
 	}
-	idxVersion, err := sealWithNonce(scope, []byte(`{"v":9}`), []byte(indexAAD))
+	idxVersion, err := sealWithNonce(metaKey, []byte(`{"v":9}`), []byte(indexAAD))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenIndex(scope, idxVersion); !errors.Is(err, ErrVersion) {
 		t.Fatalf("index version: %v", err)
 	}
-	idxJSON, err := sealWithNonce(scope, []byte(`nope`), []byte(indexAAD))
+	idxJSON, err := sealWithNonce(metaKey, []byte(`nope`), []byte(indexAAD))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +208,7 @@ func TestMetadataRejectsUnknownVersionsAndBadJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := sealWithNonce(scope, raw, []byte(indexAAD))
+	sealed, err := sealWithNonce(metaKey, raw, []byte(indexAAD))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -118,9 +118,10 @@ func (t *torrent) ensureEmptyFiles() error {
 	return nil
 }
 
-// piece is one piece's storage view. anacrolix wraps it in a SectionReader /
-// SectionWriter, so the offsets reaching ReadAt/WriteAt are torrent-absolute;
-// off/length are kept only for the completion-unit math.
+// piece is one piece's storage view. anacrolix passes PIECE-RELATIVE offsets to
+// ReadAt/WriteAt (storage.Piece checks them against the piece length before
+// forwarding); off/length translate them to the torrent's concatenated stream
+// and anchor the completion range.
 type piece struct {
 	t      *torrent
 	index  int
@@ -128,11 +129,15 @@ type piece struct {
 	length int64
 }
 
-// ReadAt implements storage.PieceImpl.
-func (pc *piece) ReadAt(p []byte, off int64) (int, error) { return pc.t.readAt(p, off) }
+// ReadAt implements storage.PieceImpl. off is relative to the piece.
+func (pc *piece) ReadAt(p []byte, off int64) (int, error) {
+	return pc.t.readAt(p, pc.off+off)
+}
 
-// WriteAt implements storage.PieceImpl.
-func (pc *piece) WriteAt(p []byte, off int64) (int, error) { return pc.t.writeAt(p, off) }
+// WriteAt implements storage.PieceImpl. off is relative to the piece.
+func (pc *piece) WriteAt(p []byte, off int64) (int, error) {
+	return pc.t.writeAt(p, pc.off+off)
+}
 
 // MarkComplete seals and syncs every unit the piece covers, then records it as
 // complete. It refuses to mark a piece whose bytes are not all present: that is

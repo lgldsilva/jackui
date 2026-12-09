@@ -58,9 +58,24 @@ func TestNameKeyDomainSeparation(t *testing.T) {
 	if !bytes.Equal(a, b) {
 		t.Fatal("NameKey is not deterministic")
 	}
-	// Any scope-key length feeds HKDF; short material must not panic or alias.
-	if _, err := NameKey([]byte{1}); err != nil {
-		t.Fatalf("NameKey(short scope): %v", err)
+	// A short scope key is refused, never stretched silently.
+	if _, err := NameKey([]byte{1}); err == nil {
+		t.Fatal("NameKey accepted a short scope key")
+	}
+}
+
+func TestMetadataRejectsShortScopeKey(t *testing.T) {
+	if _, err := SealMarker([]byte{1}, [16]byte{}, "x"); err == nil {
+		t.Fatal("SealMarker accepted a short scope key")
+	}
+	if _, _, err := OpenMarker([]byte{1}, []byte("raw")); err == nil {
+		t.Fatal("OpenMarker accepted a short scope key")
+	}
+	if _, err := SealIndex([]byte{1}, nil); err == nil {
+		t.Fatal("SealIndex accepted a short scope key")
+	}
+	if _, err := OpenIndex([]byte{1}, []byte("raw")); err == nil {
+		t.Fatal("OpenIndex accepted a short scope key")
 	}
 }
 
@@ -70,7 +85,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := SealMarker(scope, scope, dirID, "Movies")
+	raw, err := SealMarker(scope, dirID, "Movies")
 	if err != nil {
 		t.Fatalf("SealMarker: %v", err)
 	}

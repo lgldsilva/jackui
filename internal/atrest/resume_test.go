@@ -94,24 +94,30 @@ func mustHeader(t *testing.T, size int64) Header {
 	return h
 }
 
-func TestSealRange(t *testing.T) {
+func TestSealRangeSealsPartialUnits(t *testing.T) {
 	scope, file := testKey(t, 1), testKey(t, 2)
 	size := int64(2 * UnitSize)
 	f, w := newContainer(t, size, scope, file)
 	plain := pattern(size)
 
-	// Nothing written: a fully covered unit must refuse completion.
-	if err := w.SealRange(0, UnitSize); !errors.Is(err, ErrIncomplete) {
-		t.Fatalf("empty range: %v, want ErrIncomplete", err)
+	// Sealing a range with nothing written still makes it durable: zero padding
+	// is ciphertext, not plaintext, and a later write merges over it.
+	if err := w.SealRange(0, UnitSize); err != nil {
+		t.Fatalf("seal empty range: %v", err)
 	}
-	// A boundary range that does not fully cover unit 1 may leave it pending.
-	if _, err := w.WriteAt(plain[:UnitSize+100], 0); err != nil {
+	if ok, err := w.BytesDurable(0, UnitSize); err != nil || !ok {
+		t.Fatalf("sealed range not durable: ok=%v err=%v", ok, err)
+	}
+	if _, err := w.WriteAt(plain[:UnitSize], 0); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := w.WriteAt(plain[UnitSize:UnitSize+100], UnitSize); err != nil {
+		t.Fatal(err)
+	}
+	// The boundary unit is sealed with zeros for the bytes still missing.
 	if err := w.SealRange(0, UnitSize+50); err != nil {
 		t.Fatalf("boundary range: %v", err)
 	}
-	// Once the whole range is written, sealing it succeeds.
 	if _, err := w.WriteAt(plain[UnitSize+100:], UnitSize+100); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +142,7 @@ func TestSealRange(t *testing.T) {
 	}
 }
 
-func TestSealRangeTruncatedContainerIsIncomplete(t *testing.T) {
+func TestBytesDurableDetectsTruncation(t *testing.T) {
 	scope, file := testKey(t, 1), testKey(t, 2)
 	size := int64(UnitSize)
 	f, w := newContainer(t, size, scope, file)
@@ -146,8 +152,36 @@ func TestSealRangeTruncatedContainerIsIncomplete(t *testing.T) {
 	if err := f.Truncate(HeaderSize + 8); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SealRange(0, size); !errors.Is(err, ErrIncomplete) {
-		t.Fatalf("truncated container: %v, want ErrIncomplete", err)
+	if ok, err := w.BytesDurable(0, size); err != nil || ok {
+		t.Fatalf("truncated container reported durable: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestWriterServesPendingBytes(t *testing.T) {
+	scope, file := testKey(t, 1), testKey(t, 2)
+	size := int64(UnitSize)
+	_, w := newContainer(t, size, scope, file)
+	plain := pattern(size)
+	if _, err := w.WriteAt(plain[:1000], 0); err != nil {
+		t.Fatal(err)
+	}
+	// anacrolix reads chunks back to hash a piece before MarkComplete: written
+	// bytes must be visible, and the unwritten tail must read as zeros.
+	got := make([]byte, 1200)
+	if _, err := w.ReadAt(got, 0); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if string(got[:1000]) != string(plain[:1000]) {
+		t.Fatal("writer did not serve pending bytes")
+	}
+	if !allZero(got[1000:]) {
+		t.Fatal("unwritten bytes are not zero")
+	}
+	if _, err := w.ReadAt(make([]byte, 1), size); !errors.Is(err, io.EOF) {
+		t.Fatalf("read past end: %v", err)
+	}
+	if _, err := w.ReadAt(make([]byte, 1), -1); !errors.Is(err, ErrBounds) {
+		t.Fatalf("negative read: %v", err)
 	}
 }
 

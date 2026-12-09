@@ -1,7 +1,5 @@
 package vault
 
-import "strings"
-
 // Rights is the effective permission on one item for one user.
 type Rights uint8
 
@@ -52,9 +50,11 @@ type Target struct {
 	AncestorIDs [][16]byte
 }
 
-// Share is one active grant. Revoked shares must be filtered by the caller, but
-// Revoked is checked here as defence in depth: a stale row must never grant.
+// Share is one active grant. OwnerUser is the user whose subtree the grant was
+// issued from: on a per-user-subpath mount only the subtree owner may share it,
+// so a grant copied from elsewhere can never expose another user's content.
 type Share struct {
+	OwnerUser     string
 	RecipientUser string
 	ItemID        [16]byte
 	CanWrite      bool
@@ -76,16 +76,18 @@ func Decide(m Mount, user string, admin bool, t Target, shares []Share) Rights {
 	if user == "" {
 		return Deny
 	}
-	if admin {
-		return Write
-	}
+	// The mount allow-list applies to admins too, exactly as it does on the
+	// plaintext layer (Browser.UserCanAccess).
 	if !allowedOnMount(m, user) {
 		return Deny
+	}
+	if admin {
+		return Write
 	}
 	if !m.UserSubpath {
 		return Write
 	}
-	if t.OwnerUser != "" && strings.EqualFold(t.OwnerUser, user) {
+	if t.OwnerUser != "" && t.OwnerUser == user {
 		return Write
 	}
 	if best := sharedRights(user, t, shares); best != Deny {
@@ -94,14 +96,15 @@ func Decide(m Mount, user string, admin bool, t Target, shares []Share) Rights {
 	return Deny
 }
 
-// allowedOnMount checks the mount's allow-list. User matching is
-// case-insensitive, mirroring the login layer's usernames.
+// allowedOnMount checks the mount's allow-list. Usernames are compared exactly:
+// the login lookup and users.username are case-sensitive, so "alice" and "Alice"
+// are distinct accounts and must not share an allow-list entry.
 func allowedOnMount(m Mount, user string) bool {
 	if len(m.AllowedUsers) == 0 {
 		return true
 	}
 	for _, u := range m.AllowedUsers {
-		if strings.EqualFold(strings.TrimSpace(u), user) {
+		if u == user {
 			return true
 		}
 	}
@@ -113,7 +116,12 @@ func allowedOnMount(m Mount, user string) bool {
 func sharedRights(user string, t Target, shares []Share) Rights {
 	best := Deny
 	for _, s := range shares {
-		if s.Revoked || !strings.EqualFold(s.RecipientUser, user) {
+		if s.Revoked || s.RecipientUser != user {
+			continue
+		}
+		// A grant must come from the subtree owner; on a per-user-subpath mount
+		// that is the only user allowed to share its content.
+		if t.OwnerUser != "" && s.OwnerUser != t.OwnerUser {
 			continue
 		}
 		if !covers(s.ItemID, t) {

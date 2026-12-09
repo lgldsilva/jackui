@@ -67,9 +67,9 @@ func Create(w ContainerWriter, plaintextSize int64, scopeKey, fileKey []byte) (*
 // mid-download must merge new pieces into units that are already sealed, not
 // recreate the file.
 func OpenWriter(w ContainerWriter, scopeKey []byte) (*Writer, error) {
-	raw := make([]byte, HeaderSize)
-	if _, err := io.ReadFull(io.NewSectionReader(w, 0, HeaderSize), raw); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrFormat, err)
+	raw, err := readFullHeader(w)
+	if err != nil {
+		return nil, err
 	}
 	h, err := ParseHeader(raw)
 	if err != nil {
@@ -165,7 +165,7 @@ func (wr *Writer) loadSealedLocked(idx int64, buf []byte) (bool, error) {
 	if allZero(ct) {
 		return false, nil
 	}
-	plain, err := OpenUnit(wr.key[:], ct, nil)
+	plain, err := OpenUnit(wr.key[:], ct, nil, unitAAD(wr.h.FileID, idx))
 	if err != nil {
 		return false, err
 	}
@@ -195,68 +195,6 @@ func (wr *Writer) FlushUnits(first, last int64) error {
 	return wr.syncLocked()
 }
 
-// SealRange is the defensive completion gate for a byte range of one file: it
-// seals every unit fully covered by the range and fails when such a unit is
-// missing. Boundary units — a unit the range only partly covers because the
-// torrent piece ends inside it — stay pending: they belong to the next piece
-// too, and refusing here would make every multi-file torrent with a piece
-// straddling a unit boundary unmarkable.
-func (wr *Writer) SealRange(off, length int64) error {
-	if off < 0 || length < 0 || off+length > wr.h.PlaintextSize {
-		return ErrBounds
-	}
-	wr.mu.Lock()
-	defer wr.mu.Unlock()
-	if length == 0 {
-		return wr.syncLocked()
-	}
-	end := off + length
-	unitSize := wr.h.UnitSize
-	for idx := off / unitSize; idx <= (end-1)/unitSize; idx++ {
-		unitStart := idx * unitSize
-		unitLen := UnitPlainLen(idx, wr.h.PlaintextSize, unitSize)
-		required := unitStart >= off && unitStart+unitLen <= end
-		if st, pending := wr.pending[idx]; pending {
-			if st.complete(unitLen) {
-				if err := wr.sealLocked(idx, st); err != nil {
-					return err
-				}
-				delete(wr.pending, idx)
-				continue
-			}
-			if required {
-				return fmt.Errorf("%w: unit %d", ErrIncomplete, idx)
-			}
-			continue
-		}
-		if !required {
-			continue
-		}
-		sealed, err := wr.unitSealed(idx)
-		if err != nil {
-			return err
-		}
-		if !sealed {
-			return fmt.Errorf("%w: unit %d missing", ErrIncomplete, idx)
-		}
-	}
-	return wr.syncLocked()
-}
-
-// unitSealed reports whether unit idx has ciphertext on disk (a sparse zero
-// region means never written). It does not validate the tag; the reader does.
-func (wr *Writer) unitSealed(idx int64) (bool, error) {
-	size := wr.h.UnitSize + NonceSize + TagSize
-	ct := make([]byte, size)
-	if _, err := io.ReadFull(io.NewSectionReader(wr.w, UnitOffset(idx, wr.h.UnitSize), size), ct); err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return false, nil
-		}
-		return false, err
-	}
-	return !allZero(ct), nil
-}
-
 // sealCompleteLocked seals complete units in the inclusive range; last < 0
 // means every pending unit.
 func (wr *Writer) sealCompleteLocked(first, last int64) error {
@@ -279,7 +217,7 @@ func (wr *Writer) sealCompleteLocked(first, last int64) error {
 // writer broken: continuing could let anacrolix mark a piece complete over
 // missing bytes.
 func (wr *Writer) sealLocked(idx int64, st *unitState) error {
-	ct, err := SealUnit(wr.key[:], st.buf)
+	ct, err := SealUnit(wr.key[:], st.buf, unitAAD(wr.h.FileID, idx))
 	if err != nil {
 		return wr.fail(err)
 	}

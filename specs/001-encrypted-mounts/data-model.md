@@ -43,8 +43,12 @@ transplanted onto another file without detection.
 - `plaintextSize` trims the padded tail on read.
 - A unit is sealed only when its plaintext is complete; writes below a unit are merged in memory.
   A crash may lose an in-progress unit but never leaves a half-sealed unit at a final offset.
-- Reads of unwritten units return zeros (sparse), matching what anacrolix expects for pieces it has
-  not requested.
+- Reads go through the writer while it is open (read-your-writes: anacrolix hashes a piece by
+  reading it back and streams downloading torrents chunk by chunk), and through the reader once the
+  writer is closed. Unwritten units read as zeros (sparse).
+- MarkComplete seals every unit the piece touches — including a boundary unit shared with the next
+  piece, zero padded — and fsyncs before reporting success, so a completed piece never depends on
+  bytes that only lived in memory.
 - A unit that fails the GCM tag is reported as damage; it is never returned as content.
 - Expansion is `28/unitSize` (≈0.17% at 16 KiB), included in free-space accounting.
 
@@ -75,7 +79,7 @@ transplanted onto another file without detection.
 
 - **Directory marker** `.jenc`: sealed JSON `{v, dirID, name, indexVersion}`. `dirID` is random and
   stable; it travels with the directory on moves.
-- **On-disk name** of an entry = `base32(HMAC-SHA256(scopeNameKey, dirID || 0x00 || name))[:26]`.
+- **On-disk name** of an entry = `base64url(HMAC-SHA256(nameKey, dirID || 0x00 || name))[:22]`.
   Fixed length removes long-name limits; the same name under different parents yields a different
   digest; the digest reveals nothing without the key.
 - **Index** `.jenc.idx` per directory: sealed map `digest → plaintext name`, used for listing
@@ -105,9 +109,13 @@ master key (env, 32 bytes)                      seals →  per-user X25519 priva
   every share recipient.
 - File key: random per file; sealed in the header under the scope key. Moving between encrypted
   mounts rewraps this value only.
-- Names use `HKDF(scope key, "names")`; content uses the file key directly.
-- Rotation: new scope key, wrap for current recipients, rewrap every file header (60 bytes each),
-  retire the old key. Content is never re-encrypted.
+- Subkeys: `HKDF(scope key, "wrap")` seals file keys in headers, `HKDF(scope key,
+  "meta")` seals markers and indexes, `HKDF(scope key, "names")` derives on-disk names.
+  Content uses the file key directly. No layer shares key material with another.
+- Rotation: new scope key, wrap for current recipients, rewrap every file header (60 bytes each)
+  and re-seal every directory marker/index (they use the `meta` subkey). Content is never
+  re-encrypted; names stay valid because their digests derive from the `names` subkey, which
+  rotation also changes, so the rotation job rewrites entry names too.
 
 **Access decision order** (every request, fail closed):
 
@@ -132,7 +140,7 @@ CREATE TABLE atrest_users (
 
 -- 0029_atrest_scopes
 CREATE TABLE atrest_scopes (
-    id            UUID PRIMARY KEY,
+    id            TEXT PRIMARY KEY,
     mount_name    TEXT NOT NULL UNIQUE,
     key_sealed    BYTEA NOT NULL,          -- scope key sealed by master key, AAD = mount name
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -141,7 +149,7 @@ CREATE TABLE atrest_scopes (
 
 -- 0030_atrest_recipients
 CREATE TABLE atrest_recipients (
-    scope_id      UUID NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
+    scope_id      TEXT NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
     user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     wrapped_key   BYTEA NOT NULL,          -- scope key sealed to the user's X25519 public key
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -150,13 +158,13 @@ CREATE TABLE atrest_recipients (
 
 -- 0031_atrest_shares
 CREATE TABLE atrest_shares (
-    id            UUID PRIMARY KEY,
-    scope_id      UUID NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
-    owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id            TEXT PRIMARY KEY,
+    scope_id      TEXT NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
+    owner_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     item_kind     TEXT NOT NULL CHECK (item_kind IN ('file','dir')),
     item_id       BYTEA NOT NULL,          -- file identity from the header, or directory identity
     mount_path    TEXT NOT NULL,           -- last known plaintext path, for display and repair
-    recipient_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     can_write     BOOLEAN NOT NULL DEFAULT TRUE,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     revoked_at    TIMESTAMPTZ,
@@ -165,9 +173,9 @@ CREATE TABLE atrest_shares (
 
 -- 0032_atrest_jobs
 CREATE TABLE atrest_jobs (
-    id            UUID PRIMARY KEY,
+    id            TEXT PRIMARY KEY,
     kind          TEXT NOT NULL CHECK (kind IN ('migration','rotation')),
-    scope_id      UUID NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
+    scope_id      TEXT NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
     state         TEXT NOT NULL CHECK (state IN ('idle','running','paused','completed','failed')),
     cursor_path   TEXT,
     files_total   BIGINT NOT NULL DEFAULT 0,

@@ -1,7 +1,8 @@
 -- Explicit per-item shares. item_id is the container file identity or the
 -- directory identity, never a path: the grant follows renames and moves inside
 -- the mount and stops resolving when the item leaves the mount. Revocation is
--- recorded (revoked_at) rather than deleted, for audit.
+-- recorded (revoked_at) rather than deleted, for audit; deleting a user removes
+-- their rows through the cascade (the audit trail does not outlive the account).
 CREATE TABLE IF NOT EXISTS atrest_shares (
     id                TEXT   PRIMARY KEY,
     scope_id          TEXT   NOT NULL REFERENCES atrest_scopes (id) ON DELETE CASCADE,

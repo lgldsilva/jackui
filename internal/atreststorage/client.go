@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,7 +73,7 @@ func NewClient(spec Spec) (*Client, error) {
 	}
 	if spec.TorrentDir == nil {
 		spec.TorrentDir = func(baseDir string, info *metainfo.Info, _ metainfo.Hash) string {
-			return filepath.Join(baseDir, info.BestName())
+			return filepath.Join(baseDir, safeTorrentName(info.BestName()))
 		}
 	}
 	if spec.FilePath == nil {
@@ -94,6 +95,14 @@ func NewClient(spec Spec) (*Client, error) {
 // Paths are validated before any file is created.
 func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
 	dir := c.spec.TorrentDir(c.spec.BaseDir, info, hash)
+	// A custom maker over untrusted metainfo must not root the torrent outside
+	// the configured base, through ".." or an absolute segment.
+	if !withinDir(c.spec.BaseDir, dir) {
+		return storage.TorrentImpl{}, fmt.Errorf("%w: torrent dir %q", ErrLayout, dir)
+	}
+	if err := rejectSymlinkedComponents(c.spec.BaseDir, dir); err != nil {
+		return storage.TorrentImpl{}, err
+	}
 	files := info.UpvertedFiles()
 	t := &torrent{
 		hash:       hash,
@@ -110,6 +119,9 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		full := filepath.Join(dir, rel)
 		if !withinDir(dir, full) {
 			return storage.TorrentImpl{}, fmt.Errorf("%w: %q", ErrLayout, rel)
+		}
+		if err := rejectSymlinkedComponents(c.spec.BaseDir, full); err != nil {
+			return storage.TorrentImpl{}, err
 		}
 		t.paths = append(t.paths, full)
 		t.sizes = append(t.sizes, files[i].Length)
@@ -128,6 +140,42 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		Close:        t.close,
 		CloseWriters: t.closeWriters,
 	}, nil
+}
+
+// safeTorrentName keeps an untrusted torrent name a single harmless path
+// segment for the default directory maker. Custom makers are validated again by
+// OpenTorrent, so this is defence in depth, not the only guard.
+func safeTorrentName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return "torrent"
+	}
+	return name
+}
+
+// rejectSymlinkedComponents refuses a layout whose existing components resolve
+// through a symlink, matching anacrolix's own checkTorrentFileLinks. Missing
+// components are fine: they are created under the validated parent.
+func rejectSymlinkedComponents(base, target string) error {
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == "." {
+		return nil
+	}
+	cur := base
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		cur = filepath.Join(cur, part)
+		st, statErr := os.Lstat(cur)
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return nil
+		}
+		if statErr != nil {
+			return fmt.Errorf("%w: %v", ErrLayout, statErr)
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: symlink %q", ErrLayout, cur)
+		}
+	}
+	return nil
 }
 
 // withinDir reports whether sub is a strict descendant of dir. A torrent file

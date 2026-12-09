@@ -2,9 +2,58 @@ package config
 
 import (
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func encryptedConfig() string {
+	return "port: 8989\nexternal:\n  mounts:\n    - name: Media\n      path: /m\n      encrypt: true\n"
+}
+
+func TestLoadFailsClosedWithoutMasterKey(t *testing.T) {
+	path := writeConfig(t, encryptedConfig())
+	t.Setenv("JACKUI_ATREST_MASTER_KEY", "")
+	if _, err := Load(path); err == nil {
+		t.Fatal("boot with an encrypted mount and no master key succeeded")
+	}
+	t.Setenv("JACKUI_ATREST_MASTER_KEY", validMasterKey())
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load with a valid key: %v", err)
+	}
+	if got := cfg.EncryptedMountNames(); len(got) != 1 || got[0] != "Media" {
+		t.Fatalf("encrypted mounts = %v", got)
+	}
+}
+
+func TestSaveRefusesDisablingEncryption(t *testing.T) {
+	path := writeConfig(t, encryptedConfig())
+	t.Setenv("JACKUI_ATREST_MASTER_KEY", validMasterKey())
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.External.Mounts[0].Encrypt = false
+	if err := cfg.Save(path); err == nil {
+		t.Fatal("saving with encryption disabled on a previously encrypted mount succeeded")
+	}
+	// Keeping it on saves normally.
+	cfg.External.Mounts[0].Encrypt = true
+	if err := cfg.Save(path); err != nil {
+		t.Fatalf("Save with encryption kept: %v", err)
+	}
+}
 
 func validMasterKey() string { return base64.StdEncoding.EncodeToString(make([]byte, 32)) }
 

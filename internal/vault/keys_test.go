@@ -15,6 +15,20 @@ func validMaster(t *testing.T) MasterKey {
 	return m
 }
 
+func TestKeyMaterialRedacted(t *testing.T) {
+	mk := validMaster(t)
+	if mk.String() != "[REDACTED]" || mk.GoString() != "[REDACTED]" {
+		t.Fatal("master key is printable")
+	}
+	id, err := NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.String() != "[REDACTED]" || id.GoString() != "[REDACTED]" {
+		t.Fatal("identity is printable")
+	}
+}
+
 func TestNewMasterKey(t *testing.T) {
 	if _, err := NewMasterKey(nil); !errors.Is(err, ErrMasterKey) {
 		t.Fatalf("nil key: %v", err)
@@ -64,6 +78,11 @@ func TestIdentitySealOpen(t *testing.T) {
 	if _, err := mk.SealIdentity(42, nil); !errors.Is(err, ErrIdentity) {
 		t.Fatalf("nil identity: %v", err)
 	}
+	// A swapped public key must be refused instead of routing wraps to it.
+	otherID, _ := NewIdentity()
+	if _, err := mk.OpenIdentity(42, otherID.Public[:], sealed); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("mismatched key pair: %v", err)
+	}
 }
 
 func TestDerivePublicMatchesGenerated(t *testing.T) {
@@ -103,10 +122,10 @@ func TestScopeKeySealOpen(t *testing.T) {
 	if _, err := mk.OpenScopeKey("Movies", sealed); !errors.Is(err, ErrEnvelope) {
 		t.Fatalf("renamed mount: %v", err)
 	}
-	if _, err := mk.SealScopeKey("", scope); !errors.Is(err, ErrMasterKey) {
+	if _, err := mk.SealScopeKey("", scope); !errors.Is(err, ErrEnvelope) {
 		t.Fatalf("empty mount name: %v", err)
 	}
-	if _, err := mk.SealScopeKey("Media", []byte{1}); !errors.Is(err, ErrMasterKey) {
+	if _, err := mk.SealScopeKey("Media", []byte{1}); !errors.Is(err, ErrEnvelope) {
 		t.Fatalf("short scope key: %v", err)
 	}
 }

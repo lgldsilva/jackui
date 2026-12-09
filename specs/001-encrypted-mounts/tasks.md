@@ -22,7 +22,7 @@ the plan, not optional.
 - [x] T001 Create `internal/atrest/doc.go` with the format contract (version, header, unit, name layer) as package documentation
 - [x] T002 Add `Encrypt bool` to `ExternalMount` in `internal/config/config.go`, parse `JACKUI_ENCRYPTED_MOUNTS` (CSV of mount names) and `JACKUI_ATREST_MASTER_KEY` in `internal/config/config_env.go`
 - [x] T003 Validate configuration at boot in `internal/config` (master key = base64 of 32 bytes when any mount is encrypted; refuse enable/disable transitions that would orphan data) plus tests in `internal/config/*_test.go`
-- [ ] T004 Document the new variables in `.env.example` (names only, no values) and `docs/`
+- [x] T004 Document the new variables in `.env.example` (names only, no values) and `docs/`
 
 ## Phase 2: Foundational (blocking for every story)
 

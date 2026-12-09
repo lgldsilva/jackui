@@ -88,6 +88,11 @@ func (h *fileHandle) openWriterLocked() (*atrest.Writer, error) {
 func (h *fileHandle) readAt(p []byte, off int64) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Read-your-writes: anacrolix reads chunks back to hash a piece and to
+	// stream a torrent that is still downloading, before the unit is sealed.
+	if h.w != nil {
+		return h.w.ReadAt(p, off)
+	}
 	r, err := h.openReaderLocked()
 	if err != nil {
 		return 0, err
@@ -143,12 +148,22 @@ func (h *fileHandle) sealRange(off, length int64) error {
 	defer h.mu.Unlock()
 	if h.w == nil {
 		// No write handle: the container exists only if a previous run wrote it.
-		// Open it so SealRange can verify the range is present.
+		// Open it so the durability check runs against the real file.
 		if _, err := h.openWriterLocked(); err != nil {
 			return err
 		}
 	}
-	return h.w.SealRange(off, length)
+	if err := h.w.SealRange(off, length); err != nil {
+		return err
+	}
+	ok, err := h.w.BytesDurable(off, length)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("atreststorage: range %d+%d is not durable", off, length)
+	}
+	return nil
 }
 
 // ensureContainer opens and closes the writer once, which creates the container
@@ -182,6 +197,10 @@ func (h *fileHandle) closeWriterLocked() error {
 	if h.wf != nil {
 		err = errors.Join(err, h.wf.Close())
 		h.wf = nil
+	}
+	// The writer may have sealed bytes the cached reader never saw.
+	if h.r != nil {
+		h.r.Invalidate()
 	}
 	return err
 }

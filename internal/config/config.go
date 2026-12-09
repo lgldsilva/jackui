@@ -355,6 +355,9 @@ func Load(path string) (*Config, error) {
 			if err := cfg.Publication.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
 				return nil, err
 			}
+			if err := cfg.AtRest.Validate(cfg.EncryptedMountNames()); err != nil {
+				return nil, err
+			}
 			cfg.logWarnings()
 			if saveErr := cfg.Save(path); saveErr != nil {
 				return nil, fmt.Errorf("failed to create default config: %w", saveErr)
@@ -383,6 +386,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.Publication.Validate(cfg.Node, cfg.Auth.Enabled); err != nil {
+		return nil, err
+	}
+	if err := cfg.AtRest.Validate(cfg.EncryptedMountNames()); err != nil {
 		return nil, err
 	}
 	cfg.logWarnings()

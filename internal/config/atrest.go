@@ -15,7 +15,7 @@ type AtRestConfig struct {
 	// MasterKey is base64 of exactly 32 bytes. It seals per-user identities and
 	// mount scope keys. Losing it means losing every encrypted mount, so it is
 	// backed up out of band (docs/ENCRYPTED_MOUNTS.md).
-	MasterKey string `yaml:"-"`
+	MasterKey string `yaml:"-" json:"-"`
 }
 
 // Key decodes the master key. The error names the variable, never the value.

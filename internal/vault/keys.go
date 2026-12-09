@@ -128,7 +128,7 @@ func (m MasterKey) OpenIdentity(userID int64, public, sealed []byte) (*Identity,
 	}
 	priv, err := m.open(userAADB(userID), sealed)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrIdentity, err)
+		return nil, fmt.Errorf("%w: wrong master key or damaged row: %v", ErrIdentity, err)
 	}
 	if len(priv) != KeySize {
 		return nil, ErrIdentity
@@ -136,6 +136,15 @@ func (m MasterKey) OpenIdentity(userID int64, public, sealed []byte) (*Identity,
 	id := &Identity{}
 	copy(id.Public[:], public)
 	copy(id.Private[:], priv)
+	// The public half only ever wraps; a swapped or corrupted public key would
+	// route grants to a key the server cannot control. Refuse the pair instead.
+	derived, err := DerivePublic(id.Private)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrIdentity, err)
+	}
+	if derived != id.Public {
+		return nil, fmt.Errorf("%w: public key does not match private key", ErrIdentity)
+	}
 	return id, nil
 }
 
@@ -143,10 +152,10 @@ func (m MasterKey) OpenIdentity(userID int64, public, sealed []byte) (*Identity,
 // the AAD: a renamed mount cannot silently reuse another mount's sealed key.
 func (m MasterKey) SealScopeKey(mountName string, scopeKey []byte) ([]byte, error) {
 	if len(scopeKey) != KeySize {
-		return nil, fmt.Errorf("%w: scope key %d bytes", ErrMasterKey, len(scopeKey))
+		return nil, fmt.Errorf("%w: scope key %d bytes", ErrEnvelope, len(scopeKey))
 	}
 	if mountName == "" {
-		return nil, fmt.Errorf("%w: empty mount name", ErrMasterKey)
+		return nil, fmt.Errorf("%w: empty mount name", ErrEnvelope)
 	}
 	return m.seal([]byte(scopeAAD+"\x00"+mountName), scopeKey)
 }
@@ -216,6 +225,18 @@ func DerivePublic(private [KeySize]byte) ([KeySize]byte, error) {
 	copy(out[:], pub)
 	return out, nil
 }
+
+// String redacts the master key in logs and error formatting.
+func (m MasterKey) String() string { return "[REDACTED]" }
+
+// GoString redacts the master key under %#v.
+func (m MasterKey) GoString() string { return "[REDACTED]" }
+
+// String redacts the identity in logs and error formatting.
+func (id *Identity) String() string { return "[REDACTED]" }
+
+// GoString redacts the identity under %#v.
+func (id *Identity) GoString() string { return "[REDACTED]" }
 
 // userAADB renders the identity AAD.
 func userAADB(userID int64) []byte {

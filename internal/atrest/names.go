@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"golang.org/x/crypto/hkdf"
 )
 
 // On-disk names of the per-directory metadata files. They are dot-prefixed so
@@ -19,11 +17,10 @@ const (
 	MarkerName = ".jenc"
 	IndexName  = ".jenc.idx"
 
-	nameKeyInfo = "jackui/atrest/names/v1"
-	markerAAD   = "jackui/atrest/marker/v1"
-	indexAAD    = "jackui/atrest/index/v1"
-	dirIDSize   = 16
-	nameDigest  = 16 // bytes fed to base64url; 128 bits of collision margin
+	markerAAD  = "jackui/atrest/marker/v1"
+	indexAAD   = "jackui/atrest/index/v1"
+	dirIDSize  = 16
+	nameDigest = 16 // bytes fed to base64url; 128 bits of collision margin
 )
 
 // marker is the sealed per-directory metadata. DirID is the directory's stable
@@ -39,17 +36,6 @@ type marker struct {
 type index struct {
 	Version uint8             `json:"v"`
 	Entries map[string]string `json:"e"`
-}
-
-// NameKey derives the mount's name-protection key from the scope key. It is a
-// separate subkey so content and names never share key material.
-func NameKey(scopeKey []byte) ([]byte, error) {
-	key := make([]byte, KeySize)
-	r := hkdf.New(sha256.New, scopeKey, nil, []byte(nameKeyInfo))
-	if _, err := r.Read(key); err != nil {
-		return nil, fmt.Errorf("atrest: name key: %w", err)
-	}
-	return key, nil
 }
 
 // NewDirID returns a fresh directory identity.
@@ -75,21 +61,29 @@ func DiskName(nameKey []byte, dirID [16]byte, name string) string {
 }
 
 // SealMarker renders a directory marker, binding dirID and name under the
-// scope key.
-func SealMarker(scopeKey, nameKey []byte, dirID [16]byte, name string) ([]byte, error) {
+// mount's metadata subkey.
+func SealMarker(scopeKey []byte, dirID [16]byte, name string) ([]byte, error) {
 	m := marker{Version: FormatVersion, DirID: dirID, Name: name}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return nil, fmt.Errorf("atrest: marker: %w", err)
 	}
-	return sealWithNonce(scopeKey, raw, []byte(markerAAD))
+	metaKey, err := MetaKey(scopeKey)
+	if err != nil {
+		return nil, err
+	}
+	return sealWithNonce(metaKey, raw, []byte(markerAAD))
 }
 
 // OpenMarker parses and authenticates a directory marker. A failed tag is
 // ErrDamage: the marker's key is the mount's scope key, already in hand, so the
 // actionable meaning is "the metadata changed on disk".
 func OpenMarker(scopeKey, raw []byte) (dirID [16]byte, name string, err error) {
-	plain, err := openWithNonce(scopeKey, raw, []byte(markerAAD))
+	metaKey, err := MetaKey(scopeKey)
+	if err != nil {
+		return dirID, "", err
+	}
+	plain, err := openWithNonce(metaKey, raw, []byte(markerAAD))
 	if err != nil {
 		if errors.Is(err, errAuthFailed) {
 			return dirID, "", ErrDamage
@@ -115,13 +109,21 @@ func SealIndex(scopeKey []byte, entries map[string]string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("atrest: index: %w", err)
 	}
-	return sealWithNonce(scopeKey, raw, []byte(indexAAD))
+	metaKey, err := MetaKey(scopeKey)
+	if err != nil {
+		return nil, err
+	}
+	return sealWithNonce(metaKey, raw, []byte(indexAAD))
 }
 
 // OpenIndex parses and authenticates a directory index. A failed tag is
 // ErrDamage (see OpenMarker).
 func OpenIndex(scopeKey, raw []byte) (map[string]string, error) {
-	plain, err := openWithNonce(scopeKey, raw, []byte(indexAAD))
+	metaKey, err := MetaKey(scopeKey)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := openWithNonce(metaKey, raw, []byte(indexAAD))
 	if err != nil {
 		if errors.Is(err, errAuthFailed) {
 			return nil, ErrDamage

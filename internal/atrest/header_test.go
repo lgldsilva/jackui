@@ -86,6 +86,12 @@ func TestUnwrapFileKeyFailsClosed(t *testing.T) {
 	if _, err := UnwrapFileKey(transplanted, scope); err == nil {
 		t.Fatal("transplanted header accepted")
 	}
+	// The plaintext size is part of the AAD: cropping the field cannot silently
+	// truncate the file.
+	cropped := putU64(raw, 8, 1)
+	if _, err := UnwrapFileKey(cropped, scope); !errors.Is(err, ErrKey) {
+		t.Fatalf("cropped size: %v, want ErrKey", err)
+	}
 	// Corrupting the wrapped key itself is a key/format failure, never silence.
 	raw[wrappedKeyOffset+5] ^= 0xff
 	if _, err := UnwrapFileKey(raw, scope); !errors.Is(err, ErrKey) {
@@ -116,6 +122,29 @@ func TestCiphertextSizeAndOffsets(t *testing.T) {
 	}
 	if got := CiphertextSize(10, unit) - 10; got <= 0 {
 		t.Fatal("container must be larger than plaintext only after the header")
+	}
+}
+
+func TestHeaderAccessorsAndSizingFallbacks(t *testing.T) {
+	h, _ := NewHeader(10, UnitSize)
+	r := NewReader(bytes.NewReader(make([]byte, HeaderSize+UnitCipherSize)), h, [KeySize]byte{})
+	if r.Header().PlaintextSize != 10 {
+		t.Fatalf("reader header = %+v", r.Header())
+	}
+	if CiphertextSize(100, 0) != CiphertextSize(100, UnitSize) {
+		t.Fatal("CiphertextSize does not fall back for a zero unit size")
+	}
+	if UnitOffset(2, 0) != UnitOffset(2, UnitSize) {
+		t.Fatal("UnitOffset does not fall back for a zero unit size")
+	}
+	if UnitCount(100, 0) != UnitCount(100, UnitSize) {
+		t.Fatal("UnitCount does not fall back for a zero unit size")
+	}
+	if _, err := MarshalHeader(h, []byte{1}, testKey(t, 1)); !errors.Is(err, ErrKey) {
+		t.Fatalf("short scope key: %v", err)
+	}
+	if _, err := UnwrapFileKey(make([]byte, 10), testKey(t, 1)); !errors.Is(err, ErrFormat) {
+		t.Fatalf("short header: %v", err)
 	}
 }
 

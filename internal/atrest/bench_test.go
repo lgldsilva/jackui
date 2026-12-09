@@ -14,7 +14,7 @@ func BenchmarkSealUnit(b *testing.B) {
 	b.SetBytes(UnitSize)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := SealUnit(key, plain); err != nil {
+		if _, err := SealUnit(key, plain, nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -24,7 +24,7 @@ func BenchmarkSealUnit(b *testing.B) {
 // and of piece verification when seeding.
 func BenchmarkOpenUnit(b *testing.B) {
 	key := make([]byte, KeySize)
-	sealed, err := SealUnit(key, make([]byte, UnitSize))
+	sealed, err := SealUnit(key, make([]byte, UnitSize), nil)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func BenchmarkOpenUnit(b *testing.B) {
 	b.SetBytes(UnitSize)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		out, err := OpenUnit(key, sealed, dst)
+		out, err := OpenUnit(key, sealed, dst, nil)
 		if err != nil {
 			b.Fatal(err)
 		}

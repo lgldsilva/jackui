@@ -116,17 +116,7 @@ func openWithNonce(key []byte, sealed, aad []byte) ([]byte, error) {
 	return out, nil
 }
 
-// fileKeyAAD binds the sealed file key to the fields that give it meaning, so a
-// header cannot be transplanted onto another file or rewritten to a different
-// size without failing to open.
-func fileKeyAAD(fileID [FileIDSize]byte, unitSize int64, version uint8) []byte {
-	aad := make([]byte, 0, len(Magic)+1+FileIDSize+8)
-	aad = append(aad, Magic...)
-	aad = append(aad, version)
-	aad = append(aad, fileID[:]...)
-	aad = binary.BigEndian.AppendUint64(aad, uint64(unitSize))
-	return aad
-}
+// fileKeyAAD now lives in keys.go, where it binds every semantic header field.
 
 // NewFileID returns a random identity for a new container.
 func NewFileID() ([FileIDSize]byte, error) {
@@ -148,8 +138,12 @@ func NewKey() ([]byte, error) {
 
 // CiphertextSize is the on-disk size of a container for the given plaintext
 // size: header plus the padded unit grid. It is the size listing and free-space
-// accounting must report.
+// accounting must report. A non-positive unitSize falls back to UnitSize so an
+// exported call cannot divide by zero.
 func CiphertextSize(plaintextSize, unitSize int64) int64 {
+	if unitSize <= 0 {
+		unitSize = UnitSize
+	}
 	if plaintextSize <= 0 {
 		return HeaderSize
 	}
@@ -159,11 +153,17 @@ func CiphertextSize(plaintextSize, unitSize int64) int64 {
 
 // UnitOffset is the on-disk offset of unit index.
 func UnitOffset(index, unitSize int64) int64 {
+	if unitSize <= 0 {
+		unitSize = UnitSize
+	}
 	return HeaderSize + index*(unitSize+NonceSize+TagSize)
 }
 
 // UnitCount is how many units a plaintext size occupies.
 func UnitCount(plaintextSize, unitSize int64) int64 {
+	if unitSize <= 0 {
+		unitSize = UnitSize
+	}
 	if plaintextSize <= 0 {
 		return 0
 	}
@@ -189,14 +189,18 @@ func NewHeader(plaintextSize, unitSize int64) (Header, error) {
 	return Header{Version: FormatVersion, PlaintextSize: plaintextSize, FileID: id, UnitSize: unitSize}, nil
 }
 
-// MarshalHeader renders h and seals fileKey under scopeKey. The result is
-// exactly HeaderSize bytes, so the unit grid offset never depends on the header
-// contents.
+// MarshalHeader renders h and seals fileKey under the mount's wrap subkey. The
+// result is exactly HeaderSize bytes, so the unit grid offset never depends on
+// the header contents.
 func MarshalHeader(h Header, scopeKey, fileKey []byte) ([]byte, error) {
 	if len(fileKey) != KeySize {
 		return nil, fmt.Errorf("%w: file key must be %d bytes", ErrKey, KeySize)
 	}
-	wrapped, err := sealWithNonce(scopeKey, fileKey, fileKeyAAD(h.FileID, h.UnitSize, h.Version))
+	wrapKey, err := WrapKey(scopeKey)
+	if err != nil {
+		return nil, err
+	}
+	wrapped, err := sealWithNonce(wrapKey, fileKey, fileKeyAAD(h))
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +265,11 @@ func UnwrapFileKey(raw []byte, scopeKey []byte) ([KeySize]byte, error) {
 		return key, err
 	}
 	wrapped := raw[wrappedKeyOffset : wrappedKeyOffset+wrappedKeySize]
-	plain, err := openWithNonce(scopeKey, wrapped, fileKeyAAD(h.FileID, h.UnitSize, h.Version))
+	wrapKey, err := WrapKey(scopeKey)
+	if err != nil {
+		return key, err
+	}
+	plain, err := openWithNonce(wrapKey, wrapped, fileKeyAAD(h))
 	if err != nil {
 		if errors.Is(err, errAuthFailed) {
 			return key, ErrKey

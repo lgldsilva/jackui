@@ -60,6 +60,33 @@ var toNode = func(c *Config) (*yaml.Node, error) {
 	return &n, nil
 }
 
+// refuseEncryptionDisableLocked refuses a save that turns encryption off on a
+// mount that config.yaml had encrypted: the files stay encrypted, so silently
+// flipping the flag would hide them (spec FR-003). Caller holds cfgMu read lock.
+func (c *Config) refuseEncryptionDisableLocked() error {
+	if c.persist == nil || c.persist.file == nil {
+		return nil
+	}
+	var onDisk struct {
+		External struct {
+			Mounts []ExternalMount `yaml:"mounts"`
+		} `yaml:"external"`
+	}
+	if err := c.persist.file.Decode(&onDisk); err != nil {
+		return nil // not a shape we wrote; Save's own merge handles it
+	}
+	now := make(map[string]bool, len(c.External.Mounts))
+	for _, m := range c.External.Mounts {
+		now[m.Name] = m.Encrypt
+	}
+	for _, old := range onDisk.External.Mounts {
+		if old.Encrypt && !now[old.Name] {
+			return fmt.Errorf("mount %q was encrypted; migrate its files back before disabling encryption", old.Name)
+		}
+	}
+	return nil
+}
+
 // Save persists the config to path. A Config obtained from Load never writes
 // env-sourced values (see persistState); one built in code is written as is.
 func (c *Config) Save(path string) error {
@@ -70,6 +97,10 @@ func (c *Config) Save(path string) error {
 	// with another handler's Update, and the tree must never be built from a
 	// half-written section.
 	cfgMu.RLock()
+	if err := c.refuseEncryptionDisableLocked(); err != nil {
+		cfgMu.RUnlock()
+		return err
+	}
 	cur, err := toNode(c)
 	cfgMu.RUnlock()
 	if err != nil {

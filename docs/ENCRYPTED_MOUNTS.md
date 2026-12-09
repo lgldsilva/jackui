@@ -1,0 +1,64 @@
+# Encrypted mounts
+
+At-rest encryption of a media mount: everything JackUI writes there is
+unreadable — content **and** file/directory names — to anyone who inspects the
+volume outside JackUI (another machine, a backup, a cloud provider, a shared
+NAS). Inside JackUI the mount behaves like any other.
+
+Status: **foundation implemented; mount wiring, sharing, migration and the
+offline recovery CLI are tracked in `specs/001-encrypted-mounts/tasks.md`.**
+A mount cannot be used for downloads yet: the storage adapter exists and is
+tested, but the Browser/worker wiring (T013/T015) is what turns the flag on.
+
+## Turning it on (when wired)
+
+1. Generate a master key and store it **outside** the server and outside every
+   backup of the encrypted volume:
+
+   ```sh
+   openssl rand -base64 32
+   ```
+
+2. Export it to the server as `JACKUI_ATREST_MASTER_KEY` (Docker secret or
+   `.env`, never in Git, never in `config.yaml`).
+3. Mark the mount:
+
+   ```yaml
+   external:
+     mounts:
+       - name: Media
+         path: /mnt/storage/media
+         encrypt: true
+   ```
+
+   or, container-only: `JACKUI_ENCRYPTED_MOUNTS=Media`.
+4. Files already on the mount stay plaintext and readable until the migration
+   job runs; only new writes are encrypted.
+
+## Failure semantics
+
+- The server **fails closed** at boot when a mount is marked encrypted and
+  `JACKUI_ATREST_MASTER_KEY` is missing or not base64 of exactly 32 bytes.
+- Disabling encryption on a mount that `config.yaml` had encrypted is refused
+  by the config save: the files stay encrypted and the flag would hide them.
+  Migrate first.
+- A damaged unit (failed authentication tag) is reported as damage, never
+  served as content.
+- Losing the master key loses every encrypted mount. There is no recovery
+  without it; back it up before writing the first byte.
+
+## Threat model
+
+Protects against offline access to the volume. It does **not** protect against a
+compromised JackUI server, an administrator who holds the master key, or an
+authorized user who re-downloads the media.
+
+Directory structure, file sizes and timestamps remain visible by design. The
+local streaming cache (HLS segments, thumbnails) is not encrypted and must not
+live on the encrypted mount.
+
+## Format
+
+See `specs/001-encrypted-mounts/data-model.md`: a 4 KiB self-describing header
+followed by 16 KiB AES-256-GCM units with a fresh nonce per seal, plus the keyed
+name layer. Content, names and metadata use separate HKDF subkeys.

@@ -9,10 +9,6 @@ import (
 // ErrBounds reports a read or write outside the container's plaintext size.
 var ErrBounds = errors.New("atrest: offset outside container")
 
-// ErrIncomplete reports a completion attempt over bytes that were never
-// written. It exists so a hole can never be recorded as complete data.
-var ErrIncomplete = errors.New("atrest: unit range is incomplete")
-
 // Reader is the plaintext view of a container. It implements io.ReaderAt with
 // a one-unit decrypt cache: sequential playback and HLS reads hit the cache,
 // random seeks cost one unit decrypt.
@@ -123,7 +119,11 @@ func (r *Reader) unit(idx int64) ([]byte, error) {
 		r.cache, r.cacheI, r.valid = z, idx, true
 		return z, nil
 	}
-	plain, err := OpenUnit(r.key[:], ct, r.cache)
+	// Never pass the live cache as the AEAD's destination: a failed open would
+	// overwrite it while valid/cacheI still describe the previous unit, and the
+	// next read of that unit would serve zeros as content.
+	r.valid, r.cacheI = false, -1
+	plain, err := OpenUnit(r.key[:], ct, nil, unitAAD(r.h.FileID, idx))
 	if err != nil {
 		return nil, err
 	}
