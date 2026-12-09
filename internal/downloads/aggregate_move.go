@@ -210,11 +210,16 @@ func (w *Worker) moveGroupFiles(g Group, name string, movers []groupMover, job *
 	if destDir == "" {
 		return nil // legacy mode (no destination configured): keep files in DataDir
 	}
+	sink, err := w.encryptedSink(destDir)
+	if err != nil {
+		return err
+	}
+	place := placement{sink: sink, dataDir: w.dataDir, destDir: destDir, torrentName: name}
 	for _, mv := range movers {
 		if job.Canceled() {
 			return fmt.Errorf("transfer canceled")
 		}
-		moved, err := moveTreeEntry(job.Context(), w.dataDir, destDir, name, mv.relPath, job.AddBytesFunc())
+		moved, err := place.entry(job.Context(), mv.relPath, job.AddBytesFunc())
 		if err != nil {
 			return err
 		}

@@ -45,9 +45,11 @@ func newAtRestStorageResolver(lookup scopeLookup, mounts func() []config.Externa
 	return &atrestStorageResolver{lookup: lookup, mounts: mounts, scoped: map[string]*scopedNamespace{}}
 }
 
-// ErrEncryptedDownloadsUnavailable blocks writing downloads straight into an
-// encrypted destination until the completion finalizer resolves protected paths
-// (T019). Half-wiring it made rows fail their move after the data was written.
+// ErrEncryptedDownloadsUnavailable blocks the direct-to-destination storage for
+// an encrypted mount (T018). The downloads worker does not ask for it there:
+// an encrypted destination downloads into the cache and is sealed on
+// completion (cache-then-move, EncryptedSink). The guard stays so any other
+// caller fails closed instead of writing plaintext into the mount.
 var ErrEncryptedDownloadsUnavailable = errors.New("downloads into encrypted mounts are not enabled yet")
 
 // EncryptedStorage implements downloads.EncryptionResolver. nil,nil means the
@@ -71,12 +73,9 @@ func (r *atrestStorageResolver) encryptedStorageLayout(baseDir string) (*streame
 		return nil, err
 	}
 	layout := func(abs string, dir bool) (string, error) {
-		rel, err := filepath.Rel(filepath.Clean(m.Path), filepath.Clean(abs))
+		rel, err := mountRel(m, abs)
 		if err != nil {
-			return "", fmt.Errorf("at-rest layout: %w", err)
-		}
-		if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return "", fmt.Errorf("at-rest layout: %q leaves the mount", abs)
+			return "", err
 		}
 		if dir {
 			return scoped.ns.EnsureDir(rel)

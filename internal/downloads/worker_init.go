@@ -272,6 +272,16 @@ func (w *Worker) ensureActive(ctx context.Context, d Download, src string) (meta
 	if base == "" {
 		return w.streamer.EnsureActive(ctx, src)
 	}
+	// Encrypted destination: cache-then-move. The pieces land in the plaintext
+	// cache (outside the mount) and the completion seals each file into the
+	// mount, so the mount never holds plaintext even mid-download.
+	sink, err := w.encryptedSink(base)
+	if err != nil {
+		return metainfo.Hash{}, err
+	}
+	if sink != nil {
+		return w.streamer.EnsureActive(ctx, src)
+	}
 	enc, err := w.encryptedStorage(base)
 	if err != nil {
 		return metainfo.Hash{}, err

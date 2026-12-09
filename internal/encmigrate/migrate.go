@@ -200,21 +200,38 @@ func migrateFile(ctx context.Context, root string, ns *atrestfs.Namespace, scope
 		}
 		return st.Size(), removeUnchanged(src, st)
 	}
-	tmp, _, commit, abort, err := ns.StageFile(rel)
-	if err != nil {
-		return 0, err
-	}
-	defer abort()
-	if err := writeContainer(ctx, src, tmp, scopeKey, st.Size(), progress, state); err != nil {
-		return 0, err
-	}
-	if err := verifyEqual(src, tmp, scopeKey); err != nil {
-		return 0, err
-	}
-	if err := commit(); err != nil {
+	if err := stageSealed(ctx, sealJob{ns: ns, scopeKey: scopeKey, src: src, rel: rel, size: st.Size(), progress: progress, state: state}); err != nil {
 		return 0, err
 	}
 	return st.Size(), removeUnchanged(src, st)
+}
+
+// sealJob is one plaintext file headed for a staged container.
+type sealJob struct {
+	ns       *atrestfs.Namespace
+	scopeKey []byte
+	src, rel string
+	size     int64
+	progress func(Progress)
+	state    *Progress
+}
+
+// stageSealed writes j.src into a staged container for j.rel, verifies it
+// against the source and commits it. Until commit the name is not resolvable,
+// so a failure or a crash never publishes a partial container.
+func stageSealed(ctx context.Context, j sealJob) error {
+	tmp, _, commit, abort, err := j.ns.StageFile(j.rel)
+	if err != nil {
+		return err
+	}
+	defer abort()
+	if err := writeContainer(ctx, j.src, tmp, j.scopeKey, j.size, j.progress, j.state); err != nil {
+		return err
+	}
+	if err := verifyEqual(j.src, tmp, j.scopeKey); err != nil {
+		return err
+	}
+	return commit()
 }
 
 // removeUnchanged removes the plaintext source only when it still matches the

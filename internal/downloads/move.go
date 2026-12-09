@@ -91,7 +91,7 @@ func (w *Worker) runCompletionMove(d Download, name string, relPaths []string, w
 	renamed := false
 	// AI auto-rename (Plex-style) when configured. Whole-torrent rows skip it:
 	// the rename chain targets ONE media file, not a tree of N files.
-	if w.aiClient != nil && dst != "" && !whole {
+	if w.aiClient != nil && dst != "" && !whole && w.renameAllowed(dst) {
 		if nd := w.aiRenameCompleted(d, dst); nd != "" {
 			d.FilePath = nd
 			renamed = true
@@ -205,7 +205,10 @@ func (w *Worker) attemptCompletionMove(d Download, name string, relPaths []strin
 // at the expected bulk path — e.g. a legacy download that landed in the cache
 // before this change. dst is the file (or torrent dir) path on ok.
 func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, whole bool) (string, bool) {
-	if w.completionBaseDir(d) == "" {
+	base := w.completionBaseDir(d)
+	if base == "" || !w.plaintextDestination(base) {
+		// An encrypted destination is never written in place (cache-then-move):
+		// probing it by plaintext name would find nothing anyway.
 		return "", false
 	}
 	// Probe each candidate destination dir (frozen → current → category-less) and
@@ -335,7 +338,17 @@ func (w *Worker) moveCompletedFile(d Download, relPath, torrentName string, job 
 	if destDir == "" {
 		return "", nil
 	}
-	dst, err := moveDownloadedFile(job.Context(), w.dataDir, destDir, relPath, job.AddBytesFunc())
+	sink, err := w.encryptedSink(destDir)
+	if err != nil {
+		return "", err
+	}
+	var dst string
+	if sink != nil {
+		dst = filepath.Join(destDir, filepath.Base(relPath))
+		err = sealEntry(job.Context(), sink, w.dataDir, relPath, dst, job.AddBytesFunc())
+	} else {
+		dst, err = moveDownloadedFile(job.Context(), w.dataDir, destDir, relPath, job.AddBytesFunc())
+	}
 	if err != nil {
 		return "", err
 	}
@@ -367,7 +380,12 @@ func (w *Worker) moveCompletedTorrentFiles(d Download, torrentName string, relPa
 	if destDir == "" {
 		return "", nil
 	}
-	if err := moveCompletedTree(job.Context(), w.dataDir, destDir, torrentName, relPaths, job.AddBytesFunc(), job.FileDone); err != nil {
+	sink, err := w.encryptedSink(destDir)
+	if err != nil {
+		return "", err
+	}
+	p := placement{sink: sink, dataDir: w.dataDir, destDir: destDir, torrentName: torrentName}
+	if err := p.tree(job.Context(), relPaths, job.AddBytesFunc(), job.FileDone); err != nil {
 		return "", err
 	}
 	if err := w.store.SetFilePath(w.writeCtx(), d.UserID, d.ID, destDir); err != nil {
@@ -384,19 +402,7 @@ func (w *Worker) moveCompletedTorrentFiles(d Download, torrentName string, relPa
 // folder). Idempotent: a file whose source is gone but whose destination exists
 // was moved by a previous (interrupted) attempt and is skipped.
 func moveCompletedTree(ctx context.Context, dataDir, destDir, torrentName string, relPaths []string, onBytes func(int64), onFileDone func()) error {
-	for _, rel := range relPaths {
-		if err := ctx.Err(); err != nil {
-			return err // canceled via Tracker.Cancel — stop between files
-		}
-		moved, err := moveTreeEntry(ctx, dataDir, destDir, torrentName, rel, onBytes)
-		if err != nil {
-			return err
-		}
-		if moved && onFileDone != nil {
-			onFileDone() // a relocated (or already-present) file counts toward X/Y
-		}
-	}
-	return nil
+	return placement{dataDir: dataDir, destDir: destDir, torrentName: torrentName}.tree(ctx, relPaths, onBytes, onFileDone)
 }
 
 // moveTreeEntry relocates one torrent-relative file into destDir. moved=true when

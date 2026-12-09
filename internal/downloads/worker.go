@@ -55,11 +55,14 @@ func (q QueueSettings) sched() SchedSettings {
 }
 
 // EncryptionResolver decides whether a destination directory belongs to an
-// encrypted mount and, if so, supplies the storage override that writes
-// ciphertext from the first piece. Implemented by the boot wiring; nil keeps
-// every download plaintext.
+// encrypted mount. EncryptedStorage supplies the direct-to-destination storage
+// override (ciphertext from the first piece); EncryptedSink supplies the
+// cache-then-move sealer used at completion. Both return nil,nil for a
+// plaintext destination. Implemented by the boot wiring; nil keeps every
+// download plaintext.
 type EncryptionResolver interface {
 	EncryptedStorage(baseDir string) (*streamer.EncryptedDownloadStorage, error)
+	EncryptedSink(destDir string) (EncryptedSink, error)
 }
 
 // WorkerConfig groups the dependencies and options for creating a Worker.
