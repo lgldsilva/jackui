@@ -133,6 +133,14 @@ func (w *Worker) reseedAfterCompletion(d Download, renamed bool) {
 		log.Printf("downloads: #%d %q complete; torrent still in use by another row — not dropped/reseeded", d.ID, d.Name)
 		return
 	}
+	if w.archivedMeanwhile(d.ID) {
+		// Archived while its move ran: the row is inactive, so it must not
+		// start seeding now — nor on the next boot, so the persisted auto-seed
+		// goes too (DropSeed). Unarchive re-activates it.
+		w.dropTorrentSeed(h)
+		log.Printf("downloads: #%d %q complete while archived — not reseeded", d.ID, d.Name)
+		return
+	}
 	if !w.streamer.MatchesSeedTrackerCached(h) && !w.streamer.IsSeedPinned(h) {
 		// Public/indexer swarms: stop seeding and release mmap/RSS.
 		w.dropTorrent(h)

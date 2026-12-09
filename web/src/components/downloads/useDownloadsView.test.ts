@@ -112,6 +112,35 @@ describe('useDownloadsView', () => {
     expect(result.current.tabCounts.paused).toBe(3)
   })
 
+  it('lists archived rows only under archived; every other tab and count leaves them out', () => {
+    const at = '2026-12-01T00:00:00Z'
+    const items = [
+      dl({ id: 1, infoHash: 'a', status: 'downloading' }),
+      dl({ id: 2, infoHash: 'b', status: 'downloading', archivedAt: at }),
+      dl({ id: 3, infoHash: 'c', status: 'completed', archivedAt: at }),
+      dl({ id: 4, infoHash: 'c', status: 'completed', archivedAt: at, fileIndex: 1 }),
+      dl({ id: 5, infoHash: 'd', status: 'paused', archivedAt: null }),
+    ]
+    const { result } = renderHook(() => useDownloadsView({ ...defaultParams, items, activeTab: 'archived' }))
+    const v = result.current
+    expect(v.tabDownloads.archived.map(d => d.id).sort()).toEqual([2, 3, 4])
+    expect(v.tabDownloads.all.map(d => d.id).sort()).toEqual([1, 5])
+    expect(v.tabDownloads.downloading.map(d => d.id)).toEqual([1])
+    expect(v.tabDownloads.completed).toEqual([])
+    expect(v.tabCounts).toMatchObject({ all: 2, downloading: 1, paused: 1, completed: 0, archived: 2 })
+    expect(v.tabTorrents.archived).toEqual([])
+    expect(v.stalledCount).toBe(1)
+    expect(v.hasCompletedForTab).toBe(false)
+  })
+
+  it('an archived row keeps its live torrent off the streaming cards', () => {
+    const items = [dl({ id: 1, infoHash: 'a', status: 'completed', archivedAt: '2026-12-01T00:00:00Z' })]
+    const torrents = [torrent({ infoHash: 'a', status: 'seeding' })]
+    const { result } = renderHook(() => useDownloadsView({ ...defaultParams, items, torrents }))
+    expect(result.current.tabTorrents.all).toEqual([])
+    expect(result.current.tabCounts.all).toBe(0)
+  })
+
   it('stalledCount considera downRate === 0 e bytesDownloaded < fileSize', () => {
     const items = [
       dl({ id: 1, status: 'downloading', downRate: 0, bytesDownloaded: 100, fileSize: 1000 }),

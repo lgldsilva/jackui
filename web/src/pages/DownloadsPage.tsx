@@ -27,6 +27,7 @@ import { useDownloadDragDrop } from '../components/downloads/useDownloadDragDrop
 import { usePlayRouting } from '../components/downloads/usePlayRouting'
 import { useDownloadsView } from '../components/downloads/useDownloadsView'
 import { useDownloadActions } from '../components/downloads/useDownloadActions'
+import { useArchiveActions } from '../components/downloads/useArchiveActions'
 import { useDownloadsPoll } from '../components/downloads/useDownloadsPoll'
 import { DownloadsLoadErrorBanner } from '../components/downloads/DownloadsLoadErrorBanner'
 import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
@@ -276,6 +277,9 @@ function DownloadsPageContent() {
     limitDownKB, limitUpKB, setLimitsSaving, setLimitsMsg,
     completedDownloads, downloadsByStatus, queuedDownloads,
   })
+  const { archiveMany, onBatchArchive } = useArchiveActions({
+    items, selected, setSelected, setBulkBusy, reloadDownloadsRef, loadTorrents,
+  })
 
   // ─── Render ───────────────────────────────────────────────────────────────
 
@@ -401,6 +405,7 @@ function DownloadsPageContent() {
           onStopSeedMany={onStopSeedMany}
           onRetryMany={onRetryMany}
           drive={drive}
+          onArchiveMany={isGuest ? undefined : archiveMany}
           onSetPriority={onSetPriority}
           limitDownKB={limitDownKB}
           limitUpKB={limitUpKB}
@@ -491,6 +496,8 @@ function DownloadsPageContent() {
           onPromoteSelected={onPromoteSelected}
           onBatchDelete={onBatchDelete}
           onToggleSelectAll={handleToggleSelectAll}
+          archivedView={activeTab === 'archived'}
+          onBatchArchive={onBatchArchive}
         />
       )}
     </section>

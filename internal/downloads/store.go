@@ -147,7 +147,16 @@ type Download struct {
 	// tree (CreateSeedingFromFile, e.g. a Drive publication): it is pinned and
 	// re-seeded at boot like a seed-tracker torrent, whatever its trackers.
 	KeepSeeding bool `json:"keepSeeding,omitempty"`
+	// ArchivedAt is set while the user keeps the row archived: every torrent
+	// activity stops (no download, no seed) but the row and its files stay, to
+	// resume exactly where it was on unarchive. Status is never touched; the
+	// worker, scheduler and boot seeding simply treat an archived row as
+	// inactive (see store_archive.go).
+	ArchivedAt *time.Time `json:"archivedAt"`
 }
+
+// Archived reports whether the row is archived (inactive until unarchived).
+func (d Download) Archived() bool { return d.ArchivedAt != nil }
 
 // IsWholeTorrent reports whether this row downloads the entire torrent as one
 // item (FileIndexWholeTorrent sentinel) rather than a single file.
@@ -301,7 +310,7 @@ const dlSelect = `SELECT id, user_id, info_hash, file_index, file_path, file_siz
 	COALESCE(active_magnet, ''), COALESCE(source, ''),
 	COALESCE(dest_base, ''), COALESCE(dest_subdir, ''),
 	COALESCE(completion_dest, ''), COALESCE(linked, 0),
-	seed_stopped_at, keep_seeding FROM downloads `
+	seed_stopped_at, keep_seeding, archived_at FROM downloads `
 
 // HashSetForUser returns all info_hashes the user has in the downloads table
 // as a set. Used by the search handler to enrich SearchResult with isDownloaded

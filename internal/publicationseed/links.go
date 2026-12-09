@@ -26,7 +26,14 @@ type live struct {
 }
 
 func (l live) wanted(st linkState) bool {
-	return st.Requested && st.row != nil && st.row.SeedStoppedAt == nil
+	return st.Requested && st.row != nil && st.row.SeedStoppedAt == nil && !st.dormant()
+}
+
+// dormant: the owner archived the publication (or its seed row). The seed is
+// stopped but nothing is forgotten or removed: the row, the link and the
+// request stay, so unarchiving resumes it.
+func (st linkState) dormant() bool {
+	return st.Archived || (st.row != nil && st.row.Archived())
 }
 
 // reconcileLinks undoes the links whose request was withdrawn (stop the seed,
@@ -45,6 +52,8 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link) {
 				continue // the row survived: keep the link and retry next tick
 			}
 			r.unlink(ctx, st.Link)
+		case st.dormant() && st.row != nil:
+			r.park(ctx, st, lv)
 		case !lv.wanted(st):
 			r.forget(ctx, st, lv)
 		default:
@@ -69,6 +78,8 @@ func (r *Reconciler) loadLinks(ctx context.Context, links []Link) ([]linkState, 
 		if lv.wanted(*st) {
 			lv.rows[st.DownloadID] = true
 			lv.hashes[st.hash] = true
+		} else if st.Requested && st.dormant() {
+			lv.rows[st.DownloadID] = true // parked: never removed, never swept
 		}
 		states = append(states, *st)
 	}
@@ -96,6 +107,7 @@ func (r *Reconciler) loadLink(ctx context.Context, l Link) (*linkState, error) {
 // copy: a missing copy is reported, a torrent not active on the relocated
 // storage (dropped, restarted while the mount was down) is re-activated.
 func (r *Reconciler) keepHealthy(ctx context.Context, st linkState) {
+	r.unpark(st.hash)
 	r.Seeder.PinSeed(st.hash)
 	if !st.row.KeepSeeding {
 		return
@@ -191,4 +203,28 @@ func (r *Reconciler) unlink(ctx context.Context, l Link) {
 	if err := r.Intents.Unlink(ctx, l.IntentID, l.DownloadID); err != nil {
 		slog.Error("publicationseed: unlink the seed", "intent", l.IntentID, "err", err)
 	}
+}
+
+// park stops the seed of an archived link once per process (the boot seeding
+// already skips the archived row): unpinned, and dropped unless another live
+// link or row still seeds the torrent. The row, the link and the request are
+// kept — archive never removes anything.
+func (r *Reconciler) park(ctx context.Context, st linkState, lv live) {
+	if lv.hashes[st.hash] {
+		return // another live link seeds this torrent
+	}
+	r.mu.Lock()
+	done := r.parked[st.hash]
+	r.parked[st.hash] = true
+	r.mu.Unlock()
+	if !done {
+		r.stopSeed(ctx, st.row, st.hash)
+	}
+}
+
+// unpark forgets a parked torrent once its link is live again.
+func (r *Reconciler) unpark(hash metainfo.Hash) {
+	r.mu.Lock()
+	delete(r.parked, hash)
+	r.mu.Unlock()
 }

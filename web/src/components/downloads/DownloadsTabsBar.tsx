@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import {
-  Pause, Users, Zap, Plus, Wifi, ListFilter, CheckSquare, AlertCircle,
+  Pause, Users, Zap, Plus, Wifi, ListFilter, CheckSquare, AlertCircle, Archive,
 } from 'lucide-react'
 import { downloadUsers, DownloadUserEntry } from '../../api/client'
 import type { QuerySetter } from '../../lib/useQueryState'
@@ -35,6 +35,7 @@ export function DownloadsTabsBar(props: {
           { key: 'paused'      as Tab, label: t('downloads.page.tabPaused'),      icon: <Pause className="w-3.5 h-3.5" /> },
           { key: 'completed'   as Tab, label: t('downloads.page.tabCompleted'),   icon: <CheckSquare className="w-3.5 h-3.5" /> },
           { key: 'failed'      as Tab, label: t('downloads.page.tabFailed'),      icon: <AlertCircle className="w-3.5 h-3.5" /> },
+          { key: 'archived'    as Tab, label: t('archive.tab'),                   icon: <Archive className="w-3.5 h-3.5" /> },
           { key: 'network'     as Tab, label: t('downloads.page.tabNetwork'),     icon: <Wifi className="w-3.5 h-3.5" /> },
         ]).map(tab => (
           <button

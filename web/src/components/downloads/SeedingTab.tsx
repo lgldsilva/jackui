@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Loader2, Pause, Clock, ArrowUpCircle, HardDrive } from 'lucide-react'
+import { Loader2, Pause, Clock, ArrowUpCircle, HardDrive, Archive } from 'lucide-react'
 import type { TorrentInfo, DownloadEntry, DownloadPriority, StreamPriority } from '../../api/client'
 import { groupByHash, groupCompleted, type CompletedGroup } from '../../lib/downloadGroups'
 import { type CompletedFilterKey } from './CompletedFilterChips'
@@ -9,6 +9,7 @@ import { EmptyState } from '../EmptyState'
 import { TorrentCard } from './TorrentCard'
 import { DownloadCard } from './DownloadCard'
 import { DownloadGroupCard, CompletedGroupActions, ActiveGroupActions } from './DownloadGroupCard'
+import { ArchivedGroupActions } from './ArchiveActions'
 
 // SeedingTab — seeding/complete torrents + completed downloads.
 // Sub-divided by lifecycle: Baixando agora / Na fila / Semeando / No disco / Pausados.
@@ -17,6 +18,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   onPause, onResume, onDelete, onPromote, onStopSeed, onSetPriority,
   onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany,
   selected, onToggleSelected, onPlay, onInspect, openLocalFor, loading, extraItems = 0,
+  onArchiveMany, archivedView = false,
 }: {
   /** Torrents rendered as standalone TorrentCards in this tab. */
   readonly torrents: TorrentInfo[]
@@ -55,6 +57,11 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   readonly loading?: boolean
   /** Cards rendered next to this list (Drive publications); any means not empty. */
   readonly extraItems?: number
+  /** Archives (true) or unarchives (false) rows; undefined hides the buttons. */
+  readonly onArchiveMany?: (ds: DownloadEntry[], archived: boolean) => void
+  /** The "Archived" tab: every row is archived, grouped per torrent, offering
+      only unarchive / details / remove. */
+  readonly archivedView?: boolean
 }) {
   const { t } = useTranslation()
   const live = liveTorrents ?? torrents
@@ -92,6 +99,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
       onInspect={() => onInspect(d)}
       onSetPriority={(p) => onSetPriority(d.id, p)}
       onOpenLocal={openLocalFor(d)}
+      onArchive={onArchiveMany ? () => onArchiveMany([d], !archivedView) : undefined}
     />
   )
 
@@ -121,6 +129,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
     <CompletedGroupActions
       onPromote={() => onPromoteMany(g.files)}
       onStopSeed={() => onStopSeedMany(g.files)}
+      onArchive={onArchiveMany ? () => onArchiveMany(g.files, true) : undefined}
       onDelete={() => onDeleteMany(g.files)}
       busy={g.files.some(f => busyID === f.id)}
     />
@@ -138,10 +147,29 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
         onPause={() => g.files.forEach(f => onPause(f.id))}
         onResume={() => g.files.forEach(f => onResume(f.id))}
         onRetryFailed={hasFailed ? () => onRetryMany(g.files) : undefined}
+        onArchive={onArchiveMany ? () => onArchiveMany(g.files, true) : undefined}
         onDelete={() => onDeleteMany(g.files)}
         busy={g.files.some(f => busyID === f.id)}
       />
     ))
+  }
+
+  if (archivedView) {
+    const renderArchivedGroup = (g: CompletedGroup) => groupShell(g, (
+      <ArchivedGroupActions
+        onUnarchive={() => onArchiveMany?.(g.files, false)}
+        onDelete={() => onDeleteMany(g.files)}
+        busy={g.files.some(f => busyID === f.id)}
+      />
+    ))
+    return (
+      <div className="flex flex-col gap-4">
+        {torrentsLoaded && empty && (
+          <EmptyState icon={<Archive className="w-12 h-12" />} title={t('archive.emptyTitle')} description={t('archive.emptyDesc')} />
+        )}
+        {groupByHash(downloads, live).map(renderArchivedGroup)}
+      </div>
+    )
   }
 
   // Group downloads by lifecycle so the list is legible. Completed files are

@@ -6,8 +6,14 @@ const (
 	qIntentByID          = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1`
 	qIntentByIDForShare  = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1 FOR SHARE`
 	qIntentByIDForUpdate = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1 FOR UPDATE`
-	qIntentsByOwner      = `SELECT ` + intentColumns + ` FROM publication_intents
+	qIntentsByOwner      = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents
 	 WHERE owner_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`
+	qIntentByIDArchived = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents WHERE id = $1`
+	// archivedAtOfIntent reads the archive mark of the publication_intents row
+	// being selected (a qualified scalar subquery: no join, no ambiguous id).
+	archivedAtOfIntent = `(SELECT a.archived_at FROM publication_intent_archives a
+	 WHERE a.intent_id = publication_intents.id)`
+	qArchivedAt           = `SELECT archived_at FROM publication_intent_archives WHERE intent_id = $1`
 	qLatestObservedDigest = `SELECT ` + observedDigestColumns + ` FROM publication_observed_digests
 	 WHERE intent_id=$1 AND info_hash=$2 AND file_index=$3 AND file_offset=$4 AND file_length=$5
 	 ORDER BY attempt DESC LIMIT 1`
@@ -68,4 +74,23 @@ const (
 	// the seed and unlinks seed_download_id.
 	qStopSeed = `UPDATE publication_intents SET seed_requested=false, seed_error=''
 	 WHERE id=$1 AND owner_id=$2 RETURNING ` + intentColumns
+)
+
+// Archive queries (see archive.go). The mark lives in its own table so the
+// intent row (state, revision, lease, updated_at) is never written: an UPDATE
+// of a row that still records a lease would run the node fence (JKN01). The
+// owner's kept Drive seed row, when linked, is archived with it so the
+// primary's boot seeding leaves it alone too; the user's own downloads are
+// never touched (keep_seeding rows only).
+const (
+	qArchiveIntent = `WITH i AS (SELECT id, seed_download_id FROM publication_intents WHERE id = $1 AND owner_id = $2),
+	 a AS (INSERT INTO publication_intent_archives (intent_id) SELECT id FROM i ON CONFLICT (intent_id) DO NOTHING),
+	 d AS (UPDATE downloads SET archived_at = COALESCE(archived_at, now())
+	   WHERE id = (SELECT seed_download_id FROM i) AND user_id = $2 AND keep_seeding)
+	 SELECT id FROM i`
+	qUnarchiveIntent = `WITH i AS (SELECT id, seed_download_id FROM publication_intents WHERE id = $1 AND owner_id = $2),
+	 a AS (DELETE FROM publication_intent_archives WHERE intent_id IN (SELECT id FROM i)),
+	 d AS (UPDATE downloads SET archived_at = NULL
+	   WHERE id = (SELECT seed_download_id FROM i) AND user_id = $2 AND keep_seeding)
+	 SELECT id FROM i`
 )

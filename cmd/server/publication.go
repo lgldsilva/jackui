@@ -348,7 +348,7 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress,
-		Seeds: deps.publication.seeds, UserOf: publicationUser})
+		Seeds: deps.publication.seeds, Archive: deps.publication.intents, UserOf: publicationUser})
 }
 
 // publicationUser is the signed-in caller; a paired device (TV) never

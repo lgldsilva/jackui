@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import type { DownloadEntry, TorrentInfo, DownloadPriority } from '../../api/client'
 import { WHOLE_TORRENT_FILE_INDEX } from '../../api/client'
+import { isArchived } from '../../lib/archive'
 import { formatRate, formatDurationShort, formatBytesPair, formatBytes } from '../../lib/format'
 import { useAuth } from '../../auth/AuthContext'
 import { KindBadge } from './KindBadge'
@@ -15,6 +16,7 @@ import { PriorityBadge } from './PriorityBadge'
 import { ActionButton } from './ActionButton'
 import { PublishToDriveButton } from '../publication/PublishToDriveButton'
 import { DriveBadge } from '../publication/DrivePublicationCard'
+import { ArchiveButton } from './ArchiveActions'
 
 function downloadBorderClass(completed: boolean, failed: boolean, paused: boolean, moving = false): string {
   if (completed) return 'border-green-500/30 hover:border-green-500/50'
@@ -50,6 +52,24 @@ function computeETA(d: DownloadEntry, t: TFunction): string {
   return t('downloads.page.etaRemaining', { time: formatDurationShort(remainingSec) })
 }
 
+// PublishOrArchive: "Publish to Drive" (live rows only) and the archive /
+// unarchive action (when wired). Kept apart to hold DownloadCard's complexity.
+function PublishOrArchive({ d, busy, liveFileCount, archived, onArchive }: {
+  readonly d: DownloadEntry
+  readonly busy: boolean
+  readonly liveFileCount: number
+  readonly archived: boolean
+  readonly onArchive?: () => void
+}) {
+  const { isGuest } = useAuth()
+  return (
+    <>
+      {!archived && <PublishToDriveButton d={d} busy={busy} liveFileCount={liveFileCount} />}
+      {onArchive && !isGuest && <ArchiveButton archived={archived} onClick={onArchive} disabled={busy} />}
+    </>
+  )
+}
+
 type DownloadCardProps = {
   readonly d: DownloadEntry
   readonly live?: TorrentInfo
@@ -70,10 +90,12 @@ type DownloadCardProps = {
   readonly onSetPriority?: (priority: DownloadPriority) => void
   /** Opens the file in the local browser; undefined when it isn't under a mount. */
   readonly onOpenLocal?: () => void
+  /** Archives the row (or unarchives it when archived); undefined hides the button. */
+  readonly onArchive?: () => void
 }
 
 // DownloadCard — Premium redesigned background download card.
-export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected, multiFile, onToggleSelected, onPause, onResume, onDelete, onPromote, onStopSeed, onPlay, onInspect, onSetPriority, onOpenLocal }: DownloadCardProps) {
+export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected, multiFile, onToggleSelected, onPause, onResume, onDelete, onPromote, onStopSeed, onPlay, onInspect, onSetPriority, onOpenLocal, onArchive }: DownloadCardProps) {
   const { isGuest } = useAuth()
   const { t } = useTranslation()
   // WHOLE torrent item (sentinel): ONE card with aggregate progress.
@@ -91,6 +113,8 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
   const isFailed = d.status === 'failed'
   const isPaused = d.status === 'paused'
   const isMoving = d.status === 'moving'
+  // An archived row runs nothing: only unarchive, details and remove apply.
+  const archived = isArchived(d)
   const isActive = d.status === 'downloading' || d.status === 'queued'
   const isStalled = d.status === 'downloading' && (d.downRate ?? 0) === 0 && d.bytesDownloaded < d.fileSize
 
@@ -233,7 +257,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
 
       {/* Action bar */}
       <div className="flex items-center gap-2 pt-1 flex-wrap">
-        {onPlay && !isFailed && d.bytesDownloaded > 0 && (
+        {onPlay && !archived && !isFailed && d.bytesDownloaded > 0 && (
           <ActionButton
             onClick={onPlay}
             disabled={busy}
@@ -242,13 +266,13 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
             label={t('downloads.page.play')}
           />
         )}
-        {!isGuest && isActive && (
+        {!isGuest && !archived && isActive && (
           <ActionButton onClick={onPause} disabled={busy} variant="neutral" icon={<Pause className="w-3.5 h-3.5" />} label={t('downloads.page.pause')} title={t('downloads.page.pauseDownloadTitle')} />
         )}
-        {!isGuest && (isPaused || isFailed) && (
+        {!isGuest && !archived && (isPaused || isFailed) && (
           <ActionButton onClick={onResume} disabled={busy} variant="info" icon={<Play className="w-3.5 h-3.5" />} label={isFailed ? t('downloads.page.retry') : t('downloads.page.resumeAction')} />
         )}
-        {!isGuest && isActive && onSetPriority && (
+        {!isGuest && !archived && isActive && onSetPriority && (
           <label className="flex items-center gap-1.5 text-xs text-text-secondary">
             <span className="text-text-muted">{t('downloads.page.priority')}</span>
             <select
@@ -263,7 +287,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
             </select>
           </label>
         )}
-        {!isGuest && isCompleted && onPromote && !d.keepSeeding && (
+        {!isGuest && !archived && isCompleted && onPromote && !d.keepSeeding && (
           <ActionButton
             onClick={onPromote}
             disabled={busy}
@@ -272,7 +296,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
             label={t('downloads.page.promote')}
           />
         )}
-        {!isGuest && isCompleted && onStopSeed && (
+        {!isGuest && !archived && isCompleted && onStopSeed && (
           <ActionButton
             onClick={onStopSeed}
             disabled={busy}
@@ -281,7 +305,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
             label={t('downloads.page.stopSeed')}
           />
         )}
-        <PublishToDriveButton d={d} busy={busy} liveFileCount={wholeFileCount} />
+        <PublishOrArchive d={d} busy={busy} liveFileCount={wholeFileCount} archived={archived} onArchive={onArchive} />
         {isCompleted && onOpenLocal && (
           <ActionButton
             onClick={onOpenLocal}

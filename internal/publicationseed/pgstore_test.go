@@ -229,3 +229,35 @@ func TestPGIntentsSeedRoots(t *testing.T) {
 		t.Fatalf("roots = %v, %v", got, err)
 	}
 }
+
+// An archived publication starts no seed (Pending skips it) and its link
+// reports Archived so the reconciler parks it.
+func TestPGIntentsArchived(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	s, err := NewPGIntents(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	insertDestination(t, db, "lib", "/mnt/gdrive/jackui", true)
+	insertIntent(t, db, "arch", "swarm/"+testHash+"/2", "remote_verified", "lib", true)
+	if _, err := db.Exec(`INSERT INTO publication_intent_archives (intent_id) VALUES ('arch')`); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := s.Pending(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("pending = %+v, %v; want the archived intent skipped", pending, err)
+	}
+	if _, err := db.Exec(`UPDATE publication_intents SET seed_download_id = 9 WHERE id = 'arch'`); err != nil {
+		t.Fatal(err)
+	}
+	links, err := s.Linked(ctx)
+	if err != nil || len(links) != 1 || !links[0].Archived || links[0].DownloadID != 9 {
+		t.Fatalf("links = %+v, %v", links, err)
+	}
+	if _, err := db.Exec(`DELETE FROM publication_intent_archives`); err != nil {
+		t.Fatal(err)
+	}
+	if links, _ = s.Linked(ctx); len(links) != 1 || links[0].Archived {
+		t.Fatalf("links after unarchive = %+v", links)
+	}
+}

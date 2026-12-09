@@ -23,6 +23,15 @@ var (
 	healthInflight sync.Map
 )
 
+// IsActive reports whether hash is loaded in the client right now (seeding,
+// downloading or streaming).
+func (s *Streamer) IsActive(hash metainfo.Hash) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.active[hash]
+	return ok
+}
+
 // activeEntry returns the active entry for a hash (or nil). Does not touch lastAccess.
 func (s *Streamer) activeEntry(hash metainfo.Hash) *entry {
 	s.mu.Lock()

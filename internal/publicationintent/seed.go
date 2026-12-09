@@ -33,7 +33,7 @@ func (s *Store) RequestSeed(ctx context.Context, owner int64, id string) (Intent
 	}
 	out, err := scanIntent(s.db.QueryRowContext(ctx, qRequestSeed, id, owner))
 	if !errors.Is(err, ErrNotFound) {
-		return out, NodeFenced(err)
+		return s.withArchive(ctx, out, NodeFenced(err))
 	}
 	return Intent{}, s.whyNotSeedable(ctx, owner, id)
 }
@@ -45,7 +45,7 @@ func (s *Store) StopSeed(ctx context.Context, owner int64, id string) (Intent, e
 		return Intent{}, ErrInvalid
 	}
 	out, err := scanIntent(s.db.QueryRowContext(ctx, qStopSeed, id, owner))
-	return out, NodeFenced(err)
+	return s.withArchive(ctx, out, NodeFenced(err))
 }
 
 // whyNotSeedable explains a RequestSeed that matched no row.

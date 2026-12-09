@@ -6,6 +6,8 @@ import { isCancellable, progressPercent } from '../../lib/driveDirect'
 import { seedAction, seedStatus, type SeedStatus } from '../../lib/drivePublications'
 import { formatBytes } from '../../lib/format'
 import { ActionButton } from '../downloads/ActionButton'
+import { ArchiveButton } from '../downloads/ArchiveActions'
+import { isArchived } from '../../lib/archive'
 import type { SeedToggle } from './usePublicationActions'
 
 const pill = 'inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md border font-medium'
@@ -81,12 +83,15 @@ type CardProps = {
   readonly busy: boolean
   readonly onCancel: (id: string) => void
   readonly onSeed: (id: string, action: SeedToggle) => void
+  /** archived=true archives, false unarchives; undefined hides the button. */
+  readonly onArchive?: (id: string, archived: boolean) => void
 }
 
-function CardActions({ p, name, seedable, busy, onCancel, onSeed }: CardProps) {
+function CardActions({ p, name, seedable, busy, onCancel, onSeed, onArchive }: CardProps) {
   const { t } = useTranslation()
   const seed = seedAction(p, seedable)
-  if (!isCancellable(p.state) && !seed) return null
+  const archived = isArchived(p)
+  if (!isCancellable(p.state) && !seed && !onArchive) return null
   return (
     <div className="flex items-center gap-2 pt-1 flex-wrap">
       {seed === 'start' && (
@@ -102,6 +107,7 @@ function CardActions({ p, name, seedable, busy, onCancel, onSeed }: CardProps) {
           icon={busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
           label={t('publication.cancel')} title={t('publication.cancelAria', { name })} />
       )}
+      {onArchive && <ArchiveButton archived={archived} onClick={() => onArchive(p.id, !archived)} disabled={busy} />}
     </div>
   )
 }

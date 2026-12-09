@@ -36,13 +36,13 @@ func (s *Store) CreateSeedingFromFile(ctx context.Context, d Download) (*Downloa
 	return s.GetByKey(ctx, d.UserID, hash, d.FileIndex)
 }
 
-// OtherCompletedRow reports whether a completed row other than exceptID (any
-// owner) holds infoHash: the Drive seed reconciler must not stop (nor forget
+// OtherCompletedRow reports whether a completed, non-archived row other than
+// exceptID (any owner) holds infoHash (an archived row does not seed): the Drive seed reconciler must not stop (nor forget
 // the persisted auto-seed of) a torrent another download still seeds.
 func (s *Store) OtherCompletedRow(ctx context.Context, infoHash string, exceptID int) (bool, error) {
 	var found bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
-		WHERE info_hash = ? AND id <> ? AND status = ?)`,
+		WHERE info_hash = ? AND id <> ? AND status = ? AND archived_at IS NULL)`,
 		strings.ToLower(infoHash), exceptID, StatusCompleted).Scan(&found)
 	return found, err
 }

@@ -2,9 +2,10 @@
 import type { Publication, PublicationDestination } from '../api/publication'
 import type { Tab } from '../components/downloads/tabs'
 import { destinationKey, publicationTone, type DestinationRef } from './publication'
+import { isArchived } from './archive'
 
-type PubState = Pick<Publication, 'state'>
-type SeedFields = Pick<Publication, 'seedRequested' | 'seeding' | 'seedError'>
+type PubState = Pick<Publication, 'state'> & { readonly archivedAt?: string | null }
+type SeedFields = Pick<Publication, 'seedRequested' | 'seeding' | 'seedError'> & { readonly archivedAt?: string | null }
 
 // Which Downloads tab a publication belongs to, besides "all". Every state that
 // is neither verified nor failed (staged, publishing, remote_created, ...) is
@@ -17,20 +18,25 @@ function tabOf(p: PubState): Tab {
 }
 
 // publicationsForTab filters the publications shown under a Downloads tab:
+// archived → only the archived ones; every other tab leaves those out, then
 // all → every one; downloading/completed/failed → by state; paused and
 // network → none (a publication is never paused, the network tab has no list).
 export function publicationsForTab<T extends PubState>(list: readonly T[], tab: Tab): T[] {
-  if (tab === 'all') return [...list]
+  if (tab === 'archived') return list.filter(isArchived)
   if (tab === 'paused' || tab === 'network') return []
-  return list.filter(p => tabOf(p) === tab)
+  const live = list.filter(p => !isArchived(p))
+  if (tab === 'all') return live
+  return live.filter(p => tabOf(p) === tab)
 }
 
 export type SeedStatus = 'seeding' | 'waiting' | 'stopping' | 'off'
 
-// seedStatus maps the seed flags to what the card says. A stop is applied by
-// the primary's reconciler on its next tick: until then the seed still runs
-// but is no longer requested.
+// seedStatus maps the seed flags to what the card says. An archived
+// publication's seed is parked: nothing to show until unarchived. A stop is
+// applied by the primary's reconciler on its next tick: until then the seed
+// still runs but is no longer requested.
 export function seedStatus(p: SeedFields): SeedStatus {
+  if (isArchived(p)) return 'off'
   if (p.seeding) return p.seedRequested ? 'seeding' : 'stopping'
   if (p.seedRequested) return 'waiting'
   return 'off'
@@ -39,12 +45,13 @@ export function seedStatus(p: SeedFields): SeedStatus {
 export type SeedAction = 'start' | 'stop' | null
 
 // seedAction is the seed button a card offers: only a swarm publication to a
-// seedable destination may seed from Drive; a failed one can only stop.
-export function seedAction(p: Pick<Publication, 'state' | 'sourceMode' | 'seedRequested' | 'seeding'>, seedable: boolean): SeedAction {
+// seedable destination may seed from Drive; a failed or archived one can only
+// stop.
+export function seedAction(p: Pick<Publication, 'state' | 'sourceMode' | 'seedRequested' | 'seeding' | 'archivedAt'>, seedable: boolean): SeedAction {
   if (p.sourceMode !== 'swarm') return null
   if (p.seedRequested) return 'stop'
   if (p.seeding) return null // stopping: nothing to do until it is applied
-  if (!seedable || publicationTone(p.state) === 'error') return null
+  if (!seedable || publicationTone(p.state) === 'error' || isArchived(p)) return null
   return 'start'
 }
 
@@ -52,7 +59,7 @@ export function seedAction(p: Pick<Publication, 'state' | 'sourceMode' | 'seedRe
 // upload in flight, or a seed start/stop the node has not applied yet. A seed
 // stuck on an error (permanent or backed off) is left to the idle rate.
 export function needsPolling(list: readonly (PubState & SeedFields)[]): boolean {
-  return list.some(p => publicationTone(p.state) === 'pending' || seedPending(p))
+  return list.some(p => !isArchived(p) && (publicationTone(p.state) === 'pending' || seedPending(p)))
 }
 
 function seedPending(p: SeedFields): boolean {

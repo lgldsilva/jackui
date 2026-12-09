@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import axios from 'axios'
 import { useTranslation } from 'react-i18next'
-import { cancelPublication, requestPublicationSeed, stopPublicationSeed } from '../../api/publication'
+import {
+  archivePublication, cancelPublication, requestPublicationSeed, stopPublicationSeed, unarchivePublication,
+} from '../../api/publication'
 import { seedErrorMessage } from '../../lib/drivePublications'
 import { errMessage } from '../../lib/errMessage'
 
 export type SeedToggle = 'start' | 'stop'
 
 // usePublicationActions wires the card buttons (cancel, seed from Drive, stop
-// seeding) to the API: one action at a time per card, the error of the last
+// seeding, archive/unarchive) to the API: one action at a time per card, the error of the last
 // failed one, and a reload of the list after every attempt.
 export function usePublicationActions(reload: () => unknown) {
   const { t } = useTranslation()
@@ -34,5 +36,10 @@ export function usePublicationActions(reload: () => unknown) {
     })
   }
 
-  return { busyId, error, cancel, toggleSeed }
+  // archived=true archives (parks a Drive seed), false unarchives (resumes it).
+  const toggleArchive = (id: string, archived: boolean) =>
+    run(id, archived ? archivePublication(id) : unarchivePublication(id),
+      e => t(archived ? 'archive.publicationArchiveFailed' : 'archive.publicationUnarchiveFailed', { reason: errMessage(e) }))
+
+  return { busyId, error, cancel, toggleSeed, toggleArchive }
 }

@@ -39,6 +39,9 @@ export type DownloadEntry = {
   priority?: 'high' | 'normal' | 'low'
   stalls?: number          // times demoted for no-seed
   queuePosition?: number   // 1-based rank among queued rows (0 = not queued)
+  // Set while archived: no download/seed runs for it, files and status are
+  // kept, and it is listed only under the "Archived" tab until unarchived.
+  archivedAt?: string | null
 }
 
 export type DownloadPriority = 'high' | 'normal' | 'low'
@@ -509,3 +512,29 @@ export const dedupLink = async (params: DedupLinkParams): Promise<DedupLinkResul
   const { data } = await api.post<DedupLinkResult>('/downloads/link', params)
   return data
 }
+
+// ─── Archive ───────────────────────────────────────────────────────────────
+// Archive = stop the download/seed and keep the item (files, status) to resume
+// later; unarchive = resume it. Owner-scoped (admins may act on any row).
+
+export const downloadArchive = async (id: number): Promise<DownloadEntry> => {
+  const { data } = await api.put<DownloadEntry>(`/downloads/${id}/archive`)
+  return data
+}
+
+export const downloadUnarchive = async (id: number): Promise<DownloadEntry> => {
+  const { data } = await api.delete<DownloadEntry>(`/downloads/${id}/archive`)
+  return data
+}
+
+export type ArchiveBatchResult = { affected: number; total: number; failed?: number[] }
+
+export const downloadBatchArchive = async (ids: number[], archived: boolean): Promise<ArchiveBatchResult> =>
+  runChunked(ids, BATCH_CAPS.archive, async chunk => {
+    const { data } = await api.post<ArchiveBatchResult>('/downloads/batch/archive', { ids: chunk, archived })
+    return data
+  }, (a, b) => ({
+    affected: a.affected + b.affected,
+    total: a.total + b.total,
+    failed: [...(a.failed ?? []), ...(b.failed ?? [])],
+  }), { affected: 0, total: 0, failed: [] })

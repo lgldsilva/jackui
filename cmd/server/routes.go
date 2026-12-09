@@ -628,6 +628,15 @@ func downloadRemoverDep(deps *appDeps) handlers.DownloadRemover {
 	return deps.downloadsWkr
 }
 
+// downloadArchiverDep is downloadRemoverDep for the archive handlers (same
+// typed-nil trap).
+func downloadArchiverDep(deps *appDeps) handlers.DownloadArchiver {
+	if downloadRemoverDep(deps) == nil {
+		return nil
+	}
+	return deps.downloadsWkr
+}
+
 // subtitlesAutoDep returns the auto-subtitle fetcher as the handlers'
 // SubtitleAutoFetcher, or a true-nil interface when the auto pipeline is
 // unavailable (same typed-nil-trap reasoning as downloadRemoverDep; the
@@ -671,6 +680,9 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.PATCH("/downloads/batch/resume", handlers.DownloadsBatchResume(deps.downloadsStore))
 	api.POST("/downloads/batch/delete", handlers.DownloadsBatchDelete(deps.downloadsStore, downloadRemoverDep(deps)))
 	api.POST("/downloads/batch/stop-seed", handlers.DownloadsBatchStopSeed(deps.downloadsStore, deps.streamSrv, downloadRemoverDep(deps)))
+	api.POST("/downloads/batch/archive", handlers.DownloadsBatchArchive(deps.downloadsStore, downloadArchiverDep(deps)))
+	api.PUT("/downloads/:id/archive", handlers.DownloadsArchive(deps.downloadsStore, downloadArchiverDep(deps), true))
+	api.DELETE("/downloads/:id/archive", handlers.DownloadsArchive(deps.downloadsStore, downloadArchiverDep(deps), false))
 	promoteDeps := handlers.PromoteDeps{
 		Store:      deps.downloadsStore,
 		Streamer:   deps.streamSrv,

@@ -134,6 +134,10 @@ type Intent struct {
 	SeedRequested  bool
 	SeedDownloadID *int64
 	SeedError      string
+	// ArchivedAt is set while the owner keeps the publication archived
+	// (publication_intent_archives, see archive.go). Hydrated by ForOwner,
+	// Archive and Unarchive only; nil elsewhere.
+	ArchivedAt *time.Time
 }
 
 type RemoteObject struct {

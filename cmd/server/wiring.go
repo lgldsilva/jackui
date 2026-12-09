@@ -201,7 +201,7 @@ func initStreamer(deps *appDeps) {
 		s.SetSeeds(seeds)
 		deps.addCleanup(func() { _ = seeds.Close() })
 		log.Printf("Seeds store: PostgreSQL")
-		go resumeSeeding(s, seeds)
+		go resumeSeeding(s, seeds, archivedOnlyFromDB(deps.db))
 	} else {
 		log.Printf("Warning: seeds store init failed: %v", serr)
 	}
@@ -254,8 +254,9 @@ func (a jackettMagnetSearcher) SearchByName(name string) ([]streamer.MagnetMatch
 
 // resumeSeeding re-adds every persisted seed-tracker torrent on boot so seeding
 // resumes without the user re-opening anything. Bounded concurrency keeps the
-// metadata/hash-check storm in check; failures are logged and skipped.
-func resumeSeeding(s *streamer.Streamer, seeds *streamer.SeedsStore) {
+// metadata/hash-check storm in check; failures are logged and skipped. Seeds
+// of items whose rows are all archived stay down (skipArchivedSeeds).
+func resumeSeeding(s *streamer.Streamer, seeds *streamer.SeedsStore, archivedOnly archivedOnlyLister) {
 	entries, err := seeds.List(context.Background())
 	if err != nil {
 		log.Printf("Warning: resume seeding list failed: %v", err)
@@ -270,6 +271,7 @@ func resumeSeeding(s *streamer.Streamer, seeds *streamer.SeedsStore) {
 	for i := 0; i < 100 && !s.HasFilePathResolver(); i++ {
 		time.Sleep(150 * time.Millisecond)
 	}
+	entries = skipArchivedSeeds(context.Background(), entries, archivedOnly)
 	log.Printf("Seeds: resuming %d torrent(s) for seeding", len(entries))
 	sem := make(chan struct{}, 3)
 	var wg sync.WaitGroup

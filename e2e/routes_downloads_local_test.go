@@ -33,6 +33,8 @@ func TestDownloadsRoutes(t *testing.T) {
 		// lookup: an unknown id surfaces as 404 "download not found".
 		{method: "POST", path: "/api/downloads/" + bogusID + "/promote", body: `{}`, want: 404},
 		{method: "POST", path: "/api/downloads/" + bogusID + "/stop-seed", want: 404},
+		{method: "PUT", path: "/api/downloads/" + bogusID + "/archive", want: 404},
+		{method: "DELETE", path: "/api/downloads/" + bogusID + "/archive", want: 404},
 
 		{method: "GET", path: "/api/downloads/settings", want: 200},
 		{method: "PATCH", path: "/api/downloads/pause-all", want: 200},
@@ -42,6 +44,7 @@ func TestDownloadsRoutes(t *testing.T) {
 		{method: "POST", path: "/api/downloads/batch/delete", body: `{"ids":[]}`, want: 200},
 		// Unlike batch/delete, an empty stop-seed list is rejected.
 		{method: "POST", path: "/api/downloads/batch/stop-seed", body: `{"ids":[]}`, want: 400},
+		{method: "POST", path: "/api/downloads/batch/archive", body: `{"ids":[]}`, want: 400},
 
 		// JACKUI_SHARED_DIR is set on the reference stack (409 only without
 		// it): empty batches are rejected, browse lists the empty shared root.

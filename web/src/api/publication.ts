@@ -30,6 +30,9 @@ export type Publication = {
   seedRequested?: boolean
   seeding?: boolean
   seedError?: string
+  // Set while archived: listed only under the "Archived" tab, and its Drive
+  // seed (if any) is parked until unarchived (seedRequested is kept).
+  archivedAt?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -88,5 +91,17 @@ export const requestPublicationSeed = async (id: string): Promise<Publication> =
 // stopPublicationSeed stops seeding a publication from Drive.
 export const stopPublicationSeed = async (id: string): Promise<Publication> => {
   const { data } = await api.delete<Publication>(`/publication/intents/${encodeURIComponent(id)}/seed`)
+  return data
+}
+
+// archivePublication hides a publication under the "Archived" tab and parks
+// its Drive seed; unarchivePublication brings it back (404 when unknown).
+export const archivePublication = async (id: string): Promise<Publication> => {
+  const { data } = await api.put<Publication>(`/publication/intents/${encodeURIComponent(id)}/archive`)
+  return data
+}
+
+export const unarchivePublication = async (id: string): Promise<Publication> => {
+  const { data } = await api.delete<Publication>(`/publication/intents/${encodeURIComponent(id)}/archive`)
   return data
 }

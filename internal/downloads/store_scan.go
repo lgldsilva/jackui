@@ -30,7 +30,7 @@ func scanGeneric(r rowScanner) (*Download, error) {
 // allocation — used by scanSlice to populate the slice in-place
 // (eliminates 1 heap alloc + ~400 B copy per row on polls).
 func scanGenericInto(r rowScanner, d *Download) error {
-	var startedAt, completedAt, queuedSince, seedStoppedAt sql.NullTime
+	var startedAt, completedAt, queuedSince, seedStoppedAt, archivedAt sql.NullTime
 	var linkedInt int // SMALLINT 0/1 → bool (keeps the schema's int-flag convention)
 	err := r.Scan(
 		&d.ID, &d.UserID, &d.InfoHash, &d.FileIndex, &d.FilePath, &d.FileSize,
@@ -38,7 +38,7 @@ func scanGenericInto(r rowScanner, d *Download) error {
 		&startedAt, &completedAt, &d.Error, &d.CreatedAt,
 		&d.Priority, &d.Stalls, &queuedSince, &d.ActiveMagnet, &d.Source,
 		&d.DestBase, &d.DestSubdir, &d.CompletionDest, &linkedInt,
-		&seedStoppedAt, &d.KeepSeeding,
+		&seedStoppedAt, &d.KeepSeeding, &archivedAt,
 	)
 	if err != nil {
 		return err
@@ -59,6 +59,10 @@ func scanGenericInto(r rowScanner, d *Download) error {
 	if seedStoppedAt.Valid {
 		t := seedStoppedAt.Time
 		d.SeedStoppedAt = &t
+	}
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		d.ArchivedAt = &t
 	}
 	if d.FileSize > 0 {
 		d.Progress = float64(d.BytesDownloaded) / float64(d.FileSize)

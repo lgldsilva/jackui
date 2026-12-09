@@ -142,6 +142,24 @@ type Worker struct {
 	// blocks, which a real client only does under a busy verify queue.
 	verifyFile func(context.Context, metainfo.Hash, int) error
 
+	// activateSeed re-adds a completed row's torrent to seed it in place
+	// (streamer.EnsureActive). A seam so Unarchive is testable without a
+	// live swarm.
+	activateSeed func(ctx context.Context, magnet string) error
+
+	// hashLoaded reports whether a torrent is loaded (streamer.IsActive).
+	// A seam so the archive sweep is testable without a live client.
+	hashLoaded func(metainfo.Hash) bool
+	// liveRowCheck reports whether a row other than exceptID still needs a
+	// torrent (Store.OtherLiveRow). A seam so the sweep's per-torrent cost is
+	// countable in tests.
+	liveRowCheck func(ctx context.Context, infoHash string, exceptID int) (bool, error)
+	// archiveMu serializes Archive, Unarchive and the archive sweep (see
+	// worker_archive.go). Lock order: archiveMu before prioMu and mu.
+	archiveMu sync.Mutex
+	// arch is the archive bookkeeping (worker_archive_sweep.go).
+	arch archiveState
+
 	stop   chan struct{}
 	doneWG sync.WaitGroup
 	// life is the worker's own context, cancelled only by Stop(). Reads use it
@@ -264,6 +282,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		pendingWant:     make(map[int]*torrent.File),
 		retries:         make(map[int]int),
 		removed:         make(map[int]struct{}),
+		arch:            newArchiveState(),
 		stop:            make(chan struct{}),
 		ntfyBaseURL:     cfg.NtfyBaseURL,
 		ntfyTopic:       cfg.NtfyTopic,
@@ -280,10 +299,18 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		movingActive:    make(map[int]struct{}),
 		movingSince:     make(map[int]time.Time),
 	}
+	if cfg.Store != nil {
+		w.liveRowCheck = cfg.Store.OtherLiveRow
+	}
 	if cfg.Streamer != nil {
 		w.drop = cfg.Streamer.Drop
 		w.dropSeed = cfg.Streamer.DropSeed
 		w.verifyFile = cfg.Streamer.VerifyFile
+		w.hashLoaded = cfg.Streamer.IsActive
+		w.activateSeed = func(ctx context.Context, magnet string) error {
+			_, err := cfg.Streamer.EnsureActive(ctx, magnet)
+			return err
+		}
 	}
 	// Pre-register eviction protection + self-heal completed orphans (extracted
 	// to keep NewWorker's cognitive complexity low).
@@ -305,6 +332,8 @@ func registerExistingDownloads(cfg WorkerConfig) {
 		switch {
 		case d.Status == StatusFailed || d.Name == "":
 			continue
+		case d.Archived():
+			bootArchived(cfg, d)
 		case d.Status == StatusMoving:
 			rescueInterruptedMove(cfg, d)
 		case d.Status == StatusCompleted && cfg.DownloadDir != "":
@@ -339,7 +368,7 @@ func rescueOrphanCompletion(cfg WorkerConfig, d Download) {
 // are idempotent (already-moved files are skipped), so a partial move re-runs
 // safely without re-downloading. This is the "retoma no restart" guarantee.
 func rescueInterruptedMove(cfg WorkerConfig, d Download) {
-	cfg.Streamer.RegisterDownload(d.Name)
+	protectForMove(cfg, d)
 	if err := cfg.Store.SetStatus(context.Background(), d.UserID, d.ID, StatusDownloading); err != nil {
 		log.Printf("downloads: failed to rescue interrupted move #%d: %v", d.ID, err)
 		return
@@ -437,10 +466,10 @@ func (w *Worker) autoSeedCompletedWithContext(ctx context.Context) {
 
 // shouldAutoSeed reports whether a completed download row is a candidate for the
 // boot-time auto-seed pass. It filters out rows without info_hash, rows the user
-// explicitly stopped, and rows that neither keep seeding (KeepSeeding) nor have
+// explicitly stopped or archived, and rows that neither keep seeding (KeepSeeding) nor have
 // a configured seed-tracker.
 func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
-	if d.Status != StatusCompleted || d.InfoHash == "" || d.SeedStoppedAt != nil {
+	if d.Status != StatusCompleted || d.InfoHash == "" || d.SeedStoppedAt != nil || d.Archived() {
 		return false
 	}
 	var h metainfo.Hash
@@ -450,10 +479,11 @@ func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 	return d.KeepSeeding || matches(h)
 }
 
-// pinKeptSeed pins a keep_seeding row's torrent (unless the user stopped it)
-// so the streamer keeps it like a seed-tracker torrent; reports whether it did.
+// pinKeptSeed pins a keep_seeding row's torrent (unless the user stopped or
+// archived it) so the streamer keeps it like a seed-tracker torrent; reports
+// whether it did.
 func (w *Worker) pinKeptSeed(d Download, h metainfo.Hash) bool {
-	if !d.KeepSeeding || d.SeedStoppedAt != nil {
+	if !d.KeepSeeding || d.SeedStoppedAt != nil || d.Archived() {
 		return false
 	}
 	w.streamer.PinSeed(h)

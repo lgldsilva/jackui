@@ -85,6 +85,7 @@ func (w *Worker) tick() {
 	w.applySchedule(qs)
 
 	w.maybeSweepStuckMoving()
+	w.maybeSweepArchived()
 }
 
 // untrackVanished drops the in-memory state of every row that left the active

@@ -87,7 +87,9 @@ func (s *Streamer) cacheStats(reuseSizes bool) (*CacheStats, error) {
 			continue
 		}
 		present[name] = struct{}{}
-		volatile := activeNames[name] || activeNames[strings.TrimSuffix(name, ".part")] || s.IsDownloadProtected(name)
+		// Volatile = may still grow: loaded, or a download in progress. Retained
+		// data (archived rows) is inactive, so its cached size stays valid.
+		volatile := activeNames[name] || activeNames[strings.TrimSuffix(name, ".part")] || s.HoldsDownload(name)
 		size, mtime, err := s.entrySize(name, volatile, reuseSizes)
 		if err != nil {
 			continue
