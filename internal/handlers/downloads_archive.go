@@ -92,8 +92,12 @@ func DownloadsBatchArchive(store *downloads.Store, worker DownloadArchiver) gin.
 			}
 			affected++
 		}
-		log.Printf("downloads: batchArchive=%v user=%d total=%d affected=%d failed=%v admin=%v",
-			*req.Archived, userID, len(req.IDs), affected, httpshared.SanitizeIntSlice(failed), isAdmin)
+		op := "batchUnarchive"
+		if *req.Archived {
+			op = "batchArchive"
+		}
+		log.Printf("downloads: %s user=%d total=%d affected=%d failed=%v admin=%v",
+			op, userID, len(req.IDs), affected, httpshared.SanitizeIntSlice(failed), isAdmin)
 		c.JSON(http.StatusOK, gin.H{"affected": affected, "total": len(req.IDs), "failed": failed})
 	}
 }

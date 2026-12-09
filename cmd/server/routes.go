@@ -631,7 +631,7 @@ func downloadRemoverDep(deps *appDeps) handlers.DownloadRemover {
 // downloadArchiverDep is downloadRemoverDep for the archive handlers (same
 // typed-nil trap).
 func downloadArchiverDep(deps *appDeps) handlers.DownloadArchiver {
-	if deps.downloadsWkr == nil {
+	if downloadRemoverDep(deps) == nil {
 		return nil
 	}
 	return deps.downloadsWkr
