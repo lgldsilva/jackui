@@ -54,7 +54,7 @@ export const resolveTorrentInfo = async (magnet: string, infoHash?: string): Pro
     const cached = await streamMetadata(infoHash)
     if (cached?.files?.length) return cached
   }
-  return streamAdd(magnet)
+  return streamAdd(magnet, undefined, infoHash)
 }
 
 export const queueAllTorrentFiles = async (
@@ -65,13 +65,23 @@ export const queueAllTorrentFiles = async (
     filePath: '', fileSize: info.totalSize, tracker, category,
   })
 
-export const streamAdd = async (magnet: string, kind?: 'audio' | 'video'): Promise<TorrentInfo> => {
+const HEX40 = /^[0-9a-f]{40}$/i
+
+/**
+ * `infoHash` (optional) lets the server retry with a bare-hash magnet when a
+ * .torrent URL can't be fetched — e.g. a favorite saved on another node keeps
+ * that node's Jackett link. Only a 40-hex value is sent.
+ */
+export const streamAdd = async (magnet: string, kind?: 'audio' | 'video', infoHash?: string): Promise<TorrentInfo> => {
   // extractBtihFromMagnet keeps the raw btih segment (incl. a `local-…`
   // pseudo-hash); extractInfoHashFromMagnet normalises to hex40 only, so the old
   // second check could never see a local hash — it was dead code.
   const rawBtih = extractBtihFromMagnet(magnet)
   if (rawBtih && isLocalHash(rawBtih)) return synthesizeLocalInfo(rawBtih)
-  const { data } = await api.post<TorrentInfo>('/stream/add', kind ? { magnet, kind } : { magnet })
+  const body: { magnet: string; kind?: string; infoHash?: string } = { magnet }
+  if (kind) body.kind = kind
+  if (infoHash && HEX40.test(infoHash)) body.infoHash = infoHash
+  const { data } = await api.post<TorrentInfo>('/stream/add', body)
   return data
 }
 

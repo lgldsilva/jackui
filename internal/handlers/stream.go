@@ -32,6 +32,9 @@ type streamAddReq struct {
 	// correctly. Empty leaves the column untouched (the Upsert only overwrites
 	// kind when non-empty), so an older client doesn't wipe a known value.
 	Kind string `json:"kind,omitempty"`
+	// InfoHash (optional, 40-hex) lets a failed .torrent URL fetch fall back
+	// to a bare-hash magnet — see addWithHashFallback.
+	InfoHash string `json:"infoHash,omitempty"`
 }
 
 // normalizeKind whitelists the player's kind hint to the values the library
@@ -97,7 +100,7 @@ func StreamAdd(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "magnet is required")
 			return
 		}
-		info, err := s.Add(c.Request.Context(), req.Magnet)
+		info, used, err := addWithHashFallback(c.Request.Context(), s, req)
 		if err != nil {
 			// %q escapes control chars (newlines) so a malformed magnet or a
 			// parser error echoing user input can't forge log entries.
@@ -105,6 +108,7 @@ func StreamAdd(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 			respondAddError(c, http.StatusBadGateway, err)
 			return
 		}
+		req.Magnet = used
 		// Persist into the user's library (idempotent upsert). Kind comes from the
 		// player (detectKind); empty leaves the column untouched.
 		// In incognito mode: still upsert so the entry exists for resume tracking,

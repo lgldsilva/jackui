@@ -40,6 +40,32 @@ describe('streamAdd for local pseudo-magnet', () => {
   })
 })
 
+// A favorite saved on another node keeps that node's Jackett .torrent link;
+// the hash lets the server fall back to a bare-hash magnet when the fetch fails.
+describe('streamAdd info_hash hint', () => {
+  const HASH = '4731075e3b9da69d934513db47e767c940ac3872'
+  beforeEach(() => {
+    postMock.mockReset()
+    postMock.mockResolvedValue({ data: { infoHash: HASH } })
+  })
+
+  it('sends a valid 40-hex infoHash alongside a .torrent URL', async () => {
+    await streamAdd('http://jackett:9117/dl/x', 'video', HASH.toUpperCase())
+    expect(postMock).toHaveBeenCalledWith('/stream/add', {
+      magnet: 'http://jackett:9117/dl/x', kind: 'video', infoHash: HASH.toUpperCase(),
+    })
+  })
+
+  it('omits a missing or malformed infoHash (body unchanged for old callers)', async () => {
+    await streamAdd('http://jackett:9117/dl/x')
+    await streamAdd('http://jackett:9117/dl/x', undefined, 'local-abc')
+    expect(postMock.mock.calls.map(c => c[1])).toEqual([
+      { magnet: 'http://jackett:9117/dl/x' },
+      { magnet: 'http://jackett:9117/dl/x' },
+    ])
+  })
+})
+
 describe('getHealth', () => {
   it('preserves a degraded readiness response for the Home banner', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
