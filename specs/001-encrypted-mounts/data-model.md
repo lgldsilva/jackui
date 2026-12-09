@@ -118,10 +118,10 @@ master key (env, 32 bytes)                      seals →  per-user X25519 priva
 4. Admins keep their existing management powers; every admin action is recorded, and reading content
    still requires a key wrap.
 
-## 4. Database entities (migrations after `0025`)
+## 4. Database entities (migrations after `0027`)
 
 ```sql
--- 0026_atrest_identities
+-- 0028_atrest_identities
 CREATE TABLE atrest_users (
     user_id       INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     public_key    BYTEA NOT NULL,          -- X25519 public
@@ -130,7 +130,7 @@ CREATE TABLE atrest_users (
     rotated_at    TIMESTAMPTZ
 );
 
--- 0027_atrest_scopes
+-- 0029_atrest_scopes
 CREATE TABLE atrest_scopes (
     id            UUID PRIMARY KEY,
     mount_name    TEXT NOT NULL UNIQUE,
@@ -139,7 +139,7 @@ CREATE TABLE atrest_scopes (
     rotated_at    TIMESTAMPTZ
 );
 
--- 0028_atrest_recipients
+-- 0030_atrest_recipients
 CREATE TABLE atrest_recipients (
     scope_id      UUID NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
     user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -148,7 +148,7 @@ CREATE TABLE atrest_recipients (
     PRIMARY KEY (scope_id, user_id)
 );
 
--- 0029_atrest_shares
+-- 0031_atrest_shares
 CREATE TABLE atrest_shares (
     id            UUID PRIMARY KEY,
     scope_id      UUID NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
@@ -163,7 +163,7 @@ CREATE TABLE atrest_shares (
     UNIQUE (scope_id, item_id, recipient_user_id)
 );
 
--- 0030_atrest_jobs
+-- 0032_atrest_jobs
 CREATE TABLE atrest_jobs (
     id            UUID PRIMARY KEY,
     kind          TEXT NOT NULL CHECK (kind IN ('migration','rotation')),

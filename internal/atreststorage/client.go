@@ -1,0 +1,141 @@
+// Package atreststorage plugs internal/atrest into anacrolix/torrent's storage
+// seam, so a torrent download writes ciphertext from the first piece instead of
+// landing plaintext on an encrypted mount and encrypting it later.
+//
+// One Client serves one encrypted scope (a mount). Its Spec supplies the same
+// path functions the plaintext download storage uses, so the on-disk layout is
+// byte-identical to what the downloads worker computes for its completion
+// destination — the move-on-completion stays a no-op, as it does for
+// downloadstorage.go.
+//
+// Writes merge into atrest's unit buffers; MarkComplete seals the units a piece
+// covers and fsyncs before reporting success, so a piece is never complete
+// before its bytes are durable. Reads go through the decrypted view, which is
+// what lets seeding, integrity checks and playback-before-completion work on
+// encrypted files.
+package atreststorage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	g "github.com/anacrolix/generics"
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
+
+	"github.com/lgldsilva/jackui/internal/atrest"
+)
+
+// Errors are exported so callers can distinguish "misconfigured" from
+// "damaged file" and fail closed with an actionable message.
+var (
+	// ErrScopeKey reports a spec without a usable 32-byte scope key.
+	ErrScopeKey = errors.New("atreststorage: scope key must be 32 bytes")
+	// ErrLayout reports a file path that would leave the torrent directory.
+	ErrLayout = errors.New("atreststorage: file path escapes the torrent directory")
+	// ErrSizeMismatch reports a container whose header does not match the
+	// torrent file it is supposed to hold: the mount was altered or the wrong
+	// scope key was used.
+	ErrSizeMismatch = errors.New("atreststorage: container does not match the torrent file")
+)
+
+// Spec describes one encrypted client.
+type Spec struct {
+	// BaseDir is the parent directory already resolved by the downloads worker
+	// (downloadDir/<username> or sharedDir/<category>), WITHOUT the torrent-name
+	// segment; TorrentDir appends it after metadata resolves the real name.
+	BaseDir string
+	// TorrentDir computes the per-torrent directory. It must be the SAME
+	// function the plaintext storage uses, or completion paths diverge.
+	TorrentDir storage.TorrentDirFilePathMaker
+	// FilePath computes each file's path relative to the torrent directory.
+	FilePath storage.FilePathMaker
+	// ScopeKey is the mount's scope key. Every container in this client is
+	// sealed with the file key it wraps.
+	ScopeKey []byte
+	// Completion persists piece state. nil uses an in-memory map, which forces
+	// a full rehash on every restart.
+	Completion storage.PieceCompletion
+}
+
+// Client implements storage.ClientImpl for one encrypted scope.
+type Client struct{ spec Spec }
+
+// NewClient validates the spec and fills the defaults.
+func NewClient(spec Spec) (*Client, error) {
+	if len(spec.ScopeKey) != atrest.KeySize {
+		return nil, fmt.Errorf("%w: %d bytes", ErrScopeKey, len(spec.ScopeKey))
+	}
+	if spec.TorrentDir == nil {
+		spec.TorrentDir = func(baseDir string, info *metainfo.Info, _ metainfo.Hash) string {
+			return filepath.Join(baseDir, info.BestName())
+		}
+	}
+	if spec.FilePath == nil {
+		spec.FilePath = func(o storage.FilePathMakerOpts) string {
+			parts := o.File.BestPath()
+			if len(parts) == 0 {
+				return o.Info.BestName()
+			}
+			return filepath.Join(parts...)
+		}
+	}
+	if spec.Completion == nil {
+		spec.Completion = storage.NewMapPieceCompletion()
+	}
+	return &Client{spec: spec}, nil
+}
+
+// OpenTorrent resolves every file path once and returns the torrent storage.
+// Paths are validated before any file is created.
+func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
+	dir := c.spec.TorrentDir(c.spec.BaseDir, info, hash)
+	files := info.UpvertedFiles()
+	t := &torrent{
+		hash:       hash,
+		dir:        dir,
+		index:      info.FileSegmentsIndex(),
+		key:        c.spec.ScopeKey,
+		completion: c.spec.Completion,
+		paths:      make([]string, 0, len(files)),
+		sizes:      make([]int64, 0, len(files)),
+		handles:    make(map[int]*fileHandle, len(files)),
+	}
+	for i := range files {
+		rel := c.spec.FilePath(storage.FilePathMakerOpts{Info: info, File: &files[i]})
+		full := filepath.Join(dir, rel)
+		if !withinDir(dir, full) {
+			return storage.TorrentImpl{}, fmt.Errorf("%w: %q", ErrLayout, rel)
+		}
+		t.paths = append(t.paths, full)
+		t.sizes = append(t.sizes, files[i].Length)
+	}
+	// Empty files still need their container, or the mount would hide them from
+	// listings and from a later resume that expects the same layout.
+	if err := t.ensureEmptyFiles(); err != nil {
+		_ = t.close()
+		return storage.TorrentImpl{}, err
+	}
+	return storage.TorrentImpl{
+		Piece: t.piece,
+		PieceWithHash: func(p metainfo.Piece, _ g.Option[[]byte]) storage.PieceImpl {
+			return t.piece(p)
+		},
+		Close:        t.close,
+		CloseWriters: t.closeWriters,
+	}, nil
+}
+
+// withinDir reports whether sub is a strict descendant of dir. A torrent file
+// must never be the torrent directory itself or escape through "..".
+func withinDir(dir, sub string) bool {
+	rel, err := filepath.Rel(dir, sub)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}

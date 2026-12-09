@@ -1,0 +1,208 @@
+package atreststorage
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/lgldsilva/jackui/internal/atrest"
+)
+
+// fileHandle owns the two handles one container needs: a writer for the pieces
+// arriving now and a reader for playback, seeding and verification. They are
+// separate os.File handles because ReadAt and WriteAt are positional and the
+// kernel serialises them independently; the mutex only guards the lazy setup
+// and the writer's shared state.
+type fileHandle struct {
+	path string
+	size int64
+	key  []byte
+
+	mu sync.Mutex
+	wf *os.File
+	w  *atrest.Writer
+	rf *os.File
+	r  *atrest.Reader
+}
+
+// writeAt merges bytes into the container at file offset off.
+func (h *fileHandle) writeAt(p []byte, off int64) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w, err := h.openWriterLocked()
+	if err != nil {
+		return 0, err
+	}
+	n, err := w.WriteAt(p, off)
+	if h.r != nil {
+		h.r.Invalidate()
+	}
+	return n, err
+}
+
+// openWriterLocked creates the container on first write and resumes it when the
+// file already exists (restart mid-download, or a piece re-written after a bad
+// hash check).
+func (h *fileHandle) openWriterLocked() (*atrest.Writer, error) {
+	if h.w != nil {
+		return h.w, nil
+	}
+	// The torrent's directory tree is not created by os.OpenFile; the plaintext
+	// storage creates it on first write and so must this one.
+	if err := os.MkdirAll(filepath.Dir(h.path), 0o755); err != nil {
+		return nil, fmt.Errorf("atreststorage: mkdir for %s: %w", h.path, err)
+	}
+	f, err := os.OpenFile(h.path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("atreststorage: open %s: %w", h.path, err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	var w *atrest.Writer
+	if st.Size() == 0 {
+		w, err = atrest.Create(f, h.size, h.key, nil)
+	} else {
+		w, err = atrest.OpenWriter(f, h.key)
+		if err == nil && w.Header().PlaintextSize != h.size {
+			err = fmt.Errorf("%w: %s", ErrSizeMismatch, h.path)
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	h.wf, h.w = f, w
+	return w, nil
+}
+
+// readAt reads plaintext at file offset off. A file that no piece has written
+// yet reads as EOF, the same contract the plaintext file storage gives
+// anacrolix for a missing file.
+func (h *fileHandle) readAt(p []byte, off int64) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r, err := h.openReaderLocked()
+	if err != nil {
+		return 0, err
+	}
+	if r == nil {
+		return 0, io.EOF
+	}
+	return r.ReadAt(p, off)
+}
+
+// openReaderLocked opens the decrypted view, returning nil when the container
+// does not exist yet.
+func (h *fileHandle) openReaderLocked() (*atrest.Reader, error) {
+	if h.r != nil {
+		return h.r, nil
+	}
+	f, err := os.Open(h.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("atreststorage: open %s: %w", h.path, err)
+	}
+	raw := make([]byte, atrest.HeaderSize)
+	if _, err := f.ReadAt(raw, 0); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("atreststorage: header %s: %w", h.path, err)
+	}
+	hdr, err := atrest.ParseHeader(raw)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	key, err := atrest.UnwrapFileKey(raw, h.key)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if hdr.PlaintextSize != h.size {
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: %s", ErrSizeMismatch, h.path)
+	}
+	h.rf = f
+	h.r = atrest.NewReader(f, hdr, key)
+	return h.r, nil
+}
+
+// sealRange seals the units fully covered by a file byte range and refuses to
+// report success when one of them is missing. It is called before a piece is
+// marked complete.
+func (h *fileHandle) sealRange(off, length int64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.w == nil {
+		// No write handle: the container exists only if a previous run wrote it.
+		// Open it so SealRange can verify the range is present.
+		if _, err := h.openWriterLocked(); err != nil {
+			return err
+		}
+	}
+	return h.w.SealRange(off, length)
+}
+
+// ensureContainer opens and closes the writer once, which creates the container
+// (header plus final size) without keeping a handle open.
+func (h *fileHandle) ensureContainer() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.w != nil || h.wf != nil {
+		return nil
+	}
+	if _, err := h.openWriterLocked(); err != nil {
+		return err
+	}
+	return h.closeWriterLocked()
+}
+
+// closeWriter releases only the write side, keeping reads alive for seeding.
+func (h *fileHandle) closeWriter() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closeWriterLocked()
+}
+
+// closeWriterLocked is closeWriter with the mutex already held.
+func (h *fileHandle) closeWriterLocked() error {
+	if h.w == nil {
+		return nil
+	}
+	err := h.w.Close()
+	h.w = nil
+	if h.wf != nil {
+		err = errors.Join(err, h.wf.Close())
+		h.wf = nil
+	}
+	return err
+}
+
+// close flushes and releases both handles.
+func (h *fileHandle) close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var errs []error
+	if h.w != nil {
+		errs = append(errs, h.w.Close())
+	}
+	h.w = nil
+	if h.wf != nil {
+		errs = append(errs, h.wf.Close())
+		h.wf = nil
+	}
+	if h.rf != nil {
+		errs = append(errs, h.rf.Close())
+		h.rf = nil
+	}
+	h.r = nil
+	return errors.Join(errs...)
+}

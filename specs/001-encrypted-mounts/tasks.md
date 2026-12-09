@@ -9,6 +9,8 @@ the plan, not optional.
 
 **Organization**: Tasks are grouped by user story; the foundation blocks all stories.
 
+**Increment 1 (landed on `feature/encrypted-mounts`)**: T001–T003, T005–T010, T012, T014 and T016. Still open in the foundation: T011 (schema landed as migrations 0028–0032; store + dbtest pending), T013 (Browser open + CodeQL barrier), T015 (streamer storage selection).
+
 ## Format: `[ID] [P?] [Story] Description`
 
 - **[P]**: can run in parallel (different files, no dependency)
@@ -17,25 +19,25 @@ the plan, not optional.
 
 ## Phase 1: Setup
 
-- [ ] T001 Create `internal/atrest/doc.go` with the format contract (version, header, unit, name layer) as package documentation
-- [ ] T002 Add `Encrypt bool` to `ExternalMount` in `internal/config/config.go`, parse `JACKUI_ENCRYPTED_MOUNTS` (CSV of mount names) and `JACKUI_ATREST_MASTER_KEY` in `internal/config/config_env.go`
-- [ ] T003 Validate configuration at boot in `internal/config` (master key = base64 of 32 bytes when any mount is encrypted; refuse enable/disable transitions that would orphan data) plus tests in `internal/config/*_test.go`
+- [x] T001 Create `internal/atrest/doc.go` with the format contract (version, header, unit, name layer) as package documentation
+- [x] T002 Add `Encrypt bool` to `ExternalMount` in `internal/config/config.go`, parse `JACKUI_ENCRYPTED_MOUNTS` (CSV of mount names) and `JACKUI_ATREST_MASTER_KEY` in `internal/config/config_env.go`
+- [x] T003 Validate configuration at boot in `internal/config` (master key = base64 of 32 bytes when any mount is encrypted; refuse enable/disable transitions that would orphan data) plus tests in `internal/config/*_test.go`
 - [ ] T004 Document the new variables in `.env.example` (names only, no values) and `docs/`
 
 ## Phase 2: Foundational (blocking for every story)
 
-- [ ] T005 [P] Implement header seal/open in `internal/atrest/header.go` (magic, version, sizes, file identity, wrapped file key, AAD) with round-trip, tamper and unknown-version tests
-- [ ] T006 [P] Implement the unit codec in `internal/atrest/unit.go` (fresh random nonce per seal, tag verification, damage errors) with property tests for arbitrary offsets and lengths
-- [ ] T007 Implement the plaintext view in `internal/atrest/view.go` (`io.ReaderAt` + `io.ReadSeeker`, decrypted-unit cache, sparse-unwritten-unit semantics) with tests for seek/read patterns and last-unit trimming
-- [ ] T008 Implement the writer in `internal/atrest/writer.go` (unit merge for sub-unit writes, seal on completion, `Sync`, no seal-then-rewrite with the same nonce) with a crash-simulation test
-- [ ] T009 [P] Implement the name codec in `internal/atrest/names.go` (keyed digest per parent identity, sealed directory marker, sealed per-directory index, listing) with long-name, non-ASCII and case-difference tests
-- [ ] T010 Implement the vault keystore in `internal/vault/keys.go` (master key, per-user X25519 identity, mount scope key, wraps, HKDF subkeys) with unit tests and property tests
-- [ ] T011 Add migrations `internal/db/migrations/0026_atrest_identities` … `0030_atrest_jobs` and their down migrations; add store tests in `internal/vault/store_test.go` and `internal/dbtest/`
-- [ ] T012 Implement access evaluation in `internal/vault/access.go` (allowed list, user-subpath ownership, share identity match, admin path) with table tests covering every decision branch
+- [x] T005 [P] Implement header seal/open in `internal/atrest/header.go` (magic, version, sizes, file identity, wrapped file key, AAD) with round-trip, tamper and unknown-version tests
+- [x] T006 [P] Implement the unit codec in `internal/atrest/unit.go` (fresh random nonce per seal, tag verification, damage errors) with property tests for arbitrary offsets and lengths
+- [x] T007 Implement the plaintext view in `internal/atrest/view.go` (`io.ReaderAt` + `io.ReadSeeker`, decrypted-unit cache, sparse-unwritten-unit semantics) with tests for seek/read patterns and last-unit trimming
+- [x] T008 Implement the writer in `internal/atrest/writer.go` (unit merge for sub-unit writes, seal on completion, `Sync`, no seal-then-rewrite with the same nonce) with a crash-simulation test
+- [x] T009 [P] Implement the name codec in `internal/atrest/names.go` (keyed digest per parent identity, sealed directory marker, sealed per-directory index, listing) with long-name, non-ASCII and case-difference tests
+- [x] T010 Implement the vault keystore in `internal/vault/keys.go` (master key, per-user X25519 identity, mount scope key, wraps, HKDF subkeys) with unit tests and property tests
+- [ ] T011 Add migrations `internal/db/migrations/0028_atrest_identities` … `0032_atrest_jobs` and their down migrations; add store tests in `internal/vault/store_test.go` and `internal/dbtest/`
+- [x] T012 Implement access evaluation in `internal/vault/access.go` (allowed list, user-subpath ownership, share identity match, admin path) with table tests covering every decision branch
 - [ ] T013 Wire encrypted open into `internal/local/browser_resolve.go` (`OpenForRead`, `OpenForWrite`, name resolution) and declare the new barrier in `.github/codeql/extensions/barriers.yml` with a proving test in `internal/local/`
-- [ ] T014 Implement the anacrolix adapter in `internal/atreststorage/client.go` (`storage.ClientImpl` over plaintext files that do not exist, `PieceImpl` that seals on write and fsyncs before `MarkComplete`, readback for verification) with a real-torrent integration test
+- [x] T014 Implement the anacrolix adapter in `internal/atreststorage/client.go` (`storage.ClientImpl` over plaintext files that do not exist, `PieceImpl` that seals on write and fsyncs before `MarkComplete`, readback for verification) with a real-torrent integration test
 - [ ] T015 Select storage per torrent in `internal/streamer/seedstorage.go` / `streamer_add.go` (encrypted scope → adapter; plaintext → existing paths) with tests for both branches
-- [ ] T016 Promote spike instrumentation from research.md into a benchmark in `internal/atreststorage/bench_test.go` (write-size histogram, seal/open cost)
+- [x] T016 Promote spike instrumentation from research.md into a benchmark in `internal/atreststorage/bench_test.go` (write-size histogram, seal/open cost)
 
 **Checkpoint**: foundation compiles, tests pass, no plaintext path to an encrypted mount exists.
 

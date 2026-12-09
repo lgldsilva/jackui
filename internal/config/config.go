@@ -47,6 +47,10 @@ type Config struct {
 	// off by default.
 	Publication PublicationConfig `yaml:"-"`
 
+	// AtRest is the at-rest encryption master key. Env-only: a Settings save
+	// must never persist the key into config.yaml.
+	AtRest AtRestConfig `yaml:"-"`
+
 	// persist separates what config.yaml holds from the env-merged values in
 	// this struct; nil for a Config that did not come from Load.
 	persist *persistState
@@ -167,6 +171,10 @@ type ExternalMount struct {
 	Path              string   `yaml:"path" json:"path"`                  // Absolute path inside the container
 	AllowedUsers      []string `yaml:"allowed_users" json:"allowedUsers"` // Empty = visible to all; otherwise only these usernames
 	UserSubpath       bool     `yaml:"user_subpath" json:"userSubpath"`   // When true, each user sees/writes only their own subdir
+	// Encrypt stores this mount's content and names encrypted at rest. Default
+	// off. Requires JACKUI_ATREST_MASTER_KEY; enabling it on a mount that holds
+	// plaintext leaves those files readable until the migration job runs.
+	Encrypt bool `yaml:"encrypt" json:"encrypt"`
 }
 
 type NotificationsConfig struct {

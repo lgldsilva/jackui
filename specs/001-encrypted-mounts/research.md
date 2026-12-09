@@ -17,6 +17,15 @@ incomplete units.
 in-memory cap for partially written units. Fallback if units are frequently partial and numerous:
 spill completed sub-units to the local stream dir, never to the encrypted mount.
 
+## R1 measurement so far
+
+anacrolix documents its chunk size as "usually 16 KiB" (`config.go`), and BEP 3 caps
+blocks at 16 KiB. The format therefore uses a 16 KiB protected unit; a real-torrent
+histogram is still due before the format is frozen (T016 benchmark exists).
+
+Local seal/open numbers (amd64, i7-6700K): seal 2.75 GB/s, open 3.76 GB/s, sequential
+container read 2.0 GB/s. ARM numbers decide SC-004.
+
 ## R2 — Throughput and playback latency on ARM (freezes SC-004)
 
 **Question**: what is the real cost of sealing and opening on the ARM CI node?
