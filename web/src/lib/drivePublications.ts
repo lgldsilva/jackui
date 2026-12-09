@@ -25,11 +25,13 @@ export function publicationsForTab<T extends PubState>(list: readonly T[], tab: 
   return list.filter(p => tabOf(p) === tab)
 }
 
-export type SeedStatus = 'seeding' | 'waiting' | 'off'
+export type SeedStatus = 'seeding' | 'waiting' | 'stopping' | 'off'
 
-// seedStatus maps the seed flags to what the card says.
+// seedStatus maps the seed flags to what the card says. A stop is applied by
+// the primary's reconciler on its next tick: until then the seed still runs
+// but is no longer requested.
 export function seedStatus(p: SeedFields): SeedStatus {
-  if (p.seeding) return 'seeding'
+  if (p.seeding) return p.seedRequested ? 'seeding' : 'stopping'
   if (p.seedRequested) return 'waiting'
   return 'off'
 }
@@ -40,7 +42,8 @@ export type SeedAction = 'start' | 'stop' | null
 // seedable destination may seed from Drive; a failed one can only stop.
 export function seedAction(p: Pick<Publication, 'state' | 'sourceMode' | 'seedRequested' | 'seeding'>, seedable: boolean): SeedAction {
   if (p.sourceMode !== 'swarm') return null
-  if (p.seedRequested || p.seeding) return 'stop'
+  if (p.seedRequested) return 'stop'
+  if (p.seeding) return null // stopping: nothing to do until it is applied
   if (!seedable || publicationTone(p.state) === 'error') return null
   return 'start'
 }
