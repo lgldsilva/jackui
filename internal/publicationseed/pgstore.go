@@ -16,17 +16,20 @@ const maxErrorLen = 1024
 
 const (
 	// qPending: verified direct publications asked to seed and not linked,
-	// whose (enabled) destination is mounted on the primary.
+	// whose (enabled) destination is mounted on the primary; an archived
+	// publication starts no seed until unarchived.
 	qPending = `SELECT i.id, i.owner_id, i.source_path, i.display_name, i.content_size, d.seed_path, i.seed_error
 	 FROM publication_intents i JOIN publication_drive_destinations d
 	   ON d.account_id = i.target_account_id AND d.logical_id = i.destination_id
 	 WHERE i.state = 'remote_verified' AND i.seed_requested AND i.seed_download_id IS NULL
 	   AND i.source_path LIKE 'swarm/%' AND d.seed_path <> '' AND d.enabled
+	   AND NOT EXISTS (SELECT 1 FROM publication_intent_archives a WHERE a.intent_id = i.id)
 	 ORDER BY (i.seed_error <> ''), i.created_at, i.id LIMIT $1`
 	// qLinked is unbounded on purpose: the orphan sweep must see EVERY
 	// referenced row (seeds are few).
-	qLinked = `SELECT id, owner_id, source_path, seed_requested, seed_download_id, seed_error
-	 FROM publication_intents WHERE seed_download_id IS NOT NULL ORDER BY created_at, id`
+	qLinked = `SELECT i.id, i.owner_id, i.source_path, i.seed_requested, i.seed_download_id, i.seed_error,
+	 EXISTS (SELECT 1 FROM publication_intent_archives a WHERE a.intent_id = i.id)
+	 FROM publication_intents i WHERE i.seed_download_id IS NOT NULL ORDER BY i.created_at, i.id`
 	qSetError       = `UPDATE publication_intents SET seed_error = $2 WHERE id = $1 AND seed_requested`
 	qMarkUnseedable = `UPDATE publication_intents i SET seed_error = $1
 	 WHERE i.seed_requested AND i.seed_download_id IS NULL AND i.seed_error <> $1
@@ -84,7 +87,7 @@ func (s *PGIntents) Linked(ctx context.Context) ([]Link, error) {
 	var out []Link
 	for rows.Next() {
 		var l Link
-		if err := rows.Scan(&l.IntentID, &l.OwnerID, &l.SourcePath, &l.Requested, &l.DownloadID, &l.SeedError); err != nil {
+		if err := rows.Scan(&l.IntentID, &l.OwnerID, &l.SourcePath, &l.Requested, &l.DownloadID, &l.SeedError, &l.Archived); err != nil {
 			return nil, err
 		}
 		out = append(out, l)

@@ -34,6 +34,9 @@ type PublicationUserDeps struct {
 	// Seeds turns seeding from Drive on and off (nil: the seed routes are
 	// not mounted and POST /direct ignores "seed").
 	Seeds PublicationSeeds
+	// Archive archives/unarchives a publication (nil: the routes are not
+	// mounted).
+	Archive PublicationArchive
 	// UserOf returns the authenticated caller (auth.UserIDFromCtx).
 	UserOf func(*gin.Context) (int64, bool)
 }
@@ -54,6 +57,8 @@ type PublicationProgress interface {
 //	DELETE /publication/intents/:id    cancel while staged or publishing
 //	POST   /publication/intents/:id/seed   keep seeding from Drive (direct only)
 //	DELETE /publication/intents/:id/seed   stop seeding from Drive
+//	PUT    /publication/intents/:id/archive   archive (parks a Drive seed)
+//	DELETE /publication/intents/:id/archive   unarchive (resumes it)
 func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	p := g.Group("/publication", publicationCaller(deps.UserOf))
 	view := func(in publicationintent.Intent) publicationView { return viewOf(in, deps.Progress) }
@@ -97,6 +102,9 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	p.POST("/direct", func(c *gin.Context) { publishDirect(c, deps, view) })
 	if deps.Seeds != nil {
 		registerPublicationSeed(p, deps.Seeds, view)
+	}
+	if deps.Archive != nil {
+		registerPublicationArchive(p, deps.Archive, view)
 	}
 	p.DELETE("/intents/:id", func(c *gin.Context) {
 		in, err := deps.Intents.Cancel(c.Request.Context(), c.GetInt64(publicationUserKey), c.Param("id"))
@@ -177,13 +185,17 @@ type publicationView struct {
 	SeedRequested bool   `json:"seedRequested"`
 	Seeding       bool   `json:"seeding"`
 	SeedError     string `json:"seedError,omitempty"`
+	// ArchivedAt: set while the owner keeps the publication archived (its
+	// Drive seed, if any, is parked: Seeding is false).
+	ArchivedAt *time.Time `json:"archivedAt"`
 }
 
 func viewOf(in publicationintent.Intent, progress PublicationProgress) publicationView {
 	v := publicationView{ID: in.ID, State: string(in.State), AccountID: in.TargetAccountID, LogicalID: in.DestinationID,
 		AssetID: in.AssetID, ContentSize: in.ContentSize, Failure: in.Failure, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
 		Name: in.DisplayName, SourceMode: "local_seed",
-		SeedRequested: in.SeedRequested, Seeding: in.SeedDownloadID != nil, SeedError: in.SeedError}
+		SeedRequested: in.SeedRequested, Seeding: in.SeedDownloadID != nil && !in.Archived(), SeedError: in.SeedError,
+		ArchivedAt: in.ArchivedAt}
 	if publicationrequest.IsSwarmSource(in.SourcePath) {
 		v.SourceMode = "swarm"
 	}

@@ -18,7 +18,7 @@ func (s *Store) ForOwner(ctx context.Context, owner int64, limit int) ([]Intent,
 	defer rows.Close()
 	out := []Intent{}
 	for rows.Next() {
-		in, err := scanIntent(rows)
+		in, err := scanArchivedIntent(rows)
 		if err != nil {
 			return nil, err
 		}

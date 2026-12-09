@@ -47,6 +47,9 @@ type Link struct {
 	Requested  bool
 	DownloadID int64
 	SeedError  string
+	// Archived: the owner archived the publication. Its seed is parked
+	// (stopped, row and request kept) until unarchived.
+	Archived bool
 }
 
 // Intents is the reconciler's view of publication_intents.
@@ -129,6 +132,9 @@ type Reconciler struct {
 	activating map[metainfo.Hash]bool
 	resolving  map[metainfo.Hash]bool
 	retryAt    map[metainfo.Hash]time.Time
+	// parked holds the torrents this process stopped for an archived link,
+	// so the stop runs once and not every tick.
+	parked map[metainfo.Hash]bool
 }
 
 func (r *Reconciler) init() {
@@ -140,6 +146,7 @@ func (r *Reconciler) init() {
 		r.activating = map[metainfo.Hash]bool{}
 		r.resolving = map[metainfo.Hash]bool{}
 		r.retryAt = map[metainfo.Hash]time.Time{}
+		r.parked = map[metainfo.Hash]bool{}
 	})
 }
 
