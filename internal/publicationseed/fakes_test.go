@@ -142,6 +142,11 @@ type fakeSeeder struct {
 	relocated map[metainfo.Hash]bool
 	relocate  bool // EnsureActive opens on the relocated storage
 	tracker   bool // MatchesSeedTrackerCached
+	// ensureErr fails EnsureActive; ensureBlock/ensureEntered gate it so a
+	// test can hold one activation in flight.
+	ensureErr     error
+	ensureBlock   chan struct{}
+	ensureEntered chan struct{}
 }
 
 func newFakeSeeder() *fakeSeeder {
@@ -160,12 +165,19 @@ func (f *fakeSeeder) DropSeed(h metainfo.Hash) error {
 }
 func (f *fakeSeeder) EnsureActive(_ context.Context, magnet string) (metainfo.Hash, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.ensured = append(f.ensured, magnet)
 	var h metainfo.Hash
 	_ = h.FromHexString(strings.TrimPrefix(magnet, "magnet:?xt=urn:btih:"))
 	f.relocated[h] = f.relocate
-	return h, nil
+	block, entered, err := f.ensureBlock, f.ensureEntered, f.ensureErr
+	f.mu.Unlock()
+	if entered != nil {
+		entered <- struct{}{}
+	}
+	if block != nil {
+		<-block
+	}
+	return h, err
 }
 func (f *fakeSeeder) ResolveMetainfo(_ context.Context, _ string) (metainfo.Hash, error) {
 	f.mu.Lock()
