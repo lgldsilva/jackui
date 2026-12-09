@@ -532,6 +532,10 @@ func extractAndServe(c *gin.Context, src string, track int, timeout time.Duratio
 //     503 {code:"extracting"} so the client can retry shortly instead of hanging.
 func LocalSubtitleExtract(b *lb.Browser, cache *localcache.Cache) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if mount := c.Query("mount"); mount != "" && b.MountEncrypted(mount) {
+			localSubtitleExtractEncrypted(b, cache, c)
+			return
+		}
 		req, ok := parseSubtrackReq(b, c)
 		if !ok {
 			return
@@ -558,6 +562,55 @@ func LocalSubtitleExtract(b *lb.Browser, cache *localcache.Cache) gin.HandlerFun
 			"retryAfterSec": 10,
 		})
 	}
+}
+
+// localSubtitleExtractEncrypted extracts an embedded track from an encrypted
+// mount through the decrypted loopback source. It is synchronous: the local
+// cache copies bytes, so enqueueing a ciphertext copy would be useless.
+func localSubtitleExtractEncrypted(b *lb.Browser, cache *localcache.Cache, c *gin.Context) {
+	mount, path := c.Query("mount"), c.Query("path")
+	trackStr := c.Query("track")
+	if path == "" || trackStr == "" {
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "missing mount, path or track")
+		return
+	}
+	if !CheckMountAccess(b, c, mount) {
+		return
+	}
+	track, err := strconv.Atoi(trackStr)
+	if err != nil {
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid track index")
+		return
+	}
+	scoped := ScopePath(b, c, mount, path)
+	rc, size, err := b.OpenFileFor(mount, path, scopeUser(c))
+	if err != nil {
+		httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
+		return
+	}
+	_ = rc.Close()
+	abs, jerr := b.JoinPathFor(mount, scoped, "")
+	if jerr != nil {
+		abs = mount + "/" + scoped
+	}
+	var vttPath string
+	if cache != nil {
+		// Same cache layout as the plaintext path; mtime is 0 because the
+		// plaintext stat does not exist for encrypted files.
+		// #nosec G401 -- sha1 is a cache key, not a security-cryptographic use
+		sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, 0, size, track)))
+		vttPath = filepath.Join(cache.Root(), "subs", hex.EncodeToString(sum[:])+".vtt")
+		if serveCachedVTT(c, vttPath) {
+			return
+		}
+	}
+	src, serr := serveDecryptedMount(b, mount, path, scopeUser(c))
+	if serr != nil {
+		httpshared.RespondError(c, http.StatusInternalServerError, serr)
+		return
+	}
+	defer src.Close()
+	extractAndServe(c, src.URL(), track, 2*time.Minute, vttPath)
 }
 
 // detectLangFromName is a tiny ISO-639 guesser from filename — covers the

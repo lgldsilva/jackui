@@ -85,6 +85,40 @@ func (r *atrestStorageResolver) NamespaceFor(mountName string) (*atrestfs.Namesp
 	return scoped.ns, scoped.key, m, nil
 }
 
+// EncryptedSeedLayout implements streamer.EncryptedSeedLayout: it resolves the
+// torrent's plaintext paths inside one encrypted mount and returns the existing
+// containers for seeding. false means "not encrypted" or "cannot resolve", and
+// the streamer then refuses to seed rather than rebuilding plaintext storage.
+func (r *atrestStorageResolver) EncryptedSeedLayout(plain map[int]string) (string, []byte, map[int]string, bool) {
+	var mount config.ExternalMount
+	for _, p := range plain {
+		if m, ok := encryptedMountFor(r.mounts(), p); ok {
+			mount = m
+			break
+		}
+	}
+	if mount.Name == "" {
+		return "", nil, nil, false
+	}
+	scoped, err := r.namespace(mount)
+	if err != nil {
+		return "", nil, nil, false
+	}
+	containers := make(map[int]string, len(plain))
+	for i, p := range plain {
+		rel, rerr := filepath.Rel(filepath.Clean(mount.Path), filepath.Clean(p))
+		if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return "", nil, nil, false
+		}
+		disk, derr := scoped.ns.Resolve(rel)
+		if derr != nil {
+			return "", nil, nil, false
+		}
+		containers[i] = disk
+	}
+	return mount.Path, scoped.key, containers, true
+}
+
 // namespace opens (once) the mount's protected name namespace.
 func (r *atrestStorageResolver) namespace(m config.ExternalMount) (*scopedNamespace, error) {
 	r.mu.Lock()

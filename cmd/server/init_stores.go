@@ -163,6 +163,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 		deps.atRestResolver = resolver
 		deps.atRestMigration = newMigrationRunner(resolver, deps.cfg.MountsSnapshot)
 		worker.SetEncryptionResolver(resolver)
+		deps.streamSrv.SetEncryptedSeedLayout(resolver)
 		if deps.localBrowser != nil {
 			deps.localBrowser.SetCrypto(newBrowserCrypto(resolver))
 		}

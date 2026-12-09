@@ -1,6 +1,7 @@
 package streamer
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 
+	"github.com/lgldsilva/jackui/internal/atrest"
+	"github.com/lgldsilva/jackui/internal/atreststorage"
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 )
 
@@ -28,8 +31,30 @@ import (
 // Pieces that touch a relocated file are read-only (readOnlyClient): they are
 // verified and seeded from disk but never written. Files that fall back to
 // DataDir stay writable.
+// EncryptedSeedLayout maps a torrent's resolved plaintext paths to the
+// protected containers that hold them, for seeding an encrypted mount. ok is
+// false when the files do not belong to an encrypted mount (or any path could
+// not be resolved, in which case the caller must not fall back to plaintext
+// storage: the torrent would be re-downloaded over the user's data).
+type EncryptedSeedLayout interface {
+	EncryptedSeedLayout(plain map[int]string) (root string, scopeKey []byte, containers map[int]string, ok bool)
+}
+
+// SetEncryptedSeedLayout installs the provider wired at boot. nil disables
+// encrypted seeding relocation.
+func (s *Streamer) SetEncryptedSeedLayout(p EncryptedSeedLayout) {
+	s.mu.Lock()
+	s.encSeedLayout = p
+	s.mu.Unlock()
+}
+
 func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) storage.ClientImpl {
 	layout := s.relocatedLayout(info, hash)
+	// Encrypted mounts first: the plaintext paths in the DB no longer exist on
+	// disk (only containers do), so outsideDataDir would reject them.
+	if client := s.encryptedRelocatedStorage(layout); client != nil {
+		return client
+	}
 	if !s.outsideDataDir(layout[0]) {
 		return nil
 	}
@@ -66,6 +91,37 @@ func (s *Streamer) statFS() interface {
 
 // relocatedPieceCompletion is the shared persistent DB when available, else an
 // in-memory map (re-verified on each activation).
+// encryptedRelocatedStorage builds the read-only seeding storage for a torrent
+// whose completed files live in an encrypted mount. It maps every plaintext
+// path to its container and lets atreststorage verify/read pieces from them.
+func (s *Streamer) encryptedRelocatedStorage(layout map[int]string) storage.ClientImpl {
+	s.mu.Lock()
+	p := s.encSeedLayout
+	s.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	root, key, containers, ok := p.EncryptedSeedLayout(layout)
+	if !ok || root == "" || len(key) != atrest.KeySize {
+		return nil
+	}
+	client, err := atreststorage.NewClient(atreststorage.Spec{
+		BaseDir:    root,
+		ScopeKey:   key,
+		SeedPaths:  containers,
+		Completion: s.relocatedPieceCompletion(),
+	})
+	if err != nil {
+		log.Printf("streamer: encrypted seed storage for %s: %v", "", err)
+		return nil
+	}
+	relocated := newFileIndexSet()
+	for i := range containers {
+		relocated.add(i)
+	}
+	return readOnlyClient{relocated: relocated, inner: client}
+}
+
 func (s *Streamer) relocatedPieceCompletion() storage.PieceCompletion {
 	if s.dlPieceCompletion != nil {
 		return s.dlPieceCompletion

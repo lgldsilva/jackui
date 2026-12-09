@@ -54,6 +54,23 @@ finishes them (per-file staging is crash-safe). Back up the master key **and**
 the mount before migrating; the plaintext source is removed only after the
 decrypted container matches it byte for byte.
 
+## Recovering without the server
+
+The standalone tool in `cmd/atrestctl` rebuilds a plaintext tree from an
+encrypted mount with no JackUI and no database:
+
+```sh
+atrestctl verify  --in /mnt/storage/media --scope-key "$ATREST_SCOPE_KEY"
+atrestctl decrypt --in /mnt/storage/media --out /recovery --scope-key "$ATREST_SCOPE_KEY"
+```
+
+`--scope-key` is base64 of the mount's 32-byte scope key (or
+`ATREST_SCOPE_KEY`). Decryption writes byte-identical files with their original
+names; legacy plaintext files are copied as-is; `verify` reads and discards, so
+a wrong key fails before any output exists. Exporting the scope key from the
+running app is an admin action tracked in T047 — store it with the master key,
+never in the repository.
+
 ## Failure semantics
 
 - The server **fails closed** at boot when a mount is marked encrypted and

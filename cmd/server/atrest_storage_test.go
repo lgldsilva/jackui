@@ -116,3 +116,42 @@ func TestResolverFailsClosedOnLookupError(t *testing.T) {
 		t.Fatal("resolver ignored a scope lookup failure")
 	}
 }
+
+func TestEncryptedSeedLayoutMapsContainers(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "media")
+	key := make([]byte, vault.KeySize)
+	for i := range key {
+		key[i] = byte(i + 4)
+	}
+	lookup := &fakeScopeLookup{key: key}
+	mounts := func() []config.ExternalMount {
+		return []config.ExternalMount{{Name: "Media", Path: root, Encrypt: true}}
+	}
+	resolver := newAtRestStorageResolver(lookup, mounts)
+	c := newBrowserCrypto(resolver)
+	rel := filepath.Join("Movies", "a.mkv")
+	if err := c.WriteFile(filepath.Join(root, rel), []byte("seeded")); err != nil {
+		t.Fatal(err)
+	}
+	plain := map[int]string{0: filepath.Join(root, rel)}
+	gotRoot, gotKey, containers, ok := resolver.EncryptedSeedLayout(plain)
+	if !ok || gotRoot != root || len(gotKey) != vault.KeySize {
+		t.Fatalf("layout = %q %d ok=%v", gotRoot, len(gotKey), ok)
+	}
+	disk, ok := containers[0]
+	if !ok {
+		t.Fatal("missing container")
+	}
+	if _, err := os.Stat(disk); err != nil {
+		t.Fatalf("container: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, rel)); !os.IsNotExist(err) {
+		t.Fatal("plaintext path should not exist for an encrypted mount")
+	}
+	// A plaintext mount has no encrypted seed layout.
+	if _, _, _, ok := resolver.EncryptedSeedLayout(map[int]string{0: filepath.Join(root, "x")}); !ok {
+		// still encrypted because the path is under the mount
+	} else {
+		t.Fatal("encrypted layout expected for a path under the encrypted mount")
+	}
+}

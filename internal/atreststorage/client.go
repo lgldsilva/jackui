@@ -65,6 +65,12 @@ type Spec struct {
 	// protected on-disk path and creates the parents. nil keeps the plaintext
 	// layout (unencrypted-name mounts and tests).
 	Layout func(abs string, dir bool) (string, error)
+	// SeedPaths maps a torrent file index to an EXISTING container on disk. It is
+	// the relocated-seeding mode: no directory is created and no Layout runs;
+	// every path must already exist under BaseDir. Piece data is verified and
+	// read from the containers, never written (the caller locks writes with
+	// readOnlyClient).
+	SeedPaths map[int]string
 }
 
 // Client implements storage.ClientImpl for one encrypted scope.
@@ -99,9 +105,13 @@ func NewClient(spec Spec) (*Client, error) {
 // Paths are validated before any file is created.
 func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
 	dir := c.spec.TorrentDir(c.spec.BaseDir, info, hash)
-	// A custom maker over untrusted metainfo must not root the torrent outside
-	// the configured base, through ".." or an absolute segment.
-	if !withinDir(c.spec.BaseDir, dir) {
+	if len(c.spec.SeedPaths) > 0 {
+		// Relocated seeding: paths are already-protected containers from the
+		// downloads DB, rooted directly at BaseDir (the mount root).
+		dir = c.spec.BaseDir
+	} else if !withinDir(c.spec.BaseDir, dir) {
+		// A custom maker over untrusted metainfo must not root the torrent
+		// outside the configured base, through ".." or an absolute segment.
 		return storage.TorrentImpl{}, fmt.Errorf("%w: torrent dir %q", ErrLayout, dir)
 	}
 	if c.spec.Layout != nil {
@@ -130,6 +140,18 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		base:       c.spec.BaseDir,
 	}
 	for i := range files {
+		if len(c.spec.SeedPaths) > 0 {
+			disk, ok := c.spec.SeedPaths[i]
+			if !ok || disk == "" {
+				return storage.TorrentImpl{}, fmt.Errorf("%w: file %d has no seed path", ErrLayout, i)
+			}
+			if !withinDir(c.spec.BaseDir, disk) {
+				return storage.TorrentImpl{}, fmt.Errorf("%w: seed path %q", ErrLayout, disk)
+			}
+			t.paths = append(t.paths, disk)
+			t.sizes = append(t.sizes, files[i].Length)
+			continue
+		}
 		rel := c.spec.FilePath(storage.FilePathMakerOpts{Info: info, File: &files[i]})
 		full := filepath.Join(dir, rel)
 		if !withinDir(dir, full) {

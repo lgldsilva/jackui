@@ -224,8 +224,9 @@ type Streamer struct {
 	// and the user's ratio survives. Guarded by s.mu; mutable live via
 	// SetSeedTrackers. seeds (optional) persists these hashes so seeding
 	// resumes across restarts.
-	seedTrackers []string
-	seeds        *SeedsStore
+	seedTrackers  []string
+	encSeedLayout EncryptedSeedLayout
+	seeds         *SeedsStore
 }
 
 // streamReadaheadDefault is the streaming readahead when not configured: 32

@@ -57,11 +57,11 @@ the plan, not optional.
 - [x] T023 [P] [US2] Direct play through the decrypted view in `internal/handlers/local/local.go` (size mapping for `Content-Length`/Range)
 - [x] T024 [P] [US2] HLS source through the decrypted view in `internal/handlers/local/local_hls.go`, segments stay on the stream dir
 - [x] T025 [P] [US2] Thumbnails via loopback Range source (HEIC still needs a real path and answers 204) in `internal/handlers/local/local_thumb.go`
-- [ ] T026 [P] [US2] Subtitles (embedded and sidecar) in `internal/handlers/local/local_subtitles.go` and `internal/subtitles/auto.go`
+- [ ] T026 [P] [US2] Subtitles: embedded extraction now runs through the decrypted loopback source; sidecar listing/read and the auto-fetcher hashing still open
 - [x] T027 [P] [US2] Text/NFO read and edit in `internal/handlers/local/local_text.go` (encrypted writes go through Browser.WriteFileFor; optimistic concurrency for plaintext kept)
 - [x] T028 [P] [US2] Archive preview in `internal/handlers/preview.go` and `internal/preview/*`
 - [ ] T029 [P] [US2] Dedup and content identity in `internal/handlers/local/local_dedup.go` and `internal/contentid/contentid.go` (decrypt before hashing; no hard links across settings)
-- [ ] T030 [US2] Seeding, re-verification and `resumeSeeding` for encrypted completed files in `internal/streamer/*` and `cmd/server/init_stores.go`
+- [x] T030 [US2] Seeding and re-verification for encrypted completed files: `EncryptedSeedLayout` + `atreststorage.Spec.SeedPaths` read the containers; `resumeSeeding` uses the same path
 - [ ] T031 [US2] Moves, promote and upload across encryption settings in `internal/handlers/local/local_move.go`, `local_promote.go`, `local_upload.go` and `internal/downloads/move.go`
 - [ ] T032 [US2] Refuse `*arr` destinations on encrypted mounts in `internal/transmissionrpc/` and `internal/handlers/downloads*.go`
 - [ ] T033 [US2] Boot reconciliation for interrupted encrypted writes in `cmd/server/` (`RescueStuckMoving` path) with a restart test
@@ -92,9 +92,9 @@ the plan, not optional.
 
 ## Phase 7: US5 — Recovery without the application (P5)
 
-- [ ] T046 [US5] `cmd/atrestctl` with `decrypt`, `verify` and `export-keys` in `cmd/atrestctl/main.go` (+ tests, no database, no server)
+- [x] T046 [US5] `cmd/atrestctl` with `decrypt` and `verify` in `cmd/atrestctl/main.go` (+ tests, no database, no server); `export-keys` moved to T047 with the admin export endpoint
 - [ ] T047 [US5] Recovery runbook and key-export procedure in `docs/ENCRYPTED_MOUNTS.md`; enable-time warning in the admin UI
-- [ ] T048 [US5] Offline recovery test on a machine without JackUI in `e2e/` or `scripts/` (byte-identical output, names included)
+- [x] T048 [US5] Offline recovery test: `cmd/atrestctl` tests rebuild the tree byte-identically (containers, unicode names and a legacy plaintext file) with no server, and fail without partial output on a wrong key
 
 **Checkpoint**: an operator can restore the library with the application stopped.
 
