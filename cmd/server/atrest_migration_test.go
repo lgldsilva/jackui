@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,16 +142,23 @@ func TestMigrationRunnerPausesAndResumes(t *testing.T) {
 	}
 	mounts := migrationMounts(root)
 	r := newMigrationRunner(newAtRestStorageResolver(&migrationLookup{key: key}, mounts), mounts)
+	// Hold the first run at its first progress update until it is paused, so
+	// a fast disk cannot finish the job before Pause lands.
+	flowing := make(chan struct{})
+	var hold sync.Once
+	r.onProgress = func(ctx context.Context) {
+		hold.Do(func() {
+			close(flowing)
+			<-ctx.Done()
+		})
+	}
 	if _, err := r.Start("Media"); err != nil {
 		t.Fatal(err)
 	}
-	// Wait until bytes are flowing, then pause.
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if r.Snapshot("Media").BytesDone > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-flowing:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the migration never reported progress")
 	}
 	st, _ := r.Pause("Media")
 	if st.State != "paused" {

@@ -40,6 +40,10 @@ type migrationRunner struct {
 
 	mu   sync.Mutex
 	jobs map[string]*migrationJob
+
+	// onProgress, when set (tests only), runs after each progress update with
+	// the job's context, outside the job lock.
+	onProgress func(ctx context.Context)
 }
 
 type migrationJob struct {
@@ -87,6 +91,9 @@ func (r *migrationRunner) Start(mount string) (migrationStatus, error) {
 			job.status.BytesDone = p.BytesDone
 			job.status.Current = p.Current
 			job.mu.Unlock()
+			if r.onProgress != nil {
+				r.onProgress(ctx)
+			}
 		})
 		job.mu.Lock()
 		switch {
