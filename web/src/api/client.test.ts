@@ -12,7 +12,7 @@ vi.mock('./http', () => ({
   MAGNET_PREFIX: 'magnet:?xt=urn:btih:',
 }))
 
-import { getHealth, streamInfo, streamAdd, buildLocalHash, queueAllTorrentFiles, WHOLE_TORRENT_FILE_INDEX, type TorrentInfo } from './client'
+import { getHealth, streamInfo, streamAdd, resolveTorrentInfo, buildLocalHash, queueAllTorrentFiles, WHOLE_TORRENT_FILE_INDEX, type TorrentInfo } from './client'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -63,6 +63,14 @@ describe('streamAdd info_hash hint', () => {
       { magnet: 'http://jackett:9117/dl/x' },
       { magnet: 'http://jackett:9117/dl/x' },
     ])
+  })
+
+  it('resolveTorrentInfo forwards the hash when the metadata cache misses', async () => {
+    getMock.mockReset()
+    getMock.mockResolvedValue({ status: 404, data: {} })
+    const miss = 'c'.repeat(40) // fresh hash: not in the peek cache
+    await resolveTorrentInfo('http://jackett:9117/dl/y', miss)
+    expect(postMock).toHaveBeenCalledWith('/stream/add', { magnet: 'http://jackett:9117/dl/y', infoHash: miss })
   })
 })
 

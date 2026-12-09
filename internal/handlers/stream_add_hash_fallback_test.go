@@ -102,3 +102,19 @@ func TestStreamAddFallbackMagnet(t *testing.T) {
 		}
 	}
 }
+
+// The fallback ran but the swarm couldn't supply metadata either (unknown
+// hash, no peers): the caller still gets the original generic 502.
+func TestStreamAdd_FallbackFailureKeepsGenericFetchError(t *testing.T) {
+	s, _ := realStreamerEnv(t)
+	defer s.Close()
+
+	w := postStreamAddJSON(t, StreamAdd(s, nil), map[string]string{
+		"magnet":   "http://" + closedLoopbackAddr(t) + "/dl/x",
+		"infoHash": "0123456789abcdef0123456789abcdef01234567",
+	})
+
+	if w.Code != http.StatusBadGateway || w.Body.String() != genericStreamAddFetchFailure {
+		t.Fatalf("status %d body %s, want 502 %s", w.Code, w.Body.String(), genericStreamAddFetchFailure)
+	}
+}

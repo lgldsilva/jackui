@@ -48,12 +48,13 @@ func addWithHashFallback(ctx context.Context, s *streamer.Streamer, req streamAd
 	if !ok {
 		return nil, "", err
 	}
-	log.Printf("[stream/add] .torrent fetch failed for %q, retrying by info_hash %s",
-		sourcePreview(req.Magnet), strings.TrimPrefix(magnet, btihMagnetPrefix))
+	// Logs carry no request-derived text: on failure the caller logs the
+	// original error (host only); on success the hash comes from the torrent.
 	info, ferr := s.Add(ctx, magnet)
 	if ferr != nil {
-		log.Printf("[stream/add] info_hash fallback failed: %q", ferr.Error())
+		log.Print("[stream/add] .torrent fetch failed and the info_hash fallback failed too")
 		return nil, "", err
 	}
+	log.Printf("[stream/add] .torrent fetch failed; recovered by info_hash %s", info.InfoHash)
 	return info, magnet, nil
 }
