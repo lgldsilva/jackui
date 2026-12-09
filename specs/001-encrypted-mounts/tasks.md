@@ -9,7 +9,7 @@ the plan, not optional.
 
 **Organization**: Tasks are grouped by user story; the foundation blocks all stories.
 
-**Increment 1 (landed on `feature/encrypted-mounts`)**: T001–T003, T005–T010, T012, T014 and T016. Still open in the foundation: T011 (schema landed as migrations 0028–0032; store + dbtest pending), T013 (Browser open + CodeQL barrier), T015 (streamer storage selection).
+**Increment 1 (landed on `feature/encrypted-mounts`)**: T001–T003, T005–T010, T012, T014 (wrapper-level engine contract; real `torrent.Client` test still pending) and T016. Still open in the foundation: T011 (schema landed as migrations 0028–0032; store + dbtest pending), T013 (Browser open + CodeQL barrier), T015 (streamer storage selection; the adapter must receive name-layer-resolved opaque paths, never plaintext names — FR-005/FR-010). `JACKUI_ENCRYPTED_MOUNTS` cannot yet guard against disabling an existing scope: that needs the scope table (T022).
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -29,7 +29,7 @@ the plan, not optional.
 - [x] T005 [P] Implement header seal/open in `internal/atrest/header.go` (magic, version, sizes, file identity, wrapped file key, AAD) with round-trip, tamper and unknown-version tests
 - [x] T006 [P] Implement the unit codec in `internal/atrest/unit.go` (fresh random nonce per seal, tag verification, damage errors) with property tests for arbitrary offsets and lengths
 - [x] T007 Implement the plaintext view in `internal/atrest/view.go` (`io.ReaderAt` + `io.ReadSeeker`, decrypted-unit cache, sparse-unwritten-unit semantics) with tests for seek/read patterns and last-unit trimming
-- [x] T008 Implement the writer in `internal/atrest/writer.go` (unit merge for sub-unit writes, seal on completion, `Sync`, no seal-then-rewrite with the same nonce) with a crash-simulation test
+- [x] T008 Implement the writer in `internal/atrest/writer.go` (unit merge for sub-unit writes, seal on completion, `Sync`, no seal-then-rewrite with the same nonce) with `FuzzCrashResume`
 - [x] T009 [P] Implement the name codec in `internal/atrest/names.go` (keyed digest per parent identity, sealed directory marker, sealed per-directory index, listing) with long-name, non-ASCII and case-difference tests
 - [x] T010 Implement the vault keystore in `internal/vault/keys.go` (master key, per-user X25519 identity, mount scope key, wraps, HKDF subkeys) with unit tests and property tests
 - [ ] T011 Add migrations `internal/db/migrations/0028_atrest_identities` … `0032_atrest_jobs` and their down migrations; add store tests in `internal/vault/store_test.go` and `internal/dbtest/`
