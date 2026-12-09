@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   SearchResult,
   TorrentInfo,
@@ -70,6 +70,10 @@ export function useStreamSession(deps: {
   // the new track's `info`. Bumped in the streamAdd effect (target known at
   // switch time) and again by the poll effect itself.
   const pollHashRef = useRef('')
+  // Hash whose authoritative streamAdd failed: the torrent isn't active on the
+  // server, so /stream/info can only 404 — the progress poll stays off for it
+  // even when the metadata-cache preview already filled `info`.
+  const [addFailedHash, setAddFailedHash] = useState('')
 
   // Asks for a media token when this effect runs (player mount or hash change),
   // refreshing it when less than 30 min remain. Same-torrent track switches while
@@ -107,6 +111,7 @@ export function useStreamSession(deps: {
     // reset, no regression); cold start (1st track) also resets normally.
     const warmHold = everReadyRef.current && audioMode
     streamAddDoneRef.current = false
+    setAddFailedHash('')
 
     resetForNewResult(warmHold)
     // Invalidate any in-flight progress poll from the previous hash right away —
@@ -127,7 +132,7 @@ export function useStreamSession(deps: {
       }).catch(() => {}) // cache probe only — streamAdd below is authoritative
     }
 
-    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video')
+    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash)
       .then(t => {
         if (cancelled) return
         streamAddDoneRef.current = true
@@ -136,7 +141,11 @@ export function useStreamSession(deps: {
         // Streamer now has the torrent active — unblock <video src>.
         setServerReady(true)
       })
-      .catch(err => { if (!cancelled) setError(err?.response?.data?.error || err.message || t('player.modal.streamStartFailed')) })
+      .catch(err => {
+        if (cancelled) return
+        setAddFailedHash((result.infoHash ?? '').toLowerCase())
+        setError(err?.response?.data?.error || err.message || t('player.modal.streamStartFailed'))
+      })
       .finally(() => { if (!cancelled) setLoading(false) })
 
     // Check whether subtitles backend is configured
@@ -166,7 +175,7 @@ export function useStreamSession(deps: {
     if (prevAudioModeRef.current === audioMode) return
     prevAudioModeRef.current = audioMode
     let cancelled = false
-    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video')
+    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash)
       .then(t => {
         if (cancelled) return
         streamAddDoneRef.current = true
@@ -189,6 +198,7 @@ export function useStreamSession(deps: {
   // Local files and already-complete torrents never change download progress.
   const activeHash = info?.infoHash ?? ''
   const shouldPollInfo = !!activeHash && !isLocalHash(activeHash) && (info?.progress ?? 0) < 1
+    && activeHash.toLowerCase() !== addFailedHash
   useEffect(() => {
     pollHashRef.current = activeHash
   }, [activeHash])

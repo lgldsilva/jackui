@@ -188,3 +188,28 @@ it('stops progress polling when a torrent reaches completion', async () => {
   await tick()
   expect(mocks.streamInfo).toHaveBeenCalledTimes(1)
 })
+
+// Prod regression: a favorite whose .torrent link was dead got a 502 from
+// streamAdd, but the cached-metadata preview had already set `info`, so the
+// 2s poll kept hitting /stream/info (404) for the whole session.
+describe('useStreamSession — failed streamAdd', () => {
+  it('passes the info_hash and stops the progress poll after streamAdd fails', async () => {
+    mocks.streamAdd.mockRejectedValue({ response: { data: { error: 'failed to fetch .torrent' } } })
+    mocks.streamInfo.mockResolvedValue(torrent(HASH_A, 0.5))
+    const deps = makeDeps()
+    deps.audioMode = false
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: deps })
+
+    rerender({ ...deps, result: makeResult(HASH_A) })
+    await flushMicrotasks()
+    expect(mocks.streamAdd).toHaveBeenCalledWith(`magnet:?xt=urn:btih:${HASH_A}`, 'video', HASH_A)
+    expect(deps.setError).toHaveBeenCalledWith('failed to fetch .torrent')
+
+    // The metadata-cache preview lands (the parent re-renders with `info`).
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    mocks.streamInfo.mockClear()
+    await tick()
+    await tick()
+    expect(mocks.streamInfo).not.toHaveBeenCalled()
+  })
+})

@@ -12,7 +12,7 @@ vi.mock('./http', () => ({
   MAGNET_PREFIX: 'magnet:?xt=urn:btih:',
 }))
 
-import { getHealth, streamInfo, streamAdd, buildLocalHash, queueAllTorrentFiles, WHOLE_TORRENT_FILE_INDEX, type TorrentInfo } from './client'
+import { getHealth, streamInfo, streamAdd, resolveTorrentInfo, buildLocalHash, queueAllTorrentFiles, WHOLE_TORRENT_FILE_INDEX, type TorrentInfo } from './client'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -37,6 +37,40 @@ describe('streamAdd for local pseudo-magnet', () => {
     expect(info.infoHash).toBe(hash)
     expect(postMock).not.toHaveBeenCalled()
     expect(getMock.mock.calls.some(([u]) => String(u).startsWith('/local/play'))).toBe(true)
+  })
+})
+
+// A favorite saved on another node keeps that node's Jackett .torrent link;
+// the hash lets the server fall back to a bare-hash magnet when the fetch fails.
+describe('streamAdd info_hash hint', () => {
+  const HASH = '4731075e3b9da69d934513db47e767c940ac3872'
+  beforeEach(() => {
+    postMock.mockReset()
+    postMock.mockResolvedValue({ data: { infoHash: HASH } })
+  })
+
+  it('sends a valid 40-hex infoHash alongside a .torrent URL', async () => {
+    await streamAdd('http://jackett:9117/dl/x', 'video', HASH.toUpperCase())
+    expect(postMock).toHaveBeenCalledWith('/stream/add', {
+      magnet: 'http://jackett:9117/dl/x', kind: 'video', infoHash: HASH.toUpperCase(),
+    })
+  })
+
+  it('omits a missing or malformed infoHash (body unchanged for old callers)', async () => {
+    await streamAdd('http://jackett:9117/dl/x')
+    await streamAdd('http://jackett:9117/dl/x', undefined, 'local-abc')
+    expect(postMock.mock.calls.map(c => c[1])).toEqual([
+      { magnet: 'http://jackett:9117/dl/x' },
+      { magnet: 'http://jackett:9117/dl/x' },
+    ])
+  })
+
+  it('resolveTorrentInfo forwards the hash when the metadata cache misses', async () => {
+    getMock.mockReset()
+    getMock.mockResolvedValue({ status: 404, data: {} })
+    const miss = 'c'.repeat(40) // fresh hash: not in the peek cache
+    await resolveTorrentInfo('http://jackett:9117/dl/y', miss)
+    expect(postMock).toHaveBeenCalledWith('/stream/add', { magnet: 'http://jackett:9117/dl/y', infoHash: miss })
   })
 })
 

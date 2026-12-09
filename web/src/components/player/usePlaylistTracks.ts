@@ -140,7 +140,7 @@ export function usePlaylistTracks(
     try {
       let info = await streamMetadata(it.infoHash)
       if (!info?.files?.length && !isLocalHash(it.infoHash)) {
-        info = await streamAdd(it.magnet, detectKind(it.title))
+        info = await streamAdd(it.magnet, detectKind(it.title), it.infoHash)
       }
       if (cancelled.current) return
       setGroup(idx, info?.files?.length

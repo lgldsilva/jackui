@@ -205,7 +205,7 @@ export default function TorrentContentsModal({ result, onClose, onPlayFile, onAd
     setTypeFilter('all')
     // NOTE: sortBySize/sizeDesc are intentionally NOT reset — they persist
     // (shared with the player) so the chosen order sticks across torrents.
-    streamAdd(pickTorrentSource(result))
+    streamAdd(pickTorrentSource(result), undefined, result.infoHash)
       .then(info => { if (!cancelled) setInfo(info) })
       .catch(err => { if (!cancelled) setError(err?.response?.data?.error || err.message || t('downloads.torrentContents.loadFailed')) })
       .finally(() => { if (!cancelled) setLoading(false) })
