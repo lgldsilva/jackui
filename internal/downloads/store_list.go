@@ -72,10 +72,12 @@ func (s *Store) ListFiltered(ctx context.Context, f ListFilter) ([]Download, err
 	return scanSlice(rows)
 }
 
-// ListActive returns every download in `downloading` status across all users.
-// The worker uses this to schedule downloads each tick.
+// ListActive returns every download in `downloading` status across all users,
+// archived rows excepted (inactive until unarchived). The worker uses this to
+// schedule downloads each tick: an archived row leaves the set like a paused
+// one, so the tick untracks it and drops its torrent.
 func (s *Store) ListActive(ctx context.Context) ([]Download, error) {
-	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE status=? ORDER BY id", StatusDownloading)
+	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE status=? AND archived_at IS NULL ORDER BY id", StatusDownloading)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +100,8 @@ func (s *Store) ListMoving(ctx context.Context) ([]Download, error) {
 }
 
 // WantedRowsByHash returns every row of one (user, info_hash) that still WANTS
-// the torrent's data — status `downloading` or `queued`. The aggregate-by-torrent
+// the torrent's data — status `downloading` or `queued`, not archived (an
+// archived sibling is inactive like a paused one and resumes on its own). The aggregate-by-torrent
 // completion check uses this to avoid finalizing a torrent while a sibling file
 // is still queued (not yet promoted/downloaded): the tick groups only the active
 // (downloading) rows, so a queued sibling is invisible to GroupRows and would
@@ -108,7 +111,7 @@ func (s *Store) WantedRowsByHash(ctx context.Context, userID int, infoHash strin
 	if s == nil || infoHash == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE user_id=? AND info_hash=? AND status IN (?, ?)",
+	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE user_id=? AND info_hash=? AND status IN (?, ?) AND archived_at IS NULL",
 		userID, infoHash, StatusDownloading, StatusQueued)
 	if err != nil {
 		return nil, err

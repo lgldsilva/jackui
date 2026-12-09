@@ -23,7 +23,7 @@ import (
 // used to drop the torrent even when nothing was tracked yet (delete of a
 // queued/initializing row). A safe no-op when the worker never tracked the ID.
 func (w *Worker) Remove(id int, infoHash string) {
-	rm := w.removeState(id, infoHash)
+	rm := w.removeState(id, infoHash, true)
 	// Removing ONE file of a multi-file torrent: keep the torrent leeching the
 	// rest and stop fetching this file — unless another row (any user) still
 	// wants it, which only the union of rows can tell.
@@ -52,7 +52,11 @@ type removal struct {
 	siblingKeepsTorrent bool
 }
 
-func (w *Worker) removeState(id int, infoHash string) removal {
+// removeState tears down a row's in-memory state. tombstone=true (a delete)
+// also records the id in `removed`, so a late init never re-promotes it; an
+// archive passes false — the row lives on and must start clean on unarchive
+// (ListActive no longer returns it, so the next tick untracks any straggler).
+func (w *Worker) removeState(id int, infoHash string, tombstone bool) removal {
 	var rm removal
 
 	// Resolve the hash up front: prefer the persisted infoHash (the handler
@@ -66,7 +70,9 @@ func (w *Worker) removeState(id int, infoHash string) removal {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.removed[id] = struct{}{}
+	if tombstone {
+		w.removed[id] = struct{}{}
+	}
 	if cancel := w.pending[id]; cancel != nil {
 		cancel()
 		if f := w.pendingWant[id]; f != nil {

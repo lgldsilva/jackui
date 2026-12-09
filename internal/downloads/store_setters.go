@@ -43,12 +43,13 @@ func (s *Store) SetStatus(ctx context.Context, userID, id int, status string) er
 }
 
 // SetStatusForUser updates status for ALL non-terminal rows owned by userID.
-// Terminal statuses (completed, failed) are left unchanged.
+// Terminal statuses (completed, failed) are left unchanged, and so are archived
+// rows: they resume on unarchive with the status they had (Pause-All).
 func (s *Store) SetStatusForUser(ctx context.Context, userID int, status string) (int64, error) {
 	if !validStatus(status) {
 		return 0, fmt.Errorf(errInvalidStatus, status)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE downloads SET status=? WHERE user_id=? AND status NOT IN (?, ?)`,
+	res, err := s.db.ExecContext(ctx, `UPDATE downloads SET status=? WHERE user_id=? AND status NOT IN (?, ?) AND archived_at IS NULL`,
 		status, userID, StatusCompleted, StatusFailed)
 	if err != nil {
 		return 0, err

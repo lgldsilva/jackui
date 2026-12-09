@@ -105,11 +105,11 @@ func (s *Store) SetPriority(ctx context.Context, userID, id int, priority string
 	return err
 }
 
-// ListSchedulable returns every row in `downloading` or `queued`, across ALL
-// users — the scheduler enforces a single global active limit. Ordering is left
+// ListSchedulable returns every non-archived row in `downloading` or `queued`,
+// across ALL users — the scheduler enforces a single global active limit. Ordering is left
 // to the scheduler (Go-side, see scheduler.go), so this returns the raw set.
 func (s *Store) ListSchedulable(ctx context.Context) ([]Download, error) {
-	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE status IN (?, ?)", StatusDownloading, StatusQueued)
+	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE status IN (?, ?) AND archived_at IS NULL", StatusDownloading, StatusQueued)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,7 @@ func (s *Store) ListSchedulable(ctx context.Context) ([]Download, error) {
 func (s *Store) PromoteToDownloading(ctx context.Context, id int) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE downloads SET status=?, started_at=COALESCE(started_at, CURRENT_TIMESTAMP)
-		WHERE id=? AND status=?`, StatusDownloading, id, StatusQueued)
+		WHERE id=? AND status=? AND archived_at IS NULL`, StatusDownloading, id, StatusQueued)
 	if err != nil {
 		return false, err
 	}
@@ -175,11 +175,12 @@ func (s *Store) Requeue(ctx context.Context, userID, id int) error {
 }
 
 // RequeueForUser queues every paused row owned by userID (Resume-All). Leaves
-// terminal and already-active rows untouched.
+// terminal, already-active and archived rows untouched (an archived paused row
+// stays paused until unarchived and resumed).
 func (s *Store) RequeueForUser(ctx context.Context, userID int) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP
-		WHERE user_id=? AND status NOT IN (?, ?, ?)`,
+		WHERE user_id=? AND status NOT IN (?, ?, ?) AND archived_at IS NULL`,
 		StatusQueued, userID, StatusCompleted, StatusFailed, StatusDownloading)
 	if err != nil {
 		return 0, err

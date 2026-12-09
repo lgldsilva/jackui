@@ -49,6 +49,9 @@ func TestEdgeDownloadsStoreWithoutWorker(t *testing.T) {
 	if downloadRemoverDep(deps) != nil {
 		t.Fatal("downloadRemoverDep must be a true nil interface without a worker")
 	}
+	if downloadArchiverDep(deps) != nil {
+		t.Fatal("downloadArchiverDep must be a true nil interface without a worker")
+	}
 }
 
 func TestEdgeWatchlistStoreWithoutWorker(t *testing.T) {

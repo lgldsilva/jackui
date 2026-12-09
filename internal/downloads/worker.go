@@ -142,6 +142,11 @@ type Worker struct {
 	// blocks, which a real client only does under a busy verify queue.
 	verifyFile func(context.Context, metainfo.Hash, int) error
 
+	// activateSeed re-adds a completed row's torrent to seed it in place
+	// (streamer.EnsureActive). A seam so Unarchive is testable without a
+	// live swarm.
+	activateSeed func(ctx context.Context, magnet string) error
+
 	stop   chan struct{}
 	doneWG sync.WaitGroup
 	// life is the worker's own context, cancelled only by Stop(). Reads use it
@@ -284,6 +289,10 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		w.drop = cfg.Streamer.Drop
 		w.dropSeed = cfg.Streamer.DropSeed
 		w.verifyFile = cfg.Streamer.VerifyFile
+		w.activateSeed = func(ctx context.Context, magnet string) error {
+			_, err := cfg.Streamer.EnsureActive(ctx, magnet)
+			return err
+		}
 	}
 	// Pre-register eviction protection + self-heal completed orphans (extracted
 	// to keep NewWorker's cognitive complexity low).
@@ -437,10 +446,10 @@ func (w *Worker) autoSeedCompletedWithContext(ctx context.Context) {
 
 // shouldAutoSeed reports whether a completed download row is a candidate for the
 // boot-time auto-seed pass. It filters out rows without info_hash, rows the user
-// explicitly stopped, and rows that neither keep seeding (KeepSeeding) nor have
+// explicitly stopped or archived, and rows that neither keep seeding (KeepSeeding) nor have
 // a configured seed-tracker.
 func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
-	if d.Status != StatusCompleted || d.InfoHash == "" || d.SeedStoppedAt != nil {
+	if d.Status != StatusCompleted || d.InfoHash == "" || d.SeedStoppedAt != nil || d.Archived() {
 		return false
 	}
 	var h metainfo.Hash
@@ -450,10 +459,11 @@ func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 	return d.KeepSeeding || matches(h)
 }
 
-// pinKeptSeed pins a keep_seeding row's torrent (unless the user stopped it)
-// so the streamer keeps it like a seed-tracker torrent; reports whether it did.
+// pinKeptSeed pins a keep_seeding row's torrent (unless the user stopped or
+// archived it) so the streamer keeps it like a seed-tracker torrent; reports
+// whether it did.
 func (w *Worker) pinKeptSeed(d Download, h metainfo.Hash) bool {
-	if !d.KeepSeeding || d.SeedStoppedAt != nil {
+	if !d.KeepSeeding || d.SeedStoppedAt != nil || d.Archived() {
 		return false
 	}
 	w.streamer.PinSeed(h)
