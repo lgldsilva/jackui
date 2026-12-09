@@ -28,7 +28,7 @@ offset 0                                                      plaintextSize mapp
 | 40 | 60 | wrapped file key | AES-256-GCM seal of the 32-byte file key under the scope key, nonce 12 + tag 16 |
 | 100 | 3996 | zero padding | reserved for v1.x additions |
 
-AAD for the wrapped key: `magic || version || fileIdentity || unitSize`, so a header cannot be
+AAD for the wrapped key: `magic || version || fileIdentity || unitSize || plaintextSize`, so a header cannot be
 transplanted onto another file without detection.
 
 **Unit**
@@ -36,13 +36,15 @@ transplanted onto another file without detection.
 | Part | Size | Notes |
 |---|---|---|
 | nonce | 12 | fresh random per seal; never reused for different plaintext |
+| AAD | — | `fileIdentity || unitIndex`; a unit moved to another file or index fails to open |
 | ciphertext | unit size | plaintext bytes, last unit zero padded |
 | tag | 16 | AES-256-GCM |
 
 - Unit size on disk = `unitSize + 28`; mapping is arithmetic: `ctOffset(u) = 4096 + u*(unitSize+28)`.
 - `plaintextSize` trims the padded tail on read.
-- A unit is sealed only when its plaintext is complete; writes below a unit are merged in memory.
-  A crash may lose an in-progress unit but never leaves a half-sealed unit at a final offset.
+- A unit is sealed on Flush/MarkComplete (complete or, for a piece boundary, zero padded); writes
+  below a unit are merged in memory or into the sealed unit. A crash may lose the in-memory part of
+  an in-progress unit but never leaves a half-sealed unit at a final offset.
 - Reads go through the writer while it is open (read-your-writes: anacrolix hashes a piece by
   reading it back and streams downloading torrents chunk by chunk), and through the reader once the
   writer is closed. Unwritten units read as zeros (sparse).
@@ -123,7 +125,8 @@ master key (env, 32 bytes)                      seals →  per-user X25519 priva
 2. Mount without per-user subdirectories → the mount scope is open to allowed users.
 3. Mount with per-user subdirectories → the caller's own subtree is open; anything else needs an
    active share whose item identity (file identity or directory identity) matches.
-4. Admins keep their existing management powers; every admin action is recorded, and reading content
+4. Admins keep their existing management powers, but the allow-list is checked before the admin
+   branch (same as `Browser.UserCanAccess`); every admin action is recorded, and reading content
    still requires a key wrap.
 
 ## 4. Database entities (migrations after `0027`)
@@ -131,7 +134,7 @@ master key (env, 32 bytes)                      seals →  per-user X25519 priva
 ```sql
 -- 0028_atrest_identities
 CREATE TABLE atrest_users (
-    user_id       INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    user_id       BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     public_key    BYTEA NOT NULL,          -- X25519 public
     private_sealed BYTEA NOT NULL,         -- sealed by master key, AAD = user id
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -150,7 +153,7 @@ CREATE TABLE atrest_scopes (
 -- 0030_atrest_recipients
 CREATE TABLE atrest_recipients (
     scope_id      TEXT NOT NULL REFERENCES atrest_scopes(id) ON DELETE CASCADE,
-    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id       BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     wrapped_key   BYTEA NOT NULL,          -- scope key sealed to the user's X25519 public key
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (scope_id, user_id)

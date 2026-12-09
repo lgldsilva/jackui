@@ -233,10 +233,10 @@ func (m MasterKey) String() string { return "[REDACTED]" }
 func (m MasterKey) GoString() string { return "[REDACTED]" }
 
 // String redacts the identity in logs and error formatting.
-func (id *Identity) String() string { return "[REDACTED]" }
+func (id Identity) String() string { return "[REDACTED]" }
 
 // GoString redacts the identity under %#v.
-func (id *Identity) GoString() string { return "[REDACTED]" }
+func (id Identity) GoString() string { return "[REDACTED]" }
 
 // userAADB renders the identity AAD.
 func userAADB(userID int64) []byte {

@@ -9,6 +9,12 @@ import (
 // ErrBounds reports a read or write outside the container's plaintext size.
 var ErrBounds = errors.New("atrest: offset outside container")
 
+// ErrIncomplete reports a completion attempt over a unit that was never
+// written. The engine's hash check normally makes this unreachable (it reads
+// the piece back before MarkComplete), but the seam must keep the invariant for
+// other callers: a hole is never recorded as complete data.
+var ErrIncomplete = errors.New("atrest: unit range is incomplete")
+
 // Reader is the plaintext view of a container. It implements io.ReaderAt with
 // a one-unit decrypt cache: sequential playback and HLS reads hit the cache,
 // random seeks cost one unit decrypt.

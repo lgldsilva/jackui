@@ -116,8 +116,6 @@ func openWithNonce(key []byte, sealed, aad []byte) ([]byte, error) {
 	return out, nil
 }
 
-// fileKeyAAD now lives in keys.go, where it binds every semantic header field.
-
 // NewFileID returns a random identity for a new container.
 func NewFileID() ([FileIDSize]byte, error) {
 	var id [FileIDSize]byte

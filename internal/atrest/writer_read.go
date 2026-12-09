@@ -24,8 +24,11 @@ func (wr *Writer) ReadAt(p []byte, off int64) (int, error) {
 	if wr.broken != nil {
 		return 0, wr.broken
 	}
-	scratch := make([]byte, wr.h.UnitSize)
-	zeros := make([]byte, wr.h.UnitSize)
+	if cap(wr.scratch) < int(wr.h.UnitSize) {
+		wr.scratch = make([]byte, wr.h.UnitSize)
+		wr.zeros = make([]byte, wr.h.UnitSize)
+	}
+	scratch, zeros := wr.scratch[:wr.h.UnitSize], wr.zeros[:wr.h.UnitSize]
 	var done int64
 	for done < want {
 		cur := off + done

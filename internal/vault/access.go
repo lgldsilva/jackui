@@ -63,12 +63,12 @@ type Share struct {
 
 // Decide returns the effective rights of user on a target. Rules, in order:
 //
-//  1. an admin keeps management powers (write);
-//  2. the mount's allow-list must include the user (empty = all);
+//  1. the mount's allow-list must include the user (empty = all), admins included;
+//  2. an admin then keeps management powers (write);
 //  3. a mount without per-user subdirectories is open to every allowed user;
 //  4. with per-user subdirectories, the owner of the subtree keeps write;
-//  5. otherwise an explicit share on the item or one of its ancestors grants
-//     read (or write when the share allows writing);
+//  5. otherwise an explicit share (issued by the subtree owner) on the item or
+//     one of its ancestors grants read (or write when the share allows it);
 //  6. everything else is Deny.
 //
 // The function is pure: no I/O, no clocks, no globals.

@@ -113,6 +113,7 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		paths:      make([]string, 0, len(files)),
 		sizes:      make([]int64, 0, len(files)),
 		handles:    make(map[int]*fileHandle, len(files)),
+		base:       c.spec.BaseDir,
 	}
 	for i := range files {
 		rel := c.spec.FilePath(storage.FilePathMakerOpts{Info: info, File: &files[i]})

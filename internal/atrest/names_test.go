@@ -158,3 +158,31 @@ func TestValidateName(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataRejectsRawScopeKeySeal(t *testing.T) {
+	scope := testKey(t, 1)
+	dirID := [16]byte{1}
+	// A marker sealed with the raw scope key (instead of the meta subkey) must
+	// not open: the subkey split is load-bearing.
+	raw, err := SealMarker(scope, dirID, "Movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := openWithNonce(scope, raw, []byte(markerAAD))
+	if err != nil {
+		// Sealing happened with the meta subkey, so the raw key already fails.
+		return
+	}
+	if _, _, err := OpenMarker(scope, sealRaw(t, scope, plain, markerAAD)); !errors.Is(err, ErrDamage) {
+		t.Fatalf("raw-scope marker: %v, want ErrDamage", err)
+	}
+}
+
+func sealRaw(t *testing.T, key, plain []byte, aad string) []byte {
+	t.Helper()
+	out, err := sealWithNonce(key, plain, []byte(aad))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}

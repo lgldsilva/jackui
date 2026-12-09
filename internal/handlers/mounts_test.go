@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -97,5 +99,31 @@ func TestMountsUpdate_RejectsMissingNameOrPath(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400 for %+v, got %d", bad, w.Code)
 		}
+	}
+}
+
+func TestMountsUpdate_RefusesEncryptionDisable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	path := t.TempDir() + "/config.yaml"
+	if err := os.WriteFile(path, []byte("port: 8989\nexternal:\n  mounts:\n    - name: Media\n      path: /mnt/media\n      encrypt: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JACKUI_ATREST_MASTER_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.PUT("/api/mounts", MountsUpdate(cfg, path, nil))
+	body, _ := json.Marshal([]config.ExternalMount{{Name: "Media", Path: "/mnt/media", Encrypt: false}})
+	req := httptest.NewRequest("PUT", "/api/mounts", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body: %s", w.Code, w.Body.String())
+	}
+	if bytes.Contains(w.Body.Bytes(), []byte("writable")) {
+		t.Fatal("disable refusal reported as a permissions problem")
 	}
 }

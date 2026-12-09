@@ -355,3 +355,73 @@ func TestWriterOpenFailureIsReported(t *testing.T) {
 	}
 	_ = plain
 }
+
+func TestOutOfOrderPiecesCatchOffsetBugs(t *testing.T) {
+	dir := t.TempDir()
+	info, plain := testInfo(t)
+	tw := openEngine(t, newTestClient(t, dir), info, metainfo.Hash{20})
+	defer tw.Close()
+	// Write only piece 2 (it straddles both files); pieces 0 and 1 are untouched.
+	writePiece(t, tw, info, plain, 2)
+	// A read of an untouched piece must be zeros, never bytes that belong to
+	// another piece. A storage that treats piece-relative offsets as absolute
+	// would serve piece 2's data here.
+	got := make([]byte, info.Piece(0).Length())
+	n, err := tw.Piece(info.Piece(0)).ReadAt(got, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("untouched piece 0: %v", err)
+	}
+	if n > 0 && !bytes.Equal(got[:n], make([]byte, n)) {
+		t.Fatal("untouched piece served another piece's bytes")
+	}
+	// Complete the rest out of order, cross-reading every completed piece.
+	done := map[int]bool{2: true}
+	for _, i := range []int{0, 3, 1} {
+		writePiece(t, tw, info, plain, i)
+		done[i] = true
+		for j := range done {
+			p := info.Piece(j)
+			buf := make([]byte, p.Length())
+			if _, err := tw.Piece(p).ReadAt(buf, 0); err != nil && !errors.Is(err, io.EOF) {
+				t.Fatalf("piece %d after %d: %v", j, i, err)
+			}
+			if !bytes.Equal(buf, plain[p.Offset():p.Offset()+p.Length()]) {
+				t.Fatalf("piece %d differs after writing %d", j, i)
+			}
+		}
+	}
+}
+
+func TestSymlinkPlantedAfterOpenIsRejected(t *testing.T) {
+	base := t.TempDir()
+	outside := t.TempDir()
+	info := &metainfo.Info{
+		Name:        "Solo",
+		PieceLength: atrest.UnitSize,
+		Length:      atrest.UnitSize,
+		Pieces:      make([]byte, 20),
+	}
+	cl, err := NewClient(Spec{
+		BaseDir:  base,
+		ScopeKey: bytes.Repeat([]byte{6}, atrest.KeySize),
+		FilePath: func(storage.FilePathMakerOpts) string { return filepath.Join("sub", "x.bin") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := openEngine(t, cl, info, metainfo.Hash{21})
+	defer tw.Close()
+	// Layout validated at open; now plant a link between open and first write.
+	if err := os.MkdirAll(filepath.Join(base, "Solo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(base, "Solo", "sub")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if _, err := tw.Piece(info.Piece(0)).WriteAt(make([]byte, atrest.UnitSize), 0); !errors.Is(err, ErrLayout) {
+		t.Fatalf("write through a planted symlink: %v, want ErrLayout", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("container written outside the mount: %v", entries[0].Name())
+	}
+}

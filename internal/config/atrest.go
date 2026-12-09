@@ -18,6 +18,11 @@ type AtRestConfig struct {
 	MasterKey string `yaml:"-" json:"-"`
 }
 
+// ErrEncryptionDisable marks a save that would turn encryption off on a mount
+// that config.yaml had encrypted. Handlers map it to a 409 instead of the
+// generic "config not writable" failure.
+var ErrEncryptionDisable = errors.New("encrypted mount cannot be disabled")
+
 // Key decodes the master key. The error names the variable, never the value.
 func (a AtRestConfig) Key() ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.MasterKey))

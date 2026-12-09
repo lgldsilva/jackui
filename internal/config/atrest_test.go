@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,6 +53,19 @@ func TestSaveRefusesDisablingEncryption(t *testing.T) {
 	cfg.External.Mounts[0].Encrypt = true
 	if err := cfg.Save(path); err != nil {
 		t.Fatalf("Save with encryption kept: %v", err)
+	}
+	// A rename that keeps encryption on is not a disable.
+	cfg.External.Mounts[0].Name = "Media Renamed"
+	if err := cfg.Save(path); err != nil {
+		t.Fatalf("rename with encryption kept: %v", err)
+	}
+	// A new plaintext mount over the encrypted path is refused by path.
+	if _, err := Load(path); err != nil {
+		t.Fatal(err)
+	}
+	cfg.External.Mounts = []ExternalMount{{Name: "Fresh", Path: "/m"}}
+	if err := cfg.Save(path); !errors.Is(err, ErrEncryptionDisable) {
+		t.Fatalf("plaintext mount over encrypted path: %v", err)
 	}
 }
 

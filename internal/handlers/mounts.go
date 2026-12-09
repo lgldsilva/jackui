@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -45,6 +46,10 @@ func MountsUpdate(cfg *config.Config, configPath string, browser *local.Browser)
 		})
 		if err := cfg.Save(configPath); err != nil {
 			cfg.Update(func(c *config.Config) { c.External.Mounts = old })
+			if errors.Is(err, config.ErrEncryptionDisable) {
+				httpshared.RespondErrorMessage(c, http.StatusConflict, err.Error())
+				return
+			}
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save config: "+err.Error()+
 				" — nothing was changed; config.yaml must be writable by the container uid (fix owner/permissions on the host)")
 			return

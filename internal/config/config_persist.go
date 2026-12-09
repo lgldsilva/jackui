@@ -61,8 +61,11 @@ var toNode = func(c *Config) (*yaml.Node, error) {
 }
 
 // refuseEncryptionDisableLocked refuses a save that turns encryption off on a
-// mount that config.yaml had encrypted: the files stay encrypted, so silently
-// flipping the flag would hide them (spec FR-003). Caller holds cfgMu read lock.
+// mount config.yaml had encrypted: the files stay encrypted, so flipping the
+// flag would hide them (spec FR-003). Matching is by name OR by path, so a
+// rename that keeps encryption on saves normally while a rename that disables
+// it (or a new plaintext mount over the same path) is refused. Caller holds
+// cfgMu read lock.
 func (c *Config) refuseEncryptionDisableLocked() error {
 	if c.persist == nil || c.persist.file == nil {
 		return nil
@@ -75,13 +78,17 @@ func (c *Config) refuseEncryptionDisableLocked() error {
 	if err := c.persist.file.Decode(&onDisk); err != nil {
 		return nil // not a shape we wrote; Save's own merge handles it
 	}
-	now := make(map[string]bool, len(c.External.Mounts))
-	for _, m := range c.External.Mounts {
-		now[m.Name] = m.Encrypt
-	}
 	for _, old := range onDisk.External.Mounts {
-		if old.Encrypt && !now[old.Name] {
-			return fmt.Errorf("mount %q was encrypted; migrate its files back before disabling encryption", old.Name)
+		if !old.Encrypt {
+			continue
+		}
+		for _, cur := range c.External.Mounts {
+			if cur.Encrypt {
+				continue
+			}
+			if cur.Name == old.Name || mountPathKey(cur.Path) == mountPathKey(old.Path) {
+				return fmt.Errorf("%w: mount %q; migrate its files back before disabling encryption", ErrEncryptionDisable, old.Name)
+			}
 		}
 	}
 	return nil

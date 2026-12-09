@@ -100,13 +100,10 @@ func TestSealRangeSealsPartialUnits(t *testing.T) {
 	f, w := newContainer(t, size, scope, file)
 	plain := pattern(size)
 
-	// Sealing a range with nothing written still makes it durable: zero padding
-	// is ciphertext, not plaintext, and a later write merges over it.
-	if err := w.SealRange(0, UnitSize); err != nil {
-		t.Fatalf("seal empty range: %v", err)
-	}
-	if ok, err := w.BytesDurable(0, UnitSize); err != nil || !ok {
-		t.Fatalf("sealed range not durable: ok=%v err=%v", ok, err)
+	// Sealing a range whose units were never written is refused: a hole must
+	// not become "durable zeros" and later be recorded as complete data.
+	if err := w.SealRange(0, UnitSize); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("seal empty range: %v, want ErrIncomplete", err)
 	}
 	if _, err := w.WriteAt(plain[:UnitSize], 0); err != nil {
 		t.Fatal(err)
@@ -235,4 +232,56 @@ func mustKeyFromFile(t *testing.T, f *os.File, scope []byte) [KeySize]byte {
 		t.Fatal(err)
 	}
 	return key
+}
+
+func TestReaderCacheSurvivesFailedOpen(t *testing.T) {
+	scope, file := testKey(t, 1), testKey(t, 2)
+	size := int64(2 * UnitSize)
+	f, w := newContainer(t, size, scope, file)
+	plain := pattern(size)
+	if _, err := w.WriteAt(plain, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	// Damage unit 1 only: an open failure there must not poison unit 0's cache.
+	at := UnitOffset(1, UnitSize) + NonceSize + 3
+	if _, err := f.WriteAt([]byte{0xFF}, at); err != nil {
+		t.Fatal(err)
+	}
+	r := NewReader(f, mustHeaderFromFile(t, f), mustKeyFromFile(t, f, scope))
+	first := make([]byte, 16)
+	if _, err := r.ReadAt(first, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReadAt(make([]byte, 16), UnitSize); !errors.Is(err, ErrDamage) {
+		t.Fatalf("damaged unit: %v, want ErrDamage", err)
+	}
+	again := make([]byte, 16)
+	if _, err := r.ReadAt(again, 0); err != nil {
+		t.Fatalf("re-read after damage: %v", err)
+	}
+	if !allZero(first) && string(again) != string(first) {
+		t.Fatal("cached plaintext changed after a failed open")
+	}
+	if string(first) != string(plain[:16]) {
+		t.Fatal("unit 0 content differs")
+	}
+}
+
+func TestSealRangeSyncFailureBreaksWriter(t *testing.T) {
+	key := testKey(t, 1)
+	m := &memFile{}
+	w, err := Create(m, UnitSize, key, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteAt(pattern(UnitSize), 0); err != nil {
+		t.Fatal(err)
+	}
+	m.syncErr = errors.New("io error")
+	if err := w.SealRange(0, UnitSize); !errors.Is(err, ErrBroken) {
+		t.Fatalf("SealRange = %v, want ErrBroken", err)
+	}
 }

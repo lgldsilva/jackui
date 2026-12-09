@@ -2,6 +2,7 @@ package atrest
 
 import (
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -9,11 +10,12 @@ import (
 // each unit intersecting the range and fsyncs. MarkComplete calls it, so a
 // completed piece can never depend on bytes that only ever lived in memory.
 //
-// A partial unit is sealed with zero padding for bytes that have not arrived
-// yet; a later write loads the sealed unit, merges into it and re-seals with a
-// fresh nonce (stateLocked). The engine only marks a piece complete after its
-// hash check reads the piece back through Writer.ReadAt, so zeros for missing
-// bytes cannot pass as data.
+// A PARTIALLY written unit (pending) is sealed with zero padding for bytes that
+// have not arrived yet; a later write loads it back, merges and re-seals with a
+// fresh nonce (stateLocked). A unit the range covers that was never written is
+// ErrIncomplete: zero-padding that would record a hole as data. The engine only
+// reaches MarkComplete after its hash check read the piece back, so its flows
+// never take that branch.
 func (wr *Writer) SealRange(off, length int64) error {
 	if off < 0 || length < 0 || off+length > wr.h.PlaintextSize {
 		return ErrBounds
@@ -28,18 +30,17 @@ func (wr *Writer) SealRange(off, length int64) error {
 		for idx := off / wr.h.UnitSize; idx <= last; idx++ {
 			st, ok := wr.pending[idx]
 			if !ok {
-				// Make a never-written unit durably zero too. A piece the engine
-				// verified cannot hit this (its bytes were written and read back);
-				// this covers the tail of a boundary unit that belongs to the next
-				// piece.
+				// Already sealed (resume, or a boundary unit completed by an
+				// earlier piece) is fine; never written is a hole and must not be
+				// recorded as complete data.
 				sealed, err := wr.unitSealed(idx)
 				if err != nil {
 					return err
 				}
-				if sealed {
-					continue
+				if !sealed {
+					return fmt.Errorf("%w: unit %d was never written", ErrIncomplete, idx)
 				}
-				st = &unitState{buf: make([]byte, wr.h.UnitSize)}
+				continue
 			}
 			if err := wr.sealLocked(idx, st); err != nil {
 				return err

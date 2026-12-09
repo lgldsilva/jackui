@@ -18,15 +18,17 @@ import (
 // kernel serialises them independently; the mutex only guards the lazy setup
 // and the writer's shared state.
 type fileHandle struct {
+	base string
 	path string
 	size int64
 	key  []byte
 
-	mu sync.Mutex
-	wf *os.File
-	w  *atrest.Writer
-	rf *os.File
-	r  *atrest.Reader
+	mu      sync.Mutex
+	checked bool
+	wf      *os.File
+	w       *atrest.Writer
+	rf      *os.File
+	r       *atrest.Reader
 }
 
 // writeAt merges bytes into the container at file offset off.
@@ -51,12 +53,15 @@ func (h *fileHandle) openWriterLocked() (*atrest.Writer, error) {
 	if h.w != nil {
 		return h.w, nil
 	}
+	if err := h.ensureSafePathLocked(); err != nil {
+		return nil, err
+	}
 	// The torrent's directory tree is not created by os.OpenFile; the plaintext
 	// storage creates it on first write and so must this one.
 	if err := os.MkdirAll(filepath.Dir(h.path), 0o755); err != nil {
 		return nil, fmt.Errorf("atreststorage: mkdir for %s: %w", h.path, err)
 	}
-	f, err := os.OpenFile(h.path, os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := openNoSymlink(h.path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("atreststorage: open %s: %w", h.path, err)
 	}
@@ -109,7 +114,10 @@ func (h *fileHandle) openReaderLocked() (*atrest.Reader, error) {
 	if h.r != nil {
 		return h.r, nil
 	}
-	f, err := os.Open(h.path)
+	if err := h.ensureSafePathLocked(); err != nil {
+		return nil, err
+	}
+	f, err := openNoSymlink(h.path, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -164,6 +172,40 @@ func (h *fileHandle) sealRange(off, length int64) error {
 		return fmt.Errorf("atreststorage: range %d+%d is not durable", off, length)
 	}
 	return nil
+}
+
+// ensureSafePathLocked re-checks the layout before the first open: a symlink
+// planted after OpenTorrent must not redirect writes outside the mount. The
+// check runs once per handle; openNoSymlink covers the final component at the
+// moment it is opened.
+func (h *fileHandle) ensureSafePathLocked() error {
+	if h.checked {
+		return nil
+	}
+	if h.base != "" {
+		if err := rejectSymlinkedComponents(h.base, h.path); err != nil {
+			return err
+		}
+	}
+	h.checked = true
+	return nil
+}
+
+// openNoSymlink opens path and refuses it when the opened inode is not the path
+// itself (a symlink swapped in between the check and the open). os.OpenFile has
+// no portable O_NOFOLLOW, so compare the handle with an Lstat.
+func openNoSymlink(path string, flag int, perm os.FileMode) (*os.File, error) {
+	f, err := os.OpenFile(path, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	fi, statErr := f.Stat()
+	li, linkErr := os.Lstat(path)
+	if statErr != nil || linkErr != nil || li.Mode()&os.ModeSymlink != 0 || !os.SameFile(fi, li) {
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: %q", ErrLayout, path)
+	}
+	return f, nil
 }
 
 // ensureContainer opens and closes the writer once, which creates the container

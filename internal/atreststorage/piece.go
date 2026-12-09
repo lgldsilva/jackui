@@ -14,6 +14,7 @@ import (
 // torrent holds one torrent's resolved layout and its lazily opened files.
 type torrent struct {
 	hash       metainfo.Hash
+	base       string
 	dir        string
 	paths      []string
 	sizes      []int64
@@ -32,7 +33,7 @@ func (t *torrent) handle(i int) *fileHandle {
 	if h, ok := t.handles[i]; ok {
 		return h
 	}
-	h := &fileHandle{path: t.paths[i], size: t.sizes[i], key: t.key}
+	h := &fileHandle{base: t.base, path: t.paths[i], size: t.sizes[i], key: t.key}
 	t.handles[i] = h
 	return h
 }

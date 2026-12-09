@@ -34,6 +34,10 @@ type Writer struct {
 	mu      sync.Mutex
 	pending map[int64]*unitState
 	broken  error
+	// scratch/zeros are reused by ReadAt so the hash and streaming paths do not
+	// allocate per call. Guarded by mu.
+	scratch []byte
+	zeros   []byte
 }
 
 // Create starts a new container of plaintextSize bytes: it writes the header
