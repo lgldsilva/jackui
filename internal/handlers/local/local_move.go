@@ -299,7 +299,7 @@ func resolveRenameDest(c *gin.Context, srcAbs, newName string) (string, bool) {
 		return "", false
 	}
 	if _, err := os.Stat(dstAbs); err == nil {
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
+		httpshared.RespondErrorMessage(c, http.StatusConflict, errNameExists)
 		return "", false
 	}
 	return dstAbs, true

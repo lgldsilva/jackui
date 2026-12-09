@@ -120,7 +120,7 @@ func TestCiphertextSizeAndOffsets(t *testing.T) {
 	if got, want := UnitOffset(3, unit), int64(HeaderSize)+3*(unit+NonceSize+TagSize); got != want {
 		t.Fatalf("UnitOffset(3) = %d, want %d", got, want)
 	}
-	if got := CiphertextSize(10, unit) - 10; got <= 0 {
+	if CiphertextSize(10, unit)-10 <= 0 {
 		t.Fatal("container must be larger than plaintext only after the header")
 	}
 }
@@ -205,4 +205,18 @@ func putU64(raw []byte, off int, v uint64) []byte {
 	out := append([]byte(nil), raw...)
 	binary.BigEndian.PutUint64(out[off:], v)
 	return out
+}
+
+// Regression (CodeQL go/allocation-size-overflow): the sealed-buffer size is
+// computed from a caller length, so an oversized plaintext must be refused
+// before the allocation instead of wrapping around.
+func TestSealSizeBounded(t *testing.T) {
+	if err := checkSealSize(maxSealPlaintext); err != nil {
+		t.Fatalf("limit itself refused: %v", err)
+	}
+	for _, n := range []int{maxSealPlaintext + 1, -1} {
+		if err := checkSealSize(n); !errors.Is(err, ErrFormat) {
+			t.Fatalf("checkSealSize(%d) = %v, want ErrFormat", n, err)
+		}
+	}
 }

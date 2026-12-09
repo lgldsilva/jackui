@@ -222,7 +222,9 @@ func openRegularEntry(ns *atrestfs.Namespace, rel string) (*os.File, error) {
 // plaintext entry, or a decrypting reader for a fully sealed container. The
 // returned close func must run before f is closed.
 func entryReader(f *os.File, key []byte) (io.Reader, func(), error) {
-	noop := func() {}
+	noop := func() {
+		// A plaintext entry has no decrypting reader to release.
+	}
 	raw := make([]byte, atrest.HeaderSize)
 	n, rerr := io.ReadFull(io.NewSectionReader(f, 0, atrest.HeaderSize), raw)
 	// Legacy plaintext files are shorter than a header and have no magic.

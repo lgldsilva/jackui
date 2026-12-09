@@ -227,16 +227,19 @@ func DerivePublic(private [KeySize]byte) ([KeySize]byte, error) {
 }
 
 // String redacts the master key in logs and error formatting.
-func (m MasterKey) String() string { return "[REDACTED]" }
+// redacted is what key material prints as, so it never reaches a log.
+const redacted = "[REDACTED]"
+
+func (m MasterKey) String() string { return redacted }
 
 // GoString redacts the master key under %#v.
-func (m MasterKey) GoString() string { return "[REDACTED]" }
+func (m MasterKey) GoString() string { return redacted }
 
 // String redacts the identity in logs and error formatting.
-func (id Identity) String() string { return "[REDACTED]" }
+func (id Identity) String() string { return redacted }
 
 // GoString redacts the identity under %#v.
-func (id Identity) GoString() string { return "[REDACTED]" }
+func (id Identity) GoString() string { return redacted }
 
 // userAADB renders the identity AAD.
 func userAADB(userID int64) []byte {

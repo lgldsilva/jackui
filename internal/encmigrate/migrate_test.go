@@ -400,3 +400,25 @@ func TestWriteContainerSizeMismatch(t *testing.T) {
 		t.Fatal("writeContainer accepted a mismatched declared size")
 	}
 }
+
+type failingCloser struct{ err error }
+
+func (f failingCloser) Close() error { return f.err }
+
+// Regression (CodeQL go/unhandled-writable-file-close): the staged container's
+// close error must reach the caller, or a short write on a full/remote disk
+// would be committed as a valid container.
+func TestCloseWritableKeepsErrors(t *testing.T) {
+	closeErr := errors.New("disk full on close")
+	if err := closeWritable(failingCloser{closeErr}, nil); !errors.Is(err, closeErr) {
+		t.Fatalf("close error lost: %v", err)
+	}
+	workErr := errors.New("copy failed")
+	err := closeWritable(failingCloser{closeErr}, workErr)
+	if !errors.Is(err, workErr) || !errors.Is(err, closeErr) {
+		t.Fatalf("want both errors joined, got %v", err)
+	}
+	if err := closeWritable(failingCloser{}, nil); err != nil {
+		t.Fatalf("clean close returned %v", err)
+	}
+}

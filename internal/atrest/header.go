@@ -77,11 +77,28 @@ func gcm(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
+// maxSealPlaintext bounds one sealed blob (a data unit, a wrapped key or a
+// sealed name index). Units are at most maxUnitSize; 256 MiB leaves room for a
+// large name index while keeping nonce+len+tag far from int overflow.
+const maxSealPlaintext = 256 << 20
+
+// checkSealSize refuses a plaintext the sealed-buffer size can't be computed
+// for safely.
+func checkSealSize(n int) error {
+	if n < 0 || n > maxSealPlaintext {
+		return fmt.Errorf("%w: sealed blob of %d bytes exceeds %d", ErrFormat, n, maxSealPlaintext)
+	}
+	return nil
+}
+
 // sealWithNonce seals plaintext with a fresh random nonce and returns
 // nonce||ciphertext||tag. The nonce is generated per call, never derived from
 // the offset: a piece that fails its hash check is written again, and reusing a
 // nonce across two different plaintexts would break GCM catastrophically.
-func sealWithNonce(key []byte, plaintext, aad []byte) ([]byte, error) {
+func sealWithNonce(key, plaintext, aad []byte) ([]byte, error) {
+	if err := checkSealSize(len(plaintext)); err != nil {
+		return nil, err
+	}
 	aead, err := gcm(key)
 	if err != nil {
 		return nil, err
@@ -100,7 +117,7 @@ var errAuthFailed = errors.New("atrest: authentication failed")
 
 // openWithNonce reverses sealWithNonce. dst may be nil; the returned slice is
 // plaintext.
-func openWithNonce(key []byte, sealed, aad []byte) ([]byte, error) {
+func openWithNonce(key, sealed, aad []byte) ([]byte, error) {
 	aead, err := gcm(key)
 	if err != nil {
 		return nil, err
@@ -256,7 +273,7 @@ func ParseHeader(raw []byte) (Header, error) {
 // UnwrapFileKey opens the file key sealed in raw with the mount's scope key.
 // A wrong key, a transplanted header or a corrupted field is ErrKey/ErrFormat;
 // callers must fail closed on either.
-func UnwrapFileKey(raw []byte, scopeKey []byte) ([KeySize]byte, error) {
+func UnwrapFileKey(raw, scopeKey []byte) ([KeySize]byte, error) {
 	var key [KeySize]byte
 	h, err := ParseHeader(raw)
 	if err != nil {

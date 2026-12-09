@@ -48,7 +48,9 @@ func Run(ctx context.Context, ns *atrestfs.Namespace, root string, scopeKey []by
 		return errors.New("encmigrate: nil namespace")
 	}
 	if progress == nil {
-		progress = func(Progress) {}
+		progress = func(Progress) {
+			// The caller did not ask for progress reports.
+		}
 	}
 	if err := removeStaging(root); err != nil {
 		return err
@@ -232,7 +234,9 @@ func removeUnchanged(src string, before os.FileInfo) error {
 	return os.Remove(src)
 }
 
-// writeContainer streams src into a new container at dst.
+// writeContainer streams src into a new container at dst. The container's
+// close error is part of the result: it is committed right after, so a failed
+// final flush must not pass for a complete file.
 func writeContainer(ctx context.Context, src, dst string, scopeKey []byte, size int64, progress func(Progress), state *Progress) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -243,7 +247,17 @@ func writeContainer(ctx context.Context, src, dst string, scopeKey []byte, size 
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	return closeWritable(out, fillContainer(ctx, in, out, scopeKey, size, progress, state))
+}
+
+// closeWritable closes a file that was written to and joins its error with the
+// work's, so neither is dropped.
+func closeWritable(f io.Closer, workErr error) error {
+	return errors.Join(workErr, f.Close())
+}
+
+// fillContainer writes the container header and every unit of in into out.
+func fillContainer(ctx context.Context, in io.Reader, out *os.File, scopeKey []byte, size int64, progress func(Progress), state *Progress) error {
 	w, err := atrest.Create(out, size, scopeKey, nil)
 	if err != nil {
 		return err

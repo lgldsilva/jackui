@@ -1028,8 +1028,8 @@ func Test_hgC_ThumbCachePath_StableForSameInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	cacheDir := filepath.Join(dir, "cache")
-	p1 := thumbCachePath(cacheDir, f, 10, 320)
-	p2 := thumbCachePath(cacheDir, f, 10, 320)
+	p1 := thumbCachePath(cacheDir, f, 0, 10, 320)
+	p2 := thumbCachePath(cacheDir, f, 0, 10, 320)
 	if p1 != p2 {
 		t.Errorf("path not stable: %q vs %q", p1, p2)
 	}
@@ -1040,11 +1040,29 @@ func Test_hgC_ThumbCachePath_StableForSameInputs(t *testing.T) {
 		t.Errorf("dir = %q, want %q", filepath.Dir(p1), cacheDir)
 	}
 	// Different timestamp or width arg => different cache key.
-	if thumbCachePath(cacheDir, f, 99, 320) == p1 {
+	if thumbCachePath(cacheDir, f, 0, 99, 320) == p1 {
 		t.Error("expected different key for different `at`")
 	}
-	if thumbCachePath(cacheDir, f, 10, 640) == p1 {
+	if thumbCachePath(cacheDir, f, 0, 10, 640) == p1 {
 		t.Error("expected different key for different `width`")
+	}
+	if thumbCachePath(cacheDir, f, 1, 10, 320) == p1 {
+		t.Error("expected different key for a different file version")
+	}
+}
+
+// Regression (Sonar gosecurity:S6549): the cache key is a pure function of
+// already-validated inputs; a path that does not exist (e.g. a raw query value)
+// must not change the result through a filesystem probe.
+func Test_ThumbCachePath_NeverProbesDisk(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "does-not-exist.mp4")
+	a := thumbCachePath(dir, missing, 7, 10, 320)
+	if err := os.WriteFile(missing, []byte("now it exists"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b := thumbCachePath(dir, missing, 7, 10, 320); a != b {
+		t.Fatalf("cache path depends on disk state: %q vs %q", a, b)
 	}
 }
 

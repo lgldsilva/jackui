@@ -21,6 +21,8 @@ const (
 	mountMeusDownloads         = "meus downloads"
 	errOnlyMeusDownloads       = "Only the 'Meus downloads' area can be modified or promoted"
 	errFileOrDirNotFound       = "file or directory not found"
+	errNameExists              = "an item with this name already exists"
+	errSaveFailed              = "failed to save file"
 )
 
 // userFromCtx extracts the username from the JWT claims, returning ""

@@ -77,7 +77,7 @@ func createSubdir(b *lb.Browser, c *gin.Context, req mkdirReq, cleanName, relPat
 	}
 	if err := os.Mkdir(targetAbs, 0o755); err != nil {
 		if os.IsExist(err) {
-			httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
+			httpshared.RespondErrorMessage(c, http.StatusConflict, errNameExists)
 			return
 		}
 		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to create folder")
@@ -146,35 +146,7 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		if b.MountEncrypted(req.Mount) {
-			if !b.CanWriteEncrypted() {
-				httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "encrypted editing is not available on this node")
-				return
-			}
-			if len(req.Content) > maxEditableTextBytes {
-				httpshared.RespondErrorMessage(c, http.StatusRequestEntityTooLarge, "file exceeds the editable text limit")
-				return
-			}
-			if req.ExpectedModTime != "" {
-				httpshared.RespondErrorMessage(c, http.StatusConflict, "expectedModTime is not supported on encrypted mounts yet")
-				return
-			}
-			existing, _, oerr := func() (interface{ Close() error }, int64, error) {
-				rc, _, err := b.OpenFileFor(req.Mount, req.Path, scopeUser(c))
-				return rc, 0, err
-			}()
-			exists := oerr == nil
-			if existing != nil {
-				_ = existing.Close()
-			}
-			if req.CreateOnly && exists {
-				httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
-				return
-			}
-			if err := b.WriteFileFor(req.Mount, req.Path, scopeUser(c), []byte(req.Content)); err != nil {
-				httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save file")
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"path": req.Path, "size": len(req.Content)})
+			writeEncryptedText(c, b, req)
 			return
 		}
 		targetAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.Path))
@@ -187,7 +159,7 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		}
 		st, err := writeTextAtomic(targetAbs, []byte(req.Content))
 		if err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save file")
+			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errSaveFailed)
 			return
 		}
 		b.InvalidatePath(filepath.Dir(targetAbs))
@@ -197,6 +169,33 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			"modTime": st.ModTime().UTC().Format(time.RFC3339Nano),
 		})
 	}
+}
+
+// writeEncryptedText saves req on an encrypted mount: the file is sealed before
+// it becomes visible. Optimistic concurrency (expectedModTime) is not available
+// there yet, so it is refused rather than silently ignored.
+func writeEncryptedText(c *gin.Context, b *lb.Browser, req writeTextReq) {
+	if !b.CanWriteEncrypted() {
+		httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "encrypted editing is not available on this node")
+		return
+	}
+	if req.ExpectedModTime != "" {
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "expectedModTime is not supported on encrypted mounts yet")
+		return
+	}
+	user := scopeUser(c)
+	if req.CreateOnly {
+		if rc, _, err := b.OpenFileFor(req.Mount, req.Path, user); err == nil {
+			_ = rc.Close()
+			httpshared.RespondErrorMessage(c, http.StatusConflict, errNameExists)
+			return
+		}
+	}
+	if err := b.WriteFileFor(req.Mount, req.Path, user, []byte(req.Content)); err != nil {
+		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errSaveFailed)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"path": req.Path, "size": len(req.Content)})
 }
 
 func bindWriteTextReq(c *gin.Context) (writeTextReq, bool) {
@@ -237,7 +236,7 @@ func checkWritePreconditions(c *gin.Context, targetAbs string, req writeTextReq)
 		return false
 	}
 	if req.CreateOnly {
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
+		httpshared.RespondErrorMessage(c, http.StatusConflict, errNameExists)
 		return false
 	}
 	if req.ExpectedModTime != "" {

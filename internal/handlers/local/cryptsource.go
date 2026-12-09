@@ -63,7 +63,10 @@ func serveDecryptedMount(b *lb.Browser, mount, rel, username string) (*decrypted
 	})
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
-	return &decryptedSource{srv: srv, token: token, url: "http://" + ln.Addr().String() + "/media?t=" + token}, nil
+	// Plain HTTP is deliberate: the listener is bound to 127.0.0.1, guarded by a
+	// per-source random token, and its only client is a local ffmpeg/ffprobe.
+	url := "http://" + ln.Addr().String() + "/media?t=" + token // NOSONAR: loopback-only, see above
+	return &decryptedSource{srv: srv, token: token, url: url}, nil
 }
 
 // cryptToken returns the per-source access token.
@@ -85,17 +88,22 @@ func (d *decryptedSource) Close() {
 	}
 }
 
+// noRelease is the release func of a source that holds nothing open.
+func noRelease() {
+	// A plaintext path (or a failed setup) has no loopback server to stop.
+}
+
 // probeSource returns what ffprobe should read: the loopback URL for an
 // encrypted mount, the disk path otherwise. The returned close func must run
 // after probing.
 func probeSource(b *lb.Browser, mount, rel, username string) (string, func(), error) {
 	if !b.MountEncrypted(mount) {
 		abs, err := b.ResolvePath(mount, rel)
-		return abs, func() {}, err
+		return abs, noRelease, err
 	}
 	src, err := serveDecryptedMount(b, mount, rel, username)
 	if err != nil {
-		return "", func() {}, err
+		return "", noRelease, err
 	}
 	return src.URL(), src.Close, nil
 }

@@ -201,7 +201,11 @@ func TestLocalThumb_CacheHitAndNegativeMarker(t *testing.T) {
 		t.Fatalf("negative cached thumb status = %d, want 204", w2.Code)
 	}
 	// Pre-populated cache file → 200 cache hit
-	cp := thumbCachePath(cacheDir, corrupt, 0, 160)
+	cst, err := os.Stat(corrupt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := thumbCachePath(cacheDir, corrupt, cst.ModTime().UnixNano(), 0, 160)
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

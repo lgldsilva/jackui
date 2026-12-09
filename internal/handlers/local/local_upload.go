@@ -21,18 +21,7 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 		mount := c.Query("mount")
 		path := c.Query("path")
 
-		if mount == "" {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "mount is required")
-			return
-		}
-
-		if !canModifyMount(c, mount) {
-			return
-		}
-		if !CheckMountAccess(b, c, mount) {
-			return
-		}
-		if abortIfEncryptedMountWrite(c, b, mount) {
+		if !uploadAllowed(c, b, mount) {
 			return
 		}
 
@@ -59,6 +48,16 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 		b.InvalidatePath(absDir)
 		c.JSON(http.StatusCreated, gin.H{"uploaded": finalName, "path": filepath.Join(path, finalName)})
 	}
+}
+
+// uploadAllowed runs the upload's mount guards in order; each one answers the
+// request itself when it refuses.
+func uploadAllowed(c *gin.Context, b *lb.Browser, mount string) bool {
+	if mount == "" {
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "mount is required")
+		return false
+	}
+	return canModifyMount(c, mount) && CheckMountAccess(b, c, mount) && !abortIfEncryptedMountWrite(c, b, mount)
 }
 
 // streamUploadToDisk opens the uploaded file, guarantees the destination directory

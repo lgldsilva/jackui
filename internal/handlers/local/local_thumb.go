@@ -118,46 +118,12 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	encrypted := b.MountEncrypted(mount)
-	var abs, captureSrc string
-	if encrypted {
-		// No readable path on disk: validate the entry and hand ffmpeg the
-		// decrypted loopback URL. heif-convert needs a real path, so HEIC
-		// thumbnails are unavailable on encrypted mounts for now.
-		if kind == thumbKindHeic {
-			c.Status(http.StatusNoContent)
-			return
-		}
-		rc, _, oerr := b.OpenFileFor(mount, path, scopeUser(c))
-		if oerr != nil {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		_ = rc.Close()
-		src, serr := serveDecryptedMount(b, mount, path, scopeUser(c))
-		if serr != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, serr)
-			return
-		}
-		defer src.Close()
-		captureSrc = src.URL()
-		if joined, jerr := b.JoinPathFor(mount, ScopePath(b, c, mount, path), scopeUser(c)); jerr == nil {
-			abs = joined
-		} else {
-			abs = mount + "/" + path
-		}
-	} else {
-		var err error
-		abs, err = resolveLocalAbs(b, mount, ScopePath(b, c, mount, path))
-		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
-			return
-		}
-		if abs == "" {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		captureSrc = abs
+	src, ok := resolveThumbSource(b, c, mount, path, kind)
+	if !ok {
+		return
+	}
+	if src.release != nil {
+		defer src.release()
 	}
 	at := 0
 	if kind == thumbKindVideo {
@@ -165,7 +131,7 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 	}
 	width := parseThumbWidth(c)
 	cacheDir := localThumbCacheDir
-	cachePath := thumbCachePath(cacheDir, abs, at, width)
+	cachePath := thumbCachePath(cacheDir, src.key, src.version, at, width)
 	if serveCachedThumb(c, cachePath) {
 		return
 	}
@@ -176,13 +142,68 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	out := captureThumb(c, kind, captureSrc, at, width, cacheDir, cachePath)
+	out := captureThumb(c, kind, src.capture, at, width, cacheDir, cachePath)
 	if len(out) == 0 {
 		c.Status(http.StatusNoContent)
 		return
 	}
 	c.Header(httpshared.CacheControl, httpshared.CachePublicDay)
 	c.Data(http.StatusOK, httpshared.MIMEJPEG, out)
+}
+
+// thumbSource is what a thumbnail is captured from and cached under.
+type thumbSource struct {
+	key     string // cache identity
+	version int64  // invalidates the cache when the file changes
+	capture string // path or URL ffmpeg/heif-convert reads
+	release func() // stops the loopback server of an encrypted source
+}
+
+// resolveThumbSource validates the request's file and returns where to capture
+// it from. On failure it has already answered the request.
+func resolveThumbSource(b *lb.Browser, c *gin.Context, mount, path string, kind thumbMediaKind) (thumbSource, bool) {
+	if b.MountEncrypted(mount) {
+		return encryptedThumbSource(b, c, mount, path, kind)
+	}
+	abs, err := resolveLocalAbs(b, mount, ScopePath(b, c, mount, path))
+	if err != nil {
+		httpshared.RespondError(c, http.StatusBadRequest, err)
+		return thumbSource{}, false
+	}
+	if abs == "" {
+		c.Status(http.StatusNotFound)
+		return thumbSource{}, false
+	}
+	var mtime int64
+	if st, serr := os.Stat(abs); serr == nil { // abs was validated by ResolvePath
+		mtime = st.ModTime().UnixNano()
+	}
+	return thumbSource{key: abs, version: mtime, capture: abs}, true
+}
+
+// encryptedThumbSource has no readable path on disk: it validates the entry
+// through the Browser and hands ffmpeg the decrypted loopback URL. The cache key
+// is the logical (mount, user, path) and never reaches the filesystem.
+// heif-convert needs a real path, so HEIC thumbnails are unavailable here.
+func encryptedThumbSource(b *lb.Browser, c *gin.Context, mount, path string, kind thumbMediaKind) (thumbSource, bool) {
+	if kind == thumbKindHeic {
+		c.Status(http.StatusNoContent)
+		return thumbSource{}, false
+	}
+	user := scopeUser(c)
+	rc, size, err := b.OpenFileFor(mount, path, user)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return thumbSource{}, false
+	}
+	_ = rc.Close()
+	srv, err := serveDecryptedMount(b, mount, path, user)
+	if err != nil {
+		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		return thumbSource{}, false
+	}
+	key := "enc\x00" + mount + "\x00" + user + "\x00" + path
+	return thumbSource{key: key, version: size, capture: srv.URL(), release: srv.Close}, true
 }
 
 func resolveLocalAbs(b *lb.Browser, mount, path string) (string, error) {
@@ -234,15 +255,12 @@ func SetLocalThumbCacheDir(dir string) {
 	}
 }
 
-func thumbCachePath(cacheDir, abs string, at, width int) string {
-	stat, _ := os.Stat(abs)
-	var mtime int64
-	if stat != nil {
-		mtime = stat.ModTime().UnixNano()
-	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, mtime, at, width)))
-	key := fmt.Sprintf("%x", sum[:16])
-	return filepath.Join(cacheDir, key+".jpg")
+// thumbCachePath derives the cache file from the source identity and its
+// version (mtime for a plaintext file, plaintext size for an encrypted one). It
+// never touches the disk: callers pass only identities they already validated.
+func thumbCachePath(cacheDir, key string, version int64, at, width int) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d", key, version, at, width)))
+	return filepath.Join(cacheDir, fmt.Sprintf("%x", sum[:16])+".jpg")
 }
 
 // negativeMarkerPath is the sibling marker recording a failed capture for a
