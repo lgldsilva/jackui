@@ -9,7 +9,7 @@ the plan, not optional.
 
 **Organization**: Tasks are grouped by user story; the foundation blocks all stories.
 
-**Increment 1 (landed on `feature/encrypted-mounts`)**: T001–T003, T005–T010, T012, T014 (wrapper-level engine contract; real `torrent.Client` test still pending) and T016. Still open in the foundation: T011 (schema landed as migrations 0028–0032; store + dbtest pending), T013 (Browser open + CodeQL barrier), T015 (streamer storage selection; the adapter must receive name-layer-resolved opaque paths, never plaintext names — FR-005/FR-010). `JACKUI_ENCRYPTED_MOUNTS` cannot yet guard against disabling an existing scope: that needs the scope table (T022).
+**Increment 1 (landed on `feature/encrypted-mounts`)**: T001–T003, T005–T010, T012, T014 (wrapper-level engine contract; real `torrent.Client` test still pending) and T016. Still open in the foundation: T013 (Browser open + CodeQL barrier) and T015 (streamer storage selection; the adapter must receive name-layer-resolved opaque paths, never plaintext names — FR-005/FR-010). T022's scope guard now lives in `vault.Store.BootCheck`, wired by `cmd/server/init_vault.go`.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -32,7 +32,7 @@ the plan, not optional.
 - [x] T008 Implement the writer in `internal/atrest/writer.go` (unit merge for sub-unit writes, seal on completion, `Sync`, no seal-then-rewrite with the same nonce) with `FuzzCrashResume`
 - [x] T009 [P] Implement the name codec in `internal/atrest/names.go` (keyed digest per parent identity, sealed directory marker, sealed per-directory index, listing) with long-name, non-ASCII and case-difference tests
 - [x] T010 Implement the vault keystore in `internal/vault/keys.go` (master key, per-user X25519 identity, mount scope key, wraps, HKDF subkeys) with unit tests and property tests
-- [ ] T011 Add migrations `internal/db/migrations/0028_atrest_identities` … `0032_atrest_jobs` and their down migrations; add store tests in `internal/vault/store_test.go` and `internal/dbtest/`
+- [x] T011 Add migrations `internal/db/migrations/0028_atrest_identities` … `0032_atrest_jobs` and their down migrations; add store tests in `internal/vault/store_test.go` and `internal/dbtest/`
 - [x] T012 Implement access evaluation in `internal/vault/access.go` (allowed list, user-subpath ownership, share identity match, admin path) with table tests covering every decision branch
 - [ ] T013 Wire encrypted open into `internal/local/browser_resolve.go` (`OpenForRead`, `OpenForWrite`, name resolution) and declare the new barrier in `.github/codeql/extensions/barriers.yml` with a proving test in `internal/local/`
 - [x] T014 Implement the anacrolix adapter in `internal/atreststorage/client.go` (`storage.ClientImpl` over plaintext files that do not exist, `PieceImpl` that seals on write and fsyncs before `MarkComplete`, readback for verification) with a real-torrent integration test

@@ -48,6 +48,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/tmdb"
 	"github.com/lgldsilva/jackui/internal/transcode"
 	"github.com/lgldsilva/jackui/internal/transfer"
+	"github.com/lgldsilva/jackui/internal/vault"
 	"github.com/lgldsilva/jackui/internal/watchlist"
 )
 
@@ -129,6 +130,7 @@ type appDeps struct {
 	subtitlesAuto    *subtitles.AutoFetcher
 	subtitleLinks    *subtitles.LinksStore
 	subtitleAutoMeta subtitles.TorrentMeta
+	vaultStore       *vault.Store // at-rest keys; nil when no encrypted mount is configured
 	authStore        *auth.Store
 	tokenMgr         *auth.TokenManager
 	waManager        *auth.WAManager
@@ -339,6 +341,7 @@ func bootstrapApp() *appDeps {
 	deps.restart = make(chan struct{}, 1)
 
 	initDB(deps)
+	initVaultStore(deps)
 	initHistoryStore(deps)
 	deps.streamCfg = prepareStreamConfig(deps.cfg, deps.restart)
 	// Persist local-file thumbnails under stream DataDir so they survive restarts.
