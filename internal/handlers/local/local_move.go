@@ -214,10 +214,16 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		if !ok {
 			return
 		}
+		if abortIfEncryptedMountWrite(c, b, req.Mount) {
+			return
+		}
 		if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
 			return
 		}
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+			return
+		}
+		if abortIfEncryptedMountWrite(c, b, req.Mount) {
 			return
 		}
 		srcAbs, stat, ok := resolveRenameSource(b, c, req)

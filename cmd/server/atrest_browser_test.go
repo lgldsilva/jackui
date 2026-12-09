@@ -80,3 +80,43 @@ func TestBrowserCryptoRejectsPathsOutsideMount(t *testing.T) {
 		t.Fatal("WriteFile accepted a path outside the encrypted mount")
 	}
 }
+
+func TestBrowserCryptoLegacyPlaintextReadable(t *testing.T) {
+	c, root := browserCryptoFixture(t)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(root, "legacy.nfo")
+	if err := os.WriteFile(legacy, []byte("plain legacy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc, size, err := c.OpenRead(legacy)
+	if err != nil {
+		t.Fatalf("legacy OpenRead: %v", err)
+	}
+	defer rc.Close()
+	if size != int64(len("plain legacy")) {
+		t.Fatalf("size = %d", size)
+	}
+	got, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "plain legacy" {
+		t.Fatalf("content = %q", got)
+	}
+	// Listing maps legacy entries with their raw size.
+	entries, err := c.List(root)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.Name == "legacy.nfo" && e.Size == int64(len("plain legacy")) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("legacy entry missing from List: %+v", entries)
+	}
+}

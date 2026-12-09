@@ -455,3 +455,102 @@ func TestOpenFailsWhenIndexCannotBeWritten(t *testing.T) {
 		t.Fatal("Open succeeded with an unwritable root index")
 	}
 }
+
+func TestStageFileDoesNotPublishBeforeCommit(t *testing.T) {
+	ns, _ := testNamespace(t)
+	tmp, final, commit, _, err := ns.StageFile("a.mkv")
+	if err != nil {
+		t.Fatalf("StageFile: %v", err)
+	}
+	if err := os.WriteFile(tmp, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ns.Resolve("a.mkv"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("staged file resolved before commit: %v", err)
+	}
+	if err := commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if got, err := ns.Resolve("a.mkv"); err != nil || got != final {
+		t.Fatalf("resolve after commit = %q, %v; want %q", got, err, final)
+	}
+	// Aborted staging never becomes resolvable.
+	tmp2, _, _, abort2, err := ns.StageFile("b.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(tmp2, []byte("y"), 0o644)
+	abort2()
+	if _, err := ns.Resolve("b.mkv"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("aborted staging resolved: %v", err)
+	}
+}
+
+func TestEnsureAdoptsLegacyDirectoryInPlace(t *testing.T) {
+	ns, root := testNamespace(t)
+	legacy := filepath.Join(root, "Movies", "old.mkv")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("plain"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Writing into the legacy directory adopts it instead of creating a digest
+	// twin that would shadow the name.
+	if _, err := ns.EnsureFile("Movies/new.mkv"); err != nil {
+		t.Fatalf("EnsureFile: %v", err)
+	}
+	entries, err := ns.List("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := 0
+	for _, e := range entries {
+		if e.Name == "Movies" {
+			names++
+			if !e.IsDir {
+				t.Fatal("Movies not a dir")
+			}
+		}
+	}
+	if names != 1 {
+		t.Fatalf("Movies appears %d times: %+v", names, entries)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Movies", atrest.MarkerName)); err != nil {
+		t.Fatalf("legacy dir was not adopted: %v", err)
+	}
+	// The legacy file is still resolvable/readable.
+	if got, err := ns.Resolve("Movies/old.mkv"); err != nil || got != legacy {
+		t.Fatalf("legacy file = %q, %v", got, err)
+	}
+}
+
+func TestEnsureRejectsSymlinkComponents(t *testing.T) {
+	ns, root := testNamespace(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if _, err := ns.EnsureFile("link/x.mkv"); err == nil {
+		t.Fatal("EnsureFile followed a symlinked component")
+	}
+	if _, _, _, _, err := ns.StageFile("link/y.mkv"); err == nil {
+		t.Fatal("StageFile followed a symlinked component")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("wrote through symlink: %v", entries[0].Name())
+	}
+}
+
+func TestOpenExistingDoesNotCreateMetadata(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Media")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenExisting(root, make([]byte, atrest.KeySize)); err == nil {
+		t.Fatal("OpenExisting accepted an unmarked directory")
+	}
+	if _, err := os.Stat(filepath.Join(root, atrest.MarkerName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("OpenExisting wrote a marker")
+	}
+}

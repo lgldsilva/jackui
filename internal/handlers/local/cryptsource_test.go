@@ -35,6 +35,10 @@ func (c *cryptStub) EnsurePath(abs string, _ bool) (string, error) { return abs,
 
 func (c *cryptStub) WriteFile(string, []byte) error { return nil }
 
+func (c *cryptStub) List(string) ([]lb.CryptoEntry, error) {
+	return []lb.CryptoEntry{{Name: "a.mkv", Size: int64(len(c.data))}}, nil
+}
+
 func encryptedBrowser(t *testing.T, data []byte) (*lb.Browser, *cryptStub) {
 	t.Helper()
 	b := lb.NewBrowser([]config.ExternalMount{{Name: "Media", Path: t.TempDir(), Encrypt: true}})

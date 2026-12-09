@@ -43,20 +43,23 @@ const chunkSize = 1 << 20
 // Run migrates every plaintext file under root. Calling it again after a crash
 // (or after completion) resumes safely: containers are recognised by the
 // container magic and already-migrated sources are gone.
-func Run(ctx context.Context, root string, scopeKey []byte, progress func(Progress)) error {
+func Run(ctx context.Context, ns *atrestfs.Namespace, root string, scopeKey []byte, progress func(Progress)) error {
+	if ns == nil {
+		return errors.New("encmigrate: nil namespace")
+	}
 	if progress == nil {
 		progress = func(Progress) {}
 	}
-	ns, err := atrestfs.Open(root, scopeKey)
-	if err != nil {
-		return fmt.Errorf("encmigrate: open namespace: %w", err)
+	if err := removeStaging(root); err != nil {
+		return err
 	}
-	files, dirs, totalBytes, err := scan(root)
+	files, dirRels, totalBytes, err := scan(root)
 	if err != nil {
 		return err
 	}
 	state := Progress{FilesTotal: int64(len(files)), BytesTotal: totalBytes}
 	progress(state)
+	var failures []error
 	for _, rel := range files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -65,18 +68,19 @@ func Run(ctx context.Context, root string, scopeKey []byte, progress func(Progre
 		progress(state)
 		n, err := migrateFile(ctx, root, ns, scopeKey, rel, progress, &state)
 		if err != nil {
-			state.Current = ""
-			return fmt.Errorf("encmigrate: %s: %w", rel, err)
+			// One bad file must not strand the rest of the library.
+			failures = append(failures, fmt.Errorf("%s: %w", rel, err))
+			continue
 		}
 		state.FilesDone++
 		state.BytesDone += n
 	}
 	state.Current = ""
 	progress(state)
-	if err := removeEmptyDirs(root, dirs); err != nil {
-		return err
+	if err := adoptEmptyDirs(ns, root, dirRels); err != nil {
+		failures = append(failures, err)
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // scan collects the plaintext files and directories to migrate. Containers,
@@ -89,11 +93,18 @@ func scan(root string) (files []string, dirs []string, bytes int64, err error) {
 		name := d.Name()
 		if d.IsDir() {
 			if path != root {
-				dirs = append(dirs, path)
+				rel, rerr := filepath.Rel(root, path)
+				if rerr != nil {
+					return rerr
+				}
+				dirs = append(dirs, rel)
 			}
 			return nil
 		}
-		if skipEntry(name) {
+		// Only regular files: symlinks, FIFOs and devices must never be opened
+		// (a FIFO would block Pause forever, a symlink could pull outside data
+		// into the mount and then remove the link).
+		if !d.Type().IsRegular() || skipEntry(name) {
 			return nil
 		}
 		enc, size, serr := isContainer(path)
@@ -180,7 +191,7 @@ func migrateFile(ctx context.Context, root string, ns *atrestfs.Namespace, scope
 		if err := verifyEqual(src, mapped, scopeKey); err != nil {
 			return 0, err
 		}
-		return st.Size(), os.Remove(src)
+		return st.Size(), removeUnchanged(src, st)
 	}
 	tmp, _, commit, abort, err := ns.StageFile(rel)
 	if err != nil {
@@ -196,7 +207,24 @@ func migrateFile(ctx context.Context, root string, ns *atrestfs.Namespace, scope
 	if err := commit(); err != nil {
 		return 0, err
 	}
-	return st.Size(), os.Remove(src)
+	return st.Size(), removeUnchanged(src, st)
+}
+
+// removeUnchanged removes the plaintext source only when it still matches the
+// stat taken before hashing; a file rewritten mid-migration keeps its newer
+// bytes and the run reports the conflict.
+func removeUnchanged(src string, before os.FileInfo) error {
+	now, err := os.Stat(src)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime()) {
+		return errors.New("source changed while migrating; kept for the next run")
+	}
+	return os.Remove(src)
 }
 
 // writeContainer streams src into a new container at dst.
@@ -309,11 +337,30 @@ func hashContainer(path string, scopeKey []byte) ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
-// removeEmptyDirs removes legacy plaintext directories left empty after their
-// contents migrated, deepest first.
-func removeEmptyDirs(root string, dirs []string) error {
+// removeStaging deletes leftovers of an interrupted run. They are never listed
+// (the namespace filters them), but they hold disk space until reclaimed.
+func removeStaging(root string) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.Contains(d.Name(), ".migrating-") {
+			if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+				return rerr
+			}
+		}
+		return nil
+	})
+}
+
+// adoptEmptyDirs turns empty legacy directories into protected ones in place
+// (marker + index), instead of deleting them: an empty library folder is user
+// data, not a leftover.
+func adoptEmptyDirs(ns *atrestfs.Namespace, root string, dirs []string) error {
 	for i := len(dirs) - 1; i >= 0; i-- {
-		entries, err := os.ReadDir(dirs[i])
+		rel := dirs[i]
+		abs := filepath.Join(root, rel)
+		entries, err := os.ReadDir(abs)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -323,13 +370,8 @@ func removeEmptyDirs(root string, dirs []string) error {
 		if len(entries) != 0 {
 			continue
 		}
-		// Protected directories carry their marker; they are the encrypted tree,
-		// not legacy leftovers.
-		if _, err := os.Stat(filepath.Join(dirs[i], atrest.MarkerName)); err == nil {
-			continue
-		}
-		if err := os.Remove(dirs[i]); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+		if _, err := ns.EnsureDir(rel); err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
 		}
 	}
 	return nil

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,9 +45,23 @@ func newAtRestStorageResolver(lookup scopeLookup, mounts func() []config.Externa
 	return &atrestStorageResolver{lookup: lookup, mounts: mounts, scoped: map[string]*scopedNamespace{}}
 }
 
+// ErrEncryptedDownloadsUnavailable blocks writing downloads straight into an
+// encrypted destination until the completion finalizer resolves protected paths
+// (T019). Half-wiring it made rows fail their move after the data was written.
+var ErrEncryptedDownloadsUnavailable = errors.New("downloads into encrypted mounts are not enabled yet")
+
 // EncryptedStorage implements downloads.EncryptionResolver. nil,nil means the
-// destination is plaintext.
+// destination is plaintext; an encrypted destination fails closed for now.
 func (r *atrestStorageResolver) EncryptedStorage(baseDir string) (*streamer.EncryptedDownloadStorage, error) {
+	if _, ok := encryptedMountFor(r.mounts(), baseDir); ok {
+		return nil, ErrEncryptedDownloadsUnavailable
+	}
+	return nil, nil
+}
+
+// encryptedStorageLayout is the (future) adapter wiring kept for tests while the
+// completion finalizer is converted.
+func (r *atrestStorageResolver) encryptedStorageLayout(baseDir string) (*streamer.EncryptedDownloadStorage, error) {
 	m, ok := encryptedMountFor(r.mounts(), baseDir)
 	if !ok {
 		return nil, nil
@@ -108,11 +123,11 @@ func (r *atrestStorageResolver) EncryptedSeedLayout(plain map[int]string) (strin
 	for i, p := range plain {
 		rel, rerr := filepath.Rel(filepath.Clean(mount.Path), filepath.Clean(p))
 		if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return "", nil, nil, false
+			continue
 		}
 		disk, derr := scoped.ns.Resolve(rel)
 		if derr != nil {
-			return "", nil, nil, false
+			continue // adapter refuses the torrent (no plaintext fallback)
 		}
 		containers[i] = disk
 	}

@@ -44,7 +44,7 @@ the plan, not optional.
 ## Phase 3: US1 — Admin turns on encryption (P1, MVP)
 
 - [ ] T017 [US1] Write the failing e2e first: `e2e/encrypted_mounts_test.go` (enable → download → volume inspection finds 0 readable names and 0 plaintext bytes)
-- [ ] T018 [US1] Route download-to-destination through the adapter in `internal/downloads/worker_init.go` and `internal/streamer/downloadstorage.go`
+- [ ] T018 [US1] Route download-to-destination through the adapter (adapter + spec ready; wiring fails closed until the completion finalizer lands in T019)
 - [ ] T019 [US1] Implement the cache-then-move transform in `internal/downloads/move.go` (plaintext cache → encrypted destination, scratch + verify + rename)
 - [ ] T020 [US1] Handle integrity check and piece completion for adapter-backed torrents in `internal/streamer/streamer_verify.go` and `streamer_gc.go`
 - [ ] T021 [US1] Add the mount toggle to the admin UI in `web/src/components/ExternalMountsCard.tsx` with tests, and surface `encrypt_requires_master_key`

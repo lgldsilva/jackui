@@ -73,14 +73,13 @@ func (r *migrationRunner) Start(mount string) (migrationStatus, error) {
 		r.mu.Unlock()
 		return migrationStatus{}, err
 	}
-	_ = ns
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &migrationJob{cancel: cancel, status: migrationStatus{Mount: mount, State: "running"}}
 	r.jobs[mount] = job
 	r.mu.Unlock()
 
 	go func() {
-		err := encmigrate.Run(ctx, m.Path, key, func(p encmigrate.Progress) {
+		err := encmigrate.Run(ctx, ns, m.Path, key, func(p encmigrate.Progress) {
 			job.mu.Lock()
 			job.status.FilesTotal = p.FilesTotal
 			job.status.FilesDone = p.FilesDone

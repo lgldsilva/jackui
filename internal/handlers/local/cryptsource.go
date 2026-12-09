@@ -1,6 +1,8 @@
 package local
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net"
@@ -22,8 +24,9 @@ import (
 // from ffmpeg do not share a cursor. The listener is bound to 127.0.0.1 on an
 // ephemeral port, so nothing outside the container can reach it.
 type decryptedSource struct {
-	srv *http.Server
-	url string
+	srv   *http.Server
+	url   string
+	token string
 }
 
 // serveDecryptedMount starts a loopback source for rel inside mount.
@@ -32,7 +35,18 @@ func serveDecryptedMount(b *lb.Browser, mount, rel, username string) (*decrypted
 	if err != nil {
 		return nil, err
 	}
+	token, terr := cryptToken()
+	if terr != nil {
+		_ = ln.Close()
+		return nil, terr
+	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The listener is loopback-only, but another process in the container's
+		// network namespace could reach it; require the per-source token.
+		if r.URL.Query().Get("t") != token {
+			http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+			return
+		}
 		rc, _, oerr := b.OpenFileFor(mount, rel, username)
 		if oerr != nil {
 			code := http.StatusInternalServerError
@@ -49,7 +63,16 @@ func serveDecryptedMount(b *lb.Browser, mount, rel, username string) (*decrypted
 	})
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
-	return &decryptedSource{srv: srv, url: "http://" + ln.Addr().String() + "/media"}, nil
+	return &decryptedSource{srv: srv, token: token, url: "http://" + ln.Addr().String() + "/media?t=" + token}, nil
+}
+
+// cryptToken returns the per-source access token.
+func cryptToken() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // URL is the loopback media URL.
@@ -80,8 +103,8 @@ func probeSource(b *lb.Browser, mount, rel, username string) (string, func(), er
 // serveEncryptedFile streams an encrypted file to the browser with Range
 // support. It mirrors serveLocalFileMetered, but the handle is the decrypted
 // view; a read-ahead Session still meters throughput when reg is present.
-func serveEncryptedFile(c *gin.Context, b *lb.Browser, reg *localstream.Registry, mount, rel, user string) {
-	rc, size, err := b.OpenFileFor(mount, rel, user)
+func serveEncryptedFile(c *gin.Context, b *lb.Browser, reg *localstream.Registry, mount, path, rel, user string) {
+	rc, size, err := b.OpenFileFor(mount, path, user)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, fs.ErrNotExist) {
@@ -90,7 +113,7 @@ func serveEncryptedFile(c *gin.Context, b *lb.Browser, reg *localstream.Registry
 		httpshared.RespondError(c, status, err)
 		return
 	}
-	name := filepath.Base(rel)
+	name := filepath.Base(path)
 	if reg != nil {
 		key := transferKeyDirect(mount, rel)
 		sess := reg.OpenSolo(key, rc, size)

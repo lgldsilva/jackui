@@ -113,6 +113,53 @@ func TestWrongKeyFailsWithoutPartialOutput(t *testing.T) {
 	}
 }
 
+func TestVerifyRejectsUnsealedUnits(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Media")
+	key := make([]byte, atrest.KeySize)
+	ns, err := atrestfs.Open(root, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, err := ns.EnsureFile("half.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(2 * atrest.UnitSize)
+	w, err := atrest.Create(f, size, key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteAt(bytes.Repeat([]byte("a"), atrest.UnitSize), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SealRange(0, atrest.UnitSize); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	var stdout, stderr bytes.Buffer
+	err = run([]string{"verify", "--in", root, "--scope-key", encodeKey(key)}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "unsealed") {
+		t.Fatalf("verify = %v, want unsealed-unit refusal", err)
+	}
+}
+
+func TestDecryptRefusesOutputInsideInput(t *testing.T) {
+	root, key, _ := fixtureMount(t)
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"decrypt", "--in", root, "--out", filepath.Join(root, "out"),
+		"--scope-key", encodeKey(key)}, &stdout, &stderr)
+	if err == nil {
+		t.Fatal("decrypt accepted --out inside --in")
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cases := [][]string{

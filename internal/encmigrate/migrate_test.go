@@ -13,6 +13,16 @@ import (
 	"github.com/lgldsilva/jackui/internal/atrestfs"
 )
 
+// mustNS opens the mount namespace for the tests.
+func mustNS(t *testing.T, root string, key []byte) *atrestfs.Namespace {
+	t.Helper()
+	ns, err := atrestfs.Open(root, key)
+	if err != nil {
+		t.Fatalf("open namespace: %v", err)
+	}
+	return ns
+}
+
 func testKey() []byte {
 	key := make([]byte, atrest.KeySize)
 	for i := range key {
@@ -79,7 +89,7 @@ func TestRunMigratesTree(t *testing.T) {
 	write(t, root, "Movies/empty.txt", nil)
 
 	var last Progress
-	if err := Run(context.Background(), root, key, func(p Progress) { last = p }); err != nil {
+	if err := Run(context.Background(), mustNS(t, root, key), root, key, func(p Progress) { last = p }); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if last.FilesTotal != 4 || last.FilesDone != 4 {
@@ -100,23 +110,26 @@ func TestRunMigratesTree(t *testing.T) {
 			t.Fatalf("%s: decrypted content differs (%d bytes)", rel, len(got))
 		}
 	}
-	// Legacy plaintext names are gone; the on-disk tree is digests + metadata.
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		t.Fatal(err)
+	// Legacy plaintext NAMES are gone. Directories are adopted in place (marker
+	// inside), so "Movies" itself stays as the protected directory.
+	if _, err := os.Stat(filepath.Join(root, "a.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("legacy file a.txt still on disk")
 	}
-	for _, e := range entries {
-		switch e.Name() {
-		case atrest.MarkerName, atrest.IndexName:
-			continue
+	inner, err := os.ReadDir(filepath.Join(root, "Movies"))
+	if err != nil {
+		t.Fatalf("adopted dir: %v", err)
+	}
+	for _, e := range inner {
+		if e.Name() == "b.mkv" || e.Name() == "日本語.nfo" || e.Name() == "empty.txt" {
+			t.Fatalf("legacy name inside Movies: %s", e.Name())
 		}
-		if e.Name() == "a.txt" || e.Name() == "Movies" {
-			t.Fatalf("legacy plaintext entry still on disk: %s", e.Name())
-		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "Movies", atrest.MarkerName)); err != nil {
+		t.Fatal("adopted directory has no marker")
 	}
 	// A second run finds nothing to do (idempotent).
 	var again Progress
-	if err := Run(context.Background(), root, key, func(p Progress) { again = p }); err != nil {
+	if err := Run(context.Background(), mustNS(t, root, key), root, key, func(p Progress) { again = p }); err != nil {
 		t.Fatal(err)
 	}
 	if again.FilesTotal != 0 || again.FilesDone != 0 {
@@ -132,7 +145,7 @@ func TestRunResumesAfterCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := Run(ctx, root, key, func(p Progress) {
+	err := Run(ctx, mustNS(t, root, key), root, key, func(p Progress) {
 		if p.FilesDone >= 1 {
 			cancel()
 		}
@@ -152,7 +165,7 @@ func TestRunResumesAfterCancel(t *testing.T) {
 		t.Fatalf("b.txt after cancel = %q, %v", b, err)
 	}
 	// Resuming completes both and removes every staging leftover.
-	if err := Run(context.Background(), root, key, nil); err != nil {
+	if err := Run(context.Background(), mustNS(t, root, key), root, key, nil); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	if got := readDecrypted(t, ns, key, "b.txt"); string(got) != "second" {
@@ -177,7 +190,7 @@ func TestRunRefusesDamagedContainer(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Media")
 	key := testKey()
 	write(t, root, "bad.bin", append([]byte(atrest.Magic), []byte("not-a-header")...))
-	err := Run(context.Background(), root, key, nil)
+	err := Run(context.Background(), mustNS(t, root, key), root, key, nil)
 	if err == nil || !strings.Contains(err.Error(), "damaged container") {
 		t.Fatalf("damaged container: %v", err)
 	}
@@ -191,13 +204,13 @@ func TestRunFinishesCrashAfterCommit(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Media")
 	key := testKey()
 	write(t, root, "a.txt", []byte("committed before crash"))
-	if err := Run(context.Background(), root, key, nil); err != nil {
+	if err := Run(context.Background(), mustNS(t, root, key), root, key, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Simulate the crash window: the container is committed but the plaintext
 	// source was never removed.
 	write(t, root, "a.txt", []byte("committed before crash"))
-	if err := Run(context.Background(), root, key, nil); err != nil {
+	if err := Run(context.Background(), mustNS(t, root, key), root, key, nil); err != nil {
 		t.Fatalf("finish: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "a.txt")); !errors.Is(err, os.ErrNotExist) {
@@ -227,15 +240,15 @@ func TestRunSkipsStagingAndKeepsProtectedDirs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(context.Background(), root, key, nil); err != nil {
+	if err := Run(context.Background(), mustNS(t, root, key), root, key, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	// The protected directory keeps its marker even while empty.
 	if _, err := os.Stat(filepath.Join(protected, atrest.MarkerName)); err != nil {
 		t.Fatalf("protected dir lost its marker: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "note.txt.migrating-deadbeef")); err != nil {
-		t.Fatal("staging leftover was removed; it must be ignored, never migrated")
+	if _, err := os.Stat(filepath.Join(root, "note.txt.migrating-deadbeef")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("staging leftover was not reclaimed")
 	}
 }
 
@@ -245,7 +258,7 @@ func TestRunProgressCountsBytes(t *testing.T) {
 	write(t, root, "a", bytes.Repeat([]byte("x"), 100))
 	write(t, root, "b", bytes.Repeat([]byte("y"), 250))
 	var last Progress
-	if err := Run(context.Background(), root, key, func(p Progress) { last = p }); err != nil {
+	if err := Run(context.Background(), mustNS(t, root, key), root, key, func(p Progress) { last = p }); err != nil {
 		t.Fatal(err)
 	}
 	if last.BytesTotal != 350 || last.BytesDone != 350 {
@@ -260,7 +273,7 @@ func TestCancelMidFileLeavesSourceIntact(t *testing.T) {
 	write(t, root, "big.bin", data)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := Run(ctx, root, key, func(p Progress) {
+	err := Run(ctx, mustNS(t, root, key), root, key, func(p Progress) {
 		if p.BytesDone > 0 { // inside writeContainer's chunk loop
 			cancel()
 		}
@@ -385,30 +398,5 @@ func TestWriteContainerSizeMismatch(t *testing.T) {
 	state := Progress{}
 	if err := writeContainer(context.Background(), src, filepath.Join(dir, "dst"), key, 99, func(Progress) {}, &state); err == nil {
 		t.Fatal("writeContainer accepted a mismatched declared size")
-	}
-}
-
-func TestRemoveEmptyDirs(t *testing.T) {
-	root := t.TempDir()
-	empty := filepath.Join(root, "empty")
-	if err := os.Mkdir(empty, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	keep := filepath.Join(root, "keep")
-	if err := os.Mkdir(keep, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(keep, "f"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Missing dirs in the list are tolerated (crash between scan and cleanup).
-	if err := removeEmptyDirs(root, []string{empty, filepath.Join(root, "gone")}); err != nil {
-		t.Fatalf("removeEmptyDirs: %v", err)
-	}
-	if _, err := os.Stat(empty); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("empty dir survived")
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Fatal("non-empty dir removed")
 	}
 }

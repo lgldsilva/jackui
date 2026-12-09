@@ -32,6 +32,9 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 		if !CheckMountAccess(b, c, mount) {
 			return
 		}
+		if abortIfEncryptedMountWrite(c, b, mount) {
+			return
+		}
 
 		// Size ceiling (anti disk-fill): MaxBytesReader cuts reading the whole
 		// body (multipart included) before anything is written to disk.

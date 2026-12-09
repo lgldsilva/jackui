@@ -211,6 +211,9 @@ func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Stre
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
 			return
 		}
+		if abortIfEncryptedMountWrite(c, b, req.Mount) {
+			return
+		}
 		visible := filterVisibleDedupPaths(c, s, req.Mount, req.Paths)
 		if len(visible) == 0 {
 			c.Abort()

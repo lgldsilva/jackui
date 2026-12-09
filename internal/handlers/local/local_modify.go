@@ -30,6 +30,18 @@ func linkedBeforeDelete(c *gin.Context, dls *downloads.Store, abs string) ([]dow
 	return linked, true
 }
 
+// abortIfEncryptedMountWrite refuses write endpoints that still operate on raw
+// paths. They land on the namespace with T031; until then a 409 is the only
+// safe answer (never a plaintext write into an encrypted mount).
+func abortIfEncryptedMountWrite(c *gin.Context, b *lb.Browser, mount string) bool {
+	if mount == "" || !b.MountEncrypted(mount) {
+		return false
+	}
+	httpshared.RespondErrorMessage(c, http.StatusConflict,
+		"this operation is not available on encrypted mounts yet")
+	return true
+}
+
 func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		mount := c.Query("mount")
@@ -42,6 +54,9 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 			return
 		}
 		if !canModifyMount(c, mount) {
+			return
+		}
+		if abortIfEncryptedMountWrite(c, b, mount) {
 			return
 		}
 		abs, err := resolveDeletablePath(b, mount, ScopePath(b, c, mount, path))

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,9 +64,14 @@ func TestResolverLayoutMapsNames(t *testing.T) {
 		return []config.ExternalMount{{Name: "Media", Path: root, Encrypt: true}}
 	}
 	r := newAtRestStorageResolver(lookup, mounts)
-	enc, err := r.EncryptedStorage(filepath.Join(root, "Movies"))
+	// Downloads into encrypted destinations are gated until T019 finalizes
+	// through the namespace.
+	if _, err := r.EncryptedStorage(filepath.Join(root, "Movies")); !errors.Is(err, ErrEncryptedDownloadsUnavailable) {
+		t.Fatalf("downloads guard = %v, want ErrEncryptedDownloadsUnavailable", err)
+	}
+	enc, err := r.encryptedStorageLayout(filepath.Join(root, "Movies"))
 	if err != nil {
-		t.Fatalf("EncryptedStorage: %v", err)
+		t.Fatalf("encryptedStorageLayout: %v", err)
 	}
 	if enc == nil || len(enc.ScopeKey) != vault.KeySize {
 		t.Fatalf("override = %+v", enc)
@@ -89,7 +95,7 @@ func TestResolverLayoutMapsNames(t *testing.T) {
 	if !strings.HasPrefix(file, filepath.Join(root, "Movies")) && !strings.HasPrefix(file, root+string(os.PathSeparator)) {
 		t.Fatalf("mapped file escaped: %q", file)
 	}
-	// A plaintext destination has no override.
+	// A plaintext destination has no override and no guard error.
 	if enc, err := r.EncryptedStorage(filepath.Join(t.TempDir(), "plain")); err != nil || enc != nil {
 		t.Fatalf("plaintext destination: %v, %v", enc, err)
 	}
@@ -99,7 +105,7 @@ func TestResolverLayoutMapsNames(t *testing.T) {
 	}
 	// The scope lookup is cached per mount.
 	before := lookup.calls
-	_, _ = r.EncryptedStorage(filepath.Join(root, "Movies"))
+	_, _ = r.encryptedStorageLayout(filepath.Join(root, "Movies"))
 	if lookup.calls != before {
 		t.Fatal("scope lookup repeated for the same mount")
 	}
@@ -148,10 +154,14 @@ func TestEncryptedSeedLayoutMapsContainers(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, rel)); !os.IsNotExist(err) {
 		t.Fatal("plaintext path should not exist for an encrypted mount")
 	}
-	// A plaintext mount has no encrypted seed layout.
-	if _, _, _, ok := resolver.EncryptedSeedLayout(map[int]string{0: filepath.Join(root, "x")}); !ok {
-		// still encrypted because the path is under the mount
-	} else {
-		t.Fatal("encrypted layout expected for a path under the encrypted mount")
+	// A path under the encrypted mount stays "encrypted" even when the file has
+	// not been migrated yet: the adapter then refuses instead of falling back to
+	// plaintext storage.
+	_, _, emptyContainers, encrypted := resolver.EncryptedSeedLayout(map[int]string{0: filepath.Join(root, "not-there.mkv")})
+	if !encrypted {
+		t.Fatal("missing container must stay encrypted, not fall back")
+	}
+	if len(emptyContainers) != 0 {
+		t.Fatalf("unexpected containers: %v", emptyContainers)
 	}
 }

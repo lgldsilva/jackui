@@ -64,6 +64,10 @@ func LocalCacheStart(b *lb.Browser, cache *localcache.Cache) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "cache local desabilitado")
 			return
 		}
+		if b.MountEncrypted(mount) {
+			httpshared.RespondErrorMessage(c, http.StatusConflict, "local cache is not available for encrypted mounts")
+			return
+		}
 		scoped := ScopePath(b, c, mount, path)
 		abs, err := b.ResolvePath(mount, scoped)
 		if err != nil {
@@ -109,6 +113,10 @@ func localCacheFolderHandler(b *lb.Browser, cache *localcache.Cache, s *streamer
 	}
 	if cache == nil {
 		httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "cache local desabilitado")
+		return
+	}
+	if b.MountEncrypted(mount) {
+		c.JSON(http.StatusOK, gin.H{"queued": 0, "cacheable": false})
 		return
 	}
 	scoped := ScopePath(b, c, mount, path)

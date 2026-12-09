@@ -55,6 +55,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if *out == "" {
 			return errors.New("--out is required for decrypt")
 		}
+		if rel, rerr := filepath.Rel(*in, *out); rerr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return errors.New("--out must not be inside --in")
+		}
 		stats, err := decryptMount(*in, *out, key, false)
 		if err == nil {
 			fmt.Fprintf(stdout, "recovered %d files (%d bytes)\n", stats.files, stats.bytes)
@@ -97,7 +100,7 @@ type stats struct {
 // verifies it, when verifyOnly). Legacy plaintext entries are copied as-is so a
 // partially migrated mount recovers completely.
 func decryptMount(root, out string, key []byte, verifyOnly bool) (stats, error) {
-	ns, err := atrestfs.Open(root, key)
+	ns, err := atrestfs.OpenExisting(root, key)
 	if err != nil {
 		return stats{}, err
 	}
@@ -136,6 +139,11 @@ func walk(ns *atrestfs.Namespace, rel, out string, key []byte, verifyOnly bool, 
 			}
 			continue
 		}
+		if disk, derr := ns.Resolve(child); derr == nil {
+			if st, serr := os.Lstat(disk); serr != nil || !st.Mode().IsRegular() {
+				continue // symlinks/devices are never followed or copied
+			}
+		}
 		n, err := copyEntry(ns, child, filepath.Join(out, filepath.FromSlash(e.Name)), key, verifyOnly)
 		if err != nil {
 			return fmt.Errorf("%s: %w", child, err)
@@ -158,6 +166,13 @@ func copyEntry(ns *atrestfs.Namespace, rel, dst string, key []byte, verifyOnly b
 	disk, err := ns.Resolve(rel)
 	if err != nil {
 		return 0, err
+	}
+	st, serr := os.Lstat(disk)
+	if serr != nil {
+		return 0, serr
+	}
+	if !st.Mode().IsRegular() {
+		return 0, fmt.Errorf("skipping non-regular entry %q", rel)
 	}
 	f, err := os.Open(disk)
 	if err != nil {
@@ -182,6 +197,13 @@ func copyEntry(ns *atrestfs.Namespace, rel, dst string, key []byte, verifyOnly b
 		if perr != nil {
 			return 0, perr
 		}
+		sealed, serr := atrest.UnitsSealed(f, hdr)
+		if serr != nil {
+			return 0, serr
+		}
+		if !sealed {
+			return 0, errors.New("container has unsealed units (incomplete data)")
+		}
 		fileKey, kerr := atrest.UnwrapFileKey(raw, key)
 		if kerr != nil {
 			return 0, kerr
@@ -189,10 +211,6 @@ func copyEntry(ns *atrestfs.Namespace, rel, dst string, key []byte, verifyOnly b
 		rs := atrest.NewReadSeeker(f, hdr, fileKey, nil)
 		defer rs.Close()
 		reader = rs
-	} else {
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return 0, err
-		}
 	}
 	if verifyOnly {
 		n, err := io.Copy(io.Discard, reader)

@@ -5,8 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lgldsilva/jackui/internal/atrest"
+	"github.com/lgldsilva/jackui/internal/atrestfs"
 	"github.com/lgldsilva/jackui/internal/local"
 )
 
@@ -31,8 +33,11 @@ func (c *browserCrypto) mountForPath(abs string) (mountName, root, rel string, e
 	if err != nil {
 		return "", "", "", err
 	}
-	if rel == "." || rel == ".." || len(rel) >= 3 && rel[:3] == ".."+string(os.PathSeparator) {
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", "", "", fmt.Errorf("at-rest: %q leaves the mount", abs)
+	}
+	if rel == "." {
+		rel = "" // the mount root itself (List/EnsureDir)
 	}
 	return m.Name, m.Path, rel, nil
 }
@@ -55,6 +60,24 @@ func (c *browserCrypto) OpenRead(abs string) (io.ReadSeekCloser, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	// Legacy plaintext entries stay readable until the migration runs.
+	head := make([]byte, len(atrest.Magic))
+	if n, herr := f.ReadAt(head, 0); herr != nil && n < len(atrest.Magic) {
+		_ = f.Close()
+		return nil, 0, herr
+	}
+	if !atrest.IsEncrypted(head) {
+		if _, serr := f.Seek(0, 0); serr != nil {
+			_ = f.Close()
+			return nil, 0, serr
+		}
+		st, serr := f.Stat()
+		if serr != nil {
+			_ = f.Close()
+			return nil, 0, serr
+		}
+		return f, st.Size(), nil
+	}
 	raw := make([]byte, atrest.HeaderSize)
 	if _, err := f.ReadAt(raw, 0); err != nil {
 		_ = f.Close()
@@ -71,6 +94,70 @@ func (c *browserCrypto) OpenRead(abs string) (io.ReadSeekCloser, int64, error) {
 		return nil, 0, err
 	}
 	return atrest.NewReadSeeker(f, hdr, fileKey, f), hdr.PlaintextSize, nil
+}
+
+// List returns the directory's plaintext entries with plaintext sizes.
+func (c *browserCrypto) List(abs string) ([]local.CryptoEntry, error) {
+	mountName, _, rel, err := c.mountForPath(abs)
+	if err != nil {
+		return nil, err
+	}
+	ns, _, _, err := c.resolver.NamespaceFor(mountName)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := ns.List(rel)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]local.CryptoEntry, 0, len(entries))
+	for _, e := range entries {
+		ce := local.CryptoEntry{Name: e.Name, IsDir: e.IsDir}
+		if !e.IsDir {
+			ce.Size = c.plainSize(ns, filepath.ToSlash(filepath.Join(rel, e.Name)))
+		}
+		out = append(out, ce)
+	}
+	return out, nil
+}
+
+// plainSize reports a file's plaintext size: header size for a container, raw
+// size for a legacy file.
+func (c *browserCrypto) plainSize(ns *atrestfs.Namespace, rel string) int64 {
+	disk, err := ns.Resolve(rel)
+	if err != nil {
+		return 0
+	}
+	return plainSizeAt(disk)
+}
+
+// plainSizeAt sniffs a file's magic and returns its plaintext length.
+func plainSizeAt(path string) int64 {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	head := make([]byte, len(atrest.Magic))
+	if n, err := f.ReadAt(head, 0); err != nil && n < len(head) {
+		return 0
+	}
+	if atrest.IsEncrypted(head) {
+		raw := make([]byte, atrest.HeaderSize)
+		if _, err := f.ReadAt(raw, 0); err != nil {
+			return 0
+		}
+		h, err := atrest.ParseHeader(raw)
+		if err != nil {
+			return 0
+		}
+		return h.PlaintextSize
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return 0
+	}
+	return st.Size()
 }
 
 // EnsurePath maps a write target, creating protected parents. A directory target

@@ -52,6 +52,9 @@ func (b *Browser) list(scan *listScan, mountName, relPath string) ([]Entry, erro
 	if err != nil {
 		return nil, err
 	}
+	if b.MountEncrypted(mountName) {
+		return b.listEncrypted(abs, relPath)
+	}
 
 	stat, err := os.Stat(abs)
 	if err != nil {
@@ -78,6 +81,35 @@ func (b *Browser) list(scan *listScan, mountName, relPath string) ([]Entry, erro
 	// Directories first, then files; alphabetical within each group.
 	sort.SliceStable(out, func(i, j int) bool { return lessEntry(out[i], out[j]) })
 
+	return out, nil
+}
+
+// listEncrypted lists an encrypted directory through the namespace: plaintext
+// names, plaintext sizes and the same playable flags as a plaintext mount.
+func (b *Browser) listEncrypted(abs, relPath string) ([]Entry, error) {
+	c := b.cryptoImpl()
+	if c == nil {
+		return nil, ErrEncryptionUnavailable
+	}
+	cryptEntries, err := c.List(abs)
+	if err != nil {
+		return nil, err
+	}
+	prefix := strings.TrimPrefix(filepath.Clean("/"+relPath), "/")
+	out := make([]Entry, 0, len(cryptEntries))
+	for _, ce := range cryptEntries {
+		if strings.HasPrefix(ce.Name, ".") {
+			continue
+		}
+		out = append(out, Entry{
+			Name:       ce.Name,
+			Path:       entryPath(prefix, ce.Name),
+			IsDir:      ce.IsDir,
+			Size:       ce.Size,
+			IsPlayable: !ce.IsDir && IsPlayable(ce.Name),
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return lessEntry(out[i], out[j]) })
 	return out, nil
 }
 

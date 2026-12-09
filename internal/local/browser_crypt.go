@@ -16,6 +16,14 @@ var ErrEncryptionUnavailable = errors.New("local: encrypted mount has no key sto
 // MountCrypto maps a plaintext mount path to its protected on-disk form. It is
 // implemented by the handlers' at-rest layer (name codec + container reader);
 // the Browser only decides WHEN it applies, from the mount's Encrypt flag.
+// CryptoEntry is one directory entry as the namespace sees it: plaintext name,
+// kind and plaintext size (container header, not ciphertext length).
+type CryptoEntry struct {
+	Name  string
+	IsDir bool
+	Size  int64
+}
+
 type MountCrypto interface {
 	// OpenRead returns a plaintext handle and the plaintext size for abs.
 	OpenRead(abs string) (io.ReadSeekCloser, int64, error)
@@ -25,6 +33,8 @@ type MountCrypto interface {
 	// WriteFile creates or replaces a file with data, sealed before it becomes
 	// visible. Used by editors once the mount is encrypted.
 	WriteFile(abs string, data []byte) error
+	// List maps a directory's protected names back to plaintext entries.
+	List(abs string) ([]CryptoEntry, error)
 }
 
 // SetCrypto installs the at-rest implementation (nil disables encrypted mounts).

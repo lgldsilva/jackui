@@ -197,16 +197,12 @@ func (s *Store) ScopeMounts(ctx context.Context) ([]string, error) {
 	return names, rows.Err()
 }
 
-// BootCheck creates the scopes for every configured encrypted mount and refuses
-// an orphan scope (a mount with encrypted data that is no longer marked
-// encrypted), so a config edit or a dropped JACKUI_ENCRYPTED_MOUNTS cannot
-// silently serve ciphertext as a browsable plaintext mount.
+// BootCheck refuses an orphan scope (a mount with encrypted data that is no
+// longer marked encrypted), so a config edit or a dropped
+// JACKUI_ENCRYPTED_MOUNTS cannot silently serve ciphertext as a plaintext mount.
+// It never creates scopes: doing so at boot made toggling the flag back before
+// any data was encrypted permanently un-bootable.
 func (s *Store) BootCheck(ctx context.Context, encryptedMounts []string) error {
-	for _, name := range encryptedMounts {
-		if _, _, err := s.Scope(ctx, name); err != nil {
-			return err
-		}
-	}
 	stored, err := s.ScopeMounts(ctx)
 	if err != nil {
 		return err

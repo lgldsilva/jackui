@@ -5,10 +5,13 @@ unreadable — content **and** file/directory names — to anyone who inspects t
 volume outside JackUI (another machine, a backup, a cloud provider, a shared
 NAS). Inside JackUI the mount behaves like any other.
 
-Status: **foundation implemented; mount wiring, sharing, migration and the
-offline recovery CLI are tracked in `specs/001-encrypted-mounts/tasks.md`.**
-A mount cannot be used for downloads yet: the storage adapter exists and is
-tested, but the Browser/worker wiring (T013/T015) is what turns the flag on.
+Status: **read paths, migration, encrypted seeding and offline recovery are
+implemented; writing NEW downloads straight into an encrypted mount is gated
+until the completion finalizer resolves protected paths (T019)** — until then a
+download destined for an encrypted mount fails with an explicit error instead
+of being half-moved. Uploads, moves, deletes and the local cache refuse
+encrypted mounts (T031); sharing, dedup and the UI remain tracked in
+`specs/001-encrypted-mounts/tasks.md`.
 
 ## Turning it on (when wired)
 
@@ -64,8 +67,8 @@ atrestctl verify  --in /mnt/storage/media --scope-key "$ATREST_SCOPE_KEY"
 atrestctl decrypt --in /mnt/storage/media --out /recovery --scope-key "$ATREST_SCOPE_KEY"
 ```
 
-`--scope-key` is base64 of the mount's 32-byte scope key (or
-`ATREST_SCOPE_KEY`). Decryption writes byte-identical files with their original
+`--scope-key` is base64 of the mount's 32-byte scope key; prefer the
+`ATREST_SCOPE_KEY` environment variable so the key never lands in shell history. Decryption writes byte-identical files with their original
 names; legacy plaintext files are copied as-is; `verify` reads and discards, so
 a wrong key fails before any output exists. Exporting the scope key from the
 running app is an admin action tracked in T047 — store it with the master key,

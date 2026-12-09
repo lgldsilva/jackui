@@ -79,6 +79,33 @@ func Open(root string, scopeKey []byte) (*Namespace, error) {
 	return ns, nil
 }
 
+// OpenExisting opens an existing namespace without creating anything: recovery
+// tools must never write marker/index files into the evidence.
+func OpenExisting(root string, scopeKey []byte) (*Namespace, error) {
+	if len(scopeKey) != atrest.KeySize {
+		return nil, fmt.Errorf("%w: scope key must be %d bytes", atrest.ErrKey, atrest.KeySize)
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	nameKey, err := atrest.NameKey(scopeKey)
+	if err != nil {
+		return nil, err
+	}
+	ns := &Namespace{root: abs, scopeKey: scopeKey, nameKey: nameKey}
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	// A recovery open must never accept (or create) unmarked plaintext.
+	if _, err := os.Lstat(filepath.Join(abs, atrest.MarkerName)); err != nil {
+		return nil, fmt.Errorf("atrestfs: not an encrypted mount: %w", err)
+	}
+	if _, _, err := ns.readMetaLocked(abs); err != nil {
+		return nil, err
+	}
+	return ns, nil
+}
+
 // Root is the absolute mount root.
 func (n *Namespace) Root() string { return n.root }
 
@@ -96,7 +123,14 @@ func (n *Namespace) Resolve(rel string) (string, error) {
 func (n *Namespace) EnsureFile(rel string) (string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.ensureLocked(rel, false)
+	final, parent, digest, name, err := n.planFileLocked(rel)
+	if err != nil {
+		return "", err
+	}
+	if err := n.addIndexEntryLocked(parent, digest, name); err != nil {
+		return "", err
+	}
+	return final, nil
 }
 
 // StageFile maps rel like EnsureFile but does NOT publish the index entry yet.
@@ -114,13 +148,10 @@ func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() erro
 	if clean == "" {
 		return "", "", nil, nil, fmt.Errorf("%w: refusing to stage the mount root", fs.ErrInvalid)
 	}
-	final, err = n.ensureLocked(clean, false)
+	final, parent, digest, name, err := n.planFileLocked(clean)
 	if err != nil {
 		return "", "", nil, nil, err
 	}
-	parent := filepath.Dir(final)
-	digest := filepath.Base(final)
-	name := filepath.Base(clean)
 	suffix, err := randomSuffix()
 	if err != nil {
 		return "", "", nil, nil, err
@@ -136,7 +167,15 @@ func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() erro
 		if err := os.Rename(tmp, final); err != nil {
 			return err
 		}
-		return n.addIndexEntryLocked(parent, digest, name)
+		if err := n.addIndexEntryLocked(parent, digest, name); err != nil {
+			return err
+		}
+		// Overwriting a legacy plaintext file (text editor) must not leave a
+		// second, unresolved name beside the container.
+		if legacy := filepath.Join(parent, name); legacy != final {
+			_ = os.Remove(legacy)
+		}
+		return nil
 	}
 	abort = func() { _ = os.Remove(tmp) }
 	return tmp, final, commit, abort, nil
@@ -169,7 +208,8 @@ func (n *Namespace) List(rel string) ([]Entry, error) {
 	}
 	byDisk := make(map[string]Entry, len(disk))
 	for _, d := range disk {
-		if d.Name() == atrest.MarkerName || d.Name() == atrest.IndexName || strings.HasPrefix(d.Name(), tempPrefix) {
+		if d.Name() == atrest.MarkerName || d.Name() == atrest.IndexName ||
+			strings.HasPrefix(d.Name(), tempPrefix) || strings.Contains(d.Name(), ".migrating-") {
 			continue
 		}
 		byDisk[d.Name()] = Entry{Name: d.Name(), DiskName: d.Name(), IsDir: d.IsDir()}
@@ -241,7 +281,7 @@ func (n *Namespace) Rename(rel, dst string) error {
 	if err != nil {
 		return err
 	}
-	to, err := n.ensureLocked(dst, false)
+	to, toParent, toDigest, toName, err := n.planFileLocked(dst)
 	if err != nil {
 		return err
 	}
@@ -251,11 +291,11 @@ func (n *Namespace) Rename(rel, dst string) error {
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	fromParent, toParent := filepath.Dir(from), filepath.Dir(to)
+	fromParent := filepath.Dir(from)
 	if err := n.dropIndexEntryLocked(fromParent, filepath.Base(from)); err != nil {
 		return err
 	}
-	return n.addIndexEntryLocked(toParent, filepath.Base(to), filepath.Base(dst))
+	return n.addIndexEntryLocked(toParent, toDigest, toName)
 }
 
 // resolveLocked walks rel component by component under the lock.
@@ -269,6 +309,9 @@ func (n *Namespace) resolveLocked(rel string) (string, error) {
 		// missing root metadata must never pass as a valid namespace.
 		if _, _, err := n.readMetaLocked(n.root); err != nil {
 			return "", err
+		}
+		if _, err := os.Lstat(filepath.Join(n.root, atrest.MarkerName)); err != nil {
+			return "", fmt.Errorf("atrestfs: root marker missing: %w", err)
 		}
 		return n.root, nil
 	}
@@ -286,55 +329,103 @@ func (n *Namespace) resolveLocked(rel string) (string, error) {
 		}
 		return "", err
 	}
-	return cur, nil
+	return ensureUnder(n.root, cur)
 }
 
-// ensureLocked creates missing components for a write.
-func (n *Namespace) ensureLocked(rel string, dir bool) (string, error) {
+// planFileLocked ensures the parent directories and returns the protected file
+// path WITHOUT publishing its index entry. EnsureFile publishes; StageFile waits
+// for commit, so a staged (or aborted) write never steals the plaintext name.
+func (n *Namespace) planFileLocked(rel string) (final, parent, digest, name string, err error) {
+	clean, err := cleanRel(rel)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	if clean == "" {
+		return "", "", "", "", fmt.Errorf("%w: not a file", fs.ErrInvalid)
+	}
+	parts := splitRel(clean)
+	parent = n.root
+	for _, part := range parts[:len(parts)-1] {
+		parent, err = n.ensureChildDirLocked(parent, part)
+		if err != nil {
+			return "", "", "", "", err
+		}
+	}
+	if err := ensureNoSymlink(n.root, parent); err != nil {
+		return "", "", "", "", err
+	}
+	dirID, _, err := n.readMetaLocked(parent)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	name = parts[len(parts)-1]
+	digest = atrest.DiskName(n.nameKey, dirID, name)
+	return filepath.Join(parent, digest), parent, digest, name, nil
+}
+
+// ensureLocked creates missing components for a directory target.
+func (n *Namespace) ensureLocked(rel string, _ bool) (string, error) {
 	clean, err := cleanRel(rel)
 	if err != nil {
 		return "", err
 	}
-	parts := splitRel(clean)
 	cur := n.root
-	for i, part := range parts {
-		last := i == len(parts)-1
-		disk, err := n.childDiskNameLocked(cur, part, false)
+	for _, part := range splitRel(clean) {
+		cur, err = n.ensureChildDirLocked(cur, part)
 		if err != nil {
 			return "", err
 		}
-		next := filepath.Join(cur, disk)
-		if !last || dir {
-			if err := n.ensureChildDirLocked(cur, part, next); err != nil {
-				return "", err
-			}
-		} else if err := n.addIndexEntryLocked(cur, disk, part); err != nil {
-			return "", err
-		}
-		cur = next
 	}
 	return cur, nil
 }
 
-// ensureChildDirLocked creates a directory (marker + index) if it is missing.
-func (n *Namespace) ensureChildDirLocked(parent, name, disk string) error {
-	_, idx, err := n.readMetaLocked(parent)
+// ensureChildDirLocked returns the directory for one component, creating a
+// protected one or adopting a legacy plaintext directory in place (marker and
+// index written inside it), so no digest twin shadows the legacy name.
+func (n *Namespace) ensureChildDirLocked(parent, name string) (string, error) {
+	dirID, idx, err := n.readMetaLocked(parent)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := os.MkdirAll(disk, 0o755); err != nil {
-		return err
-	}
-	if _, err := os.Lstat(filepath.Join(disk, atrest.MarkerName)); errors.Is(err, fs.ErrNotExist) {
-		if err := n.createDirLocked(disk, name); err != nil {
-			return err
+	digest := atrest.DiskName(n.nameKey, dirID, name)
+	if _, ok := idx[digest]; ok {
+		path := filepath.Join(parent, digest)
+		if st, serr := os.Lstat(path); serr == nil && st.IsDir() {
+			return ensureUnder(n.root, path)
 		}
 	}
-	base := filepath.Base(disk)
-	if idx[base] != name {
-		return n.addIndexEntryLocked(parent, base, name)
+	if st, serr := os.Lstat(filepath.Join(parent, name)); serr == nil {
+		if !st.IsDir() {
+			return "", fmt.Errorf("%w: %q is a file", fs.ErrExist, name)
+		}
+		legacy := filepath.Join(parent, name)
+		if err := ensureNoSymlink(n.root, legacy); err != nil {
+			return "", err
+		}
+		if _, merr := os.Lstat(filepath.Join(legacy, atrest.MarkerName)); errors.Is(merr, fs.ErrNotExist) {
+			if err := n.createDirLocked(legacy, name); err != nil {
+				return "", err
+			}
+		}
+		if err := n.addIndexEntryLocked(parent, name, name); err != nil {
+			return "", err
+		}
+		return legacy, nil
 	}
-	return nil
+	path := filepath.Join(parent, digest)
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		return "", err
+	}
+	if err := ensureNoSymlink(n.root, path); err != nil {
+		return "", err
+	}
+	if err := n.createDirLocked(path, name); err != nil {
+		return "", err
+	}
+	if err := n.addIndexEntryLocked(parent, digest, name); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // childDiskNameLocked returns the on-disk name for one component, preferring
@@ -348,8 +439,10 @@ func (n *Namespace) childDiskNameLocked(dir, name string, mustExist bool) (strin
 	if _, ok := idx[digest]; ok {
 		return digest, nil
 	}
+	if _, ok := idx[name]; ok {
+		return name, nil // adopted legacy directory/file name
+	}
 	if !mustExist {
-		// New writes always get a digest, even beside a legacy plaintext twin.
 		return digest, nil
 	}
 	// Legacy plaintext name: readable until the migration encrypts it.
@@ -379,6 +472,13 @@ func (n *Namespace) createDirLocked(dir, name string) error {
 func (n *Namespace) readMetaLocked(dir string) ([16]byte, map[string]string, error) {
 	rawMarker, err := os.ReadFile(filepath.Join(dir, atrest.MarkerName))
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// Legacy plaintext directory: readable and listable, with no keyed
+			// identity yet. Writes adopt it in place (ensureChildDirLocked).
+			if st, serr := os.Lstat(dir); serr == nil && st.IsDir() {
+				return [16]byte{}, map[string]string{}, nil
+			}
+		}
 		return [16]byte{}, nil, fmt.Errorf("atrestfs: marker for %q: %w", dir, err)
 	}
 	dirID, _, err := atrest.OpenMarker(n.scopeKey, rawMarker)
@@ -433,6 +533,40 @@ func (n *Namespace) writeIndexLocked(dir string, idx map[string]string) error {
 
 // tempPrefix marks in-flight marker/index writes, filtered from listings.
 const tempPrefix = ".jackui-atrest-"
+
+// ensureNoSymlink rejects a target whose existing components under root include
+// a symlink. The name layer is a declared path barrier, so this runs on every
+// read/write entry point rather than trusting the caller's lexical check.
+func ensureNoSymlink(root, target string) error {
+	_, err := ensureUnder(root, target)
+	return err
+}
+
+// ensureUnder walks root..target with Lstat, rejecting symlinks.
+func ensureUnder(root, target string) (string, error) {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return "", err
+	}
+	cur := root
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		st, serr := os.Lstat(cur)
+		if errors.Is(serr, fs.ErrNotExist) {
+			return target, nil
+		}
+		if serr != nil {
+			return "", serr
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%w: %q", fs.ErrInvalid, cur)
+		}
+	}
+	return target, nil
+}
 
 // randomSuffix returns a short random hex suffix for staging names.
 func randomSuffix() (string, error) {

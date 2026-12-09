@@ -71,6 +71,7 @@ func resolveLocalHLSInput(c *gin.Context, b *lb.Browser, cache *localcache.Cache
 		// probe reads the decrypted loopback view.
 		rc, size, err := b.OpenFileFor(mount, scoped, "")
 		if err != nil {
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
 			return "", nil, 0, nil, 0, false
 		}
 		_ = rc.Close()

@@ -150,6 +150,26 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 				httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "encrypted editing is not available on this node")
 				return
 			}
+			if len(req.Content) > maxEditableTextBytes {
+				httpshared.RespondErrorMessage(c, http.StatusRequestEntityTooLarge, "file exceeds the editable text limit")
+				return
+			}
+			if req.ExpectedModTime != "" {
+				httpshared.RespondErrorMessage(c, http.StatusConflict, "expectedModTime is not supported on encrypted mounts yet")
+				return
+			}
+			existing, _, oerr := func() (interface{ Close() error }, int64, error) {
+				rc, _, err := b.OpenFileFor(req.Mount, req.Path, scopeUser(c))
+				return rc, 0, err
+			}()
+			exists := oerr == nil
+			if existing != nil {
+				_ = existing.Close()
+			}
+			if req.CreateOnly && exists {
+				httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
+				return
+			}
 			if err := b.WriteFileFor(req.Mount, req.Path, scopeUser(c), []byte(req.Content)); err != nil {
 				httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save file")
 				return

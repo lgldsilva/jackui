@@ -153,7 +153,7 @@ func LocalFile(b *lb.Browser, reg *localstream.Registry, cache *localcache.Cache
 			// Encrypted mounts have no readable path: serve the decrypted view
 			// (Range included) and never the ciphertext that sits on disk.
 			SetLocalFileSecurityHeaders(c, path)
-			serveEncryptedFile(c, b, reg, mount, path, scopeUser(c))
+			serveEncryptedFile(c, b, reg, mount, path, scoped, scopeUser(c))
 			return
 		}
 

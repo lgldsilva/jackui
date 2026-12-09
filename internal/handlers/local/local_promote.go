@@ -47,6 +47,9 @@ func LocalPromote(d LocalPromoteDeps) gin.HandlerFunc {
 		if abortIfPromotePathsHidden(c, d.Streamer, req) {
 			return
 		}
+		if abortIfEncryptedMountWrite(c, d.Browser, req.Mount) {
+			return
+		}
 		targetDir, err := localPromoteTargetDir(base, req.TargetSubdir)
 		if err != nil {
 			httpshared.RespondError(c, http.StatusBadRequest, err)

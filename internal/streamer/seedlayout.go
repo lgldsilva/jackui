@@ -27,6 +27,13 @@ func (s *Streamer) SetFileLayoutResolver(r FileLayoutResolver) {
 // per-file resolver is only the fallback for a streamer wired without the batch
 // one. Returns nil when file 0 does not resolve (nothing to relocate).
 func (s *Streamer) relocatedLayout(info *metainfo.Info, hash metainfo.Hash) map[int]string {
+	return s.regularFilesOnly(s.relocatedLayoutRaw(info, hash))
+}
+
+// relocatedLayoutRaw resolves every file without the on-disk existence filter.
+// An encrypted mount keeps only containers on disk, so the DB's plaintext paths
+// never exist and regularFilesOnly would erase the whole layout.
+func (s *Streamer) relocatedLayoutRaw(info *metainfo.Info, hash metainfo.Hash) map[int]string {
 	if info == nil {
 		return nil
 	}
@@ -35,7 +42,7 @@ func (s *Streamer) relocatedLayout(info *metainfo.Info, hash metainfo.Hash) map[
 		return nil
 	}
 	if s.fileLayoutResolver != nil {
-		return s.regularFilesOnly(s.fileLayoutResolver(hash, infoRelPaths(info, files)))
+		return s.fileLayoutResolver(hash, infoRelPaths(info, files))
 	}
 	if s.filePathResolver == nil {
 		return nil

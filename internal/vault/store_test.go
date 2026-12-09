@@ -142,6 +142,11 @@ func TestStoreScopeAndGrants(t *testing.T) {
 func TestStoreBootCheck(t *testing.T) {
 	store, _ := testStore(t)
 	ctx := context.Background()
+	for _, name := range []string{"Media", "Archive"} {
+		if _, _, err := store.Scope(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := store.BootCheck(ctx, []string{"Media", "Archive"}); err != nil {
 		t.Fatalf("BootCheck: %v", err)
 	}

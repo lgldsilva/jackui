@@ -37,7 +37,11 @@ import (
 // not be resolved, in which case the caller must not fall back to plaintext
 // storage: the torrent would be re-downloaded over the user's data).
 type EncryptedSeedLayout interface {
-	EncryptedSeedLayout(plain map[int]string) (root string, scopeKey []byte, containers map[int]string, ok bool)
+	// encrypted is true when the files live in an encrypted mount. containers
+	// may then be incomplete (an unresolved or pre-migration file): the caller
+	// builds the adapter anyway so OpenTorrent fails loudly instead of falling
+	// back to plaintext storage.
+	EncryptedSeedLayout(plain map[int]string) (root string, scopeKey []byte, containers map[int]string, encrypted bool)
 }
 
 // SetEncryptedSeedLayout installs the provider wired at boot. nil disables
@@ -49,13 +53,14 @@ func (s *Streamer) SetEncryptedSeedLayout(p EncryptedSeedLayout) {
 }
 
 func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) storage.ClientImpl {
-	layout := s.relocatedLayout(info, hash)
+	raw := s.relocatedLayoutRaw(info, hash)
 	// Encrypted mounts first: the plaintext paths in the DB no longer exist on
 	// disk (only containers do), so outsideDataDir would reject them.
-	if client := s.encryptedRelocatedStorage(layout); client != nil {
+	if client := s.encryptedRelocatedStorage(raw); client != nil {
 		return client
 	}
-	if !s.outsideDataDir(layout[0]) {
+	layout := s.regularFilesOnly(raw)
+	if len(layout) == 0 || !s.outsideDataDir(layout[0]) {
 		return nil
 	}
 	relocated := newFileIndexSet()
@@ -101,8 +106,8 @@ func (s *Streamer) encryptedRelocatedStorage(layout map[int]string) storage.Clie
 	if p == nil {
 		return nil
 	}
-	root, key, containers, ok := p.EncryptedSeedLayout(layout)
-	if !ok || root == "" || len(key) != atrest.KeySize {
+	root, key, containers, encrypted := p.EncryptedSeedLayout(layout)
+	if !encrypted || root == "" || len(key) != atrest.KeySize {
 		return nil
 	}
 	client, err := atreststorage.NewClient(atreststorage.Spec{
@@ -112,7 +117,7 @@ func (s *Streamer) encryptedRelocatedStorage(layout map[int]string) storage.Clie
 		Completion: s.relocatedPieceCompletion(),
 	})
 	if err != nil {
-		log.Printf("streamer: encrypted seed storage for %s: %v", "", err)
+		log.Printf("streamer: encrypted seed storage: %v", err)
 		return nil
 	}
 	relocated := newFileIndexSet()

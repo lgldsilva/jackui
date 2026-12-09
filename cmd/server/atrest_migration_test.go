@@ -78,11 +78,15 @@ func TestMigrationRunnerMigratesMount(t *testing.T) {
 	if done.FilesDone != 2 || done.FilesTotal != 2 {
 		t.Fatalf("completed = %+v", done)
 	}
-	// No plaintext names remain, and every remaining file is a container.
-	for _, rel := range []string{"a.txt", "Movies"} {
+	// No plaintext names remain. Legacy directories are adopted in place (their
+	// marker now lives inside), so Movies itself stays as the protected dir.
+	for _, rel := range []string{"a.txt", filepath.Join("Movies", "b.mkv")} {
 		if _, err := os.Stat(filepath.Join(root, rel)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("plaintext %q survived", rel)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "Movies", atrest.MarkerName)); err != nil {
+		t.Fatalf("adopted Movies dir has no marker: %v", err)
 	}
 	var containers int
 	err = filepath.WalkDir(root, func(path string, d os.DirEntry, werr error) error {

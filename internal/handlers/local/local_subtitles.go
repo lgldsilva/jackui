@@ -3,8 +3,7 @@ package local
 import (
 	"bytes"
 	"context"
-	// #nosec G505 -- sha1 import is for content hashing (dedup/oshash), not security crypto
-	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -381,8 +380,7 @@ func localSubVTTPath(cache *localcache.Cache, abs string, st os.FileInfo, track 
 	if cache == nil || st == nil {
 		return ""
 	}
-	// #nosec G401 -- sha1/md5 for content hashing (dedup/oshash), not a security-cryptographic use
-	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, st.ModTime().UnixNano(), st.Size(), track)))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, st.ModTime().UnixNano(), st.Size(), track)))
 	return filepath.Join(cache.Root(), "subs", hex.EncodeToString(sum[:])+".vtt")
 }
 
@@ -597,8 +595,7 @@ func localSubtitleExtractEncrypted(b *lb.Browser, cache *localcache.Cache, c *gi
 	if cache != nil {
 		// Same cache layout as the plaintext path; mtime is 0 because the
 		// plaintext stat does not exist for encrypted files.
-		// #nosec G401 -- sha1 is a cache key, not a security-cryptographic use
-		sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, 0, size, track)))
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d", abs, 0, size, track)))
 		vttPath = filepath.Join(cache.Root(), "subs", hex.EncodeToString(sum[:])+".vtt")
 		if serveCachedVTT(c, vttPath) {
 			return

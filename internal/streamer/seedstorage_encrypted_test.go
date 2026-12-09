@@ -19,9 +19,11 @@ type fakeSeedLayout struct {
 	key        []byte
 	containers map[int]string
 	ok         bool
+	seen       map[int]string
 }
 
-func (f fakeSeedLayout) EncryptedSeedLayout(map[int]string) (string, []byte, map[int]string, bool) {
+func (f *fakeSeedLayout) EncryptedSeedLayout(plain map[int]string) (string, []byte, map[int]string, bool) {
+	f.seen = plain
 	return f.root, f.key, f.containers, f.ok
 }
 
@@ -64,7 +66,8 @@ func TestEncryptedRelocatedStorageSeeds(t *testing.T) {
 	s.SetFileLayoutResolver(func(metainfo.Hash, []string) map[int]string {
 		return map[int]string{0: plainAbs}
 	})
-	s.SetEncryptedSeedLayout(fakeSeedLayout{root: root, key: key, containers: map[int]string{0: disk}, ok: true})
+	provider := &fakeSeedLayout{root: root, key: key, containers: map[int]string{0: disk}, ok: true}
+	s.SetEncryptedSeedLayout(provider)
 
 	ph := metainfo.HashBytes(plain)
 	info := metainfo.Info{
@@ -76,6 +79,9 @@ func TestEncryptedRelocatedStorageSeeds(t *testing.T) {
 	client := s.relocatedStorage(&info, metainfo.Hash{})
 	if client == nil {
 		t.Fatal("encrypted relocated storage not selected")
+	}
+	if provider.seen[0] != plainAbs {
+		t.Fatalf("provider received %v, want the raw DB path %q", provider.seen, plainAbs)
 	}
 	tw, err := storage.NewClient(client).OpenTorrent(context.Background(), &info, metainfo.Hash{})
 	if err != nil {

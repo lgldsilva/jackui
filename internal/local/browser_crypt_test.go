@@ -45,6 +45,13 @@ func (f *fakeCrypto) WriteFile(abs string, data []byte) error {
 	return nil
 }
 
+func (f *fakeCrypto) List(string) ([]CryptoEntry, error) {
+	if f.fail {
+		return nil, errors.New("boom")
+	}
+	return []CryptoEntry{{Name: "a.mkv", Size: 10}, {Name: "Shows", IsDir: true}}, nil
+}
+
 // closerReader adapts bytes.Reader to io.ReadSeekCloser.
 type closerReader struct{ *bytes.Reader }
 

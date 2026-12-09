@@ -89,6 +89,27 @@ func (wr *Writer) BytesDurable(off, length int64) (bool, error) {
 	return true, nil
 }
 
+// UnitsSealed reports whether every unit of the container has ciphertext on
+// disk. Recovery tools use it to refuse a container whose holes would decrypt
+// as zeros and pass for data.
+func UnitsSealed(ra io.ReaderAt, h Header) (bool, error) {
+	units := UnitCount(h.PlaintextSize, h.UnitSize)
+	size := h.UnitSize + NonceSize + TagSize
+	buf := make([]byte, size)
+	for idx := int64(0); idx < units; idx++ {
+		if _, err := io.ReadFull(io.NewSectionReader(ra, UnitOffset(idx, h.UnitSize), size), buf); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return false, nil
+			}
+			return false, err
+		}
+		if allZero(buf) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // unitSealed reports whether unit idx has ciphertext on disk (a sparse zero
 // region means never written). It does not validate the tag; the reader does.
 func (wr *Writer) unitSealed(idx int64) (bool, error) {
