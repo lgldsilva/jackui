@@ -43,6 +43,11 @@ const chunkSize = 1 << 20
 // Run migrates every plaintext file under root. Calling it again after a crash
 // (or after completion) resumes safely: containers are recognised by the
 // container magic and already-migrated sources are gone.
+//
+// A file that fails to migrate is reported and the run moves on to the next.
+// A DAMAGED container found while scanning (magic present, header unreadable)
+// stops the run before anything is migrated: the scan cannot tell it from
+// plaintext safely, and guessing would risk sealing ciphertext twice.
 func Run(ctx context.Context, ns *atrestfs.Namespace, root string, scopeKey []byte, progress func(Progress)) error {
 	if ns == nil {
 		return errors.New("encmigrate: nil namespace")
@@ -70,7 +75,7 @@ func Run(ctx context.Context, ns *atrestfs.Namespace, root string, scopeKey []by
 		progress(state)
 		n, err := migrateFile(ctx, root, ns, scopeKey, rel, progress, &state)
 		if err != nil {
-			// One bad file must not strand the rest of the library.
+			// One file that fails to migrate must not strand the rest.
 			failures = append(failures, fmt.Errorf("%s: %w", rel, err))
 			continue
 		}
