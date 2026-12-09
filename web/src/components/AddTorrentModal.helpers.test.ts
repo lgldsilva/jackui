@@ -180,7 +180,7 @@ describe('planDriveItems', () => {
     expect(planDriveItems([bare])).toEqual({ ok: false, reason: 'noSource', name: 'Pack' })
   })
 
-  it('refuses a source it cannot canonicalize', () => {
+  it('refuses a hash with no canonical form and no magnet', () => {
     const base32 = { ...item({ id: '1', name: 'Pack', files: [f(0)], selectedFiles: new Set([0]) }), infoHash: 'MFRGGZDFMZTWQ2LK', magnet: '' }
     expect(planDriveItems([base32])).toEqual({ ok: false, reason: 'noSource', name: 'Pack' })
   })
@@ -222,10 +222,10 @@ describe('drivePlanMessage', () => {
     )
   })
 
-  it('maps a missing source to the invalid-request reason', () => {
+  it('maps a missing source to its own explanation', () => {
     expect(drivePlanMessage(t, { ok: false, reason: 'noSource', name: 'Pack' })).toBe(
       i18n.t('downloads.addTorrent.driveItemInvalid', {
-        name: 'Pack', reason: i18n.t('publication.direct.errors.invalid'),
+        name: 'Pack', reason: i18n.t('downloads.addTorrent.driveNoSource'),
       }),
     )
   })

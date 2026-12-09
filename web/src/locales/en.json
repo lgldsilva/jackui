@@ -860,7 +860,8 @@
       "configureFiles": "Configure individual files",
       "removeTorrent": "Remove torrent",
       "fileList": "File List",
-      "driveQueued": "{{count}} file(s) sent to Google Drive — track them in Downloads.",
+      "driveQueued": "{{count}} publication(s) created on Google Drive — track them in Downloads.",
+      "driveNoSource": "This torrent has no magnet or info hash to publish from.",
       "driveItemInvalid": "\"{{name}}\": {{reason}}"
     },
     "torrentContents": {

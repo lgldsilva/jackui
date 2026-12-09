@@ -256,6 +256,24 @@ describe('AddTorrentModal destination', () => {
     expect(pubApi.publishDirect).not.toHaveBeenCalled()
   })
 
+  it('does not auto-close a modal opened after an in-flight submit', async () => {
+    // Closing the Sheet (X/backdrop/Escape) while the submit runs unmounts the
+    // modal; the late success must not arm a close that hits the next modal.
+    let resolvePublish!: (v: pubApi.Publication) => void
+    vi.mocked(pubApi.publishDirect).mockReturnValue(new Promise((resolve) => { resolvePublish = resolve }))
+    const onClose = vi.fn()
+    const { unmount } = render(<AddTorrentModal isOpen onClose={onClose} onAdded={vi.fn()} preloadFiles={oneFile} />)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOption())
+    await user.click(confirm())
+    await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalled())
+    unmount()
+    resolvePublish({} as pubApi.Publication)
+    await new Promise((resolve) => setTimeout(resolve, 1300))
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('names the torrent that has no files selected', async () => {
     apiMocks.streamAddTorrentFile.mockResolvedValue(videos(2, hash))
     renderModal(oneFile)

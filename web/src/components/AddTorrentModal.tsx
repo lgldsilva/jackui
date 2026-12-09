@@ -65,7 +65,14 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
   // Auto-close timer of a successful Drive publish or local batch: cleared on
   // unmount/reopen so a stale one cannot close a modal opened right after.
   const closeTimer = useRef<ReturnType<typeof setTimeout>>()
-  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current) }, [])
+  // alive guards state updates and the auto-close after an await: the user can
+  // close the modal (Sheet X/backdrop/Escape) while a submit is in flight, and
+  // a timer armed after unmount would close the NEXT modal.
+  const alive = useRef(true)
+  useEffect(() => () => {
+    alive.current = false
+    if (closeTimer.current) clearTimeout(closeTimer.current)
+  }, [])
   // A still-loading torrent has no file list to publish or enqueue: refuse
   // Confirm until every item resolved (it would be silently dropped).
   const confirmDisabled = loading || success || items.some(item => item.loading) || items.every(item => item.loading || item.error)
@@ -256,6 +263,7 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
       return
     }
     const out = await submitItemsToDrive(submitDrive, readyItems, drive, dest.seed)
+    if (!alive.current) return
     if (out.failed > 0) { setError(batchFailureMessage(t, out)); return }
     if (out.created === 0) { setError(t('publication.errors.generic')); return }
     save(KEY_CLIENT, INTERNAL_ID)
@@ -285,6 +293,7 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
         return
       }
       await confirmDownloads(readyItems, selectedClientId, savePath, dest)
+      if (!alive.current) return
       save(KEY_CLIENT, selectedClientId)
       if (savePath.trim()) { save(KEY_PATH, savePath.trim()); pushMRU(KEY_RECENT_PATHS, savePath.trim()) }
       setSuccess(true)

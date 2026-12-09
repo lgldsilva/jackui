@@ -108,7 +108,7 @@ export function planDriveItems(items: readonly TorrentItem[], max: number = MAX_
 export function drivePlanMessage(t: TFn, plan: DrivePlanFailure): string {
   if (plan.reason === 'tooMany') return t('publication.direct.validation.tooMany', { max: plan.max ?? MAX_DIRECT_FILES })
   const reason = plan.reason === 'noSource'
-    ? t('publication.direct.errors.invalid')
+    ? t('downloads.addTorrent.driveNoSource')
     : t(`publication.direct.validation.${plan.reason}`)
   return plan.name ? t('downloads.addTorrent.driveItemInvalid', { name: plan.name, reason }) : reason
 }

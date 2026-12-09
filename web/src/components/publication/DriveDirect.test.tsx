@@ -147,5 +147,12 @@ describe('useDriveDirectSubmit — publication list refresh', () => {
     vi.mocked(pubApi.publishDirect).mockRejectedValue(axiosErr(503))
     await act(async () => { await hook.current({ result, files, selected: new Set([0]), dest }) })
     expect(seen.at(-1)).toBe(1)
+
+    // A partial batch still created something: it must reload too.
+    vi.mocked(pubApi.publishDirect).mockReset()
+      .mockResolvedValueOnce({} as pubApi.Publication)
+      .mockRejectedValueOnce(axiosErr(503))
+    await act(async () => { await hook.current({ result, files, selected: new Set([0, 1]), dest }) })
+    expect(seen.at(-1)).toBe(2)
   })
 })
