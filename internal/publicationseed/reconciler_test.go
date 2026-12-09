@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -97,16 +98,107 @@ func TestTickRecordsWhyACopyCannotSeed(t *testing.T) {
 	}
 }
 
-// v1 seeds single-file torrents only: a cached multi-file metainfo is
-// refused without a resolve.
+// A lone verified file of a multi-file torrent is an incomplete pack: it
+// waits (no resolve, no row) until every file is verified (#356).
 func TestTickRefusesMultiFileTorrents(t *testing.T) {
 	r, in, dl, sd := newFakes()
 	sd.files = 3
 	in.pending = []Candidate{candidate(driveCopy(t, 5))}
 	r.Tick(context.Background())
 	r.wg.Wait()
-	if in.errsSnapshot()["pub-1"] != errMultiFile.Error() || len(dl.created) != 0 || sd.resolves != 0 {
+	if in.errsSnapshot()["pub-1"] != errPackIncomplete.Error() || len(dl.created) != 0 || sd.resolves != 0 {
 		t.Fatalf("errs=%v created=%d resolves=%d", in.errs, len(dl.created), sd.resolves)
+	}
+}
+
+func packRoot(t *testing.T, files map[string]int) string {
+	t.Helper()
+	root := t.TempDir()
+	for name, size := range files {
+		if err := os.WriteFile(filepath.Join(root, name), make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func packCandidate(root, id, name string, idx int, size int64) Candidate {
+	return Candidate{IntentID: id, OwnerID: 5, SourcePath: "swarm/" + testHash + "/" + strconv.Itoa(idx),
+		DisplayName: name, ContentSize: size, SeedPath: root}
+}
+
+// #356: a complete multi-file pack seeds as the original torrent — one
+// keep_seeding row per file, every intent linked, one activation.
+func TestTickSeedsCompleteMultiFilePack(t *testing.T) {
+	root := packRoot(t, map[string]int{"a.mkv": 3, "b.mkv": 4, "c.srt": 2})
+	r, in, dl, sd := newFakes()
+	sd.files = 3
+	in.pending = []Candidate{
+		packCandidate(root, "pub-c", "c.srt", 2, 2),
+		packCandidate(root, "pub-a", "a.mkv", 0, 3),
+		packCandidate(root, "pub-b", "b.mkv", 1, 4),
+	}
+	r.Tick(context.Background())
+	r.wg.Wait()
+
+	if len(dl.created) != 3 {
+		t.Fatalf("created = %+v, want one row per file", dl.created)
+	}
+	for _, wantIdx := range []int{0, 1, 2} {
+		row := dl.created[wantIdx] // created in file-index order
+		if row.FileIndex != wantIdx || row.InfoHash != testHash || row.UserID != 5 {
+			t.Fatalf("row %d = %+v", wantIdx, row)
+		}
+	}
+	if dl.created[1].FilePath != filepath.Join(root, "b.mkv") || dl.created[1].FileSize != 4 {
+		t.Fatalf("file-1 row = %+v", dl.created[1])
+	}
+	if in.linkedTo("pub-a") == 0 || in.linkedTo("pub-b") == 0 || in.linkedTo("pub-c") == 0 {
+		t.Fatalf("linked = %v, want every intent linked", in.linked)
+	}
+	if !sd.pinned[hashOf(t)] || len(sd.ensured) != 1 {
+		t.Fatalf("seeder ensured=%v pinned=%v, want exactly one activation", sd.ensured, sd.pinned)
+	}
+	if errs := in.errsSnapshot(); len(errs) != 0 {
+		t.Fatalf("healthy pack wrote errors: %v", errs)
+	}
+}
+
+// A pack with a file still unverified waits: no rows, one shared reason.
+func TestTickPackWaitsForEveryFile(t *testing.T) {
+	root := packRoot(t, map[string]int{"a.mkv": 3, "c.srt": 2})
+	r, in, dl, sd := newFakes()
+	sd.files = 3
+	in.pending = []Candidate{
+		packCandidate(root, "pub-a", "a.mkv", 0, 3),
+		packCandidate(root, "pub-c", "c.srt", 2, 2),
+	}
+	r.Tick(context.Background())
+	r.wg.Wait()
+	if len(dl.created) != 0 {
+		t.Fatalf("partial pack created rows: %+v", dl.created)
+	}
+	for _, id := range []string{"pub-a", "pub-c"} {
+		if in.errsSnapshot()[id] != errPackIncomplete.Error() {
+			t.Fatalf("errs=%v, want pack-incomplete for %s", in.errsSnapshot(), id)
+		}
+	}
+}
+
+// Two pack files with the same mount name cannot both seed flat (they would
+// be the same Drive object path) — refused until folder publishing lands.
+func TestTickPackRefusesDuplicateMountNames(t *testing.T) {
+	root := packRoot(t, map[string]int{"same.mkv": 3})
+	r, in, dl, sd := newFakes()
+	sd.files = 2
+	in.pending = []Candidate{
+		packCandidate(root, "pub-a", "same.mkv", 0, 3),
+		packCandidate(root, "pub-b", "same.mkv", 1, 4),
+	}
+	r.Tick(context.Background())
+	r.wg.Wait()
+	if len(dl.created) != 0 || in.errsSnapshot()["pub-a"] != errDuplicateSeedName.Error() {
+		t.Fatalf("created=%+v errs=%v, want duplicate-name refusal", dl.created, in.errsSnapshot())
 	}
 }
 

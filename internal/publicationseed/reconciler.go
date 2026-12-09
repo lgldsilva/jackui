@@ -1,14 +1,18 @@
 // Package publicationseed keeps seeding, on the PRIMARY node, the torrents of
 // direct Drive publications whose owner asked for it: the published copy is
 // read back from the destination's Drive folder, mounted on the primary at
-// the destination's seed_path, through a completed keep_seeding downloads row
+// the destination's seed_path, through completed keep_seeding downloads rows
 // (the streamer's relocated seed storage verifies and seeds it in place).
-// v1 seeds single-file torrents only (the relocated storage needs file 0).
+// A multi-file pack seeds only once EVERY file is verified and present on
+// the mount (one per-file row, distinct mount names): a boundary piece
+// reads across files, so a partial pack would verify against the cache
+// copy instead of the Drive copy.
 package publicationseed
 
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -221,14 +225,116 @@ func (r *Reconciler) tick(ctx context.Context) {
 		return
 	}
 	mounts := map[string]error{}
-	for _, c := range pending {
+	for _, group := range groupCandidates(pending) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := r.seed(ctx, c, mounts); err != nil {
+		r.seedGroup(ctx, group, mounts)
+	}
+}
+
+// seedGroup routes one (hash, owner, seed_path) group and records each
+// candidate's refusal on its own intent: a lone candidate of a known
+// multi-file torrent is an incomplete pack (seedPack reports it as such),
+// a multi-candidate group of a single-file torrent seeds each intent on
+// the single-file path with its own error, everything else is a pack.
+func (r *Reconciler) seedGroup(ctx context.Context, group []Candidate, mounts map[string]error) {
+	if len(group) > 1 {
+		if n, ok := r.cachedFileCount(group[0].SourcePath); ok && n == 1 {
+			for _, c := range group {
+				r.seedSingle(ctx, c, mounts)
+			}
+			return
+		}
+		r.seedPackOrReport(ctx, group, mounts)
+		return
+	}
+	c := group[0]
+	if n, ok := r.cachedFileCount(c.SourcePath); ok && n > 1 {
+		r.seedPackOrReport(ctx, group, mounts)
+		return
+	}
+	r.seedSingle(ctx, c, mounts)
+}
+
+// cachedFileCount reports the cached metainfo's file count for a source
+// path: unparseable sources and unknown metainfo both report not-ok, so
+// routing falls through to the path that reports the precise refusal.
+func (r *Reconciler) cachedFileCount(sourcePath string) (int, bool) {
+	hash, _, err := parseSource(sourcePath)
+	if err != nil {
+		return 0, false
+	}
+	return r.Seeder.CachedFileCount(hash)
+}
+
+// seedSingle seeds one candidate on the single-file path, recording its
+// refusal on its own intent.
+func (r *Reconciler) seedSingle(ctx context.Context, c Candidate, mounts map[string]error) {
+	if err := r.seed(ctx, c, mounts); err != nil {
+		r.setError(ctx, c.IntentID, c.SeedError, err.Error())
+	}
+}
+
+// seedPackOrReport seeds a pack, recording its refusal on every intent of
+// the group.
+func (r *Reconciler) seedPackOrReport(ctx context.Context, group []Candidate, mounts map[string]error) {
+	if err := r.seedPack(ctx, group, mounts); err != nil {
+		for _, c := range group {
 			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
 		}
 	}
+}
+
+// candidateGroup is the pack identity of pending candidates: one torrent
+// (by infohash), one owner, one destination mount.
+type candidateGroup struct {
+	key   string
+	items []Candidate
+}
+
+// groupCandidates groups pending candidates by (infohash, owner, seed_path)
+// preserving first-appearance order; each group is sorted by file index so
+// rows are created in torrent order. Unparseable sources stay singletons
+// (seed reports the invalid source).
+func groupCandidates(pending []Candidate) [][]Candidate {
+	var groups []*candidateGroup
+	byKey := map[string]*candidateGroup{}
+	for _, c := range pending {
+		key := c.SourcePath + "\x00" + c.SeedPath
+		if hash, _, err := parseSource(c.SourcePath); err == nil {
+			key = hash.HexString() + "\x00" + c.SeedPath + "\x00" + strconv.FormatInt(c.OwnerID, 10)
+		}
+		g, seen := byKey[key]
+		if !seen {
+			g = &candidateGroup{key: key}
+			byKey[key] = g
+			groups = append(groups, g)
+		}
+		g.items = append(g.items, c)
+	}
+	out := make([][]Candidate, 0, len(groups))
+	for _, g := range groups {
+		sortByFileIndex(g.items)
+		out = append(out, g.items)
+	}
+	return out
+}
+
+func sortByFileIndex(items []Candidate) {
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && fileIndexOf(items[j]) < fileIndexOf(items[j-1]); j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+}
+
+func fileIndexOf(c Candidate) int {
+	_, idx, err := parseSource(c.SourcePath)
+	if err != nil {
+		return 0
+	}
+	return idx
 }
 
 // mountAlive stats a destination's seed_path once per tick, bounded.

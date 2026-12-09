@@ -28,8 +28,9 @@ const defaultSwarmStallTimeout = 10 * time.Minute
 type SwarmConfig struct {
 	// ListenPort is the TCP port accepted peers connect to, on every IPv4
 	// interface. Zero picks an ephemeral port. Every Source runs its own
-	// client, so a fixed port admits ONE open Source at a time: a second
-	// New with the same port fails to listen.
+	// client, so the Stager treats a fixed port as the base of an allocated
+	// range (publicationbridge.allocator) instead of colliding every Source
+	// on the one port; a bare second New with the same port still fails.
 	ListenPort int
 	// Trackers are announce URLs (http, https or udp), the only ones the
 	// Source announces to. Every tracker connection is checked when made:

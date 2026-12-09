@@ -32,8 +32,9 @@ type PublicationConfig struct {
 	CacheDir string
 	// CacheMB bounds the piece cache of one publication (0: the default).
 	CacheMB int
-	// SwarmPort is the BitTorrent port of the direct (swarm) source; 0 picks
-	// an ephemeral one (outbound connections only in practice).
+	// SwarmPort is the base BitTorrent port of the direct (swarm) source:
+	// simultaneous sources allocate from base..base+255 (firewall-friendly),
+	// and 0 picks an ephemeral one (outbound connections only in practice).
 	SwarmPort int
 	// Direct enables publishing straight from the swarm (nil: on).
 	Direct *bool

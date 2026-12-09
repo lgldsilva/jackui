@@ -18,6 +18,8 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
+
+	"github.com/lgldsilva/jackui/internal/netguard"
 )
 
 // defaultMaxEstablishedConns mirrors the anacrolix client default. We re-apply
@@ -411,6 +413,12 @@ func New(cfg Config) (*Streamer, error) {
 
 	tcfg := torrent.NewDefaultClientConfig()
 	tcfg.DataDir = cfg.DataDir
+	// Tracker announces are dialed through the netguard SSRF guard (#350):
+	// magnet/metainfo tracker hosts are re-resolved at dial time, so a host
+	// that was public when admitted cannot be rebound to a private address.
+	// A LAN tracker needs its exact host:port in JACKUI_TRUSTED_FETCH_ADDRS.
+	tcfg.TrackerDialContext = netguard.TrackerDialContext(cfg.TrustedFetchAddrs)
+	tcfg.TrackerListenPacket = netguard.TrackerListenPacket(cfg.TrustedFetchAddrs)
 	tcfg.Seed = true
 	tcfg.NoUpload = false
 	tcfg.ListenPort = cfg.ListenPort
