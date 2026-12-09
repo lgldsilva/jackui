@@ -92,7 +92,7 @@ func appendTokenToURL(token, base string) string {
 // *gin.Context) so the batch handler can call it from goroutines without touching
 // the shared context concurrently. LocalPlay passes c.Request.Context() +
 // c.Query("transcode")=="hls" + the parsed ?caps= set (nil when absent).
-func localPlayVideoResp(ctx context.Context, forceHLS bool, abs, mount, path, token string, caps map[string]bool) LocalPlayResp {
+func localPlayVideoResp(ctx context.Context, forceHLS bool, abs, mount, path, token string, caps map[string]bool, probeURL ...string) LocalPlayResp {
 	// iOS/Safari WebKit stalls on progressive MP4 served over HTTP (parks at
 	// readyState 2). The iOS client asks for transcode=hls for local video; H264/AAC becomes
 	// REMUX only (no re-encode, cheap). That way local video goes through the SAME reliable HLS
@@ -104,7 +104,11 @@ func localPlayVideoResp(ctx context.Context, forceHLS bool, abs, mount, path, to
 			Reason: "client_forced",
 		}
 	}
-	probe, perr := probeLocalFile(ctx, abs)
+	probeSrc := abs
+	if len(probeURL) > 0 && probeURL[0] != "" {
+		probeSrc = probeURL[0] // encrypted mount: loopback decrypted view
+	}
+	probe, perr := probeLocalFile(ctx, probeSrc)
 	if perr != nil {
 		ext := strings.ToLower(filepath.Ext(path))
 		if ext == ".mp4" || ext == ".m4v" || ext == ".mov" || ext == ".webm" {
@@ -212,8 +216,12 @@ func audioExtUniversallySafe(path string) bool {
 // codecs — this is the fix.
 // localPlayAudioResp takes ctx (not the *gin.Context) so the batch handler can
 // call it from goroutines without touching the shared context concurrently.
-func localPlayAudioResp(ctx context.Context, abs, mount, path, token string) LocalPlayResp {
-	probe, perr := probeLocalFile(ctx, abs)
+func localPlayAudioResp(ctx context.Context, abs, mount, path, token string, probeURL ...string) LocalPlayResp {
+	probeSrc := abs
+	if len(probeURL) > 0 && probeURL[0] != "" {
+		probeSrc = probeURL[0] // encrypted mount: loopback decrypted view
+	}
+	probe, perr := probeLocalFile(ctx, probeSrc)
 	var acodec, container string
 	if perr == nil {
 		acodec = probe.AudioCodec
@@ -249,6 +257,16 @@ func LocalPlay(b *lb.Browser, lib *library.Store, fetcher ...subtitleAutoFetcher
 		}
 
 		token := localPlayToken(c)
+		probePath, closeProbe := "", func() {}
+		if b.MountEncrypted(mount) {
+			src, serr := serveDecryptedMount(b, mount, path, scopeUser(c))
+			if serr != nil {
+				httpshared.RespondError(c, http.StatusInternalServerError, serr)
+				return
+			}
+			probePath, closeProbe = src.URL(), src.Close
+		}
+		defer closeProbe()
 
 		isAudio := isAudioByExt(path)
 		// ?caps=<tokens> (issue #201): native clients advertise the codecs/
@@ -259,9 +277,9 @@ func LocalPlay(b *lb.Browser, lib *library.Store, fetcher ...subtitleAutoFetcher
 		}
 		var resp LocalPlayResp
 		if isAudio {
-			resp = localPlayAudioResp(c.Request.Context(), abs, mount, path, token)
+			resp = localPlayAudioResp(c.Request.Context(), abs, mount, path, token, probePath)
 		} else {
-			resp = localPlayVideoResp(c.Request.Context(), c.Query("transcode") == "hls", abs, mount, path, token, caps)
+			resp = localPlayVideoResp(c.Request.Context(), c.Query("transcode") == "hls", abs, mount, path, token, caps, probePath)
 		}
 		// Track in the library so local media shows in Continue Watching and gets
 		// resume — same as torrents (StreamAdd). Best-effort; never blocks playback.
@@ -271,7 +289,9 @@ func LocalPlay(b *lb.Browser, lib *library.Store, fetcher ...subtitleAutoFetcher
 		// absolute path + display file name. fileIdx is 0 — local files are
 		// addressed by the pseudo-hash alone; the status route carries :file for
 		// wire symmetry and the web always sends 0.
-		if !isAudio && len(fetcher) > 0 && fetcher[0] != nil {
+		// Auto-subtitle hashing opens the file directly; encrypted mounts need the
+		// decrypted view, which lands with the subtitle tasks (T026).
+		if !isAudio && !b.MountEncrypted(mount) && len(fetcher) > 0 && fetcher[0] != nil {
 			fetcher[0].StartLocal(localInfoHash(mount, path), 0, filepath.Base(path), abs)
 		}
 		c.JSON(http.StatusOK, resp)
@@ -368,14 +388,27 @@ func resolveBatchItem(ctx context.Context, b *lb.Browser, mount, p, username, to
 	if err != nil {
 		return LocalPlayBatchItem{Path: p, Error: err.Error()}
 	}
-	if st, serr := os.Stat(abs); serr != nil || st.IsDir() {
+	probePath, closeProbe := "", func() {}
+	if b.MountEncrypted(mount) {
+		rc, _, oerr := b.OpenFileFor(mount, p, username)
+		if oerr != nil {
+			return LocalPlayBatchItem{Path: p, Error: "not found"}
+		}
+		_ = rc.Close()
+		src, serr := serveDecryptedMount(b, mount, p, username)
+		if serr != nil {
+			return LocalPlayBatchItem{Path: p, Error: "not found"}
+		}
+		probePath, closeProbe = src.URL(), src.Close
+	} else if st, serr := os.Stat(abs); serr != nil || st.IsDir() {
 		return LocalPlayBatchItem{Path: p, Error: "not found"}
 	}
+	defer closeProbe()
 	var resp LocalPlayResp
 	if isAudioByExt(p) {
-		resp = localPlayAudioResp(ctx, abs, mount, p, token)
+		resp = localPlayAudioResp(ctx, abs, mount, p, token, probePath)
 	} else {
-		resp = localPlayVideoResp(ctx, forceHLS, abs, mount, p, token, nil)
+		resp = localPlayVideoResp(ctx, forceHLS, abs, mount, p, token, nil, probePath)
 	}
 	return LocalPlayBatchItem{
 		Path: p, Kind: resp.Kind, URL: resp.URL,

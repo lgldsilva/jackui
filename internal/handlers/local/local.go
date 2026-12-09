@@ -149,6 +149,14 @@ func LocalFile(b *lb.Browser, reg *localstream.Registry, cache *localcache.Cache
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 			return
 		}
+		if b.MountEncrypted(mount) {
+			// Encrypted mounts have no readable path: serve the decrypted view
+			// (Range included) and never the ciphertext that sits on disk.
+			SetLocalFileSecurityHeaders(c, path)
+			serveEncryptedFile(c, b, reg, mount, path, scopeUser(c))
+			return
+		}
+
 		// Prefer the locally-cached copy when ready: fast disk, no rclone EIO.
 		abs = cachedAbs(cache, mount, scoped, abs)
 

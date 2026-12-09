@@ -54,8 +54,8 @@ the plan, not optional.
 
 ## Phase 4: US2 — Everyday use is unchanged (P2)
 
-- [ ] T023 [P] [US2] Direct play through the decrypted view in `internal/handlers/local/local.go` (size mapping for `Content-Length`/Range)
-- [ ] T024 [P] [US2] HLS source through the decrypted view in `internal/handlers/local/local_hls.go`, segments stay on the stream dir
+- [x] T023 [P] [US2] Direct play through the decrypted view in `internal/handlers/local/local.go` (size mapping for `Content-Length`/Range)
+- [x] T024 [P] [US2] HLS source through the decrypted view in `internal/handlers/local/local_hls.go`, segments stay on the stream dir
 - [ ] T025 [P] [US2] Thumbnails via loopback Range source in `internal/handlers/local/local_thumb.go`
 - [ ] T026 [P] [US2] Subtitles (embedded and sidecar) in `internal/handlers/local/local_subtitles.go` and `internal/subtitles/auto.go`
 - [ ] T027 [P] [US2] Text/NFO read and edit in `internal/handlers/local/local_text.go` with optimistic concurrency preserved

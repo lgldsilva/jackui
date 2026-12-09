@@ -35,12 +35,12 @@ func LocalHLSMaster(b *lb.Browser, mgr *transcode.HLSSessionManager, reg *locals
 		// UserSubpath mounts); it also keys the HLS session so two users with
 		// same-named files don't collide. path stays logical for the seg URLs.
 		scoped := ScopePath(b, c, mount, path)
-		abs, stat, knownDur, ok := resolveLocalHLSInput(c, b, cache, mount, scoped)
+		abs, stat, size, open, knownDur, ok := resolveLocalHLSInput(c, b, cache, mount, scoped)
 		if !ok {
 			return
 		}
 		sess, err := startLocalHLSSession(c, mgr, reg, localHLSSource{
-			mount: mount, path: scoped, abs: abs, stat: stat,
+			mount: mount, path: scoped, abs: abs, stat: stat, size: size, open: open,
 			nativeHLS: httpshared.NativeHLSParam(c), knownDur: knownDur,
 			audioOnly:  isAudioByExt(path),
 			audioTrack: httpshared.ParseIntOr(c.Query("audio"), -1),
@@ -65,10 +65,30 @@ func LocalHLSMaster(b *lb.Browser, mgr *transcode.HLSSessionManager, reg *locals
 // probes the duration off it so the session can skip the slow 30s seekable
 // probe (the rclone "slow to load" win). Returns ok=false (after writing any
 // error) when the file can't be resolved.
-func resolveLocalHLSInput(c *gin.Context, b *lb.Browser, cache *localcache.Cache, mount, scoped string) (string, os.FileInfo, float64, bool) {
+func resolveLocalHLSInput(c *gin.Context, b *lb.Browser, cache *localcache.Cache, mount, scoped string) (string, os.FileInfo, int64, func() (io.ReadSeekCloser, int64, error), float64, bool) {
+	if b.MountEncrypted(mount) {
+		// No readable path exists: size comes from the container header and the
+		// probe reads the decrypted loopback view.
+		rc, size, err := b.OpenFileFor(mount, scoped, "")
+		if err != nil {
+			return "", nil, 0, nil, 0, false
+		}
+		_ = rc.Close()
+		src, err := serveDecryptedMount(b, mount, scoped, "")
+		if err != nil {
+			return "", nil, 0, nil, 0, false
+		}
+		knownDur := 0.0
+		if probe, perr := probeLocalFile(c.Request.Context(), src.URL()); perr == nil {
+			knownDur = probe.DurationSec
+		}
+		src.Close()
+		open := func() (io.ReadSeekCloser, int64, error) { return b.OpenFileFor(mount, scoped, "") }
+		return "", nil, size, open, knownDur, true
+	}
 	abs, stat, err := resolveLocalFileStat(b, mount, scoped)
 	if err != nil || abs == "" {
-		return "", nil, 0, false
+		return "", nil, 0, nil, 0, false
 	}
 	if cp, ok := cacheReady(cache, mount, scoped); ok {
 		abs, stat = cp.abs, cp.stat
@@ -77,7 +97,7 @@ func resolveLocalHLSInput(c *gin.Context, b *lb.Browser, cache *localcache.Cache
 	if probe, perr := probeLocalFile(c.Request.Context(), abs); perr == nil {
 		knownDur = probe.DurationSec
 	}
-	return abs, stat, knownDur, true
+	return abs, stat, stat.Size(), nil, knownDur, true
 }
 
 func resolveLocalFileStat(b *lb.Browser, mount, path string) (string, os.FileInfo, error) {
@@ -102,10 +122,14 @@ func resolveLocalFileStat(b *lb.Browser, mount, path string) (string, os.FileInf
 type localHLSSource struct {
 	mount, path, abs string
 	stat             os.FileInfo
-	nativeHLS        bool
-	knownDur         float64
-	audioOnly        bool // pure-audio file → `-vn` AAC HLS (no video map)
-	audioTrack       int  // chosen audio track (absolute index from the probe; <0 = first/default)
+	size             int64
+	// open, when set, returns a fresh plaintext handle (encrypted mounts);
+	// abs is empty in that case.
+	open       func() (io.ReadSeekCloser, int64, error)
+	nativeHLS  bool
+	knownDur   float64
+	audioOnly  bool // pure-audio file → `-vn` AAC HLS (no video map)
+	audioTrack int  // chosen audio track (absolute index from the probe; <0 = first/default)
 }
 
 func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg *localstream.Registry, src localHLSSource) (*transcode.HLSSession, error) {
@@ -114,21 +138,33 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 		key += fmt.Sprintf("-a%d", src.audioTrack) // session per track: switching audio doesn't reuse the cache
 	}
 	key += httpshared.PlaybackSessionSuffix(c)
-	f, oerr := os.Open(src.abs)
-	if oerr != nil {
-		httpshared.RespondError(c, http.StatusInternalServerError, oerr)
-		return nil, oerr
+	size := src.size
+	var f io.ReadSeekCloser
+	if src.open != nil {
+		rc, n, oerr := src.open()
+		if oerr != nil {
+			httpshared.RespondError(c, http.StatusInternalServerError, oerr)
+			return nil, oerr
+		}
+		f, size = rc, n
+	} else {
+		of, oerr := os.Open(src.abs)
+		if oerr != nil {
+			httpshared.RespondError(c, http.StatusInternalServerError, oerr)
+			return nil, oerr
+		}
+		f = of
 	}
 	// Wrap the file in a metered, read-ahead Session before handing it to the
 	// transcoder: ffmpeg's Range reads now feed the speed indicator and benefit
 	// from aligned read-ahead on slow mounts. The HLS session owns the handle
 	// and closes it when it stops (it outlives this request). The metering key
 	// (transferKeyHLS == key+"-hls") is what /local/transfer-status looks up.
-	source := mountSource(reg, key+"-hls", f, src.stat.Size())
+	source := mountSource(reg, key+"-hls", f, size)
 	sess, err := mgr.GetOrStart(c.Request.Context(), transcode.HLSStartOpts{
 		Key:              key,
 		Source:           source,
-		SourceSize:       src.stat.Size(),
+		SourceSize:       size,
 		NativeHLS:        src.nativeHLS,
 		KnownDurationSec: src.knownDur,
 		// Local files are complete & seekable → always VOD when the duration is
@@ -158,7 +194,7 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 // concurrent sessions for the same file (e.g. a Chrome VOD client + a Safari
 // native-HLS client = different HLS effKeys) would otherwise share ONE cursor —
 // their interleaved Seek+Read thrash each other and the second client stalls.
-func mountSource(reg *localstream.Registry, meterKey string, f *os.File, size int64) io.ReadSeekCloser {
+func mountSource(reg *localstream.Registry, meterKey string, f localstream.ReadSeekCloser, size int64) io.ReadSeekCloser {
 	if reg == nil {
 		return f
 	}
