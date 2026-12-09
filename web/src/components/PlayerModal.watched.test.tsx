@@ -124,7 +124,7 @@ describe('PlayerModal watched accumulator', () => {
     // Re-renders of the SAME result must not construct (and discard) a fresh
     // accumulator: the factory runs once for the init, not per render.
     rerender(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
-    expect(vi.mocked(emptyWatched).mock.calls.length).toBe(afterMount)
+    expect(vi.mocked(emptyWatched).mock.calls).toHaveLength(afterMount)
 
     rerender(<PlayerModal result={mkResult('b')} onClose={() => {}} />)
     expect(vi.mocked(emptyWatched).mock.calls.length).toBeGreaterThan(afterMount)
