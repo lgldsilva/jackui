@@ -239,40 +239,51 @@ func (r *Reconciler) tick(ctx context.Context) {
 // a multi-candidate group of a single-file torrent seeds each intent on
 // the single-file path with its own error, everything else is a pack.
 func (r *Reconciler) seedGroup(ctx context.Context, group []Candidate, mounts map[string]error) {
-	setAll := func(err error) {
+	if len(group) > 1 {
+		if n, ok := r.cachedFileCount(group[0].SourcePath); ok && n == 1 {
+			for _, c := range group {
+				r.seedSingle(ctx, c, mounts)
+			}
+			return
+		}
+		r.seedPackOrReport(ctx, group, mounts)
+		return
+	}
+	c := group[0]
+	if n, ok := r.cachedFileCount(c.SourcePath); ok && n > 1 {
+		r.seedPackOrReport(ctx, group, mounts)
+		return
+	}
+	r.seedSingle(ctx, c, mounts)
+}
+
+// cachedFileCount reports the cached metainfo's file count for a source
+// path: unparseable sources and unknown metainfo both report not-ok, so
+// routing falls through to the path that reports the precise refusal.
+func (r *Reconciler) cachedFileCount(sourcePath string) (int, bool) {
+	hash, _, err := parseSource(sourcePath)
+	if err != nil {
+		return 0, false
+	}
+	return r.Seeder.CachedFileCount(hash)
+}
+
+// seedSingle seeds one candidate on the single-file path, recording its
+// refusal on its own intent.
+func (r *Reconciler) seedSingle(ctx context.Context, c Candidate, mounts map[string]error) {
+	if err := r.seed(ctx, c, mounts); err != nil {
+		r.setError(ctx, c.IntentID, c.SeedError, err.Error())
+	}
+}
+
+// seedPackOrReport seeds a pack, recording its refusal on every intent of
+// the group.
+func (r *Reconciler) seedPackOrReport(ctx context.Context, group []Candidate, mounts map[string]error) {
+	if err := r.seedPack(ctx, group, mounts); err != nil {
 		for _, c := range group {
 			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
 		}
 	}
-	seedSingle := func(c Candidate) {
-		if err := r.seed(ctx, c, mounts); err != nil {
-			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
-		}
-	}
-	if len(group) > 1 {
-		if hash, _, err := parseSource(group[0].SourcePath); err == nil {
-			if n, ok := r.Seeder.CachedFileCount(hash); ok && n == 1 {
-				for _, c := range group {
-					seedSingle(c)
-				}
-				return
-			}
-		}
-		if err := r.seedPack(ctx, group, mounts); err != nil {
-			setAll(err)
-		}
-		return
-	}
-	c := group[0]
-	if hash, _, err := parseSource(c.SourcePath); err == nil {
-		if n, ok := r.Seeder.CachedFileCount(hash); ok && n > 1 {
-			if err := r.seedPack(ctx, group, mounts); err != nil {
-				setAll(err)
-			}
-			return
-		}
-	}
-	seedSingle(c)
 }
 
 // candidateGroup is the pack identity of pending candidates: one torrent
