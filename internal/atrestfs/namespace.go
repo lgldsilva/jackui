@@ -18,6 +18,8 @@
 package atrestfs
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -95,6 +97,49 @@ func (n *Namespace) EnsureFile(rel string) (string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.ensureLocked(rel, false)
+}
+
+// StageFile maps rel like EnsureFile but does NOT publish the index entry yet.
+// The caller writes ciphertext to tmp, verifies it and calls commit, which
+// renames it to final and only then makes the name resolvable. A crash before
+// commit leaves the plaintext source authoritative and the tmp file reclaimed
+// by the next run, so a half-written container is never listed.
+func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() error, abort func(), err error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	clean, err := cleanRel(rel)
+	if err != nil {
+		return "", "", nil, nil, err
+	}
+	if clean == "" {
+		return "", "", nil, nil, fmt.Errorf("%w: refusing to stage the mount root", fs.ErrInvalid)
+	}
+	final, err = n.ensureLocked(clean, false)
+	if err != nil {
+		return "", "", nil, nil, err
+	}
+	parent := filepath.Dir(final)
+	digest := filepath.Base(final)
+	name := filepath.Base(clean)
+	suffix, err := randomSuffix()
+	if err != nil {
+		return "", "", nil, nil, err
+	}
+	tmp = final + ".migrating-" + suffix
+	commit = func() error {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		// Rename first so playback never sees an index entry without its bytes:
+		// between the two steps Resolve still falls back to the legacy plaintext
+		// source. A crash in that window leaves an unindexed container beside the
+		// plaintext; the next migration run overwrites it and indexes it.
+		if err := os.Rename(tmp, final); err != nil {
+			return err
+		}
+		return n.addIndexEntryLocked(parent, digest, name)
+	}
+	abort = func() { _ = os.Remove(tmp) }
+	return tmp, final, commit, abort, nil
 }
 
 // EnsureDir maps rel for a directory, creating it (marker + index) when
@@ -388,6 +433,15 @@ func (n *Namespace) writeIndexLocked(dir string, idx map[string]string) error {
 
 // tempPrefix marks in-flight marker/index writes, filtered from listings.
 const tempPrefix = ".jackui-atrest-"
+
+// randomSuffix returns a short random hex suffix for staging names.
+func randomSuffix() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
 
 // writeAtomic writes data to path via a temporary file and a rename, so a crash
 // never leaves a half-written marker or index.

@@ -71,6 +71,20 @@ func (r *atrestStorageResolver) EncryptedStorage(baseDir string) (*streamer.Encr
 	return &streamer.EncryptedDownloadStorage{ScopeKey: scoped.key, Layout: layout}, nil
 }
 
+// NamespaceFor returns the mount's namespace and scope key (creating/opening
+// both on first use). Used by the migration runner.
+func (r *atrestStorageResolver) NamespaceFor(mountName string) (*atrestfs.Namespace, []byte, config.ExternalMount, error) {
+	m, ok := encryptedMountByName(r.mounts(), mountName)
+	if !ok {
+		return nil, nil, config.ExternalMount{}, fmt.Errorf("mount %q is not configured as encrypted", mountName)
+	}
+	scoped, err := r.namespace(m)
+	if err != nil {
+		return nil, nil, config.ExternalMount{}, err
+	}
+	return scoped.ns, scoped.key, m, nil
+}
+
 // namespace opens (once) the mount's protected name namespace.
 func (r *atrestStorageResolver) namespace(m config.ExternalMount) (*scopedNamespace, error) {
 	r.mu.Lock()

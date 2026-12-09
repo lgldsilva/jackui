@@ -35,6 +35,25 @@ tested, but the Browser/worker wiring (T013/T015) is what turns the flag on.
 4. Files already on the mount stay plaintext and readable until the migration
    job runs; only new writes are encrypted.
 
+## Migrating an existing library
+
+Enabling `encrypt: true` only protects NEW writes. Existing plaintext content
+and names stay readable until the admin runs the migration, which rewrites each
+file as a container, verifies it by SHA-256 and only then removes the plaintext
+source. It is idempotent and resumable.
+
+```http
+POST /api/enc/migration            {"mount":"Media"}   # start or resume
+GET  /api/enc/migration?mount=Media                    # progress
+POST /api/enc/migration/pause      {"mount":"Media"}   # stop; run Start again to resume
+```
+
+The job is single-mount, one at a time, and only the primary runs it. Job state
+lives in the process: a restart leaves the sources in place and the next Start
+finishes them (per-file staging is crash-safe). Back up the master key **and**
+the mount before migrating; the plaintext source is removed only after the
+decrypted container matches it byte for byte.
+
 ## Failure semantics
 
 - The server **fails closed** at boot when a mount is marked encrypted and

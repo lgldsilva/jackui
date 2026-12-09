@@ -131,6 +131,8 @@ type appDeps struct {
 	subtitleLinks    *subtitles.LinksStore
 	subtitleAutoMeta subtitles.TorrentMeta
 	vaultStore       *vault.Store // at-rest keys; nil when no encrypted mount is configured
+	atRestResolver   *atrestStorageResolver
+	atRestMigration  *migrationRunner
 	authStore        *auth.Store
 	tokenMgr         *auth.TokenManager
 	waManager        *auth.WAManager

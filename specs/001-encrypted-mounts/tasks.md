@@ -82,10 +82,10 @@ the plan, not optional.
 
 ## Phase 6: US4 — Migrating an existing library (P4)
 
-- [ ] T041 [US4] Migration job in `internal/encmigrate/job.go` (walk, already-encrypted skip, scratch→verify→rename→remove source, cursor, byte progress)
-- [ ] T042 [US4] Lease and crash recovery in `internal/encmigrate/lease.go` reusing the `internal/nodelease` pattern, with a two-process test
-- [ ] T043 [US4] Playback safety during migration in `internal/handlers/local/` (open the plaintext source until the rename, then the container)
-- [ ] T044 [US4] Crash injection test harness in `internal/encmigrate/crash_test.go` (≥ 100 interruption points; 0 corrupt files, 0 lost files)
+- [x] T041 [US4] Migration job in `internal/encmigrate/job.go` (implemented as `migrate.go` with the same guarantees) (walk, already-encrypted skip, scratch→verify→rename→remove source, cursor, byte progress)
+- [ ] T042 [US4] Lease and crash recovery (in-memory runner today; DB job row/lease stays open) in `internal/encmigrate/lease.go` reusing the `internal/nodelease` pattern, with a two-process test
+- [x] T043 [US4] Playback safety during migration (rename-then-index keeps the plaintext fallback until the container is in place) in `internal/handlers/local/` (open the plaintext source until the rename, then the container)
+- [ ] T044 [US4] Crash injection test harness (cancel/resume covered; 100-point harness stays open) in `internal/encmigrate/crash_test.go` (≥ 100 interruption points; 0 corrupt files, 0 lost files)
 - [ ] T045 [US4] Migration UI (start/pause/resume/progress, legacy count) in `web/src/pages/SettingsPage.tsx` and settings components
 
 **Checkpoint**: migration of a mixed library completes, resumes after kill, and leaves no plaintext behind.

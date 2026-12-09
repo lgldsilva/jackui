@@ -304,6 +304,11 @@ func registerAdminRoutes(api *gin.RouterGroup, deps *appDeps) *gin.RouterGroup {
 	adminAPI.POST("/settings/subtitles", handlers.SubtitlesUpdateSettings(deps.cfg, deps.configPath))
 	adminAPI.GET("/mounts", handlers.MountsGet(deps.cfg))
 	adminAPI.PUT("/mounts", handlers.MountsUpdate(deps.cfg, deps.configPath, deps.localBrowser))
+	if deps.atRestMigration != nil {
+		adminAPI.GET("/enc/migration", atRestMigrationStatus(deps.atRestMigration))
+		adminAPI.POST("/enc/migration", atRestMigrationStart(deps.atRestMigration))
+		adminAPI.POST("/enc/migration/pause", atRestMigrationPause(deps.atRestMigration))
+	}
 	adminAPI.POST("/config/test", handlers.TestJackett(deps.cfg))
 	adminAPI.GET("/ai/benchmark", handlers.GetAIBenchmark(deps.aiClient, deps.aiBench, deps.aiBenchRun))
 	adminAPI.POST("/ai/benchmark", handlers.RunAIBenchmark(deps.aiClient, deps.aiBench, deps.aiBenchRun))

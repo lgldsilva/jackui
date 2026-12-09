@@ -159,7 +159,10 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 	})
 	deps.downloadsWkr = worker
 	if deps.vaultStore != nil {
-		worker.SetEncryptionResolver(newAtRestStorageResolver(deps.vaultStore, deps.cfg.MountsSnapshot))
+		resolver := newAtRestStorageResolver(deps.vaultStore, deps.cfg.MountsSnapshot)
+		deps.atRestResolver = resolver
+		deps.atRestMigration = newMigrationRunner(resolver, deps.cfg.MountsSnapshot)
+		worker.SetEncryptionResolver(resolver)
 		log.Printf("Downloads: encrypted destinations enabled")
 	}
 	worker.Start()

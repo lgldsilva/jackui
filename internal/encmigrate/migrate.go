@@ -1,0 +1,336 @@
+// Package encmigrate converts an existing plaintext mount into an encrypted
+// one: every plaintext file is rewritten as an at-rest container under its
+// protected name, verified, and only then is the plaintext source removed.
+// Directory names are protected by the namespace as the encrypted tree is
+// created; empty legacy directories are removed at the end.
+//
+// The job is idempotent and crash-safe. A file is written to a staging name,
+// fsynced and verified (SHA-256 of the source vs the decrypted container)
+// before the namespace publishes its index entry and renames it into place.
+// A crash leaves either the plaintext source authoritative or a staging file
+// that the next run reclaims; a container is never listed before it is valid.
+package encmigrate
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/lgldsilva/jackui/internal/atrest"
+	"github.com/lgldsilva/jackui/internal/atrestfs"
+)
+
+// Progress is the job's observable state; the admin UI renders it directly.
+type Progress struct {
+	FilesTotal int64
+	FilesDone  int64
+	BytesTotal int64
+	BytesDone  int64
+	Current    string
+}
+
+// chunkSize bounds the plaintext read per WriteAt; the writer merges them into
+// 16 KiB units and seals on completion.
+const chunkSize = 1 << 20
+
+// Run migrates every plaintext file under root. Calling it again after a crash
+// (or after completion) resumes safely: containers are recognised by the
+// container magic and already-migrated sources are gone.
+func Run(ctx context.Context, root string, scopeKey []byte, progress func(Progress)) error {
+	if progress == nil {
+		progress = func(Progress) {}
+	}
+	ns, err := atrestfs.Open(root, scopeKey)
+	if err != nil {
+		return fmt.Errorf("encmigrate: open namespace: %w", err)
+	}
+	files, dirs, totalBytes, err := scan(root)
+	if err != nil {
+		return err
+	}
+	state := Progress{FilesTotal: int64(len(files)), BytesTotal: totalBytes}
+	progress(state)
+	for _, rel := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		state.Current = rel
+		progress(state)
+		n, err := migrateFile(ctx, root, ns, scopeKey, rel, progress, &state)
+		if err != nil {
+			state.Current = ""
+			return fmt.Errorf("encmigrate: %s: %w", rel, err)
+		}
+		state.FilesDone++
+		state.BytesDone += n
+	}
+	state.Current = ""
+	progress(state)
+	if err := removeEmptyDirs(root, dirs); err != nil {
+		return err
+	}
+	return nil
+}
+
+// scan collects the plaintext files and directories to migrate. Containers,
+// namespace metadata and staging leftovers are skipped.
+func scan(root string) (files []string, dirs []string, bytes int64, err error) {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != root {
+				dirs = append(dirs, path)
+			}
+			return nil
+		}
+		if skipEntry(name) {
+			return nil
+		}
+		enc, size, serr := isContainer(path)
+		if serr != nil {
+			return serr
+		}
+		if enc {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			return rerr
+		}
+		files = append(files, rel)
+		bytes += size
+		return nil
+	})
+	return files, dirs, bytes, err
+}
+
+// skipEntry reports namespace metadata and staging leftovers.
+func skipEntry(name string) bool {
+	return name == atrest.MarkerName || name == atrest.IndexName ||
+		strings.HasPrefix(name, ".jackui-atrest-") || strings.Contains(name, ".migrating-")
+}
+
+// isContainer reports whether path already holds a container and its plaintext
+// size.
+func isContainer(path string) (bool, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, 0, err
+	}
+	defer f.Close()
+	head := make([]byte, len(atrest.Magic))
+	if _, err := io.ReadFull(f, head); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			st, serr := f.Stat()
+			if serr != nil {
+				return false, 0, serr
+			}
+			return false, st.Size(), nil
+		}
+		return false, 0, err
+	}
+	if !atrest.IsEncrypted(head) {
+		st, serr := f.Stat()
+		if serr != nil {
+			return false, 0, serr
+		}
+		return false, st.Size(), nil
+	}
+	raw := make([]byte, atrest.HeaderSize)
+	if _, err := io.ReadFull(io.NewSectionReader(f, 0, atrest.HeaderSize), raw); err != nil {
+		return false, 0, fmt.Errorf("damaged container: %w", err)
+	}
+	h, perr := atrest.ParseHeader(raw)
+	if perr != nil {
+		// A magic-prefixed file that does not parse is damaged; migrating over it
+		// silently would destroy evidence. Refuse instead.
+		return false, 0, fmt.Errorf("damaged container: %w", perr)
+	}
+	return true, h.PlaintextSize, nil
+}
+
+// migrateFile converts one plaintext file and returns its size.
+func migrateFile(ctx context.Context, root string, ns *atrestfs.Namespace, scopeKey []byte, rel string, progress func(Progress), state *Progress) (int64, error) {
+	src := filepath.Join(root, rel)
+	st, err := os.Stat(src)
+	if err != nil {
+		return 0, err
+	}
+	// A previous run may have committed the container already (crash before the
+	// source removal). The digest entry wins in Resolve, so verify it against
+	// the source and finish by deleting the plaintext.
+	if mapped, rerr := ns.Resolve(rel); rerr == nil && mapped != src {
+		enc, size, cerr := isContainer(mapped)
+		if cerr != nil {
+			return 0, cerr
+		}
+		if !enc || size != st.Size() {
+			return 0, fmt.Errorf("existing container does not match the plaintext file")
+		}
+		if err := verifyEqual(src, mapped, scopeKey); err != nil {
+			return 0, err
+		}
+		return st.Size(), os.Remove(src)
+	}
+	tmp, _, commit, abort, err := ns.StageFile(rel)
+	if err != nil {
+		return 0, err
+	}
+	defer abort()
+	if err := writeContainer(ctx, src, tmp, scopeKey, st.Size(), progress, state); err != nil {
+		return 0, err
+	}
+	if err := verifyEqual(src, tmp, scopeKey); err != nil {
+		return 0, err
+	}
+	if err := commit(); err != nil {
+		return 0, err
+	}
+	return st.Size(), os.Remove(src)
+}
+
+// writeContainer streams src into a new container at dst.
+func writeContainer(ctx context.Context, src, dst string, scopeKey []byte, size int64, progress func(Progress), state *Progress) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	w, err := atrest.Create(out, size, scopeKey, nil)
+	if err != nil {
+		return err
+	}
+	buf := make([]byte, chunkSize)
+	var off int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, rerr := in.Read(buf)
+		if n > 0 {
+			if _, werr := w.WriteAt(buf[:n], off); werr != nil {
+				return werr
+			}
+			off += int64(n)
+			p := *state
+			p.BytesDone += off
+			progress(p)
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+	if off != size {
+		return fmt.Errorf("source changed while migrating (%d/%d bytes)", off, size)
+	}
+	if size > 0 {
+		if err := w.SealRange(0, size); err != nil {
+			return err
+		}
+	}
+	return w.Close()
+}
+
+// verifyEqual compares the plaintext source with the decrypted container by
+// SHA-256. A mismatch aborts before commit, so a bad write never replaces the
+// source.
+func verifyEqual(plainPath, containerPath string, scopeKey []byte) error {
+	plainSum, err := hashPlain(plainPath)
+	if err != nil {
+		return err
+	}
+	containerSum, err := hashContainer(containerPath, scopeKey)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(plainSum, containerSum) {
+		return errors.New("verification failed: decrypted container differs from the source")
+	}
+	return nil
+}
+
+// hashPlain hashes the plaintext source.
+func hashPlain(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}
+
+// hashContainer hashes the decrypted view of a container.
+func hashContainer(path string, scopeKey []byte) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	raw := make([]byte, atrest.HeaderSize)
+	if _, err := io.ReadFull(io.NewSectionReader(f, 0, atrest.HeaderSize), raw); err != nil {
+		return nil, err
+	}
+	hdr, err := atrest.ParseHeader(raw)
+	if err != nil {
+		return nil, err
+	}
+	key, err := atrest.UnwrapFileKey(raw, scopeKey)
+	if err != nil {
+		return nil, err
+	}
+	rs := atrest.NewReadSeeker(f, hdr, key, nil)
+	defer rs.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, rs); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}
+
+// removeEmptyDirs removes legacy plaintext directories left empty after their
+// contents migrated, deepest first.
+func removeEmptyDirs(root string, dirs []string) error {
+	for i := len(dirs) - 1; i >= 0; i-- {
+		entries, err := os.ReadDir(dirs[i])
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		if len(entries) != 0 {
+			continue
+		}
+		// Protected directories carry their marker; they are the encrypted tree,
+		// not legacy leftovers.
+		if _, err := os.Stat(filepath.Join(dirs[i], atrest.MarkerName)); err == nil {
+			continue
+		}
+		if err := os.Remove(dirs[i]); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
