@@ -39,6 +39,7 @@ type Mount struct {
 type Browser struct {
 	mu        sync.RWMutex
 	mounts    []config.ExternalMount
+	crypto    MountCrypto // nil when no at-rest key store is wired
 	listCache *dirListCache
 }
 

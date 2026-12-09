@@ -29,6 +29,10 @@ extensions:
       - ["github.com/lgldsilva/jackui/internal/handlers/local", "", True, "clampPromoteDst", "", "", "ReturnValue", "path-injection", "manual"]
       - ["github.com/lgldsilva/jackui/internal/transcode", "HLSSessionManager", True, "sessionDir", "", "", "ReturnValue", "path-injection", "manual"]
       - ["github.com/lgldsilva/jackui/internal/transcode", "", True, "ValidBurnFilePath", "", "", "ReturnValue", "path-injection", "manual"]
+      # ── path-injection: encrypted mount name mapping ──
+      - ["github.com/lgldsilva/jackui/internal/atrestfs", "Namespace", True, "Resolve", "", "", "ReturnValue", "path-injection", "manual"]
+      - ["github.com/lgldsilva/jackui/internal/atrestfs", "Namespace", True, "EnsureFile", "", "", "ReturnValue", "path-injection", "manual"]
+      - ["github.com/lgldsilva/jackui/internal/atrestfs", "Namespace", True, "EnsureDir", "", "", "ReturnValue", "path-injection", "manual"]
       # ── path-injection: encrypted storage layout under the mount base ──
       - ["github.com/lgldsilva/jackui/internal/atreststorage", "", True, "withinDir", "", "", "ReturnValue", "path-injection", "manual"]
       # ── request-forgery: proxy URL validated against the Jackett ──
