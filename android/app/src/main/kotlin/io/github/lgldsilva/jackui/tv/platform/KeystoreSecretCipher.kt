@@ -57,9 +57,14 @@ class KeystoreSecretCipher(
                 e is KeyPermanentlyInvalidatedException ||
                 e is UnrecoverableKeyException
         if (permanent) return e
-        val ks = e.cause as? android.security.KeyStoreException
-        val transient = ks == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ks.isTransientFailure
-        return if (transient) TransientStorageException(e) else e
+        return if (isPermanentKeystoreFailure(e)) e else TransientStorageException(e)
+    }
+
+    /** API 33+ tells transient from permanent keystore2 errors; below that, assume transient (keep the key). */
+    private fun isPermanentKeystoreFailure(e: GeneralSecurityException): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val ks = e.cause as? android.security.KeyStoreException ?: return false
+        return !ks.isTransientFailure
     }
 
     @Synchronized

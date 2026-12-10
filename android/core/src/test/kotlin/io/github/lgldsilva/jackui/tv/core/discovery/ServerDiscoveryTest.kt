@@ -28,8 +28,8 @@ class ServerDiscoveryTest {
         assertEquals("http://[fd00::1]:8989", DiscoveredService("x", "fd00::1", 8989).toServer()!!.url.value)
         assertEquals("http://[fd00::2]:1", DiscoveredService("x", "[fd00::2]", 1).toServer()!!.url.value)
         assertEquals("http://box.local", DiscoveredService("x", "box.local.", 80).toServer()!!.url.value)
-        assertEquals("Sala", DiscoveredService("‮Sa\u0000la ", "h", 1).toServer()!!.name)
-        assertEquals("h", DiscoveredService("​", "h", 1).toServer()!!.name)
+        assertEquals("Sala", DiscoveredService("\u202ESa\u0000la ", "h", 1).toServer()!!.name)
+        assertEquals("h", DiscoveredService("\u200B", "h", 1).toServer()!!.name)
         assertEquals(64, DiscoveredService("n".repeat(200), "h", 1).toServer()!!.name.length)
     }
 
@@ -59,6 +59,6 @@ class ServerDiscoveryTest {
             val out = d.servers().toList()
             assertEquals(1, out.size, "identical consecutive lists collapse")
             assertEquals(listOf("A", "b"), out.single().map { it.name })
-            assertEquals(emptyList(), NoDiscovery.servers().first())
+            assertEquals(emptyList(), noDiscovery.servers().first())
         }
 }

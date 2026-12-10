@@ -31,7 +31,7 @@ interface DevicePairingApi {
 }
 
 /** Device key → short-lived session (`/api/auth/device/session`). */
-interface DeviceSessionApi {
+fun interface DeviceSessionApi {
     suspend fun openSession(
         server: ServerUrl,
         deviceKey: String,

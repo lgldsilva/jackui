@@ -109,6 +109,32 @@ jobs:
           name: jackui-ci-artifacts
           path: artifacts
 
+      # Android TV client (android/, issue #203): :core coverage comes from
+      # Kover (JaCoCo-format XML). The SDK is hidden so only the pure-JVM
+      # :core module is configured (no Android build here).
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ env.SONAR_TOKEN != '' }}
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: ${{ env.SONAR_TOKEN != '' }}
+
+      - name: Android core coverage (Kover)
+        if: ${{ env.SONAR_TOKEN != '' }}
+        working-directory: android
+        env:
+          ANDROID_HOME: ''
+          ANDROID_SDK_ROOT: ''
+        run: ./gradlew --no-daemon :core:koverXmlReport
+
+      # The -D lists below EXTEND sonar-project.properties (a -D flag replaces
+      # the file's value, so the file's entries are repeated — keep in sync):
+      #  - Kotlin tests under android/**/src/test are test code.
+      #  - android/app is Compose UI + Android wiring with no JVM unit tests yet
+      #    (like cmd/** and electron/**); its logic lives in android/core,
+      #    which is measured. UI tests arrive with slices 2/3 (#203).
       - name: SonarCloud analysis (waits for the quality gate)
         if: ${{ env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
@@ -119,6 +145,10 @@ jobs:
             -Dsonar.projectKey=${{ env.SONAR_PROJECT_KEY }}
             -Dsonar.go.coverage.reportPaths=artifacts/coverage.out
             -Dsonar.javascript.lcov.reportPaths=artifacts/lcov.info
+            -Dsonar.coverage.jacoco.xmlReportPaths=android/core/build/reports/kover/report.xml
+            -Dsonar.test.inclusions=**/*_test.go,web/**/*.test.ts,web/**/*.test.tsx,web/**/*.spec.ts,web/**/*.spec.tsx,android/**/src/test/**
+            -Dsonar.coverage.exclusions=web/public/**,web/*.config.*,web/src/test-setup.ts,cmd/**,electron/**,e2e/load/**,android/app/**,android/**/*.kts
+            -Dsonar.exclusions=docs/archive/**,**/node_modules/**,**/dist/**,**/ui/dist/**,**/*.cov,**/vendor/**,electron/**,**/streamer/streams/**,**/eslint.config.mjs,android/**/build/**,android/.gradle/**
             -Dsonar.qualitygate.wait=true
 
       - name: SonarCloud skipped

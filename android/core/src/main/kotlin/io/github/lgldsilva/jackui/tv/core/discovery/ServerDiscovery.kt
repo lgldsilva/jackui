@@ -3,6 +3,7 @@ package io.github.lgldsilva.jackui.tv.core.discovery
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /** DNS-SD service type the server announces with `JACKUI_MDNS=1` (internal/mdns). */
@@ -29,9 +30,7 @@ fun interface ServerDiscovery {
 }
 
 /** Discovery for hosts without mDNS (tests, emulators without multicast). */
-object NoDiscovery : ServerDiscovery {
-    override fun services(): Flow<List<DiscoveredService>> = kotlinx.coroutines.flow.flowOf(emptyList())
-}
+val noDiscovery: ServerDiscovery = ServerDiscovery { flowOf(emptyList()) }
 
 private const val MAX_NAME = 64
 
