@@ -137,7 +137,7 @@ func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet str
 	if !ok {
 		return target{}, ErrNotReady
 	}
-	return target{hash: hash, doc: doc, index: index, size: size, name: name, prefix: swarmSourcePrefix}, nil
+	return target{hash: hash, doc: doc, index: index, size: size, name: name, dir: packDir(info, index), prefix: swarmSourcePrefix}, nil
 }
 
 // metainfoFor returns the cached metainfo, resolving the magnet first when
@@ -181,6 +181,39 @@ func fileOf(info *metainfo.Info, index int) (int64, string, bool) {
 		name = cleanDisplayName(path[len(path)-1])
 	}
 	return f.Length, name, true
+}
+
+// packDir is the Drive folder path a multi-file torrent's file publishes
+// into (#356): the torrent's name, then the file's directories, so the pack
+// keeps its layout and seeds back from <seed_path>/<packDir>/<name>. Every
+// component is cleaned like a display name ("_" when nothing usable is
+// left); a path over the schema bound falls back to the torrent's folder
+// alone. A single-file torrent publishes into the destination itself ("").
+func packDir(info *metainfo.Info, index int) string {
+	if len(info.Files) == 0 || index < 0 || index >= len(info.Files) {
+		return ""
+	}
+	top := folderComponent(info.BestName())
+	parts := []string{top}
+	if p := info.Files[index].BestPath(); len(p) > 1 {
+		for _, c := range p[:len(p)-1] {
+			parts = append(parts, folderComponent(c))
+		}
+	}
+	if dir := strings.Join(parts, "/"); publicationintent.ValidRemoteDir(dir) {
+		return dir
+	}
+	return top
+}
+
+// folderComponent cleans one folder name. A backslash also becomes "_": the
+// seed side refuses it in mount paths (seedFile), so a folder carrying one
+// could never seed back.
+func folderComponent(name string) string {
+	if c := cleanDisplayName(strings.ReplaceAll(name, "\\", "_")); c != "" {
+		return c
+	}
+	return "_"
 }
 
 // cleanDisplayName turns a torrent's file name into one usable object name,

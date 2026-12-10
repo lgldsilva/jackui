@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/anacrolix/torrent/bencode"
@@ -106,6 +107,10 @@ func TestPublishDirectCreatesASwarmIntentOnce(t *testing.T) {
 	if in.SourcePath != "swarm/"+h+"/1" || in.DisplayName != "b.bin" || in.ContentSize != e.sizes[1] ||
 		in.State != publicationintent.Staged || in.Origin == nil || *in.Origin != want || in.SourceNodeID != "node-pub" {
 		t.Fatalf("intent=%+v origin=%+v, want a staged swarm intent named b.bin at %+v", in, in.Origin, want)
+	}
+	// A pack file publishes into the torrent's folder (#356).
+	if in.RemoteDir == "" || !publicationintent.ValidRemoteDir(in.RemoteDir) || strings.Contains(in.RemoteDir, "/") {
+		t.Fatalf("RemoteDir=%q, want the torrent's top folder", in.RemoteDir)
 	}
 	if !IsSwarmSource(in.SourcePath) {
 		t.Fatalf("IsSwarmSource(%q)=false", in.SourcePath)
@@ -259,5 +264,32 @@ func TestPublishDownloadOnADirectOnlyNode(t *testing.T) {
 	e.svc.cfg.DirectOnly = true
 	if _, err := e.svc.PublishDownload(context.Background(), 5, 1, "acct@example.com", "library"); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("err=%v, want ErrUnsupported", err)
+	}
+}
+
+func TestPackDir(t *testing.T) {
+	pack := &metainfo.Info{Name: "Show S01", Files: []metainfo.FileInfo{
+		{Path: []string{"e01.mkv"}},
+		{Path: []string{"Season 1", "Extras", "sample.mkv"}},
+		{Path: []string{"..", "\x00", "back\\slash", "x.nfo"}},
+		{Path: []string{strings.Repeat("d", 1000), strings.Repeat("e", 1000), strings.Repeat("f", 1000), strings.Repeat("g", 1000), strings.Repeat("h", 1000), "y"}},
+	}}
+	for idx, want := range map[int]string{
+		0:  "Show S01",
+		1:  "Show S01/Season 1/Extras",
+		2:  "Show S01/_/_/back_slash",
+		3:  "Show S01", // over the schema bound: the torrent folder alone
+		-1: "",
+		4:  "",
+	} {
+		if got := packDir(pack, idx); got != want {
+			t.Errorf("packDir(%d) = %q, want %q", idx, got, want)
+		}
+	}
+	if got := packDir(&metainfo.Info{Name: "movie.mkv", Length: 5}, 0); got != "" {
+		t.Errorf("single-file torrent dir = %q, want the destination root", got)
+	}
+	if got := packDir(&metainfo.Info{Name: "..", Files: []metainfo.FileInfo{{Path: []string{"a"}}}}, 0); got != "_" {
+		t.Errorf("unusable torrent name = %q, want _", got)
 	}
 }

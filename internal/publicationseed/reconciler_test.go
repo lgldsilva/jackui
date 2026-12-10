@@ -185,8 +185,9 @@ func TestTickPackWaitsForEveryFile(t *testing.T) {
 	}
 }
 
-// Two pack files with the same mount name cannot both seed flat (they would
-// be the same Drive object path) — refused until folder publishing lands.
+// Two pack files with the same mount path (flat publications from before
+// folder publishing, or a torrent naming a file twice) cannot both seed:
+// they would be the same Drive object path.
 func TestTickPackRefusesDuplicateMountNames(t *testing.T) {
 	root := packRoot(t, map[string]int{"same.mkv": 3})
 	r, in, dl, sd := newFakes()
@@ -374,5 +375,62 @@ func TestTickPublishesTheSeedRoots(t *testing.T) {
 	r.Tick(context.Background())
 	if len(roots.got) != 1 || len(roots.got[0]) != 1 || roots.got[0][0] != "/mnt/gdrive/jackui" {
 		t.Fatalf("roots = %v", roots.got)
+	}
+}
+
+// #356: a pack published as a folder seeds from <seed_path>/<remote_dir>/
+// <name>, so files sharing a name in different folders seed together.
+func TestTickSeedsAPackFromItsFolderLayout(t *testing.T) {
+	root := t.TempDir()
+	for rel, size := range map[string]int{"Show/S1/e01.mkv": 3, "Show/S2/e01.mkv": 4, "Show/info.nfo": 2} {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, in, dl, sd := newFakes()
+	sd.files = 3
+	a := packCandidate(root, "pub-a", "e01.mkv", 0, 3)
+	a.RemoteDir = "Show/S1"
+	b := packCandidate(root, "pub-b", "e01.mkv", 1, 4)
+	b.RemoteDir = "Show/S2"
+	c := packCandidate(root, "pub-c", "info.nfo", 2, 2)
+	c.RemoteDir = "Show"
+	in.pending = []Candidate{a, b, c}
+	r.Tick(context.Background())
+	r.wg.Wait()
+	if len(dl.created) != 3 || dl.created[1].FilePath != filepath.Join(root, "Show/S2/e01.mkv") || dl.created[2].FilePath != filepath.Join(root, "Show/info.nfo") {
+		t.Fatalf("created = %+v", dl.created)
+	}
+	if len(sd.ensured) != 1 || len(in.errsSnapshot()) != 0 {
+		t.Fatalf("ensured=%v errs=%v", sd.ensured, in.errsSnapshot())
+	}
+}
+
+// A pack folder that is a symlink (it could leave the mount) or missing
+// keeps the pack from seeding.
+func TestTickPackFolderMustBeARealDirectory(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "e01.mkv"), make([]byte, 3), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "Show")); err != nil {
+		t.Fatal(err)
+	}
+	r, in, dl, sd := newFakes()
+	sd.files = 2
+	a := packCandidate(root, "pub-a", "e01.mkv", 0, 3)
+	a.RemoteDir = "Show"
+	b := packCandidate(root, "pub-b", "e02.mkv", 1, 3)
+	b.RemoteDir = "Missing"
+	in.pending = []Candidate{a, b}
+	r.Tick(context.Background())
+	r.wg.Wait()
+	if len(dl.created) != 0 || in.errsSnapshot()["pub-a"] != errMissing.Error() {
+		t.Fatalf("created=%+v errs=%v, want the symlinked folder refused", dl.created, in.errsSnapshot())
 	}
 }

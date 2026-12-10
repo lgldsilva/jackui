@@ -263,7 +263,10 @@ func (p *Provider) sessionState(ctx context.Context, account, destination, key s
 	if err != nil {
 		return DriveDestination{}, UploadState{}, err
 	}
-	if state.FileID != "" && !state.MatchesDestination(physical) {
+	// A session under a pack folder (#356) is bound by bindPhysical, which
+	// proves the folder chain on the network; everything else must match
+	// the destination folder before any network call.
+	if state.FileID != "" && !state.MatchesDestination(physical) && !p.isPackState(state, physical) {
 		return DriveDestination{}, UploadState{}, ErrDestinationChanged
 	}
 	return physical, state, nil
@@ -296,6 +299,9 @@ func (p *Provider) LookupByIdempotencyKey(ctx context.Context, account, destinat
 		return publicationintent.RemoteObject{}, false, nil
 	}
 	if err := p.checkAccount(ctx, client, base, account); err != nil {
+		return publicationintent.RemoteObject{}, false, err
+	}
+	if physical, err = p.bindPhysical(ctx, client, base, account, destination, physical, state, false); err != nil {
 		return publicationintent.RemoteObject{}, false, err
 	}
 	meta, err := p.getFile(ctx, client, base, account, state.FileID)
@@ -841,7 +847,25 @@ func (p *Provider) physicalForObject(ctx context.Context, c *http.Client, base, 
 	if err := p.checkAccount(ctx, c, base, accountID); err != nil {
 		return DriveDestination{}, err
 	}
-	return p.resolveDestination(ctx, accountID, destinationID)
+	root, err := p.resolveDestination(ctx, accountID, destinationID)
+	if err != nil {
+		return DriveDestination{}, err
+	}
+	store, ok := p.packFolders()
+	if !ok {
+		return root, nil
+	}
+	folder, err := store.FileFolder(ctx, accountID, objectID)
+	if err != nil {
+		return DriveDestination{}, err
+	}
+	if folder == root.FolderID {
+		return root, nil
+	}
+	// A pack file (#356): its folder chain must still lead to the
+	// destination folder exactly as journaled.
+	physical, _, err := p.verifyPackFolder(ctx, c, base, accountID, destinationID, root, folder)
+	return physical, err
 }
 
 // OpenVersion returns the exact retained revision's bytes. Before opening any

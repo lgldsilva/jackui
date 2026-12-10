@@ -18,7 +18,7 @@ const (
 	// qPending: verified direct publications asked to seed and not linked,
 	// whose (enabled) destination is mounted on the primary; an archived
 	// publication starts no seed until unarchived.
-	qPending = `SELECT i.id, i.owner_id, i.source_path, i.display_name, i.content_size, d.seed_path, i.seed_error
+	qPending = `SELECT i.id, i.owner_id, i.source_path, i.display_name, i.remote_dir, i.content_size, d.seed_path, i.seed_error
 	 FROM publication_intents i JOIN publication_drive_destinations d
 	   ON d.account_id = i.target_account_id AND d.logical_id = i.destination_id
 	 WHERE i.state = 'remote_verified' AND i.seed_requested AND i.seed_download_id IS NULL
@@ -70,7 +70,7 @@ func (s *PGIntents) Pending(ctx context.Context) ([]Candidate, error) {
 	var out []Candidate
 	for rows.Next() {
 		var c Candidate
-		if err := rows.Scan(&c.IntentID, &c.OwnerID, &c.SourcePath, &c.DisplayName, &c.ContentSize, &c.SeedPath, &c.SeedError); err != nil {
+		if err := rows.Scan(&c.IntentID, &c.OwnerID, &c.SourcePath, &c.DisplayName, &c.RemoteDir, &c.ContentSize, &c.SeedPath, &c.SeedError); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

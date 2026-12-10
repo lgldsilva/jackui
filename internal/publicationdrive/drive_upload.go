@@ -62,6 +62,9 @@ func (p *Provider) prepareUpload(ctx context.Context, account, destination, key 
 	if err := p.checkAccount(ctx, client, base, account); err != nil {
 		return uploadOp{}, UploadState{}, err
 	}
+	if physical, err = p.bindPhysical(ctx, client, base, account, destination, physical, state, true); err != nil {
+		return uploadOp{}, UploadState{}, err
+	}
 	op := uploadOp{c: client, base: base, uploadBase: uploadBase, account: account, destination: destination, key: key, size: size, physical: physical}
 	return op, state, nil
 }

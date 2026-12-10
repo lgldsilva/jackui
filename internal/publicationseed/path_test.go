@@ -77,3 +77,44 @@ func TestCheckFileTimeoutIsAnUnavailableMount(t *testing.T) {
 		t.Fatalf("timeout must read as an unavailable mount: %v", err)
 	}
 }
+
+func TestPackFile(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "Pack", "S1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Pack", "S1", "e.mkv"), make([]byte, 5), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]error{}
+	p, err := packFile(root, "Pack/S1", "e.mkv", 5, os.Lstat, dirs)
+	if err != nil || p != filepath.Join(root, "Pack", "S1", "e.mkv") || len(dirs) != 2 {
+		t.Fatalf("packFile = %q %v dirs=%v", p, err, dirs)
+	}
+	// Memoized: a second file of the pack does not re-stat the folders.
+	stats := 0
+	counting := func(p string) (os.FileInfo, error) { stats++; return os.Lstat(p) }
+	if _, err := packFile(root, "Pack/S1", "e.mkv", 5, counting, dirs); err != nil || stats != 1 {
+		t.Fatalf("memoized packFile: stats=%d err=%v", stats, err)
+	}
+	if p, err := packFile(root, "", "e.mkv", 5, os.Lstat, dirs); !errors.Is(err, errMissing) || p != "" {
+		t.Fatalf("root-level file: %q %v", p, err)
+	}
+	for _, tc := range []struct {
+		root, dir string
+		want      error
+	}{
+		{"relative", "Pack", errUnsafeName},
+		{root, "Pack/../..", errUnsafeName},
+		{root, "a\\b", errUnsafeName},
+		{root, "Nope", errMissing},
+	} {
+		if _, err := packFile(tc.root, tc.dir, "e.mkv", 5, os.Lstat, map[string]error{}); !errors.Is(err, tc.want) {
+			t.Errorf("packFile(%q, %q) = %v, want %v", tc.root, tc.dir, err, tc.want)
+		}
+	}
+	timeout := func(string) (os.FileInfo, error) { return nil, boundedfs.ErrTimeout }
+	if _, err := packFile(root, "Pack", "e.mkv", 5, timeout, map[string]error{}); !errors.Is(err, errMountUnavailable) {
+		t.Fatalf("stat timeout: %v", err)
+	}
+}

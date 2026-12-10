@@ -21,7 +21,7 @@ func (r *Reconciler) seed(ctx context.Context, c Candidate, mounts map[string]er
 	if err := r.mountAlive(c.SeedPath, mounts); err != nil {
 		return err
 	}
-	path, err := seedFile(c.SeedPath, c.DisplayName, c.ContentSize, r.fs.Lstat)
+	path, err := packFile(c.SeedPath, c.RemoteDir, c.DisplayName, c.ContentSize, r.fs.Lstat, map[string]error{})
 	if err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ func (r *Reconciler) seed(ctx context.Context, c Candidate, mounts map[string]er
 }
 
 // seedPack seeds a multi-file pack (#356): every file of the torrent must
-// be in this verified group with a distinct name on the mount — boundary
+// be in this verified group with a distinct path on the mount — boundary
 // pieces span files, so a partial pack cannot seed as the original torrent.
 // Each file gets its own keep_seeding row (the completed-layout resolver
 // prefers per-file rows), every intent links to its row, and the torrent
@@ -100,7 +100,7 @@ func (r *Reconciler) seedPack(ctx context.Context, group []Candidate, mounts map
 }
 
 // validatePack requires every file index of the torrent exactly once and
-// distinct mount names across the group.
+// distinct mount paths (folder + name) across the group.
 func validatePack(group []Candidate, n int) error {
 	seenIdx := make([]bool, n)
 	seenNames := map[string]bool{}
@@ -113,10 +113,11 @@ func validatePack(group []Candidate, n int) error {
 			return errPackIncomplete
 		}
 		seenIdx[idx] = true
-		if seenNames[c.DisplayName] {
+		rel := c.RemoteDir + "/" + c.DisplayName
+		if seenNames[rel] {
 			return errDuplicateSeedName
 		}
-		seenNames[c.DisplayName] = true
+		seenNames[rel] = true
 	}
 	return nil
 }
@@ -128,8 +129,9 @@ func (r *Reconciler) packPaths(group []Candidate, mounts map[string]error) ([]st
 		return nil, err
 	}
 	paths := make([]string, len(group))
+	dirs := map[string]error{}
 	for i, c := range group {
-		path, err := seedFile(c.SeedPath, c.DisplayName, c.ContentSize, r.fs.Lstat)
+		path, err := packFile(c.SeedPath, c.RemoteDir, c.DisplayName, c.ContentSize, r.fs.Lstat, dirs)
 		if err != nil {
 			return nil, err
 		}

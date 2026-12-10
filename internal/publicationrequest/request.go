@@ -205,11 +205,13 @@ func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Dow
 
 // target is one admitted file of a torrent and where its bytes come from.
 type target struct {
-	hash   metainfo.Hash
-	doc    []byte
-	index  int
-	size   int64
-	name   string
+	hash  metainfo.Hash
+	doc   []byte
+	index int
+	size  int64
+	name  string
+	// dir is the Drive folder path of a pack file ("" = destination root).
+	dir    string
 	prefix string
 }
 
@@ -245,6 +247,7 @@ func buildIntent(node string, userID int64, account, logical string, t target) (
 		EvidenceMode:    publicationintent.EvidenceTorrentV1Pieces,
 		Origin:          &publicationintent.OriginIdentity{InfoHash: infoHash, FileIndex: f.FileIndex(), Offset: f.Offset(), Length: f.Length()},
 		DisplayName:     t.name,
+		RemoteDir:       t.dir,
 	}, nil
 }
 

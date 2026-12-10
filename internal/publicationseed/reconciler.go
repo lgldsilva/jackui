@@ -4,9 +4,10 @@
 // the destination's seed_path, through completed keep_seeding downloads rows
 // (the streamer's relocated seed storage verifies and seeds it in place).
 // A multi-file pack seeds only once EVERY file is verified and present on
-// the mount (one per-file row, distinct mount names): a boundary piece
-// reads across files, so a partial pack would verify against the cache
-// copy instead of the Drive copy.
+// the mount (one per-file row, distinct mount paths — a pack published as a
+// folder keeps the torrent's layout under <seed_path>/<remote_dir>): a
+// boundary piece reads across files, so a partial pack would verify against
+// the cache copy instead of the Drive copy.
 package publicationseed
 
 import (
@@ -38,6 +39,9 @@ type Candidate struct {
 	OwnerID     int64
 	SourcePath  string
 	DisplayName string
+	// RemoteDir is the intent's folder path under the destination ("" for
+	// a file published into the destination folder itself).
+	RemoteDir   string
 	ContentSize int64
 	SeedPath    string
 	SeedError   string

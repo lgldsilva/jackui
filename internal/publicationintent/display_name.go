@@ -23,6 +23,27 @@ func ValidDisplayName(name string) bool {
 	return strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
+// MaxRemoteDir is the schema's bound on a remote folder path (characters).
+const MaxRemoteDir = 4096
+
+// ValidRemoteDir reports whether dir is a usable folder path under a
+// destination: "" (the destination itself) or '/'-joined components that
+// each obey ValidDisplayName (the rule migration 0029 enforces).
+func ValidRemoteDir(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	if utf8.RuneCountInString(dir) > MaxRemoteDir {
+		return false
+	}
+	for _, part := range strings.Split(dir, "/") {
+		if !ValidDisplayName(part) || strings.TrimSpace(part) != part {
+			return false
+		}
+	}
+	return true
+}
+
 type displayNameKey struct{}
 
 // WithDisplayName carries the name the provider should give the object it
@@ -39,6 +60,28 @@ func WithDisplayName(ctx context.Context, name string) context.Context {
 func DisplayNameFrom(ctx context.Context) string {
 	name, _ := ctx.Value(displayNameKey{}).(string)
 	return name
+}
+
+type remoteDirKey struct{}
+
+// WithRemoteDir carries the folder path (under the destination) the provider
+// should place the object in; "" leaves ctx unchanged (destination root).
+func WithRemoteDir(ctx context.Context, dir string) context.Context {
+	if dir == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, remoteDirKey{}, dir)
+}
+
+// RemoteDirFrom returns the folder path WithRemoteDir stored, or "".
+func RemoteDirFrom(ctx context.Context) string {
+	dir, _ := ctx.Value(remoteDirKey{}).(string)
+	return dir
+}
+
+// withPlacement carries an intent's object name and folder to the provider.
+func withPlacement(ctx context.Context, in Intent) context.Context {
+	return WithRemoteDir(WithDisplayName(ctx, in.DisplayName), in.RemoteDir)
 }
 
 type intentIDKey struct{}
