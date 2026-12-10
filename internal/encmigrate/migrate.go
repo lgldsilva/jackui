@@ -221,7 +221,7 @@ func migrateFile(ctx context.Context, root string, ns *atrestfs.Namespace, scope
 			return st.Size(), err
 		}
 	}
-	if err := stageSealed(ctx, sealJob{ns: ns, scopeKey: scopeKey, src: src, rel: rel, size: st.Size(), progress: progress, state: state, inPlace: true}); err != nil {
+	if err := stageSealed(ctx, sealJob{ns: ns, scopeKey: scopeKey, src: src, rel: rel, size: st.Size(), progress: progress, state: state, inPlace: true, before: st}); err != nil {
 		return 0, err
 	}
 	return st.Size(), removeUnchanged(src, st)
@@ -251,7 +251,8 @@ func settleExisting(ctx context.Context, src, mapped string, scopeKey []byte, st
 	if enc && st.ModTime().After(cst.ModTime()) {
 		return false, nil
 	}
-	return false, errors.New("existing container does not match the plaintext file")
+	return false, errors.New("existing container does not match the plaintext file; " +
+		"keep the right copy (rewrite or remove the plaintext) and resume")
 }
 
 // sealJob is one plaintext file headed for a staged container.
@@ -265,6 +266,9 @@ type sealJob struct {
 	// inPlace marks a migration of the legacy file at rel itself: its
 	// removal is left to removeUnchanged.
 	inPlace bool
+	// before is the source's stat when the job started; a source that no
+	// longer matches it is not published.
+	before os.FileInfo
 }
 
 // stageSealed writes j.src into a staged container for j.rel, verifies it
@@ -284,13 +288,21 @@ func stageSealed(ctx context.Context, j sealJob) error {
 		return err
 	}
 	fault("container.written")
-	if err := verifyEqual(ctx, j.src, tmp, j.scopeKey); err != nil {
+	stopFresh := keepFresh(tmp)
+	err = verifyEqual(ctx, j.src, tmp, j.scopeKey)
+	stopFresh()
+	if err != nil {
 		return err
 	}
 	fault("container.verified")
 	// A run that was paused or lost its lease must not publish: another
 	// runner may own the mount by now.
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// A write that landed after the hash must not be shadowed by a container
+	// of the old bytes: publish nothing and let the next run seal it.
+	if err := sourceUnchanged(j.src, j.before); err != nil {
 		return err
 	}
 	if err := commit(); err != nil {
@@ -304,17 +316,57 @@ func stageSealed(ctx context.Context, j sealJob) error {
 // stat taken before hashing; a file rewritten mid-migration keeps its newer
 // bytes and the run reports the conflict.
 func removeUnchanged(src string, before os.FileInfo) error {
+	err := sourceUnchanged(src, before)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.Remove(src)
+}
+
+// errSourceChanged reports a source rewritten while it was being sealed.
+var errSourceChanged = errors.New("source changed while migrating; kept for the next run")
+
+// sourceUnchanged checks src against the stat taken before hashing.
+func sourceUnchanged(src string, before os.FileInfo) error {
+	if before == nil {
+		return nil
+	}
 	now, err := os.Stat(src)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
 		return err
 	}
 	if now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime()) {
-		return errors.New("source changed while migrating; kept for the next run")
+		return errSourceChanged
 	}
-	return os.Remove(src)
+	return nil
+}
+
+// keepFresh bumps a staging file's mtime while it is only being read
+// (verification of a large file can outlast stagingGrace), so a concurrent
+// run never reclaims it as abandoned. The returned stop waits for the bumper.
+func keepFresh(tmp string) (stop func()) {
+	every := stagingGrace / 4
+	if every <= 0 {
+		return func() {}
+	}
+	done, exited := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(exited)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-t.C:
+				_ = os.Chtimes(tmp, now, now)
+			}
+		}
+	}()
+	return func() { close(done); <-exited }
 }
 
 // writeContainer streams src into a new container at dst. The container's

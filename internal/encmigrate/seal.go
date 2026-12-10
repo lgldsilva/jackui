@@ -42,7 +42,7 @@ func SealFile(ctx context.Context, ns *atrestfs.Namespace, scopeKey []byte, src,
 		report(onBytes, p.BytesDone-last)
 		last = p.BytesDone
 	}
-	job := sealJob{ns: ns, scopeKey: scopeKey, src: src, rel: rel, size: st.Size(), progress: progress, state: &Progress{}}
+	job := sealJob{ns: ns, scopeKey: scopeKey, src: src, rel: rel, size: st.Size(), progress: progress, state: &Progress{}, before: st}
 	if err := stageSealed(ctx, job); err != nil {
 		return 0, err
 	}

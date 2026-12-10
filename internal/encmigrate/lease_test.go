@@ -311,3 +311,23 @@ func TestRunLeasedPausedAtTheFinishLine(t *testing.T) {
 		t.Fatalf("row = %+v", got)
 	}
 }
+
+// Work that fails after a pause landed (but before the holder noticed)
+// leaves the job paused, not failed.
+func TestRunLeasedFailureAfterAPauseKeepsThePause(t *testing.T) {
+	store := newFakeJobs()
+	cfg := leaseCfg(store)
+	cfg.Renew = time.Hour
+	cfg.TTL = 2 * time.Hour
+	boom := errors.New("disk full")
+	err := RunLeased(context.Background(), cfg, func(context.Context, func(Progress)) error {
+		store.set(func(f *fakeJobs) { f.state = vault.JobPaused })
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+	if got := store.snapshot(); got.state != vault.JobPaused || got.owner != "" {
+		t.Fatalf("row = %+v", got)
+	}
+}

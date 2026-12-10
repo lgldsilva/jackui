@@ -235,6 +235,8 @@ func (h *leaseHolder) finish(parent, runCtx context.Context, workErr error) erro
 	case parent.Err() != nil:
 		// Local shutdown or local pause: the row stays as the caller set it.
 		result = workErr
+	case h.pausedByRow(ctx):
+		result = fmt.Errorf("%w (job left paused)", workErr) // both resumable; keep the pause
 	default:
 		_ = h.save(ctx, last)
 		result = errors.Join(workErr, h.cfg.Store.SetJobState(ctx, h.cfg.JobID, h.cfg.Owner, vault.JobFailed, PublicSummary(workErr)))

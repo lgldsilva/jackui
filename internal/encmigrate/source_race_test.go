@@ -23,11 +23,9 @@ func TestSourceRewrittenAfterVerifyIsKept(t *testing.T) {
 				if point != "container.verified" {
 					return
 				}
-				later := time.Now().Add(time.Second)
 				if err := os.WriteFile(src, []byte("new bytes, written mid-run"), 0o644); err != nil {
 					t.Error(err)
 				}
-				_ = os.Chtimes(src, later, later)
 			})
 			err := Run(context.Background(), mustNS(t, root, key), root, key, nil)
 			restore()
@@ -38,6 +36,10 @@ func TestSourceRewrittenAfterVerifyIsKept(t *testing.T) {
 				t.Fatalf("the newer source was lost: %q, %v", got, rerr)
 			}
 			ns := mustNS(t, root, key)
+			// Nothing stale was published: the name still serves the new bytes.
+			if got, rerr := readThrough(ns, rel); rerr != nil || string(got) != "new bytes, written mid-run" {
+				t.Fatalf("between runs %q is served as %q, %v", rel, got, rerr)
+			}
 			if err := Run(context.Background(), ns, root, key, nil); err != nil {
 				t.Fatalf("second run: %v", err)
 			}
@@ -46,4 +48,29 @@ func TestSourceRewrittenAfterVerifyIsKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A staging file that is only being read (verification) keeps a fresh mtime,
+// so another run never takes it for an abandoned one.
+func TestKeepFreshBumpsTheStagingMtime(t *testing.T) {
+	prev := stagingGrace
+	stagingGrace = 40 * time.Millisecond
+	t.Cleanup(func() { stagingGrace = prev })
+	path := filepath.Join(t.TempDir(), stagingFile)
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	stop := keepFresh(path)
+	time.Sleep(60 * time.Millisecond)
+	stop()
+	st, err := os.Stat(path)
+	if err != nil || !st.ModTime().After(old.Add(30*time.Minute)) {
+		t.Fatalf("mtime not refreshed: %v, %v", st.ModTime(), err)
+	}
+	stagingGrace = 0
+	keepFresh(path)() // disabled grace: a no-op stop
 }
