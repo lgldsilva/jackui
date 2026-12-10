@@ -181,6 +181,30 @@ class DetailsControllerTest {
         }
 
     @Test
+    fun `old library rows without a tracked file resume on the default file`() =
+        runTest {
+            val c = controller(DetailsTarget.from(entry("E", 30.0, 100.0, last = -1, primary = 0)))
+            c.load()
+            advanceUntilIdle()
+            assertEquals(1, c.playRequest()!!.fileIndex)
+            assertEquals(30.0, c.playRequest()!!.startSeconds)
+            assertEquals(0.0, c.playRequest(file(0, "Pack/a.srt"))!!.startSeconds)
+        }
+
+    @Test
+    fun `raw torrent name is the favorite key, display name the title`() =
+        runTest {
+            api.details = { _, h -> details(h!!).copy(name = "Pack ") }
+            val c = controller()
+            c.load()
+            advanceUntilIdle()
+            c.toggleFavorite()
+            advanceUntilIdle()
+            assertEquals("add:Pack :$H1:magnet:?xt=urn:btih:$H1", api.calls.last())
+            assertEquals("Pack", c.playRequest()!!.title)
+        }
+
+    @Test
     fun `empty torrent has no default file`() =
         runTest {
             api.details = { _, h -> TorrentDetails(h!!, "Empty", 0, emptyList(), 0, 0, 0) }
@@ -233,6 +257,14 @@ class FileTreeTest {
         assertEquals("a", (mixed[0] as FileRow.Folder).name)
         assertTrue(FileTree.rows(emptyList()).isEmpty())
         assertEquals("/", (FileTree.rows(listOf(file(0, "/"))).single() as FileRow.File).name)
+    }
+
+    @Test
+    fun `folders differing only in case stay contiguous (no duplicate folder rows)`() {
+        val rows = FileTree.rows(listOf(file(0, "R/Subs/a.srt"), file(1, "R/subs/b.srt"), file(2, "R/Subs/c.srt"), file(3, "R/x/y.mkv")))
+        val folders = rows.filterIsInstance<FileRow.Folder>().map { it.path }
+        assertEquals(listOf("Subs", "subs", "x"), folders)
+        assertEquals(folders.toSet().size, folders.size)
     }
 
     @Test

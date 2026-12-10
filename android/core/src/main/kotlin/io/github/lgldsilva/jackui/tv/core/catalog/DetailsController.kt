@@ -46,7 +46,7 @@ data class DetailsTarget(
 
         fun from(f: Favorite): DetailsTarget? {
             val source = f.magnet?.takeIf { it.isNotBlank() } ?: f.infoHash?.let(::bareMagnet) ?: return null
-            return DetailsTarget(f.name, source, f.infoHash, f.totalSize, f.seeders, favoriteHint = true)
+            return DetailsTarget(f.displayName, source, f.infoHash, f.totalSize, f.seeders, favoriteHint = true)
         }
 
         fun bareMagnet(infoHash: String): String = "magnet:?xt=urn:btih:$infoHash"
@@ -158,9 +158,11 @@ class DetailsController(
     fun playRequest(file: TorrentFile? = null): PlayRequest? {
         val loaded = _state.value as? DetailsState.Loaded ?: return null
         val chosen = file ?: loaded.defaultFile ?: return null
-        val resume = if (chosen.index == target.preferredFile) target.resumeSeconds else 0.0
+        // Rows without a tracked file (old library entries) resume on the default file.
+        val resumeFile = target.preferredFile ?: loaded.defaultFile?.index
+        val resume = if (chosen.index == resumeFile) target.resumeSeconds else 0.0
         val d = loaded.details
-        return PlayRequest(d.infoHash, chosen.index, d.name, favoriteMagnet(d.infoHash), resume)
+        return PlayRequest(d.infoHash, chosen.index, d.displayName, favoriteMagnet(d.infoHash), resume)
     }
 
     /** A magnet is portable; an indexer link expires — fall back to the bare-hash magnet (server resolves it). */

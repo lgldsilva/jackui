@@ -32,8 +32,10 @@ object FileTree {
         files: List<TorrentFile>,
         maxRows: Int = MAX_ROWS,
     ): List<FileRow> {
-        val sorted = files.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.path })
-        val split = sorted.map { f -> f to f.path.split('/').filter { it.isNotEmpty() } }
+        val split =
+            files
+                .map { f -> f to f.path.split('/').filter { it.isNotEmpty() } }
+                .sortedWith { a, b -> compareSegments(a.second, b.second) }
         val dropRoot = commonRoot(split.map { it.second })
         val out = ArrayList<FileRow>()
         var open = emptyList<String>()
@@ -49,6 +51,22 @@ object FileTree {
             out += FileRow.File(file, parts.lastOrNull() ?: file.path, dirs.size)
         }
         return out.take(maxRows)
+    }
+
+    /**
+     * Segment by segment, case-insensitive with a case-sensitive tie-break: `Subs/` and
+     * `subs/` stay two contiguous groups (a plain case-insensitive path sort interleaves
+     * them and would emit the same folder twice).
+     */
+    private fun compareSegments(
+        a: List<String>,
+        b: List<String>,
+    ): Int {
+        for (i in 0 until minOf(a.size, b.size)) {
+            val c = String.CASE_INSENSITIVE_ORDER.compare(a[i], b[i]).takeIf { it != 0 } ?: a[i].compareTo(b[i])
+            if (c != 0) return c
+        }
+        return a.size - b.size
     }
 
     private fun commonRoot(paths: List<List<String>>): Boolean {

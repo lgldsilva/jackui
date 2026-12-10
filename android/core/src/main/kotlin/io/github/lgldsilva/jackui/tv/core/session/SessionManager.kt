@@ -191,9 +191,9 @@ class SessionManager(
     }
 
     /** The server refused our access token: drop it so the next [accessToken] renews from the device key. */
-    override suspend fun invalidate() =
+    override suspend fun invalidate(rejectedBearer: String) =
         mutex.withLock {
-            current = null
+            if (current?.accessToken == rejectedBearer) current = null
         }
 
     /** Media token for `?token=` URLs (players) while still valid; null otherwise. */

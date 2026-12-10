@@ -40,14 +40,17 @@ class OwnApiBearerInterceptorTest {
 
     private fun provider(
         bearer: String?,
-        failure: ApiException? = null,
+        failure: Exception? = null,
     ) = object : AuthProvider {
+        var calls = 0
+
         override suspend fun apiAuth(): ApiAuth? {
+            calls++
             failure?.let { throw it }
             return ApiAuth(ServerUrl.parseOrNull(own.url("/").toString())!!, bearer)
         }
 
-        override suspend fun invalidate() = Unit
+        override suspend fun invalidate(rejectedBearer: String) = Unit
     }
 
     private fun get(
@@ -68,6 +71,22 @@ class OwnApiBearerInterceptorTest {
         get(client(provider("tok")), own.url("/api/stream/art/x").toString())
         assertEquals("Bearer tok", own.takeRequest().headers["Authorization"])
         assertNull(other.takeRequest().headers["Authorization"])
+    }
+
+    @Test
+    fun `a keystore failure loads the image without the header instead of crashing`() {
+        own.enqueue(MockResponse.Builder().code(200).build())
+        get(client(provider("tok", Exception("keystore busy"))), own.url("/api/x").toString())
+        assertNull(own.takeRequest().headers["Authorization"])
+    }
+
+    @Test
+    fun `non-api images never touch the session`() {
+        own.enqueue(MockResponse.Builder().code(200).build())
+        val p = provider("tok")
+        get(client(p), own.url("/t/p/w500/poster.jpg").toString())
+        assertEquals(0, p.calls)
+        assertNull(own.takeRequest().headers["Authorization"])
     }
 
     @Test

@@ -179,7 +179,7 @@ private fun FavoritesRow(
         val key = "fav:${f.name}"
         val target = DetailsTarget.from(f)
         PosterCard(
-            title = f.name,
+            title = f.displayName,
             imageUrl = ArtUrls.torrentArt(server, f.infoHash),
             subtitle = Formats.bytes(f.totalSize),
             onClick = {

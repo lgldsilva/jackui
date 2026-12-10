@@ -1,7 +1,7 @@
 package io.github.lgldsilva.jackui.tv.core.catalog
 
-import io.github.lgldsilva.jackui.tv.core.api.ApiException
 import io.github.lgldsilva.jackui.tv.core.api.AuthProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -18,11 +18,19 @@ class OwnApiBearerInterceptor(
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        // Cheap pre-filter: TMDB / CDN images never touch the session (no mutex, no renewal).
+        if (!request.url.encodedPath.contains("/api/")) return chain.proceed(request)
         val current =
             try {
                 runBlocking { auth.apiAuth() }
-            } catch (e: ApiException) {
-                null // renewal failed (offline): load without the header, the server answers 401 → placeholder
+            } catch (e: CancellationException) {
+                throw e
+            } catch (
+                @Suppress("TooGenericExceptionCaught") e: Exception,
+            ) {
+                // Renewal or keystore failure: load without the header (401 → placeholder); a
+                // non-IOException escaping an interceptor would crash OkHttp's dispatcher thread.
+                null
             }
         val bearer = current?.bearer
         if (bearer == null || !ArtUrls.mayAuthorize(current, request.url) || bearer.any { it !in '!'..'~' }) {

@@ -81,8 +81,21 @@ class CatalogParsersTest {
     fun `text is cleaned of control characters and bounded`() {
         val long = "a".repeat(5000)
         val f = CatalogParsers.favorites(j("""[{"name":" A\u0000B\u202e\u2067\n ","magnet":"$long"}]""")).single()
-        assertEquals("AB", f.name)
+        assertEquals("AB", f.displayName)
         assertEquals(4096, f.magnet!!.length)
+    }
+
+    @Test
+    fun `favorite and torrent names stay raw (they are server keys), display names are cleaned`() {
+        val f = CatalogParsers.favorites(j("""[{"name":"Show \u202eS01 "},{"name":"   "}]""")).single()
+        assertEquals("Show \u202eS01 ", f.name)
+        assertEquals("Show S01", f.displayName)
+        val d = CatalogParsers.torrentDetails(j("""{"infoHash":"$HASH","name":" Pack\u0007 "}"""))
+        assertEquals(" Pack\u0007 ", d.name)
+        assertEquals("Pack", d.displayName)
+        val long = "a".repeat(5000)
+        assertTrue(CatalogParsers.favorites(j("""[{"name":"$long"}]""")).isEmpty())
+        assertEquals("\u0007", Favorite("\u0007", null, null, null, 0, null).displayName)
     }
 
     @Test

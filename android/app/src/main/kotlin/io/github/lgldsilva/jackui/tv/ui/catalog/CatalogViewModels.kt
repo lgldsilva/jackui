@@ -11,6 +11,10 @@ import io.github.lgldsilva.jackui.tv.core.catalog.HomeController
 import io.github.lgldsilva.jackui.tv.core.catalog.HomeState
 import io.github.lgldsilva.jackui.tv.core.catalog.SearchController
 import io.github.lgldsilva.jackui.tv.core.catalog.SearchState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
 
@@ -58,7 +62,12 @@ class SearchViewModel
         fun seed(query: String) = controller.applyVoice(listOf(query))
     }
 
-/** One per opened title (keyed by the target's source in the composable). */
+/**
+ * Holds the Details page that is on screen. Each page gets its own child
+ * scope: [close] (the page left the composition) cancels its in-flight
+ * `/api/stream/add` and drops its state, so showing the page again reloads it
+ * and nothing accumulates per opened title.
+ */
 @HiltViewModel
 class DetailsViewModel
     @Inject
@@ -66,12 +75,24 @@ class DetailsViewModel
         private val repo: CatalogRepository,
     ) : ViewModel() {
         private var controller: DetailsController? = null
+        private var pageScope: CoroutineScope? = null
 
         fun controllerFor(target: DetailsTarget): DetailsController {
             controller?.takeIf { it.target == target }?.let { return it }
-            return DetailsController(repo, viewModelScope, target).also {
+            controller?.let { close(it.target) }
+            val scope = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
+            pageScope = scope
+            return DetailsController(repo, scope, target).also {
                 controller = it
                 it.load()
             }
+        }
+
+        /** Page for [target] left the screen; ignored if another page already replaced it. */
+        fun close(target: DetailsTarget) {
+            if (controller?.target != target) return
+            pageScope?.cancel()
+            pageScope = null
+            controller = null
         }
     }

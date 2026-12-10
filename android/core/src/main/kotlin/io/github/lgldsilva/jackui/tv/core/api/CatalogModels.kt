@@ -80,14 +80,20 @@ data class TrendingTitle(
 
 /** One `/api/stream/favorites` item (`streamer.Favorite`). */
 data class Favorite(
-    /** The key `DELETE /api/stream/favorite/:name` removes by. */
+    /**
+     * The key `DELETE /api/stream/favorite/:name` removes by — kept byte-for-byte
+     * as the server sent it (it is also the on-disk cache path the favorite shields).
+     */
     val name: String,
     val infoHash: String?,
     val magnet: String?,
     val favoritedAt: String?,
     val totalSize: Long,
     val seeders: Int?,
-)
+) {
+    /** [name] cleaned for display (control / bidi characters removed). */
+    val displayName: String get() = CatalogParsers.clean(name) ?: name
+}
 
 /** One file of a torrent (`streamer.FileInfo`). */
 data class TorrentFile(
@@ -102,6 +108,7 @@ data class TorrentFile(
 /** `/api/stream/add` / `/api/stream/info/:hash` answer (`streamer.TorrentInfo`, subset). */
 data class TorrentDetails(
     val infoHash: String,
+    /** Raw torrent name (the favorite key / cache path); show [displayName]. */
     val name: String,
     val totalSize: Long,
     val files: List<TorrentFile>,
@@ -109,4 +116,6 @@ data class TorrentDetails(
     val seeders: Int,
     /** The server's suggested video file. */
     val primaryFile: Int,
-)
+) {
+    val displayName: String get() = CatalogParsers.clean(name) ?: name
+}

@@ -39,7 +39,7 @@ internal object CatalogParsers {
         val files = (o["files"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::torrentFile) }
         return TorrentDetails(
             infoHash = hash,
-            name = text(o, "name") ?: hash,
+            name = raw(o, "name") ?: hash,
             totalSize = long(o, "totalSize"),
             files = files,
             peers = int(o, "peers"),
@@ -135,7 +135,7 @@ internal object CatalogParsers {
     }
 
     private fun favorite(o: JsonObject): Favorite? {
-        val name = text(o, "name") ?: return null
+        val name = raw(o, "name") ?: return null
         return Favorite(
             name = name,
             infoHash = hash(o, "infoHash"),
@@ -169,11 +169,24 @@ internal object CatalogParsers {
     private fun text(
         o: JsonObject,
         key: String,
-    ): String? {
-        val raw = (o[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return null
-        val clean = raw.filterNot { it.isISOControl() || it in BIDI_A || it in BIDI_B }.trim().take(MAX_TEXT)
-        return clean.ifEmpty { null }
-    }
+    ): String? = clean((o[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull)
+
+    /** Identifiers echoed back to the server (favorite names): unmodified, only bounded and non-blank. */
+    private fun raw(
+        o: JsonObject,
+        key: String,
+    ): String? =
+        (o[key] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+            ?.takeIf { it.isNotBlank() && it.length <= MAX_TEXT }
+
+    fun clean(value: String?): String? =
+        value
+            ?.filterNot { it.isISOControl() || it in BIDI_A || it in BIDI_B }
+            ?.trim()
+            ?.take(MAX_TEXT)
+            ?.ifEmpty { null }
 
     private fun number(
         o: JsonObject,

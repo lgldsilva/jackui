@@ -49,8 +49,9 @@ class CatalogRepository(
         return try {
             block(first)
         } catch (e: ApiException.Http) {
-            if (e.status != HTTP_UNAUTHORIZED || first.bearer == null) throw e
-            auth.invalidate()
+            val rejected = first.bearer
+            if (e.status != HTTP_UNAUTHORIZED || rejected == null) throw e
+            auth.invalidate(rejected)
             val renewed = auth.apiAuth() ?: throw ApiException.Unauthorized()
             block(renewed)
         }

@@ -52,7 +52,7 @@ class CatalogRepositoryTest {
             var n = 0
             api.favorites = { if (n++ == 0) throw ApiException.Http(401, "expired", null) else listOf(favorite("f")) }
             assertEquals("f", repo.favorites().single().name)
-            assertEquals(1, auth.invalidations)
+            assertEquals(listOf("t1"), auth.rejected)
             assertEquals(listOf("t1", "t2"), api.auths.map { it.bearer })
         }
 

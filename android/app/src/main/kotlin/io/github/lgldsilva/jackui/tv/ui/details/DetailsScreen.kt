@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -46,9 +48,10 @@ fun DetailsScreen(
     target: DetailsTarget,
     onPlay: (PlayRequest) -> Unit,
     onBack: () -> Unit,
-    vm: DetailsViewModel = hiltViewModel(key = "details:${target.source}"),
+    vm: DetailsViewModel = hiltViewModel(),
 ) {
-    val controller = vm.controllerFor(target)
+    val controller = remember(target) { vm.controllerFor(target) }
+    DisposableEffect(target) { onDispose { vm.close(target) } }
     val state by controller.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Title(target.title)
@@ -110,7 +113,8 @@ private fun Loaded(
         }
         val fav = s.favorite
         val favLabel = if (fav.isFavorite) R.string.details_unfavorite else R.string.details_favorite
-        TextButton(stringResource(favLabel), controller::toggleFavorite, enabled = !fav.busy)
+        // Stays enabled while busy (a disabled tv-material button drops D-pad focus); the controller ignores repeats.
+        TextButton(stringResource(favLabel), controller::toggleFavorite)
     }
     s.favorite.error?.let { ErrorLine(stringResource(R.string.details_favorite_failed, errorText(it))) }
     if (s.rows.isEmpty()) {

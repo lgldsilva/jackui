@@ -52,7 +52,7 @@ class CatalogSmokeTest {
             object : AuthProvider {
                 override suspend fun apiAuth() = a
 
-                override suspend fun invalidate() = Unit
+                override suspend fun invalidate(rejectedBearer: String) = Unit
             }
         val repo = CatalogRepository(CatalogClient(defaultApiClient("smoke")), provider)
         runBlocking {

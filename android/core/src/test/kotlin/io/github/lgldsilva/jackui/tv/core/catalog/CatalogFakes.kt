@@ -25,11 +25,13 @@ class FakeAuth(
     var renewed: ApiAuth? = ApiAuth(SERVER, "t2"),
 ) : AuthProvider {
     var invalidations = 0
+    val rejected = mutableListOf<String>()
 
     override suspend fun apiAuth(): ApiAuth? = auth
 
-    override suspend fun invalidate() {
+    override suspend fun invalidate(rejectedBearer: String) {
         invalidations++
+        rejected += rejectedBearer
         auth = renewed
     }
 }

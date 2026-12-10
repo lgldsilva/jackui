@@ -44,13 +44,18 @@ class SessionAuthProviderTest {
             assertTrue(!auth.toString().contains("t1"))
             assertEquals(1, sessions.calls.size)
 
-            mgr.invalidate()
+            // A stale rejection (another caller already renewed) does not force another renewal.
+            mgr.invalidate("t0")
+            assertEquals(ApiAuth(server, "t1"), mgr.apiAuth())
+            assertEquals(1, sessions.calls.size)
+
+            mgr.invalidate("t1")
             sessions.outcomes += SessionOutcome.Opened(session("t2", 600_000))
             assertEquals(ApiAuth(server, "t2"), mgr.apiAuth())
             assertEquals(2, sessions.calls.size)
 
             // Key revoked on renewal: no auth, state says why.
-            mgr.invalidate()
+            mgr.invalidate("t2")
             sessions.outcomes += SessionOutcome.KeyRejected
             assertNull(mgr.apiAuth())
             assertIs<SessionState.Unpaired>(mgr.state.value)
