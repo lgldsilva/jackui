@@ -98,12 +98,29 @@ func (r *atrestStorageResolver) Fenced() map[string]time.Time {
 	return out
 }
 
-// Unfence lifts the fence; the next access re-reads the (new) scope key.
-func (r *atrestStorageResolver) Unfence(mount string) {
+// Unblock lifts a Block that led nowhere (a refused rotation): the key did
+// not change, so the cached namespace stays — the one its holders (the
+// migration or move that caused the refusal) still use. Dropping it would let
+// the next access open a SECOND namespace on the same root, and two instances
+// race each other's index updates.
+func (r *atrestStorageResolver) Unblock(mount string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.fenced, mount)
+}
+
+// Unfence lifts the fence after a rotation; the next access re-reads the
+// (new) scope key. Any namespace still cached is retired, never just dropped,
+// so a single live namespace per mount holds.
+func (r *atrestStorageResolver) Unfence(mount string) {
+	r.mu.Lock()
+	delete(r.fenced, mount)
+	cached := r.scoped[mount]
 	delete(r.scoped, mount)
+	r.mu.Unlock()
+	if cached != nil {
+		cached.ns.Retire()
+	}
 }
 
 // scopedNamespace caches one mount's namespace and scope key. The key freezes at

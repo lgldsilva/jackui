@@ -527,3 +527,26 @@ func TestRotationRechecksBusyAfterTheSettle(t *testing.T) {
 	}
 	w.assertReadable(t)
 }
+
+// Regression (review round 3): after a refused Start the mount must keep ONE
+// live namespace — a second instance on the same root would race the first
+// one's index updates and lose file names.
+func TestRefusedRotationKeepsOneNamespace(t *testing.T) {
+	w := newRotationWorld(t)
+	ctx := context.Background()
+	held, _, _, err := w.resolver.NamespaceFor("Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.runner.migrating = func(string) bool { return true }
+	if _, err := w.runner.Start(ctx, "Media", 1); !errors.Is(err, ErrRotationMigrating) {
+		t.Fatalf("err = %v", err)
+	}
+	fresh, _, _, err := w.resolver.NamespaceFor("Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh != held {
+		t.Fatal("a refused rotation left two live namespaces on one mount")
+	}
+}

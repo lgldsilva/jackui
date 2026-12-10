@@ -109,7 +109,7 @@ func (r *rotationRunner) Start(ctx context.Context, mount string, actor int64) (
 	job, err := r.begin(ctx, m)
 	if err != nil {
 		if !already && !r.rotationActive(ctx, mount) {
-			r.resolver.Unfence(mount)
+			r.resolver.Unblock(mount)
 		}
 		return vault.Job{}, err
 	}
