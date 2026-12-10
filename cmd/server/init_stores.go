@@ -162,6 +162,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 		resolver.held = d.PathHeld
 		deps.atRestResolver = resolver
 		deps.atRestMigration = newMigrationRunner(resolver, deps.cfg.MountsSnapshot)
+		deps.atRestRotation = wireRotation(deps, resolver, d)
 		worker.SetEncryptionResolver(resolver)
 		deps.streamSrv.SetEncryptedSeedLayout(resolver)
 		if deps.localBrowser != nil {

@@ -133,6 +133,7 @@ type appDeps struct {
 	vaultStore       *vault.Store // at-rest keys; nil when no encrypted mount is configured
 	atRestResolver   *atrestStorageResolver
 	atRestMigration  *migrationRunner
+	atRestRotation   *rotationRunner
 	localShares      *lh.Shares // share gate + routes; one per process (admin-audit dedupe)
 	authStore        *auth.Store
 	tokenMgr         *auth.TokenManager

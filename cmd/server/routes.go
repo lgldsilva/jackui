@@ -311,6 +311,15 @@ func registerAdminRoutes(api *gin.RouterGroup, deps *appDeps) *gin.RouterGroup {
 		adminAPI.POST("/enc/migration", atRestMigrationStart(deps.atRestMigration))
 		adminAPI.POST("/enc/migration/pause", atRestMigrationPause(deps.atRestMigration))
 	}
+	if deps.atRestRotation != nil {
+		adminAPI.POST("/enc/rotate", rotationStart(deps.atRestRotation))
+		adminAPI.GET("/enc/jobs/:id", rotationJob(deps.atRestRotation))
+		adminAPI.POST("/enc/jobs/:id/pause", rotationControl(deps.atRestRotation, false))
+		adminAPI.POST("/enc/jobs/:id/resume", rotationControl(deps.atRestRotation, true))
+	}
+	if deps.vaultStore != nil {
+		adminAPI.GET("/enc/audit", encAudit(deps.vaultStore))
+	}
 	adminAPI.POST("/config/test", handlers.TestJackett(deps.cfg))
 	adminAPI.GET("/ai/benchmark", handlers.GetAIBenchmark(deps.aiClient, deps.aiBench, deps.aiBenchRun))
 	adminAPI.POST("/ai/benchmark", handlers.RunAIBenchmark(deps.aiClient, deps.aiBench, deps.aiBenchRun))

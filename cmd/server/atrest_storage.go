@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,18 +35,39 @@ type atrestStorageResolver struct {
 
 	mu     sync.Mutex
 	scoped map[string]*scopedNamespace // by mount name
+	fenced map[string]bool             // mounts being re-keyed (rotationRunner)
+}
+
+// ErrMountRotating refuses every at-rest access to a mount whose scope key is
+// being rotated: its tree holds a mix of both keys until the job completes.
+var ErrMountRotating = errors.New("at-rest: the mount's key is being rotated; try again when the rotation completes")
+
+// Fence refuses the mount from now on and drops its cached namespace.
+func (r *atrestStorageResolver) Fence(mount string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fenced[mount] = true
+	delete(r.scoped, mount)
+}
+
+// Unfence lifts the fence; the next access re-reads the (new) scope key.
+func (r *atrestStorageResolver) Unfence(mount string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.fenced, mount)
+	delete(r.scoped, mount)
 }
 
 // scopedNamespace caches one mount's namespace and scope key. The key freezes at
-// first use: a rotation needs a restart (the rotation job rewrites headers, not
-// running writers).
+// first use; a rotation fences the mount (Fence drops the cache) and Unfence
+// makes the next access re-read the rotated key.
 type scopedNamespace struct {
 	ns  *atrestfs.Namespace
 	key []byte
 }
 
 func newAtRestStorageResolver(lookup scopeLookup, mounts func() []config.ExternalMount) *atrestStorageResolver {
-	return &atrestStorageResolver{lookup: lookup, mounts: mounts, scoped: map[string]*scopedNamespace{}}
+	return &atrestStorageResolver{lookup: lookup, mounts: mounts, scoped: map[string]*scopedNamespace{}, fenced: map[string]bool{}}
 }
 
 // EncryptedStorage implements downloads.EncryptionResolver: nil,nil means the
@@ -142,6 +164,9 @@ func (r *atrestStorageResolver) EncryptedSeedLayout(plain map[int]string) (strin
 func (r *atrestStorageResolver) namespace(m config.ExternalMount) (*scopedNamespace, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.fenced[m.Name] {
+		return nil, ErrMountRotating
+	}
 	if s, ok := r.scoped[m.Name]; ok {
 		return s, nil
 	}
