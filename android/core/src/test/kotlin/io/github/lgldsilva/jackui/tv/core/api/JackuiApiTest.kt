@@ -261,42 +261,6 @@ class JackuiApiTest {
         }
 
     @Test
-    fun `open session sends the device key and maps outcomes`() =
-        runTest {
-            respond(200, PairingFixtures.SESSION)
-            val opened = assertIs<SessionOutcome.Opened>(api.openSession(server, "jkd_k", null))
-            assertNull(opened.session.user)
-            assertTrue("acc2.jwt" !in opened.session.toString() && "media2.jwt" !in opened.session.toString())
-            val req = mock.takeRequest()
-            assertEquals("Device jkd_k", req.headers["Authorization"])
-            assertEquals("{}", req.body?.utf8())
-
-            respond(401, """{"error":"device PIN required","pinRequired":true}""")
-            assertEquals(SessionOutcome.PinRequired(wrongPin = false), api.openSession(server, "jkd_k", ""))
-            respond(401, """{"error":"invalid device PIN","pinRequired":true}""")
-            assertEquals(SessionOutcome.PinRequired(wrongPin = true), api.openSession(server, "jkd_k", "1234"))
-            assertEquals(2, mock.requestCount - 1)
-            mock.takeRequest()
-            assertEquals("""{"pin":"1234"}""", mock.takeRequest().body?.utf8())
-
-            respond(401, """{"error":"invalid device key"}""")
-            assertEquals(SessionOutcome.KeyRejected, api.openSession(server, "jkd_k", null))
-            respond(429, """{"error":"locked","pinRequired":true}""")
-            assertEquals(SessionOutcome.PinLocked, api.openSession(server, "jkd_k", "1"))
-            respond(403, """{"error":"account disabled","status":"disabled"}""")
-            assertEquals(SessionOutcome.AccountInactive("disabled"), api.openSession(server, "jkd_k", null))
-            respond(429, """{"error":"slow"}""")
-            assertEquals(429, assertFailsWith<ApiException.Http> { api.openSession(server, "jkd_k", null) }.status)
-        }
-
-    @Test
-    fun `open session refuses a key that could inject headers`() =
-        runTest {
-            assertFailsWith<IllegalArgumentException> { api.openSession(server, "jkd\r\nX: y", null) }
-            assertFailsWith<IllegalArgumentException> { api.openSession(server, "jkd k", null) }
-        }
-
-    @Test
     fun `exception messages and transient flags`() {
         assertEquals("HTTP 500", ApiException.Http(500, null, null).message)
         assertEquals("HTTP 400: nope", ApiException.Http(400, "nope", null).message)

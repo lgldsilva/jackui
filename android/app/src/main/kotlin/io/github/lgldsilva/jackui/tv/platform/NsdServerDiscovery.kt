@@ -64,7 +64,7 @@ class NsdServerDiscovery(
                 launch {
                     for (info in toResolve) {
                         val svc = resolve(info) ?: continue
-                        synchronized(found) { if (found.size < MAX_SERVICES) found[svc.instanceName] = svc }
+                        synchronized(found) { if (found.size < MAX_SERVICES || svc.instanceName in found) found[svc.instanceName] = svc }
                         publish()
                     }
                 }

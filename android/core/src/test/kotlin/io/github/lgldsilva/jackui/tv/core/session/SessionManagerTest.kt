@@ -56,7 +56,7 @@ class SessionManagerTest {
     fun `restore paired opens a session`() =
         runTest {
             paired()
-            sessions.outcomes += SessionOutcome.Opened(session("t1", now + 600_000))
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 600_000))
             mgr.restore()
             assertEquals(SessionState.Authenticated(server, ALICE, open = false), mgr.state.value)
             assertEquals("t1", mgr.accessToken())
@@ -78,8 +78,8 @@ class SessionManagerTest {
     fun `token renews near expiry`() =
         runTest {
             paired()
-            sessions.outcomes += SessionOutcome.Opened(session("t1", now + 100_000))
-            sessions.outcomes += SessionOutcome.Opened(session("t2", now + 700_000))
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 100_000))
+            sessions.outcomes += SessionOutcome.Opened(session("t2", 700_000))
             mgr.restore()
             assertEquals("t1", mgr.accessToken())
             now += 50_000 // 50 s left < 60 s margin
@@ -92,15 +92,26 @@ class SessionManagerTest {
     fun `revoked key on renew goes back to pairing`() =
         runTest {
             paired()
-            sessions.outcomes += SessionOutcome.Opened(session("t1", now + 10_000))
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 10_000))
             sessions.outcomes += SessionOutcome.KeyRejected
             mgr.restore()
             assertNull(mgr.accessToken())
-            assertEquals(SessionState.Unpaired(server), mgr.state.value)
+            assertEquals(SessionState.Unpaired(server, keptKey = true), mgr.state.value)
             // kept: a 401 may be a transient key-lookup failure; a new pairing overwrites it
             assertEquals(StoredCredentials(server.value, "jkd_k", 7, "alice"), store.load())
             assertNull(mgr.accessToken())
             assertEquals(2, sessions.calls.size)
+        }
+
+    @Test
+    fun `media token honours its own lifetime`() =
+        runTest {
+            paired()
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 600_000))
+            mgr.restore()
+            assertEquals("m-t1", mgr.mediaToken())
+            now += 601_001
+            assertNull(mgr.mediaToken())
         }
 
     @Test
@@ -122,7 +133,7 @@ class SessionManagerTest {
     fun `renew with the key gone from storage`() =
         runTest {
             paired()
-            sessions.outcomes += SessionOutcome.Opened(session("t1", now + 10_000))
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 10_000))
             mgr.restore()
             store.save(StoredCredentials(server.value))
             assertNull(mgr.accessToken())
@@ -133,7 +144,7 @@ class SessionManagerTest {
     fun `renew network failure propagates and keeps the state`() =
         runTest {
             paired()
-            sessions.outcomes += SessionOutcome.Opened(session("t1", now + 10_000))
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 10_000))
             mgr.restore()
             sessions.failure = ApiException.Timeout(IOException("slow"))
             assertFailsWith<ApiException.Timeout> { mgr.accessToken() }
@@ -153,11 +164,11 @@ class SessionManagerTest {
             mgr.submitPin("0000")
             assertEquals(SessionState.PinRequired(server, "alice", wrongPin = true), mgr.state.value)
 
-            sessions.outcomes += SessionOutcome.Opened(session("t1", now + 10_000))
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 10_000))
             mgr.submitPin("2468")
             assertIs<SessionState.Authenticated>(mgr.state.value)
             // the PIN is remembered in memory for silent renewals
-            sessions.outcomes += SessionOutcome.Opened(session("t2", now + 900_000))
+            sessions.outcomes += SessionOutcome.Opened(session("t2", 900_000))
             assertEquals("t2", mgr.accessToken())
             assertEquals("2468", sessions.calls.last().second)
         }
@@ -201,7 +212,7 @@ class SessionManagerTest {
             mgr.useServer(server, authEnabled = true)
             assertEquals(SessionState.Unpaired(server), mgr.state.value)
 
-            val dev = PairedDevice("jkd_new", 9, "tv", session("t1", now + 900_000))
+            val dev = PairedDevice("jkd_new", 9, "tv", session("t1", 900_000))
             mgr.completePairing(server, dev)
             assertEquals(SessionState.Authenticated(server, ALICE, open = false), mgr.state.value)
             assertEquals(StoredCredentials(server.value, "jkd_new", 9, "alice"), store.load())
@@ -241,7 +252,7 @@ class SessionManagerTest {
     @Test
     fun `pairing without user info`() =
         runTest {
-            val dev = PairedDevice("jkd_new", 9, "tv", session("t1", now + 900_000).copy(user = null))
+            val dev = PairedDevice("jkd_new", 9, "tv", session("t1", 900_000).copy(user = null))
             mgr.completePairing(server, dev)
             assertEquals(StoredCredentials(server.value, "jkd_new", 9, null), store.load())
         }

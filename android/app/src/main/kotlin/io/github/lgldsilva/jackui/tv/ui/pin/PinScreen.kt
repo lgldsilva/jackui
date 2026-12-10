@@ -36,7 +36,12 @@ fun PinScreen(
 ) {
     var pin by remember(state) { mutableStateOf("") }
     val focus = rememberInitialFocus(state)
-    val submit = { if (pin.isNotEmpty() && !state.locked) onSubmit(pin) }
+    val submit = {
+        if (pin.isNotEmpty() && !state.locked) {
+            onSubmit(pin)
+            pin = "" // a repeated wrong PIN yields an equal state; never resubmit it by accident
+        }
+    }
     ScreenColumn {
         Title(stringResource(R.string.pin_title, state.username.orEmpty()))
         TvTextField(

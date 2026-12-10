@@ -103,7 +103,7 @@ class JackuiApi(
         val body = if (pin.isNullOrEmpty()) emptyMap() else mapOf("pin" to pin)
         val res = post(server, "/api/auth/device/session", body, authorization = "Device $deviceKey")
         return when {
-            res.isSuccessful -> SessionOutcome.Opened(Parsers.session(res.body))
+            res.isSuccessful -> SessionOutcome.Opened(Parsers.session(res.body, res.serverDateMs))
             res.status == 401 && res.bool("pinRequired") == true -> SessionOutcome.PinRequired(wrongPin = !pin.isNullOrEmpty())
             res.status == 401 -> SessionOutcome.KeyRejected
             res.status == 429 && res.bool("pinRequired") == true -> SessionOutcome.PinLocked

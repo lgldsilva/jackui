@@ -41,6 +41,10 @@ data class DeviceSession(
     val mediaToken: String,
     val mediaExpiresAtEpochMs: Long,
     val user: UserInfo?,
+    /** Access-token lifetime at receipt, measured on the server's clock. */
+    val accessTtlMs: Long = 0,
+    /** Media-token lifetime at receipt, measured on the server's clock. */
+    val mediaTtlMs: Long = 0,
 ) {
     override fun toString(): String = "DeviceSession(accessToken=***, mediaToken=***, expiresAtEpochMs=$expiresAtEpochMs, user=$user)"
 }

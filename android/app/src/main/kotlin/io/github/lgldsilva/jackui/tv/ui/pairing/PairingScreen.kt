@@ -1,12 +1,11 @@
 package io.github.lgldsilva.jackui.tv.ui.pairing
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -33,20 +33,25 @@ import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
 
 /**
  * Device-code pairing: shows the link + code + QR and polls until the user
- * approves on a signed-in phone/computer. Back = change server.
+ * approves on a signed-in phone/computer. Polling runs only while the app is
+ * started (and survives activity recreation). Back leaves the app like any
+ * root screen; forgetting the server is an explicit button. [keptKey]: a
+ * stored key was refused, offer to try it again (see SessionState.Unpaired).
  */
 @Composable
 fun PairingScreen(
     server: ServerUrl,
+    keptKey: Boolean,
+    onRetryKey: () -> Unit,
     onChangeServer: () -> Unit,
     vm: PairingViewModel = hiltViewModel(key = "pairing:${server.value}"),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    DisposableEffect(server) {
-        vm.start(server)
-        onDispose { vm.cancel() }
+    val activity = LocalActivity.current
+    LifecycleStartEffect(server) {
+        vm.ensureStarted(server)
+        onStopOrDispose { if (activity?.isChangingConfigurations != true) vm.cancel() }
     }
-    BackHandler(onBack = onChangeServer)
     val focus = rememberInitialFocus(state::class)
     ScreenColumn {
         Title(stringResource(R.string.pairing_title))
@@ -61,6 +66,7 @@ fun PairingScreen(
         Actions {
             val terminal = state is PairingState.Expired || state is PairingState.Denied || state is PairingState.Failed
             if (terminal) TextButton(stringResource(R.string.pairing_new_code), { vm.start(server) }, Modifier.focusRequester(focus))
+            if (keptKey) TextButton(stringResource(R.string.pairing_retry_saved), onRetryKey)
             TextButton(
                 stringResource(R.string.change_server),
                 onChangeServer,

@@ -8,6 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lgldsilva.jackui.tv.core.api.DeviceDescriptor
 import io.github.lgldsilva.jackui.tv.core.api.DevicePairingApi
+import io.github.lgldsilva.jackui.tv.core.api.PairedDevice
 import io.github.lgldsilva.jackui.tv.core.pairing.PairingController
 import io.github.lgldsilva.jackui.tv.core.pairing.PairingState
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
@@ -34,12 +35,15 @@ class PairingViewModel
          * The device identity is read inside the attempt, so [cancel] stops it too
          * and a failed read shows up as [PairingState.Failed].
          */
-        fun start(server: ServerUrl) {
-            controller.start(
-                server,
-                { DeviceDescriptor(store.deviceId(), DeviceNames.name(context), DeviceNames.model()) },
-            ) { paired -> session.completePairing(server, paired) }
-        }
+        fun start(server: ServerUrl) = controller.start(server, deviceOf(), approve(server))
+
+        /** Starts only if no attempt for [server] is running (screen re-entering). */
+        fun ensureStarted(server: ServerUrl) = controller.ensureStarted(server, deviceOf(), approve(server))
+
+        private fun deviceOf(): suspend () -> DeviceDescriptor =
+            { DeviceDescriptor(store.deviceId(), DeviceNames.name(context), DeviceNames.model()) }
+
+        private fun approve(server: ServerUrl): suspend (PairedDevice) -> Unit = { paired -> session.completePairing(server, paired) }
 
         fun cancel() = controller.cancel()
     }

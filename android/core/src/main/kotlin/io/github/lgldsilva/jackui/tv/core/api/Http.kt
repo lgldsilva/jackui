@@ -25,6 +25,8 @@ import kotlin.coroutines.resumeWithException
 internal data class JsonResponse(
     val status: Int,
     val body: JsonObject,
+    /** The server's `Date` header (epoch ms), used to turn absolute expiries into lifetimes. */
+    val serverDateMs: Long? = null,
 ) {
     val isSuccessful: Boolean get() = status in 200..299
 
@@ -106,15 +108,16 @@ private fun readJson(response: Response): JsonResponse {
         } catch (e: IOException) {
             throw mapIoException(e)
         }
-    if (text.isBlank()) return JsonResponse(response.code, JsonObject(emptyMap()))
+    val date = response.headers.getDate("Date")?.time
+    if (text.isBlank()) return JsonResponse(response.code, JsonObject(emptyMap()), date)
     val obj =
         try {
             ApiJson.parseToJsonElement(text).jsonObject
         } catch (e: IllegalArgumentException) {
-            if (!response.isSuccessful) return JsonResponse(response.code, JsonObject(emptyMap()))
+            if (!response.isSuccessful) return JsonResponse(response.code, JsonObject(emptyMap()), date)
             throw ApiException.Protocol("body is not a JSON object", e)
         }
-    return JsonResponse(response.code, obj)
+    return JsonResponse(response.code, obj, date)
 }
 
 private fun readCapped(response: Response): String {

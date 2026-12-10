@@ -43,6 +43,7 @@
     <string name="pairing_failed">O pareamento falhou: %1$s</string>
     <string name="pairing_new_code">Gerar novo código</string>
     <string name="pairing_cleartext_warning">Este servidor usa http: o pareamento trafega sem criptografia na sua rede.</string>
+    <string name="pairing_retry_saved">Tentar o pareamento salvo</string>
     <string name="change_server">Trocar servidor</string>
 
     <string name="pin_title">PIN do perfil de %1$s</string>

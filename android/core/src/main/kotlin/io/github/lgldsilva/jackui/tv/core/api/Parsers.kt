@@ -36,17 +36,32 @@ internal object Parsers {
             deviceKey = token(res.body, "deviceKey"),
             deviceKeyId = long(res.body, "deviceKeyId"),
             deviceId = res.string("deviceId") ?: protocol("missing deviceId"),
-            session = session(res.body),
+            session = session(res.body, res.serverDateMs),
         )
 
-    fun session(body: JsonObject): DeviceSession =
-        DeviceSession(
+    /**
+     * Lifetimes are measured against the server's own clock (`Date` header,
+     * falling back to ours), so a TV whose wall clock is off by minutes
+     * still renews on time.
+     */
+    fun session(
+        body: JsonObject,
+        serverDateMs: Long?,
+        localNowMs: Long = System.currentTimeMillis(),
+    ): DeviceSession {
+        val reference = serverDateMs ?: localNowMs
+        val expires = instant(body, "expiresAt")
+        val mediaExpires = instant(body, "mediaExpiresAt")
+        return DeviceSession(
             accessToken = token(body, "access"),
-            expiresAtEpochMs = instant(body, "expiresAt"),
+            expiresAtEpochMs = expires,
             mediaToken = token(body, "mediaToken"),
-            mediaExpiresAtEpochMs = instant(body, "mediaExpiresAt"),
+            mediaExpiresAtEpochMs = mediaExpires,
             user = (body["user"] as? JsonObject)?.let(::user),
+            accessTtlMs = (expires - reference).coerceAtLeast(0),
+            mediaTtlMs = (mediaExpires - reference).coerceAtLeast(0),
         )
+    }
 
     private fun user(o: JsonObject): UserInfo =
         UserInfo(

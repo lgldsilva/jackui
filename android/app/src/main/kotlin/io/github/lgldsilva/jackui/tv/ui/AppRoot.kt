@@ -32,7 +32,7 @@ fun AppRoot(vm: SessionViewModel = hiltViewModel()) {
         }
 
         is SessionState.Unpaired -> {
-            PairingScreen(server = s.server, onChangeServer = vm::forgetServer)
+            PairingScreen(server = s.server, keptKey = s.keptKey, onRetryKey = vm::retry, onChangeServer = vm::forgetServer)
         }
 
         is SessionState.PinRequired -> {

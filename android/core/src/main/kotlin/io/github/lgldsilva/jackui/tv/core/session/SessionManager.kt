@@ -22,9 +22,14 @@ sealed interface SessionState {
     /** No server chosen yet → Server Setup. */
     data object NoServer : SessionState
 
-    /** Server chosen, auth on, no device key → Pairing. */
+    /**
+     * Server chosen, auth on, no usable device key → Pairing. [keptKey]: a
+     * key is still stored but the server refused it (401 — revoked, or a
+     * transient lookup failure, see #377); the UI offers to try it again.
+     */
     data class Unpaired(
         val server: ServerUrl,
+        val keptKey: Boolean = false,
     ) : SessionState
 
     /** The paired profile has a PIN. */
@@ -72,13 +77,15 @@ class SessionManager(
     private val probe: ServerProbeApi,
     private val sessions: DeviceSessionApi,
     private val store: CredentialStore,
-    private val nowMs: () -> Long = System::currentTimeMillis,
+    /** Monotonic clock (ms): token lifetimes are anchored to it, never to the wall clock. */
+    private val nowMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
 ) {
     private val mutex = Mutex()
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
     private var current: DeviceSession? = null
+    private var receivedAt = 0L
     private var pin: String? = null
 
     /** Called once at start-up (and on "retry" from [SessionState.Unavailable]). */
@@ -124,7 +131,7 @@ class SessionManager(
     ) = mutex.withLock {
         val user = paired.session.user
         store.save(StoredCredentials(server.value, paired.deviceKey, paired.deviceKeyId, user?.username))
-        current = paired.session
+        setCurrent(paired.session)
         publish(SessionState.Authenticated(server, user, open = false))
     }
 
@@ -151,7 +158,7 @@ class SessionManager(
         mutex.withLock {
             val st = _state.value as? SessionState.Authenticated ?: return@withLock null
             if (st.open) return@withLock null
-            current?.takeIf { it.expiresAtEpochMs - nowMs() > REFRESH_MARGIN_MS }?.let { return@withLock it.accessToken }
+            current?.takeIf { remaining(it.accessTtlMs) > REFRESH_MARGIN_MS }?.let { return@withLock it.accessToken }
             val saved = store.load()
             val key = saved?.deviceKey
             if (key == null) {
@@ -162,8 +169,9 @@ class SessionManager(
             current?.accessToken
         }
 
-    /** Media token for `?token=` URLs (players), when signed in. */
-    fun mediaToken(): String? = current?.mediaToken
+    /** Media token for `?token=` URLs (players) while still valid; null otherwise. */
+    suspend fun mediaToken(): String? =
+        mutex.withLock { current?.takeIf { remaining(it.mediaTtlMs) > 0 }?.mediaToken }
 
     /**
      * Logout: forget the device key on this TV but keep the server. The key
@@ -197,7 +205,7 @@ class SessionManager(
     ) {
         when (val outcome = sessions.openSession(server, key, pin)) {
             is SessionOutcome.Opened -> {
-                current = outcome.session
+                setCurrent(outcome.session)
                 publish(SessionState.Authenticated(server, outcome.session.user, open = false))
             }
 
@@ -219,7 +227,7 @@ class SessionManager(
                 // a new pairing overwrites it, logout/change server deletes it, and
                 // the next start-up simply tries it again.
                 resetMemory()
-                publish(SessionState.Unpaired(server))
+                publish(SessionState.Unpaired(server, keptKey = true))
             }
 
             is SessionOutcome.AccountInactive -> {
@@ -228,6 +236,13 @@ class SessionManager(
             }
         }
     }
+
+    private fun setCurrent(session: DeviceSession) {
+        current = session
+        receivedAt = nowMs()
+    }
+
+    private fun remaining(ttlMs: Long): Long = receivedAt + ttlMs - nowMs()
 
     private fun resetMemory() {
         current = null
@@ -250,5 +265,6 @@ class SessionManager(
 
     companion object {
         const val REFRESH_MARGIN_MS = 60_000L
+        private const val NANOS_PER_MS = 1_000_000L
     }
 }

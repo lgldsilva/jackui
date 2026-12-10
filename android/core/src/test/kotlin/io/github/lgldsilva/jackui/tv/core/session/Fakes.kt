@@ -64,7 +64,8 @@ class FakeSessions : DeviceSessionApi {
 
 val ALICE = UserInfo(3, "alice", "user")
 
+/** A session whose access token lives [ttlMs] (media token 1 s longer) from receipt. */
 fun session(
     token: String,
-    expiresAt: Long,
-) = DeviceSession(token, expiresAt, "m-$token", expiresAt + 1000, ALICE)
+    ttlMs: Long,
+) = DeviceSession(token, 0, "m-$token", 0, ALICE, accessTtlMs = ttlMs, mediaTtlMs = ttlMs + 1000)

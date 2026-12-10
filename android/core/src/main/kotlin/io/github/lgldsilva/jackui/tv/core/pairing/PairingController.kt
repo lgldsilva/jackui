@@ -61,6 +61,7 @@ class PairingController(
     private val _state = MutableStateFlow<PairingState>(PairingState.Idle)
     val state: StateFlow<PairingState> = _state.asStateFlow()
     private var job: Job? = null
+    private var activeServer: ServerUrl? = null
 
     /** Starts (or restarts) pairing against [server]; cancels any previous attempt. */
     fun start(
@@ -76,14 +77,30 @@ class PairingController(
         onApproved: suspend (PairedDevice) -> Unit,
     ) {
         job?.cancel()
+        activeServer = server
         _state.value = PairingState.Starting
         job = scope.launch { run(server, device, onApproved) }
+    }
+
+    /**
+     * [start] unless an attempt for [server] is still running — so a screen
+     * re-entering composition (activity recreation, back from background)
+     * keeps the code the user may be typing instead of burning a new one.
+     */
+    fun ensureStarted(
+        server: ServerUrl,
+        device: suspend () -> DeviceDescriptor,
+        onApproved: suspend (PairedDevice) -> Unit,
+    ) {
+        if (job?.isActive == true && activeServer == server) return
+        start(server, device, onApproved)
     }
 
     /** Stops polling (Back pressed, server changed); the pending code just expires server-side. */
     fun cancel() {
         job?.cancel()
         job = null
+        activeServer = null
         _state.value = PairingState.Idle
     }
 

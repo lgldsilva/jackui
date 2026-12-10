@@ -44,6 +44,7 @@
     <string name="pairing_failed">Pairing failed: %1$s</string>
     <string name="pairing_new_code">Get a new code</string>
     <string name="pairing_cleartext_warning">This server uses http: the pairing travels unencrypted on your network.</string>
+    <string name="pairing_retry_saved">Retry the saved pairing</string>
     <string name="change_server">Change server</string>
 
     <string name="pin_title">Profile PIN for %1$s</string>

@@ -192,6 +192,30 @@ class PairingControllerTest {
         }
 
     @Test
+    fun `ensureStarted keeps a running attempt for the same server`() =
+        runTest {
+            val api = FakeApi()
+            val c = controller(api)
+            var starts = 0
+            val dev: suspend () -> DeviceDescriptor = {
+                starts++
+                device
+            }
+            c.ensureStarted(server, dev) {}
+            advanceTimeBy(1_000)
+            c.ensureStarted(server, dev) {}
+            assertEquals(1, starts)
+            val other = ServerUrl.parseOrNull("http://10.0.0.3:8989")!!
+            c.ensureStarted(other, dev) {}
+            runCurrent()
+            assertEquals(2, starts)
+            c.cancel()
+            c.ensureStarted(other, dev) {}
+            runCurrent()
+            assertEquals(3, starts)
+        }
+
+    @Test
     fun `a failed save surfaces as Failed`() =
         runTest {
             val api = FakeApi()
