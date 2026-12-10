@@ -100,7 +100,7 @@ the plan, not optional.
 
 ## Phase 8: Polish and gates
 
-- [ ] T049 [P] Benchmarks and ARM measurement against SC-004 in `internal/atrest/*_test.go`, `scripts/ci-arm.sh`; record results in `specs/001-encrypted-mounts/research.md`
+- [x] T049 [P] Benchmarks and ARM measurement against SC-004 in `internal/atrest/*_test.go`, `scripts/ci-arm.sh`; record results in `specs/001-encrypted-mounts/research.md`. Done: `TestSC004` (gated by `JACKUI_SC004=1`) + paired benchmarks (`PlainSequential` vs `ReaderSequential`, `StartPlain` vs `StartEncrypted`); `run_sc004` in `scripts/ci-container.sh` (run by `scripts/ci-arm.sh all`) gates SC-004 on the ARM CI node and `sc004.txt` is a required artifact. The first ARM run (792 MB/s decrypt) exposed a per-unit AEAD rebuild and buffer allocation in `atrest.Reader`; the reader now reuses both (copy under the lock, race-tested), +70–90 % throughput. Recorded in research.md R2: on the homelab ARM CI node 87–88 % of plaintext vs the USB HDD source (gate ≥ 70 %), +48–50 µs start (budget 1 s).
 - [ ] T050 [P] Documentation updates in `docs/ARCHITECTURE.md`, `docs/design-decisions.md` and the README configuration table
 - [ ] T051 Coverage, mutation, property-based and fuzz targets for `internal/atrest` and `internal/vault`; keep the floor at 90%
 - [ ] T052 Run `scripts/ci-arm.sh all`, Sonar quality gate and OWASP dependency-check; attach results to the PR

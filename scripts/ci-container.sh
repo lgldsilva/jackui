@@ -85,6 +85,16 @@ run_go_gates() {
 	coverage_floor_check "${total}" "${SCRIPT_DIR}/go-coverage-baseline.txt" "${UPDATE_COVERAGE_BASELINE:-0}"
 	go test -race -timeout 20m "${RACE_PKGS[@]}"
 	go test -race -timeout 5m -run "${HANDLERS_RACE_RUN}" ./internal/handlers/
+	run_sc004
+}
+
+# SC-004 (encrypted mounts): on the ARM CI node, encrypted sequential reads
+# keep >= 70% of plaintext throughput on the homelab media source and start
+# <= 1 s slower. Runs alone, after the parallel suites, so the numbers are not
+# skewed by them; the table is kept as an artifact and recorded in
+# specs/001-encrypted-mounts/research.md (R2).
+run_sc004() {
+	JACKUI_SC004=1 go test -run '^TestSC004$' -count=1 -v ./internal/atrest/ | tee "${ARTIFACT_DIR}/sc004.txt"
 }
 
 main() {

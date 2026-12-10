@@ -143,6 +143,8 @@ test_conflict_and_artifact_fail_closed() {
 	expect_failure verify_required_artifacts "${artifact_dir}"
 	printf '%s\n' mode: set >"${artifact_dir}/coverage.out"
 	printf '%s\n' '{"ok":true}' >"${artifact_dir}/healthz.json"
+	expect_failure verify_required_artifacts "${artifact_dir}"
+	printf '%s\n' '| added start | 30µs |' >"${artifact_dir}/sc004.txt"
 	verify_required_artifacts "${artifact_dir}"
 	rm -rf -- "${artifact_dir}"
 }
@@ -219,6 +221,7 @@ test_cleanup_failures_are_not_masked() {
 		artifact_dir=$(mktemp -d)
 		printf '%s\n' mode: set >"${artifact_dir}/coverage.out"
 		printf '%s\n' '{"ok":true}' >"${artifact_dir}/healthz.json"
+		printf '%s\n' '| added start | 30µs |' >"${artifact_dir}/sc004.txt"
 		set +e
 		(
 			# shellcheck disable=SC2329 # Called indirectly by cleanup.
@@ -245,7 +248,7 @@ test_cleanup_failures_are_not_masked() {
 		set -e
 		[[ "${cleanup_rc}" == 1 ]] || fail "cleanup masked ${mode} teardown failure: ${cleanup_rc}"
 		[[ ! -e "${snapshot}" ]] || fail "cleanup left snapshot after ${mode} teardown failure"
-		rm -f "${artifact_dir}/coverage.out" "${artifact_dir}/healthz.json"
+		rm -f "${artifact_dir}/coverage.out" "${artifact_dir}/healthz.json" "${artifact_dir}/sc004.txt"
 		rmdir "${artifact_dir}" "${temp_root}"
 	done
 }

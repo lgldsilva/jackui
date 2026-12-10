@@ -1,6 +1,7 @@
 package atrest
 
 import (
+	"crypto/cipher"
 	"errors"
 	"io"
 	"sync"
@@ -27,7 +28,9 @@ type Reader struct {
 	cacheI int64
 	cache  []byte
 	valid  bool
-	buf    []byte // ciphertext scratch, reused across reads
+	buf    []byte      // ciphertext scratch, reused across reads
+	spare  []byte      // plaintext buffer the next unit decrypts into
+	aead   cipher.AEAD // built once per reader, not per unit
 }
 
 // NewReader wraps ra with the parsed header and the unwrapped file key. The
@@ -71,22 +74,13 @@ func (r *Reader) ReadAt(p []byte, off int64) (int, error) {
 	}
 	var done int64
 	for done < want {
-		cur := off + done
-		idx := cur / r.h.UnitSize
-		within := cur % r.h.UnitSize
-		unit, err := r.unit(idx)
+		n, err := r.copyUnit(p[done:want], off+done)
 		if err != nil {
 			return int(done), err
 		}
-		avail := int64(len(unit)) - within
-		if avail <= 0 {
+		if n == 0 {
 			break
 		}
-		n := want - done
-		if n > avail {
-			n = avail
-		}
-		copy(p[done:done+n], unit[within:within+n])
 		done += n
 	}
 	if done == int64(len(p)) {
@@ -95,12 +89,28 @@ func (r *Reader) ReadAt(p []byte, off int64) (int, error) {
 	return int(done), io.EOF
 }
 
-// unit returns unit idx's plaintext, trimmed to its real length. Only one unit
-// is cached; the caller's read pattern (playback, transcode, hashing) is
-// sequential, so a larger cache would only hide bugs in offset math.
-func (r *Reader) unit(idx int64) ([]byte, error) {
+// copyUnit copies into dst the plaintext from cur up to the end of cur's unit.
+// The copy happens under the lock: unit buffers are reused, so a slice of one
+// must never be read after the lock is released.
+func (r *Reader) copyUnit(dst []byte, cur int64) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	unit, err := r.unitLocked(cur / r.h.UnitSize)
+	if err != nil {
+		return 0, err
+	}
+	within := cur % r.h.UnitSize
+	if within >= int64(len(unit)) {
+		return 0, nil
+	}
+	return int64(copy(dst, unit[within:])), nil
+}
+
+// unitLocked returns unit idx's plaintext, trimmed to its real length. Only one
+// unit is cached; the caller's read pattern (playback, transcode, hashing) is
+// sequential, so a larger cache would only hide bugs in offset math. Caller
+// holds r.mu.
+func (r *Reader) unitLocked(idx int64) ([]byte, error) {
 	if r.valid && r.cacheI == idx {
 		return trimUnit(r.cache, idx, r.h), nil
 	}
@@ -125,15 +135,31 @@ func (r *Reader) unit(idx int64) ([]byte, error) {
 		r.cache, r.cacheI, r.valid = z, idx, true
 		return z, nil
 	}
+	if r.aead == nil {
+		aead, err := gcm(r.key[:])
+		if err != nil {
+			return nil, err
+		}
+		r.aead = aead
+	}
+	if len(ct) < NonceSize+TagSize {
+		return nil, ErrFormat
+	}
 	// Never pass the live cache as the AEAD's destination: a failed open would
 	// overwrite it while valid/cacheI still describe the previous unit, and the
-	// next read of that unit would serve zeros as content.
+	// next read of that unit would serve zeros as content. Decrypt into the
+	// spare buffer and swap on success.
 	r.valid, r.cacheI = false, -1
-	plain, err := OpenUnit(r.key[:], ct, nil, unitAAD(r.h.FileID, idx))
+	plainLen := len(ct) - NonceSize - TagSize
+	if cap(r.spare) < plainLen {
+		r.spare = make([]byte, plainLen)
+	}
+	plain, err := openUnitInto(r.aead, ct, r.spare[:plainLen], unitAAD(r.h.FileID, idx))
 	if err != nil {
 		return nil, err
 	}
-	r.cache, r.cacheI, r.valid = plain, idx, true
+	r.spare, r.cache = r.cache, plain
+	r.cacheI, r.valid = idx, true
 	return trimUnit(plain, idx, r.h), nil
 }
 

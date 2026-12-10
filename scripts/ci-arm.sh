@@ -315,6 +315,11 @@ verify_required_artifacts() {
 		printf 'required CI healthz artifact was not recovered\n' >&2
 		return 1
 	}
+	# The SC-004 measurement (encrypted mounts, ARM) must not vanish silently.
+	[[ -s "${artifact_dir}/sc004.txt" ]] || {
+		printf 'required CI SC-004 artifact was not recovered\n' >&2
+		return 1
+	}
 }
 
 remove_execution_image() {
