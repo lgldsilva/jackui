@@ -11,6 +11,7 @@ import {
   streamViewerClose,
   subtitlesEnabled,
   fetchMediaToken,
+  mediaTokenRenewalPending,
   transcodeCapabilities,
   isLocalHash,
 } from '../../api/client'
@@ -82,6 +83,9 @@ export function useStreamSession(deps: {
   useEffect(() => {
     if (!result) return
     let cancelled = false
+    // Renewal pending: drop the old token synchronously, before the POST
+    // resolves, so no <video src> is built with it and swapped right after.
+    if (mediaTokenRenewalPending()) setMediaToken('')
     fetchMediaToken()
       .then(t => { if (!cancelled) setMediaToken(t) })
       .catch(() => {
