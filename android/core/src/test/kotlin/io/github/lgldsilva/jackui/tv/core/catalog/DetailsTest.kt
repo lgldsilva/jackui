@@ -2,6 +2,7 @@ package io.github.lgldsilva.jackui.tv.core.catalog
 
 import io.github.lgldsilva.jackui.tv.core.api.ApiException
 import io.github.lgldsilva.jackui.tv.core.api.TorrentDetails
+import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -178,6 +179,26 @@ class DetailsControllerTest {
             val other = c.playRequest(file(1, "Pack/b.mkv"))!!
             assertEquals(1, other.fileIndex)
             assertEquals(0.0, other.startSeconds)
+        }
+
+    @Test
+    fun `back from the player, Resume points at where the viewer stopped`() =
+        runTest {
+            val c = controller(DetailsTarget.from(entry("E", 30.0, 100.0, last = 1)))
+            c.applyPlayback(PlaybackResult(H1, 0, 50.0, 100.0)) // not loaded yet: ignored
+            c.load()
+            advanceUntilIdle()
+            c.applyPlayback(PlaybackResult(H2, 0, 50.0, 100.0)) // another torrent: ignored
+            assertNull(c.loaded().lastPlayed)
+            c.applyPlayback(PlaybackResult(H1, 0, 42.0, 100.0))
+            assertEquals(0, c.loaded().defaultFile!!.index)
+            assertEquals(42.0, c.playRequest()!!.startSeconds)
+            assertEquals(0.0, c.playRequest(file(1, "Pack/b.mkv"))!!.startSeconds)
+            c.applyPlayback(PlaybackResult(H1, 1, 95.0, 100.0)) // watched: start over
+            assertEquals(1, c.playRequest()!!.fileIndex)
+            assertEquals(0.0, c.playRequest()!!.startSeconds)
+            c.applyPlayback(PlaybackResult(H1, 9, 10.0, 100.0)) // unknown file keeps the default
+            assertEquals(1, c.loaded().defaultFile!!.index)
         }
 
     @Test

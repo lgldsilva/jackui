@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
 import io.github.lgldsilva.jackui.tv.core.catalog.FileRow
 import io.github.lgldsilva.jackui.tv.core.catalog.Formats
 import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
+import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
 import io.github.lgldsilva.jackui.tv.ui.catalog.DetailsViewModel
 import io.github.lgldsilva.jackui.tv.ui.common.Actions
 import io.github.lgldsilva.jackui.tv.ui.common.Body
@@ -42,10 +44,12 @@ import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
 /**
  * Details: header (title, size, seeders) shown at once from the [target],
  * then Watch / Favorite and the torrent's file tree. Selecting a file plays it.
+ * [lastPlayback] (the player's exit position) moves "Resume" to where it stopped.
  */
 @Composable
 fun DetailsScreen(
     target: DetailsTarget,
+    lastPlayback: PlaybackResult?,
     onPlay: (PlayRequest) -> Unit,
     onBack: () -> Unit,
     vm: DetailsViewModel = hiltViewModel(),
@@ -53,6 +57,8 @@ fun DetailsScreen(
     val controller = remember(target) { vm.controllerFor(target) }
     DisposableEffect(target) { onDispose { vm.close(target) } }
     val state by controller.state.collectAsStateWithLifecycle()
+    // Back from the player (and again once the file list is in): Resume = where the viewer stopped.
+    LaunchedEffect(lastPlayback, state is DetailsState.Loaded) { lastPlayback?.let(controller::applyPlayback) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Title(target.title)
         Body(headerLine(target, state))

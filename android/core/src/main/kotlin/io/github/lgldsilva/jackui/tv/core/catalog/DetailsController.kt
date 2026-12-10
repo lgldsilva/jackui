@@ -5,6 +5,7 @@ import io.github.lgldsilva.jackui.tv.core.api.LibraryEntry
 import io.github.lgldsilva.jackui.tv.core.api.SearchResult
 import io.github.lgldsilva.jackui.tv.core.api.TorrentDetails
 import io.github.lgldsilva.jackui.tv.core.api.TorrentFile
+import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -82,6 +83,8 @@ sealed interface DetailsState {
         /** The file "Watch" plays by default (null: torrent without files). */
         val defaultFile: TorrentFile?,
         val favorite: FavoriteState,
+        /** Where the player left off in this visit (wins over the target's resume point). */
+        val lastPlayed: PlaybackResult? = null,
     ) : DetailsState
 }
 
@@ -154,13 +157,27 @@ class DetailsController(
             }
     }
 
+    /**
+     * Back from the player: "Resume" now points at where the viewer stopped
+     * (or restarts a file watched to the end), without re-adding the torrent.
+     */
+    fun applyPlayback(result: PlaybackResult) {
+        updateLoaded { loaded ->
+            if (result.infoHash != loaded.details.infoHash) return@updateLoaded loaded
+            val played = loaded.details.files.firstOrNull { it.index == result.fileIndex }
+            loaded.copy(lastPlayed = result, defaultFile = played ?: loaded.defaultFile)
+        }
+    }
+
     /** "Watch" on [file] (null = the default file). Null while not loaded / no files. */
     fun playRequest(file: TorrentFile? = null): PlayRequest? {
         val loaded = _state.value as? DetailsState.Loaded ?: return null
         val chosen = file ?: loaded.defaultFile ?: return null
+        val last = loaded.lastPlayed
         // Rows without a tracked file (old library entries) resume on the default file.
-        val resumeFile = target.preferredFile ?: loaded.defaultFile?.index
-        val resume = if (chosen.index == resumeFile) target.resumeSeconds else 0.0
+        val resumeFile = last?.fileIndex ?: target.preferredFile ?: loaded.defaultFile?.index
+        val resumeAt = last?.resumeSeconds ?: target.resumeSeconds
+        val resume = if (chosen.index == resumeFile) resumeAt else 0.0
         val d = loaded.details
         return PlayRequest(d.infoHash, chosen.index, d.displayName, favoriteMagnet(d.infoHash), resume)
     }

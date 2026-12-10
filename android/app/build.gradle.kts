@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.lgldsilva.jackui.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0-slice2"
+        versionCode = 3
+        versionName = "0.3.0-slice3"
     }
 
     buildTypes {
@@ -44,6 +44,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        // Compose UI tests run on the JVM through Robolectric (no emulator in CI).
+        unitTests.isIncludeAndroidResources = true
     }
 
     lint {
@@ -81,4 +86,24 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
+
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.datasource.okhttp)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.session)
+
+    // Optional software decoders for DTS / TrueHD / AC3 on TVs without them
+    // (README → "ffmpeg audio decoders"): `-Pjackui.ffmpegAar=/path/lib-decoder-ffmpeg-release.aar`.
+    // Media3 does not publish this module to Maven (it is built from source with
+    // the NDK); without the property the app runs exactly as before and those
+    // tracks are transcoded by the server.
+    providers.gradleProperty("jackui.ffmpegAar").orNull?.let { implementation(files(it)) }
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

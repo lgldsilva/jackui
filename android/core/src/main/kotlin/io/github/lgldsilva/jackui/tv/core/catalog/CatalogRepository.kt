@@ -1,7 +1,6 @@
 package io.github.lgldsilva.jackui.tv.core.catalog
 
 import io.github.lgldsilva.jackui.tv.core.api.ApiAuth
-import io.github.lgldsilva.jackui.tv.core.api.ApiException
 import io.github.lgldsilva.jackui.tv.core.api.AuthProvider
 import io.github.lgldsilva.jackui.tv.core.api.CatalogApi
 import io.github.lgldsilva.jackui.tv.core.api.Favorite
@@ -10,6 +9,7 @@ import io.github.lgldsilva.jackui.tv.core.api.SearchCategory
 import io.github.lgldsilva.jackui.tv.core.api.SearchResult
 import io.github.lgldsilva.jackui.tv.core.api.TorrentDetails
 import io.github.lgldsilva.jackui.tv.core.api.TrendingTitle
+import io.github.lgldsilva.jackui.tv.core.api.authorized
 
 /**
  * Catalog calls with the session's credentials. A 401 on a bearer call drops
@@ -44,20 +44,5 @@ class CatalogRepository(
         infoHash: String?,
     ): TorrentDetails = authorized { api.torrentDetails(it, source, infoHash) }
 
-    private suspend fun <T> authorized(block: suspend (ApiAuth) -> T): T {
-        val first = auth.apiAuth() ?: throw ApiException.Unauthorized()
-        return try {
-            block(first)
-        } catch (e: ApiException.Http) {
-            val rejected = first.bearer
-            if (e.status != HTTP_UNAUTHORIZED || rejected == null) throw e
-            auth.invalidate(rejected)
-            val renewed = auth.apiAuth() ?: throw ApiException.Unauthorized()
-            block(renewed)
-        }
-    }
-
-    private companion object {
-        const val HTTP_UNAUTHORIZED = 401
-    }
+    private suspend fun <T> authorized(block: suspend (ApiAuth) -> T): T = auth.authorized(block)
 }

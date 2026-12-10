@@ -1,0 +1,159 @@
+package io.github.lgldsilva.jackui.tv.core.api
+
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.OkHttpClient
+
+/** Endpoints the player needs; the media itself is fetched by the player's data source. */
+interface PlayerApi {
+    /** `GET /api/stream/probe/:hash/:file?caps=` — ffprobe + the caps-aware play decision. */
+    suspend fun probe(
+        auth: ApiAuth,
+        infoHash: String,
+        fileIndex: Int,
+        caps: String,
+    ): StreamProbe
+
+    /** `GET /api/stream/sidecars/:hash/:file` — subtitle files next to the video. */
+    suspend fun sidecars(
+        auth: ApiAuth,
+        infoHash: String,
+        fileIndex: Int,
+    ): List<SidecarSubtitle>
+
+    /** `GET /api/subtitles/auto/:hash/:file?langs=` — OpenSubtitles by file hash, then title. */
+    suspend fun onlineSubtitles(
+        auth: ApiAuth,
+        infoHash: String,
+        fileIndex: Int,
+        languages: String,
+    ): List<OnlineSubtitle>
+
+    /** `POST /api/stream/:hash/viewer?playback=` — keeps the torrent alive while this player is open. */
+    suspend fun openViewer(
+        auth: ApiAuth,
+        infoHash: String,
+        playbackId: String,
+    )
+
+    /** `DELETE /api/stream/:hash/viewer?playback=` — releases THIS player's lease (owner-keyed, #197). */
+    suspend fun closeViewer(
+        auth: ApiAuth,
+        infoHash: String,
+        playbackId: String,
+    )
+
+    /** `PUT /api/library/progress` `{infoHash, fileIndex, position, duration}` — watched at ≥ 90 %. */
+    suspend fun saveProgress(
+        auth: ApiAuth,
+        infoHash: String,
+        fileIndex: Int,
+        positionSec: Double,
+        durationSec: Double,
+    )
+}
+
+/** OkHttp implementation of [PlayerApi] (no redirects, bounded bodies). */
+class PlayerClient(
+    client: OkHttpClient = defaultApiClient(),
+) : PlayerApi {
+    private val calls = AuthedCalls(client)
+
+    override suspend fun probe(
+        auth: ApiAuth,
+        infoHash: String,
+        fileIndex: Int,
+        caps: String,
+    ): StreamProbe {
+        val res =
+            calls.get(auth, filePath("/api/stream/probe", infoHash, fileIndex), calls.slow) { url ->
+                if (caps.isNotBlank()) url.addQueryParameter("caps", caps)
+            }
+        return PlayerParsers.probe(res.element)
+    }
+
+    override suspend fun sidecars(
+        auth: ApiAuth,
+        infoHash: String,
+        fileIndex: Int,
+    ): List<SidecarSubtitle> = PlayerParsers.sidecars(calls.get(auth, filePath("/api/stream/sidecars", infoHash, fileIndex)).element)
+
+    override suspend fun onlineSubtitles(
+        auth: ApiAuth,
+        infoHash: String,
+        fileIndex: Int,
+        languages: String,
+    ): List<OnlineSubtitle> {
+        val res =
+            calls.get(auth, filePath("/api/subtitles/auto", infoHash, fileIndex), calls.slow) { url ->
+                if (languages.isNotBlank()) url.addQueryParameter("langs", languages)
+            }
+        return PlayerParsers.onlineSubtitles(res.element)
+    }
+
+    override suspend fun openViewer(
+        auth: ApiAuth,
+        infoHash: String,
+        playbackId: String,
+    ) {
+        calls.send(auth, viewerPath(infoHash), "POST", null) { it.addQueryParameter("playback", PlaybackIds.require(playbackId)) }
+    }
+
+    override suspend fun closeViewer(
+        auth: ApiAuth,
+        infoHash: String,
+        playbackId: String,
+    ) {
+        val url =
+            calls
+                .base(auth, viewerPath(infoHash))
+                .addQueryParameter("playback", PlaybackIds.require(playbackId))
+                .build()
+        calls.delete(auth, url)
+    }
+
+    override suspend fun saveProgress(
+        auth: ApiAuth,
+        infoHash: String,
+        fileIndex: Int,
+        positionSec: Double,
+        durationSec: Double,
+    ) {
+        require(positionSec.isFinite() && durationSec.isFinite()) { "position and duration must be finite" }
+        val body =
+            JsonObject(
+                mapOf(
+                    "infoHash" to JsonPrimitive(hash(infoHash)),
+                    "fileIndex" to JsonPrimitive(fileIndex),
+                    "position" to JsonPrimitive(positionSec.coerceAtLeast(0.0)),
+                    "duration" to JsonPrimitive(durationSec.coerceAtLeast(0.0)),
+                ),
+            )
+        calls.send(auth, "/api/library/progress", "PUT", body)
+    }
+
+    private fun viewerPath(infoHash: String) = "/api/stream/${hash(infoHash)}/viewer"
+
+    private fun filePath(
+        prefix: String,
+        infoHash: String,
+        fileIndex: Int,
+    ): String {
+        require(fileIndex >= 0) { "file index must be >= 0" }
+        return "$prefix/${hash(infoHash)}/$fileIndex"
+    }
+
+    private fun hash(infoHash: String): String = requireNotNull(CatalogParsers.normalizeHash(infoHash)) { "invalid info hash" }
+}
+
+/** Client playback ids (`?playback=`): the server drops anything outside `[A-Za-z0-9_-]{1,64}` silently. */
+object PlaybackIds {
+    private val VALID = Regex("[A-Za-z0-9_-]{1,64}")
+
+    fun isValid(id: String): Boolean = VALID.matches(id)
+
+    fun require(id: String): String {
+        require(isValid(id)) { "invalid playback id" }
+        return id
+    }
+}

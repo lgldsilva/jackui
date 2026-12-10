@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import io.github.lgldsilva.jackui.tv.R
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
-import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
+import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
 import io.github.lgldsilva.jackui.tv.core.session.SessionState
 import io.github.lgldsilva.jackui.tv.ui.common.Body
 import io.github.lgldsilva.jackui.tv.ui.common.TextButton
@@ -38,7 +38,7 @@ import io.github.lgldsilva.jackui.tv.ui.common.Title
 import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
 import io.github.lgldsilva.jackui.tv.ui.details.DetailsScreen
 import io.github.lgldsilva.jackui.tv.ui.home.HomeScreen
-import io.github.lgldsilva.jackui.tv.ui.player.PlayerPlaceholder
+import io.github.lgldsilva.jackui.tv.ui.player.PlayerScreen
 import io.github.lgldsilva.jackui.tv.ui.search.SearchScreen
 import kotlinx.coroutines.delay
 
@@ -51,17 +51,6 @@ private enum class Destination(
 }
 
 private const val EXIT_WINDOW_MS = 2_000L
-
-/** Full-screen pages stacked above the tabs (Back pops them). */
-private sealed interface Page {
-    data class Details(
-        val target: DetailsTarget,
-    ) : Page
-
-    data class Player(
-        val request: PlayRequest,
-    ) : Page
-}
 
 /**
  * Signed-in shell: a D-pad side rail (its own focus group) + content, and a
@@ -76,7 +65,9 @@ fun HomeShell(
     onChangeServer: () -> Unit,
 ) {
     var dest by rememberSaveable { mutableStateOf(Destination.HOME) }
-    var pages by remember { mutableStateOf(emptyList<Page>()) }
+    var pages by rememberSaveable(stateSaver = PageStackSaver) { mutableStateOf(emptyList<Page>()) }
+    // Where the last player left off: Details shows the new resume point without re-adding the torrent.
+    var lastPlayback by remember { mutableStateOf<PlaybackResult?>(null) }
     var searchSeed by remember { mutableStateOf<String?>(null) }
     val tabs = rememberSaveableStateHolder()
     val pop = { pages = pages.dropLast(1) }
@@ -89,12 +80,15 @@ fun HomeShell(
     when (val top = pages.lastOrNull()) {
         is Page.Details -> {
             Box(background.padding(horizontal = 58.dp, vertical = 32.dp)) {
-                DetailsScreen(top.target, onPlay = { pages = pages + Page.Player(it) }, onBack = pop)
+                DetailsScreen(top.target, lastPlayback, onPlay = { pages = pages + Page.Player(it) }, onBack = pop)
             }
         }
 
         is Page.Player -> {
-            Box(background.padding(horizontal = 58.dp, vertical = 32.dp)) { PlayerPlaceholder(top.request, onBack = pop) }
+            PlayerScreen(top.request, onExit = {
+                lastPlayback = it
+                pop()
+            })
         }
 
         null -> {
