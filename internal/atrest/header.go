@@ -96,17 +96,17 @@ func checkSealSize(n int) error {
 // the offset: a piece that fails its hash check is written again, and reusing a
 // nonce across two different plaintexts would break GCM catastrophically.
 func sealWithNonce(key, plaintext, aad []byte) ([]byte, error) {
-	// The bound sits inline, right before the allocation it protects, so
-	// static analysis sees the guard (CodeQL go/allocation-size-overflow).
-	n := len(plaintext)
-	if n > maxSealPlaintext {
-		return nil, checkSealSize(n)
+	if err := checkSealSize(len(plaintext)); err != nil {
+		return nil, err
 	}
 	aead, err := gcm(key)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]byte, aead.NonceSize(), aead.NonceSize()+n+aead.Overhead())
+	// Only the nonce is preallocated: Seal appends ciphertext and tag and grows
+	// the slice itself, so no size is computed from the caller's length
+	// (CodeQL go/allocation-size-overflow).
+	out := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(out); err != nil {
 		return nil, fmt.Errorf("atrest: nonce: %w", err)
 	}
