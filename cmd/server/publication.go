@@ -57,6 +57,8 @@ type publicationApp struct {
 	// seeds turns seeding from Drive on/off, re-checking the owner's grant.
 	seeds publicationintent.SeedRequests
 	sup   publicationworker.SupervisorConfig
+	// sweeper trashes the Drive file a cancelled intent left (#350); nil: off.
+	sweeper orphanSweeper
 
 	// restartWait is the pause before a stopped supervisor starts again.
 	restartWait time.Duration
@@ -107,7 +109,8 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		observed.swarm = stagers.swarm
 	}
 	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress,
-		seeds: publicationintent.SeedRequests{Store: intents, Authorizer: authorizer}}
+		seeds:   publicationintent.SeedRequests{Store: intents, Authorizer: authorizer},
+		sweeper: &publicationdrive.OrphanSweeper{DB: db, Provider: provider}}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
 		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher"},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
@@ -310,8 +313,21 @@ func (a *publicationApp) start() {
 	if wait <= 0 {
 		wait = publicationRestartWait
 	}
+	var wg sync.WaitGroup
+	if a.sweeper != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runOrphanSweep(ctx, a.sweeper, publicationSweepEvery)
+		}()
+	}
+	wg.Add(1)
 	go func() {
-		defer close(a.done)
+		wg.Wait()
+		close(a.done)
+	}()
+	go func() {
+		defer wg.Done()
 		for ctx.Err() == nil {
 			if err := publicationworker.Supervise(ctx, a.sup); err != nil && ctx.Err() == nil {
 				slog.Error("publication supervisor stopped; restarting", "err", err, "in", wait)
