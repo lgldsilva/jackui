@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loading">Carregando…</string>
+    <string name="retry">Tentar de novo</string>
+
+    <string name="setup_title">Conecte ao seu servidor JackUI</string>
+    <string name="setup_hint">Endereço do servidor, ex.: 192.168.0.10:8989 ou https://jackui.exemplo.com</string>
+    <string name="setup_connect">Conectar</string>
+    <string name="setup_connecting">Conectando…</string>
+    <string name="setup_discovered">Encontrados nesta rede</string>
+    <string name="setup_searching">Procurando na rede…</string>
+    <string name="setup_none_found">Nenhum servidor encontrado ainda. Ative JACKUI_MDNS=1 no servidor ou digite o endereço.</string>
+
+    <string name="url_error_empty">Digite o endereço do servidor.</string>
+    <string name="url_error_too_long">O endereço é longo demais.</string>
+    <string name="url_error_control">O endereço contém caracteres invisíveis ou de controle.</string>
+    <string name="url_error_whitespace">O endereço não pode ter espaços.</string>
+    <string name="url_error_scheme">Só endereços http:// e https:// são suportados.</string>
+    <string name="url_error_credentials">Não coloque usuário ou senha no endereço.</string>
+    <string name="url_error_query">O endereço não pode conter ? ou #.</string>
+    <string name="url_error_malformed">Esse não é um endereço de servidor válido.</string>
+
+    <string name="error_unknown_host">Nome do servidor não encontrado.</string>
+    <string name="error_network">Não foi possível conectar ao servidor.</string>
+    <string name="error_tls">A conexão segura falhou (certificado inválido ou não confiável).</string>
+    <string name="error_timeout">O servidor demorou demais para responder.</string>
+    <string name="error_redirect">O servidor respondeu com um redirecionamento; digite o endereço final.</string>
+    <string name="error_rate_limited">Tentativas demais; aguarde um pouco e tente de novo.</string>
+    <string name="error_not_found">Isso não parece um servidor JackUI.</string>
+    <string name="error_server">O servidor informou um erro.</string>
+    <string name="error_protocol">Resposta inesperada: é mesmo um servidor JackUI?</string>
+    <string name="error_local">Algo deu errado nesta TV.</string>
+
+    <string name="pairing_title">Parear esta TV</string>
+    <string name="pairing_open">Em um celular ou computador logado no JackUI, abra</string>
+    <string name="pairing_enter_code">e confirme o código</string>
+    <string name="pairing_scan">Ou escaneie o QR code</string>
+    <string name="pairing_expires">O código expira em %1$d:%2$02d</string>
+    <string name="pairing_retrying">Conexão perdida — tentando de novo…</string>
+    <string name="pairing_starting">Pedindo um código…</string>
+    <string name="pairing_expired">O código expirou.</string>
+    <string name="pairing_denied">O pareamento foi recusado.</string>
+    <string name="pairing_failed">O pareamento falhou: %1$s</string>
+    <string name="pairing_new_code">Gerar novo código</string>
+    <string name="pairing_cleartext_warning">Este servidor usa http: o pareamento trafega sem criptografia na sua rede.</string>
+    <string name="pairing_retry_saved">Tentar o pareamento salvo</string>
+    <string name="change_server">Trocar servidor</string>
+
+    <string name="pin_title">PIN do perfil de %1$s</string>
+    <string name="pin_hint">Digite o PIN</string>
+    <string name="pin_wrong">PIN incorreto.</string>
+    <string name="pin_locked">PINs errados demais; o perfil ficou bloqueado por um tempo.</string>
+    <string name="pin_submit">Continuar</string>
+
+    <string name="unavailable_title">Não foi possível acessar %1$s</string>
+    <string name="inactive_title">Esta conta aguarda aprovação ou está desativada.</string>
+
+    <string name="nav_home">Início</string>
+    <string name="nav_search">Buscar</string>
+    <string name="nav_settings">Configurações</string>
+    <string name="placeholder_home">Continuar assistindo, Em alta e Favoritos chegam na fatia 2.</string>
+    <string name="placeholder_search">A busca (teclado e voz) chega na fatia 2.</string>
+    <string name="settings_server">Servidor: %1$s</string>
+    <string name="settings_user">Conectado como %1$s</string>
+    <string name="settings_open">Este servidor funciona sem login.</string>
+    <string name="logout">Sair (desparear esta TV)</string>
+    <string name="exit_hint">Pressione Voltar de novo para sair</string>
+</resources>

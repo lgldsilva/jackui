@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+*.keystore
+*.jks
+
+# The root .gitignore ignores the server binary `jackui` at any depth; that
+# would also hide the Kotlin package directories (io/github/lgldsilva/jackui/).
+!jackui/

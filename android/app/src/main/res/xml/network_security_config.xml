@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  JackUI is self-hosted: LAN servers are usually plain http (the mDNS-advertised
+  URL is http by design, see internal/mdns). Cleartext is therefore allowed;
+  the setup screen warns before pairing over http. Only system CAs are trusted
+  for https (no user-installed CAs).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
