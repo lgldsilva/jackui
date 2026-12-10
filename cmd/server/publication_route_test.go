@@ -86,3 +86,31 @@ func TestCountedAndHeldBodiesForwardTheSourceError(t *testing.T) {
 		}
 	}
 }
+
+type resumingStub struct {
+	stubBody
+	jump int64
+}
+
+func (b *resumingStub) ResumeTo(context.Context, int64) (int64, error) { return b.jump, nil }
+
+// TestCountedAndHeldBodiesForwardResume: the wrappers keep a resumable body
+// resumable, and the progress counts the skipped prefix as read.
+func TestCountedAndHeldBodiesForwardResume(t *testing.T) {
+	p := newPublicationProgress()
+	counted := p.track("pub-r", &heldBody{ProvenBody: &resumingStub{jump: 64}, release: func() {}})
+	r, ok := counted.(publicationintent.ResumableBody)
+	if !ok {
+		t.Fatal("countedBody hides ResumeTo")
+	}
+	if n, err := r.ResumeTo(context.Background(), 100); n != 64 || err != nil {
+		t.Fatalf("ResumeTo = %d, %v", n, err)
+	}
+	if n, _ := p.BytesRead("pub-r"); n != 64 {
+		t.Fatalf("progress=%d, want the skipped prefix", n)
+	}
+	plain := &heldBody{ProvenBody: &stubBody{}, release: func() {}}
+	if n, err := plain.ResumeTo(context.Background(), 100); n != 0 || err != nil {
+		t.Fatalf("plain body ResumeTo = %d, %v", n, err)
+	}
+}

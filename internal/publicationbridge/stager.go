@@ -45,7 +45,7 @@ func (s *Stager) OpenProvenBody(ctx context.Context, nodeID, sourcePath, assetID
 		e.release()
 		return nil, err
 	}
-	return &stagedBody{Body: body, release: e.release}, nil
+	return &stagedBody{Body: body, release: e.release, ctx: ctx, ckpt: s.cfg.Checkpoints, every: s.checkpointEvery()}, nil
 }
 
 // admit resolves ref to its journaled origin and admits the node's cached
@@ -111,17 +111,4 @@ func parseInfoHash(s string) (metainfo.Hash, error) {
 	}
 	copy(h[:], b)
 	return h, nil
-}
-
-// stagedBody is the proven body plus its Source's lifetime: closing it
-// closes the pass first, then the Source, and frees the torrent's slot.
-type stagedBody struct {
-	*publicationpiecesstream.Body
-	release func()
-}
-
-func (b *stagedBody) Close() error {
-	err := b.Body.Close()
-	b.release()
-	return err
 }

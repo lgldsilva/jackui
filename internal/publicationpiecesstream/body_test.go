@@ -431,6 +431,11 @@ func TestBodyObservedRequiresExactlyTheWholeFile(t *testing.T) {
 // deliberately NO accessor for the Reader behind it: a cursor handle would
 // let a caller drain the pass without the body counting the bytes, and
 // Observed would then answer for bytes that never crossed the boundary.
+// The resume pair (#350) is the one deliberate exception, and it hands out
+// no bytes: Checkpoint copies the pass's hash state, and ResumeAt — only on
+// a body that delivered nothing — counts a checkpoint's prefix as delivered,
+// a prefix an earlier pass over the same origin hashed and that the exact
+// readback still checks.
 func TestBodyExposesNoWayAroundItsBoundary(t *testing.T) {
 	typ := reflect.TypeOf(&Body{})
 	var exported []string
@@ -438,7 +443,7 @@ func TestBodyExposesNoWayAroundItsBoundary(t *testing.T) {
 		exported = append(exported, typ.Method(i).Name)
 	}
 	sort.Strings(exported)
-	want := []string{"Close", "Observed", "Origin", "Read", "SourceError"}
+	want := []string{"Checkpoint", "Close", "Observed", "Origin", "Read", "ResumeAt", "SourceError"}
 	if strings.Join(exported, ",") != strings.Join(want, ",") {
 		t.Fatalf("*Body exports %v, want exactly %v (no cursor accessor, no transforming wrapper)", exported, want)
 	}

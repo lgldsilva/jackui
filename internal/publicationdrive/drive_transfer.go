@@ -111,9 +111,18 @@ func parseAckOffset(raw string, size int64) (int64, error) {
 	return end + 1, nil
 }
 
-// skipAcknowledged discards the prefix Drive already acknowledged.
+// skipAcknowledged discards the prefix Drive already acknowledged: a
+// resumable body first jumps to its latest checkpoint at or before it, and
+// only the bytes between that checkpoint and the offset are re-read.
 func skipAcknowledged(src *bodyReadTracker, offset int64) error {
 	if offset <= 0 {
+		return nil
+	}
+	jumped, _ := src.resumeTo(offset)
+	if failed := src.failure(); failed != nil {
+		return failed
+	}
+	if offset -= jumped; offset == 0 {
 		return nil
 	}
 	_, copyErr := io.CopyN(io.Discard, src, offset)

@@ -506,6 +506,9 @@ type V1PieceReader struct {
 	next     int64
 	sum      hash.Hash
 	err      error // terminal: every later non-empty Read returns it
+	// resumeSkip is, for a pass moved to a Checkpoint (ResumeAt), the
+	// checkpoint byte's position inside the first piece to load; zero otherwise.
+	resumeSkip int
 }
 
 // NewV1PieceReader starts a pass over file reading pieces from source. The
@@ -641,6 +644,7 @@ func (r *V1PieceReader) loadNext() error {
 		return r.fail(fmt.Errorf("%w: piece %d intersection [%d,%d) is outside the piece", ErrAdmission, index, start, end))
 	}
 	r.emit, r.emitPos, r.loaded = obuf[start:end], 0, true
+	r.skipResumed(start)
 	return nil
 }
 

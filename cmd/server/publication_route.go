@@ -89,13 +89,32 @@ func (b *countedBody) Read(p []byte) (int, error) {
 // through the sourceErrorer interface, which embedding would hide).
 func (b *countedBody) SourceError() error { return sourceError(b.ProvenBody) }
 
+// ResumeTo forwards a resume to the wrapped body (embedding would hide it)
+// and counts the bytes it skipped as read: they are already on the remote.
+func (b *countedBody) ResumeTo(ctx context.Context, offset int64) (int64, error) {
+	n, err := resumeBody(ctx, b.ProvenBody, offset)
+	b.n.Add(n)
+	return n, err
+}
+
 func (b *countedBody) Close() error {
 	err := b.ProvenBody.Close()
 	b.once.Do(b.done)
 	return err
 }
 
+var _ publicationintent.ResumableBody = (*countedBody)(nil)
+
 var errSwarmDisabled = errors.New("publication: direct (swarm) publication is disabled on this node")
+
+// resumeBody is the wrapped body's ResumeTo, or (0, nil) when it cannot
+// resume (publicationintent.ResumableBody).
+func resumeBody(ctx context.Context, body publicationintent.ProvenBody, offset int64) (int64, error) {
+	if r, ok := body.(publicationintent.ResumableBody); ok {
+		return r.ResumeTo(ctx, offset)
+	}
+	return 0, nil
+}
 
 // sourceError is the wrapped body's SourceError, or nil when it has none.
 func sourceError(body publicationintent.ProvenBody) error {

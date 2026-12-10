@@ -57,6 +57,8 @@ type publicationApp struct {
 	// seeds turns seeding from Drive on/off, re-checking the owner's grant.
 	seeds publicationintent.SeedRequests
 	sup   publicationworker.SupervisorConfig
+	// sweeper trashes the Drive file a cancelled intent left (#350); nil: off.
+	sweeper orphanSweeper
 
 	// restartWait is the pause before a stopped supervisor starts again.
 	restartWait time.Duration
@@ -91,7 +93,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		return nil, err
 	}
 	metainfo := publicationbridge.DirMetainfo{Dir: metaDir}
-	stagers, err := newPublicationStagers(p, st.intents, metainfo, cacheRoot, peerPort)
+	stagers, err := newPublicationStagers(p, st, metainfo, cacheRoot, peerPort)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +109,8 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		observed.swarm = stagers.swarm
 	}
 	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress,
-		seeds: publicationintent.SeedRequests{Store: intents, Authorizer: authorizer}}
+		seeds:   publicationintent.SeedRequests{Store: intents, Authorizer: authorizer},
+		sweeper: &publicationdrive.OrphanSweeper{DB: db, Provider: provider}}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
 		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher"},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
@@ -133,8 +136,8 @@ func (s publicationStagers) close() {
 	}
 }
 
-func newPublicationStagers(p config.PublicationConfig, origins publicationbridge.OriginResolver, metainfo publicationbridge.DirMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
-	base := publicationbridge.Config{NodeID: p.NodeID, Origins: origins, Metainfo: metainfo,
+func newPublicationStagers(p config.PublicationConfig, st publicationStores, metainfo publicationbridge.DirMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
+	base := publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: metainfo, Checkpoints: st.checkpoints,
 		CacheRoot: cacheRoot, Capacity: p.CacheBytes(), StallTimeout: publicationStall,
 		Memory: publicationpiecesstream.NewMemoryBudget(publicationMemory)}
 	local := base
@@ -190,6 +193,8 @@ type publicationStores struct {
 	authorizer *publicationdrive.SQLAuthorizer
 	registry   *publicationdrive.Registry
 	state      *publicationdrive.SQLStateStore
+	// checkpoints are the resume checkpoints of upload passes (#350).
+	checkpoints *publicationintent.ResumeCheckpointStore
 }
 
 // openPublicationStores opens the stores in a fixed order and stops at the
@@ -210,6 +215,9 @@ func openPublicationStores(db *sql.DB, key []byte) (publicationStores, error) {
 		return publicationStores{}, err
 	}
 	if st.state, err = publicationdrive.NewSQLStateStore(db, key); err != nil {
+		return publicationStores{}, err
+	}
+	if st.checkpoints, err = publicationintent.NewResumeCheckpointStore(db); err != nil {
 		return publicationStores{}, err
 	}
 	return st, nil
@@ -305,8 +313,21 @@ func (a *publicationApp) start() {
 	if wait <= 0 {
 		wait = publicationRestartWait
 	}
+	var wg sync.WaitGroup
+	if a.sweeper != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runOrphanSweep(ctx, a.sweeper, publicationSweepEvery)
+		}()
+	}
+	wg.Add(1)
 	go func() {
-		defer close(a.done)
+		wg.Wait()
+		close(a.done)
+	}()
+	go func() {
+		defer wg.Done()
 		for ctx.Err() == nil {
 			if err := publicationworker.Supervise(ctx, a.sup); err != nil && ctx.Err() == nil {
 				slog.Error("publication supervisor stopped; restarting", "err", err, "in", wait)
