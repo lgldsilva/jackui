@@ -3,6 +3,7 @@ package io.github.lgldsilva.jackui.tv.platform
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
 import io.github.lgldsilva.jackui.tv.core.discovery.DiscoveredService
 import io.github.lgldsilva.jackui.tv.core.discovery.JACKUI_SERVICE_TYPE
 import io.github.lgldsilva.jackui.tv.core.discovery.ServerDiscovery
@@ -78,8 +79,7 @@ class NsdServerDiscovery(
     private suspend fun resolve(info: NsdServiceInfo): DiscoveredService? =
         withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
             suspendCancellableCoroutine { cont ->
-                nsd.resolveService(
-                    info,
+                val listener =
                     object : NsdManager.ResolveListener {
                         override fun onResolveFailed(
                             serviceInfo: NsdServiceInfo,
@@ -93,8 +93,14 @@ class NsdServerDiscovery(
                             val svc = host?.let { DiscoveredService(resolved.serviceName, it, resolved.port, txt(resolved)) }
                             if (cont.isActive) cont.resume(svc)
                         }
-                    },
-                )
+                    }
+                nsd.resolveService(info, listener)
+                // API 34+ can abort a pending resolve on timeout/cancel; older
+                // platforms let it expire on its own (a following resolve may
+                // fail once with FAILURE_ALREADY_ACTIVE and is skipped).
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    cont.invokeOnCancellation { runCatching { nsd.stopServiceResolution(listener) } }
+                }
             }
         }
 

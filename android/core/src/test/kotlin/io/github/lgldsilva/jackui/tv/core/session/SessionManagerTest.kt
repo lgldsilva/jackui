@@ -97,7 +97,25 @@ class SessionManagerTest {
             mgr.restore()
             assertNull(mgr.accessToken())
             assertEquals(SessionState.Unpaired(server), mgr.state.value)
-            assertEquals(StoredCredentials(server.value), store.load())
+            // kept: a 401 may be a transient key-lookup failure; a new pairing overwrites it
+            assertEquals(StoredCredentials(server.value, "jkd_k", 7, "alice"), store.load())
+            assertNull(mgr.accessToken())
+            assertEquals(2, sessions.calls.size)
+        }
+
+    @Test
+    fun `restore with a failing credential store`() =
+        runTest {
+            val kv = MemoryKv()
+            val cipher = FakeCipher()
+            val broken = EncryptedCredentialStore(kv, cipher)
+            broken.save(StoredCredentials(server.value, "jkd_k", 7, "alice"))
+            cipher.failure = java.security.KeyStoreException("busy")
+            val m = SessionManager(probe, sessions, broken) { now }
+            m.restore()
+            assertIs<SessionState.StorageUnavailable>(m.state.value)
+            m.logout()
+            assertEquals(SessionState.NoServer, m.state.value)
         }
 
     @Test

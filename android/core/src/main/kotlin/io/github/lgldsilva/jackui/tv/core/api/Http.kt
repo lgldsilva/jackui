@@ -61,13 +61,12 @@ fun defaultApiClient(userAgent: String = "JackUI-TV"): OkHttpClient =
             )
         }.build()
 
-/** Executes [request] without blocking a thread, cancelling the call with the coroutine. */
-internal suspend fun OkHttpClient.awaitJson(request: Request): JsonResponse {
-    val response = awaitResponse(request)
-    return response.use { readJson(it) }
-}
-
-private suspend fun OkHttpClient.awaitResponse(request: Request): Response =
+/**
+ * Executes [request] without blocking the caller: the body is read and parsed
+ * on OkHttp's dispatcher thread (never on Android's Main thread), and the call
+ * is cancelled with the coroutine.
+ */
+internal suspend fun OkHttpClient.awaitJson(request: Request): JsonResponse =
     suspendCancellableCoroutine { cont ->
         val call = newCall(request)
         cont.invokeOnCancellation { call.cancel() }
@@ -84,7 +83,8 @@ private suspend fun OkHttpClient.awaitResponse(request: Request): Response =
                     call: Call,
                     response: Response,
                 ) {
-                    cont.resume(response) { _, value, _ -> value.close() }
+                    val result = runCatching { response.use(::readJson) }
+                    result.fold({ cont.resume(it) }, { cont.resumeWithException(it) })
                 }
             },
         )

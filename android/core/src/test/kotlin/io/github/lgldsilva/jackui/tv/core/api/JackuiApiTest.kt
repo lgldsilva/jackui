@@ -1,6 +1,8 @@
 package io.github.lgldsilva.jackui.tv.core.api
 
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -103,6 +105,36 @@ class JackuiApiTest {
         }
 
     @Test
+    fun `slow bodies are read off the caller thread`() =
+        runTest {
+            mock.enqueue(
+                MockResponse
+                    .Builder()
+                    .body("""{"status":"ok","version":"v9"}""")
+                    .bodyDelay(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .throttleBody(4, 10, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .build(),
+            )
+            assertEquals("v9", api.status(server).version)
+        }
+
+    @Test
+    fun `cancelling the coroutine cancels the call`() =
+        runTest {
+            mock.enqueue(
+                MockResponse
+                    .Builder()
+                    .body("{}")
+                    .headersDelay(5, java.util.concurrent.TimeUnit.SECONDS)
+                    .build(),
+            )
+            val job = launch(kotlinx.coroutines.Dispatchers.IO) { api.status(server) }
+            mock.takeRequest()
+            job.cancelAndJoin()
+            assertTrue(job.isCancelled)
+        }
+
+    @Test
     fun `oversized bodies are refused`() =
         runTest {
             respond(200, """{"status":"${"x".repeat(MAX_BODY_BYTES.toInt())}"}""")
@@ -138,6 +170,7 @@ class JackuiApiTest {
             assertEquals(server.value + "/link?code=ABCD-EFGH", offer.verificationUrl)
             assertEquals(600, offer.expiresInSeconds)
             assertEquals(5, offer.intervalSeconds)
+            assertTrue("dc-123" !in offer.toString())
             val req = mock.takeRequest()
             assertEquals("POST", req.method)
             assertEquals("/api/auth/device/start", req.url.encodedPath)
@@ -233,6 +266,7 @@ class JackuiApiTest {
             respond(200, PairingFixtures.SESSION)
             val opened = assertIs<SessionOutcome.Opened>(api.openSession(server, "jkd_k", null))
             assertNull(opened.session.user)
+            assertTrue("acc2.jwt" !in opened.session.toString() && "media2.jwt" !in opened.session.toString())
             val req = mock.takeRequest()
             assertEquals("Device jkd_k", req.headers["Authorization"])
             assertEquals("{}", req.body?.utf8())

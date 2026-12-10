@@ -17,16 +17,17 @@ class JackuiTvApplication :
 
     /**
      * Posters (slice 2) share the API connection pool. Unlike API calls,
-     * images may follow redirects (`/api/stream/art/:hash` 302s to TMDB);
-     * OkHttp drops `Authorization` on a cross-host redirect, and https→http
-     * downgrades are refused.
+     * images may follow redirects (`/api/stream/art/:hash` 302s to TMDB over
+     * https, also from a plain-http LAN server, hence followSslRedirects).
+     * OkHttp drops `Authorization` on any cross-host redirect, and image
+     * requests carry no other credential.
      */
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val images =
             okHttp
                 .newBuilder()
                 .followRedirects(true)
-                .followSslRedirects(false)
+                .followSslRedirects(true)
                 .build()
         return ImageLoader
             .Builder(context)

@@ -173,6 +173,25 @@ class PairingControllerTest {
         }
 
     @Test
+    fun `a failed device identity read surfaces as Failed and cancel stops it`() =
+        runTest {
+            val api = FakeApi()
+            val c = controller(api)
+            c.start(server, { error("no id") }) {}
+            runCurrent()
+            assertIs<IllegalStateException>(assertIs<PairingState.Failed>(c.state.value).error)
+
+            c.start(server, {
+                kotlinx.coroutines.delay(1_000)
+                device
+            }) {}
+            c.cancel()
+            advanceTimeBy(30_000)
+            assertEquals(PairingState.Idle, c.state.value)
+            assertEquals(0, api.pollTimes.size)
+        }
+
+    @Test
     fun `a failed save surfaces as Failed`() =
         runTest {
             val api = FakeApi()

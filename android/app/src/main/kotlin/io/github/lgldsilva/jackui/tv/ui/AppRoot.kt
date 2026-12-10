@@ -36,7 +36,7 @@ fun AppRoot(vm: SessionViewModel = hiltViewModel()) {
         }
 
         is SessionState.PinRequired -> {
-            PinScreen(s, onSubmit = vm::submitPin, onChangeServer = vm::forgetServer)
+            PinScreen(s, onSubmit = vm::submitPin, onRetry = vm::retry, onChangeServer = vm::forgetServer)
         }
 
         is SessionState.Authenticated -> {
@@ -46,6 +46,14 @@ fun AppRoot(vm: SessionViewModel = hiltViewModel()) {
         is SessionState.Unavailable -> {
             val focus = rememberInitialFocus(s)
             MessageScreen(stringResource(R.string.unavailable_title, s.server.value), errorText(s.error)) {
+                TextButton(stringResource(R.string.retry), vm::retry, Modifier.focusRequester(focus))
+                TextButton(stringResource(R.string.change_server), vm::forgetServer)
+            }
+        }
+
+        is SessionState.StorageUnavailable -> {
+            val focus = rememberInitialFocus(s)
+            MessageScreen(stringResource(R.string.error_local)) {
                 TextButton(stringResource(R.string.retry), vm::retry, Modifier.focusRequester(focus))
                 TextButton(stringResource(R.string.change_server), vm::forgetServer)
             }

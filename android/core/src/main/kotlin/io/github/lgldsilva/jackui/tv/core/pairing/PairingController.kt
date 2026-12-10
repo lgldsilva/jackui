@@ -67,6 +67,13 @@ class PairingController(
         server: ServerUrl,
         device: DeviceDescriptor,
         onApproved: suspend (PairedDevice) -> Unit,
+    ) = start(server, { device }, onApproved)
+
+    /** As above, reading the device identity inside the attempt (so [cancel] also stops that read). */
+    fun start(
+        server: ServerUrl,
+        device: suspend () -> DeviceDescriptor,
+        onApproved: suspend (PairedDevice) -> Unit,
     ) {
         job?.cancel()
         _state.value = PairingState.Starting
@@ -80,15 +87,18 @@ class PairingController(
         _state.value = PairingState.Idle
     }
 
+    @Suppress("TooGenericExceptionCaught") // a failed device-id read must surface on screen
     private suspend fun run(
         server: ServerUrl,
-        device: DeviceDescriptor,
+        device: suspend () -> DeviceDescriptor,
         onApproved: suspend (PairedDevice) -> Unit,
     ) {
         val offer =
             try {
-                api.startPairing(server, device)
-            } catch (e: ApiException) {
+                api.startPairing(server, device())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 _state.value = PairingState.Failed(e)
                 return
             }

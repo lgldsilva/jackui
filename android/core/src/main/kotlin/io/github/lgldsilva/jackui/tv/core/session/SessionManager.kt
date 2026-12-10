@@ -8,6 +8,7 @@ import io.github.lgldsilva.jackui.tv.core.api.ServerProbeApi
 import io.github.lgldsilva.jackui.tv.core.api.SessionOutcome
 import io.github.lgldsilva.jackui.tv.core.api.UserInfo
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +48,11 @@ sealed interface SessionState {
         val error: ApiException,
     ) : SessionState
 
+    /** The local credential store failed transiently (e.g. keystore busy); retry or start over. */
+    data class StorageUnavailable(
+        val error: Exception,
+    ) : SessionState
+
     /** The account behind the device key is pending/disabled. */
     data class AccountInactive(
         val server: ServerUrl,
@@ -76,9 +82,17 @@ class SessionManager(
     private var pin: String? = null
 
     /** Called once at start-up (and on "retry" from [SessionState.Unavailable]). */
+    @Suppress("TooGenericExceptionCaught") // DataStore/keystore failures come as many unrelated types
     suspend fun restore() =
         mutex.withLock {
-            val saved = store.load()
+            val saved =
+                try {
+                    store.load()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@withLock publish(SessionState.StorageUnavailable(e))
+                }
             val server = saved?.server?.let(ServerUrl::parseOrNull)
             if (saved == null || server == null) {
                 store.clear()
@@ -151,7 +165,11 @@ class SessionManager(
     /** Media token for `?token=` URLs (players), when signed in. */
     fun mediaToken(): String? = current?.mediaToken
 
-    /** Logout: forget the device key on this TV but keep the server. */
+    /**
+     * Logout: forget the device key on this TV but keep the server. The key
+     * stays valid server-side until revoked from the web UI (device tokens may
+     * not manage devices).
+     */
     suspend fun logout() =
         mutex.withLock {
             val server = serverOf(_state.value)
@@ -196,8 +214,11 @@ class SessionManager(
             }
 
             SessionOutcome.KeyRejected -> {
+                // The server answers 401 "invalid device key" for a revoked key but
+                // ALSO for a failed key lookup (DB restarting) — so the key is kept:
+                // a new pairing overwrites it, logout/change server deletes it, and
+                // the next start-up simply tries it again.
                 resetMemory()
-                store.save(StoredCredentials(server.value))
                 publish(SessionState.Unpaired(server))
             }
 
@@ -224,7 +245,7 @@ class SessionManager(
             is SessionState.Authenticated -> s.server
             is SessionState.Unavailable -> s.server
             is SessionState.AccountInactive -> s.server
-            SessionState.Loading, SessionState.NoServer -> null
+            SessionState.Loading, SessionState.NoServer, is SessionState.StorageUnavailable -> null
         }
 
     companion object {

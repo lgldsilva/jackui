@@ -22,7 +22,10 @@ data class PairingOffer(
     val verificationUrl: String,
     val expiresInSeconds: Int,
     val intervalSeconds: Int,
-)
+) {
+    override fun toString(): String =
+        "PairingOffer(deviceCode=***, userCode=$userCode, expiresInSeconds=$expiresInSeconds, intervalSeconds=$intervalSeconds)"
+}
 
 /** The signed-in user as the server reports it (subset). */
 data class UserInfo(
@@ -38,7 +41,9 @@ data class DeviceSession(
     val mediaToken: String,
     val mediaExpiresAtEpochMs: Long,
     val user: UserInfo?,
-)
+) {
+    override fun toString(): String = "DeviceSession(accessToken=***, mediaToken=***, expiresAtEpochMs=$expiresAtEpochMs, user=$user)"
+}
 
 /** The long-lived, revocable device key plus the first session (returned once). */
 data class PairedDevice(

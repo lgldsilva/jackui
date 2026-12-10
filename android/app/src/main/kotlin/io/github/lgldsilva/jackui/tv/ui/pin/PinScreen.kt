@@ -31,6 +31,7 @@ private const val MAX_PIN = 12
 fun PinScreen(
     state: SessionState.PinRequired,
     onSubmit: (String) -> Unit,
+    onRetry: () -> Unit,
     onChangeServer: () -> Unit,
 ) {
     var pin by remember(state) { mutableStateOf("") }
@@ -51,6 +52,8 @@ fun PinScreen(
         if (state.locked) ErrorLine(stringResource(R.string.pin_locked))
         Actions {
             TextButton(stringResource(R.string.pin_submit), submit, enabled = !state.locked)
+            // The lock is time-bound server-side; retry re-asks once it lifts.
+            if (state.locked) TextButton(stringResource(R.string.retry), onRetry)
             TextButton(stringResource(R.string.change_server), onChangeServer)
         }
     }

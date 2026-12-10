@@ -12,10 +12,10 @@ plugins {
 
 android {
     namespace = "io.github.lgldsilva.jackui.tv"
-    // Current AndroidX (activity 1.13, lifecycle 2.11, hilt 1.4, Compose BOM
-    // 2026.12) requires compiling against API 37 (SDK package android-37.0).
+    // Current AndroidX (activity 1.13, lifecycle 2.11, hilt 1.4, Compose 1.13)
+    // and Coil 3.7 require API 37.1+; built against SDK package android-37.2.
     compileSdk {
-        version = release(37) { minorApiLevel = 0 }
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {

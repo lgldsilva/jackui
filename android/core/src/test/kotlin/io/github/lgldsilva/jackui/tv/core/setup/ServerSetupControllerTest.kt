@@ -70,6 +70,17 @@ class ServerSetupControllerTest {
         }
 
     @Test
+    fun `a failed save is reported, not thrown`() =
+        runTest {
+            val c = ServerSetupController(probe, discovery, backgroundScope)
+            c.onInputChange("10.0.0.9:1")
+            c.connectInput { error("disk full") }
+            runCurrent()
+            assertIs<IllegalStateException>(assertIs<SetupError.Local>(c.state.value.error).error)
+            assertFalse(c.state.value.connecting)
+        }
+
+    @Test
     fun `discovery lists servers and stops after connecting`() =
         runTest {
             val c = ServerSetupController(probe, discovery, backgroundScope)

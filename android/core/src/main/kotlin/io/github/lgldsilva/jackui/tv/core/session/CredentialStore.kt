@@ -1,5 +1,10 @@
 package io.github.lgldsilva.jackui.tv.core.session
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.security.GeneralSecurityException
+import java.security.KeyStoreException
 import java.util.Base64
 import java.util.UUID
 
@@ -15,7 +20,12 @@ interface KeyValueStore {
 interface SecretCipher {
     fun encrypt(plain: ByteArray): ByteArray
 
-    /** Throws when the ciphertext is corrupt or the key is gone (restored backup, wiped keystore). */
+    /**
+     * Throws a [java.security.GeneralSecurityException] (e.g. `AEADBadTagException`,
+     * `InvalidKeyException`) or [IllegalArgumentException] when the ciphertext is
+     * corrupt or the key is gone for good (restored backup, wiped keystore).
+     * Any other exception is treated as transient and propagates.
+     */
     fun decrypt(sealed: ByteArray): ByteArray
 }
 
@@ -52,11 +62,13 @@ class EncryptedCredentialStore(
     private val kv: KeyValueStore,
     private val cipher: SecretCipher,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : CredentialStore {
     override suspend fun load(): StoredCredentials? {
         val server = kv.get(K_SERVER) ?: return null
-        val key = kv.get(K_KEY)?.let(::unseal)
-        if (key == null && kv.get(K_KEY) != null) kv.putAll(mapOf(K_KEY to null, K_KEY_ID to null, K_USER to null))
+        val sealed = kv.get(K_KEY)
+        val key = sealed?.let { unseal(it) }
+        if (key == null && sealed != null) kv.putAll(mapOf(K_KEY to null, K_KEY_ID to null, K_USER to null))
         return StoredCredentials(
             server = server,
             deviceKey = key,
@@ -69,7 +81,7 @@ class EncryptedCredentialStore(
         kv.putAll(
             mapOf(
                 K_SERVER to credentials.server,
-                K_KEY to credentials.deviceKey?.let(::seal),
+                K_KEY to credentials.deviceKey?.let { seal(it) },
                 K_KEY_ID to credentials.deviceKeyId?.toString(),
                 K_USER to credentials.username,
             ),
@@ -87,14 +99,23 @@ class EncryptedCredentialStore(
         return id
     }
 
-    private fun seal(plain: String): String = Base64.getEncoder().encodeToString(cipher.encrypt(plain.toByteArray(Charsets.UTF_8)))
+    private suspend fun seal(plain: String): String =
+        withContext(cryptoDispatcher) {
+            Base64.getEncoder().encodeToString(cipher.encrypt(plain.toByteArray(Charsets.UTF_8)))
+        }
 
-    @Suppress("TooGenericExceptionCaught") // keystore/cipher failures come as many unrelated types
-    private fun unseal(stored: String): String? =
-        try {
-            String(cipher.decrypt(Base64.getDecoder().decode(stored)), Charsets.UTF_8)
-        } catch (e: Exception) {
-            null
+    /** null = the key is gone for good (drop it, pair again); transient keystore failures propagate. */
+    private suspend fun unseal(stored: String): String? =
+        withContext(cryptoDispatcher) {
+            try {
+                String(cipher.decrypt(Base64.getDecoder().decode(stored)), Charsets.UTF_8)
+            } catch (e: KeyStoreException) {
+                throw e // keystore not ready/unavailable right now: transient, keep the key
+            } catch (e: GeneralSecurityException) {
+                null
+            } catch (e: IllegalArgumentException) {
+                null
+            }
         }
 
     companion object {

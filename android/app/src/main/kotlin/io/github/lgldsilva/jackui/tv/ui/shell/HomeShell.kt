@@ -57,39 +57,9 @@ fun HomeShell(
     onChangeServer: () -> Unit,
 ) {
     var dest by rememberSaveable { mutableStateOf(Destination.HOME) }
-    var lastBack by remember { mutableLongStateOf(0L) }
-    var exitHint by remember { mutableStateOf(false) }
-    val activity = LocalActivity.current
-    BackHandler {
-        if (dest != Destination.HOME) {
-            dest = Destination.HOME
-            return@BackHandler
-        }
-        val now = SystemClock.uptimeMillis()
-        if (now - lastBack < EXIT_WINDOW_MS) activity?.finish() else exitHint = true
-        lastBack = now
-    }
-    LaunchedEffect(exitHint) {
-        if (exitHint) {
-            delay(EXIT_WINDOW_MS)
-            exitHint = false
-        }
-    }
-    val focus = rememberInitialFocus()
+    val exitHint = doubleBackToExit(atRoot = dest == Destination.HOME) { dest = Destination.HOME }
     Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(
-            Modifier
-                .width(220.dp)
-                .fillMaxHeight()
-                .padding(24.dp)
-                .focusGroup(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Destination.entries.forEach { d ->
-                val mod = if (d == Destination.HOME) Modifier.focusRequester(focus) else Modifier
-                TextButton(stringResource(d.label), { dest = d }, mod)
-            }
-        }
+        Rail { dest = it }
         Box(Modifier.fillMaxSize().padding(32.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Title(stringResource(dest.label))
@@ -100,6 +70,51 @@ fun HomeShell(
                 }
                 if (exitHint) Body(stringResource(R.string.exit_hint), MaterialTheme.colorScheme.primary)
             }
+        }
+    }
+}
+
+/** Back away from the root → [toRoot]; at the root, Back twice within the window finishes the activity. Returns "show the hint". */
+@Composable
+private fun doubleBackToExit(
+    atRoot: Boolean,
+    toRoot: () -> Unit,
+): Boolean {
+    var lastBack by remember { mutableLongStateOf(0L) }
+    var hint by remember { mutableStateOf(false) }
+    val activity = LocalActivity.current
+    BackHandler {
+        if (!atRoot) {
+            toRoot()
+            return@BackHandler
+        }
+        val now = SystemClock.uptimeMillis()
+        if (now - lastBack < EXIT_WINDOW_MS) activity?.finish() else hint = true
+        lastBack = now
+    }
+    LaunchedEffect(hint) {
+        if (hint) {
+            delay(EXIT_WINDOW_MS)
+            hint = false
+        }
+    }
+    return hint
+}
+
+@Composable
+private fun Rail(onSelect: (Destination) -> Unit) {
+    val focus = rememberInitialFocus()
+    Column(
+        Modifier
+            .width(220.dp)
+            .fillMaxHeight()
+            .padding(24.dp)
+            .focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Destination.entries.forEach { d ->
+            val mod = if (d == Destination.HOME) Modifier.focusRequester(focus) else Modifier
+            TextButton(stringResource(d.label), { onSelect(d) }, mod)
         }
     }
 }

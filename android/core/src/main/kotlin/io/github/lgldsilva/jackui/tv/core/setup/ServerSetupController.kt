@@ -9,6 +9,7 @@ import io.github.lgldsilva.jackui.tv.core.discovery.servers
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrlError
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrlResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,11 @@ sealed interface SetupError {
 
     data class Unreachable(
         val error: ApiException,
+    ) : SetupError
+
+    /** Saving the chosen server failed on this device. */
+    data class Local(
+        val error: Exception,
     ) : SetupError
 }
 
@@ -97,16 +103,30 @@ class ServerSetupController(
         _state.update { it.copy(connecting = true, error = null, input = url.value) }
         connectJob =
             scope.launch {
-                val result =
-                    try {
-                        ConnectedServer(url, probe.status(url), probe.authEnabled(url))
-                    } catch (e: ApiException) {
-                        _state.update { it.copy(connecting = false, error = SetupError.Unreachable(e)) }
-                        return@launch
-                    }
-                stopDiscovery()
-                onConnected(result)
-                _state.update { it.copy(connecting = false) }
+                val error = attempt(url, onConnected)
+                _state.update { it.copy(connecting = false, error = error) }
             }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // a failed save must surface on screen, not crash the scope
+    private suspend fun attempt(
+        url: ServerUrl,
+        onConnected: suspend (ConnectedServer) -> Unit,
+    ): SetupError? {
+        val result =
+            try {
+                ConnectedServer(url, probe.status(url), probe.authEnabled(url))
+            } catch (e: ApiException) {
+                return SetupError.Unreachable(e)
+            }
+        return try {
+            onConnected(result)
+            stopDiscovery()
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            SetupError.Local(e)
+        }
     }
 }

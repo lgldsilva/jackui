@@ -2,7 +2,6 @@ package io.github.lgldsilva.jackui.tv.ui.pairing
 
 import android.content.Context
 import android.os.SystemClock
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -15,9 +14,7 @@ import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
 import io.github.lgldsilva.jackui.tv.core.session.CredentialStore
 import io.github.lgldsilva.jackui.tv.core.session.SessionManager
 import io.github.lgldsilva.jackui.tv.platform.DeviceNames
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
@@ -32,21 +29,16 @@ class PairingViewModel
         private val controller = PairingController(api, viewModelScope) { SystemClock.elapsedRealtime() }
         val state: StateFlow<PairingState> = controller.state
 
-        /** Requests a code for [server] and polls until approved, denied or expired. */
-        @Suppress("TooGenericExceptionCaught") // the device id read must not crash the screen
+        /**
+         * Requests a code for [server] and polls until approved, denied or expired.
+         * The device identity is read inside the attempt, so [cancel] stops it too
+         * and a failed read shows up as [PairingState.Failed].
+         */
         fun start(server: ServerUrl) {
-            viewModelScope.launch {
-                val device =
-                    try {
-                        DeviceDescriptor(store.deviceId(), DeviceNames.name(context), DeviceNames.model())
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w("JackuiPairing", "device id unavailable: ${e.javaClass.simpleName}")
-                        return@launch
-                    }
-                controller.start(server, device) { paired -> session.completePairing(server, paired) }
-            }
+            controller.start(
+                server,
+                { DeviceDescriptor(store.deviceId(), DeviceNames.name(context), DeviceNames.model()) },
+            ) { paired -> session.completePairing(server, paired) }
         }
 
         fun cancel() = controller.cancel()

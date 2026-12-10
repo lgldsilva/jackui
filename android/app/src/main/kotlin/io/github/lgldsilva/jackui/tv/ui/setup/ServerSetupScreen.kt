@@ -62,6 +62,7 @@ fun ServerSetupScreen(vm: ServerSetupViewModel = hiltViewModel()) {
         when (val e = state.error) {
             is SetupError.InvalidUrl -> ErrorLine(stringResource(e.reason.messageRes()))
             is SetupError.Unreachable -> ErrorLine(errorText(e.error))
+            is SetupError.Local -> ErrorLine(errorText(e.error))
             null -> Unit
         }
         Body(stringResource(R.string.setup_discovered), MaterialTheme.colorScheme.primary)

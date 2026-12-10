@@ -11,7 +11,7 @@ class EncryptedCredentialStoreTest {
     private val kv = MemoryKv()
     private val cipher = FakeCipher()
     private var ids = 0
-    private val store = EncryptedCredentialStore(kv, cipher) { "id-${++ids}" }
+    private val store = EncryptedCredentialStore(kv, cipher, newId = { "id-${++ids}" })
 
     @Test
     fun `round trip seals the device key`() =
@@ -36,12 +36,24 @@ class EncryptedCredentialStoreTest {
     fun `an undecryptable key is dropped so the TV pairs again`() =
         runTest {
             store.save(StoredCredentials("https://a.com", "jkd_secret", 7, "alice"))
-            cipher.broken = true
+            cipher.failure = javax.crypto.AEADBadTagException("tag mismatch")
             assertEquals(StoredCredentials("https://a.com"), store.load())
             assertNull(kv.map[EncryptedCredentialStore.K_KEY])
             kv.map[EncryptedCredentialStore.K_KEY] = "%%%not-base64"
-            cipher.broken = false
+            cipher.failure = null
             assertEquals(StoredCredentials("https://a.com"), store.load())
+        }
+
+    @Test
+    fun `a transient keystore failure keeps the key and propagates`() =
+        runTest {
+            store.save(StoredCredentials("https://a.com", "jkd_secret", 7, "alice"))
+            cipher.failure = java.security.KeyStoreException("busy")
+            kotlin.test.assertFailsWith<java.security.KeyStoreException> { store.load() }
+            cipher.failure = java.security.ProviderException("hal")
+            kotlin.test.assertFailsWith<java.security.ProviderException> { store.load() }
+            cipher.failure = null
+            assertEquals("jkd_secret", store.load()?.deviceKey)
         }
 
     @Test

@@ -19,14 +19,14 @@ class MemoryKv : KeyValueStore {
     }
 }
 
-/** XOR "cipher" with a switch to simulate a wiped keystore. */
+/** XOR "cipher"; [failure] simulates a wiped (permanent) or busy (transient) keystore. */
 class FakeCipher : SecretCipher {
-    var broken = false
+    var failure: Exception? = null
 
     override fun encrypt(plain: ByteArray): ByteArray = plain.map { (it.toInt() xor 0x5A).toByte() }.toByteArray()
 
     override fun decrypt(sealed: ByteArray): ByteArray {
-        check(!broken) { "key permanently invalidated" }
+        failure?.let { throw it }
         return encrypt(sealed)
     }
 }
