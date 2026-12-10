@@ -18,6 +18,9 @@ class ErrorKindTest {
         assertEquals(ErrorKind.NOT_FOUND, errorKind(ApiException.Http(404, null, null)))
         assertEquals(ErrorKind.SERVER, errorKind(ApiException.Http(500, null, null)))
         assertEquals(ErrorKind.PROTOCOL, errorKind(ApiException.Protocol("x")))
+        assertEquals(ErrorKind.UNAUTHORIZED, errorKind(ApiException.Http(401, null, null)))
+        assertEquals(ErrorKind.UNAUTHORIZED, errorKind(ApiException.Http(403, null, null)))
+        assertEquals(ErrorKind.UNAUTHORIZED, errorKind(ApiException.Unauthorized()))
         assertEquals(ErrorKind.LOCAL, errorKind(IllegalStateException("disk")))
     }
 }

@@ -11,6 +11,7 @@ enum class ErrorKind {
     NOT_FOUND,
     SERVER,
     PROTOCOL,
+    UNAUTHORIZED,
     LOCAL,
 }
 
@@ -23,6 +24,7 @@ fun errorKind(error: Throwable): ErrorKind =
         is ApiException.Redirect -> ErrorKind.REDIRECT
         is ApiException.Http -> httpKind(error.status)
         is ApiException.Protocol -> ErrorKind.PROTOCOL
+        is ApiException.Unauthorized -> ErrorKind.UNAUTHORIZED
         else -> ErrorKind.LOCAL
     }
 
@@ -30,5 +32,6 @@ private fun httpKind(status: Int): ErrorKind =
     when (status) {
         429 -> ErrorKind.RATE_LIMITED
         404 -> ErrorKind.NOT_FOUND
+        401, 403 -> ErrorKind.UNAUTHORIZED
         else -> ErrorKind.SERVER
     }

@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
@@ -28,11 +29,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import io.github.lgldsilva.jackui.tv.R
+import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
+import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
 import io.github.lgldsilva.jackui.tv.core.session.SessionState
 import io.github.lgldsilva.jackui.tv.ui.common.Body
 import io.github.lgldsilva.jackui.tv.ui.common.TextButton
 import io.github.lgldsilva.jackui.tv.ui.common.Title
 import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
+import io.github.lgldsilva.jackui.tv.ui.details.DetailsScreen
+import io.github.lgldsilva.jackui.tv.ui.home.HomeScreen
+import io.github.lgldsilva.jackui.tv.ui.player.PlayerPlaceholder
+import io.github.lgldsilva.jackui.tv.ui.search.SearchScreen
 import kotlinx.coroutines.delay
 
 private enum class Destination(
@@ -45,10 +52,22 @@ private enum class Destination(
 
 private const val EXIT_WINDOW_MS = 2_000L
 
+/** Full-screen pages stacked above the tabs (Back pops them). */
+private sealed interface Page {
+    data class Details(
+        val target: DetailsTarget,
+    ) : Page
+
+    data class Player(
+        val request: PlayRequest,
+    ) : Page
+}
+
 /**
- * Signed-in shell: a D-pad side rail (its own focus group) + content. Back
- * returns to Home; on Home, a second Back within 2 s exits. Home/Search are
- * placeholders until slice 2.
+ * Signed-in shell: a D-pad side rail (its own focus group) + content, and a
+ * stack of full-screen pages (Details → Player) above it. Back pops a page,
+ * then returns to Home; on Home, a second Back within 2 s exits. Each tab
+ * keeps its scroll/focus state while another tab or a page is shown.
  */
 @Composable
 fun HomeShell(
@@ -57,18 +76,54 @@ fun HomeShell(
     onChangeServer: () -> Unit,
 ) {
     var dest by rememberSaveable { mutableStateOf(Destination.HOME) }
-    val exitHint = doubleBackToExit(atRoot = dest == Destination.HOME) { dest = Destination.HOME }
-    Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Rail { dest = it }
-        Box(Modifier.fillMaxSize().padding(32.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Title(stringResource(dest.label))
-                when (dest) {
-                    Destination.HOME -> Body(stringResource(R.string.placeholder_home))
-                    Destination.SEARCH -> Body(stringResource(R.string.placeholder_search))
-                    Destination.SETTINGS -> SettingsPane(state, onLogout, onChangeServer)
+    var pages by remember { mutableStateOf(emptyList<Page>()) }
+    var searchSeed by remember { mutableStateOf<String?>(null) }
+    val tabs = rememberSaveableStateHolder()
+    val pop = { pages = pages.dropLast(1) }
+    val exitHint =
+        doubleBackToExit(atRoot = dest == Destination.HOME && pages.isEmpty()) {
+            if (pages.isNotEmpty()) pop() else dest = Destination.HOME
+        }
+    val open: (DetailsTarget) -> Unit = { pages = pages + Page.Details(it) }
+    val background = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+    when (val top = pages.lastOrNull()) {
+        is Page.Details -> {
+            Box(background.padding(horizontal = 58.dp, vertical = 32.dp)) {
+                DetailsScreen(top.target, onPlay = { pages = pages + Page.Player(it) }, onBack = pop)
+            }
+        }
+
+        is Page.Player -> {
+            Box(background.padding(horizontal = 58.dp, vertical = 32.dp)) { PlayerPlaceholder(top.request, onBack = pop) }
+        }
+
+        null -> {
+            Row(background) {
+                Rail { dest = it }
+                Box(Modifier.fillMaxSize().padding(32.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Title(stringResource(dest.label))
+                        if (exitHint) Body(stringResource(R.string.exit_hint), MaterialTheme.colorScheme.primary)
+                        tabs.SaveableStateProvider(dest.name) {
+                            when (dest) {
+                                Destination.HOME -> {
+                                    HomeScreen(state.server, onOpen = open, onSearch = {
+                                        searchSeed = it
+                                        dest = Destination.SEARCH
+                                    })
+                                }
+
+                                Destination.SEARCH -> {
+                                    SearchScreen(searchSeed, onSeedConsumed = { searchSeed = null }, onOpen = open)
+                                }
+
+                                Destination.SETTINGS -> {
+                                    SettingsPane(state, onLogout, onChangeServer)
+                                }
+                            }
+                        }
+                    }
                 }
-                if (exitHint) Body(stringResource(R.string.exit_hint), MaterialTheme.colorScheme.primary)
             }
         }
     }
