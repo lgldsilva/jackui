@@ -244,7 +244,7 @@ describe('submitItemsToDrive', () => {
       item({ id: '2', name: 'B', files: [f(0)], selectedFiles: new Set([0]) }),
     ]
 
-    const out = await submitItemsToDrive(submit, items, dest, true)
+    const out = await submitItemsToDrive(submit, items, dest, { seed: true, node: 'arm' })
 
     expect(out).toEqual({ created: 2, failed: 1, total: 3, firstName: 'B', reason: 'boom' })
     expect(submit).toHaveBeenNthCalledWith(1, expect.objectContaining({
@@ -252,6 +252,7 @@ describe('submitItemsToDrive', () => {
       result: expect.objectContaining({ magnetUri: `magnet:?xt=urn:btih:${hash}`, infoHash: hash }),
       dest,
       seed: true,
+      node: 'arm',
     }))
     expect(submit).toHaveBeenNthCalledWith(2, expect.objectContaining({
       result: expect.objectContaining({ magnetUri: `magnet:?xt=urn:btih:${HASH}` }),

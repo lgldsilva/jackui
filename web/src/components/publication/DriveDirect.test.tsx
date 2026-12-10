@@ -3,6 +3,8 @@ import { render, renderHook, screen, cleanup, waitFor, act } from '@testing-libr
 import userEvent from '@testing-library/user-event'
 import { AxiosError, AxiosHeaders } from 'axios'
 import i18n from '../../lib/i18n'
+import pt from '../../locales/pt.json'
+import en from '../../locales/en.json'
 import type { SearchResult, StreamFile } from '../../api/client'
 import * as pubApi from '../../api/publication'
 import DownloadDestinationPicker from '../DownloadDestinationPicker'
@@ -11,6 +13,7 @@ import { useDriveDirectSubmit } from './useDriveDirectSubmit'
 
 vi.mock('../../api/publication', () => ({
   listPublicationDestinations: vi.fn(),
+  listPublicationNodes: vi.fn(),
   publishDirect: vi.fn(),
   cancelPublication: vi.fn(),
 }))
@@ -36,6 +39,7 @@ function axiosErr(status: number, error?: string) {
 
 beforeEach(() => {
   vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([dest])
+  vi.mocked(pubApi.listPublicationNodes).mockReset().mockResolvedValue(null)
   vi.mocked(pubApi.publishDirect).mockReset()
   vi.mocked(pubApi.cancelPublication).mockReset()
 })
@@ -48,7 +52,7 @@ describe('DownloadDestinationPicker with Drive', () => {
     const option = await screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) })
     expect(screen.getByRole('group', { name: i18n.t('downloads.dest.homelabGroup') })).toBeInTheDocument()
     await userEvent.setup().selectOptions(screen.getByRole('combobox'), option)
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ destBase: '', destSubdir: '', drive: dest, seed: false }))
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ destBase: '', destSubdir: '', drive: dest, seed: false, node: '' }))
   })
 
   it('offers the seed checkbox only for a seedable Drive destination', async () => {
@@ -63,7 +67,53 @@ describe('DownloadDestinationPicker with Drive', () => {
     const box = screen.getByRole('checkbox', { name: seedLabel })
     expect(box).not.toBeChecked()
     await user.click(box)
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ destBase: '', destSubdir: '', drive: dest, seed: true }))
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ destBase: '', destSubdir: '', drive: dest, seed: true, node: '' }))
+  })
+
+  it('offers the execution node choice for a Drive destination and emits the picked node', async () => {
+    vi.mocked(pubApi.listPublicationNodes).mockResolvedValue([
+      { id: 'homelab', online: true, lastSeen: '2026-12-10T00:00:00Z', self: true },
+      { id: 'arm', online: true, lastSeen: '2026-12-10T00:00:00Z', self: false },
+      { id: 'old', online: false, lastSeen: '2026-11-01T00:00:00Z', self: false },
+    ])
+    const onChange = vi.fn()
+    render(<DownloadDestinationPicker onChange={onChange} />)
+    const user = userEvent.setup()
+    const nodeLabel = i18n.t('downloads.dest.nodeLabel')
+    await screen.findByRole('option', { name: 'Media' })
+    expect(screen.queryByRole('combobox', { name: nodeLabel })).toBeNull()
+    expect(pubApi.listPublicationNodes).not.toHaveBeenCalled()
+    await user.selectOptions(screen.getByRole('combobox', { name: i18n.t('downloads.dest.label') }),
+      await screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) }))
+    const nodeSelect = await screen.findByRole('combobox', { name: nodeLabel })
+    const names = Array.from((nodeSelect as HTMLSelectElement).options).map(o => o.text)
+    expect(names).toEqual([
+      i18n.t('downloads.dest.nodeAuto'),
+      i18n.t('downloads.dest.nodeOnline', { node: 'arm' }),
+      i18n.t('downloads.dest.nodeSelfOnline', { node: 'homelab' }),
+      i18n.t('downloads.dest.nodeOffline', { node: 'old' }),
+    ])
+    await user.selectOptions(nodeSelect, 'arm')
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ destBase: '', destSubdir: '', drive: dest, seed: false, node: 'arm' }))
+    // Back to a homelab folder: no node choice, and the pick is not sent.
+    await user.selectOptions(screen.getByRole('combobox', { name: i18n.t('downloads.dest.label') }), 'Media')
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ destBase: '/mnt/media', drive: null, node: '' })))
+    expect(screen.queryByRole('combobox', { name: nodeLabel })).toBeNull()
+  })
+
+  it('offers no node choice when the server lists none', async () => {
+    vi.mocked(pubApi.listPublicationNodes).mockRejectedValue(new Error('boom'))
+    render(<DownloadDestinationPicker onChange={vi.fn()} />)
+    await userEvent.setup().selectOptions(screen.getByRole('combobox'),
+      await screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) }))
+    await waitFor(() => expect(pubApi.listPublicationNodes).toHaveBeenCalled())
+    expect(screen.queryByRole('combobox', { name: i18n.t('downloads.dest.nodeLabel') })).toBeNull()
+  })
+
+  it('labels the Drive destination as a direct upload, apart from homelab mounts', () => {
+    expect(pt.downloads.dest.driveOption).toBe('Google Drive · {{name}} (envio direto)')
+    expect(en.downloads.dest.driveOption).toBe('Google Drive · {{name}} (direct upload)')
+    expect(pt.downloads.dest.homelabGroup).not.toMatch(/Drive/)
   })
 
   it('offers no Drive group when the feature is off', async () => {
@@ -96,6 +146,16 @@ describe('useDriveDirectSubmit', () => {
     expect(out.created).toBe(2)
     expect(pubApi.publishDirect).toHaveBeenCalledTimes(2)
     for (const [req] of vi.mocked(pubApi.publishDirect).mock.calls) expect(req).toMatchObject({ seed: true })
+  })
+
+  it('sends the picked node with every publication and leaves automatic out', async () => {
+    vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
+    const { result: hook } = renderHook(() => useDriveDirectSubmit())
+    await hook.current({ result, files, selected: new Set([0, 1]), dest, node: 'arm' })
+    expect(vi.mocked(pubApi.publishDirect).mock.calls.map(([req]) => req.targetNodeId)).toEqual(['arm', 'arm'])
+    vi.mocked(pubApi.publishDirect).mockClear()
+    await hook.current({ result, files, selected: new Set([0]), dest })
+    expect(vi.mocked(pubApi.publishDirect).mock.calls[0][0]).not.toHaveProperty('targetNodeId')
   })
 
   it('refuses more than the cap without calling the server', async () => {

@@ -512,9 +512,16 @@
       "root": "(root)",
       "homelabGroup": "Homelab disk",
       "driveGroup": "Google Drive",
-      "driveOption": "Google Drive · {{name}}",
-      "driveHint": "The server downloads the selected files from the swarm and uploads them straight to Google Drive ({{account}}), without keeping a local copy. One upload per file.",
-      "driveSeed": "Keep seeding from Drive"
+      "driveOption": "Google Drive · {{name}} (direct upload)",
+      "driveHint": "Direct upload: the server downloads the selected files from the swarm and sends them through the Google Drive API ({{account}}), without keeping a local copy or going through an rclone mount on the Homelab disk. One upload per file.",
+      "driveSeed": "Keep seeding from Drive",
+      "nodeLabel": "Execution node",
+      "nodeAuto": "Automatic (this server's node)",
+      "nodeOnline": "{{node}} (online)",
+      "nodeOffline": "{{node}} (offline — uploads when back)",
+      "nodeSelfOnline": "{{node}} (this server, online)",
+      "nodeSelfOffline": "{{node}} (this server, offline)",
+      "nodeHint": "Which node downloads from the swarm and uploads to Drive. Another node fetches the metadata itself and never gets private torrents."
     },
     "whole_torrent_queued": "Whole torrent queued — {{count}} files, {{size}}",
     "whole_torrent_badge": "Whole torrent",
@@ -2129,7 +2136,9 @@
       "driveTag": "Google Drive",
       "driveSeedTag": "Google Drive seed",
       "more_one": "+{{count}} more Drive publication",
-      "more_other": "+{{count}} more Drive publications"
+      "more_other": "+{{count}} more Drive publications",
+      "node": "Node: {{node}}",
+      "nodePicked": "Node: {{node}} (picked)"
     },
     "seed": {
       "seeding": "Seeding from Drive",

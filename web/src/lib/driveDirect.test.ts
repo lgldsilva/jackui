@@ -36,10 +36,17 @@ describe('buildDirectRequests', () => {
   })
   it('asks to keep seeding from Drive only when seed is on', () => {
     const src = { magnet: 'm', infoHash: 'AB' }
-    expect(buildDirectRequests(src, [1], dest, true)).toEqual([
+    expect(buildDirectRequests(src, [1], dest, { seed: true })).toEqual([
       { magnet: 'm', infoHash: 'ab', fileIndex: 1, accountId: 'me@example.com', logicalId: 'library', seed: true },
     ])
-    expect(buildDirectRequests(src, [1], dest, false)[0]).not.toHaveProperty('seed')
+    expect(buildDirectRequests(src, [1], dest, { seed: false })[0]).not.toHaveProperty('seed')
+  })
+  it('sends the picked node and leaves automatic out', () => {
+    const src = { magnet: 'm', infoHash: 'AB' }
+    expect(buildDirectRequests(src, [2], dest, { node: 'arm' })[0]).toEqual(
+      { magnet: 'm', infoHash: 'ab', fileIndex: 2, accountId: 'me@example.com', logicalId: 'library', targetNodeId: 'arm' })
+    expect(buildDirectRequests(src, [2], dest, { node: '' })[0]).not.toHaveProperty('targetNodeId')
+    expect(buildDirectRequests(src, [2], dest)[0]).not.toHaveProperty('targetNodeId')
   })
 })
 

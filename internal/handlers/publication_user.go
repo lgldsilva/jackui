@@ -37,6 +37,11 @@ type PublicationUserDeps struct {
 	// Archive archives/unarchives a publication (nil: the routes are not
 	// mounted).
 	Archive PublicationArchive
+	// Nodes lists the nodes a direct publication may be sent to (nil: the
+	// nodes route is not mounted and the UI offers no node choice).
+	Nodes PublicationNodes
+	// NodeID is this node: the one "automatic" runs a direct publication on.
+	NodeID string
 	// UserOf returns the authenticated caller (auth.UserIDFromCtx).
 	UserOf func(*gin.Context) (int64, bool)
 }
@@ -51,9 +56,10 @@ type PublicationProgress interface {
 // 401:
 //
 //	GET  /publication/destinations   destinations the caller may publish to
+//	GET  /publication/nodes          nodes a direct publication may run on
 //	GET  /publication/intents        the caller's publications, newest first
 //	POST   /publication/intents        {downloadId, accountId, logicalId}
-//	POST   /publication/direct         {magnet, infoHash, fileIndex, accountId, logicalId}
+//	POST   /publication/direct         {magnet, infoHash, fileIndex, accountId, logicalId, targetNodeId?}
 //	DELETE /publication/intents/:id    cancel while staged or publishing
 //	POST   /publication/intents/:id/seed   keep seeding from Drive (direct only)
 //	DELETE /publication/intents/:id/seed   stop seeding from Drive
@@ -100,6 +106,9 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		c.JSON(http.StatusCreated, view(in))
 	})
 	p.POST("/direct", func(c *gin.Context) { publishDirect(c, deps, view) })
+	if deps.Nodes != nil {
+		registerPublicationNodes(p, deps.Nodes, deps.NodeID)
+	}
 	if deps.Seeds != nil {
 		registerPublicationSeed(p, deps.Seeds, view)
 	}
@@ -130,13 +139,16 @@ func publishDirect(c *gin.Context, deps PublicationUserDeps, view func(publicati
 		LogicalID string `json:"logicalId"`
 		// Seed asks to keep seeding from Drive once published (optional).
 		Seed bool `json:"seed"`
+		// TargetNodeID picks the node that runs it ("" = automatic).
+		TargetNodeID string `json:"targetNodeId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid publication request")
 		return
 	}
 	in, err := deps.Publisher.PublishDirect(c.Request.Context(), c.GetInt64(publicationUserKey), publicationrequest.DirectRequest{
-		Magnet: req.Magnet, InfoHash: req.InfoHash, FileIndex: req.FileIndex, Account: req.AccountID, Logical: req.LogicalID})
+		Magnet: req.Magnet, InfoHash: req.InfoHash, FileIndex: req.FileIndex, Account: req.AccountID, Logical: req.LogicalID,
+		TargetNode: req.TargetNodeID})
 	if err != nil {
 		respondPublication(c, err)
 		return
@@ -163,7 +175,8 @@ func publicationCaller(userOf func(*gin.Context) (int64, bool)) gin.HandlerFunc 
 }
 
 // publicationView is what a user sees of an intent: no source path, no
-// Drive file or revision id, no node.
+// Drive file or revision id. The node that runs it is shown by name only
+// (the names the nodes route already lists).
 type publicationView struct {
 	ID          string    `json:"id"`
 	State       string    `json:"state"`
@@ -188,6 +201,10 @@ type publicationView struct {
 	// ArchivedAt: set while the owner keeps the publication archived (its
 	// Drive seed, if any, is parked: Seeding is false).
 	ArchivedAt *time.Time `json:"archivedAt"`
+	// NodeID runs the publication; TargetNodeID is set when the owner
+	// picked that node ("" = automatic).
+	NodeID       string `json:"nodeId"`
+	TargetNodeID string `json:"targetNodeId,omitempty"`
 }
 
 func viewOf(in publicationintent.Intent, progress PublicationProgress) publicationView {
@@ -195,7 +212,7 @@ func viewOf(in publicationintent.Intent, progress PublicationProgress) publicati
 		AssetID: in.AssetID, ContentSize: in.ContentSize, Failure: in.Failure, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
 		Name: in.DisplayName, SourceMode: "local_seed",
 		SeedRequested: in.SeedRequested, Seeding: in.SeedDownloadID != nil && !in.Archived(), SeedError: in.SeedError,
-		ArchivedAt: in.ArchivedAt}
+		ArchivedAt: in.ArchivedAt, NodeID: in.SourceNodeID, TargetNodeID: in.TargetNodeID}
 	if publicationrequest.IsSwarmSource(in.SourcePath) {
 		v.SourceMode = "swarm"
 	}
@@ -225,6 +242,8 @@ func respondPublication(c *gin.Context, err error) {
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "this publication failed and cannot be retried")
 	case errors.Is(err, publicationrequest.ErrPrivate):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "private torrents cannot be sent to Drive from this node")
+	case errors.Is(err, publicationrequest.ErrUnknownNode):
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "unknown node: pick another one or automatic")
 	case errors.Is(err, publicationrequest.ErrUnavailable):
 		httpshared.RespondErrorMessage(c, http.StatusBadGateway, "the torrent's metadata could not be fetched")
 	case errors.Is(err, publicationrequest.ErrUnsupported):

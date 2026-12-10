@@ -52,6 +52,10 @@ type publicationApp struct {
 	registry *publicationdrive.Registry
 	intents  *publicationintent.Store
 	requests *publicationrequest.Service
+	// nodes lists the nodes a direct publication may be sent to; nil when
+	// direct publication is off on this node.
+	nodes    *nodelease.Store
+	nodeID   string
 	stagers  publicationStagers
 	progress *publicationProgress
 	// seeds turns seeding from Drive on/off, re-checking the owner's grant.
@@ -93,7 +97,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		return nil, err
 	}
 	metainfo := publicationbridge.DirMetainfo{Dir: metaDir}
-	stagers, err := newPublicationStagers(p, st, metainfo, cacheRoot, peerPort)
+	stagers, err := newPublicationStagers(p, st, stagerMetainfo{dir: metainfo, resolver: torrents}, cacheRoot, peerPort)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +112,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 	if stagers.swarm != nil {
 		observed.swarm = stagers.swarm
 	}
-	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress,
+	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress, nodeID: p.NodeID, nodes: directNodes(p, nodes),
 		seeds:   publicationintent.SeedRequests{Store: intents, Authorizer: authorizer},
 		sweeper: &publicationdrive.OrphanSweeper{DB: db, Provider: provider}}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
@@ -136,8 +140,16 @@ func (s publicationStagers) close() {
 	}
 }
 
-func newPublicationStagers(p config.PublicationConfig, st publicationStores, metainfo publicationbridge.DirMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
-	base := publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: metainfo, Checkpoints: st.checkpoints,
+// stagerMetainfo is where the stagers read a torrent's metainfo: the node's
+// cache, plus (swarm only) a fetch by infohash when another node created the
+// intent for this one and the cache lacks it.
+type stagerMetainfo struct {
+	dir      publicationbridge.DirMetainfo
+	resolver publicationbridge.MetainfoResolver
+}
+
+func newPublicationStagers(p config.PublicationConfig, st publicationStores, meta stagerMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
+	base := publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: meta.dir, Checkpoints: st.checkpoints,
 		CacheRoot: cacheRoot, Capacity: p.CacheBytes(), StallTimeout: publicationStall,
 		Memory: publicationpiecesstream.NewMemoryBudget(publicationMemory)}
 	local := base
@@ -158,6 +170,9 @@ func newPublicationStagers(p config.PublicationConfig, st publicationStores, met
 	sc.ListenPort = p.SwarmPort
 	swarm := base
 	swarm.CacheRoot, swarm.Swarm = swarmRoot, &sc
+	if meta.resolver != nil {
+		swarm.Metainfo = publicationbridge.ResolvingMetainfo{Store: meta.dir, Resolver: meta.resolver}
+	}
 	ss, err := publicationbridge.New(swarm)
 	if err != nil {
 		_ = ls.Close()
@@ -246,14 +261,14 @@ func newPublicationRequests(db *sql.DB, cfg *config.Config, metainfo publication
 	}
 	rc := publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo,
 		Authorizer: st.authorizer, Intents: st.intents, RefusePrivate: p.RefusesPrivate(cfg.Node), DirectOnly: cfg.IsEdge()}
-	if p.DirectEnabled() {
-		rc.Resolver = torrents
-	}
-	requests, err := publicationrequest.New(rc)
+	nodes, err := nodelease.New(db)
 	if err != nil {
 		return nil, nil, err
 	}
-	nodes, err := nodelease.New(db)
+	if p.DirectEnabled() {
+		rc.Resolver, rc.Nodes = torrents, nodes
+	}
+	requests, err := publicationrequest.New(rc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -369,7 +384,25 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress,
-		Seeds: deps.publication.seeds, Archive: deps.publication.intents, UserOf: publicationUser})
+		Seeds: deps.publication.seeds, Archive: deps.publication.intents, UserOf: publicationUser,
+		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID})
+}
+
+// directNodes is the node directory the picker lists, only where direct
+// publication (the only kind that may run on another node) is on.
+func directNodes(p config.PublicationConfig, nodes *nodelease.Store) *nodelease.Store {
+	if !p.DirectEnabled() {
+		return nil
+	}
+	return nodes
+}
+
+// publicationNodesOf keeps a nil store a nil interface (route not mounted).
+func publicationNodesOf(s *nodelease.Store) handlers.PublicationNodes {
+	if s == nil {
+		return nil
+	}
+	return s
 }
 
 // publicationUser is the signed-in caller; a paired device (TV) never

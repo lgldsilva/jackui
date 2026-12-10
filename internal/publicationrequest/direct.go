@@ -43,6 +43,10 @@ type DirectRequest struct {
 	FileIndex int
 	Account   string
 	Logical   string
+	// TargetNode is the node that runs the publication; "" lets this node
+	// run it (automatic). Another node fetches the metainfo itself, from
+	// the DHT, and never gets a private torrent (see place).
+	TargetNode string
 }
 
 // PublishDirect creates (or returns) the intent publishing one file of a
@@ -59,19 +63,26 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
+	at, err := s.place(ctx, r.TargetNode)
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
 	bind := publicationintent.Authorization{PrincipalID: userID, DestinationID: r.Logical, AccountID: r.Account}
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
 		return publicationintent.Intent{}, fmt.Errorf("%w: %w", ErrNotAllowed, err)
 	}
 	magnet = s.resolvableMagnet(ctx, hash, magnet)
-	t, err := s.directFile(ctx, hash, magnet, r.FileIndex)
+	// Another node's own policy is unknown here, so a private torrent is
+	// never handed to it: its tracker passkey would be announced from there.
+	t, err := s.directFile(ctx, hash, magnet, r.FileIndex, s.cfg.RefusePrivate || at.remote)
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
-	in, err := buildIntent(s.cfg.NodeID, userID, r.Account, r.Logical, t)
+	in, err := buildIntent(at.node, userID, r.Account, r.Logical, t)
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
+	in.TargetNodeID = at.targetOf()
 	created, err := s.cfg.Intents.Create(ctx, in)
 	if errors.Is(err, publicationintent.ErrConflict) {
 		return s.existingIntent(ctx, userID, in.ID)
@@ -123,7 +134,7 @@ func (s *Service) resolvableMagnet(ctx context.Context, hash metainfo.Hash, magn
 
 // directFile reads (fetching it first when needed) the torrent's metainfo
 // and returns the requested file as a swarm target.
-func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet string, index int) (target, error) {
+func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet string, index int, refusePrivate bool) (target, error) {
 	doc, err := s.metainfoFor(ctx, hash, magnet)
 	if err != nil {
 		return target{}, err
@@ -132,7 +143,7 @@ func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet str
 	if err != nil {
 		return target{}, ErrSource
 	}
-	if s.cfg.RefusePrivate && info.Private != nil && *info.Private {
+	if refusePrivate && info.Private != nil && *info.Private {
 		return target{}, ErrPrivate
 	}
 	size, name, ok := fileOf(info, index)

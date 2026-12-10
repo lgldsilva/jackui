@@ -91,6 +91,9 @@ type Config struct {
 	// TrackerAllowed filters the trackers a direct request's magnet may keep
 	// (nil: netguard.PublicURLHost).
 	TrackerAllowed func(ctx context.Context, tracker string) bool
+	// Nodes vets a direct request's target node; nil refuses every node
+	// but this one.
+	Nodes NodeDirectory
 }
 
 type Service struct{ cfg Config }

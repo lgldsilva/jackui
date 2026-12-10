@@ -6,7 +6,7 @@ import {
   downloadTorrent,
   SearchResult, StreamFile
 } from '../api/client'
-import { MAX_DIRECT_FILES } from '../lib/driveDirect'
+import { MAX_DIRECT_FILES, type DirectOptions } from '../lib/driveDirect'
 import { canonicalInfoHash } from '../lib/magnet'
 import type { DestinationRef } from '../lib/publication'
 import type { DriveSubmitInput, DriveSubmitOutcome } from './publication/useDriveDirectSubmit'
@@ -145,10 +145,10 @@ export async function submitItemsToDrive(
   submit: DriveSubmit,
   items: readonly TorrentItem[],
   dest: DestinationRef,
-  seed = false,
+  { seed = false, node = '' }: DirectOptions = {},
 ): Promise<DriveBatchOutcome> {
   const outcomes = await runSequential(items, item => submit({
-    result: toSearchResult(item), files: item.files ?? null, selected: item.selectedFiles, dest, seed,
+    result: toSearchResult(item), files: item.files ?? null, selected: item.selectedFiles, dest, seed, node,
   }))
   let created = 0
   let failed = 0

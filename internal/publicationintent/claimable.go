@@ -35,7 +35,7 @@ func (s *Store) ClaimableForNode(ctx context.Context, nodeID string, limit int, 
 	}
 	// The same state and lease conditions as Claim's UPDATE.
 	rows, err := s.db.QueryContext(ctx, `SELECT id, owner_id FROM publication_intents
-	 WHERE source_node_id = $1 AND state IN ('staged','publishing','remote_created')
+	 WHERE source_node_id = $1 AND (target_node_id IS NULL OR target_node_id = $1) AND state IN ('staged','publishing','remote_created')
 	 AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())
 	 AND NOT (id = ANY($3::text[]))
 	 ORDER BY created_at, id LIMIT $2`, nodeID, limit, exclude)

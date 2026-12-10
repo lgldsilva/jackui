@@ -154,7 +154,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // or external destination (an external client downloads everything, no way to filter).
   const [selectedFiles, setSelectedFiles] = useState<Set<number>>(new Set())
   // Chosen destination for the internal download (#16); empty = default dir.
-  const [dest, setDest] = useState<Picked>({ destBase: '', destSubdir: '', drive: null, seed: false })
+  const [dest, setDest] = useState<Picked>({ destBase: '', destSubdir: '', drive: null, seed: false, node: '' })
   // A Drive destination is only offered by the internal picker, so it implies the internal client.
   const driveDest = selectedClientId === INTERNAL_ID ? dest.drive : null
   const submitDrive = useDriveDirectSubmit()
@@ -224,7 +224,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // finishDrive streams the selected files from the swarm straight to Drive
   // (one publication per file); partial failures show next to the success.
   const finishDrive = async (drive: DestinationRef) => {
-    const out = await submitDrive({ result: result!, files, selected: selectedFiles, dest: drive, seed: dest.seed })
+    const out = await submitDrive({ result: result!, files, selected: selectedFiles, dest: drive, seed: dest.seed, node: dest.node })
     if (out.error) setError(out.error)
     if (out.created === 0) return
     save(KEY_CLIENT, INTERNAL_ID)

@@ -23,8 +23,8 @@ const (
 	 WHERE intent_id=$1 ORDER BY file_index, attempt`
 	qInsertIntent = `INSERT INTO publication_intents
 	(id,idempotency_key,owner_id,source_node_id,source_path,asset_id,asset_version,destination_id,target_account_id,
-	 content_size,content_digest_algorithm,content_digest,evidence_mode,state,revision,display_name,remote_dir)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'staged',1,$14,$15)
+	 content_size,content_digest_algorithm,content_digest,evidence_mode,state,revision,display_name,remote_dir,target_node_id)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'staged',1,$14,$15,NULLIF($16,''))
 	ON CONFLICT DO NOTHING RETURNING ` + intentColumns
 	// qCancelIntent ends the owner's pending intent; clearing the lease
 	// bumps the revision every lease CAS compares, fencing the worker out.
@@ -46,7 +46,7 @@ const (
 	qClaimIntent = `UPDATE publication_intents SET lease_owner=$2, lease_expires_at=clock_timestamp()+($3 * interval '1 second'),
 	 lease_node_instance=$5, lease_node_epoch=$6,
 	 fencing_token=fencing_token+1, revision=revision+1, updated_at=clock_timestamp()
-	 WHERE id=$1 AND source_node_id=$4 AND state IN ('staged','publishing','remote_created')
+	 WHERE id=$1 AND source_node_id=$4 AND (target_node_id IS NULL OR target_node_id=$4) AND state IN ('staged','publishing','remote_created')
 	 AND (lease_expires_at IS NULL OR lease_expires_at<=clock_timestamp()) RETURNING ` + intentColumns
 	setRemoteCreated = `state='remote_created', remote_account_id=$5, remote_object_id=$6, remote_version=$7,
 	 remote_checksum_algorithm=COALESCE($8,remote_checksum_algorithm), remote_checksum=COALESCE($9,remote_checksum)`
