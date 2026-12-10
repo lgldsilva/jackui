@@ -1,0 +1,70 @@
+package io.github.lgldsilva.jackui.tv.core.session
+
+import io.github.lgldsilva.jackui.tv.core.api.ApiException
+import io.github.lgldsilva.jackui.tv.core.api.DeviceSession
+import io.github.lgldsilva.jackui.tv.core.api.DeviceSessionApi
+import io.github.lgldsilva.jackui.tv.core.api.ServerProbeApi
+import io.github.lgldsilva.jackui.tv.core.api.ServerStatus
+import io.github.lgldsilva.jackui.tv.core.api.SessionOutcome
+import io.github.lgldsilva.jackui.tv.core.api.UserInfo
+import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
+
+class MemoryKv : KeyValueStore {
+    val map = mutableMapOf<String, String>()
+
+    override suspend fun get(key: String): String? = map[key]
+
+    override suspend fun putAll(entries: Map<String, String?>) {
+        entries.forEach { (k, v) -> if (v == null) map.remove(k) else map[k] = v }
+    }
+}
+
+/** XOR "cipher" with a switch to simulate a wiped keystore. */
+class FakeCipher : SecretCipher {
+    var broken = false
+
+    override fun encrypt(plain: ByteArray): ByteArray = plain.map { (it.toInt() xor 0x5A).toByte() }.toByteArray()
+
+    override fun decrypt(sealed: ByteArray): ByteArray {
+        check(!broken) { "key permanently invalidated" }
+        return encrypt(sealed)
+    }
+}
+
+class FakeProbe(
+    var authEnabled: Boolean = true,
+    var failure: ApiException? = null,
+) : ServerProbeApi {
+    override suspend fun status(server: ServerUrl): ServerStatus {
+        failure?.let { throw it }
+        return ServerStatus("v1", null, "primary", false)
+    }
+
+    override suspend fun authEnabled(server: ServerUrl): Boolean {
+        failure?.let { throw it }
+        return authEnabled
+    }
+}
+
+class FakeSessions : DeviceSessionApi {
+    val outcomes = ArrayDeque<SessionOutcome>()
+    val calls = mutableListOf<Pair<String, String?>>()
+    var failure: ApiException? = null
+
+    override suspend fun openSession(
+        server: ServerUrl,
+        deviceKey: String,
+        pin: String?,
+    ): SessionOutcome {
+        calls += deviceKey to pin
+        failure?.let { throw it }
+        return outcomes.removeFirst()
+    }
+}
+
+val ALICE = UserInfo(3, "alice", "user")
+
+fun session(
+    token: String,
+    expiresAt: Long,
+) = DeviceSession(token, expiresAt, "m-$token", expiresAt + 1000, ALICE)

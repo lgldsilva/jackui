@@ -1,0 +1,69 @@
+name: Android
+
+# Android TV client (issue #203). Path-filtered so Go/web PRs are not slowed
+# down; the job builds and tests everything under android/:
+#   :core  pure-JVM logic (API client, pairing, session) — tests + Kover ≥ 90 %
+#   :app   Compose for TV app — assembleDebug + Android Lint
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android TV (core tests + app build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: android
+    env:
+      # Fail (instead of silently building :core only) if the runner lost its SDK.
+      JACKUI_REQUIRE_ANDROID_APP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Also validates gradle-wrapper.jar against the published checksums.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36'
+          log-accepted-android-sdk-licenses: false
+
+      - name: Style, unit tests and coverage gate
+        run: ./gradlew --no-daemon --stacktrace ktlintCheck :core:check :core:koverXmlReport
+
+      - name: Build and lint the TV app
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:lintDebug
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: android-tv-reports
+          path: |
+            android/core/build/reports/
+            android/app/build/reports/
+            android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">JackUI</string>
+    <string name="loading">Loading…</string>
+    <string name="retry">Try again</string>
+
+    <string name="setup_title">Connect to your JackUI server</string>
+    <string name="setup_hint">Server address, e.g. 192.168.0.10:8989 or https://jackui.example.com</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_connecting">Connecting…</string>
+    <string name="setup_discovered">Found on this network</string>
+    <string name="setup_searching">Searching the network…</string>
+    <string name="setup_none_found">No server found yet. Enable JACKUI_MDNS=1 on the server or type its address.</string>
+
+    <string name="url_error_empty">Type the server address.</string>
+    <string name="url_error_too_long">The address is too long.</string>
+    <string name="url_error_control">The address contains invisible or control characters.</string>
+    <string name="url_error_whitespace">The address cannot contain spaces.</string>
+    <string name="url_error_scheme">Only http:// and https:// addresses are supported.</string>
+    <string name="url_error_credentials">Do not put a user name or password in the address.</string>
+    <string name="url_error_query">The address cannot contain ? or #.</string>
+    <string name="url_error_malformed">That is not a valid server address.</string>
+
+    <string name="error_unknown_host">Server name not found.</string>
+    <string name="error_network">Could not connect to the server.</string>
+    <string name="error_tls">Secure connection failed (certificate not trusted or invalid).</string>
+    <string name="error_timeout">The server took too long to answer.</string>
+    <string name="error_redirect">The server answered with a redirect; type its final address.</string>
+    <string name="error_rate_limited">Too many attempts; wait a moment and try again.</string>
+    <string name="error_not_found">This does not look like a JackUI server.</string>
+    <string name="error_server">The server reported an error.</string>
+    <string name="error_protocol">Unexpected answer: is this a JackUI server?</string>
+    <string name="error_local">Something went wrong on this TV.</string>
+
+    <string name="pairing_title">Pair this TV</string>
+    <string name="pairing_open">On a phone or computer signed in to JackUI, open</string>
+    <string name="pairing_enter_code">and confirm the code</string>
+    <string name="pairing_scan">Or scan the QR code</string>
+    <string name="pairing_expires">Code expires in %1$d:%2$02d</string>
+    <string name="pairing_retrying">Connection lost — retrying…</string>
+    <string name="pairing_starting">Requesting a code…</string>
+    <string name="pairing_expired">The code expired.</string>
+    <string name="pairing_denied">Pairing was denied.</string>
+    <string name="pairing_failed">Pairing failed: %1$s</string>
+    <string name="pairing_new_code">Get a new code</string>
+    <string name="pairing_cleartext_warning">This server uses http: the pairing travels unencrypted on your network.</string>
+    <string name="change_server">Change server</string>
+
+    <string name="pin_title">Profile PIN for %1$s</string>
+    <string name="pin_hint">Enter the PIN</string>
+    <string name="pin_wrong">Wrong PIN.</string>
+    <string name="pin_locked">Too many wrong PINs; the profile is locked for a while.</string>
+    <string name="pin_submit">Continue</string>
+
+    <string name="unavailable_title">Cannot reach %1$s</string>
+    <string name="inactive_title">This account is awaiting approval or disabled.</string>
+
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_settings">Settings</string>
+    <string name="placeholder_home">Continue Watching, Trending and Favorites arrive in slice 2.</string>
+    <string name="placeholder_search">Search (keyboard and voice) arrives in slice 2.</string>
+    <string name="settings_server">Server: %1$s</string>
+    <string name="settings_user">Signed in as %1$s</string>
+    <string name="settings_open">This server runs without login.</string>
+    <string name="logout">Log out (unpair this TV)</string>
+    <string name="exit_hint">Press Back again to exit</string>
+</resources>
