@@ -91,10 +91,17 @@ func (f *fakeJobs) set(fn func(*fakeJobs)) {
 	fn(f)
 }
 
-func (f *fakeJobs) snapshot() fakeJobs {
+// jobRow is a lock-free copy of the fake row for assertions.
+type jobRow struct {
+	owner, state, lastErr string
+	saved                 []vault.MigrationProgress
+	released              int
+}
+
+func (f *fakeJobs) snapshot() jobRow {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return fakeJobs{owner: f.owner, state: f.state, lastErr: f.lastErr,
+	return jobRow{owner: f.owner, state: f.state, lastErr: f.lastErr,
 		saved: append([]vault.MigrationProgress(nil), f.saved...), released: f.released}
 }
 

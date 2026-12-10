@@ -258,15 +258,21 @@ func stageSealed(ctx context.Context, j sealJob) error {
 	if err := writeContainer(ctx, j.src, tmp, j.scopeKey, j.size, j.progress, j.state); err != nil {
 		return err
 	}
+	fault("container.written")
 	if err := verifyEqual(ctx, j.src, tmp, j.scopeKey); err != nil {
 		return err
 	}
+	fault("container.verified")
 	// A run that was paused or lost its lease must not publish: another
 	// runner may own the mount by now.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return commit()
+	if err := commit(); err != nil {
+		return err
+	}
+	fault("container.committed")
+	return nil
 }
 
 // removeUnchanged removes the plaintext source only when it still matches the
@@ -344,6 +350,7 @@ func copyIntoContainer(ctx context.Context, in io.Reader, w *atrest.Writer, prog
 				return off, werr
 			}
 			off += int64(n)
+			fault("chunk.written")
 			p := *state
 			p.BytesDone += off
 			progress(p)
@@ -466,6 +473,7 @@ func adoptEmptyDirs(ns *atrestfs.Namespace, root string, dirs []string) error {
 		if _, err := ns.EnsureDir(rel); err != nil {
 			return fmt.Errorf("%s: %w", rel, err)
 		}
+		fault("dir.adopted")
 	}
 	return nil
 }

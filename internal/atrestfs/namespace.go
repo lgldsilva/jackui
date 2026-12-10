@@ -206,6 +206,7 @@ func (n *Namespace) commitStaged(f stagedFile) error {
 	if err := os.Rename(f.tmp, f.final); err != nil {
 		return err
 	}
+	fault("commit.renamed")
 	if err := n.addIndexEntryLocked(f.parent, f.digest, f.name); err != nil {
 		return err
 	}
@@ -522,6 +523,7 @@ func (n *Namespace) createProtectedDirLocked(parent, digest, name string) (strin
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		return "", err
 	}
+	fault("dir.created")
 	if err := ensureNoSymlink(n.root, path); err != nil {
 		return "", err
 	}
@@ -703,7 +705,12 @@ func writeAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	fault("atomic.written")
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	fault("atomic.renamed")
+	return nil
 }
 
 // cleanRel validates and normalizes a relative path.
