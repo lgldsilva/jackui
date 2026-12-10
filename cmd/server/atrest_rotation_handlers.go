@@ -176,7 +176,7 @@ func wireRotation(deps *appDeps, resolver *atrestStorageResolver, dls *downloads
 	r.busy = rotationBusy(dls, deps.streamSrv)
 	migration := deps.atRestMigration
 	r.migrating = func(mount string) bool {
-		return migration != nil && migration.Snapshot(mount).State == "running"
+		return migration != nil && migration.Running(mount)
 	}
 	recoverRotations(r)
 	ctx, stop := context.WithCancel(context.Background())

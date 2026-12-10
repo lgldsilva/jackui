@@ -161,7 +161,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 		resolver := newAtRestStorageResolver(deps.vaultStore, deps.cfg.MountsSnapshot)
 		resolver.held = d.PathHeld
 		deps.atRestResolver = resolver
-		deps.atRestMigration = newMigrationRunner(resolver, deps.cfg.MountsSnapshot)
+		deps.atRestMigration = wireMigration(deps, resolver)
 		deps.atRestRotation = wireRotation(deps, resolver, d)
 		worker.SetEncryptionResolver(resolver)
 		deps.streamSrv.SetEncryptedSeedLayout(resolver)

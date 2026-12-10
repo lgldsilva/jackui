@@ -60,7 +60,7 @@ func Run(ctx context.Context, ns *atrestfs.Namespace, root string, scopeKey []by
 	if err := removeStaging(root); err != nil {
 		return err
 	}
-	files, dirRels, totalBytes, err := scan(root)
+	files, dirRels, totalBytes, err := scan(ctx, root)
 	if err != nil {
 		return err
 	}
@@ -90,36 +90,61 @@ func Run(ctx context.Context, ns *atrestfs.Namespace, root string, scopeKey []by
 	return errors.Join(failures...)
 }
 
+// CountLegacy reports how many plaintext files (and bytes) are left under
+// root, the "legacy" count the admin UI shows before and during a migration.
+func CountLegacy(ctx context.Context, root string) (files, bytes int64, err error) {
+	list, _, total, err := scan(ctx, root)
+	if err != nil {
+		return 0, 0, err
+	}
+	return int64(len(list)), total, nil
+}
+
 // scan collects the plaintext files and directories to migrate. Containers,
 // namespace metadata and staging leftovers are skipped.
-func scan(root string) (files []string, dirs []string, bytes int64, err error) {
+func scan(ctx context.Context, root string) (files []string, dirs []string, bytes int64, err error) {
+	var st scanState
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() {
-			if path != root {
-				rel, rerr := filepath.Rel(root, path)
-				if rerr != nil {
-					return rerr
-				}
-				dirs = append(dirs, rel)
-			}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		return st.visit(root, path, d)
+	})
+	return st.files, st.dirs, st.bytes, err
+}
+
+// scanState accumulates one scan.
+type scanState struct {
+	files, dirs []string
+	bytes       int64
+}
+
+// visit records one walked entry.
+func (s *scanState) visit(root, path string, d fs.DirEntry) error {
+	if d.IsDir() {
+		if path == root {
 			return nil
 		}
-		plain, size, perr := plaintextCandidate(path, d)
-		if perr != nil || !plain {
-			return perr
+		rel, err := filepath.Rel(root, path)
+		if err == nil {
+			s.dirs = append(s.dirs, rel)
 		}
-		rel, rerr := filepath.Rel(root, path)
-		if rerr != nil {
-			return rerr
-		}
-		files = append(files, rel)
-		bytes += size
-		return nil
-	})
-	return files, dirs, bytes, err
+		return err
+	}
+	plain, size, err := plaintextCandidate(path, d)
+	if err != nil || !plain {
+		return err
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return err
+	}
+	s.files = append(s.files, rel)
+	s.bytes += size
+	return nil
 }
 
 // plaintextCandidate reports whether a walked entry is a plaintext file to
@@ -200,7 +225,7 @@ func migrateFile(ctx context.Context, root string, ns *atrestfs.Namespace, scope
 		if !enc || size != st.Size() {
 			return 0, fmt.Errorf("existing container does not match the plaintext file")
 		}
-		if err := verifyEqual(src, mapped, scopeKey); err != nil {
+		if err := verifyEqual(ctx, src, mapped, scopeKey); err != nil {
 			return 0, err
 		}
 		return st.Size(), removeUnchanged(src, st)
@@ -233,7 +258,12 @@ func stageSealed(ctx context.Context, j sealJob) error {
 	if err := writeContainer(ctx, j.src, tmp, j.scopeKey, j.size, j.progress, j.state); err != nil {
 		return err
 	}
-	if err := verifyEqual(j.src, tmp, j.scopeKey); err != nil {
+	if err := verifyEqual(ctx, j.src, tmp, j.scopeKey); err != nil {
+		return err
+	}
+	// A run that was paused or lost its lease must not publish: another
+	// runner may own the mount by now.
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return commit()
@@ -330,12 +360,12 @@ func copyIntoContainer(ctx context.Context, in io.Reader, w *atrest.Writer, prog
 // verifyEqual compares the plaintext source with the decrypted container by
 // SHA-256. A mismatch aborts before commit, so a bad write never replaces the
 // source.
-func verifyEqual(plainPath, containerPath string, scopeKey []byte) error {
-	plainSum, err := hashPlain(plainPath)
+func verifyEqual(ctx context.Context, plainPath, containerPath string, scopeKey []byte) error {
+	plainSum, err := hashPlain(ctx, plainPath)
 	if err != nil {
 		return err
 	}
-	containerSum, err := hashContainer(containerPath, scopeKey)
+	containerSum, err := hashContainer(ctx, containerPath, scopeKey)
 	if err != nil {
 		return err
 	}
@@ -346,21 +376,21 @@ func verifyEqual(plainPath, containerPath string, scopeKey []byte) error {
 }
 
 // hashPlain hashes the plaintext source.
-func hashPlain(path string) ([]byte, error) {
+func hashPlain(ctx context.Context, path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, ctxReader{ctx, f}); err != nil {
 		return nil, err
 	}
 	return h.Sum(nil), nil
 }
 
 // hashContainer hashes the decrypted view of a container.
-func hashContainer(path string, scopeKey []byte) ([]byte, error) {
+func hashContainer(ctx context.Context, path string, scopeKey []byte) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -381,10 +411,23 @@ func hashContainer(path string, scopeKey []byte) ([]byte, error) {
 	rs := atrest.NewReadSeeker(f, hdr, key, nil)
 	defer rs.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, rs); err != nil {
+	if _, err := io.Copy(h, ctxReader{ctx, rs}); err != nil {
 		return nil, err
 	}
 	return h.Sum(nil), nil
+}
+
+// ctxReader stops a long hash when the run is cancelled.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // removeStaging deletes leftovers of an interrupted run. They are never listed

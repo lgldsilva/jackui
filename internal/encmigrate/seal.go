@@ -30,7 +30,7 @@ func SealFile(ctx context.Context, ns *atrestfs.Namespace, scopeKey []byte, src,
 	if !st.Mode().IsRegular() {
 		return 0, fmt.Errorf("encmigrate: %q is not a regular file", src)
 	}
-	if done, err := alreadySealed(ns, scopeKey, src, rel, st.Size()); err != nil || done {
+	if done, err := alreadySealed(ctx, ns, scopeKey, src, rel, st.Size()); err != nil || done {
 		if err != nil {
 			return 0, err
 		}
@@ -51,7 +51,7 @@ func SealFile(ctx context.Context, ns *atrestfs.Namespace, scopeKey []byte, src,
 
 // alreadySealed reports whether rel already resolves to a container holding
 // exactly src's bytes.
-func alreadySealed(ns *atrestfs.Namespace, scopeKey []byte, src, rel string, size int64) (bool, error) {
+func alreadySealed(ctx context.Context, ns *atrestfs.Namespace, scopeKey []byte, src, rel string, size int64) (bool, error) {
 	mapped, err := ns.Resolve(rel)
 	if err != nil {
 		return false, nil // nothing there yet (or a dangling name): seal it
@@ -60,7 +60,7 @@ func alreadySealed(ns *atrestfs.Namespace, scopeKey []byte, src, rel string, siz
 	if err != nil || !enc || got != size {
 		return false, nil
 	}
-	if verifyEqual(src, mapped, scopeKey) != nil {
+	if verifyEqual(ctx, src, mapped, scopeKey) != nil {
 		return false, nil
 	}
 	return true, nil

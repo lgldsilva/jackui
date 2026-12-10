@@ -174,7 +174,7 @@ func TestVerifyEqualDetectsTamperedCiphertext(t *testing.T) {
 	}
 	container := filepath.Join(dir, "c")
 	buildContainer(t, container, data, key)
-	if err := verifyEqual(plain, container, key); err != nil {
+	if err := verifyEqual(context.Background(), plain, container, key); err != nil {
 		t.Fatalf("intact container rejected: %v", err)
 	}
 	raw, err := os.ReadFile(container)
@@ -185,30 +185,30 @@ func TestVerifyEqualDetectsTamperedCiphertext(t *testing.T) {
 	if err := os.WriteFile(container, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyEqual(plain, container, key); err == nil {
+	if err := verifyEqual(context.Background(), plain, container, key); err == nil {
 		t.Fatal("tampered ciphertext verified")
 	}
-	if err := verifyEqual(filepath.Join(dir, "absent"), container, key); err == nil {
+	if err := verifyEqual(context.Background(), filepath.Join(dir, "absent"), container, key); err == nil {
 		t.Fatal("missing plaintext verified")
 	}
-	if err := verifyEqual(plain, filepath.Join(dir, "absent"), key); err == nil {
+	if err := verifyEqual(context.Background(), plain, filepath.Join(dir, "absent"), key); err == nil {
 		t.Fatal("missing container verified")
 	}
 	short := filepath.Join(dir, "short")
 	if err := os.WriteFile(short, []byte("tiny"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hashContainer(short, key); err == nil {
+	if _, err := hashContainer(context.Background(), short, key); err == nil {
 		t.Fatal("a file shorter than a header was hashed")
 	}
-	if _, err := hashContainer(filepath.Join(dir, "absent"), key); err == nil {
+	if _, err := hashContainer(context.Background(), filepath.Join(dir, "absent"), key); err == nil {
 		t.Fatal("missing container hashed")
 	}
 	garbage := filepath.Join(dir, "garbage")
 	if err := os.WriteFile(garbage, make([]byte, atrest.HeaderSize), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hashContainer(garbage, key); err == nil {
+	if _, err := hashContainer(context.Background(), garbage, key); err == nil {
 		t.Fatal("a zeroed header was parsed")
 	}
 }
@@ -224,7 +224,7 @@ func TestScanAndRemoveStaging(t *testing.T) {
 	if left := stagingLeftovers(t, root); left != 0 {
 		t.Fatalf("%d staging files left", left)
 	}
-	files, dirs, total, err := scan(root)
+	files, dirs, total, err := scan(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestScanAndRemoveStaging(t *testing.T) {
 	if err := removeStaging(absent); err == nil {
 		t.Fatal("removeStaging on a missing root succeeded")
 	}
-	if _, _, _, err := scan(absent); err == nil {
+	if _, _, _, err := scan(context.Background(), absent); err == nil {
 		t.Fatal("scan on a missing root succeeded")
 	}
 }
@@ -250,7 +250,7 @@ func TestWalkersReportUnreadableDirectories(t *testing.T) {
 	if err := removeStaging(root); err == nil {
 		t.Fatal("removeStaging ignored an unreadable directory")
 	}
-	if _, _, _, err := scan(root); err == nil {
+	if _, _, _, err := scan(context.Background(), root); err == nil {
 		t.Fatal("scan ignored an unreadable directory")
 	}
 }

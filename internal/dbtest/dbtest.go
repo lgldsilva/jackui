@@ -128,6 +128,14 @@ func NewDB(t *testing.T) *sql.DB {
 // of node_instances, which NewDB never cleans (see buildTruncate).
 func NewIsolatedDB(t *testing.T) *sql.DB {
 	t.Helper()
+	pool, _ := NewIsolatedDBDSN(t)
+	return pool
+}
+
+// NewIsolatedDBDSN is NewIsolatedDB plus the DSN pinned to the private schema,
+// for tests that open the same schema from another process.
+func NewIsolatedDBDSN(t *testing.T) (*sql.DB, string) {
+	t.Helper()
 	base := requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true")
 	schema := fmt.Sprintf("dbtest_iso_p%d_%d", os.Getpid(), isoSeq.Add(1))
 	pool, err := createIsolatedSchema(base, schema)
@@ -136,7 +144,7 @@ func NewIsolatedDB(t *testing.T) *sql.DB {
 	}
 	pool.SetMaxOpenConns(4)
 	t.Cleanup(func() { dropIsolatedSchema(base, schema, pool) })
-	return pool
+	return pool, withSearchPath(base, schema)
 }
 
 // createIsolatedSchema creates + migrates a private schema under the advisory lock.

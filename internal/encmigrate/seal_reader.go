@@ -40,7 +40,7 @@ func SealReader(ctx context.Context, ns *atrestfs.Namespace, scopeKey []byte, r 
 	if err != nil {
 		return nil, err
 	}
-	got, err := hashContainer(tmp, scopeKey)
+	got, err := hashContainer(ctx, tmp, scopeKey)
 	if err != nil {
 		return nil, err
 	}

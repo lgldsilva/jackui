@@ -27,6 +27,9 @@ func (s *Store) BeginRotation(ctx context.Context, mountName string) (Job, error
 		if err := refuseActiveRotation(ctx, tx, scopeID); err != nil {
 			return err
 		}
+		if err := refuseRunningMigration(ctx, tx, scopeID); err != nil {
+			return err
+		}
 		if !hasNext {
 			if err := s.storeNextKey(ctx, tx, scopeID, mountName); err != nil {
 				return err

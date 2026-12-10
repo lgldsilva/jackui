@@ -324,16 +324,16 @@ func TestHelpersFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = out.Close()
-	if err := verifyEqual(plain, container, key); err == nil {
+	if err := verifyEqual(context.Background(), plain, container, key); err == nil {
 		t.Fatal("verifyEqual accepted different content")
 	}
-	if _, err := hashPlain(filepath.Join(dir, "missing")); err == nil {
+	if _, err := hashPlain(context.Background(), filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("hashPlain accepted a missing file")
 	}
-	if _, err := hashContainer(plain, key); err == nil {
+	if _, err := hashContainer(context.Background(), plain, key); err == nil {
 		t.Fatal("hashContainer accepted a plaintext file")
 	}
-	if _, err := hashContainer(container, testKeyWrong()); err == nil {
+	if _, err := hashContainer(context.Background(), container, testKeyWrong()); err == nil {
 		t.Fatal("hashContainer accepted the wrong key")
 	}
 	// isContainer on a plaintext file and on a damaged header.

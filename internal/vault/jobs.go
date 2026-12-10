@@ -45,6 +45,9 @@ type Job struct {
 	State      string    `json:"state"`
 	FilesTotal int64     `json:"filesTotal"`
 	FilesDone  int64     `json:"filesDone"`
+	BytesTotal int64     `json:"bytesTotal"`
+	BytesDone  int64     `json:"bytesDone"`
+	Cursor     string    `json:"current,omitempty"`
 	LastError  string    `json:"lastError"`
 	Owner      string    `json:"-"`
 	LeaseUntil time.Time `json:"-"`
@@ -59,6 +62,7 @@ func (j Job) Active() bool {
 
 const jobSelect = `
 	SELECT j.id, j.kind, j.scope_id, sc.mount_name, j.state, j.files_total, j.files_done,
+	       j.bytes_total, j.bytes_done, COALESCE(j.cursor_path, ''),
 	       COALESCE(j.last_error, ''), COALESCE(j.owner_instance, ''), j.lease_until, j.updated_at
 	FROM atrest_jobs j JOIN atrest_scopes sc ON sc.id = j.scope_id`
 
@@ -90,7 +94,7 @@ func (s *Store) queryJobs(ctx context.Context, query string, args ...any) ([]Job
 		var j Job
 		var lease sql.NullTime
 		if err := rows.Scan(&j.ID, &j.Kind, &j.ScopeID, &j.MountName, &j.State, &j.FilesTotal,
-			&j.FilesDone, &j.LastError, &j.Owner, &lease, &j.UpdatedAt); err != nil {
+			&j.FilesDone, &j.BytesTotal, &j.BytesDone, &j.Cursor, &j.LastError, &j.Owner, &lease, &j.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("vault: scan job: %w", err)
 		}
 		j.LeaseUntil = lease.Time
