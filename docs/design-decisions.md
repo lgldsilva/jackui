@@ -351,6 +351,35 @@ software decode. The NVENC *encode* still runs on the GPU. (#349)
 
 ---
 
+## Encrypted mounts: database-leased jobs, offline key export, serial reader
+
+**Decision.** (1) Migration and key rotation are `atrest_jobs` rows run under the row's
+lease (`internal/nodelease` pattern), not in-memory goroutines. (2) A scope key is exported
+OFFLINE (`atrestctl export-key`: sealed value from the database + master key from the
+environment), never through an HTTP endpoint. (3) The container reader stays serial
+(read a unit, then decrypt it) with a one-unit cache; it reuses its AEAD and buffers.
+
+**Why (the receipts).** (1) The first migration runner lived in process memory: a restart
+or a second instance could not tell a running job from a dead one, and two runners on one
+mount would delete each other's staging files. With the lease, a killed holder's job is
+taken over after one TTL and finishes with 0 lost / 0 corrupt files
+(`TestLeaseTwoProcesses`, SIGKILL mid-run; `TestCrashInjectionEveryDurableStep`, 180
+interruption points). The holder also stops at its LOCAL deadline (start of the last good
+renewal + TTL), which precedes the database-side expiry, so a stalled holder stops before
+anyone may take over. (2) Key material over the API would turn any admin-session leak into
+a key leak; the operator who can recover already holds the master key and the database.
+(3) SC-004 measured on the homelab ARM node: the reader first decrypted at 792 MB/s because
+it rebuilt AES-GCM and allocated a buffer per 16 KiB unit; reusing both gave ~1,400 MB/s,
+87–88 % of plaintext on the USB-HDD media source (floor 70 %), +50 µs start — no
+decrypted-unit cache needed.
+
+**How.** `internal/encmigrate/lease.go` (`RunLeased`), `cmd/server/atrest_migration*.go`
+(sweep every 15 s, release on shutdown), `vault.ErrOtherJobActive` (migration ⟂ rotation),
+`cmd/atrestctl/exportkey.go`, `internal/atrest/view.go` (`copyUnit` copies under the lock
+because buffers are reused). Numbers: `specs/001-encrypted-mounts/research.md` R2.
+
+---
+
 ## What we are explicitly NOT doing (yet)
 
 - **No public-internet hardening.** JackUI assumes a reverse proxy + trusted network.

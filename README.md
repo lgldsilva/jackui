@@ -111,6 +111,8 @@ All variables below accept empty/unset as "use default". Application defaults ar
 | | `JACKUI_DOWNLOAD_DIR` | — (Compose: `/mnt/storage/downloads`) | Completed download target (empty = stay in cache) |
 | | `JACKUI_SHARED_DIR` | — (Compose: `/mnt/storage/library`) | Shared library: the "Promote" destination (empty = that destination is off) |
 | | `JACKUI_EXTERNAL_MOUNTS` | — | Browsable mounts, comma-separated `Name:/path[:usersubpath]` specs (merged with `external.mounts` from `config.yaml`) |
+| **Encrypted mounts** | `JACKUI_ATREST_MASTER_KEY` | — | Base64 of 32 bytes. Seals the per-mount scope keys and user identities. **Required** when any mount is encrypted (the server refuses to start without it). Keep it out of Git, `config.yaml` and every backup of the encrypted volume; losing it loses the data. See [docs/ENCRYPTED_MOUNTS.md](docs/ENCRYPTED_MOUNTS.md) |
+| | `JACKUI_ENCRYPTED_MOUNTS` | — | Comma-separated mount names to encrypt at rest (same as `encrypt: true` on `external.mounts`). Once a mount holds encrypted data it cannot be turned off without migrating back |
 | **Runtime/resources** | `JACKUI_MEM_LIMIT` | `2g` | Hard Docker cgroup memory limit; bounds the whole container |
 | | `JACKUI_CPU_LIMIT` | `2.0` | Docker CPU limit |
 | | `JACKUI_GOMEMLIMIT` | `1600MiB` | Soft Go GC target via `runtime/debug.SetMemoryLimit`; not a hard RSS/container cap |
@@ -249,6 +251,7 @@ What JackUI does **not** do: it is not hardened for public-internet exposure wit
 | [docs/TRANSMISSION_RPC.md](docs/TRANSMISSION_RPC.md) | Using JackUI as a Sonarr/Radarr/Prowlarr download client |
 | [docs/CICD.md](docs/CICD.md) | Build pipeline, quality gates, deploy |
 | [docs/RCLONE.md](docs/RCLONE.md) | Tuning rclone/Google-Drive mounts for streaming (cache, chunking, read-ahead) |
+| [docs/ENCRYPTED_MOUNTS.md](docs/ENCRYPTED_MOUNTS.md) | Encrypting a mount at rest: setup, migration, sharing, rotation, recovery runbook (`atrestctl`) |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | N+1 backlog, on-demand profiling (`/debug/pprof`), benchmarks in CI |
 | [docs/RELIABILITY_PROGRAM_AUDIT.md](docs/RELIABILITY_PROGRAM_AUDIT.md) | Closing record of the reliability program (issue #80): phase → PR → evidence |
 

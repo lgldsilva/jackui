@@ -75,6 +75,12 @@ web/src/             React 18 + TS + Vite + Tailwind. PlayerProvider sits ABOVE 
 | `internal/history` / `library` / `playlists` / `watchlist` / `downloads` | PostgreSQL stores on the unified pool. |
 | `internal/middleware` | Cross-cutting Gin middleware (incognito flag, media-token `?token=` auth). |
 | `internal/parser` / `renamer` / `dbutil` | Release-name parsing, library renaming, SQL helpers (`Rebind`, `ParseTime`). |
+| `internal/atrest` | Encrypted-mount container format: 4 KiB header + 16 KiB AES-256-GCM units, keyed name layer, the plaintext `Reader` (one-unit cache, reused cipher and buffers). |
+| `internal/atrestfs` | Protected namespace of an encrypted mount (marker + sealed index per directory, staged writes, rename, rotation walk). Crash-injection fault points (nil in production). |
+| `internal/atreststorage` | anacrolix storage adapter: downloads land in an encrypted mount sealed piece by piece, never as plaintext. |
+| `internal/vault` | Master-key envelope, per-mount scope keys, user identities, shares/grants, the `atrest_jobs` rows (migration and rotation, leased) and the `atrest_audit` trail. |
+| `internal/encmigrate` | Migration of a plaintext library into an encrypted mount: scan → stage → verify → commit → remove source, run under the job row's lease (`RunLeased`). |
+| `cmd/atrestctl` | Offline recovery: `verify`, `decrypt` (no server, no database) and `export-key` (unseal a scope key with the master key). |
 | `electron/` | Optional desktop wrapper (Electron main + preload) bundling the Go server. |
 
 ## The downloads subsystem (aggregate-by-torrent)
@@ -120,6 +126,13 @@ Three on-disk roots plus one database:
 | **`JACKUI_SHARED_DIR`** → `/mnt/storage` | Browsable mounts (read-only) + the **promote** destination | Shared media library on disk. Docker host-path var `JACKUI_STORAGE_DIR` maps this mount. |
 | **`JACKUI_CONFIG_DIR`** (optional) | Docker host dir for `config.yaml` (mounted at `/app/config.yaml`) and `/data`; may hold a legacy `auth.db` for the standalone `cmd/migrate-auth` tool | The server never opens SQLite; the one-shot import is a separate binary. |
 
+**Encrypted mounts** (opt-in per mount, `docs/ENCRYPTED_MOUNTS.md`): a mount marked
+`encrypt` holds only sealed containers under keyed digest names; the per-mount scope key is
+stored in PostgreSQL sealed by `JACKUI_ATREST_MASTER_KEY` (never on the volume). Handlers
+reach such a mount only through the at-rest layer (`Browser.OpenFileFor`, `*Path`
+helpers, `atreststorage`), never by raw path. The local stream cache stays plaintext and
+must not live on an encrypted mount.
+
 Read timestamps with `dbutil.ParseTime` — never a single `time.Parse` layout.
 Stores write SQL with `?` placeholders; `dbutil.Rebind` adapts for PostgreSQL.
 
@@ -151,6 +164,13 @@ Stores write SQL with `?` placeholders; `dbutil.Rebind` adapts for PostgreSQL.
    (`internal/downloads/aggregate.go`), never per file — see *The downloads subsystem*.
 5. **Incognito skips writes silently** — handlers consult `middleware.IsIncognito(c)`
    and no-op history/library writes.
+6. **An encrypted mount never sees plaintext, and a protected file is published only
+   after it was verified.** Every write into one is staged, verified (SHA-256 against
+   the source for moves/migration) and then renamed + indexed; a crash at any durable
+   step leaves the tree readable (crash-injection harness in `internal/encmigrate`).
+   Background jobs that walk a mount (migration, key rotation) are database rows run
+   under a lease — one runner across instances, resumed after a crash — and never run
+   on the same mount at once.
 
 ## Configuration
 
