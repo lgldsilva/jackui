@@ -28,7 +28,8 @@ class PairingControllerTest {
     private class FakeApi(
         val offer: PairingOffer = PairingOffer("dc", "ABCD-EFGH", "http://10.0.0.2:8989/link?code=ABCD-EFGH", 60, 5),
     ) : DevicePairingApi {
-        var startFailure: ApiException? = null
+        val startFailures = ArrayDeque<ApiException>()
+        var starts = 0
         val script = ArrayDeque<Any>() // PairingPoll or ApiException
         val pollTimes = mutableListOf<Long>()
         var clock: () -> Long = { 0 }
@@ -37,7 +38,8 @@ class PairingControllerTest {
             server: ServerUrl,
             device: DeviceDescriptor,
         ): PairingOffer {
-            startFailure?.let { throw it }
+            starts++
+            startFailures.removeFirstOrNull()?.let { throw it }
             return offer
         }
 
@@ -162,14 +164,54 @@ class PairingControllerTest {
         }
 
     @Test
-    fun `start failure`() =
+    fun `transient start failures are retried, then give up`() =
         runTest {
             val api = FakeApi()
-            api.startFailure = ApiException.Http(429, "too many pending pairings", null)
+            val busy = ApiException.Http(429, "too many pending pairings", null)
+            api.startFailures.addAll(listOf(busy, busy))
             val c = controller(api)
+            c.start(server, device) {}
+            advanceTimeBy(5_001)
+            assertEquals(PairingState.Starting, c.state.value)
+            advanceTimeBy(10_000)
+            assertIs<PairingState.AwaitingApproval>(c.state.value)
+            assertEquals(3, api.starts)
+
+            api.startFailures.addAll(listOf(busy, busy, busy))
+            c.start(server, device) {}
+            advanceTimeBy(60_000)
+            assertIs<PairingState.Failed>(c.state.value)
+
+            api.startFailures.add(ApiException.Http(400, "deviceId required", null))
             c.start(server, device) {}
             runCurrent()
             assertIs<PairingState.Failed>(c.state.value)
+        }
+
+    @Test
+    fun `pause keeps the code and resume polls it, an expired pause gets a new code`() =
+        runTest {
+            val api = FakeApi()
+            val c = controller(api)
+            val dev: suspend () -> DeviceDescriptor = { device }
+            c.ensureStarted(server, dev) {}
+            advanceTimeBy(6_000)
+            c.pause()
+            advanceTimeBy(20_000)
+            assertEquals(1, api.pollTimes.size)
+            assertIs<PairingState.AwaitingApproval>(c.state.value)
+            c.ensureStarted(server, dev) {}
+            runCurrent()
+            assertEquals(1, api.starts, "same code resumed")
+            assertEquals(34, (c.state.value as PairingState.AwaitingApproval).secondsRemaining)
+            advanceTimeBy(5_001)
+            assertEquals(2, api.pollTimes.size)
+
+            c.pause()
+            advanceTimeBy(60_000) // past the 60 s expiry
+            c.ensureStarted(server, dev) {}
+            runCurrent()
+            assertEquals(2, api.starts, "expired code replaced")
         }
 
     @Test

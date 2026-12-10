@@ -50,7 +50,7 @@ fun PairingScreen(
     val activity = LocalActivity.current
     LifecycleStartEffect(server) {
         vm.ensureStarted(server)
-        onStopOrDispose { if (activity?.isChangingConfigurations != true) vm.cancel() }
+        onStopOrDispose { if (activity?.isChangingConfigurations != true) vm.pause() }
     }
     val focus = rememberInitialFocus(state::class)
     ScreenColumn {

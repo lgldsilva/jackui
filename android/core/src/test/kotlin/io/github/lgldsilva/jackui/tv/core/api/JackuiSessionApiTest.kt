@@ -93,6 +93,8 @@ class JackuiSessionApiTest {
             assertEquals(SessionOutcome.KeyRejected, api.openSession(server, "jkd_k", null))
             respond(429, """{"error":"locked","pinRequired":true}""")
             assertEquals(SessionOutcome.PinLocked, api.openSession(server, "jkd_k", "1"))
+            respond(403, """{"error":"forbidden by proxy"}""")
+            assertEquals(403, assertFailsWith<ApiException.Http> { api.openSession(server, "jkd_k", null) }.status)
             respond(403, """{"error":"account disabled","status":"disabled"}""")
             assertEquals(SessionOutcome.AccountInactive("disabled"), api.openSession(server, "jkd_k", null))
             respond(429, """{"error":"slow"}""")

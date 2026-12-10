@@ -1,9 +1,16 @@
 package io.github.lgldsilva.jackui.tv.platform
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import io.github.lgldsilva.jackui.tv.core.session.SecretCipher
+import io.github.lgldsilva.jackui.tv.core.session.TransientStorageException
+import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
+import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -28,9 +35,31 @@ class KeystoreSecretCipher(
         require(sealed.isNotEmpty()) { "empty ciphertext" }
         val ivLen = sealed[0].toInt()
         require(ivLen in MIN_IV..MAX_IV && sealed.size > 1 + ivLen) { "bad ciphertext header" }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 1, ivLen))
-        return cipher.doFinal(sealed, 1 + ivLen, sealed.size - 1 - ivLen)
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 1, ivLen))
+            cipher.doFinal(sealed, 1 + ivLen, sealed.size - 1 - ivLen)
+        } catch (e: GeneralSecurityException) {
+            throw classify(e)
+        } catch (e: ProviderException) {
+            throw TransientStorageException(e)
+        }
+    }
+
+    /**
+     * Only proof that the key or data is gone for good drops the device key;
+     * AndroidKeyStore wraps transient errors (keystore2 not ready after boot,
+     * SYSTEM_ERROR) in a plain InvalidKeyException, which must be kept.
+     */
+    private fun classify(e: GeneralSecurityException): Exception {
+        val permanent =
+            e is AEADBadTagException ||
+                e is KeyPermanentlyInvalidatedException ||
+                e is UnrecoverableKeyException
+        if (permanent) return e
+        val ks = e.cause as? android.security.KeyStoreException
+        val transient = ks == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ks.isTransientFailure
+        return if (transient) TransientStorageException(e) else e
     }
 
     @Synchronized

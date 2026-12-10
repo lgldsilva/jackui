@@ -63,6 +63,10 @@ class PairingController(
     private var job: Job? = null
     private var activeServer: ServerUrl? = null
 
+    /** The live offer: kept across [pause] so resuming polls the SAME code. */
+    private var offer: PairingOffer? = null
+    private var deadline = 0L
+
     /** Starts (or restarts) pairing against [server]; cancels any previous attempt. */
     fun start(
         server: ServerUrl,
@@ -78,54 +82,90 @@ class PairingController(
     ) {
         job?.cancel()
         activeServer = server
+        offer = null
         _state.value = PairingState.Starting
         job = scope.launch { run(server, device, onApproved) }
     }
 
     /**
-     * [start] unless an attempt for [server] is still running — so a screen
-     * re-entering composition (activity recreation, back from background)
-     * keeps the code the user may be typing instead of burning a new one.
+     * Re-entering the screen (activity recreation, back from background):
+     * keep a running attempt, resume polling a paused, unexpired code, and
+     * only otherwise ask for a new code — each new code holds one of the
+     * server's few pending pairings per IP for 10 minutes.
      */
     fun ensureStarted(
         server: ServerUrl,
         device: suspend () -> DeviceDescriptor,
         onApproved: suspend (PairedDevice) -> Unit,
     ) {
-        if (job?.isActive == true && activeServer == server) return
-        start(server, device, onApproved)
+        if (activeServer == server && job?.isActive == true) return
+        val paused = offer?.takeIf { activeServer == server && deadline > nowMs() }
+        if (paused == null) return start(server, device, onApproved)
+        job = scope.launch { awaitApproval(server, paused, onApproved) }
     }
 
-    /** Stops polling (Back pressed, server changed); the pending code just expires server-side. */
-    fun cancel() {
+    /** Stops polling but keeps the code (app in background); [ensureStarted] resumes it. */
+    fun pause() {
         job?.cancel()
         job = null
+    }
+
+    /** Stops and forgets the attempt; the pending code just expires server-side. */
+    fun cancel() {
+        pause()
         activeServer = null
+        offer = null
         _state.value = PairingState.Idle
     }
 
-    @Suppress("TooGenericExceptionCaught") // a failed device-id read must surface on screen
     private suspend fun run(
         server: ServerUrl,
         device: suspend () -> DeviceDescriptor,
         onApproved: suspend (PairedDevice) -> Unit,
     ) {
-        val offer =
+        val started = requestOffer(server, device) ?: return
+        offer = started
+        deadline = nowMs() + started.expiresInSeconds * 1000L
+        awaitApproval(server, started, onApproved)
+    }
+
+    /** `/device/start`, retrying transient failures (429 = too many pending codes, 5xx, network) a few times. */
+    @Suppress("TooGenericExceptionCaught") // a failed device-id read must surface on screen
+    private suspend fun requestOffer(
+        server: ServerUrl,
+        device: suspend () -> DeviceDescriptor,
+    ): PairingOffer? {
+        var backoff = 0L
+        repeat(START_ATTEMPTS) { attempt ->
             try {
-                api.startPairing(server, device())
+                return api.startPairing(server, device())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = PairingState.Failed(e)
-                return
+                if (e !is ApiException || !e.transient || attempt == START_ATTEMPTS - 1) {
+                    _state.value = PairingState.Failed(e)
+                    return null
+                }
+                backoff = nextBackoff(backoff, START_RETRY_MS)
+                delay(backoff)
             }
-        val deadline = nowMs() + offer.expiresInSeconds * 1000L
-        _state.value = PairingState.AwaitingApproval(offer.userCode, offer.verificationUrl, offer.expiresInSeconds)
+        }
+        return null
+    }
+
+    private suspend fun awaitApproval(
+        server: ServerUrl,
+        offer: PairingOffer,
+        onApproved: suspend (PairedDevice) -> Unit,
+    ) {
+        val deadline = this.deadline
+        _state.value = PairingState.AwaitingApproval(offer.userCode, offer.verificationUrl, secondsLeft(deadline))
         val final =
             coroutineScope {
                 val ticker = launch { tick(deadline) }
                 poll(server, offer, deadline).also { ticker.cancel() }
             }
+        this.offer = null
         _state.value = finish(final, onApproved)
     }
 
@@ -209,6 +249,8 @@ class PairingController(
         const val TICK_MS = 1000L
         const val SLOW_DOWN_STEP_MS = 5000L
         const val MAX_BACKOFF_MS = 60_000L
+        const val START_ATTEMPTS = 3
+        const val START_RETRY_MS = 2_500L
 
         internal fun nextBackoff(
             previous: Long,

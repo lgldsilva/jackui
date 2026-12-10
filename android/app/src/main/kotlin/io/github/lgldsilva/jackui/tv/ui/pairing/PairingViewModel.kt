@@ -45,5 +45,8 @@ class PairingViewModel
 
         private fun approve(server: ServerUrl): suspend (PairedDevice) -> Unit = { paired -> session.completePairing(server, paired) }
 
+        /** App went to background: stop polling but keep the code for [ensureStarted]. */
+        fun pause() = controller.pause()
+
         fun cancel() = controller.cancel()
     }

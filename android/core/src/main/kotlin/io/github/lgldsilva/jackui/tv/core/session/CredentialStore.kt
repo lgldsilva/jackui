@@ -16,6 +16,11 @@ interface KeyValueStore {
     suspend fun putAll(entries: Map<String, String?>)
 }
 
+/** A storage/keystore failure that may succeed later: the sealed secret must be kept. */
+class TransientStorageException(
+    cause: Throwable,
+) : Exception("transient storage failure: ${cause.javaClass.simpleName}", cause)
+
 /** Symmetric encryption for at-rest secrets (Android Keystore AES-GCM on device). */
 interface SecretCipher {
     fun encrypt(plain: ByteArray): ByteArray
@@ -24,7 +29,8 @@ interface SecretCipher {
      * Throws a [java.security.GeneralSecurityException] (e.g. `AEADBadTagException`,
      * `InvalidKeyException`) or [IllegalArgumentException] when the ciphertext is
      * corrupt or the key is gone for good (restored backup, wiped keystore).
-     * Any other exception is treated as transient and propagates.
+     * Throw [TransientStorageException] (or anything that is not one of the
+     * above) for failures that may go away, e.g. keystore not ready after boot.
      */
     fun decrypt(sealed: ByteArray): ByteArray
 }
@@ -110,7 +116,7 @@ class EncryptedCredentialStore(
             try {
                 String(cipher.decrypt(Base64.getDecoder().decode(stored)), Charsets.UTF_8)
             } catch (e: KeyStoreException) {
-                throw e // keystore not ready/unavailable right now: transient, keep the key
+                throw TransientStorageException(e) // keystore unavailable right now: keep the key
             } catch (e: GeneralSecurityException) {
                 null
             } catch (e: IllegalArgumentException) {

@@ -49,9 +49,11 @@ class EncryptedCredentialStoreTest {
         runTest {
             store.save(StoredCredentials("https://a.com", "jkd_secret", 7, "alice"))
             cipher.failure = java.security.KeyStoreException("busy")
-            kotlin.test.assertFailsWith<java.security.KeyStoreException> { store.load() }
+            kotlin.test.assertFailsWith<TransientStorageException> { store.load() }
             cipher.failure = java.security.ProviderException("hal")
             kotlin.test.assertFailsWith<java.security.ProviderException> { store.load() }
+            cipher.failure = TransientStorageException(java.security.InvalidKeyException("keystore2 not ready"))
+            kotlin.test.assertFailsWith<TransientStorageException> { store.load() }
             cipher.failure = null
             assertEquals("jkd_secret", store.load()?.deviceKey)
         }

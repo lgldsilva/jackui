@@ -107,7 +107,7 @@ class JackuiApi(
             res.status == 401 && res.bool("pinRequired") == true -> SessionOutcome.PinRequired(wrongPin = !pin.isNullOrEmpty())
             res.status == 401 -> SessionOutcome.KeyRejected
             res.status == 429 && res.bool("pinRequired") == true -> SessionOutcome.PinLocked
-            res.status == 403 -> SessionOutcome.AccountInactive(res.string("status"))
+            res.status == 403 && res.string("status") in INACTIVE -> SessionOutcome.AccountInactive(res.string("status"))
             else -> throw res.toHttpException()
         }
     }
@@ -149,6 +149,7 @@ class JackuiApi(
 
     private companion object {
         const val JSON = "application/json"
+        val INACTIVE = setOf("pending", "disabled")
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 }

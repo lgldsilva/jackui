@@ -125,6 +125,13 @@ class SessionManagerTest {
             val m = SessionManager(probe, sessions, broken) { now }
             m.restore()
             assertIs<SessionState.StorageUnavailable>(m.state.value)
+
+            cipher.failure = null
+            sessions.outcomes += SessionOutcome.PinRequired(wrongPin = false)
+            m.restore()
+            cipher.failure = java.security.KeyStoreException("busy")
+            m.submitPin("1234")
+            assertIs<SessionState.StorageUnavailable>(m.state.value)
             m.logout()
             assertEquals(SessionState.NoServer, m.state.value)
         }

@@ -139,7 +139,14 @@ class SessionManager(
     suspend fun submitPin(entered: String) =
         mutex.withLock {
             val st = _state.value as? SessionState.PinRequired ?: return@withLock
-            val saved = store.load()
+            val saved =
+                try {
+                    store.load()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@withLock publish(SessionState.StorageUnavailable(e))
+                }
             val key = saved?.deviceKey ?: return@withLock publish(SessionState.Unpaired(st.server))
             pin = entered
             try {
@@ -152,7 +159,8 @@ class SessionManager(
     /**
      * A valid access token for `Authorization: Bearer`, renewed when it is
      * within [REFRESH_MARGIN_MS] of expiry; null for open servers or when the
-     * session is gone (the state then says why).
+     * session is gone (the state then says why). Throws [ApiException] when
+     * the renewal itself fails (network): the session is kept for a retry.
      */
     suspend fun accessToken(): String? =
         mutex.withLock {
