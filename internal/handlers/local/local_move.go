@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -226,6 +227,11 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 			return
 		}
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+			return
+		}
+		// A write share must cover the entry AND its parent (the new name lives
+		// there), so a recipient can rename inside a grant but not its root.
+		if !authorizeSharedWrite(c, req.Mount, req.Path, path.Join(path.Dir(req.Path), req.NewName)) {
 			return
 		}
 		if abortIfEncryptionUnavailable(c, b, req.Mount) {

@@ -56,8 +56,14 @@ import { useLocalSelection } from '../components/local/useLocalSelection'
 import { useLocalPlayback } from '../components/local/useLocalPlayback'
 import { useLocalKeyboardNav } from '../components/local/useLocalKeyboardNav'
 import { useLocalDragDrop } from '../components/local/useLocalDragDrop'
+import { useSharedBrowse } from '../components/local/useSharedBrowse'
+import { localPermissions } from '../components/local/shareBrowse'
+import { ShareDialog } from '../components/local/ShareDialog'
+import { SharedShareBanner } from '../components/local/SharedShareBanner'
 
 type NavEntry = { mount: string; path: string }
+
+const ignoreEntry = () => {}
 
 export default function LocalPage() {
   const { t } = useTranslation()
@@ -66,6 +72,7 @@ export default function LocalPage() {
   const [mounts, setMounts] = useState<LocalMount[]>([])
   const activeMount = searchParams.get('mount') || ''
   const path = searchParams.get('path') || ''
+  const shareId = searchParams.get('share') || ''
   const [entries, setEntries] = useState<LocalEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -85,6 +92,7 @@ export default function LocalPage() {
   const [reclassifyItem, setReclassifyItem] = useState<LocalEntry | null>(null)
   const [moveItem, setMoveItem] = useState<LocalEntry | null>(null)
   const [renameItem, setRenameItem] = useState<LocalEntry | null>(null)
+  const [shareItem, setShareItem] = useState<LocalEntry | null>(null)
   const [previewEntry, setPreviewEntry] = useState<LocalEntry | null>(null)
   const [previewStartEdit, setPreviewStartEdit] = useState(false)
   const [newEntryMode, setNewEntryMode] = useState<NewEntryMode>(null)
@@ -100,13 +108,23 @@ export default function LocalPage() {
   const [navIdx, setNavIdx] = useState(-1)
   const navViaHistoryRef = useRef(false)
 
-  const { isGuest, isAdmin } = useAuth()
+  const { isGuest, isAdmin: isAdminRole } = useAuth()
   const [viewAsUser, setViewAsUser] = useState('')
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
+  // Browsing a share received from another user reuses the "view as user"
+  // override: the owner becomes ?user= on every /api/local/* call.
+  const setShareOwner = useCallback((owner: string) => {
+    setLocalViewAsUser(owner)
+    setViewAsUser(owner)
+  }, [])
+  const sharedBrowse = useSharedBrowse({ shareId, mount: activeMount, path, setQuery, setOwner: setShareOwner })
   const activeMountObj = useMemo(() => mounts.find((m) => m.name === activeMount), [mounts, activeMount])
+  const { inShare, isAdmin, canManipulate, canModify, ownerCanModify, canWriteHere, canShare } = localPermissions({
+    share: sharedBrowse.active, isAdminRole, isGuest, mount: activeMountObj, mountName: activeMount, viewAsUser,
+  })
   const canViewAsUser = isAdmin && !!activeMountObj?.userSubpath
-  const canManipulate = !isGuest && activeMount.toLowerCase() === 'meus downloads'
-  const canModify = canManipulate || isAdmin
+  const listOverride = sharedBrowse.listOverride
+  const onShare = canShare ? setShareItem : undefined
 
   const updateNavigation = useCallback((newMount: string, newPath: string, replace = false) => {
     setQuery({ mount: newMount || null, path: newPath || null }, { replace })
@@ -193,6 +211,12 @@ export default function LocalPage() {
     if (!activeMount) return
     setLocalViewAsUser(viewAsUser)
     const seq = ++reqSeq.current
+    if (listOverride) {
+      setEntries(listOverride)
+      setError('')
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError('')
     localList(activeMount, path)
@@ -212,7 +236,7 @@ export default function LocalPage() {
       .finally(() => {
         if (seq === reqSeq.current) setLoading(false)
       })
-  }, [activeMount, path, viewAsUser, updateNavigation])
+  }, [activeMount, path, viewAsUser, updateNavigation, listOverride])
 
   const refresh = useCallback(() => {
     setRefreshNonce((n) => n + 1)
@@ -244,7 +268,7 @@ export default function LocalPage() {
   const promoteOne = useCallback((entry: LocalEntry) => setPromoteEntries([entry]), [])
 
   const modalOpen = !!(
-    previewEntry || renameItem || moveItem || reclassifyItem ||
+    previewEntry || renameItem || moveItem || reclassifyItem || shareItem ||
     promoteEntries.length > 0 || showDuplicates || newEntryMode || batchMoveOpen
   )
 
@@ -253,7 +277,7 @@ export default function LocalPage() {
     viewMode,
     gridCols,
     enabled: !modalOpen && !ctxMenu,
-    canModify,
+    canModify: ownerCanModify,
     selectMode,
     selected,
     setSelectMode,
@@ -262,7 +286,7 @@ export default function LocalPage() {
     onQuickPreview: (e) => openPreview(e, false),
     onGoUp: handleGoUp,
     onRename: setRenameItem,
-    onDelete: requestDelete,
+    onDelete: inShare ? ignoreEntry : requestDelete,
     onClearSelection: clearSelection,
     onSelectAll: selectAllVisible,
   })
@@ -364,16 +388,16 @@ export default function LocalPage() {
   }, [transfers])
 
   useEffect(() => {
-    if (!isAdmin) return
+    if (!isAdminRole) return
     adminListUsers().then(setAdminUsers).catch(() => setAdminUsers([]))
-  }, [isAdmin])
+  }, [isAdminRole])
 
   useEffect(() => {
     return () => setLocalViewAsUser('')
   }, [])
 
   const handleSelectMount = (name: string) => {
-    updateNavigation(name, '')
+    setQuery({ mount: name || null, path: null, share: null })
     setViewAsUser('')
   }
 
@@ -423,6 +447,8 @@ export default function LocalPage() {
           viewAsUser={viewAsUser}
           onViewAsUser={handleViewAsUser}
           adminUsers={adminUsers}
+          activeShareId={sharedBrowse.active?.id}
+          onOpenShare={sharedBrowse.enter}
         />
 
         {/* Main browser pane (supports OS file drop to upload) */}
@@ -452,8 +478,9 @@ export default function LocalPage() {
               loading={loading}
               activeMountObj={activeMountObj}
               onCacheFolder={requestCacheFolder}
-              canManipulate={canManipulate}
+              canManipulate={canWriteHere}
               isAdmin={isAdmin}
+              ownerTools={!inShare}
               fileInputRef={fileInputRef}
               onUploadPick={handleUploadPick}
               uploadInFlight={!!upload || !!dropUploading}
@@ -466,6 +493,8 @@ export default function LocalPage() {
               onReclassify={setReclassifyItem}
             />
           )}
+
+          {sharedBrowse.active && <SharedShareBanner share={sharedBrowse.active} onExit={sharedBrowse.exit} />}
 
           {(upload || dropUploading) && (
             <div className="flex-shrink-0 bg-surface-secondary border border-green-500/30 rounded-xl p-3">
@@ -652,6 +681,10 @@ export default function LocalPage() {
             onRenamed={refresh}
           />
 
+          {shareItem && (
+            <ShareDialog mount={activeMount} entry={shareItem} onClose={() => setShareItem(null)} />
+          )}
+
           <MoveFolderModal
             mount={activeMount}
             entry={moveItem}
@@ -682,12 +715,14 @@ export default function LocalPage() {
             entry={inspectorEntry}
             selectedCount={selected.size}
             canModify={canModify}
+            canDelete={ownerCanModify}
             onClose={() => setInspectorOpen(false)}
             onOpen={handleEntryClick}
             onPreview={(e) => openPreview(e, false)}
             onEdit={(e) => openPreview(e, true)}
             onRename={setRenameItem}
             onDelete={requestDelete}
+            onShare={onShare}
           />
         )}
       </main>
@@ -696,6 +731,7 @@ export default function LocalPage() {
         state={ctxMenu}
         canModify={canModify}
         isAdmin={isAdmin}
+        ownerActions={!inShare}
         hiddenSet={hiddenSet}
         onClose={() => setCtxMenu(null)}
         onOpen={handleEntryClick}
@@ -711,13 +747,14 @@ export default function LocalPage() {
         onLock={handleToggleLock}
         onToggleHidden={handleToggleHidden}
         onDelete={requestDelete}
+        onShare={onShare}
         onNewFolder={() => setNewEntryMode('folder')}
         onNewFile={() => setNewEntryMode('file')}
         onRefresh={refresh}
         onSelectAll={() => { setSelectMode(true); selectAllVisible() }}
       />
 
-      {selectMode && (
+      {selectMode && !inShare && (
         <BatchActionBar
           count={selected.size}
           onCancel={clearSelection}
@@ -742,6 +779,8 @@ export default function LocalPage() {
         viewAsUser={viewAsUser}
         onViewAsUser={handleViewAsUser}
         adminUsers={adminUsers}
+        activeShareId={sharedBrowse.active?.id}
+        onOpenShare={sharedBrowse.enter}
       />
     </div>
   )

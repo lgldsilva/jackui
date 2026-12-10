@@ -34,6 +34,7 @@ type Mount struct {
 	Path        string `json:"path"`
 	UserSubpath bool   `json:"userSubpath"` // per-user subdirs — drives the admin "view as user" selector
 	Restricted  bool   `json:"restricted"`  // visible only to specific users (AllowedUsers non-empty); names NOT exposed here
+	Encrypt     bool   `json:"encrypt"`     // encrypted at rest — drives the per-item Share action
 }
 
 type Browser struct {
@@ -121,7 +122,7 @@ func (b *Browser) MountsFor(username string) []Mount {
 		if !visible {
 			continue
 		}
-		out = append(out, Mount{Name: m.Name, Path: m.Path, UserSubpath: m.UserSubpath, Restricted: len(m.AllowedUsers) > 0})
+		out = append(out, Mount{Name: m.Name, Path: m.Path, UserSubpath: m.UserSubpath, Restricted: len(m.AllowedUsers) > 0, Encrypt: m.Encrypt})
 	}
 	return out
 }

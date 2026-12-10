@@ -58,4 +58,18 @@ describe('LocalInspectorPanel', () => {
     rerender(<LocalInspectorPanel {...baseProps} entry={mp3} />)
     expect(container.querySelector('img')?.getAttribute('src')).toContain('song.mp3')
   })
+
+  it('offers Share only when wired and hides delete for non-owners', () => {
+    const dir: LocalEntry = { name: 'Heat', path: 'Movies/Heat', isDir: true, size: 0, modTime: '2026-01-01T00:00:00Z', isPlayable: false }
+    const onShare = vi.fn()
+    const { rerender } = render(<LocalInspectorPanel {...baseProps} entry={dir} onShare={onShare} />)
+    fireEvent.click(screen.getByText('local.share.action'))
+    expect(onShare).toHaveBeenCalledWith(dir)
+    expect(screen.getByText('local.actions.deleteFile')).toBeInTheDocument()
+
+    rerender(<LocalInspectorPanel {...baseProps} entry={dir} canDelete={false} />)
+    expect(screen.queryByText('local.share.action')).not.toBeInTheDocument()
+    expect(screen.queryByText('local.actions.deleteFile')).not.toBeInTheDocument()
+    expect(screen.getByText('local.actions.renameFile')).toBeInTheDocument()
+  })
 })

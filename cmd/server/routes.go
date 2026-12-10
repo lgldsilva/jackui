@@ -194,6 +194,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 			deps.cfg.Stream.SharedDir, func() bool { return deps.cfg.DownloadsQueueSnapshot().AutoPromoteArr },
 		)
 		trpc.SetLockout(deps.loginLockout)
+		trpc.SetMounts(deps.cfg.MountsSnapshot) // refuse destinations on encrypted mounts (FR-032)
 		trpc.RegisterRoutes(router)
 		log.Printf("Transmission RPC: /transmission/rpc (compat layer for *arr stack)")
 	}
@@ -432,6 +433,11 @@ func registerPreviewRoutes(api *gin.RouterGroup, deps *appDeps) {
 		gate = relayMountPreview(deps.edgeRelay)
 	}
 	d := handlers.PreviewDeps{Streamer: deps.streamSrv, Downloads: deps.downloadsStore, Local: deps.localBrowser}
+	if deps.edgeRelay == nil {
+		// A ?mount= preview resolves through lh.ScopePath: cross-user access is
+		// decided by the share gate, exactly like the /local routes.
+		api = api.Group("", localSharesOf(deps).Gate())
+	}
 	api.GET("/preview/archive", gate, handlers.PreviewArchiveList(d))
 	api.GET("/preview/archive/entry", gate, handlers.PreviewArchiveEntry(d))
 	api.GET("/preview/comic", gate, handlers.PreviewComicManifest(d))
@@ -460,23 +466,32 @@ func registerLocalRoutes(api *gin.RouterGroup, deps *appDeps) {
 	// AbortIfLocalPathHidden after bind. POST /local/hidden is intentionally
 	// ungated so the user can still hide/unhide when the curtain is open.
 	gate := lh.LocalHiddenGate(deps.streamSrv)
-	api.GET("/local/mounts", lh.LocalMounts(deps.localBrowser))
-	api.GET("/local/list", gate, lh.LocalList(deps.localBrowser, deps.streamSrv))
-	api.POST("/local/hidden", lh.LocalSetHidden(deps.localBrowser, deps.streamSrv))
-	api.GET("/local/hidden", lh.LocalListHidden(deps.streamSrv))
-	api.GET("/local/file", gate, lh.LocalFile(deps.localBrowser, deps.localStream, deps.localCache))
-	api.GET("/local/transfer-status", gate, lh.LocalTransferStatus(deps.localBrowser, deps.localStream))
-	api.POST("/local/cache", gate, lh.LocalCacheStart(deps.localBrowser, deps.localCache))
-	api.POST("/local/cache/folder", gate, lh.LocalCacheFolder(deps.localBrowser, deps.localCache, deps.streamSrv))
-	api.GET("/local/cache/status", gate, lh.LocalCacheStatus(deps.localBrowser, deps.localCache))
-	api.DELETE("/local/cache", gate, lh.LocalCacheDelete(deps.localBrowser, deps.localCache))
-	api.GET("/local/thumb", gate, lh.LocalThumb(deps.localBrowser))
-	api.GET("/local/transcode", gate, lh.LocalTranscode(deps.localBrowser))
-	api.DELETE("/local/file", gate, lh.LocalDelete(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
-	api.POST("/local/clean-empty", gate, lh.LocalCleanEmptyDirs(deps.localBrowser))
-	api.GET("/local/duplicates", gate, lh.LocalDuplicates(deps.localBrowser, deps.streamSrv))
-	api.POST("/local/duplicates/delete", lh.LocalDuplicatesDelete(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
-	api.POST("/local/promote", lh.LocalPromote(lh.LocalPromoteDeps{
+	// Every /local route runs behind the share gate: ?user=<owner> from a
+	// non-admin is honoured only when an active share covers the request.
+	shares := localSharesOf(deps)
+	local := api.Group("/local", shares.Gate())
+	local.POST("/shares", shares.Create())
+	local.GET("/shares", shares.List())
+	local.GET("/shares/shared-with-me", shares.SharedWithMe())
+	local.GET("/shares/recipients", shares.Recipients())
+	local.DELETE("/shares/:id", shares.Delete())
+	local.GET("/mounts", lh.LocalMounts(deps.localBrowser))
+	local.GET("/list", gate, lh.LocalList(deps.localBrowser, deps.streamSrv))
+	local.POST("/hidden", lh.LocalSetHidden(deps.localBrowser, deps.streamSrv))
+	local.GET("/hidden", lh.LocalListHidden(deps.streamSrv))
+	local.GET("/file", gate, lh.LocalFile(deps.localBrowser, deps.localStream, deps.localCache))
+	local.GET("/transfer-status", gate, lh.LocalTransferStatus(deps.localBrowser, deps.localStream))
+	local.POST("/cache", gate, lh.LocalCacheStart(deps.localBrowser, deps.localCache))
+	local.POST("/cache/folder", gate, lh.LocalCacheFolder(deps.localBrowser, deps.localCache, deps.streamSrv))
+	local.GET("/cache/status", gate, lh.LocalCacheStatus(deps.localBrowser, deps.localCache))
+	local.DELETE("/cache", gate, lh.LocalCacheDelete(deps.localBrowser, deps.localCache))
+	local.GET("/thumb", gate, lh.LocalThumb(deps.localBrowser))
+	local.GET("/transcode", gate, lh.LocalTranscode(deps.localBrowser))
+	local.DELETE("/file", gate, lh.LocalDelete(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
+	local.POST("/clean-empty", gate, lh.LocalCleanEmptyDirs(deps.localBrowser))
+	local.GET("/duplicates", gate, lh.LocalDuplicates(deps.localBrowser, deps.streamSrv))
+	local.POST("/duplicates/delete", lh.LocalDuplicatesDelete(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
+	local.POST("/promote", lh.LocalPromote(lh.LocalPromoteDeps{
 		Browser:    deps.localBrowser,
 		AIClient:   deps.aiClient,
 		TMDBClient: deps.tmdbClient,
@@ -486,31 +501,31 @@ func registerLocalRoutes(api *gin.RouterGroup, deps *appDeps) {
 		Streamer:   deps.streamSrv,
 		Tracker:    deps.transferTracker,
 	}))
-	api.POST("/local/promote/preview", lh.LocalPromotePreview(deps.localBrowser, deps.aiClient, deps.tmdbClient, deps.cfg.Stream.SharedDir, deps.promoteDests, deps.streamSrv))
-	api.GET("/local/walk", gate, lh.LocalWalk(deps.localBrowser, deps.streamSrv))
-	api.POST("/local/move", lh.LocalMoveEntry(deps.localBrowser, deps.downloadsStore, deps.streamSrv, deps.transferTracker))
-	api.POST("/local/rename", lh.LocalRename(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
-	api.POST("/local/mkdir", lh.LocalMkdir(deps.localBrowser, deps.streamSrv))
-	api.PUT("/local/text", lh.LocalWriteText(deps.localBrowser, deps.streamSrv))
-	api.POST("/local/lock", lh.LocalSetFolderLock(deps.localBrowser, deps.streamSrv))
-	api.POST("/local/upload", gate, trackUploads(deps.uploadTracker), lh.LocalUpload(deps.localBrowser, int64(deps.cfg.External.MaxUploadMB)<<20))
-	api.GET("/local/play", gate, lh.LocalPlay(deps.localBrowser, deps.libraryStore, subtitlesAutoDep(deps)))
-	api.POST("/local/play/batch", lh.LocalPlayBatch(deps.localBrowser, deps.streamSrv))
-	api.GET("/local/audio/meta", gate, lh.LocalAudioMeta(deps.localBrowser, deps.audioMetaStore))
-	api.GET("/local/audio/cover", gate, lh.LocalAudioCover(deps.localBrowser, deps.audioMetaStore, deps.webSearch))
-	api.GET("/local/probe", gate, lh.LocalProbe(deps.localBrowser))
-	api.GET("/local/sidecars", gate, lh.LocalSidecars(deps.localBrowser))
-	api.GET("/local/sidecar", gate, lh.LocalSidecarRead(deps.localBrowser))
-	api.GET("/local/subtrack", gate, lh.LocalSubtitleExtract(deps.localBrowser, deps.localCache))
+	local.POST("/promote/preview", lh.LocalPromotePreview(deps.localBrowser, deps.aiClient, deps.tmdbClient, deps.cfg.Stream.SharedDir, deps.promoteDests, deps.streamSrv))
+	local.GET("/walk", gate, lh.LocalWalk(deps.localBrowser, deps.streamSrv))
+	local.POST("/move", lh.LocalMoveEntry(deps.localBrowser, deps.downloadsStore, deps.streamSrv, deps.transferTracker))
+	local.POST("/rename", lh.LocalRename(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
+	local.POST("/mkdir", lh.LocalMkdir(deps.localBrowser, deps.streamSrv))
+	local.PUT("/text", lh.LocalWriteText(deps.localBrowser, deps.streamSrv))
+	local.POST("/lock", lh.LocalSetFolderLock(deps.localBrowser, deps.streamSrv))
+	local.POST("/upload", gate, trackUploads(deps.uploadTracker), lh.LocalUpload(deps.localBrowser, int64(deps.cfg.External.MaxUploadMB)<<20))
+	local.GET("/play", gate, lh.LocalPlay(deps.localBrowser, deps.libraryStore, subtitlesAutoDep(deps)))
+	local.POST("/play/batch", lh.LocalPlayBatch(deps.localBrowser, deps.streamSrv))
+	local.GET("/audio/meta", gate, lh.LocalAudioMeta(deps.localBrowser, deps.audioMetaStore))
+	local.GET("/audio/cover", gate, lh.LocalAudioCover(deps.localBrowser, deps.audioMetaStore, deps.webSearch))
+	local.GET("/probe", gate, lh.LocalProbe(deps.localBrowser))
+	local.GET("/sidecars", gate, lh.LocalSidecars(deps.localBrowser))
+	local.GET("/sidecar", gate, lh.LocalSidecarRead(deps.localBrowser))
+	local.GET("/subtrack", gate, lh.LocalSubtitleExtract(deps.localBrowser, deps.localCache))
 	if deps.subtitleClient != nil {
-		api.GET("/local/subtitles/auto", gate, lh.LocalSubtitlesAuto(deps.localBrowser, deps.subtitleClient))
+		local.GET("/subtitles/auto", gate, lh.LocalSubtitlesAuto(deps.localBrowser, deps.subtitleClient))
 	}
 	// Auto-subtitle STATUS for a local file: the pseudo-hash rides IN THE PATH
 	// (frozen W1 route) and is decoded server-side by the handler. Registered
 	// only when the auto pipeline exists; hidden-curtain-gated like the other
 	// local (mount,path)-resolution endpoints.
 	if deps.subtitlesAuto != nil {
-		api.GET("/local/subtitles/auto/:hash/:file", gate, lh.LocalSubtitlesAutoStatus(
+		local.GET("/subtitles/auto/:hash/:file", gate, lh.LocalSubtitlesAutoStatus(
 			deps.localBrowser, deps.subtitleLinks, deps.subtitleClient, subtitlesAutoDep(deps), deps.cfg))
 	}
 }
@@ -731,8 +746,9 @@ func registerHLSRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	api.GET("/stream/hls/:hash/:file/:seg", handlers.StreamHLSSegment(deps.streamSrv, deps.hlsMgr, deps.downloadsStore))
 	if !deps.cfg.IsEdge() { // edge relays /local/* (files live on the primary)
 		gate := lh.LocalHiddenGate(deps.streamSrv)
-		api.GET("/local/hls/index.m3u8", gate, lh.LocalHLSMaster(deps.localBrowser, deps.hlsMgr, deps.localStream, deps.localCache))
-		api.GET("/local/hls/seg", gate, lh.LocalHLSSegment(deps.localBrowser, deps.hlsMgr))
+		shareGate := localSharesOf(deps).Gate()
+		api.GET("/local/hls/index.m3u8", shareGate, gate, lh.LocalHLSMaster(deps.localBrowser, deps.hlsMgr, deps.localStream, deps.localCache))
+		api.GET("/local/hls/seg", shareGate, gate, lh.LocalHLSSegment(deps.localBrowser, deps.hlsMgr))
 	}
 	adminAPI.GET("/transcode/active", handlers.TranscodeActive(deps.hlsMgr))
 	adminAPI.DELETE("/transcode/active/:key", handlers.TranscodeKill(deps.hlsMgr))
@@ -907,4 +923,29 @@ func corsMiddleware() gin.HandlerFunc {
 	corsConfig.AllowHeaders = []string{"Origin", "Content-Type", "Accept", "Authorization", "Range", middleware.HeaderRequestID, "X-JackUI-*", "X-JackUI-Incognito", "X-JackUI-Reveal-Hidden"}
 	corsConfig.ExposeHeaders = []string{"Content-Length", "Content-Range", "Accept-Ranges", middleware.HeaderRequestID}
 	return cors.New(corsConfig)
+}
+
+// localSharesOf returns the process-wide share service, built on first use.
+func localSharesOf(deps *appDeps) *lh.Shares {
+	if deps.localShares == nil {
+		deps.localShares = lh.NewShares(deps.localBrowser, shareStoreOf(deps), userDirectoryOf(deps))
+	}
+	return deps.localShares
+}
+
+// shareStoreOf returns the key store as a share store, or a true nil interface
+// when this node has none (a typed nil would pass the handlers' nil checks).
+func shareStoreOf(deps *appDeps) lh.ShareStore {
+	if deps.vaultStore == nil {
+		return nil
+	}
+	return deps.vaultStore
+}
+
+// userDirectoryOf returns the auth store as a user directory, or nil.
+func userDirectoryOf(deps *appDeps) lh.UserDirectory {
+	if deps.authStore == nil {
+		return nil
+	}
+	return deps.authStore
 }

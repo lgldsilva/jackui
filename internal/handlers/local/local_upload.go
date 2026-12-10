@@ -21,7 +21,7 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 		mount := c.Query("mount")
 		path := c.Query("path")
 
-		if !uploadAllowed(c, b, mount) {
+		if !uploadAllowed(c, b, mount) || !authorizeSharedWrite(c, mount, path) {
 			return
 		}
 

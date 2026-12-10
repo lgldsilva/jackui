@@ -54,7 +54,8 @@ func mkdirAllowed(b *lb.Browser, s *streamer.Streamer, c *gin.Context, req mkdir
 	if AbortIfLocalPathHidden(c, s, req.Mount, relPath) {
 		return false
 	}
-	return CheckMountAccess(b, c, req.Mount) && canModifyMount(c, req.Mount)
+	return CheckMountAccess(b, c, req.Mount) && canModifyMount(c, req.Mount) &&
+		authorizeSharedWrite(c, req.Mount, relPath)
 }
 
 func createSubdir(b *lb.Browser, c *gin.Context, req mkdirReq, cleanName, relPath string) {
@@ -142,7 +143,8 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
 			return
 		}
-		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) ||
+			!authorizeSharedWrite(c, req.Mount, req.Path) {
 			return
 		}
 		if b.MountEncrypted(req.Mount) {

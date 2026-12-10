@@ -34,6 +34,8 @@ type Props = {
   readonly onCacheFolder: () => void
   readonly canManipulate: boolean
   readonly isAdmin: boolean
+  /** false while browsing someone else's share: hides the owner-only bulk tools (clean empty, duplicates). Default true. */
+  readonly ownerTools?: boolean
   readonly fileInputRef: React.MutableRefObject<HTMLInputElement | null>
   readonly onUploadPick: (e: React.ChangeEvent<HTMLInputElement>) => void
   readonly uploadInFlight: boolean
@@ -59,7 +61,7 @@ const UPLOAD_ACCEPT = [
 export function LocalActionBar({
   activeMount, path, canBack, canForward, onBack, onForward, onUp,
   onNavigate, onOpenMountSheet, onRefresh, loading, activeMountObj,
-  onCacheFolder, canManipulate, isAdmin, fileInputRef, onUploadPick, uploadInFlight,
+  onCacheFolder, canManipulate, isAdmin, ownerTools = true, fileInputRef, onUploadPick, uploadInFlight,
   onNewFolder, onNewFile, inspectorOpen, onToggleInspector,
   onCleanEmptyDirs, onShowDuplicates, onReclassify,
 }: Props) {
@@ -169,15 +171,19 @@ export function LocalActionBar({
             <Upload className="w-4 h-4" />
             <span className="hidden xl:inline">{t('local.uploadButton')}</span>
           </button>
-          <CleanEmptyButton atRoot={!path} onClean={onCleanEmptyDirs} />
-          <button
-            onClick={onShowDuplicates}
-            title={t('local.duplicatesTitle')}
-            className="flex-shrink-0 inline-flex items-center gap-1.5 text-sm bg-surface-tertiary/60 hover:bg-surface-tertiary text-text-primary border border-strong px-2.5 py-1.5 rounded-lg transition-colors font-medium"
-          >
-            <CopyCheck className="w-4 h-4" />
-            <span className="hidden xl:inline">{t('local.duplicatesButton')}</span>
-          </button>
+          {ownerTools && (
+            <>
+              <CleanEmptyButton atRoot={!path} onClean={onCleanEmptyDirs} />
+              <button
+                onClick={onShowDuplicates}
+                title={t('local.duplicatesTitle')}
+                className="flex-shrink-0 inline-flex items-center gap-1.5 text-sm bg-surface-tertiary/60 hover:bg-surface-tertiary text-text-primary border border-strong px-2.5 py-1.5 rounded-lg transition-colors font-medium"
+              >
+                <CopyCheck className="w-4 h-4" />
+                <span className="hidden xl:inline">{t('local.duplicatesButton')}</span>
+              </button>
+            </>
+          )}
         </>
       )}
       {isAdmin && (

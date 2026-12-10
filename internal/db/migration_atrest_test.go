@@ -9,7 +9,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
-// TestAtRestMigrationsRoundTrip locks the 0030–0034 at-rest schema: the tables
+// TestAtRestMigrationsRoundTrip locks the 0030–0035 at-rest schema: the tables
 // exist after the embedded migration, the down files remove exactly them in
 // reverse order, and the up files recreate them. It needs a test database and
 // skips otherwise, like the other migration tests.
@@ -22,6 +22,7 @@ func TestAtRestMigrationsRoundTrip(t *testing.T) {
 		"atrest_recipients",
 		"atrest_shares",
 		"atrest_jobs",
+		"atrest_audit",
 	}
 	present := func(want bool) {
 		t.Helper()
@@ -39,6 +40,7 @@ func TestAtRestMigrationsRoundTrip(t *testing.T) {
 	present(true)
 
 	down := []string{
+		"migrations/0035_atrest_rotation_audit.down.sql",
 		"migrations/0034_atrest_jobs.down.sql",
 		"migrations/0033_atrest_shares.down.sql",
 		"migrations/0032_atrest_recipients.down.sql",
@@ -51,6 +53,7 @@ func TestAtRestMigrationsRoundTrip(t *testing.T) {
 		"migrations/0032_atrest_recipients.up.sql",
 		"migrations/0033_atrest_shares.up.sql",
 		"migrations/0034_atrest_jobs.up.sql",
+		"migrations/0035_atrest_rotation_audit.up.sql",
 	}
 	for _, path := range down {
 		execSQLFile(t, pool, ctx, path)

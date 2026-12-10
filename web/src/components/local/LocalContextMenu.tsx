@@ -19,6 +19,7 @@ import {
   RefreshCw,
   CheckSquare,
   FolderOpen,
+  Share2,
 } from 'lucide-react'
 import { LocalEntry } from '../../api/client'
 import { detectViewerKind, isEditableTextKind, isViewable } from '../viewer/viewerKind'
@@ -33,6 +34,8 @@ type Props = {
   readonly state: ContextMenuState | null
   readonly canModify: boolean
   readonly isAdmin: boolean
+  /** false while browsing someone else's share: hides delete/promote/keep/hide. Default true. */
+  readonly ownerActions?: boolean
   readonly hiddenSet: Set<string>
   readonly onClose: () => void
   readonly onOpen: (e: LocalEntry) => void
@@ -48,6 +51,8 @@ type Props = {
   readonly onLock: (e: LocalEntry) => void
   readonly onToggleHidden: (e: LocalEntry) => void
   readonly onDelete: (e: LocalEntry) => void
+  /** Present only where sharing is allowed (encrypted per-user mount, own space). */
+  readonly onShare?: (e: LocalEntry) => void
   readonly onNewFolder: () => void
   readonly onNewFile: () => void
   readonly onRefresh: () => void
@@ -82,14 +87,17 @@ function buildEntryOpenItems(e: LocalEntry, props: Props, t: (k: string) => stri
 
 function buildEntryMenuItems(e: LocalEntry, props: Props, t: (k: string) => string): MenuItem[] {
   const isHidden = props.hiddenSet.has(e.path)
+  const owner = props.ownerActions ?? true
+  const { onShare } = props
   const items = buildEntryOpenItems(e, props, t)
+  if (onShare) items.push({ key: 'share', label: t('local.share.action'), icon: Share2, dividerBefore: true, run: () => onShare(e) })
   pushIf(items, props.canModify, { key: 'rename', label: t('local.actions.renameFile'), icon: Pencil, dividerBefore: true, run: () => props.onRename(e) })
   pushIf(items, props.isAdmin, { key: 'move', label: t('local.actions.moveMount'), icon: FolderInput, run: () => props.onMove(e) })
-  pushIf(items, props.canModify && !e.isDir, { key: 'promote', label: t('local.actions.promote'), icon: ArrowUpCircle, run: () => props.onPromote(e) })
+  pushIf(items, owner && props.canModify && !e.isDir, { key: 'promote', label: t('local.actions.promote'), icon: ArrowUpCircle, run: () => props.onPromote(e) })
   pushIf(items, props.isAdmin, { key: 'reclassify', label: e.isDir ? t('local.actions.reclassifyFolder') : t('local.actions.classifyMove'), icon: FolderSync, run: () => props.onReclassify(e) })
-  pushIf(items, props.canModify && e.isDir, { key: 'lock', label: e.locked ? t('local.actions.unkeep') : t('local.actions.keep'), icon: e.locked ? Unlock : Lock, run: () => props.onLock(e) })
-  items.push({ key: 'hide', label: isHidden ? t('local.actions.unhide') : t('local.actions.hide'), icon: isHidden ? Eye : EyeOff, dividerBefore: true, run: () => props.onToggleHidden(e) })
-  pushIf(items, props.canModify, { key: 'delete', label: e.isDir ? t('local.actions.deleteFolder') : t('local.actions.deleteFile'), icon: Trash2, danger: true, run: () => props.onDelete(e) })
+  pushIf(items, owner && props.canModify && e.isDir, { key: 'lock', label: e.locked ? t('local.actions.unkeep') : t('local.actions.keep'), icon: e.locked ? Unlock : Lock, run: () => props.onLock(e) })
+  pushIf(items, owner, { key: 'hide', label: isHidden ? t('local.actions.unhide') : t('local.actions.hide'), icon: isHidden ? Eye : EyeOff, dividerBefore: true, run: () => props.onToggleHidden(e) })
+  pushIf(items, owner && props.canModify, { key: 'delete', label: e.isDir ? t('local.actions.deleteFolder') : t('local.actions.deleteFile'), icon: Trash2, danger: true, run: () => props.onDelete(e) })
   return items
 }
 

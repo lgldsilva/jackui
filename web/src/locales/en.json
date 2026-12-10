@@ -1638,6 +1638,35 @@
       "folderPlaceholder": "e.g. Documents",
       "filePlaceholder": "e.g. notes.md",
       "create": "Create"
+    },
+    "share": {
+      "action": "Share",
+      "title": "Share “{{name}}”",
+      "hint": "People you share with can open this item from “Shared with me”. Deleting, moving and re-sharing stay with you.",
+      "current": "Shared with",
+      "noGrants": "Not shared with anyone yet.",
+      "addTitle": "Share with someone",
+      "recipient": "Person",
+      "pickRecipient": "Choose a person…",
+      "noRecipients": "Nobody else can access this mount.",
+      "allowEdit": "Can edit (edit text, create folders, rename, upload)",
+      "add": "Share",
+      "revoke": "Stop sharing",
+      "revokeFor": "Stop sharing with {{user}}",
+      "canEdit": "can edit",
+      "readOnly": "read-only",
+      "sharedWithMe": "Shared with me",
+      "byOwner": "by {{user}}",
+      "staleTooltip": "The owner moved or deleted this item; it can no longer be opened.",
+      "bannerBy": "Shared by <b>{{user}}</b>",
+      "backToMine": "Back to my files",
+      "errors": {
+        "notEncrypted": "Sharing is only available on encrypted mounts.",
+        "notPerUser": "This mount has no per-user folders, so everyone already sees it.",
+        "missing": "This item no longer exists.",
+        "recipientNotAllowed": "That person is not allowed on this mount.",
+        "ownerOnly": "Only the owner can share this item."
+      }
     }
   },
   "library": {

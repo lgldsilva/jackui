@@ -3,6 +3,8 @@ import { HardDrive } from 'lucide-react'
 import { LocalMount, AdminUser } from '../../api/client'
 import { Sheet } from '../Sheet'
 import { MountBadge, MountSpaceLabel } from './MountBadge'
+import { SharedWithMeList } from './SharedWithMeList'
+import type { SharedWithMeItem } from '../../api/shares'
 
 type Props = {
   readonly open: boolean
@@ -14,10 +16,12 @@ type Props = {
   readonly viewAsUser: string
   readonly onViewAsUser: (username: string) => void
   readonly adminUsers: AdminUser[]
+  readonly activeShareId?: string
+  readonly onOpenShare?: (share: SharedWithMeItem) => void
 }
 
 // Dropdown de mounts (mobile) — a sidebar some em <md.
-export function MountSheet({ open, onClose, mounts, activeMount, onSelectMount, canViewAsUser, viewAsUser, onViewAsUser, adminUsers }: Props) {
+export function MountSheet({ open, onClose, mounts, activeMount, onSelectMount, canViewAsUser, viewAsUser, onViewAsUser, adminUsers, activeShareId, onOpenShare }: Props) {
   const { t } = useTranslation()
   return (
     <Sheet
@@ -46,6 +50,7 @@ export function MountSheet({ open, onClose, mounts, activeMount, onSelectMount, 
           </li>
         ))}
       </ul>
+      {onOpenShare && <SharedWithMeList activeShareId={activeShareId} onOpen={onOpenShare} onOpened={onClose} />}
       {canViewAsUser && (
         <div className="mt-4 pt-4 border-t border-default">
           <h3 className="text-xs uppercase tracking-wider text-text-muted mb-2">{t('local.viewAs')}</h3>

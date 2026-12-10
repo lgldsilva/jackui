@@ -1638,6 +1638,35 @@
       "folderPlaceholder": "Ex.: Documentos",
       "filePlaceholder": "Ex.: notas.md",
       "create": "Criar"
+    },
+    "share": {
+      "action": "Compartilhar",
+      "title": "Compartilhar “{{name}}”",
+      "hint": "Quem receber o compartilhamento abre este item em “Compartilhados comigo”. Apagar, mover e recompartilhar continuam só com você.",
+      "current": "Compartilhado com",
+      "noGrants": "Ainda não compartilhado com ninguém.",
+      "addTitle": "Compartilhar com alguém",
+      "recipient": "Pessoa",
+      "pickRecipient": "Escolha uma pessoa…",
+      "noRecipients": "Ninguém mais tem acesso a este mount.",
+      "allowEdit": "Pode editar (editar texto, criar pastas, renomear, enviar arquivos)",
+      "add": "Compartilhar",
+      "revoke": "Parar de compartilhar",
+      "revokeFor": "Parar de compartilhar com {{user}}",
+      "canEdit": "pode editar",
+      "readOnly": "somente leitura",
+      "sharedWithMe": "Compartilhados comigo",
+      "byOwner": "de {{user}}",
+      "staleTooltip": "O dono moveu ou apagou este item; ele não pode mais ser aberto.",
+      "bannerBy": "Compartilhado por <b>{{user}}</b>",
+      "backToMine": "Voltar aos meus arquivos",
+      "errors": {
+        "notEncrypted": "Compartilhar só está disponível em mounts criptografados.",
+        "notPerUser": "Este mount não tem pastas por usuário, então todos já o veem.",
+        "missing": "Este item não existe mais.",
+        "recipientNotAllowed": "Essa pessoa não tem permissão neste mount.",
+        "ownerOnly": "Só o dono pode compartilhar este item."
+      }
     }
   },
   "library": {

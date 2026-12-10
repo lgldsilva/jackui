@@ -38,8 +38,9 @@ type encFS struct {
 	failWrite  bool
 	failEnsure bool
 	failRemove bool
-	tree       bool     // List returns the children of the requested directory
-	renames    []string // "from->to" for every Rename
+	tree       bool            // List returns the children of the requested directory
+	renames    []string        // "from->to" for every Rename
+	legacy     map[string]bool // rel paths with no sealed identity (Identity)
 }
 
 type encReader struct{ *bytes.Reader }

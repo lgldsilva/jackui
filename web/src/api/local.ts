@@ -151,7 +151,9 @@ export async function localSubtrackBlobURL(
 // without going through anacrolix. http.ServeFile handles HTTP Range for
 // progressive playback; HEVC files still need browser support locally.
 
-export type LocalMount = { name: string; path: string; userSubpath?: boolean; restricted?: boolean; freeBytes?: number; totalBytes?: number; cacheable?: boolean }
+// encrypt = the mount stores files encrypted at rest (sharing is offered only
+// on encrypted per-user mounts).
+export type LocalMount = { name: string; path: string; userSubpath?: boolean; restricted?: boolean; freeBytes?: number; totalBytes?: number; cacheable?: boolean; encrypt?: boolean }
 
 // ExternalMount is the full admin-side mount config (includes allowedUsers).
 export type ExternalMount = {

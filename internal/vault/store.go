@@ -112,6 +112,20 @@ func (s *Store) Scope(ctx context.Context, mountName string) (Scope, []byte, err
 	return sc, key, err
 }
 
+// ErrScopeMissing reports a mount that has no persisted scope yet (nothing was
+// ever encrypted on it, so nothing can be shared there either).
+var ErrScopeMissing = errors.New("vault: mount has no encryption scope yet")
+
+// ScopeOf returns the mount's persisted scope WITHOUT opening its key, for
+// callers that only need the scope id (share lookups, job rows).
+func (s *Store) ScopeOf(ctx context.Context, mountName string) (Scope, error) {
+	sc, _, err := s.scopeRow(ctx, mountName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Scope{}, ErrScopeMissing
+	}
+	return sc, err
+}
+
 // scopeRow reads one mount's scope row.
 func (s *Store) scopeRow(ctx context.Context, mountName string) (Scope, []byte, error) {
 	var sc Scope

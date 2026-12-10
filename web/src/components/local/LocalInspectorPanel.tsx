@@ -14,6 +14,7 @@ import {
   Pencil,
   Trash2,
   FolderOpen,
+  Share2,
 } from 'lucide-react'
 import { LocalEntry, localAudioCoverURL, localFileURL, localThumbURL } from '../../api/client'
 import { formatBytes, formatDateTime } from '../../lib/format'
@@ -26,12 +27,16 @@ type Props = {
   readonly entry: LocalEntry | null
   readonly selectedCount: number
   readonly canModify: boolean
+  /** Defaults to canModify; false while browsing someone else's share. */
+  readonly canDelete?: boolean
   readonly onClose: () => void
   readonly onOpen: (e: LocalEntry) => void
   readonly onPreview: (e: LocalEntry) => void
   readonly onEdit: (e: LocalEntry) => void
   readonly onRename: (e: LocalEntry) => void
   readonly onDelete: (e: LocalEntry) => void
+  /** Present only where sharing is allowed (encrypted per-user mount, own space). */
+  readonly onShare?: (e: LocalEntry) => void
 }
 
 function InspectorPreview({ entry, mount }: { readonly entry: LocalEntry; readonly mount: string }) {
@@ -91,12 +96,14 @@ export function LocalInspectorPanel({
   entry,
   selectedCount,
   canModify,
+  canDelete = canModify,
   onClose,
   onOpen,
   onPreview,
   onEdit,
   onRename,
   onDelete,
+  onShare,
 }: Props) {
   const { t } = useTranslation()
 
@@ -190,25 +197,35 @@ export function LocalInspectorPanel({
                   {t('local.ctx.download')}
                 </a>
               )}
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={() => onShare(entry)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-surface-tertiary text-green-400 hover:bg-green-500/10"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  {t('local.share.action')}
+                </button>
+              )}
               {canModify && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onRename(entry)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-surface-tertiary text-amber-400 hover:bg-amber-500/10"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    {t('local.actions.renameFile')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDelete(entry)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-surface-tertiary text-red-400 hover:bg-red-500/10"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    {t('local.actions.deleteFile')}
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => onRename(entry)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-surface-tertiary text-amber-400 hover:bg-amber-500/10"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  {t('local.actions.renameFile')}
+                </button>
+              )}
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(entry)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-surface-tertiary text-red-400 hover:bg-red-500/10"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {t('local.actions.deleteFile')}
+                </button>
               )}
             </div>
           </>

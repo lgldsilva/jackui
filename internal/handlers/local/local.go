@@ -60,7 +60,15 @@ func isAdminCtx(c *gin.Context) bool {
 // admin role — a non-admin passing ?user= is ignored, so it can never cross the
 // per-user boundary. This is the single chokepoint for the admin cross-user
 // access; everything that scopes a path must route through here.
+//
+// A non-admin reaches another user's subtree only through Shares.Gate, which
+// sets shareOwnerKey after an active share allowed the exact request.
 func scopeUser(c *gin.Context) string {
+	if owner, ok := c.Get(shareOwnerKey); ok {
+		if name, isStr := owner.(string); isStr && name != "" {
+			return name
+		}
+	}
 	if target := c.Query("user"); target != "" && isAdminCtx(c) {
 		return target
 	}

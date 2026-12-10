@@ -3,6 +3,8 @@ import { HardDrive } from 'lucide-react'
 import { LocalMount, AdminUser } from '../../api/client'
 import { MountBadge, MountSpaceLabel } from './MountBadge'
 import { LocalFolderTree } from './LocalFolderTree'
+import { SharedWithMeList } from './SharedWithMeList'
+import type { SharedWithMeItem } from '../../api/shares'
 
 type Props = {
   readonly mounts: LocalMount[]
@@ -16,6 +18,9 @@ type Props = {
   readonly viewAsUser: string
   readonly onViewAsUser: (username: string) => void
   readonly adminUsers: AdminUser[]
+  /** Id of the share being browsed ('' in the caller's own space). */
+  readonly activeShareId?: string
+  readonly onOpenShare?: (share: SharedWithMeItem) => void
 }
 
 // Sidebar — desktop is a fixed left column with mounts + lazy-loaded OS-style
@@ -33,6 +38,8 @@ export function LocalSidebar({
   viewAsUser,
   onViewAsUser,
   adminUsers,
+  activeShareId = '',
+  onOpenShare,
 }: Props) {
   const { t } = useTranslation()
   return (
@@ -72,7 +79,8 @@ export function LocalSidebar({
         </ul>
       )}
 
-      {activeMount && (
+      {/* The tree lists from the mount root, which a share recipient cannot list. */}
+      {activeMount && !activeShareId && (
         <LocalFolderTree
           mount={activeMount}
           activePath={activePath}
@@ -81,6 +89,8 @@ export function LocalSidebar({
           onDropEntries={onDropEntries}
         />
       )}
+
+      {onOpenShare && <SharedWithMeList activeShareId={activeShareId} onOpen={onOpenShare} />}
 
       {canViewAsUser && (
         <div className="mt-5 md:mt-6">
