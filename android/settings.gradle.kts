@@ -30,7 +30,8 @@ val localSdkDir: String? =
     }
 val androidSdk =
     listOfNotNull(localSdkDir, System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"))
-        .any { file(it).resolve("platforms").isDirectory }
+        .filter { it.isNotBlank() }
+    .any { file(it).resolve("platforms").isDirectory }
 if (androidSdk) {
     include(":app")
 } else if (System.getenv("JACKUI_REQUIRE_ANDROID_APP") == "1") {
