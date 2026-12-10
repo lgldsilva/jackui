@@ -68,30 +68,38 @@ func LocalProbe(b *lb.Browser) gin.HandlerFunc {
 		if !CheckMountAccess(b, c, mount) {
 			return
 		}
+		if b.MountEncrypted(mount) {
+			localProbeEncrypted(c, b, mount, path)
+			return
+		}
 		abs, st, ok := resolveLocalProbeFile(c, b, mount, path)
 		if !ok {
 			return
 		}
-		key := localProbeKey{abs, st.ModTime().UnixNano()}
-		localProbeCacheMu.RLock()
-		v, ok := localProbeCache[key]
-		localProbeCacheMu.RUnlock()
-		if ok {
-			c.JSON(http.StatusOK, v)
-			return
-		}
-		result, ok := runLocalFFProbe(c, abs)
-		if !ok {
-			return
-		}
-		localProbeCacheMu.Lock()
-		if len(localProbeCache) >= 2000 {
-			localProbeCache = make(map[localProbeKey]streamer.ProbeResult)
-		}
-		localProbeCache[key] = result
-		localProbeCacheMu.Unlock()
-		c.JSON(http.StatusOK, result)
+		serveCachedProbe(c, localProbeKey{abs, st.ModTime().UnixNano()}, abs)
 	}
+}
+
+// serveCachedProbe answers from the probe cache, or probes src and caches it.
+func serveCachedProbe(c *gin.Context, key localProbeKey, src string) {
+	localProbeCacheMu.RLock()
+	v, ok := localProbeCache[key]
+	localProbeCacheMu.RUnlock()
+	if ok {
+		c.JSON(http.StatusOK, v)
+		return
+	}
+	result, ok := runLocalFFProbe(c, src)
+	if !ok {
+		return
+	}
+	localProbeCacheMu.Lock()
+	if len(localProbeCache) >= 2000 {
+		localProbeCache = make(map[localProbeKey]streamer.ProbeResult)
+	}
+	localProbeCache[key] = result
+	localProbeCacheMu.Unlock()
+	c.JSON(http.StatusOK, result)
 }
 
 func resolveLocalProbeFile(c *gin.Context, b *lb.Browser, mount, path string) (string, os.FileInfo, bool) {
@@ -135,37 +143,53 @@ func collectDirSubs(dir, baseNoExt string) ([]localSidecarSub, error) {
 	if err != nil {
 		return nil, err
 	}
-	var subs []localSidecarSub
+	cands := make([]sidecarCandidate, 0, len(entries))
 	for _, e := range entries {
-		if e.IsDir() {
+		var size int64
+		if info, _ := e.Info(); info != nil {
+			size = info.Size()
+		}
+		cands = append(cands, sidecarCandidate{name: e.Name(), size: size, isDir: e.IsDir()})
+	}
+	return rankSidecars(cands, baseNoExt), nil
+}
+
+// sidecarCandidate is one directory entry, from disk or from an encrypted
+// mount's namespace (plaintext name and size).
+type sidecarCandidate struct {
+	name  string
+	size  int64
+	isDir bool
+}
+
+// rankSidecars keeps the subtitle files and ranks basename matches first.
+func rankSidecars(cands []sidecarCandidate, baseNoExt string) []localSidecarSub {
+	var subs []localSidecarSub
+	for _, e := range cands {
+		if e.isDir {
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(e.Name()))
+		ext := strings.ToLower(filepath.Ext(e.name))
 		format, ok := localSubtitleExtensions[ext]
 		if !ok {
 			continue
 		}
 		match := 1
-		if strings.HasPrefix(strings.TrimSuffix(e.Name(), ext), baseNoExt) {
+		if strings.HasPrefix(strings.TrimSuffix(e.name, ext), baseNoExt) {
 			match = 2
 		}
-		info, _ := e.Info()
-		var size int64
-		if info != nil {
-			size = info.Size()
-		}
 		subs = append(subs, localSidecarSub{
-			Name:     e.Name(),
-			Size:     size,
-			Language: detectLangFromName(e.Name()),
+			Name:     e.name,
+			Size:     e.size,
+			Language: detectLangFromName(e.name),
 			Format:   format,
 			Match:    match,
 		})
 	}
-	sort.Slice(subs, func(i, j int) bool {
+	sort.SliceStable(subs, func(i, j int) bool {
 		return subs[i].Match > subs[j].Match
 	})
-	return subs, nil
+	return subs
 }
 
 // LocalSidecars handles GET /api/local/sidecars?mount=&path=
@@ -181,6 +205,10 @@ func LocalSidecars(b *lb.Browser) gin.HandlerFunc {
 			return
 		}
 		if !CheckMountAccess(b, c, mount) {
+			return
+		}
+		if b.MountEncrypted(mount) {
+			localSidecarsEncrypted(c, b, mount, path)
 			return
 		}
 		abs, err := b.ResolvePath(mount, ScopePath(b, c, mount, path))
@@ -224,40 +252,59 @@ func LocalSidecarRead(b *lb.Browser) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid name")
 			return
 		}
-		abs, err := b.ResolvePath(mount, ScopePath(b, c, mount, path))
-		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
-			return
-		}
-		subPath := filepath.Join(filepath.Dir(abs), cleanName)
 		ext := strings.ToLower(filepath.Ext(cleanName))
 		format, ok := localSubtitleExtensions[ext]
 		if !ok {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "unsupported subtitle format")
 			return
 		}
-		// #nosec G304 -- path validado por Browser.ResolvePath (guarda traversal/symlink) ou derivado de hash/config interna
-		raw, err := os.ReadFile(subPath)
-		if err != nil {
-			httpshared.RespondError(c, http.StatusNotFound, err)
+		raw, ok := readSidecarBytes(c, b, mount, path, cleanName)
+		if !ok {
 			return
 		}
-		var body []byte
-		switch format {
-		case "srt":
-			body = subtitles.SRTToVTT(raw)
-		case "vtt":
-			body = raw
-		default:
-			c.Header(httpshared.ContentType, "text/plain; charset=utf-8")
-			c.Header(httpshared.CacheControl, httpshared.CacheImmutable)
-			_, _ = c.Writer.Write(raw)
-			return
-		}
-		c.Header(httpshared.ContentType, httpshared.MIMEVTT)
-		c.Header(httpshared.CacheControl, httpshared.CacheImmutable)
-		_, _ = c.Writer.Write(body)
+		writeSidecar(c, format, raw)
 	}
+}
+
+// readSidecarBytes reads the sidecar next to the video: through the decrypted
+// view on an encrypted mount (the plaintext name does not exist on disk), from
+// disk otherwise. false means the error response was written.
+func readSidecarBytes(c *gin.Context, b *lb.Browser, mount, path, name string) ([]byte, bool) {
+	if b.MountEncrypted(mount) {
+		return readSidecarEncrypted(c, b, mount, path, name)
+	}
+	abs, err := b.ResolvePath(mount, ScopePath(b, c, mount, path))
+	if err != nil {
+		httpshared.RespondError(c, http.StatusBadRequest, err)
+		return nil, false
+	}
+	subPath := filepath.Join(filepath.Dir(abs), name)
+	// #nosec G304 -- path validado por Browser.ResolvePath (guarda traversal/symlink) ou derivado de hash/config interna
+	raw, err := os.ReadFile(subPath)
+	if err != nil {
+		httpshared.RespondError(c, http.StatusNotFound, err)
+		return nil, false
+	}
+	return raw, true
+}
+
+// writeSidecar answers a sidecar as WebVTT (SRT converted) or plain text.
+func writeSidecar(c *gin.Context, format string, raw []byte) {
+	var body []byte
+	switch format {
+	case "srt":
+		body = subtitles.SRTToVTT(raw)
+	case "vtt":
+		body = raw
+	default:
+		c.Header(httpshared.ContentType, "text/plain; charset=utf-8")
+		c.Header(httpshared.CacheControl, httpshared.CacheImmutable)
+		_, _ = c.Writer.Write(raw)
+		return
+	}
+	c.Header(httpshared.ContentType, httpshared.MIMEVTT)
+	c.Header(httpshared.CacheControl, httpshared.CacheImmutable)
+	_, _ = c.Writer.Write(body)
 }
 
 // sanitizeSidecarName validates the sidecar name coming from the request: it must be a
@@ -281,6 +328,10 @@ func LocalSubtitlesAuto(b *lb.Browser, subClient *subtitles.Client) gin.HandlerF
 			return
 		}
 		if !CheckMountAccess(b, ctx, mount) {
+			return
+		}
+		if b.MountEncrypted(mount) {
+			localSubtitlesAutoEncrypted(ctx, b, subClient, mount, path)
 			return
 		}
 		abs, f, st, ok := resolveLocalFileWithStat(ctx, b, mount, path)

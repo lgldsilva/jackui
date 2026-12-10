@@ -34,6 +34,7 @@ type encFS struct {
 	opens   int
 
 	failOpen   bool
+	failList   bool
 	failWrite  bool
 	failEnsure bool
 }
@@ -92,6 +93,9 @@ func (e *encFS) WriteFile(abs string, data []byte) error {
 func (e *encFS) List(string) ([]lb.CryptoEntry, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.failList {
+		return nil, errors.New("crypto: list failed")
+	}
 	var out []lb.CryptoEntry
 	for name, d := range e.files {
 		if !strings.Contains(name, "/") {

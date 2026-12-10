@@ -17,6 +17,7 @@ package subtitles
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -146,12 +147,27 @@ func (a *AutoFetcher) StartTorrent(s TorrentMeta, hash metainfo.Hash, fileIdx in
 // disk: tier 1 hashes the file directly, and only an unreadable (or too
 // small) file falls back to the tier-2 title search.
 func (a *AutoFetcher) StartLocal(hashKey string, fileIdx int, name, path string) {
+	if path == "" {
+		a.StartLocalFrom(hashKey, fileIdx, name, nil)
+		return
+	}
+	a.StartLocalFrom(hashKey, fileIdx, name, openLocalFile(path))
+}
+
+// LocalOpener returns a readable plaintext handle and its size. Encrypted
+// mounts hand the decrypted view: the hash must be of the media, never of the
+// container on disk.
+type LocalOpener func() (io.ReadSeekCloser, int64, error)
+
+// StartLocalFrom is StartLocal for a file reached through open (an encrypted
+// mount's decrypted view). A nil open goes straight to the title search.
+func (a *AutoFetcher) StartLocalFrom(hashKey string, fileIdx int, name string, open LocalOpener) {
 	if hashKey == "" {
 		return
 	}
 	a.start(fetchKey{hashKey, fileIdx}, func(ctx context.Context, langs string) {
 		a.run(ctx, hashKey, fileIdx, langs, func(ctx context.Context) (SearchOpts, string) {
-			if opts, ok := a.tier1Local(path, langs); ok {
+			if opts, ok := tier1Local(open, langs); ok {
 				return opts, SourceHash
 			}
 			return a.tier2(ctx, name, langs)
@@ -453,24 +469,36 @@ func (a *AutoFetcher) tier1Torrent(ctx context.Context, s TorrentMeta, hash meta
 }
 
 // tier1Local hashes a local file that is already complete on disk.
-func (a *AutoFetcher) tier1Local(path, langs string) (SearchOpts, bool) {
-	if path == "" {
+func tier1Local(open LocalOpener, langs string) (SearchOpts, bool) {
+	if open == nil {
 		return SearchOpts{}, false
 	}
-	f, err := os.Open(path) // path is pre-resolved by the local stream/library caller
+	f, size, err := open()
 	if err != nil {
 		return SearchOpts{}, false
 	}
 	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return SearchOpts{}, false
-	}
-	res, err := streamer.ComputeFileOSHash(f, fi.Size())
+	res, err := streamer.ComputeFileOSHash(f, size)
 	if err != nil || res.Hash == "" {
 		return SearchOpts{}, false
 	}
 	return SearchOpts{MovieHash: res.Hash, MovieBytesize: res.Size, Languages: langs}, true
+}
+
+// openLocalFile opens a plaintext file by path.
+func openLocalFile(path string) LocalOpener {
+	return func() (io.ReadSeekCloser, int64, error) {
+		f, err := os.Open(path) // #nosec G304 -- path is pre-resolved by the local stream/library caller
+		if err != nil {
+			return nil, 0, err
+		}
+		fi, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, 0, err
+		}
+		return f, fi.Size(), nil
+	}
 }
 
 // tier2 builds the title search: parser-extracted season/episode plus a

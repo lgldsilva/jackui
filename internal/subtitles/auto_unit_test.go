@@ -1,9 +1,11 @@
 package subtitles
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -189,12 +191,11 @@ func TestAutoUnitTier1Torrent(t *testing.T) {
 }
 
 func TestAutoUnitTier1Local(t *testing.T) {
-	a := NewAutoFetcher(nil, nil, nil, func() (string, bool) { return "pt-BR", true })
 
-	if _, ok := a.tier1Local("", "pt-BR"); ok {
+	if _, ok := tier1Local(nil, "pt-BR"); ok {
 		t.Error("empty path must fall through")
 	}
-	if _, ok := a.tier1Local(filepath.Join(t.TempDir(), "missing.mkv"), "pt-BR"); ok {
+	if _, ok := tier1Local(openLocalFile(filepath.Join(t.TempDir(), "missing.mkv")), "pt-BR"); ok {
 		t.Error("missing file must fall through")
 	}
 
@@ -203,7 +204,7 @@ func TestAutoUnitTier1Local(t *testing.T) {
 	if err := os.WriteFile(small, make([]byte, 1024), 0o600); err != nil {
 		t.Fatalf("write small file: %v", err)
 	}
-	if _, ok := a.tier1Local(small, "pt-BR"); ok {
+	if _, ok := tier1Local(openLocalFile(small), "pt-BR"); ok {
 		t.Error("a <64KiB file cannot be OS-hashed and must fall through")
 	}
 
@@ -211,7 +212,7 @@ func TestAutoUnitTier1Local(t *testing.T) {
 	if err := os.WriteFile(big, make([]byte, 128<<10), 0o600); err != nil {
 		t.Fatalf("write big file: %v", err)
 	}
-	opts, ok := a.tier1Local(big, "pt-BR,pt")
+	opts, ok := tier1Local(openLocalFile(big), "pt-BR,pt")
 	want, err := expectedLocalHash(big)
 	if err != nil {
 		t.Fatalf("expectedLocalHash: %v", err)
@@ -219,7 +220,28 @@ func TestAutoUnitTier1Local(t *testing.T) {
 	if !ok || opts.MovieHash != want || opts.MovieBytesize != 128<<10 || opts.Languages != "pt-BR,pt" {
 		t.Errorf("opts = %+v (ok=%v), want hash %q size %d", opts, ok, want, 128<<10)
 	}
+
+	// An opener over the decrypted view (here an in-memory copy) hashes the
+	// media bytes exactly like the plaintext file.
+	raw, err := os.ReadFile(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := func() (io.ReadSeekCloser, int64, error) {
+		return nopSeekCloser{bytes.NewReader(raw)}, int64(len(raw)), nil
+	}
+	if got, ok := tier1Local(mem, "pt-BR"); !ok || got.MovieHash != want {
+		t.Errorf("opener hash = %+v (ok=%v), want %q", got, ok, want)
+	}
+	failing := func() (io.ReadSeekCloser, int64, error) { return nil, 0, errors.New("locked") }
+	if _, ok := tier1Local(failing, "pt-BR"); ok {
+		t.Error("an opener error must fall through")
+	}
 }
+
+type nopSeekCloser struct{ *bytes.Reader }
+
+func (nopSeekCloser) Close() error { return nil }
 
 func TestAutoUnitTier2(t *testing.T) {
 	const name = "Show.S01E02.1080p.WEB-DL-GRP"

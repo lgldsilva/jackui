@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -136,9 +135,10 @@ func LocalSubtitlesAutoStatus(b *lb.Browser, links *subtitles.LinksStore, client
 			// is always 0 here (enforced above); the auto-fetch gate is read
 			// through the synchronized config snapshot, never the raw field —
 			// the settings POST swaps it concurrently (audit §1).
-			fetcher.StartLocal(hashKey, target.fileIdx, filepath.Base(target.abs), target.abs)
-			respondLocalSubtitleAutoStatus(c, subtitles.AutoStatus{Status: subtitles.StatusPending})
-			return
+			if startLocalAutoFetch(fetcher, b, target.mount, target.path, scopeUser(c), target.abs) {
+				respondLocalSubtitleAutoStatus(c, subtitles.AutoStatus{Status: subtitles.StatusPending})
+				return
+			}
 		}
 		respondLocalSubtitleAutoStatus(c, status)
 	}
@@ -186,6 +186,14 @@ func resolveLocalSubtitleAutoTarget(c *gin.Context, b *lb.Browser) (localSubtitl
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
 		return localSubtitleAutoTarget{}, false
+	}
+	if b.MountEncrypted(mount) {
+		// Only the protected name exists on disk: prove the file through the
+		// decrypted view (a directory or missing entry is 404 there too).
+		if _, ok := openEncryptedMeta(c, b, mount, path); !ok {
+			return localSubtitleAutoTarget{}, false
+		}
+		return localSubtitleAutoTarget{mount: mount, path: path, fileIdx: fileIdx, abs: abs}, true
 	}
 	st, err := os.Stat(abs)
 	if err != nil || st.IsDir() {

@@ -328,10 +328,9 @@ func LocalPlay(b *lb.Browser, lib *library.Store, fetcher ...subtitleAutoFetcher
 		// absolute path + display file name. fileIdx is 0 — local files are
 		// addressed by the pseudo-hash alone; the status route carries :file for
 		// wire symmetry and the web always sends 0.
-		// Auto-subtitle hashing opens the file directly; encrypted mounts need the
-		// decrypted view, which lands with the subtitle tasks (T026).
-		if !isAudio && !b.MountEncrypted(mount) && len(fetcher) > 0 && fetcher[0] != nil {
-			fetcher[0].StartLocal(localInfoHash(mount, path), 0, filepath.Base(path), abs)
+		// Encrypted mounts hash through the decrypted view (startLocalAutoFetch).
+		if !isAudio && len(fetcher) > 0 && fetcher[0] != nil {
+			_ = startLocalAutoFetch(fetcher[0], b, mount, path, scopeUser(c), abs)
 		}
 		c.JSON(http.StatusOK, resp)
 	}
