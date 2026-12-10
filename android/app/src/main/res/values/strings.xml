@@ -59,11 +59,56 @@
     <string name="nav_home">Home</string>
     <string name="nav_search">Search</string>
     <string name="nav_settings">Settings</string>
-    <string name="placeholder_home">Continue Watching, Trending and Favorites arrive in slice 2.</string>
-    <string name="placeholder_search">Search (keyboard and voice) arrives in slice 2.</string>
     <string name="settings_server">Server: %1$s</string>
     <string name="settings_user">Signed in as %1$s</string>
     <string name="settings_open">This server runs without login.</string>
     <string name="logout">Log out (unpair this TV)</string>
     <string name="exit_hint">Press Back again to exit</string>
+
+    <string name="error_unauthorized">Your session expired or this TV is no longer allowed. Try again or pair again.</string>
+
+    <string name="home_continue">Continue Watching</string>
+    <string name="home_continue_empty">Nothing in progress. Titles you start watching show up here.</string>
+    <string name="home_trending">Trending this week</string>
+    <string name="home_trending_empty">No trending titles right now.</string>
+    <string name="home_favorites">Favorites</string>
+    <string name="home_favorites_empty">No favorites yet. Open a title and choose Favorite.</string>
+    <string name="home_resume_at">Resume at %1$s</string>
+
+    <string name="search_hint">Search torrents (title, year…)</string>
+    <string name="search_go">Search</string>
+    <string name="search_voice">Voice</string>
+    <string name="search_voice_prompt">Say what to search for</string>
+    <string name="search_voice_unavailable">Voice search is not available on this TV; use the keyboard.</string>
+    <string name="search_idle">Type at least 2 characters, or use voice search.</string>
+    <string name="search_loading">Searching for “%1$s”…</string>
+    <string name="search_empty">No results for “%1$s”.</string>
+    <string name="search_favorited">Favorite</string>
+    <string name="search_downloaded">Downloaded</string>
+    <string name="search_cat_all">All</string>
+    <string name="search_cat_movies">Movies</string>
+    <string name="search_cat_series">Series</string>
+    <string name="search_cat_music">Music</string>
+    <string name="search_cat_other">Other</string>
+
+    <string name="details_loading">Fetching the file list from the swarm…</string>
+    <string name="details_back">Back</string>
+    <string name="details_watch">Watch</string>
+    <string name="details_resume">Resume at %1$s</string>
+    <string name="details_favorite">Favorite</string>
+    <string name="details_unfavorite">Remove favorite</string>
+    <string name="details_favorite_failed">Could not update the favorite: %1$s</string>
+    <string name="details_no_files">This torrent has no files.</string>
+    <string name="details_on_server">On server</string>
+    <string name="details_suggested">Suggested</string>
+
+    <string name="player_placeholder">The player arrives in slice 3 (file #%1$d, start at %2$s).</string>
+    <plurals name="search_seeders">
+        <item quantity="one">%1$d seeder</item>
+        <item quantity="other">%1$d seeders</item>
+    </plurals>
+    <plurals name="details_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
 </resources>

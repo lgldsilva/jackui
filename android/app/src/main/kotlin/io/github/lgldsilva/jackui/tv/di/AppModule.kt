@@ -11,11 +11,15 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.github.lgldsilva.jackui.tv.BuildConfig
+import io.github.lgldsilva.jackui.tv.core.api.AuthProvider
+import io.github.lgldsilva.jackui.tv.core.api.CatalogApi
+import io.github.lgldsilva.jackui.tv.core.api.CatalogClient
 import io.github.lgldsilva.jackui.tv.core.api.DevicePairingApi
 import io.github.lgldsilva.jackui.tv.core.api.DeviceSessionApi
 import io.github.lgldsilva.jackui.tv.core.api.JackuiApi
 import io.github.lgldsilva.jackui.tv.core.api.ServerProbeApi
 import io.github.lgldsilva.jackui.tv.core.api.defaultApiClient
+import io.github.lgldsilva.jackui.tv.core.catalog.CatalogRepository
 import io.github.lgldsilva.jackui.tv.core.discovery.ServerDiscovery
 import io.github.lgldsilva.jackui.tv.core.session.CredentialStore
 import io.github.lgldsilva.jackui.tv.core.session.EncryptedCredentialStore
@@ -64,6 +68,20 @@ object AppModule {
         sessions: DeviceSessionApi,
         store: CredentialStore,
     ): SessionManager = SessionManager(probe, sessions, store)
+
+    @Provides
+    @Singleton
+    fun catalogApi(client: OkHttpClient): CatalogApi = CatalogClient(client)
+
+    @Provides
+    fun authProvider(session: SessionManager): AuthProvider = session
+
+    @Provides
+    @Singleton
+    fun catalogRepository(
+        api: CatalogApi,
+        auth: AuthProvider,
+    ): CatalogRepository = CatalogRepository(api, auth)
 
     @Provides
     @Singleton

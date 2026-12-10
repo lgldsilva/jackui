@@ -50,6 +50,7 @@ fun ErrorKind.messageRes(): Int =
         ErrorKind.NOT_FOUND -> R.string.error_not_found
         ErrorKind.SERVER -> R.string.error_server
         ErrorKind.PROTOCOL -> R.string.error_protocol
+        ErrorKind.UNAUTHORIZED -> R.string.error_unauthorized
         ErrorKind.LOCAL -> R.string.error_local
     }
 

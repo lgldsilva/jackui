@@ -1,6 +1,8 @@
 package io.github.lgldsilva.jackui.tv.core.session
 
+import io.github.lgldsilva.jackui.tv.core.api.ApiAuth
 import io.github.lgldsilva.jackui.tv.core.api.ApiException
+import io.github.lgldsilva.jackui.tv.core.api.AuthProvider
 import io.github.lgldsilva.jackui.tv.core.api.DeviceSession
 import io.github.lgldsilva.jackui.tv.core.api.DeviceSessionApi
 import io.github.lgldsilva.jackui.tv.core.api.PairedDevice
@@ -79,7 +81,7 @@ class SessionManager(
     private val store: CredentialStore,
     /** Monotonic clock (ms): token lifetimes are anchored to it, never to the wall clock. */
     private val nowMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
-) {
+) : AuthProvider {
     private val mutex = Mutex()
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -175,6 +177,23 @@ class SessionManager(
             }
             renewLocked(st.server, key, saved.username)
             current?.accessToken
+        }
+
+    /**
+     * [AuthProvider] view: the server + bearer for API calls while
+     * [SessionState.Authenticated] (bearer null on open servers); null otherwise.
+     */
+    override suspend fun apiAuth(): ApiAuth? {
+        val st = _state.value as? SessionState.Authenticated ?: return null
+        if (st.open) return ApiAuth(st.server, null)
+        val token = accessToken() ?: return null
+        return ApiAuth(st.server, token)
+    }
+
+    /** The server refused our access token: drop it so the next [accessToken] renews from the device key. */
+    override suspend fun invalidate(rejectedBearer: String) =
+        mutex.withLock {
+            if (current?.accessToken == rejectedBearer) current = null
         }
 
     /** Media token for `?token=` URLs (players) while still valid; null otherwise. */

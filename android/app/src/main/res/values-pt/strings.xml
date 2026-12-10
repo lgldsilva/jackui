@@ -58,11 +58,58 @@
     <string name="nav_home">Início</string>
     <string name="nav_search">Buscar</string>
     <string name="nav_settings">Configurações</string>
-    <string name="placeholder_home">Continuar assistindo, Em alta e Favoritos chegam na fatia 2.</string>
-    <string name="placeholder_search">A busca (teclado e voz) chega na fatia 2.</string>
     <string name="settings_server">Servidor: %1$s</string>
     <string name="settings_user">Conectado como %1$s</string>
     <string name="settings_open">Este servidor funciona sem login.</string>
     <string name="logout">Sair (desparear esta TV)</string>
     <string name="exit_hint">Pressione Voltar de novo para sair</string>
+
+    <string name="error_unauthorized">A sessão expirou ou esta TV não tem mais permissão. Tente de novo ou pareie outra vez.</string>
+
+    <string name="home_continue">Continuar assistindo</string>
+    <string name="home_continue_empty">Nada em andamento. Os títulos que você começar a ver aparecem aqui.</string>
+    <string name="home_trending">Em alta nesta semana</string>
+    <string name="home_trending_empty">Nenhum título em alta no momento.</string>
+    <string name="home_favorites">Favoritos</string>
+    <string name="home_favorites_empty">Nenhum favorito ainda. Abra um título e escolha Favoritar.</string>
+    <string name="home_resume_at">Continuar em %1$s</string>
+
+    <string name="search_hint">Buscar torrents (título, ano…)</string>
+    <string name="search_go">Buscar</string>
+    <string name="search_voice">Voz</string>
+    <string name="search_voice_prompt">Diga o que buscar</string>
+    <string name="search_voice_unavailable">A busca por voz não está disponível nesta TV; use o teclado.</string>
+    <string name="search_idle">Digite pelo menos 2 caracteres ou use a busca por voz.</string>
+    <string name="search_loading">Buscando “%1$s”…</string>
+    <string name="search_empty">Nenhum resultado para “%1$s”.</string>
+    <string name="search_favorited">Favorito</string>
+    <string name="search_downloaded">Baixado</string>
+    <string name="search_cat_all">Tudo</string>
+    <string name="search_cat_movies">Filmes</string>
+    <string name="search_cat_series">Séries</string>
+    <string name="search_cat_music">Música</string>
+    <string name="search_cat_other">Outros</string>
+
+    <string name="details_loading">Buscando a lista de arquivos no swarm…</string>
+    <string name="details_back">Voltar</string>
+    <string name="details_watch">Assistir</string>
+    <string name="details_resume">Continuar em %1$s</string>
+    <string name="details_favorite">Favoritar</string>
+    <string name="details_unfavorite">Remover dos favoritos</string>
+    <string name="details_favorite_failed">Não foi possível atualizar o favorito: %1$s</string>
+    <string name="details_no_files">Este torrent não tem arquivos.</string>
+    <string name="details_on_server">No servidor</string>
+    <string name="details_suggested">Sugerido</string>
+
+    <string name="player_placeholder">O player chega na fatia 3 (arquivo nº %1$d, início em %2$s).</string>
+    <plurals name="search_seeders">
+        <item quantity="one">%1$d seeder</item>
+        <item quantity="many">%1$d seeders</item>
+        <item quantity="other">%1$d seeders</item>
+    </plurals>
+    <plurals name="details_files">
+        <item quantity="one">%1$d arquivo</item>
+        <item quantity="many">%1$d arquivos</item>
+        <item quantity="other">%1$d arquivos</item>
+    </plurals>
 </resources>

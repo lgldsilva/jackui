@@ -7,8 +7,8 @@ Kotlin + **Compose for TV** (`androidx.tv:tv-material`), OkHttp, Hilt, DataStore
 
 | Slice | Scope | State |
 |-------|-------|-------|
-| **1** | Gradle monorepo, typed API client, secure credential storage, **Server Setup** (manual URL + mDNS), **device-code pairing** (code + QR, polling with backoff/expiry/cancel), profile PIN, logout/change server, D-pad shell with placeholders, CI | ✅ this PR |
-| 2 | Home (Continue Watching, Trending, Favorites), Search (keyboard + voice), Details (torrent file list) | planned |
+| **1** | Gradle monorepo, typed API client, secure credential storage, **Server Setup** (manual URL + mDNS), **device-code pairing** (code + QR, polling with backoff/expiry/cancel), profile PIN, logout/change server, D-pad shell with placeholders, CI | ✅ #375 |
+| **2** | **Home** (Continue Watching, Trending, Favorites rails), **Search** (keyboard with debounce + voice via `RecognizerIntent`, category filter), **Details** (header, file tree, Watch/Resume → player placeholder, favorite/unfavorite), authenticated card art | ✅ this PR |
 | 3 | Player (Media3/ExoPlayer, HLS, caps → probe → direct/HLS, tracks, viewer lease, progress), Compose UI tests with `performKeyInput` | planned |
 
 ## Layout
@@ -23,6 +23,9 @@ android/
           setup/      ServerSetupController (manual URL + discovery + probe)
           discovery/  ServerDiscovery interface + `_jackui._tcp` record validation
           qr/         QR matrix (zxing core)
+          api/Catalog*  CatalogClient (search, library, trending, favorites, stream/add) + lenient-per-item parsers
+          catalog/    CatalogRepository (401 → renew once), Home/Search/Details controllers (state machines),
+                      HomeRules (web homeHub port), FileTree, ArtUrls + OwnApiBearerInterceptor, Formats
   app/    Android TV app — Compose for TV screens, Hilt wiring, DataStore, Keystore cipher, NsdManager discovery
 ```
 
@@ -68,6 +71,19 @@ still use snake_case — see *Known gaps*):
 | Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}` |
 | Session | `POST /api/auth/device/session` with `Authorization: Device <deviceKey>` (+ `{pin}`) → 200 bundle, 401 `{pinRequired}`/invalid key, 429 locked, 403 inactive |
 
+Catalog (slice 2) — every call carries `Authorization: Bearer <access>` (none on open servers); a 401
+drops the cached token, renews it from the device key and retries once:
+
+| Screen | Call | Notes |
+|--------|------|-------|
+| Home · Continue Watching | `GET /api/library?limit=40` | keeps unfinished rows (< 95 %), like the web `homeHub.ts` |
+| Home · Trending | `GET /api/tmdb/trending` | 503 (no TMDB key) hides the rail; a poster seeds a search with `originalTitle year` |
+| Home · Favorites | `GET /api/stream/favorites` | |
+| Search | `GET /api/search?q=&category=` | top-level JSON array; the server has no pagination (the client keeps ≤ 500 rows); categories = the web's Jackett codes |
+| Details | `POST /api/stream/add` `{magnet, infoHash}` → `TorrentInfo` | what the web's contents modal does: activates the torrent and, like the web, upserts it into the user's library |
+| Favorite / unfavorite | `POST /api/stream/favorite` `{name, infoHash, magnet, reason}` · `DELETE /api/stream/favorite/:name` | unfavorite removes every name the user saved that info hash under |
+| Card art | `GET /api/stream/art/:hash` (302 TMDB / 200 / 204) | Coil; bearer added per hop and only to this server's `/api/` paths |
+
 The user approves on a signed-in phone/computer at `<server>/link?code=XXXX-XXXX` (QR shown on the TV).
 Server-side discovery is opt-in: `JACKUI_MDNS=1` announces `_jackui._tcp` with TXT `url=`.
 
@@ -93,6 +109,11 @@ Server-side discovery is opt-in: `JACKUI_MDNS=1` announces `_jackui._tcp` with T
 - `docs/api/openapi.yaml` describes the device endpoints in snake_case (`device_code`,
   `verification_uri`, …) while the server speaks camelCase; the client follows the server.
   Generating the client from OpenAPI (as the epic suggests) needs the spec fixed first.
-- Compose UI tests (`performKeyInput` per screen) and an emulator job land with slices 2/3;
-  slice 1 UI is verified by build + lint, and its logic by `:core` tests.
+- Compose UI tests (`performKeyInput` per screen) and an emulator job land with slice 3;
+  slices 1–2 UI is verified by build + lint, and all its logic by `:core` tests.
+- Contract smoke against a real server: `CatalogSmokeTest` (skipped unless `JACKUI_SMOKE_URL` +
+  `JACKUI_SMOKE_TOKEN`, a paired device's access JWT, are set; `JACKUI_SMOKE_MAGNET` adds a stream/add round trip).
+- Details activates the torrent on the server (`/api/stream/add`), exactly like the web contents modal;
+  there is no side-effect-free "metadata only" endpoint yet.
+- The Player is a placeholder that receives the final `PlayRequest` (info hash, file index, resume); slice 3 plugs Media3 in.
 - Profile switching (`GET /api/auth/device/profiles`) is not wired yet.

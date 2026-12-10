@@ -44,6 +44,9 @@ sealed class ApiException(
         cause: Throwable? = null,
     ) : ApiException("protocol error: $detail", cause)
 
+    /** No usable session (signed out, or the server refused the token after a renewal). */
+    class Unauthorized : ApiException("not signed in")
+
     /** True when retrying later may succeed (network blips, 5xx, 429). */
     val transient: Boolean
         get() =
