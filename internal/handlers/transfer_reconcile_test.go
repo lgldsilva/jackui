@@ -44,7 +44,7 @@ func Test_ReconcilePromote_ResumesCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ReconcilePendingTransfers(pending, tr, store, s)
+	ReconcilePendingTransfers(pending, tr, store, s, nil)
 
 	// The copy runs in the background (tr.Submit → goroutine). Waits for it to finish.
 	moved := false
@@ -100,7 +100,7 @@ func Test_ReconcilePromote_SrcGoneDstPresent(t *testing.T) {
 	payload, _ := json.Marshal(promotePayload{DownloadID: d.ID, UserID: 0})
 	_, _ = pending.Add(context.Background(), transfer.Pending{Kind: "promote", Src: "/gone/done.mkv", Dst: dst, Payload: string(payload)})
 
-	ReconcilePendingTransfers(pending, transfer.New(), store, s)
+	ReconcilePendingTransfers(pending, transfer.New(), store, s, nil)
 
 	if l, _ := pending.List(context.Background()); len(l) != 0 {
 		t.Errorf("pending should be cleared, got %d", len(l))
@@ -118,7 +118,7 @@ func Test_Reconcile_UnknownKindDropped(t *testing.T) {
 	}
 
 	_, _ = pending.Add(context.Background(), transfer.Pending{Kind: "bogus", Src: "a", Dst: "b"})
-	ReconcilePendingTransfers(pending, transfer.New(), hgAStore(t), streamer.NewForTesting())
+	ReconcilePendingTransfers(pending, transfer.New(), hgAStore(t), streamer.NewForTesting(), nil)
 	if l, _ := pending.List(context.Background()); len(l) != 0 {
 		t.Errorf("unknown kind should be removed, got %d", len(l))
 	}

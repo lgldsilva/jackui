@@ -47,7 +47,7 @@ func LocalPromote(d LocalPromoteDeps) gin.HandlerFunc {
 		if abortIfPromotePathsHidden(c, d.Streamer, req) {
 			return
 		}
-		if abortIfEncryptedMountWrite(c, d.Browser, req.Mount) {
+		if abortIfEncryptionUnavailable(c, d.Browser, req.Mount, encryptedMountName(d.Browser, base)) {
 			return
 		}
 		targetDir, err := localPromoteTargetDir(base, req.TargetSubdir)
@@ -143,7 +143,7 @@ func startPromoteJob(tr *transfer.Tracker, b *lb.Browser, req *localPromoteReq, 
 	files, total := 0, int64(0)
 	for _, rel := range paths {
 		if abs, err := b.ResolvePath(req.Mount, rel); err == nil {
-			f, by := CountTree(abs)
+			f, by := CountTreeFor(b, abs)
 			files += f
 			total += by
 		}
@@ -175,8 +175,7 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	if err != nil {
 		return gin.H{"path": scopedRel, httpshared.ErrorField: err.Error()}
 	}
-	stat, err := os.Stat(src)
-	if err != nil {
+	if _, err := b.StatPath(src); err != nil {
 		return gin.H{"path": scopedRel, httpshared.ErrorField: "source file does not exist"}
 	}
 	baseName := filepath.Base(src)
@@ -188,16 +187,20 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	if src == dst {
 		return nil
 	}
-	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return gin.H{"path": scopedRel, httpshared.ErrorField: "create destination: " + err.Error()}
+	// A promote destination may be an encrypted mount: MkdirPath creates
+	// protected directories there, and TransferPathJob seals (or decrypts) when
+	// the two ends differ instead of renaming plaintext into the protected tree.
+	if err := b.MkdirPath(dir); err != nil {
+		return gin.H{"path": scopedRel, httpshared.ErrorField: "create destination: " + PublicFSError(b, err, dir).Error()}
 	}
-	files, bytes := CountTree(src)
-	if err := MovePathJob(src, dst, stat, deps.job, files, bytes); err != nil {
+	if err := TransferPathJob(deps.ctx, b, src, dst, deps.job); err != nil {
 		// Remove the empty dir we created if the move failed — avoids orphan dirs
-		// (e.g. FUSE mounts that reject cross-device writes).
-		_ = os.Remove(filepath.Dir(dst))
-		return gin.H{"path": scopedRel, httpshared.ErrorField: "move file: " + err.Error()}
+		// (e.g. FUSE mounts that reject cross-device writes). Plaintext only: a
+		// protected directory is removed through the name layer or not at all.
+		if _, enc := b.EncryptedMountOf(dir); !enc {
+			_ = os.Remove(dir)
+		}
+		return gin.H{"path": scopedRel, httpshared.ErrorField: "move file: " + PublicFSError(b, err, src, dst).Error()}
 	}
 	b.InvalidatePath(src)
 	b.InvalidatePath(dst)
@@ -450,7 +453,7 @@ func previewItem(d *localPreviewDeps, p, key string) gin.H {
 		return gin.H{"path": key, httpshared.ErrorField: err.Error()}
 	}
 
-	if _, err := os.Stat(src); err != nil {
+	if _, err := d.b.StatPath(src); err != nil {
 		return gin.H{"path": key, httpshared.ErrorField: "file does not exist"}
 	}
 

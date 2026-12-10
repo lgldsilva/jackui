@@ -132,7 +132,11 @@ func fingerprintGroup(ctx context.Context, b *lb.Browser, mount string, list []l
 		if rerr != nil {
 			continue
 		}
-		h, herr := fingerprintFile(abs, e.Size)
+		// On an encrypted mount the fingerprint is taken over the DECRYPTED
+		// view, so the plaintext copy and the encrypted copy of the same
+		// content fingerprint alike, and two encrypted files are compared by
+		// content, never by ciphertext (fresh nonces make it always differ).
+		h, herr := fingerprintPath(b, abs, e.Size)
 		if herr != nil {
 			continue
 		}
@@ -172,6 +176,23 @@ func fingerprintFile(abs string, size int64) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	return fingerprintStream(f, size)
+}
+
+// fingerprintPath is fingerprintFile through the layer that owns abs: the
+// decrypted view on an encrypted mount (the protected file's raw bytes are
+// ciphertext and its plaintext path does not exist on disk).
+func fingerprintPath(b *lb.Browser, abs string, size int64) (string, error) {
+	rc, _, err := b.OpenPath(abs)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rc.Close() }()
+	return fingerprintStream(rc, size)
+}
+
+// fingerprintStream hashes size + head + tail of an open file.
+func fingerprintStream(f io.ReadSeeker, size int64) (string, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "%d:", size)
 	if size <= 2*dupSampleBytes {
@@ -186,7 +207,10 @@ func fingerprintFile(abs string, size int64) (string, error) {
 	}
 	h.Write(head)
 	tail := make([]byte, dupSampleBytes)
-	if _, err := f.ReadAt(tail, size-dupSampleBytes); err != nil && err != io.EOF {
+	if _, err := f.Seek(size-dupSampleBytes, io.SeekStart); err != nil {
+		return "", err
+	}
+	if _, err := io.ReadFull(f, tail); err != nil {
 		return "", err
 	}
 	h.Write(tail)
@@ -208,10 +232,7 @@ func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Stre
 		if !ok {
 			return
 		}
-		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
-			return
-		}
-		if abortIfEncryptedMountWrite(c, b, req.Mount) {
+		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) || abortIfEncryptionUnavailable(c, b, req.Mount) {
 			return
 		}
 		visible := filterVisibleDedupPaths(c, s, req.Mount, req.Paths)
@@ -265,8 +286,8 @@ func deleteDuplicates(ctx context.Context, b *lb.Browser, dls *downloads.Store, 
 			errs = append(errs, p+": access denied")
 			continue
 		}
-		st, serr := os.Stat(abs)
-		if serr != nil || st.IsDir() {
+		st, serr := b.StatPath(abs)
+		if serr != nil || st.IsDir {
 			errs = append(errs, p+": not a file")
 			continue
 		}
@@ -279,8 +300,8 @@ func deleteDuplicates(ctx context.Context, b *lb.Browser, dls *downloads.Store, 
 				continue
 			}
 		}
-		if rmErr := os.Remove(abs); rmErr != nil {
-			errs = append(errs, p+": "+rmErr.Error())
+		if rmErr := b.RemovePath(abs); rmErr != nil {
+			errs = append(errs, p+": "+PublicFSError(b, rmErr, abs).Error())
 			continue
 		}
 		b.InvalidatePath(abs)

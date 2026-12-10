@@ -37,6 +37,9 @@ type encFS struct {
 	failList   bool
 	failWrite  bool
 	failEnsure bool
+	failRemove bool
+	tree       bool     // List returns the children of the requested directory
+	renames    []string // "from->to" for every Rename
 }
 
 type encReader struct{ *bytes.Reader }
@@ -90,11 +93,14 @@ func (e *encFS) WriteFile(abs string, data []byte) error {
 	return nil
 }
 
-func (e *encFS) List(string) ([]lb.CryptoEntry, error) {
+func (e *encFS) List(abs string) ([]lb.CryptoEntry, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.failList {
 		return nil, errors.New("crypto: list failed")
+	}
+	if e.tree {
+		return e.listTree(e.rel(abs)), nil
 	}
 	var out []lb.CryptoEntry
 	for name, d := range e.files {

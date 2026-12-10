@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -94,4 +95,37 @@ func applyEncryptedMountsEnv(cfg *Config) {
 		}
 		cfg.External.Mounts[i].Encrypt = true
 	}
+}
+
+// EncryptedMountForPath returns the encrypted mount whose root contains path
+// (the deepest one when roots nest). Callers that move or write files use it
+// to decide the transform from the PATH alone, so a destination that is not
+// addressed by mount name (a promote base, a download directory) still cannot
+// receive plaintext.
+func EncryptedMountForPath(mounts []ExternalMount, path string) (ExternalMount, bool) {
+	clean := absClean(path)
+	var best ExternalMount
+	bestLen := -1
+	for _, m := range mounts {
+		if !m.Encrypt || strings.TrimSpace(m.Path) == "" {
+			continue
+		}
+		root := absClean(m.Path)
+		if clean != root && !strings.HasPrefix(clean, root+string(filepath.Separator)) {
+			continue
+		}
+		if len(root) > bestLen {
+			best, bestLen = m, len(root)
+		}
+	}
+	return best, bestLen >= 0
+}
+
+// absClean is filepath.Abs (as local.ResolvePath builds paths) falling back
+// to Clean, so a relative mount path still matches the paths it serves.
+func absClean(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return filepath.Clean(p)
 }

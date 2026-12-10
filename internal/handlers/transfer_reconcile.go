@@ -9,6 +9,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
@@ -22,7 +23,7 @@ import (
 // Called once at boot, AFTER the streamer/downloads stores are up. Each transfer
 // goes back through the same transfer pool (bounded concurrency), so a big
 // backlog won't thrash the disk.
-func ReconcilePendingTransfers(pending *transfer.Store, tr *transfer.Tracker, store *downloads.Store, s *streamer.Streamer) {
+func ReconcilePendingTransfers(pending *transfer.Store, tr *transfer.Tracker, store *downloads.Store, s *streamer.Streamer, b *local.Browser) {
 	if pending == nil {
 		return
 	}
@@ -38,7 +39,7 @@ func ReconcilePendingTransfers(pending *transfer.Store, tr *transfer.Tracker, st
 	for _, pt := range list {
 		switch pt.Kind {
 		case "promote":
-			reconcilePromote(pending, tr, store, s, pt)
+			reconcilePromote(pending, tr, &promoteOpts{store: store, s: s, tracker: tr, pending: pending, b: b}, pt)
 		default:
 			// Unknown kind (older row / not yet supported): drop it so it doesn't
 			// linger forever. The source file stays intact (nothing was deleted).
@@ -49,9 +50,14 @@ func ReconcilePendingTransfers(pending *transfer.Store, tr *transfer.Tracker, st
 }
 
 // reconcilePromote finishes a promote whose copy was cut off by a restart.
-func reconcilePromote(pending *transfer.Store, tr *transfer.Tracker, store *downloads.Store, s *streamer.Streamer, pt transfer.Pending) {
+func reconcilePromote(pending *transfer.Store, tr *transfer.Tracker, base *promoteOpts, pt transfer.Pending) {
 	var pl promotePayload
 	_ = json.Unmarshal([]byte(pt.Payload), &pl)
+	store := base.store
+	if base.crossesEncryption(pt.Src, pt.Dst) {
+		reconcileEncryptedPromote(base, pl, pt)
+		return
+	}
 
 	info, statErr := os.Stat(pt.Src)
 	if statErr != nil {
@@ -79,16 +85,22 @@ func reconcilePromote(pending *transfer.Store, tr *transfer.Tracker, store *down
 		return
 	}
 	files, bytes := lh.CountTree(pt.Src)
-	o := &promoteOpts{store: store, s: s, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
-	p := &promotePlan{d: d, src: pt.Src, dst: pt.Dst, srcInfo: info, files: files, bytes: bytes}
-	label := safeBaseName(pt.Src, d.Name)
-	tr.SubmitFor(pl.UserID, label, "promote", files, bytes, func(job *transfer.Job) {
+	o := &promoteOpts{store: store, s: base.s, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
+	submitReconciledPromote(o, &promotePlan{d: d, src: pt.Src, dst: pt.Dst, srcInfo: info, files: files, bytes: bytes}, pt.ID)
+}
+
+// submitReconciledPromote re-runs a rebuilt plan on the transfer pool and
+// clears the pending intent once it finished.
+func submitReconciledPromote(o *promoteOpts, p *promotePlan, pendingID int64) {
+	tr, pending, pl := o.tracker, o.pending, struct{ UserID, DownloadID int }{o.userID, p.d.ID}
+	label := safeBaseName(p.src, p.d.Name)
+	tr.SubmitFor(pl.UserID, label, "promote", p.files, p.bytes, func(job *transfer.Job) {
 		if err := runPromotePlan(o, p, job); err != nil {
 			job.Fail(err)
 			log.Printf("transfer reconcile: resume promote #%d failed: %v", pl.DownloadID, err)
 			return
 		}
-		_ = pending.Remove(pendingCtx(), pt.ID)
+		_ = pending.Remove(pendingCtx(), pendingID)
 		job.Done()
 	})
 }

@@ -26,6 +26,9 @@ func (b *Browser) Walk(mountName, relPath string, mediaOnly bool) ([]Entry, erro
 	if err != nil {
 		return nil, err
 	}
+	if b.MountEncrypted(mountName) {
+		return b.walkEncrypted(abs, relPath, mediaOnly)
+	}
 	stat, err := os.Stat(abs)
 	if err != nil {
 		return nil, err

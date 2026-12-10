@@ -41,7 +41,14 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 			return
 		}
 
-		finalName, ok := streamUploadToDisk(c, fileHeader, absDir, absPath, filename)
+		var finalName string
+		// By path, not mount name: a plaintext mount may contain a nested
+		// encrypted one.
+		if _, enc := b.EncryptedMountOf(absPath); enc {
+			finalName, ok = sealUpload(c, b, fileHeader, absPath)
+		} else {
+			finalName, ok = streamUploadToDisk(c, fileHeader, absDir, absPath, filename)
+		}
 		if !ok {
 			return
 		}
@@ -57,7 +64,7 @@ func uploadAllowed(c *gin.Context, b *lb.Browser, mount string) bool {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "mount is required")
 		return false
 	}
-	return canModifyMount(c, mount) && CheckMountAccess(b, c, mount) && !abortIfEncryptedMountWrite(c, b, mount)
+	return canModifyMount(c, mount) && CheckMountAccess(b, c, mount) && !abortIfEncryptionUnavailable(c, b, mount)
 }
 
 // streamUploadToDisk opens the uploaded file, guarantees the destination directory

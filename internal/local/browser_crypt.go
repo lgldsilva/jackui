@@ -1,6 +1,7 @@
 package local
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +36,26 @@ type MountCrypto interface {
 	WriteFile(abs string, data []byte) error
 	// List maps a directory's protected names back to plaintext entries.
 	List(abs string) ([]CryptoEntry, error)
+	// Stat describes an existing entry (plaintext size for files). A missing
+	// entry wraps fs.ErrNotExist.
+	Stat(abs string) (CryptoEntry, error)
+	// Rename moves src to dst inside ONE encrypted mount without rewriting
+	// content; dst's parent must exist and dst must not.
+	Rename(src, dst string) error
+	// Remove deletes a file or a subtree together with its index entries.
+	Remove(abs string) error
+	// SealFrom writes src.Size plaintext bytes from src.R into a NEW file at
+	// abs: staged, verified and only then published. fs.ErrExist when abs is
+	// already there, returned BEFORE any byte of src.R is read.
+	SealFrom(ctx context.Context, abs string, src SealSource) error
+}
+
+// SealSource is the plaintext stream SealFrom consumes. OnBytes (nil-safe)
+// receives the bytes written, as deltas, for transfer progress.
+type SealSource struct {
+	R       io.Reader
+	Size    int64
+	OnBytes func(int64)
 }
 
 // SetCrypto installs the at-rest implementation (nil disables encrypted mounts).

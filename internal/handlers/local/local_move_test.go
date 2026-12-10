@@ -98,10 +98,10 @@ func TestIsSelfMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !isSelfMove(st, "/a/b", "/a/b/c") {
+	if !isSelfMove(st.IsDir(), "/a/b", "/a/b/c") {
 		t.Error("dir into itself must be detected")
 	}
-	if isSelfMove(st, "/a/b", "/a/c") {
+	if isSelfMove(st.IsDir(), "/a/b", "/a/c") {
 		t.Error("sibling dir must not be detected as self")
 	}
 }
@@ -178,7 +178,7 @@ func TestResolveRenameDest_SameName(t *testing.T) {
 	writeFile(t, src, []byte("x"))
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	_, ok := resolveRenameDest(c, src, "a.txt")
+	_, ok := resolveRenameDest(c, lb.NewBrowser(nil), src, "a.txt")
 	if ok {
 		t.Fatal("same name must not be ok")
 	}
@@ -194,7 +194,7 @@ func TestResolveRenameDest_Clobber(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "b.txt"), []byte("y"))
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	_, ok := resolveRenameDest(c, src, "b.txt")
+	_, ok := resolveRenameDest(c, lb.NewBrowser(nil), src, "b.txt")
 	if ok {
 		t.Fatal("clobber must not be ok")
 	}
@@ -209,7 +209,7 @@ func TestResolveRenameDest_Valid(t *testing.T) {
 	writeFile(t, src, []byte("x"))
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	dst, ok := resolveRenameDest(c, src, "b.txt")
+	dst, ok := resolveRenameDest(c, lb.NewBrowser(nil), src, "b.txt")
 	if !ok || dst != filepath.Join(dir, "b.txt") {
 		t.Fatalf("resolveRenameDest = (%q,%v)", dst, ok)
 	}
@@ -243,7 +243,7 @@ func TestResolveRenameDest_InvalidName(t *testing.T) {
 	writeFile(t, src, []byte("x"))
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	_, ok := resolveRenameDest(c, src, "../b.txt")
+	_, ok := resolveRenameDest(c, lb.NewBrowser(nil), src, "../b.txt")
 	if ok {
 		t.Fatal("name with a path separator must not be ok")
 	}

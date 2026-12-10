@@ -41,12 +41,23 @@ func (w *Worker) tryLinkExisting(d *Download, hash metainfo.Hash, fileIdx int, f
 // the link is a logical pointer (no bytes touched, fully reversible), so a wrong
 // guess just plays the wrong file, recoverable by removing the download.
 func (w *Worker) linkMatch(d *Download, size int64, pc contentid.PieceCheck) bool {
+	// A row headed for an encrypted destination is never satisfied by a link:
+	// the user asked for the file to be stored encrypted, and a link would leave
+	// it as a pointer to a plaintext copy elsewhere.
+	if base := w.completionBaseDir(*d); base != "" && !w.plaintextDestination(base) {
+		return false
+	}
 	candidates, err := w.store.CompletedBySize(w.readCtx(), d.UserID, size)
 	if err != nil || len(candidates) == 0 {
 		return false
 	}
 	for _, cand := range candidates {
 		if cand.FilePath == "" || cand.InfoHash == d.InfoHash {
+			continue
+		}
+		// Nor does a link ever point INTO an encrypted mount: the linked row is
+		// served by its raw path, which there holds only ciphertext (or nothing).
+		if !w.plaintextDestination(cand.FilePath) {
 			continue
 		}
 		if !certainFileMatch(cand.FilePath, pc) {

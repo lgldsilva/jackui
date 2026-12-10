@@ -26,6 +26,10 @@ const dedupCheckTimeout = 60 * time.Second
 var (
 	errInvalidLinkIndex = errors.New("invalid fileIndex")
 	errLinkAccessDenied = errors.New("access denied to mount")
+	// errLinkEncrypted refuses a link into an encrypted mount: a linked row is
+	// served and seeded by its raw path, which on an encrypted mount is either
+	// absent (sealed file) or about to be sealed away (legacy plaintext).
+	errLinkEncrypted = errors.New("files on encrypted mounts cannot be linked")
 )
 
 // dedupMatch is a per-file "you already have this" hit surfaced to the UI.
@@ -102,6 +106,7 @@ func (d dedupDeps) findMatches(ctx context.Context, hash metainfo.Hash, info *st
 	idx := map[int64][]catalogCand{}
 	addDownloadCandidates(ctx, idx, d.dls, userID, sizes)
 	addMountCandidates(ctx, idx, d.b, username, sizes)
+	dropEncryptedCandidates(idx, d.b)
 	for _, f := range info.Files {
 		if ctx.Err() != nil {
 			break
@@ -145,6 +150,9 @@ func addMountCandidates(ctx context.Context, idx map[int64][]catalogCand, b *loc
 		if ctx.Err() != nil {
 			return
 		}
+		if b.MountEncrypted(m.Name) {
+			continue // never offered as a link target (see errLinkEncrypted)
+		}
 		addOneMountCandidates(idx, b, username, m, sizes)
 	}
 }
@@ -171,6 +179,28 @@ func addOneMountCandidates(idx map[int64][]catalogCand, b *local.Browser, userna
 		if abs, err := b.ResolvePathFor(m.Name, e.Path, username); err == nil {
 			idx[e.Size] = append(idx[e.Size], catalogCand{source: src, mount: m.Name, relPath: e.Path, absPath: abs, size: e.Size, remote: remote})
 		}
+	}
+}
+
+// dropEncryptedCandidates removes candidates stored inside an encrypted mount
+// (completed downloads sealed there). A link to them would be a raw-path link
+// across encryption settings, which the linked-row model cannot serve.
+func dropEncryptedCandidates(idx map[int64][]catalogCand, b *local.Browser) {
+	if b == nil {
+		return
+	}
+	for size, cands := range idx {
+		kept := cands[:0]
+		for _, cand := range cands {
+			if _, enc := b.EncryptedMountOf(cand.absPath); !enc {
+				kept = append(kept, cand)
+			}
+		}
+		if len(kept) == 0 {
+			delete(idx, size)
+			continue
+		}
+		idx[size] = kept
 	}
 }
 
@@ -341,6 +371,9 @@ func resolveLinkTarget(b *local.Browser, username string, it dedupLinkItem) (str
 	}
 	if b == nil || !b.UserCanAccess(username, it.Mount) {
 		return "", errLinkAccessDenied
+	}
+	if b.MountEncrypted(it.Mount) {
+		return "", errLinkEncrypted
 	}
 	return b.ResolvePathFor(it.Mount, it.RelPath, username)
 }

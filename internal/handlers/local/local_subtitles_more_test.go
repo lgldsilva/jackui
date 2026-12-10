@@ -244,7 +244,7 @@ func TestResolveSource_Valid(t *testing.T) {
 	if abs == "" {
 		t.Error("expected non-empty abs")
 	}
-	if stat.IsDir() {
+	if stat.IsDir {
 		t.Error("expected file, not dir")
 	}
 }

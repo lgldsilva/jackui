@@ -304,6 +304,7 @@ func registerAdminRoutes(api *gin.RouterGroup, deps *appDeps) *gin.RouterGroup {
 	adminAPI.POST("/settings/subtitles", handlers.SubtitlesUpdateSettings(deps.cfg, deps.configPath))
 	adminAPI.GET("/mounts", handlers.MountsGet(deps.cfg))
 	adminAPI.PUT("/mounts", handlers.MountsUpdate(deps.cfg, deps.configPath, deps.localBrowser))
+	adminAPI.GET("/enc/status", handlers.EncStatus(deps.cfg, deps.localBrowser))
 	if deps.atRestMigration != nil {
 		adminAPI.GET("/enc/migration", atRestMigrationStatus(deps.atRestMigration))
 		adminAPI.POST("/enc/migration", atRestMigrationStart(deps.atRestMigration))
@@ -698,6 +699,7 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 		Tracker:    deps.transferTracker,
 		Pending:    deps.pendingTransfers,
 		Cfg:        deps.cfg,
+		Browser:    deps.localBrowser,
 	}
 	api.POST("/downloads/:id/promote", handlers.DownloadsPromote(promoteDeps))
 	api.POST("/downloads/promote", handlers.DownloadsPromoteBatch(promoteDeps))

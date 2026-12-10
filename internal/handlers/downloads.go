@@ -319,6 +319,17 @@ func notifyRemoved(worker DownloadRemover, row *downloads.Download) {
 		return
 	}
 	worker.Remove(row.ID, row.InfoHash)
+	// After Remove (the torrent is dropped): an unfinished download into an
+	// encrypted mount leaves sealed containers that nothing else reclaims.
+	if p, ok := worker.(encryptedPartialPurger); ok {
+		p.PurgeEncryptedPartial(*row)
+	}
+}
+
+// encryptedPartialPurger is implemented by *downloads.Worker; it is a no-op for
+// completed rows and plaintext destinations.
+type encryptedPartialPurger interface {
+	PurgeEncryptedPartial(downloads.Download)
 }
 
 // DownloadsPause handles PATCH /api/downloads/:id/pause — flips status to paused.

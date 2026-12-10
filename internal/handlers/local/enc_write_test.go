@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +16,6 @@ import (
 	"github.com/lgldsilva/jackui/internal/config"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/localcache"
-	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
 func TestWriteTextEncryptedMount(t *testing.T) {
@@ -149,85 +146,6 @@ func jsonBody(v any) (*bytes.Buffer, error) {
 	return &buf, err
 }
 
-// Every write endpoint that still works on raw paths must answer 409 on an
-// encrypted mount, before touching either the disk or the crypto layer.
-func TestRawWriteEndpointsRefuseEncryptedMount(t *testing.T) {
-	b, fsys, root := newEncMount(t, map[string][]byte{"a.mkv": []byte("x")})
-	if err := os.MkdirAll(filepath.Join(root, "x"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cases := []struct {
-		name, method, route string
-		h                   gin.HandlerFunc
-		body                any
-	}{
-		{"duplicates delete", http.MethodPost, "/api/local/duplicates/delete", LocalDuplicatesDelete(b, nil, nil),
-			map[string]any{"mount": "Media", "paths": []string{"a.mkv"}}},
-		{"rename", http.MethodPost, "/api/local/rename", LocalRename(b, nil, nil),
-			renameEntryReq{Mount: "Media", Path: "a.mkv", NewName: "b.mkv"}},
-		{"promote", http.MethodPost, "/api/local/promote", LocalPromote(LocalPromoteDeps{Browser: b, SharedDir: t.TempDir()}),
-			map[string]any{"mount": "Media", "paths": []string{"a.mkv"}}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			w := invokeJSONHandler(t, tc.h, tc.method, tc.route, tc.body, true)
-			if w.Code != http.StatusConflict {
-				t.Fatalf("status = %d, want 409 (%s)", w.Code, w.Body.String())
-			}
-		})
-	}
-	t.Run("delete", func(t *testing.T) {
-		r := gin.New()
-		r.Use(withClaims(&auth.Claims{UserID: 1, Username: "alice", Role: auth.RoleAdmin}))
-		r.DELETE("/del", LocalDelete(b, nil, nil))
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/del?mount=Media&path=a.mkv", nil))
-		if w.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want 409 (%s)", w.Code, w.Body.String())
-		}
-	})
-	if fsys.openCount() != 0 || len(fsys.written) != 0 {
-		t.Fatal("a refused write reached the crypto layer")
-	}
-	if _, err := os.Stat(filepath.Join(root, "x")); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestUploadEncryptedMountRefused(t *testing.T) {
-	b, fsys, root := newEncMount(t, nil)
-	r := gin.New()
-	r.Use(withClaims(&auth.Claims{UserID: 1, Username: "alice", Role: auth.RoleAdmin}))
-	r.POST("/up", LocalUpload(b, 1<<20))
-	post := func(url string) *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, url, strings.NewReader("")))
-		return w
-	}
-	if w := post("/up?mount=Media&path=d"); w.Code != http.StatusConflict {
-		t.Fatalf("encrypted upload status = %d, want 409 (%s)", w.Code, w.Body.String())
-	}
-	if w := post("/up?path=d"); w.Code != http.StatusBadRequest {
-		t.Fatalf("missing mount status = %d, want 400", w.Code)
-	}
-	if w := post("/up?mount=Nope&path=d"); w.Code != http.StatusForbidden {
-		t.Fatalf("unknown mount status = %d, want 403", w.Code)
-	}
-	if fsys.openCount() != 0 || len(fsys.ensured) != 0 {
-		t.Fatal("a refused upload reached the crypto layer")
-	}
-	assertNoDiskWrites(t, root)
-	// A non-admin is stopped by the write gate before the encryption check.
-	user := gin.New()
-	user.Use(withClaims(&auth.Claims{UserID: 2, Username: "bob", Role: auth.RoleUser}))
-	user.POST("/up", LocalUpload(b, 1<<20))
-	w := httptest.NewRecorder()
-	user.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/up?mount=Media&path=d", strings.NewReader("")))
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("non-admin status = %d, want 403", w.Code)
-	}
-}
-
 func TestLocalCacheEncryptedMount(t *testing.T) {
 	b, fsys, root := newEncMount(t, map[string][]byte{"a.mkv": []byte("x")})
 	cache, err := localcache.New(t.TempDir(), 1)
@@ -263,44 +181,4 @@ func TestLocalCacheEncryptedMount(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disabled cache status = %d, want 503", w.Code)
 	}
-}
-
-// A plaintext file must never be moved INTO an encrypted mount: the rename
-// would drop raw plaintext into the protected tree.
-func TestMoveIntoEncryptedMountRefused(t *testing.T) {
-	b, _, root := newEncMount(t, nil)
-	plain := b.MountsFor("")
-	var plainRoot string
-	for _, m := range plain {
-		if m.Name == "Plain" {
-			plainRoot = m.Path
-		}
-	}
-	if plainRoot == "" {
-		t.Fatal("plain mount root not found")
-	}
-	if err := os.WriteFile(filepath.Join(plainRoot, "secret.mkv"), []byte("PLAINTEXT"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	tr := transfer.New()
-	w := invokeMove(t, LocalMoveEntry(b, nil, nil, tr), http.MethodPost, "/api/local/move",
-		`{"srcMount":"Plain","srcPath":"secret.mkv","dstMount":"Media","dstPath":""}`)
-	if w.Code == http.StatusAccepted {
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if ents, _ := os.ReadDir(root); len(ents) > 0 {
-				break
-			}
-			<-time.After(5 * time.Millisecond)
-		}
-		if ents, _ := os.ReadDir(root); len(ents) > 0 {
-			t.Fatalf("regression: LocalMoveEntry (local_move.go:24-87) has no abortIfEncryptedMountWrite: a "+
-				"plaintext file moved into an encrypted mount lands RAW in its protected tree (%v), "+
-				"violating the never-plaintext-into-encrypted invariant (T031 pending but the route is live)", ents)
-		}
-	}
-	if w.Code != http.StatusConflict {
-		t.Fatalf("move into encrypted mount: status = %d, want 409 (%s)", w.Code, w.Body.String())
-	}
-	assertNoDiskWrites(t, root)
 }

@@ -320,21 +320,21 @@ func TestParseAt_Negative(t *testing.T) {
 }
 
 func TestIsSelfMove_NotDir(t *testing.T) {
-	got := isSelfMove(fileInfoNotDir(), "/src/file.txt", "/dst/file.txt")
+	got := isSelfMove(fileInfoNotDir().IsDir(), "/src/file.txt", "/dst/file.txt")
 	if got {
 		t.Error("expected false for non-directory")
 	}
 }
 
 func TestIsSelfMove_DirIntoItself(t *testing.T) {
-	got := isSelfMove(fileInfoIsDir(), "/movies", "/movies/subdir")
+	got := isSelfMove(fileInfoIsDir().IsDir(), "/movies", "/movies/subdir")
 	if !got {
 		t.Error("expected true: moving /movies INTO /movies/subdir is a self-move")
 	}
 }
 
 func TestIsSelfMove_DifferentDirs(t *testing.T) {
-	got := isSelfMove(fileInfoIsDir(), "/movies/a", "/movies/b")
+	got := isSelfMove(fileInfoIsDir().IsDir(), "/movies/a", "/movies/b")
 	if got {
 		t.Error("expected false for different directories")
 	}

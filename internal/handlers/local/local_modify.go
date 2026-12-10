@@ -30,18 +30,6 @@ func linkedBeforeDelete(c *gin.Context, dls *downloads.Store, abs string) ([]dow
 	return linked, true
 }
 
-// abortIfEncryptedMountWrite refuses write endpoints that still operate on raw
-// paths. They land on the namespace with T031; until then a 409 is the only
-// safe answer (never a plaintext write into an encrypted mount).
-func abortIfEncryptedMountWrite(c *gin.Context, b *lb.Browser, mount string) bool {
-	if mount == "" || !b.MountEncrypted(mount) {
-		return false
-	}
-	httpshared.RespondErrorMessage(c, http.StatusConflict,
-		"this operation is not available on encrypted mounts yet")
-	return true
-}
-
 func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		mount := c.Query("mount")
@@ -53,10 +41,7 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		if !CheckMountAccess(b, c, mount) {
 			return
 		}
-		if !canModifyMount(c, mount) {
-			return
-		}
-		if abortIfEncryptedMountWrite(c, b, mount) {
+		if !canModifyMount(c, mount) || abortIfEncryptionUnavailable(c, b, mount) {
 			return
 		}
 		abs, err := resolveDeletablePath(b, mount, ScopePath(b, c, mount, path))
@@ -76,8 +61,9 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		if !ok {
 			return
 		}
-		if err := os.RemoveAll(abs); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, fmt.Sprintf("failed to delete: %s", err.Error()))
+		// RemovePath drops the protected entry and its index on an encrypted mount.
+		if err := b.RemovePath(abs); err != nil {
+			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, fmt.Sprintf("failed to delete: %s", PublicFSError(b, err, abs).Error()))
 			return
 		}
 		b.InvalidatePath(abs)
@@ -189,7 +175,7 @@ func resolveDeletablePath(b *lb.Browser, mount, path string) (string, error) {
 	if isMountRoot(b, abs) {
 		return "", fmt.Errorf("cannot delete mount root")
 	}
-	if _, err := os.Stat(abs); err != nil {
+	if _, err := b.StatPath(abs); err != nil {
 		return "", err
 	}
 	return abs, nil

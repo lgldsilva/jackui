@@ -22,6 +22,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/renamer"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/tmdb"
@@ -65,6 +66,9 @@ type PromoteDeps struct {
 	Tracker    *transfer.Tracker
 	Pending    *transfer.Store
 	Cfg        *config.Config
+	// Browser decides, from the path, whether either end of a promote is an
+	// encrypted mount (nil = every path is plaintext).
+	Browser *local.Browser
 }
 
 // BuildPromoteDests returns the full list of promote destinations: sharedDir
@@ -106,7 +110,7 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		}
 
 		userID, _, _ := auth.UserIDFromCtx(c)
-		o := &promoteOpts{reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
+		o := &promoteOpts{reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg), b: d.Browser}
 		plan, err := promotePreparePlan(o)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -148,7 +152,7 @@ func DownloadsPromoteBatch(d PromoteDeps) gin.HandlerFunc {
 			return
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
-		promoted, failed := promoteBatchItems(&promoteOpts{reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
+		promoted, failed := promoteBatchItems(&promoteOpts{reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg), b: d.Browser}, req, d.Tracker)
 		c.JSON(http.StatusOK, gin.H{"promoted": promoted, "failed": failed})
 	}
 }
@@ -330,6 +334,19 @@ type promoteOpts struct {
 	tracker      *transfer.Tracker // reports the move to the global Transfers dock (nil-safe)
 	pending      *transfer.Store   // persists the copy intent so a restart can resume it (nil-safe)
 	concMode     string            // "" / "auto" / "serial" / "parallel" — see TransferConcurrencyMode
+	b            *local.Browser    // encryption-aware path layer (nil = plaintext only)
+}
+
+// crossesEncryption reports whether src or dst sits inside an encrypted mount,
+// i.e. whether the promote must go through the crypto transfer (seal, decrypt
+// or namespace rename) instead of a raw rename/copy.
+func (o *promoteOpts) crossesEncryption(src, dst string) bool {
+	if o.b == nil {
+		return false
+	}
+	_, srcEnc := o.b.EncryptedMountOf(src)
+	_, dstEnc := o.b.EncryptedMountOf(dst)
+	return srcEnc || dstEnc
 }
 
 // Transfer concurrency modes (config TransferConcurrencyMode).
@@ -409,6 +426,9 @@ func promotePreparePlan(o *promoteOpts) (*promotePlan, error) {
 	if src == dst {
 		return nil, nil // already in place
 	}
+	if o.crossesEncryption(src, dst) {
+		return prepareEncryptedPlan(o, d, src, dst, targetDir)
+	}
 	// Destination-collision policy: a FRESH promote must never clobber an
 	// existing item (the move's rename overwrites it) and must never mistake an
 	// unrelated same-size decoy for "already copied" — the copy helper would
@@ -437,7 +457,7 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 	if p.d != nil && p.d.KeepSeeding {
 		return errPromoteDriveSeed // never move a Drive copy, even on a resumed plan
 	}
-	if err := lh.MovePathJob(p.src, p.dst, p.srcInfo, job, p.files, p.bytes); err != nil {
+	if err := movePromotePlan(o, p, job); err != nil {
 		return errors.New("move file: " + err.Error())
 	}
 	_ = o.store.SetFilePath(pendingCtx(), o.userID, p.d.ID, p.dst)

@@ -211,8 +211,8 @@ func TestWriteEndpointsRefuseEncryptedMounts(t *testing.T) {
 	b := lb.NewBrowser([]config.ExternalMount{{Name: "Media", Path: t.TempDir(), Encrypt: true}})
 	w := invokeJSONHandler(t, LocalRename(b, nil, nil), http.MethodPost, "/api/local/rename",
 		renameEntryReq{Mount: "Media", Path: "a.mkv", NewName: "b.mkv"}, true)
-	if w.Code != http.StatusConflict {
-		t.Fatalf("rename status = %d, want 409; body: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("rename status = %d, want 503; body: %s", w.Code, w.Body.String())
 	}
 }
 

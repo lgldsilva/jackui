@@ -1,6 +1,8 @@
 package local
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,19 +48,15 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 	if !CheckMountAccess(b, c, req.SrcMount) || !CheckMountAccess(b, c, req.DstMount) {
 		return
 	}
-	// A plain rename/copy would land raw plaintext in an encrypted mount (or
-	// carry ciphertext out under protected names). Refused until moves across
-	// encryption settings go through the seal/decrypt transforms (T031).
-	if abortIfEncryptedMountWrite(c, b, req.SrcMount) || abortIfEncryptedMountWrite(c, b, req.DstMount) {
+	if abortIfEncryptionUnavailable(c, b, req.SrcMount, req.DstMount) {
 		return
 	}
-
 	srcAbs, srcStat, dstAbs, ok := resolveMoveEndpoints(b, c, &req)
 	if !ok {
 		return
 	}
 
-	if isSelfMove(srcStat, srcAbs, dstAbs) {
+	if isSelfMove(srcStat.IsDir, srcAbs, dstAbs) {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "cannot move a folder into itself")
 		return
 	}
@@ -67,14 +65,14 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 	// silently overwrite/merge an existing item of the same name at the
 	// destination — data loss while the UI reports success. Make the caller
 	// rename or pick another folder.
-	if _, err := os.Stat(dstAbs); err == nil {
+	if _, err := b.StatPath(dstAbs); err == nil {
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists at the destination")
 		return
 	}
 
-	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
-	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
-		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "create destination directory: "+err.Error())
+	// MkdirPath creates protected parents on an encrypted destination.
+	if err := b.MkdirPath(filepath.Dir(dstAbs)); err != nil {
+		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "create destination directory: "+PublicFSError(b, err, dstAbs).Error())
 		return
 	}
 
@@ -83,13 +81,15 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 	// (→ GDrive/other disk) neither blocks the request past the reverse-proxy
 	// timeout nor thrashes the disk against other transfers. The UI follows
 	// progress via the dock and refreshes the listing when the job finishes.
-	files, total := CountTree(srcAbs)
+	files, total := CountTreeFor(b, srcAbs)
 	label := filepath.Base(req.SrcPath)
 	moved := filepath.Join(req.DstMount, req.DstPath, filepath.Base(req.SrcPath))
 	userID, _, _ := auth.UserIDFromCtx(c)
 	job := tr.SubmitFor(userID, label, "local-move", files, total, func(job *transfer.Job) {
-		if err := MovePathJob(srcAbs, dstAbs, srcStat, job, files, total); err != nil {
-			job.Fail(err)
+		// The destination's encryption decides the transform (seal, decrypt,
+		// namespace rename or plain move); see TransferPathJob.
+		if err := TransferPathJob(job.Context(), b, srcAbs, dstAbs, job); err != nil {
+			job.Fail(PublicFSError(b, err, srcAbs, dstAbs))
 			return
 		}
 		relinkMovedTorrents(dls, s, srcAbs, dstAbs)
@@ -113,16 +113,16 @@ func validateMoveRequest(c *gin.Context) (moveEntryReq, bool) {
 	return req, true
 }
 
-func resolveMoveEndpoints(b *lb.Browser, c *gin.Context, req *moveEntryReq) (string, os.FileInfo, string, bool) {
+func resolveMoveEndpoints(b *lb.Browser, c *gin.Context, req *moveEntryReq) (string, lb.PathInfo, string, bool) {
 	srcAbs, srcStat, err := resolveSource(b, c, req)
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
-		return "", nil, "", false
+		return "", lb.PathInfo{}, "", false
 	}
 	dstAbs, err := resolveDest(b, c, req, srcAbs)
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
-		return "", nil, "", false
+		return "", lb.PathInfo{}, "", false
 	}
 	return srcAbs, srcStat, dstAbs, true
 }
@@ -136,18 +136,20 @@ func isAdminMove(c *gin.Context) bool {
 	return true
 }
 
-func resolveSource(b *lb.Browser, c *gin.Context, req *moveEntryReq) (string, os.FileInfo, error) {
+func resolveSource(b *lb.Browser, c *gin.Context, req *moveEntryReq) (string, lb.PathInfo, error) {
 	// Apply user subpath scoping for mounts like "Meus downloads" where each
 	// user sees/writes only their own subdir. The frontend strips the prefix
 	// (via StripUserScope in LocalList) so we must re-add it here.
 	scopedSrc := b.UserScopedPath(req.SrcMount, req.SrcPath, scopeUser(c))
 	srcAbs, err := b.ResolvePath(req.SrcMount, scopedSrc)
 	if err != nil {
-		return "", nil, fmt.Errorf("source: %w", err)
+		return "", lb.PathInfo{}, fmt.Errorf("source: %w", err)
 	}
-	srcStat, err := os.Stat(srcAbs)
+	// StatPath goes through the name layer on an encrypted mount, where the
+	// plaintext path does not exist on disk.
+	srcStat, err := b.StatPath(srcAbs)
 	if err != nil {
-		return "", nil, fmt.Errorf("source not found")
+		return "", lb.PathInfo{}, fmt.Errorf("source not found")
 	}
 	return srcAbs, srcStat, nil
 }
@@ -166,8 +168,8 @@ func resolveDest(b *lb.Browser, c *gin.Context, req *moveEntryReq, srcAbs string
 	return filepath.Join(dstDirAbs, filepath.Base(srcAbs)), nil
 }
 
-func isSelfMove(srcStat os.FileInfo, srcAbs, dstAbs string) bool {
-	return srcStat.IsDir() && strings.HasPrefix(dstAbs+string(filepath.Separator), srcAbs+string(filepath.Separator))
+func isSelfMove(srcIsDir bool, srcAbs, dstAbs string) bool {
+	return srcIsDir && strings.HasPrefix(dstAbs+string(filepath.Separator), srcAbs+string(filepath.Separator))
 }
 
 // CountTree returns the number of regular files under path and their total byte
@@ -220,28 +222,31 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		if !ok {
 			return
 		}
-		if abortIfEncryptedMountWrite(c, b, req.Mount) {
-			return
-		}
 		if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
 			return
 		}
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
 			return
 		}
-		if abortIfEncryptedMountWrite(c, b, req.Mount) {
+		if abortIfEncryptionUnavailable(c, b, req.Mount) {
 			return
 		}
-		srcAbs, stat, ok := resolveRenameSource(b, c, req)
+		srcAbs, ok := resolveRenameSource(b, c, req)
 		if !ok {
 			return
 		}
-		dstAbs, ok := resolveRenameDest(c, srcAbs, req.NewName)
+		dstAbs, ok := resolveRenameDest(c, b, srcAbs, req.NewName)
 		if !ok {
 			return
 		}
-		if err := movePath(srcAbs, dstAbs, stat); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "renomear: "+err.Error())
+		// Same parent, same mount: a plain rename, or a namespace rename on an
+		// encrypted mount (only the entry's own protected name changes).
+		if err := renameInPlace(c.Request.Context(), b, srcAbs, dstAbs); err != nil {
+			if errors.Is(err, lb.ErrRenameNeedsCopy) {
+				httpshared.RespondErrorMessage(c, http.StatusConflict, msgRenameNeedsMigration)
+				return
+			}
+			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "renomear: "+PublicFSError(b, err, srcAbs).Error())
 			return
 		}
 		b.InvalidatePath(srcAbs)
@@ -272,7 +277,9 @@ func bindRenameReq(c *gin.Context) (renameEntryReq, bool) {
 
 // resolveRenameSource resolves the source path (scoped + traversal-guarded) and
 // stats it. Writes the error response and returns ok=false on failure.
-func resolveRenameSource(b *lb.Browser, c *gin.Context, req renameEntryReq) (string, os.FileInfo, bool) {
+func resolveRenameSource(b *lb.Browser, c *gin.Context, req renameEntryReq) (string, bool) {
+	// resolveDeletablePath already proved the source exists (through the name
+	// layer on an encrypted mount).
 	srcAbs, err := resolveDeletablePath(b, req.Mount, ScopePath(b, c, req.Mount, req.Path))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -280,19 +287,14 @@ func resolveRenameSource(b *lb.Browser, c *gin.Context, req renameEntryReq) (str
 		} else {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 		}
-		return "", nil, false
+		return "", false
 	}
-	stat, err := os.Stat(srcAbs)
-	if err != nil {
-		httpshared.RespondErrorMessage(c, http.StatusNotFound, errFileOrDirNotFound)
-		return "", nil, false
-	}
-	return srcAbs, stat, true
+	return srcAbs, true
 }
 
 // resolveRenameDest builds the destination path (same parent dir, new bare
 // name) and refuses a no-op or a clobber. ok=false on failure (response sent).
-func resolveRenameDest(c *gin.Context, srcAbs, newName string) (string, bool) {
+func resolveRenameDest(c *gin.Context, b *lb.Browser, srcAbs, newName string) (string, bool) {
 	// Path-injection barrier: only the validated name reaches the Join.
 	clean, ok := sanitizeRenameName(newName)
 	if !ok {
@@ -304,7 +306,7 @@ func resolveRenameDest(c *gin.Context, srcAbs, newName string) (string, bool) {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "new name is the same as the current one")
 		return "", false
 	}
-	if _, err := os.Stat(dstAbs); err == nil {
+	if _, err := b.StatPath(dstAbs); err == nil {
 		httpshared.RespondErrorMessage(c, http.StatusConflict, errNameExists)
 		return "", false
 	}
@@ -459,4 +461,19 @@ func copyDirAndRemoveJob(src, dst string, stat os.FileInfo, job *transfer.Job) e
 	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
 	// After recursive copying, remove the source directory completely
 	return os.RemoveAll(src)
+}
+
+// msgRenameNeedsMigration answers a rename of a legacy (not yet migrated)
+// entry on an encrypted mount: renaming it means sealing a copy, which is a
+// transfer job (move), never a synchronous request.
+const msgRenameNeedsMigration = "this item is not encrypted yet: run the encryption migration (or move it) before renaming"
+
+// renameInPlace renames within one parent directory. On an encrypted mount it
+// is only ever the namespace rename; a legacy entry is refused with
+// lb.ErrRenameNeedsCopy instead of falling back to a full copy.
+func renameInPlace(ctx context.Context, b *lb.Browser, src, dst string) error {
+	if _, enc := b.EncryptedMountOf(src); enc {
+		return b.RenameEncrypted(src, dst)
+	}
+	return TransferPathJob(ctx, b, src, dst, nil)
 }
