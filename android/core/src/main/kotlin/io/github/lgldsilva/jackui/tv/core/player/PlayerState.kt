@@ -48,6 +48,8 @@ data class TracksState(
     val nativeAudioOrdinal: Int? = null,
     val subtitles: List<SubtitleOption> = emptyList(),
     val selectedSubtitle: SubtitleOption? = null,
+    /** Non-null: show the container's own subtitle stream at this ordinal (direct play, embedded text). */
+    val nativeTextOrdinal: Int? = null,
     val online: OnlineSearch = OnlineSearch.IDLE,
 )
 

@@ -1,22 +1,17 @@
 package io.github.lgldsilva.jackui.tv.core.player
 
 import io.github.lgldsilva.jackui.tv.core.api.ApiException
-import io.github.lgldsilva.jackui.tv.core.api.SidecarSubtitle
-import io.github.lgldsilva.jackui.tv.core.api.StreamProbe
 import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * The player's brain, free of Android: probe with this TV's caps → direct play
@@ -49,9 +44,16 @@ class PlayerController(
 
     /** `?playback=` for the lease and the HLS session key: one per player instance. */
     val playbackId: String = newPlaybackId()
-    private val progress = ProgressTracker(config.progressIntervalMs, config.minProgressDeltaSec, clock)
+    private val progress =
+        ProgressTracker(
+            config.progressIntervalMs,
+            config.minProgressDeltaSec,
+            clock,
+        ).also { it.seed(request.startSeconds) }
+    private val preparer = PlaybackPreparer(repo, caps, config, capsDispatcher)
     private lateinit var urls: PlaybackUrls
-    private var leaseRequested = false
+    private lateinit var device: DeviceCapabilities
+    private var generation = 0
     private var fellBackToHls = false
     private var reloads = 0
     private var authReloads = 0
@@ -61,6 +63,7 @@ class PlayerController(
     private var startJob: Job? = null
     private var saveJob: Job? = null
     private var reloadJob: Job? = null
+    private var leaseJob: Job? = null
 
     fun start() {
         if (closed || startJob?.isActive == true) return
@@ -69,72 +72,40 @@ class PlayerController(
     }
 
     private suspend fun prepare() {
-        val result =
-            attempt {
-                val server = repo.server()
-                val u = PlaybackUrls(server, request.infoHash, request.fileIndex)
-                val device = withContext(capsDispatcher) { caps.capabilities() }
-                coroutineScope {
-                    val sidecars = async { attempt { repo.sidecars(request.infoHash, request.fileIndex) }.getOrDefault(emptyList()) }
-                    val p = probeWithRetry(device.query())
-                    Prepared(u, device, p, sidecars.await())
-                }
-            }
-        val (u, device, p, sidecars) =
-            result.getOrElse {
-                _state.value = PlayerState.Failed(it)
-                return
-            }
-        urls = u
+        val prepared = attempt { preparer.load(request) }.getOrElse { return fail(it) }
+        urls = prepared.urls
+        device = prepared.device
+        val p = prepared.probe
         progress.fallbackDuration(p.durationSec)
-        // prepare() only re-runs after a failed probe, i.e. before the lease was ever requested.
-        leaseRequested = true
-        attempt { repo.openViewer(request.infoHash, playbackId) }
-        val decision = PlaybackPlanner.decide(p, device)
+        // On the app scope: close() waits for it, so the DELETE can never overtake the POST.
+        if (leaseJob == null) leaseJob = background.launch { attempt { repo.openViewer(request.infoHash, playbackId) } }
+        val subtitles = TrackMenu.embedded(p, urls) + TrackMenu.sidecars(prepared.sidecars, urls)
         val audio = TrackMenu.audio(p)
-        val subtitles = TrackMenu.embedded(p, u) + TrackMenu.sidecars(sidecars, u)
         val selectedAudio = TrackMenu.initialAudio(audio, prefs.audio(request))
-        val selectedSub = TrackMenu.initialSubtitle(subtitles, prefs.subtitle(request))
-        val start = if (progress.positionSec > 0) progress.positionSec else request.startSeconds
+        var decision = PlaybackPlanner.decide(p, device)
+        if (decision.mode == PlayMode.DIRECT && selectedAudio != null &&
+            !PlaybackPlanner.audioPlayable(selectedAudio.track.codec, device)
+        ) {
+            decision = PlaybackDecision(PlayMode.HLS, "acodec=${selectedAudio.track.codec}")
+        }
         val tracks =
             TracksState(
                 audio = audio,
                 selectedAudio = selectedAudio,
-                nativeAudioOrdinal = selectedAudio?.ordinal?.takeIf { decision.mode == PlayMode.DIRECT },
                 subtitles = subtitles,
-                selectedSubtitle = selectedSub,
+                selectedSubtitle = TrackMenu.initialSubtitle(subtitles, prefs.subtitle(request)),
             )
-        val session = newSession(1, decision.mode, decision.reason, toMs(start), selectedSub, selectedAudio)
-        publish(PlayerState.Active(session, tracks, p.durationSec))
+        val start = PlayerState.Active(PlaybackSession(0, decision.mode, decision.reason, "", 0, null), tracks, p.durationSec)
+        publish(sessionFor(start, decision.mode, decision.reason))
     }
 
-    private data class Prepared(
-        val urls: PlaybackUrls,
-        val device: DeviceCapabilities,
-        val probe: StreamProbe,
-        val sidecars: List<SidecarSubtitle>,
-    )
-
-    private suspend fun probeWithRetry(capsQuery: String): StreamProbe {
-        var attemptNo = 1
-        while (true) {
-            try {
-                return repo.probe(request.infoHash, request.fileIndex, capsQuery)
-            } catch (e: ApiException) {
-                if (!e.transient || attemptNo >= config.probeAttempts) throw e
-                delay(config.retryDelayMs * attemptNo)
-                attemptNo++
-            }
-        }
-    }
-
-    /** A position sample from the media player (call ~1×/s). */
+    /** A position sample from the media player (call ~1×/s); ignored until a source is loaded. */
     fun onProgress(
         positionMs: Long,
         durationMs: Long,
         playing: Boolean,
     ) {
-        if (closed) return
+        if (closed || _state.value !is PlayerState.Active) return
         val before = progress.positionSec
         val due = progress.sample(positionMs, durationMs, playing)
         if (playing && progress.positionSec > before) {
@@ -155,28 +126,33 @@ class PlayerController(
         if (progress.pending()) save()
     }
 
+    /** Heartbeats run on the app scope: leaving the screen right after a pause/end must not cancel them. */
     private fun save() {
         if (saveJob?.isActive == true) return
         val (pos, dur) = progress.take()
         saveJob =
-            scope.launch {
+            background.launch {
                 attempt { repo.saveProgress(request.infoHash, request.fileIndex, pos, dur) }.onFailure { progress.failed() }
             }
     }
 
-    /** How many audio groups the media player exposes (HLS renditions are switched without a reload). */
+    /** How many audio groups the media player exposes; on HLS with renditions the chosen track is selected natively. */
     fun onTracksAvailable(audioGroups: Int) {
         nativeAudioGroups = audioGroups
+        val active = _state.value as? PlayerState.Active ?: return
+        val ordinal = active.tracks.selectedAudio?.ordinal ?: return
+        if (active.session.mode == PlayMode.HLS && hlsNativeAudio(active) && active.tracks.nativeAudioOrdinal != ordinal) {
+            publish(active.copy(tracks = active.tracks.copy(nativeAudioOrdinal = ordinal)))
+        }
     }
 
     fun onError(failure: PlaybackFailure) {
         val active = _state.value as? PlayerState.Active ?: return
         if (closed || reloadJob?.isActive == true) return
-        val direct = active.session.mode == PlayMode.DIRECT
         when {
-            (failure == PlaybackFailure.DECODER || failure == PlaybackFailure.OTHER) && direct && !fellBackToHls -> {
+            failure == PlaybackFailure.DECODER && active.session.mode == PlayMode.DIRECT && !fellBackToHls -> {
                 fellBackToHls = true
-                reload(active, PlayMode.HLS, FALLBACK)
+                reload(PlayMode.HLS, FALLBACK)
             }
 
             failure == PlaybackFailure.AUTH && authReloads < 1 -> {
@@ -184,7 +160,7 @@ class PlayerController(
                 reloadJob =
                     scope.launch {
                         attempt { repo.dropAccessToken() }
-                        reload(active, active.session.mode, active.session.reason)
+                        reload()
                     }
             }
 
@@ -193,7 +169,7 @@ class PlayerController(
                 reloadJob =
                     scope.launch {
                         delay(config.retryDelayMs * reloads)
-                        reload(active, active.session.mode, active.session.reason)
+                        reload()
                     }
             }
 
@@ -208,31 +184,49 @@ class PlayerController(
         if (closed) return
         reloads = 0
         authReloads = 0
-        val last = lastActive ?: return start()
-        reload(last, last.session.mode, last.session.reason)
+        reloadJob?.cancel()
+        if (lastActive == null) start() else reload()
+    }
+
+    /** A new media player took over (e.g. the screen was recreated): reload the current source where it stopped. */
+    fun resync() {
+        if (!closed && _state.value is PlayerState.Active) reload()
     }
 
     fun selectAudio(option: AudioOption) {
         val active = _state.value as? PlayerState.Active ?: return
         if (closed) return
+        reloadJob?.cancel()
         background.launch { attempt { prefs.saveAudio(request, option.id) } }
-        val nativeSwitch =
-            active.session.mode == PlayMode.DIRECT ||
-                (nativeAudioGroups >= 2 && nativeAudioGroups == active.tracks.audio.size)
-        val tracks = active.tracks.copy(selectedAudio = option, nativeAudioOrdinal = option.ordinal.takeIf { nativeSwitch })
-        if (nativeSwitch) {
-            publish(active.copy(tracks = tracks))
-        } else {
-            reload(active.copy(tracks = tracks), PlayMode.HLS, active.session.reason)
+        val tracks = active.tracks.copy(selectedAudio = option)
+        val mode = active.session.mode
+        when {
+            mode == PlayMode.DIRECT && !PlaybackPlanner.audioPlayable(option.track.codec, device) -> {
+                publish(active.copy(tracks = tracks))
+                reload(PlayMode.HLS, "acodec=${option.track.codec}")
+            }
+
+            mode == PlayMode.DIRECT || hlsNativeAudio(active) -> {
+                publish(active.copy(tracks = tracks.copy(nativeAudioOrdinal = option.ordinal)))
+            }
+
+            else -> {
+                publish(active.copy(tracks = tracks.copy(nativeAudioOrdinal = null)))
+                reload()
+            }
         }
     }
 
-    /** null = subtitles off. Side-loaded subtitles need a re-prepare at the current position. */
+    /** null = off. Embedded text on direct play switches in place; side-loaded ones need a re-prepare. */
     fun selectSubtitle(option: SubtitleOption?) {
         val active = _state.value as? PlayerState.Active ?: return
         if (closed || option == active.tracks.selectedSubtitle) return
+        reloadJob?.cancel()
         background.launch { attempt { prefs.saveSubtitle(request, option?.id ?: TrackMenu.OFF) } }
-        reload(active.copy(tracks = active.tracks.copy(selectedSubtitle = option)), active.session.mode, active.session.reason)
+        val route = TrackMenu.route(option, active.session.mode)
+        val next = active.copy(tracks = active.tracks.copy(selectedSubtitle = option, nativeTextOrdinal = route.nativeOrdinal))
+        publish(next)
+        if (route.sideLoad != active.session.subtitle) reload()
     }
 
     /** OpenSubtitles lookup (by file hash, then title) — adds its results to the subtitle list. */
@@ -263,37 +257,49 @@ class PlayerController(
         startJob?.cancel()
         reloadJob?.cancel()
         val finalSave = if (progress.pending()) progress.take() else null
-        val lease = leaseRequested
+        val pendingSave = saveJob
+        val lease = leaseJob
         background.launch {
+            pendingSave?.join()
             finalSave?.let { (pos, dur) -> attempt { repo.saveProgress(request.infoHash, request.fileIndex, pos, dur) } }
-            if (lease) attempt { repo.closeViewer(request.infoHash, playbackId) }
+            if (lease != null) {
+                lease.join()
+                attempt { repo.closeViewer(request.infoHash, playbackId) }
+            }
         }
         return result
     }
 
+    private fun hlsNativeAudio(active: PlayerState.Active): Boolean =
+        nativeAudioGroups >= 2 && nativeAudioGroups == active.tracks.audio.size
+
+    /** Re-prepares the CURRENT state (read now, never a snapshot taken before a delay) in [mode]. */
     private fun reload(
+        mode: PlayMode? = null,
+        reason: String? = null,
+    ) {
+        val from = (_state.value as? PlayerState.Active) ?: lastActive ?: return
+        val m = mode ?: from.session.mode
+        publish(sessionFor(from, m, if (mode == null) from.session.reason else reason))
+    }
+
+    /** A new generation of [from] in [mode] at the current position, with audio/subtitle routed for that mode. */
+    private fun sessionFor(
         from: PlayerState.Active,
         mode: PlayMode,
         reason: String?,
-    ) {
-        val s = from.session
-        val position = if (progress.positionSec > 0) toMs(progress.positionSec) else s.startPositionMs
+    ): PlayerState.Active {
         val audio = from.tracks.selectedAudio
-        val session = newSession(s.generation + 1, mode, reason, position, from.tracks.selectedSubtitle, audio)
-        val native = if (mode == PlayMode.DIRECT) audio?.ordinal else from.tracks.nativeAudioOrdinal
-        publish(from.copy(session = session, tracks = from.tracks.copy(nativeAudioOrdinal = native)))
+        val route = TrackMenu.route(from.tracks.selectedSubtitle, mode)
+        val url = if (mode == PlayMode.DIRECT) urls.direct() else urls.hls(audio?.track?.index, playbackId)
+        val session = PlaybackSession(++generation, mode, reason, url, toMs(progress.positionSec), route.sideLoad)
+        val nativeAudio = if (mode == PlayMode.DIRECT || hlsNativeAudio(from)) audio?.ordinal else null
+        val tracks = from.tracks.copy(nativeAudioOrdinal = nativeAudio, nativeTextOrdinal = route.nativeOrdinal)
+        return from.copy(session = session, tracks = tracks)
     }
 
-    private fun newSession(
-        generation: Int,
-        mode: PlayMode,
-        reason: String?,
-        startMs: Long,
-        subtitle: SubtitleOption?,
-        audio: AudioOption?,
-    ): PlaybackSession {
-        val url = if (mode == PlayMode.DIRECT) urls.direct() else urls.hls(audio?.track?.index, playbackId)
-        return PlaybackSession(generation, mode, reason, url, startMs, subtitle)
+    private fun fail(error: Throwable) {
+        _state.value = PlayerState.Failed(error)
     }
 
     /** Every Active goes through here, so retry() from Failed can reload the last good source. */
@@ -302,9 +308,12 @@ class PlayerController(
         _state.value = active
     }
 
+    /** Applies to the screen, or (while Failed) to the state retry() will restore. */
     private fun updateTracks(change: (TracksState) -> TracksState) {
-        val active = _state.value as? PlayerState.Active ?: return
-        publish(active.copy(tracks = change(active.tracks)))
+        when (val current = _state.value) {
+            is PlayerState.Active -> publish(current.copy(tracks = change(current.tracks)))
+            else -> lastActive = lastActive?.let { it.copy(tracks = change(it.tracks)) }
+        }
     }
 
     private fun failureError(failure: PlaybackFailure): Throwable =

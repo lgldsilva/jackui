@@ -31,10 +31,13 @@ data class DeviceCapabilities(
          * max height, the encodings the audio sink can pass through (HDMI/eARC
          * `AudioCapabilities`), and whether the ffmpeg extension is present.
          */
+        const val SOFTWARE_MAX_HEIGHT = 1080
+
         fun from(
             decoders: Collection<DecoderInfo>,
             passthroughEncodings: Collection<Int>,
-            ffmpegAudio: Boolean = false,
+            /** Tokens of [CodecTokens.FFMPEG_AUDIO] the bundled ffmpeg extension reports it decodes. */
+            ffmpegAudio: Collection<String> = emptyList(),
         ): DeviceCapabilities {
             val video = mutableSetOf<String>()
             val audio = mutableSetOf<String>()
@@ -43,13 +46,16 @@ data class DeviceCapabilities(
                 val mime = d.mimeType.lowercase()
                 CodecTokens.VIDEO[mime]?.let { token ->
                     video += token
-                    if (d.maxHeight > 0) maxHeight[token] = maxOf(maxHeight[token] ?: 0, d.maxHeight)
+                    // A software decoder may list 4K but would stutter there: trust it up to 1080p only.
+                    val height = if (d.software) minOf(d.maxHeight, SOFTWARE_MAX_HEIGHT) else d.maxHeight
+                    if (height > 0) maxHeight[token] = maxOf(maxHeight[token] ?: 0, height)
                 }
                 audio += CodecTokens.AUDIO[mime].orEmpty()
             }
             audio += passthroughEncodings.mapNotNull { CodecTokens.PASSTHROUGH[it] }
-            if (ffmpegAudio) audio += CodecTokens.FFMPEG_AUDIO
-            return DeviceCapabilities(CONTAINERS, video, audio, maxHeight, ffmpegAudio)
+            val ffmpeg = ffmpegAudio.filter { it in CodecTokens.FFMPEG_AUDIO.keys }
+            audio += ffmpeg
+            return DeviceCapabilities(CONTAINERS, video, audio, maxHeight, ffmpeg.isNotEmpty())
         }
     }
 }
@@ -59,6 +65,8 @@ data class DecoderInfo(
     val mimeType: String,
     /** Upper bound of the decoder's supported heights; 0 = unknown / audio. */
     val maxHeight: Int = 0,
+    /** A CPU decoder (`c2.android.*`, `OMX.google.*`, or not hardware-accelerated). */
+    val software: Boolean = false,
 )
 
 /** Collects [DeviceCapabilities] on the device (`MediaCodecList` + `AudioCapabilities` in the app). */
@@ -111,8 +119,19 @@ object CodecTokens {
             ENCODING_DOLBY_TRUEHD to "truehd",
         )
 
-    /** What `media3-decoder-ffmpeg` (built with the usual audio decoders) adds. */
-    val FFMPEG_AUDIO: Set<String> = setOf("ac3", "eac3", "dts", "truehd", "mp2", "flac", "alac", "vorbis", "opus")
+    /** Audio the optional ffmpeg extension may decode (token → MIME to ask it about). */
+    val FFMPEG_AUDIO: Map<String, String> =
+        mapOf(
+            "ac3" to "audio/ac3",
+            "eac3" to "audio/eac3",
+            "dts" to "audio/vnd.dts",
+            "truehd" to "audio/true-hd",
+            "mp2" to "audio/mpeg-L2",
+            "flac" to "audio/flac",
+            "alac" to "audio/alac",
+            "vorbis" to "audio/vorbis",
+            "opus" to "audio/opus",
+        )
 
     const val ENCODING_AC3 = 5
     const val ENCODING_E_AC3 = 6

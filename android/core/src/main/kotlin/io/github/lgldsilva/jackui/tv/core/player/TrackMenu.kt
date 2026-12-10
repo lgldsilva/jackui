@@ -45,6 +45,11 @@ data class SubtitleOption(
     /** `text/vtt`, or `text/x-ssa` for ASS/SSA sidecars (served raw). */
     val mimeType: String,
     val forced: Boolean = false,
+    /**
+     * Embedded only: position among the container's subtitle streams (bitmap ones
+     * included), how the media player lists them when it demuxes the file itself.
+     */
+    val nativeOrdinal: Int? = null,
 )
 
 /** Builds the audio / subtitle choices from the probe, the torrent's sidecars and OpenSubtitles. */
@@ -65,7 +70,7 @@ object TrackMenu {
         probe: StreamProbe,
         urls: PlaybackUrls,
     ): List<SubtitleOption> =
-        probe.subtitles.filterNot { it.image }.mapIndexed { i, t ->
+        probe.subtitles.withIndex().filterNot { it.value.image }.mapIndexed { i, (ordinal, t) ->
             SubtitleOption(
                 id = "e:${t.index}",
                 kind = SubtitleKind.EMBEDDED,
@@ -74,6 +79,7 @@ object TrackMenu {
                 url = urls.embeddedSubtitle(t.index),
                 mimeType = MIME_VTT,
                 forced = t.forced,
+                nativeOrdinal = ordinal,
             )
         }
 
@@ -125,4 +131,25 @@ object TrackMenu {
 
     const val OFF = "off"
     private val SSA_EXTENSIONS = setOf(".ass", ".ssa")
+
+    /**
+     * How [option] reaches the screen in [mode]: direct play shows embedded text
+     * straight from the container (no `/subtrack` extraction, which reads the
+     * whole file on the server); everything else is side-loaded.
+     */
+    fun route(
+        option: SubtitleOption?,
+        mode: PlayMode,
+    ): SubtitleRoute =
+        if (option?.kind == SubtitleKind.EMBEDDED && mode == PlayMode.DIRECT && option.nativeOrdinal != null) {
+            SubtitleRoute(sideLoad = null, nativeOrdinal = option.nativeOrdinal)
+        } else {
+            SubtitleRoute(sideLoad = option, nativeOrdinal = null)
+        }
 }
+
+/** Side-load [sideLoad], or select the container's [nativeOrdinal]-th subtitle stream; both null = off. */
+data class SubtitleRoute(
+    val sideLoad: SubtitleOption?,
+    val nativeOrdinal: Int?,
+)

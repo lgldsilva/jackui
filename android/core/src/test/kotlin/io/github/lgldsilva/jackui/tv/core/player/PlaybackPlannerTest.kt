@@ -28,22 +28,25 @@ class DeviceCapabilitiesTest {
                         DecoderInfo("VIDEO/HEVC", 2160),
                         DecoderInfo("video/hevc", 1080),
                         DecoderInfo("video/av01"),
+                        DecoderInfo("video/x-vnd.on2.vp9", 2160, software = true),
                         DecoderInfo("audio/mp4a-latm"),
                         DecoderInfo("audio/raw"),
                         DecoderInfo("image/unknown"),
                     ),
                 passthroughEncodings = listOf(CodecTokens.ENCODING_E_AC3_JOC, CodecTokens.ENCODING_DOLBY_TRUEHD, 999),
             )
-        assertEquals(setOf("h264", "hevc", "av1"), caps.videoCodecs)
-        assertEquals(mapOf("h264" to 1080, "hevc" to 2160), caps.maxHeight)
+        assertEquals(setOf("h264", "hevc", "av1", "vp9"), caps.videoCodecs)
+        assertEquals(mapOf("h264" to 1080, "hevc" to 2160, "vp9" to 1080), caps.maxHeight) // software VP9: 1080p at most
         assertTrue("aac" in caps.audioCodecs && "pcm_s16le" in caps.audioCodecs)
         assertTrue("eac3" in caps.audioCodecs && "truehd" in caps.audioCodecs)
         assertFalse("dts" in caps.audioCodecs)
         assertFalse(caps.ffmpegAudio)
         assertTrue("matroska" in caps.containers && "mkv" in caps.containers)
 
-        val ff = DeviceCapabilities.from(emptyList(), emptyList(), ffmpegAudio = true)
+        val ff = DeviceCapabilities.from(emptyList(), emptyList(), ffmpegAudio = listOf("dts", "truehd", "bogus"))
         assertTrue(ff.ffmpegAudio)
+        assertEquals(setOf("dts", "truehd"), ff.audioCodecs)
+        assertFalse(DeviceCapabilities.from(emptyList(), emptyList(), ffmpegAudio = listOf("bogus")).ffmpegAudio)
         assertTrue("dts" in ff.audioCodecs && "truehd" in ff.audioCodecs)
     }
 

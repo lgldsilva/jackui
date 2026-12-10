@@ -19,7 +19,10 @@ import io.github.lgldsilva.jackui.tv.core.player.PlaybackSession
 // Thin glue between the :core PlaybackSession / TracksState and Media3.
 
 /** Loads [session] (a new generation) at its start position and plays. */
-fun Player.load(session: PlaybackSession) {
+fun Player.load(
+    session: PlaybackSession,
+    nativeText: Int?,
+) {
     val builder = MediaItem.Builder().setUri(session.mediaUrl)
     if (session.mode == PlayMode.HLS) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
     session.subtitle?.let { s ->
@@ -35,13 +38,13 @@ fun Player.load(session: PlaybackSession) {
             ),
         )
     }
-    // Text renders only when the viewer picked a subtitle (embedded / HLS ones stay off).
+    // Text renders only when the viewer picked a subtitle (other embedded / HLS ones stay off).
     trackSelectionParameters =
         trackSelectionParameters
             .buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, session.subtitle == null)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, session.subtitle == null && nativeText == null)
             .build()
     setMediaItem(builder.build(), session.startPositionMs)
     prepare()
@@ -61,6 +64,33 @@ fun Player.selectAudioOrdinal(ordinal: Int?) {
             .buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
             .build()
+}
+
+/**
+ * Shows the chosen subtitle: the side-loaded one, else the container's
+ * [nativeText]-th text stream (direct play), else none.
+ */
+fun Player.applyText(
+    session: PlaybackSession,
+    nativeText: Int?,
+) {
+    val sideLoaded = session.subtitle?.id
+    when {
+        sideLoaded != null -> {
+            selectSideLoadedText(sideLoaded)
+        }
+
+        nativeText != null -> {
+            val group = currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.getOrNull(nativeText)
+            val params = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            if (group != null && !group.isSelected) params.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+            trackSelectionParameters = params.build()
+        }
+
+        else -> {
+            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        }
+    }
 }
 
 /** Forces the side-loaded subtitle (format id = its configuration id, maybe period-prefixed `1:`). */

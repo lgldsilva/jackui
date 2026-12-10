@@ -25,6 +25,11 @@ class PlayerRepository(
         auth.apiAuth()?.bearer?.let { auth.invalidate(it) }
     }
 
+    suspend fun activate(
+        magnet: String,
+        infoHash: String,
+    ) = auth.authorized { api.activate(it, magnet, infoHash) }
+
     suspend fun probe(
         infoHash: String,
         fileIndex: Int,

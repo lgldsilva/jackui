@@ -4,6 +4,7 @@ import androidx.compose.runtime.saveable.SaverScope
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
 import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,11 +17,27 @@ class PageStackSaverTest {
         val pages =
             listOf(
                 Page.Details(DetailsTarget("T", "magnet:?xt=urn:btih:$hash", hash, 10L, 3, 1, 42.0, true)),
-                Page.Details(DetailsTarget("U", "http://jackett/dl/1", null)),
                 Page.Player(PlayRequest(hash, 1, "T", "magnet:?xt=urn:btih:$hash", 42.0)),
             )
         val saved = with(PageStackSaver) { scope.save(pages) }!!
         assertEquals(pages, PageStackSaver.restore(saved))
+    }
+
+    @Test
+    fun neverPersistsIndexerUrlsOrTrackerPasskeys() {
+        val passkey = "magnet:?xt=urn:btih:$hash&tr=https%3A%2F%2Ftracker.example%2Fsecretpasskey%2Fannounce"
+        val pages =
+            listOf(
+                Page.Details(DetailsTarget("U", "http://jackett/dl/1?apikey=secret", null)),
+                Page.Details(DetailsTarget("T", "http://jackett/dl/2?apikey=secret", hash)),
+                Page.Player(PlayRequest(hash, 1, "T", passkey, 0.0)),
+            )
+        val saved = with(PageStackSaver) { scope.save(pages) }!!
+        assertFalse(saved.toString().contains("secret"))
+        val restored = PageStackSaver.restore(saved)!!
+        assertEquals(2, restored.size)
+        assertEquals("magnet:?xt=urn:btih:$hash", (restored[0] as Page.Details).target.source)
+        assertEquals("magnet:?xt=urn:btih:$hash", (restored[1] as Page.Player).request.magnet)
     }
 
     @Test

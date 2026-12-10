@@ -6,6 +6,17 @@ import okhttp3.OkHttpClient
 
 /** Endpoints the player needs; the media itself is fetched by the player's data source. */
 interface PlayerApi {
+    /**
+     * `POST /api/stream/add` `{magnet, infoHash}` — makes sure the torrent is active on
+     * the server (a Player page restored after process death never went through
+     * Details); cheap when it already is.
+     */
+    suspend fun activate(
+        auth: ApiAuth,
+        magnet: String,
+        infoHash: String,
+    )
+
     /** `GET /api/stream/probe/:hash/:file?caps=` — ffprobe + the caps-aware play decision. */
     suspend fun probe(
         auth: ApiAuth,
@@ -58,6 +69,15 @@ class PlayerClient(
     client: OkHttpClient = defaultApiClient(),
 ) : PlayerApi {
     private val calls = AuthedCalls(client)
+
+    override suspend fun activate(
+        auth: ApiAuth,
+        magnet: String,
+        infoHash: String,
+    ) {
+        require(magnet.isNotBlank()) { "torrent source required" }
+        calls.post(auth, "/api/stream/add", mapOf("magnet" to magnet, "infoHash" to hash(infoHash)), calls.slow)
+    }
 
     override suspend fun probe(
         auth: ApiAuth,

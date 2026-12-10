@@ -3,6 +3,7 @@ package io.github.lgldsilva.jackui.tv.platform
 import android.content.Context
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.util.UnstableApi
@@ -22,13 +23,21 @@ class AndroidCapabilitiesProvider(
     private val context: Context,
 ) : DeviceCapabilitiesProvider {
     override fun capabilities(): DeviceCapabilities =
-        DeviceCapabilities.from(decoders(), passthrough(context), FfmpegDecoders.available)
+        DeviceCapabilities.from(decoders(), passthrough(context), FfmpegDecoders.audioTokens())
 
     private fun decoders(): List<DecoderInfo> =
         MediaCodecList(MediaCodecList.REGULAR_CODECS)
             .codecInfos
             .filterNot { it.isEncoder }
-            .flatMap { info -> info.supportedTypes.map { mime -> DecoderInfo(mime, maxHeight(info, mime)) } }
+            .flatMap { info -> info.supportedTypes.map { mime -> DecoderInfo(mime, maxHeight(info, mime), isSoftware(info)) } }
+
+    private fun isSoftware(info: MediaCodecInfo): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            info.isSoftwareOnly
+        } else {
+            val name = info.name.lowercase()
+            name.startsWith("omx.google.") || name.startsWith("c2.android.") || (!name.startsWith("omx.") && !name.startsWith("c2."))
+        }
 
     private fun maxHeight(
         info: MediaCodecInfo,
@@ -57,18 +66,32 @@ class AndroidCapabilitiesProvider(
  * reference it at all.
  */
 object FfmpegDecoders {
+    private val library: Class<*>? by lazy {
+        reflect { Class.forName("androidx.media3.decoder.ffmpeg.FfmpegLibrary") }
+    }
+
     val available: Boolean by lazy {
+        reflect { library?.getMethod("isAvailable")?.invoke(null) as? Boolean } ?: false
+    }
+
+    /** The codecs this build of the extension was compiled with (`FfmpegLibrary.supportsFormat`). */
+    fun audioTokens(): List<String> {
+        if (!available) return emptyList()
+        val supports = reflect { library?.getMethod("supportsFormat", String::class.java) } ?: return emptyList()
+        return CodecTokens.FFMPEG_AUDIO
+            .filter { (_, mime) -> reflect { supports.invoke(null, mime) as? Boolean } == true }
+            .keys
+            .toList()
+    }
+
+    private fun <T> reflect(block: () -> T?): T? =
         try {
-            Class
-                .forName("androidx.media3.decoder.ffmpeg.FfmpegLibrary")
-                .getMethod("isAvailable")
-                .invoke(null) as? Boolean ?: false
+            block()
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Exception,
         ) {
-            false
+            null
         } catch (e: LinkageError) {
-            false
+            null
         }
-    }
 }

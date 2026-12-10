@@ -30,6 +30,15 @@ class ProgressTracker(
         return playing && moved() && (sentAtMs == Long.MIN_VALUE || clock() - sentAtMs >= intervalMs)
     }
 
+    /**
+     * Starts from the resume point as if it had already been sent: leaving
+     * before anything played reports it back unchanged and saves nothing.
+     */
+    fun seed(seconds: Double) {
+        positionSec = seconds.coerceAtLeast(0.0)
+        sentPositionSec = positionSec
+    }
+
     /** Uses the probe's duration until the player knows the real one. */
     fun fallbackDuration(seconds: Double) {
         if (durationSec <= 0 && seconds > 0) durationSec = seconds

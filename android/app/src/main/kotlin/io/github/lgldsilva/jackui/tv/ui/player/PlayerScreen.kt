@@ -1,6 +1,7 @@
 package io.github.lgldsilva.jackui.tv.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,9 +66,16 @@ fun PlayerScreen(
         }
     }
     PlayerBindings(player, controller, view, onEnded = exit)
+    val activity = LocalActivity.current
     DisposableEffect(request) {
         onDispose {
-            vm.close(request)
+            if (activity?.isChangingConfigurations == true) {
+                // The ViewModel (and the controller) survive: the next player resumes where this one is.
+                controller.onProgress(player.currentPosition, player.duration, playing = false)
+                controller.resync()
+            } else {
+                vm.close(request)
+            }
             player.release()
         }
     }
@@ -76,7 +85,9 @@ fun PlayerScreen(
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val scrubber = remember(request) { Scrubber() }
-    val keys = PlayerKeyHandler(player, view, scrubber, onExit = exit)
+    val currentExit by rememberUpdatedState(exit)
+    // Remembered: it tracks which KeyDowns it consumed across recompositions.
+    val keys = remember(request) { PlayerKeyHandler(player, view, scrubber, onExit = { currentExit() }) }
     Box(
         Modifier
             .fillMaxSize()

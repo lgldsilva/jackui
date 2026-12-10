@@ -11,8 +11,11 @@ import io.github.lgldsilva.jackui.tv.core.catalog.H1
 import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
 import io.github.lgldsilva.jackui.tv.core.session.MemoryKv
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -31,6 +34,16 @@ class FakePlayerApi : PlayerApi {
     var online: suspend () -> List<OnlineSubtitle> = { emptyList() }
     var save: suspend () -> Unit = {}
     val saved = mutableListOf<Pair<Double, Double>>()
+    var activate: suspend () -> Unit = {}
+
+    override suspend fun activate(
+        auth: ApiAuth,
+        magnet: String,
+        infoHash: String,
+    ) {
+        calls += "activate"
+        activate()
+    }
 
     override suspend fun probe(
         auth: ApiAuth,
@@ -99,20 +112,22 @@ class PlayerControllerTest {
     private val request = PlayRequest(H1, 1, "Movie", "magnet:?xt=urn:btih:$H1", startSeconds = 30.0)
     private val caps = DeviceCapabilities(DeviceCapabilities.CONTAINERS, setOf("h264"), setOf("aac"))
 
-    private fun TestScope.controller(config: PlayerConfig = PlayerConfig(retryDelayMs = 10)) =
-        PlayerController(
-            PlayerRepository(api, auth),
-            this,
-            this,
-            request,
-            { caps },
-            prefs,
-            "pt-BR,en",
-            config,
-            clock = { testScheduler.currentTime },
-            newPlaybackId = { "pb1" },
-            capsDispatcher = Dispatchers.Unconfined,
-        )
+    private fun TestScope.controller(
+        config: PlayerConfig = PlayerConfig(retryDelayMs = 10),
+        screen: CoroutineScope = this,
+    ) = PlayerController(
+        PlayerRepository(api, auth),
+        screen,
+        this,
+        request,
+        { caps },
+        prefs,
+        "pt-BR,en",
+        config,
+        clock = { testScheduler.currentTime },
+        newPlaybackId = { "pb1" },
+        capsDispatcher = Dispatchers.Unconfined,
+    )
 
     private fun active(c: PlayerController) = assertIs<PlayerState.Active>(c.state.value)
 
@@ -298,7 +313,7 @@ class PlayerControllerTest {
     @Test
     fun `subtitle switch reloads at the current position and is remembered`() =
         runTest {
-            api.probe = { probe(playMethod = "direct").copy(subtitles = listOf(track(4, "subrip", "eng"))) }
+            api.probe = { probe(playMethod = "transcode").copy(subtitles = listOf(track(4, "subrip", "eng"))) }
             val c = controller()
             c.start()
             advanceUntilIdle()
@@ -314,7 +329,28 @@ class PlayerControllerTest {
             c.selectSubtitle(null)
             advanceUntilIdle()
             assertNull(active(c).session.subtitle)
+            assertEquals(3, active(c).session.generation)
             assertEquals(TrackMenu.OFF, kv.map["player.sub.$H1.1"])
+        }
+
+    @Test
+    fun `direct play shows embedded text natively without extraction or reload`() =
+        runTest {
+            val subs = listOf(track(3, "hdmv_pgs_subtitle", "eng").copy(image = true), track(4, "subrip", "por"))
+            api.probe = { probe(playMethod = "direct").copy(subtitles = subs) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            val sub = active(c).tracks.subtitles.single()
+            c.selectSubtitle(sub)
+            assertEquals(1, active(c).session.generation)
+            assertNull(active(c).session.subtitle)
+            assertEquals(1, active(c).tracks.nativeTextOrdinal) // the bitmap stream still counts in the container
+            c.onError(PlaybackFailure.DECODER) // the HLS fallback side-loads it instead
+            assertEquals(sub, active(c).session.subtitle)
+            assertNull(active(c).tracks.nativeTextOrdinal)
+            c.selectSubtitle(null)
+            assertNull(active(c).session.subtitle)
         }
 
     @Test
@@ -438,20 +474,160 @@ class PlayerControllerTest {
             c.selectAudio(AudioOption(track(1), 0))
             c.selectSubtitle(null)
             c.onError(PlaybackFailure.NETWORK)
-            assertEquals(PlaybackResult(H1, 1, 0.0, 0.0), c.close()) // closed before start: nothing to release
+            assertEquals(PlaybackResult(H1, 1, 30.0, 0.0), c.close()) // closed before start: nothing to release
             advanceUntilIdle()
             assertTrue(api.calls.isEmpty())
             assertTrue(kv.map.isEmpty())
         }
 
     @Test
-    fun `an unknown error on direct play also tries HLS`() =
+    fun `a non-decoder error on direct play fails instead of transcoding`() =
         runTest {
             val c = controller()
             c.start()
             advanceUntilIdle()
             c.onError(PlaybackFailure.OTHER)
+            assertIs<PlaybackException>(assertIs<PlayerState.Failed>(c.state.value).error)
+        }
+
+    @Test
+    fun `leaving right after a pause still delivers that save`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            api.save = { gate.await() }
+            val page = Job()
+            val c = controller(screen = CoroutineScope(coroutineContext + page))
+            c.start()
+            advanceUntilIdle()
+            c.onProgress(120_000, 600_000, playing = false)
+            c.onPaused()
+            runCurrent()
+            c.close()
+            page.cancel() // the screen's scope dies with the page
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(120.0 to 600.0), api.saved)
+            assertTrue(api.calls.indexOf("close:pb1") > api.calls.indexOf("save"))
+        }
+
+    @Test
+    fun `leaving while preparing keeps the resume point and saves nothing`() =
+        runTest {
+            api.probe = { awaitCancellation() }
+            val c = controller()
+            c.start()
+            runCurrent()
+            c.onProgress(0, 0, playing = false) // the empty player reports 0
+            assertEquals(PlaybackResult(H1, 1, 30.0, 0.0), c.close())
+            advanceUntilIdle()
+            assertTrue("save" !in api.calls)
+        }
+
+    @Test
+    fun `a delayed network reload uses the latest choices and a fresh generation`() =
+        runTest {
+            api.probe = { probe(playMethod = "transcode").copy(subtitles = listOf(track(4, "subrip", "eng"))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            c.onError(PlaybackFailure.NETWORK)
+            val sub = active(c).tracks.subtitles.single()
+            c.selectSubtitle(sub) // cancels the pending retry and reloads itself
+            advanceUntilIdle()
+            assertEquals(2, active(c).session.generation)
+            assertEquals(sub, active(c).session.subtitle)
+            c.onError(PlaybackFailure.NETWORK)
+            advanceUntilIdle()
+            assertEquals(3, active(c).session.generation)
+            assertEquals(sub, active(c).session.subtitle)
+        }
+
+    @Test
+    fun `audio the TV cannot decode goes through HLS`() =
+        runTest {
+            api.probe = { probe(playMethod = "direct").copy(audio = listOf(track(1), track(2, "dts"))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            c.selectAudio(active(c).tracks.audio[1])
             assertEquals(PlayMode.HLS, active(c).session.mode)
+            assertEquals("acodec=dts", active(c).session.reason)
+            assertTrue(active(c).session.mediaUrl.contains("audio=2"))
+        }
+
+    @Test
+    fun `a remembered undecodable track starts on HLS`() =
+        runTest {
+            kv.map["player.audio.$H1.1"] = "a:2"
+            api.probe = { probe(playMethod = "direct").copy(audio = listOf(track(1), track(2, "truehd"))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            assertEquals(PlayMode.HLS, active(c).session.mode)
+            assertEquals("acodec=truehd", active(c).session.reason)
+        }
+
+    @Test
+    fun `HLS renditions pick the remembered track natively once listed`() =
+        runTest {
+            kv.map["player.audio.$H1.1"] = "a:2"
+            api.probe = { probe(playMethod = "transcode").copy(audio = listOf(track(1), track(2))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            assertNull(active(c).tracks.nativeAudioOrdinal)
+            c.onTracksAvailable(2)
+            assertEquals(1, active(c).tracks.nativeAudioOrdinal)
+            c.onTracksAvailable(2) // already applied
+            assertEquals(1, active(c).session.generation)
+        }
+
+    @Test
+    fun `resync reloads where the old player stopped`() =
+        runTest {
+            val c = controller()
+            c.resync() // nothing loaded yet
+            c.start()
+            advanceUntilIdle()
+            c.onProgress(200_000, 0, playing = false)
+            c.resync()
+            assertEquals(2, active(c).session.generation)
+            assertEquals(200_000, active(c).session.startPositionMs)
+            c.close()
+            c.resync()
+            assertEquals(2, active(c).session.generation)
+        }
+
+    @Test
+    fun `an online search finishing while failed survives the retry`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            api.online = {
+                gate.await()
+                listOf(OnlineSubtitle("77", "en", "Rel", 1, false, false, "srt"))
+            }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            c.searchOnline()
+            runCurrent()
+            c.onError(PlaybackFailure.OTHER)
+            gate.complete(Unit)
+            advanceUntilIdle()
+            c.retry()
+            assertEquals(OnlineSearch.DONE, active(c).tracks.online)
+            assertTrue(active(c).tracks.subtitles.any { it.id == "o:77" })
+        }
+
+    @Test
+    fun `the torrent is re-activated before probing and its failure is not fatal`() =
+        runTest {
+            api.activate = { throw IOException("down") }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            active(c)
+            assertEquals("activate", api.calls.first { it == "activate" || it.startsWith("probe") })
         }
 
     @Test

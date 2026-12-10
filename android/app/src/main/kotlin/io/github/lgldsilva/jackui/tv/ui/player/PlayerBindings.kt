@@ -49,9 +49,12 @@ fun PlayerBindings(
     val state by controller.state.collectAsStateWithLifecycle()
     val active = state as? PlayerState.Active
     val ended by rememberUpdatedState(onEnded)
-    LaunchedEffect(active?.session?.generation) { active?.session?.let(player::load) }
+    LaunchedEffect(active?.session?.generation) { active?.let { player.load(it.session, it.tracks.nativeTextOrdinal) } }
     LaunchedEffect(active?.tracks?.nativeAudioOrdinal, active?.session?.generation) {
         player.selectAudioOrdinal(active?.tracks?.nativeAudioOrdinal)
+    }
+    LaunchedEffect(active?.tracks?.nativeTextOrdinal, active?.session?.generation) {
+        active?.let { player.applyText(it.session, it.tracks.nativeTextOrdinal) }
     }
     DisposableEffect(player, controller) {
         val listener =
@@ -76,7 +79,7 @@ fun PlayerBindings(
                     controller.onTracksAvailable(tracks.audioGroupCount())
                     val current = controller.state.value as? PlayerState.Active ?: return
                     player.selectAudioOrdinal(current.tracks.nativeAudioOrdinal)
-                    player.selectSideLoadedText(current.session.subtitle?.id)
+                    player.applyText(current.session, current.tracks.nativeTextOrdinal)
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
@@ -170,25 +173,30 @@ class PlayerKeyHandler(
     private val scrubber: Scrubber,
     private val onExit: () -> Unit,
 ) {
+    private val consumed = mutableSetOf<Int>()
+
     fun handle(
         event: KeyEvent,
         interactive: Boolean,
     ): Boolean {
-        if (!interactive || view.panel != null) return false
         val code = event.key.nativeKeyCode
         if (event.type == KeyEventType.KeyUp) return release(code)
+        if (!interactive || view.panel != null) return false
         if (event.type != KeyEventType.KeyDown) return false
-        val hudWasVisible = view.hudVisible
-        val command = RemoteKeys.command(code, hudWasVisible)
+        // A held arrow keeps scrubbing (and accelerating) even though the first step showed the HUD.
+        val scrubbing = scrubber.targetMs != null && RemoteKeys.isScrubKey(code)
+        val command = RemoteKeys.command(code, hudVisible = view.hudVisible && !scrubbing)
         view.poke()
         if (command == null) return false
+        consumed += code
         run(command, event.nativeKeyEvent.repeatCount)
         return true
     }
 
+    /** The KeyUp of a key we handled is ours too: it must not click the button focus moved to meanwhile. */
     private fun release(code: Int): Boolean {
-        if (!RemoteKeys.isScrubKey(code)) return false
-        val target = scrubber.release() ?: return false
+        if (!consumed.remove(code)) return false
+        val target = scrubber.release() ?: return true
         view.scrubTargetMs = null
         player.seekTo(target)
         return true

@@ -46,6 +46,15 @@ object PlaybackPlanner {
         return PlaybackDecision(PlayMode.DIRECT, null)
     }
 
+    /**
+     * Whether this TV decodes an audio track's codec. The server's decision only
+     * covers the file's default track; switching to another one must check too.
+     */
+    fun audioPlayable(
+        codec: String,
+        caps: DeviceCapabilities,
+    ): Boolean = codec.isEmpty() || codec in SAFE_AUDIO || codec in caps.audioCodecs
+
     /** First blocking dimension, like the server; null = direct play. */
     fun localReason(
         probe: StreamProbe,
