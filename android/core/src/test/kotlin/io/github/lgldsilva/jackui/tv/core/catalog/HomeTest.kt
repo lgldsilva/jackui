@@ -106,7 +106,7 @@ class HomeControllerTest {
             advanceUntilIdle()
             val before = home.state.value.favorites
             api.favorites = { throw ApiException.Http(500, null, null) }
-            api.trending = { throw ApiException.Http(500, null, null) }
+            api.trending = { throw ApiException.Http(503, null, null) }
             home.refresh()
             advanceUntilIdle()
             assertSame(before, home.state.value.favorites)

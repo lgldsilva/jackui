@@ -1,7 +1,6 @@
 package io.github.lgldsilva.jackui.tv.core.catalog
 
 import io.github.lgldsilva.jackui.tv.core.api.AuthProvider
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -23,12 +22,11 @@ class OwnApiBearerInterceptor(
         val current =
             try {
                 runBlocking { auth.apiAuth() }
-            } catch (e: CancellationException) {
-                throw e
             } catch (
                 @Suppress("TooGenericExceptionCaught") e: Exception,
             ) {
-                // Renewal or keystore failure: load without the header (401 → placeholder); a
+                // Renewal or keystore failure (anything, even a CancellationException — this is an
+                // OkHttp thread, not a coroutine): load without the header (401 → placeholder); a
                 // non-IOException escaping an interceptor would crash OkHttp's dispatcher thread.
                 null
             }

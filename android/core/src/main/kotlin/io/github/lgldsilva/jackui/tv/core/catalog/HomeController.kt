@@ -88,11 +88,11 @@ class HomeController(
             }
     }
 
-    /** A failed background refresh does not replace content already on screen. */
+    /** A failed (or 503-disabled, e.g. a proxy hiccup) background refresh does not replace content already on screen. */
     private fun <T> keep(
         old: RowState<T>,
         new: RowState<T>,
-    ): RowState<T> = if (new is RowState.Failed && old is RowState.Loaded) old else new
+    ): RowState<T> = if (new !is RowState.Loaded && old is RowState.Loaded) old else new
 
     @Suppress("TooGenericExceptionCaught") // local storage (session) failures must land on the rail, not crash
     private suspend fun <T> fetch(
