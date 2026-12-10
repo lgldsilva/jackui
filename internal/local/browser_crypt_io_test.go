@@ -187,3 +187,23 @@ func TestDiskPathForWritePlainDirAndErrors(t *testing.T) {
 		t.Fatal("dir under file accepted")
 	}
 }
+
+// Regression (e2e encrypted matrix): a file created by WriteFileFor must show
+// in the next listing of its folder, not wait for the list cache to expire.
+func TestWriteFileForInvalidatesListing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := NewBrowser([]config.ExternalMount{{Name: "Plain", Path: dir}})
+	if got, err := b.List("Plain", "sub"); err != nil || len(got) != 0 {
+		t.Fatalf("initial list = %v, %v", got, err)
+	}
+	if err := b.WriteFileFor("Plain", "sub/new.md", "", []byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.List("Plain", "sub")
+	if err != nil || len(got) != 1 || got[0].Name != "new.md" {
+		t.Fatalf("list after write = %+v, %v", got, err)
+	}
+}

@@ -143,6 +143,15 @@ func (b *Browser) WriteFileFor(mount, rel, username string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	if err := b.writeFileAt(mount, abs, data); err != nil {
+		return err
+	}
+	// A new file must show in the folder's next listing.
+	b.InvalidatePath(filepath.Dir(abs))
+	return nil
+}
+
+func (b *Browser) writeFileAt(mount, abs string, data []byte) error {
 	if b.MountEncrypted(mount) {
 		c := b.cryptoImpl()
 		if c == nil {
