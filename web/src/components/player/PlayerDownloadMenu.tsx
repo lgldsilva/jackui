@@ -37,6 +37,7 @@ export function PlayerDownloadMenu(p: PlayerDownloadMenuProps) {
         activeClass={p.serverDownloadSuccess && !pop.open ? 'text-emerald-500 bg-emerald-500/15' : undefined}
         onClick={pop.toggle}
         aria-expanded={pop.open}
+        aria-haspopup="true"
       />
       {pop.open && (
         // A plain group of buttons, not role="menu": no arrow-key roving to

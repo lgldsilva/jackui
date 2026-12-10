@@ -35,6 +35,7 @@ import { TransfersProvider } from './lib/transfers'
 import TransfersDock from './components/TransfersDock'
 import { DegradedBanner } from './components/DegradedBanner'
 import SkipLink from './components/SkipLink'
+import TvNavigation from './components/TvNavigation'
 import { PLAY_HINT_PARAMS } from './lib/cardNav'
 
 function ProtectedRoute({ children }: { readonly children: React.ReactNode }) {
@@ -153,6 +154,7 @@ function App() {
           <PlayerProvider>
             <div className="min-h-screen bg-surface">
               <RouteRestorer />
+              <TvNavigation />
               <DegradedBanner />
               {/* Global crash net: a render error in any page would otherwise blank
                   the whole app (white screen). Show a recoverable message; reset

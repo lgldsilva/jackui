@@ -346,6 +346,16 @@
       "autoFetchHelp": "Procura uma legenda no OpenSubtitles quando a reprodução inicia — sem cliques",
       "burnDefault": "Gravar legenda ao transcodificar",
       "burnDefaultHelp": "Grava a legenda ativa na imagem quando a sessão transcodifica (consome mais CPU)"
+    },
+    "tvMode": {
+      "title": "Modo TV",
+      "description": "Navegue com o controle remoto da TV, as setas do teclado ou um gamepad: as setas movem entre os controles, OK/Enter abre, Voltar/Backspace fecha a janela aberta ou volta.",
+      "label": "Navegação por controle remoto",
+      "auto": "Automático (navegador de TV ou gamepad)",
+      "on": "Sempre ativo",
+      "off": "Desativado",
+      "statusOn": "O modo TV está ativo neste dispositivo.",
+      "statusOff": "O modo TV está inativo neste dispositivo."
     }
   },
   "account": {

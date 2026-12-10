@@ -43,7 +43,7 @@ export default function CleanEmptyButton({ atRoot, onClean }: Props) {
 
   return (
     <div ref={ref} className="relative flex-shrink-0">
-      <button onClick={() => setOpen(o => !o)} title={t('local.clean.menuTitle')} className={btnClass}>
+      <button onClick={() => setOpen(o => !o)} title={t('local.clean.menuTitle')} className={btnClass} aria-expanded={open} aria-haspopup="true">
         <FolderX className="w-4 h-4" />
         <span className="hidden sm:inline">{t('local.clean.button')}</span>
         <ChevronDown className="w-3.5 h-3.5 text-text-muted" />

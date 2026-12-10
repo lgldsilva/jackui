@@ -189,3 +189,16 @@ video::-webkit-media-text-track-display {
   from { opacity: 0; transform: translateY(56px) scale(0.96); }
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+/* TV mode (#202): read from a couch, ~3 m away — a much louder focus ring, also
+   on programmatic (gamepad) focus, which :focus-visible may not flag. Wins over
+   Tailwind's `focus:outline-none` by specificity (html.tv-mode adds a class).
+   Containers focused programmatically (dialog / player shell, tabindex=-1)
+   keep their normal look. */
+html.tv-mode *:not([tabindex="-1"]):focus,
+html.tv-mode *:not([tabindex="-1"]):focus-visible {
+  outline: 4px solid var(--focus-ring);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--focus-ring) 30%, transparent);
+  scroll-margin: 4rem;
+}

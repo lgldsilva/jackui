@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2, Wifi, CheckCircle, XCircle } from 'lucide-react'
 import { AppConfig, getStatus } from '../../api/client'
+import TvModeSection from './TvModeSection'
 
 function EnvBadge({ envVar }: { readonly envVar: string }) {
   const { t } = useTranslation()
@@ -84,6 +85,8 @@ export default function GeneralTab({ config, setConfig, isAdmin, testing, testRe
           </select>
         </div>
       </section>
+
+      <TvModeSection />
 
       {isAdmin && config && (
         <>
