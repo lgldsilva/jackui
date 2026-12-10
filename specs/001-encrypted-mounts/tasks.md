@@ -93,7 +93,7 @@ the plan, not optional.
 ## Phase 7: US5 — Recovery without the application (P5)
 
 - [x] T046 [US5] `cmd/atrestctl` with `decrypt` and `verify` in `cmd/atrestctl/main.go` (+ tests, no database, no server); `export-keys` moved to T047 with the admin export endpoint
-- [ ] T047 [US5] Recovery runbook and key-export procedure in `docs/ENCRYPTED_MOUNTS.md`; enable-time warning in the admin UI
+- [x] T047 [US5] Recovery runbook and key-export procedure in `docs/ENCRYPTED_MOUNTS.md`; enable-time warning in the admin UI. Done: "Recovery runbook" (what recovers what, export procedure, verify-then-decrypt restore, database-loss case). Key export is OFFLINE, not an HTTP endpoint (no key material over the API): `atrestctl export-key --mount NAME` unseals `atrest_scopes.key_sealed` (from `--sealed`, `ATREST_SEALED_SCOPE_KEY` or stdin, whitespace-tolerant because `psql encode(…,'base64')` wraps at 76 chars) with `JACKUI_ATREST_MASTER_KEY` read only from the environment, and prints the scope key for escrow; refusals print nothing and never echo key material. Tests: export → decrypt round trip, every source, refusals; the documented `psql | atrestctl export-key` pipeline was run against PostgreSQL 16. The admin encryption switch shows a "back up JACKUI_ATREST_MASTER_KEY" note while a new ON is unsaved.
 - [x] T048 [US5] Offline recovery test: `cmd/atrestctl` tests rebuild the tree byte-identically (containers, unicode names and a legacy plaintext file) with no server, and fail without partial output on a wrong key
 
 **Checkpoint**: an operator can restore the library with the application stopped.

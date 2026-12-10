@@ -11,6 +11,7 @@ ui/dist/*
 
 # Binary
 jackui
+/atrestctl
 
 # Config e segredos — nunca versionar
 config.yaml

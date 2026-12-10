@@ -5,7 +5,9 @@
 // tool rewrites the protected tree as plaintext under --out, byte for byte.
 //
 // The key is read from --scope-key (base64 of 32 bytes) or ATREST_SCOPE_KEY.
-// It is never printed, logged, or included in errors.
+// It is never logged or included in errors. export-key derives it from the
+// sealed value in the database and the master key (docs/ENCRYPTED_MOUNTS.md,
+// "Recovery runbook") and prints it on purpose, for escrow.
 package main
 
 import (
@@ -32,9 +34,12 @@ func main() {
 // run is the testable entry point.
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: atrestctl decrypt|verify --scope-key <base64> --in <dir> [--out <dir>]")
+		return errors.New("usage: atrestctl decrypt|verify --scope-key <base64> --in <dir> [--out <dir>] | export-key --mount <name> [--sealed <base64>]")
 	}
 	cmd := args[0]
+	if cmd == "export-key" {
+		return exportKey(args[1:], os.Stdin, stdout, stderr)
+	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	in := fs.String("in", "", "encrypted mount root")
@@ -70,7 +75,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return err
 	default:
-		return fmt.Errorf("unknown command %q (want decrypt or verify)", cmd)
+		return fmt.Errorf("unknown command %q (want decrypt, verify or export-key)", cmd)
 	}
 }
 

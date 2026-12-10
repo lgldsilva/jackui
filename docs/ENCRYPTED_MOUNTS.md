@@ -19,9 +19,10 @@ transform (seal, decrypt, or a namespace rename inside one mount), every copied
 file is verified by SHA-256 before its source is removed, and nothing crosses
 an encryption boundary by a raw rename. Duplicate detection compares decrypted
 content; a download is never linked across encryption settings. The admin UI
-toggles encryption per mount (Settings → mounts). The local cache still skips
-encrypted mounts; sharing remains tracked in
-`specs/001-encrypted-mounts/tasks.md`.
+toggles encryption per mount (Settings → mounts) and runs the migration of a
+pre-existing library (Settings → "Encrypt existing files"). Sharing, scope-key
+rotation and the audit trail are implemented (below). The local cache still
+skips encrypted mounts.
 
 ## Turning it on
 
@@ -51,6 +52,10 @@ encrypted mounts; sharing remains tracked in
    (`encrypt_disable_blocked`) until the files are migrated back.
 4. Files already on the mount stay plaintext and readable until the migration
    job runs; only new writes are encrypted.
+5. **Before saving, escrow the key material** (the admin switch says so):
+   the master key now, and each mount's scope key right after its first
+   encrypted write — see [Recovery runbook](#recovery-runbook). Without them
+   the files cannot be recovered by anyone.
 
 ## Migrating an existing library
 
@@ -65,37 +70,110 @@ GET  /api/enc/migration?mount=Media                    # progress
 POST /api/enc/migration/pause      {"mount":"Media"}   # stop; run Start again to resume
 ```
 
-The job is single-mount, one at a time, and only the primary runs it. Job state
-lives in the process: a restart leaves the sources in place and the next Start
-finishes them (per-file staging is crash-safe). Back up the master key **and**
-the mount before migrating; the plaintext source is removed only after the
-decrypted container matches it byte for byte.
+The admin UI drives the same routes (Settings → Downloads → "Encrypt existing
+files"): one row per encrypted mount with its state, byte progress, current
+file and last error, a start / pause / resume button, and an on-demand count
+of the plaintext files left (`GET /api/enc/migration?mount=Media&legacy=1` →
+`legacyFiles`, `legacyBytes`; it walks the mount, so it is not polled).
+
+The job is a database row (`atrest_jobs`, kind `migration`) and runs under that
+row's lease, the `internal/nodelease` pattern: one runner across instances,
+expiry judged by the database clock, every progress write fenced on ownership.
+The holder renews every 20 s and stops on its own at its local deadline (one
+minute after the start of its last good renewal, before the database-side
+expiry) or when a renewal is refused. Pause is a write to the row, so any
+instance can pause a migration another instance runs. Every instance sweeps
+the running jobs every 15 s (at boot included): when the holder crashed, the
+job resumes elsewhere — or on the restarted process — once its lease expires;
+a clean shutdown releases the lease, so a restart resumes at once. A
+migration and a rotation never own the same mount at once (409 either way).
+Back up the master key **and** the mount before migrating; the plaintext
+source is removed only after the decrypted container matches it byte for
+byte.
 
 ## Crash safety
 
 Every write is staged and only published (renamed and indexed) after it was
-verified, so a crash leaves at most an unpublished staging file. The server
+verified, so a crash leaves at most an unpublished staging file. The migration
+is crash-tested at every durable step (`internal/encmigrate/crash_test.go`:
+each chunk, staged write, verification, marker/index write and rename,
+directory adoption — 180 points on the test library): a process killed at any
+of them leaves every file readable, as plaintext or as a verified container,
+and the next run finishes with no corrupt, lost or leftover file. The server
 removes those at boot, before any writer starts. A container that no longer
 matches its download (wrong key, damaged header, different size) is replaced
 when the download is still incomplete; a completed file is never replaced.
 Removing an unfinished download also removes the containers it had written.
 
-## Recovering without the server
+## Recovery runbook
 
-The standalone tool in `cmd/atrestctl` rebuilds a plaintext tree from an
-encrypted mount with no JackUI and no database:
+What you need to read an encrypted mount without JackUI is the mount's
+**scope key** (32 bytes). It lives in the database (`atrest_scopes.key_sealed`),
+sealed by the master key and bound to the mount name. Two independent
+recoveries exist; keep both possible.
+
+| You still have | Recovery |
+|---|---|
+| the master key **and** the database (or a dump of `atrest_scopes`) | derive the scope key with `atrestctl export-key`, then decrypt |
+| an escrowed scope key (database lost) | decrypt directly |
+| neither | none — the content is unrecoverable by design |
+
+### Key export procedure (do it before you need it)
+
+Run it after enabling encryption on a mount, and again after every completed
+key rotation (a rotation replaces the scope key; an older export no longer
+opens files rewritten under the new key). Do it on a trusted host, never in a
+shared terminal session, and store the result with the master key — a
+password manager or an offline medium, never the repository, never next to a
+backup of the volume.
 
 ```sh
-atrestctl verify  --in /mnt/storage/media --scope-key "$ATREST_SCOPE_KEY"
-atrestctl decrypt --in /mnt/storage/media --out /recovery --scope-key "$ATREST_SCOPE_KEY"
+# 1. Read the sealed scope key (base64) of the mount. Safe to handle: useless
+#    without the master key.
+psql "$JACKUI_DATABASE_URL" -Atc \
+  "SELECT encode(key_sealed, 'base64') FROM atrest_scopes WHERE mount_name = 'Media'" \
+  > sealed-Media.b64
+
+# 2. Unseal it with the master key (read from the environment only) and keep
+#    the output in escrow. umask so the file is never world-readable.
+umask 077
+export JACKUI_ATREST_MASTER_KEY=…   # from the secret store, not shell history
+atrestctl export-key --mount Media < sealed-Media.b64 > scope-Media.key
+unset JACKUI_ATREST_MASTER_KEY
+
+# 3. Prove the export opens the mount (reads and discards, writes nothing).
+ATREST_SCOPE_KEY="$(cat scope-Media.key)" atrestctl verify --in /mnt/storage/media
 ```
 
-`--scope-key` is base64 of the mount's 32-byte scope key; prefer the
-`ATREST_SCOPE_KEY` environment variable so the key never lands in shell history. Decryption writes byte-identical files with their original
-names; legacy plaintext files are copied as-is; `verify` reads and discards, so
-a wrong key fails before any output exists. Exporting the scope key from the
-running app is an admin action tracked in T047 — store it with the master key,
-never in the repository.
+`--mount` must be the mount name exactly as configured: it is part of the
+sealed value, so another name fails with "cannot unseal". A wrong master key
+fails the same way; neither prints anything on stdout. During an unfinished
+rotation (`GET /api/enc/jobs/:id` not `completed`) the tree holds both keys:
+finish or resume the rotation before exporting.
+
+### Restoring
+
+1. Stop JackUI (or at least stop writing to the mount) and make sure the
+   output disk has room for the plaintext.
+2. Verify first: `ATREST_SCOPE_KEY=… atrestctl verify --in /mnt/storage/media`.
+   A wrong key or a damaged container fails here, before any output exists.
+3. Decrypt into a directory outside the mount:
+
+   ```sh
+   ATREST_SCOPE_KEY="$(cat scope-Media.key)" \
+     atrestctl decrypt --in /mnt/storage/media --out /recovery/Media
+   ```
+
+   Files come back byte-identical with their original names; plaintext files
+   the migration had not reached yet are copied as-is.
+4. If only the database was lost and the master key survives, JackUI cannot
+   re-create the same scope key: either restore `atrest_scopes` from a dump,
+   or recover with the escrowed scope key and re-import the plaintext into a
+   fresh encrypted mount.
+
+`atrestctl` needs no server and no database (`go build ./cmd/atrestctl`). Keys
+come from the environment (`ATREST_SCOPE_KEY`, `JACKUI_ATREST_MASTER_KEY`) so
+they stay out of shell history; `--scope-key`/`--sealed` exist for scripts.
 
 ## Failure semantics
 
