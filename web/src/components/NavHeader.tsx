@@ -75,13 +75,14 @@ function NavLinks({
   const { t } = useTranslation()
   const isActive = (to: string) => isRouteActive(to, pathname)
   return (
-    <nav aria-label={t('nav.primary_navigation')} className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5">
+    <nav aria-label={t('nav.primary_navigation')} data-tv-sections="" className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5">
       {PRIMARY_LINKS.map(({ to, icon: Icon, labelKey, hover }) => (
         <Link
           key={to}
           to={to}
           title={t(labelKey)}
           onClick={onNavigate}
+          data-tv-section=""
           aria-current={isActive(to) ? 'page' : undefined}
           className={`flex items-center gap-3 rounded-lg px-3 py-2.5 min-h-[44px] text-sm transition-colors
             ${isActive(to)
