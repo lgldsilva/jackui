@@ -202,6 +202,12 @@ func writePlainExclusive(abs string, src SealSource) error {
 		_ = tmp.Close()
 		return err
 	}
+	// On the open descriptor (not by path): media file, 0644 so the media
+	// server can read it.
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		return err
@@ -209,8 +215,6 @@ func writePlainExclusive(abs string, src SealSource) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	// #nosec G302 -- media file; 0644 intentional for readability
-	_ = os.Chmod(tmpName, 0o644)
 	return os.Rename(tmpName, abs)
 }
 

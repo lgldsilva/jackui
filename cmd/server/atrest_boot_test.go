@@ -168,7 +168,7 @@ func TestEncryptedStorageReplacesStaleContainerOnlyForIncompleteRows(t *testing.
 		}
 		_, werr := tw.Piece(info.Piece(0)).WriteAt(make([]byte, 16), 0)
 		_ = tw.Close()
-		if want := (metainfo.Hash{9}).HexString() + " " + plainPath; asked != want {
+		if asked != (metainfo.Hash{9}).HexString()+" "+plainPath {
 			t.Fatalf("policy asked about %q, want %q", asked, plainPath)
 		}
 		if held != (werr != nil) {

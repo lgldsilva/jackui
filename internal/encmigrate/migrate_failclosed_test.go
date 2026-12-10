@@ -13,7 +13,7 @@ import (
 )
 
 // buildContainer writes data as a valid container at path under key.
-func buildContainer(t *testing.T, path string, data []byte, key []byte) {
+func buildContainer(t *testing.T, path string, data, key []byte) {
 	t.Helper()
 	out, err := os.Create(path)
 	if err != nil {

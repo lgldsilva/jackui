@@ -84,7 +84,7 @@ func TestLocalPlayBatchEncryptedHiddenCurtain(t *testing.T) {
 	if resp.Items[1].Error != "" || resp.Items[1].URL == "" {
 		t.Fatalf("visible item = %+v", resp.Items[1])
 	}
-	if got := fsys.openCount(); got == 0 {
+	if fsys.openCount() == 0 {
 		t.Fatal("visible item never read the decrypted view")
 	}
 }

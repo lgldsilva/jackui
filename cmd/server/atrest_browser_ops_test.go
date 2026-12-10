@@ -116,7 +116,7 @@ func TestEncryptedTransfersEndToEnd(t *testing.T) {
 	if _, err := os.Stat(src); !os.IsNotExist(err) {
 		t.Fatal("plaintext source kept")
 	}
-	if got := f.read(t, filepath.Join(inMedia, "S01", "e1.mkv")); got != big {
+	if f.read(t, filepath.Join(inMedia, "S01", "e1.mkv")) != big {
 		t.Fatal("sealed content differs")
 	}
 	assertSealedVolume(t, f.media, "Library", "Show", "S01", "e1.mkv", "notes.txt", "empty.srt")

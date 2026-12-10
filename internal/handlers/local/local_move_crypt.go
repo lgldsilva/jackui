@@ -59,7 +59,7 @@ func TransferPathJob(ctx context.Context, b *lb.Browser, src, dst string, job *t
 			return err
 		}
 	}
-	return cryptMover{ctx: ctx, b: b, job: job, made: &createdEntries{}}.move(src, dst)
+	return cryptMover{b: b, job: job, made: &createdEntries{}}.move(ctx, src, dst)
 }
 
 // CountTreeFor is CountTree through the layer that owns path, so an encrypted
@@ -91,7 +91,6 @@ func CountTreeFor(b *lb.Browser, path string) (files int, total int64) {
 // cryptMover copies across an encryption boundary and removes the source only
 // after every file was verified at the destination.
 type cryptMover struct {
-	ctx  context.Context
 	b    *lb.Browser
 	job  *transfer.Job
 	made *createdEntries
@@ -117,15 +116,15 @@ func (c *createdEntries) undo(b *lb.Browser) {
 	}
 }
 
-func (m cryptMover) move(src, dst string) error {
+func (m cryptMover) move(ctx context.Context, src, dst string) error {
 	info, err := m.b.StatPath(src)
 	if err != nil {
 		return err
 	}
 	if info.IsDir {
-		err = m.copyTree(src, dst)
+		err = m.copyTree(ctx, src, dst)
 	} else {
-		err = m.copyFile(src, dst)
+		err = m.copyFile(ctx, src, dst)
 	}
 	if err != nil {
 		// Drop what this move wrote so a retry is not refused as a collision;
@@ -137,7 +136,7 @@ func (m cryptMover) move(src, dst string) error {
 	return m.b.RemovePath(src)
 }
 
-func (m cryptMover) copyTree(src, dst string) error {
+func (m cryptMover) copyTree(ctx context.Context, src, dst string) error {
 	if err := refuseSymlinkSource(m.b, src); err != nil {
 		return err
 	}
@@ -153,14 +152,14 @@ func (m cryptMover) copyTree(src, dst string) error {
 		return err
 	}
 	for _, e := range entries {
-		if err := m.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		s, d := filepath.Join(src, e.Name), filepath.Join(dst, e.Name)
 		if e.IsDir {
-			err = m.copyTree(s, d)
+			err = m.copyTree(ctx, s, d)
 		} else {
-			err = m.copyFile(s, d)
+			err = m.copyFile(ctx, s, d)
 		}
 		if err != nil {
 			return err
@@ -171,7 +170,7 @@ func (m cryptMover) copyTree(src, dst string) error {
 
 // copyFile streams src's plaintext into a new dst and re-reads dst through
 // its own view to prove the bytes match before the source may go.
-func (m cryptMover) copyFile(src, dst string) error {
+func (m cryptMover) copyFile(ctx context.Context, src, dst string) error {
 	if err := refuseSymlinkSource(m.b, src); err != nil {
 		return err
 	}
@@ -181,7 +180,7 @@ func (m cryptMover) copyFile(src, dst string) error {
 	}
 	defer func() { _ = in.Close() }()
 	h := sha256.New()
-	err = m.b.CreateFromReader(m.ctx, dst, lb.SealSource{R: io.TeeReader(in, h), Size: size, OnBytes: m.job.AddBytesFunc()})
+	err = m.b.CreateFromReader(ctx, dst, lb.SealSource{R: io.TeeReader(in, h), Size: size, OnBytes: m.job.AddBytesFunc()})
 	if errors.Is(err, fs.ErrExist) {
 		// Both writers refuse before reading a byte, so in is still at 0.
 		return m.resumeExisting(in, dst, size)

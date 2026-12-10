@@ -114,11 +114,11 @@ func TestStartLocalHLSSessionPlainOpenFailure(t *testing.T) {
 
 func TestMountSourceWrapsOnlyWithRegistry(t *testing.T) {
 	rc := encReader{nil}
-	if got := mountSource(nil, "k", rc, 0); got != io.ReadSeekCloser(rc) {
+	if mountSource(nil, "k", rc, 0) != io.ReadSeekCloser(rc) {
 		t.Fatal("nil registry must return the raw handle")
 	}
 	reg := localstream.NewRegistry(1)
-	if got := mountSource(reg, "k", rc, 4); got == io.ReadSeekCloser(rc) {
+	if mountSource(reg, "k", rc, 4) == io.ReadSeekCloser(rc) {
 		t.Fatal("registry must wrap the handle in a metered session")
 	}
 }
