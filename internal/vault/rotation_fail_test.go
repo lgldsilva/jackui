@@ -115,3 +115,39 @@ func TestGrantRefusesAScopeOfAnotherMount(t *testing.T) {
 		t.Fatalf("unknown mount: err = %v", err)
 	}
 }
+
+func TestCompleteRotationRefusesACorruptRecipientKey(t *testing.T) {
+	store, scope := shareFixture(t)
+	ctx := context.Background()
+	if _, err := store.GrantShare(ctx, newShare(scope, 2, item(1), false)); err != nil {
+		t.Fatal(err)
+	}
+	job := beganRotation(t, store)
+	if _, err := store.db.ExecContext(ctx, `UPDATE atrest_users SET public_key = '\x0102' WHERE user_id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteRotation(ctx, job.ID, "a"); err == nil {
+		t.Fatal("completion rewrapped for a corrupt public key")
+	}
+	if _, _, err := store.RotationKeys(ctx, "Media"); err != nil {
+		t.Fatalf("a refused completion lost the next key: %v", err)
+	}
+}
+
+func TestRotationKeysRefusesACorruptNextKey(t *testing.T) {
+	store, _ := shareFixture(t)
+	ctx := context.Background()
+	beganRotation(t, store)
+	if _, err := store.db.ExecContext(ctx, `UPDATE atrest_scopes SET key_sealed_next = '\x00' WHERE mount_name = 'Media'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RotationKeys(ctx, "Media"); err == nil {
+		t.Fatal("a corrupt next key opened")
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE atrest_scopes SET key_sealed = '\x00' WHERE mount_name = 'Media'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RotationKeys(ctx, "Media"); err == nil {
+		t.Fatal("a corrupt current key opened")
+	}
+}
