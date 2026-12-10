@@ -112,7 +112,7 @@ Each node (primary or edge) can publish a torrent file straight to a Drive desti
 - Private torrents are refused where `JACKUI_PUBLICATION_REFUSE_PRIVATE` is on (default on the edge); such a node resolves metainfo with no tracker at all.
 - Cancel (`DELETE /api/publication/intents/:id`) fences the running worker through the revision; asking again restages an intent that failed before any remote object was recorded.
 
-Known limits (follow-up issues) — all closed under #350/#356: a retry resumes from the latest SHA-256 checkpoint at or before Drive's acknowledged offset (migration 0035); the fixed swarm port is the base of a port range; a pack publishes as a Drive folder; a file a cancel left behind is trashed by the cancel-orphan sweep.
+Known limits (follow-up issues) — all closed under #350/#356: a retry resumes from the latest SHA-256 checkpoint at or before Drive's acknowledged offset (migration 0030); the fixed swarm port is the base of a port range; a pack publishes as a Drive folder; a file a cancel left behind is trashed by the cancel-orphan sweep.
 
 ## 10. Seeding from Drive (primary only)
 

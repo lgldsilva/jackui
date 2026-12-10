@@ -33,6 +33,9 @@ type orphanDrive struct {
 	files       map[string]*orphanFile
 	patches     []string
 	patchStatus int
+	// patchStarted/patchRelease, when set, hold the trash PATCH open.
+	patchStarted chan struct{}
+	patchRelease chan struct{}
 }
 
 type orphanFile struct {
@@ -61,6 +64,14 @@ func (d *orphanDrive) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, `{"id":"`+id+`","size":"7","parents":["`+f.parent+`"],"trashed":`+trashed+`}`)
 	case http.MethodPatch:
+		if d.patchRelease != nil {
+			started, release := d.patchStarted, d.patchRelease
+			d.patchStarted, d.patchRelease = nil, nil
+			d.mu.Unlock()
+			close(started)
+			<-release
+			d.mu.Lock()
+		}
 		body, _ := io.ReadAll(r.Body)
 		d.patches = append(d.patches, id+" "+string(body))
 		if d.patchStatus != 0 {
@@ -283,25 +294,25 @@ func TestSweepDatabaseFailures(t *testing.T) {
 	boom := errors.New("connection dropped")
 	ctx := context.Background()
 	p := &Provider{Token: "t", State: &memoryState{}, EnableWrites: true}
-	listing := dbtest.NewFailRowsDBQueries(t, dbtest.QueryResult{Match: "ORDER BY i.updated_at", Err: boom})
+	listing := dbtest.NewFailRowsDBQueries(t, dbtest.QueryResult{Match: "ORDER BY random()", Err: boom})
 	if _, err := (&OrphanSweeper{DB: listing.DB, Provider: p}).Sweep(ctx); !errors.Is(err, boom) {
 		t.Fatalf("listing failure: %v", err)
 	}
 	lock := dbtest.NewFailRowsDBQueries(t,
-		dbtest.QueryResult{Match: "ORDER BY i.updated_at", Rows: [][]any{{"intent-1"}}},
+		dbtest.QueryResult{Match: "ORDER BY random()", Rows: [][]any{{"intent-1"}}},
 		dbtest.QueryResult{Match: "SKIP LOCKED", Err: boom})
 	if res, err := (&OrphanSweeper{DB: lock.DB, Provider: p}).Sweep(ctx); err != nil || res != (SweepResult{Failed: 1}) {
 		t.Fatalf("lock failure: %+v, %v", res, err)
 	}
 	journal := dbtest.NewFailRowsDBQueries(t,
-		dbtest.QueryResult{Match: "ORDER BY i.updated_at", Rows: [][]any{{"intent-1"}}},
+		dbtest.QueryResult{Match: "ORDER BY random()", Rows: [][]any{{"intent-1"}}},
 		dbtest.QueryResult{Match: "SKIP LOCKED", Rows: [][]any{{orphanAccount, "dest"}}},
 		dbtest.QueryResult{Match: "drive_file_id", Err: boom})
 	if res, err := (&OrphanSweeper{DB: journal.DB, Provider: p}).Sweep(ctx); err != nil || res != (SweepResult{Failed: 1}) {
 		t.Fatalf("journal failure: %+v, %v", res, err)
 	}
 	vanished := dbtest.NewFailRowsDBQueries(t,
-		dbtest.QueryResult{Match: "ORDER BY i.updated_at", Rows: [][]any{{"intent-1"}}},
+		dbtest.QueryResult{Match: "ORDER BY random()", Rows: [][]any{{"intent-1"}}},
 		dbtest.QueryResult{Match: "SKIP LOCKED", Rows: [][]any{{orphanAccount, "dest"}}},
 		dbtest.QueryResult{Match: "drive_file_id"})
 	if res, err := (&OrphanSweeper{DB: vanished.DB, Provider: p}).Sweep(ctx); err != nil || res != (SweepResult{}) {
@@ -309,10 +320,104 @@ func TestSweepDatabaseFailures(t *testing.T) {
 	}
 	// Drive unreachable (no trusted origin configured): the intent waits.
 	unreachable := dbtest.NewFailRowsDBQueries(t,
-		dbtest.QueryResult{Match: "ORDER BY i.updated_at", Rows: [][]any{{"intent-1"}}},
+		dbtest.QueryResult{Match: "ORDER BY random()", Rows: [][]any{{"intent-1"}}},
 		dbtest.QueryResult{Match: "SKIP LOCKED", Rows: [][]any{{orphanAccount, "dest"}}},
 		dbtest.QueryResult{Match: "drive_file_id", Rows: [][]any{{"file-1", orphanFolder}}})
 	if res, err := (&OrphanSweeper{DB: unreachable.DB, Provider: &Provider{BaseURL: "http://example.invalid", Token: "t", State: &memoryState{}, EnableWrites: true}}).Sweep(ctx); err != nil || res != (SweepResult{Failed: 1}) || unreachable.Execs() != 0 {
 		t.Fatalf("unreachable Drive: %+v, %v, execs=%d", res, err, unreachable.Execs())
+	}
+}
+
+// TestSweepIsNotStarvedByIntentsThatKeepFailing: more permanently failing
+// intents than one batch holds never keep a sweepable one from its turn.
+func TestSweepIsNotStarvedByIntentsThatKeepFailing(t *testing.T) {
+	e := newOrphanEnv(t)
+	ctx := context.Background()
+	e.sweeper.Batch = 2
+	for _, id := range []string{"stuck-1", "stuck-2", "stuck-3"} {
+		e.publishing(t, id, "file-"+id)
+		e.drive.files["file-"+id] = &orphanFile{parent: orphanFolder}
+		if _, err := e.journal.Cancel(ctx, orphanOwner, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.publishing(t, "sweepable", "file-ok")
+	e.drive.files["file-ok"] = &orphanFile{parent: orphanFolder}
+	if _, err := e.journal.Cancel(ctx, orphanOwner, "sweepable"); err != nil {
+		t.Fatal(err)
+	}
+	// The stuck ones were cancelled first (oldest), and Drive refuses them.
+	failing := &failingTrash{inner: e.drive, fail: map[string]bool{"file-stuck-1": true, "file-stuck-2": true, "file-stuck-3": true}}
+	srv := httptest.NewServer(http.HandlerFunc(failing.handler))
+	t.Cleanup(srv.Close)
+	e.sweeper.Provider.Client, e.sweeper.Provider.BaseURL = srv.Client(), srv.URL
+	for i := 0; i < 60 && e.journaled(t, "sweepable"); i++ {
+		if _, err := e.sweeper.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e.journaled(t, "sweepable") || !e.drive.files["file-ok"].trashed {
+		t.Fatal("the sweepable orphan was starved by the failing ones")
+	}
+}
+
+// failingTrash answers 403 to the trash of the files in fail.
+type failingTrash struct {
+	inner *orphanDrive
+	fail  map[string]bool
+}
+
+func (f *failingTrash) handler(w http.ResponseWriter, r *http.Request) {
+	if id, ok := strings.CutPrefix(r.URL.Path, "/files/"); ok && r.Method == http.MethodPatch && f.fail[id] {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	f.inner.handler(w, r)
+}
+
+// TestRestageWaitsForTheSweepAndStartsFromAFreshID: the sweep holds the
+// intent row locked across the trash; a concurrent Restage blocks until the
+// sweep commits, then finds no journaled id — the old file id is never
+// reused for the restaged upload.
+func TestRestageWaitsForTheSweepAndStartsFromAFreshID(t *testing.T) {
+	e := newOrphanEnv(t)
+	ctx := context.Background()
+	e.publishing(t, "racing", "file-racing")
+	e.drive.files["file-racing"] = &orphanFile{parent: orphanFolder}
+	if _, err := e.journal.Cancel(ctx, orphanOwner, "racing"); err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	e.drive.mu.Lock()
+	e.drive.patchStarted, e.drive.patchRelease = started, release
+	e.drive.mu.Unlock()
+	swept := make(chan SweepResult, 1)
+	go func() {
+		res, _ := e.sweeper.Sweep(ctx)
+		swept <- res
+	}()
+	<-started
+	restaged := make(chan error, 1)
+	go func() {
+		_, err := e.journal.Restage(ctx, orphanOwner, "racing")
+		restaged <- err
+	}()
+	select {
+	case err := <-restaged:
+		t.Fatalf("Restage returned (%v) while the sweep held the intent", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if res := <-swept; res != (SweepResult{Trashed: 1, Forgotten: 1}) {
+		t.Fatalf("Sweep = %+v", res)
+	}
+	if err := <-restaged; err != nil {
+		t.Fatalf("Restage after the sweep: %v", err)
+	}
+	if e.journaled(t, "racing") {
+		t.Fatal("the restaged intent still finds the swept file id")
+	}
+	if st, err := e.state.Load(ctx, orphanAccount, "dest", "publication-intent:racing"); err != nil || st.FileID != "" {
+		t.Fatalf("journal Load after the sweep = %+v, %v; want no file id (a fresh one will be generated)", st, err)
 	}
 }

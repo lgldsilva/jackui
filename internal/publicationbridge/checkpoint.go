@@ -47,11 +47,13 @@ type stagedBody struct {
 	ckpt      CheckpointStore
 	every     int64
 	lastSaved int64
+	delivered int64 // bytes this body counts as delivered (Read, or a resume)
 }
 
 func (b *stagedBody) Read(p []byte) (int, error) {
 	n, err := b.Body.Read(p)
-	if n > 0 && b.ckpt != nil {
+	b.delivered += int64(n)
+	if n > 0 && b.ckpt != nil && b.delivered-b.lastSaved >= b.every {
 		b.maybeCheckpoint()
 	}
 	return n, err
@@ -60,7 +62,7 @@ func (b *stagedBody) Read(p []byte) (int, error) {
 // maybeCheckpoint saves the pass's checkpoint once it is every bytes past
 // the last one saved (or resumed from).
 func (b *stagedBody) maybeCheckpoint() {
-	cp, ok := b.Body.Checkpoint()
+	cp, ok := b.Checkpoint()
 	if !ok || cp.Offset-b.lastSaved < b.every {
 		return
 	}
@@ -89,18 +91,18 @@ func (b *stagedBody) ResumeTo(ctx context.Context, offset int64) (int64, error) 
 	if !ok {
 		return 0, nil
 	}
-	if err := b.Body.ResumeAt(cp); err != nil {
+	if err := b.ResumeAt(cp); err != nil {
 		slog.Warn("publication: resume checkpoint refused; re-reading the prefix", "infohash", b.Origin().InfoHash, "offset", cp.Offset, "err", err)
 		return 0, nil
 	}
-	b.lastSaved = cp.Offset
+	b.lastSaved, b.delivered = cp.Offset, cp.Offset
 	return cp.Offset, nil
 }
 
 func (b *stagedBody) Close() error {
 	err := b.Body.Close()
 	if b.ckpt != nil {
-		if _, done := b.Body.Observed(b.Origin().Length); done {
+		if _, done := b.Observed(b.Origin().Length); done {
 			// The pass completed: its checkpoints have served their purpose.
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), checkpointTimeout)
 			if ferr := b.ckpt.Forget(ctx, b.Origin()); ferr != nil {

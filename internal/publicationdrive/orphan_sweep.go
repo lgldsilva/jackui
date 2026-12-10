@@ -41,8 +41,8 @@ const (
 	// defaultOrphanBatch bounds the intents one Sweep looks at.
 	defaultOrphanBatch = 20
 	// orphanCallTimeout bounds each intent's Drive calls (and so the time its
-	// intent row stays locked).
-	orphanCallTimeout = 30 * time.Second
+	// intent row stays locked, which a concurrent Restage waits out).
+	orphanCallTimeout = 15 * time.Second
 )
 
 // OrphanSweeper trashes the Drive file a cancelled intent may have left.
@@ -68,17 +68,18 @@ const qOrphanCandidates = `SELECT i.id FROM publication_intents i
   AND u.idempotency_key='publication-intent:'||i.id
  WHERE i.state='failed' AND i.failure=$1 AND i.remote_object_id IS NULL AND i.lease_owner IS NULL
   AND i.updated_at < clock_timestamp() - ($2 * interval '1 microsecond')
- ORDER BY i.updated_at LIMIT $3`
+ ORDER BY random() LIMIT $3`
 
 const qLockOrphanIntent = `SELECT target_account_id, destination_id FROM publication_intents
  WHERE id=$1 AND state='failed' AND failure=$2 AND remote_object_id IS NULL AND lease_owner IS NULL
   AND updated_at < clock_timestamp() - ($3 * interval '1 microsecond')
  FOR UPDATE SKIP LOCKED`
 
-// Sweep looks at up to Batch cancelled intents with a journaled Drive file
-// and sweeps each one. An error on one intent (Drive unreachable, another
-// account authenticated) is counted and left for the next sweep; only a
-// failure to list candidates is returned.
+// Sweep looks at up to Batch cancelled intents with a journaled Drive file,
+// picked at random so intents that keep failing (another account
+// authenticated, a shared drive gone) cannot starve the others, and sweeps
+// each one. An error on one intent is counted and left for a later sweep;
+// only a failure to list candidates is returned.
 func (s *OrphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 	var res SweepResult
 	if s == nil || s.DB == nil || s.Provider == nil || ctx == nil {
@@ -146,32 +147,18 @@ func (s *OrphanSweeper) sweepOne(ctx context.Context, id string) (orphanOutcome,
 		return orphanSkipped, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var account, destination string
-	err = tx.QueryRowContext(ctx, qLockOrphanIntent, id, publicationintent.CancelledFailure, s.grace().Microseconds()).Scan(&account, &destination)
-	if errors.Is(err, sql.ErrNoRows) {
-		return orphanSkipped, nil // restaged, claimed or locked meanwhile
-	}
-	if err != nil {
-		return orphanSkipped, err
-	}
-	key := "publication-intent:" + id
-	var fileID, folderID string
-	err = tx.QueryRowContext(ctx, `SELECT drive_file_id, drive_folder_id FROM publication_drive_uploads
-	 WHERE account_id=$1 AND destination_id=$2 AND idempotency_key=$3 FOR UPDATE`, account, destination, key).Scan(&fileID, &folderID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return orphanSkipped, nil
-	}
-	if err != nil {
+	row, found, err := s.lockOrphan(ctx, tx, id)
+	if err != nil || !found {
 		return orphanSkipped, err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, orphanCallTimeout)
-	trashed, err := s.Provider.trashOrphan(callCtx, account, fileID, folderID)
+	trashed, err := s.Provider.trashOrphan(callCtx, row.account, row.fileID, row.folderID)
 	cancel()
 	if err != nil {
 		return orphanSkipped, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM publication_drive_uploads
-	 WHERE account_id=$1 AND destination_id=$2 AND idempotency_key=$3`, account, destination, key); err != nil {
+	 WHERE account_id=$1 AND destination_id=$2 AND idempotency_key=$3`, row.account, row.destination, row.key); err != nil {
 		return orphanSkipped, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -181,6 +168,28 @@ func (s *OrphanSweeper) sweepOne(ctx context.Context, id string) (orphanOutcome,
 		return orphanTrashed, nil
 	}
 	return orphanForgotten, nil
+}
+
+// orphanRow is a locked cancelled intent and its journaled Drive file.
+type orphanRow struct {
+	account, destination, key string
+	fileID, folderID          string
+}
+
+// lockOrphan locks the intent (still cancelled, unleased, past grace) and
+// its journal row; found=false when either is gone or the intent is locked
+// by someone else (restaged, claimed) meanwhile.
+func (s *OrphanSweeper) lockOrphan(ctx context.Context, tx *sql.Tx, id string) (orphanRow, bool, error) {
+	row := orphanRow{key: "publication-intent:" + id}
+	err := tx.QueryRowContext(ctx, qLockOrphanIntent, id, publicationintent.CancelledFailure, s.grace().Microseconds()).Scan(&row.account, &row.destination)
+	if err == nil {
+		err = tx.QueryRowContext(ctx, `SELECT drive_file_id, drive_folder_id FROM publication_drive_uploads
+		 WHERE account_id=$1 AND destination_id=$2 AND idempotency_key=$3 FOR UPDATE`, row.account, row.destination, row.key).Scan(&row.fileID, &row.folderID)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return orphanRow{}, false, nil
+	}
+	return row, err == nil, err
 }
 
 // trashOrphan moves the journaled file to the trash when it exists, is not

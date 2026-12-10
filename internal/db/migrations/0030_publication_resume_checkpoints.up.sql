@@ -9,7 +9,9 @@
 -- held to a full readback of the exact remote revision before an intent
 -- closes. Additive and isolated: no existing table is touched.
 --
--- Numbered 0035 to follow 0030-0034 (encrypted mounts, PR #367).
+-- Takes 0030: the open draft PR #367 (encrypted mounts) must renumber its
+-- 0030-0034 after it, or golang-migrate would skip them on a database
+-- already past them.
 CREATE TABLE publication_resume_checkpoints (
     info_hash TEXT NOT NULL CHECK (info_hash ~ '^[0-9a-f]{40}$'),
     file_index INT NOT NULL CHECK (file_index >= 0),

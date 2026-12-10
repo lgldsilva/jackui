@@ -129,11 +129,16 @@ func TestResumeToIsANoOpOutsideAFreshResumableBody(t *testing.T) {
 	}
 	completePass(t, obs.Pass(), req, sha256Hex(content), 1)
 
-	for _, ack := range []int64{0, -1, 200, 201} {
+	for _, ack := range []int64{0, -1, 201} {
 		r := &observedUploadReader{ctx: context.Background(), body: &resumableFixtureBody{provenFixtureBody: bytesBody(content)(1), checkpoint: 100}, size: 200, remaining: 200}
 		if n, err := r.ResumeTo(ack); n != 0 || err != nil {
 			t.Fatalf("ack %d: ResumeTo = %d, %v", ack, n, err)
 		}
+	}
+	// Drive acknowledged every byte (its final answer lost): still resumable.
+	whole := &observedUploadReader{ctx: context.Background(), body: &resumableFixtureBody{provenFixtureBody: bytesBody(content)(1), checkpoint: 100}, size: 200, remaining: 200}
+	if n, err := whole.ResumeTo(200); n != 100 || err != nil || whole.remaining != 100 {
+		t.Fatalf("ack = size: ResumeTo = %d, %v (remaining %d)", n, err, whole.remaining)
 	}
 	body := &resumableFixtureBody{provenFixtureBody: bytesBody(content)(1), checkpoint: 100}
 	r := &observedUploadReader{ctx: context.Background(), body: body, size: 200, remaining: 200}

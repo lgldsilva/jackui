@@ -51,31 +51,14 @@ var errResumedPastOffset = errors.New("streaming body resumed past the acknowled
 
 // ResumeTo implements ResumableReader over the attempt's body. It is a
 // no-op (0, nil) unless the body is a ResumableBody, nothing was read yet
-// and 0 < offset < size. The ReadGuard is consulted first, like before any
+// and 0 < offset <= size. The ReadGuard is consulted first, like before any
 // Read; a refusal, a body failure or a body that claims more than offset is
 // the reader's terminal failure.
 func (r *observedUploadReader) ResumeTo(offset int64) (int64, error) {
 	rb, ok := r.body.(ResumableBody)
-	r.mu.Lock()
-	switch {
-	case r.sealed:
-		r.mu.Unlock()
-		return 0, ErrObservedSourceUnsettled
-	case r.active:
-		r.overlap = true
-		r.mu.Unlock()
-		return 0, ErrObservedSourceUnsettled
-	case r.readErr != nil:
-		err := r.readErr
-		r.mu.Unlock()
+	if proceed, err := r.beginResume(ok, offset); !proceed {
 		return 0, err
-	case !ok || offset <= 0 || offset >= r.size || r.remaining != r.size:
-		r.mu.Unlock()
-		return 0, nil
 	}
-	r.active = true
-	r.mu.Unlock()
-
 	n, err := r.resumeBody(rb, offset)
 	r.mu.Lock()
 	r.active = false
@@ -96,6 +79,29 @@ func (r *observedUploadReader) ResumeTo(offset int64) (int64, error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+// beginResume decides, under the lock, whether ResumeTo may ask the body:
+// proceed=true marks the reader active (like a Read in course); otherwise err
+// is the refusal (nil for a no-op). resumable says the body is a
+// ResumableBody. An offset equal to the size is accepted: Drive may have
+// acknowledged every byte and lost only its final answer.
+func (r *observedUploadReader) beginResume(resumable bool, offset int64) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.sealed:
+		return false, ErrObservedSourceUnsettled
+	case r.active:
+		r.overlap = true
+		return false, ErrObservedSourceUnsettled
+	case r.readErr != nil:
+		return false, r.readErr
+	case !resumable || offset <= 0 || offset > r.size || r.remaining != r.size:
+		return false, nil
+	}
+	r.active = true
+	return true, nil
 }
 
 // resumeBody runs the guard and the body's ResumeTo, sanitizing failures.

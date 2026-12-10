@@ -14,7 +14,7 @@ import (
 const ResumeCheckpointsKept = 8
 
 // ResumeCheckpointStore persists the resume checkpoints of
-// torrent_v1_pieces passes (migration 0035) by origin identity. It is a
+// torrent_v1_pieces passes (migration 0030) by origin identity. It is a
 // cache: a checkpoint seeds a resumed pass's observed digest, which is still
 // held to the exact readback before an intent closes (observed_resume.go).
 type ResumeCheckpointStore struct{ db *sql.DB }
