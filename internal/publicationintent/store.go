@@ -131,6 +131,11 @@ type Intent struct {
 	// in ("" = the destination itself): a multi-file pack keeps the
 	// torrent's layout (#356). '/'-joined components (ValidRemoteDir).
 	RemoteDir string
+	// TargetNodeID is the node the owner explicitly picked to run the
+	// publication ("" = automatic: the node that received the request).
+	// When set it always equals SourceNodeID (0031): the pick pins the
+	// source node, which is what claims and fences the intent.
+	TargetNodeID string
 	// SeedRequested: the owner asked the primary to keep seeding the torrent
 	// from the published copy (direct publications only, see seed.go).
 	// SeedDownloadID is the downloads row the primary seeds through, once
@@ -204,7 +209,7 @@ const intentColumns = `id, idempotency_key, owner_id, source_node_id, source_pat
  verification_method, verification_algorithm, verification_digest, verified_at,
  observed_digest_algorithm, observed_digest, observed_drive_revision_id, observed_at,
  lease_owner, lease_expires_at, fencing_token, failure, created_at, updated_at, display_name,
- seed_requested, seed_download_id, seed_error, remote_dir`
+ seed_requested, seed_download_id, seed_error, remote_dir, COALESCE(target_node_id, '')`
 
 func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 	if !s.valid() || ctx == nil || !validInitial(in) {
@@ -230,7 +235,7 @@ func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	out, err := scanIntent(tx.QueryRowContext(ctx, qInsertIntent, in.ID, in.IdempotencyKey, in.OwnerID, in.SourceNodeID, in.SourcePath,
-		in.AssetID, in.AssetVersion, in.DestinationID, in.TargetAccountID, in.ContentSize, strings.ToLower(in.DigestAlgorithm), strings.ToLower(in.ContentDigest), mode, in.DisplayName, in.RemoteDir))
+		in.AssetID, in.AssetVersion, in.DestinationID, in.TargetAccountID, in.ContentSize, strings.ToLower(in.DigestAlgorithm), strings.ToLower(in.ContentDigest), mode, in.DisplayName, in.RemoteDir, in.TargetNodeID))
 	if errors.Is(err, ErrNotFound) {
 		return Intent{}, ErrConflict
 	}
@@ -580,7 +585,7 @@ func scanIntent(row interface{ Scan(...any) error }) (Intent, error) {
 	var n intentNullables
 	err := row.Scan(&in.ID, &in.IdempotencyKey, &in.OwnerID, &in.SourceNodeID, &in.SourcePath, &in.AssetID, &in.AssetVersion, &in.DestinationID,
 		&in.TargetAccountID, &in.ContentSize, &in.DigestAlgorithm, &in.ContentDigest, &in.EvidenceMode, &in.State, &in.Revision, &n.ra, &n.ro, &n.rv, &n.rca, &n.rc, &n.vm, &n.va, &n.vd, &n.verifiedAt, &n.oa, &n.od, &n.odr, &n.observedAt, &n.leaseOwner, &n.leaseExpires, &in.FencingToken, &n.failure, &in.CreatedAt, &in.UpdatedAt, &in.DisplayName,
-		&in.SeedRequested, &n.seedDownload, &in.SeedError, &in.RemoteDir)
+		&in.SeedRequested, &n.seedDownload, &in.SeedError, &in.RemoteDir, &in.TargetNodeID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Intent{}, ErrNotFound
@@ -631,6 +636,7 @@ func validInitial(i Intent) bool {
 	}
 	return i.ID != "" && i.IdempotencyKey != "" && i.OwnerID >= 0 && nodelease.ValidNodeID(i.SourceNodeID) && i.SourcePath != "" && i.AssetID != "" && i.AssetVersion != "" && i.DestinationID != "" && i.TargetAccountID != "" && i.ContentSize >= 0 && validDigest(i.DigestAlgorithm, i.ContentDigest) &&
 		validEvidenceMode(mode, i.Origin) && (i.DisplayName == "" || ValidDisplayName(i.DisplayName)) && ValidRemoteDir(i.RemoteDir) &&
+		(i.TargetNodeID == "" || i.TargetNodeID == i.SourceNodeID) &&
 		// The observed-digest journal (0015) floors the pass owner at > 0;
 		// refusing owner 0 in the pieces mode at admission is more honest
 		// than failing later, mid-publish, at the journal.

@@ -31,6 +31,7 @@ vi.mock('../api/client', async () => {
 })
 vi.mock('../api/publication', () => ({
   listPublicationDestinations: vi.fn(),
+  listPublicationNodes: vi.fn(async () => null),
   publishDirect: vi.fn(),
 }))
 
@@ -87,11 +88,31 @@ beforeEach(() => {
   apiMocks.streamMetadata.mockResolvedValue(null)
   apiMocks.getClients.mockResolvedValue([])
   vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([dest])
+  vi.mocked(pubApi.listPublicationNodes).mockResolvedValue(null)
   vi.mocked(pubApi.publishDirect).mockReset()
 })
 afterEach(cleanup)
 
 describe('AddTorrentModal destination', () => {
+  it('runs the Drive upload on the execution node the user picked', async () => {
+    vi.mocked(pubApi.listPublicationNodes).mockResolvedValue([
+      { id: 'homelab', online: true, lastSeen: '2026-12-10T00:00:00Z', self: true },
+      { id: 'arm', online: true, lastSeen: '2026-12-10T00:00:00Z', self: false },
+    ])
+    vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
+    renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOptionName())
+    await user.selectOptions(await screen.findByRole('combobox', { name: i18n.t('downloads.dest.nodeLabel') }), 'arm')
+    await user.click(confirm())
+
+    await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalledTimes(1))
+    expect(pubApi.publishDirect).toHaveBeenCalledWith({
+      magnet: `magnet:?xt=urn:btih:${hash}`, infoHash: hash, fileIndex: 1, ...dest, targetNodeId: 'arm',
+    })
+  })
+
   it('publishes the selected files straight to the chosen Google Drive destination', async () => {
     vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
     const { onAdded } = renderModal(oneFile)

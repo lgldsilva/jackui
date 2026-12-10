@@ -33,6 +33,10 @@ export type Publication = {
   // Set while archived: listed only under the "Archived" tab, and its Drive
   // seed (if any) is parked until unarchived (seedRequested is kept).
   archivedAt?: string | null
+  // Node running the publication, and the node the owner picked for it
+  // (absent = automatic: the node that received the request).
+  nodeId?: string
+  targetNodeId?: string
   createdAt: string
   updatedAt: string
 }
@@ -66,6 +70,28 @@ export type DirectPublishInput = {
   logicalId: string
   // Keep seeding the file from Drive once it is published.
   seed?: boolean
+  // Node that runs the upload; omitted = automatic.
+  targetNodeId?: string
+}
+
+// A node a direct publication may run on. self = the node serving this
+// request (where "automatic" runs).
+export type PublicationNode = {
+  id: string
+  online: boolean
+  lastSeen: string
+  self: boolean
+}
+
+// null when the server offers no node choice (route not mounted).
+export const listPublicationNodes = async (): Promise<PublicationNode[] | null> => {
+  try {
+    const { data } = await api.get<PublicationNode[]>('/publication/nodes')
+    return data || []
+  } catch (e) {
+    if (axios.isAxiosError(e) && e.response?.status === 404) return null
+    throw e
+  }
 }
 
 // publishDirect asks the node to download one file from the swarm and upload

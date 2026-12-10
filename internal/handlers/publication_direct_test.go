@@ -17,11 +17,17 @@ import (
 
 func (f *fakePublisher) PublishDirect(_ context.Context, user int64, r publicationrequest.DirectRequest) (publicationintent.Intent, error) {
 	f.calls = append(f.calls, fmt.Sprintf("direct %d/%s/%s/%d/%s/%s", user, r.InfoHash, r.Magnet, r.FileIndex, r.Account, r.Logical))
+	f.lastDirect = r
 	if f.err != nil {
 		return publicationintent.Intent{}, f.err
 	}
+	node := r.TargetNode
+	if node == "" {
+		node = "homelab"
+	}
 	return publicationintent.Intent{ID: "pub-d", OwnerID: user, State: publicationintent.Staged, TargetAccountID: r.Account, DestinationID: r.Logical,
-		AssetID: "torrent:x:3", ContentSize: 100, SourcePath: "swarm/x/3", DisplayName: "movie.mkv", CreatedAt: time.Unix(1, 0)}, nil
+		AssetID: "torrent:x:3", ContentSize: 100, SourcePath: "swarm/x/3", DisplayName: "movie.mkv", CreatedAt: time.Unix(1, 0),
+		SourceNodeID: node, TargetNodeID: r.TargetNode}, nil
 }
 
 func (f *fakeOwnerIntents) Cancel(_ context.Context, owner int64, id string) (publicationintent.Intent, error) {
@@ -74,6 +80,8 @@ func TestPublicationDirectErrors(t *testing.T) {
 		publicationrequest.ErrPrivate:     http.StatusConflict,
 		publicationrequest.ErrNotReady:    http.StatusConflict,
 		publicationrequest.ErrNotAllowed:  http.StatusForbidden,
+		publicationrequest.ErrUnknownNode: http.StatusConflict,
+		publicationrequest.ErrOtherNode:   http.StatusConflict,
 	} {
 		r := directRouter(&fakePublisher{err: err}, &fakeOwnerIntents{}, nil)
 		code, body := call(t, r, http.MethodPost, "/api/publication/direct", `{"infoHash":"abc","fileIndex":0,"accountId":"a","logicalId":"l"}`)

@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, CheckCircle2, Cloud, Loader2, Radio, Square, X } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Cloud, Loader2, Radio, Server, Square, X } from 'lucide-react'
 import type { Publication } from '../../api/publication'
 import { publicationTone, type PublicationTone } from '../../lib/publication'
 import { isCancellable, progressPercent } from '../../lib/driveDirect'
 import { seedAction, seedStatus, type SeedStatus } from '../../lib/drivePublications'
+import { nodeBadge } from '../../lib/publicationNodes'
 import { formatBytes } from '../../lib/format'
 import { ActionButton } from '../downloads/ActionButton'
 import { ArchiveButton } from '../downloads/ArchiveActions'
@@ -52,6 +53,19 @@ function SeedBadge({ status }: { readonly status: SeedStatus }) {
     return <span className={`${pill} bg-surface-tertiary/50 text-text-primary border-strong/50`}><Loader2 className="w-3 h-3 animate-spin" /> {t(`publication.seed.${status}`)}</span>
   }
   return null
+}
+
+// NodeTag names the node running the publication (marked when picked).
+function NodeTag({ p }: { readonly p: Publication }) {
+  const { t } = useTranslation()
+  const badge = nodeBadge(p)
+  if (!badge) return null
+  return (
+    <span className="inline-flex items-center gap-1 text-[10px] text-text-muted">
+      <Server className="w-2.5 h-2.5" />
+      {t(badge.key, { node: badge.node })}
+    </span>
+  )
 }
 
 function ProgressBar({ pct, name }: { readonly pct: number; readonly name: string }) {
@@ -131,6 +145,7 @@ export function DrivePublicationCard(props: CardProps) {
           <SeedBadge status={seedStatus(p)} />
           <span className="text-[10px] text-text-muted" title={p.accountId}>{p.logicalId}</span>
           {p.contentSize > 0 && <span className="text-[10px] text-text-muted">{formatBytes(p.contentSize)}</span>}
+          <NodeTag p={p} />
         </div>
       </div>
       {pct !== null && <ProgressBar pct={pct} name={name} />}

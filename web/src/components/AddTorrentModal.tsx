@@ -25,7 +25,7 @@ import {
 } from './AddTorrentModal.helpers'
 
 // No destination chosen yet: the server's default download dir, no Drive.
-const EMPTY_DEST: Picked = { destBase: '', destSubdir: '', drive: null, seed: false }
+const EMPTY_DEST: Picked = { destBase: '', destSubdir: '', drive: null, seed: false, node: '' }
 
 type Props = {
   readonly isOpen: boolean
@@ -262,7 +262,7 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
       setError(drivePlanMessage(t, plan))
       return
     }
-    const out = await submitItemsToDrive(submitDrive, readyItems, drive, dest.seed)
+    const out = await submitItemsToDrive(submitDrive, readyItems, drive, { seed: dest.seed, node: dest.node })
     if (!alive.current) return
     if (out.failed > 0) { setError(batchFailureMessage(t, out)); return }
     if (out.created === 0) { setError(t('publication.errors.generic')); return }

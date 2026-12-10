@@ -512,9 +512,16 @@
       "root": "(raiz)",
       "homelabGroup": "Disco do homelab",
       "driveGroup": "Google Drive",
-      "driveOption": "Google Drive · {{name}}",
-      "driveHint": "O servidor baixa os arquivos selecionados do swarm e os envia direto para o Google Drive ({{account}}), sem guardar cópia local. Um envio por arquivo.",
-      "driveSeed": "Continuar semeando pelo Drive"
+      "driveOption": "Google Drive · {{name}} (envio direto)",
+      "driveHint": "Envio direto: o servidor baixa os arquivos selecionados do swarm e os envia pela API do Google Drive ({{account}}), sem guardar cópia local nem passar por um mount rclone do Disco do homelab. Um envio por arquivo.",
+      "driveSeed": "Continuar semeando pelo Drive",
+      "nodeLabel": "Nó de execução",
+      "nodeAuto": "Automático (nó deste servidor)",
+      "nodeOnline": "{{node}} (online)",
+      "nodeOffline": "{{node}} (offline — envia quando voltar)",
+      "nodeSelfOnline": "{{node}} (este servidor, online)",
+      "nodeSelfOffline": "{{node}} (este servidor, offline)",
+      "nodeHint": "Qual nó baixa do swarm e envia ao Drive. Outro nó busca os metadados sozinho e não recebe torrents privados."
     },
     "whole_torrent_queued": "Torrent inteiro enfileirado — {{count}} arquivos, {{size}}",
     "whole_torrent_badge": "Torrent completo",
@@ -2120,7 +2127,9 @@
         "notFound": "Publicação não encontrada.",
         "unprovable": "Este nó não consegue validar o arquivo contra o .torrent.",
         "unsupported": "Envio direto ao Drive não está disponível neste servidor.",
-        "metadata": "Não foi possível obter os metadados do torrent (sem peers?). Tente novamente mais tarde."
+        "metadata": "Não foi possível obter os metadados do torrent (sem peers?). Tente novamente mais tarde.",
+        "unknownNode": "o nó escolhido não está disponível para envio direto — escolha outro ou Automático",
+        "otherNode": "este arquivo já está sendo enviado por outro nó — cancele-o antes de escolher outro nó"
       },
       "allFailed": "Não foi possível enviar ao Google Drive: {{reason}}.",
       "partialFailed": "{{failed}} de {{total}} arquivos não puderam ser enviados ao Google Drive: {{reason}}."
@@ -2129,7 +2138,9 @@
       "driveTag": "Google Drive",
       "driveSeedTag": "Seed do Google Drive",
       "more_one": "+{{count}} publicação no Drive a mais",
-      "more_other": "+{{count}} publicações no Drive a mais"
+      "more_other": "+{{count}} publicações no Drive a mais",
+      "node": "Nó: {{node}}",
+      "nodePicked": "Nó: {{node}} (escolhido)"
     },
     "seed": {
       "seeding": "Semeando pelo Drive",

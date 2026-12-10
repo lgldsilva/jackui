@@ -6,11 +6,15 @@ import type { DestinationRef } from '../lib/publication'
 import { driveOptionValue, parseDriveOptionValue } from '../lib/driveDirect'
 import { isSeedableDestination } from '../lib/drivePublications'
 import { useDriveDestinations } from './publication/useDriveDestinations'
+import { usePublicationNodes } from './publication/usePublicationNodes'
+import { DriveNodePicker } from './publication/DriveNodePicker'
+import { effectiveNode, offerNodeChoice } from '../lib/publicationNodes'
 
 // drive is set when the user picked a Google Drive destination instead of a
 // homelab folder (destBase/destSubdir are then empty).
 // seed asks the Drive publications to keep seeding from Drive (seedable destinations only).
-export type Picked = { destBase: string; destSubdir: string; drive: DestinationRef | null; seed: boolean }
+// node is the node that runs the Drive uploads ('' = automatic).
+export type Picked = { destBase: string; destSubdir: string; drive: DestinationRef | null; seed: boolean; node: string }
 
 // DownloadDestinationPicker lets the user choose WHERE a download lands: a
 // writable destination (mount / promote dir) plus an optional subfolder browsed
@@ -36,6 +40,10 @@ export default function DownloadDestinationPicker({ onChange, id = 'dl-dest-base
   const [seedChecked, setSeedChecked] = useState(false)
   const seedable = isSeedableDestination(drives, drive)
   const seed = seedable && seedChecked
+  const nodes = usePublicationNodes(drive !== null)
+  const [nodePick, setNodePick] = useState('')
+  const showNodes = offerNodeChoice(drive !== null, nodes)
+  const node = showNodes ? effectiveNode(nodePick, nodes) : ''
 
   useEffect(() => {
     downloadDestinations().then(setDests).catch(() => {})
@@ -59,9 +67,9 @@ export default function DownloadDestinationPicker({ onChange, id = 'dl-dest-base
     finalSub = path ? `${path}/${trimmed}` : trimmed
   }
   useEffect(() => {
-    onChange({ destBase: localBase, destSubdir: localBase ? finalSub : '', drive: parseDriveOptionValue(base), seed })
+    onChange({ destBase: localBase, destSubdir: localBase ? finalSub : '', drive: parseDriveOptionValue(base), seed, node })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, finalSub, seed])
+  }, [base, finalSub, seed, node])
 
   const crumbs = path ? path.split('/') : []
 
@@ -102,6 +110,7 @@ export default function DownloadDestinationPicker({ onChange, id = 'dl-dest-base
           {t('downloads.dest.driveSeed')}
         </label>
       )}
+      {showNodes && <DriveNodePicker id={`${id}-node`} nodes={nodes} value={node} onChange={setNodePick} />}
 
       {localBase && (
         <div className="mt-2 border border-default rounded-lg bg-surface p-2">

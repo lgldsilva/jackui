@@ -32,6 +32,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/publicationbridge"
 	"github.com/lgldsilva/jackui/internal/publicationdrive"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/publicationnodes"
 	"github.com/lgldsilva/jackui/internal/publicationpiecesstream"
 	"github.com/lgldsilva/jackui/internal/publicationrequest"
 	"github.com/lgldsilva/jackui/internal/publicationstream"
@@ -52,6 +53,10 @@ type publicationApp struct {
 	registry *publicationdrive.Registry
 	intents  *publicationintent.Store
 	requests *publicationrequest.Service
+	// nodes lists the nodes a direct publication may be sent to; nil when
+	// direct publication is off on this node.
+	nodes    *publicationnodes.Store
+	nodeID   string
 	stagers  publicationStagers
 	progress *publicationProgress
 	// seeds turns seeding from Drive on/off, re-checking the owner's grant.
@@ -93,11 +98,12 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		return nil, err
 	}
 	metainfo := publicationbridge.DirMetainfo{Dir: metaDir}
-	stagers, err := newPublicationStagers(p, st, metainfo, cacheRoot, peerPort)
+	shared := announcePublicationNode(db, p)
+	stagers, err := newPublicationStagers(p, st, stagerMetainfo{dir: metainfo, shared: shared, resolver: torrents}, cacheRoot, peerPort)
 	if err != nil {
 		return nil, err
 	}
-	requests, nodes, err := newPublicationRequests(db, cfg, metainfo, st, torrents)
+	requests, nodes, err := newPublicationRequests(db, cfg, metainfo, st, requestDeps{torrents: torrents, shared: shared})
 	if err != nil {
 		stagers.close()
 		return nil, err
@@ -108,7 +114,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 	if stagers.swarm != nil {
 		observed.swarm = stagers.swarm
 	}
-	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress,
+	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress, nodeID: p.NodeID, nodes: directNodes(p, shared),
 		seeds:   publicationintent.SeedRequests{Store: intents, Authorizer: authorizer},
 		sweeper: &publicationdrive.OrphanSweeper{DB: db, Provider: provider}}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
@@ -136,8 +142,8 @@ func (s publicationStagers) close() {
 	}
 }
 
-func newPublicationStagers(p config.PublicationConfig, st publicationStores, metainfo publicationbridge.DirMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
-	base := publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: metainfo, Checkpoints: st.checkpoints,
+func newPublicationStagers(p config.PublicationConfig, st publicationStores, meta stagerMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
+	base := publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: meta.dir, Checkpoints: st.checkpoints,
 		CacheRoot: cacheRoot, Capacity: p.CacheBytes(), StallTimeout: publicationStall,
 		Memory: publicationpiecesstream.NewMemoryBudget(publicationMemory)}
 	local := base
@@ -158,6 +164,7 @@ func newPublicationStagers(p config.PublicationConfig, st publicationStores, met
 	sc.ListenPort = p.SwarmPort
 	swarm := base
 	swarm.CacheRoot, swarm.Swarm = swarmRoot, &sc
+	swarm.Metainfo = meta.swarm()
 	ss, err := publicationbridge.New(swarm)
 	if err != nil {
 		_ = ls.Close()
@@ -238,7 +245,7 @@ func newPublicationProvider(db *sql.DB, p config.PublicationConfig, state *publi
 
 // newPublicationRequests builds the user request service and the node lease
 // store; the caller closes the stager when it fails.
-func newPublicationRequests(db *sql.DB, cfg *config.Config, metainfo publicationbridge.DirMetainfo, st publicationStores, torrents torrentActivator) (*publicationrequest.Service, *nodelease.Store, error) {
+func newPublicationRequests(db *sql.DB, cfg *config.Config, metainfo publicationbridge.DirMetainfo, st publicationStores, deps requestDeps) (*publicationrequest.Service, *nodelease.Store, error) {
 	p := cfg.Publication
 	dls, err := downloads.New(db)
 	if err != nil {
@@ -246,14 +253,17 @@ func newPublicationRequests(db *sql.DB, cfg *config.Config, metainfo publication
 	}
 	rc := publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo,
 		Authorizer: st.authorizer, Intents: st.intents, RefusePrivate: p.RefusesPrivate(cfg.Node), DirectOnly: cfg.IsEdge()}
-	if p.DirectEnabled() {
-		rc.Resolver = torrents
-	}
-	requests, err := publicationrequest.New(rc)
+	nodes, err := nodelease.New(db)
 	if err != nil {
 		return nil, nil, err
 	}
-	nodes, err := nodelease.New(db)
+	if p.DirectEnabled() {
+		rc.Resolver = deps.torrents
+		if deps.shared != nil {
+			rc.Nodes = deps.shared
+		}
+	}
+	requests, err := publicationrequest.New(rc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -369,7 +379,8 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress,
-		Seeds: deps.publication.seeds, Archive: deps.publication.intents, UserOf: publicationUser})
+		Seeds: deps.publication.seeds, Archive: deps.publication.intents, UserOf: publicationUser,
+		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID})
 }
 
 // publicationUser is the signed-in caller; a paired device (TV) never

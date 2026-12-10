@@ -14,6 +14,16 @@ export type DirectRequest = {
   readonly logicalId: string
   // Keep seeding the file from Drive once published (seedable destinations).
   readonly seed?: true
+  // Node that runs the upload; absent = automatic (the node serving the request).
+  readonly targetNodeId?: string
+}
+
+// DirectOptions are the per-batch choices of a Drive upload.
+export type DirectOptions = {
+  // Keep seeding every file from Drive once published.
+  readonly seed?: boolean
+  // Node id to run the uploads on; '' or absent = automatic.
+  readonly node?: string
 }
 
 export type DirectSource = { readonly magnet: string; readonly infoHash: string }
@@ -37,7 +47,9 @@ export function checkDirectSelection(
   return { ok: true, indices }
 }
 
-export function buildDirectRequests(source: DirectSource, indices: readonly number[], dest: DestinationRef, seed = false): DirectRequest[] {
+export function buildDirectRequests(
+  source: DirectSource, indices: readonly number[], dest: DestinationRef, { seed = false, node = '' }: DirectOptions = {},
+): DirectRequest[] {
   return indices.map(fileIndex => ({
     magnet: source.magnet,
     infoHash: source.infoHash.toLowerCase(),
@@ -45,6 +57,7 @@ export function buildDirectRequests(source: DirectSource, indices: readonly numb
     accountId: dest.accountId,
     logicalId: dest.logicalId,
     ...(seed ? { seed: true as const } : {}),
+    ...(node ? { targetNodeId: node } : {}),
   }))
 }
 
@@ -93,8 +106,16 @@ export function failureReason(
   t: (key: string) => string,
   first: { readonly status?: number; readonly message?: string } | undefined,
 ): string {
-  return first?.status === 409 && first.message ? first.message : t(directErrorKey(first?.status))
+  if (first?.status !== 409 || !first.message) return t(directErrorKey(first?.status))
+  const known = nodeConflictKeys.find(([prefix]) => first.message!.startsWith(prefix))
+  return known ? t(known[1]) : first.message
 }
+
+// The node-pick conflicts the server explains (English) get a translated text.
+const nodeConflictKeys: readonly (readonly [string, string])[] = [
+  ['unknown node', 'publication.direct.errors.unknownNode'],
+  ['this file is already being published on another node', 'publication.direct.errors.otherNode'],
+]
 
 // mapLimit runs fn over items with at most `limit` calls in flight and keeps
 // the results in input order. fn must not throw (wrap failures in its result).

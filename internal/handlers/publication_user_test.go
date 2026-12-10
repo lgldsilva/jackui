@@ -18,8 +18,9 @@ import (
 )
 
 type fakePublisher struct {
-	err   error
-	calls []string
+	err        error
+	calls      []string
+	lastDirect publicationrequest.DirectRequest
 }
 
 func (f *fakePublisher) PublishDownload(_ context.Context, user int64, id int, account, logical string) (publicationintent.Intent, error) {

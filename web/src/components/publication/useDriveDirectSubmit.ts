@@ -23,6 +23,8 @@ export type DriveSubmitInput = {
   readonly dest: DestinationRef
   // Ask every created publication to keep seeding from Drive.
   readonly seed?: boolean
+  // Node that runs the uploads ('' = automatic).
+  readonly node?: string
 }
 
 export type DriveSubmitOutcome = {
@@ -80,14 +82,14 @@ export function useDriveDirectSubmit() {
   // waiting for its slow idle poll; outside the provider this is a no-op.
   const publications = usePublication()
   const bump = publications?.bump
-  return useCallback(async ({ result, files, selected, dest, seed = false }: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
+  return useCallback(async ({ result, files, selected, dest, seed = false, node = '' }: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
     const destLabel = t('downloads.dest.driveOption', { name: dest.logicalId })
     const check = checkDirectSelection(files, selected)
     if (!check.ok) {
       return { created: 0, failed: 0, destLabel, error: t(`publication.direct.validation.${check.reason}`, { max: MAX_DIRECT_FILES }) }
     }
     const source = await resolveSource(result)
-    const results = await mapLimit(buildDirectRequests(source, check.indices, dest, seed), CONCURRENCY, publishOne)
+    const results = await mapLimit(buildDirectRequests(source, check.indices, dest, { seed, node }), CONCURRENCY, publishOne)
     const summary = summariseDirectResults(results)
     if (summary.created > 0) bump?.()
     const reason = summary.failed > 0 ? failureReason(t, summary.firstFailure) : undefined
