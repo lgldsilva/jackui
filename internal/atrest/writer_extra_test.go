@@ -129,7 +129,7 @@ func TestWriterRewriteDamagedSealedUnitFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := UnitOffset(0, UnitSize) + NonceSize + 4
-	if _, err := f.WriteAt([]byte{0xFF}, at); err != nil {
+	if _, err := flipAt(f, at); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.WriteAt([]byte{1}, 8); !errors.Is(err, ErrDamage) {

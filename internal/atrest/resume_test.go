@@ -296,8 +296,14 @@ func TestReaderCacheSurvivesFailedOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Damage unit 1 only: an open failure there must not poison unit 0's cache.
+	// Flip the byte (XOR): writing a constant left it unchanged whenever the
+	// random ciphertext already held that value (1 run in 256).
 	at := UnitOffset(1, UnitSize) + NonceSize + 3
-	if _, err := f.WriteAt([]byte{0xFF}, at); err != nil {
+	b := make([]byte, 1)
+	if _, err := f.ReadAt(b, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte{b[0] ^ 0xFF}, at); err != nil {
 		t.Fatal(err)
 	}
 	r := NewReader(f, mustHeaderFromFile(t, f), mustKeyFromFile(t, f, scope))

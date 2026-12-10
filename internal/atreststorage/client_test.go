@@ -305,7 +305,7 @@ func TestReaderRejectsDamagedContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteAt([]byte{0xFF}, atrest.HeaderSize+atrest.NonceSize+3); err != nil {
+	if _, err := flipAt(f, atrest.HeaderSize+atrest.NonceSize+3); err != nil {
 		t.Fatal(err)
 	}
 	_ = f.Close()

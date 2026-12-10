@@ -325,7 +325,7 @@ func TestReaderDetectsDamage(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := UnitOffset(0, UnitSize) + NonceSize + 10
-	if _, err := f.WriteAt([]byte{0xFF}, at); err != nil {
+	if _, err := flipAt(f, at); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := openPlain(t, f, scope).ReadAt(make([]byte, 16), 0); !errors.Is(err, ErrDamage) {

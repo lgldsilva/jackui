@@ -149,7 +149,7 @@ func TestReadAtFailsClosedOnDamagedSealedUnit(t *testing.T) {
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteAt([]byte{0xFF}, UnitOffset(0, UnitSize)+NonceSize+9); err != nil {
+	if _, err := flipAt(f, UnitOffset(0, UnitSize)+NonceSize+9); err != nil {
 		t.Fatal(err)
 	}
 	n, err := w.ReadAt(make([]byte, 16), 0)
