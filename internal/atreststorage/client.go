@@ -65,6 +65,12 @@ type Spec struct {
 	// protected on-disk path and creates the parents. nil keeps the plaintext
 	// layout (unencrypted-name mounts and tests).
 	Layout func(abs string, dir bool) (string, error)
+	// LayoutRoot is the directory every Layout-mapped path must stay inside
+	// (the encrypted mount's root). Protected names replace every plaintext
+	// segment, BaseDir's own included, so a mapped path is NOT under BaseDir;
+	// containment and the symlink walk are checked against this root instead.
+	// Empty means BaseDir (a Layout that keeps the plaintext prefix).
+	LayoutRoot string
 	// SeedPaths maps a torrent file index to an EXISTING container on disk. It is
 	// the relocated-seeding mode: no directory is created and no Layout runs;
 	// every path must already exist under BaseDir. Piece data is verified and
@@ -95,10 +101,22 @@ func NewClient(spec Spec) (*Client, error) {
 			return filepath.Join(parts...)
 		}
 	}
+	if spec.LayoutRoot != "" && spec.LayoutRoot != spec.BaseDir && !withinDir(spec.LayoutRoot, spec.BaseDir) {
+		return nil, fmt.Errorf("%w: base %q is outside layout root %q", ErrLayout, spec.BaseDir, spec.LayoutRoot)
+	}
 	if spec.Completion == nil {
 		spec.Completion = storage.NewMapPieceCompletion()
 	}
 	return &Client{spec: spec}, nil
+}
+
+// root is the containment root for on-disk paths: the layout root when the
+// names are mapped, BaseDir otherwise.
+func (c *Client) root() string {
+	if c.spec.Layout != nil && c.spec.LayoutRoot != "" {
+		return c.spec.LayoutRoot
+	}
+	return c.spec.BaseDir
 }
 
 // OpenTorrent resolves every file path once and returns the torrent storage.
@@ -118,7 +136,7 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		paths:      make([]string, 0, len(files)),
 		sizes:      make([]int64, 0, len(files)),
 		handles:    make(map[int]*fileHandle, len(files)),
-		base:       c.spec.BaseDir,
+		base:       c.root(),
 	}
 	for i := range files {
 		full, err := c.filePath(dir, info, i, &files[i])
@@ -161,12 +179,12 @@ func (c *Client) torrentDir(info *metainfo.Info, hash metainfo.Hash) (string, er
 		if err != nil {
 			return "", err
 		}
-		if !withinDir(c.spec.BaseDir, mapped) {
+		if !withinDir(c.root(), mapped) {
 			return "", fmt.Errorf("%w: mapped dir %q", ErrLayout, mapped)
 		}
 		dir = mapped
 	}
-	if err := rejectSymlinkedComponents(c.spec.BaseDir, dir); err != nil {
+	if err := rejectSymlinkedComponents(c.root(), dir); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -196,12 +214,12 @@ func (c *Client) filePath(dir string, info *metainfo.Info, i int, file *metainfo
 		if err != nil {
 			return "", err
 		}
-		if !withinDir(c.spec.BaseDir, mapped) {
+		if !withinDir(c.root(), mapped) {
 			return "", fmt.Errorf("%w: mapped file %q", ErrLayout, mapped)
 		}
 		full = mapped
 	}
-	if err := rejectSymlinkedComponents(c.spec.BaseDir, full); err != nil {
+	if err := rejectSymlinkedComponents(c.root(), full); err != nil {
 		return "", err
 	}
 	return full, nil
