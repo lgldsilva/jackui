@@ -27,6 +27,7 @@ const StreamCacheCard = lazy(() => import('../components/StreamCacheCard'))
 const StreamSettingsCard = lazy(() => import('../components/StreamSettingsCard'))
 const DownloadsQueueCard = lazy(() => import('../components/DownloadsQueueCard'))
 const ExternalMountsCard = lazy(() => import('../components/ExternalMountsCard'))
+const EncryptionMigrationCard = lazy(() => import('../components/encryption/EncryptionMigrationCard'))
 const TranscodeCapabilitiesCard = lazy(() => import('../components/TranscodeCapabilitiesCard'))
 const ActiveTranscodesCard = lazy(() => import('../components/ActiveTranscodesCard'))
 const AIBenchmarkCard = lazy(() => import('../components/AIBenchmarkCard'))
@@ -318,6 +319,7 @@ export default function SettingsPage() {
           </section>
           <DownloadsQueueCard />
           <ExternalMountsCard />
+          <EncryptionMigrationCard />
           </>
         )}
 

@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Lock, ShieldAlert } from 'lucide-react'
+import { KeyRound, Lock, ShieldAlert } from 'lucide-react'
 import { encryptToggleState, EncryptHint } from '../lib/mountEncryption'
 
 const HINT_KEYS: Record<Exclude<EncryptHint, null>, string> = {
@@ -42,6 +42,12 @@ export default function MountEncryptionToggle({ checked, lockedOn, canEncrypt, o
         <p id={hintId} className={`flex items-center gap-1 text-[11px] ${state.hint === 'irreversible' ? 'text-amber-400' : 'text-text-muted'}`}>
           {state.hint === 'irreversible' && <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />}
           {t(HINT_KEYS[state.hint])}
+        </p>
+      )}
+      {state.hint === 'irreversible' && (
+        <p role="note" className="flex items-start gap-1 text-[11px] text-amber-300">
+          <KeyRound className="w-3.5 h-3.5 mt-px flex-shrink-0" aria-hidden="true" />
+          {t('mounts.encrypt_backup_warning')}
         </p>
       )}
     </div>

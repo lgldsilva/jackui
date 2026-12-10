@@ -1934,7 +1934,8 @@
     "no_users": "No users to list.",
     "per_user_note": "Each user sees and writes only in their own subdirectory inside this folder.",
     "add": "Add mount",
-    "save": "Save"
+    "save": "Save",
+    "encrypt_backup_warning": "Back up JACKUI_ATREST_MASTER_KEY before saving: without it the encrypted files cannot be recovered, by the app or by atrestctl. See the recovery runbook in docs/ENCRYPTED_MOUNTS.md."
   },
   "login": {
     "invalid_code": "Invalid code, try again.",
@@ -2202,5 +2203,24 @@
     "publicationUnarchiveFailed": "Could not unarchive the publication: {{reason}}",
     "emptyTitle": "Nothing archived",
     "emptyDesc": "Archiving stops an item's seeding/downloading and keeps it here, files included, to resume whenever you want."
+  },
+  "encMigration": {
+    "title": "Encrypt existing files",
+    "description": "Files that were on an encrypted mount before encryption was turned on stay readable in plaintext until migrated. The migration rewrites each one encrypted, verifies it and only then removes the plaintext; playback keeps working meanwhile. It can be paused, and it resumes on its own after a restart or on another instance.",
+    "state_idle": "Not started",
+    "state_running": "Migrating",
+    "state_paused": "Paused",
+    "state_completed": "Completed",
+    "state_failed": "Failed",
+    "start": "Start migration",
+    "resume": "Resume",
+    "restart": "Run again",
+    "pause": "Pause",
+    "progress": "Migration progress of {{mount}}",
+    "files": "{{done}} of {{total}} files",
+    "current": "Now: {{path}}",
+    "count_legacy": "Count plaintext files",
+    "legacy_one": "{{count}} plaintext file left ({{size}})",
+    "legacy_other": "{{count}} plaintext files left ({{size}})"
   }
 }

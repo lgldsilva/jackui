@@ -1934,7 +1934,8 @@
     "no_users": "Sem usuários para listar.",
     "per_user_note": "Cada usuário vê e grava só no seu próprio subdiretório dentro desta pasta.",
     "add": "Adicionar mount",
-    "save": "Salvar"
+    "save": "Salvar",
+    "encrypt_backup_warning": "Faça backup da JACKUI_ATREST_MASTER_KEY antes de salvar: sem ela os arquivos criptografados não podem ser recuperados, nem pelo app nem pelo atrestctl. Veja o runbook de recuperação em docs/ENCRYPTED_MOUNTS.md."
   },
   "login": {
     "invalid_code": "Código inválido, tente de novo.",
@@ -2202,5 +2203,24 @@
     "publicationUnarchiveFailed": "Não foi possível desarquivar a publicação: {{reason}}",
     "emptyTitle": "Nada arquivado",
     "emptyDesc": "Arquivar para o seed/download de um item e o guarda aqui, com os arquivos, para retomar quando quiser."
+  },
+  "encMigration": {
+    "title": "Criptografar arquivos existentes",
+    "description": "Arquivos que já estavam num mount criptografado antes de a criptografia ser ligada continuam legíveis em texto claro até serem migrados. A migração regrava cada um criptografado, verifica e só então remove o texto claro; a reprodução continua funcionando nesse meio-tempo. Ela pode ser pausada e retoma sozinha após um reinício ou em outra instância.",
+    "state_idle": "Não iniciada",
+    "state_running": "Migrando",
+    "state_paused": "Pausada",
+    "state_completed": "Concluída",
+    "state_failed": "Falhou",
+    "start": "Iniciar migração",
+    "resume": "Retomar",
+    "restart": "Rodar de novo",
+    "pause": "Pausar",
+    "progress": "Progresso da migração de {{mount}}",
+    "files": "{{done}} de {{total}} arquivos",
+    "current": "Agora: {{path}}",
+    "count_legacy": "Contar arquivos em texto claro",
+    "legacy_one": "{{count}} arquivo em texto claro restante ({{size}})",
+    "legacy_other": "{{count}} arquivos em texto claro restantes ({{size}})"
   }
 }

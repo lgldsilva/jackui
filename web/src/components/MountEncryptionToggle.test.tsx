@@ -32,11 +32,13 @@ describe('MountEncryptionToggle', () => {
     expect(toggle).toBeChecked()
     expect(toggle).toBeDisabled()
     expect(toggle).toHaveAccessibleDescription(/cannot be turned off/i)
+    expect(screen.queryByRole('note')).toBeNull()
   })
 
   it('warns before saving a new ON and can still be undone', async () => {
     const { onChange, toggle } = setup({ checked: true, lockedOn: false, canEncrypt: true })
     expect(toggle).toHaveAccessibleDescription(/once saved/i)
+    expect(screen.getByRole('note')).toHaveTextContent(/back up JACKUI_ATREST_MASTER_KEY/i)
     await userEvent.click(toggle)
     expect(onChange).toHaveBeenCalledWith(false)
   })
