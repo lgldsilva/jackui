@@ -41,6 +41,10 @@ type EncryptedDownloadStorage struct {
 	// every plaintext segment (BaseDir's included), so they are contained by
 	// the mount root, not by BaseDir.
 	Root string
+	// Replaceable lets the adapter replace a stale container (damaged, another
+	// scope or another size) at a file's protected name; it answers false for
+	// any plaintext path a completed download holds. nil never replaces.
+	Replaceable func(infoHash, plainAbs string) bool
 }
 
 // downloadStorage builds a per-torrent file storage rooted at
@@ -51,13 +55,14 @@ type EncryptedDownloadStorage struct {
 func (s *Streamer) downloadStorage(ds DownloadStorageSpec) (storage.ClientImpl, error) {
 	if ds.Encrypted != nil {
 		client, err := atreststorage.NewClient(atreststorage.Spec{
-			BaseDir:    ds.BaseDir,
-			TorrentDir: downloadTorrentDirMaker(ds.Sanitize),
-			FilePath:   downloadFileRelPath,
-			ScopeKey:   ds.Encrypted.ScopeKey,
-			Layout:     ds.Encrypted.Layout,
-			LayoutRoot: ds.Encrypted.Root,
-			Completion: s.dlPieceCompletion,
+			BaseDir:     ds.BaseDir,
+			TorrentDir:  downloadTorrentDirMaker(ds.Sanitize),
+			FilePath:    downloadFileRelPath,
+			ScopeKey:    ds.Encrypted.ScopeKey,
+			Layout:      ds.Encrypted.Layout,
+			LayoutRoot:  ds.Encrypted.Root,
+			Completion:  s.dlPieceCompletion,
+			Replaceable: ds.Encrypted.Replaceable,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("encrypted storage: %w", err)

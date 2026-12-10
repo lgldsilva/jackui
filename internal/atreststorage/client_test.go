@@ -475,19 +475,23 @@ func TestLayoutMapsPlaintextNames(t *testing.T) {
 		Pieces:      make([]byte, 20),
 	}
 	plain := bytes.Repeat([]byte{3}, atrest.UnitSize)
-	// Map every path to a ".enc" sibling, creating parents like the real
-	// namespace does.
+	// Map every plaintext segment to a ".enc" name, creating parents like the
+	// real namespace does: the layout always receives whole PLAINTEXT paths.
 	layout := func(abs string, dirTarget bool) (string, error) {
-		if dirTarget {
-			if err := os.MkdirAll(abs+".enc", 0o755); err != nil {
-				return "", err
-			}
-			return abs + ".enc", nil
-		}
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		rel, err := filepath.Rel(dir, abs)
+		if err != nil {
 			return "", err
 		}
-		return abs + ".enc", nil
+		parts := strings.Split(rel, string(os.PathSeparator))
+		for i := range parts {
+			parts[i] += ".enc"
+		}
+		mapped := filepath.Join(append([]string{dir}, parts...)...)
+		mk := filepath.Dir(mapped)
+		if dirTarget {
+			mk = mapped
+		}
+		return mapped, os.MkdirAll(mk, 0o755)
 	}
 	cl, err := NewClient(Spec{
 		BaseDir:  dir,
@@ -506,21 +510,8 @@ func TestLayoutMapsPlaintextNames(t *testing.T) {
 	if err := tw.Piece(p).MarkComplete(); err != nil {
 		t.Fatal(err)
 	}
-	mapped := filepath.Join(dir, "Solo.enc", "x.bin.enc")
-	if _, err := os.Stat(mapped); err != nil {
-		// Single-file torrents land under Solo.enc/<name>.enc; the exact file
-		// name is the default maker's, so look for any container in the dir.
-		entries, derr := os.ReadDir(filepath.Join(dir, "Solo.enc"))
-		if derr != nil {
-			t.Fatalf("mapped dir: %v", derr)
-		}
-		for _, e := range entries {
-			if strings.HasSuffix(e.Name(), ".enc") {
-				mapped = filepath.Join(dir, "Solo.enc", e.Name())
-				break
-			}
-		}
-	}
+	// Single-file torrents land under Solo/<name>: both segments are mapped.
+	mapped := filepath.Join(dir, "Solo.enc", "Solo.enc")
 	raw, err := os.ReadFile(mapped)
 	if err != nil {
 		t.Fatalf("mapped container: %v", err)

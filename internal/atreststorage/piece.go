@@ -18,10 +18,12 @@ type torrent struct {
 	base       string
 	dir        string
 	paths      []string
+	plain      []string // plaintext path per file, for the replace policy
 	sizes      []int64
 	index      segments.Index
 	key        []byte
 	completion storage.PieceCompletion
+	replace    func(infoHash, plainAbs string) bool // nil: never replace a stale container
 	// ckey is the info hash under which this adapter's verdicts are stored:
 	// derived from the scope key, so the shared store never mixes them with a
 	// plaintext storage's verdicts for the same torrent (or another scope's).
@@ -36,16 +38,26 @@ type torrent struct {
 	present   map[int]bool
 }
 
-// handle returns (opening on first use) the container for file index i.
-func (t *torrent) handle(i int) *fileHandle {
+// handle returns (opening on first use) the container for file index i, or
+// ErrClosed once the torrent's storage is closed: the engine's hasher may still
+// call in after Close, and must neither panic nor reopen a container.
+func (t *torrent) handle(i int) (*fileHandle, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.handles == nil {
+		return nil, ErrClosed
+	}
 	if h, ok := t.handles[i]; ok {
-		return h
+		return h, nil
 	}
 	h := &fileHandle{base: t.base, path: t.paths[i], size: t.sizes[i], key: t.key}
+	if t.replace != nil {
+		plain := t.plain[i]
+		hash := t.hash.HexString()
+		h.mayReplace = func() bool { return t.replace(hash, plain) }
+	}
 	t.handles[i] = h
-	return h
+	return h, nil
 }
 
 // piece builds the storage view anacrolix hands to the torrent engine.
@@ -57,7 +69,11 @@ func (t *torrent) piece(p metainfo.Piece) storage.PieceImpl {
 func (t *torrent) readAt(p []byte, abs int64) (int, error) {
 	var done int
 	for i, e := range t.index.LocateIter(segments.Extent{Start: abs, Length: int64(len(p))}) {
-		n, err := t.handle(i).readAt(p[done:done+int(e.Length)], e.Start)
+		h, err := t.handle(i)
+		if err != nil {
+			return done, err
+		}
+		n, err := h.readAt(p[done:done+int(e.Length)], e.Start)
 		done += n
 		if int64(n) != e.Length {
 			if err == nil {
@@ -73,7 +89,11 @@ func (t *torrent) readAt(p []byte, abs int64) (int, error) {
 func (t *torrent) writeAt(p []byte, abs int64) (int, error) {
 	var done int
 	for i, e := range t.index.LocateIter(segments.Extent{Start: abs, Length: int64(len(p))}) {
-		n, err := t.handle(i).writeAt(p[done:done+int(e.Length)], e.Start)
+		h, err := t.handle(i)
+		if err != nil {
+			return done, err
+		}
+		n, err := h.writeAt(p[done:done+int(e.Length)], e.Start)
 		done += n
 		if int64(n) != e.Length {
 			if err == nil {
@@ -169,7 +189,11 @@ func (t *torrent) ensureEmptyFiles() error {
 		if size != 0 {
 			continue
 		}
-		if err := t.handle(i).ensureContainer(); err != nil {
+		h, err := t.handle(i)
+		if err != nil {
+			return err
+		}
+		if err := h.ensureContainer(); err != nil {
 			return err
 		}
 	}
@@ -205,7 +229,11 @@ func (pc *piece) MarkComplete() error {
 		if e.Length == 0 {
 			continue
 		}
-		if err := pc.t.handle(i).sealRange(e.Start, e.Length); err != nil {
+		h, err := pc.t.handle(i)
+		if err != nil {
+			return err
+		}
+		if err := h.sealRange(e.Start, e.Length); err != nil {
 			return err
 		}
 	}

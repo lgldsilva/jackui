@@ -176,7 +176,9 @@ func TestDownloadStorageEncryptedBranch(t *testing.T) {
 	if err := to.Piece(info.Piece(0)).MarkComplete(); err != nil {
 		t.Fatalf("MarkComplete: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(base, "Movie.mkv.enc", "Movie.mkv.enc")); err != nil {
+	// The layout receives whole PLAINTEXT paths (this fake only suffixes the
+	// last segment), never the already-mapped torrent directory.
+	if _, err := os.Stat(filepath.Join(base, "Movie.mkv", "Movie.mkv.enc")); err != nil {
 		t.Fatalf("encrypted container missing: %v", err)
 	}
 	// A missing or short scope key is refused before any file is created.

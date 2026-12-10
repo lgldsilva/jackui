@@ -33,6 +33,18 @@ func initVaultStore(deps *appDeps) {
 	if n := len(deps.cfg.EncryptedMountNames()); store != nil && n > 0 {
 		log.Printf("At-rest encryption: %d encrypted mount(s) ready", n)
 	}
+	reclaimOnVaultReady(deps)
+}
+
+// reclaimOnVaultReady runs the boot reclaim (reclaimEncryptedLeftovers) as soon
+// as the primary's key store is ready, whatever else fails later (streamer,
+// downloads store): main calls initVaultStore before any worker starts and
+// before the routes are registered, so nothing writes the mounts yet.
+func reclaimOnVaultReady(deps *appDeps) int {
+	if deps.vaultStore == nil {
+		return 0
+	}
+	return reclaimEncryptedLeftovers(deps.cfg.MountsSnapshot())
 }
 
 // bootVault applies the invariants above and returns the store, or nil when

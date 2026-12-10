@@ -22,12 +22,18 @@ type fileHandle struct {
 	path string
 	size int64
 	key  []byte
+	// mayReplace, when set, says whether a stale container at path may be
+	// replaced (see Spec.Replaceable).
+	mayReplace func() bool
 
 	mu sync.Mutex
-	wf *os.File
-	w  *atrest.Writer
-	rf *os.File
-	r  *atrest.Reader
+	// closed is set by close: a call that fetched the handle just before the
+	// torrent closed must not reopen the container afterwards.
+	closed bool
+	wf     *os.File
+	w      *atrest.Writer
+	rf     *os.File
+	r      *atrest.Reader
 }
 
 // writeAt merges bytes into the container at file offset off.
@@ -49,6 +55,9 @@ func (h *fileHandle) writeAt(p []byte, off int64) (int, error) {
 // file already exists (restart mid-download, or a piece re-written after a bad
 // hash check).
 func (h *fileHandle) openWriterLocked() (*atrest.Writer, error) {
+	if h.closed {
+		return nil, ErrClosed
+	}
 	if h.w != nil {
 		return h.w, nil
 	}
@@ -69,15 +78,7 @@ func (h *fileHandle) openWriterLocked() (*atrest.Writer, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	var w *atrest.Writer
-	if st.Size() == 0 {
-		w, err = atrest.Create(f, h.size, h.key, nil)
-	} else {
-		w, err = atrest.OpenWriter(f, h.key)
-		if err == nil && w.Header().PlaintextSize != h.size {
-			err = fmt.Errorf("%w: %s", ErrSizeMismatch, h.path)
-		}
-	}
+	w, err := h.startWriter(f, st.Size())
 	if err != nil {
 		_ = f.Close()
 		return nil, err
@@ -110,6 +111,9 @@ func (h *fileHandle) readAt(p []byte, off int64) (int, error) {
 // openReaderLocked opens the decrypted view, returning nil when the container
 // does not exist yet.
 func (h *fileHandle) openReaderLocked() (*atrest.Reader, error) {
+	if h.closed {
+		return nil, ErrClosed
+	}
 	if h.r != nil {
 		return h.r, nil
 	}
@@ -153,6 +157,9 @@ func (h *fileHandle) openReaderLocked() (*atrest.Reader, error) {
 func (h *fileHandle) sealRange(off, length int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return ErrClosed
+	}
 	if h.w == nil {
 		// No write handle: the container exists only if a previous run wrote it.
 		// Refuse a missing one before creating directories or a header, so a
@@ -242,6 +249,7 @@ func (h *fileHandle) closeWriterLocked() error {
 func (h *fileHandle) close() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.closed = true
 	var errs []error
 	if h.w != nil {
 		errs = append(errs, h.w.Close())

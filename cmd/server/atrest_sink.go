@@ -56,6 +56,28 @@ func (s *mountSink) Sealed(dst string) bool {
 	return isSealedContainer(disk, s.scoped.key)
 }
 
+// PurgePartial implements downloads.EncryptedPurger: the container at the
+// logical file dst is removed (with its index entry) only when it is an
+// unfinished container of this scope; a finished one, a legacy plaintext file
+// or a directory stays.
+func (s *mountSink) PurgePartial(dst string) (bool, error) {
+	rel, err := mountRel(s.mount, dst)
+	if err != nil {
+		return false, err
+	}
+	return s.scoped.ns.RemovePartial(rel)
+}
+
+// PruneEmptyDir implements downloads.EncryptedPurger: the logical directory
+// dir goes only when it holds nothing but its namespace metadata.
+func (s *mountSink) PruneEmptyDir(dir string) (bool, error) {
+	rel, err := mountRel(s.mount, dir)
+	if err != nil {
+		return false, err
+	}
+	return s.scoped.ns.RemoveEmptyDir(rel)
+}
+
 // isSealedContainer reports whether path is a complete container of this
 // scope: a valid header whose file key the scope key unwraps, and a sealed
 // nonce in every unit (UnitsWritten: 12 bytes read per 16 KiB unit). The direct-to-destination adapter writes containers piece by

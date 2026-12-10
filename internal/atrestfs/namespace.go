@@ -281,11 +281,19 @@ func (n *Namespace) Rename(rel, dst string) error {
 	if err != nil {
 		return err
 	}
+	if err := n.requireProtectedLocked(from); err != nil {
+		return err
+	}
 	to, toParent, toDigest, toName, err := n.planFileLocked(dst)
 	if err != nil {
 		return err
 	}
 	if _, err := os.Lstat(to); err == nil {
+		return fmt.Errorf("%w: %s", fs.ErrExist, dst)
+	}
+	// A legacy plaintext entry of the same name would be shadowed by the new
+	// digest (and deleted by the next StageFile commit there).
+	if _, err := n.childDiskNameLocked(toParent, toName, true); err == nil {
 		return fmt.Errorf("%w: %s", fs.ErrExist, dst)
 	}
 	if err := os.Rename(from, to); err != nil {
@@ -296,6 +304,26 @@ func (n *Namespace) Rename(rel, dst string) error {
 		return err
 	}
 	return n.addIndexEntryLocked(toParent, toDigest, toName)
+}
+
+// ErrLegacyEntry refuses a rename of an entry that still has its plaintext
+// name on disk (not migrated yet, or an adopted legacy directory). Giving it a
+// digest name would hide it from the migration, which walks disk names; the
+// caller must copy it through the sealing path instead.
+var ErrLegacyEntry = errors.New("atrestfs: legacy plaintext entry cannot be renamed in place")
+
+// requireProtectedLocked accepts only an entry whose on-disk name is a sealed
+// digest recorded in its parent's index.
+func (n *Namespace) requireProtectedLocked(disk string) error {
+	base := filepath.Base(disk)
+	_, idx, err := n.readMetaLocked(filepath.Dir(disk))
+	if err != nil {
+		return err
+	}
+	if name, ok := idx[base]; !ok || name == base {
+		return fmt.Errorf("%w: %s", ErrLegacyEntry, base)
+	}
+	return nil
 }
 
 // resolveLocked walks rel component by component under the lock.
@@ -388,9 +416,16 @@ func (n *Namespace) ensureChildDirLocked(parent, name string) (string, error) {
 		return "", err
 	}
 	digest := atrest.DiskName(n.nameKey, dirID, name)
-	if _, ok := idx[digest]; ok {
+	if recorded, ok := idx[digest]; ok {
 		path := filepath.Join(parent, digest)
 		if st, serr := os.Lstat(path); serr == nil && st.IsDir() {
+			// The digest is keyed by name, so name is the only true entry. An
+			// older adapter bug recorded digest→digest; heal it on the way.
+			if recorded != name {
+				if err := n.addIndexEntryLocked(parent, digest, name); err != nil {
+					return "", err
+				}
+			}
 			return ensureUnder(n.root, path)
 		}
 	}

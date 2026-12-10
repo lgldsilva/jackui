@@ -214,18 +214,44 @@ func TestRenameLegacyPlaintextSource(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "old.mkv"), []byte("p"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ns.Rename("old.mkv", "new.mkv"); err != nil {
-		t.Fatal(err)
+	// In place it would get a digest name the migration (a disk walk) then
+	// treats as the plaintext name: refused, the caller seal-copies instead.
+	if err := ns.Rename("old.mkv", "new.mkv"); !errors.Is(err, ErrLegacyEntry) {
+		t.Fatalf("legacy rename = %v, want ErrLegacyEntry", err)
 	}
-	if _, err := ns.Resolve("old.mkv"); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("old name still resolves: %v", err)
-	}
-	disk, err := ns.Resolve("new.mkv")
+	disk, err := ns.Resolve("old.mkv")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("legacy source lost: %v", err)
 	}
 	if b, _ := os.ReadFile(disk); string(b) != "p" {
 		t.Fatalf("content = %q", b)
+	}
+	// An adopted legacy directory (plaintext name, indexed as itself) too.
+	if _, err := ns.EnsureDir("Legacy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "Old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ns.EnsureDir("Old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ns.Rename("Old", "New"); !errors.Is(err, ErrLegacyEntry) {
+		t.Fatalf("adopted legacy dir rename = %v", err)
+	}
+}
+
+func TestRenameRefusesLegacyDestination(t *testing.T) {
+	ns, root := testNamespace(t)
+	writeFile(t, ns, "a.mkv", []byte("a"))
+	if err := os.WriteFile(filepath.Join(root, "dst.mkv"), []byte("legacy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ns.Rename("a.mkv", "dst.mkv"); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("rename onto a legacy name = %v, want fs.ErrExist", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "dst.mkv")); string(b) != "legacy" {
+		t.Fatal("legacy destination touched")
 	}
 }
 

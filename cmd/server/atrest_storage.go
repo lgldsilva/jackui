@@ -27,6 +27,10 @@ type scopeLookup interface {
 type atrestStorageResolver struct {
 	lookup scopeLookup
 	mounts func() []config.ExternalMount
+	// held reports whether a plaintext path belongs to someone other than an
+	// in-flight download of the given torrent (downloads.Store.PathHeld). nil:
+	// stale containers are never replaced.
+	held func(ctx context.Context, infoHash, path string) (bool, error)
 
 	mu     sync.Mutex
 	scoped map[string]*scopedNamespace // by mount name
@@ -67,7 +71,23 @@ func (r *atrestStorageResolver) EncryptedStorage(baseDir string) (*streamer.Encr
 		}
 		return scoped.ns.EnsureFile(rel)
 	}
-	return &streamer.EncryptedDownloadStorage{ScopeKey: scoped.key, Layout: layout, Root: filepath.Clean(m.Path)}, nil
+	return &streamer.EncryptedDownloadStorage{
+		ScopeKey: scoped.key, Layout: layout, Root: filepath.Clean(m.Path), Replaceable: r.replaceable,
+	}, nil
+}
+
+// replaceable is the adapter's policy for an abandoned partial container (the
+// adapter never offers a fully sealed one): it is replaced only when no
+// completed download and no other torrent's active row holds its plaintext
+// path. A store error or a missing store keeps it (fail closed).
+func (r *atrestStorageResolver) replaceable(infoHash, plainAbs string) bool {
+	if r.held == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	held, err := r.held(ctx, infoHash, plainAbs)
+	return err == nil && !held
 }
 
 // NamespaceFor returns the mount's namespace and scope key (creating/opening

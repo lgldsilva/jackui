@@ -162,6 +162,9 @@ type Worker struct {
 	// hashLoaded reports whether a torrent is loaded (streamer.IsActive).
 	// A seam so the archive sweep is testable without a live client.
 	hashLoaded func(metainfo.Hash) bool
+	// cachedFilePaths lists a torrent's files without activating it
+	// (streamer.CachedFilePaths); the encrypted purge needs the file list.
+	cachedFilePaths func(metainfo.Hash) []string
 	// liveRowCheck reports whether a row other than exceptID still needs a
 	// torrent (Store.OtherLiveRow). A seam so the sweep's per-torrent cost is
 	// countable in tests.
@@ -319,6 +322,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		w.dropSeed = cfg.Streamer.DropSeed
 		w.verifyFile = cfg.Streamer.VerifyFile
 		w.hashLoaded = cfg.Streamer.IsActive
+		w.cachedFilePaths = cfg.Streamer.CachedFilePaths
 		w.activateSeed = func(ctx context.Context, magnet string) error {
 			_, err := cfg.Streamer.EnsureActive(ctx, magnet)
 			return err

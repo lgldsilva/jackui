@@ -131,7 +131,6 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 		log.Printf("Warning: pending-transfers store init failed (resume disabled): %v", err)
 	} else {
 		deps.pendingTransfers = ts
-		handlers.ReconcilePendingTransfers(ts, deps.transferTracker, d, deps.streamSrv)
 	}
 
 	// Wired BEFORE the per-file resolver: boot-time seeding gates on
@@ -160,6 +159,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 	deps.downloadsWkr = worker
 	if deps.vaultStore != nil {
 		resolver := newAtRestStorageResolver(deps.vaultStore, deps.cfg.MountsSnapshot)
+		resolver.held = d.PathHeld
 		deps.atRestResolver = resolver
 		deps.atRestMigration = newMigrationRunner(resolver, deps.cfg.MountsSnapshot)
 		worker.SetEncryptionResolver(resolver)
@@ -168,6 +168,11 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 			deps.localBrowser.SetCrypto(newBrowserCrypto(resolver))
 		}
 		log.Printf("Downloads: encrypted destinations enabled")
+	}
+	// After SetCrypto: a promote into or out of an encrypted mount resumes
+	// through the name layer, never by raw path.
+	if deps.pendingTransfers != nil {
+		handlers.ReconcilePendingTransfers(deps.pendingTransfers, deps.transferTracker, d, deps.streamSrv, deps.localBrowser)
 	}
 	worker.Start()
 	deps.addCleanup(worker.Stop)
