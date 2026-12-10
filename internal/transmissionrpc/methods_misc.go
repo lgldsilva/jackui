@@ -266,6 +266,9 @@ func (h *Handler) methodTorrentSetLocation(args map[string]interface{}, ident rp
 	if !okLoc {
 		return failResp("location outside allowed download directory")
 	}
+	if h.onEncryptedMount(cleanLoc) {
+		return failResp(errEncryptedLocation)
+	}
 	move, _ := args["move"].(bool)
 
 	if h.store == nil {

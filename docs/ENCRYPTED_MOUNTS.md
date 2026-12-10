@@ -108,6 +108,28 @@ never in the repository.
   served as content.
 - Losing the master key loses every encrypted mount. There is no recovery
   without it; back it up before writing the first byte.
+- **\*arr import and encryption are mutually exclusive.** Sonarr/Radarr read,
+  hardlink or move a finished download by path; on an encrypted mount they
+  would find sealed containers under digest names. The Transmission RPC
+  (`POST /transmission/rpc`) therefore refuses, with a Transmission `result`
+  string (JSON-RPC 2.0: `error.message`), every request that would steer an
+  *arr download into an encrypted mount — deepest, component-aware mount match
+  (`config.EncryptedMountForPath`):
+  - `torrent-add` with a `download-dir` inside one, or whose effective
+    destination is one (the `sharedDir/<category>` auto-promote target when
+    auto-promote is on, otherwise the server download dir):
+    `download-dir is on an encrypted mount; *arr clients cannot read encrypted media`
+    or `auto-promote destination is on an encrypted mount; …`;
+  - `torrent-set` with a label that moves the auto-promote target into one;
+  - `torrent-set-location` onto one (`location is on an encrypted mount; …`);
+  - `session-set` with a `download-dir` inside one (a plaintext one is still
+    accepted and ignored).
+
+  `PUT /api/downloads/settings` also refuses turning `autoPromoteArr` on while
+  the shared directory is inside an encrypted mount (an already-on setting
+  keeps saving, the RPC still refuses each add). Downloads created from the UI
+  are unaffected: they can target an encrypted mount and are sealed as they
+  land.
 
 ## Threat model
 

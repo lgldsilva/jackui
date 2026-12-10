@@ -91,12 +91,39 @@ func validateDownloadsQueue(b *downloadsQueueBody) string {
 // rejecting it would block saving every other knob. A NEW 0 stays rejected —
 // config.yaml cannot persist it (a file 0 reloads as the default).
 func validateDownloadsQueueAgainst(cfg *config.Config, b *downloadsQueueBody) string {
+	if msg := refuseArrPromoteOnEncrypted(cfg, b); msg != "" {
+		return msg
+	}
 	if b.MaxStalls == 0 && cfg.DownloadsQueueSnapshot().MaxStalls == 0 {
 		probe := *b
 		probe.MaxStalls = 1
 		return validateDownloadsQueue(&probe)
 	}
 	return validateDownloadsQueue(b)
+}
+
+// errArrPromoteEncrypted refuses turning on *arr auto-promote while the shared
+// directory is inside an encrypted mount: the *arr would import sealed
+// containers with digest names (FR-032). The Transmission RPC refuses each
+// add/label whose category folder lands in one (transmissionrpc), this only
+// catches the whole tree being encrypted up front.
+const errArrPromoteEncrypted = "autoPromoteArr: the shared directory is on an encrypted mount; *arr clients cannot read encrypted media"
+
+// refuseArrPromoteOnEncrypted rejects only the off→on transition, so an
+// already-on setting (e.g. from the environment) does not block saving the
+// other knobs; the RPC still refuses every *arr download into the mount.
+func refuseArrPromoteOnEncrypted(cfg *config.Config, b *downloadsQueueBody) string {
+	if !b.AutoPromoteArr || cfg.DownloadsQueueSnapshot().AutoPromoteArr {
+		return ""
+	}
+	shared := cfg.StreamSnapshot().SharedDir
+	if shared == "" {
+		return ""
+	}
+	if _, enc := config.EncryptedMountForPath(cfg.MountsSnapshot(), shared); enc {
+		return errArrPromoteEncrypted
+	}
+	return ""
 }
 
 func applyDownloadsQueue(cfg *config.Config, b *downloadsQueueBody) {

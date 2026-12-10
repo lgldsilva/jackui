@@ -32,6 +32,12 @@ readonly ADMIN_USER=admin
 # reusable lives in the repo.
 ADMIN_PASSWORD=""
 JWT_SECRET=""
+# Per-run at-rest master key for the encrypted fixture mount (never committed).
+ATREST_KEY=""
+# Fixture mounts for the encrypted-mount regression matrix
+# (e2e/encrypted_matrix_test.go): one plaintext, one encrypted.
+readonly PLAIN_MOUNT=E2EPlain
+readonly SEALED_MOUNT=E2ESealed
 readonly SERVER_BIN="${PROJECT_ROOT}/web/test-results/jackui-e2e-server"
 server_pid=""
 work_dir=""
@@ -105,7 +111,8 @@ build_artifacts() {
 # developer's config.yaml, .env or exported JACKUI_* never leak into the run.
 start_server() {
 	local log_file=$1
-	mkdir -p "${work_dir}/stream" "${work_dir}/downloads" "${work_dir}/library"
+	mkdir -p "${work_dir}/stream" "${work_dir}/downloads" "${work_dir}/library" \
+		"${work_dir}/plain" "${work_dir}/sealed"
 	pushd "${work_dir}" >/dev/null
 	env -i PATH="${PATH}" HOME="${work_dir}" TZ=UTC \
 		JACKUI_PORT="${PORT}" \
@@ -117,6 +124,9 @@ start_server() {
 		JACKUI_STREAM_DIR="${work_dir}/stream" \
 		JACKUI_DOWNLOAD_DIR="${work_dir}/downloads" \
 		JACKUI_SHARED_DIR="${work_dir}/library" \
+		JACKUI_EXTERNAL_MOUNTS="${PLAIN_MOUNT}:${work_dir}/plain,${SEALED_MOUNT}:${work_dir}/sealed" \
+		JACKUI_ENCRYPTED_MOUNTS="${SEALED_MOUNT}" \
+		JACKUI_ATREST_MASTER_KEY="${ATREST_KEY}" \
 		JACKETT_URL=http://127.0.0.1:9 \
 		"${SERVER_BIN}" >"${log_file}" 2>&1 &
 	server_pid=$!
@@ -162,6 +172,7 @@ main() {
 	trap cleanup EXIT INT TERM
 	ADMIN_PASSWORD="$(openssl rand -hex 16)"
 	JWT_SECRET="$(openssl rand -hex 32)"
+	ATREST_KEY="$(openssl rand -base64 32)"
 	work_dir="$(mktemp -d)"
 	artifact_dir="${E2E_ARTIFACT_DIR:-${PROJECT_ROOT}/web/test-results}"
 	mkdir -p "${artifact_dir}"
@@ -183,6 +194,8 @@ main() {
 run_go_suite() {
 	(cd "${PROJECT_ROOT}" &&
 		E2E_BASE_URL="${BASE_URL}" E2E_ADMIN_USER="${ADMIN_USER}" E2E_ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
+			E2E_PLAIN_MOUNT="${PLAIN_MOUNT}:${work_dir}/plain" \
+			E2E_ENCRYPTED_MOUNT="${SEALED_MOUNT}:${work_dir}/sealed" \
 			go test -tags e2e -count=1 ./e2e/)
 }
 

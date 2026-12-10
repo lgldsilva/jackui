@@ -18,6 +18,7 @@ E2E suite for the sweep's route inventory, three layers:
 | `gated_off_test.go` | feature-gated routes (pprof/transmission-rpc/oauth) are NOT registered |
 | `authz_test.go` | 401 for anonymous on every `/api` route, 403 for plain users on admin routes |
 | `flows_test.go` | user journeys: register→delete, playlist lifecycle, login/refresh/logout, favorites folders |
+| `encrypted_matrix_test.go` | local-library regression matrix on a plaintext AND an encrypted fixture mount (see below) |
 
 Run with `-tags e2e` so the suite stays out of `go test ./...`. CI vets it in
 the ARM Go gates and runs it in the `e2e-smoke` job (see below).
@@ -46,6 +47,32 @@ docker run --rm --network <stack_network> \
   -e E2E_ADMIN_PASSWORD='…' \
   golang:1.27.4-alpine go test -tags e2e ./e2e/
 ```
+
+## Encrypted-mount matrix
+
+`encrypted_matrix_test.go` runs the same operations on two fixture mounts and
+checks the API result and the bytes on disk. It needs the host directory of
+each mount, so it must run on the host of the server under test:
+
+- `E2E_PLAIN_MOUNT=<mount name>:<host dir>` — a plaintext mount
+- `E2E_ENCRYPTED_MOUNT=<mount name>:<host dir>` — a mount listed in
+  `JACKUI_ENCRYPTED_MOUNTS` (the server also needs `JACKUI_ATREST_MASTER_KEY`;
+  generate a throwaway one per run with `openssl rand -base64 32`, never commit it)
+
+A row whose variable is unset is skipped. `scripts/e2e-smoke.sh` sets both
+(`E2EPlain`, `E2ESealed`) with a per-run key.
+
+| Operation | API (both rows) | On disk: plaintext | On disk: encrypted |
+| --- | --- | --- | --- |
+| mkdir, upload | 201 | names as written | digest names only |
+| list | plaintext names, plaintext sizes | — | — |
+| `GET /api/local/file` full + `Range` | 200 / 206 with the plaintext bytes | — | — |
+| `PUT /api/local/text` | 200, read back as written | — | — |
+| rename, move (async, 202), delete | applied, visible in the listing | — | — |
+| thumb | a decodable JPEG, or 204/404 (fail closed) | — | — |
+| archive-entry preview | the plaintext entry, or ≥ 400 (fail closed) | — | — |
+| move plaintext → encrypted → plaintext | bytes survive both ways | — | never the plaintext |
+| final walk | — | the run token IS present | the run token is in NO name and NO file |
 
 ## Expected-status convention
 

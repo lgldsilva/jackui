@@ -33,6 +33,9 @@ func (h *Handler) methodTorrentAdd(args map[string]interface{}, userID int) rpcR
 	if ta.filename == "" && ta.metainfoB64 == "" {
 		return failResp("missing 'filename' or 'metainfo' argument")
 	}
+	if msg := h.refuseEncryptedAdd(ta); msg != "" {
+		return failResp(msg)
+	}
 
 	var infoHash, magnet, name string
 

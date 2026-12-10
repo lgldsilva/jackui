@@ -10,6 +10,9 @@ import (
 // ─── torrent-set ───────────────────────────────────────────────────────────
 
 func (h *Handler) methodTorrentSet(args map[string]interface{}, ident rpcIdentity) rpcResponse {
+	if msg := h.refuseEncryptedLabels(args["labels"]); msg != "" {
+		return failResp(msg)
+	}
 	if h.store == nil {
 		return successResp(nil)
 	}

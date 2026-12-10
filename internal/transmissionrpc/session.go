@@ -97,6 +97,9 @@ func (h *Handler) establishSession(c *gin.Context, sid, user, pass string) bool 
 // ─── session-set ───────────────────────────────────────────────────────────
 
 func (h *Handler) methodSessionSet(args map[string]interface{}) rpcResponse {
+	if msg := h.refuseEncryptedSessionDir(args); msg != "" {
+		return failResp(msg)
+	}
 	h.applySessionAltSpeed(args)
 	h.applySessionQueue(args)
 	h.applySessionSpeedLimits(args)

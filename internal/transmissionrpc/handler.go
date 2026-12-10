@@ -17,6 +17,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
@@ -120,6 +121,9 @@ type Handler struct {
 	// path. nil autoPromote ⇒ feature off (reports the plain downloadDir).
 	sharedDir   string
 	autoPromote func() bool
+	// mounts lists the external mounts so destinations on an encrypted one are
+	// refused (encrypted_dest.go). nil = no encrypted mounts known.
+	mounts func() []config.ExternalMount
 
 	// lockout guards the Basic-Auth password-verify path against brute force.
 	// Optional (nil = disabled) so tests and existing callers don't have to
