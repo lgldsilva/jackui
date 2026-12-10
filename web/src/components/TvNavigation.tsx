@@ -1,0 +1,60 @@
+// Mounted once in App: while TV mode is on, arrows move focus spatially inside
+// the top layer, Back closes that layer (or goes back), and a gamepad drives the
+// same pipeline. Renders nothing.
+
+import { useEffect } from 'react'
+import { noteGamepadSeen, useTvMode } from '../lib/tv/tvMode'
+import { startGamepadLoop, type PadCommand } from '../lib/tv/gamepad'
+import { activateFocused, cycleSelect, dispatchArrow, goBack, interpretTvKey, moveFocus, openFocusedSelect } from '../lib/tv/tvNavigation'
+
+export function handleTvKeyDown(e: KeyboardEvent): void {
+  const action = interpretTvKey(e)
+  if (action === null) return
+  if (action.kind === 'back') {
+    e.preventDefault()
+    goBack()
+    return
+  }
+  if (action.kind === 'open') {
+    // No picker API: leave Enter to the browser's own select handling.
+    if (openFocusedSelect()) e.preventDefault()
+    return
+  }
+  if (action.kind === 'cycle') {
+    e.preventDefault()
+    if (e.target instanceof HTMLSelectElement) cycleSelect(e.target, action.delta)
+    return
+  }
+  // Nothing that way: leave the key alone so the page can still scroll.
+  if (moveFocus(action.dir)) e.preventDefault()
+}
+
+export function runPadCommand(cmd: PadCommand): void {
+  if (cmd.kind === 'move') dispatchArrow(cmd.dir)
+  else if (cmd.kind === 'select') activateFocused()
+  else goBack()
+}
+
+export default function TvNavigation() {
+  const { enabled } = useTvMode()
+
+  useEffect(() => {
+    globalThis.addEventListener('gamepadconnected', noteGamepadSeen)
+    return () => globalThis.removeEventListener('gamepadconnected', noteGamepadSeen)
+  }, [])
+
+  useEffect(() => {
+    if (!enabled) return
+    // Bubble phase on document: React's root listener (inside it) runs first, so
+    // a widget that handles its own arrows (preventDefault) wins; the player's
+    // window listener runs after and is skipped by interpretTvKey.
+    document.addEventListener('keydown', handleTvKeyDown)
+    const stopPad = startGamepadLoop(runPadCommand)
+    return () => {
+      document.removeEventListener('keydown', handleTvKeyDown)
+      stopPad()
+    }
+  }, [enabled])
+
+  return null
+}

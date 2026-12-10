@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import { bootstrapTheme } from './lib/theme'
+import { bootstrapTvMode } from './lib/tv/tvMode'
 import { bootRouteRestore } from './lib/bootRoute'
 import { registerServiceWorker } from './lib/push'
 import { installUnhandledRejectionToast } from './lib/unhandledRejection'
@@ -18,6 +19,9 @@ installChunkReloadGuard({ reload: () => window.location.reload(), storage: getSa
 // Set the dark class + color-scheme BEFORE React renders so the first paint
 // already matches the user's stored choice (avoids a flash of the wrong theme).
 bootstrapTheme()
+
+// TV mode (remote / D-pad): ?tv=1|0, the stored Settings choice, or a TV browser.
+bootstrapTvMode()
 
 // Jump to the last visited route before mount so a PWA cold-boot lands on the
 // right screen instead of flashing the root (SearchPage) for a frame.

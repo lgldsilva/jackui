@@ -135,7 +135,8 @@ function dispatchActionKey(ev: KeyboardEvent, opts: {
   useEffect(() => {
     if (!enabled) return
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (isEditableTarget(ev.target)) return
+      // Another layer (TV mode's spatial focus / Back) already acted on it.
+      if (ev.defaultPrevented || isEditableTarget(ev.target)) return
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a') {
         if (!canModify || visible.length === 0) return
         ev.preventDefault()

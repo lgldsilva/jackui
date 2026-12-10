@@ -100,3 +100,22 @@ describe('useLocalKeyboardNav', () => {
     expect(callbacks.onClearSelection).toHaveBeenCalled()
   })
 })
+
+describe('useLocalKeyboardNav — keys another layer already handled', () => {
+  it('ignores a key whose default was prevented (TV mode moved focus / went back)', () => {
+    const callbacks = {
+      onOpen: vi.fn(), onQuickPreview: vi.fn(), onGoUp: vi.fn(), onRename: vi.fn(),
+      onDelete: vi.fn(), onSelectAll: vi.fn(), onClearSelection: vi.fn(),
+    }
+    const { getByTestId } = render(<Harness callbacks={callbacks} />)
+    const handled = (key: string) => {
+      const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      ev.preventDefault()
+      globalThis.dispatchEvent(ev)
+    }
+    handled('ArrowDown')
+    handled('Backspace')
+    expect(getByTestId('focused').textContent).toBe('none')
+    expect(callbacks.onGoUp).not.toHaveBeenCalled()
+  })
+})

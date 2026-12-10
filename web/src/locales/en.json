@@ -346,6 +346,16 @@
       "autoFetchHelp": "Looks up a subtitle on OpenSubtitles when playback starts — zero clicks",
       "burnDefault": "Burn subtitle when transcoding",
       "burnDefaultHelp": "Burns the active subtitle into the picture when the session transcodes (uses more CPU)"
+    },
+    "tvMode": {
+      "title": "TV mode",
+      "description": "Navigate with a TV remote, the arrow keys or a gamepad: arrows move between controls, OK/Enter opens, Back/Backspace closes the open window or goes back.",
+      "label": "Remote navigation",
+      "auto": "Automatic (TV browser or gamepad)",
+      "on": "Always on",
+      "off": "Off",
+      "statusOn": "TV mode is active on this device.",
+      "statusOff": "TV mode is inactive on this device."
     }
   },
   "account": {

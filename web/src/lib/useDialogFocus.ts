@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-const FOCUSABLE_SELECTOR = [
+export const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not([disabled])',
   'textarea:not([disabled])',
@@ -22,7 +22,7 @@ export type DialogFocusOptions = {
   readonly initialFocus?: 'first' | 'container'
 }
 
-function isHidden(el: HTMLElement, container: HTMLElement): boolean {
+export function isHidden(el: HTMLElement, container: HTMLElement): boolean {
   if (el.closest('[hidden], [inert]') != null) return true
   // checkVisibility covers display:none on any ancestor; jsdom and older
   // Safari lack it, hence the manual walk below.
