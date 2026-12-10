@@ -122,6 +122,14 @@ type Config struct {
 	// TrackerAllowed vets each metainfo tracker before a swarm Source may
 	// announce to it (nil: netguard.PublicURLHost — never a private address).
 	TrackerAllowed func(ctx context.Context, tracker string) bool
+	// Checkpoints, when set, persists resume checkpoints of every body's pass
+	// (one at least every CheckpointEvery bytes delivered) and lets a body
+	// resume from one at a provider's acknowledged offset (#350). nil: every
+	// pass starts at byte zero and a resumed upload re-reads its prefix.
+	Checkpoints CheckpointStore
+	// CheckpointEvery is the spacing of checkpoints; zero means
+	// DefaultCheckpointEvery.
+	CheckpointEvery int64
 }
 
 // Stager is a publicationintent.ProvenStager. Safe for concurrent use.

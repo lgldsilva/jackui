@@ -89,6 +89,11 @@ type heldBody struct {
 // SourceError forwards the body's source failure (see countedBody).
 func (b *heldBody) SourceError() error { return sourceError(b.ProvenBody) }
 
+// ResumeTo forwards a resume to the wrapped body (see countedBody).
+func (b *heldBody) ResumeTo(ctx context.Context, offset int64) (int64, error) {
+	return resumeBody(ctx, b.ProvenBody, offset)
+}
+
 func (b *heldBody) Close() error {
 	b.once.Do(func() {
 		b.err = b.ProvenBody.Close()

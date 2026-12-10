@@ -91,7 +91,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		return nil, err
 	}
 	metainfo := publicationbridge.DirMetainfo{Dir: metaDir}
-	stagers, err := newPublicationStagers(p, st.intents, metainfo, cacheRoot, peerPort)
+	stagers, err := newPublicationStagers(p, st, metainfo, cacheRoot, peerPort)
 	if err != nil {
 		return nil, err
 	}
@@ -133,8 +133,8 @@ func (s publicationStagers) close() {
 	}
 }
 
-func newPublicationStagers(p config.PublicationConfig, origins publicationbridge.OriginResolver, metainfo publicationbridge.DirMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
-	base := publicationbridge.Config{NodeID: p.NodeID, Origins: origins, Metainfo: metainfo,
+func newPublicationStagers(p config.PublicationConfig, st publicationStores, metainfo publicationbridge.DirMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
+	base := publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: metainfo, Checkpoints: st.checkpoints,
 		CacheRoot: cacheRoot, Capacity: p.CacheBytes(), StallTimeout: publicationStall,
 		Memory: publicationpiecesstream.NewMemoryBudget(publicationMemory)}
 	local := base
@@ -190,6 +190,8 @@ type publicationStores struct {
 	authorizer *publicationdrive.SQLAuthorizer
 	registry   *publicationdrive.Registry
 	state      *publicationdrive.SQLStateStore
+	// checkpoints are the resume checkpoints of upload passes (#350).
+	checkpoints *publicationintent.ResumeCheckpointStore
 }
 
 // openPublicationStores opens the stores in a fixed order and stops at the
@@ -210,6 +212,9 @@ func openPublicationStores(db *sql.DB, key []byte) (publicationStores, error) {
 		return publicationStores{}, err
 	}
 	if st.state, err = publicationdrive.NewSQLStateStore(db, key); err != nil {
+		return publicationStores{}, err
+	}
+	if st.checkpoints, err = publicationintent.NewResumeCheckpointStore(db); err != nil {
 		return publicationStores{}, err
 	}
 	return st, nil

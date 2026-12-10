@@ -212,7 +212,10 @@ func (o Observation) Pass() ObservedPass { return o.pass }
 // hashed, so the digest covers the whole file — including that prefix,
 // which in this attempt was re-read, NOT re-sent. A provider that would skip
 // the prefix WITHOUT reading it leaves the pass incomplete, and the attempt
-// yields no evidence.
+// yields no evidence — unless the body is a ResumableBody and the provider
+// asked it to resume (ResumableReader, observed_resume.go): the body then
+// starts from a checkpoint of an earlier pass over the same origin and
+// counts that prefix as delivered.
 type ProvenBody interface {
 	io.ReadCloser
 	Origin() OriginIdentity
@@ -355,6 +358,7 @@ type observedUploadReader struct {
 	guard  ReadGuard
 
 	mu                      sync.Mutex
+	size                    int64 // the declared length; remaining starts here
 	remaining               int64
 	active, sealed, overlap bool
 	readErr                 error // only sanitized classifications; first failure is terminal
@@ -446,7 +450,7 @@ func uploadObservedAttempt(ctx context.Context, provider UploadProvider, stager 
 		return Observation{}, false, err
 	}
 	size := req.Origin.Length
-	r := &observedUploadReader{ctx: attemptCtx, cancel: cancel, body: body, guard: guard, remaining: size}
+	r := &observedUploadReader{ctx: attemptCtx, cancel: cancel, body: body, guard: guard, size: size, remaining: size}
 	remote, uploadErr := provider.Upload(attemptCtx, req.AccountID, req.DestinationID, req.Key, size, r)
 	obs := Observation{remote: remote}
 	active, overlap, readErr := r.finish()
