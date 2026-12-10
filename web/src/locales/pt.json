@@ -1878,6 +1878,13 @@
     "probed_note": "Probed em {{date}} • Cache atualizado a cada restart, ou via botão refresh acima"
   },
   "mounts": {
+    "encrypt_label": "Criptografar em repouso",
+    "encrypt_note": "Só as novas gravações são criptografadas; os arquivos existentes continuam legíveis até serem migrados.",
+    "encrypt_locked": "A criptografia está ativa neste mount e não pode ser desligada sem migrar os arquivos de volta.",
+    "encrypt_no_key": "Indisponível: este servidor não tem JACKUI_ATREST_MASTER_KEY configurada.",
+    "encrypt_irreversible": "Depois de salva, a criptografia não pode ser desligada sem migrar os arquivos de volta.",
+    "err_encrypt_requires_master_key": "A criptografia exige JACKUI_ATREST_MASTER_KEY configurada no servidor. Nada foi salvo.",
+    "err_encrypt_disable_blocked": "Um mount criptografado não pode ser desligado nem removido até que seus arquivos sejam migrados de volta. Nada foi salvo.",
     "with_access": "Com acesso:",
     "no_one_yet": "ninguém ainda — adicione abaixo",
     "remove_user": "Remover {{user}}",

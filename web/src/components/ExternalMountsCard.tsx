@@ -2,10 +2,12 @@ import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { HardDrive, Loader2, Save, Plus, Trash2, Lock, Users, X, Search } from 'lucide-react'
 import {
-  getMounts, updateMounts, adminListUsers,
+  getMounts, updateMounts, adminListUsers, getEncStatus,
   ExternalMount, AdminUser,
 } from '../api/client'
 import { errMessage } from '../lib/errMessage'
+import { mountSaveErrorMessage } from '../lib/mountErrors'
+import MountEncryptionToggle from './MountEncryptionToggle'
 
 // UserAccessPicker — shows the users with access as removable chips and a search
 // box to add others (typeahead over the users not yet selected). Replaces the
@@ -72,11 +74,13 @@ type Visibility = 'all' | 'restricted' | 'perUser'
 
 // MountRow carries a stable _key for React lists (the mount has no id, and its
 // name changes while editing, so an index/name key would be unstable).
-type MountRow = ExternalMount & { _key: number }
+// _encLocked: the row is encrypted as persisted on the server (cannot be
+// turned off from here).
+type MountRow = ExternalMount & { _key: number; _encLocked?: boolean }
 
 let rowKeySeq = 0
 function withKeys(ms: ExternalMount[]): MountRow[] {
-  return ms.map((m) => ({ ...m, _key: rowKeySeq++ }))
+  return ms.map((m) => ({ ...m, _key: rowKeySeq++, _encLocked: !!m.encrypt }))
 }
 
 function visibilityOf(m: ExternalMount): Visibility {
@@ -105,8 +109,10 @@ export default function ExternalMountsCard() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [canEncrypt, setCanEncrypt] = useState(false)
 
   useEffect(() => {
+    getEncStatus().then((s) => setCanEncrypt(s.masterKeyConfigured)).catch(() => setCanEncrypt(false))
     Promise.all([getMounts(), adminListUsers().catch(() => [] as AdminUser[])])
       .then(([m, u]) => { setMounts(withKeys(m)); setUsers(u) })
       .catch((e: unknown) => setError(errMessage(e)))
@@ -141,10 +147,11 @@ export default function ExternalMountsCard() {
     setSaving(true); setError(''); setNotice('')
     try {
       // Strip the UI-only _key before persisting.
-      await updateMounts(mounts.map(({ _key: _drop, ...m }) => m))
+      await updateMounts(mounts.map(({ _key: _drop, _encLocked: _lock, ...m }) => m))
+      setMounts((ms) => ms ? ms.map((m) => ({ ...m, _encLocked: !!m.encrypt })) : ms)
       setNotice(t('mounts.saved_live'))
     } catch (e: unknown) {
-      setError(errMessage(e))
+      setError(mountSaveErrorMessage(e, t))
     } finally {
       setSaving(false)
     }
@@ -212,6 +219,12 @@ export default function ExternalMountsCard() {
               {vis === 'perUser' && (
                 <p className="text-[11px] text-text-muted">{t('mounts.per_user_note')}</p>
               )}
+              <MountEncryptionToggle
+                checked={!!m.encrypt}
+                lockedOn={!!m._encLocked}
+                canEncrypt={canEncrypt}
+                onChange={(next) => update(i, { encrypt: next })}
+              />
             </div>
           )
         })}

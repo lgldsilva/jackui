@@ -159,6 +159,31 @@ export type ExternalMount = {
   path: string
   userSubpath?: boolean
   allowedUsers?: string[]
+  // encrypt stores new writes encrypted at rest. Once saved it cannot be
+  // turned off without migrating (backend 409 encrypt_disable_blocked).
+  encrypt?: boolean
+}
+
+// EncStatus is GET /api/enc/status (admin). masterKeyConfigured means "this
+// node can encrypt" (key store wired) — the same check PUT /api/mounts uses.
+export type EncStatus = {
+  masterKeyConfigured: boolean
+  mounts: { name: string; encrypted: boolean }[]
+}
+
+const UNKNOWN_ENC_STATUS: EncStatus = { masterKeyConfigured: false, mounts: [] }
+
+// getEncStatus tolerates an older/edge server without the route (404) or a
+// non-admin (403): both read as "cannot encrypt here", never as a crash.
+export const getEncStatus = async (): Promise<EncStatus> => {
+  try {
+    const { data } = await api.get<EncStatus>('/enc/status')
+    return { masterKeyConfigured: !!data?.masterKeyConfigured, mounts: data?.mounts ?? [] }
+  } catch (e: unknown) {
+    const status = (e as { response?: { status?: number } })?.response?.status
+    if (status === 404 || status === 403) return UNKNOWN_ENC_STATUS
+    throw e
+  }
 }
 
 export const getMounts = async (): Promise<ExternalMount[]> => {

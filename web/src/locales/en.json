@@ -1878,6 +1878,13 @@
     "probed_note": "Probed at {{date}} • Cache refreshes on each restart, or via the refresh button above"
   },
   "mounts": {
+    "encrypt_label": "Encrypt at rest",
+    "encrypt_note": "Only new writes are encrypted; existing files stay readable until migrated.",
+    "encrypt_locked": "Encryption is on for this mount and cannot be turned off without migrating its files back.",
+    "encrypt_no_key": "Unavailable: this server has no JACKUI_ATREST_MASTER_KEY configured.",
+    "encrypt_irreversible": "Once saved, encryption cannot be turned off without migrating the files back.",
+    "err_encrypt_requires_master_key": "Encryption needs JACKUI_ATREST_MASTER_KEY configured on the server. Nothing was saved.",
+    "err_encrypt_disable_blocked": "An encrypted mount cannot be turned off or removed until its files are migrated back. Nothing was saved.",
     "with_access": "With access:",
     "no_one_yet": "no one yet — add below",
     "remove_user": "Remove {{user}}",
