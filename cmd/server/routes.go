@@ -479,11 +479,22 @@ func registerLocalRoutes(api *gin.RouterGroup, deps *appDeps) {
 	// non-admin is honoured only when an active share covers the request.
 	shares := localSharesOf(deps)
 	local := api.Group("/local", shares.Gate())
+	registerLocalShareRoutes(local, shares)
+	registerLocalBrowseRoutes(local, gate, deps)
+	registerLocalMediaRoutes(local, gate, deps)
+}
+
+// registerLocalShareRoutes: per-item shares on encrypted per-user mounts.
+func registerLocalShareRoutes(local *gin.RouterGroup, shares *lh.Shares) {
 	local.POST("/shares", shares.Create())
 	local.GET("/shares", shares.List())
 	local.GET("/shares/shared-with-me", shares.SharedWithMe())
 	local.GET("/shares/recipients", shares.Recipients())
 	local.DELETE("/shares/:id", shares.Delete())
+}
+
+// registerLocalBrowseRoutes: listing, file access, cache, promote and edits.
+func registerLocalBrowseRoutes(local *gin.RouterGroup, gate gin.HandlerFunc, deps *appDeps) {
 	local.GET("/mounts", lh.LocalMounts(deps.localBrowser))
 	local.GET("/list", gate, lh.LocalList(deps.localBrowser, deps.streamSrv))
 	local.POST("/hidden", lh.LocalSetHidden(deps.localBrowser, deps.streamSrv))
@@ -511,6 +522,10 @@ func registerLocalRoutes(api *gin.RouterGroup, deps *appDeps) {
 		Tracker:    deps.transferTracker,
 	}))
 	local.POST("/promote/preview", lh.LocalPromotePreview(deps.localBrowser, deps.aiClient, deps.tmdbClient, deps.cfg.Stream.SharedDir, deps.promoteDests, deps.streamSrv))
+}
+
+// registerLocalMediaRoutes: walk, edits, upload, playback and subtitles.
+func registerLocalMediaRoutes(local *gin.RouterGroup, gate gin.HandlerFunc, deps *appDeps) {
 	local.GET("/walk", gate, lh.LocalWalk(deps.localBrowser, deps.streamSrv))
 	local.POST("/move", lh.LocalMoveEntry(deps.localBrowser, deps.downloadsStore, deps.streamSrv, deps.transferTracker))
 	local.POST("/rename", lh.LocalRename(deps.localBrowser, deps.downloadsStore, deps.streamSrv))

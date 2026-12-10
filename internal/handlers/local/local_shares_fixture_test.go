@@ -285,6 +285,9 @@ func shareRouter(b *lb.Browser, s *Shares) *gin.Engine {
 	local.POST("/rename", LocalRename(b, nil, nil))
 	local.DELETE("/file", LocalDelete(b, nil, nil))
 	local.POST("/lock", LocalSetFolderLock(b, nil))
+	// A read that names its target outside ?mount=&path= (the subtitle status
+	// route decodes it from :hash): never reachable through a share.
+	local.GET("/subtitles/auto/:hash/:file", func(c *gin.Context) { c.String(http.StatusOK, scopeUser(c)) })
 	return r
 }
 

@@ -2,12 +2,16 @@ package local
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/vault"
 )
 
@@ -104,6 +108,8 @@ func TestShareGateReadMatrix(t *testing.T) {
 		{"plaintext mount", "bob", "/api/local/list?mount=Plain&path=x&user=alice", http.StatusNotFound},
 		{"no mount", "bob", "/api/local/list?user=alice", http.StatusNotFound},
 		{"admin view-as", "admin", sharedMount + "&user=alice", http.StatusOK},
+		{"read targeted by URL param is owner-only", "bob", "/api/local/subtitles/auto/abc/0?mount=Meus%20downloads&path=Movies/Heat&user=alice", http.StatusForbidden},
+		{"same route on one's own space", "bob", "/api/local/subtitles/auto/abc/0?mount=Meus%20downloads", http.StatusOK},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -288,10 +294,33 @@ func TestShareStoreFailuresFailClosed(t *testing.T) {
 	}
 	for _, tc := range checks {
 		t.Run(tc.name, func(t *testing.T) {
-			if w := f.do(tc.user, tc.method, tc.url, tc.body); w.Code != tc.status {
+			w := f.do(tc.user, tc.method, tc.url, tc.body)
+			if w.Code != tc.status {
 				t.Fatalf("got %d %s, want %d", w.Code, w.Body, tc.status)
 			}
+			// Store errors are never echoed (they may carry key-store detail).
+			if strings.Contains(w.Body.String(), "injected") {
+				t.Fatalf("store error leaked: %s", w.Body)
+			}
 		})
+	}
+}
+
+func TestShareCreateDefaultsToReadOnly(t *testing.T) {
+	f := newShareFix(t)
+	w := f.do("alice", http.MethodPost, "/api/local/shares", gin.H{"mount": "Meus downloads", "path": "Movies/Heat", "recipientUserId": 2})
+	if w.Code != http.StatusCreated || strings.Contains(w.Body.String(), `"canWrite":true`) {
+		t.Fatalf("omitted canWrite: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestRespondShareFailureRekeying(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	respondShareFailure(c, fmt.Errorf("x: %w", lb.ErrMountRekeying))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "re-keyed") {
+		t.Fatalf("rekeying: %d %s", w.Code, w.Body)
 	}
 }
 

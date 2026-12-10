@@ -43,6 +43,22 @@ var shareWriteRoutes = map[string]bool{
 	"/api/local/upload": true,
 }
 
+// shareReadRoutes are the reads a recipient may make on a share: each one
+// takes its target from ?mount=&path= — exactly what the gate decides on. A
+// read that names its target any other way (e.g. a pseudo-hash in the URL)
+// must not be listed here: it stays owner-only.
+var shareReadRoutes = map[string]bool{
+	"/api/local/list": true, "/api/local/file": true, "/api/local/transfer-status": true,
+	"/api/local/cache/status": true, "/api/local/thumb": true, "/api/local/transcode": true,
+	"/api/local/duplicates": true, "/api/local/walk": true, "/api/local/play": true,
+	"/api/local/audio/meta": true, "/api/local/audio/cover": true, "/api/local/probe": true,
+	"/api/local/sidecars": true, "/api/local/sidecar": true, "/api/local/subtrack": true,
+	"/api/local/subtitles/auto": true, "/api/local/hls/index.m3u8": true, "/api/local/hls/seg": true,
+	"/api/preview/archive": true, "/api/preview/archive/entry": true, "/api/preview/comic": true,
+	"/api/preview/comic/page": true, "/api/preview/epub": true, "/api/preview/epub/chapter": true,
+	"/api/preview/epub/res": true,
+}
+
 // pendingShare is what the gate hands a write handler.
 type pendingShare struct {
 	owner  string
@@ -78,7 +94,7 @@ func (s *Shares) Gate() gin.HandlerFunc {
 // user's subtree.
 func (s *Shares) gateNonAdmin(c *gin.Context, owner string) {
 	switch {
-	case c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead:
+	case (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) && shareReadRoutes[c.FullPath()]:
 		if s.authorize(c, shareTarget{mount: c.Query("mount"), owner: owner, rel: c.Query("path")}) {
 			c.Next()
 		}

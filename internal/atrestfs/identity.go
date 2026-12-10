@@ -32,6 +32,9 @@ type ItemIdentity struct {
 func (n *Namespace) Identity(rel string) (ItemIdentity, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return ItemIdentity{}, ErrRetired
+	}
 	clean, err := cleanRel(rel)
 	if err != nil {
 		return ItemIdentity{}, err
@@ -44,16 +47,8 @@ func (n *Namespace) Identity(rel string) (ItemIdentity, error) {
 	cur := n.root
 	parts := splitRel(clean)
 	for i, part := range parts {
-		next, err := n.childDiskNameLocked(cur, part, true)
-		if err != nil {
-			return ItemIdentity{}, err
-		}
-		cur = filepath.Join(cur, next)
-		if _, err := ensureUnder(n.root, cur); err != nil {
-			return ItemIdentity{}, err
-		}
-		st, err := os.Lstat(cur)
-		if err != nil {
+		var st os.FileInfo
+		if cur, st, err = n.stepLocked(cur, part); err != nil {
 			return ItemIdentity{}, err
 		}
 		if st.Mode().IsRegular() && i == len(parts)-1 {
@@ -69,6 +64,24 @@ func (n *Namespace) Identity(rel string) (ItemIdentity, error) {
 		chain = append(chain, id)
 	}
 	return dirIdentity(chain)
+}
+
+// stepLocked resolves one existing component under dir, contained by the
+// mount root, and lstats it (never following a link).
+func (n *Namespace) stepLocked(dir, part string) (string, os.FileInfo, error) {
+	next, err := n.childDiskNameLocked(dir, part, true)
+	if err != nil {
+		return "", nil, err
+	}
+	cur := filepath.Join(dir, next)
+	if _, err := ensureUnder(n.root, cur); err != nil {
+		return "", nil, err
+	}
+	st, err := os.Lstat(cur)
+	if err != nil {
+		return "", nil, err
+	}
+	return cur, st, nil
 }
 
 // dirIdentity turns the walked chain (root first) into a directory identity.

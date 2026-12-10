@@ -83,5 +83,11 @@ describe('shareBrowse', () => {
         canModify: true, ownerCanModify: false, canWriteHere: true, canShare: false,
       })
     })
+
+    it('offers no create/upload inside a writable FILE share (its folder is not granted)', () => {
+      expect(localPermissions({ ...base, share: { ...share, itemKind: 'file', canWrite: true }, viewAsUser: 'alice' })).toMatchObject({
+        canModify: true, canWriteHere: false,
+      })
+    })
   })
 })

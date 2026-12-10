@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/atrestfs"
+	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/vault"
 )
 
@@ -21,6 +22,14 @@ const (
 	rotationLeaseTTL   = time.Minute
 	rotationLeaseRenew = 20 * time.Second
 	rotationSaveEvery  = time.Second
+	// rotationSweepEvery is how often every instance re-reads the rotation
+	// jobs (Sweep): it fences mounts another instance started rotating,
+	// relaunches running jobs whose runner died and unfences finished ones.
+	rotationSweepEvery = 10 * time.Second
+	// rotationSettle is how long a runner waits after taking the lease and
+	// before touching the tree: longer than a sweep period, so every other
+	// live instance has fenced the mount and retired its namespace by then.
+	rotationSettle = 2*rotationSweepEvery + 5*time.Second
 )
 
 var (
@@ -59,13 +68,18 @@ type rotationRunner struct {
 	// migrating reports a migration running on the mount; nil = never.
 	migrating func(mount string) bool
 
-	mu      sync.Mutex
-	cancels map[string]context.CancelFunc // by job id, for local pause
-	wg      sync.WaitGroup
+	// settle is rotationSettle (tests shorten it).
+	settle time.Duration
+
+	mu       sync.Mutex
+	cancels  map[string]context.CancelFunc // by job id, for local pause
+	starting map[string]int                // mounts inside Start (Sweep must not unfence them)
+	wg       sync.WaitGroup
 }
 
 func newRotationRunner(store rotationStore, resolver *atrestStorageResolver) *rotationRunner {
-	return &rotationRunner{store: store, resolver: resolver, owner: instanceID(), cancels: map[string]context.CancelFunc{}}
+	return &rotationRunner{store: store, resolver: resolver, owner: instanceID(), settle: rotationSettle,
+		cancels: map[string]context.CancelFunc{}, starting: map[string]int{}}
 }
 
 // instanceID names this process as a lease owner.
@@ -83,7 +97,27 @@ func (r *rotationRunner) Start(ctx context.Context, mount string, actor int64) (
 	if !ok {
 		return vault.Job{}, fmt.Errorf("mount %q is not configured as encrypted", mount)
 	}
-	if r.migrating != nil && r.migrating(mount) {
+	// Fence BEFORE the checks: a writer that starts after them cannot open
+	// the mount, and one that already holds its namespace is drained by
+	// Fence (Namespace.Retire) — so "not busy" stays true until the walk.
+	r.markStarting(mount, 1)
+	defer r.markStarting(mount, -1)
+	already := r.resolver.Fence(mount)
+	job, err := r.begin(ctx, m)
+	if err != nil {
+		if !already {
+			r.resolver.Unfence(mount)
+		}
+		return vault.Job{}, err
+	}
+	r.audit(ctx, vault.AuditRotationStart, actor, job)
+	r.launch(job)
+	return job, nil
+}
+
+// begin refuses a mount in use, then records the rotation (next key + job).
+func (r *rotationRunner) begin(ctx context.Context, m config.ExternalMount) (vault.Job, error) {
+	if r.migrating != nil && r.migrating(m.Name) {
 		return vault.Job{}, ErrRotationMigrating
 	}
 	if r.busy != nil {
@@ -95,14 +129,7 @@ func (r *rotationRunner) Start(ctx context.Context, mount string, actor int64) (
 			return vault.Job{}, ErrRotationMountBusy
 		}
 	}
-	job, err := r.store.BeginRotation(ctx, mount)
-	if err != nil {
-		return vault.Job{}, err
-	}
-	r.resolver.Fence(mount)
-	r.audit(ctx, vault.AuditRotationStart, actor, job)
-	r.launch(job)
-	return job, nil
+	return r.store.BeginRotation(ctx, m.Name)
 }
 
 // Pause stops a running rotation. The mount stays fenced.
@@ -145,23 +172,72 @@ func (r *rotationRunner) Job(ctx context.Context, id string) (vault.Job, error) 
 	return job, err
 }
 
-// Recover fences every mount with an unfinished rotation and resumes the
-// running ones (their previous runner died with the process). Called at boot.
-func (r *rotationRunner) Recover(ctx context.Context) error {
+// Sweep reconciles this instance with the rotation jobs in the database (at
+// boot, then every rotationSweepEvery): every unfinished rotation fences its
+// mount here (retiring the cached namespace), a running one is (re)launched —
+// the lease decides which instance really runs it, so a job whose runner died
+// is picked up once its lease expires — and a mount fenced here whose job
+// finished elsewhere is unfenced, so the next access loads the new key.
+func (r *rotationRunner) Sweep(ctx context.Context) error {
 	jobs, err := r.store.Jobs(ctx, vault.JobRotation)
 	if err != nil {
 		return err
 	}
+	active := map[string]bool{}
 	for _, j := range jobs {
+		if j.State == vault.JobCompleted {
+			r.resolver.RetireIfLoadedBefore(j.MountName, j.UpdatedAt)
+		}
 		if !j.Active() {
 			continue
 		}
+		active[j.MountName] = true
 		r.resolver.Fence(j.MountName)
 		if j.State == vault.JobRunning {
 			r.launch(j)
 		}
 	}
+	for _, mount := range r.resolver.Fenced() {
+		if !active[mount] && !r.isStarting(mount) {
+			r.resolver.Unfence(mount)
+		}
+	}
 	return nil
+}
+
+// Recover is the boot-time Sweep.
+func (r *rotationRunner) Recover(ctx context.Context) error { return r.Sweep(ctx) }
+
+// sweepLoop runs Sweep until ctx ends.
+func (r *rotationRunner) sweepLoop(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		sctx, cancel := context.WithTimeout(ctx, every)
+		if err := r.Sweep(sctx); err != nil {
+			log.Printf("[WARN] rotation sweep: %v", err)
+		}
+		cancel()
+	}
+}
+
+func (r *rotationRunner) markStarting(mount string, delta int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.starting[mount] += delta; r.starting[mount] <= 0 {
+		delete(r.starting, mount)
+	}
+}
+
+func (r *rotationRunner) isStarting(mount string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.starting[mount] > 0
 }
 
 // Wait blocks until every runner goroutine returned (tests, shutdown).
@@ -229,6 +305,9 @@ func (r *rotationRunner) rotate(ctx context.Context, job vault.Job) error {
 	m, ok := encryptedMountByName(r.resolver.mounts(), job.MountName)
 	if !ok {
 		return fmt.Errorf("mount %q is no longer configured as encrypted", job.MountName)
+	}
+	if err := sleepCtx(ctx, r.settle); err != nil {
+		return err
 	}
 	cur, next, err := r.store.RotationKeys(ctx, job.MountName)
 	if err != nil {
@@ -305,3 +384,18 @@ func (p *rotationProgress) tick(ctx context.Context) {
 }
 
 func logRotationRecover(err error) { log.Printf("[ERROR] rotation recovery: %v", err) }
+
+// sleepCtx waits d or until ctx ends.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}

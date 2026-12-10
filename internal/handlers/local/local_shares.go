@@ -115,10 +115,10 @@ func (s *Shares) Create() gin.HandlerFunc {
 		}
 		rec, err := s.Store.GrantShare(c.Request.Context(), vault.NewShare{
 			Scope: item.scope, OwnerUserID: int64(owner.ID), ItemKind: item.kind, ItemID: item.id.ID,
-			MountPath: req.Path, RecipientUserID: int64(recipient.ID), CanWrite: req.CanWrite == nil || *req.CanWrite,
+			MountPath: req.Path, RecipientUserID: int64(recipient.ID), CanWrite: req.CanWrite != nil && *req.CanWrite,
 		})
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondShareFailure(c, err)
 			return
 		}
 		s.audit(c, vault.AuditShareGrant, rec)
@@ -141,7 +141,7 @@ func (s *Shares) List() gin.HandlerFunc {
 		}
 		recs, err := s.Store.SharesOnItem(c.Request.Context(), item.scope.ID, item.id.ID)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondShareFailure(c, err)
 			return
 		}
 		out := make([]shareJSON, 0, len(recs))
@@ -167,7 +167,7 @@ func (s *Shares) SharedWithMe() gin.HandlerFunc {
 		}
 		recs, err := s.Store.SharesForRecipient(c.Request.Context(), int64(userID))
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondShareFailure(c, err)
 			return
 		}
 		username := userFromCtx(c)
@@ -205,7 +205,7 @@ func (s *Shares) Delete() gin.HandlerFunc {
 			return
 		}
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondShareFailure(c, err)
 			return
 		}
 		if rec.OwnerUserID != int64(userID) && !isAdmin {
@@ -213,7 +213,7 @@ func (s *Shares) Delete() gin.HandlerFunc {
 			return
 		}
 		if rec, err = s.Store.RevokeShare(ctx, rec.ID); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondShareFailure(c, err)
 			return
 		}
 		s.audit(c, vault.AuditShareRevoke, rec)
@@ -238,7 +238,7 @@ func (s *Shares) Recipients() gin.HandlerFunc {
 		}
 		users, err := s.Users.ListUsers(c.Request.Context())
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondShareFailure(c, err)
 			return
 		}
 		out := []recipientJSON{}
@@ -310,7 +310,7 @@ func (s *Shares) ownedItem(c *gin.Context, mount, owner, rel string) (ownedItemR
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, vault.ErrScopeMissing) || isTraversalErr(err):
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, codeShareTargetMissing)
 	default:
-		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		respondShareFailure(c, err)
 	}
 	return ownedItemRef{}, false
 }
@@ -380,4 +380,16 @@ func (s *Shares) firstInWindow(key string) bool {
 	}
 	s.adminSeen[key] = now
 	return true
+}
+
+// respondShareFailure answers a store / key-store failure without echoing it:
+// vault errors may carry key-store detail (CLAUDE.md: never echo them on
+// encrypted paths). A mount being re-keyed gets its own clear answer.
+func respondShareFailure(c *gin.Context, err error) {
+	if errors.Is(err, lb.ErrMountRekeying) {
+		httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, msgMountRekeying)
+		return
+	}
+	log.Printf("local shares: %v", err)
+	httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "share operation failed")
 }

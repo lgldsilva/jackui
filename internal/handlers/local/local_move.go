@@ -212,6 +212,22 @@ type renameEntryReq struct {
 	NewName string `json:"newName"`
 }
 
+// renameAllowed runs the rename's access checks and answers a refusal.
+func renameAllowed(c *gin.Context, b *lb.Browser, s *streamer.Streamer, req renameEntryReq) bool {
+	if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
+		return false
+	}
+	if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+		return false
+	}
+	// A write share must cover the entry AND its parent (the new name lives
+	// there), so a recipient can rename inside a grant but not its root.
+	if !authorizeSharedWrite(c, req.Mount, req.Path, path.Join(path.Dir(req.Path), req.NewName)) {
+		return false
+	}
+	return !abortIfEncryptionUnavailable(c, b, req.Mount)
+}
+
 // LocalRename handles POST /api/local/rename — renames a file or folder in
 // place (same parent directory). Same access model as delete: a writable mount
 // ("meus downloads") or admin. NewName must be a bare file name (no separators,
@@ -223,18 +239,7 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		if !ok {
 			return
 		}
-		if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
-			return
-		}
-		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
-			return
-		}
-		// A write share must cover the entry AND its parent (the new name lives
-		// there), so a recipient can rename inside a grant but not its root.
-		if !authorizeSharedWrite(c, req.Mount, req.Path, path.Join(path.Dir(req.Path), req.NewName)) {
-			return
-		}
-		if abortIfEncryptionUnavailable(c, b, req.Mount) {
+		if !renameAllowed(c, b, s, req) {
 			return
 		}
 		srcAbs, ok := resolveRenameSource(b, c, req)

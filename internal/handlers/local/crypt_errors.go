@@ -11,6 +11,9 @@ import (
 // msgEncryptionUnavailable is the 503 body when a node has no key store.
 const msgEncryptionUnavailable = "encrypted mounts are not available on this node"
 
+// msgMountRekeying is the public answer while a mount's scope key rotates.
+const msgMountRekeying = "this encrypted mount is being re-keyed; try again when the rotation completes"
+
 // PublicFSError is what a client sees for a filesystem error on paths. On a
 // plaintext mount it is err itself (unchanged behaviour); when any path is
 // inside an encrypted mount the error may carry key-store detail or protected
@@ -34,7 +37,7 @@ func PublicFSError(b *lb.Browser, err error, paths ...string) error {
 	case errors.Is(err, lb.ErrEncryptionUnavailable):
 		return errors.New(msgEncryptionUnavailable)
 	case errors.Is(err, lb.ErrMountRekeying):
-		return errors.New("this encrypted mount is being re-keyed; try again when the rotation completes")
+		return errors.New(msgMountRekeying)
 	case errors.Is(err, fs.ErrNotExist):
 		return errors.New("not found")
 	case errors.Is(err, fs.ErrExist):

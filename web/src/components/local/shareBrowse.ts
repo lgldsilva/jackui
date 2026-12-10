@@ -81,7 +81,9 @@ export function localPermissions(opts: {
     canManipulate,
     canModify,
     ownerCanModify: canModify && !inShare,
-    canWriteHere: canManipulate || isAdmin || (inShare && canModify),
+    // A shared file is browsed from its owner's folder, which the grant does
+    // not cover: creating there always fails, so only a shared folder offers it.
+    canWriteHere: canManipulate || isAdmin || (canModify && share?.itemKind === 'dir'),
     canShare: canShareOnMount(opts.mount, { viewAsUser: opts.viewAsUser, inShare, isGuest }),
   }
 }

@@ -3,7 +3,9 @@ package vault
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -19,7 +21,7 @@ func (s *Store) GrantShare(ctx context.Context, in NewShare) (ShareRecord, error
 	if err := in.validate(); err != nil {
 		return ShareRecord{}, err
 	}
-	wrapped, err := s.recipientWrap(ctx, in.Scope, in.RecipientUserID)
+	pub, err := s.recipientPublic(ctx, in.RecipientUserID)
 	if err != nil {
 		return ShareRecord{}, err
 	}
@@ -28,17 +30,22 @@ func (s *Store) GrantShare(ctx context.Context, in NewShare) (ShareRecord, error
 		return ShareRecord{}, err
 	}
 	err = s.inTx(ctx, func(tx *dbutil.Tx) error {
+		// The scope row lock serializes with BeginRotation/CompleteRotation:
+		// the wrap is always of the key that is current when this commits.
+		wrapped, err := s.wrapUnderLock(ctx, tx, in.Scope, pub)
+		if err != nil {
+			return err
+		}
 		if err := lockWrap(ctx, tx, in.Scope.ID, in.RecipientUserID); err != nil {
 			return err
 		}
 		if shareID, err = upsertShare(ctx, tx, shareID, in); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, dbutil.Rebind(`
+		if _, err := tx.ExecContext(ctx, dbutil.Rebind(`
 			INSERT INTO atrest_recipients (scope_id, user_id, wrapped_key) VALUES (?, ?, ?)
 			ON CONFLICT (scope_id, user_id) DO UPDATE SET wrapped_key = EXCLUDED.wrapped_key`),
-			in.Scope.ID, in.RecipientUserID, wrapped)
-		if err != nil {
+			in.Scope.ID, in.RecipientUserID, wrapped); err != nil {
 			return fmt.Errorf("vault: wrap for recipient: %w", err)
 		}
 		return nil
@@ -49,23 +56,41 @@ func (s *Store) GrantShare(ctx context.Context, in NewShare) (ShareRecord, error
 	return s.Share(ctx, shareID)
 }
 
-// recipientWrap seals the scope key of in's mount for the recipient. The scope
-// is re-read from the mount name, so a caller cannot pair a scope id with
-// another mount's key.
-func (s *Store) recipientWrap(ctx context.Context, want Scope, recipient int64) ([]byte, error) {
-	scope, key, err := s.Scope(ctx, want.MountName)
+// recipientPublic returns the recipient's public key, creating their identity
+// on first use. The private half is wiped at once: granting never needs it.
+func (s *Store) recipientPublic(ctx context.Context, recipient int64) ([KeySize]byte, error) {
+	id, err := s.Identity(ctx, recipient)
+	if err != nil {
+		return [KeySize]byte{}, err
+	}
+	clear(id.Private[:])
+	return id.Public, nil
+}
+
+// wrapUnderLock row-locks want's scope (re-read by mount name, so a caller
+// cannot pair a scope id with another mount's key) and seals its current key
+// for pub.
+func (s *Store) wrapUnderLock(ctx context.Context, tx *dbutil.Tx, want Scope, pub [KeySize]byte) ([]byte, error) {
+	var scopeID string
+	var sealed []byte
+	err := tx.QueryRowContext(ctx, dbutil.Rebind(
+		`SELECT id, key_sealed FROM atrest_scopes WHERE mount_name = ? FOR UPDATE`),
+		want.MountName).Scan(&scopeID, &sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrScopeMissing
+	}
+	if err != nil {
+		return nil, err
+	}
+	if scopeID != want.ID {
+		return nil, fmt.Errorf("%w: scope does not belong to mount %q", ErrShareInvalid, want.MountName)
+	}
+	key, err := s.mk.OpenScopeKey(want.MountName, sealed)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(key)
-	if scope.ID != want.ID {
-		return nil, fmt.Errorf("%w: scope does not belong to mount %q", ErrShareInvalid, want.MountName)
-	}
-	id, err := s.Identity(ctx, recipient)
-	if err != nil {
-		return nil, err
-	}
-	return WrapForRecipient(id.Public, key)
+	return WrapForRecipient(pub, key)
 }
 
 // upsertShare inserts the share or re-activates the existing (item, recipient)

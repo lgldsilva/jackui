@@ -42,12 +42,48 @@ type atrestStorageResolver struct {
 // being rotated: its tree holds a mix of both keys until the job completes.
 var ErrMountRotating = fmt.Errorf("%w; try again when the rotation completes", local.ErrMountRekeying)
 
-// Fence refuses the mount from now on and drops its cached namespace.
-func (r *atrestStorageResolver) Fence(mount string) {
+// Fence refuses the mount from now on, drops its cached namespace and retires
+// it: Retire waits for any index/name change in flight through it, and every
+// later one — from a holder that opened the namespace before the fence, such
+// as a long upload, a download sink or a migration — fails closed. It reports
+// whether the mount was already fenced.
+func (r *atrestStorageResolver) Fence(mount string) bool {
+	r.mu.Lock()
+	already := r.fenced[mount]
+	r.fenced[mount] = true
+	cached := r.scoped[mount]
+	delete(r.scoped, mount)
+	r.mu.Unlock()
+	if cached != nil {
+		cached.ns.Retire()
+	}
+	return already
+}
+
+// RetireIfLoadedBefore retires and drops the mount's cached namespace when its
+// key was read before t (a rotation that completed at t on another instance):
+// the next access re-reads the current key.
+func (r *atrestStorageResolver) RetireIfLoadedBefore(mount string, t time.Time) {
+	r.mu.Lock()
+	cached := r.scoped[mount]
+	if cached == nil || !cached.loadedAt.Before(t) {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.scoped, mount)
+	r.mu.Unlock()
+	cached.ns.Retire()
+}
+
+// Fenced lists the mounts fenced on this instance.
+func (r *atrestStorageResolver) Fenced() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.fenced[mount] = true
-	delete(r.scoped, mount)
+	out := make([]string, 0, len(r.fenced))
+	for m := range r.fenced {
+		out = append(out, m)
+	}
+	return out
 }
 
 // Unfence lifts the fence; the next access re-reads the (new) scope key.
@@ -62,8 +98,9 @@ func (r *atrestStorageResolver) Unfence(mount string) {
 // first use; a rotation fences the mount (Fence drops the cache) and Unfence
 // makes the next access re-read the rotated key.
 type scopedNamespace struct {
-	ns  *atrestfs.Namespace
-	key []byte
+	ns       *atrestfs.Namespace
+	key      []byte
+	loadedAt time.Time // when the key was read (Sweep drops one older than a completed rotation)
 }
 
 func newAtRestStorageResolver(lookup scopeLookup, mounts func() []config.ExternalMount) *atrestStorageResolver {
@@ -180,7 +217,7 @@ func (r *atrestStorageResolver) namespace(m config.ExternalMount) (*scopedNamesp
 	if err != nil {
 		return nil, err
 	}
-	s := &scopedNamespace{ns: ns, key: key}
+	s := &scopedNamespace{ns: ns, key: key, loadedAt: time.Now()}
 	r.scoped[m.Name] = s
 	return s, nil
 }

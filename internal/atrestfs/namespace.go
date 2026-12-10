@@ -48,6 +48,23 @@ type Namespace struct {
 	nameKey  []byte
 
 	mu sync.Mutex
+	// retired is set (under mu) by Retire: every later operation fails with
+	// ErrRetired, so a holder of a stale namespace never writes the tree.
+	retired bool
+}
+
+// ErrRetired is returned by every operation of a retired namespace.
+var ErrRetired = errors.New("atrestfs: namespace retired (the mount's key is being rotated)")
+
+// Retire makes the namespace refuse every later operation. It takes the same
+// lock as the operations, so when it returns no index or name change made
+// through this namespace is in flight or can start: a scope-key rotation can
+// walk the tree without racing a long upload, sink or migration that opened
+// the namespace before the mount was fenced.
+func (n *Namespace) Retire() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.retired = true
 }
 
 // Open roots a namespace at an existing or new mount directory. The root marker
@@ -115,6 +132,9 @@ func (n *Namespace) Root() string { return n.root }
 func (n *Namespace) Resolve(rel string) (string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return "", ErrRetired
+	}
 	return n.resolveLocked(rel)
 }
 
@@ -123,6 +143,9 @@ func (n *Namespace) Resolve(rel string) (string, error) {
 func (n *Namespace) EnsureFile(rel string) (string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return "", ErrRetired
+	}
 	final, parent, digest, name, err := n.planFileLocked(rel)
 	if err != nil {
 		return "", err
@@ -141,6 +164,9 @@ func (n *Namespace) EnsureFile(rel string) (string, error) {
 func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() error, abort func(), err error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return "", "", nil, nil, ErrRetired
+	}
 	clean, err := cleanRel(rel)
 	if err != nil {
 		return "", "", nil, nil, err
@@ -160,6 +186,9 @@ func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() erro
 	commit = func() error {
 		n.mu.Lock()
 		defer n.mu.Unlock()
+		if n.retired {
+			return ErrRetired // the caller's abort drops tmp; nothing was published
+		}
 		// Rename first so playback never sees an index entry without its bytes:
 		// between the two steps Resolve still falls back to the legacy plaintext
 		// source. A crash in that window leaves an unindexed container beside the
@@ -186,6 +215,9 @@ func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() erro
 func (n *Namespace) EnsureDir(rel string) (string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return "", ErrRetired
+	}
 	return n.ensureLocked(rel, true)
 }
 
@@ -194,6 +226,9 @@ func (n *Namespace) EnsureDir(rel string) (string, error) {
 func (n *Namespace) List(rel string) ([]Entry, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return nil, ErrRetired
+	}
 	dir, err := n.resolveLocked(rel)
 	if err != nil {
 		return nil, err
@@ -236,6 +271,9 @@ func (n *Namespace) List(rel string) ([]Entry, error) {
 func (n *Namespace) Remove(rel string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return ErrRetired
+	}
 	clean, err := cleanRel(rel)
 	if err != nil {
 		return err
@@ -270,6 +308,9 @@ func (n *Namespace) Remove(rel string) error {
 func (n *Namespace) Rename(rel, dst string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return ErrRetired
+	}
 	cleanFrom, err := cleanRel(rel)
 	if err != nil {
 		return err

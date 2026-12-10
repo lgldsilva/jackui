@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/atrestfs"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/dbtest"
 	"github.com/lgldsilva/jackui/internal/vault"
@@ -57,6 +59,7 @@ func newRotationWorld(t *testing.T) *rotationWorld {
 		}
 	}
 	w.runner = newRotationRunner(store, resolver)
+	w.runner.settle = 0
 	return w
 }
 
@@ -293,5 +296,171 @@ func TestUnderRoot(t *testing.T) {
 		if got := underRoot("/mnt/media", tc.paths...); got != tc.want {
 			t.Fatalf("underRoot(%v) = %v", tc.paths, got)
 		}
+	}
+}
+
+// A writer that opened the namespace before the rotation (an upload, a sink,
+// a migration) can no longer change the tree once the rotation started.
+func TestRotationRetiresNamespacesHeldBeforeTheFence(t *testing.T) {
+	w := newRotationWorld(t)
+	ctx := context.Background()
+	held, _, _, err := w.resolver.NamespaceFor("Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.runner.busy = func(context.Context, string) (bool, error) { return false, nil }
+	if _, err := w.runner.Start(ctx, "Media", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.EnsureFile("late.txt"); !errors.Is(err, atrestfs.ErrRetired) {
+		t.Fatalf("stale namespace still writes: err = %v", err)
+	}
+	w.runner.Wait()
+	w.assertReadable(t)
+}
+
+func TestRotationRefusalLeavesTheFenceAsItWas(t *testing.T) {
+	w := newRotationWorld(t)
+	ctx := context.Background()
+	w.runner.busy = func(context.Context, string) (bool, error) { return true, nil }
+	if _, err := w.runner.Start(ctx, "Media", 1); !errors.Is(err, ErrRotationMountBusy) {
+		t.Fatalf("busy: err = %v", err)
+	}
+	// Refused: the mount is usable again.
+	w.assertReadable(t)
+	// A mount fenced by an unfinished rotation stays fenced after a refusal.
+	w.resolver.Fence("Media")
+	if _, err := w.runner.Start(ctx, "Media", 1); !errors.Is(err, ErrRotationMountBusy) {
+		t.Fatalf("busy again: err = %v", err)
+	}
+	if _, _, err := w.crypto.OpenRead(filepath.Join(w.root, "a.txt")); !errors.Is(err, ErrMountRotating) {
+		t.Fatalf("a refusal lifted an existing fence: err = %v", err)
+	}
+}
+
+// Another instance's view: a rotation it did not start fences the mount at the
+// next sweep, and once the job completes the sweep unfences it with the new key.
+func TestSweepFollowsARotationRunElsewhere(t *testing.T) {
+	w := newRotationWorld(t)
+	ctx := context.Background()
+	other := newRotationRunner(w.store, newAtRestStorageResolver(w.store, w.resolver.mounts))
+	other.settle = 0
+	otherCrypto := newBrowserCrypto(other.resolver)
+	stale, _, _, err := other.resolver.NamespaceFor("Media") // cached old key
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := w.runner.Start(ctx, "Media", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.runner.Wait()
+	// The job is done; "other" still holds its stale namespace until it sweeps.
+	if err := other.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Its old-key namespace is retired; the next access loads the new key.
+	if _, err := stale.List(""); !errors.Is(err, atrestfs.ErrRetired) {
+		t.Fatalf("stale namespace survived a completed rotation: %v", err)
+	}
+	if _, _, err := otherCrypto.OpenRead(filepath.Join(w.root, "a.txt")); err != nil {
+		t.Fatalf("fresh access after the rotation: %v", err)
+	}
+	if j, _ := w.runner.Job(ctx, job.ID); j.State != vault.JobCompleted {
+		t.Fatalf("job = %+v", j)
+	}
+	// Mid-rotation (paused), the sweep fences "other" and retires its namespace.
+	job2, err := w.store.BeginRotation(ctx, "Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.RequestPause(ctx, job2.ID); err != nil {
+		t.Fatal(err)
+	}
+	held, _, _, err := other.resolver.NamespaceFor("Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.EnsureFile("late.txt"); !errors.Is(err, atrestfs.ErrRetired) {
+		t.Fatalf("sweep did not retire the stale namespace: %v", err)
+	}
+	if _, _, err := otherCrypto.OpenRead(filepath.Join(w.root, "a.txt")); !errors.Is(err, ErrMountRotating) {
+		t.Fatalf("sweep did not fence: %v", err)
+	}
+	// Resumed and finished on the first instance; the sweep lifts the fence.
+	if _, err := w.runner.Resume(ctx, job2.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	w.runner.Wait()
+	if err := other.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range w.files {
+		rc, _, err := otherCrypto.OpenRead(filepath.Join(w.root, rel))
+		if err != nil {
+			t.Fatalf("other instance after rotation: %v", err)
+		}
+		got, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		if string(got) != want {
+			t.Fatalf("%s = %q", rel, got)
+		}
+	}
+}
+
+// A running job whose runner died is relaunched by a sweep once its lease is
+// gone; a live lease keeps everyone else out.
+func TestSweepRelaunchesAnOrphanedJob(t *testing.T) {
+	w := newRotationWorld(t)
+	ctx := context.Background()
+	job, err := w.store.BeginRotation(ctx, "Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.AcquireLease(ctx, job.ID, "dead-instance", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.runner.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w.runner.Wait()
+	if j, _ := w.runner.Job(ctx, job.ID); j.State != vault.JobRunning {
+		t.Fatalf("a live foreign lease was ignored: %+v", j)
+	}
+	if err := w.store.AcquireLease(ctx, job.ID, "dead-instance", time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	loopCtx, stop := context.WithCancel(ctx)
+	go w.runner.sweepLoop(loopCtx, 10*time.Millisecond)
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if j, _ := w.runner.Job(ctx, job.ID); j.State == vault.JobCompleted {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	stop()
+	w.runner.Wait()
+	if j, _ := w.runner.Job(ctx, job.ID); j.State != vault.JobCompleted {
+		t.Fatalf("orphaned job not resumed: %+v", j)
+	}
+	w.assertReadable(t)
+}
+
+func TestSleepCtx(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := sleepCtx(ctx, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := sleepCtx(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled sleep: %v", err)
+	}
+	if err := sleepCtx(ctx, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("zero sleep on a cancelled ctx: %v", err)
 	}
 }

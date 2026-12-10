@@ -18,6 +18,9 @@ import (
 func (n *Namespace) RemovePartial(rel string) (bool, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return false, ErrRetired
+	}
 	disk, err := n.resolveTargetLocked(rel)
 	if err != nil {
 		return false, err
@@ -37,6 +40,9 @@ func (n *Namespace) RemovePartial(rel string) (bool, error) {
 func (n *Namespace) RemoveEmptyDir(rel string) (bool, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.retired {
+		return false, ErrRetired
+	}
 	disk, err := n.resolveTargetLocked(rel)
 	if err != nil {
 		return false, err

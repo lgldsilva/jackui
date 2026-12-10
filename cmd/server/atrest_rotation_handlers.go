@@ -179,5 +179,8 @@ func wireRotation(deps *appDeps, resolver *atrestStorageResolver, dls *downloads
 		return migration != nil && migration.Snapshot(mount).State == "running"
 	}
 	recoverRotations(r)
+	ctx, stop := context.WithCancel(context.Background())
+	go r.sweepLoop(ctx, rotationSweepEvery)
+	deps.addCleanup(stop)
 	return r
 }

@@ -190,42 +190,8 @@ func (s *Store) promoteNextKey(ctx context.Context, tx *dbutil.Tx, j Job) ([]byt
 
 // rewrapRecipients re-seals the scope key for every recipient of the scope.
 func rewrapRecipients(ctx context.Context, tx *dbutil.Tx, scopeID string, key []byte) error {
-	rows, err := tx.QueryContext(ctx, dbutil.Rebind(`
-		SELECT r.user_id, u.public_key FROM atrest_recipients r
-		JOIN atrest_users u ON u.user_id = r.user_id WHERE r.scope_id = ?`), scopeID)
+	wraps, err := recipientWraps(ctx, tx, scopeID, key)
 	if err != nil {
-		return err
-	}
-	type wrap struct {
-		user    int64
-		wrapped []byte
-	}
-	var wraps []wrap
-	for rows.Next() {
-		var user int64
-		var pub []byte
-		if err := rows.Scan(&user, &pub); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if len(pub) != KeySize {
-			_ = rows.Close()
-			return fmt.Errorf("vault: user %d has a %d-byte public key", user, len(pub))
-		}
-		var pk [KeySize]byte
-		copy(pk[:], pub)
-		w, err := WrapForRecipient(pk, key)
-		if err != nil {
-			_ = rows.Close()
-			return err
-		}
-		wraps = append(wraps, wrap{user, w})
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
 		return err
 	}
 	for _, w := range wraps {
@@ -236,4 +202,41 @@ func rewrapRecipients(ctx context.Context, tx *dbutil.Tx, scopeID string, key []
 		}
 	}
 	return nil
+}
+
+type recipientWrap struct {
+	user    int64
+	wrapped []byte
+}
+
+// recipientWraps seals key for every recipient of the scope (read fully
+// before any UPDATE: one open cursor per transaction).
+func recipientWraps(ctx context.Context, tx *dbutil.Tx, scopeID string, key []byte) (wraps []recipientWrap, err error) {
+	rows, err := tx.QueryContext(ctx, dbutil.Rebind(`
+		SELECT r.user_id, u.public_key FROM atrest_recipients r
+		JOIN atrest_users u ON u.user_id = r.user_id WHERE r.scope_id = ?`), scopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if cerr := rows.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	for rows.Next() {
+		var user int64
+		var pub []byte
+		if err := rows.Scan(&user, &pub); err != nil {
+			return nil, err
+		}
+		if len(pub) != KeySize {
+			return nil, fmt.Errorf("vault: user %d has a %d-byte public key", user, len(pub))
+		}
+		w, err := WrapForRecipient([KeySize]byte(pub), key)
+		if err != nil {
+			return nil, err
+		}
+		wraps = append(wraps, recipientWrap{user, w})
+	}
+	return wraps, rows.Err()
 }
