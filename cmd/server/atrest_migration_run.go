@@ -120,7 +120,11 @@ func (r *migrationRunner) sweepLoop(every time.Duration) {
 // Shutdown cancels the local runs (their rows stay running, leases released)
 // so the next boot resumes at once, and waits for them.
 func (r *migrationRunner) Shutdown() {
+	// Cancel under r.mu: launch checks base and calls wg.Add under it too, so
+	// no run can be added after Wait has started.
+	r.mu.Lock()
 	r.stop()
+	r.mu.Unlock()
 	r.wg.Wait()
 }
 

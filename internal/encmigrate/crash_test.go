@@ -120,6 +120,9 @@ func TestCrashInjectionEveryDurableStep(t *testing.T) {
 	if testing.Short() {
 		t.Skip("crash harness re-executes the test binary once per fault point")
 	}
+	// The resume stands for a later run (a takeover waits a lease TTL, a
+	// restart longer): the killed run's staging has aged past the grace.
+	noStagingGrace(t)
 	points := countFaultPoints(t)
 	if len(points) < minPoints {
 		t.Fatalf("only %d fault points; the harness needs ≥ %d", len(points), minPoints)

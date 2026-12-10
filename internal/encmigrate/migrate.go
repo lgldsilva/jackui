@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/atrest"
 	"github.com/lgldsilva/jackui/internal/atrestfs"
@@ -76,7 +77,7 @@ func Run(ctx context.Context, ns *atrestfs.Namespace, root string, scopeKey []by
 		n, err := migrateFile(ctx, root, ns, scopeKey, rel, progress, &state)
 		if err != nil {
 			// One file that fails to migrate must not strand the rest.
-			failures = append(failures, fmt.Errorf("%s: %w", rel, err))
+			failures = append(failures, &fileError{rel: rel, err: err})
 			continue
 		}
 		state.FilesDone++
@@ -165,7 +166,7 @@ func plaintextCandidate(path string, d fs.DirEntry) (bool, int64, error) {
 // skipEntry reports namespace metadata and staging leftovers.
 func skipEntry(name string) bool {
 	return name == atrest.MarkerName || name == atrest.IndexName ||
-		strings.HasPrefix(name, ".jackui-atrest-") || strings.Contains(name, ".migrating-")
+		strings.HasPrefix(name, ".jackui-atrest-") || atrestfs.IsStaging(name)
 }
 
 // isContainer reports whether path already holds a container and its plaintext
@@ -214,26 +215,43 @@ func migrateFile(ctx context.Context, root string, ns *atrestfs.Namespace, scope
 	if err != nil {
 		return 0, err
 	}
-	// A previous run may have committed the container already (crash before the
-	// source removal). The digest entry wins in Resolve, so verify it against
-	// the source and finish by deleting the plaintext.
 	if mapped, rerr := ns.Resolve(rel); rerr == nil && mapped != src {
-		enc, size, cerr := isContainer(mapped)
-		if cerr != nil {
-			return 0, cerr
+		done, err := settleExisting(ctx, src, mapped, scopeKey, st)
+		if err != nil || done {
+			return st.Size(), err
 		}
-		if !enc || size != st.Size() {
-			return 0, fmt.Errorf("existing container does not match the plaintext file")
-		}
-		if err := verifyEqual(ctx, src, mapped, scopeKey); err != nil {
-			return 0, err
-		}
-		return st.Size(), removeUnchanged(src, st)
 	}
-	if err := stageSealed(ctx, sealJob{ns: ns, scopeKey: scopeKey, src: src, rel: rel, size: st.Size(), progress: progress, state: state}); err != nil {
+	if err := stageSealed(ctx, sealJob{ns: ns, scopeKey: scopeKey, src: src, rel: rel, size: st.Size(), progress: progress, state: state, inPlace: true}); err != nil {
 		return 0, err
 	}
 	return st.Size(), removeUnchanged(src, st)
+}
+
+// settleExisting handles a plaintext file whose name already resolves to a
+// committed container. Equal content is a crash between commit and source
+// removal: finish by removing the source (done). A plaintext rewritten after
+// the container was committed is the user's newer version: report not done,
+// so it is sealed over the stale container (replaced only once the new one
+// verifies). Anything else is a conflict and both copies stay.
+func settleExisting(ctx context.Context, src, mapped string, scopeKey []byte, st os.FileInfo) (bool, error) {
+	enc, size, err := isContainer(mapped)
+	if err != nil {
+		return false, err
+	}
+	if enc && size == st.Size() && verifyEqual(ctx, src, mapped, scopeKey) == nil {
+		return true, removeUnchanged(src, st)
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	cst, err := os.Stat(mapped)
+	if err != nil {
+		return false, err
+	}
+	if enc && st.ModTime().After(cst.ModTime()) {
+		return false, nil
+	}
+	return false, errors.New("existing container does not match the plaintext file")
 }
 
 // sealJob is one plaintext file headed for a staged container.
@@ -244,13 +262,20 @@ type sealJob struct {
 	size     int64
 	progress func(Progress)
 	state    *Progress
+	// inPlace marks a migration of the legacy file at rel itself: its
+	// removal is left to removeUnchanged.
+	inPlace bool
 }
 
 // stageSealed writes j.src into a staged container for j.rel, verifies it
 // against the source and commits it. Until commit the name is not resolvable,
 // so a failure or a crash never publishes a partial container.
 func stageSealed(ctx context.Context, j sealJob) error {
-	tmp, _, commit, abort, err := j.ns.StageFile(j.rel)
+	stage := j.ns.StageFile
+	if j.inPlace {
+		stage = j.ns.StageMigration
+	}
+	tmp, _, commit, abort, err := stage(j.rel)
 	if err != nil {
 		return err
 	}
@@ -437,17 +462,36 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// removeStaging deletes leftovers of an interrupted run. They are never listed
-// (the namespace filters them), but they hold disk space until reclaimed.
+// stagingGrace is how long a staging container must have been left untouched
+// before a run reclaims it. Uploads and download-completion seals stage on the
+// same mount with the same name shape while they are being written, so a
+// fresh one may belong to a live writer; an interrupted one ages past this.
+var stagingGrace = 10 * time.Minute
+
+// removeStaging deletes staging containers left by interrupted writes: only
+// exact StageFile names (a user file merely containing ".migrating-" is data)
+// that nobody has written for stagingGrace.
 func removeStaging(root string) error {
+	cutoff := time.Now().Add(-stagingGrace)
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() && strings.Contains(d.Name(), ".migrating-") {
-			if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-				return rerr
-			}
+		if d.IsDir() || !atrestfs.IsStaging(d.Name()) {
+			return nil
+		}
+		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // committed or aborted meanwhile
+		}
+		if err != nil {
+			return err
+		}
+		if info.ModTime().After(cutoff) {
+			return nil
+		}
+		if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			return rerr
 		}
 		return nil
 	})

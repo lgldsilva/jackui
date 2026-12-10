@@ -52,10 +52,10 @@ func refuseMigrationConflicts(ctx context.Context, tx *dbutil.Tx, scopeID string
 	if err != nil {
 		return err
 	}
-	if states[JobMigration] == JobRunning {
+	if states[JobMigration].busy() {
 		return ErrJobActive
 	}
-	if (Job{State: states[JobRotation]}).Active() {
+	if (Job{State: states[JobRotation].state}).Active() {
 		return ErrOtherJobActive
 	}
 	return nil
@@ -67,16 +67,30 @@ func refuseRunningMigration(ctx context.Context, tx *dbutil.Tx, scopeID string) 
 	if err != nil {
 		return err
 	}
-	if states[JobMigration] == JobRunning {
+	if states[JobMigration].busy() {
 		return ErrOtherJobActive
 	}
 	return nil
 }
 
+// jobState is one job row's state and whether a runner still holds its lease.
+type jobState struct {
+	state string
+	held  bool
+}
+
+// busy reports a migration that may still be converting files: running, or
+// paused while its runner has not yet noticed and released the lease. A
+// resume (or a rotation) in that window would run beside the old holder.
+func (j jobState) busy() bool {
+	return j.state == JobRunning || (j.state == JobPaused && j.held)
+}
+
 // jobStates maps job kind to state for one scope.
-func jobStates(ctx context.Context, tx *dbutil.Tx, scopeID string) (out map[string]string, err error) {
-	rows, err := tx.QueryContext(ctx, dbutil.Rebind(
-		`SELECT kind, state FROM atrest_jobs WHERE scope_id = ?`), scopeID)
+func jobStates(ctx context.Context, tx *dbutil.Tx, scopeID string) (out map[string]jobState, err error) {
+	rows, err := tx.QueryContext(ctx, dbutil.Rebind(`SELECT kind, state,
+		owner_instance IS NOT NULL AND lease_until IS NOT NULL AND lease_until > now()
+		FROM atrest_jobs WHERE scope_id = ?`), scopeID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,13 +99,14 @@ func jobStates(ctx context.Context, tx *dbutil.Tx, scopeID string) (out map[stri
 			err = cerr
 		}
 	}()
-	out = map[string]string{}
+	out = map[string]jobState{}
 	for rows.Next() {
-		var kind, state string
-		if err := rows.Scan(&kind, &state); err != nil {
+		var kind string
+		var j jobState
+		if err := rows.Scan(&kind, &j.state, &j.held); err != nil {
 			return nil, err
 		}
-		out[kind] = state
+		out[kind] = j
 	}
 	return out, rows.Err()
 }
@@ -129,10 +144,20 @@ func (s *Store) MigrationJob(ctx context.Context, mountName string) (Job, error)
 	return jobs[0], nil
 }
 
-// SaveMigrationProgress records a migration's progress; only the lease owner
-// may write it (ErrLeaseLost otherwise).
+// SaveMigrationProgress records a migration's progress. Only the lease owner
+// of a RUNNING job may write it (ErrLeaseLost otherwise): a pause stops the
+// holder at its next progress write, not only at its next renewal.
 func (s *Store) SaveMigrationProgress(ctx context.Context, id, owner string, p MigrationProgress) error {
-	return s.ownedUpdate(ctx, id, owner,
-		`files_done = ?, files_total = ?, bytes_done = ?, bytes_total = ?, cursor_path = NULLIF(?, '')`,
-		p.FilesDone, p.FilesTotal, p.BytesDone, p.BytesTotal, p.Cursor)
+	res, err := s.db.ExecContext(ctx, dbutil.Rebind(`UPDATE atrest_jobs SET
+		files_done = ?, files_total = ?, bytes_done = ?, bytes_total = ?, cursor_path = NULLIF(?, ''),
+		updated_at = now()
+		WHERE id = ? AND owner_instance = ? AND state = 'running'`),
+		p.FilesDone, p.FilesTotal, p.BytesDone, p.BytesTotal, p.Cursor, id, owner)
+	if err != nil {
+		return fmt.Errorf("vault: update job: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrLeaseLost
+	}
+	return nil
 }

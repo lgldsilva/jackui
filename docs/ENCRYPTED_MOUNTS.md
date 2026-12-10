@@ -99,7 +99,11 @@ is crash-tested at every durable step (`internal/encmigrate/crash_test.go`:
 each chunk, staged write, verification, marker/index write and rename,
 directory adoption — 180 points on the test library): a process killed at any
 of them leaves every file readable, as plaintext or as a verified container,
-and the next run finishes with no corrupt, lost or leftover file. The server
+and the next run finishes with no corrupt, lost or leftover file. A run
+reclaims only staging files nobody has written for 10 minutes, so uploads and
+download seals in progress on the same mount are left alone. A plaintext file
+rewritten while it was being migrated is never deleted: the run reports the
+conflict and the next run seals the newer bytes over the stale container. The server
 removes those at boot, before any writer starts. A container that no longer
 matches its download (wrong key, damaged header, different size) is replaced
 when the download is still incomplete; a completed file is never replaced.
@@ -126,6 +130,10 @@ opens files rewritten under the new key). Do it on a trusted host, never in a
 shared terminal session, and store the result with the master key — a
 password manager or an offline medium, never the repository, never next to a
 backup of the volume.
+
+The scope row is created the first time the server opens the mount, so open
+it once (browse it in the UI, or let a download land in it) before exporting;
+an empty result from step 1 means that has not happened yet.
 
 ```sh
 # 1. Read the sealed scope key (base64) of the mount. Safe to handle: useless
@@ -235,7 +243,11 @@ Protects against offline access to the volume. It does **not** protect against a
 compromised JackUI server, an administrator who holds the master key, or an
 authorized user who re-downloads the media.
 
-Directory structure, file sizes and timestamps remain visible by design. The
+Directory structure, file sizes and timestamps remain visible by design. While a
+migration is paused or failed, its job row in PostgreSQL holds the relative
+path of the file it was converting (plaintext, cleared on completion), and a
+failed job shows the first failed file's relative path to administrators; the
+underlying error is only logged. The
 local streaming cache (HLS segments, thumbnails) is not encrypted and must not
 live on the encrypted mount.
 

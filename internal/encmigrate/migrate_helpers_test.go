@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/atrest"
 )
@@ -51,8 +52,9 @@ func TestMigrateFileRefusesMismatchedExistingContainer(t *testing.T) {
 	}
 	buildContainer(t, disk, []byte("BBBB"), key)
 	_, err = migrateFile(context.Background(), root, ns, key, "same.bin", func(Progress) {}, &Progress{})
-	if err == nil || !strings.Contains(err.Error(), "verification failed") {
-		t.Fatalf("migrateFile = %v, want a verification failure", err)
+	// The container is newer than the plaintext, so neither wins: a conflict.
+	if err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("migrateFile = %v, want a conflict", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(root, "same.bin")); string(b) != "AAAA" {
 		t.Fatalf("plaintext lost: %q", b)
@@ -216,7 +218,8 @@ func TestVerifyEqualDetectsTamperedCiphertext(t *testing.T) {
 func TestScanAndRemoveStaging(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Media")
 	write(t, root, "Show/ep1.mkv", []byte("e1"))
-	write(t, root, "Show/ep1.mkv.migrating-deadbeef", []byte("half"))
+	write(t, root, "Show/"+stagingFile, []byte("half"))
+	age(t, filepath.Join(root, "Show", stagingFile))
 	write(t, root, ".jackui-atrest-tmp", []byte("t"))
 	if err := removeStaging(root); err != nil {
 		t.Fatal(err)
@@ -257,7 +260,8 @@ func TestWalkersReportUnreadableDirectories(t *testing.T) {
 
 func TestRemoveStagingReportsUndeletableLeftover(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Media")
-	write(t, root, "d/x.migrating-1", []byte("half"))
+	write(t, root, "d/"+stagingFile, []byte("half"))
+	age(t, filepath.Join(root, "d", stagingFile))
 	dir := filepath.Join(root, "d")
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
@@ -323,5 +327,46 @@ func TestRunReportsAdoptFailure(t *testing.T) {
 	}
 	if err := Run(context.Background(), ns, root, key, nil); err == nil {
 		t.Fatal("Run hid a failed directory adoption")
+	}
+}
+
+// stagingFile has StageFile's exact name shape.
+const stagingFile = "AAAAAAAAAAAAAAAAAAAAAA.migrating-0123456789abcdef"
+
+// age backdates path past the staging grace.
+func age(t *testing.T, path string) {
+	t.Helper()
+	old := time.Now().Add(-2 * stagingGrace)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// noStagingGrace lets a run reclaim staging of any age for this test.
+func noStagingGrace(t *testing.T) {
+	t.Helper()
+	prev := stagingGrace
+	stagingGrace = 0
+	t.Cleanup(func() { stagingGrace = prev })
+}
+
+// A live writer's fresh staging container survives a run; a user file whose
+// name merely contains ".migrating-" is data and gets migrated.
+func TestRemoveStagingSparesLiveWritesAndUserFiles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Media")
+	write(t, root, "up/"+stagingFile, []byte("upload in flight"))
+	write(t, root, "notes.migrating-plan.txt", []byte("user data"))
+	if err := removeStaging(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "up", stagingFile)); err != nil {
+		t.Fatalf("live staging removed: %v", err)
+	}
+	files, _, _, err := scan(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0] != "notes.migrating-plan.txt" {
+		t.Fatalf("scan = %v, want the user file", files)
 	}
 }

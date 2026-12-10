@@ -72,7 +72,7 @@ func (f *fakeJobs) SetJobState(_ context.Context, _, owner, state, lastError str
 func (f *fakeJobs) SaveMigrationProgress(_ context.Context, _, owner string, p vault.MigrationProgress) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.saveLost || f.owner != owner {
+	if f.saveLost || f.owner != owner || f.state != vault.JobRunning {
 		return vault.ErrLeaseLost
 	}
 	f.saved = append(f.saved, p)
@@ -177,7 +177,7 @@ func TestRunLeasedRefusesAHeldLease(t *testing.T) {
 
 func TestRunLeasedRecordsAFailure(t *testing.T) {
 	store := newFakeJobs()
-	boom := errors.New("disk full")
+	boom := errors.New("open /srv/secret/path: disk full")
 	err := RunLeased(context.Background(), leaseCfg(store), func(_ context.Context, progress func(Progress)) error {
 		progress(Progress{FilesTotal: 1, Current: "x"})
 		return boom
@@ -185,7 +185,7 @@ func TestRunLeasedRecordsAFailure(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
-	if got := store.snapshot(); got.state != vault.JobFailed || got.lastErr != "disk full" || got.released != 1 {
+	if got := store.snapshot(); got.state != vault.JobFailed || got.lastErr != "migration failed; see the server log" || got.released != 1 {
 		t.Fatalf("row = %+v", got)
 	}
 }
@@ -269,5 +269,45 @@ func TestRenewPastTheDeadlineIsLost(t *testing.T) {
 	h := &leaseHolder{cfg: leaseCfg(newFakeJobs()), deadline: time.Now().Add(-time.Second)}
 	if err := h.renew(context.Background()); !errors.Is(err, ErrLeaseLost) {
 		t.Fatalf("renew past the deadline = %v", err)
+	}
+}
+
+// A pause stops the holder at its next progress write, long before the next
+// renewal would notice it.
+func TestRunLeasedStopsOnAPauseAtTheNextProgressWrite(t *testing.T) {
+	store := newFakeJobs()
+	cfg := leaseCfg(store)
+	cfg.Renew = time.Hour
+	cfg.TTL = 2 * time.Hour
+	err := RunLeased(context.Background(), cfg, func(ctx context.Context, progress func(Progress)) error {
+		progress(Progress{FilesDone: 1})
+		store.set(func(f *fakeJobs) { f.state = vault.JobPaused })
+		progress(Progress{FilesDone: 2})
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if !errors.Is(err, ErrPaused) {
+		t.Fatalf("err = %v, want ErrPaused", err)
+	}
+	if got := store.snapshot(); got.state != vault.JobPaused || got.owner != "" || len(got.saved) != 1 {
+		t.Fatalf("row = %+v", got)
+	}
+}
+
+// Work that finishes just as the job is paused leaves it paused, not failed.
+func TestRunLeasedPausedAtTheFinishLine(t *testing.T) {
+	store := newFakeJobs()
+	cfg := leaseCfg(store)
+	cfg.Renew = time.Hour
+	cfg.TTL = 2 * time.Hour
+	err := RunLeased(context.Background(), cfg, func(context.Context, func(Progress)) error {
+		store.set(func(f *fakeJobs) { f.state = vault.JobPaused })
+		return nil
+	})
+	if !errors.Is(err, ErrPaused) {
+		t.Fatalf("err = %v, want ErrPaused", err)
+	}
+	if got := store.snapshot(); got.state != vault.JobPaused {
+		t.Fatalf("row = %+v", got)
 	}
 }

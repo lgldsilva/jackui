@@ -23,6 +23,10 @@ var (
 	tempName    = regexp.MustCompile(`^` + regexp.QuoteMeta(tempPrefix) + `[0-9]+$`)
 )
 
+// IsStaging reports whether name is a StageFile container that has not been
+// committed (yet): an interrupted write, or one still in progress.
+func IsStaging(name string) bool { return stagingName.MatchString(name) }
+
 // IsLeftover reports whether name is one of this package's crash leftovers.
 func IsLeftover(name string) bool {
 	return stagingName.MatchString(name) || tempName.MatchString(name)

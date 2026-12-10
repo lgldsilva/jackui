@@ -162,6 +162,18 @@ func (n *Namespace) EnsureFile(rel string) (string, error) {
 // commit leaves the plaintext source authoritative and the tmp file reclaimed
 // by the next run, so a half-written container is never listed.
 func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() error, abort func(), err error) {
+	return n.stage(rel, false)
+}
+
+// StageMigration is StageFile for converting the legacy plaintext file at rel
+// in place: commit leaves that plaintext source alone, so the migration can
+// remove it only if it did not change while it was being sealed (a write
+// after the hash would otherwise be deleted with the source).
+func (n *Namespace) StageMigration(rel string) (tmp, final string, commit func() error, abort func(), err error) {
+	return n.stage(rel, true)
+}
+
+func (n *Namespace) stage(rel string, keepLegacy bool) (tmp, final string, commit func() error, abort func(), err error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.retired {
@@ -183,14 +195,17 @@ func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() erro
 		return "", "", nil, nil, err
 	}
 	tmp = final + ".migrating-" + suffix
-	staged := stagedFile{tmp: tmp, final: final, parent: parent, digest: digest, name: name}
+	staged := stagedFile{tmp: tmp, final: final, parent: parent, digest: digest, name: name, keepLegacy: keepLegacy}
 	commit = func() error { return n.commitStaged(staged) }
 	abort = func() { _ = os.Remove(tmp) }
 	return tmp, final, commit, abort, nil
 }
 
 // stagedFile is one StageFile result awaiting commit.
-type stagedFile struct{ tmp, final, parent, digest, name string }
+type stagedFile struct {
+	tmp, final, parent, digest, name string
+	keepLegacy                       bool
+}
 
 // commitStaged publishes a staged container: rename first so playback never
 // sees an index entry without its bytes (between the two steps Resolve still
@@ -212,7 +227,7 @@ func (n *Namespace) commitStaged(f stagedFile) error {
 	}
 	// Overwriting a legacy plaintext file (text editor) must not leave a
 	// second, unresolved name beside the container.
-	if legacy := filepath.Join(f.parent, f.name); legacy != f.final {
+	if legacy := filepath.Join(f.parent, f.name); legacy != f.final && !f.keepLegacy {
 		_ = os.Remove(legacy)
 	}
 	return nil

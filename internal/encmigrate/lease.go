@@ -156,10 +156,7 @@ func (h *leaseHolder) renew(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil // the run is ending anyway
 		}
-		// Only a running job can be leased: a refusal on a job paused while
-		// this owner still held it is the pause, not a takeover.
-		if j, jerr := h.cfg.Store.Job(rctx, h.cfg.JobID); jerr == nil &&
-			j.State == vault.JobPaused && j.Owner == h.cfg.Owner {
+		if h.pausedByRow(rctx) {
 			return ErrPaused
 		}
 		return fmt.Errorf("%w: %v", ErrLeaseLost, err)
@@ -172,6 +169,14 @@ func (h *leaseHolder) renew(ctx context.Context) error {
 		return ErrPaused
 	}
 	return nil
+}
+
+// pausedByRow reports a job paused while this owner still holds it. Only a
+// running job can be leased or record progress, so such a refusal is the
+// pause, not a takeover.
+func (h *leaseHolder) pausedByRow(ctx context.Context) bool {
+	j, err := h.cfg.Store.Job(ctx, h.cfg.JobID)
+	return err == nil && j.State == vault.JobPaused && j.Owner == h.cfg.Owner
 }
 
 // progress returns the reporter work calls: live state to OnProgress, and a
@@ -192,6 +197,10 @@ func (h *leaseHolder) progress(ctx context.Context) func(Progress) {
 			return
 		}
 		if err := h.save(ctx, p); errors.Is(err, vault.ErrLeaseLost) {
+			if h.pausedByRow(ctx) {
+				h.cancel(ErrPaused)
+				return
+			}
 			h.cancel(ErrLeaseLost)
 		}
 	}
@@ -228,7 +237,7 @@ func (h *leaseHolder) finish(parent, runCtx context.Context, workErr error) erro
 		result = workErr
 	default:
 		_ = h.save(ctx, last)
-		result = errors.Join(workErr, h.cfg.Store.SetJobState(ctx, h.cfg.JobID, h.cfg.Owner, vault.JobFailed, workErr.Error()))
+		result = errors.Join(workErr, h.cfg.Store.SetJobState(ctx, h.cfg.JobID, h.cfg.Owner, vault.JobFailed, PublicSummary(workErr)))
 	}
 	_ = h.cfg.Store.ReleaseLease(ctx, h.cfg.JobID, h.cfg.Owner)
 	return result
@@ -237,6 +246,9 @@ func (h *leaseHolder) finish(parent, runCtx context.Context, workErr error) erro
 // complete writes the final progress and the completed state, both fenced.
 func (h *leaseHolder) complete(ctx context.Context, last Progress) error {
 	if err := h.save(ctx, last); err != nil {
+		if h.pausedByRow(ctx) {
+			return ErrPaused // paused at the finish line: a resume completes it
+		}
 		return err
 	}
 	return h.cfg.Store.SetJobState(ctx, h.cfg.JobID, h.cfg.Owner, vault.JobCompleted, "")

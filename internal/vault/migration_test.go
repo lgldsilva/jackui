@@ -66,8 +66,11 @@ func TestMigrationProgressResumeAndRestart(t *testing.T) {
 	if got.FilesDone != 2 || got.FilesTotal != 5 || got.BytesDone != 20 || got.BytesTotal != 50 || got.Cursor != "a/b.mkv" {
 		t.Fatalf("saved = %+v", got)
 	}
-	// Pause and resume keep the progress.
+	// Pause and resume keep the progress (the runner releases on pause).
 	if err := store.RequestPause(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReleaseLease(ctx, job.ID, "me"); err != nil {
 		t.Fatal(err)
 	}
 	resumed, err := store.BeginMigration(ctx, "Media")
@@ -178,5 +181,35 @@ func TestJobsStartFailClosedWhenTheJobTableIsUnreadable(t *testing.T) {
 	}
 	if _, err := store.BeginRotation(ctx, "Media"); err == nil {
 		t.Fatal("BeginRotation succeeded without the job table")
+	}
+}
+
+// Until the paused holder notices and releases its lease, neither a resume
+// nor a rotation may start beside it, and the holder may record no progress.
+func TestPausedMigrationStaysExclusiveUntilItsHolderLetsGo(t *testing.T) {
+	store, _ := testStore(t)
+	ctx := context.Background()
+	job := beginMigration(t, store, "Media")
+	if err := store.AcquireLease(ctx, job.ID, "old", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RequestPause(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.BeginMigration(ctx, "Media"); !errors.Is(err, ErrJobActive) {
+		t.Fatalf("resume beside the holder = %v, want ErrJobActive", err)
+	}
+	if _, err := store.BeginRotation(ctx, "Media"); !errors.Is(err, ErrOtherJobActive) {
+		t.Fatalf("rotation beside the holder = %v, want ErrOtherJobActive", err)
+	}
+	if err := store.SaveMigrationProgress(ctx, job.ID, "old", MigrationProgress{FilesDone: 9}); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("progress on a paused job = %v, want ErrLeaseLost", err)
+	}
+	if err := store.ReleaseLease(ctx, job.ID, "old"); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := store.BeginMigration(ctx, "Media")
+	if err != nil || resumed.State != JobRunning || resumed.FilesDone == 9 {
+		t.Fatalf("resume after release = %+v, %v", resumed, err)
 	}
 }
