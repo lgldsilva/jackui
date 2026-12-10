@@ -182,11 +182,12 @@ func (b *Browser) findMount(name string) (config.ExternalMount, bool) {
 
 // effectivePath returns the effective root path for a mount + username combination.
 // For UserSubpath mounts, this is m.Path/{username}; otherwise m.Path. The
-// username is reduced to one path element (joinPathFor refuses one that is
-// not already a single element), so it can never climb out of m.Path.
+// username (an admin may pass any via ?user=) is cleaned as a rooted path, so
+// it can never climb out of m.Path; joinPathFor also refuses one that is not
+// a single plain element.
 func effectivePath(m config.ExternalMount, username string) string {
 	if m.UserSubpath && username != "" {
-		return filepath.Join(m.Path, filepath.Base(username))
+		return filepath.Join(m.Path, filepath.Clean("/"+username))
 	}
 	return m.Path
 }
