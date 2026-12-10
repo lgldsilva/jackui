@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -272,19 +273,22 @@ func (w *Worker) ensureActive(ctx context.Context, d Download, src string) (meta
 	if base == "" {
 		return w.streamer.EnsureActive(ctx, src)
 	}
-	// Encrypted destination: cache-then-move. The pieces land in the plaintext
-	// cache (outside the mount) and the completion seals each file into the
-	// mount, so the mount never holds plaintext even mid-download.
-	sink, err := w.encryptedSink(base)
-	if err != nil {
-		return metainfo.Hash{}, err
-	}
-	if sink != nil {
-		return w.streamer.EnsureActive(ctx, src)
-	}
+	// Encrypted destination: direct-to-destination through the at-rest adapter,
+	// so every piece is sealed as it lands and the mount never holds plaintext,
+	// not even mid-download. A torrent already open on the cache storage (a
+	// stream) keeps it; its completion then seals from the cache instead
+	// (cache-then-move), so both layouts converge on the same containers.
 	enc, err := w.encryptedStorage(base)
 	if err != nil {
 		return metainfo.Hash{}, err
+	}
+	if enc == nil {
+		// The sink and the storage come from the same resolver: a sink with no
+		// storage means the wiring is inconsistent, and writing plaintext files
+		// into what may be an encrypted mount is the one thing not to do.
+		if sink, serr := w.encryptedSink(base); serr != nil || sink != nil {
+			return metainfo.Hash{}, errors.Join(errEncryptedStorageMissing, serr)
+		}
 	}
 	return w.streamer.EnsureActiveForDownload(ctx, src, streamer.DownloadStorageSpec{
 		BaseDir:   base,

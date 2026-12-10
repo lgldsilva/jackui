@@ -53,20 +53,33 @@ func (s *mountSink) Sealed(dst string) bool {
 	if err != nil {
 		return false
 	}
-	return isSealedContainer(disk)
+	return isSealedContainer(disk, s.scoped.key)
 }
 
-// isSealedContainer reports whether path starts with a container header. A
-// legacy plaintext file at the same logical name is not "sealed".
-func isSealedContainer(path string) bool {
+// isSealedContainer reports whether path is a complete container of this
+// scope: a valid header whose file key the scope key unwraps, and ciphertext in
+// every unit. The direct-to-destination adapter writes containers piece by
+// piece, so "has a header" alone would accept one with holes that decrypt as
+// zeros; a legacy plaintext file at the same logical name is not "sealed".
+func isSealedContainer(path string, scopeKey []byte) bool {
 	f, err := os.Open(path) // #nosec G304 -- resolved by the mount namespace
 	if err != nil {
 		return false
 	}
 	defer f.Close()
 	head := make([]byte, atrest.HeaderSize)
-	n, _ := io.ReadFull(f, head)
-	return atrest.IsEncrypted(head[:n])
+	if _, err := io.ReadFull(f, head); err != nil {
+		return false
+	}
+	hdr, err := atrest.ParseHeader(head)
+	if err != nil {
+		return false
+	}
+	if _, err := atrest.UnwrapFileKey(head, scopeKey); err != nil {
+		return false
+	}
+	sealed, err := atrest.UnitsSealed(f, hdr)
+	return err == nil && sealed
 }
 
 // mountRel returns abs relative to the mount root, refusing the root itself

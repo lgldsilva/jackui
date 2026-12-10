@@ -203,13 +203,17 @@ func (w *Worker) attemptCompletionMove(d Download, name string, relPaths []strin
 // release the eviction guard. Returns ok=false (so the caller falls back to the
 // cache→dest move) when no destination is configured OR the data isn't actually
 // at the expected bulk path — e.g. a legacy download that landed in the cache
-// before this change. dst is the file (or torrent dir) path on ok.
+// before this change. dst is the file (or torrent dir) path on ok. An
+// encrypted destination is probed through its sink: the adapter wrote sealed
+// containers under protected names, so the plaintext path never exists.
 func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, whole bool) (string, bool) {
 	base := w.completionBaseDir(d)
-	if base == "" || !w.plaintextDestination(base) {
-		// An encrypted destination is never written in place (cache-then-move):
-		// probing it by plaintext name would find nothing anyway.
+	if base == "" {
 		return "", false
+	}
+	sink, err := w.encryptedSink(base)
+	if err != nil {
+		return "", false // unresolvable: let the move path fail closed
 	}
 	// Probe each candidate destination dir (frozen → current → category-less) and
 	// finalize at the first one that actually holds the data. The fallbacks cover
@@ -217,16 +221,9 @@ func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, who
 	// completionDest points at .../<category>/<torrent> (empty), so without the
 	// category-less probe they wedged with "completed file not found".
 	for _, destDir := range w.bulkDestCandidates(d, name) {
-		dst := destDir
-		if whole {
-			if !dirHasFiles(destDir) {
-				continue
-			}
-		} else {
-			dst = filepath.Join(destDir, bulkRelPath(name, relPaths[0]))
-			if !fileExists(dst) {
-				continue
-			}
+		dst, ok := bulkFinalTarget(sink, destDir, name, relPaths, whole)
+		if !ok {
+			continue
 		}
 		if err := w.store.SetFilePath(w.writeCtx(), d.UserID, d.ID, dst); err != nil {
 			log.Printf(logFmtSetFilePathFailed, d.ID, err)
@@ -236,6 +233,42 @@ func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, who
 		return dst, true
 	}
 	return "", false
+}
+
+// bulkFinalTarget reports where a download-to-bulk row finalizes under destDir,
+// if the data is there: the torrent dir (whole) or the file inside it.
+func bulkFinalTarget(sink EncryptedSink, destDir, name string, relPaths []string, whole bool) (string, bool) {
+	if sink != nil {
+		return sealedFinalTarget(sink, destDir, name, relPaths, whole)
+	}
+	if whole {
+		return destDir, dirHasFiles(destDir)
+	}
+	dst := filepath.Join(destDir, bulkRelPath(name, relPaths[0]))
+	return dst, fileExists(dst)
+}
+
+// sealedFinalTarget is bulkFinalTarget for an encrypted destination: every
+// file must resolve to a fully sealed container. A partial set (an interrupted
+// cache-then-move, or a stream that kept the cache storage) returns false so
+// the seal path places the rest, idempotently.
+func sealedFinalTarget(sink EncryptedSink, destDir, name string, relPaths []string, whole bool) (string, bool) {
+	if !whole {
+		dst := filepath.Join(destDir, bulkRelPath(name, relPaths[0]))
+		return dst, sink.Sealed(dst)
+	}
+	found := false
+	for _, rel := range relPaths {
+		if isPadPath(name, rel) {
+			continue
+		}
+		dst, err := wholeTorrentDest(destDir, name, rel)
+		if err != nil || !sink.Sealed(dst) {
+			return "", false
+		}
+		found = true
+	}
+	return destDir, found
 }
 
 // bulkDestCandidates lists the per-torrent destination dirs to probe when

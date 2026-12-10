@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,25 +44,11 @@ func newAtRestStorageResolver(lookup scopeLookup, mounts func() []config.Externa
 	return &atrestStorageResolver{lookup: lookup, mounts: mounts, scoped: map[string]*scopedNamespace{}}
 }
 
-// ErrEncryptedDownloadsUnavailable blocks the direct-to-destination storage for
-// an encrypted mount (T018). The downloads worker does not ask for it there:
-// an encrypted destination downloads into the cache and is sealed on
-// completion (cache-then-move, EncryptedSink). The guard stays so any other
-// caller fails closed instead of writing plaintext into the mount.
-var ErrEncryptedDownloadsUnavailable = errors.New("downloads into encrypted mounts are not enabled yet")
-
-// EncryptedStorage implements downloads.EncryptionResolver. nil,nil means the
-// destination is plaintext; an encrypted destination fails closed for now.
+// EncryptedStorage implements downloads.EncryptionResolver: nil,nil means the
+// destination is plaintext; an encrypted one gets the at-rest adapter spec
+// (scope key + name layout) so the download is sealed from the first piece
+// (direct-to-destination). A scope that cannot be opened fails the download.
 func (r *atrestStorageResolver) EncryptedStorage(baseDir string) (*streamer.EncryptedDownloadStorage, error) {
-	if _, ok := encryptedMountFor(r.mounts(), baseDir); ok {
-		return nil, ErrEncryptedDownloadsUnavailable
-	}
-	return nil, nil
-}
-
-// encryptedStorageLayout is the (future) adapter wiring kept for tests while the
-// completion finalizer is converted.
-func (r *atrestStorageResolver) encryptedStorageLayout(baseDir string) (*streamer.EncryptedDownloadStorage, error) {
 	m, ok := encryptedMountFor(r.mounts(), baseDir)
 	if !ok {
 		return nil, nil
@@ -82,7 +67,7 @@ func (r *atrestStorageResolver) encryptedStorageLayout(baseDir string) (*streame
 		}
 		return scoped.ns.EnsureFile(rel)
 	}
-	return &streamer.EncryptedDownloadStorage{ScopeKey: scoped.key, Layout: layout}, nil
+	return &streamer.EncryptedDownloadStorage{ScopeKey: scoped.key, Layout: layout, Root: filepath.Clean(m.Path)}, nil
 }
 
 // NamespaceFor returns the mount's namespace and scope key (creating/opening

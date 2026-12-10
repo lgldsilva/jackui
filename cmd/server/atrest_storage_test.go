@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,16 +63,12 @@ func TestResolverLayoutMapsNames(t *testing.T) {
 		return []config.ExternalMount{{Name: "Media", Path: root, Encrypt: true}}
 	}
 	r := newAtRestStorageResolver(lookup, mounts)
-	// Downloads into encrypted destinations are gated until T019 finalizes
-	// through the namespace.
-	if _, err := r.EncryptedStorage(filepath.Join(root, "Movies")); !errors.Is(err, ErrEncryptedDownloadsUnavailable) {
-		t.Fatalf("downloads guard = %v, want ErrEncryptedDownloadsUnavailable", err)
-	}
-	enc, err := r.encryptedStorageLayout(filepath.Join(root, "Movies"))
+	// An encrypted destination gets the adapter spec (direct-to-destination).
+	enc, err := r.EncryptedStorage(filepath.Join(root, "Movies"))
 	if err != nil {
-		t.Fatalf("encryptedStorageLayout: %v", err)
+		t.Fatalf("EncryptedStorage: %v", err)
 	}
-	if enc == nil || len(enc.ScopeKey) != vault.KeySize {
+	if enc == nil || len(enc.ScopeKey) != vault.KeySize || enc.Root != root {
 		t.Fatalf("override = %+v", enc)
 	}
 	// Directory mapping creates the protected directory and returns its digest.
@@ -105,7 +100,7 @@ func TestResolverLayoutMapsNames(t *testing.T) {
 	}
 	// The scope lookup is cached per mount.
 	before := lookup.calls
-	_, _ = r.encryptedStorageLayout(filepath.Join(root, "Movies"))
+	_, _ = r.EncryptedStorage(filepath.Join(root, "Movies"))
 	if lookup.calls != before {
 		t.Fatal("scope lookup repeated for the same mount")
 	}

@@ -111,3 +111,73 @@ func TestResolverSinkFailsClosedOnLookupError(t *testing.T) {
 		t.Fatal("lookup error must fail closed")
 	}
 }
+
+// Direct-to-destination writes containers piece by piece: one with holes (an
+// interrupted download) or sealed under another scope is not "sealed", or the
+// in-place finalize would complete a row over zeros.
+func TestResolverSinkSealedRefusesHolesAndForeignScope(t *testing.T) {
+	r, root, _, key := sinkResolver(t)
+	ns, _, _, err := r.NamespaceFor("Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink, err := r.EncryptedSink(root)
+	if err != nil || sink == nil {
+		t.Fatalf("EncryptedSink: %v %v", sink, err)
+	}
+	writeContainer := func(rel string, scope []byte, fill bool) string {
+		t.Helper()
+		disk, err := ns.EnsureFile(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(disk, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := atrest.Create(f, 3*atrest.UnitSize, scope, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fill {
+			if _, err := w.WriteAt(bytes.Repeat([]byte{7}, 3*atrest.UnitSize), 0); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := w.WriteAt(bytes.Repeat([]byte{7}, atrest.UnitSize), 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(root, rel)
+	}
+	if full := writeContainer("full.bin", key, true); !sink.Sealed(full) {
+		t.Fatal("a fully sealed container was refused")
+	}
+	if holes := writeContainer("holes.bin", key, false); sink.Sealed(holes) {
+		t.Fatal("a container with unsealed units was accepted")
+	}
+	if foreign := writeContainer("foreign.bin", bytes.Repeat([]byte{8}, vault.KeySize), true); sink.Sealed(foreign) {
+		t.Fatal("a container sealed under another scope was accepted")
+	}
+	if isSealedContainer(filepath.Join(root, "missing"), key) {
+		t.Fatal("a missing path was accepted")
+	}
+	short := filepath.Join(t.TempDir(), "short")
+	if err := os.WriteFile(short, []byte("tiny"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if isSealedContainer(short, key) {
+		t.Fatal("a file shorter than a header was accepted")
+	}
+	junk := filepath.Join(t.TempDir(), "junk")
+	if err := os.WriteFile(junk, make([]byte, atrest.HeaderSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if isSealedContainer(junk, key) {
+		t.Fatal("a header-sized zero file was accepted")
+	}
+}

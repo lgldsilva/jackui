@@ -1,6 +1,14 @@
 package downloads
 
-import "github.com/lgldsilva/jackui/internal/streamer"
+import (
+	"errors"
+
+	"github.com/lgldsilva/jackui/internal/streamer"
+)
+
+// errEncryptedStorageMissing fails a download whose destination is encrypted
+// but for which the resolver returned no at-rest storage.
+var errEncryptedStorageMissing = errors.New("encrypted destination has no at-rest storage")
 
 // SetEncryptionResolver installs the encrypted-destination resolver. It is set
 // once at boot, before Start, and nil is a valid "everything plaintext" value.

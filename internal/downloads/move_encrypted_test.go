@@ -54,22 +54,35 @@ func (f *fakeSink) Sealed(dst string) bool {
 	return ok
 }
 
-// fakeEncResolver marks everything under root as an encrypted mount.
+// fakeEncResolver marks everything under root as an encrypted mount. Like the
+// real resolver, one lookup backs both the storage and the sink, so sinkErr
+// fails both; noStorage simulates an inconsistent wiring.
 type fakeEncResolver struct {
-	root    string
-	sink    *fakeSink
-	sinkErr error
+	root      string
+	sink      *fakeSink
+	sinkErr   error
+	noStorage bool
 }
 
-func (r *fakeEncResolver) EncryptedStorage(string) (*streamer.EncryptedDownloadStorage, error) {
-	return nil, errors.New("direct-to-destination must not be used for an encrypted mount")
+func (r *fakeEncResolver) under(p string) bool {
+	return r.root != "" && (p == r.root || strings.HasPrefix(p, r.root+string(os.PathSeparator)))
+}
+
+func (r *fakeEncResolver) EncryptedStorage(base string) (*streamer.EncryptedDownloadStorage, error) {
+	if r.sinkErr != nil {
+		return nil, r.sinkErr
+	}
+	if r.noStorage || !r.under(base) {
+		return nil, nil
+	}
+	return &streamer.EncryptedDownloadStorage{ScopeKey: make([]byte, 32)}, nil
 }
 
 func (r *fakeEncResolver) EncryptedSink(destDir string) (EncryptedSink, error) {
 	if r.sinkErr != nil {
 		return nil, r.sinkErr
 	}
-	if destDir == r.root || strings.HasPrefix(destDir, r.root+string(os.PathSeparator)) {
+	if r.under(destDir) {
 		return r.sink, nil
 	}
 	return nil, nil
@@ -215,8 +228,60 @@ func TestEncryptedDestinationSkipsBulkFinalizeAndRename(t *testing.T) {
 		t.Fatal("plaintext destinations keep the AI rename")
 	}
 	if _, ok := w.tryFinalizeBulk(*d, "T", []string{"T/f.mkv"}, false); ok {
-		t.Fatal("download-to-bulk finalize must not run for an encrypted destination")
+		t.Fatal("in-place finalize must not accept a file that was never sealed")
 	}
+}
+
+// Direct-to-destination: the adapter wrote sealed containers, so the in-place
+// finalize accepts the row through the sink (the plaintext path never exists)
+// and keeps the in-torrent tree for a file picked out of a pack.
+func TestEncryptedInPlaceFinalizeThroughTheSink(t *testing.T) {
+	w, store, sink, _, downloadDir := encryptedWorker(t)
+	d, err := store.Create(context.Background(), Download{UserID: 1, InfoHash: "h7", FileIndex: 0, Magnet: "m", Name: "T"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	torrentDir := filepath.Join(downloadDir, "alice", "T")
+	want := filepath.Join(torrentDir, "Season 1", "e1.mkv")
+	sink.sealed[want] = 10
+	dst, ok := w.tryFinalizeBulk(*d, "T", []string{"T/Season 1/e1.mkv"}, false)
+	if !ok || dst != want {
+		t.Fatalf("finalize = %q, %v; want %q", dst, ok, want)
+	}
+	got, err := store.Get(context.Background(), 1, d.ID)
+	if err != nil || got.FilePath != want {
+		t.Fatalf("file_path = %q (%v), want %q", got.FilePath, err, want)
+	}
+	assertNoPlaintextUnder(t, downloadDir)
+
+	// Whole torrent: every file must be sealed, pads are skipped.
+	rels := []string{"T/a.mkv", "T/.pad/0", "T/b/c.srt"}
+	sink.sealed[filepath.Join(torrentDir, "a.mkv")] = 1
+	if _, ok := w.tryFinalizeBulk(*d, "T", rels, true); ok {
+		t.Fatal("whole torrent finalized with a file still unsealed")
+	}
+	sink.sealed[filepath.Join(torrentDir, "b", "c.srt")] = 1
+	if dst, ok := w.tryFinalizeBulk(*d, "T", rels, true); !ok || dst != torrentDir {
+		t.Fatalf("whole finalize = %q, %v; want %q", dst, ok, torrentDir)
+	}
+	if _, ok := w.tryFinalizeBulk(*d, "T", []string{"T/.pad/0"}, true); ok {
+		t.Fatal("a torrent of pads only has nothing sealed to finalize")
+	}
+}
+
+// A sink without an adapter spec means the wiring is inconsistent: the
+// download must fail instead of writing plaintext into the mount.
+func TestEncryptedDestinationWithoutStorageFailsClosed(t *testing.T) {
+	store := newTestStore(t)
+	downloadDir := t.TempDir()
+	w := NewWorker(WorkerConfig{Store: store, Streamer: streamer.NewForTesting(), DataDir: t.TempDir(), DownloadDir: downloadDir,
+		ResolveUsername: func(int) string { return "alice" }})
+	w.SetEncryptionResolver(&fakeEncResolver{root: downloadDir, sink: newFakeSink(t), noStorage: true})
+	d := Download{UserID: 1, InfoHash: "h8", Magnet: "magnet:?xt=urn:btih:0000000000000000000000000000000000000008", Name: "T"}
+	if _, err := w.ensureActive(context.Background(), d, d.Magnet); !errors.Is(err, errEncryptedStorageMissing) {
+		t.Fatalf("ensureActive = %v, want errEncryptedStorageMissing", err)
+	}
+	assertNoPlaintextUnder(t, downloadDir)
 }
 
 func TestEncryptedSinkResolverErrorFailsClosed(t *testing.T) {

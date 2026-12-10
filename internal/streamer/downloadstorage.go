@@ -37,6 +37,10 @@ type DownloadStorageSpec struct {
 type EncryptedDownloadStorage struct {
 	ScopeKey []byte
 	Layout   func(abs string, dir bool) (string, error)
+	// Root is the encrypted mount's root: Layout's protected paths replace
+	// every plaintext segment (BaseDir's included), so they are contained by
+	// the mount root, not by BaseDir.
+	Root string
 }
 
 // downloadStorage builds a per-torrent file storage rooted at
@@ -52,6 +56,7 @@ func (s *Streamer) downloadStorage(ds DownloadStorageSpec) (storage.ClientImpl, 
 			FilePath:   downloadFileRelPath,
 			ScopeKey:   ds.Encrypted.ScopeKey,
 			Layout:     ds.Encrypted.Layout,
+			LayoutRoot: ds.Encrypted.Root,
 			Completion: s.dlPieceCompletion,
 		})
 		if err != nil {
