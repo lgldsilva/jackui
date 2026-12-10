@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/anacrolix/torrent/bencode"
@@ -106,6 +107,10 @@ func TestPublishDirectCreatesASwarmIntentOnce(t *testing.T) {
 	if in.SourcePath != "swarm/"+h+"/1" || in.DisplayName != "b.bin" || in.ContentSize != e.sizes[1] ||
 		in.State != publicationintent.Staged || in.Origin == nil || *in.Origin != want || in.SourceNodeID != "node-pub" {
 		t.Fatalf("intent=%+v origin=%+v, want a staged swarm intent named b.bin at %+v", in, in.Origin, want)
+	}
+	// A pack file publishes into the torrent's folder (#356).
+	if !strings.HasSuffix(in.RemoteDir, " ["+h[:8]+"]") || !publicationintent.ValidRemoteDir(in.RemoteDir) || strings.Contains(in.RemoteDir, "/") {
+		t.Fatalf("RemoteDir=%q, want the torrent's top folder", in.RemoteDir)
 	}
 	if !IsSwarmSource(in.SourcePath) {
 		t.Fatalf("IsSwarmSource(%q)=false", in.SourcePath)
@@ -259,5 +264,53 @@ func TestPublishDownloadOnADirectOnlyNode(t *testing.T) {
 	e.svc.cfg.DirectOnly = true
 	if _, err := e.svc.PublishDownload(context.Background(), 5, 1, "acct@example.com", "library"); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("err=%v, want ErrUnsupported", err)
+	}
+}
+
+func TestPackDir(t *testing.T) {
+	var h metainfo.Hash
+	if err := h.FromHexString("0123456789abcdef0123456789abcdef01234567"); err != nil {
+		t.Fatal(err)
+	}
+	pack := &metainfo.Info{Name: "Show S01", Files: []metainfo.FileInfo{
+		{Path: []string{"e01.mkv"}},
+		{Path: []string{"Season 1", "Extras", "sample.mkv"}},
+		{Path: []string{"..", "\x00", "back\\slash", "x.nfo"}},
+		{Path: []string{strings.Repeat("d", 1000), strings.Repeat("e", 1000), strings.Repeat("f", 1000), strings.Repeat("g", 1000), strings.Repeat("h", 1000), "y"}},
+		{Path: []string{strings.Repeat("d", 1000), strings.Repeat("e", 1000), strings.Repeat("f", 1000), strings.Repeat("g", 1000), strings.Repeat("i", 1000), "y"}},
+	}}
+	const top = "Show S01 [01234567]"
+	for idx, want := range map[int]string{
+		0:  top,
+		1:  top + "/Season 1/Extras",
+		2:  top + "/_/_/back_slash",
+		-1: "",
+		5:  "",
+	} {
+		if got := packDir(pack, h, idx); got != want {
+			t.Errorf("packDir(%d) = %q, want %q", idx, got, want)
+		}
+	}
+	// Over the schema bound: the torrent folder plus a digest of the
+	// directories, distinct per directory.
+	long3, long4 := packDir(pack, h, 3), packDir(pack, h, 4)
+	if !strings.HasPrefix(long3, top+"/") || long3 == long4 || !publicationintent.ValidRemoteDir(long3) || strings.Count(long3, "/") != 1 {
+		t.Errorf("over-long dirs = %q, %q", long3, long4)
+	}
+	if got := packDir(&metainfo.Info{Name: "movie.mkv", Length: 5}, h, 0); got != "" {
+		t.Errorf("single-file torrent dir = %q, want the destination root", got)
+	}
+	if got := packDir(&metainfo.Info{Name: "..", Files: []metainfo.FileInfo{{Path: []string{"a"}}}}, h, 0); got != "_ [01234567]" {
+		t.Errorf("unusable torrent name = %q", got)
+	}
+	// Two torrents with one name get two folders; a long name keeps the suffix.
+	var other metainfo.Hash
+	other[0] = 0xff
+	if packDir(pack, h, 0) == packDir(pack, other, 0) {
+		t.Error("two torrents sharing a name share a folder")
+	}
+	long := packFolderName(strings.Repeat("n", 2000), h)
+	if !strings.HasSuffix(long, " [01234567]") || !publicationintent.ValidDisplayName(long) {
+		t.Errorf("long name folder = %d runes", len([]rune(long)))
 	}
 }

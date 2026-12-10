@@ -50,6 +50,7 @@ jobs:
           scripts/dockerfile-lint_test.sh
           scripts/release-images_test.sh
           scripts/dependabot-automerge_test.sh
+          scripts/gluetun-port-refresh_test.sh
           mkdir -p -- "$CI_ARTIFACT_DIR"
           scripts/ci-arm.sh all
         env:

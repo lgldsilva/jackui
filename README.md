@@ -97,7 +97,7 @@ All variables below accept empty/unset as "use default". Application defaults ar
 | | `JACKUI_TRUSTED_FETCH_ADDRS` | — | Comma-separated exact `host:port` entries of internal `.torrent` sources and LAN trackers the SSRF/tracker dial guard may reach besides Jackett (always trusted). Empty = only Jackett + public hosts. A refused target is logged with the `host:port` to add |
 | | `JACKUI_BASE_URL` | — | Public app URL (e-mail links, optional) |
 | | `JACKUI_TRUSTED_PROXIES` | — | Comma-separated IPs/CIDRs of the reverse proxies allowed to set the client IP via `X-Forwarded-For`/`X-Real-IP`. Empty = trust none (client IP is the direct peer). **Behind a reverse proxy, set it to the proxy's address/subnet**, otherwise every session/pairing shows the proxy IP |
-| | `JACKUI_CONTROL_TOKEN` | — | Static token for RPC control endpoint (port refresh) |
+| | `JACKUI_CONTROL_TOKEN` | — | Static token for RPC control endpoint (port refresh); rotate it in gluetun and jackui together (a mismatch = 401, the refresh script stops) |
 | **PostgreSQL** | `JACKUI_DATABASE_URL` | — | **Required.** DSN (`postgres://...`). Overrides `PG_*` below |
 | | `DATABASE_URL` | — | Same as above (alternative name) |
 | | `JACKUI_PG_HOST` | — | Host. Setting it assembles the DSN from the `JACKUI_PG_*` parts below (used only when neither DSN variable is set) |

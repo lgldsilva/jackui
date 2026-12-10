@@ -10,6 +10,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
+	"github.com/lgldsilva/jackui/internal/publicationintent"
 )
 
 // The reasons a request is not seeding (yet), recorded in the intent's
@@ -23,7 +24,7 @@ var (
 	errNoMetadata        = errors.New("torrent metadata not available yet")
 	errMultiFile         = errors.New("seeding from Drive supports single-file torrents only")
 	errPackIncomplete    = errors.New("waiting for every file of the pack to be verified before seeding from Drive")
-	errDuplicateSeedName = errors.New("pack files share a name on the Drive mount; seeding from Drive needs distinct file names for now")
+	errDuplicateSeedName = errors.New("pack files share a path on the Drive mount; seeding from Drive needs distinct file paths")
 	errExisting          = errors.New("a download of this file already exists")
 	errNotSeedable       = errors.New("the destination can no longer be seeded from")
 	errOwnDownload       = errors.New("you already have this file downloaded; seed it from Downloads")
@@ -73,6 +74,44 @@ func seedFile(seedPath, name string, size int64, lstat statFunc) (string, error)
 		return "", err
 	}
 	return p, nil
+}
+
+// packFile is a published file's path on the mount: <seedPath>/<dir>/<name>,
+// where dir is the intent's remote folder path (a pack keeps the torrent's
+// layout in Drive, #356; "" = the destination folder itself). Every folder
+// on the way must be a real directory (lstat: a symlink could leave the
+// mount); dirs memoizes those checks across the files of one pack.
+func packFile(seedPath, dir, name string, size int64, lstat statFunc, dirs map[string]error) (string, error) {
+	if dir == "" {
+		return seedFile(seedPath, name, size, lstat)
+	}
+	if !filepath.IsAbs(seedPath) || !publicationintent.ValidRemoteDir(dir) || strings.Contains(dir, "\\") {
+		return "", errUnsafeName
+	}
+	cur := filepath.Clean(seedPath)
+	for _, part := range strings.Split(dir, "/") {
+		cur = filepath.Join(cur, part)
+		if err := checkDir(cur, lstat, dirs); err != nil {
+			return "", err
+		}
+	}
+	return seedFile(cur, name, size, lstat)
+}
+
+// checkDir requires a real directory at p, once per p in seen.
+func checkDir(p string, lstat statFunc, seen map[string]error) error {
+	if err, ok := seen[p]; ok {
+		return err
+	}
+	st, err := lstat(p)
+	switch {
+	case errors.Is(err, boundedfs.ErrTimeout):
+		err = errMountUnavailable
+	case err != nil || !st.IsDir():
+		err = errMissing
+	}
+	seen[p] = err
+	return err
 }
 
 // checkFile requires a regular file of exactly size bytes at p.

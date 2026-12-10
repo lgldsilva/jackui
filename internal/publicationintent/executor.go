@@ -340,7 +340,7 @@ func (e *Executor) publish(k *leaseKeeper, principalID int64, in Intent) (Remote
 		if err != nil {
 			return RemoteObject{}, err
 		}
-		remote, err := e.Provider.Upload(WithDisplayName(k.fenced(), in.DisplayName), in.TargetAccountID, in.DestinationID, providerOperationKey(in), in.ContentSize, io.LimitReader(authorizedReadCloser{ctx: k.fenced(), reader: body, authorizer: e.Authorizer, bind: bind}, in.ContentSize))
+		remote, err := e.Provider.Upload(withPlacement(k.fenced(), in), in.TargetAccountID, in.DestinationID, providerOperationKey(in), in.ContentSize, io.LimitReader(authorizedReadCloser{ctx: k.fenced(), reader: body, authorizer: e.Authorizer, bind: bind}, in.ContentSize))
 		if err == nil {
 			return remote, nil
 		}
