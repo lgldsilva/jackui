@@ -37,7 +37,7 @@ func (s *Store) RestageOn(ctx context.Context, owner int64, id string, at Placem
 	if !s.valid() || ctx == nil || owner <= 0 || id == "" || !at.valid() {
 		return Intent{}, ErrInvalid
 	}
-	out, err := scanIntent(s.db.QueryRowContext(ctx, qRestageOn, id, owner, CancelledFailure, at.Node, at.Target))
+	out, err := scanIntent(s.db.QueryRowContext(ctx, qRestageOn, id, owner, CancelledFailure, at.Node, at.Target)) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if !errors.Is(err, ErrNotFound) {
 		return s.withArchive(ctx, out, NodeFenced(err))
 	}

@@ -76,7 +76,7 @@ func (s *Store) List(ctx context.Context) ([]Node, error) {
 	if !s.valid() || ctx == nil {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qList, MaxListed)
+	rows, err := s.db.QueryContext(ctx, qList, MaxListed) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (s *Store) Known(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	var ok bool
-	err := s.db.QueryRowContext(ctx, qKnown, id).Scan(&ok)
+	err := s.db.QueryRowContext(ctx, qKnown, id).Scan(&ok) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	return ok, err
 }
 
