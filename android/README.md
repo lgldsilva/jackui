@@ -41,7 +41,7 @@ cd android
 ./gradlew :core:koverHtmlReport    # core/build/reports/kover/html/index.html
 ./gradlew ktlintFormat             # auto-fix style
 
-# with the Android SDK (platform 36):
+# with the Android SDK (platform android-37.0):
 ./gradlew :app:assembleDebug :app:lintDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```

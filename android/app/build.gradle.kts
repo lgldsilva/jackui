@@ -12,7 +12,11 @@ plugins {
 
 android {
     namespace = "io.github.lgldsilva.jackui.tv"
-    compileSdk = 36
+    // Current AndroidX (activity 1.13, lifecycle 2.11, hilt 1.4, Compose BOM
+    // 2026.12) requires compiling against API 37 (SDK package android-37.0).
+    compileSdk {
+        version = release(37) { minorApiLevel = 0 }
+    }
 
     defaultConfig {
         applicationId = "io.github.lgldsilva.jackui.tv"
