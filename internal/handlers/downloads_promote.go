@@ -629,7 +629,7 @@ func applySeedingAfterPromote(o *promoteOpts, d *downloads.Download) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if _, err := o.s.EnsureActive(ctx, d.SeedSource()); err != nil {
-		log.Printf("promote: reseed #%d %q from new location failed: %v", d.ID, httpshared.SanitizeForLog(d.Name), err)
+		log.Printf("promote: reseed #%d %q from new location failed: %s", d.ID, httpshared.SanitizeForLog(d.Name), httpshared.SanitizeForLog(err.Error()))
 	}
 }
 

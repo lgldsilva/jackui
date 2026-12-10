@@ -42,6 +42,9 @@ func (b *Browser) joinPathFor(mountName, relPath, username string) (abs, mountAb
 	if !ok {
 		return "", "", fmt.Errorf("mount %q not found", mountName)
 	}
+	if mount.UserSubpath && username != "" && !validSubpathUser(username) {
+		return "", "", fmt.Errorf("invalid user folder")
+	}
 	if filepath.IsAbs(relPath) {
 		return "", "", fmt.Errorf("path must be relative to mount root")
 	}
