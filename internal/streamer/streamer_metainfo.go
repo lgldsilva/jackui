@@ -173,10 +173,6 @@ func (s *Streamer) maybePersistSeed(t *torrent.Torrent) {
 // magnetFromTorrent reconstructs a magnet URI (info_hash + full announce list,
 // passkeys included) good enough to re-add the torrent for seeding on boot.
 func magnetFromTorrent(t *torrent.Torrent) string {
-	m := metainfo.Magnet{InfoHash: t.InfoHash(), DisplayName: t.Name()}
 	mi := t.Metainfo()
-	for _, tier := range mi.UpvertedAnnounceList() {
-		m.Trackers = append(m.Trackers, tier...)
-	}
-	return m.String()
+	return magnetFromMetainfo(t.InfoHash(), t.Name(), &mi)
 }

@@ -90,6 +90,24 @@ func (f *FavoritesStore) Add(ctx context.Context, name, infoHash, magnet, reason
 	return err
 }
 
+// ReplaceLinkSource swaps a favorite's http(s) .torrent link for a portable
+// magnet, for every favorite of userID with that info_hash. A favorite that
+// already holds a magnet is left alone, so a richer source is never replaced.
+func (f *FavoritesStore) ReplaceLinkSource(ctx context.Context, userID int, infoHash, magnet string) (int64, error) {
+	if f == nil || infoHash == "" || !strings.HasPrefix(magnet, "magnet:") {
+		return 0, nil
+	}
+	res, err := f.db.ExecContext(ctx, `
+		UPDATE favorites SET magnet = ?
+		WHERE user_id = ? AND info_hash = ?
+		  AND (LOWER(magnet) LIKE 'http://%' OR LOWER(magnet) LIKE 'https://%')
+	`, magnet, userID, strings.ToLower(infoHash))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // Remove unmarks a favorite. If userID > 0 and not includeAll, only that user's row is removed.
 func (f *FavoritesStore) Remove(ctx context.Context, name string, userID int, includeAll bool) error {
 	if f == nil {

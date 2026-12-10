@@ -2,6 +2,7 @@ package streamer
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
@@ -558,5 +559,39 @@ func TestMoveFavoriteToFolder_NilStore(t *testing.T) {
 	err := f.MoveFavoriteToFolder(context.Background(), 1, "movie", nil)
 	if err != nil {
 		t.Fatal("expected nil error for nil store")
+	}
+}
+
+// A favorite saved on another node holds that node's indexer link; the swap
+// to a portable magnet touches only that user's link rows for the hash.
+func TestFavoritesReplaceLinkSource(t *testing.T) {
+	ctx := context.Background()
+	f := newTestFavorites(t)
+	const h = "4731075e3b9da69d934513db47e767c940ac3872"
+	const portable = "magnet:?xt=urn:btih:" + h + "&tr=x"
+	_ = f.Add(ctx, "linked", h, "http://jackett:9117/dl/x", "manual", 1)
+	_ = f.Add(ctx, "linked upper", h, "HTTPS://jackett/dl/y", "manual", 1)
+	_ = f.Add(ctx, "has magnet", h, "magnet:?xt=urn:btih:"+h+"&tr=keep", "manual", 1)
+	_ = f.Add(ctx, "other user", h, "http://jackett:9117/dl/x", "manual", 2)
+
+	n, err := f.ReplaceLinkSource(ctx, 1, strings.ToUpper(h), portable)
+	if err != nil || n != 2 {
+		t.Fatalf("ReplaceLinkSource = %d, %v; want 2 rows", n, err)
+	}
+	want := map[string]string{"linked": portable, "linked upper": portable, "has magnet": "magnet:?xt=urn:btih:" + h + "&tr=keep"}
+	list, _ := f.List(ctx, 1, false, false)
+	for _, fav := range list {
+		if fav.Magnet != want[fav.Name] {
+			t.Errorf("%s: magnet %q, want %q", fav.Name, fav.Magnet, want[fav.Name])
+		}
+	}
+	other, _ := f.List(ctx, 2, false, false)
+	if len(other) != 1 || other[0].Magnet != "http://jackett:9117/dl/x" {
+		t.Errorf("another user's favorite changed: %+v", other)
+	}
+	for _, bad := range []string{"", "http://not-a-magnet"} {
+		if n, err := f.ReplaceLinkSource(ctx, 1, h, bad); n != 0 || err != nil {
+			t.Errorf("ReplaceLinkSource(%q) = %d, %v; want a no-op", bad, n, err)
+		}
 	}
 }

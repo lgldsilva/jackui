@@ -108,7 +108,12 @@ func StreamAdd(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 			respondAddError(c, http.StatusBadGateway, err)
 			return
 		}
-		req.Magnet = used
+		// An indexer link is node-local and expires: keep the live torrent's
+		// magnet instead (library + this user's favorites holding the link).
+		userID, _, _ := auth.UserIDFromCtx(c)
+		pctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+		req.Magnet = portableAfterAdd(pctx, s, req.Magnet, used, info.InfoHash, userID)
+		cancel()
 		// Persist into the user's library (idempotent upsert). Kind comes from the
 		// player (detectKind); empty leaves the column untouched.
 		// In incognito mode: still upsert so the entry exists for resume tracking,
