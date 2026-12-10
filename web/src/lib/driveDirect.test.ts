@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_DIRECT_FILES, buildDirectRequests, checkDirectSelection, directErrorKey, driveOptionValue,
-  isCancellable, mapLimit, parseDriveOptionValue, progressPercent, summariseDirectResults,
+  failureReason, isCancellable, mapLimit, parseDriveOptionValue, progressPercent, summariseDirectResults,
 } from './driveDirect'
 
 const files = [{ index: 0 }, { index: 3 }, { index: 1 }]
@@ -124,5 +124,15 @@ describe('progressPercent', () => {
     expect(progressPercent(1, 3)).toBe(33)
     expect(progressPercent(200, 100)).toBe(100)
     expect(progressPercent(-5, 100)).toBe(0)
+  })
+})
+
+describe('failureReason', () => {
+  const t = (k: string) => `T(${k})`
+  it('translates the node conflicts and keeps other 409 texts', () => {
+    expect(failureReason(t, { status: 409, message: 'unknown node: pick another one or automatic' })).toBe('T(publication.direct.errors.unknownNode)')
+    expect(failureReason(t, { status: 409, message: 'this file is already being published on another node' })).toBe('T(publication.direct.errors.otherNode)')
+    expect(failureReason(t, { status: 409, message: 'private torrent' })).toBe('private torrent')
+    expect(failureReason(t, { status: 503 })).toBe('T(publication.direct.errors.readOnly)')
   })
 })

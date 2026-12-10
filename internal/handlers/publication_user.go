@@ -107,7 +107,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	})
 	p.POST("/direct", func(c *gin.Context) { publishDirect(c, deps, view) })
 	if deps.Nodes != nil {
-		registerPublicationNodes(p, deps.Nodes, deps.NodeID)
+		registerPublicationNodes(p, deps)
 	}
 	if deps.Seeds != nil {
 		registerPublicationSeed(p, deps.Seeds, view)
@@ -242,6 +242,8 @@ func respondPublication(c *gin.Context, err error) {
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "this publication failed and cannot be retried")
 	case errors.Is(err, publicationrequest.ErrPrivate):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "private torrents cannot be sent to Drive from this node")
+	case errors.Is(err, publicationrequest.ErrOtherNode):
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "this file is already being published on another node")
 	case errors.Is(err, publicationrequest.ErrUnknownNode):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "unknown node: pick another one or automatic")
 	case errors.Is(err, publicationrequest.ErrUnavailable):

@@ -7,12 +7,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/lgldsilva/jackui/internal/nodelease"
+	"github.com/lgldsilva/jackui/internal/publicationnodes"
 )
 
-// PublicationNodes lists the known publication nodes (nodelease.Store).
+// PublicationNodes lists the nodes a direct publication may be sent to
+// (publicationnodes.Store).
 type PublicationNodes interface {
-	List(ctx context.Context) ([]nodelease.NodeStatus, error)
+	List(ctx context.Context) ([]publicationnodes.Node, error)
 }
 
 // publicationNodeView is one node of the picker: its name, whether a live
@@ -25,16 +26,29 @@ type publicationNodeView struct {
 	Self     bool      `json:"self"`
 }
 
-func registerPublicationNodes(p *gin.RouterGroup, nodes PublicationNodes, self string) {
+// registerPublicationNodes mounts GET /nodes. Only a caller granted at least
+// one Drive destination (someone who can publish) sees the nodes; anyone
+// else gets an empty list.
+func registerPublicationNodes(p *gin.RouterGroup, deps PublicationUserDeps) {
 	p.GET("/nodes", func(c *gin.Context) {
-		list, err := nodes.List(c.Request.Context())
+		ctx := c.Request.Context()
+		granted, err := deps.Destinations.GrantedTo(ctx, c.GetInt64(publicationUserKey))
 		if err != nil {
 			publicationInternal(c, err)
 			return
 		}
-		out := make([]publicationNodeView, 0, len(list))
+		out := []publicationNodeView{}
+		if len(granted) == 0 {
+			c.JSON(http.StatusOK, out)
+			return
+		}
+		list, err := deps.Nodes.List(ctx)
+		if err != nil {
+			publicationInternal(c, err)
+			return
+		}
 		for _, n := range list {
-			out = append(out, publicationNodeView{ID: n.ID, Online: n.Online, LastSeen: n.LastSeen, Self: n.ID == self})
+			out = append(out, publicationNodeView{ID: n.ID, Online: n.Online, LastSeen: n.LastSeen, Self: n.ID == deps.NodeID})
 		}
 		c.JSON(http.StatusOK, out)
 	})

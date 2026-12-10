@@ -75,6 +75,21 @@ func TestResolvingMetainfo(t *testing.T) {
 			}
 		})
 	}
+	t.Run("shared by the creating node: no fetch", func(t *testing.T) {
+		res := &stubResolver{cache: mapMetainfo{}, answer: h}
+		doc, err := ResolvingMetainfo{Store: mapMetainfo{}, Shared: mapMetainfo{h: []byte("shared")}, Resolver: res}.Metainfo(ctx, h)
+		if err != nil || string(doc) != "shared" || len(res.magnets) != 0 {
+			t.Fatalf("doc=%q err=%v fetches=%d", doc, err, len(res.magnets))
+		}
+	})
+	t.Run("not shared either: fetched", func(t *testing.T) {
+		cache := mapMetainfo{}
+		res := &stubResolver{cache: cache, answer: h}
+		doc, err := ResolvingMetainfo{Store: cache, Shared: mapMetainfo{}, Resolver: res}.Metainfo(ctx, h)
+		if err != nil || string(doc) != "doc" || len(res.magnets) != 1 {
+			t.Fatalf("doc=%q err=%v fetches=%d", doc, err, len(res.magnets))
+		}
+	})
 	t.Run("no resolver", func(t *testing.T) {
 		if _, err := (ResolvingMetainfo{Store: mapMetainfo{}}).Metainfo(ctx, h); !errors.Is(err, ErrNoMetainfo) {
 			t.Fatalf("err=%v", err)

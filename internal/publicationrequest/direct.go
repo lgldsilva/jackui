@@ -83,9 +83,12 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 		return publicationintent.Intent{}, err
 	}
 	in.TargetNodeID = at.targetOf()
+	if err := s.share(ctx, at, t); err != nil {
+		return publicationintent.Intent{}, err
+	}
 	created, err := s.cfg.Intents.Create(ctx, in)
 	if errors.Is(err, publicationintent.ErrConflict) {
-		return s.existingIntent(ctx, userID, in.ID)
+		return s.existingDirect(ctx, userID, in.ID, at)
 	}
 	return created, err
 }

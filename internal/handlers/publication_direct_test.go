@@ -81,6 +81,7 @@ func TestPublicationDirectErrors(t *testing.T) {
 		publicationrequest.ErrNotReady:    http.StatusConflict,
 		publicationrequest.ErrNotAllowed:  http.StatusForbidden,
 		publicationrequest.ErrUnknownNode: http.StatusConflict,
+		publicationrequest.ErrOtherNode:   http.StatusConflict,
 	} {
 		r := directRouter(&fakePublisher{err: err}, &fakeOwnerIntents{}, nil)
 		code, body := call(t, r, http.MethodPost, "/api/publication/direct", `{"infoHash":"abc","fileIndex":0,"accountId":"a","logicalId":"l"}`)

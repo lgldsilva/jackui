@@ -35,5 +35,11 @@ func TestMigration0031RoundTrip(t *testing.T) {
 		if got, want := hasColumn(), i == 1; got != want {
 			t.Fatalf("after %s column present = %v, want %v", f, got, want)
 		}
+		for _, table := range []string{"publication_nodes", "publication_shared_metainfo"} {
+			var ok bool
+			if err := pool.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&ok); err != nil || ok != (i == 1) {
+				t.Fatalf("after %s table %s present = %v (%v), want %v", f, table, ok, err, i == 1)
+			}
+		}
 	}
 }

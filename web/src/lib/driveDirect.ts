@@ -106,8 +106,16 @@ export function failureReason(
   t: (key: string) => string,
   first: { readonly status?: number; readonly message?: string } | undefined,
 ): string {
-  return first?.status === 409 && first.message ? first.message : t(directErrorKey(first?.status))
+  if (first?.status !== 409 || !first.message) return t(directErrorKey(first?.status))
+  const known = nodeConflictKeys.find(([prefix]) => first.message!.startsWith(prefix))
+  return known ? t(known[1]) : first.message
 }
+
+// The node-pick conflicts the server explains (English) get a translated text.
+const nodeConflictKeys: readonly (readonly [string, string])[] = [
+  ['unknown node', 'publication.direct.errors.unknownNode'],
+  ['this file is already being published on another node', 'publication.direct.errors.otherNode'],
+]
 
 // mapLimit runs fn over items with at most `limit` calls in flight and keeps
 // the results in input order. fn must not throw (wrap failures in its result).

@@ -2127,7 +2127,9 @@
         "notFound": "Publication not found.",
         "unprovable": "This node cannot validate the file against its .torrent.",
         "unsupported": "Sending straight to Drive is not available on this server.",
-        "metadata": "The torrent's metadata could not be fetched (no peers?). Try again later."
+        "metadata": "The torrent's metadata could not be fetched (no peers?). Try again later.",
+        "unknownNode": "the picked node cannot run direct uploads — pick another one or Automatic",
+        "otherNode": "this file is already being uploaded by another node — cancel it before picking another node"
       },
       "allFailed": "Could not send to Google Drive: {{reason}}.",
       "partialFailed": "{{failed}} of {{total}} files could not be sent to Google Drive: {{reason}}."

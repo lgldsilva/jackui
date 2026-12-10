@@ -70,6 +70,7 @@ type Intents interface {
 	Create(ctx context.Context, in publicationintent.Intent) (publicationintent.Intent, error)
 	Get(ctx context.Context, id string) (publicationintent.Intent, error)
 	Restage(ctx context.Context, owner int64, id string) (publicationintent.Intent, error)
+	RestageOn(ctx context.Context, owner int64, id string, at publicationintent.Placement) (publicationintent.Intent, error)
 }
 
 type Config struct {
@@ -91,8 +92,8 @@ type Config struct {
 	// TrackerAllowed filters the trackers a direct request's magnet may keep
 	// (nil: netguard.PublicURLHost).
 	TrackerAllowed func(ctx context.Context, tracker string) bool
-	// Nodes vets a direct request's target node; nil refuses every node
-	// but this one.
+	// Nodes vets a direct request's target node and shares its .torrent;
+	// nil refuses every node but this one.
 	Nodes NodeDirectory
 }
 
