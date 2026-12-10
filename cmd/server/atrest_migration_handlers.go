@@ -47,7 +47,7 @@ func atRestMigrationStart(r *migrationRunner) gin.HandlerFunc {
 			code := migrationErrorCode(err)
 			msg := err.Error()
 			if code == http.StatusInternalServerError {
-				logMigration("[WARN] migration start %q: %v", mount, err)
+				logMigration("[WARN] migration start %q: %s", httpshared.SanitizeForLog(mount), httpshared.SanitizeForLog(err.Error()))
 				msg = "migration could not start"
 			}
 			httpshared.RespondErrorMessage(c, code, msg)

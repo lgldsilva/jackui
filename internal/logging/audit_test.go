@@ -24,3 +24,12 @@ func TestAuditEmitsOneStructuredLine(t *testing.T) {
 		t.Fatalf("unexpected audit line: %v", line)
 	}
 }
+
+func TestCleanStripsLineBreaks(t *testing.T) {
+	if got := Clean("movies\r\n[INFO] forged\x00"); got != "movies[INFO] forged" {
+		t.Fatalf("Clean = %q", got)
+	}
+	if got := Clean("plain"); got != "plain" {
+		t.Fatalf("Clean changed a clean value: %q", got)
+	}
+}

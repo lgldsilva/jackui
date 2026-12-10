@@ -391,6 +391,6 @@ func respondShareFailure(c *gin.Context, err error) {
 		httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, msgMountRekeying)
 		return
 	}
-	log.Printf("local shares: %v", err)
+	log.Printf("local shares: %s", httpshared.SanitizeForLog(err.Error()))
 	httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "share operation failed")
 }

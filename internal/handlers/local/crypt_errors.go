@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/lgldsilva/jackui/internal/atrestfs"
+	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
 )
 
@@ -33,7 +34,7 @@ func PublicFSError(b *lb.Browser, err error, paths ...string) error {
 	if !encrypted {
 		return err
 	}
-	log.Printf("local: encrypted mount operation failed: %v", err)
+	log.Printf("local: encrypted mount operation failed: %s", httpshared.SanitizeForLog(err.Error()))
 	switch {
 	case errors.Is(err, lb.ErrEncryptionUnavailable):
 		return errors.New(msgEncryptionUnavailable)

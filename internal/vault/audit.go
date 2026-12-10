@@ -43,12 +43,12 @@ type AuditEvent struct {
 // failed insert is returned (and still logged): callers decide whether the
 // audited action may proceed without its record.
 func (s *Store) Audit(ctx context.Context, ev AuditEvent) error {
-	logging.Audit(ctx, ev.Action,
+	logging.Audit(ctx, logging.Clean(ev.Action),
 		slog.Int64("actor_user_id", ev.ActorUserID),
-		slog.String("mount", ev.MountName),
-		slog.String("subject_id", ev.SubjectID),
+		slog.String("mount", logging.Clean(ev.MountName)),
+		slog.String("subject_id", logging.Clean(ev.SubjectID)),
 		slog.Int64("target_user_id", ev.TargetUserID),
-		slog.String("detail", ev.Detail))
+		slog.String("detail", logging.Clean(ev.Detail)))
 	_, err := s.db.ExecContext(ctx, dbutil.Rebind(`
 		INSERT INTO atrest_audit (action, actor_user_id, mount_name, subject_id, target_user_id, detail)
 		VALUES (?, ?, ?, ?, ?, ?)`),
