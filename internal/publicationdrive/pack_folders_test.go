@@ -22,16 +22,35 @@ const packAccount = "drive-fixture@example.invalid"
 type packState struct {
 	memoryState
 	mu      sync.Mutex
-	folders map[string]PackFolder // by path
+	folders map[string]PackFolder // by root + "\x00" + path
 	saveErr error
+}
+
+func folderKey(root, path string) string { return root + "\x00" + path }
+
+// at returns the folder journaled for path under the fixture root.
+func (s *packState) at(path string) PackFolder {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.folders[folderKey("folder-id", path)]
+}
+
+// put journals f under the fixture root.
+func (s *packState) put(f PackFolder) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f.Root == "" {
+		f.Root = "folder-id"
+	}
+	s.folders[folderKey(f.Root, f.Path)] = f
 }
 
 func newPackState() *packState { return &packState{folders: map[string]PackFolder{}} }
 
-func (s *packState) PackFolder(_ context.Context, _, _, path string) (PackFolder, bool, error) {
+func (s *packState) PackFolder(_ context.Context, _, _, root, path string) (PackFolder, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, ok := s.folders[path]
+	f, ok := s.folders[folderKey(root, path)]
 	return f, ok, nil
 }
 
@@ -52,11 +71,21 @@ func (s *packState) SavePackFolder(_ context.Context, _, _ string, f PackFolder)
 	if s.saveErr != nil {
 		return PackFolder{}, s.saveErr
 	}
-	if got, ok := s.folders[f.Path]; ok {
+	if got, ok := s.folders[folderKey(f.Root, f.Path)]; ok {
 		return got, nil
 	}
-	s.folders[f.Path] = f
+	s.folders[folderKey(f.Root, f.Path)] = f
 	return f, nil
+}
+
+func (s *packState) ReplacePackFolder(_ context.Context, _, _ string, old, next PackFolder) (PackFolder, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := folderKey(next.Root, next.Path)
+	if s.folders[k].FolderID == old.FolderID {
+		s.folders[k] = next
+	}
+	return s.folders[k], nil
 }
 
 func (s *packState) FileFolder(context.Context, string, string) (string, error) {
@@ -222,7 +251,7 @@ func TestPackUploadCreatesFolderChainAndReadsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	top, leaf := state.folders["Pack"], state.folders["Pack/Season 1"]
+	top, leaf := state.at("Pack"), state.at("Pack/Season 1")
 	if top.ParentID != "folder-id" || leaf.ParentID != top.FolderID || state.state.FolderID != leaf.FolderID {
 		t.Fatalf("journal top=%+v leaf=%+v state=%+v", top, leaf, state.state)
 	}
@@ -266,7 +295,7 @@ func TestPackFolderMovedOutFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.move(state.folders["Pack"].FolderID, "elsewhere")
+	d.move(state.at("Pack").FolderID, "elsewhere")
 	if _, err := p.Lookup(context.Background(), packAccount, remote.ObjectID); err == nil {
 		t.Fatal("Lookup accepted a pack whose folder left the destination")
 	}
@@ -276,16 +305,83 @@ func TestPackFolderMovedOutFailsClosed(t *testing.T) {
 	if _, _, err := p.LookupByIdempotencyKey(context.Background(), packAccount, "folder-id", "key-1"); err == nil {
 		t.Fatal("LookupByIdempotencyKey accepted a moved pack folder")
 	}
+	// A NEW upload replaces the moved folder (and its child) with fresh
+	// ones in the destination instead of failing forever.
+	oldTop := state.at("Pack").FolderID
 	state.state = UploadState{}
-	if _, err := packUpload(t, p, "Pack/Extras", "key-2", []byte("y")); err == nil {
-		t.Fatal("upload into a moved pack folder accepted")
+	if _, err := packUpload(t, p, "Pack/Extras", "key-2", []byte("y")); err != nil {
+		t.Fatalf("new upload after the folder moved: %v", err)
 	}
+	top := state.at("Pack")
+	if top.FolderID == oldTop || top.ParentID != "folder-id" || state.at("Pack/Extras").ParentID != top.FolderID || len(d.creates) != 4 {
+		t.Fatalf("replacement journal top=%+v extras=%+v creates=%v", top, state.at("Pack/Extras"), d.creates)
+	}
+	// The file left in the moved folder still fails its readback.
+	if _, err := p.Lookup(context.Background(), packAccount, remote.ObjectID); err == nil {
+		t.Fatal("Lookup accepted a file of the replaced folder")
+	}
+}
+
+func TestPackFolderTrashedIsReplacedForNewUploads(t *testing.T) {
+	d := newPackDrive(t)
+	state := newPackState()
+	p := d.provider(state)
+	if _, err := packUpload(t, p, "Pack", "key-1", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	old := state.at("Pack").FolderID
+	d.mu.Lock()
+	m := d.objects[old]
+	m.Trashed = true
+	d.objects[old] = m
+	d.mu.Unlock()
+	state.state = UploadState{}
+	if _, err := packUpload(t, p, "Pack", "key-2", []byte("y")); err != nil {
+		t.Fatalf("upload after the folder was trashed: %v", err)
+	}
+	if state.at("Pack").FolderID == old || state.state.FolderID != state.at("Pack").FolderID {
+		t.Fatalf("trashed folder kept: journal=%+v state=%+v", state.at("Pack"), state.state)
+	}
+}
+
+// A logical destination remapped to another folder starts a fresh chain;
+// the old chain's journal neither blocks it nor proves anything under it.
+func TestPackFolderChainIsPerDestinationRoot(t *testing.T) {
+	d := newPackDrive(t)
+	state := newPackState()
+	if _, err := packUpload(t, d.provider(state), "Pack", "key-1", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	old := state.at("Pack")
+	d.objects["new-root"] = fileMeta{ID: "new-root", MimeType: folderMimeType}
+	p := d.provider(state)
+	p.DestinationGuard = remappedGuard{}
+	state.state = UploadState{}
+	if _, err := packUpload(t, p, "Pack", "key-2", []byte("y")); err != nil {
+		t.Fatalf("upload after the remap: %v", err)
+	}
+	state.mu.Lock()
+	fresh := state.folders[folderKey("new-root", "Pack")]
+	state.mu.Unlock()
+	if fresh.FolderID == "" || fresh.FolderID == old.FolderID || fresh.ParentID != "new-root" {
+		t.Fatalf("remapped chain = %+v (old %+v)", fresh, old)
+	}
+	c, base, _, _ := p.config()
+	if _, _, err := p.verifyPackFolder(context.Background(), c, base, packAccount, "folder-id", DriveDestination{FolderID: "new-root"}, old.FolderID); !errors.Is(err, ErrDestinationChanged) {
+		t.Fatalf("old chain proved under the new root: %v", err)
+	}
+}
+
+type remappedGuard struct{}
+
+func (remappedGuard) ResolveDriveDestination(context.Context, string, string) (DriveDestination, error) {
+	return DriveDestination{FolderID: "new-root"}, nil
 }
 
 func TestPackFolderJournaledButNotCreatedIsCreatedWithItsID(t *testing.T) {
 	d := newPackDrive(t)
 	state := newPackState()
-	state.folders["Pack"] = PackFolder{Path: "Pack", FolderID: "journaled-id", ParentID: "folder-id"}
+	state.put(PackFolder{Path: "Pack", FolderID: "journaled-id", ParentID: "folder-id"})
 	if _, err := packUpload(t, d.provider(state), "Pack", "key-1", []byte("x")); err != nil {
 		t.Fatal(err)
 	}
@@ -316,13 +412,22 @@ func TestPackFolderRefusals(t *testing.T) {
 			t.Fatalf("dir %q: %v", dir, err)
 		}
 	}
-	// A journaled parent other than the chain's is a changed destination.
+	// A journaled parent other than the chain's (its parent was replaced)
+	// is replaced by a fresh folder in the right parent.
 	state := newPackState()
-	state.folders["Pack"] = PackFolder{Path: "Pack", FolderID: "a", ParentID: "other-root"}
-	if _, err := packUpload(t, d.provider(state), "Pack", "k", []byte("x")); !errors.Is(err, ErrDestinationChanged) {
-		t.Fatalf("misparented journal: %v", err)
+	state.put(PackFolder{Path: "Pack", FolderID: "a", ParentID: "other-root"})
+	if _, err := packUpload(t, d.provider(state), "Pack", "k", []byte("x")); err != nil || state.at("Pack").ParentID != "folder-id" {
+		t.Fatalf("misparented journal: %v %+v", err, state.at("Pack"))
+	}
+	// A replacement the journal refuses (another parent wins) fails closed.
+	state = newPackState()
+	state.put(PackFolder{Path: "Pack", FolderID: "a", ParentID: "other-root"})
+	lying := &lyingReplace{packState: state}
+	if _, err := packUpload(t, d.provider(lying), "Pack", "k", []byte("x")); !errors.Is(err, ErrDestinationChanged) {
+		t.Fatalf("replacement under another parent: %v", err)
 	}
 	// A journal write failure stops before the create.
+	d = newPackDrive(t)
 	state = newPackState()
 	state.saveErr = errors.New("db down")
 	if _, err := packUpload(t, d.provider(state), "Pack", "k", []byte("x")); err == nil || len(d.creates) != 0 {
@@ -359,11 +464,12 @@ func TestPackSessionResumeChecksItsFolder(t *testing.T) {
 	if _, _, err := p.verifyPackFolder(ctx, c, base, packAccount, "folder-id", root, "unknown"); !errors.Is(err, ErrDestinationChanged) {
 		t.Fatalf("unknown folder: %v", err)
 	}
+	leaf := state.at("Pack/S1")
 	state.mu.Lock()
-	leaf := state.folders["Pack/S1"]
-	leaf.Path = "Other/S1"
-	state.folders["Pack/S1"] = leaf
+	delete(state.folders, folderKey("folder-id", "Pack/S1"))
 	state.mu.Unlock()
+	leaf.Path = "Other/S1"
+	state.put(leaf)
 	if _, _, err := p.verifyPackFolder(ctx, c, base, packAccount, "folder-id", root, leaf.FolderID); !errors.Is(err, ErrDestinationChanged) {
 		t.Fatalf("broken chain: %v", err)
 	}
@@ -400,7 +506,7 @@ func TestPackFolderNetworkAndAuthorizationFailures(t *testing.T) {
 			return context.Background()
 		},
 		"folder GET fails": func(d *packDrive, state *packState) context.Context {
-			state.folders["Pack"] = PackFolder{Path: "Pack", FolderID: "j", ParentID: "folder-id"}
+			state.put(PackFolder{Path: "Pack", FolderID: "j", ParentID: "folder-id"})
 			d.fail = map[string]int{"GET /files/j": http.StatusInternalServerError}
 			return context.Background()
 		},
@@ -411,6 +517,15 @@ func TestPackFolderNetworkAndAuthorizationFailures(t *testing.T) {
 		"folder create answers another id": func(d *packDrive, _ *packState) context.Context {
 			d.badCreate = true
 			return context.Background()
+		},
+		"replacement id fails": func(d *packDrive, state *packState) context.Context {
+			state.put(PackFolder{Path: "Pack", FolderID: "a", ParentID: "other-root"})
+			d.fail = map[string]int{"GET /files/generateIds": http.StatusInternalServerError}
+			return context.Background()
+		},
+		"revoked before the replacement": func(_ *packDrive, state *packState) context.Context {
+			state.put(PackFolder{Path: "Pack", FolderID: "a", ParentID: "other-root"})
+			return publicationintent.WithEffectAuthorization(context.Background(), func(context.Context) error { return errors.New("revoked") })
 		},
 		"revoked before the journal write": func(*packDrive, *packState) context.Context {
 			return publicationintent.WithEffectAuthorization(context.Background(), func(context.Context) error { return errors.New("revoked") })
@@ -440,7 +555,7 @@ func TestPackFolderNetworkAndAuthorizationFailures(t *testing.T) {
 	}
 	// Journaled but missing, and the principal revoked before the create.
 	state = newPackState()
-	state.folders["Pack"] = PackFolder{Path: "Pack", FolderID: "j", ParentID: "folder-id"}
+	state.put(PackFolder{Path: "Pack", FolderID: "j", ParentID: "folder-id"})
 	_, _ = d.provider(state).Upload(publicationintent.WithRemoteDir(revoked, "Pack"), packAccount, "folder-id", "k", 1, bytes.NewReader([]byte("x")))
 	if len(d.creates) != 0 {
 		t.Fatalf("created under a revoked principal: %v", d.creates)
@@ -456,21 +571,39 @@ func TestVerifyPackFolderRefusesInconsistentJournal(t *testing.T) {
 	ctx := context.Background()
 	// A top-level folder must have a one-component path.
 	d.objects["top"] = fileMeta{ID: "top", MimeType: folderMimeType, Parents: []string{"folder-id"}}
-	state.folders["a/b"] = PackFolder{Path: "a/b", FolderID: "top", ParentID: "folder-id"}
+	state.put(PackFolder{Path: "a/b", FolderID: "top", ParentID: "folder-id"})
 	if _, _, err := p.verifyPackFolder(ctx, c, base, packAccount, "folder-id", root, "top"); !errors.Is(err, ErrDestinationChanged) {
 		t.Fatalf("top-level nested path: %v", err)
 	}
-	// A cycle in the journal is cut at maxPackDepth.
+	// A chain deeper than maxPackDepth is cut at the bound, even when
+	// every link is consistent.
 	state = newPackState()
 	p = d.provider(state)
-	d.objects["loop"] = fileMeta{ID: "loop", MimeType: folderMimeType, Parents: []string{"loop"}}
-	state.folders["x"] = PackFolder{Path: "x", FolderID: "loop", ParentID: "loop"}
-	if _, _, err := p.verifyPackFolder(ctx, c, base, packAccount, "folder-id", root, "loop"); !errors.Is(err, ErrDestinationChanged) {
-		t.Fatalf("journal cycle: %v", err)
+	parent, path := "folder-id", ""
+	for i := 0; i <= maxPackDepth; i++ {
+		id := fmt.Sprintf("deep-%d", i)
+		path = strings.TrimPrefix(path+"/d", "/")
+		d.objects[id] = fileMeta{ID: id, MimeType: folderMimeType, Parents: []string{parent}}
+		state.put(PackFolder{Path: path, FolderID: id, ParentID: parent})
+		parent = id
+	}
+	if _, _, err := p.verifyPackFolder(ctx, c, base, packAccount, "folder-id", root, parent); !errors.Is(err, ErrDestinationChanged) {
+		t.Fatalf("over-deep chain: %v", err)
+	}
+	// One link shallower proves.
+	if _, got, err := p.verifyPackFolder(ctx, c, base, packAccount, "folder-id", root, fmt.Sprintf("deep-%d", maxPackDepth-1)); err != nil || strings.Count(got, "/") != maxPackDepth-1 {
+		t.Fatalf("deepest allowed chain: %q %v", got, err)
 	}
 	// A folder Drive no longer has fails the proof.
-	state.folders["gone"] = PackFolder{Path: "gone", FolderID: "gone-id", ParentID: "folder-id"}
+	state.put(PackFolder{Path: "gone", FolderID: "gone-id", ParentID: "folder-id"})
 	if _, _, err := p.verifyPackFolder(ctx, c, base, packAccount, "folder-id", root, "gone-id"); err == nil {
 		t.Fatal("missing folder accepted")
 	}
+}
+
+// lyingReplace answers every replacement with a folder under another parent.
+type lyingReplace struct{ *packState }
+
+func (l *lyingReplace) ReplacePackFolder(_ context.Context, _, _ string, old, _ PackFolder) (PackFolder, error) {
+	return PackFolder{Path: old.Path, FolderID: "z", ParentID: "elsewhere", Root: old.Root}, nil
 }

@@ -97,6 +97,18 @@ run_case 'restart then token mismatch stops' 2 2 conn busybox-401
 run_case 'never reachable exhausts retries' 1 5 conn
 expect_output 'after 5 attempts'
 
+# Without a writable temp dir the refresh still works (status unknown).
+run_case_tmp() {
+	local rc=0
+	printf '%s\n' "$@" >"${work}/seq"
+	rm -f "${work}/calls"
+	PATH="${work}/stub:${PATH}" STUB_SEQ="${work}/seq" STUB_CALLS="${work}/calls" TMPDIR=/nonexistent/tmp \
+		JACKUI_CONTROL_TOKEN=secret JACKUI_REFRESH_RETRIES=2 JACKUI_REFRESH_DELAY=0 \
+		sh "${REFRESH}" >"${work}/out" 2>&1 || rc=$?
+	echo "${rc}"
+}
+[[ "$(run_case_tmp conn ok)" == 0 ]] || fail "no temp dir: refresh failed: $(cat "${work}/out")"
+
 # No token on the gluetun side: nothing to do, wget never runs.
 printf 'ok\n' >"${work}/seq"
 rm -f "${work}/calls"

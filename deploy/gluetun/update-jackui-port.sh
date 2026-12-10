@@ -38,8 +38,13 @@ if [ -z "$TOKEN" ]; then
     exit 0
 fi
 
-ERR_FILE=$(mktemp) || exit 1
-trap 'rm -f "$ERR_FILE"' EXIT
+# wget's stderr carries the HTTP status. Without a writable temp dir the
+# script still refreshes; it just cannot tell 401/503 apart (plain retries).
+if ERR_FILE=$(mktemp 2>/dev/null); then
+    trap 'rm -f "$ERR_FILE"' EXIT
+else
+    ERR_FILE=/dev/null
+fi
 
 # http_status prints the last HTTP status code wget reported on stderr (-S
 # server headers, or busybox's "server returned error: HTTP/1.1 401 ..."), or

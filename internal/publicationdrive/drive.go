@@ -54,6 +54,8 @@ var (
 	// authorization nor a cancellation or deadline. The body's own message
 	// is never published: it may carry a path, a session URL or a token.
 	ErrSourceFailed = errors.New("drive upload source failed to read")
+	// errTrashedObject: Drive reports the object trashed.
+	errTrashedObject = errors.New("invalid or trashed Drive metadata response")
 	// ErrSourceUnsettled: Drive answered success for the data PUT while the
 	// source was not proven to have been read to its end cleanly — a read of
 	// the body was still in course, or the bytes the COMPLETED reads delivered
@@ -537,7 +539,10 @@ func (p *Provider) getFile(ctx context.Context, c *http.Client, base, account, i
 	if err := dec.Decode(&m); err != nil {
 		return fileMeta{}, err
 	}
-	if m.ID != id || m.Size < 0 || m.Trashed {
+	if m.Trashed {
+		return fileMeta{}, errTrashedObject
+	}
+	if m.ID != id || m.Size < 0 {
 		return fileMeta{}, errors.New("invalid or trashed Drive metadata response")
 	}
 	return m, nil

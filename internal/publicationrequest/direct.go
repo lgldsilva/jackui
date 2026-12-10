@@ -2,6 +2,8 @@ package publicationrequest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -137,7 +139,7 @@ func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet str
 	if !ok {
 		return target{}, ErrNotReady
 	}
-	return target{hash: hash, doc: doc, index: index, size: size, name: name, dir: packDir(info, index), prefix: swarmSourcePrefix}, nil
+	return target{hash: hash, doc: doc, index: index, size: size, name: name, dir: packDir(info, hash, index), prefix: swarmSourcePrefix}, nil
 }
 
 // metainfoFor returns the cached metainfo, resolving the magnet first when
@@ -184,26 +186,42 @@ func fileOf(info *metainfo.Info, index int) (int64, string, bool) {
 }
 
 // packDir is the Drive folder path a multi-file torrent's file publishes
-// into (#356): the torrent's name, then the file's directories, so the pack
-// keeps its layout and seeds back from <seed_path>/<packDir>/<name>. Every
-// component is cleaned like a display name ("_" when nothing usable is
-// left); a path over the schema bound falls back to the torrent's folder
-// alone. A single-file torrent publishes into the destination itself ("").
-func packDir(info *metainfo.Info, index int) string {
+// into (#356): "<torrent name> [<infohash prefix>]", then the file's
+// directories, so the pack keeps its layout and seeds back from
+// <seed_path>/<packDir>/<name>. The infohash prefix keeps two different
+// torrents sharing a name out of one folder (a mount shows only one of two
+// same-named files). Every component is cleaned like a display name ("_"
+// when nothing usable is left); a path over the schema bound keeps the
+// torrent folder plus a digest of the directories, so files stay apart. A
+// single-file torrent publishes into the destination itself ("").
+func packDir(info *metainfo.Info, hash metainfo.Hash, index int) string {
 	if len(info.Files) == 0 || index < 0 || index >= len(info.Files) {
 		return ""
 	}
-	top := folderComponent(info.BestName())
+	top := packFolderName(info.BestName(), hash)
 	parts := []string{top}
 	if p := info.Files[index].BestPath(); len(p) > 1 {
 		for _, c := range p[:len(p)-1] {
 			parts = append(parts, folderComponent(c))
 		}
 	}
-	if dir := strings.Join(parts, "/"); publicationintent.ValidRemoteDir(dir) {
+	dir := strings.Join(parts, "/")
+	if publicationintent.ValidRemoteDir(dir) {
 		return dir
 	}
-	return top
+	sum := sha256.Sum256([]byte(dir))
+	return top + "/" + hex.EncodeToString(sum[:8])
+}
+
+// packFolderName is the pack's top folder: its cleaned name, cut so the
+// infohash suffix always fits one component.
+func packFolderName(name string, hash metainfo.Hash) string {
+	suffix := " [" + hash.HexString()[:8] + "]"
+	top := []rune(folderComponent(name))
+	if limit := publicationintent.MaxDisplayName - len(suffix); len(top) > limit {
+		top = []rune(strings.TrimSpace(string(top[:limit])))
+	}
+	return string(top) + suffix
 }
 
 // folderComponent cleans one folder name. A backslash also becomes "_": the
