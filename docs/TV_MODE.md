@@ -35,7 +35,7 @@ With TV mode off nothing changes for keyboard/mouse users.
 | Back / Backspace / gamepad B | Close the top overlay (dialog, sheet, menu, trailer, player ⚙ popover) via its Escape handling; from a player control, return to the video; nothing open → `history.back()`. |
 | Gamepad LB / RB | Previous / next section of the primary navigation (wraps). Inside a modal only a strip of that modal counts — the page behind never switches. |
 | Gamepad Start | Player expanded: play/pause. On a page: focus the current section in the primary navigation. Under any other modal: nothing. |
-| Gamepad LT / RT | Player expanded: volume −/+ 10 % (RT also unmutes). |
+| Gamepad LT / RT | Player expanded: volume −/+ 10 % (RT also unmutes).  Pads whose browser maps the triggers as axes only (e.g. some Firefox/Linux setups) get no LT/RT. |
 
 Holding a D-pad direction (or the stick), LT or RT repeats after 400 ms, then
 every 150 ms; other buttons never repeat. D-pad and stick held the same way
@@ -84,7 +84,7 @@ Run on a TV browser, or a desktop browser with `?tv=1` and only the keyboard
 
 - `web/src/lib/tv/*.test.ts` — geometry, mode resolution, gamepad mapping / repeat / polling.
 - `web/src/components/TvNavigation*.test.tsx` — layers, Back, fields, player, popover, LB/RB/Start.
-- `web/src/pages/*.tv.test.tsx` — per-screen keyDown suites (Home, Search, Discover, Library, Favorites, Downloads, Local) on a column layout from `web/src/test/tvHarness.ts`.
+- `web/src/pages/*.tv.test.tsx` — per-screen keyDown suites (Home, Search, Discover, Library, Favorites, Downloads, Local) on a column layout from `web/src/test/tvHarness.ts` (DOM-order reachability, not geometry — that is `spatialNav.test.ts` and `TvNavigation*.test.tsx`).
 - `web/e2e/tv.smoke.spec.ts` — Playwright smoke on `/login?tv=1`.
 
 ## Still open (#370)

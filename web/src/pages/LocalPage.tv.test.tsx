@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -72,6 +72,9 @@ async function renderLocal(path = '/local?mount=Media', marker = 'readme.md') {
     </MemoryRouter>,
   )
   await waitFor(() => expect(screen.getByText(marker)).toBeInTheDocument())
+  // Let the passive effects re-subscribe useLocalKeyboardNav with the listed
+  // entries; otherwise its window listener can still hold the empty list.
+  await act(async () => {})
 }
 
 const option = (name: string) => screen.getAllByRole('option').find(o => o.textContent?.includes(name)) as HTMLElement
@@ -204,5 +207,7 @@ describe('LocalPage in TV mode', () => {
     more?.focus()
     await user.keyboard('{Enter}')
     expect(screen.queryByRole('menu')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(playSingle).not.toHaveBeenCalled()
   })
 })

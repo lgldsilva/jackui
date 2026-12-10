@@ -30,7 +30,7 @@ function sectionStrip(doc: Document): HTMLElement | null {
   const scope = activeScope(doc)
   const active = doc.activeElement
   const holding = active instanceof HTMLElement ? active.closest<HTMLElement>(`[${TV_SECTIONS_ATTR}]`) : null
-  if (holding !== null && scope.contains(holding)) return holding
+  if (holding !== null && scope.contains(holding) && isOnScreen(holding, scope)) return holding
   const strips = Array.from(scope.querySelectorAll<HTMLElement>(`[${TV_SECTIONS_ATTR}]`))
   return strips.find(s => isOnScreen(s, scope)) ?? null
 }
