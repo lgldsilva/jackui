@@ -13,6 +13,10 @@ import (
 // reached through a share.
 var ErrNoIdentity = errors.New("local: item has no encrypted identity")
 
+// ErrMountRekeying reports an encrypted mount whose scope key is being
+// rotated: every at-rest access is refused until the rotation completes.
+var ErrMountRekeying = errors.New("local: encrypted mount is being re-keyed")
+
 // ErrNotEncryptedMount reports an identity lookup on a plaintext mount.
 var ErrNotEncryptedMount = errors.New("local: mount is not encrypted")
 

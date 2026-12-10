@@ -61,3 +61,11 @@ func TestTransferRefusesSymlinkIntoEncryptedMount(t *testing.T) {
 		t.Fatal("symlink source removed")
 	}
 }
+
+func TestPublicFSErrorRekeying(t *testing.T) {
+	b, _, root := newEncMount(t, nil)
+	err := PublicFSError(b, fmt.Errorf("wrapped: %w", lb.ErrMountRekeying), filepath.Join(root, "x"))
+	if err == nil || !strings.Contains(err.Error(), "re-keyed") {
+		t.Fatalf("err = %v", err)
+	}
+}

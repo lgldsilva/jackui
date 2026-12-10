@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/atrestfs"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/vault"
 )
@@ -40,7 +40,7 @@ type atrestStorageResolver struct {
 
 // ErrMountRotating refuses every at-rest access to a mount whose scope key is
 // being rotated: its tree holds a mix of both keys until the job completes.
-var ErrMountRotating = errors.New("at-rest: the mount's key is being rotated; try again when the rotation completes")
+var ErrMountRotating = fmt.Errorf("%w; try again when the rotation completes", local.ErrMountRekeying)
 
 // Fence refuses the mount from now on and drops its cached namespace.
 func (r *atrestStorageResolver) Fence(mount string) {

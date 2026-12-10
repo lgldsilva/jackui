@@ -33,6 +33,8 @@ func PublicFSError(b *lb.Browser, err error, paths ...string) error {
 	switch {
 	case errors.Is(err, lb.ErrEncryptionUnavailable):
 		return errors.New(msgEncryptionUnavailable)
+	case errors.Is(err, lb.ErrMountRekeying):
+		return errors.New("this encrypted mount is being re-keyed; try again when the rotation completes")
 	case errors.Is(err, fs.ErrNotExist):
 		return errors.New("not found")
 	case errors.Is(err, fs.ErrExist):
