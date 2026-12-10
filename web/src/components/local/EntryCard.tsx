@@ -164,7 +164,8 @@ function EntryCardInner({
       aria-selected={selected || focused}
       draggable={canModify}
       onKeyDown={(ev) => {
-        if (ev.key === 'Enter') {
+        // Enter from a control inside the card (more actions) is that control's.
+        if (ev.key === 'Enter' && ev.target === ev.currentTarget) {
           ev.preventDefault()
           onDoubleClick(entry)
         }

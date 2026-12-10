@@ -62,7 +62,9 @@ export default function FavoriteCard(p: FavoriteCardProps) {
       draggable
       onDragStart={e => p.onDragStart(e)}
       {...newTabProps(playHref(fav.infoHash), () => p.onPlay())}
-      onKeyDown={e => { if (e.key === 'Enter') p.onPlay() }}
+      // Only the card's own Enter: one bubbling from a control inside it (remove,
+      // play link) belongs to that control.
+      onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) p.onPlay() }}
       className={`card flex flex-col gap-2 group cursor-grab active:cursor-grabbing relative w-full text-left ${
         p.selected ? 'ring-2 ring-green-500' : ''
       }`}

@@ -21,6 +21,7 @@ const MODAL_LAYER = '[role="dialog"][aria-modal="true"], [role="alertdialog"][ar
 const OVERLAY = '[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"]'
 // Role-less popovers are found through their trigger's ARIA state.
 const OPEN_POPUP_TRIGGER = '[aria-expanded="true"][aria-haspopup]:not([aria-haspopup="false"])'
+const NON_MODAL_POPUP = '[role="dialog"]:not([aria-modal="true"])'
 // Hardware Back on TV remotes: key values plus Tizen (10009) / webOS (461) keyCodes.
 const BACK_KEYS = new Set(['GoBack', 'BrowserBack', 'Back'])
 const BACK_KEY_CODES = new Set([10009, 461])
@@ -45,6 +46,36 @@ function topVisible(doc: Document, selector: string): HTMLElement | null {
 /** Topmost modal layer (later in DOM = stacked above), or the whole document. */
 export function activeScope(doc: Document = document): HTMLElement {
   return topVisible(doc, MODAL_LAYER) ?? doc.body
+}
+
+function isVisibleIn(el: Element | null, scope: HTMLElement): el is HTMLElement {
+  return el instanceof HTMLElement && scope.contains(el) && !isHidden(el, scope)
+}
+
+// The popup a focused, expanded trigger opened: by aria-controls, else the
+// popover rendered next to it (PlayerSettingsMenu: trigger + panel in one wrapper).
+function popupOf(trigger: HTMLElement, scope: HTMLElement): HTMLElement | null {
+  if (!trigger.matches(OPEN_POPUP_TRIGGER)) return null
+  const id = trigger.getAttribute('aria-controls')
+  const byId = id ? trigger.ownerDocument.getElementById(id) : null
+  if (isVisibleIn(byId, scope)) return byId
+  const sibling = trigger.parentElement?.querySelector(NON_MODAL_POPUP) ?? null
+  return isVisibleIn(sibling, scope) && !sibling.contains(trigger) ? sibling : null
+}
+
+/**
+ * Where arrows walk: the top modal layer, narrowed to a non-modal popover
+ * (the player's ⚙ settings: role=dialog without aria-modal) while focus is in
+ * it or on the trigger that opened it — so the arrows enter the popover and
+ * cannot wander back over the controls behind it until Back closes it.
+ */
+export function navigationScope(doc: Document = document): HTMLElement {
+  const scope = activeScope(doc)
+  const active = doc.activeElement
+  if (!(active instanceof HTMLElement) || active === scope || !scope.contains(active)) return scope
+  const inside = active.closest<HTMLElement>(NON_MODAL_POPUP)
+  if (inside !== null && inside !== scope && scope.contains(inside)) return inside
+  return popupOf(active, scope) ?? scope
 }
 
 function isTextInput(el: Element): el is HTMLInputElement {
@@ -77,10 +108,16 @@ function isMedia(el: Element): boolean {
   return el instanceof HTMLMediaElement
 }
 
-// The expanded player owns the arrows (seek / volume) while focus sits on the
-// shell or the video; once on one of its controls, arrows walk the controls.
-function playerOwnsArrow(scope: HTMLElement, target: Element | null): boolean {
-  if (!scope.hasAttribute(PLAYER_SHELL_ATTR)) return false
+export function isPlayerShell(scope: HTMLElement): boolean {
+  return scope.hasAttribute(PLAYER_SHELL_ATTR)
+}
+
+// Focus on the shell or the video (or nowhere) = "watching": the player keeps
+// Left/Right (seek ±10 s); Up/Down enter its controls — a remote has no Tab key
+// and volume lives on its own hardware keys. When no control lies that way
+// moveFocus fails and the key still reaches the player (volume).
+function playerOwnsArrow(scope: HTMLElement, target: Element | null, dir: Direction): boolean {
+  if (!isPlayerShell(scope) || !isHorizontal(dir)) return false
   return target === null || target === scope || isMedia(target) || !scope.contains(target)
 }
 
@@ -107,7 +144,7 @@ export function interpretTvKey(e: KeyboardEvent, doc: Document = document): TvKe
   if (onSelect !== null) return onSelect
   if (dir === null) return null
   if (target !== null && fieldOwnsArrow(target, dir)) return null
-  if (playerOwnsArrow(activeScope(doc), target)) return null
+  if (playerOwnsArrow(activeScope(doc), target, dir)) return null
   return { kind: 'move', dir }
 }
 
@@ -135,7 +172,8 @@ function navigable(scope: HTMLElement, doc: Document): Candidate<HTMLElement>[] 
   return out
 }
 
-function focusEl(el: HTMLElement): void {
+/** Focuses with a visible ring (also from a gamepad) and scrolls it into view. */
+export function focusEl(el: HTMLElement): void {
   // focusVisible: show the ring even when focus came from a gamepad, not a key.
   el.focus({ preventScroll: true, focusVisible: true } as FocusOptions)
   el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -151,23 +189,46 @@ function readingOrder(cands: Candidate<HTMLElement>[], doc: Document): HTMLEleme
     .map(c => c.item)
 }
 
+// Where a step starts from: the focused control, or — focus on the player shell
+// itself — its video, so Up lands on the header and Down on the toolbar.
+function stepOrigin(scope: HTMLElement, doc: Document): HTMLElement | null {
+  const active = doc.activeElement
+  if (!(active instanceof HTMLElement) || active === doc.body || !scope.contains(active)) return null
+  if (active !== scope) return active
+  return isPlayerShell(scope) ? scope.querySelector<HTMLElement>('video, audio') : null
+}
+
 /** Moves focus one step in `dir` inside the top layer; false when nothing lies that way. */
 export function moveFocus(dir: Direction, doc: Document = document): boolean {
-  const scope = activeScope(doc)
+  const scope = navigationScope(doc)
   const cands = navigable(scope, doc)
+  const origin = stepOrigin(scope, doc)
   const active = doc.activeElement
-  const inScope = active instanceof HTMLElement && active !== scope && active !== doc.body && scope.contains(active)
-  const ranked = inScope
-    ? rankInDirection(toBox(active), cands.filter(c => c.item !== active), dir)
-    : readingOrder(cands, doc)
+  const ranked = origin === null
+    ? readingOrder(cands, doc)
+    : rankInDirection(toBox(origin), cands.filter(c => c.item !== origin && c.item !== active), dir)
   const next = ranked.find(el => !isHidden(el, scope))
   if (next === undefined) return false
   focusEl(next)
   return true
 }
 
+// The synthetic Escape is aimed at one overlay. Overlay closers act on the key
+// itself, wherever they listen (React, document or window); page-level
+// handlers (Local's "Escape clears the selection") honour defaultPrevented —
+// the repo's "another layer already handled it" signal. So the event is
+// cancelled before anyone sees it (window capture runs first): the overlay
+// closes, the page behind it doesn't also react.
 function escapeTo(target: HTMLElement): void {
-  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+  const ev = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })
+  const win = target.ownerDocument.defaultView
+  const claim = (e: Event) => { if (e === ev) e.preventDefault() }
+  win?.addEventListener('keydown', claim, true)
+  try {
+    target.dispatchEvent(ev)
+  } finally {
+    win?.removeEventListener('keydown', claim, true)
+  }
 }
 
 /** Back: close the top layer through its own Escape handling, else go back in history. */

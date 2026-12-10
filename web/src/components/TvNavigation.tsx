@@ -6,6 +6,7 @@ import { useEffect } from 'react'
 import { noteGamepadSeen, useTvMode } from '../lib/tv/tvMode'
 import { startGamepadLoop, type PadCommand } from '../lib/tv/gamepad'
 import { activateFocused, cycleSelect, dispatchArrow, goBack, interpretTvKey, moveFocus, openFocusedSelect } from '../lib/tv/tvNavigation'
+import { adjustVolume, openMenu, switchSection } from '../lib/tv/padActions'
 
 export function handleTvKeyDown(e: KeyboardEvent): void {
   const action = interpretTvKey(e)
@@ -30,9 +31,14 @@ export function handleTvKeyDown(e: KeyboardEvent): void {
 }
 
 export function runPadCommand(cmd: PadCommand): void {
-  if (cmd.kind === 'move') dispatchArrow(cmd.dir)
-  else if (cmd.kind === 'select') activateFocused()
-  else goBack()
+  switch (cmd.kind) {
+    case 'move': dispatchArrow(cmd.dir); return
+    case 'select': activateFocused(); return
+    case 'back': goBack(); return
+    case 'section': switchSection(cmd.delta); return
+    case 'menu': openMenu(); return
+    case 'volume': adjustVolume(cmd.delta)
+  }
 }
 
 export default function TvNavigation() {

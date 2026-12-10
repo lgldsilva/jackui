@@ -1,0 +1,128 @@
+// TV-mode on Downloads: the remote walks from the toolbar down to the per-item
+// controls, Enter drives them, and Back closes the remove confirmation.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const m = vi.hoisted(() => ({ list: vi.fn(), pause: vi.fn(), del: vi.fn() }))
+
+vi.mock('../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
+  return {
+    ...actual,
+    downloadsList: (...a: unknown[]) => m.list(...a),
+    downloadsListFiltered: (...a: unknown[]) => m.list(...a),
+    downloadPause: (...a: unknown[]) => m.pause(...a),
+    downloadDelete: (...a: unknown[]) => m.del(...a),
+    streamActive: vi.fn().mockResolvedValue([]),
+    streamGetLimits: vi.fn().mockResolvedValue({ down: 0, up: 0 }),
+    downloadTrackers: vi.fn().mockResolvedValue([]),
+    downloadCategories: vi.fn().mockResolvedValue([]),
+    localMounts: vi.fn().mockResolvedValue([]),
+    getDownloadsQueueSettings: vi.fn().mockResolvedValue({ maxActive: 3 }),
+  }
+})
+vi.mock('../auth/AuthContext', async () => {
+  const actual = await vi.importActual<typeof import('../auth/AuthContext')>('../auth/AuthContext')
+  return { ...actual, useAuth: () => ({ isAdmin: false, isGuest: false }) }
+})
+vi.mock('../components/PlayerProvider', () => ({ usePlayer: () => ({ playSingle: vi.fn(), playLocal: vi.fn() }) }))
+vi.mock('../components/NavHeader', () => ({ default: () => null }))
+vi.mock('../components/PromoteModal', () => ({ default: () => null }))
+vi.mock('../components/DownloadInspectModal', () => ({ default: () => null }))
+vi.mock('../components/DownloadModal', () => ({ default: () => null }))
+vi.mock('../components/AddTorrentModal', () => ({ default: () => null }))
+
+import { ConfirmProvider } from '../components/ConfirmDialog'
+import { ToastProvider } from '../components/Toast'
+import TvNavigation from '../components/TvNavigation'
+import { enableTvMode, installColumnLayout, pressKey, resetTvMode } from '../test/tvHarness'
+import DownloadsPage from './DownloadsPage'
+
+const row = (id: number, name: string, status: 'downloading' | 'paused') => ({
+  id, userId: 1, infoHash: String(id).padStart(40, '0'), fileIndex: 0, filePath: `${name}.mkv`, fileSize: 1000,
+  name, magnet: `magnet:?xt=urn:btih:${String(id).padStart(40, '0')}`, status, bytesDownloaded: 400,
+  progress: 0.4, downRate: 100, upRate: 0, seeders: 3, createdAt: '2026-01-01T00:00:00Z',
+})
+
+let restoreLayout: () => void
+let historyBack: ReturnType<typeof vi.spyOn>
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  m.list.mockResolvedValue([row(1, 'Moving Pictures', 'downloading'), row(2, 'Quiet Waters', 'paused')])
+  m.pause.mockResolvedValue(undefined)
+  m.del.mockResolvedValue(undefined)
+  historyBack = vi.spyOn(window.history, 'back').mockImplementation(() => undefined)
+  window.scrollTo = vi.fn()
+  restoreLayout = installColumnLayout()
+  enableTvMode()
+})
+afterEach(() => {
+  cleanup()
+  restoreLayout()
+  resetTvMode()
+  historyBack.mockRestore()
+})
+
+async function renderDownloads() {
+  render(
+    <MemoryRouter>
+      <ToastProvider><ConfirmProvider><TvNavigation /><DownloadsPage /></ConfirmProvider></ToastProvider>
+    </MemoryRouter>,
+  )
+  await screen.findByText('Moving Pictures')
+}
+
+const itemCard = (name: string) => screen.getByText(name).closest('.rounded-xl') as HTMLElement
+
+describe('DownloadsPage in TV mode', () => {
+  it('walks from <body> through the page controls down to the per-item controls', async () => {
+    await renderDownloads()
+    expect(pressKey('ArrowDown', document.body)).toBe(false)
+    expect(document.activeElement).not.toBe(document.body)
+
+    const pause = within(itemCard('Moving Pictures')).getByRole('button', { name: /pause/i })
+    const visited = new Set<Element>()
+    for (let i = 0; i < 80 && document.activeElement !== pause; i++) {
+      visited.add(document.activeElement as Element)
+      expect(pressKey('ArrowDown')).toBe(false)
+    }
+    expect(pause).toHaveFocus()
+    // It went through the card's own select checkbox on the way down.
+    expect(visited.has(within(itemCard('Moving Pictures')).getByRole('checkbox'))).toBe(true)
+    expect(pressKey('ArrowUp')).toBe(false)
+    expect(pause).not.toHaveFocus()
+  })
+
+  it('Enter on the focused pause button pauses that download', async () => {
+    const user = userEvent.setup()
+    await renderDownloads()
+    within(itemCard('Moving Pictures')).getByRole('button', { name: /pause/i }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(m.pause).toHaveBeenCalledWith(1))
+  })
+
+  it('Back closes the remove confirmation without deleting or leaving the page', async () => {
+    const user = userEvent.setup()
+    await renderDownloads()
+    within(itemCard('Quiet Waters')).getByRole('button', { name: /cancel/i }).focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+
+    pressKey('Backspace')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(m.del).not.toHaveBeenCalled()
+    expect(historyBack).not.toHaveBeenCalled()
+    expect(screen.getByText('Quiet Waters')).toBeInTheDocument()
+  })
+
+  it('does not move focus with the arrows when TV mode is off', async () => {
+    resetTvMode()
+    await renderDownloads()
+    expect(fireEvent.keyDown(document.body, { key: 'ArrowDown' })).toBe(true)
+    expect(document.body).toHaveFocus()
+  })
+})

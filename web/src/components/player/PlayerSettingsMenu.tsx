@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Settings, FastForward, Minus, Plus, RotateCcw, Subtitles } from 'lucide-react'
 import { Sheet } from '../Sheet'
@@ -80,6 +80,7 @@ export function PlayerSettingsMenu({ playbackSpeed, setPlaybackSpeed, subOffset,
   const { t } = useTranslation()
   const isMobile = useIsMobile()
   const anchored = useAnchoredPosition(pop.open && !isMobile, pop.ref)
+  const panelId = useId()
   const body = (
     <>
       <SpeedSection value={playbackSpeed} onChange={setPlaybackSpeed} />
@@ -96,9 +97,11 @@ export function PlayerSettingsMenu({ playbackSpeed, setPlaybackSpeed, subOffset,
         onClick={pop.toggle}
         aria-haspopup="dialog"
         aria-expanded={pop.open}
+        aria-controls={pop.open && !isMobile ? panelId : undefined}
       />
       {pop.open && !isMobile && (
         <div
+          id={panelId}
           role="dialog"
           aria-label={t('player.settings.title')}
           style={anchored}
