@@ -34,6 +34,8 @@ type Props = {
   readonly onPreview: (e: LocalEntry) => void
   readonly onEdit: (e: LocalEntry) => void
   readonly onRename: (e: LocalEntry) => void
+  /** Rename the entry shown. Defaults to canModify. */
+  readonly canRename?: boolean
   readonly onDelete: (e: LocalEntry) => void
   /** Present only where sharing is allowed (encrypted per-user mount, own space). */
   readonly onShare?: (e: LocalEntry) => void
@@ -97,6 +99,7 @@ export function LocalInspectorPanel({
   selectedCount,
   canModify,
   canDelete = canModify,
+  canRename = canModify,
   onClose,
   onOpen,
   onPreview,
@@ -207,7 +210,7 @@ export function LocalInspectorPanel({
                   {t('local.share.action')}
                 </button>
               )}
-              {canModify && (
+              {canRename && (
                 <button
                   type="button"
                   onClick={() => onRename(entry)}

@@ -47,4 +47,14 @@ describe('LocalContextMenu sharing', () => {
     expect(screen.queryByText('local.actions.promote')).not.toBeInTheDocument()
     expect(screen.queryByText('local.actions.deleteFile')).not.toBeInTheDocument()
   })
+
+  it('gates rename per entry and create in the background menu', () => {
+    const { rerender } = render(<LocalContextMenu {...base} canRename={() => false} state={{ x: 1, y: 1, entry: file }} />)
+    expect(screen.queryByText('local.actions.renameFile')).not.toBeInTheDocument()
+    rerender(<LocalContextMenu {...base} canCreate={false} state={{ x: 1, y: 1, entry: null }} />)
+    expect(screen.queryByText('local.ctx.newFolder')).not.toBeInTheDocument()
+    expect(screen.queryByText('local.ctx.newFile')).not.toBeInTheDocument()
+    rerender(<LocalContextMenu {...base} state={{ x: 1, y: 1, entry: null }} />)
+    expect(screen.getByText('local.ctx.newFolder')).toBeInTheDocument()
+  })
 })

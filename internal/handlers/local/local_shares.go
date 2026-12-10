@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/atrestfs"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
@@ -386,7 +387,7 @@ func (s *Shares) firstInWindow(key string) bool {
 // vault errors may carry key-store detail (CLAUDE.md: never echo them on
 // encrypted paths). A mount being re-keyed gets its own clear answer.
 func respondShareFailure(c *gin.Context, err error) {
-	if errors.Is(err, lb.ErrMountRekeying) {
+	if errors.Is(err, lb.ErrMountRekeying) || errors.Is(err, atrestfs.ErrRetired) {
 		httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, msgMountRekeying)
 		return
 	}

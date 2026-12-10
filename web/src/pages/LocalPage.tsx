@@ -57,7 +57,7 @@ import { useLocalPlayback } from '../components/local/useLocalPlayback'
 import { useLocalKeyboardNav } from '../components/local/useLocalKeyboardNav'
 import { useLocalDragDrop } from '../components/local/useLocalDragDrop'
 import { useSharedBrowse } from '../components/local/useSharedBrowse'
-import { localPermissions } from '../components/local/shareBrowse'
+import { canRenameEntry, localPermissions } from '../components/local/shareBrowse'
 import { ShareDialog } from '../components/local/ShareDialog'
 import { SharedShareBanner } from '../components/local/SharedShareBanner'
 
@@ -302,7 +302,7 @@ export default function LocalPage() {
   } = useLocalDragDrop({
     activeMount,
     path,
-    canUpload: canModify,
+    canUpload: canWriteHere,
     canMove: isAdmin,
     selected,
     onRefresh: refresh,
@@ -716,6 +716,7 @@ export default function LocalPage() {
             selectedCount={selected.size}
             canModify={canModify}
             canDelete={ownerCanModify}
+            canRename={!!inspectorEntry && canRenameEntry(sharedBrowse.active, canModify, inspectorEntry.path)}
             onClose={() => setInspectorOpen(false)}
             onOpen={handleEntryClick}
             onPreview={(e) => openPreview(e, false)}
@@ -730,6 +731,8 @@ export default function LocalPage() {
       <LocalContextMenu
         state={ctxMenu}
         canModify={canModify}
+        canCreate={canWriteHere}
+        canRename={(e) => canRenameEntry(sharedBrowse.active, canModify, e.path)}
         isAdmin={isAdmin}
         ownerActions={!inShare}
         hiddenSet={hiddenSet}

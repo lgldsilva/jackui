@@ -100,12 +100,14 @@ func (s *Store) queryJobs(ctx context.Context, query string, args ...any) ([]Job
 }
 
 // AcquireLease makes owner the job's runner until now+ttl when the lease is
-// free, expired, or already owner's. Renewing is the same call.
+// free, expired, or already owner's. Renewing is the same call. Only a running
+// job can be leased, so a renewal racing completion or a pause never leaves a
+// lease on a finished job.
 func (s *Store) AcquireLease(ctx context.Context, id, owner string, ttl time.Duration) error {
 	res, err := s.db.ExecContext(ctx, dbutil.Rebind(`
 		UPDATE atrest_jobs
 		SET owner_instance = ?, lease_until = now() + (? * interval '1 millisecond'), updated_at = now()
-		WHERE id = ? AND (owner_instance IS NULL OR owner_instance = ? OR lease_until IS NULL OR lease_until < now())`),
+		WHERE id = ? AND state = 'running' AND (owner_instance IS NULL OR owner_instance = ? OR lease_until IS NULL OR lease_until < now())`),
 		owner, ttl.Milliseconds(), id, owner)
 	if err != nil {
 		return fmt.Errorf("vault: acquire lease: %w", err)

@@ -464,3 +464,66 @@ func TestSleepCtx(t *testing.T) {
 		t.Fatalf("zero sleep on a cancelled ctx: %v", err)
 	}
 }
+
+// A refused Start must not break the work that made it refuse: a migration or
+// completion move keeps the namespace it already holds.
+func TestRefusedRotationKeepsHeldNamespacesWorking(t *testing.T) {
+	w := newRotationWorld(t)
+	ctx := context.Background()
+	held, _, _, err := w.resolver.NamespaceFor("Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.runner.migrating = func(string) bool { return true }
+	if _, err := w.runner.Start(ctx, "Media", 1); !errors.Is(err, ErrRotationMigrating) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := held.EnsureFile("still-works.txt"); err != nil {
+		t.Fatalf("refusal retired the migration's namespace: %v", err)
+	}
+	w.assertReadable(t)
+}
+
+// Refused because another instance's rotation is already active (not swept
+// here yet): the mount stays fenced.
+func TestRefusalKeepsTheFenceOfARotationBegunElsewhere(t *testing.T) {
+	w := newRotationWorld(t)
+	ctx := context.Background()
+	if _, err := w.store.BeginRotation(ctx, "Media"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.runner.Start(ctx, "Media", 1); !errors.Is(err, vault.ErrJobActive) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, _, err := w.crypto.OpenRead(filepath.Join(w.root, "a.txt")); !errors.Is(err, ErrMountRotating) {
+		t.Fatalf("fence lifted while a rotation is active: %v", err)
+	}
+}
+
+// A torrent that became active during the settle (another instance, before
+// its sweep) fails the job before any rename; resume finishes once idle.
+func TestRotationRechecksBusyAfterTheSettle(t *testing.T) {
+	w := newRotationWorld(t)
+	ctx := context.Background()
+	calls := 0
+	w.runner.busy = func(context.Context, string) (bool, error) {
+		calls++
+		return calls == 2, nil // idle at Start, busy after the settle
+	}
+	job, err := w.runner.Start(ctx, "Media", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.runner.Wait()
+	if j, _ := w.runner.Job(ctx, job.ID); j.State != vault.JobFailed || j.LastError == "" {
+		t.Fatalf("job = %+v", j)
+	}
+	if _, err := w.runner.Resume(ctx, job.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	w.runner.Wait()
+	if j, _ := w.runner.Job(ctx, job.ID); j.State != vault.JobCompleted {
+		t.Fatalf("resumed job = %+v", j)
+	}
+	w.assertReadable(t)
+}

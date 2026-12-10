@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log"
 
+	"github.com/lgldsilva/jackui/internal/atrestfs"
 	lb "github.com/lgldsilva/jackui/internal/local"
 )
 
@@ -36,7 +37,7 @@ func PublicFSError(b *lb.Browser, err error, paths ...string) error {
 	switch {
 	case errors.Is(err, lb.ErrEncryptionUnavailable):
 		return errors.New(msgEncryptionUnavailable)
-	case errors.Is(err, lb.ErrMountRekeying):
+	case errors.Is(err, lb.ErrMountRekeying), errors.Is(err, atrestfs.ErrRetired):
 		return errors.New(msgMountRekeying)
 	case errors.Is(err, fs.ErrNotExist):
 		return errors.New("not found")

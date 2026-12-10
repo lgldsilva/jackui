@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canShareOnMount, isWithinShare, localPermissions, sharedFileEntry, shareItemName, shareRootPath } from './shareBrowse'
+import { canRenameEntry, canShareOnMount, isWithinShare, localPermissions, sharedFileEntry, shareItemName, shareRootPath } from './shareBrowse'
 import type { SharedWithMeItem } from '../../api/shares'
 
 const dir = { path: 'Movies/Heat', itemKind: 'dir' as const }
@@ -89,5 +89,23 @@ describe('shareBrowse', () => {
         canModify: true, canWriteHere: false,
       })
     })
+  })
+})
+
+describe('canRenameEntry', () => {
+  const dirShare = { path: 'Movies/Heat', itemKind: 'dir' as const }
+  const fileShare = { path: 'Movies/heat.mkv', itemKind: 'file' as const }
+  it('follows canModify outside a share', () => {
+    expect(canRenameEntry(null, true, 'a')).toBe(true)
+    expect(canRenameEntry(null, false, 'a')).toBe(false)
+  })
+  it('allows only entries strictly inside a shared folder', () => {
+    expect(canRenameEntry(dirShare, true, 'Movies/Heat/a.mkv')).toBe(true)
+    expect(canRenameEntry(dirShare, true, 'Movies/Heat')).toBe(false)
+    expect(canRenameEntry(dirShare, true, 'Movies/Other')).toBe(false)
+    expect(canRenameEntry(dirShare, false, 'Movies/Heat/a.mkv')).toBe(false)
+  })
+  it('never renames a shared file', () => {
+    expect(canRenameEntry(fileShare, true, 'Movies/heat.mkv')).toBe(false)
   })
 })

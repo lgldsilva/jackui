@@ -87,3 +87,12 @@ export function localPermissions(opts: {
     canShare: canShareOnMount(opts.mount, { viewAsUser: opts.viewAsUser, inShare, isGuest }),
   }
 }
+
+// canRenameEntry: renaming needs the entry's folder covered by the grant (the
+// new name lives there), so inside a share only entries strictly below a
+// shared FOLDER can be renamed — never a shared file or the shared root.
+export function canRenameEntry(share: ShareScope | null, canModify: boolean, entryPath: string): boolean {
+  if (!canModify) return false
+  if (!share) return true
+  return share.itemKind === 'dir' && entryPath !== share.path && isWithinShare(share, entryPath)
+}

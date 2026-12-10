@@ -253,27 +253,36 @@ func (h *Handler) removeLocalData(d downloads.Download) {
 
 // ─── torrent-set-location ──────────────────────────────────────────────────
 
+// checkLocation confines a torrent-set-location target: "" with no refusal
+// means "nothing to do" (empty location).
+func (h *Handler) checkLocation(location string) (clean, refusal string) {
+	if location == "" {
+		return "", ""
+	}
+	clean, ok := h.confinePath(location)
+	if !ok {
+		return "", "location outside allowed download directory"
+	}
+	if h.onEncryptedMount(clean) {
+		return "", errEncryptedLocation
+	}
+	return clean, ""
+}
+
 func (h *Handler) methodTorrentSetLocation(args map[string]interface{}, ident rpcIdentity) rpcResponse {
 	ids := parseIDs(args["ids"])
 	if ids == nil {
 		return failResp("missing 'ids' argument")
 	}
 	location, _ := args["location"].(string)
-	if location == "" {
+	cleanLoc, refusal := h.checkLocation(location)
+	if refusal != "" {
+		return failResp(refusal)
+	}
+	if cleanLoc == "" || h.store == nil {
 		return successResp(nil)
-	}
-	cleanLoc, okLoc := h.confinePath(location)
-	if !okLoc {
-		return failResp("location outside allowed download directory")
-	}
-	if h.onEncryptedMount(cleanLoc) {
-		return failResp(errEncryptedLocation)
 	}
 	move, _ := args["move"].(bool)
-
-	if h.store == nil {
-		return successResp(nil)
-	}
 
 	all, err := h.store.ListAll(rpcCtx())
 	if err != nil {

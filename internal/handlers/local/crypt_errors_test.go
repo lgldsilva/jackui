@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lgldsilva/jackui/internal/atrestfs"
 	"github.com/lgldsilva/jackui/internal/config"
 	lb "github.com/lgldsilva/jackui/internal/local"
 )
@@ -65,6 +66,14 @@ func TestTransferRefusesSymlinkIntoEncryptedMount(t *testing.T) {
 func TestPublicFSErrorRekeying(t *testing.T) {
 	b, _, root := newEncMount(t, nil)
 	err := PublicFSError(b, fmt.Errorf("wrapped: %w", lb.ErrMountRekeying), filepath.Join(root, "x"))
+	if err == nil || !strings.Contains(err.Error(), "re-keyed") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPublicFSErrorRetiredNamespace(t *testing.T) {
+	b, _, root := newEncMount(t, nil)
+	err := PublicFSError(b, fmt.Errorf("wrapped: %w", atrestfs.ErrRetired), filepath.Join(root, "x"))
 	if err == nil || !strings.Contains(err.Error(), "re-keyed") {
 		t.Fatalf("err = %v", err)
 	}

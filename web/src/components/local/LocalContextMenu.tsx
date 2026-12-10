@@ -33,6 +33,10 @@ export type ContextMenuState = {
 type Props = {
   readonly state: ContextMenuState | null
   readonly canModify: boolean
+  /** New folder / new file here. Defaults to canModify. */
+  readonly canCreate?: boolean
+  /** Rename this entry. Defaults to canModify. */
+  readonly canRename?: (e: LocalEntry) => boolean
   readonly isAdmin: boolean
   /** false while browsing someone else's share: hides delete/promote/keep/hide. Default true. */
   readonly ownerActions?: boolean
@@ -91,7 +95,7 @@ function buildEntryMenuItems(e: LocalEntry, props: Props, t: (k: string) => stri
   const { onShare } = props
   const items = buildEntryOpenItems(e, props, t)
   if (onShare) items.push({ key: 'share', label: t('local.share.action'), icon: Share2, dividerBefore: true, run: () => onShare(e) })
-  pushIf(items, props.canModify, { key: 'rename', label: t('local.actions.renameFile'), icon: Pencil, dividerBefore: true, run: () => props.onRename(e) })
+  pushIf(items, props.canRename ? props.canRename(e) : props.canModify, { key: 'rename', label: t('local.actions.renameFile'), icon: Pencil, dividerBefore: true, run: () => props.onRename(e) })
   pushIf(items, props.isAdmin, { key: 'move', label: t('local.actions.moveMount'), icon: FolderInput, run: () => props.onMove(e) })
   pushIf(items, owner && props.canModify && !e.isDir, { key: 'promote', label: t('local.actions.promote'), icon: ArrowUpCircle, run: () => props.onPromote(e) })
   pushIf(items, props.isAdmin, { key: 'reclassify', label: e.isDir ? t('local.actions.reclassifyFolder') : t('local.actions.classifyMove'), icon: FolderSync, run: () => props.onReclassify(e) })
@@ -102,9 +106,10 @@ function buildEntryMenuItems(e: LocalEntry, props: Props, t: (k: string) => stri
 }
 
 function buildEmptyMenuItems(props: Props, t: (k: string) => string): MenuItem[] {
+  const canCreate = props.canCreate ?? props.canModify
   const candidates: Array<MenuItem | false> = [
-    props.canModify && { key: 'mkdir', label: t('local.ctx.newFolder'), icon: FolderPlus, run: props.onNewFolder },
-    props.canModify && { key: 'newfile', label: t('local.ctx.newFile'), icon: FilePlus, run: props.onNewFile },
+    canCreate && { key: 'mkdir', label: t('local.ctx.newFolder'), icon: FolderPlus, run: props.onNewFolder },
+    canCreate && { key: 'newfile', label: t('local.ctx.newFile'), icon: FilePlus, run: props.onNewFile },
     { key: 'refresh', label: t('local.reload'), icon: RefreshCw, dividerBefore: props.canModify, run: props.onRefresh },
     props.canModify && { key: 'selectAll', label: t('local.ctx.selectAll'), icon: CheckSquare, run: props.onSelectAll },
   ]

@@ -183,31 +183,38 @@ func (n *Namespace) StageFile(rel string) (tmp, final string, commit func() erro
 		return "", "", nil, nil, err
 	}
 	tmp = final + ".migrating-" + suffix
-	commit = func() error {
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		if n.retired {
-			return ErrRetired // the caller's abort drops tmp; nothing was published
-		}
-		// Rename first so playback never sees an index entry without its bytes:
-		// between the two steps Resolve still falls back to the legacy plaintext
-		// source. A crash in that window leaves an unindexed container beside the
-		// plaintext; the next migration run overwrites it and indexes it.
-		if err := os.Rename(tmp, final); err != nil {
-			return err
-		}
-		if err := n.addIndexEntryLocked(parent, digest, name); err != nil {
-			return err
-		}
-		// Overwriting a legacy plaintext file (text editor) must not leave a
-		// second, unresolved name beside the container.
-		if legacy := filepath.Join(parent, name); legacy != final {
-			_ = os.Remove(legacy)
-		}
-		return nil
-	}
+	staged := stagedFile{tmp: tmp, final: final, parent: parent, digest: digest, name: name}
+	commit = func() error { return n.commitStaged(staged) }
 	abort = func() { _ = os.Remove(tmp) }
 	return tmp, final, commit, abort, nil
+}
+
+// stagedFile is one StageFile result awaiting commit.
+type stagedFile struct{ tmp, final, parent, digest, name string }
+
+// commitStaged publishes a staged container: rename first so playback never
+// sees an index entry without its bytes (between the two steps Resolve still
+// falls back to the legacy plaintext source; a crash there leaves an unindexed
+// container beside the plaintext, which the next migration run overwrites and
+// indexes).
+func (n *Namespace) commitStaged(f stagedFile) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.retired {
+		return ErrRetired // the caller's abort drops tmp; nothing was published
+	}
+	if err := os.Rename(f.tmp, f.final); err != nil {
+		return err
+	}
+	if err := n.addIndexEntryLocked(f.parent, f.digest, f.name); err != nil {
+		return err
+	}
+	// Overwriting a legacy plaintext file (text editor) must not leave a
+	// second, unresolved name beside the container.
+	if legacy := filepath.Join(f.parent, f.name); legacy != f.final {
+		_ = os.Remove(legacy)
+	}
+	return nil
 }
 
 // EnsureDir maps rel for a directory, creating it (marker + index) when
@@ -219,6 +226,24 @@ func (n *Namespace) EnsureDir(rel string) (string, error) {
 		return "", ErrRetired
 	}
 	return n.ensureLocked(rel, true)
+}
+
+// diskEntries lists dir's on-disk names, without namespace metadata and
+// in-flight temporaries.
+func diskEntries(dir string) (map[string]Entry, error) {
+	disk, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	byDisk := make(map[string]Entry, len(disk))
+	for _, d := range disk {
+		if d.Name() == atrest.MarkerName || d.Name() == atrest.IndexName ||
+			strings.HasPrefix(d.Name(), tempPrefix) || strings.Contains(d.Name(), ".migrating-") {
+			continue
+		}
+		byDisk[d.Name()] = Entry{Name: d.Name(), DiskName: d.Name(), IsDir: d.IsDir()}
+	}
+	return byDisk, nil
 }
 
 // List returns the entries of an existing directory, merging sealed index
@@ -237,17 +262,9 @@ func (n *Namespace) List(rel string) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	disk, err := os.ReadDir(dir)
+	byDisk, err := diskEntries(dir)
 	if err != nil {
 		return nil, err
-	}
-	byDisk := make(map[string]Entry, len(disk))
-	for _, d := range disk {
-		if d.Name() == atrest.MarkerName || d.Name() == atrest.IndexName ||
-			strings.HasPrefix(d.Name(), tempPrefix) || strings.Contains(d.Name(), ".migrating-") {
-			continue
-		}
-		byDisk[d.Name()] = Entry{Name: d.Name(), DiskName: d.Name(), IsDir: d.IsDir()}
 	}
 	var out []Entry
 	for digest, name := range idx {

@@ -71,6 +71,8 @@ type rotationRunner struct {
 	// settle is rotationSettle (tests shorten it).
 	settle time.Duration
 
+	startMu sync.Mutex // one Start at a time (fence/unfence decisions)
+
 	mu       sync.Mutex
 	cancels  map[string]context.CancelFunc // by job id, for local pause
 	starting map[string]int                // mounts inside Start (Sweep must not unfence them)
@@ -97,39 +99,66 @@ func (r *rotationRunner) Start(ctx context.Context, mount string, actor int64) (
 	if !ok {
 		return vault.Job{}, fmt.Errorf("mount %q is not configured as encrypted", mount)
 	}
-	// Fence BEFORE the checks: a writer that starts after them cannot open
-	// the mount, and one that already holds its namespace is drained by
-	// Fence (Namespace.Retire) — so "not busy" stays true until the walk.
+	r.startMu.Lock()
+	defer r.startMu.Unlock()
 	r.markStarting(mount, 1)
 	defer r.markStarting(mount, -1)
-	already := r.resolver.Fence(mount)
+	// Block BEFORE the checks so no new writer opens the mount after them;
+	// writers already holding it are retired only once the rotation began.
+	already := r.resolver.Block(mount)
 	job, err := r.begin(ctx, m)
 	if err != nil {
-		if !already {
+		if !already && !r.rotationActive(ctx, mount) {
 			r.resolver.Unfence(mount)
 		}
 		return vault.Job{}, err
 	}
+	r.resolver.Fence(mount)
 	r.audit(ctx, vault.AuditRotationStart, actor, job)
 	r.launch(job)
 	return job, nil
 }
 
+// rotationActive reports an unfinished rotation of mount in the database (one
+// another instance began and this one has not swept yet). Unknown = active:
+// keeping a fence is safe, lifting a needed one is not.
+func (r *rotationRunner) rotationActive(ctx context.Context, mount string) bool {
+	jobs, err := r.store.Jobs(ctx, vault.JobRotation)
+	if err != nil {
+		return true
+	}
+	for _, j := range jobs {
+		if j.MountName == mount && j.Active() {
+			return true
+		}
+	}
+	return false
+}
+
 // begin refuses a mount in use, then records the rotation (next key + job).
 func (r *rotationRunner) begin(ctx context.Context, m config.ExternalMount) (vault.Job, error) {
-	if r.migrating != nil && r.migrating(m.Name) {
-		return vault.Job{}, ErrRotationMigrating
-	}
-	if r.busy != nil {
-		busy, err := r.busy(ctx, m.Path)
-		if err != nil {
-			return vault.Job{}, err
-		}
-		if busy {
-			return vault.Job{}, ErrRotationMountBusy
-		}
+	if err := r.checkIdle(ctx, m); err != nil {
+		return vault.Job{}, err
 	}
 	return r.store.BeginRotation(ctx, m.Name)
+}
+
+// checkIdle refuses a mount with a running migration or an active torrent.
+func (r *rotationRunner) checkIdle(ctx context.Context, m config.ExternalMount) error {
+	if r.migrating != nil && r.migrating(m.Name) {
+		return ErrRotationMigrating
+	}
+	if r.busy == nil {
+		return nil
+	}
+	busy, err := r.busy(ctx, m.Path)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return ErrRotationMountBusy
+	}
+	return nil
 }
 
 // Pause stops a running rotation. The mount stays fenced.
@@ -179,6 +208,9 @@ func (r *rotationRunner) Job(ctx context.Context, id string) (vault.Job, error) 
 // is picked up once its lease expires — and a mount fenced here whose job
 // finished elsewhere is unfenced, so the next access loads the new key.
 func (r *rotationRunner) Sweep(ctx context.Context) error {
+	// A fence set after this read began may belong to a job the snapshot
+	// does not show yet: only older fences can be proven stale.
+	readAt := time.Now()
 	jobs, err := r.store.Jobs(ctx, vault.JobRotation)
 	if err != nil {
 		return err
@@ -197,8 +229,8 @@ func (r *rotationRunner) Sweep(ctx context.Context) error {
 			r.launch(j)
 		}
 	}
-	for _, mount := range r.resolver.Fenced() {
-		if !active[mount] && !r.isStarting(mount) {
+	for mount, at := range r.resolver.Fenced() {
+		if !active[mount] && at.Before(readAt) && !r.isStarting(mount) {
 			r.resolver.Unfence(mount)
 		}
 	}
@@ -307,6 +339,12 @@ func (r *rotationRunner) rotate(ctx context.Context, job vault.Job) error {
 		return fmt.Errorf("mount %q is no longer configured as encrypted", job.MountName)
 	}
 	if err := sleepCtx(ctx, r.settle); err != nil {
+		return err
+	}
+	// Re-check after the settle: a download another instance started before
+	// it swept the fence is visible in the shared database by now. The job
+	// fails (mount stays fenced) and an admin resumes it once the mount idles.
+	if err := r.checkIdle(ctx, m); err != nil {
 		return err
 	}
 	cur, next, err := r.store.RotationKeys(ctx, job.MountName)

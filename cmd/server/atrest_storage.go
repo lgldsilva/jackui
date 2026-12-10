@@ -35,29 +35,41 @@ type atrestStorageResolver struct {
 
 	mu     sync.Mutex
 	scoped map[string]*scopedNamespace // by mount name
-	fenced map[string]bool             // mounts being re-keyed (rotationRunner)
+	fenced map[string]time.Time        // mounts being re-keyed (rotationRunner) → when fenced
 }
 
 // ErrMountRotating refuses every at-rest access to a mount whose scope key is
 // being rotated: its tree holds a mix of both keys until the job completes.
 var ErrMountRotating = fmt.Errorf("%w; try again when the rotation completes", local.ErrMountRekeying)
 
-// Fence refuses the mount from now on, drops its cached namespace and retires
-// it: Retire waits for any index/name change in flight through it, and every
-// later one — from a holder that opened the namespace before the fence, such
-// as a long upload, a download sink or a migration — fails closed. It reports
-// whether the mount was already fenced.
-func (r *atrestStorageResolver) Fence(mount string) bool {
+// Block refuses every NEW access to the mount (namespace opens) but leaves a
+// namespace already handed out working: a refused rotation must not break the
+// migration or completion move that made it refuse. It reports whether the
+// mount was already fenced.
+func (r *atrestStorageResolver) Block(mount string) bool {
 	r.mu.Lock()
-	already := r.fenced[mount]
-	r.fenced[mount] = true
+	defer r.mu.Unlock()
+	_, already := r.fenced[mount]
+	if !already {
+		r.fenced[mount] = time.Now()
+	}
+	return already
+}
+
+// Fence blocks the mount and retires its cached namespace: Retire waits for
+// any index/name change in flight through it, and every later one — from a
+// holder that opened the namespace before the fence, such as a long upload, a
+// download sink or a migration — fails closed. Only a rotation that really
+// began (or one found in the database) fences.
+func (r *atrestStorageResolver) Fence(mount string) {
+	r.Block(mount)
+	r.mu.Lock()
 	cached := r.scoped[mount]
 	delete(r.scoped, mount)
 	r.mu.Unlock()
 	if cached != nil {
 		cached.ns.Retire()
 	}
-	return already
 }
 
 // RetireIfLoadedBefore retires and drops the mount's cached namespace when its
@@ -75,13 +87,13 @@ func (r *atrestStorageResolver) RetireIfLoadedBefore(mount string, t time.Time) 
 	cached.ns.Retire()
 }
 
-// Fenced lists the mounts fenced on this instance.
-func (r *atrestStorageResolver) Fenced() []string {
+// Fenced lists the mounts fenced on this instance, with when each was fenced.
+func (r *atrestStorageResolver) Fenced() map[string]time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]string, 0, len(r.fenced))
-	for m := range r.fenced {
-		out = append(out, m)
+	out := make(map[string]time.Time, len(r.fenced))
+	for m, at := range r.fenced {
+		out[m] = at
 	}
 	return out
 }
@@ -104,7 +116,7 @@ type scopedNamespace struct {
 }
 
 func newAtRestStorageResolver(lookup scopeLookup, mounts func() []config.ExternalMount) *atrestStorageResolver {
-	return &atrestStorageResolver{lookup: lookup, mounts: mounts, scoped: map[string]*scopedNamespace{}, fenced: map[string]bool{}}
+	return &atrestStorageResolver{lookup: lookup, mounts: mounts, scoped: map[string]*scopedNamespace{}, fenced: map[string]time.Time{}}
 }
 
 // EncryptedStorage implements downloads.EncryptionResolver: nil,nil means the
@@ -201,7 +213,7 @@ func (r *atrestStorageResolver) EncryptedSeedLayout(plain map[int]string) (strin
 func (r *atrestStorageResolver) namespace(m config.ExternalMount) (*scopedNamespace, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.fenced[m.Name] {
+	if _, fenced := r.fenced[m.Name]; fenced {
 		return nil, ErrMountRotating
 	}
 	if s, ok := r.scoped[m.Name]; ok {
