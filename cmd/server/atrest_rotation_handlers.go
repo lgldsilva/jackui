@@ -142,6 +142,7 @@ func respondRotationError(c *gin.Context, err error) {
 	case errors.Is(err, vault.ErrJobNotFound):
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, "job not found")
 	case errors.Is(err, vault.ErrJobActive), errors.Is(err, vault.ErrJobState),
+		errors.Is(err, vault.ErrOtherJobActive),
 		errors.Is(err, ErrRotationMountBusy), errors.Is(err, ErrRotationMigrating):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, err.Error())
 	case errors.Is(err, vault.ErrScopeMissing):

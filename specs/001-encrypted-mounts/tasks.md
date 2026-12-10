@@ -104,7 +104,7 @@ the plan, not optional.
 - [ ] T050 [P] Documentation updates in `docs/ARCHITECTURE.md`, `docs/design-decisions.md` and the README configuration table
 - [ ] T051 Coverage, mutation, property-based and fuzz targets for `internal/atrest` and `internal/vault`; keep the floor at 90%
 - [ ] T052 Run `scripts/ci-arm.sh all`, Sonar quality gate and OWASP dependency-check; attach results to the PR
-- [ ] T053 Route authorization coverage for the new endpoints in `e2e/authz_test.go` and `e2e/routes_*.go`
+- [x] T053 Route authorization coverage for the new endpoints in `e2e/authz_test.go` and `e2e/routes_*.go`. Done: every new route is in the anonymous 401 sweep (`/api/enc/status|migration|jobs/:id|audit`, `/api/local/shares*`); the plain-user 403 sweep covers the `/api/enc/*` GETs and every `/api/enc/*` mutation (`adminMutations`, also swept anonymously by `TestAdminMutationsRequireAuth`), and a plain user still reaches `shared-with-me` (shares are a user feature). `e2e/routes_enc_test.go` pins the admin contract (validation 400s, unknown job 404, idempotent pause, legacy count on the encrypted fixture, share 409 contract codes on non-shareable mounts) without starting a job. Run against a server in an isolated container (internal network, throwaway DB): all new specs pass; the only failure was `/api/transcode/capabilities` (no ffmpeg in that container — CI installs it). Also fixed: a rotation refused by a running migration now maps to 409 (`vault.ErrOtherJobActive`), not 500.
 
 ## Dependencies & Execution Order
 

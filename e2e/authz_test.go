@@ -90,6 +90,24 @@ var apiGroupProbePaths = []string{
 	"/api/mounts",
 	"/api/ai/benchmark",
 	"/api/metrics",
+	"/api/enc/status",
+	"/api/enc/migration",
+	"/api/enc/jobs/" + bogusID,
+	"/api/enc/audit",
+	"/api/local/shares?mount=e2e&path=x",
+	"/api/local/shares/shared-with-me",
+	"/api/local/shares/recipients?mount=e2e",
+}
+
+// adminMutations are admin-only write routes the authz tests send as a plain
+// user (and anonymously): each must be refused before any validation.
+var adminMutations = []struct{ method, path, body string }{
+	{"PUT", "/api/config", `{"port":8989}`},
+	{"POST", "/api/enc/migration", `{"mount":"e2e"}`},
+	{"POST", "/api/enc/migration/pause", `{"mount":"e2e"}`},
+	{"POST", "/api/enc/rotate", `{"mount":"e2e"}`},
+	{"POST", "/api/enc/jobs/" + bogusID + "/pause", ""},
+	{"POST", "/api/enc/jobs/" + bogusID + "/resume", ""},
 }
 
 // TestAPIGroupRequiresAuth: every /api route must reject anonymous requests.
@@ -157,6 +175,10 @@ func TestAdminRoutesRejectPlainUser(t *testing.T) {
 		"/api/downloads/users",
 		"/api/stream/cache",
 		"/api/transcode/active",
+		"/api/enc/status",
+		"/api/enc/migration",
+		"/api/enc/jobs/" + bogusID,
+		"/api/enc/audit",
 	}
 	for _, p := range adminPaths {
 		t.Run("plain GET "+p, func(t *testing.T) {
@@ -169,15 +191,43 @@ func TestAdminRoutesRejectPlainUser(t *testing.T) {
 			}
 		})
 	}
-	t.Run("plain PUT /api/config", func(t *testing.T) {
-		status, body, err := user.rawDo("PUT", "/api/config", user.token, `{"port":8989}`)
+	for _, m := range adminMutations {
+		t.Run("plain "+m.method+" "+m.path, func(t *testing.T) {
+			status, body, err := user.rawDo(m.method, m.path, user.token, m.body)
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			if status != http.StatusForbidden {
+				t.Fatalf("want 403 for plain user %s %s, got %d (body: %s)", m.method, m.path, status, snippet(body))
+			}
+		})
+	}
+	// Shares are a user feature: a plain user reaches its own list.
+	t.Run("plain GET /api/local/shares/shared-with-me", func(t *testing.T) {
+		status, body, err := user.rawDo("GET", "/api/local/shares/shared-with-me", user.token, "")
 		if err != nil {
 			t.Fatalf("%v", err)
 		}
-		if status != http.StatusForbidden {
-			t.Fatalf("want 403 for plain user PUT /api/config, got %d (body: %s)", status, snippet(body))
+		if status != http.StatusOK {
+			t.Fatalf("want 200 for a plain user's shared-with-me, got %d (body: %s)", status, snippet(body))
 		}
 	})
+}
+
+// TestAdminMutationsRequireAuth: the admin write routes reject anonymous
+// requests with 401 before reading the body.
+func TestAdminMutationsRequireAuth(t *testing.T) {
+	for _, m := range adminMutations {
+		t.Run("anon "+m.method+" "+m.path, func(t *testing.T) {
+			status, body, err := app.rawDo(m.method, m.path, "", m.body)
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			if status != http.StatusUnauthorized {
+				t.Fatalf("want 401, got %d (body: %s)", status, snippet(body))
+			}
+		})
+	}
 }
 
 // TestUnknownAPIRouteIs404JSON pins the /api NoRoute contract: unknown API

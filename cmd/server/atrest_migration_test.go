@@ -340,3 +340,20 @@ type migrationLookup struct{ key []byte }
 func (m *migrationLookup) Scope(_ context.Context, name string) (vault.Scope, []byte, error) {
 	return vault.Scope{ID: "id-" + name, MountName: name}, m.key, nil
 }
+
+// A rotation refused because a migration owns the mount answers 409, not 500.
+func TestRotationErrorMapsAMigrationConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for err, want := range map[error]int{
+		vault.ErrOtherJobActive: http.StatusConflict,
+		vault.ErrJobNotFound:    http.StatusNotFound,
+		vault.ErrScopeMissing:   http.StatusNotFound,
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		respondRotationError(c, err)
+		if rec.Code != want {
+			t.Fatalf("%v → %d, want %d", err, rec.Code, want)
+		}
+	}
+}

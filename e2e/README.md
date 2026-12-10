@@ -15,8 +15,9 @@ E2E suite for the sweep's route inventory, three layers:
 | `routes_core_test.go` | search/config/AI/history/library/subtitles/TMDB/auth |
 | `routes_stream_test.go` | streamer + HLS + sidecars + preview viewer |
 | `routes_downloads_local_test.go` | downloads queue, local library, watchlists, playlists |
+| `routes_enc_test.go` | at-rest admin surface (`/api/enc/*`: status, migration, rotation jobs, audit) and `/api/local/shares*` |
 | `gated_off_test.go` | feature-gated routes (pprof/transmission-rpc/oauth) are NOT registered |
-| `authz_test.go` | 401 for anonymous on every `/api` route, 403 for plain users on admin routes |
+| `authz_test.go` | 401 for anonymous on every `/api` route, 403 for plain users on admin routes (GET and the `/api/enc/*` mutations) |
 | `flows_test.go` | user journeys: register→delete, playlist lifecycle, login/refresh/logout, favorites folders |
 | `encrypted_matrix_test.go` | local-library regression matrix on a plaintext AND an encrypted fixture mount (see below) |
 
