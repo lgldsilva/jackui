@@ -13,11 +13,17 @@ lands, under protected names, so the mount never holds plaintext, not even
 mid-download. A torrent that a stream already holds on the plaintext cache
 finishes there and is sealed into the mount on completion (cache-then-move);
 both paths end in the same containers. A restart resumes from the containers
-without re-downloading verified pieces. Uploads, moves, deletes and the local
-cache refuse encrypted mounts (T031); sharing, dedup and the UI remain tracked
-in `specs/001-encrypted-mounts/tasks.md`.
+without re-downloading verified pieces. Uploads, renames, deletes, moves and
+promotes work on encrypted mounts: the destination's setting decides the
+transform (seal, decrypt, or a namespace rename inside one mount), every copied
+file is verified by SHA-256 before its source is removed, and nothing crosses
+an encryption boundary by a raw rename. Duplicate detection compares decrypted
+content; a download is never linked across encryption settings. The admin UI
+toggles encryption per mount (Settings → mounts). The local cache still skips
+encrypted mounts; sharing remains tracked in
+`specs/001-encrypted-mounts/tasks.md`.
 
-## Turning it on (when wired)
+## Turning it on
 
 1. Generate a master key and store it **outside** the server and outside every
    backup of the encrypted volume:
@@ -39,6 +45,10 @@ in `specs/001-encrypted-mounts/tasks.md`.
    ```
 
    or, container-only: `JACKUI_ENCRYPTED_MOUNTS=Media`.
+   The admin UI has the same switch per mount (Settings → mounts). It is
+   disabled on a node without a usable master key (`PUT /api/mounts` answers
+   `encrypt_requires_master_key`), and once saved it cannot be turned off
+   (`encrypt_disable_blocked`) until the files are migrated back.
 4. Files already on the mount stay plaintext and readable until the migration
    job runs; only new writes are encrypted.
 
@@ -60,6 +70,15 @@ lives in the process: a restart leaves the sources in place and the next Start
 finishes them (per-file staging is crash-safe). Back up the master key **and**
 the mount before migrating; the plaintext source is removed only after the
 decrypted container matches it byte for byte.
+
+## Crash safety
+
+Every write is staged and only published (renamed and indexed) after it was
+verified, so a crash leaves at most an unpublished staging file. The server
+removes those at boot, before any writer starts. A container that no longer
+matches its download (wrong key, damaged header, different size) is replaced
+when the download is still incomplete; a completed file is never replaced.
+Removing an unfinished download also removes the containers it had written.
 
 ## Recovering without the server
 
