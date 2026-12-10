@@ -136,6 +136,8 @@ func (c *Client) OpenTorrent(_ context.Context, info *metainfo.Info, hash metain
 		paths:      make([]string, 0, len(files)),
 		sizes:      make([]int64, 0, len(files)),
 		handles:    make(map[int]*fileHandle, len(files)),
+		ckey:       completionKey(hash, c.spec.ScopeKey),
+		present:    map[int]bool{},
 		base:       c.root(),
 	}
 	for i := range files {

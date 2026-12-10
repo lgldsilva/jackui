@@ -118,6 +118,27 @@ func UnitsSealed(ra io.ReaderAt, h Header) (bool, error) {
 	return true, nil
 }
 
+// UnitsWritten is UnitsSealed reading only each unit's nonce: 12 bytes per
+// 16 KiB unit instead of the whole ciphertext, for checks that run on every
+// completion of a multi-gigabyte file. A sealed unit's nonce is random, so an
+// all-zero nonce is a hole; the tags are still checked by every read.
+func UnitsWritten(ra io.ReaderAt, h Header) (bool, error) {
+	units := UnitCount(h.PlaintextSize, h.UnitSize)
+	nonce := make([]byte, NonceSize)
+	for idx := int64(0); idx < units; idx++ {
+		if _, err := ra.ReadAt(nonce, UnitOffset(idx, h.UnitSize)); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return false, nil
+			}
+			return false, err
+		}
+		if allZero(nonce) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // unitSealed reports whether unit idx has ciphertext on disk (a sparse zero
 // region means never written). It does not validate the tag; the reader does.
 func (wr *Writer) unitSealed(idx int64) (bool, error) {

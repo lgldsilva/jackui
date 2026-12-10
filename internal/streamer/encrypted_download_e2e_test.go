@@ -242,14 +242,19 @@ func e2eReadBack(t *testing.T, tor *torrent.Torrent, bodies map[string][]byte) {
 // no entry name carries a plaintext segment and no file carries plaintext.
 func assertVolumeOpaque(t *testing.T, mount string, bodies map[string][]byte) {
 	t.Helper()
-	forbidden := []string{"alice", "Movies", "Secret", "Canary", "Season", "Episode", "Subtitle", "mkv", "srt", "nfo", "2026"}
+	// Whole plaintext segments, case-sensitive: protected names are random
+	// base64url digests, so short or case-folded probes would match by chance.
+	forbidden := []string{"alice", "Movies", e2eTorrentName, "Season 01", "empty.nfo"}
+	for rel := range bodies {
+		forbidden = append(forbidden, filepath.Base(rel))
+	}
 	var files int
 	err := filepath.WalkDir(mount, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		for _, word := range forbidden {
-			if strings.Contains(strings.ToLower(d.Name()), strings.ToLower(word)) {
+			if strings.Contains(d.Name(), word) {
 				t.Errorf("readable name on the volume: %s", p)
 			}
 		}

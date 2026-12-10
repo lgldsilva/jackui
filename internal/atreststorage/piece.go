@@ -1,6 +1,7 @@
 package atreststorage
 
 import (
+	"crypto/sha256"
 	"errors"
 	"io"
 	"sync"
@@ -21,9 +22,18 @@ type torrent struct {
 	index      segments.Index
 	key        []byte
 	completion storage.PieceCompletion
+	// ckey is the info hash under which this adapter's verdicts are stored:
+	// derived from the scope key, so the shared store never mixes them with a
+	// plaintext storage's verdicts for the same torrent (or another scope's).
+	ckey metainfo.Hash
 
 	mu      sync.Mutex
 	handles map[int]*fileHandle
+
+	// present caches pieces whose containers were seen holding them, so the
+	// on-disk probe runs once per piece per open, not on every Completion.
+	presentMu sync.Mutex
+	present   map[int]bool
 }
 
 // handle returns (opening on first use) the container for file index i.
@@ -99,23 +109,55 @@ func (t *torrent) closeWriters() error {
 	return errors.Join(errs...)
 }
 
-// setComplete records a piece's state in the shared completion store.
+// setComplete records a piece's state in the shared completion store, under
+// this scope's namespace.
 func (t *torrent) setComplete(index int, complete bool) error {
-	return t.completion.Set(metainfo.PieceKey{InfoHash: t.hash, Index: index}, g.Some(complete))
+	t.presentMu.Lock()
+	if complete {
+		t.present[index] = true
+	} else {
+		delete(t.present, index)
+	}
+	t.presentMu.Unlock()
+	return t.completion.Set(metainfo.PieceKey{InfoHash: t.ckey, Index: index}, g.Some(complete))
 }
 
-// present reports whether every file segment of [abs, abs+length) has its
-// container on disk with sealed units at both ends of the segment. It is a
-// presence check, not an integrity check: the piece hash (VerifyData) is.
-func (t *torrent) present(abs, length int64) bool {
+// completionKey derives the store key for a torrent within a scope. The scope
+// key goes in so two encrypted mounts holding the same torrent never trust
+// each other's verdicts; SHA-256 keeps it one-way.
+func completionKey(hash metainfo.Hash, scopeKey []byte) metainfo.Hash {
+	h := sha256.New()
+	h.Write([]byte("jackui-atrest-completion-v1\x00"))
+	h.Write(scopeKey)
+	h.Write(hash[:])
+	var out metainfo.Hash
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// piecePresent reports whether every file segment of [abs, abs+length) has
+// its container on disk with sealed units at both ends of the segment. It is
+// a presence check, not an integrity check (the piece hash is). It runs
+// without the handles' locks, on fresh descriptors: anacrolix asks for
+// completion under its client lock, which must not wait on a writer's fsync.
+func (t *torrent) piecePresent(index int, abs, length int64) bool {
+	t.presentMu.Lock()
+	cached := t.present[index]
+	t.presentMu.Unlock()
+	if cached {
+		return true
+	}
 	for i, e := range t.index.LocateIter(segments.Extent{Start: abs, Length: length}) {
 		if e.Length == 0 {
 			continue
 		}
-		if !t.handle(i).unitsPresent(e.Start, e.Length) {
+		if !probeSegment(t.base, t.paths[i], t.sizes[i], t.key, e.Start, e.Length) {
 			return false
 		}
 	}
+	t.presentMu.Lock()
+	t.present[index] = true
+	t.presentMu.Unlock()
 	return true
 }
 
@@ -173,16 +215,15 @@ func (pc *piece) MarkComplete() error {
 // MarkNotComplete implements storage.PieceImpl.
 func (pc *piece) MarkNotComplete() error { return pc.t.setComplete(pc.index, false) }
 
-// Completion implements storage.PieceImpl. A "complete" verdict from the
-// shared store is only trusted when the containers still hold the piece: the
-// store is keyed by info hash alone, so a verdict recorded by another storage
-// (a plaintext download of the same torrent, or a container deleted from the
-// mount) would otherwise mark pieces complete that were never written here.
-// anacrolix's file storage applies the same idea with a size check.
+// Completion implements storage.PieceImpl. Verdicts live under a per-scope
+// key (completionKey), so another storage's verdict for the same torrent is
+// never read here. A "complete" verdict is still only trusted while the
+// containers hold the piece: one deleted or replaced on the mount reads
+// incomplete. anacrolix's file storage applies the same idea with a size check.
 func (pc *piece) Completion() storage.Completion {
-	c, err := pc.t.completion.Get(metainfo.PieceKey{InfoHash: pc.t.hash, Index: pc.index})
+	c, err := pc.t.completion.Get(metainfo.PieceKey{InfoHash: pc.t.ckey, Index: pc.index})
 	c.Err = errors.Join(c.Err, err)
-	if c.Ok && c.Complete && c.Err == nil && !pc.t.present(pc.off, pc.length) {
+	if c.Ok && c.Complete && c.Err == nil && !pc.t.piecePresent(pc.index, pc.off, pc.length) {
 		c.Complete = false
 	}
 	return c

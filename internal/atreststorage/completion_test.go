@@ -13,34 +13,70 @@ import (
 	"github.com/lgldsilva/jackui/internal/atrest"
 )
 
-// The completion store is shared and keyed by info hash only. A verdict that
-// another storage recorded (a plaintext download of the same torrent) must not
-// make the adapter report pieces it never wrote as complete.
-func TestCompletionIgnoresAStaleVerdictWithoutContainers(t *testing.T) {
+// The completion store is shared and keyed by info hash. A verdict that a
+// plaintext storage recorded for the same torrent must never be read by the
+// adapter — not even when a partial earlier run left sealed units at both ends
+// of a piece (the end-unit sample alone would accept it) — and the adapter's
+// own verdicts must never reach the plaintext key.
+func TestCompletionIsNamespacedAwayFromPlaintextVerdicts(t *testing.T) {
 	dir := t.TempDir()
-	info, _ := testInfo(t)
+	info := &metainfo.Info{Name: "Big", PieceLength: 64 << 10, Length: 64 << 10, Pieces: make([]byte, 20)}
+	plain := bytes.Repeat([]byte{0xab}, 64<<10)
 	completion := storage.NewMapPieceCompletion()
 	hash := metainfo.Hash{0x31}
-	for i := 0; i < info.NumPieces(); i++ {
-		if err := completion.Set(metainfo.PieceKey{InfoHash: hash, Index: i}, g.Some(true)); err != nil {
-			t.Fatal(err)
-		}
+	raw := metainfo.PieceKey{InfoHash: hash, Index: 0}
+	if err := completion.Set(raw, g.Some(true)); err != nil { // plaintext verdict
+		t.Fatal(err)
 	}
-	cl, err := NewClient(Spec{BaseDir: dir, ScopeKey: bytes.Repeat([]byte{3}, atrest.KeySize), Completion: completion})
+	key := bytes.Repeat([]byte{3}, atrest.KeySize)
+	cl, err := NewClient(Spec{BaseDir: dir, ScopeKey: key, Completion: completion})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tw := openEngine(t, cl, info, hash)
-	defer tw.Close()
-	for i := 0; i < info.NumPieces(); i++ {
-		if c := tw.Piece(info.Piece(i)).Completion(); c.Complete {
-			t.Fatalf("piece %d reported complete with no container on disk", i)
+	pi := tw.Piece(info.Piece(0))
+	if c := pi.Completion(); c.Complete {
+		t.Fatal("a plaintext verdict was read by the adapter (no container)")
+	}
+	// First and last unit written (sealed on close), the middle never.
+	for _, off := range []int64{0, 48 << 10} {
+		if _, err := pi.WriteAt(plain[off:off+atrest.UnitSize], off); err != nil {
+			t.Fatal(err)
 		}
+	}
+	_ = tw.Close()
+	tw = openEngine(t, cl, info, hash)
+	if c := tw.Piece(info.Piece(0)).Completion(); c.Complete {
+		t.Fatal("a plaintext verdict made a piece with holes complete")
+	}
+	_ = tw.Close()
+
+	// The adapter's own verdict goes under its scope key only.
+	if err := completion.Set(raw, g.Some(false)); err != nil {
+		t.Fatal(err)
+	}
+	tw = openEngine(t, cl, info, hash)
+	defer tw.Close()
+	if _, err := tw.Piece(info.Piece(0)).WriteAt(plain, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Piece(info.Piece(0)).MarkComplete(); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := completion.Get(raw); c.Complete {
+		t.Fatal("the adapter's verdict leaked to the plaintext key")
+	}
+	if c, _ := completion.Get(metainfo.PieceKey{InfoHash: completionKey(hash, key), Index: 0}); !c.Complete {
+		t.Fatal("the adapter's verdict is missing from its scope key")
+	}
+	other := completionKey(hash, bytes.Repeat([]byte{4}, atrest.KeySize))
+	if other == completionKey(hash, key) || other == hash {
+		t.Fatal("completion keys must differ per scope and from the info hash")
 	}
 }
 
 // A container that exists but whose units for the piece were never sealed
-// (a partial earlier run, then a stale verdict) is not complete either.
+// (a container replaced on the mount under a stored verdict) is not complete.
 func TestCompletionIgnoresAStaleVerdictOverUnsealedUnits(t *testing.T) {
 	dir := t.TempDir()
 	info, plain := testInfo(t)
@@ -52,7 +88,8 @@ func TestCompletionIgnoresAStaleVerdictOverUnsealedUnits(t *testing.T) {
 	}
 	tw := openEngine(t, cl, info, hash)
 	writePiece(t, tw, info, plain, 0) // a.bin exists, units of piece 1 never sealed
-	if err := completion.Set(metainfo.PieceKey{InfoHash: hash, Index: 1}, g.Some(true)); err != nil {
+	key := bytes.Repeat([]byte{3}, atrest.KeySize)
+	if err := completion.Set(metainfo.PieceKey{InfoHash: completionKey(hash, key), Index: 1}, g.Some(true)); err != nil {
 		t.Fatal(err)
 	}
 	if c := tw.Piece(info.Piece(1)).Completion(); c.Complete {
@@ -72,7 +109,8 @@ func TestCompletionIgnoresAStaleVerdictOverUnsealedUnits(t *testing.T) {
 
 // A container deleted from the mount (or replaced by a damaged one) after the
 // piece was marked complete turns the verdict back to incomplete, so the
-// engine re-downloads instead of serving a hole.
+// engine never serves a hole. A deleted one is re-downloaded; a damaged one
+// fails the writer (OpenWriter refuses it) instead of being overwritten.
 func TestCompletionDropsWhenTheContainerDisappears(t *testing.T) {
 	dir := t.TempDir()
 	info, plain := testInfo(t)

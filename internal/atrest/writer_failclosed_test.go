@@ -159,10 +159,30 @@ func TestReadAtFailsClosedOnDamagedSealedUnit(t *testing.T) {
 }
 
 func TestUnitsSealed(t *testing.T) {
+	for name, check := range map[string]func(io.ReaderAt, Header) (bool, error){
+		"UnitsSealed": UnitsSealed, "UnitsWritten": UnitsWritten,
+	} {
+		t.Run(name, func(t *testing.T) { testUnitsCheck(t, check) })
+	}
+	// A read error other than EOF is reported, not read as a hole.
+	h, err := NewHeader(UnitSize, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UnitsWritten(errReaderAt{}, h); err == nil {
+		t.Fatal("UnitsWritten swallowed a read error")
+	}
+}
+
+type errReaderAt struct{}
+
+func (errReaderAt) ReadAt([]byte, int64) (int, error) { return 0, errors.New("io") }
+
+func testUnitsCheck(t *testing.T, check func(io.ReaderAt, Header) (bool, error)) {
 	size := int64(2*UnitSize + 10)
 	f, w := newContainer(t, size, testKey(t, 1), testKey(t, 2))
 	h := w.Header()
-	if ok, err := UnitsSealed(f, h); err != nil || ok {
+	if ok, err := check(f, h); err != nil || ok {
 		t.Fatalf("fresh container = %v, %v", ok, err)
 	}
 	plain := pattern(size)
@@ -176,7 +196,7 @@ func TestUnitsSealed(t *testing.T) {
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := UnitsSealed(f, h); err != nil || ok {
+	if ok, err := check(f, h); err != nil || ok {
 		t.Fatalf("container with a hole = %v, %v", ok, err)
 	}
 	if _, err := w.WriteAt(plain[UnitSize:2*UnitSize], UnitSize); err != nil {
@@ -185,14 +205,14 @@ func TestUnitsSealed(t *testing.T) {
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := UnitsSealed(f, h); err != nil || !ok {
+	if ok, err := check(f, h); err != nil || !ok {
 		t.Fatalf("complete container = %v, %v", ok, err)
 	}
 	// A container cut short is not sealed, whatever its header says.
 	if err := f.Truncate(HeaderSize + 20); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := UnitsSealed(f, h); err != nil || ok {
+	if ok, err := check(f, h); err != nil || ok {
 		t.Fatalf("truncated container = %v, %v", ok, err)
 	}
 }

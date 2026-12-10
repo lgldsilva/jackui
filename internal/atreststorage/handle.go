@@ -147,48 +147,6 @@ func (h *fileHandle) openReaderLocked() (*atrest.Reader, error) {
 	return h.r, nil
 }
 
-// unitsPresent reports whether the container exists, matches this file and
-// holds sealed ciphertext for the first and last unit of [off, off+length).
-// Sampling the two ends keeps the check at two small reads per segment, which
-// is what lets anacrolix ask for completion freely; a never-written unit is a
-// sparse hole and reads as zeros, which a random nonce cannot be.
-func (h *fileHandle) unitsPresent(off, length int64) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var (
-		ra  io.ReaderAt
-		hdr atrest.Header
-	)
-	if h.w != nil {
-		ra, hdr = h.wf, h.w.Header()
-	} else {
-		r, err := h.openReaderLocked()
-		if err != nil || r == nil {
-			return false
-		}
-		ra, hdr = h.rf, r.Header()
-	}
-	if length <= 0 {
-		return true
-	}
-	first, last := off/hdr.UnitSize, (off+length-1)/hdr.UnitSize
-	return unitHasCiphertext(ra, first, hdr.UnitSize) && unitHasCiphertext(ra, last, hdr.UnitSize)
-}
-
-// unitHasCiphertext reads unit idx's nonce: all zeros means never sealed.
-func unitHasCiphertext(ra io.ReaderAt, idx, unitSize int64) bool {
-	nonce := make([]byte, atrest.NonceSize)
-	if _, err := ra.ReadAt(nonce, atrest.UnitOffset(idx, unitSize)); err != nil {
-		return false
-	}
-	for _, b := range nonce {
-		if b != 0 {
-			return true
-		}
-	}
-	return false
-}
-
 // sealRange seals the units fully covered by a file byte range and refuses to
 // report success when one of them is missing. It is called before a piece is
 // marked complete.

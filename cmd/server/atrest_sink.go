@@ -57,8 +57,8 @@ func (s *mountSink) Sealed(dst string) bool {
 }
 
 // isSealedContainer reports whether path is a complete container of this
-// scope: a valid header whose file key the scope key unwraps, and ciphertext in
-// every unit. The direct-to-destination adapter writes containers piece by
+// scope: a valid header whose file key the scope key unwraps, and a sealed
+// nonce in every unit (UnitsWritten: 12 bytes read per 16 KiB unit). The direct-to-destination adapter writes containers piece by
 // piece, so "has a header" alone would accept one with holes that decrypt as
 // zeros; a legacy plaintext file at the same logical name is not "sealed".
 func isSealedContainer(path string, scopeKey []byte) bool {
@@ -78,7 +78,7 @@ func isSealedContainer(path string, scopeKey []byte) bool {
 	if _, err := atrest.UnwrapFileKey(head, scopeKey); err != nil {
 		return false
 	}
-	sealed, err := atrest.UnitsSealed(f, hdr)
+	sealed, err := atrest.UnitsWritten(f, hdr)
 	return err == nil && sealed
 }
 
