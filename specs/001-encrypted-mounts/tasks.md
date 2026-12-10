@@ -9,7 +9,7 @@ the plan, not optional.
 
 **Organization**: Tasks are grouped by user story; the foundation blocks all stories.
 
-**Increment 1 (landed on `feature/encrypted-mounts`)**: T001–T003, T005–T010, T012, T014 (wrapper-level engine contract; real `torrent.Client` test still pending) and T016. Still open in the foundation: T015 (streamer storage selection; the adapter must receive name-layer-resolved opaque paths, never plaintext names — FR-005/FR-010). T022's scope guard now lives in `vault.Store.BootCheck`, wired by `cmd/server/init_vault.go`.
+**Increment 1 (landed on `feature/encrypted-mounts`)**: T001–T003, T005–T010, T012, T014 (real `torrent.Client` coverage now in `internal/streamer/encrypted_download_e2e_test.go`), T015 and T016. T022's scope guard now lives in `vault.Store.BootCheck`, wired by `cmd/server/init_vault.go`.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -36,17 +36,17 @@ the plan, not optional.
 - [x] T012 Implement access evaluation in `internal/vault/access.go` (allowed list, user-subpath ownership, share identity match, admin path) with table tests covering every decision branch
 - [x] T013 Wire encrypted open into `internal/local` (`Browser.OpenFileFor`, `Browser.DiskPathForWrite`, `MountCrypto`) with the name namespace in `internal/atrestfs` and barriers declared for its Resolve/Ensure methods; consumer conversion remains in US2
 - [x] T014 Implement the anacrolix adapter in `internal/atreststorage/client.go` (`storage.ClientImpl` over plaintext files that do not exist, `PieceImpl` that seals on write and fsyncs before `MarkComplete`, readback for verification) with a real-torrent integration test
-- [ ] T015 Select storage per torrent in `internal/streamer/seedstorage.go` / `streamer_add.go` (encrypted scope → adapter; plaintext → existing paths) with tests for both branches
+- [x] T015 Select storage per torrent in `internal/streamer/seedstorage.go` / `streamer_add.go` (encrypted scope → adapter; plaintext → existing paths) with tests for both branches. Done: `downloadStorage` picks the adapter for an encrypted spec and `relocatedStorage` the read-only encrypted seed storage; the adapter receives namespace-resolved paths contained by `Spec.LayoutRoot` (the mount root), never plaintext names. Covered by `downloadstorage_test.go`, `seedstorage_encrypted_test.go` and the real-swarm e2e below.
 - [x] T016 Promote spike instrumentation from research.md into a benchmark in `internal/atreststorage/bench_test.go` (write-size histogram, seal/open cost)
 
 **Checkpoint**: foundation compiles, tests pass, no plaintext path to an encrypted mount exists.
 
 ## Phase 3: US1 — Admin turns on encryption (P1, MVP)
 
-- [ ] T017 [US1] Write the failing e2e first: `e2e/encrypted_mounts_test.go` (enable → download → volume inspection finds 0 readable names and 0 plaintext bytes)
-- [ ] T018 [US1] Route download-to-destination through the adapter (adapter + spec ready; wiring fails closed until the completion finalizer lands in T019)
+- [x] T017 [US1] Write the failing e2e first: enable → download → volume inspection finds 0 readable names and 0 plaintext bytes. Done in-process as `internal/streamer/encrypted_download_e2e_test.go` (real seeder + leecher over loopback, multi-file torrent with canary bytes, empty file, restart without peers, removed container re-downloaded) plus `cmd/server/atrest_direct_test.go` (resolver → adapter → finalize sink → seed layout). The `e2e/` suite only reaches a live stack over HTTP and cannot inspect its volume. It failed first: the adapter refused every namespace-mapped path (containment was checked against the plaintext BaseDir).
+- [x] T018 [US1] Route download-to-destination through the adapter. Done: `Worker.ensureActive` passes the resolver's adapter spec (`EncryptedDownloadStorage{ScopeKey, Layout, Root}`); an encrypted destination without a spec fails closed (`errEncryptedStorageMissing`). `tryFinalizeBulk` finalizes in place through the sink (`sealedFinalTarget`), which now requires a header of this scope and every unit sealed (`isSealedContainer`).
 - [x] T019 [US1] Implement the cache-then-move transform in `internal/downloads/move.go` (plaintext cache → encrypted destination, scratch + verify + rename). Done: an encrypted destination downloads into the cache and every completion path (single file, whole torrent, aggregate group) seals through `downloads.EncryptedSink` → `encmigrate.SealFile` (stage, SHA-256 verify, commit, drop the cache copy; idempotent on retry). Download-to-bulk finalize and the AI rename are skipped for encrypted destinations (the rename would create plaintext directory names). Open: leftover `.migrating-*` scratch from a crash mid-seal is reclaimed only by the migration runner (boot reconciliation is T033).
-- [ ] T020 [US1] Handle integrity check and piece completion for adapter-backed torrents in `internal/streamer/streamer_verify.go` and `streamer_gc.go`
+- [x] T020 [US1] Handle integrity check and piece completion for adapter-backed torrents. Done in the adapter (`internal/atreststorage/piece.go`): a "complete" verdict from the shared, info-hash-keyed completion store is trusted only when the containers hold sealed units at both ends of every file segment (a verdict from a plaintext download of the same torrent, or a deleted container, reads incomplete). Verify/recheck already hash through the decrypted view, and the GC only stamps/evicts entries under DataDir, so `streamer_verify.go`/`streamer_gc.go` needed no change.
 - [ ] T021 [US1] Add the mount toggle to the admin UI in `web/src/components/ExternalMountsCard.tsx` with tests, and surface `encrypt_requires_master_key`
 - [x] T022 [US1] Add fail-closed boot behavior and operator-facing error in `cmd/server/main.go` / `cmd/server/wiring.go` with a boot test. Done in `cmd/server/init_vault.go` (`bootVault`, error-returning and tested against Postgres): no key + stored scope, malformed key (never echoed), orphan scope, and — new — a master key that does not open a stored scope key (`vault.Store.BootCheck` → `ErrMasterKey` naming the mount).
 
@@ -57,7 +57,7 @@ the plan, not optional.
 - [x] T023 [P] [US2] Direct play through the decrypted view in `internal/handlers/local/local.go` (size mapping for `Content-Length`/Range)
 - [x] T024 [P] [US2] HLS source through the decrypted view in `internal/handlers/local/local_hls.go`, segments stay on the stream dir
 - [x] T025 [P] [US2] Thumbnails via loopback Range source (HEIC still needs a real path and answers 204) in `internal/handlers/local/local_thumb.go`
-- [ ] T026 [P] [US2] Subtitles: embedded extraction now runs through the decrypted loopback source; sidecar listing/read and the auto-fetcher hashing still open
+- [x] T026 [P] [US2] Subtitles. Done: embedded extraction, `LocalProbe`, `LocalSidecars`, `LocalSidecarRead`, the auto search and the auto-fetch status resolve through the crypto layer (`internal/handlers/local/local_subtitles_crypt.go`); the OpenSubtitles hash is computed over the decrypted view (`AutoFetcher.StartLocalFrom`).
 - [x] T027 [P] [US2] Text/NFO read and edit in `internal/handlers/local/local_text.go` (encrypted writes go through Browser.WriteFileFor; optimistic concurrency for plaintext kept)
 - [x] T028 [P] [US2] Archive preview in `internal/handlers/preview.go` and `internal/preview/*`
 - [ ] T029 [P] [US2] Dedup and content identity in `internal/handlers/local/local_dedup.go` and `internal/contentid/contentid.go` (decrypt before hashing; no hard links across settings)

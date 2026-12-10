@@ -5,13 +5,17 @@ unreadable — content **and** file/directory names — to anyone who inspects t
 volume outside JackUI (another machine, a backup, a cloud provider, a shared
 NAS). Inside JackUI the mount behaves like any other.
 
-Status: **read paths, migration, encrypted seeding and offline recovery are
-implemented; writing NEW downloads straight into an encrypted mount is gated
-until the completion finalizer resolves protected paths (T019)** — until then a
-download destined for an encrypted mount fails with an explicit error instead
-of being half-moved. Uploads, moves, deletes and the local cache refuse
-encrypted mounts (T031); sharing, dedup and the UI remain tracked in
-`specs/001-encrypted-mounts/tasks.md`.
+Status: **read paths (play, HLS, thumbnails, probe, subtitles), migration,
+encrypted seeding, offline recovery and downloads into an encrypted mount are
+implemented.** A download whose destination is an encrypted mount is written
+straight through the at-rest storage adapter: every piece is sealed as it
+lands, under protected names, so the mount never holds plaintext, not even
+mid-download. A torrent that a stream already holds on the plaintext cache
+finishes there and is sealed into the mount on completion (cache-then-move);
+both paths end in the same containers. A restart resumes from the containers
+without re-downloading verified pieces. Uploads, moves, deletes and the local
+cache refuse encrypted mounts (T031); sharing, dedup and the UI remain tracked
+in `specs/001-encrypted-mounts/tasks.md`.
 
 ## Turning it on (when wired)
 
