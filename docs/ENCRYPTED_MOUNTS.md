@@ -131,6 +131,26 @@ never in the repository.
   are unaffected: they can target an encrypted mount and are sealed as they
   land.
 
+## Sharing and key rotation
+
+- **Shares** (encrypted mounts with per-user folders only) bind to the item's
+  identity — a directory marker id or a container file id — not to its path,
+  so they follow renames. Granting wraps the mount's scope key for the
+  recipient; revoking drops that wrap once no other active share in the mount
+  needs it. No media is rewritten either way.
+- **Rotation** (`POST /api/enc/rotate`) moves a mount to a new scope key. It
+  refuses a mount in use (active torrent, running migration). The mount is
+  then fenced on every instance (each one re-reads the jobs every 10 s; the
+  runner waits more than two sweeps before touching the tree and re-checks
+  that the mount is idle), and any namespace opened before the fence is
+  retired so a long upload or move cannot commit under the old key. The walk
+  is resumable from any point (pause, crash, failure), header rewrites are
+  journaled, and a job whose runner died is picked up by another instance
+  once its lease expires.
+- Every grant, revoke, rotation step and admin `?user=` access to an encrypted
+  mount is recorded in `atrest_audit` and mirrored to the structured log
+  (`msg=audit`).
+
 ## Threat model
 
 Protects against offline access to the volume. It does **not** protect against a

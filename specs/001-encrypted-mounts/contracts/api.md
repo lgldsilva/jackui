@@ -44,31 +44,52 @@ Env equivalent: `JACKUI_ENCRYPTED_MOUNTS=Media,Archive` (CSV of mount names), pl
 { "mount": "Media", "path": "Movies/Heat (1995)", "recipientUserId": 7, "canWrite": true }
 ```
 
-201 → `{ "id": "…", "itemKind": "dir", "itemId": "base64", "recipientUserId": 7, "canWrite": true }`
+`canWrite` defaults to `false` (read-only) when omitted.
 
-| Error | When |
-|---|---|
-| `share_target_not_encrypted` | the mount is not encrypted; plaintext sharing keeps using existing mount rules |
-| `share_target_missing` | path does not resolve inside the mount |
-| `share_recipient_not_allowed` | recipient is not allowed on the mount |
-| `share_owner_only` | caller is neither owner nor admin |
+201 → `{ "id": "…", "mount": "Media", "path": "Movies/Heat (1995)", "itemKind": "dir", "itemId": "base64", "ownerUsername": "…", "recipientUserId": 7, "recipientUsername": "…", "canWrite": true, "createdAt": "…" }`
+
+| Error | Status | When |
+|---|---|---|
+| `share_target_not_encrypted` | 409 | the mount is not encrypted, or the item is a legacy (unmigrated) entry |
+| `share_target_not_per_user` | 409 | the mount has no per-user folders (`userSubpath`); shares only apply there |
+| `share_target_missing` | 404 | path does not resolve inside the mount |
+| `share_recipient_not_allowed` | 403 | recipient unknown, the owner, or not allowed on the mount |
+| `share_owner_only` | 403 | caller is neither owner nor admin, or the route is owner-only inside a share |
+| `share_read_only` | 403 | a write through a read-only share |
 
 `GET /api/local/shares?mount=&path=` → shares granted on an item (owner view).
 `GET /api/local/shares/shared-with-me` → items shared to the caller (mount, plaintext path, rights,
-owner display name). Paths that no longer resolve are reported as `stale: true` and disappear from
-browsing.
+owner display name). Paths that no longer resolve to the shared identity are reported as
+`stale: true`; mounts the caller lost access to are omitted.
+`GET /api/local/shares/recipients?mount=` → active users allowed on the mount, minus the caller.
 `DELETE /api/local/shares/{id}` (owner or admin) → 204, effective on the next request.
+
+Store and key-store failures answer a generic 500 (`share operation failed`), never the
+underlying error; a mount being re-keyed answers 503.
 
 Evaluation rule: for mounts with `userSubpath`, every non-owned path needs an active share whose
 `itemId` matches the file identity or directory identity of the requested item or one of its
-ancestors. Recipients may read and edit inside the grant; delete and re-share remain owner-only.
+ancestors. A recipient browses with `?user=<owner>`; outside a grant the answer is 404 (never
+403, so existence is not leaked). Reads are allowed only on routes that take their target from
+`?mount=&path=` (list, file, thumb, play, HLS, probe, sidecars, previews…); `mkdir`, `rename`,
+`text` and `upload` need a write share covering every body path (a new name is decided on its
+parent, so the shared root itself cannot be renamed); every other route — delete, move, promote,
+lock, cache, batch operations, re-share — is owner-only (`share_owner_only`).
 
 ## Rotation
 
-`POST /api/enc/rotate` (admin) → `202 { "jobId": "…" }`; one job per scope at a time.
-`GET /api/enc/jobs/{id}` → `{ "kind": "rotation", "state": "running", "filesDone": 120, "filesTotal": 340, "lastError": "" }`
-`POST /api/enc/jobs/{id}/pause`, `/resume` → state change or 409.
-Rotation rewraps headers only; content is never rewritten. Completion invalidates the old key.
+`POST /api/enc/rotate {mount}` (admin) → `202 { "jobId": "…", "job": {…} }`; one job per scope at a
+time. 409 while a rotation is already active, a migration runs on the mount, or a torrent uses it
+(downloading, moving or held by the streamer); 400 for a mount not configured as encrypted.
+`GET /api/enc/jobs/{id}` → `{ "id": "…", "kind": "rotation", "mount": "Media", "state": "running", "filesDone": 120, "filesTotal": 340, "lastError": "" }`
+`POST /api/enc/jobs/{id}/pause`, `/resume` → the job, or 409 (wrong state), 404 (unknown).
+`GET /api/enc/audit?mount=&limit=` (admin, limit 1..500, default 100) → audit events, newest first:
+`share.grant`, `share.revoke`, `rotation.start|pause|resume|complete|fail`, `admin.read|admin.write`.
+
+Rotation rewraps headers and re-derives protected names/markers/indexes; content is never
+rewritten. While a rotation is unfinished (running, paused or failed) the mount is fenced on every
+instance: at-rest access answers 503 "this encrypted mount is being re-keyed". Completion swaps the
+key, rewraps every recipient and invalidates the old key in one transaction.
 
 ## Migration
 
