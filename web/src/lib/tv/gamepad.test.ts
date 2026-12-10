@@ -11,24 +11,26 @@ function pad(pressed: number[] = [], axes: number[] = [0, 0]) {
 const presses = (state: ReturnType<typeof readPad>) => stepPad(EMPTY_TRACK, state, 0).commands
 
 describe('readPad / stepPad', () => {
-  it('maps the standard D-pad, A, B, LB, RB and Start', () => {
-    const cmds = presses(readPad(pad([0, 1, 4, 5, 9, 12, 13, 14, 15])))
+  it('maps the standard D-pad, A, B, LB, RB, LT, RT and Start', () => {
+    const cmds = presses(readPad(pad([0, 1, 4, 5, 6, 7, 9, 12, 13, 14, 15])))
     expect(cmds).toEqual(expect.arrayContaining<PadCommand>([
       { kind: 'select' },
       { kind: 'back' },
       { kind: 'section', delta: -1 },
       { kind: 'section', delta: 1 },
       { kind: 'menu' },
+      { kind: 'volume', delta: -1 },
+      { kind: 'volume', delta: 1 },
       { kind: 'move', dir: 'up' },
       { kind: 'move', dir: 'down' },
       { kind: 'move', dir: 'left' },
       { kind: 'move', dir: 'right' },
     ]))
-    expect(cmds).toHaveLength(9)
+    expect(cmds).toHaveLength(11)
   })
 
   it('ignores unmapped buttons', () => {
-    expect(readPad(pad([2, 3, 6, 7, 8, 10, 11, 16])).size).toBe(0)
+    expect(readPad(pad([2, 3, 8, 10, 11, 16])).size).toBe(0)
   })
 
   it('treats the left stick past the threshold as a D-pad', () => {
@@ -65,6 +67,20 @@ describe('readPad / stepPad', () => {
     // Released and pressed again: a fresh press, the delay starts over.
     track = stepPad(track, readPad(pad()), 1000).track
     expect(stepPad(track, right, 1010).commands).toEqual([{ kind: 'move', dir: 'right' }])
+  })
+
+  it('D-pad and stick held the same way are one step per frame, repeats included', () => {
+    const both = readPad(pad([15], [1, 0]))
+    let step = stepPad(EMPTY_TRACK, both, 0)
+    expect(step.commands).toEqual([{ kind: 'move', dir: 'right' }])
+    step = stepPad(step.track, both, REPEAT_DELAY_MS)
+    expect(step.commands).toEqual([{ kind: 'move', dir: 'right' }])
+  })
+
+  it('repeats a held trigger (volume) like a direction', () => {
+    const rt = readPad(pad([7]))
+    const first = stepPad(EMPTY_TRACK, rt, 0)
+    expect(stepPad(first.track, rt, REPEAT_DELAY_MS).commands).toEqual([{ kind: 'volume', delta: 1 }])
   })
 
   it('tolerates a pad without axes', () => {
@@ -146,6 +162,27 @@ describe('startGamepadLoop', () => {
     f.set(pad([13]))
     for (let now = 10; now <= 10 + REPEAT_DELAY_MS + REPEAT_INTERVAL_MS; now += 10) f.frame(now)
     expect(onCommand).toHaveBeenCalledTimes(3)
+  })
+
+  it('treats a stale entry with connected=false as gone', () => {
+    const f = fakeEnv({ ...pad(), connected: false } as Pad)
+    startGamepadLoop(vi.fn(), f.env)
+    expect(f.frame()).toBe(false)
+    f.connect()
+    expect(f.frame()).toBe(true) // polled once, saw no live pad…
+    expect(f.frame()).toBe(false) // …and parked again
+  })
+
+  it('does not re-arm when a command stops the loop', () => {
+    const f = fakeEnv(pad())
+    let stop = () => {}
+    stop = startGamepadLoop(() => stop(), f.env)
+    f.frame()
+    f.set(pad([0]))
+    expect(f.frame()).toBe(true)
+    expect(f.frame()).toBe(false)
+    f.connect()
+    expect(f.frame()).toBe(false)
   })
 
   it('is a no-op without the Gamepad API', () => {

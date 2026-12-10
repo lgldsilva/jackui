@@ -11,7 +11,8 @@ dependency, in `web/src/lib/tv/`:
 |------|------|
 | `spatialNav.ts` | Pure geometry: scores candidate boxes per direction (travel + 2 × cross-axis offset). |
 | `tvNavigation.ts` | DOM layer: top layer / scope, which arrows a field keeps, focus move, Back, OK. |
-| `gamepad.ts` | Gamepad API (standard mapping) → move / select / back / section / menu; edge-triggered, D-pad auto-repeat, polled only while a pad is connected. |
+| `gamepad.ts` | Gamepad API (standard mapping) → move / select / back / section / menu / volume; edge-triggered, D-pad/trigger auto-repeat, polled only while a pad is connected. |
+| `padActions.ts` | Gamepad-only actions: LB/RB sections, Start, LT/RT volume. |
 | `tvMode.ts` | On/off state, `<html class="tv-mode">`, `useTvMode()`. |
 | `components/TvNavigation.tsx` | Mounted in `App`; installs the listeners while TV mode is on. |
 
@@ -34,9 +35,11 @@ With TV mode off nothing changes for keyboard/mouse users.
 | Back / Backspace / gamepad B | Close the top overlay (dialog, sheet, menu, trailer, player ⚙ popover) via its Escape handling; from a player control, return to the video; nothing open → `history.back()`. |
 | Gamepad LB / RB | Previous / next section of the primary navigation (wraps). Inside a modal only a strip of that modal counts — the page behind never switches. |
 | Gamepad Start | Player expanded: play/pause. On a page: focus the current section in the primary navigation. Under any other modal: nothing. |
+| Gamepad LT / RT | Player expanded: volume −/+ 10 % (RT also unmutes). |
 
-Holding a D-pad direction (or the stick) repeats the move after 400 ms, then
-every 150 ms; buttons never repeat. The Gamepad API is polled once per frame
+Holding a D-pad direction (or the stick), LT or RT repeats after 400 ms, then
+every 150 ms; other buttons never repeat. D-pad and stick held the same way
+count as one input. The Gamepad API is polled once per frame
 only while a pad is connected — the loop parks when the last one goes away and
 resumes on the next `gamepadconnected`.
 
@@ -48,6 +51,7 @@ key wherever they listen, while page-level Escape handlers that honour
 LB/RB act on a `data-tv-sections` strip whose entries carry `data-tv-section`;
 the current one is the entry with `aria-current` / `aria-selected`. The primary
 navigation (`NavHeader`) is marked; any tab-like strip can opt in the same way.
+A strip outside the viewport (the closed mobile drawer) does not count.
 
 Fields keep the arrows they need: a text input keeps Left/Right (Up/Down leave
 it), a textarea keeps Up/Down until the caret is on its first/last line, a
@@ -57,8 +61,8 @@ themselves (`preventDefault`) always win.
 
 **Player**: while the shell or the video has focus, ←/→ keep their player
 meaning (seek ±10 s) and ↑/↓ enter the controls (↑ the header, ↓ the toolbar —
-a remote has no Tab key, and volume has its own hardware keys). When no control
-lies that way the key still reaches the player (↑/↓ volume). Once focus is on a
+a remote has no Tab key). Volume: the remote's own volume keys, LT/RT on a
+gamepad; when no control lies that way ↑/↓ still reach the player (volume). Once focus is on a
 player control, arrows walk the controls and Back returns to the video. With
 the ⚙ settings popover open (a `role=dialog` without `aria-modal`), arrows from
 its trigger enter it and stay inside it until Back closes it.

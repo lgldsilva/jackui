@@ -122,10 +122,10 @@ describe('TV mode — player controls by remote', () => {
   })
 })
 
-function Nav({ current }: { readonly current: number }) {
+function Nav({ current, box = '0,0,100,150' }: { readonly current: number; readonly box?: string }) {
   const onClick = (e: React.MouseEvent) => e.preventDefault()
   return (
-    <nav data-tv-sections="">
+    <nav data-tv-sections="" data-box={box}>
       {['home', 'search', 'local'].map((name, i) => (
         <a key={name} href={`/${name}`} data-tv-section="" aria-current={i === current ? 'page' : undefined} onClick={onClick} data-box={`0,${i * 50},100,40`}>{name}</a>
       ))}
@@ -162,6 +162,34 @@ describe('TV mode — gamepad LB/RB and Start', () => {
     cleanup()
     render(<button type="button">alone</button>)
     expect(() => runPadCommand({ kind: 'section', delta: 1 })).not.toThrow()
+  })
+
+  it('ignores a strip translated off-screen (closed mobile drawer)', () => {
+    render(<Nav current={0} box="-300,0,250,150" />)
+    act(() => runPadCommand({ kind: 'section', delta: 1 }))
+    act(() => runPadCommand({ kind: 'menu' }))
+    expect(screen.getByText('search')).not.toHaveFocus()
+    expect(screen.getByText('home')).not.toHaveFocus()
+  })
+
+  it('LT/RT step the expanded player volume (RT unmutes); nothing outside the player', () => {
+    render(<Player />)
+    const video = screen.getByTestId('video') as HTMLVideoElement
+    video.volume = 0.5
+    video.muted = true
+    act(() => runPadCommand({ kind: 'volume', delta: -1 }))
+    expect(video.volume).toBeCloseTo(0.4)
+    expect(video.muted).toBe(true)
+    act(() => runPadCommand({ kind: 'volume', delta: 1 }))
+    act(() => runPadCommand({ kind: 'volume', delta: 1 }))
+    expect(video.volume).toBeCloseTo(0.6)
+    expect(video.muted).toBe(false)
+    video.volume = 0.95
+    act(() => runPadCommand({ kind: 'volume', delta: 1 }))
+    expect(video.volume).toBe(1)
+    cleanup()
+    render(<button type="button">alone</button>)
+    expect(() => runPadCommand({ kind: 'volume', delta: 1 })).not.toThrow()
   })
 
   it('Start jumps to the current section on a page, toggles play in the player, and is inert under other modals', () => {

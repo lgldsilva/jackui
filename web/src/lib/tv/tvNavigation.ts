@@ -22,11 +22,6 @@ const OVERLAY = '[role="dialog"], [role="alertdialog"], dialog[open], [role="men
 // Role-less popovers are found through their trigger's ARIA state.
 const OPEN_POPUP_TRIGGER = '[aria-expanded="true"][aria-haspopup]:not([aria-haspopup="false"])'
 const NON_MODAL_POPUP = '[role="dialog"]:not([aria-modal="true"])'
-/** Marks a strip of sections (the primary nav) that LB/RB step through. */
-export const TV_SECTIONS_ATTR = 'data-tv-sections'
-/** Marks one section entry inside a `data-tv-sections` strip. */
-export const TV_SECTION_ATTR = 'data-tv-section'
-const CURRENT_SECTION = '[aria-current="page"], [aria-current="true"], [aria-selected="true"]'
 // Hardware Back on TV remotes: key values plus Tizen (10009) / webOS (461) keyCodes.
 const BACK_KEYS = new Set(['GoBack', 'BrowserBack', 'Back'])
 const BACK_KEY_CODES = new Set([10009, 461])
@@ -113,7 +108,7 @@ function isMedia(el: Element): boolean {
   return el instanceof HTMLMediaElement
 }
 
-function isPlayerShell(scope: HTMLElement): boolean {
+export function isPlayerShell(scope: HTMLElement): boolean {
   return scope.hasAttribute(PLAYER_SHELL_ATTR)
 }
 
@@ -177,7 +172,8 @@ function navigable(scope: HTMLElement, doc: Document): Candidate<HTMLElement>[] 
   return out
 }
 
-function focusEl(el: HTMLElement): void {
+/** Focuses with a visible ring (also from a gamepad) and scrolls it into view. */
+export function focusEl(el: HTMLElement): void {
   // focusVisible: show the ring even when focus came from a gamepad, not a key.
   el.focus({ preventScroll: true, focusVisible: true } as FocusOptions)
   el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -314,52 +310,4 @@ export function dispatchArrow(dir: Direction, doc: Document = document): void {
   const key = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' }[dir]
   const target = doc.activeElement instanceof HTMLElement ? doc.activeElement : doc.body
   target.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }))
-}
-
-function sectionEntries(strip: HTMLElement): HTMLElement[] {
-  return Array.from(strip.querySelectorAll<HTMLElement>(`[${TV_SECTION_ATTR}]`))
-}
-
-// The strip LB/RB act on: the one holding focus, else the first visible one in
-// the top layer (inside a modal: only a strip of that modal, never the page's).
-function sectionStrip(doc: Document): HTMLElement | null {
-  const scope = activeScope(doc)
-  const active = doc.activeElement
-  const holding = active instanceof HTMLElement ? active.closest<HTMLElement>(`[${TV_SECTIONS_ATTR}]`) : null
-  if (holding !== null && scope.contains(holding)) return holding
-  const strips = Array.from(scope.querySelectorAll<HTMLElement>(`[${TV_SECTIONS_ATTR}]`))
-  return strips.find(s => !isHidden(s, scope)) ?? strips[0] ?? null
-}
-
-/** Gamepad LB/RB: activate the previous/next section (wrapping); false when there is no strip. */
-export function switchSection(delta: 1 | -1, doc: Document = document): boolean {
-  const strip = sectionStrip(doc)
-  const entries = strip === null ? [] : sectionEntries(strip)
-  if (entries.length === 0) return false
-  const current = entries.findIndex(el => el.matches(CURRENT_SECTION))
-  const from = current < 0 ? (delta === 1 ? -1 : 0) : current
-  const next = entries[(from + delta + entries.length) % entries.length]
-  next.click()
-  focusEl(next)
-  return true
-}
-
-/**
- * Gamepad Start. In the expanded player: play/pause (the shell's Space). On a
- * page: jump to the current section of the primary navigation — the app's
- * "menu". Under any other modal layer it does nothing.
- */
-export function openMenu(doc: Document = document): boolean {
-  const scope = activeScope(doc)
-  if (isPlayerShell(scope)) {
-    scope.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }))
-    return true
-  }
-  if (scope !== doc.body) return false
-  const strip = sectionStrip(doc)
-  const entries = strip === null ? [] : sectionEntries(strip)
-  const target = entries.find(el => el.matches(CURRENT_SECTION)) ?? entries[0]
-  if (target === undefined) return false
-  focusEl(target)
-  return true
 }

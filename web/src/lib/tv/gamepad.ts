@@ -11,12 +11,15 @@ export type PadCommand =
   | { readonly kind: 'back' }
   | { readonly kind: 'section'; readonly delta: 1 | -1 }
   | { readonly kind: 'menu' }
+  | { readonly kind: 'volume'; readonly delta: 1 | -1 }
 
 const BUTTON_COMMANDS: ReadonlyMap<number, PadCommand> = new Map<number, PadCommand>([
   [0, { kind: 'select' }],          // A / Cross
   [1, { kind: 'back' }],            // B / Circle
   [4, { kind: 'section', delta: -1 }], // LB / L1
   [5, { kind: 'section', delta: 1 }],  // RB / R1
+  [6, { kind: 'volume', delta: -1 }],  // LT / L2
+  [7, { kind: 'volume', delta: 1 }],   // RT / R2
   [9, { kind: 'menu' }],            // Start / Options
   [12, { kind: 'move', dir: 'up' }],
   [13, { kind: 'move', dir: 'down' }],
@@ -35,6 +38,7 @@ export const REPEAT_INTERVAL_MS = 150
 export type PadState = ReadonlySet<string>
 
 type PadLike = {
+  readonly connected?: boolean
   readonly buttons: readonly { readonly pressed: boolean }[]
   readonly axes: readonly number[]
 }
@@ -68,10 +72,20 @@ export type PadTrack = { readonly held: PadState; readonly repeatAt: ReadonlyMap
 
 export const EMPTY_TRACK: PadTrack = { held: new Set(), repeatAt: new Map() }
 
+// Moves and volume repeat while held; a held A/B/LB/RB/Start must not
+// activate, close or switch twice.
+function repeats(cmd: PadCommand): boolean {
+  return cmd.kind === 'move' || cmd.kind === 'volume'
+}
+
+// D-pad and stick held the same way are one input: one step per frame.
+function sameCommand(a: PadCommand, b: PadCommand): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
 /**
- * One frame: fresh presses fire at once; a direction still held fires again
- * once its repeat time is due. Only moves repeat — a held A/B/LB/RB/Start
- * must not activate, close or switch twice.
+ * One frame: fresh presses fire at once; a repeating input still held fires
+ * again once its repeat time is due.
  */
 export function stepPad(track: PadTrack, next: PadState, now: number): { commands: PadCommand[]; track: PadTrack } {
   const commands: PadCommand[] = []
@@ -80,13 +94,15 @@ export function stepPad(track: PadTrack, next: PadState, now: number): { command
     const cmd = commandFor(token)
     if (cmd === null) continue
     const due = track.repeatAt.get(token)
+    let fire = false
     if (!track.held.has(token)) {
-      commands.push(cmd)
-      if (cmd.kind === 'move') repeatAt.set(token, now + REPEAT_DELAY_MS)
+      fire = true
+      if (repeats(cmd)) repeatAt.set(token, now + REPEAT_DELAY_MS)
     } else if (due !== undefined) {
-      if (now >= due) commands.push(cmd)
-      repeatAt.set(token, now >= due ? now + REPEAT_INTERVAL_MS : due)
+      fire = now >= due
+      repeatAt.set(token, fire ? now + REPEAT_INTERVAL_MS : due)
     }
+    if (fire && !commands.some(c => sameCommand(c, cmd))) commands.push(cmd)
   }
   return { commands, track: { held: next, repeatAt } }
 }
@@ -122,10 +138,12 @@ export function startGamepadLoop(onCommand: (cmd: PadCommand) => void, env: Loop
   if (env === null) return () => {}
   const tracks = new Map<number, PadTrack>()
   let frame: number | null = null
+  let stopped = false
   const tick = (now: number) => {
     let connected = false
     env.getGamepads().forEach((pad, i) => {
-      if (pad == null) {
+      // Some engines keep a stale entry with connected=false after unplugging.
+      if (pad == null || pad.connected === false) {
         tracks.delete(i)
         return
       }
@@ -142,15 +160,17 @@ export function startGamepadLoop(onCommand: (cmd: PadCommand) => void, env: Loop
       tracks.set(i, step.track)
       for (const cmd of step.commands) onCommand(cmd)
     })
-    frame = connected ? env.requestFrame(tick) : null
+    // A command may have stopped the loop (TV mode turned off): don't re-arm it.
+    frame = connected && !stopped ? env.requestFrame(tick) : null
   }
   const resume = () => {
-    if (frame === null) frame = env.requestFrame(tick)
+    if (frame === null && !stopped) frame = env.requestFrame(tick)
   }
   const unsubscribe = env.onConnect(resume)
   // A pad may already be connected (TV mode turned on after it was plugged in).
-  if (env.getGamepads().some(p => p != null)) resume()
+  if (env.getGamepads().some(p => p != null && p.connected !== false)) resume()
   return () => {
+    stopped = true
     unsubscribe()
     if (frame !== null) env.cancelFrame(frame)
     frame = null
