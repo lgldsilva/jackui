@@ -93,6 +93,21 @@ vi.mock('../api/client', async () => {
     favoriteRemove: vi.fn(() => Promise.resolve()),
   }
 })
+// Capture the refs PlayerModal hands to its per-timeupdate consumer, so the
+// tests can assert what that consumer actually SEES after a reset (the
+// semantics), not merely that a reset path ran.
+const progressDeps = vi.hoisted(() => ({
+  current: null as null | {
+    watchedRef: { current: { hash: string | null; seconds: number } }
+    lastTickRef: { current: number }
+  },
+}))
+vi.mock('./player/usePlaybackProgress', () => ({
+  usePlaybackProgress: (deps: NonNullable<typeof progressDeps.current>) => {
+    progressDeps.current = deps
+    return { handleTimeUpdate: () => {} }
+  },
+}))
 // Spy on the accumulator factory; the real implementation stays in place.
 vi.mock('./player/watchedAccumulator', async () => {
   const actual = await vi.importActual<typeof import('./player/watchedAccumulator')>('./player/watchedAccumulator')
@@ -100,7 +115,7 @@ vi.mock('./player/watchedAccumulator', async () => {
 })
 
 import PlayerModal from './PlayerModal'
-import { emptyWatched } from './player/watchedAccumulator'
+import { accumulateWatched, emptyWatched } from './player/watchedAccumulator'
 import type { SearchResult } from '../api/client'
 
 function mkResult(infoHash: string): SearchResult {
@@ -144,6 +159,57 @@ describe('PlayerModal watched accumulator', () => {
     expect(queryByTestId('player-modal-shell')).not.toBeNull()
     unmount()
     expect(queryByTestId('player-modal-shell')).toBeNull()
+    expect(consoleErrors).toEqual([])
+  })
+
+  // T1.4 (#321): the cases above prove the reset paths RUN; these prove what
+  // they DO, through the ref the playback-progress consumer actually reads.
+  const seen = () => {
+    const deps = progressDeps.current
+    if (!deps) throw new Error('usePlaybackProgress was not rendered')
+    return deps
+  }
+
+  it('keeps accumulated watch time across re-renders of the same result', () => {
+    const { rerender } = render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    const ref = seen().watchedRef
+    accumulateWatched(ref.current, 'a', 1.5)
+    seen().lastTickRef.current = 42
+    rerender(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    expect(seen().watchedRef).toBe(ref) // the consumer keeps reading the same container
+    expect(seen().watchedRef.current).toEqual({ hash: 'a', seconds: 1.5 })
+    expect(seen().lastTickRef.current).toBe(42)
+    expect(consoleErrors).toEqual([])
+  })
+
+  it("does not carry result A's watch time into result B", () => {
+    const { rerender } = render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    const ref = seen().watchedRef
+    // Just under the 5-min auto-favorite threshold on A.
+    for (let i = 0; i < 299; i++) accumulateWatched(ref.current, 'a', 1)
+    seen().lastTickRef.current = 299
+    expect(ref.current.seconds).toBe(299)
+
+    rerender(<PlayerModal result={mkResult('b')} onClose={() => {}} />)
+    expect(seen().watchedRef).toBe(ref)
+    expect(seen().watchedRef.current).toEqual(emptyWatched())
+    expect(seen().lastTickRef.current).toBe(0)
+    // Two seconds into B must count as 2s of B, not push A's 299s over 300.
+    accumulateWatched(seen().watchedRef.current, 'b', 1)
+    accumulateWatched(seen().watchedRef.current, 'b', 1)
+    expect(seen().watchedRef.current).toEqual({ hash: 'b', seconds: 2 })
+    expect(consoleErrors).toEqual([])
+  })
+
+  it('zeroes watch time and the tick baseline on a track switch within the torrent', () => {
+    render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    accumulateWatched(seen().watchedRef.current, 'a', 1)
+    seen().lastTickRef.current = 120
+    act(() => { transportTrigger.triggerFileReset() })
+    // Same hash, so the accumulator's own hash check would NOT reset it: only
+    // the explicit per-file reset does.
+    expect(seen().watchedRef.current).toEqual(emptyWatched())
+    expect(seen().lastTickRef.current).toBe(0)
     expect(consoleErrors).toEqual([])
   })
 })
