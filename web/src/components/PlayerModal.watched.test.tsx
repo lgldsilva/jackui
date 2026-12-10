@@ -10,11 +10,18 @@ const transportTrigger = vi.hoisted(() => ({ triggerFileReset: (): void => {} })
 
 vi.mock('./player/useStreamSession', async () => {
   const { useEffect } = await vi.importActual<typeof import('react')>('react')
+  const { pickTorrentSource } = await vi.importActual<typeof import('../api/client')>('../api/client')
   return {
-    useStreamSession: (args: { result?: { infoHash?: string } | null; resetForNewResult: (warmHold: boolean) => void }) => {
-      // Mirrors the real hook: the result-open effect calls resetForNewResult
-      // on open and on every result?.infoHash change.
-      useEffect(() => { args.resetForNewResult(false) }, [args.result?.infoHash])
+    useStreamSession: (args: { result?: import('../api/client').SearchResult | null; resetForNewResult: (warmHold: boolean) => void }) => {
+      // Mirrors the real result-open effect (useStreamSession.ts): it bails
+      // without a torrent source and re-runs on the result OBJECT (its deps
+      // include `result`, not only `result?.infoHash`), so a new result with
+      // the same — or an empty — hash still resets.
+      const { result } = args
+      useEffect(() => {
+        if (!result || !pickTorrentSource(result)) return
+        args.resetForNewResult(false)
+      }, [result])
       return { handlePlaybackStarted: () => {} }
     },
   }
@@ -119,12 +126,13 @@ import { accumulateWatched, emptyWatched } from './player/watchedAccumulator'
 import type { SearchResult } from '../api/client'
 
 function mkResult(infoHash: string): SearchResult {
-  return { title: 'Test', tracker: '', categoryId: 0, category: '', size: 1, seeders: 1, leechers: 0, age: '', magnetUri: '', link: '', infoHash, publishDate: '' }
+  return { title: 'Test', tracker: '', categoryId: 0, category: '', size: 1, seeders: 1, leechers: 0, age: '', magnetUri: `magnet:?xt=urn:btih:${infoHash || 'none'}`, link: '', infoHash, publishDate: '' }
 }
 
 describe('PlayerModal watched accumulator', () => {
   let consoleErrors: string[]
   beforeEach(() => {
+    progressDeps.current = null
     vi.mocked(emptyWatched).mockClear()
     consoleErrors = []
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { consoleErrors.push(args.join(' ')) })
@@ -132,13 +140,14 @@ describe('PlayerModal watched accumulator', () => {
   afterEach(() => { vi.mocked(console.error).mockRestore(); cleanup() })
 
   it('initialises the accumulator and resets it when the result changes', () => {
-    const { rerender } = render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    const a = mkResult('a')
+    const { rerender } = render(<PlayerModal result={a} onClose={() => {}} />)
     const afterMount = vi.mocked(emptyWatched).mock.calls.length
     expect(afterMount).toBeGreaterThanOrEqual(1) // lazy init (+ result-open reset)
 
     // Re-renders of the SAME result must not construct (and discard) a fresh
     // accumulator: the factory runs once for the init, not per render.
-    rerender(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    rerender(<PlayerModal result={a} onClose={() => {}} />)
     expect(vi.mocked(emptyWatched).mock.calls).toHaveLength(afterMount)
 
     rerender(<PlayerModal result={mkResult('b')} onClose={() => {}} />)
@@ -171,11 +180,12 @@ describe('PlayerModal watched accumulator', () => {
   }
 
   it('keeps accumulated watch time across re-renders of the same result', () => {
-    const { rerender } = render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    const a = mkResult('a') // same reference: the parent re-rendered, the result did not change
+    const { rerender } = render(<PlayerModal result={a} onClose={() => {}} />)
     const ref = seen().watchedRef
     accumulateWatched(ref.current, 'a', 1.5)
     seen().lastTickRef.current = 42
-    rerender(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    rerender(<PlayerModal result={a} onClose={() => {}} />)
     expect(seen().watchedRef).toBe(ref) // the consumer keeps reading the same container
     expect(seen().watchedRef.current).toEqual({ hash: 'a', seconds: 1.5 })
     expect(seen().lastTickRef.current).toBe(42)
@@ -194,10 +204,23 @@ describe('PlayerModal watched accumulator', () => {
     expect(seen().watchedRef).toBe(ref)
     expect(seen().watchedRef.current).toEqual(emptyWatched())
     expect(seen().lastTickRef.current).toBe(0)
-    // Two seconds into B must count as 2s of B, not push A's 299s over 300.
-    accumulateWatched(seen().watchedRef.current, 'b', 1)
-    accumulateWatched(seen().watchedRef.current, 'b', 1)
-    expect(seen().watchedRef.current).toEqual({ hash: 'b', seconds: 2 })
+    expect(consoleErrors).toEqual([])
+  })
+
+  // Hashless results share the accumulator key ('' === ''), so the hash check
+  // in accumulateWatched cannot tell them apart: the explicit result-change
+  // reset is the ONLY guard (see watchedAccumulator.ts).
+  it('zeroes watch time between two consecutive hashless results', () => {
+    const { rerender } = render(<PlayerModal result={mkResult('')} onClose={() => {}} />)
+    const ref = seen().watchedRef
+    for (let i = 0; i < 299; i++) accumulateWatched(ref.current, '', 1)
+    seen().lastTickRef.current = 299
+    rerender(<PlayerModal result={{ ...mkResult(''), title: 'Other' }} onClose={() => {}} />)
+    expect(seen().watchedRef.current).toEqual(emptyWatched())
+    expect(seen().lastTickRef.current).toBe(0)
+    // Without that reset, 1s of the second result would cross 300s.
+    accumulateWatched(seen().watchedRef.current, '', 1)
+    expect(seen().watchedRef.current.seconds).toBe(1)
     expect(consoleErrors).toEqual([])
   })
 
