@@ -286,6 +286,10 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, 
 	return &u, nil
 }
 
+// ErrUserNotFound is returned by GetUserByID when no user has that id, so
+// callers can tell a deleted user from a failing database.
+var ErrUserNotFound = errors.New("user not found")
+
 // GetUserByID is used by middleware after JWT validation to load current user state.
 func (s *Store) GetUserByID(ctx context.Context, id int) (*User, error) {
 	var u User
@@ -293,7 +297,7 @@ func (s *Store) GetUserByID(ctx context.Context, id int) (*User, error) {
 		"SELECT id, username, role, email, status, email_verified, totp_enabled, ntfy_topic, created_at FROM users WHERE id = ?", id,
 	).Scan(&u.ID, &u.Username, &u.Role, &u.Email, &u.Status, &u.EmailVerified, &u.MfaEnabled, &u.NtfyTopic, &u.CreatedAt)
 	if err == sql.ErrNoRows {
-		return nil, errors.New("user not found")
+		return nil, ErrUserNotFound
 	}
 	if err != nil {
 		return nil, err

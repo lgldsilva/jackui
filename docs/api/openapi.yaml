@@ -107,64 +107,101 @@ paths:
     post:
       operationId: deviceStart
       tags: [device]
-      summary: Begin device pairing (RFC 8628 shape); anonymous.
+      summary: Begin device pairing (RFC 8628 shape, camelCase fields); anonymous.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceStartRequest' }
       responses:
         '200':
           description: Pairing offer
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DeviceStart' }
+        '400': { $ref: '#/components/responses/AuthError' }
         '429': { $ref: '#/components/responses/AuthError' }
+        '500': { $ref: '#/components/responses/AuthError' }
 
   /api/auth/device/token:
     post:
       operationId: deviceToken
       tags: [device]
-      summary: Poll the pairing result; returns the device token bundle once approved.
+      summary: Poll the pairing result; returns the device key + first session ONCE, when approved.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [device_code]
+              required: [deviceCode]
               properties:
-                device_code: { type: string }
-                user_code: { type: string }
+                deviceCode: { type: string }
       responses:
         '200':
-          description: Pending → empty authorization_pending shape; approved → bundle
+          description: Approved — the device key (shown only here) and the first session
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/DeviceTokenResult' }
-        '400': { $ref: '#/components/responses/AuthError' }
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DeviceSession'
+                  - type: object
+                    required: [deviceKey]
+        '400':
+          description: >
+            Not approved (yet). `error` carries the RFC 8628 code:
+            authorization_pending (keep polling), slow_down (poll every
+            `interval` seconds), expired_token or access_denied (stop and
+            restart pairing). A missing deviceCode answers "deviceCode required".
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceTokenError' }
+        '500': { $ref: '#/components/responses/AuthError' }
 
   /api/auth/device/session:
     post:
       operationId: deviceSession
       tags: [device]
-      summary: 'Exchange a device key for a session (Authorization: Device <key>).'
+      summary: 'Exchange a device key (+ profile PIN when set) for a session (Authorization: Device <key>).'
+      security: [{ deviceKeyAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pin: { type: string, description: 'Profile PIN, when one is set' }
       responses:
         '200':
-          description: Session bundle
+          description: Session bundle (no deviceKey)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TokenBundle' }
-        '401': { $ref: '#/components/responses/AuthError' }
+              schema: { $ref: '#/components/schemas/DeviceSession' }
+        '401': { $ref: '#/components/responses/DeviceKeyError' }
+        '403': { $ref: '#/components/responses/AuthError' }
+        '429':
+          description: PIN locked after too many wrong attempts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevicePinError' }
+        '500': { $ref: '#/components/responses/AuthError' }
+        '503': { $ref: '#/components/responses/DeviceUnavailable' }
 
   /api/auth/device/profiles:
     get:
       operationId: deviceProfiles
       tags: [device]
       summary: 'List users available for profile switching on this device (Authorization: Device <key>).'
+      security: [{ deviceKeyAuth: [] }]
       responses:
         '200':
-          description: Profiles
+          description: Profiles paired on the caller's device
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/DeviceProfile' }
+              schema: { $ref: '#/components/schemas/DeviceProfiles' }
+        '401': { $ref: '#/components/responses/DeviceKeyError' }
+        '503': { $ref: '#/components/responses/DeviceUnavailable' }
 
   /api/library:
     get:
@@ -692,9 +729,27 @@ components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
     mediaTokenAuth: { type: http, scheme: bearer, bearerFormat: JWT, description: Short-lived media token (POST /api/auth/media-token) }
+    deviceKeyAuth: { type: apiKey, in: header, name: Authorization, description: 'Paired device key: "Device jkd_…"' }
   responses:
     AuthError:
       description: Stable error shape {"error","code"} (issue #201 item 2)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    DeviceKeyError:
+      description: >
+        The device key was refused. Only `code: invalid_device_key` means the
+        key is unknown or revoked (or its user is gone): drop it and pair
+        again. `code: unauthorized` with `pinRequired: true` means the profile
+        PIN is missing or wrong: ask for it and retry with the same key.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DevicePinError' }
+    DeviceUnavailable:
+      description: >
+        Transient server-side failure (e.g. the database is restarting) while
+        checking the device key. `code: service_unavailable`; KEEP the key and
+        retry later.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
@@ -721,28 +776,68 @@ components:
         username: { type: string }
         role: { type: string, enum: [admin, user, guest] }
         email: { type: string }
+    DeviceStartRequest:
+      type: object
+      required: [deviceId]
+      properties:
+        deviceId: { type: string, maxLength: 64, description: Stable per-install device id }
+        name: { type: string, maxLength: 64, description: 'Shown on the approve page; defaults to "TV"' }
+        model: { type: string, maxLength: 64 }
     DeviceStart:
       type: object
-      required: [device_code, user_code, verification_uri, interval, expires_in]
+      required: [deviceCode, userCode, verificationPath, interval, expiresIn]
       properties:
-        device_code: { type: string }
-        user_code: { type: string }
-        verification_uri: { type: string, description: Web /link page }
+        deviceCode: { type: string, description: Secret the device polls /device/token with }
+        userCode: { type: string, description: Code the user confirms (XXXX-XXXX) }
+        verificationPath: { type: string, description: 'Relative web approve page, e.g. /link?code=XXXX-XXXX' }
         interval: { type: integer, description: Polling interval seconds }
-        expires_in: { type: integer }
-    DeviceTokenResult:
-      oneOf:
+        expiresIn: { type: integer, description: Seconds until the pairing expires }
+    DeviceTokenError:
+      allOf:
+        - $ref: '#/components/schemas/ApiError'
         - type: object
           properties:
-            status: { type: string, enum: [authorization_pending, slow_down] }
-        - $ref: '#/components/schemas/TokenBundle'
+            error:
+              type: string
+              description: authorization_pending | slow_down | expired_token | access_denied | deviceCode required
+            interval: { type: integer, description: Only on slow_down — the new polling interval in seconds }
+    DevicePinError:
+      allOf:
+        - $ref: '#/components/schemas/ApiError'
+        - type: object
+          properties:
+            code:
+              type: string
+              description: invalid_device_key (drop the key) | unauthorized (PIN) | rate_limited (PIN locked)
+            pinRequired: { type: boolean, description: Present (true) when the failure is about the profile PIN }
+    DeviceSession:
+      type: object
+      required: [deviceKeyId, deviceId, access, expiresAt, mediaToken, mediaExpiresAt, user]
+      properties:
+        deviceKey: { type: string, description: 'jkd_… device key; only in the /device/token response, never again' }
+        deviceKeyId: { type: integer, format: int64 }
+        deviceId: { type: string }
+        access: { type: string, description: Access JWT (amr=device) }
+        expiresAt: { type: string, format: date-time }
+        mediaToken: { type: string, description: 'Media-scoped JWT for ?token= URLs' }
+        mediaExpiresAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/User' }
+    DeviceProfiles:
+      type: object
+      required: [deviceId, profiles]
+      properties:
+        deviceId: { type: string }
+        profiles:
+          type: array
+          items: { $ref: '#/components/schemas/DeviceProfile' }
     DeviceProfile:
       type: object
-      required: [id, username]
+      required: [deviceKeyId, userId, username, hasPin]
       properties:
-        id: { type: integer }
+        deviceKeyId: { type: integer, format: int64 }
+        userId: { type: integer }
         username: { type: string }
-        requiresPin: { type: boolean }
+        hasPin: { type: boolean }
     LibraryEntry:
       type: object
       required: [id, name]
