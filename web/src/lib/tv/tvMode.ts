@@ -66,9 +66,16 @@ export function setTvPreference(pref: TvPreference): void {
   commit(pref, state.padSeen)
 }
 
-/** A gamepad connected: in 'auto' this turns TV mode on until reload. */
-export function noteGamepadSeen(): void {
-  if (!state.padSeen) commit(state.pref, true)
+/**
+ * A gamepad connected: in 'auto' this turns TV mode on until reload. Returns
+ * true only when this call is what turned it on (so the caller can confirm it
+ * once); false when it was already on, is explicitly off, or a pad was seen.
+ */
+export function noteGamepadSeen(): boolean {
+  if (state.padSeen) return false
+  const wasEnabled = state.enabled
+  commit(state.pref, true)
+  return !wasEnabled && state.enabled
 }
 
 export function getTvState(): State {

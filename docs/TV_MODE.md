@@ -22,7 +22,16 @@ dependency, in `web/src/lib/tv/`:
 - **Settings ▸ General ▸ TV mode**: Automatic (default) / Always on / Off.
 - In **Automatic** it turns on for a TV browser user agent (Tizen, webOS,
   Android TV / Google TV, Fire TV, Chromecast, VIDAA, HbbTV, Bravia) and, for
-  the session only, when a gamepad connects.
+  the session only, when a gamepad connects. When that pad is what turned it
+  on (a desktop browser in Automatic), a discreet `info` toast confirms it and
+  points at Settings ▸ General to turn it off. It uses the app's
+  shared toast stack (`components/Toast.tsx`: bottom-right, `role=status`,
+  gone after ~4 s, takes no focus) and shows once per session — nothing when
+  the mode was already on (TV browser, Always on), is Off, or a second pad
+  connects. A pad seen while Off and a later switch to Automatic turns the
+  mode on silently — the user chose it. The toast stack is marked
+  `data-tv-skip`, so arrows never walk into it (focus there would drop to
+  `<body>` when it vanishes).
 
 With TV mode off nothing changes for keyboard/mouse users.
 
@@ -56,7 +65,7 @@ A strip outside the viewport (the closed mobile drawer) does not count.
 Fields keep the arrows they need: a text input keeps Left/Right (Up/Down leave
 it), a textarea keeps Up/Down until the caret is on its first/last line, a
 slider keeps the arrows along its orientation. A subtree marked
-`data-tv-arrows="native"` keeps every arrow. Widgets that handle arrows
+`data-tv-arrows="native"` keeps every arrow; one marked `data-tv-skip` is never entered. Widgets that handle arrows
 themselves (`preventDefault`) always win.
 
 **Player**: while the shell or the video has focus, ←/→ keep their player
@@ -78,16 +87,15 @@ Run on a TV browser, or a desktop browser with `?tv=1` and only the keyboard
 4. Open a "more actions" menu: arrows walk the items; Back closes the menu (page stays).
 5. Settings ▸ General ▸ TV mode: Down passes over the select without changing it; OK opens it.
 6. Player: OK = play/pause, ←/→ seek, ↓ reaches the toolbar and ↑ the header; ⚙ opens settings whose items the arrows walk; Back closes ⚙, then returns to the video, then minimizes.
-7. Gamepad: connecting it (Automatic) turns TV mode on without activating anything; A/B/D-pad behave as above; holding the D-pad keeps moving; LB/RB switch sections; Start jumps to the menu (play/pause in the player).
+7. Gamepad: connecting it (Automatic, desktop browser) turns TV mode on without activating anything and shows the "TV mode is on" toast once; A/B/D-pad behave as above; holding the D-pad keeps moving; LB/RB switch sections; Start jumps to the menu (play/pause in the player).
 
 ## Tests
 
 - `web/src/lib/tv/*.test.ts` — geometry, mode resolution, gamepad mapping / repeat / polling.
-- `web/src/components/TvNavigation*.test.tsx` — layers, Back, fields, player, popover, LB/RB/Start.
+- `web/src/components/TvNavigation*.test.tsx` — layers, Back, fields, player, popover, LB/RB/Start, gamepad auto-enable toast.
 - `web/src/pages/*.tv.test.tsx` — per-screen keyDown suites (Home, Search, Discover, Library, Favorites, Downloads, Local) on a column layout from `web/src/test/tvHarness.ts` (DOM-order reachability, not geometry — that is `spatialNav.test.ts` and `TvNavigation*.test.tsx`).
 - `web/e2e/tv.smoke.spec.ts` — Playwright smoke on `/login?tv=1`.
 
 ## Still open (#370)
 
-- Mouse-free run of the full checklist on real TV hardware (Tizen / webOS / Android TV).
-- A toast/confirmation when a gamepad auto-enables TV mode on desktop.
+- Mouse-free run of the full checklist on real TV hardware (Tizen / webOS / Android TV) — needs a human with the devices.

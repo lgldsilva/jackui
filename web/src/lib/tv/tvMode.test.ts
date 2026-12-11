@@ -79,6 +79,24 @@ describe('store', () => {
     expect(getTvState().enabled).toBe(false)
   })
 
+  it('noteGamepadSeen reports true only when that pad turned TV mode on', () => {
+    bootstrapTvMode('')
+    expect(noteGamepadSeen()).toBe(true)
+    expect(noteGamepadSeen()).toBe(false) // same session, already seen
+  })
+
+  it('noteGamepadSeen reports false when TV mode did not change', () => {
+    setTvPreference('on')
+    expect(noteGamepadSeen()).toBe(false) // already on
+    bootstrapTvMode('?tv=0')
+    expect(noteGamepadSeen()).toBe(false) // explicit off wins
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Web0S; Linux/SmartTV)' })
+    localStorage.clear()
+    bootstrapTvMode('')
+    expect(getTvState().enabled).toBe(true)
+    expect(noteGamepadSeen()).toBe(false) // TV browser: already on
+  })
+
   it('useTvMode re-renders on change', () => {
     bootstrapTvMode('')
     const { result } = renderHook(() => useTvMode())

@@ -14,6 +14,9 @@ export type TvKeyAction =
 
 /** Opt-out marker: arrows inside this subtree keep their native/own meaning. */
 export const TV_NATIVE_ARROWS_ATTR = 'data-tv-arrows'
+// A subtree spatial navigation never enters (e.g. the self-dismissing toast
+// stack: focus parked there would fall to <body> when it vanishes).
+export const TV_SKIP_ATTR = 'data-tv-skip'
 
 // Layers that trap the arrows (focus never leaves them)…
 const MODAL_LAYER = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], dialog[open]'
@@ -158,6 +161,12 @@ function inBand(box: Box, view: { readonly w: number; readonly h: number }): boo
     && box.left > -SEARCH_BAND * view.w && box.left < (SEARCH_BAND + 1) * view.w
 }
 
+// Only a skip root inside the scope counts: a layer opened within one stays navigable.
+function skipped(el: HTMLElement, scope: HTMLElement): boolean {
+  const root = el.closest(`[${TV_SKIP_ATTR}]`)
+  return root !== null && root !== scope && scope.contains(root)
+}
+
 // Cheap filters only (attribute + one rect read; display:none gives a 0×0 box).
 // The costlier visibility check runs lazily on the ranked winners.
 function navigable(scope: HTMLElement, doc: Document): Candidate<HTMLElement>[] {
@@ -165,7 +174,7 @@ function navigable(scope: HTMLElement, doc: Document): Candidate<HTMLElement>[] 
   const view = { w: win?.innerWidth || 1920, h: win?.innerHeight || 1080 }
   const out: Candidate<HTMLElement>[] = []
   for (const el of scope.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) {
-    if (el.getAttribute('tabindex') === '-1') continue
+    if (el.getAttribute('tabindex') === '-1' || skipped(el, scope)) continue
     const box = toBox(el)
     if (box.width > 0 && box.height > 0 && inBand(box, view)) out.push({ item: el, box })
   }
