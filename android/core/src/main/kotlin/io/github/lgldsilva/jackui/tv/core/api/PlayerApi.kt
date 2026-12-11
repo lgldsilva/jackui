@@ -1,5 +1,6 @@
 package io.github.lgldsilva.jackui.tv.core.api
 
+import io.github.lgldsilva.jackui.tv.core.catalog.ArtUrls
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -131,11 +132,8 @@ class PlayerClient(
         url: String,
     ): String {
         val target = requireNotNull(url.toHttpUrlOrNull()) { "bad subtitle URL" }
-        val origin = calls.base(auth, "/").build()
-        require(
-            target.scheme == origin.scheme && target.host == origin.host && target.port == origin.port &&
-                target.encodedPath.startsWith("/api/"),
-        ) { "subtitle URL outside this server" }
+        // Same origin and under this server's `/api/` (path prefix included, e.g. `/jackui/api/`).
+        require(ArtUrls.mayAuthorize(auth, target)) { "subtitle URL outside this server" }
         val builder = Request.Builder().url(target).get()
         auth.bearer?.let {
             require(it.all { c -> c in '!'..'~' }) { "access token must be header-safe" }

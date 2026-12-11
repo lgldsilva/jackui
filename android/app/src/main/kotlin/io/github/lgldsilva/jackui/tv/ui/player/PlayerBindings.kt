@@ -46,6 +46,7 @@ fun PlayerBindings(
     controller: PlayerController,
     view: PlayerViewState,
     onEnded: () -> Unit,
+    onBackground: () -> Unit = {},
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val active = state as? PlayerState.Active
@@ -104,7 +105,7 @@ fun PlayerBindings(
         onDispose { player.removeListener(listener) }
     }
     ProgressTicker(player, controller, view)
-    BackgroundPause(player, controller)
+    BackgroundPause(player, controller, onBackground)
     MediaSessionFor(player, controller.playbackId)
 }
 
@@ -129,14 +130,18 @@ private fun ProgressTicker(
 private fun BackgroundPause(
     player: ExoPlayer,
     controller: PlayerController,
+    onBackground: () -> Unit,
 ) {
+    val background by rememberUpdatedState(onBackground)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, player) {
         val observer =
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_STOP) {
                     player.pause()
+                    player.reportTo(controller, playing = false)
                     controller.onPaused()
+                    background()
                 }
             }
         lifecycle.addObserver(observer)

@@ -35,7 +35,10 @@ internal class PlaybackPreparer(
         val device = withContext(capsDispatcher) { caps.capabilities() }
         return coroutineScope {
             val sidecars = async { sidecars(request) }
-            Prepared(urls, device, probeActive(request, device.query()), sidecars.await())
+            val (probe, activated) = probeActive(request, device.query())
+            // Listed while the torrent was still inactive: ask again now that it is back.
+            val list = if (activated) sidecars(request) else sidecars.await()
+            Prepared(urls, device, probe, list)
         }
     }
 
@@ -48,13 +51,14 @@ internal class PlaybackPreparer(
     private suspend fun probeActive(
         request: PlayRequest,
         capsQuery: String,
-    ): StreamProbe {
-        if (!request.restored) return probe(request, capsQuery)
+    ): Pair<StreamProbe, Boolean> {
+        if (!request.restored) return probe(request, capsQuery) to false
         return try {
-            probe(request, capsQuery)
+            // One attempt: an inactive torrent answers 502, which is "transient" for the normal backoff.
+            probe(request, capsQuery, attempts = 1) to false
         } catch (e: ApiException) {
             bestEffort { repo.activate(request.magnet, request.infoHash) } ?: throw e
-            probe(request, capsQuery)
+            probe(request, capsQuery) to true
         }
     }
 
@@ -75,13 +79,14 @@ internal class PlaybackPreparer(
     private suspend fun probe(
         request: PlayRequest,
         capsQuery: String,
+        attempts: Int = config.probeAttempts,
     ): StreamProbe {
         var attemptNo = 1
         while (true) {
             try {
                 return repo.probe(request.infoHash, request.fileIndex, capsQuery)
             } catch (e: ApiException) {
-                if (!e.transient || attemptNo >= config.probeAttempts) throw e
+                if (!e.transient || attemptNo >= attempts) throw e
                 delay(config.retryDelayMs * attemptNo)
                 attemptNo++
             }

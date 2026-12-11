@@ -39,6 +39,8 @@ class CatalogRepository(
 
     suspend fun removeFavorite(name: String) = authorized { api.removeFavorite(it, name) }
 
+    suspend fun activeTorrent(infoHash: String): TorrentDetails = authorized { api.activeTorrent(it, infoHash) }
+
     suspend fun torrentDetails(
         source: String,
         infoHash: String?,

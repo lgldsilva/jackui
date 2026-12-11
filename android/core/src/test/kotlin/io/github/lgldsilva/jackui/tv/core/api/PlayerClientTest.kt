@@ -65,6 +65,27 @@ class PlayerClientTest {
         }
 
     @Test
+    fun `subtitle text works behind a path prefix`() =
+        runTest {
+            val prefixed = ApiAuth(ServerUrl.parseOrNull(mock.url("/jackui/").toString())!!, "tok-1")
+            respond(200, "WEBVTT\n")
+            assertEquals("WEBVTT\n", api.subtitleText(prefixed, mock.url("/jackui/api/stream/sidecar/$HASH/7").toString()))
+            assertFailsWith<IllegalArgumentException> { api.subtitleText(prefixed, mock.url("/api/stream/sidecar/$HASH/7").toString()) }
+        }
+
+    @Test
+    fun `active torrent is read without adding it`() =
+        runTest {
+            val catalog = CatalogClient(defaultApiClient("test-agent"))
+            respond(200, """{"infoHash":"$HASH","name":"Pack","files":[{"index":0,"path":"Pack/a.mkv","size":10}]}""")
+            assertEquals("Pack", catalog.activeTorrent(auth, HASH.uppercase()).name)
+            val req = mock.takeRequest()
+            assertEquals("GET", req.method)
+            assertEquals("/api/stream/info/$HASH", req.url.encodedPath)
+            assertFailsWith<IllegalArgumentException> { catalog.activeTorrent(auth, "nope") }
+        }
+
+    @Test
     fun `probe sends caps and parses the decision`() =
         runTest {
             respond(

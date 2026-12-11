@@ -65,6 +65,7 @@ private fun decode(v: List<Any?>): Page? =
                         preferredFile = v[6] as Int?,
                         resumeSeconds = v[7] as Double,
                         favoriteHint = v[8] as Boolean,
+                        restored = true,
                     ),
                 )
             }

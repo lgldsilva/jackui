@@ -142,7 +142,13 @@ class PlayerController(
     fun onError(failure: PlaybackFailure) {
         val active = _state.value as? PlayerState.Active ?: return
         if (closed || reloadJob?.isActive == true) return
+        val subtitle = active.session.subtitle
         when {
+            // A side-loaded subtitle Media3 can't parse surfaces as a decoder error: drop it before transcoding.
+            failure == PlaybackFailure.DECODER && subtitle != null -> {
+                dropBrokenSubtitle(active, subtitle)
+            }
+
             failure == PlaybackFailure.DECODER && active.session.mode == PlayMode.DIRECT && !fellBackToHls -> {
                 fellBackToHls = true
                 reload(PlayMode.HLS, FALLBACK)
@@ -213,7 +219,8 @@ class PlayerController(
     /** null = off. Embedded text on direct play switches in place; side-loaded ones are fetched first, then re-prepared. */
     fun selectSubtitle(option: SubtitleOption?) {
         val active = _state.value as? PlayerState.Active ?: return
-        if (closed || option == active.tracks.selectedSubtitle) return
+        val retrying = active.tracks.subtitleStatus == SubtitleStatus.FAILED
+        if (closed || (option == active.tracks.selectedSubtitle && !retrying)) return
         background.launch { attempt { prefs.saveSubtitle(request, option?.id ?: TrackMenu.OFF) } }
         subtitleLoader.forgetFailure(option)
         val route = TrackMenu.route(option, active.session.mode)
@@ -226,6 +233,16 @@ class PlayerController(
             )
         publish(active.copy(tracks = tracks))
         if (ready != active.session.subtitle) reloadOrDefer()
+    }
+
+    private fun dropBrokenSubtitle(
+        active: PlayerState.Active,
+        subtitle: SubtitleOption,
+    ) {
+        subtitleLoader.markFailed(subtitle)
+        background.launch { attempt { prefs.saveSubtitle(request, TrackMenu.OFF) } }
+        publish(active.copy(tracks = active.tracks.copy(subtitleStatus = SubtitleStatus.FAILED)))
+        reload()
     }
 
     private fun onSubtitleLoaded(
@@ -258,12 +275,15 @@ class PlayerController(
         }
     }
 
+    /** Where playback is now (e.g. to keep a saved page's resume point current). */
+    fun snapshot(): PlaybackResult = PlaybackResult(request.infoHash, request.fileIndex, progress.positionSec, progress.durationSec)
+
     /**
      * The screen is leaving: stop everything, then (outliving the screen) save
      * the final position and release the viewer lease. Idempotent.
      */
     fun close(): PlaybackResult {
-        val result = PlaybackResult(request.infoHash, request.fileIndex, progress.positionSec, progress.durationSec)
+        val result = snapshot()
         if (closed) return result
         closed = true
         startJob?.cancel()

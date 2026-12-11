@@ -60,7 +60,11 @@ internal class SubtitleLoader(
     private val fetch: suspend (String) -> String,
     private val onDone: (SubtitleOption, Boolean) -> Unit,
 ) {
-    private val texts = mutableMapOf<String, String>()
+    /** Ready data URIs (encoded once), the last few choices only. */
+    private val texts =
+        object : LinkedHashMap<String, String>(CACHED + 1, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > CACHED
+        }
     private val failed = mutableSetOf<String>()
     private var job: Job? = null
     private var loadingId: String? = null
@@ -68,7 +72,7 @@ internal class SubtitleLoader(
     /** [option] ready to side-load (data URI), or null — starting the download if needed. */
     fun ready(option: SubtitleOption?): SubtitleOption? {
         if (option == null) return null
-        texts[option.id]?.let { return option.copy(url = dataUri(option.mimeType, it)) }
+        texts[option.id]?.let { return option.copy(url = it) }
         if (option.id !in failed && loadingId != option.id) load(option)
         return null
     }
@@ -79,6 +83,12 @@ internal class SubtitleLoader(
             option.id in failed -> SubtitleStatus.FAILED
             else -> SubtitleStatus.LOADING
         }
+
+    /** The player could not use it (e.g. not valid WebVTT): never hand it over again this session. */
+    fun markFailed(option: SubtitleOption) {
+        texts -= option.id
+        failed += option.id
+    }
 
     /** The viewer picked it again: a past failure may have been transient. */
     fun forgetFailure(option: SubtitleOption?) {
@@ -92,7 +102,7 @@ internal class SubtitleLoader(
             scope.launch {
                 val ok =
                     try {
-                        texts[option.id] = fetch(option.url)
+                        texts[option.id] = dataUri(option.mimeType, fetch(option.url))
                         true
                     } catch (e: CancellationException) {
                         throw e
@@ -106,6 +116,11 @@ internal class SubtitleLoader(
                     }
                 onDone(option, ok)
             }
+    }
+
+    private companion object {
+        const val CACHED = 3
+        const val LOAD_FACTOR = 0.75f
     }
 
     private fun dataUri(

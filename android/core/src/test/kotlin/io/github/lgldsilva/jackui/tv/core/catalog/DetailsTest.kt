@@ -235,6 +235,33 @@ class DetailsControllerTest {
             assertNull(c.loaded().defaultFile)
             assertNull(c.playRequest())
         }
+
+    @Test
+    fun `a restored page reads the active torrent instead of re-adding it`() =
+        runTest {
+            api.active = { details(it) }
+            val target = DetailsTarget("T", "magnet:?xt=urn:btih:$H1", H1, restored = true)
+            val c = controller(target)
+            c.load()
+            advanceUntilIdle()
+            assertEquals("Pack", c.loaded().details.name)
+            assertTrue(api.calls.none { it.startsWith("details:") })
+        }
+
+    @Test
+    fun `a restored page re-adds a torrent the server dropped, other errors fail`() =
+        runTest {
+            val target = DetailsTarget("T", "magnet:?xt=urn:btih:$H1", H1, restored = true)
+            val c = controller(target)
+            c.load() // default fake: 404
+            advanceUntilIdle()
+            assertEquals("Pack", c.loaded().details.name)
+            assertTrue(api.calls.any { it.startsWith("details:") })
+            api.active = { throw ApiException.Http(500, null, null) }
+            c.load()
+            advanceUntilIdle()
+            assertIs<DetailsState.Failed>(c.state.value)
+        }
 }
 
 class FileTreeTest {

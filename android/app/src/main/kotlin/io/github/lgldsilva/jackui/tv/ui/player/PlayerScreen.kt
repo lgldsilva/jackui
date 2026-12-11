@@ -49,13 +49,17 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(
     request: PlayRequest,
     onExit: (PlaybackResult) -> Unit,
+    /** The app went to background: where playback is (to keep a saved page's resume point current). */
+    onCheckpoint: (PlaybackResult) -> Unit = {},
     vm: PlayerViewModel = hiltViewModel(),
 ) {
-    val controller = remember(request) { vm.controllerFor(request) }
+    // Keyed by file, not the whole request: a checkpoint or a restore changes its other fields.
+    val file = request.infoHash.lowercase() to request.fileIndex
+    val controller = remember(file) { vm.controllerFor(request) }
     val state by controller.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val player = remember(request) { vm.newPlayer(context) }
-    val view = remember(request) { PlayerViewState() }
+    val player = remember(file) { vm.newPlayer(context) }
+    val view = remember(file) { PlayerViewState() }
     val exit = {
         // Ended + Back (or a double Back) must pop the page once.
         if (!view.exited) {
@@ -67,28 +71,30 @@ fun PlayerScreen(
     }
     val activity = LocalActivity.current
     // Declared before PlayerBindings so it is disposed AFTER it: the MediaSession is released before the player.
-    DisposableEffect(request) {
+    DisposableEffect(file) {
         onDispose {
             if (activity?.isChangingConfigurations == true) {
                 // The ViewModel (and the controller) survive: the next player resumes where this one is.
                 player.reportTo(controller, playing = false)
                 controller.resync()
             } else {
+                player.reportTo(controller, playing = false)
                 vm.close(request)
             }
             player.release()
         }
     }
-    PlayerBindings(player, controller, view, onEnded = exit)
+    val checkpoint by rememberUpdatedState(onCheckpoint)
+    PlayerBindings(player, controller, view, onEnded = exit, onBackground = { checkpoint(controller.snapshot()) })
     BackHandler {
         if (view.panel != null) view.panel = null else exit()
     }
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
-    val scrubber = remember(request) { Scrubber() }
+    val scrubber = remember(file) { Scrubber() }
     val currentExit by rememberUpdatedState(exit)
     // Remembered: it tracks which KeyDowns it consumed across recompositions.
-    val keys = remember(request) { PlayerKeyHandler(player, view, scrubber, onExit = { currentExit() }) }
+    val keys = remember(file) { PlayerKeyHandler(player, view, scrubber, onExit = { currentExit() }) }
     Box(
         Modifier
             .fillMaxSize()

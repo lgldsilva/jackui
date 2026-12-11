@@ -730,6 +730,70 @@ class PlayerControllerTest {
         }
 
     @Test
+    fun `a subtitle the player cannot parse is dropped before any transcode`() =
+        runTest {
+            api.probe = { probe(playMethod = "direct").copy(subtitles = listOf(track(4, "subrip", "eng"))) }
+            api.sidecars = { listOf(SidecarSubtitle(7, "Movie.en.srt", "en", "srt")) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            val side = active(c).tracks.subtitles.first { it.kind == SubtitleKind.SIDECAR }
+            c.selectSubtitle(side)
+            advanceUntilIdle()
+            assertSideLoaded(side, active(c).session.subtitle)
+            val gen = active(c).session.generation
+            c.onError(PlaybackFailure.DECODER)
+            assertEquals(PlayMode.DIRECT, active(c).session.mode) // no HLS fallback for a bad subtitle
+            assertNull(active(c).session.subtitle)
+            assertEquals(gen + 1, active(c).session.generation)
+            assertEquals(SubtitleStatus.FAILED, active(c).tracks.subtitleStatus)
+            advanceUntilIdle()
+            assertEquals(TrackMenu.OFF, kv.map["player.sub.$H1.1"])
+            c.onError(PlaybackFailure.DECODER) // now it really is the video
+            assertEquals(PlayMode.HLS, active(c).session.mode)
+        }
+
+    @Test
+    fun `picking the failed subtitle again retries it`() =
+        runTest {
+            var fail = true
+            api.subtitle = { if (fail) throw ApiException.Http(502, null, null) else "WEBVTT\n" }
+            api.probe = { probe(playMethod = "transcode").copy(subtitles = listOf(track(4, "subrip", "eng"))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            val sub = active(c).tracks.subtitles.single()
+            c.selectSubtitle(sub)
+            advanceUntilIdle()
+            assertEquals(SubtitleStatus.FAILED, active(c).tracks.subtitleStatus)
+            fail = false
+            c.selectSubtitle(sub)
+            advanceUntilIdle()
+            assertSideLoaded(sub, active(c).session.subtitle)
+            c.selectSubtitle(sub) // loaded now: nothing to do
+            assertEquals(2, active(c).session.generation)
+        }
+
+    @Test
+    fun `a restored play lists the sidecars again after re-activating and probes once first`() =
+        runTest {
+            var active = false
+            var probes = 0
+            api.activate = { active = true }
+            api.probe = {
+                probes++
+                if (!active) throw ApiException.Http(502, null, null) else probe(playMethod = "direct")
+            }
+            api.sidecars =
+                { if (active) listOf(SidecarSubtitle(7, "Movie.en.srt", "en", "srt")) else throw ApiException.Http(404, null, null) }
+            val c = controller(req = request.copy(restored = true))
+            c.start()
+            advanceUntilIdle()
+            assertEquals(2, probes) // one failed attempt (no transient backoff), then the real one
+            assertTrue(active(c).tracks.subtitles.any { it.kind == SubtitleKind.SIDECAR })
+        }
+
+    @Test
     fun `a failed heartbeat waits for the next interval and a 403 stops them`() =
         runTest {
             api.save = { throw ApiException.Http(500, null, null) }

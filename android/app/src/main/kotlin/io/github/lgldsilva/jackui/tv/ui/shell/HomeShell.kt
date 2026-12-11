@@ -88,6 +88,12 @@ fun HomeShell(
             PlayerScreen(top.request, onExit = {
                 lastPlayback = it
                 pop()
+            }, onCheckpoint = { result ->
+                // Saved state then restores the player where it was, not where it started.
+                val current = pages.lastOrNull() as? Page.Player
+                if (current != null && current.request.sameFile(top.request)) {
+                    pages = pages.dropLast(1) + Page.Player(current.request.copy(startSeconds = result.resumeSeconds))
+                }
             })
         }
 

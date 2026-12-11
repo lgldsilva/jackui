@@ -48,6 +48,12 @@ interface CatalogApi {
         name: String,
     )
 
+    /** `GET /api/stream/info/:hash` — an ACTIVE torrent's details (404 when not active); persists nothing. */
+    suspend fun activeTorrent(
+        auth: ApiAuth,
+        infoHash: String,
+    ): TorrentDetails
+
     /**
      * `POST /api/stream/add` `{magnet, infoHash}` — what the web's contents
      * modal does: activates the torrent on the server (waits for metadata) and
@@ -121,6 +127,14 @@ class CatalogClient(
     ) {
         require(name.isNotBlank()) { "favorite name required" }
         calls.delete(auth, calls.base(auth, "/api/stream/favorite").addPathSegment(name).build())
+    }
+
+    override suspend fun activeTorrent(
+        auth: ApiAuth,
+        infoHash: String,
+    ): TorrentDetails {
+        val hash = requireNotNull(CatalogParsers.normalizeHash(infoHash)) { "info hash required" }
+        return CatalogParsers.torrentDetails(calls.get(auth, "/api/stream/info/$hash").element)
     }
 
     override suspend fun torrentDetails(

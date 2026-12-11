@@ -6,7 +6,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import dagger.Module
 import dagger.Provides
@@ -22,6 +21,7 @@ import io.github.lgldsilva.jackui.tv.core.player.PlayerRepository
 import io.github.lgldsilva.jackui.tv.core.player.StoredTrackPreferences
 import io.github.lgldsilva.jackui.tv.core.player.TrackPreferences
 import io.github.lgldsilva.jackui.tv.platform.AndroidCapabilitiesProvider
+import io.github.lgldsilva.jackui.tv.platform.DataOrHttpDataSource
 import io.github.lgldsilva.jackui.tv.platform.DataStoreKeyValueStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +75,6 @@ object PlayerModule {
     @Provides
     @Singleton
     fun mediaDataSource(
-        @ApplicationContext context: Context,
         client: OkHttpClient,
         auth: AuthProvider,
     ): DataSource.Factory {
@@ -86,8 +85,8 @@ object PlayerModule {
                 .readTimeout(MEDIA_READ_TIMEOUT)
                 .addNetworkInterceptor(OwnApiBearerInterceptor(auth))
                 .build()
-        // DefaultDataSource adds the `data:` scheme (pre-fetched subtitles) and hands http(s) to OkHttp.
-        return DefaultDataSource.Factory(context, OkHttpDataSource.Factory(media))
+        // `data:` = pre-fetched subtitles; everything else must be http(s) through OkHttp (no file:/content: from a playlist).
+        return DataOrHttpDataSource.Factory(OkHttpDataSource.Factory(media))
     }
 
     private val MEDIA_READ_TIMEOUT: Duration = Duration.ofSeconds(60)

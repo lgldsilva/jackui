@@ -100,7 +100,8 @@ fun Player.applyText(
                 } else {
                     groups.matching(null, tracks.selectedSubtitle?.language)
                 }
-            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+            // Nothing matches: keep text off rather than let Media3 pick some default track.
+            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, group == null).build()
             group?.let(::select)
         }
 

@@ -1,5 +1,6 @@
 package io.github.lgldsilva.jackui.tv.core.catalog
 
+import io.github.lgldsilva.jackui.tv.core.api.ApiException
 import io.github.lgldsilva.jackui.tv.core.api.Favorite
 import io.github.lgldsilva.jackui.tv.core.api.LibraryEntry
 import io.github.lgldsilva.jackui.tv.core.api.SearchResult
@@ -28,6 +29,11 @@ data class DetailsTarget(
     val resumeSeconds: Double = 0.0,
     /** Hint from the search enrichment until the favorites list answers. */
     val favoriteHint: Boolean = false,
+    /**
+     * Rebuilt from saved state with a bare magnet: read the active torrent
+     * first, so `stream/add` doesn't replace the library's portable magnet.
+     */
+    val restored: Boolean = false,
 ) {
     companion object {
         fun from(r: SearchResult): DetailsTarget? {
@@ -121,7 +127,7 @@ class DetailsController(
         loadJob =
             scope.launch {
                 val details =
-                    attempt { repo.torrentDetails(target.source, target.infoHash) }.getOrElse {
+                    attempt { details() }.getOrElse {
                         _state.value = DetailsState.Failed(it)
                         return@launch
                     }
@@ -138,6 +144,18 @@ class DetailsController(
                     updateLoaded { it.copy(favorite = it.favorite.copy(isFavorite = favoriteNames.isNotEmpty())) }
                 }
             }
+    }
+
+    private suspend fun details(): TorrentDetails {
+        val hash = target.infoHash
+        if (target.restored && hash != null) {
+            try {
+                return repo.activeTorrent(hash)
+            } catch (e: ApiException.Http) {
+                if (e.status != HTTP_NOT_FOUND) throw e
+            }
+        }
+        return repo.torrentDetails(target.source, target.infoHash)
     }
 
     fun toggleFavorite() {
@@ -208,3 +226,5 @@ class DetailsController(
             Result.failure(e)
         }
 }
+
+private const val HTTP_NOT_FOUND = 404

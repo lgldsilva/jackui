@@ -95,12 +95,12 @@ token ever lands in a URL, an HLS child playlist or the server's access log:
 
 | Step | Call | Notes |
 |------|------|-------|
-| Activate | `POST /api/stream/add` `{magnet, infoHash}` (best effort) | re-activates a torrent the server dropped, e.g. a Player page restored after process death |
+| Activate | `GET /api/stream/info/:hash`, then `POST /api/stream/add` `{magnet, infoHash}` only if needed | pages restored after process death read the active torrent first and re-add it only when the server dropped it (the restored bare magnet would otherwise replace the library's portable one) |
 | Capabilities | `GET /api/stream/probe/:hash/:file?caps=h264,hevc,mkv,eac3,…` | caps = ffprobe names this TV decodes (`MediaCodecList`) or passes through to the AV receiver (`AudioCapabilities`); the server answers `playMethod` + `reason` (older servers: same rules evaluated on the TV). A frame taller than the decoder's max height also goes to HLS (software decoders count up to 1080p only); so does a chosen audio track the TV can't decode (the server only checks the default one) |
 | Direct play | `GET /api/stream/:hash/:file` (Range) | any container ExoPlayer demuxes (MKV, MP4, TS, AVI, WebM…) |
 | HLS | `GET /api/stream/hls/:hash/:file/index.m3u8?audio=<stream>&playback=<id>` | VOD master; `playback` isolates this player's encoder; the master's audio renditions are switched natively (remembered track included); a single-rendition master reloads with `?audio=` |
 | Fallback | decoder error on direct play → HLS once at the same position (other errors are shown, with Retry) | network → ≤ 3 reloads with backoff; 401 → renew token + reload once |
-| Subtitles | `/api/stream/subtrack/:hash/:file/:track` (embedded text → VTT), `/api/stream/sidecars/:hash/:file` + `/api/stream/sidecar/:hash/:idx`, `/api/subtitles/auto/:hash/:file?langs=` + `/api/subtitles/download/:id` | direct play shows embedded text straight from the container (no server-side extraction); HLS side-loads it via `subtrack`; sidecar/online ones are side-loaded one at a time; bitmap subs (PGS/VobSub) are not offered |
+| Subtitles | `/api/stream/subtrack/:hash/:file/:track` (embedded text → VTT), `/api/stream/sidecars/:hash/:file` + `/api/stream/sidecar/:hash/:idx`, `/api/subtitles/auto/:hash/:file?langs=` + `/api/subtitles/download/:id` | direct play shows embedded text straight from the container (no server-side extraction); otherwise the subtitle is **fetched by the app first** (up to 6 min — `subtrack` answers only after ffmpeg read the whole file) and handed to Media3 as a `data:` URI, so a slow, failing or unparseable subtitle shows a HUD status instead of stopping the video; bitmap subs (PGS/VobSub) are not offered |
 | Lease | `POST`/`DELETE /api/stream/:hash/viewer?playback=<id>` | owner-keyed (#197); released after Back on an app-level scope |
 | Progress | `PUT /api/library/progress` `{infoHash, fileIndex, position, duration}` | every 15 s while playing, on pause/background, on stop and at the end (watched ≥ 90 %); sent on an app-level scope so Back never cancels it; leaving before anything played saves nothing |
 
@@ -141,8 +141,11 @@ Server-side discovery is opt-in: `JACKUI_MDNS=1` announces `_jackui._tcp` with T
 - A process-death restore of the Player page restarts from the request's resume point (the last
   heartbeat is on the server, so Continue Watching is right either way). The saved page stack keeps
   only a bare info-hash magnet (never an indexer URL or tracker passkey), so a restored torrent
-  relies on the server's cached metadata / DHT. A configuration change keeps the session and resumes
-  where it was.
+  relies on the server's cached metadata / DHT; going to background updates the saved resume point.
+  A configuration change keeps the session and resumes where it was.
+- HLS audio renditions that share a `NAME` (two untitled tracks in the same language) are merged
+  by Media3; the TV then picks by label/language, which cannot tell them apart (server follow-up:
+  unique rendition names).
 - Profile switching (`GET /api/auth/device/profiles`) is not wired yet.
 
 ## Player: remote-only test script (emulator or TV)
