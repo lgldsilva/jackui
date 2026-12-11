@@ -78,7 +78,7 @@ class DetailsViewModel
         private var pageScope: CoroutineScope? = null
 
         fun controllerFor(target: DetailsTarget): DetailsController {
-            controller?.takeIf { it.target == target }?.let { return it }
+            controller?.takeIf { it.target.samePage(target) }?.let { return it }
             controller?.let { close(it.target) }
             val scope = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
             pageScope = scope
@@ -90,9 +90,13 @@ class DetailsViewModel
 
         /** Page for [target] left the screen; ignored if another page already replaced it. */
         fun close(target: DetailsTarget) {
-            if (controller?.target != target) return
+            if (controller?.target?.samePage(target) != true) return
             pageScope?.cancel()
             pageScope = null
             controller = null
         }
     }
+
+/** A target restored from saved state carries a bare magnet: same torrent = same page. */
+private fun DetailsTarget.samePage(other: DetailsTarget): Boolean =
+    this == other || (infoHash != null && infoHash.equals(other.infoHash, ignoreCase = true))

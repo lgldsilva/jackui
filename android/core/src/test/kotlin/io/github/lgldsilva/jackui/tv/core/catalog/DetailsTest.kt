@@ -2,6 +2,7 @@ package io.github.lgldsilva.jackui.tv.core.catalog
 
 import io.github.lgldsilva.jackui.tv.core.api.ApiException
 import io.github.lgldsilva.jackui.tv.core.api.TorrentDetails
+import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -181,6 +182,26 @@ class DetailsControllerTest {
         }
 
     @Test
+    fun `back from the player, Resume points at where the viewer stopped`() =
+        runTest {
+            val c = controller(DetailsTarget.from(entry("E", 30.0, 100.0, last = 1)))
+            c.applyPlayback(PlaybackResult(H1, 0, 50.0, 100.0)) // not loaded yet: ignored
+            c.load()
+            advanceUntilIdle()
+            c.applyPlayback(PlaybackResult(H2, 0, 50.0, 100.0)) // another torrent: ignored
+            assertNull(c.loaded().lastPlayed)
+            c.applyPlayback(PlaybackResult(H1, 0, 42.0, 100.0))
+            assertEquals(0, c.loaded().defaultFile!!.index)
+            assertEquals(42.0, c.playRequest()!!.startSeconds)
+            assertEquals(0.0, c.playRequest(file(1, "Pack/b.mkv"))!!.startSeconds)
+            c.applyPlayback(PlaybackResult(H1, 1, 95.0, 100.0)) // watched: start over
+            assertEquals(1, c.playRequest()!!.fileIndex)
+            assertEquals(0.0, c.playRequest()!!.startSeconds)
+            c.applyPlayback(PlaybackResult(H1, 9, 10.0, 100.0)) // unknown file keeps the default
+            assertEquals(1, c.loaded().defaultFile!!.index)
+        }
+
+    @Test
     fun `old library rows without a tracked file resume on the default file`() =
         runTest {
             val c = controller(DetailsTarget.from(entry("E", 30.0, 100.0, last = -1, primary = 0)))
@@ -213,6 +234,33 @@ class DetailsControllerTest {
             advanceUntilIdle()
             assertNull(c.loaded().defaultFile)
             assertNull(c.playRequest())
+        }
+
+    @Test
+    fun `a restored page reads the active torrent instead of re-adding it`() =
+        runTest {
+            api.active = { details(it) }
+            val target = DetailsTarget("T", "magnet:?xt=urn:btih:$H1", H1, restored = true)
+            val c = controller(target)
+            c.load()
+            advanceUntilIdle()
+            assertEquals("Pack", c.loaded().details.name)
+            assertTrue(api.calls.none { it.startsWith("details:") })
+        }
+
+    @Test
+    fun `a restored page re-adds a torrent the server dropped, other errors fail`() =
+        runTest {
+            val target = DetailsTarget("T", "magnet:?xt=urn:btih:$H1", H1, restored = true)
+            val c = controller(target)
+            c.load() // default fake: 404
+            advanceUntilIdle()
+            assertEquals("Pack", c.loaded().details.name)
+            assertTrue(api.calls.any { it.startsWith("details:") })
+            api.active = { throw ApiException.Http(500, null, null) }
+            c.load()
+            advanceUntilIdle()
+            assertIs<DetailsState.Failed>(c.state.value)
         }
 }
 
@@ -281,5 +329,13 @@ class FileTreeTest {
         assertEquals(1, FileTree.defaultFile(files, preferred = null, primary = 7)!!.index)
         assertEquals(0, FileTree.defaultFile(listOf(file(0, "a.srt")), null, 5)!!.index)
         assertNull(FileTree.defaultFile(emptyList(), null, 0))
+    }
+
+    @Test
+    fun `a restored request names the same file`() {
+        val live = PlayRequest(H1, 2, "T", "magnet:?xt=urn:btih:$H1&tr=x", 10.0)
+        assertTrue(live.sameFile(live.copy(magnet = "magnet:?xt=urn:btih:$H1", restored = true, startSeconds = 0.0)))
+        assertTrue(live.sameFile(live.copy(infoHash = H1.uppercase())))
+        assertFalse(live.sameFile(live.copy(fileIndex = 3)))
     }
 }

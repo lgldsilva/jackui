@@ -1,6 +1,7 @@
 package io.github.lgldsilva.jackui.tv.core.catalog
 
 import io.github.lgldsilva.jackui.tv.core.api.ApiAuth
+import io.github.lgldsilva.jackui.tv.core.api.ApiException
 import io.github.lgldsilva.jackui.tv.core.api.AuthProvider
 import io.github.lgldsilva.jackui.tv.core.api.CatalogApi
 import io.github.lgldsilva.jackui.tv.core.api.Favorite
@@ -91,6 +92,16 @@ class FakeCatalogApi : CatalogApi {
     ) {
         record(auth, "remove:$name")
         removeFavorite(name)
+    }
+
+    var active: suspend (String) -> TorrentDetails = { throw ApiException.Http(404, null, null) }
+
+    override suspend fun activeTorrent(
+        auth: ApiAuth,
+        infoHash: String,
+    ): TorrentDetails {
+        record(auth, "active:$infoHash")
+        return active(infoHash)
     }
 
     override suspend fun torrentDetails(
