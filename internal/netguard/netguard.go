@@ -22,16 +22,18 @@ import (
 // stops a caller from making the server probe the internal homelab network or
 // metadata endpoints.
 func IsBlockedIP(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true // not an address (nil/truncated): fail closed
+	}
 	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
 		ip.IsMulticast() || ip.IsUnspecified() {
 		return true
 	}
-	if addr, ok := netip.AddrFromSlice(ip); ok {
-		addr = addr.Unmap()
-		for _, n := range nonPublicNets {
-			if n.Contains(addr) {
-				return true
-			}
+	addr = addr.Unmap()
+	for _, n := range nonPublicNets {
+		if n.Contains(addr) {
+			return true
 		}
 	}
 	return false
@@ -46,12 +48,15 @@ func IsBlockedIP(ip net.IP) bool {
 // Built from bytes rather than CIDR strings: the values are fixed IANA
 // special-purpose blocks, not addresses this code connects to.
 var nonPublicNets = []netip.Prefix{
-	v4(0, 0, 0, 0, 8),                 // "this network"
-	v4(100, 64, 0, 0, 10),             // CGNAT (carrier NAT, Tailscale)
-	v4(192, 0, 0, 0, 24),              // IETF protocol assignments
-	v4(198, 18, 0, 0, 15),             // benchmarking
-	v4(240, 0, 0, 0, 4),               // reserved + limited broadcast
-	v6(96),                            // IPv4-compatible (deprecated)
+	v4(0, 0, 0, 0, 8),      // "this network"
+	v4(100, 64, 0, 0, 10),  // CGNAT (carrier NAT, Tailscale)
+	v4(192, 0, 0, 0, 24),   // IETF protocol assignments
+	v4(192, 88, 99, 0, 24), // 6to4 relay anycast (deprecated)
+	v4(198, 18, 0, 0, 15),  // benchmarking
+	v4(240, 0, 0, 0, 4),    // reserved + limited broadcast
+	v6(96),                 // IPv4-compatible (deprecated)
+	v6(96, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff), // IPv4-translated ::ffff:0:0:0/96
+	v6(64, 0x01),                      // discard-only 100::/64
 	v6(96, 0, 0x64, 0xff, 0x9b),       // NAT64 well-known prefix
 	v6(48, 0, 0x64, 0xff, 0x9b, 0, 1), // local-use NAT64
 	v6(32, 0x20, 0x01),                // Teredo
