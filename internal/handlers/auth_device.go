@@ -93,7 +93,14 @@ type deviceSessionResp struct {
 	User           *auth.User `json:"user"`
 }
 
-func signDeviceSession(tm *auth.TokenManager, user *auth.User) (deviceSessionResp, error) {
+// deviceSigner signs a paired device's session; *auth.TokenManager in
+// production, narrow so tests can make the last step of a pairing fail.
+type deviceSigner interface {
+	SignDeviceAccess(u *auth.User) (string, time.Time, error)
+	SignDeviceMedia(u *auth.User) (string, time.Time, error)
+}
+
+func signDeviceSession(tm deviceSigner, user *auth.User) (deviceSessionResp, error) {
 	access, exp, err := tm.SignDeviceAccess(user)
 	if err != nil {
 		return deviceSessionResp{}, err
@@ -108,7 +115,7 @@ func signDeviceSession(tm *auth.TokenManager, user *auth.User) (deviceSessionRes
 // DeviceToken handles POST /api/auth/device/token (public) — the TV polls it
 // with its device code; RFC 8628 error codes until approved, then ONCE the
 // device key + first access token.
-func DeviceToken(flow *auth.DeviceFlow, store deviceTokenStore, tm *auth.TokenManager) gin.HandlerFunc {
+func DeviceToken(flow *auth.DeviceFlow, store deviceTokenStore, tm deviceSigner) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
 			DeviceCode string `json:"deviceCode"`
@@ -128,7 +135,7 @@ func DeviceToken(flow *auth.DeviceFlow, store deviceTokenStore, tm *auth.TokenMa
 		}
 		// flow.Poll consumed the single-use pairing: from here on nothing may
 		// depend on the polling client still being connected, or the pairing is
-		// burnt without a key.
+		// burnt without a key. Every failure below carries code=pairing_consumed.
 		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
 		user, ok := loadApprover(ctx, c, store, poll.UserID)
@@ -138,12 +145,12 @@ func DeviceToken(flow *auth.DeviceFlow, store deviceTokenStore, tm *auth.TokenMa
 		p := poll.Pairing
 		key, id, err := persistPairedDeviceKey(ctx, store, user.ID, auth.DeviceKeyMeta{DeviceID: p.DeviceID, Name: p.Name, Model: p.Model, IP: c.ClientIP()})
 		if err != nil {
-			respondDeviceUnavailable(c, "persist device key", err)
+			respondPairingConsumed(c, http.StatusServiceUnavailable, deviceUnavailableMsg, "persist device key", err)
 			return
 		}
 		resp, err := signDeviceSession(tm, user)
 		if err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errTokenSigningFailed)
+			respondPairingConsumed(c, http.StatusInternalServerError, errTokenSigningFailed, "sign device session", err)
 			return
 		}
 		resp.DeviceKey, resp.DeviceKeyID, resp.DeviceID = key, id, p.DeviceID

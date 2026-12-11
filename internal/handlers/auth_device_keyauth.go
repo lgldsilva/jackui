@@ -25,6 +25,14 @@ const codeInvalidDeviceKey = "invalid_device_key"
 // failure; the cause is logged, never echoed.
 const deviceUnavailableMsg = "device session temporarily unavailable"
 
+// codePairingConsumed marks a POST /api/auth/device/token failure that happened
+// AFTER flow.Poll consumed the single-use pairing (503 loading the approver or
+// storing the key, 500 signing the session): polling the same code again can
+// only answer expired_token, so the device must start a new pairing. Answers
+// given before the code is touched (an edge's read-only guard, a proxy, a
+// panic) never carry it.
+const codePairingConsumed = "pairing_consumed"
+
 // deviceKeyStore is what the "Authorization: Device …" routes need from
 // *auth.Store; narrow so tests can inject transient database failures.
 type deviceKeyStore interface {
@@ -82,6 +90,19 @@ func respondDeviceUnavailable(c *gin.Context, op string, err error) {
 	}
 	slog.WarnContext(c.Request.Context(), "device auth: "+op+" failed", "err", err)
 	httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, deviceUnavailableMsg)
+}
+
+// respondPairingConsumed answers a DeviceToken failure that happened after
+// flow.Poll consumed the single-use code: the legacy message (clients from
+// before code=pairing_consumed match on it) with the stable code. The cause is
+// always logged (a pairing was burnt, even if the TV already hung up — then it
+// gets a bodiless 499), never echoed.
+func respondPairingConsumed(c *gin.Context, status int, msg, op string, err error) {
+	slog.WarnContext(c.Request.Context(), "device auth: "+op+" failed after the pairing was consumed", "err", err)
+	if httpshared.AbortIfClientGone(c, err) {
+		return
+	}
+	httpshared.RespondErrorMessageFields(c, status, msg, gin.H{httpshared.CodeField: codePairingConsumed})
 }
 
 // respondDeviceInternal is a non-transient server fault on a device route: a

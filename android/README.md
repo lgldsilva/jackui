@@ -83,7 +83,7 @@ responses in the server's tests:
 |------|------|
 | Probe | `GET /status` (must carry `status`), `GET /api/auth/config` → `{enabled}` |
 | Pairing start | `POST /api/auth/device/start` `{deviceId,name,model}` → `{deviceCode,userCode,verificationPath,expiresIn,interval}` |
-| Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}`; 503 `device session temporarily unavailable` / 500 `token signing failed` = the server **consumed the single-use code** but failed to finish (see below) |
+| Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}`; 503/500 `{code: "pairing_consumed"}` = the server **consumed the single-use code** but failed to finish (see below) |
 | Session | `POST /api/auth/device/session` with `Authorization: Device <deviceKey>` (+ `{pin}`) → 200 bundle, 401 `{pinRequired}`, 401 `{code: "invalid_device_key"}`, 429 locked, 403 inactive, 503 transient |
 | Profiles | `GET /api/auth/device/profiles` with `Authorization: Device <deviceKey>` → `{deviceId, profiles: [{deviceKeyId, userId, username, hasPin}]}`, 401 `{code: "invalid_device_key"}`, 503 transient |
 
@@ -99,9 +99,14 @@ What the TV does with the device key on each session answer (`JackuiApi.openSess
 
 **A spent pairing code** (#386): `/device/token` consumes the code before it loads the approver,
 stores the key and signs the session, so a 503 (database failing) or 500 (signing) there means the
-code is gone — polling it again could only say `expired_token`. Only those two exact answers count
-(an edge's read-only guard, a proxy or a panic also answer 503/500, before the code was touched,
-and stay transient). The TV never retries a spent code:
+code is gone — polling it again could only say `expired_token`. The server marks exactly those
+failures with `code: "pairing_consumed"` (`codePairingConsumed`, pinned in `docs/api/openapi.yaml`),
+and `JackuiApi.pollPairing` checks that code on a 5xx **first**, whatever the message. Without it — a server
+from before the code — only the two legacy answers count: 503 `{error: "device session temporarily
+unavailable"}` and 500 `{error: "token signing failed"}`, each on its own status. Everything else
+stays transient and the same code keeps being polled: an edge's read-only guard (503 `{error:
+"primary unavailable (read-only)"}`), a proxy's 502/503/504 or a panic's bare 500 answer before the
+code was touched, and never carry `pairing_consumed`. The TV never retries a spent code:
 it fetches a fresh code at once and shows it with "approve this new code" (the approval has to be
 repeated). After two such replacements in a row it stops and leaves "Get a new code" to the viewer
 (a new code only pays off once the server recovers); going to the background and back keeps that
