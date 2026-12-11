@@ -48,3 +48,21 @@ func checkDevicePIN(c *gin.Context, store deviceSessionStore, k *auth.DeviceKey,
 	}
 	return false
 }
+
+// claimDeviceKeyUse is the last check before a session is signed: the key may
+// have been revoked (or its user deleted, disabled or demoted) since it was
+// looked up. UseDeviceKey re-reads all of it in one statement; user is
+// refreshed with the current status and role, so nothing is signed from the
+// copy loaded earlier.
+func claimDeviceKeyUse(c *gin.Context, store deviceSessionStore, k *auth.DeviceKey, user *auth.User) bool {
+	status, role, err := store.UseDeviceKey(c.Request.Context(), k.ID, c.ClientIP())
+	if err != nil {
+		respondDeviceKeyError(c, "record device key use", err, auth.ErrDeviceKeyInvalid)
+		return false
+	}
+	if respondIfInactive(c, status) {
+		return false
+	}
+	user.Status, user.Role = status, role
+	return true
+}

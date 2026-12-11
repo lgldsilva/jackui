@@ -166,7 +166,8 @@ func TestRenditionNamesSkipsTakenSuffix(t *testing.T) {
 func TestWriteRenditionLanguageKeepsOnlyValidTags(t *testing.T) {
 	for lang, want := range map[string]string{
 		"por": `,LANGUAGE="por"`, "pt-BR": `,LANGUAGE="pt-BR"`, " eng ": `,LANGUAGE="eng"`,
-		"": "", "en US": "", "e": "", `en"g`: "", "português": "",
+		"pt_BR": `,LANGUAGE="pt-BR"`, "zh_Hant_TW": `,LANGUAGE="zh-Hant-TW"`,
+		"": "", "en US": "", "e": "", `en"g`: "", "português": "", "pt_": "", "_BR": "", "pt__BR": "",
 	} {
 		var b strings.Builder
 		writeRenditionLanguage(&b, lang)

@@ -20,7 +20,8 @@ type fakeDeviceStore struct {
 	lookup   func(string) (*auth.DeviceKey, error)
 	pin      func(*auth.DeviceKey, string) error
 	user     func(int) (*auth.User, error)
-	profiles func(string) ([]auth.DeviceKey, error)
+	profiles func(int64) ([]auth.DeviceKey, error)
+	use      func(int64) (auth.Status, auth.Role, error)
 	create   func(int, auth.DeviceKeyMeta) (string, int64, error)
 	touched  bool
 	created  struct {
@@ -58,14 +59,17 @@ func (f *fakeDeviceStore) GetUserByID(_ context.Context, id int) (*auth.User, er
 	return &auth.User{ID: id, Username: "alice", Role: auth.RoleUser, Status: auth.StatusActive}, nil
 }
 
-func (f *fakeDeviceStore) TouchDeviceKey(context.Context, int64, string) error {
+func (f *fakeDeviceStore) UseDeviceKey(_ context.Context, id int64, _ string) (auth.Status, auth.Role, error) {
+	if f.use != nil {
+		return f.use(id)
+	}
 	f.touched = true
-	return nil
+	return auth.StatusActive, auth.RoleUser, nil
 }
 
-func (f *fakeDeviceStore) DeviceProfiles(_ context.Context, deviceID string) ([]auth.DeviceKey, error) {
+func (f *fakeDeviceStore) DeviceProfiles(_ context.Context, callerID int64) ([]auth.DeviceKey, error) {
 	if f.profiles != nil {
-		return f.profiles(deviceID)
+		return f.profiles(callerID)
 	}
 	return []auth.DeviceKey{{ID: 7, UserID: 3, Username: "alice"}}, nil
 }
@@ -118,6 +122,8 @@ func TestDeviceSession_StatusByFailure(t *testing.T) {
 		{"user deleted after lookup", &fakeDeviceStore{user: func(int) (*auth.User, error) { return nil, auth.ErrUserNotFound }}, http.StatusUnauthorized, codeInvalidDeviceKey},
 		{"user load DB down", &fakeDeviceStore{user: func(int) (*auth.User, error) { return nil, errPGDown }}, http.StatusServiceUnavailable, "service_unavailable"},
 		{"PIN check DB down", &fakeDeviceStore{pin: func(*auth.DeviceKey, string) error { return errPGDown }}, http.StatusServiceUnavailable, "service_unavailable"},
+		{"key revoked before issuing", &fakeDeviceStore{use: func(int64) (auth.Status, auth.Role, error) { return "", "", auth.ErrDeviceKeyInvalid }}, http.StatusUnauthorized, codeInvalidDeviceKey},
+		{"key use DB down", &fakeDeviceStore{use: func(int64) (auth.Status, auth.Role, error) { return "", "", errPGDown }}, http.StatusServiceUnavailable, "service_unavailable"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -152,12 +158,16 @@ func TestDeviceProfiles_StatusByFailure(t *testing.T) {
 		t.Fatalf("lookup down: %d %v", w.Code, body)
 	}
 	assertNoLeak(t, w)
-	listDown := &fakeDeviceStore{profiles: func(string) ([]auth.DeviceKey, error) { return nil, errPGDown }}
+	listDown := &fakeDeviceStore{profiles: func(int64) ([]auth.DeviceKey, error) { return nil, errPGDown }}
 	w, body = serveDeviceRoute(t, http.MethodGet, DeviceProfiles(listDown))
 	if w.Code != http.StatusServiceUnavailable || body["code"] != "service_unavailable" {
 		t.Fatalf("profiles query down: %d %v", w.Code, body)
 	}
 	assertNoLeak(t, w)
+	revoked := &fakeDeviceStore{profiles: func(int64) ([]auth.DeviceKey, error) { return nil, auth.ErrDeviceKeyInvalid }}
+	if w, body := serveDeviceRoute(t, http.MethodGet, DeviceProfiles(revoked)); w.Code != http.StatusUnauthorized || body["code"] != codeInvalidDeviceKey || body["profiles"] != nil {
+		t.Fatalf("revoked since lookup: %d %v", w.Code, body)
+	}
 	if w, body := serveDeviceRoute(t, http.MethodGet, DeviceProfiles(&fakeDeviceStore{})); w.Code != http.StatusOK || body["deviceId"] != "tv-1" {
 		t.Fatalf("ok: %d %v", w.Code, body)
 	}

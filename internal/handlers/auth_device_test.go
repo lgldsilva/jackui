@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 type deviceEnv struct {
 	r     *gin.Engine
 	store *auth.Store
+	db    *sql.DB
 	tm    *auth.TokenManager
 	alice *auth.User
 	bob   *auth.User
@@ -27,7 +29,8 @@ type deviceEnv struct {
 func newDeviceEnv(t *testing.T) *deviceEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	store, err := auth.New(dbtest.NewDB(t))
+	db := dbtest.NewDB(t)
+	store, err := auth.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +50,7 @@ func newDeviceEnv(t *testing.T) *deviceEnv {
 	api.DELETE("/auth/devices/:id", RevokeDevice(store))
 	api.POST("/auth/devices/:id/pin", SetDevicePIN(store))
 	api.GET("/auth/me", Me(store))
-	env := &deviceEnv{r: r, store: store, tm: tm}
+	env := &deviceEnv{r: r, store: store, db: db, tm: tm}
 	env.alice = env.mkUser(t, "alice", auth.RoleUser)
 	env.bob = env.mkUser(t, "bob", auth.RoleAdmin)
 	return env
