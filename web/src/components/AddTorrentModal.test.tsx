@@ -6,7 +6,7 @@ import i18n from '../lib/i18n'
 import type { DownloadClient, TorrentInfo } from '../api/client'
 import * as pubApi from '../api/publication'
 import AddTorrentModal from './AddTorrentModal'
-import { MAX_DIRECT_FILES } from '../lib/driveDirect'
+import { formatBytes } from '../lib/format'
 
 // The modal routes a Drive destination through POST /publication/direct (one
 // publication per selected file) and a homelab folder through the internal
@@ -34,6 +34,8 @@ vi.mock('../api/publication', () => ({
   listPublicationDestinations: vi.fn(),
   listPublicationNodes: vi.fn(async () => null),
   publishDirect: vi.fn(),
+  publishDirectBatch: vi.fn(),
+  getBatchJob: vi.fn(),
 }))
 
 const dest = { accountId: 'me@example.com', logicalId: 'library' }
@@ -91,7 +93,13 @@ beforeEach(() => {
   vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([dest])
   vi.mocked(pubApi.listPublicationNodes).mockResolvedValue(null)
   vi.mocked(pubApi.publishDirect).mockReset()
+  vi.mocked(pubApi.publishDirectBatch).mockReset()
+  vi.mocked(pubApi.getBatchJob).mockReset()
 })
+
+function batchJob(over: Partial<pubApi.BatchJob> = {}): pubApi.BatchJob {
+  return { id: 'batch-1', status: 'finished', total: 0, done: 0, created: 0, existing: 0, skipped: 0, failed: 0, startedAt: '', ...over }
+}
 afterEach(cleanup)
 
 describe('AddTorrentModal destination', () => {
@@ -178,20 +186,26 @@ describe('AddTorrentModal destination', () => {
     expect(pubApi.publishDirect).not.toHaveBeenCalled()
   })
 
-  it('refuses a Drive upload above the per-request cap, whatever the torrents', async () => {
-    // Two season packs of 251 videos each: every file is pre-selected and each
-    // torrent is under the cap, but the request total (502) is not.
-    const half = MAX_DIRECT_FILES / 2 + 1
+  it('warns about a big Drive request and sends it only once the user confirms', async () => {
+    // Two packs of 251 videos each (502 files): no cap, but a warning with the
+    // count, the size and Drive's daily quota, and Confirm waits for the tick.
+    const half = 251
     apiMocks.streamAddTorrentFile
       .mockResolvedValueOnce(videos(half, 'c'.repeat(40)))
       .mockResolvedValueOnce(videos(half, 'd'.repeat(40)))
+    vi.mocked(pubApi.publishDirectBatch).mockResolvedValue(batchJob({ total: half, done: half, created: half }))
     renderModal(twoFiles)
     const user = userEvent.setup()
 
     await chooseDestination(user, driveOptionName())
+    expect(await screen.findByText(i18n.t('publication.direct.large.summary', { count: 502, size: formatBytes(502 * 2_000), days: 1 }))).toBeInTheDocument()
+    expect(confirm()).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: i18n.t('publication.direct.large.confirm') }))
     await user.click(confirm())
 
-    expect(await screen.findByText(i18n.t('publication.direct.validation.tooMany', { max: MAX_DIRECT_FILES }))).toBeInTheDocument()
+    await waitFor(() => expect(pubApi.publishDirectBatch).toHaveBeenCalledTimes(2))
+    for (const [req] of vi.mocked(pubApi.publishDirectBatch).mock.calls) expect(req).toMatchObject({ all: true })
+    expect(await screen.findByRole('status')).toHaveTextContent(i18n.t('downloads.addTorrent.driveQueued', { count: 502 }))
     expect(pubApi.publishDirect).not.toHaveBeenCalled()
   })
 
@@ -208,12 +222,11 @@ describe('AddTorrentModal destination', () => {
     await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalledWith(expect.objectContaining({ seed: true, fileIndex: 1 })))
   })
 
-  it('counts the Drive requests on the confirm button while they settle', async () => {
+  it('shows the server batch progress on the confirm button', async () => {
     apiMocks.streamAddTorrentFile.mockResolvedValue(videos(3, hash))
-    const pending: (() => void)[] = []
-    vi.mocked(pubApi.publishDirect).mockImplementation(() => new Promise(resolve => {
-      pending.push(() => resolve({} as pubApi.Publication))
-    }))
+    vi.mocked(pubApi.publishDirectBatch).mockResolvedValue(batchJob({ status: 'running', total: 3, done: 1, created: 1 }))
+    let finish: (j: pubApi.BatchJob) => void = () => {}
+    vi.mocked(pubApi.getBatchJob).mockImplementation(() => new Promise(resolve => { finish = resolve }))
     renderModal(oneFile)
     const user = userEvent.setup()
 
@@ -221,20 +234,15 @@ describe('AddTorrentModal destination', () => {
     await user.click(confirm())
 
     const label = (done: number) => i18n.t('publication.direct.submitting', { done, total: 3 })
-    expect(await screen.findByText(label(0))).toBeInTheDocument()
-    await waitFor(() => expect(pending).toHaveLength(3))
-    await act(async () => { pending[0]() })
     expect(await screen.findByText(label(1))).toBeInTheDocument()
-    await act(async () => { pending[1](); pending[2]() })
+    await waitFor(() => expect(pubApi.getBatchJob).toHaveBeenCalled(), { timeout: 3000 })
+    await act(async () => { finish(batchJob({ total: 3, done: 3, created: 3 })) })
     expect(await screen.findByRole('status')).toHaveTextContent(i18n.t('downloads.addTorrent.driveQueued', { count: 3 }))
-    expect(screen.queryByText(label(3))).toBeNull()
   })
 
   it('keeps the modal open and reports a partial failure', async () => {
     apiMocks.streamAddTorrentFile.mockResolvedValue(videos(2, hash))
-    vi.mocked(pubApi.publishDirect)
-      .mockResolvedValueOnce({} as pubApi.Publication)
-      .mockRejectedValueOnce(axiosErr(409, 'already published'))
+    vi.mocked(pubApi.publishDirectBatch).mockResolvedValue(batchJob({ total: 2, done: 2, created: 1, failed: 1, firstError: 'already published' }))
     const { onAdded } = renderModal(oneFile)
     const user = userEvent.setup()
 

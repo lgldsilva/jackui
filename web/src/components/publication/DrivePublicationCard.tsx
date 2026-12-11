@@ -68,7 +68,7 @@ function NodeTag({ p }: { readonly p: Publication }) {
   )
 }
 
-function ProgressBar({ pct, name }: { readonly pct: number; readonly name: string }) {
+export function ProgressBar({ pct, name }: { readonly pct: number; readonly name: string }) {
   const { t } = useTranslation()
   return (
     <div className="flex items-center gap-2">

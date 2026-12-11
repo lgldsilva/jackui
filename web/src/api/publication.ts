@@ -52,8 +52,9 @@ export const listPublicationDestinations = async (): Promise<PublicationDestinat
   }
 }
 
-export const listPublications = async (): Promise<Publication[]> => {
-  const { data } = await api.get<Publication[]>('/publication/intents')
+// standalone leaves out the files of packs (listed by listPublicationPacks).
+export const listPublications = async (standalone = false): Promise<Publication[]> => {
+  const { data } = await api.get<Publication[]>('/publication/intents', standalone ? { params: { standalone: 1 } } : undefined)
   return data || []
 }
 
@@ -130,4 +131,115 @@ export const archivePublication = async (id: string): Promise<Publication> => {
 export const unarchivePublication = async (id: string): Promise<Publication> => {
   const { data } = await api.delete<Publication>(`/publication/intents/${encodeURIComponent(id)}/archive`)
   return data
+}
+
+// ─── Batches and packs ─────────────────────────────────────────────────────
+
+export type DirectBatchInput = {
+  magnet: string
+  infoHash: string
+  // The files to send; omitted with all=true (every file of the torrent).
+  fileIndices?: number[]
+  all?: boolean
+  accountId: string
+  logicalId: string
+  seed?: boolean
+  targetNodeId?: string
+}
+
+// A batch job: the server creates one publication per file, on its own (the
+// tab may close). total is 0 until the torrent's metadata is known.
+export type BatchJob = {
+  id: string
+  status: 'running' | 'finished' | 'aborted'
+  total: number
+  done: number
+  created: number
+  existing: number
+  skipped: number
+  failed: number
+  firstError?: string
+  error?: string
+  startedAt: string
+  finishedAt?: string
+}
+
+// publishDirectBatch asks the server to send many files of one torrent to
+// Drive (202 with the job; the same request again returns the same job).
+export const publishDirectBatch = async (input: DirectBatchInput): Promise<BatchJob> => {
+  const { data } = await api.post<BatchJob>('/publication/direct/batch', input)
+  return data
+}
+
+export const getBatchJob = async (id: string): Promise<BatchJob> => {
+  const { data } = await api.get<BatchJob>(`/publication/direct/batch/${encodeURIComponent(id)}`)
+  return data
+}
+
+// A pack: every file of one multi-file torrent sent to one Drive destination.
+export type PublicationPack = {
+  infoHash: string
+  accountId: string
+  logicalId: string
+  folder: string
+  total: number
+  running: number
+  waiting: number
+  verified: number
+  cancelled: number
+  failed: number
+  archived: number
+  totalBytes: number
+  verifiedBytes: number
+  // Bytes read so far of the files running on the node serving the page.
+  progressBytes?: number
+  seedRequested: number
+  seeding: number
+  nodes: string[]
+  createdAt: string
+  updatedAt: string
+  // Set while Drive throttles the pack's account on one of its nodes (a
+  // rate limit or the daily upload quota): that node's uploads wait until
+  // then, nothing fails.
+  throttledUntil?: string
+  throttleReason?: string
+  throttledNode?: string
+}
+
+export type PackFilter = 'all' | 'active' | 'failed' | 'done'
+
+export type PackRef = Pick<PublicationPack, 'infoHash' | 'accountId' | 'logicalId'>
+
+// null when the server has no pack routes (older server).
+export const listPublicationPacks = async (): Promise<PublicationPack[] | null> => {
+  try {
+    const { data } = await api.get<PublicationPack[]>('/publication/packs')
+    return data || []
+  } catch (e) {
+    if (axios.isAxiosError(e) && e.response?.status === 404) return null
+    throw e
+  }
+}
+
+export const listPackPublications = async (
+  pack: PackRef, filter: PackFilter, offset: number, limit: number,
+): Promise<Publication[]> => {
+  const { data } = await api.get<Publication[]>(`/publication/packs/${encodeURIComponent(pack.infoHash)}/intents`, {
+    params: { accountId: pack.accountId, logicalId: pack.logicalId, filter, offset, limit },
+  })
+  return data || []
+}
+
+// cancelPack cancels every file of the pack still waiting or uploading.
+export const cancelPack = async (pack: PackRef): Promise<number> => {
+  const { data } = await api.post<{ cancelled: number }>(`/publication/packs/${encodeURIComponent(pack.infoHash)}/cancel`,
+    { accountId: pack.accountId, logicalId: pack.logicalId })
+  return data.cancelled
+}
+
+// resumePack queues every cancelled file of the pack again.
+export const resumePack = async (pack: PackRef): Promise<number> => {
+  const { data } = await api.post<{ resumed: number }>(`/publication/packs/${encodeURIComponent(pack.infoHash)}/resume`,
+    { accountId: pack.accountId, logicalId: pack.logicalId })
+  return data.resumed
 }

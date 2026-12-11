@@ -1,0 +1,145 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { render, screen, cleanup, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import i18n from '../../lib/i18n'
+import * as pubApi from '../../api/publication'
+import type { Tab } from '../downloads/tabs'
+import { PublicationProvider } from './PublicationContext'
+import { DrivePublicationList } from './DrivePublicationList'
+import { useDriveTabPublications } from './useDrivePublications'
+import { PACK_PAGE } from './DrivePackFiles'
+
+vi.mock('../../api/publication', () => ({
+  listPublicationDestinations: vi.fn(),
+  listPublications: vi.fn(),
+  listPublicationPacks: vi.fn(),
+  listPackPublications: vi.fn(),
+  cancelPack: vi.fn(),
+  resumePack: vi.fn(),
+  cancelPublication: vi.fn(),
+  requestPublicationSeed: vi.fn(),
+  stopPublicationSeed: vi.fn(),
+  archivePublication: vi.fn(),
+  unarchivePublication: vi.fn(),
+}))
+
+const hash = 'c'.repeat(40)
+const dest = { accountId: 'me@example.com', logicalId: 'library', seedable: false }
+
+function pack(over: Partial<pubApi.PublicationPack> = {}): pubApi.PublicationPack {
+  return {
+    infoHash: hash, accountId: dest.accountId, logicalId: dest.logicalId, folder: 'Big Pack [cccccccc]',
+    total: 14_140, running: 1, waiting: 14_000, verified: 139, cancelled: 0, failed: 0, archived: 0,
+    totalBytes: 400e9, verifiedBytes: 4e9, progressBytes: 0, seedRequested: 0, seeding: 0, nodes: ['oci-ampere-1'],
+    createdAt: '', updatedAt: '2026-12-11T10:00:00Z', ...over,
+  }
+}
+
+function member(i: number): pubApi.Publication {
+  return {
+    id: `m${i}`, state: 'staged', accountId: dest.accountId, logicalId: dest.logicalId, assetId: `swarm:${hash}:${i}`,
+    contentSize: 10, name: `file${i}.jpg`, sourceMode: 'swarm', createdAt: '', updatedAt: '',
+  }
+}
+
+function Harness({ tab }: { readonly tab: Tab }) {
+  const drive = useDriveTabPublications(tab)
+  return <DrivePublicationList activeTab={tab} downloads={[]} drive={drive} />
+}
+
+function renderList(tab: Tab = 'downloading') {
+  return render(<PublicationProvider><Harness tab={tab} /></PublicationProvider>)
+}
+
+beforeEach(() => {
+  vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([dest])
+  vi.mocked(pubApi.listPublications).mockReset().mockResolvedValue([])
+  vi.mocked(pubApi.listPublicationPacks).mockReset().mockResolvedValue([pack()])
+  vi.mocked(pubApi.listPackPublications).mockReset()
+  vi.mocked(pubApi.cancelPack).mockReset()
+  vi.mocked(pubApi.resumePack).mockReset()
+})
+afterEach(cleanup)
+
+describe('Drive pack card', () => {
+  it('shows a 14,140-file pack as one card with its counts, asking only for files outside packs', async () => {
+    renderList()
+    expect(await screen.findByText('Big Pack [cccccccc]')).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(i18n.t('publication.pack.verified', { count: 139, total: 14_140 })))).toBeInTheDocument()
+    expect(pubApi.listPublications).toHaveBeenCalledWith(true)
+    expect(pubApi.listPackPublications).not.toHaveBeenCalled()
+  })
+
+  it('cancels and resumes the whole pack', async () => {
+    vi.mocked(pubApi.cancelPack).mockResolvedValue(14_001)
+    const user = userEvent.setup()
+    renderList()
+    await user.click(await screen.findByRole('button', { name: i18n.t('publication.pack.cancel') }))
+    await waitFor(() => expect(pubApi.cancelPack).toHaveBeenCalledWith(expect.objectContaining({ infoHash: hash, ...{ accountId: dest.accountId, logicalId: dest.logicalId } })))
+
+    cleanup()
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({ running: 0, waiting: 0, cancelled: 14_001 })])
+    vi.mocked(pubApi.resumePack).mockResolvedValue(14_001)
+    renderList('failed')
+    await user.click(await screen.findByRole('button', { name: i18n.t('publication.pack.resume', { count: 14_001 }) }))
+    await waitFor(() => expect(pubApi.resumePack).toHaveBeenCalledTimes(1))
+  })
+
+  it('says when there was nothing left to cancel', async () => {
+    vi.mocked(pubApi.cancelPack).mockResolvedValue(0)
+    const user = userEvent.setup()
+    renderList()
+    await user.click(await screen.findByRole('button', { name: i18n.t('publication.pack.cancel') }))
+    expect(await screen.findByText(i18n.t('publication.pack.nothingTo.cancel'))).toBeInTheDocument()
+  })
+
+  it('reports a refused pack action', async () => {
+    vi.mocked(pubApi.cancelPack).mockRejectedValue(new Error('boom'))
+    const user = userEvent.setup()
+    renderList()
+    await user.click(await screen.findByRole('button', { name: i18n.t('publication.pack.cancel') }))
+    expect(await screen.findByText(i18n.t('publication.pack.cancelFailed', { reason: 'boom' }))).toBeInTheDocument()
+  })
+
+  it('pages through the files the tab is about', async () => {
+    vi.mocked(pubApi.listPackPublications).mockImplementation(async (_p, _f, offset) =>
+      Array.from({ length: PACK_PAGE + 1 }, (_, i) => member(offset + i)))
+    const user = userEvent.setup()
+    renderList()
+    await user.click(await screen.findByRole('button', { name: i18n.t('publication.pack.showFiles', { count: 14_140 }) }))
+    expect(await screen.findByText('file0.jpg')).toBeInTheDocument()
+    expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.objectContaining({ infoHash: hash }), 'active', 0, PACK_PAGE + 1)
+    expect(screen.queryByText(`file${PACK_PAGE}.jpg`)).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: i18n.t('publication.pack.next') }))
+    expect(await screen.findByText(`file${PACK_PAGE}.jpg`)).toBeInTheDocument()
+    expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'active', PACK_PAGE, PACK_PAGE + 1)
+
+    const filters = screen.getByRole('group', { name: i18n.t('publication.pack.filterLabel') })
+    await user.click(within(filters).getByRole('button', { name: i18n.t('publication.pack.filter.failed') }))
+    await waitFor(() => expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'failed', 0, PACK_PAGE + 1))
+  })
+
+  it('says when Drive throttles the pack\'s node', async () => {
+    const until = new Date(Date.now() + 15 * 60_000).toISOString()
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({ throttledUntil: until, throttledNode: 'oci-ampere-1', throttleReason: 'dailyLimitExceeded' })])
+    renderList()
+    const hhmm = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    expect(await screen.findByText(i18n.t('publication.pack.quota', { node: 'oci-ampere-1', until: hhmm }))).toBeInTheDocument()
+  })
+
+  it('tells a full Drive apart from a quota that resets by itself', async () => {
+    const until = new Date(Date.now() + 60 * 60_000).toISOString()
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({ throttledUntil: until, throttledNode: 'oci-ampere-1', throttleReason: 'storageQuotaExceeded' })])
+    renderList()
+    const hhmm = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    expect(await screen.findByText(i18n.t('publication.pack.full', { node: 'oci-ampere-1', until: hhmm }))).toBeInTheDocument()
+  })
+
+  it('leaves a finished pack off the downloading tab', async () => {
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({ running: 0, waiting: 0, verified: 14_140 })])
+    renderList()
+    await waitFor(() => expect(pubApi.listPublications).toHaveBeenCalled())
+    expect(screen.queryByText('Big Pack [cccccccc]')).toBeNull()
+  })
+})

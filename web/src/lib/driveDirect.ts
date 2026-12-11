@@ -3,11 +3,44 @@
 // one publication per file.
 import { destinationKey, parseDestinationKey, type DestinationRef } from './publication'
 
-// Above this the modal refuses to submit: each file is a separate publication.
-// Sized for a whole season/series pack; the server lists up to as many
-// publications per owner (publicationintent.MaxOwnerList), so a full request
-// stays visible on the Downloads page.
-export const MAX_DIRECT_FILES = 500
+// Above this many files (or a day's Drive quota of bytes) the modal asks the
+// user to confirm: nothing is refused, the server queues every file and its
+// worker uploads them one at a time. A request of several files runs on the
+// server (POST /publication/direct/batch), so closing the tab stops nothing.
+export const LARGE_DIRECT_FILES = 500
+
+// Google Drive lets one account upload about 750 GB a day; past it, uploads
+// wait (the node pauses and retries) until the quota frees up.
+export const DRIVE_DAILY_BYTES = 750e9
+
+// LargeDriveRequest describes a request big enough to warn about.
+export type LargeDriveRequest = { readonly count: number; readonly bytes: number; readonly days: number }
+
+// driveDays is how many days of Drive's upload quota `bytes` needs (at least 1).
+export function driveDays(bytes: number): number {
+  return Math.max(1, Math.ceil(bytes / DRIVE_DAILY_BYTES))
+}
+
+// largeDriveRequest is the warning to show before sending `count` files of
+// `bytes` to Drive, or null when the request is ordinary.
+export function largeDriveRequest(count: number, bytes: number): LargeDriveRequest | null {
+  if (count <= LARGE_DIRECT_FILES && bytes <= DRIVE_DAILY_BYTES) return null
+  return { count, bytes, days: driveDays(bytes) }
+}
+
+// selectedTotals counts the selected files and their bytes.
+export function selectedTotals(
+  files: readonly { readonly index: number; readonly size?: number }[] | null, selected: ReadonlySet<number>,
+): { readonly count: number; readonly bytes: number } {
+  let count = 0
+  let bytes = 0
+  for (const f of files ?? []) {
+    if (!selected.has(f.index)) continue
+    count++
+    bytes += f.size ?? 0
+  }
+  return { count, bytes }
+}
 
 export type DirectRequest = {
   readonly magnet: string
@@ -32,22 +65,22 @@ export type DirectOptions = {
 export type DirectSource = { readonly magnet: string; readonly infoHash: string }
 
 export type SelectionCheck =
-  | { readonly ok: true; readonly indices: readonly number[] }
-  | { readonly ok: false; readonly reason: 'noFiles' | 'empty' | 'tooMany' }
+  | { readonly ok: true; readonly indices: readonly number[]; readonly all: boolean }
+  | { readonly ok: false; readonly reason: 'noFiles' | 'empty' }
 
 // checkDirectSelection validates the picker's selection against the resolved
 // file list. A Drive upload needs concrete file indices, so an unresolved list
-// is refused instead of falling back to the backend's "best file" pick.
+// is refused instead of falling back to the backend's "best file" pick. all
+// is true when every file is picked (the request then says so instead of
+// listing thousands of indices).
 export function checkDirectSelection(
   files: readonly { readonly index: number }[] | null,
   selected: ReadonlySet<number>,
-  max: number = MAX_DIRECT_FILES,
 ): SelectionCheck {
   if (!files || files.length === 0) return { ok: false, reason: 'noFiles' }
   const indices = files.filter(f => selected.has(f.index)).map(f => f.index).sort((a, b) => a - b)
   if (indices.length === 0) return { ok: false, reason: 'empty' }
-  if (indices.length > max) return { ok: false, reason: 'tooMany' }
-  return { ok: true, indices }
+  return { ok: true, indices, all: indices.length === files.length }
 }
 
 export function buildDirectRequests(
@@ -119,6 +152,27 @@ const nodeConflictKeys: readonly (readonly [string, string])[] = [
   ['unknown node', 'publication.direct.errors.unknownNode'],
   ['this file is already being published on another node', 'publication.direct.errors.otherNode'],
 ]
+
+// The texts a server-side batch reports (the single-file route's messages,
+// in English) and the translation each one gets; an unknown one is shown as
+// the server wrote it, as failureReason does for a conflict.
+const batchTextKeys: readonly (readonly [string, string])[] = [
+  ['not allowed to publish', 'publication.direct.errors.notAllowed'],
+  ['private torrents cannot be sent', 'publication.direct.errors.conflict'],
+  ['the torrent\'s metadata could not be fetched', 'publication.direct.errors.metadata'],
+  ['this node cannot prove the file', 'publication.direct.errors.unprovable'],
+  ['direct publication is not available', 'publication.direct.errors.unsupported'],
+  ['invalid publication request', 'publication.direct.errors.invalid'],
+  ['publication unavailable', 'publication.errors.generic'],
+  ['the batch was interrupted', 'publication.direct.errors.interrupted'],
+  ...nodeConflictKeys,
+]
+
+// batchReason translates a batch's error text (firstError / error).
+export function batchReason(t: (key: string) => string, text: string): string {
+  const known = batchTextKeys.find(([prefix]) => text.startsWith(prefix))
+  return known ? t(known[1]) : text
+}
 
 // mapLimit runs fn over items with at most `limit` calls in flight and keeps
 // the results in input order. fn must not throw (wrap failures in its result).

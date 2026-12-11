@@ -2118,8 +2118,7 @@
       "submitting": "Sending to Google Drive… {{done}}/{{total}}",
       "validation": {
         "noFiles": "The file list is still unknown. Wait for the metadata to load before sending to Google Drive.",
-        "empty": "Select at least one file to send to Google Drive.",
-        "tooMany": "Too many files: select at most {{max}} files to send to Google Drive at once."
+        "empty": "Select at least one file to send to Google Drive."
       },
       "errors": {
         "invalid": "invalid request",
@@ -2131,10 +2130,19 @@
         "unsupported": "Sending straight to Drive is not available on this server.",
         "metadata": "The torrent's metadata could not be fetched (no peers?). Try again later.",
         "unknownNode": "the picked node cannot run direct uploads — pick another one or Automatic",
-        "otherNode": "this file is already being uploaded by another node — cancel it before picking another node"
+        "otherNode": "this file is already being uploaded by another node — cancel it before picking another node",
+        "interrupted": "the request was interrupted; ask again to resume it"
       },
       "allFailed": "Could not send to Google Drive: {{reason}}.",
-      "partialFailed": "{{failed}} of {{total}} files could not be sent to Google Drive: {{reason}}."
+      "partialFailed": "{{failed}} of {{total}} files could not be sent to Google Drive: {{reason}}.",
+      "batchDetached": "The server keeps creating the publications; follow them under Downloads.",
+      "batchAborted": "Sending stopped after {{done}} of {{total}} files: {{reason}}. Ask again to resume where it stopped.",
+      "large": {
+        "title": "Large Google Drive request",
+        "summary": "{{count}} files, {{size}} in total: about {{days}} day(s) of uploads at Google's quota (750 GB a day).",
+        "how": "Nothing is capped: the server queues every file and uploads them one at a time, even with this tab closed. When the daily quota runs out, the node pauses and resumes on its own. Follow, cancel and resume the pack under Downloads.",
+        "confirm": "Got it, send anyway"
+      }
     },
     "card": {
       "driveTag": "Google Drive",
@@ -2157,6 +2165,40 @@
         "notSeedable": "This Drive destination cannot seed.",
         "generic": "Could not change seeding right now. Try again."
       }
+    },
+    "pack": {
+      "filterLabel": "Filter the pack's files",
+      "filter": {
+        "all": "All",
+        "active": "Queued",
+        "failed": "Failed",
+        "done": "On Drive"
+      },
+      "loadFailed": "Could not load the pack's files.",
+      "noFiles": "No file matches this filter.",
+      "prev": "← Previous",
+      "next": "Next →",
+      "range": "{{from}}–{{to}}",
+      "verified": "{{count}} of {{total}} on Drive",
+      "running": "{{count}} uploading",
+      "waiting": "{{count}} queued",
+      "failed": "{{count}} failed",
+      "cancelled": "{{count}} cancelled",
+      "seeding": "{{count}} seeding",
+      "quota": "Google Drive's daily upload quota ran out on node {{node}}: uploads wait and resume on their own around {{until}}.",
+      "rateLimited": "Google Drive rate-limited uploads on node {{node}}: they resume on their own around {{until}}.",
+      "showFiles": "Show {{count}} files",
+      "hideFiles": "Hide files",
+      "cancel": "Cancel pack",
+      "cancelTitle": "Cancel the files of {{name}} still queued",
+      "resume": "Resume {{count}} cancelled",
+      "cancelFailed": "Could not cancel the pack: {{reason}}",
+      "resumeFailed": "Could not resume the pack: {{reason}}",
+      "nothingTo": {
+        "cancel": "Nothing to cancel: the remaining files are already on Drive, being verified.",
+        "resume": "Nothing to resume: no cancelled file can be queued again."
+      },
+      "full": "The Google Drive account is full (node {{node}}): free space on Drive and the uploads resume on their own — the node retries every hour (next around {{until}})."
     }
   },
   "archive": {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  MAX_DIRECT_FILES, buildDirectRequests, checkDirectSelection, directErrorKey, driveOptionValue,
+  DRIVE_DAILY_BYTES, LARGE_DIRECT_FILES, buildDirectRequests, driveDays, largeDriveRequest, selectedTotals, checkDirectSelection, directErrorKey, driveOptionValue,
   driveProgressLabel, failureReason, isCancellable, mapLimit, parseDriveOptionValue, progressPercent, summariseDirectResults,
 } from './driveDirect'
 
@@ -16,16 +16,32 @@ describe('checkDirectSelection', () => {
     expect(checkDirectSelection(files, new Set([9]))).toEqual({ ok: false, reason: 'empty' })
   })
   it('returns the selected indices sorted', () => {
-    expect(checkDirectSelection(files, new Set([3, 0, 7]))).toEqual({ ok: true, indices: [0, 3] })
+    expect(checkDirectSelection(files, new Set([3, 0, 7]))).toEqual({ ok: true, indices: [0, 3], all: false })
   })
-  it('allows a whole season pack of 500 files', () => {
-    expect(MAX_DIRECT_FILES).toBe(500)
+  it('never caps the selection: a 14,140-file pack is one request for every file', () => {
+    const many = Array.from({ length: 14_140 }, (_, i) => ({ index: i }))
+    const check = checkDirectSelection(many, new Set(many.map(f => f.index)))
+    expect(check.ok && check.all && check.indices.length).toBe(14_140)
   })
-  it('caps the selection', () => {
-    expect(checkDirectSelection(files, new Set([0, 1, 3]), 2)).toEqual({ ok: false, reason: 'tooMany' })
-    const many = Array.from({ length: MAX_DIRECT_FILES + 1 }, (_, i) => ({ index: i }))
-    expect(checkDirectSelection(many, new Set(many.map(f => f.index))).ok).toBe(false)
-    expect(checkDirectSelection(many, new Set(many.slice(0, MAX_DIRECT_FILES).map(f => f.index))).ok).toBe(true)
+})
+
+describe('large Drive requests', () => {
+  it('warns above the file threshold or a day of Drive quota, never below', () => {
+    expect(largeDriveRequest(LARGE_DIRECT_FILES, DRIVE_DAILY_BYTES)).toBeNull()
+    expect(largeDriveRequest(LARGE_DIRECT_FILES + 1, 1)).toEqual({ count: LARGE_DIRECT_FILES + 1, bytes: 1, days: 1 })
+    expect(largeDriveRequest(3, DRIVE_DAILY_BYTES + 1)).toEqual({ count: 3, bytes: DRIVE_DAILY_BYTES + 1, days: 2 })
+  })
+  it('estimates the days of the 750 GB daily quota for the real packs', () => {
+    const gib = 2 ** 30
+    expect(driveDays(362 * gib)).toBe(1)
+    expect(driveDays(721 * gib)).toBe(2)
+    expect(driveDays(722 * gib)).toBe(2)
+    expect(driveDays(0)).toBe(1)
+  })
+  it('totals the selected files', () => {
+    const list = [{ index: 0, size: 10 }, { index: 1, size: 5 }, { index: 2 }]
+    expect(selectedTotals(list, new Set([0, 2, 9]))).toEqual({ count: 2, bytes: 10 })
+    expect(selectedTotals(null, new Set([0]))).toEqual({ count: 0, bytes: 0 })
   })
 })
 

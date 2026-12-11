@@ -16,12 +16,13 @@ import { errMessage } from '../lib/errMessage'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { defaultSelectedFiles } from '../lib/torrentSelect'
 import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
+import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLargeWarning'
 import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
 import type { DestinationRef } from '../lib/publication'
 import { driveProgressLabel, type DriveProgress } from '../lib/driveDirect'
 import {
   TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID,
-  renderItemStatus, confirmDownloads, singleAddedResult, planDriveItems, drivePlanMessage, submitItemsToDrive,
+  renderItemStatus, confirmDownloads, singleAddedResult, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive,
   batchFailureMessage,
 } from './AddTorrentModal.helpers'
 
@@ -78,7 +79,10 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
   }, [])
   // A still-loading torrent has no file list to publish or enqueue: refuse
   // Confirm until every item resolved (it would be silently dropped).
-  const confirmDisabled = loading || success || items.some(item => item.loading) || items.every(item => item.loading || item.error)
+  // A big Drive request is only sent once the user confirms the warning.
+  const largeDrive = useLargeDriveConfirm(driveDest ? driveItemTotals(items) : null)
+  const confirmDisabled = loading || success || items.some(item => item.loading) || items.every(item => item.loading || item.error) ||
+    !largeDrive.confirmed
   
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pathInputRef = useRef<HTMLInputElement>(null)
@@ -531,6 +535,9 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
                   client only: an external client downloads everything itself. */}
               {selectedClientId === INTERNAL_ID && (
                 <DownloadDestinationPicker key={destEpoch} id="add-torrent-dest" onChange={setDest} />
+              )}
+              {largeDrive.info && (
+                <DriveLargeWarning info={largeDrive.info} confirmed={largeDrive.confirmed} onConfirm={largeDrive.setConfirmed} />
               )}
 
               {/* Resolved Torrents List */}

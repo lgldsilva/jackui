@@ -3,15 +3,17 @@ import { useTranslation } from 'react-i18next'
 import type { DownloadEntry } from '../../api/client'
 import { downloadAssetId, destinationKey } from '../../lib/publication'
 import { publicationsForTab } from '../../lib/drivePublications'
+import { packKey, packThrottle, packsForTab } from '../../lib/drivePacks'
+import { DrivePackCard } from './DrivePackCard'
 import type { Tab } from '../downloads/tabs'
 import { usePublication } from './PublicationContext'
 import { DrivePublicationCard } from './DrivePublicationCard'
 import type { DriveTabPublications } from './useDrivePublications'
 import { usePublicationActions } from './usePublicationActions'
 
-// The first page keeps the list light; a big Drive request (up to 500 files)
-// is reached page by page with the "more" button, so every card stays
-// cancellable/archivable here.
+// The first page keeps the list light; the rest is reached with the "more"
+// button. The files of a pack are not here: each pack is ONE card (with its
+// own paged file list), however many files it has.
 const MAX_SHOWN = 20
 const PAGE = 50
 
@@ -25,7 +27,7 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
 }) {
   const { t } = useTranslation()
   const ctx = usePublication()
-  const { items, reload } = drive
+  const { items, packs, reload } = drive
   const { busyId, error, cancel, toggleSeed, toggleArchive } = usePublicationActions(reload)
   const names = useMemo(() => new Map(downloads.map(d => [downloadAssetId(d), d.name])), [downloads])
   const seedable = useMemo(
@@ -39,10 +41,16 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
   const forTab = publicationsForTab(items, activeTab)
   const shown = forTab.slice(0, MAX_SHOWN + revealed)
   const hidden = forTab.length - shown.length
-  if (ctx === null || shown.length === 0) return null
+  const tabPacks = packsForTab(packs, activeTab)
+  if (ctx === null || (shown.length === 0 && tabPacks.length === 0)) return null
   return (
     <div className="flex flex-col gap-4 mb-4">
       {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+      {tabPacks.map(pack => (
+        <DrivePackCard key={packKey(pack)} pack={pack} tab={activeTab}
+          seedable={seedable.has(destinationKey({ accountId: pack.accountId, logicalId: pack.logicalId }))}
+          throttle={packThrottle(pack)} onChanged={reload} />
+      ))}
       {shown.map(p => (
         <DrivePublicationCard key={p.id} p={p}
           name={p.name || names.get(p.assetId) || p.assetId}

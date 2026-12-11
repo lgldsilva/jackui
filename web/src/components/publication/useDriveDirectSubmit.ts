@@ -3,18 +3,16 @@ import axios from 'axios'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { streamAdd, type SearchResult, type StreamFile } from '../../api/client'
-import { publishDirect } from '../../api/publication'
+import { getBatchJob, publishDirect, publishDirectBatch } from '../../api/publication'
 import type { DestinationRef } from '../../lib/publication'
 import { canonicalInfoHash } from '../../lib/magnet'
 import {
-  MAX_DIRECT_FILES, buildDirectRequests, checkDirectSelection, failureReason, mapLimit,
+  batchReason, buildDirectRequests, checkDirectSelection, failureReason,
   summariseDirectResults, type DirectResult, type DirectSource, type DirectSummary,
 } from '../../lib/driveDirect'
+import { queuedOf, watchBatch } from '../../lib/driveBatch'
 import { usePublication } from './PublicationContext'
-
-// Small concurrency: each request only stages a publication, but a big
-// selection should not hammer the server.
-const CONCURRENCY = 3
+import { useMountedRef } from '../../lib/useMountedRef'
 
 export type DriveSubmitInput = {
   readonly result: SearchResult
@@ -69,41 +67,82 @@ async function publishOne(req: Parameters<typeof publishDirect>[0]): Promise<Dir
     await publishDirect(req)
     return { fileIndex: req.fileIndex, ok: true }
   } catch (e) {
-    const status = axios.isAxiosError(e) ? e.response?.status : undefined
-    const data: unknown = axios.isAxiosError(e) ? e.response?.data : undefined
-    const message = typeof data === 'object' && data !== null && typeof (data as { error?: unknown }).error === 'string'
-      ? (data as { error: string }).error : undefined
-    return { fileIndex: req.fileIndex, ok: false, status, message }
+    return { fileIndex: req.fileIndex, ok: false, ...failureOf(e) }
   }
 }
 
+type SubmitArgs = DriveSubmitInput & {
+  readonly t: TFunction; readonly destLabel: string; readonly source: DirectSource; readonly indices: readonly number[]; readonly all: boolean
+  // True once the hook's component unmounted (the modal closed).
+  readonly stopped: () => boolean
+}
+
+// submitOne publishes a single file with one request.
+async function submitOne({ t, destLabel, source, indices, dest, seed = false, node = '' }: SubmitArgs): Promise<DriveSubmitOutcome> {
+  const [req] = buildDirectRequests(source, indices, dest, { seed, node })
+  const summary = summariseDirectResults([await publishOne(req)])
+  const reason = summary.failed > 0 ? failureReason(t, summary.firstFailure) : undefined
+  return { created: summary.created, failed: summary.failed, destLabel, error: reason !== undefined ? failureText(t, summary, reason) : null, reason }
+}
+
+// submitBatch hands every file to the server in one request and watches the
+// job it runs: the publications are created on the server even if the page
+// closes, and asking again resumes a job cut short.
+async function submitBatch({ t, destLabel, source, indices, all, dest, seed = false, node = '', onProgress, stopped }: SubmitArgs): Promise<DriveSubmitOutcome> {
+  let first
+  try {
+    first = await publishDirectBatch({
+      magnet: source.magnet, infoHash: source.infoHash.toLowerCase(), accountId: dest.accountId, logicalId: dest.logicalId,
+      ...(all ? { all: true } : { fileIndices: [...indices] }),
+      ...(seed ? { seed: true } : {}), ...(node ? { targetNodeId: node } : {}),
+    })
+  } catch (e) {
+    const failure = failureOf(e)
+    const reason = failureReason(t, failure)
+    return { created: 0, failed: indices.length, destLabel, error: t('publication.direct.allFailed', { reason }), reason }
+  }
+  onProgress?.(0, indices.length)
+  const { job, detached } = await watchBatch(first, getBatchJob, { onProgress, stopped })
+  const created = queuedOf(job)
+  if (detached) return { created: Math.max(created, 1), failed: 0, destLabel, error: t('publication.direct.batchDetached') }
+  const raw = job.error || (job.failed > 0 ? job.firstError || 'publication unavailable' : undefined)
+  const reason = raw === undefined ? undefined : batchReason(t, raw)
+  if (reason === undefined) return { created, failed: 0, destLabel, error: null }
+  const summary: DirectSummary = { created, failed: job.failed, total: created + job.failed }
+  const error = job.status === 'aborted'
+    ? t('publication.direct.batchAborted', { done: job.done, total: job.total || indices.length, reason })
+    : failureText(t, summary, reason)
+  return { created, failed: job.failed, destLabel, error, reason }
+}
+
+function failureOf(e: unknown): { status?: number; message?: string } {
+  const status = axios.isAxiosError(e) ? e.response?.status : undefined
+  const data: unknown = axios.isAxiosError(e) ? e.response?.data : undefined
+  const message = typeof data === 'object' && data !== null && typeof (data as { error?: unknown }).error === 'string'
+    ? (data as { error: string }).error : undefined
+  return { status, message }
+}
+
 // useDriveDirectSubmit returns the modal's submit for a Drive destination:
-// one POST /publication/direct per selected file (capped at MAX_DIRECT_FILES).
+// one POST /publication/direct for a single file, a server-side batch for
+// more (no cap: a big request only asks the user to confirm first).
 export function useDriveDirectSubmit() {
   const { t } = useTranslation()
   // Publications created here must show up on the Downloads list without
   // waiting for its slow idle poll; outside the provider this is a no-op.
   const publications = usePublication()
+  const mounted = useMountedRef()
   const bump = publications?.bump
-  return useCallback(async ({ result, files, selected, dest, seed = false, node = '', onProgress }: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
-    const destLabel = t('downloads.dest.driveOption', { name: dest.logicalId })
-    const check = checkDirectSelection(files, selected)
+  return useCallback(async (input: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
+    const destLabel = t('downloads.dest.driveOption', { name: input.dest.logicalId })
+    const check = checkDirectSelection(input.files, input.selected)
     if (!check.ok) {
-      return { created: 0, failed: 0, destLabel, error: t(`publication.direct.validation.${check.reason}`, { max: MAX_DIRECT_FILES }) }
+      return { created: 0, failed: 0, destLabel, error: t(`publication.direct.validation.${check.reason}`) }
     }
-    const source = await resolveSource(result)
-    const requests = buildDirectRequests(source, check.indices, dest, { seed, node })
-    onProgress?.(0, requests.length)
-    const results = await mapLimit(requests, CONCURRENCY, publishOne, done => onProgress?.(done, requests.length))
-    const summary = summariseDirectResults(results)
-    if (summary.created > 0) bump?.()
-    const reason = summary.failed > 0 ? failureReason(t, summary.firstFailure) : undefined
-    return {
-      created: summary.created,
-      failed: summary.failed,
-      destLabel,
-      error: reason !== undefined ? failureText(t, summary, reason) : null,
-      reason,
-    }
-  }, [t, bump])
+    const source = await resolveSource(input.result)
+    const args: SubmitArgs = { ...input, t, destLabel, source, indices: check.indices, all: check.all, stopped: () => !mounted.current }
+    const out = check.indices.length === 1 ? await submitOne(args) : await submitBatch(args)
+    if (out.created > 0) bump?.()
+    return out
+  }, [t, bump, mounted])
 }

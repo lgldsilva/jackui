@@ -34,6 +34,7 @@ import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
 import { PublicationProvider } from '../components/publication/PublicationContext'
 import { useDriveTabPublications } from '../components/publication/useDrivePublications'
 import { addPublicationCounts } from '../lib/drivePublications'
+import { addPackCounts } from '../lib/drivePacks'
 import { GlobalActionToolbar } from '../components/downloads/GlobalActionToolbar'
 import { DownloadsFiltersBar } from '../components/downloads/DownloadsFiltersBar'
 import { DownloadsTabsBar } from '../components/downloads/DownloadsTabsBar'
@@ -359,7 +360,7 @@ function DownloadsPageContent() {
         <DownloadsTabsBar
           activeTab={activeTab}
           setActiveTab={setActiveTab}
-          tabCounts={addPublicationCounts(tabCounts, drive.items)}
+          tabCounts={addPackCounts(addPublicationCounts(tabCounts, drive.items), drive.packs)}
           isAdmin={isAdmin}
           isGuest={isGuest}
           showAllUsers={showAllUsers}
