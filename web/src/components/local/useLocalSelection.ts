@@ -79,7 +79,9 @@ export function useLocalSelection(
       while (i < dirs.length) {
         const dir = dirs[i++]
         const r = await localWalk(activeMount, dir.path, true) // media_only
-        out.push(...r.entries.filter((e) => !e.isDir))
+        // One push per entry: spreading a walk of ~10^5 files into push()
+        // arguments overflows the stack (#397).
+        for (const e of r.entries) if (!e.isDir) out.push(e)
       }
     }
     await Promise.all(Array.from({ length: Math.min(concurrency, dirs.length) }, worker))

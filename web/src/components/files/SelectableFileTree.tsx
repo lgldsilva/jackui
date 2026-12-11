@@ -3,10 +3,12 @@ import { useTranslation } from 'react-i18next'
 import { ChevronRight, ChevronDown, Folder, FolderOpen } from 'lucide-react'
 import { StreamFile } from '../../api/client'
 import {
-  buildFileTree, countFilesUnder, flattenTreeCapped, keyNavAction, allDirPaths,
+  buildFileTree, flattenTreeCapped, keyNavAction, allDirPaths,
   type DirNode, type FileNode,
 } from '../../lib/fileTree'
-import { dirTriState, toggleDirSelection, toggleFileSelection, type TriState } from '../../lib/treeSelect'
+import {
+  summarizeDirs, toggleDirSelection, toggleFileSelection, triStateOf, type DirCounts, type TriState,
+} from '../../lib/treeSelect'
 import { useIncrementalReveal } from '../player/useIncrementalReveal'
 import { formatBytes } from '../../lib/format'
 import { fileIcon } from './fileIcon'
@@ -19,6 +21,7 @@ type SelectableFileTreeProps = {
 }
 
 const INDENT_PX = 14
+const NO_FILES: DirCounts = { total: 0, selected: 0 }
 const NAV_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Enter', ' '])
 
 // Checkbox with the third "indeterminate" state — not a JSX attribute, so it's
@@ -66,6 +69,10 @@ export function SelectableFileTree({ files, selected, onChange, filter = '' }: S
   )
   const reveal = useIncrementalReveal(totalFiles, filter)
   const { rows } = useMemo(() => flattenTreeCapped(root, expanded, reveal.visible), [root, expanded, reveal.visible])
+
+  // One O(files) pass per (tree, selection) gives every folder row its count and
+  // tri-state — not a subtree walk per folder per render (#397).
+  const dirCounts = useMemo(() => summarizeDirs(root, selected), [root, selected])
 
   const [focusIdx, setFocusIdx] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -117,13 +124,15 @@ export function SelectableFileTree({ files, selected, onChange, filter = '' }: S
       {rows.map((row, i) => {
         const indent = { paddingLeft: `${row.depth * INDENT_PX + 4}px` }
         if (row.kind === 'dir') {
+          const counts = dirCounts.get(row.node) ?? NO_FILES
           return (
             <DirSelectRow
               key={`d:${row.node.path}`}
               node={row.node}
               expanded={row.expanded}
               indent={indent}
-              tri={dirTriState(row.node, selected)}
+              tri={triStateOf(counts.total, counts.selected)}
+              fileCount={counts.total}
               rowIdx={i}
               tabbable={i === focusIdx}
               onExpand={() => toggle(row.node.path)}
@@ -168,6 +177,7 @@ type DirRowProps = {
   readonly expanded: boolean
   readonly indent: React.CSSProperties
   readonly tri: TriState
+  readonly fileCount: number
   readonly rowIdx: number
   readonly tabbable: boolean
   readonly onExpand: () => void
@@ -176,7 +186,7 @@ type DirRowProps = {
   readonly onFocus: () => void
 }
 
-function DirSelectRow({ node, expanded, indent, tri, rowIdx, tabbable, onExpand, onToggleSel, onKeyDown, onFocus }: DirRowProps) {
+function DirSelectRow({ node, expanded, indent, tri, fileCount, rowIdx, tabbable, onExpand, onToggleSel, onKeyDown, onFocus }: DirRowProps) {
   const ariaChecked = tri === 'some' ? 'mixed' : tri === 'all'
   return (
     <div
@@ -198,7 +208,7 @@ function DirSelectRow({ node, expanded, indent, tri, rowIdx, tabbable, onExpand,
           ? <FolderOpen className="w-3.5 h-3.5 flex-shrink-0 text-amber-500/80" />
           : <Folder className="w-3.5 h-3.5 flex-shrink-0 text-amber-500/80" />}
         <span className="truncate flex-1 font-medium">{node.name}</span>
-        <span className="text-text-muted flex-shrink-0 text-[10px] tabular-nums">{countFilesUnder(node)}</span>
+        <span className="text-text-muted flex-shrink-0 text-[10px] tabular-nums">{fileCount}</span>
       </button>
     </div>
   )

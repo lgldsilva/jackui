@@ -17,31 +17,84 @@ export type TriState = 'all' | 'none' | 'some'
 // getFileIndicesUnder collects the file.index of every file leaf under a node
 // (a single index for a file node). This walks the FULL model — not the
 // render-capped flatten — so toggling a folder with thousands of unrendered
-// files still flips all of them.
+// files still flips all of them. It walks with an explicit stack into ONE
+// output array: spreading a child's result into push() (`out.push(...sub)`)
+// passes every index as a call argument and overflows the stack once a folder
+// holds ~10^5 files (#397).
 export function getFileIndicesUnder<T extends FileTreeFile>(node: TreeNode<T>): number[] {
-  if (node.type === 'file') return [node.file.index]
   const out: number[] = []
-  for (const c of node.children) {
-    if (c.type === 'file') out.push(c.file.index)
-    else out.push(...getFileIndicesUnder(c))
+  const stack: TreeNode<T>[] = [node]
+  while (stack.length > 0) {
+    const n = stack.pop() as TreeNode<T>
+    if (n.type === 'file') {
+      out.push(n.file.index)
+      continue
+    }
+    // Reverse so children come off the stack in display order.
+    for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i])
   }
   return out
 }
 
+// triStateOf maps (descendant files, selected among them) to the checkbox
+// state. An empty folder (e.g. filtered to nothing) is 'none', never 'all', so
+// it doesn't render as a checked box with nothing behind it.
+export function triStateOf(total: number, hit: number): TriState {
+  if (total === 0 || hit === 0) return 'none'
+  if (hit >= total) return 'all'
+  return 'some'
+}
+
 // dirTriState reports whether all / none / some of a folder's descendants are
-// selected. An empty folder (e.g. filtered to nothing) is 'none', never 'all',
-// so it doesn't render as a checked box with nothing behind it.
+// selected, for ONE folder (the tree view uses summarizeDirs for every row).
 export function dirTriState<T extends FileTreeFile>(
   node: DirNode<T>,
   selected: ReadonlySet<number>,
 ): TriState {
-  const indices = getFileIndicesUnder(node)
-  if (indices.length === 0) return 'none'
+  let total = 0
   let hit = 0
-  for (const i of indices) if (selected.has(i)) hit++
-  if (hit === 0) return 'none'
-  if (hit === indices.length) return 'all'
-  return 'some'
+  for (const i of getFileIndicesUnder(node)) {
+    total++
+    if (selected.has(i)) hit++
+  }
+  return triStateOf(total, hit)
+}
+
+// Per-folder counts for rendering: how many files sit under it and how many of
+// those are selected.
+export type DirCounts = { readonly total: number; readonly selected: number }
+
+// summarizeDirs computes DirCounts for EVERY folder of the tree in one
+// post-order pass — O(files) for the whole tree. The tree view memoizes it per
+// (tree, selection), so rendering a tri-state checkbox + file count per folder
+// row no longer re-walks that folder's subtree on every render (a 190k-file
+// folder made each render O(files × visible folders)).
+export function summarizeDirs<T extends FileTreeFile>(
+  root: DirNode<T>,
+  selected: ReadonlySet<number>,
+): Map<DirNode, DirCounts> {
+  const out = new Map<DirNode, DirCounts>()
+  // Recursion here is bounded by folder DEPTH, not file count, and nothing is
+  // spread into call arguments — so it is safe on a 190k-file folder.
+  const visit = (dir: DirNode<T>): DirCounts => {
+    let total = 0
+    let hit = 0
+    for (const c of dir.children) {
+      if (c.type === 'file') {
+        total++
+        if (selected.has(c.file.index)) hit++
+      } else {
+        const sub = visit(c)
+        total += sub.total
+        hit += sub.selected
+      }
+    }
+    const counts = { total, selected: hit }
+    out.set(dir, counts)
+    return counts
+  }
+  visit(root)
+  return out
 }
 
 // toggleDirSelection flips a whole folder: if it's fully selected ('all') it
