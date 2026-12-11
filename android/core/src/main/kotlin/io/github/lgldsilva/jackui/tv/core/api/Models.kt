@@ -90,7 +90,17 @@ sealed interface SessionOutcome {
     /** Too many wrong PINs; the server locked the profile for a while. */
     data object PinLocked : SessionOutcome
 
-    /** The key was revoked (or never existed): forget it and pair again. */
+    /**
+     * 401 `code: invalid_device_key` (#379): the key is unknown or revoked, or
+     * its user is gone. The ONLY answer on which the TV forgets its key.
+     */
+    data object KeyRevoked : SessionOutcome
+
+    /**
+     * Any other 401 without a PIN flag. Servers before #379 answered this for a
+     * revoked key AND for a failed key lookup (database restarting), so it is
+     * ambiguous: the key is kept and the user may try it again.
+     */
     data object KeyRejected : SessionOutcome
 
     /** The account is pending or disabled. */

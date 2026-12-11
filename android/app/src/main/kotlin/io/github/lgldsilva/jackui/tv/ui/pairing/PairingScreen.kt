@@ -52,24 +52,46 @@ fun PairingScreen(
         vm.ensureStarted(server)
         onStopOrDispose { if (activity?.isChangingConfigurations != true) vm.pause() }
     }
+    PairingContent(server, state, keptKey, PairingActions({ vm.start(server) }, onRetryKey, onChangeServer))
+}
+
+/** What the pairing screen can ask for. */
+internal data class PairingActions(
+    val onNewCode: () -> Unit,
+    val onRetryKey: () -> Unit,
+    val onChangeServer: () -> Unit,
+)
+
+/**
+ * Stateless pairing screen. Initial focus: "New code" once the attempt ended
+ * (expired / denied / failed), otherwise "Change server" (the code needs no
+ * input); left/right move along the actions.
+ */
+@Composable
+internal fun PairingContent(
+    server: ServerUrl,
+    state: PairingState,
+    keptKey: Boolean,
+    actions: PairingActions,
+) {
     val focus = rememberInitialFocus(state::class)
     ScreenColumn {
         Title(stringResource(R.string.pairing_title))
         if (server.isCleartext) Body(stringResource(R.string.pairing_cleartext_warning), Color(0xFFFBBF24))
-        when (val s = state) {
+        when (state) {
             PairingState.Idle, PairingState.Starting, PairingState.Approved -> Body(stringResource(R.string.pairing_starting))
-            is PairingState.AwaitingApproval -> AwaitingApproval(s)
+            is PairingState.AwaitingApproval -> AwaitingApproval(state)
             PairingState.Expired -> ErrorLine(stringResource(R.string.pairing_expired))
             PairingState.Denied -> ErrorLine(stringResource(R.string.pairing_denied))
-            is PairingState.Failed -> ErrorLine(stringResource(R.string.pairing_failed, errorText(s.error)))
+            is PairingState.Failed -> ErrorLine(stringResource(R.string.pairing_failed, errorText(state.error)))
         }
         Actions {
             val terminal = state is PairingState.Expired || state is PairingState.Denied || state is PairingState.Failed
-            if (terminal) TextButton(stringResource(R.string.pairing_new_code), { vm.start(server) }, Modifier.focusRequester(focus))
-            if (keptKey) TextButton(stringResource(R.string.pairing_retry_saved), onRetryKey)
+            if (terminal) TextButton(stringResource(R.string.pairing_new_code), actions.onNewCode, Modifier.focusRequester(focus))
+            if (keptKey) TextButton(stringResource(R.string.pairing_retry_saved), actions.onRetryKey)
             TextButton(
                 stringResource(R.string.change_server),
-                onChangeServer,
+                actions.onChangeServer,
                 if (terminal) Modifier else Modifier.focusRequester(focus),
             )
         }

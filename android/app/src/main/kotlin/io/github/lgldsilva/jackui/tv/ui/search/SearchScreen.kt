@@ -1,6 +1,7 @@
 package io.github.lgldsilva.jackui.tv.ui.search
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.res.pluralStringResource
@@ -27,9 +29,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
+import androidx.tv.material3.OutlinedButtonDefaults
 import androidx.tv.material3.Text
 import io.github.lgldsilva.jackui.tv.R
 import io.github.lgldsilva.jackui.tv.core.api.SearchCategory
@@ -37,6 +40,7 @@ import io.github.lgldsilva.jackui.tv.core.api.SearchResult
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
 import io.github.lgldsilva.jackui.tv.core.catalog.Formats
 import io.github.lgldsilva.jackui.tv.core.catalog.SearchResults
+import io.github.lgldsilva.jackui.tv.core.catalog.SearchState
 import io.github.lgldsilva.jackui.tv.ui.catalog.SearchViewModel
 import io.github.lgldsilva.jackui.tv.ui.catalog.rememberFocusMemory
 import io.github.lgldsilva.jackui.tv.ui.catalog.restoreFocus
@@ -66,25 +70,48 @@ fun SearchScreen(
             onSeedConsumed()
         }
     }
+    val voice = rememberVoiceSearch(stringResource(R.string.search_voice_prompt)) { vm.applyVoice(it) }
+    SearchContent(state, SearchActions(vm::onQueryChange, vm::submit, vm::setCategory, vm::retry, onOpen), voice)
+}
+
+/** What the search screen can ask for. */
+internal data class SearchActions(
+    val onQueryChange: (String) -> Unit,
+    val onSubmit: () -> Unit,
+    val onCategory: (SearchCategory) -> Unit,
+    val onRetry: () -> Unit,
+    val onOpen: (DetailsTarget) -> Unit,
+)
+
+/**
+ * Stateless search screen. D-pad: the field has the initial focus; down
+ * reaches the category chips, then the results (each row restores focus on
+ * return from Details). [voice] null or unavailable hides the mic button.
+ */
+@Composable
+internal fun SearchContent(
+    state: SearchState,
+    actions: SearchActions,
+    voice: VoiceSearch?,
+) {
     val fieldFocus = rememberInitialFocus()
     var voiceFailed by remember { mutableStateOf(false) }
-    val voice = rememberVoiceSearch(stringResource(R.string.search_voice_prompt)) { vm.applyVoice(it) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             TvTextField(
                 value = state.query,
-                onValueChange = vm::onQueryChange,
+                onValueChange = actions.onQueryChange,
                 placeholder = stringResource(R.string.search_hint),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                onDone = vm::submit,
+                onDone = actions.onSubmit,
                 modifier = Modifier.weight(1f).focusRequester(fieldFocus),
             )
-            TextButton(stringResource(R.string.search_go), vm::submit)
-            if (voice.available) TextButton(stringResource(R.string.search_voice), { voiceFailed = !voice.start() })
+            TextButton(stringResource(R.string.search_go), actions.onSubmit)
+            if (voice?.available == true) TextButton(stringResource(R.string.search_voice), { voiceFailed = !voice.start() })
         }
         if (voiceFailed) ErrorLine(stringResource(R.string.search_voice_unavailable))
-        CategoryChips(state.category, vm::setCategory)
-        Results(state.results, vm::retry, onOpen)
+        CategoryChips(state.category, actions.onCategory)
+        Results(state.results, actions.onRetry, actions.onOpen)
     }
 }
 
@@ -103,14 +130,21 @@ private fun CategoryChips(
     selected: SearchCategory,
     onSelect: (SearchCategory) -> Unit,
 ) {
-    Row(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Entering the row (down from the wide search field) lands on the selected category, not on
+    // whichever chip happens to be nearest the field's centre; afterwards it restores the last one.
+    // A plain Row is no focus group by itself, and focusRestorer only acts on one.
+    val selectedFocus = remember { FocusRequester() }
+    Row(Modifier.focusRestorer(selectedFocus).focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SearchCategory.entries.forEach { c ->
-            // FilterChip is still experimental in tv-material 1.1: a filled button marks the selection.
-            if (c == selected) {
-                Button(onClick = { onSelect(c) }) { Text(stringResource(c.label())) }
-            } else {
-                OutlinedButton(onClick = { onSelect(c) }) { Text(stringResource(c.label())) }
-            }
+            // FilterChip is still experimental in tv-material 1.1: filled = selected, outlined = not;
+            // one node per chip, only its look changes with the selection.
+            val selectedChip = c == selected
+            Button(
+                onClick = { onSelect(c) },
+                modifier = if (selectedChip) Modifier.focusRequester(selectedFocus) else Modifier,
+                colors = if (selectedChip) ButtonDefaults.colors() else OutlinedButtonDefaults.colors(),
+                border = if (selectedChip) ButtonDefaults.border() else OutlinedButtonDefaults.border(),
+            ) { Text(stringResource(c.label())) }
         }
     }
 }

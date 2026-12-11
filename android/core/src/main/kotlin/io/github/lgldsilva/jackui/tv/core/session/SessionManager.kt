@@ -26,8 +26,9 @@ sealed interface SessionState {
 
     /**
      * Server chosen, auth on, no usable device key → Pairing. [keptKey]: a
-     * key is still stored but the server refused it (401 — revoked, or a
-     * transient lookup failure, see #377); the UI offers to try it again.
+     * key is still stored but the server refused it ambiguously (a bare 401
+     * from a server before #379, or the key could not be forgotten locally);
+     * the UI offers to try it again.
      */
     data class Unpaired(
         val server: ServerUrl,
@@ -248,11 +249,16 @@ class SessionManager(
                 publish(SessionState.PinRequired(server, username, locked = true))
             }
 
+            SessionOutcome.KeyRevoked -> {
+                resetMemory()
+                publish(SessionState.Unpaired(server, keptKey = !forgetKeyLocked(server)))
+            }
+
             SessionOutcome.KeyRejected -> {
-                // The server answers 401 "invalid device key" for a revoked key but
-                // ALSO for a failed key lookup (DB restarting) — so the key is kept:
-                // a new pairing overwrites it, logout/change server deletes it, and
-                // the next start-up simply tries it again.
+                // A bare 401 (server before #379) is also what a failed key lookup
+                // (DB restarting) looked like — so the key is kept: a new pairing
+                // overwrites it, logout/change server deletes it, and the next
+                // start-up simply tries it again. 503s never get here (they throw).
                 resetMemory()
                 publish(SessionState.Unpaired(server, keptKey = true))
             }
@@ -263,6 +269,22 @@ class SessionManager(
             }
         }
     }
+
+    /**
+     * Drops the revoked key (server and device id stay). False when the store
+     * could not be written: the key is then still there and the next attempt
+     * gets the same definitive answer and tries again.
+     */
+    @Suppress("TooGenericExceptionCaught") // DataStore/keystore failures come as many unrelated types
+    private suspend fun forgetKeyLocked(server: ServerUrl): Boolean =
+        try {
+            store.save(StoredCredentials(server.value))
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
 
     private fun setCurrent(session: DeviceSession) {
         current = session

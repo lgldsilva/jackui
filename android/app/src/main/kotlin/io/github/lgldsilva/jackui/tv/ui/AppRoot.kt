@@ -43,28 +43,37 @@ fun AppRoot(vm: SessionViewModel = hiltViewModel()) {
             HomeShell(s, onLogout = vm::logout, onChangeServer = vm::forgetServer)
         }
 
-        is SessionState.Unavailable -> {
-            val focus = rememberInitialFocus(s)
-            MessageScreen(stringResource(R.string.unavailable_title, s.server.value), errorText(s.error)) {
-                TextButton(stringResource(R.string.retry), vm::retry, Modifier.focusRequester(focus))
-                TextButton(stringResource(R.string.change_server), vm::forgetServer)
-            }
+        is SessionState.Unavailable, is SessionState.StorageUnavailable, is SessionState.AccountInactive -> {
+            SessionStatusScreen(s, onRetry = vm::retry, onLogout = vm::logout, onChangeServer = vm::forgetServer)
         }
+    }
+}
 
-        is SessionState.StorageUnavailable -> {
-            val focus = rememberInitialFocus(s)
-            MessageScreen(stringResource(R.string.error_local)) {
-                TextButton(stringResource(R.string.retry), vm::retry, Modifier.focusRequester(focus))
-                TextButton(stringResource(R.string.change_server), vm::forgetServer)
-            }
+/**
+ * The session's dead ends: server unreachable / local storage failing (Retry first) or the account
+ * pending/disabled (Log out first); every one offers Change server. Other states draw nothing.
+ */
+@Composable
+internal fun SessionStatusScreen(
+    state: SessionState,
+    onRetry: () -> Unit,
+    onLogout: () -> Unit,
+    onChangeServer: () -> Unit,
+) {
+    val focus = rememberInitialFocus(state)
+    val (title, detail) =
+        when (state) {
+            is SessionState.Unavailable -> stringResource(R.string.unavailable_title, state.server.value) to errorText(state.error)
+            is SessionState.StorageUnavailable -> stringResource(R.string.error_local) to null
+            is SessionState.AccountInactive -> stringResource(R.string.inactive_title) to null
+            else -> return
         }
-
-        is SessionState.AccountInactive -> {
-            val focus = rememberInitialFocus(s)
-            MessageScreen(stringResource(R.string.inactive_title)) {
-                TextButton(stringResource(R.string.logout), vm::logout, Modifier.focusRequester(focus))
-                TextButton(stringResource(R.string.change_server), vm::forgetServer)
-            }
+    MessageScreen(title, detail) {
+        if (state is SessionState.AccountInactive) {
+            TextButton(stringResource(R.string.logout), onLogout, Modifier.focusRequester(focus))
+        } else {
+            TextButton(stringResource(R.string.retry), onRetry, Modifier.focusRequester(focus))
         }
+        TextButton(stringResource(R.string.change_server), onChangeServer)
     }
 }

@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -36,6 +38,9 @@ fun PinScreen(
 ) {
     var pin by remember(state) { mutableStateOf("") }
     val focus = rememberInitialFocus(state)
+    // Down from the field goes to the action that moves on (Continue; Retry while locked), never to
+    // whichever button happens to sit nearest the field's centre (that could be Change server).
+    val next = remember { FocusRequester() }
     val submit = {
         if (pin.isNotEmpty() && !state.locked) {
             onSubmit(pin)
@@ -50,15 +55,16 @@ fun PinScreen(
             placeholder = stringResource(R.string.pin_hint),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
             onDone = submit,
-            modifier = Modifier.width(320.dp).focusRequester(focus),
+            modifier = Modifier.width(320.dp).focusRequester(focus).focusProperties { down = next },
             visualTransformation = PasswordVisualTransformation(),
         )
         if (state.wrongPin) ErrorLine(stringResource(R.string.pin_wrong))
         if (state.locked) ErrorLine(stringResource(R.string.pin_locked))
         Actions {
-            TextButton(stringResource(R.string.pin_submit), submit, enabled = !state.locked)
+            val nextMod = Modifier.focusRequester(next)
+            TextButton(stringResource(R.string.pin_submit), submit, if (state.locked) Modifier else nextMod, enabled = !state.locked)
             // The lock is time-bound server-side; retry re-asks once it lifts.
-            if (state.locked) TextButton(stringResource(R.string.retry), onRetry)
+            if (state.locked) TextButton(stringResource(R.string.retry), onRetry, nextMod)
             TextButton(stringResource(R.string.change_server), onChangeServer)
         }
     }

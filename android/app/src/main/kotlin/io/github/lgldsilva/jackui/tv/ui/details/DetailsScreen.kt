@@ -25,7 +25,7 @@ import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.lgldsilva.jackui.tv.R
-import io.github.lgldsilva.jackui.tv.core.catalog.DetailsController
+import io.github.lgldsilva.jackui.tv.core.api.TorrentFile
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsState
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
 import io.github.lgldsilva.jackui.tv.core.catalog.FileRow
@@ -59,25 +59,47 @@ fun DetailsScreen(
     val state by controller.state.collectAsStateWithLifecycle()
     // Back from the player (and again once the file list is in): Resume = where the viewer stopped.
     LaunchedEffect(lastPlayback, state is DetailsState.Loaded) { lastPlayback?.let(controller::applyPlayback) }
+    DetailsContent(target, state, DetailsActions(controller::playRequest, onPlay, controller::toggleFavorite, controller::load, onBack))
+}
+
+/** What the Details page can ask for; [playRequest] resolves a file (null = the default) to what the player opens. */
+internal data class DetailsActions(
+    val playRequest: (TorrentFile?) -> PlayRequest?,
+    val onPlay: (PlayRequest) -> Unit,
+    val onToggleFavorite: () -> Unit,
+    val onRetry: () -> Unit,
+    val onBack: () -> Unit,
+)
+
+/**
+ * Stateless Details. Initial focus: Back while loading, Retry on failure,
+ * Watch/Resume once loaded; down from the actions reaches the file list.
+ */
+@Composable
+internal fun DetailsContent(
+    target: DetailsTarget,
+    state: DetailsState,
+    actions: DetailsActions,
+) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Title(target.title)
         Body(headerLine(target, state))
-        when (val s = state) {
+        when (state) {
             DetailsState.Loading -> {
                 Body(stringResource(R.string.details_loading))
-                TextButton(stringResource(R.string.details_back), onBack, Modifier.focusRequester(rememberInitialFocus(s)))
+                TextButton(stringResource(R.string.details_back), actions.onBack, Modifier.focusRequester(rememberInitialFocus(state)))
             }
 
             is DetailsState.Failed -> {
-                ErrorLine(errorText(s.error))
+                ErrorLine(errorText(state.error))
                 Actions {
-                    TextButton(stringResource(R.string.retry), controller::load, Modifier.focusRequester(rememberInitialFocus(s)))
-                    TextButton(stringResource(R.string.details_back), onBack)
+                    TextButton(stringResource(R.string.retry), actions.onRetry, Modifier.focusRequester(rememberInitialFocus(state)))
+                    TextButton(stringResource(R.string.details_back), actions.onBack)
                 }
             }
 
             is DetailsState.Loaded -> {
-                Loaded(s, controller, onPlay)
+                Loaded(state, actions)
             }
         }
     }
@@ -102,12 +124,11 @@ private fun headerLine(
 @Composable
 private fun Loaded(
     s: DetailsState.Loaded,
-    controller: DetailsController,
-    onPlay: (PlayRequest) -> Unit,
+    actions: DetailsActions,
 ) {
     val watchFocus = rememberInitialFocus(s.details.infoHash)
     Actions {
-        val play = controller.playRequest()
+        val play = actions.playRequest(null)
         if (play != null) {
             val label =
                 if (play.startSeconds > 0) {
@@ -115,12 +136,14 @@ private fun Loaded(
                 } else {
                     stringResource(R.string.details_watch)
                 }
-            TextButton(label, { onPlay(play) }, Modifier.focusRequester(watchFocus))
+            TextButton(label, { actions.onPlay(play) }, Modifier.focusRequester(watchFocus))
         }
         val fav = s.favorite
         val favLabel = if (fav.isFavorite) R.string.details_unfavorite else R.string.details_favorite
         // Stays enabled while busy (a disabled tv-material button drops D-pad focus); the controller ignores repeats.
-        TextButton(stringResource(favLabel), controller::toggleFavorite)
+        // Nothing to watch (no files, or none the player can open): Favorite takes the initial focus,
+        // so the remote is never left without one.
+        TextButton(stringResource(favLabel), actions.onToggleFavorite, if (play == null) Modifier.focusRequester(watchFocus) else Modifier)
     }
     s.favorite.error?.let { ErrorLine(stringResource(R.string.details_favorite_failed, errorText(it))) }
     if (s.rows.isEmpty()) {
@@ -140,7 +163,7 @@ private fun Loaded(
                 }
 
                 is FileRow.File -> {
-                    FileItem(row, isDefault = row.file.index == s.defaultFile?.index) { controller.playRequest(row.file)?.let(onPlay) }
+                    FileItem(row, isDefault = row.file.index == s.defaultFile?.index) { actions.playRequest(row.file)?.let(actions.onPlay) }
                 }
             }
         }

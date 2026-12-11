@@ -10,6 +10,35 @@ plugins {
 // AGP 9 compiles Kotlin itself (built-in Kotlin); the KGP version comes from
 // the root `kotlin-jvm` declaration in libs.versions.toml.
 
+// Optional release signing (README → "Signed release"): all four values, from
+// `-Pjackui.release.<name>` (wins) or `JACKUI_RELEASE_<NAME>`, or none of them (CI
+// and default builds: `app-release-unsigned.apk`, as before). A partial set or a
+// missing keystore fails release builds (see `preReleaseBuild` below) instead of
+// quietly shipping an unsigned APK; debug builds and tests are not affected.
+val signingValues: Map<String, String?> =
+    mapOf(
+        "storeFile" to "JACKUI_RELEASE_STORE_FILE",
+        "storePassword" to "JACKUI_RELEASE_STORE_PASSWORD",
+        "keyAlias" to "JACKUI_RELEASE_KEY_ALIAS",
+        "keyPassword" to "JACKUI_RELEASE_KEY_PASSWORD",
+    ).mapValues { (name, envName) ->
+        providers
+            .gradleProperty("jackui.release.$name")
+            .orElse(providers.environmentVariable(envName))
+            .orNull
+            ?.takeIf { it.isNotEmpty() }
+    }
+val signingMissing = signingValues.filterValues { it == null }.keys
+val signingProblem: String? =
+    when {
+        signingMissing.size == signingValues.size -> null
+        signingMissing.isNotEmpty() -> "Release signing is partially configured; missing: ${signingMissing.joinToString()}"
+        !file(signingValues.getValue("storeFile")!!).isFile -> "Release keystore not found: ${file(signingValues.getValue("storeFile")!!)}"
+        else -> null
+    }
+val releaseSigning: Map<String, String>? =
+    signingValues.takeIf { signingMissing.isEmpty() && signingProblem == null }?.mapValues { it.value!! }
+
 android {
     namespace = "io.github.lgldsilva.jackui.tv"
     // Current AndroidX (activity 1.13, lifecycle 2.11, hilt 1.4, Compose 1.13)
@@ -26,8 +55,20 @@ android {
         versionName = "0.3.0-slice3"
     }
 
+    signingConfigs {
+        releaseSigning?.let { s ->
+            create("release") {
+                storeFile = file(s.getValue("storeFile"))
+                storePassword = s.getValue("storePassword")
+                keyAlias = s.getValue("keyAlias")
+                keyPassword = s.getValue("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             // R8 shrinking + obfuscation; libraries (OkHttp, Hilt, Coil, Compose)
             // ship their own consumer keep rules.
             isMinifyEnabled = true
@@ -106,4 +147,8 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)
+}
+
+signingProblem?.let { problem ->
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach { doFirst { throw GradleException(problem) } }
 }

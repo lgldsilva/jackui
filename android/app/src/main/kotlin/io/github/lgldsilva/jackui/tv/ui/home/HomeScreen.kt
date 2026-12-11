@@ -27,6 +27,7 @@ import io.github.lgldsilva.jackui.tv.core.catalog.ArtUrls
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
 import io.github.lgldsilva.jackui.tv.core.catalog.Formats
 import io.github.lgldsilva.jackui.tv.core.catalog.HomeRules
+import io.github.lgldsilva.jackui.tv.core.catalog.HomeState
 import io.github.lgldsilva.jackui.tv.core.catalog.RowState
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
 import io.github.lgldsilva.jackui.tv.ui.catalog.FocusMemory
@@ -52,26 +53,43 @@ fun HomeScreen(
     vm: HomeViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val memory = rememberFocusMemory()
     LaunchedEffect(Unit) { vm.refresh() }
+    HomeContent(state, server, HomeActions(onOpen, onSearch, vm::reload))
+}
+
+/** What the Home rails can ask for. */
+internal data class HomeActions(
+    val onOpen: (DetailsTarget) -> Unit,
+    val onSearch: (String) -> Unit,
+    val onRetry: () -> Unit,
+)
+
+/** Stateless Home: the three rails for [state]; an empty / failed rail shows its message (failed: + Retry). */
+@Composable
+internal fun HomeContent(
+    state: HomeState,
+    server: ServerUrl,
+    actions: HomeActions,
+) {
+    val memory = rememberFocusMemory()
     LazyColumn(
         Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(28.dp),
         contentPadding = PaddingValues(bottom = 48.dp),
     ) {
         item(key = "cw") {
-            Rail(R.string.home_continue, state.continueWatching, R.string.home_continue_empty, vm::reload) { items ->
-                ContinueRow(items, server, memory, onOpen)
+            Rail(R.string.home_continue, state.continueWatching, R.string.home_continue_empty, actions.onRetry) { items ->
+                ContinueRow(items, server, memory, actions.onOpen)
             }
         }
         item(key = "trending") {
-            Rail(R.string.home_trending, state.trending, R.string.home_trending_empty, vm::reload) { items ->
-                TrendingRow(items, memory, onSearch)
+            Rail(R.string.home_trending, state.trending, R.string.home_trending_empty, actions.onRetry) { items ->
+                TrendingRow(items, memory, actions.onSearch)
             }
         }
         item(key = "favorites") {
-            Rail(R.string.home_favorites, state.favorites, R.string.home_favorites_empty, vm::reload) { items ->
-                FavoritesRow(items, server, memory, onOpen)
+            Rail(R.string.home_favorites, state.favorites, R.string.home_favorites_empty, actions.onRetry) { items ->
+                FavoritesRow(items, server, memory, actions.onOpen)
             }
         }
     }

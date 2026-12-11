@@ -19,6 +19,19 @@ class MemoryKv : KeyValueStore {
     }
 }
 
+/** [MemoryKv] whose writes fail while [failWrites] (DataStore I/O error). */
+class FailingWritesKv : KeyValueStore {
+    private val inner = MemoryKv()
+    var failWrites = false
+
+    override suspend fun get(key: String): String? = inner.get(key)
+
+    override suspend fun putAll(entries: Map<String, String?>) {
+        if (failWrites) throw java.io.IOException("disk full")
+        inner.putAll(entries)
+    }
+}
+
 /** XOR "cipher"; [failure] simulates a wiped (permanent) or busy (transient) keystore. */
 class FakeCipher : SecretCipher {
     var failure: Exception? = null

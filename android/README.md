@@ -9,7 +9,8 @@ Kotlin + **Compose for TV** (`androidx.tv:tv-material`), **Media3 ExoPlayer** (+
 |-------|-------|-------|
 | **1** | Gradle monorepo, typed API client, secure credential storage, **Server Setup** (manual URL + mDNS), **device-code pairing** (code + QR, polling with backoff/expiry/cancel), profile PIN, logout/change server, D-pad shell with placeholders, CI | ✅ #375 |
 | **2** | **Home** (Continue Watching, Trending, Favorites rails), **Search** (keyboard with debounce + voice via `RecognizerIntent`, category filter), **Details** (header, file tree, Watch/Resume, favorite/unfavorite), authenticated card art | ✅ #378 |
-| **3** | **Player**: Media3 ExoPlayer, device caps (`MediaCodecList` + `AudioCapabilities`) → probe → **direct play or HLS transcode** (decoder failure → HLS fallback), audio/subtitle side panel (embedded, sidecar, OpenSubtitles; per-file memory), viewer lease, progress every 15 s + on pause/stop, D-pad HUD with hold-to-scrub, MediaSession; Details/Home show the new resume point; saveable page stack; Compose UI tests with `performKeyInput` (Robolectric) | ✅ this PR |
+| **3** | **Player**: Media3 ExoPlayer, device caps (`MediaCodecList` + `AudioCapabilities`) → probe → **direct play or HLS transcode** (decoder failure → HLS fallback), audio/subtitle side panel (embedded, sidecar, OpenSubtitles; per-file memory), viewer lease, progress every 15 s + on pause/stop, D-pad HUD with hold-to-scrub, MediaSession; Details/Home show the new resume point; saveable page stack; Compose UI tests with `performKeyInput` (Robolectric) | ✅ #380 |
+| **3.1** | D-pad Compose UI tests for the screens outside the player (Setup, Pairing, PIN, Home, Search, Details, Settings, the session status screens, shell Back/double-Back); the TV forgets its device key **only** on `401 invalid_device_key` (#379); opt-in signed release | ✅ this PR |
 
 ## Layout
 
@@ -66,15 +67,29 @@ Manager, start it, then `./gradlew :app:installDebug`. The app shows up in the T
 
 ## How it talks to the server
 
-The Go handlers are the contract (they win over `docs/api/openapi.yaml`, whose device schemas
-still use snake_case — see *Known gaps*):
+The Go handlers are the contract; since #379 `docs/api/openapi.yaml` describes the device
+endpoints field-for-field (camelCase, like the server) and is validated against real handler
+responses in the server's tests:
 
 | Step | Call |
 |------|------|
 | Probe | `GET /status` (must carry `status`), `GET /api/auth/config` → `{enabled}` |
 | Pairing start | `POST /api/auth/device/start` `{deviceId,name,model}` → `{deviceCode,userCode,verificationPath,expiresIn,interval}` |
 | Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}` |
-| Session | `POST /api/auth/device/session` with `Authorization: Device <deviceKey>` (+ `{pin}`) → 200 bundle, 401 `{pinRequired}`/invalid key, 429 locked, 403 inactive |
+| Session | `POST /api/auth/device/session` with `Authorization: Device <deviceKey>` (+ `{pin}`) → 200 bundle, 401 `{pinRequired}`, 401 `{code: "invalid_device_key"}`, 429 locked, 403 inactive, 503 transient |
+
+What the TV does with the device key on each session answer (`JackuiApi.openSession` → `SessionManager`):
+
+| Answer | Key | Screen |
+|--------|-----|--------|
+| 401 `code: "invalid_device_key"` (unknown/revoked key, or its user is gone) | **forgotten** (server and device id kept) | Pairing |
+| 401 without that code and without `pinRequired` (server before #379, where a failed key lookup looked the same) | kept | Pairing + "try the saved key again" |
+| 503, other 5xx, 429 without `pinRequired`, network/TLS/timeout | kept | "Server unavailable" + Retry (start-up), or the call fails and the next one retries (renewal) |
+| 401/429 `pinRequired` | kept | PIN |
+| 403 `status: pending\|disabled` | kept | Account inactive |
+
+If the store cannot be written when a key is revoked, the key stays (and the Pairing screen
+offers to retry it); the next attempt gets the same answer and tries to forget it again.
 
 Catalog (slice 2) — every call carries `Authorization: Bearer <access>` (none on open servers); a 401
 drops the cached token, renews it from the device key and retries once:
@@ -107,6 +122,34 @@ token ever lands in a URL, an HLS child playlist or the server's access log:
 The user approves on a signed-in phone/computer at `<server>/link?code=XXXX-XXXX` (QR shown on the TV).
 Server-side discovery is opt-in: `JACKUI_MDNS=1` announces `_jackui._tcp` with TXT `url=`.
 
+## Signed release
+
+`assembleRelease` signs the APK only when **all four** values are given, as Gradle properties or
+environment variables. A Gradle property wins over the variable; an empty value counts as missing.
+Keep them out of `android/gradle.properties` (it is committed; Gradle reads it too) and out of the
+repo (`*.jks`/`*.keystore` are git-ignored). A relative `storeFile` is resolved against `android/app/`.
+
+| Gradle property | Environment variable |
+|-----------------|----------------------|
+| `jackui.release.storeFile` | `JACKUI_RELEASE_STORE_FILE` |
+| `jackui.release.storePassword` | `JACKUI_RELEASE_STORE_PASSWORD` |
+| `jackui.release.keyAlias` | `JACKUI_RELEASE_KEY_ALIAS` |
+| `jackui.release.keyPassword` | `JACKUI_RELEASE_KEY_PASSWORD` |
+
+```bash
+keytool -genkeypair -keystore ~/jackui-tv.jks -alias jackui-tv -keyalg RSA -keysize 4096 -validity 10000
+export JACKUI_RELEASE_STORE_FILE=~/jackui-tv.jks JACKUI_RELEASE_KEY_ALIAS=jackui-tv
+read -rs JACKUI_RELEASE_STORE_PASSWORD && export JACKUI_RELEASE_STORE_PASSWORD   # not in shell history
+read -rs JACKUI_RELEASE_KEY_PASSWORD && export JACKUI_RELEASE_KEY_PASSWORD
+./gradlew :app:assembleRelease
+# → app/build/outputs/apk/release/app-release.apk (check: apksigner verify --print-certs)
+```
+
+With none of them (CI, default builds) the result is `app-release-unsigned.apk`, as before. A partial
+set, or a store file that does not exist, fails release builds (at `preReleaseBuild`) instead of quietly
+producing an unsigned APK; debug builds and tests ignore the signing values.
+Keep the keystore: an update must be signed with the same key. CI does not sign (no secrets in the workflow).
+
 ## Security notes
 
 - **Only the device key is persisted**, sealed with AES-256-GCM under a non-exportable Android
@@ -126,12 +169,19 @@ Server-side discovery is opt-in: `JACKUI_MDNS=1` announces `_jackui._tcp` with T
 
 ## Known gaps (tracked for later slices)
 
-- `docs/api/openapi.yaml` describes the device endpoints in snake_case (`device_code`,
-  `verification_uri`, …) while the server speaks camelCase; the client follows the server.
-  Generating the client from OpenAPI (as the epic suggests) needs the spec fixed first.
-- Compose UI tests run on the JVM (Robolectric) for the player overlays (track panels, HUD) with
-  `performKeyInput`; the other screens are still covered by build + lint and their logic by `:core`.
-  There is no emulator job yet (manual remote-only script below).
+- The client is hand-written against the Go handlers. Since #379 the OpenAPI device schemas match
+  them (camelCase), so generating the device client from the spec is now possible but not done.
+- Compose UI tests run on the JVM (Robolectric), remote-only (key events, no touch): the player
+  overlays (`PlayerUiTest`) and the other screens through their stateless composables —
+  `ServerSetupUiTest`, `PairingUiTest`, `PinUiTest`, `HomeUiTest`, `SearchUiTest`, `DetailsUiTest`,
+  `SessionStatusUiTest` (server unavailable / storage failing / account inactive) and `ShellUiTest`
+  (side rail, Settings, Back to Home, double-Back to exit). Not covered: the full-screen player itself
+  (ExoPlayer surface), the plain "Loading…" message, and `HomeShell`'s page stack (Back popping
+  Details/Player — `PageStackSaverTest` covers only its saved state). They cover initial focus, D-pad moves
+  between rows/cards, focus restored on return from Details, and the empty / loading / error states.
+  `TvUiTestSupport.press` sends the keys from a physical D-pad `InputDevice`, as a TV remote does
+  (Compose only moves focus out of a text field for such events). The Hilt wrappers (`*Screen`) and
+  `AppRoot`'s routing are not composed in tests. There is no emulator job yet (manual remote-only script below).
 - Contract smoke against a real server: `CatalogSmokeTest` (skipped unless `JACKUI_SMOKE_URL` +
   `JACKUI_SMOKE_TOKEN`, a paired device's access JWT, are set; `JACKUI_SMOKE_MAGNET` adds a stream/add round trip).
 - Details activates the torrent on the server (`/api/stream/add`), exactly like the web contents modal;
@@ -146,7 +196,10 @@ Server-side discovery is opt-in: `JACKUI_MDNS=1` announces `_jackui._tcp` with T
 - HLS audio renditions that share a `NAME` (two untitled tracks in the same language) are merged
   by Media3; the TV then picks by label/language, which cannot tell them apart (server follow-up:
   unique rendition names).
-- Profile switching (`GET /api/auth/device/profiles`) is not wired yet.
+- Profile switching (`GET /api/auth/device/profiles`) is not wired yet. When it is, it must follow the
+  same rule as the session: only `401 invalid_device_key` drops the key; a 503 keeps it.
+- Android TV *Watch Next* channel (Continue Watching on the launcher row) is not implemented
+  (it needs `androidx.tvprovider` and a sync with the library; post-MVP).
 
 ## Player: remote-only test script (emulator or TV)
 
