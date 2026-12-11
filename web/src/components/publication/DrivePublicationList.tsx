@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DownloadEntry } from '../../api/client'
 import { downloadAssetId, destinationKey } from '../../lib/publication'
@@ -9,8 +9,11 @@ import { DrivePublicationCard } from './DrivePublicationCard'
 import type { DriveTabPublications } from './useDrivePublications'
 import { usePublicationActions } from './usePublicationActions'
 
-// Enough for the recent ones; older publications stay reachable on Drive.
+// The first page keeps the list light; a big Drive request (up to 500 files)
+// is reached page by page with the "more" button, so every card stays
+// cancellable/archivable here.
 const MAX_SHOWN = 20
+const PAGE = 50
 
 // DrivePublicationList renders the user's Drive publications (loaded by the
 // page) as cards inside the Downloads list, filtered by the active tab.
@@ -30,8 +33,11 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
     [ctx?.destinations],
   )
 
+  // Extra cards revealed with the "more" button; a tab change starts over.
+  const [extra, setExtra] = useState({ tab: activeTab, count: 0 })
+  const revealed = extra.tab === activeTab ? extra.count : 0
   const forTab = publicationsForTab(items, activeTab)
-  const shown = forTab.slice(0, MAX_SHOWN)
+  const shown = forTab.slice(0, MAX_SHOWN + revealed)
   const hidden = forTab.length - shown.length
   if (ctx === null || shown.length === 0) return null
   return (
@@ -43,7 +49,12 @@ export function DrivePublicationList({ activeTab, downloads, drive }: {
           seedable={seedable.has(destinationKey(p))}
           busy={busyId === p.id} onCancel={cancel} onSeed={toggleSeed} onArchive={toggleArchive} />
       ))}
-      {hidden > 0 && <p className="text-xs text-text-muted text-center">{t('publication.card.more', { count: hidden })}</p>}
+      {hidden > 0 && (
+        <button type="button" className="text-xs text-text-muted hover:text-text-primary text-center"
+          onClick={() => setExtra({ tab: activeTab, count: revealed + PAGE })}>
+          {t('publication.card.more', { count: hidden })}
+        </button>
+      )}
     </div>
   )
 }

@@ -18,6 +18,7 @@ import { defaultSelectedFiles } from '../lib/torrentSelect'
 import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
 import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
 import type { DestinationRef } from '../lib/publication'
+import { driveProgressLabel, type DriveProgress } from '../lib/driveDirect'
 import {
   TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID,
   renderItemStatus, confirmDownloads, singleAddedResult, planDriveItems, drivePlanMessage, submitItemsToDrive,
@@ -40,6 +41,8 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
   const [magnets, setMagnets] = useState('')
   const [items, setItems] = useState<TorrentItem[]>([])
   const [loading, setLoading] = useState(false)
+  // Drive upload request progress across the batch; null outside a Drive submit.
+  const [driveProgress, setDriveProgress] = useState<DriveProgress | null>(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
   const [dragActive, setDragActive] = useState(false)
@@ -262,7 +265,10 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
       setError(drivePlanMessage(t, plan))
       return
     }
-    const out = await submitItemsToDrive(submitDrive, readyItems, drive, { seed: dest.seed, node: dest.node })
+    const out = await submitItemsToDrive(submitDrive, readyItems, drive, {
+      seed: dest.seed, node: dest.node,
+      onProgress: (done, total) => { if (alive.current) setDriveProgress({ done, total }) },
+    })
     if (!alive.current) return
     if (out.failed > 0) { setError(batchFailureMessage(t, out)); return }
     if (out.created === 0) { setError(t('publication.errors.generic')); return }
@@ -304,6 +310,7 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
       setError(errMessage(err) || t('downloads.addTorrent.startError'))
     } finally {
       setLoading(false)
+      setDriveProgress(null)
     }
   }
 
@@ -359,7 +366,7 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    {t('downloads.addTorrent.starting')}
+                    {driveProgressLabel(t, driveProgress) ?? t('downloads.addTorrent.starting')}
                   </>
                 ) : (
                   t('downloads.addTorrent.confirmDownloads')

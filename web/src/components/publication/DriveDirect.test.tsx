@@ -159,11 +159,27 @@ describe('useDriveDirectSubmit', () => {
   })
 
   it('refuses more than the cap without calling the server', async () => {
-    const many = Array.from({ length: 51 }, (_, i) => ({ index: i, path: `${i}`, size: 1 }) as StreamFile)
+    const many = Array.from({ length: 501 }, (_, i) => ({ index: i, path: `${i}`, size: 1 }) as StreamFile)
     const { result: hook } = renderHook(() => useDriveDirectSubmit())
     const out = await hook.current({ result, files: many, selected: new Set(many.map(f => f.index)), dest })
-    expect(out).toEqual({ created: 0, failed: 0, destLabel: expect.any(String), error: i18n.t('publication.direct.validation.tooMany', { max: 50 }) })
+    expect(out).toEqual({ created: 0, failed: 0, destLabel: expect.any(String), error: i18n.t('publication.direct.validation.tooMany', { max: 500 }) })
     expect(pubApi.publishDirect).not.toHaveBeenCalled()
+  })
+
+  it('publishes a 500-file season pack and reports progress up to the total', async () => {
+    vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
+    const pack = Array.from({ length: 500 }, (_, i) => ({ index: i, path: `S01E${i}.mkv`, size: 1 }) as StreamFile)
+    const progress: [number, number][] = []
+    const { result: hook } = renderHook(() => useDriveDirectSubmit())
+    const out = await hook.current({
+      result, files: pack, selected: new Set(pack.map(f => f.index)), dest,
+      onProgress: (done, total) => progress.push([done, total]),
+    })
+    expect(out).toMatchObject({ created: 500, failed: 0, error: null })
+    expect(pubApi.publishDirect).toHaveBeenCalledTimes(500)
+    expect(progress[0]).toEqual([0, 500])
+    expect(progress.at(-1)).toEqual([500, 500])
+    expect(progress).toHaveLength(501)
   })
 
   it('reports a total failure with the mapped reason', async () => {

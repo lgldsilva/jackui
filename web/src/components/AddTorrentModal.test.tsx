@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, AxiosHeaders } from 'axios'
 import i18n from '../lib/i18n'
 import type { DownloadClient, TorrentInfo } from '../api/client'
 import * as pubApi from '../api/publication'
 import AddTorrentModal from './AddTorrentModal'
+import { MAX_DIRECT_FILES } from '../lib/driveDirect'
 
 // The modal routes a Drive destination through POST /publication/direct (one
 // publication per selected file) and a homelab folder through the internal
@@ -178,18 +179,19 @@ describe('AddTorrentModal destination', () => {
   })
 
   it('refuses a Drive upload above the per-request cap, whatever the torrents', async () => {
-    // Two torrents of 30 videos each: every file is pre-selected and each
-    // torrent is under the cap, but the request total (60) is not.
+    // Two season packs of 251 videos each: every file is pre-selected and each
+    // torrent is under the cap, but the request total (502) is not.
+    const half = MAX_DIRECT_FILES / 2 + 1
     apiMocks.streamAddTorrentFile
-      .mockResolvedValueOnce(videos(30, 'c'.repeat(40)))
-      .mockResolvedValueOnce(videos(30, 'd'.repeat(40)))
+      .mockResolvedValueOnce(videos(half, 'c'.repeat(40)))
+      .mockResolvedValueOnce(videos(half, 'd'.repeat(40)))
     renderModal(twoFiles)
     const user = userEvent.setup()
 
     await chooseDestination(user, driveOptionName())
     await user.click(confirm())
 
-    expect(await screen.findByText(i18n.t('publication.direct.validation.tooMany', { max: 50 }))).toBeInTheDocument()
+    expect(await screen.findByText(i18n.t('publication.direct.validation.tooMany', { max: MAX_DIRECT_FILES }))).toBeInTheDocument()
     expect(pubApi.publishDirect).not.toHaveBeenCalled()
   })
 
@@ -204,6 +206,28 @@ describe('AddTorrentModal destination', () => {
     await user.click(confirm())
 
     await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalledWith(expect.objectContaining({ seed: true, fileIndex: 1 })))
+  })
+
+  it('counts the Drive requests on the confirm button while they settle', async () => {
+    apiMocks.streamAddTorrentFile.mockResolvedValue(videos(3, hash))
+    const pending: (() => void)[] = []
+    vi.mocked(pubApi.publishDirect).mockImplementation(() => new Promise(resolve => {
+      pending.push(() => resolve({} as pubApi.Publication))
+    }))
+    renderModal(oneFile)
+    const user = userEvent.setup()
+
+    await chooseDestination(user, driveOptionName())
+    await user.click(confirm())
+
+    const label = (done: number) => i18n.t('publication.direct.submitting', { done, total: 3 })
+    expect(await screen.findByText(label(0))).toBeInTheDocument()
+    await waitFor(() => expect(pending).toHaveLength(3))
+    await act(async () => { pending[0]() })
+    expect(await screen.findByText(label(1))).toBeInTheDocument()
+    await act(async () => { pending[1](); pending[2]() })
+    expect(await screen.findByRole('status')).toHaveTextContent(i18n.t('downloads.addTorrent.driveQueued', { count: 3 }))
+    expect(screen.queryByText(label(3))).toBeNull()
   })
 
   it('keeps the modal open and reports a partial failure', async () => {

@@ -139,17 +139,34 @@ async function runSequential<T, R>(items: readonly T[], fn: (item: T) => Promise
   return step(0)
 }
 
+export type DriveBatchOptions = DirectOptions & {
+  // Told after each publication request settles, counted across the batch.
+  readonly onProgress?: (done: number, total: number) => void
+}
+
+function selectedCount(item: TorrentItem): number {
+  return (item.files ?? []).filter(f => item.selectedFiles.has(f.index)).length
+}
+
 // submitItemsToDrive publishes one torrent at a time (each item is a separate
 // file list and publications are independent) and adds the outcomes up.
 export async function submitItemsToDrive(
   submit: DriveSubmit,
   items: readonly TorrentItem[],
   dest: DestinationRef,
-  { seed = false, node = '' }: DirectOptions = {},
+  { seed = false, node = '', onProgress }: DriveBatchOptions = {},
 ): Promise<DriveBatchOutcome> {
-  const outcomes = await runSequential(items, item => submit({
-    result: toSearchResult(item), files: item.files ?? null, selected: item.selectedFiles, dest, seed, node,
-  }))
+  const planned = items.reduce((sum, item) => sum + selectedCount(item), 0)
+  let base = 0
+  const outcomes = await runSequential(items, async item => {
+    const offset = base
+    const out = await submit({
+      result: toSearchResult(item), files: item.files ?? null, selected: item.selectedFiles, dest, seed, node,
+      ...(onProgress ? { onProgress: (done: number) => onProgress(Math.min(offset + done, planned), planned) } : {}),
+    })
+    base += selectedCount(item)
+    return out
+  })
   let created = 0
   let failed = 0
   let total = 0

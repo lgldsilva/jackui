@@ -15,6 +15,7 @@ import { load, save, pushMRU } from '../lib/storage'
 import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
 import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
 import type { DestinationRef } from '../lib/publication'
+import { driveProgressLabel, type DriveProgress } from '../lib/driveDirect'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { useTorrentFiles } from './files/useTorrentFiles'
 import DedupPrompt from './DedupPrompt'
@@ -145,6 +146,8 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   const [savePath, setSavePath] = useState('')
   const [recentPaths, setRecentPaths] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
+  // Drive upload request progress (done of total); null outside a Drive submit.
+  const [driveProgress, setDriveProgress] = useState<DriveProgress | null>(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
   const [successInfo, setSuccessInfo] = useState<SuccessInfo | null>(null)
@@ -224,7 +227,10 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // finishDrive streams the selected files from the swarm straight to Drive
   // (one publication per file); partial failures show next to the success.
   const finishDrive = async (drive: DestinationRef) => {
-    const out = await submitDrive({ result: result!, files, selected: selectedFiles, dest: drive, seed: dest.seed, node: dest.node })
+    const out = await submitDrive({
+      result: result!, files, selected: selectedFiles, dest: drive, seed: dest.seed, node: dest.node,
+      onProgress: (done, total) => setDriveProgress({ done, total }),
+    })
     if (out.error) setError(out.error)
     if (out.created === 0) return
     save(KEY_CLIENT, INTERNAL_ID)
@@ -263,6 +269,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       setError(errMessage(err))
     } finally {
       setLoading(false)
+      setDriveProgress(null)
     }
   }
 
@@ -303,6 +310,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       setError(errMessage(err))
     } finally {
       setLoading(false)
+      setDriveProgress(null)
     }
   }
 
@@ -376,7 +384,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
             className="btn-primary flex-1 flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-            {t('downloads.modal.confirm')}
+            {driveProgressLabel(t, driveProgress) ?? t('downloads.modal.confirm')}
           </button>
         </div>
         )

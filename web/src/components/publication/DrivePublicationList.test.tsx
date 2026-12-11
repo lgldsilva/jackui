@@ -127,11 +127,16 @@ describe('DrivePublicationList', () => {
     expect(screen.queryByRole('button', { name: i18n.t('publication.seed.start') })).toBeNull()
   })
 
-  it('shows at most 20 cards and how many more there are', async () => {
-    vi.mocked(pubApi.listPublications).mockResolvedValue(Array.from({ length: 23 }, (_, i) => pub({ id: `p${i}`, name: `F${i}` })))
+  it('shows 20 cards first and reveals the rest of a big request page by page', async () => {
+    vi.mocked(pubApi.listPublications).mockResolvedValue(Array.from({ length: 123 }, (_, i) => pub({ id: `p${i}`, name: `F${i}` })))
     list()
-    expect(await screen.findByText(i18n.t('publication.card.more', { count: 3 }))).toBeInTheDocument()
-    expect(screen.getAllByText(i18n.t('publication.card.driveTag'))).toHaveLength(20)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: i18n.t('publication.card.more', { count: 103 }) }))
+    expect(screen.getAllByText(i18n.t('publication.card.driveTag'))).toHaveLength(70)
+    await user.click(screen.getByRole('button', { name: i18n.t('publication.card.more', { count: 53 }) }))
+    await user.click(screen.getByRole('button', { name: i18n.t('publication.card.more', { count: 3 }) }))
+    expect(screen.getAllByText(i18n.t('publication.card.driveTag'))).toHaveLength(123)
+    expect(screen.queryByRole('button', { name: /\+\d+/ })).toBeNull()
   })
 
   it('renders nothing when the feature is off', async () => {

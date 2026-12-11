@@ -2115,6 +2115,7 @@
     "cancelFailed": "Não foi possível cancelar: {{reason}}",
     "progressAria": "Progresso do envio de {{name}}",
     "direct": {
+      "submitting": "Enviando ao Google Drive… {{done}}/{{total}}",
       "validation": {
         "noFiles": "A lista de arquivos ainda não é conhecida. Aguarde os metadados carregarem antes de enviar ao Google Drive.",
         "empty": "Selecione ao menos um arquivo para enviar ao Google Drive.",

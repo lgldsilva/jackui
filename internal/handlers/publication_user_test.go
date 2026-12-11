@@ -32,10 +32,14 @@ func (f *fakePublisher) PublishDownload(_ context.Context, user int64, id int, a
 		AssetID: "torrent:x:1", ContentSize: 42, SourcePath: "torrent/x/1", CreatedAt: time.Unix(1, 0)}, nil
 }
 
-type fakeOwnerIntents struct{ owners []int64 }
+type fakeOwnerIntents struct {
+	owners []int64
+	limits []int
+}
 
 func (f *fakeOwnerIntents) ForOwner(_ context.Context, owner int64, limit int) ([]publicationintent.Intent, error) {
 	f.owners = append(f.owners, owner)
+	f.limits = append(f.limits, limit)
 	return []publicationintent.Intent{{ID: "pub-9", OwnerID: owner, State: publicationintent.Failed, Failure: "source mismatch",
 		TargetAccountID: "acct", DestinationID: "library", Remote: &publicationintent.RemoteObject{ObjectID: "drive-file-secret"}}}, nil
 }
@@ -75,6 +79,10 @@ func TestPublicationUserRoutesActForTheCallerOnly(t *testing.T) {
 	code, body = call(t, r, http.MethodGet, "/api/publication/intents", "")
 	if code != http.StatusOK || len(list.owners) != 1 || list.owners[0] != 5 || !strings.Contains(body, `"source mismatch"`) {
 		t.Fatalf("list: %d %s owners=%v", code, body, list.owners)
+	}
+	// A whole Drive request (up to 500 files) must fit in one listing.
+	if list.limits[0] != publicationintent.MaxOwnerList || publicationintent.MaxOwnerList < 500 {
+		t.Fatalf("list limit = %d, want MaxOwnerList (%d) >= 500", list.limits[0], publicationintent.MaxOwnerList)
 	}
 	if strings.Contains(body, "drive-file-secret") {
 		t.Fatalf("the list exposes the Drive file id: %s", body)

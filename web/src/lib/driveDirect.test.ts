@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_DIRECT_FILES, buildDirectRequests, checkDirectSelection, directErrorKey, driveOptionValue,
-  failureReason, isCancellable, mapLimit, parseDriveOptionValue, progressPercent, summariseDirectResults,
+  driveProgressLabel, failureReason, isCancellable, mapLimit, parseDriveOptionValue, progressPercent, summariseDirectResults,
 } from './driveDirect'
 
 const files = [{ index: 0 }, { index: 3 }, { index: 1 }]
@@ -17,6 +17,9 @@ describe('checkDirectSelection', () => {
   })
   it('returns the selected indices sorted', () => {
     expect(checkDirectSelection(files, new Set([3, 0, 7]))).toEqual({ ok: true, indices: [0, 3] })
+  })
+  it('allows a whole season pack of 500 files', () => {
+    expect(MAX_DIRECT_FILES).toBe(500)
   })
   it('caps the selection', () => {
     expect(checkDirectSelection(files, new Set([0, 1, 3]), 2)).toEqual({ ok: false, reason: 'tooMany' })
@@ -95,6 +98,11 @@ describe('mapLimit', () => {
   it('handles an empty list', async () => {
     expect(await mapLimit([], 3, async () => 1)).toEqual([])
   })
+  it('counts every settled call', async () => {
+    const seen: number[] = []
+    await mapLimit([3, 1, 2], 2, async n => { await new Promise(r => setTimeout(r, n)) }, done => seen.push(done))
+    expect(seen).toEqual([1, 2, 3])
+  })
 })
 
 describe('drive option values', () => {
@@ -134,5 +142,16 @@ describe('failureReason', () => {
     expect(failureReason(t, { status: 409, message: 'this file is already being published on another node' })).toBe('T(publication.direct.errors.otherNode)')
     expect(failureReason(t, { status: 409, message: 'private torrent' })).toBe('private torrent')
     expect(failureReason(t, { status: 503 })).toBe('T(publication.direct.errors.readOnly)')
+  })
+})
+
+describe('driveProgressLabel', () => {
+  const t = (key: string, opts: Record<string, number>) => `${key}:${opts.done}/${opts.total}`
+  it('counts settled requests of a multi-file submit', () => {
+    expect(driveProgressLabel(t, { done: 3, total: 500 })).toBe('publication.direct.submitting:3/500')
+  })
+  it('keeps the caller label with no progress or a single file', () => {
+    expect(driveProgressLabel(t, null)).toBeNull()
+    expect(driveProgressLabel(t, { done: 0, total: 1 })).toBeNull()
   })
 })
