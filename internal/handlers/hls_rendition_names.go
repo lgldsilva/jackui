@@ -29,9 +29,6 @@ func hlsQuotedValue(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// audioTrackName is the human label of audio track i: see trackLabel.
-func audioTrackName(a streamer.Track, i int) string { return trackLabel(a, i, "Audio") }
-
 // trackLabel is the human label of track i (Title → Language → "<kind> N"),
 // already safe for a quoted-string. It is NOT unique: see renditionNames.
 func trackLabel(a streamer.Track, i int, kind string) string {
@@ -90,8 +87,10 @@ func nextFreeName(label string, next map[string]int, taken map[string]bool) stri
 var languageTag = regexp.MustCompile(`^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$`)
 
 // writeRenditionLanguage appends LANGUAGE when the track carries a valid tag.
+// A POSIX-locale separator ("pt_BR") is rewritten to the RFC 5646 hyphen
+// ("pt-BR") first; anything else outside the shape is dropped.
 func writeRenditionLanguage(b *strings.Builder, lang string) {
-	if l := strings.TrimSpace(lang); languageTag.MatchString(l) {
+	if l := strings.ReplaceAll(strings.TrimSpace(lang), "_", "-"); languageTag.MatchString(l) {
 		fmt.Fprintf(b, `,LANGUAGE="%s"`, l)
 	}
 }

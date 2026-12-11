@@ -35,7 +35,7 @@ type deviceSessionStore interface {
 	deviceKeyStore
 	CheckDevicePIN(ctx context.Context, k *auth.DeviceKey, pin string, now time.Time) error
 	GetUserByID(ctx context.Context, id int) (*auth.User, error)
-	TouchDeviceKey(ctx context.Context, id int64, ip string) error
+	UseDeviceKey(ctx context.Context, id int64, ip string) (auth.Status, auth.Role, error)
 }
 
 // deviceTokenStore is what DeviceToken needs: load the approver, persist the key.
@@ -46,7 +46,7 @@ type deviceTokenStore interface {
 
 type deviceProfilesStore interface {
 	deviceKeyStore
-	DeviceProfiles(ctx context.Context, deviceID string) ([]auth.DeviceKey, error)
+	DeviceProfiles(ctx context.Context, callerID int64) ([]auth.DeviceKey, error)
 }
 
 // deviceKeyAuth resolves the "Authorization: Device …" key; on failure it

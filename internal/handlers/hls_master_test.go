@@ -332,7 +332,7 @@ func TestBuildSubtitlePlaylist(t *testing.T) {
 	}
 }
 
-func TestAudioTrackName(t *testing.T) {
+func TestTrackLabelAudio(t *testing.T) {
 	cases := []struct {
 		tr   streamer.Track
 		i    int
@@ -343,8 +343,8 @@ func TestAudioTrackName(t *testing.T) {
 		{streamer.Track{}, 2, "Audio 3"},
 	}
 	for _, c := range cases {
-		if got := audioTrackName(c.tr, c.i); got != c.want {
-			t.Errorf("audioTrackName(%+v,%d) = %q, want %q", c.tr, c.i, got, c.want)
+		if got := trackLabel(c.tr, c.i, "Audio"); got != c.want {
+			t.Errorf("trackLabel(%+v,%d,Audio) = %q, want %q", c.tr, c.i, got, c.want)
 		}
 	}
 }

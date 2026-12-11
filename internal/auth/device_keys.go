@@ -121,7 +121,7 @@ func (s *Store) CreateDeviceKey(ctx context.Context, userID int, meta DeviceKeyM
 }
 
 // LookupDeviceKey resolves an active (non-revoked) key. Does not touch usage
-// stamps — see TouchDeviceKey.
+// stamps — see UseDeviceKey.
 func (s *Store) LookupDeviceKey(ctx context.Context, plain string) (*DeviceKey, error) {
 	if !strings.HasPrefix(plain, DeviceKeyPrefix) {
 		return nil, ErrDeviceKeyInvalid
@@ -136,10 +136,28 @@ func (s *Store) LookupDeviceKey(ctx context.Context, plain string) (*DeviceKey, 
 	return k, err
 }
 
-// TouchDeviceKey records a successful use (last_used_at / last_ip).
-func (s *Store) TouchDeviceKey(ctx context.Context, id int64, ip string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE device_keys SET last_used_at = now(), last_ip = ? WHERE id = ?", ip, id)
-	return err
+// UseDeviceKey records a use of key id (last_used_at / last_ip) and is the
+// liveness check a session is issued on: one statement that matches only a
+// key still active, so a revocation (or the user's deletion, which cascades)
+// committed since LookupDeviceKey yields ErrDeviceKeyInvalid. It returns the
+// owner's CURRENT status and role, read in the same statement, so a disable or
+// role change since the user was loaded is not signed from a stale copy. A
+// change committed after it is ordered after the session, like any later one.
+// (Only the key row is locked: a disable committing while this waits on a
+// concurrent revoke of the same key may be read as the old status — that
+// revoke then wins with ErrDeviceKeyInvalid anyway.)
+func (s *Store) UseDeviceKey(ctx context.Context, id int64, ip string) (Status, Role, error) {
+	var status Status
+	var role Role
+	err := s.db.QueryRowContext(ctx,
+		`UPDATE device_keys k SET last_used_at = now(), last_ip = ? FROM users u
+		WHERE k.id = ? AND k.revoked_at IS NULL AND u.id = k.user_id
+		RETURNING u.status, u.role`, ip, id,
+	).Scan(&status, &role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrDeviceKeyInvalid
+	}
+	return status, role, err
 }
 
 // ListDeviceKeys returns active keys. userID < 0 lists every user's keys (admin).
@@ -153,12 +171,21 @@ func (s *Store) ListDeviceKeys(ctx context.Context, userID int) ([]DeviceKey, er
 	return s.queryDeviceKeys(ctx, q+" ORDER BY k.device_id, k.created_at", args...)
 }
 
-// DeviceProfiles lists the active keys sharing deviceID (the TV's profile picker).
-func (s *Store) DeviceProfiles(ctx context.Context, deviceID string) ([]DeviceKey, error) {
-	return s.queryDeviceKeys(ctx,
-		deviceKeySelect+"k.device_id = ? AND k.revoked_at IS NULL ORDER BY u.username",
-		deviceID,
+// DeviceProfiles lists the active keys sharing the device of key callerID (the
+// TV's profile picker). The caller's own liveness is read in the same
+// statement: a live caller always lists itself, so no row means it was
+// revoked (or its user deleted) since it was looked up — ErrDeviceKeyInvalid.
+func (s *Store) DeviceProfiles(ctx context.Context, callerID int64) ([]DeviceKey, error) {
+	keys, err := s.queryDeviceKeys(ctx,
+		deviceKeySelect+`k.revoked_at IS NULL AND k.device_id =
+			(SELECT c.device_id FROM device_keys c WHERE c.id = ? AND c.revoked_at IS NULL)
+		ORDER BY u.username`,
+		callerID,
 	)
+	if err == nil && len(keys) == 0 {
+		return nil, ErrDeviceKeyInvalid
+	}
+	return keys, err
 }
 
 func (s *Store) queryDeviceKeys(ctx context.Context, q string, args ...any) ([]DeviceKey, error) {

@@ -52,8 +52,8 @@ func TestDeviceKey_HashedPrefixedAndLookup(t *testing.T) {
 			t.Fatalf("LookupDeviceKey(%q) err = %v", bad, err)
 		}
 	}
-	if err := s.TouchDeviceKey(context.Background(), id, "10.0.0.6"); err != nil {
-		t.Fatal(err)
+	if st, role, err := s.UseDeviceKey(context.Background(), id, "10.0.0.6"); err != nil || st != StatusActive || role == "" {
+		t.Fatalf("UseDeviceKey = %q %q %v", st, role, err)
 	}
 	k, _ = s.LookupDeviceKey(context.Background(), plain)
 	if k.LastUsedAt == nil || k.LastIP != "10.0.0.6" {
@@ -65,7 +65,7 @@ func TestDeviceKey_RepairReplacesSameUserOnly(t *testing.T) {
 	s := newDeviceStore(t)
 	old, _ := mustDeviceKey(t, s, 1, "tv-1")
 	other, _ := mustDeviceKey(t, s, 2, "tv-1")
-	fresh, _ := mustDeviceKey(t, s, 1, "tv-1")
+	fresh, freshID := mustDeviceKey(t, s, 1, "tv-1")
 	if _, err := s.LookupDeviceKey(context.Background(), old); err == nil {
 		t.Fatal("re-pairing the same user must revoke the previous key")
 	}
@@ -74,7 +74,7 @@ func TestDeviceKey_RepairReplacesSameUserOnly(t *testing.T) {
 			t.Fatalf("key should stay valid: %v", err)
 		}
 	}
-	profiles, err := s.DeviceProfiles(context.Background(), "tv-1")
+	profiles, err := s.DeviceProfiles(context.Background(), freshID)
 	if err != nil || len(profiles) != 2 {
 		t.Fatalf("profiles = %+v, %v", profiles, err)
 	}
@@ -188,5 +188,69 @@ func TestGetUserByID_MissingIsErrUserNotFound(t *testing.T) {
 	s := newDeviceStore(t)
 	if _, err := s.GetUserByID(context.Background(), 999999); !errors.Is(err, ErrUserNotFound) {
 		t.Fatalf("missing user err = %v, want ErrUserNotFound", err)
+	}
+}
+
+// UseDeviceKey is the liveness check a session is issued on: a revoked key or
+// one whose user was deleted is ErrDeviceKeyInvalid and is not stamped.
+func TestUseDeviceKey_OnlyLiveKeys(t *testing.T) {
+	s := newDeviceStore(t)
+	ctx := context.Background()
+	_, revoked := mustDeviceKey(t, s, 1, "tv-1")
+	_, orphan := mustDeviceKey(t, s, 2, "tv-1")
+	if err := s.RevokeDeviceKey(ctx, revoked, -1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUser(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{revoked, orphan, 999} {
+		if _, _, err := s.UseDeviceKey(ctx, id, "10.0.0.9"); !errors.Is(err, ErrDeviceKeyInvalid) {
+			t.Fatalf("UseDeviceKey(%d) err = %v, want ErrDeviceKeyInvalid", id, err)
+		}
+	}
+	var stamped bool
+	if err := s.db.QueryRow("SELECT last_used_at IS NOT NULL FROM device_keys WHERE id = ?", revoked).Scan(&stamped); err != nil || stamped {
+		t.Fatalf("a revoked key must not be stamped: stamped=%v err=%v", stamped, err)
+	}
+}
+
+// DeviceProfiles is scoped by the caller's key and refuses a dead caller,
+// even when other profiles on the device are still live.
+func TestDeviceProfiles_ByLiveCaller(t *testing.T) {
+	s := newDeviceStore(t)
+	ctx := context.Background()
+	_, caller := mustDeviceKey(t, s, 1, "tv-1")
+	_, other := mustDeviceKey(t, s, 2, "tv-1")
+	mustDeviceKey(t, s, 2, "tv-2")
+	got, err := s.DeviceProfiles(ctx, caller)
+	if err != nil || len(got) != 2 || got[0].ID != caller || got[1].ID != other {
+		t.Fatalf("profiles = %+v, %v", got, err)
+	}
+	if err := s.RevokeDeviceKey(ctx, caller, -1); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{caller, 999} {
+		if got, err := s.DeviceProfiles(ctx, id); !errors.Is(err, ErrDeviceKeyInvalid) || got != nil {
+			t.Fatalf("DeviceProfiles(%d) = %+v, %v; want ErrDeviceKeyInvalid", id, got, err)
+		}
+	}
+}
+
+// UseDeviceKey reports the owner's status and role as they are NOW, not as
+// they were when the key was looked up.
+func TestUseDeviceKey_ReturnsCurrentStatusAndRole(t *testing.T) {
+	s := newDeviceStore(t)
+	ctx := context.Background()
+	_, id := mustDeviceKey(t, s, 1, "tv-1")
+	if err := s.SetStatus(ctx, 1, StatusDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE users SET role = ? WHERE id = 1", string(RoleGuest)); err != nil {
+		t.Fatal(err)
+	}
+	st, role, err := s.UseDeviceKey(ctx, id, "10.0.0.9")
+	if err != nil || st != StatusDisabled || role != RoleGuest {
+		t.Fatalf("UseDeviceKey = %q %q %v, want disabled guest", st, role, err)
 	}
 }

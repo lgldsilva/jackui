@@ -173,7 +173,7 @@ func DeviceSession(store deviceSessionStore, tm *auth.TokenManager) gin.HandlerF
 			respondDeviceKeyError(c, "load device user", err, auth.ErrUserNotFound)
 			return
 		}
-		if respondIfInactive(c, user.Status) {
+		if respondIfInactive(c, user.Status) || !claimDeviceKeyUse(c, store, k, user) {
 			return
 		}
 		resp, err := signDeviceSession(tm, user)
@@ -181,7 +181,6 @@ func DeviceSession(store deviceSessionStore, tm *auth.TokenManager) gin.HandlerF
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errTokenSigningFailed)
 			return
 		}
-		_ = store.TouchDeviceKey(c.Request.Context(), k.ID, c.ClientIP())
 		resp.DeviceKeyID, resp.DeviceID = k.ID, k.DeviceID
 		c.JSON(http.StatusOK, resp)
 	}
@@ -195,9 +194,9 @@ func DeviceProfiles(store deviceProfilesStore) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		keys, err := store.DeviceProfiles(c.Request.Context(), k.DeviceID)
+		keys, err := store.DeviceProfiles(c.Request.Context(), k.ID)
 		if err != nil {
-			respondDeviceUnavailable(c, "list device profiles", err)
+			respondDeviceKeyError(c, "list device profiles", err, auth.ErrDeviceKeyInvalid)
 			return
 		}
 		out := make([]gin.H, 0, len(keys))
