@@ -103,7 +103,7 @@ class ShellUiTest {
         compose.setContent {
             JackuiTheme {
                 ShellFrame(Destination.SETTINGS, exitHint = false, onSelect = {}) {
-                    SettingsPane(state, { calls += "logout" }, { calls += "change" })
+                    SettingsPane(state, { calls += "logout" }, { calls += "change" }, { calls += "profiles" })
                 }
             }
         }
@@ -112,16 +112,20 @@ class ShellUiTest {
         // the rail starts on Home; Right enters the pane on its first action
         compose.clickable(str(R.string.nav_home)).assertIsFocused()
         compose.dpad(Key.DirectionRight)
+        compose.clickable(str(R.string.profiles_switch)).assertIsFocused()
+        compose.dpad(Key.DirectionCenter)
+        compose.dpad(Key.DirectionDown)
         compose.clickable(str(R.string.logout)).assertIsFocused()
         compose.dpad(Key.DirectionCenter)
         compose.dpad(Key.DirectionDown)
         compose.clickable(str(R.string.change_server)).assertIsFocused()
         compose.dpad(Key.DirectionCenter)
-        assertEquals(listOf("logout", "change"), calls)
+        assertEquals(listOf("profiles", "logout", "change"), calls)
 
         // an open server: nothing to unpair
         state = SessionState.Authenticated(server, null, open = true)
         compose.onNodeWithText(str(R.string.settings_open)).assertExists()
         compose.onNodeWithText(str(R.string.logout)).assertDoesNotExist()
+        compose.onNodeWithText(str(R.string.profiles_switch)).assertDoesNotExist()
     }
 }

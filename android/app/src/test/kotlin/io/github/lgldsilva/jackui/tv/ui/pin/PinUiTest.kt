@@ -34,7 +34,15 @@ class PinUiTest {
 
     private fun show(state: SessionState.PinRequired) =
         compose.setContent {
-            JackuiTheme { PinScreen(state, { calls += "submit:$it" }, { calls += "retry" }, { calls += "change" }) }
+            JackuiTheme {
+                PinScreen(
+                    state,
+                    { calls += "submit:$it" },
+                    { calls += "retry" },
+                    { calls += "change" },
+                    { calls += "profiles" },
+                )
+            }
         }
 
     @Test
@@ -65,5 +73,22 @@ class PinUiTest {
         compose.clickable(str(R.string.retry)).assertIsFocused()
         compose.dpad(Key.DirectionCenter)
         assertEquals(listOf("retry"), calls)
+    }
+
+    @Test
+    fun anotherStoredProfileCanBePickedInsteadOfTypingThePin() {
+        show(SessionState.PinRequired(server, "bob", locked = true, canSwitch = true))
+        compose.dpad(Key.DirectionDown)
+        compose.clickable(str(R.string.retry)).assertIsFocused()
+        compose.press(listOf(Key.DirectionRight, Key.DirectionCenter))
+        compose.clickable(str(R.string.profiles_switch)).assertIsFocused()
+        compose.press(listOf(Key.DirectionRight, Key.DirectionCenter))
+        assertEquals(listOf("profiles", "change"), calls)
+    }
+
+    @Test
+    fun withoutOtherProfilesThereIsNoSwitch() {
+        show(SessionState.PinRequired(server, "alice"))
+        compose.onNodeWithText(str(R.string.profiles_switch)).assertDoesNotExist()
     }
 }

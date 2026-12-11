@@ -1,5 +1,6 @@
 package io.github.lgldsilva.jackui.tv.ui.pairing
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.tv.material3.Text
 import io.github.lgldsilva.jackui.tv.R
 import io.github.lgldsilva.jackui.tv.core.pairing.PairingState
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
+import io.github.lgldsilva.jackui.tv.core.session.SessionState
 import io.github.lgldsilva.jackui.tv.ui.common.Actions
 import io.github.lgldsilva.jackui.tv.ui.common.Body
 import io.github.lgldsilva.jackui.tv.ui.common.ErrorLine
@@ -35,31 +37,58 @@ import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
  * Device-code pairing: shows the link + code + QR and polls until the user
  * approves on a signed-in phone/computer. Polling runs only while the app is
  * started (and survives activity recreation). Back leaves the app like any
- * root screen; forgetting the server is an explicit button. [keptKey]: a
- * stored key was refused, offer to try it again (see SessionState.Unpaired).
+ * root screen; forgetting the server is an explicit button. The session
+ * state adds: try a refused stored key again, go back to the current profile
+ * when adding one, or switch to another stored profile.
  */
 @Composable
 fun PairingScreen(
-    server: ServerUrl,
-    keptKey: Boolean,
+    state: SessionState.Unpaired,
     onRetryKey: () -> Unit,
     onChangeServer: () -> Unit,
-    vm: PairingViewModel = hiltViewModel(key = "pairing:${server.value}"),
+    onSwitchProfile: () -> Unit = {},
+    vm: PairingViewModel = hiltViewModel(key = "pairing:${state.server.value}"),
 ) {
-    val state by vm.state.collectAsStateWithLifecycle()
+    val server = state.server
+    val pairing by vm.state.collectAsStateWithLifecycle()
     val activity = LocalActivity.current
     LifecycleStartEffect(server) {
         vm.ensureStarted(server)
         onStopOrDispose { if (activity?.isChangingConfigurations != true) vm.pause() }
     }
-    PairingContent(server, state, keptKey, PairingActions({ vm.start(server) }, onRetryKey, onChangeServer))
+    // Going back from "add a profile" stops polling its code: an approval that still comes in later mints no key.
+    val back =
+        if (state.adding) {
+            (
+                {
+                    vm.cancel()
+                    onRetryKey()
+                }
+            )
+        } else {
+            onRetryKey
+        }
+    PairingContent(
+        server,
+        pairing,
+        PairingOptions(keptKey = state.keptKey, adding = state.adding, canSwitch = state.canSwitch),
+        PairingActions({ vm.start(server) }, back, onChangeServer, onSwitchProfile),
+    )
 }
+
+/** What else the pairing screen offers besides a code (see [SessionState.Unpaired]). */
+internal data class PairingOptions(
+    val keptKey: Boolean = false,
+    val adding: Boolean = false,
+    val canSwitch: Boolean = false,
+)
 
 /** What the pairing screen can ask for. */
 internal data class PairingActions(
     val onNewCode: () -> Unit,
     val onRetryKey: () -> Unit,
     val onChangeServer: () -> Unit,
+    val onSwitchProfile: () -> Unit = {},
 )
 
 /**
@@ -71,10 +100,12 @@ internal data class PairingActions(
 internal fun PairingContent(
     server: ServerUrl,
     state: PairingState,
-    keptKey: Boolean,
+    options: PairingOptions,
     actions: PairingActions,
 ) {
     val focus = rememberInitialFocus(state::class)
+    // Adding a profile: Back returns to the current one instead of leaving the app.
+    BackHandler(enabled = options.adding, onBack = actions.onRetryKey)
     ScreenColumn {
         Title(stringResource(R.string.pairing_title))
         if (server.isCleartext) Body(stringResource(R.string.pairing_cleartext_warning), Color(0xFFFBBF24))
@@ -88,11 +119,22 @@ internal fun PairingContent(
         Actions {
             val terminal = state is PairingState.Expired || state is PairingState.Denied || state is PairingState.Failed
             if (terminal) TextButton(stringResource(R.string.pairing_new_code), actions.onNewCode, Modifier.focusRequester(focus))
-            if (keptKey) TextButton(stringResource(R.string.pairing_retry_saved), actions.onRetryKey)
+            // Adding a profile: going back re-opens the active one (the same "try the stored key" path).
+            if (options.adding) {
+                // Focused first while a code is shown: never start on the destructive Change server.
+                TextButton(
+                    stringResource(R.string.pairing_back_to_profile),
+                    actions.onRetryKey,
+                    if (terminal) Modifier else Modifier.focusRequester(focus),
+                )
+            } else if (options.keptKey) {
+                TextButton(stringResource(R.string.pairing_retry_saved), actions.onRetryKey)
+            }
+            if (options.canSwitch) TextButton(stringResource(R.string.profiles_switch), actions.onSwitchProfile)
             TextButton(
                 stringResource(R.string.change_server),
                 actions.onChangeServer,
-                if (terminal) Modifier else Modifier.focusRequester(focus),
+                if (terminal || options.adding) Modifier else Modifier.focusRequester(focus),
             )
         }
     }

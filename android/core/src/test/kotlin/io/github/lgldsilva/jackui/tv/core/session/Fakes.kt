@@ -64,12 +64,23 @@ class FakeSessions : DeviceSessionApi {
     val calls = mutableListOf<Pair<String, String?>>()
     var failure: ApiException? = null
 
+    /** Runs on every call, before the answer (e.g. to look at the session state mid-renewal). */
+    var onCall: () -> Unit = {}
+
+    /** When set, the next call waits for it (holding the session lock, like a slow network). */
+    var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     override suspend fun openSession(
         server: ServerUrl,
         deviceKey: String,
         pin: String?,
     ): SessionOutcome {
         calls += deviceKey to pin
+        onCall()
+        gate?.let {
+            gate = null
+            it.await()
+        }
         failure?.let { throw it }
         return outcomes.removeFirst()
     }
@@ -82,3 +93,20 @@ fun session(
     token: String,
     ttlMs: Long,
 ) = DeviceSession(token, 0, "m-$token", 0, ALICE, accessTtlMs = ttlMs, mediaTtlMs = ttlMs + 1000)
+
+class FakeProfiles : io.github.lgldsilva.jackui.tv.core.api.DeviceProfilesApi {
+    val outcomes = ArrayDeque<io.github.lgldsilva.jackui.tv.core.api.ProfilesOutcome>()
+    val keys = mutableListOf<String>()
+    var failure: ApiException? = null
+
+    override suspend fun listProfiles(
+        server: ServerUrl,
+        deviceKey: String,
+    ): io.github.lgldsilva.jackui.tv.core.api.ProfilesOutcome {
+        keys += deviceKey
+        failure?.let { throw it }
+        return outcomes.removeFirst()
+    }
+}
+
+val BOB = UserInfo(4, "bob", "user")

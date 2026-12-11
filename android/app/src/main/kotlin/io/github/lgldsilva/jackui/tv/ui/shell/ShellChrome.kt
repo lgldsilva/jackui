@@ -116,16 +116,20 @@ private fun NavRail(onSelect: (Destination) -> Unit) {
     }
 }
 
-/** Server + signed-in user; Logout only on servers with auth (an open server has nothing to forget but the server). */
+/** Server + signed-in user; profiles and Logout only on servers with auth (an open server has nothing to forget but the server). */
 @Composable
 internal fun SettingsPane(
     state: SessionState.Authenticated,
     onLogout: () -> Unit,
     onChangeServer: () -> Unit,
+    onProfiles: () -> Unit = {},
 ) {
     Body(stringResource(R.string.settings_server, state.server.value))
     val user = state.user
     Body(if (user != null) stringResource(R.string.settings_user, user.username) else stringResource(R.string.settings_open))
-    if (!state.open) TextButton(stringResource(R.string.logout), onLogout)
+    if (!state.open) {
+        TextButton(stringResource(R.string.profiles_switch), onProfiles)
+        TextButton(stringResource(R.string.logout), onLogout)
+    }
     TextButton(stringResource(R.string.change_server), onChangeServer)
 }

@@ -61,7 +61,7 @@
     <string name="settings_server">Servidor: %1$s</string>
     <string name="settings_user">Conectado como %1$s</string>
     <string name="settings_open">Este servidor funciona sem login.</string>
-    <string name="logout">Sair (desparear esta TV)</string>
+    <string name="logout">Sair (desparear todos os perfis desta TV)</string>
     <string name="exit_hint">Pressione Voltar de novo para sair</string>
 
     <string name="error_unauthorized">A sessão expirou ou esta TV não tem mais permissão. Tente de novo ou pareie outra vez.</string>
@@ -136,4 +136,13 @@
         <item quantity="many">%1$d arquivos</item>
         <item quantity="other">%1$d arquivos</item>
     </plurals>
+    <string name="profiles_title">Perfis</string>
+    <string name="profiles_switch">Trocar de perfil</string>
+    <string name="profiles_add">Adicionar perfil</string>
+    <string name="profiles_back">Voltar</string>
+    <string name="profiles_current">%1$s (atual)</string>
+    <string name="profiles_pin">%1$s · PIN</string>
+    <string name="profiles_pair">%1$s · parear nesta TV</string>
+    <string name="profiles_local_only">Mostrando os perfis salvos nesta TV: %1$s</string>
+    <string name="pairing_back_to_profile">Voltar ao perfil atual</string>
 </resources>

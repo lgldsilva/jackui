@@ -35,6 +35,7 @@ fun PinScreen(
     onSubmit: (String) -> Unit,
     onRetry: () -> Unit,
     onChangeServer: () -> Unit,
+    onSwitchProfile: () -> Unit = {},
 ) {
     var pin by remember(state) { mutableStateOf("") }
     val focus = rememberInitialFocus(state)
@@ -65,6 +66,8 @@ fun PinScreen(
             TextButton(stringResource(R.string.pin_submit), submit, if (state.locked) Modifier else nextMod, enabled = !state.locked)
             // The lock is time-bound server-side; retry re-asks once it lifts.
             if (state.locked) TextButton(stringResource(R.string.retry), onRetry, nextMod)
+            // Another profile stored on this TV: no need to know this one's PIN.
+            if (state.canSwitch) TextButton(stringResource(R.string.profiles_switch), onSwitchProfile)
             TextButton(stringResource(R.string.change_server), onChangeServer)
         }
     }

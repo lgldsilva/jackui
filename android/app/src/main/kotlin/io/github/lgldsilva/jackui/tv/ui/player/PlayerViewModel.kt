@@ -17,12 +17,15 @@ import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
 import io.github.lgldsilva.jackui.tv.core.player.PlayerController
 import io.github.lgldsilva.jackui.tv.core.player.PlayerRepository
 import io.github.lgldsilva.jackui.tv.core.player.TrackPreferences
+import io.github.lgldsilva.jackui.tv.core.session.SessionManager
+import io.github.lgldsilva.jackui.tv.core.watchnext.WatchNextSync
 import io.github.lgldsilva.jackui.tv.di.AppScope
 import io.github.lgldsilva.jackui.tv.platform.FfmpegDecoders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -39,14 +42,20 @@ class PlayerViewModel
         private val prefs: TrackPreferences,
         private val dataSource: DataSource.Factory,
         @param:AppScope private val appScope: CoroutineScope,
+        private val watchNext: WatchNextSync,
+        private val session: SessionManager,
     ) : ViewModel() {
         private var controller: PlayerController? = null
         private var pageScope: CoroutineScope? = null
+
+        /** The Watch Next owner (profile) the current playback belongs to. */
+        private var owner: String? = null
 
         fun controllerFor(request: PlayRequest): PlayerController {
             // sameFile, not ==: a request restored from saved state carries a bare magnet.
             controller?.takeIf { it.request.sameFile(request) }?.let { return it }
             controller?.let { close(it.request) }
+            owner = WatchNextSync.ownerOf(session.state.value)
             val scope = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
             pageScope = scope
             return PlayerController(repo, scope, appScope, request, caps, prefs, subtitleLanguages()).also {
@@ -59,6 +68,12 @@ class PlayerViewModel
         fun close(request: PlayRequest): PlaybackResult? {
             val c = controller?.takeIf { it.request.sameFile(request) } ?: return null
             val result = c.close()
+            // Outlives the page: the launcher's Watch Next row gets the new resume point (or loses a finished title).
+            val playedBy = owner
+            appScope.launch {
+                watchNext.onSession(session.state.value)
+                watchNext.onPlayback(playedBy, request.title, result)
+            }
             pageScope?.cancel()
             pageScope = null
             controller = null

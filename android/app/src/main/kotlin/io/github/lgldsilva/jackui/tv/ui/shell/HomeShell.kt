@@ -34,6 +34,7 @@ fun HomeShell(
     state: SessionState.Authenticated,
     onLogout: () -> Unit,
     onChangeServer: () -> Unit,
+    onProfiles: () -> Unit = {},
 ) {
     var dest by rememberSaveable { mutableStateOf(Destination.HOME) }
     var pages by rememberSaveable(stateSaver = PageStackSaver) { mutableStateOf(emptyList<Page>()) }
@@ -50,6 +51,7 @@ fun HomeShell(
             onExit = { activity?.finish() },
         )
     val open: (DetailsTarget) -> Unit = { pages = pages + Page.Details(it) }
+    DeepLinkEffect(onOpen = { pages = it })
     val background = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
     when (val top = pages.lastOrNull()) {
         is Page.Details -> {
@@ -87,7 +89,7 @@ fun HomeShell(
                         }
 
                         Destination.SETTINGS -> {
-                            SettingsPane(state, onLogout, onChangeServer)
+                            SettingsPane(state, onLogout, onChangeServer, onProfiles)
                         }
                     }
                 }

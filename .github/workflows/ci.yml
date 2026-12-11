@@ -132,9 +132,9 @@ jobs:
       # The -D lists below EXTEND sonar-project.properties (a -D flag replaces
       # the file's value, so the file's entries are repeated — keep in sync):
       #  - Kotlin tests under android/**/src/test are test code.
-      #  - android/app is Compose UI + Android wiring with no JVM unit tests yet
-      #    (like cmd/** and electron/**); its logic lives in android/core,
-      #    which is measured. UI tests arrive with slices 2/3 (#203).
+      #  - android/app is Compose UI + Android wiring, outside the coverage
+      #    metric (like cmd/** and electron/**): its Robolectric UI tests run in
+      #    android.yml, and its logic lives in android/core, which is measured.
       - name: SonarCloud analysis (waits for the quality gate)
         if: ${{ env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1

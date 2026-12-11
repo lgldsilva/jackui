@@ -3,19 +3,27 @@ package io.github.lgldsilva.jackui.tv.ui.catalog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.lgldsilva.jackui.tv.core.api.LibraryEntry
 import io.github.lgldsilva.jackui.tv.core.api.SearchCategory
 import io.github.lgldsilva.jackui.tv.core.catalog.CatalogRepository
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsController
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
 import io.github.lgldsilva.jackui.tv.core.catalog.HomeController
 import io.github.lgldsilva.jackui.tv.core.catalog.HomeState
+import io.github.lgldsilva.jackui.tv.core.catalog.RowState
 import io.github.lgldsilva.jackui.tv.core.catalog.SearchController
 import io.github.lgldsilva.jackui.tv.core.catalog.SearchState
+import io.github.lgldsilva.jackui.tv.core.session.SessionManager
+import io.github.lgldsilva.jackui.tv.core.watchnext.WatchNextSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 // Thin Android wrappers: all state and rules live in the :core controllers
@@ -26,12 +34,27 @@ class HomeViewModel
     @Inject
     constructor(
         repo: CatalogRepository,
+        watchNext: WatchNextSync,
+        session: SessionManager,
     ) : ViewModel() {
         private val controller = HomeController(repo, viewModelScope)
         val state: StateFlow<HomeState> = controller.state
 
         init {
             controller.load()
+            // The launcher's Watch Next row mirrors this rail whenever the server answers, for the
+            // profile this Home belongs to only (a late answer after a switch/sign-out is dropped).
+            val owner = WatchNextSync.ownerOf(session.state.value)
+            viewModelScope.launch {
+                controller.state
+                    .map { it.continueWatching }
+                    .distinctUntilChanged()
+                    .filterIsInstance<RowState.Loaded<LibraryEntry>>()
+                    .collect {
+                        watchNext.onSession(session.state.value)
+                        watchNext.replaceAll(owner, it.items)
+                    }
+            }
         }
 
         fun reload() = controller.load()

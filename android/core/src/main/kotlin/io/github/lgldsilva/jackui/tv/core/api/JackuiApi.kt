@@ -39,6 +39,14 @@ fun interface DeviceSessionApi {
     ): SessionOutcome
 }
 
+/** Profiles paired on this TV (`/api/auth/device/profiles`, `Authorization: Device <key>`). */
+fun interface DeviceProfilesApi {
+    suspend fun listProfiles(
+        server: ServerUrl,
+        deviceKey: String,
+    ): ProfilesOutcome
+}
+
 /**
  * Typed JackUI client. Paths and field names follow the Go handlers
  * (`internal/handlers/auth_device.go`, `health.go`), which are the source of
@@ -48,7 +56,8 @@ class JackuiApi(
     private val client: OkHttpClient = defaultApiClient(),
 ) : ServerProbeApi,
     DevicePairingApi,
-    DeviceSessionApi {
+    DeviceSessionApi,
+    DeviceProfilesApi {
     override suspend fun status(server: ServerUrl): ServerStatus {
         val res = get(server, "/status")
         if (!res.isSuccessful) throw res.toHttpException()
@@ -99,7 +108,7 @@ class JackuiApi(
         deviceKey: String,
         pin: String?,
     ): SessionOutcome {
-        require(deviceKey.none { it.isWhitespace() || it.isISOControl() }) { "device key must be a single token" }
+        requireHeaderSafe(deviceKey)
         val body = if (pin.isNullOrEmpty()) emptyMap() else mapOf("pin" to pin)
         val res = post(server, "/api/auth/device/session", body, authorization = "Device $deviceKey")
         return when {
@@ -113,18 +122,41 @@ class JackuiApi(
         }
     }
 
+    /**
+     * Only `401 code=invalid_device_key` tells the caller to forget the key;
+     * 503 (key lookup failing), 5xx and network errors throw and keep it.
+     */
+    override suspend fun listProfiles(
+        server: ServerUrl,
+        deviceKey: String,
+    ): ProfilesOutcome {
+        requireHeaderSafe(deviceKey)
+        val res = get(server, "/api/auth/device/profiles", authorization = "Device $deviceKey")
+        return when {
+            res.isSuccessful -> Parsers.profiles(res)
+            res.status == 401 && res.string("code") == CODE_INVALID_DEVICE_KEY -> ProfilesOutcome.KeyRevoked
+            res.status == 401 -> ProfilesOutcome.KeyRejected
+            else -> throw res.toHttpException()
+        }
+    }
+
+    private fun requireHeaderSafe(deviceKey: String) =
+        require(deviceKey.none { it.isWhitespace() || it.isISOControl() }) { "device key must be a single token" }
+
     private suspend fun get(
         server: ServerUrl,
         path: String,
-    ): JsonResponse =
-        client.awaitJson(
+        authorization: String? = null,
+    ): JsonResponse {
+        val builder =
             Request
                 .Builder()
                 .url(url(server, path))
                 .get()
                 .header("Accept", JSON)
-                .build(),
-        )
+        authorization?.let { builder.header("Authorization", it) }
+        return client.awaitJson(builder.build())
+    }
 
     private suspend fun post(
         server: ServerUrl,
