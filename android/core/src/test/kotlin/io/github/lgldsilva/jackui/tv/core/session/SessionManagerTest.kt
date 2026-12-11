@@ -104,6 +104,84 @@ class SessionManagerTest {
         }
 
     @Test
+    fun `invalid_device_key at start-up forgets the key but keeps the server and device id`() =
+        runTest {
+            paired()
+            val deviceId = store.deviceId()
+            sessions.outcomes += SessionOutcome.KeyRevoked
+            mgr.restore()
+            assertEquals(SessionState.Unpaired(server), mgr.state.value)
+            assertEquals(StoredCredentials(server.value), store.load())
+            assertEquals(deviceId, store.deviceId())
+            assertNull(mgr.accessToken())
+        }
+
+    @Test
+    fun `invalid_device_key on renew forgets the key`() =
+        runTest {
+            paired()
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 10_000))
+            sessions.outcomes += SessionOutcome.KeyRevoked
+            mgr.restore()
+            assertNull(mgr.accessToken())
+            assertEquals(SessionState.Unpaired(server), mgr.state.value)
+            assertEquals(StoredCredentials(server.value), store.load())
+            assertNull(mgr.mediaToken())
+        }
+
+    @Test
+    fun `invalid_device_key after a PIN forgets the key`() =
+        runTest {
+            paired()
+            sessions.outcomes += SessionOutcome.PinRequired(wrongPin = false)
+            mgr.restore()
+            sessions.outcomes += SessionOutcome.KeyRevoked
+            mgr.submitPin("1234")
+            assertEquals(SessionState.Unpaired(server), mgr.state.value)
+            assertEquals(StoredCredentials(server.value), store.load())
+        }
+
+    @Test
+    fun `a 503 never forgets the key, at start-up or on renew`() =
+        runTest {
+            paired()
+            val unavailable = ApiException.Http(503, "device session temporarily unavailable", null)
+            sessions.failure = unavailable
+            mgr.restore()
+            assertEquals(SessionState.Unavailable(server, unavailable), mgr.state.value)
+            assertEquals("jkd_k", store.load()?.deviceKey)
+
+            sessions.failure = null
+            sessions.outcomes += SessionOutcome.Opened(session("t1", 10_000))
+            mgr.restore()
+            sessions.failure = unavailable
+            assertEquals(503, assertFailsWith<ApiException.Http> { mgr.accessToken() }.status)
+            assertIs<SessionState.Authenticated>(mgr.state.value)
+            assertEquals(StoredCredentials(server.value, "jkd_k", 7, "alice"), store.load())
+        }
+
+    @Test
+    fun `a revoked key that cannot be forgotten now is kept for the next attempt`() =
+        runTest {
+            val kv = FailingWritesKv()
+            val s = EncryptedCredentialStore(kv, FakeCipher())
+            s.save(StoredCredentials(server.value, "jkd_k", 7, "alice"))
+            kv.failWrites = true
+            val m = SessionManager(probe, sessions, s) { now }
+            sessions.outcomes += SessionOutcome.KeyRevoked
+            m.restore()
+            assertEquals(SessionState.Unpaired(server, keptKey = true), m.state.value)
+            assertEquals("jkd_k", s.load()?.deviceKey)
+
+            // storage works again: the next attempt gets the same answer and forgets it
+            kv.failWrites = false
+            sessions.outcomes += SessionOutcome.KeyRevoked
+            m.restore()
+            assertEquals(SessionState.Unpaired(server), m.state.value)
+            assertEquals(StoredCredentials(server.value), s.load())
+        }
+
+    @Test
     fun `media token honours its own lifetime`() =
         runTest {
             paired()

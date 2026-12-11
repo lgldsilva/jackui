@@ -102,6 +102,28 @@ class JackuiSessionApiTest {
         }
 
     @Test
+    fun `only 401 invalid_device_key revokes the key, transient failures never do (#379)`() =
+        runTest {
+            respond(401, """{"error":"invalid device key","code":"invalid_device_key"}""")
+            assertEquals(SessionOutcome.KeyRevoked, api.openSession(server, "jkd_k", null))
+            // pre-#379 servers: a bare 401 may be a failed key lookup → ambiguous, keep the key
+            respond(401, """{"error":"invalid device key","code":"unauthorized"}""")
+            assertEquals(SessionOutcome.KeyRejected, api.openSession(server, "jkd_k", null))
+            respond(401, "")
+            assertEquals(SessionOutcome.KeyRejected, api.openSession(server, "jkd_k", null))
+            // a PIN answer never revokes, whatever else it carries
+            respond(401, """{"error":"device PIN required","pinRequired":true,"code":"invalid_device_key"}""")
+            assertEquals(SessionOutcome.PinRequired(wrongPin = false), api.openSession(server, "jkd_k", null))
+            // the code only counts on a 401
+            respond(503, """{"error":"device session temporarily unavailable","code":"invalid_device_key"}""")
+            val unavailable = assertFailsWith<ApiException.Http> { api.openSession(server, "jkd_k", null) }
+            assertEquals(503, unavailable.status)
+            assertTrue(unavailable.transient)
+            respond(500, """{"error":"boom"}""")
+            assertTrue(assertFailsWith<ApiException.Http> { api.openSession(server, "jkd_k", null) }.transient)
+        }
+
+    @Test
     fun `open session refuses a key that could inject headers`() =
         runTest {
             assertFailsWith<IllegalArgumentException> { api.openSession(server, "jkd\r\nX: y", null) }

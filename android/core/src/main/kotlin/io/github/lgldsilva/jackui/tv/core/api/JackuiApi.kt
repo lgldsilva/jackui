@@ -105,6 +105,7 @@ class JackuiApi(
         return when {
             res.isSuccessful -> SessionOutcome.Opened(Parsers.session(res.body, res.serverDateMs))
             res.status == 401 && res.bool("pinRequired") == true -> SessionOutcome.PinRequired(wrongPin = !pin.isNullOrEmpty())
+            res.status == 401 && res.string("code") == CODE_INVALID_DEVICE_KEY -> SessionOutcome.KeyRevoked
             res.status == 401 -> SessionOutcome.KeyRejected
             res.status == 429 && res.bool("pinRequired") == true -> SessionOutcome.PinLocked
             res.status == 403 && res.string("status") in INACTIVE -> SessionOutcome.AccountInactive(res.string("status"))
@@ -150,6 +151,9 @@ class JackuiApi(
     private companion object {
         const val JSON = "application/json"
         val INACTIVE = setOf("pending", "disabled")
+
+        /** The server's definitive "drop this key" answer (`internal/handlers/auth_device_keyauth.go`). */
+        const val CODE_INVALID_DEVICE_KEY = "invalid_device_key"
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 }
