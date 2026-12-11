@@ -171,14 +171,7 @@ func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library
 	if err != nil || len(paths) == 0 {
 		return list
 	}
-	// mount → set of hidden relative paths
-	byMount := map[string]map[string]bool{}
-	for _, p := range paths {
-		if byMount[p.Mount] == nil {
-			byMount[p.Mount] = map[string]bool{}
-		}
-		byMount[p.Mount][p.Path] = true
-	}
+	byMount := hiddenLocalByMount(paths)
 	out := list[:0]
 	for _, e := range list {
 		if localLibraryEntryHidden(e.InfoHash, byMount) {
@@ -187,6 +180,25 @@ func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library
 		out = append(out, e)
 	}
 	return out
+}
+
+// hiddenLocalByMount groups hidden rows as mount → set of hidden relative
+// paths, normalised with normHiddenRel like the local browser does: a row
+// stored as `secret/` or `./secret` hides `secret`, and a root-like row (`./`,
+// `/`) hides nothing — the browser ignores it too.
+func hiddenLocalByMount(paths []streamer.HiddenLocalPath) map[string]map[string]bool {
+	byMount := map[string]map[string]bool{}
+	for _, p := range paths {
+		rel := normHiddenRel(p.Path)
+		if rel == "" {
+			continue
+		}
+		if byMount[p.Mount] == nil {
+			byMount[p.Mount] = map[string]bool{}
+		}
+		byMount[p.Mount][rel] = true
+	}
+	return byMount
 }
 
 // localLibraryEntryHidden reports whether a library infoHash encodes a local
@@ -200,7 +212,7 @@ func localLibraryEntryHidden(infoHash string, byMount map[string]map[string]bool
 	if len(set) == 0 {
 		return false
 	}
-	return localPathIsHidden(path, set)
+	return localPathIsHidden(normHiddenRel(path), set)
 }
 
 // parseLocalInfoHash decodes the frontend/backend `local-<base64url(json)>`
