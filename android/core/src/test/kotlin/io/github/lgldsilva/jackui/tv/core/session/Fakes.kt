@@ -99,11 +99,18 @@ class FakeProfiles : io.github.lgldsilva.jackui.tv.core.api.DeviceProfilesApi {
     val keys = mutableListOf<String>()
     var failure: ApiException? = null
 
+    /** When set, the next call waits for it (a slow server). */
+    var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     override suspend fun listProfiles(
         server: ServerUrl,
         deviceKey: String,
     ): io.github.lgldsilva.jackui.tv.core.api.ProfilesOutcome {
         keys += deviceKey
+        gate?.let {
+            gate = null
+            it.await()
+        }
         failure?.let { throw it }
         return outcomes.removeFirst()
     }

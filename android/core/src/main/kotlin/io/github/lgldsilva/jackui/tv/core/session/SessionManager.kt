@@ -7,7 +7,6 @@ import io.github.lgldsilva.jackui.tv.core.api.DeviceProfilesApi
 import io.github.lgldsilva.jackui.tv.core.api.DeviceSession
 import io.github.lgldsilva.jackui.tv.core.api.DeviceSessionApi
 import io.github.lgldsilva.jackui.tv.core.api.PairedDevice
-import io.github.lgldsilva.jackui.tv.core.api.ProfilesOutcome
 import io.github.lgldsilva.jackui.tv.core.api.ServerProbeApi
 import io.github.lgldsilva.jackui.tv.core.api.SessionOutcome
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
@@ -193,36 +192,33 @@ class SessionManager(
      * the active key (or another stored one when none is active), merged with
      * the keys stored here. Network/5xx/ambiguous 401 → the local list with
      * the error (keys kept); `401 invalid_device_key` → that key is forgotten
-     * (the active one: the session ends like on renewal).
+     * (the active one: the session ends like on renewal). The request runs
+     * without the lock, so token renewals never wait on it; [ProfileListing]
+     * judges the answer against what is stored by the time it arrives.
      */
-    override suspend fun profiles(): ProfileDirectory =
-        mutex.withLock {
-            val saved = store.load() ?: return@withLock ProfileDirectory(emptyList(), listed = false)
-            val server = ServerUrl.parseOrNull(saved.server) ?: return@withLock ProfileDirectory(emptyList(), listed = false)
-            val asker = saved.active ?: saved.others.firstOrNull() ?: return@withLock ProfileDirectory(emptyList(), listed = false)
-            val outcome =
-                try {
-                    profilesApi.listProfiles(server, asker.deviceKey)
-                } catch (e: ApiException) {
-                    return@withLock ProfileDirectory(Keyring.local(saved), listed = false, error = e)
-                }
-            when (outcome) {
-                is ProfilesOutcome.Listed -> ProfileDirectory(Keyring.merge(saved, outcome.profiles), listed = true)
-                ProfilesOutcome.KeyRejected -> ProfileDirectory(Keyring.local(saved), listed = false, error = ApiException.Unauthorized())
-                ProfilesOutcome.KeyRevoked -> forgetAskerLocked(server, saved, asker)
+    override suspend fun profiles(): ProfileDirectory {
+        val (server, asker) = mutex.withLock { ProfileListing.asker(store.load()) } ?: return ProfileListing.EMPTY
+        val answer =
+            try {
+                Result.success(profilesApi.listProfiles(server, asker.deviceKey))
+            } catch (e: ApiException) {
+                Result.failure(e)
+            }
+        return mutex.withLock {
+            when (val verdict = ProfileListing.judge(store.load(), server, asker, answer)) {
+                is ProfileListing.Verdict.Show -> verdict.directory
+                is ProfileListing.Verdict.Forget -> forgetLocked(server, verdict)
             }
         }
+    }
 
-    private suspend fun forgetAskerLocked(
+    private suspend fun forgetLocked(
         server: ServerUrl,
-        saved: StoredCredentials,
-        asker: StoredProfile,
+        verdict: ProfileListing.Verdict.Forget,
     ): ProfileDirectory {
-        val wasActive = saved.deviceKey != null
-        val next = if (wasActive) Keyring.withoutActive(saved) else Keyring.withoutOther(saved, asker.deviceKeyId)
-        val forgotten = saveQuietly(next)
-        val kept = if (forgotten) next else saved
-        if (wasActive) {
+        val forgotten = saveQuietly(verdict.next)
+        val kept = if (forgotten) verdict.next else verdict.saved
+        if (verdict.endsSession) {
             resetMemory()
             publish(SessionState.Unpaired(server, keptKey = !forgotten, canSwitch = kept.others.isNotEmpty()))
         }

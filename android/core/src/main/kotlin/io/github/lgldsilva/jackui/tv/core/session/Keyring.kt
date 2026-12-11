@@ -77,6 +77,12 @@ internal object Keyring {
         deviceKeyId: Long,
     ): StoredCredentials = saved.copy(others = saved.others.filterNot { it.deviceKeyId == deviceKeyId })
 
+    /** [deviceKey] is still stored here, active or not. */
+    fun holds(
+        saved: StoredCredentials,
+        deviceKey: String,
+    ): Boolean = saved.deviceKey == deviceKey || saved.others.any { it.deviceKey == deviceKey }
+
     /** What this TV knows without asking the server. */
     fun local(saved: StoredCredentials): List<ProfileChoice> {
         val active = saved.active

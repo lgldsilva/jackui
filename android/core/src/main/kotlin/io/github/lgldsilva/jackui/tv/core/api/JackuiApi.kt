@@ -93,6 +93,7 @@ class JackuiApi(
     ): PairingPoll {
         val res = post(server, "/api/auth/device/token", mapOf("deviceCode" to deviceCode))
         if (res.isSuccessful) return PairingPoll.Approved(Parsers.pairedDevice(res))
+        if (spentCode(res)) return PairingPoll.Spent
         if (res.status != 400) throw res.toHttpException()
         return when (res.string("error")) {
             "authorization_pending" -> PairingPoll.Pending
@@ -102,6 +103,16 @@ class JackuiApi(
             else -> throw res.toHttpException()
         }
     }
+
+    /**
+     * The token handler's own failures after `flow.Poll` consumed the code
+     * (auth_device.go): 503 loading the approver / storing the key, 500 signing
+     * the session. Matched on their exact messages — an edge's read-only guard,
+     * a proxy or a panic answer 503/500 before the code was touched.
+     */
+    private fun spentCode(res: JsonResponse): Boolean =
+        (res.status == 503 && res.string("error") == MSG_DEVICE_UNAVAILABLE) ||
+            (res.status == 500 && res.string("error") == MSG_TOKEN_SIGNING_FAILED)
 
     override suspend fun openSession(
         server: ServerUrl,
@@ -186,6 +197,10 @@ class JackuiApi(
 
         /** The server's definitive "drop this key" answer (`internal/handlers/auth_device_keyauth.go`). */
         const val CODE_INVALID_DEVICE_KEY = "invalid_device_key"
+
+        /** `deviceUnavailableMsg` (auth_device_keyauth.go) and `errTokenSigningFailed` (auth.go). */
+        const val MSG_DEVICE_UNAVAILABLE = "device session temporarily unavailable"
+        const val MSG_TOKEN_SIGNING_FAILED = "token signing failed"
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 }

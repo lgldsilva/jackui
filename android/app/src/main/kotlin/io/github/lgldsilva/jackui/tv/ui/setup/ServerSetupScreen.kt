@@ -1,5 +1,6 @@
 package io.github.lgldsilva.jackui.tv.ui.setup
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -9,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
@@ -34,6 +36,7 @@ import io.github.lgldsilva.jackui.tv.ui.common.TvTextField
 import io.github.lgldsilva.jackui.tv.ui.common.errorText
 import io.github.lgldsilva.jackui.tv.ui.common.messageRes
 import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
+import io.github.lgldsilva.jackui.tv.ui.common.tapToClick
 
 /** Server Setup: type an address or pick one found over mDNS. */
 @Composable
@@ -92,7 +95,14 @@ internal fun ServerSetupContent(
         }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
             items(state.discovered, key = { it.url.value }) { server ->
-                Button(onClick = { actions.onConnect(server.url) }, enabled = !state.connecting) {
+                val source = remember { MutableInteractionSource() }
+                val connect = { actions.onConnect(server.url) }
+                Button(
+                    onClick = connect,
+                    enabled = !state.connecting,
+                    modifier = Modifier.tapToClick(source, enabled = !state.connecting, onClick = connect),
+                    interactionSource = source,
+                ) {
                     Column {
                         Text(server.name, style = MaterialTheme.typography.titleMedium)
                         Text(server.url.value, style = MaterialTheme.typography.bodySmall)

@@ -224,6 +224,27 @@ class JackuiApiTest {
         }
 
     @Test
+    fun `poll maps only the token handler's own 503 and 500 to a spent code`() =
+        runTest {
+            // The server already consumed the single-use pairing when it fails to load the approver /
+            // persist the key (503, auth_device_keyauth.go) or to sign the session (500, auth.go).
+            respond(503, """{"error":"device session temporarily unavailable","code":"service_unavailable"}""")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            respond(500, """{"error":"token signing failed"}""")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            // An edge's read-only guard answers before the handler: the code is still live there.
+            respond(503, """{"error":"primary unavailable (read-only)"}""")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+            // A proxy's 503 / a panic's bare 500 / a gateway 504 may not have reached it either.
+            respond(503, "")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+            respond(500, """{"error":"internal error"}""")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+            respond(504, "")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+        }
+
+    @Test
     fun `poll approval returns the device key bundle`() =
         runTest {
             respond(200, PairingFixtures.APPROVED)

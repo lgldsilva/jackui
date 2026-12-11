@@ -1,17 +1,17 @@
 package io.github.lgldsilva.jackui.tv.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -26,12 +26,16 @@ import io.github.lgldsilva.jackui.tv.core.player.OnlineSearch
 import io.github.lgldsilva.jackui.tv.core.player.SubtitleKind
 import io.github.lgldsilva.jackui.tv.core.player.SubtitleOption
 import io.github.lgldsilva.jackui.tv.core.player.TracksState
+import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
+import io.github.lgldsilva.jackui.tv.ui.common.tapToClick
 
 enum class Panel { AUDIO, SUBTITLES }
 
+// 420 dp on a TV; a phone held upright gets the whole width.
 private val PanelModifier =
     Modifier
-        .width(420.dp)
+        .widthIn(max = 420.dp)
+        .fillMaxWidth()
         .fillMaxHeight()
         .background(Color(0xF2111827))
 
@@ -104,19 +108,14 @@ private fun Choice(
     onClick: () -> Unit,
 ) {
     // Requested from inside the lazy item: the panel's own composition runs before the item exists.
-    val modifier =
-        if (initialFocus) {
-            val requester = remember { FocusRequester() }
-            LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
-            Modifier.focusRequester(requester)
-        } else {
-            Modifier
-        }
+    val modifier = if (initialFocus) Modifier.focusRequester(rememberInitialFocus()) else Modifier
+    val source = remember { MutableInteractionSource() }
     ListItem(
         selected = selected,
         onClick = onClick,
+        interactionSource = source,
         headlineContent = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         leadingContent = { Text(if (selected) "✓" else icon ?: " ") },
-        modifier = modifier,
+        modifier = modifier.tapToClick(source, onClick = onClick),
     )
 }

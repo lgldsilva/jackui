@@ -28,7 +28,7 @@ class PairingControllerTest {
     private class FakeApi(
         val offer: PairingOffer = PairingOffer("dc", "ABCD-EFGH", "http://10.0.0.2:8989/link?code=ABCD-EFGH", 60, 5),
     ) : DevicePairingApi {
-        val startFailures = ArrayDeque<ApiException>()
+        val startFailures = ArrayDeque<ApiException?>() // null = this start succeeds
         var starts = 0
         val script = ArrayDeque<Any>() // PairingPoll or ApiException
         val pollTimes = mutableListOf<Long>()
@@ -150,6 +150,85 @@ class PairingControllerTest {
             advanceTimeBy(20_000)
             assertEquals(PairingState.Expired, c.state.value)
             assertEquals(listOf(5_000L), api.pollTimes)
+        }
+
+    @Test
+    fun `a spent code is replaced by a new one at once instead of being polled again`() =
+        runTest {
+            val api = FakeApi(PairingOffer("dc", "ABCD-EFGH", "u", 600, 5))
+            api.script.addAll(listOf(PairingPoll.Pending, PairingPoll.Spent))
+            val c = controller(api)
+            c.start(server, device) {}
+            advanceTimeBy(10_001)
+            // Polled twice (pending, then the 503); the second offer is shown with the notice, not "retrying".
+            assertEquals(listOf(5_000L, 10_000L), api.pollTimes)
+            assertEquals(2, api.starts)
+            val renewed = assertIs<PairingState.AwaitingApproval>(c.state.value)
+            assertTrue(renewed.renewedAfterSpent)
+            assertEquals(false, renewed.retrying)
+            assertEquals(600, renewed.secondsRemaining)
+
+            // The new code is polled at its own interval and can still be approved.
+            api.script += PairingPoll.Approved(paired)
+            advanceTimeBy(5_000)
+            assertEquals(PairingState.Approved, c.state.value)
+            assertEquals(listOf(5_000L, 10_000L, 15_000L), api.pollTimes)
+        }
+
+    @Test
+    fun `spent codes are renewed a bounded number of times, then a new code is left to the viewer`() =
+        runTest {
+            val api = FakeApi(PairingOffer("dc", "ABCD-EFGH", "u", 600, 5))
+            repeat(PairingController.MAX_SPENT_RENEWALS + 1) { api.script += PairingPoll.Spent }
+            val c = controller(api)
+            c.start(server, device) {}
+            advanceTimeBy(120_000)
+            assertEquals(PairingState.Spent, c.state.value)
+            assertEquals(PairingController.MAX_SPENT_RENEWALS + 1, api.starts)
+            assertEquals(PairingController.MAX_SPENT_RENEWALS + 1, api.pollTimes.size, "no poll after the last spent code")
+
+            // The explicit "New code" starts over with a fresh budget.
+            c.start(server, device) {}
+            runCurrent()
+            assertIs<PairingState.AwaitingApproval>(c.state.value)
+            assertEquals(false, (c.state.value as PairingState.AwaitingApproval).renewedAfterSpent)
+        }
+
+    @Test
+    fun `a spent code whose replacement cannot be fetched fails, and a resumed code renews too`() =
+        runTest {
+            val api = FakeApi(PairingOffer("dc", "ABCD-EFGH", "u", 600, 5))
+            api.script += PairingPoll.Spent
+            api.startFailures.addAll(listOf(null, ApiException.Http(400, "deviceId required", null)))
+            val c = controller(api)
+            val dev: suspend () -> DeviceDescriptor = { device }
+            c.ensureStarted(server, dev) {}
+            advanceTimeBy(6_000)
+            assertEquals(2, api.starts)
+            assertIs<ApiException.Http>(assertIs<PairingState.Failed>(c.state.value).error)
+
+            // Paused then resumed: the resumed code's spent answer still asks for a new one.
+            val api2 = FakeApi(PairingOffer("dc", "ABCD-EFGH", "u", 600, 5))
+            val c2 = controller(api2)
+            c2.ensureStarted(server, dev) {}
+            advanceTimeBy(1_000)
+            c2.pause()
+            api2.script += PairingPoll.Spent
+            c2.ensureStarted(server, dev) {}
+            advanceTimeBy(5_001)
+            assertEquals(2, api2.starts)
+            assertTrue(assertIs<PairingState.AwaitingApproval>(c2.state.value).renewedAfterSpent)
+
+            // Background and back on the renewed code: the notice stays and the renewal budget is not reset.
+            c2.pause()
+            c2.ensureStarted(server, dev) {}
+            runCurrent()
+            assertEquals(2, api2.starts, "same renewed code resumed")
+            assertTrue(assertIs<PairingState.AwaitingApproval>(c2.state.value).renewedAfterSpent)
+            repeat(PairingController.MAX_SPENT_RENEWALS) { api2.script += PairingPoll.Spent }
+            advanceTimeBy(120_000)
+            assertEquals(PairingState.Spent, c2.state.value)
+            assertEquals(PairingController.MAX_SPENT_RENEWALS + 1, api2.starts)
         }
 
     @Test

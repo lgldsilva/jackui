@@ -96,6 +96,21 @@ class PairingUiTest {
     }
 
     @Test
+    fun aSpentCodeExplainsItselfAndOffersANewCode() {
+        var state by mutableStateOf<PairingState>(awaiting.copy(renewedAfterSpent = true))
+        compose.setContent { JackuiTheme { PairingContent(https, state, PairingOptions(), actions) } }
+        // the automatic replacement says why the viewer has to approve again
+        compose.onNodeWithText(str(R.string.pairing_spent_renewed)).assertExists()
+        compose.onNodeWithText("ABCD-EFGH").assertExists()
+
+        state = PairingState.Spent
+        compose.onNodeWithText(str(R.string.pairing_spent)).assertExists()
+        compose.clickable(str(R.string.pairing_new_code)).assertIsFocused()
+        compose.dpad(Key.DirectionCenter)
+        assertEquals(listOf("new"), calls)
+    }
+
+    @Test
     fun addingAProfileOffersTheWayBackAndOtherProfiles() {
         show(awaiting, options = PairingOptions(keptKey = true, adding = true, canSwitch = true))
         compose.onNodeWithText(str(R.string.pairing_retry_saved)).assertDoesNotExist()

@@ -41,6 +41,8 @@
     <string name="pairing_expired">O código expirou.</string>
     <string name="pairing_denied">O pareamento foi recusado.</string>
     <string name="pairing_failed">O pareamento falhou: %1$s</string>
+    <string name="pairing_spent_renewed">O servidor falhou ao concluir a última aprovação e aquele código não vale mais. Aprove este novo código.</string>
+    <string name="pairing_spent">O servidor continua falhando ao concluir o pareamento. Tente de novo daqui a pouco com um novo código.</string>
     <string name="pairing_new_code">Gerar novo código</string>
     <string name="pairing_cleartext_warning">Este servidor usa http: o pareamento trafega sem criptografia na sua rede.</string>
     <string name="pairing_retry_saved">Tentar o pareamento salvo</string>
@@ -126,6 +128,7 @@
     <string name="player_error_network">a conexão com o servidor continua caindo.</string>
     <string name="player_error_other">não foi possível reproduzir a mídia.</string>
     <string name="player_exit">Voltar</string>
+    <string name="player_seek">Posição da reprodução</string>
     <plurals name="search_seeders">
         <item quantity="one">%1$d seeder</item>
         <item quantity="many">%1$d seeders</item>

@@ -3,17 +3,21 @@ package io.github.lgldsilva.jackui.tv.ui.common
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +41,9 @@ import io.github.lgldsilva.jackui.tv.R
 import io.github.lgldsilva.jackui.tv.core.api.ErrorKind
 import io.github.lgldsilva.jackui.tv.core.api.errorKind
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrlError
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
+import io.github.lgldsilva.jackui.tv.ui.adaptive.dimens
+import io.github.lgldsilva.jackui.tv.ui.adaptive.touchSafeArea
 
 @StringRes
 fun ErrorKind.messageRes(): Int =
@@ -70,24 +77,34 @@ fun ServerUrlError.messageRes(): Int =
 @Composable
 fun errorText(error: Throwable): String = stringResource(errorKind(error).messageRes())
 
-/** Requests focus once the composable is laid out (initial focus per screen). */
+/**
+ * Requests focus once the composable is laid out (initial focus per screen).
+ * Touch layouts skip it: a finger picks what it wants, and a focused button
+ * (or a text field popping the keyboard) on arrival only gets in the way; a
+ * keyboard's first arrow key still enters the screen.
+ */
 @Composable
 fun rememberInitialFocus(key: Any? = Unit): FocusRequester {
     val requester = remember { FocusRequester() }
-    LaunchedEffect(key) { runCatching { requester.requestFocus() } }
+    val touch = LocalFormFactor.current.touch
+    LaunchedEffect(key) { if (!touch) runCatching { requester.requestFocus() } }
     return requester
 }
 
-/** Full-screen padded column used by every Slice 1 screen. */
+/** Full-screen padded column used by the session screens; scrolls on touch layouts (a phone may not fit it). */
 @Composable
 fun ScreenColumn(content: @Composable () -> Unit) {
+    val d = dimens
+    val scroll = if (LocalFormFactor.current.touch) Modifier.verticalScroll(rememberScrollState()) else Modifier
     Box(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 58.dp, vertical = 32.dp),
+            .touchSafeArea()
+            .then(scroll)
+            .padding(horizontal = d.screenHorizontal, vertical = d.screenVertical),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { content() }
+        Column(verticalArrangement = Arrangement.spacedBy(d.gap)) { content() }
     }
 }
 
@@ -145,12 +162,21 @@ fun TvTextField(
     )
 }
 
-/** A row of actions. */
+/** A row of actions; on touch layouts it wraps onto more lines instead of running off a narrow screen. */
 @Composable
 fun Actions(content: @Composable () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+    if (LocalFormFactor.current.touch) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) { content() }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+    }
 }
 
+/** tv-material Button that also clicks on a tap ([tapToClick]). */
 @Composable
 fun TextButton(
     text: String,
@@ -158,7 +184,13 @@ fun TextButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Button(onClick = onClick, modifier = modifier, enabled = enabled) { Text(text) }
+    val source = remember { MutableInteractionSource() }
+    Button(
+        onClick = onClick,
+        modifier = modifier.tapToClick(source, enabled, onClick),
+        enabled = enabled,
+        interactionSource = source,
+    ) { Text(text) }
 }
 
 /** Message + actions (Unavailable / AccountInactive / Loading). */

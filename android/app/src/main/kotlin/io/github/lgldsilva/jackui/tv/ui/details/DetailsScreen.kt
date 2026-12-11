@@ -1,5 +1,6 @@
 package io.github.lgldsilva.jackui.tv.ui.details
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +19,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,6 +34,8 @@ import io.github.lgldsilva.jackui.tv.core.catalog.FileRow
 import io.github.lgldsilva.jackui.tv.core.catalog.Formats
 import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
 import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
+import io.github.lgldsilva.jackui.tv.ui.adaptive.dimens
 import io.github.lgldsilva.jackui.tv.ui.catalog.DetailsViewModel
 import io.github.lgldsilva.jackui.tv.ui.common.Actions
 import io.github.lgldsilva.jackui.tv.ui.common.Body
@@ -40,6 +44,7 @@ import io.github.lgldsilva.jackui.tv.ui.common.TextButton
 import io.github.lgldsilva.jackui.tv.ui.common.Title
 import io.github.lgldsilva.jackui.tv.ui.common.errorText
 import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
+import io.github.lgldsilva.jackui.tv.ui.common.tapToClick
 
 /**
  * Details: header (title, size, seeders) shown at once from the [target],
@@ -150,6 +155,7 @@ private fun Loaded(
         Body(stringResource(R.string.details_no_files))
         return
     }
+    val indent = dimens.indent
     LazyColumn(Modifier.focusRestorer(), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 48.dp)) {
         items(s.rows, key = { rowKey(it) }) { row ->
             when (row) {
@@ -158,19 +164,19 @@ private fun Loaded(
                         "▸ ${row.name}",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = (row.depth * INDENT).dp, top = 8.dp),
+                        modifier = Modifier.padding(start = indent * row.depth, top = 8.dp),
                     )
                 }
 
                 is FileRow.File -> {
-                    FileItem(row, isDefault = row.file.index == s.defaultFile?.index) { actions.playRequest(row.file)?.let(actions.onPlay) }
+                    FileItem(row, isDefault = row.file.index == s.defaultFile?.index, indent) {
+                        actions.playRequest(row.file)?.let(actions.onPlay)
+                    }
                 }
             }
         }
     }
 }
-
-private const val INDENT = 24
 
 private fun rowKey(row: FileRow): String =
     when (row) {
@@ -182,8 +188,11 @@ private fun rowKey(row: FileRow): String =
 private fun FileItem(
     row: FileRow.File,
     isDefault: Boolean,
+    indent: Dp,
     onClick: () -> Unit,
 ) {
+    val source = remember { MutableInteractionSource() }
+    val touch = LocalFormFactor.current.touch
     val f = row.file
     val meta =
         listOfNotNull(
@@ -194,9 +203,11 @@ private fun FileItem(
     ListItem(
         selected = isDefault,
         onClick = onClick,
-        headlineContent = { Text(row.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        // Touch: a long name gets a second line (a phone is narrow); TV keeps its one-line rows.
+        headlineContent = { Text(row.name, maxLines = if (touch) 2 else 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(meta) },
         leadingContent = { Text(if (f.isVideo) "▶" else "•") },
-        modifier = Modifier.padding(start = (row.depth * INDENT).dp),
+        modifier = Modifier.padding(start = indent * row.depth).tapToClick(source, onClick = onClick),
+        interactionSource = source,
     )
 }
