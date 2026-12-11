@@ -3,10 +3,12 @@
 // same pipeline. Renders nothing.
 
 import { useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { noteGamepadSeen, useTvMode } from '../lib/tv/tvMode'
 import { startGamepadLoop, type PadCommand } from '../lib/tv/gamepad'
 import { activateFocused, cycleSelect, dispatchArrow, goBack, interpretTvKey, moveFocus, openFocusedSelect } from '../lib/tv/tvNavigation'
 import { adjustVolume, openMenu, switchSection } from '../lib/tv/padActions'
+import { notify } from './Toast'
 
 export function handleTvKeyDown(e: KeyboardEvent): void {
   const action = interpretTvKey(e)
@@ -43,11 +45,17 @@ export function runPadCommand(cmd: PadCommand): void {
 
 export default function TvNavigation() {
   const { enabled } = useTvMode()
+  const { t } = useTranslation()
 
   useEffect(() => {
-    globalThis.addEventListener('gamepadconnected', noteGamepadSeen)
-    return () => globalThis.removeEventListener('gamepadconnected', noteGamepadSeen)
-  }, [])
+    // Only the pad that flips Automatic mode on (desktop browser) is confirmed:
+    // a discreet, self-dismissing toast that takes no focus.
+    const onConnect = () => {
+      if (noteGamepadSeen()) notify(t('settings.tvMode.autoEnabledByGamepad'), 'info')
+    }
+    globalThis.addEventListener('gamepadconnected', onConnect)
+    return () => globalThis.removeEventListener('gamepadconnected', onConnect)
+  }, [t])
 
   useEffect(() => {
     if (!enabled) return

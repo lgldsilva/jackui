@@ -355,7 +355,8 @@
       "on": "Always on",
       "off": "Off",
       "statusOn": "TV mode is active on this device.",
-      "statusOff": "TV mode is inactive on this device."
+      "statusOff": "TV mode is inactive on this device.",
+      "autoEnabledByGamepad": "TV mode on (gamepad). Turn it off in Settings ▸ General."
     }
   },
   "account": {

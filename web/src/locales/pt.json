@@ -355,7 +355,8 @@
       "on": "Sempre ativo",
       "off": "Desativado",
       "statusOn": "O modo TV está ativo neste dispositivo.",
-      "statusOff": "O modo TV está inativo neste dispositivo."
+      "statusOff": "O modo TV está inativo neste dispositivo.",
+      "autoEnabledByGamepad": "Modo TV ativado pelo controle. Desative em Configurações ▸ Geral."
     }
   },
   "account": {
