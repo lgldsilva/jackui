@@ -228,18 +228,8 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	}
 
 	api := router.Group("/api")
-	// Global request-body cap for the JSON API. Exemptions: upload routes —
-	// /api/local/upload already enforces its own MaxBytesReader bound
-	// (cfg.External.MaxUploadMB) and /api/stream/add-file accepts .torrent
-	// files that can legitimately exceed 2MB. Stream/preview/HLS routes are
-	// GET-only (no request body), so the cap doesn't touch them.
-	api.Use(middleware.BodyLimit(middleware.DefaultJSONBodyCap, func(path string) bool {
-		switch path {
-		case "/api/local/upload", "/api/stream/add-file":
-			return true
-		}
-		return false
-	}))
+	// Global request-body cap for the JSON API (exemptions: bodyLimitExempt).
+	api.Use(middleware.BodyLimit(middleware.DefaultJSONBodyCap, bodyLimitExempt))
 	if deps.tokenMgr != nil {
 		api.Use(auth.Required(deps.tokenMgr))
 		api.Use(auth.GuestRestrict())
@@ -900,4 +890,18 @@ func corsMiddleware() gin.HandlerFunc {
 	corsConfig.AllowHeaders = []string{"Origin", "Content-Type", "Accept", "Authorization", "Range", middleware.HeaderRequestID, "X-JackUI-*", "X-JackUI-Incognito", "X-JackUI-Reveal-Hidden"}
 	corsConfig.ExposeHeaders = []string{"Content-Length", "Content-Range", "Accept-Ranges", middleware.HeaderRequestID}
 	return cors.New(corsConfig)
+}
+
+// bodyLimitExempt lists the upload routes that opt out of the global JSON
+// body cap and bound their bodies themselves: /api/local/upload
+// (cfg.External.MaxUploadMB); /api/stream/add-file and /api/stream/import take
+// .torrent files that legitimately exceed 2MB (internal/torrentcap; import
+// re-applies the JSON cap to a JSON body). Stream/preview/HLS routes are
+// GET-only (no request body), so the cap doesn't touch them.
+func bodyLimitExempt(path string) bool {
+	switch path {
+	case "/api/local/upload", "/api/stream/add-file", "/api/stream/import":
+		return true
+	}
+	return false
 }

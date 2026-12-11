@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { List, FolderTree } from 'lucide-react'
+import { List, FolderTree, ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { StreamFile } from '../../api/client'
 import { hasSubdirs } from '../../lib/fileTree'
@@ -7,6 +7,7 @@ import { usePersistedState } from '../../lib/storage'
 import { formatBytes } from '../../lib/format'
 import { fileIcon } from './fileIcon'
 import { SelectableFileTree } from './SelectableFileTree'
+import { useIncrementalReveal } from '../player/useIncrementalReveal'
 
 type FileSelectionSectionProps = {
   readonly files: readonly StreamFile[]
@@ -97,22 +98,55 @@ export function FileSelectionSection({ files, selected, onChange, label, classNa
       {effectiveView === 'tree' ? (
         <SelectableFileTree files={files} selected={selected} onChange={onChange} filter={filter} />
       ) : (
-        <ul className="bg-surface border border-default rounded-lg max-h-72 overflow-y-auto divide-y divide-default">
-          {flatFiles.length === 0 && (
-            <li className="px-3 py-3 text-xs text-text-muted text-center">{t('files.no_match')}</li>
-          )}
-          {flatFiles.map(f => (
-            <li key={f.index} className="px-3 py-2 hover:bg-surface-secondary/40">
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input type="checkbox" checked={selected.has(f.index)} onChange={() => toggleFlat(f.index)} className="accent-cyan-500 flex-shrink-0" />
-                {fileIcon(f)}
-                <span className="flex-1 min-w-0 text-sm text-text-primary truncate" title={f.path}>{f.path}</span>
-                <span className="text-xs text-text-muted flex-shrink-0">{formatBytes(f.size)}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
+        <FlatFileList files={flatFiles} selected={selected} onToggle={toggleFlat} />
       )}
     </div>
+  )
+}
+
+type FlatFileListProps = {
+  readonly files: readonly StreamFile[]
+  readonly selected: Set<number>
+  readonly onToggle: (index: number) => void
+}
+
+// FlatFileList — the List view. Like the tree, it mounts rows in batches: a
+// 190k-file pack rendered whole froze the modal (selection still covers every
+// file). Its own component so the reveal's scroll observer attaches when the
+// list mounts (switching from the tree view included).
+function FlatFileList({ files, selected, onToggle }: FlatFileListProps) {
+  const { t } = useTranslation()
+  const reveal = useIncrementalReveal(files.length, files)
+  const shown = useMemo(() => files.slice(0, reveal.visible), [files, reveal.visible])
+  return (
+    <ul className="bg-surface border border-default rounded-lg max-h-72 overflow-y-auto divide-y divide-default">
+      {files.length === 0 && (
+        <li className="px-3 py-3 text-xs text-text-muted text-center">{t('files.no_match')}</li>
+      )}
+      {shown.map(f => (
+        <li key={f.index} className="px-3 py-2 hover:bg-surface-secondary/40">
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input type="checkbox" checked={selected.has(f.index)} onChange={() => onToggle(f.index)} className="accent-cyan-500 flex-shrink-0" />
+            {fileIcon(f)}
+            <span className="flex-1 min-w-0 text-sm text-text-primary truncate" title={f.path}>{f.path}</span>
+            <span className="text-xs text-text-muted flex-shrink-0">{formatBytes(f.size)}</span>
+          </label>
+        </li>
+      ))}
+      {reveal.hasMore && (
+        <li className="px-2 pt-1 pb-2">
+          <div ref={reveal.sentinelRef}>
+            <button
+              type="button"
+              onClick={reveal.showMore}
+              className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-surface-2 py-2 text-xs text-text-secondary hover:text-text-primary"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+              {t('downloads.fileTree.showMore', { shown: reveal.remaining, total: files.length })}
+            </button>
+          </div>
+        </li>
+      )}
+    </ul>
   )
 }

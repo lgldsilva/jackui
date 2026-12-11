@@ -22,7 +22,7 @@ const errFetchFailed = "failed to download .torrent"
 // URL. Every dial — redirect hops included — goes through the shared SSRF
 // guard (internal/netguard): non-public targets are refused unless their exact
 // host:port is trusted (Jackett, plus JACKUI_TRUSTED_FETCH_ADDRS). The body is
-// capped at maxTorrentBytes (shared with import.go).
+// capped at torrentcap.MaxBytes (shared by every .torrent entry point).
 //
 // CheckRedirect returns ErrUseLastResponse so the client NEVER follows a redirect
 // on its own: indexer links (Jackett /dl/magnetdownload, /dl/damagnet) answer with

@@ -2,6 +2,7 @@ package transmissionrpc
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
 // ─── torrent-add ───────────────────────────────────────────────────────────
@@ -144,6 +146,14 @@ func (h *Handler) addTorrentMetainfo(b64 string) (infoHash, name, magnet string,
 	if decodeErr != nil {
 		return "", "", "", fmt.Errorf("invalid base64 metainfo")
 	}
+	if int64(len(data)) > torrentcap.MaxBytes {
+		return "", "", "", torrentcap.ErrTooLarge
+	}
+	release, err := torrentcap.AcquireLarge(context.Background(), int64(len(data)))
+	if err != nil {
+		return "", "", "", err
+	}
+	defer release()
 	if h.streamer != nil {
 		hash, n, ierr := h.streamer.ImportTorrentBytes(data)
 		if ierr != nil {
@@ -258,7 +268,13 @@ func fetchTorrentHash(url string) (string, error) {
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
-	mi, err := metainfo.Load(io.LimitReader(resp.Body, maxTorrentFileBytes))
+	return torrentHashFrom(context.Background(), resp.Body)
+}
+
+// torrentHashFrom parses a fetched .torrent within the shared cap and returns
+// its lower-case info_hash; an oversize document is torrentcap.ErrTooLarge.
+func torrentHashFrom(ctx context.Context, body io.Reader) (string, error) {
+	mi, err := torrentcap.Load(ctx, body)
 	if err != nil {
 		return "", fmt.Errorf("parse torrent: %w", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -228,7 +230,7 @@ func Test_hgA_StreamImport_MagnetSuccessWithFolder(t *testing.T) {
 
 func Test_hgA_resolveImportSource_None(t *testing.T) {
 	s := streamer.NewForTesting()
-	_, _, _, err := resolveImportSource(s, &importReq{})
+	_, _, _, err := resolveImportSource(s, &importReq{}, nil)
 	if err == nil {
 		t.Fatal("expected error when neither magnet nor torrent provided")
 	}
@@ -236,12 +238,12 @@ func Test_hgA_resolveImportSource_None(t *testing.T) {
 
 func Test_hgA_resolveTorrentB64Import_TooLarge(t *testing.T) {
 	s := streamer.NewForTesting()
-	// 9 MB of zero bytes base64-encoded → exceeds the 8 MB cap.
-	big := make([]byte, 9<<20)
+	// One byte past the shared .torrent cap (torrentcap.MaxBytes).
+	big := make([]byte, torrentcap.MaxBytes+1)
 	b64 := base64.StdEncoding.EncodeToString(big)
 	_, _, _, err := resolveTorrentB64Import(s, b64)
-	if err == nil {
-		t.Fatal("expected size-cap error")
+	if !errors.Is(err, torrentcap.ErrTooLarge) {
+		t.Fatalf("err = %v, want torrentcap.ErrTooLarge", err)
 	}
 }
 

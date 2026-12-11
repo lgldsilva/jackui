@@ -44,6 +44,19 @@ export const streamImport = async (
   return data
 }
 
+/** Import a .torrent file into favorites as a multipart upload: the server
+ *  bounds it like /stream/add-file (64 MiB), well past what base64 inside the
+ *  2 MiB JSON body cap could carry. */
+export const streamImportFile = async (file: File, folderId: number | null): Promise<ImportResult> => {
+  const fd = new FormData()
+  fd.append('file', file)
+  if (folderId != null) fd.append('folderId', String(folderId))
+  const { data } = await api.post<ImportResult>('/stream/import', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+  return data
+}
+
 export const folderList = async (includeHidden = false): Promise<FavoriteFolder[]> => {
   const { data } = await api.get<FavoriteFolder[]>(`/stream/favorites/folders${includeHidden ? '?includeHidden=1' : ''}`)
   return data || []

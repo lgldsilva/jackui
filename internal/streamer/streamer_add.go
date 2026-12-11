@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/httpretry"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
 // Torrent add/resolve (magnet/.torrent/cache) — extracted from streamer.go.
@@ -370,7 +370,7 @@ func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetc
 	if resp.StatusCode != http.StatusOK {
 		return fetchedTorrent{}, fmt.Errorf("%w from %s: HTTP %d", ErrTorrentFetch, host, resp.StatusCode)
 	}
-	mi, err := metainfo.Load(io.LimitReader(resp.Body, 8*1024*1024))
+	mi, err := torrentcap.Load(ctx, resp.Body)
 	if err != nil {
 		return fetchedTorrent{}, fmt.Errorf("%w from %s: parse: %w", ErrTorrentFetch, host, err)
 	}

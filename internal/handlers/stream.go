@@ -15,15 +15,10 @@ import (
 	"github.com/lgldsilva/jackui/internal/library"
 	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
 const errInvalidFileIndex = "invalid file index"
-
-// maxTorrentFileBytes bounds POST /api/stream/add-file uploads. The route is
-// exempt from the global 2MiB JSON cap (real .torrent files exceed it) but must
-// not be unbounded — it is guest-reachable. 16 MiB matches the Transmission-RPC
-// torrent-add cap (transmissionrpc maxTorrentFileBytes).
-const maxTorrentFileBytes = 16 << 20
 
 type streamAddReq struct {
 	Magnet string `json:"magnet"`
@@ -62,8 +57,18 @@ func persistStreamLibrary(c *gin.Context, lib *library.Store, req streamAddReq, 
 
 // respondAddError answers a failed Add/EnsureActive. A .torrent fetch failure
 // gets a fixed message: the source is caller-supplied, so the detail would
-// disclose internal addresses and upstream statuses (it stays in the log).
+// disclose internal addresses and upstream statuses (it stays in the log). A
+// fetched .torrent above the shared cap says so (and names the limit) instead.
 func respondAddError(c *gin.Context, status int, err error) {
+	if errors.Is(err, torrentcap.ErrBusy) {
+		httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, torrentcap.ErrBusy.Error())
+		return
+	}
+	if errors.Is(err, torrentcap.ErrTooLarge) {
+		// 502: the upstream document is too big, not the caller's request.
+		httpshared.RespondErrorMessage(c, http.StatusBadGateway, torrentcap.TooLargeMessage)
+		return
+	}
 	if errors.Is(err, streamer.ErrTorrentFetch) {
 		httpshared.RespondErrorMessage(c, http.StatusBadGateway, streamer.ErrTorrentFetch.Error())
 		return
@@ -127,24 +132,15 @@ func StreamAdd(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 // StreamAddTorrentFile handles POST /api/stream/add-file — adds a torrent from uploaded .torrent file.
 func StreamAddTorrentFile(s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Handler-side upload cap (the global BodyLimit exempts this path).
-		// Declared Content-Length over the cap → reject upfront; a chunked body
-		// is cut by MaxBytesReader mid-read and mapped to 413 below.
-		if c.Request.ContentLength > maxTorrentFileBytes {
-			httpshared.RespondErrorMessage(c, http.StatusRequestEntityTooLarge, "torrent file too large")
+		file, ok := boundedTorrentUpload(c)
+		if !ok {
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxTorrentFileBytes)
-		file, err := c.FormFile("file")
-		if err != nil {
-			var maxErr *http.MaxBytesError
-			if errors.As(err, &maxErr) || strings.Contains(err.Error(), "request body too large") {
-				httpshared.RespondErrorMessage(c, http.StatusRequestEntityTooLarge, "torrent file too large")
-				return
-			}
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "file is required")
+		release, ok := acquireLargeTorrent(c, file.Size)
+		if !ok {
 			return
 		}
+		defer release()
 		src, err := file.Open()
 		if err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)

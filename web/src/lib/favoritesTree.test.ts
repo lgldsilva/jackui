@@ -1,14 +1,14 @@
 import { describe, it, expect, vi } from 'vitest'
-import { buildTree, flattenTree, importTorrentB64, buildImportMsg } from './favoritesTree'
-import { streamImport } from '../api/client'
+import { buildTree, flattenTree, uploadTorrentFiles, buildImportMsg } from './favoritesTree'
+import { streamImportFile } from '../api/client'
 import type { FavoriteFolder, ImportResult } from '../api/client'
 
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
-  return { ...actual, streamImport: vi.fn() }
+  return { ...actual, streamImportFile: vi.fn() }
 })
 
-const mockStreamImport = vi.mocked(streamImport)
+const mockStreamImport = vi.mocked(streamImportFile)
 
 const folder = (over: Partial<FavoriteFolder> & { id: number }): FavoriteFolder => ({
   name: 'f',
@@ -58,17 +58,17 @@ describe('flattenTree', () => {
   })
 })
 
-describe('importTorrentB64', () => {
-  it('converte arquivos .torrent e chama streamImport', async () => {
+describe('uploadTorrentFiles', () => {
+  it('envia cada .torrent por multipart (streamImportFile) na pasta atual', async () => {
     const fileContent = new Uint8Array([0x64, 0x38, 0x3a, 0x61, 0x6e, 0x6e, 0x6f, 0x75, 0x6e, 0x63, 0x65])
     const file = new File([fileContent], 'test.torrent', { type: 'application/x-bittorrent' })
     mockStreamImport.mockResolvedValue({ infoHash: 'abc', name: 'Test', magnet: 'magnet:?xt=urn:btih:abc' } as ImportResult)
 
-    const res = await importTorrentB64([file], null, -1)
+    const res = await uploadTorrentFiles([file], null, -1)
     expect(res.ok).toBe(1)
     expect(res.fails).toHaveLength(0)
     expect(res.imported[0].infoHash).toBe('abc')
-    expect(mockStreamImport).toHaveBeenCalledWith(expect.objectContaining({ torrentB64: expect.any(String), folderId: null }))
+    expect(mockStreamImport).toHaveBeenCalledWith(file, null)
   })
 
   it('acumula falhas sem interromper o batch', async () => {
@@ -76,7 +76,8 @@ describe('importTorrentB64', () => {
     const file = new File([fileContent], 'bad.torrent', { type: 'application/x-bittorrent' })
     mockStreamImport.mockRejectedValue(new Error('import failed'))
 
-    const res = await importTorrentB64([file], 2, -1)
+    const res = await uploadTorrentFiles([file], 2, -1)
+    expect(mockStreamImport).toHaveBeenCalledWith(file, 2)
     expect(res.ok).toBe(0)
     expect(res.fails).toHaveLength(1)
     expect(res.fails[0]).toContain('import failed')
