@@ -29,6 +29,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers"
 	"github.com/lgldsilva/jackui/internal/nodelease"
+	"github.com/lgldsilva/jackui/internal/publicationbatch"
 	"github.com/lgldsilva/jackui/internal/publicationbridge"
 	"github.com/lgldsilva/jackui/internal/publicationdrive"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
@@ -64,6 +65,10 @@ type publicationApp struct {
 	sup   publicationworker.SupervisorConfig
 	// sweeper trashes the Drive file a cancelled intent left (#350); nil: off.
 	sweeper orphanSweeper
+	// batches runs batch Drive requests (nil where direct publication is
+	// off); stopBatches ends its jobs on close.
+	batches     *publicationbatch.Runner
+	stopBatches context.CancelFunc
 
 	// restartWait is the pause before a stopped supervisor starts again.
 	restartWait time.Duration
@@ -118,12 +123,17 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		seeds:   publicationintent.SeedRequests{Store: intents, Authorizer: authorizer},
 		sweeper: &publicationdrive.OrphanSweeper{DB: db, Provider: provider}}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
-		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher"},
+		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher",
+			Throttled: driveThrottle, OnThrottle: recordThrottle(shared, p.NodeID)},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
 			return &publicationintent.Executor{Store: intents, Provider: provider, Stager: noManifestStager{},
 				ObservedStager: observed, ObservedDigests: journal, Authorizer: authorizer,
 				LeaseTTL: publicationIntentTTL, Node: lease}, nil
 		}}
+	if p.DirectEnabled() {
+		batchCtx, stop := context.WithCancel(context.Background())
+		app.batches, app.stopBatches = publicationbatch.New(batchCtx, publicationbatch.Config{}), stop
+	}
 	return app, nil
 }
 
@@ -366,6 +376,12 @@ func (a *publicationApp) close() {
 			slog.Warn("publication supervisor did not stop in time")
 		}
 	}
+	if a.stopBatches != nil {
+		// Cancelled jobs end at their next file; wait so none is still
+		// inside a transaction when the pool closes.
+		a.stopBatches()
+		a.batches.Wait()
+	}
 	a.stagers.close()
 }
 
@@ -380,7 +396,9 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress,
 		Seeds: deps.publication.seeds, Archive: deps.publication.intents, UserOf: publicationUser,
-		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID})
+		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID,
+		Packs: deps.publication.intents, Throttles: publicationThrottlesOf(deps.publication.nodes),
+		Batches: publicationBatches(deps.publication.requests, deps.publication.batches)})
 }
 
 // publicationUser is the signed-in caller; a paired device (TV) never

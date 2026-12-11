@@ -80,7 +80,7 @@ type Executor interface {
 
 // Intents lists a node's claimable intents (publicationintent.Store).
 type Intents interface {
-	ClaimableForNode(ctx context.Context, nodeID string, limit int, exclude []string) ([]publicationintent.Candidate, error)
+	ClaimableForNodeExcept(ctx context.Context, nodeID string, limit int, exclude, accounts []string) ([]publicationintent.Candidate, error)
 }
 
 // NodeLeases renews the node lease (nodelease.Store).
@@ -106,7 +106,19 @@ type Config struct {
 	// RetryBase and RetryMax bound the per-intent backoff after a failed
 	// Execute. Defaults 30s and 30m.
 	RetryBase, RetryMax time.Duration
-	Logger              *slog.Logger
+	// Throttled tells an Execute error that is the provider asking to come
+	// back later (nil: none is): the worker then pauses that intent's
+	// account (see Throttle) instead of backing off that one intent.
+	Throttled func(error) (Throttle, bool)
+	// ThrottleBase, ThrottleQuotaBase and ThrottleMax bound the pause;
+	// defaults 1m, 15m and 1h.
+	ThrottleBase, ThrottleQuotaBase, ThrottleMax time.Duration
+	// OnThrottle, when set, is told when an account's pause starts
+	// (account, until, reason) and when its uploads flow again (account,
+	// zero time, ""); an empty account with a zero time, when the worker
+	// starts, clears every pause of the node.
+	OnThrottle func(account string, until time.Time, reason string)
+	Logger     *slog.Logger
 }
 
 // Run works until ctx ends (nil), the node lease is lost (ErrNodeLost) or
@@ -143,7 +155,7 @@ func Run(ctx context.Context, cfg Config) error {
 func withDefaults(cfg Config) (Config, error) {
 	if !cfg.Node.Valid() || cfg.NodeTTL < nodelease.MinTTL || cfg.NodeTTL > nodelease.MaxTTL || cfg.Leases == nil || cfg.Intents == nil || cfg.Executor == nil ||
 		strings.TrimSpace(cfg.WorkerID) == "" || cfg.Batch < 0 || cfg.Batch > publicationintent.MaxCandidates ||
-		cfg.Poll < 0 || cfg.RetryBase < 0 || cfg.RetryMax < 0 {
+		cfg.Poll < 0 || cfg.RetryBase < 0 || cfg.RetryMax < 0 || cfg.ThrottleBase < 0 || cfg.ThrottleQuotaBase < 0 || cfg.ThrottleMax < 0 {
 		return cfg, ErrInvalid
 	}
 	if n := cfg.Executor.NodeLease(); n.NodeID != cfg.Node.NodeID || n.InstanceID != cfg.Node.InstanceID || n.Epoch != cfg.Node.Epoch {
@@ -162,6 +174,18 @@ func withDefaults(cfg Config) (Config, error) {
 		cfg.RetryMax = 30 * time.Minute
 	}
 	if cfg.RetryMax < cfg.RetryBase {
+		return cfg, ErrInvalid
+	}
+	if cfg.ThrottleBase == 0 {
+		cfg.ThrottleBase = defaultThrottleBase
+	}
+	if cfg.ThrottleQuotaBase == 0 {
+		cfg.ThrottleQuotaBase = defaultThrottleQuotaBase
+	}
+	if cfg.ThrottleMax == 0 {
+		cfg.ThrottleMax = defaultThrottleMax
+	}
+	if cfg.ThrottleMax < cfg.ThrottleBase || cfg.ThrottleMax < cfg.ThrottleQuotaBase {
 		return cfg, ErrInvalid
 	}
 	if cfg.Logger == nil {

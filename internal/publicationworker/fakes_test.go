@@ -56,7 +56,7 @@ func (f *fakes) NodeLease() nodelease.Lease {
 	return lease
 }
 
-func (f *fakes) ClaimableForNode(_ context.Context, node string, limit int, exclude []string) ([]publicationintent.Candidate, error) {
+func (f *fakes) ClaimableForNodeExcept(_ context.Context, node string, limit int, exclude, accounts []string) ([]publicationintent.Candidate, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lists++
@@ -69,9 +69,13 @@ func (f *fakes) ClaimableForNode(_ context.Context, node string, limit int, excl
 	for _, id := range exclude {
 		skip[id] = true
 	}
+	skipAccount := map[string]bool{}
+	for _, a := range accounts {
+		skipAccount[a] = true
+	}
 	var out []publicationintent.Candidate
 	for _, c := range f.listed {
-		if (f.ignoreExclude || !skip[c.IntentID]) && len(out) < limit {
+		if (f.ignoreExclude || !skip[c.IntentID]) && !skipAccount[c.AccountID] && len(out) < limit {
 			out = append(out, c)
 		}
 	}

@@ -199,6 +199,10 @@ type fakeDrive struct {
 	// is pinned and served like the original revision.
 	recovered, recoveredPinned bool
 	updatePUTs                 int
+	// refuseData, when set, answers every data PUT with this status and
+	// JSON body (a Drive throttle mid-upload).
+	refuseData     int
+	refuseDataBody string
 }
 
 const observedRecoveredRev = "revision-observed-recovered"
@@ -255,7 +259,14 @@ func (f *fakeDrive) handler(t *testing.T, srvURL func() string) http.HandlerFunc
 			f.mu.Lock()
 			f.putAttempts++
 			f.putRanges = append(f.putRanges, r.Header.Get("Content-Range"))
+			refuse, refuseBody := f.refuseData, f.refuseDataBody
 			f.mu.Unlock()
+			if refuse != 0 {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(refuse)
+				_, _ = io.WriteString(w, refuseBody)
+				return
+			}
 			got, err := io.ReadAll(r.Body)
 			if err != nil {
 				// The client's body broke off mid-request: nothing to answer.

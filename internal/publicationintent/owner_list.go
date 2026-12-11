@@ -2,8 +2,9 @@ package publicationintent
 
 import "context"
 
-// MaxOwnerList bounds one ForOwner listing. It matches the web client's cap on
-// one Drive upload request (MAX_DIRECT_FILES), so a whole request still fits.
+// MaxOwnerList bounds one ForOwner listing. A Drive request has no file cap:
+// the files of a pack are listed as one summary each (Packs, page by page
+// with PackPage) and the Downloads page asks ForOwnerStandalone for the rest.
 const MaxOwnerList = 500
 
 // ForOwner lists an owner's intents, newest first, for display. When the owner

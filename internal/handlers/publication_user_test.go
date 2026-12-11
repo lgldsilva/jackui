@@ -80,7 +80,7 @@ func TestPublicationUserRoutesActForTheCallerOnly(t *testing.T) {
 	if code != http.StatusOK || len(list.owners) != 1 || list.owners[0] != 5 || !strings.Contains(body, `"source mismatch"`) {
 		t.Fatalf("list: %d %s owners=%v", code, body, list.owners)
 	}
-	// A whole Drive request (up to 500 files) must fit in one listing.
+	// The listing is bounded by MaxOwnerList (pack files are listed apart).
 	if list.limits[0] != publicationintent.MaxOwnerList || publicationintent.MaxOwnerList < 500 {
 		t.Fatalf("list limit = %d, want MaxOwnerList (%d) >= 500", list.limits[0], publicationintent.MaxOwnerList)
 	}

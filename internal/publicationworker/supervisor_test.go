@@ -22,7 +22,7 @@ func (e idleExecutor) NodeLease() nodelease.Lease { return e.lease }
 
 type noIntents struct{}
 
-func (noIntents) ClaimableForNode(context.Context, string, int, []string) ([]publicationintent.Candidate, error) {
+func (noIntents) ClaimableForNodeExcept(context.Context, string, int, []string, []string) ([]publicationintent.Candidate, error) {
 	return nil, nil
 }
 

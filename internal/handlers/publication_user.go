@@ -40,6 +40,14 @@ type PublicationUserDeps struct {
 	// Nodes lists the nodes a direct publication may be sent to (nil: the
 	// nodes route is not mounted and the UI offers no node choice).
 	Nodes PublicationNodes
+	// Packs lists and controls the caller's packs (nil: the pack routes are
+	// not mounted and GET /intents ignores ?standalone).
+	Packs PublicationPacks
+	// Throttles shows Drive throttles on the pack cards (nil: none shown).
+	Throttles PublicationThrottles
+	// Batches runs batch requests in the background (nil Runner: the batch
+	// routes are not mounted).
+	Batches PublicationBatches
 	// NodeID is this node: the one "automatic" runs a direct publication on.
 	NodeID string
 	// UserOf returns the authenticated caller (auth.UserIDFromCtx).
@@ -57,7 +65,7 @@ type PublicationProgress interface {
 //
 //	GET  /publication/destinations   destinations the caller may publish to
 //	GET  /publication/nodes          nodes a direct publication may run on
-//	GET  /publication/intents        the caller's publications, newest first
+//	GET  /publication/intents        the caller's publications, newest first (?standalone=1: no pack files)
 //	POST   /publication/intents        {downloadId, accountId, logicalId}
 //	POST   /publication/direct         {magnet, infoHash, fileIndex, accountId, logicalId, targetNodeId?}
 //	DELETE /publication/intents/:id    cancel while staged or publishing
@@ -65,6 +73,9 @@ type PublicationProgress interface {
 //	DELETE /publication/intents/:id/seed   stop seeding from Drive
 //	PUT    /publication/intents/:id/archive   archive (parks a Drive seed)
 //	DELETE /publication/intents/:id/archive   unarchive (resumes it)
+//
+// plus the pack routes (registerPublicationPacks) and the batch routes
+// (registerPublicationBatch) when their dependencies are set.
 func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	p := g.Group("/publication", publicationCaller(deps.UserOf))
 	view := func(in publicationintent.Intent) publicationView { return viewOf(in, deps.Progress) }
@@ -77,7 +88,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		c.JSON(http.StatusOK, list)
 	})
 	p.GET("/intents", func(c *gin.Context) {
-		list, err := deps.Intents.ForOwner(c.Request.Context(), c.GetInt64(publicationUserKey), publicationintent.MaxOwnerList)
+		list, err := ownerIntents(c, deps)
 		if err != nil {
 			publicationInternal(c, err)
 			return
@@ -109,6 +120,12 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	if deps.Nodes != nil {
 		registerPublicationNodes(p, deps)
 	}
+	if deps.Packs != nil {
+		registerPublicationPacks(p, deps, view)
+	}
+	if deps.Batches.Runner != nil && deps.Batches.Validate != nil {
+		registerPublicationBatch(p, deps)
+	}
 	if deps.Seeds != nil {
 		registerPublicationSeed(p, deps.Seeds, view)
 	}
@@ -128,6 +145,16 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 			c.JSON(http.StatusOK, view(in))
 		}
 	})
+}
+
+// ownerIntents lists the caller's publications; ?standalone=1 leaves the
+// pack files out (the page lists packs through /packs).
+func ownerIntents(c *gin.Context, deps PublicationUserDeps) ([]publicationintent.Intent, error) {
+	user := c.GetInt64(publicationUserKey)
+	if deps.Packs != nil && c.Query("standalone") == "1" {
+		return deps.Packs.ForOwnerStandalone(c.Request.Context(), user, publicationintent.MaxOwnerList)
+	}
+	return deps.Intents.ForOwner(c.Request.Context(), user, publicationintent.MaxOwnerList)
 }
 
 func publishDirect(c *gin.Context, deps PublicationUserDeps, view func(publicationintent.Intent) publicationView) {
@@ -225,34 +252,43 @@ func viewOf(in publicationintent.Intent, progress PublicationProgress) publicati
 }
 
 func respondPublication(c *gin.Context, err error) {
+	if status, msg, ok := publicationErrorMessage(err); ok {
+		httpshared.RespondErrorMessage(c, status, msg)
+		return
+	}
+	publicationInternal(c, err)
+}
+
+// publicationErrorMessage is the status and user-facing text of a known
+// publication refusal (false for anything else: an internal error).
+func publicationErrorMessage(err error) (int, string, bool) {
 	switch {
 	case errors.Is(err, publicationrequest.ErrInvalid):
-		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid publication request")
+		return http.StatusBadRequest, "invalid publication request", true
 	case errors.Is(err, publicationrequest.ErrNotFound):
-		httpshared.RespondErrorMessage(c, http.StatusNotFound, "download not found")
+		return http.StatusNotFound, "download not found", true
 	case errors.Is(err, publicationrequest.ErrNotReady):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "the download is not a completed single file")
+		return http.StatusConflict, "the download is not a completed single file", true
 	case errors.Is(err, publicationrequest.ErrDuplicate):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "this file is already published to a destination with that name")
+		return http.StatusConflict, "this file is already published to a destination with that name", true
 	case errors.Is(err, publicationrequest.ErrSource):
-		httpshared.RespondErrorMessage(c, http.StatusUnprocessableEntity, "this node cannot prove the file against its .torrent")
+		return http.StatusUnprocessableEntity, "this node cannot prove the file against its .torrent", true
 	case errors.Is(err, publicationrequest.ErrNotAllowed):
-		httpshared.RespondErrorMessage(c, http.StatusForbidden, "not allowed to publish to this destination")
+		return http.StatusForbidden, "not allowed to publish to this destination", true
 	case errors.Is(err, publicationrequest.ErrFinal):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "this publication failed and cannot be retried")
+		return http.StatusConflict, "this publication failed and cannot be retried", true
 	case errors.Is(err, publicationrequest.ErrPrivate):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "private torrents cannot be sent to Drive from this node")
+		return http.StatusConflict, "private torrents cannot be sent to Drive from this node", true
 	case errors.Is(err, publicationrequest.ErrOtherNode):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "this file is already being published on another node")
+		return http.StatusConflict, "this file is already being published on another node", true
 	case errors.Is(err, publicationrequest.ErrUnknownNode):
-		httpshared.RespondErrorMessage(c, http.StatusConflict, "unknown node: pick another one or automatic")
+		return http.StatusConflict, "unknown node: pick another one or automatic", true
 	case errors.Is(err, publicationrequest.ErrUnavailable):
-		httpshared.RespondErrorMessage(c, http.StatusBadGateway, "the torrent's metadata could not be fetched")
+		return http.StatusBadGateway, "the torrent's metadata could not be fetched", true
 	case errors.Is(err, publicationrequest.ErrUnsupported):
-		httpshared.RespondErrorMessage(c, http.StatusNotImplemented, "direct publication is not available on this node")
-	default:
-		publicationInternal(c, err)
+		return http.StatusNotImplemented, "direct publication is not available on this node", true
 	}
+	return 0, "", false
 }
 
 func publicationInternal(c *gin.Context, err error) {

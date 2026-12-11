@@ -1178,9 +1178,16 @@ func (t *bodyReadTracker) failureLocked() error {
 	return &sourceFailureVerdict{ErrSourceFailed.Error(), []error{ErrSourceFailed, publicationintent.ErrStreamSource}}
 }
 func httpStatus(resp *http.Response) error {
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	return &apiError{status: resp.StatusCode}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	e := &apiError{status: resp.StatusCode}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		e.reason = throttleReason(body)
+		e.retryAfter = retryAfter(resp.Header.Get("Retry-After"), time.Now())
+	}
+	return e
 }
+
+func asAPIError(err error, target **apiError) bool { return errors.As(err, target) }
 
 // HTTPStatus reports the status of a sanitized Drive API error (it carries
 // only the number: no URL, token or response body), so callers can classify a
@@ -1198,9 +1205,20 @@ func isHTTP(err error, status int) bool {
 	return errors.As(err, &h) && h.status == status
 }
 
-type apiError struct{ status int }
+// apiError keeps only the status and, for a throttle, Drive's reason from a
+// fixed set and its Retry-After: never the body, a URL or a token.
+type apiError struct {
+	status     int
+	reason     string
+	retryAfter time.Duration
+}
 
-func (e *apiError) Error() string { return fmt.Sprintf("Drive API HTTP %d", e.status) }
+func (e *apiError) Error() string {
+	if e.reason != "" {
+		return fmt.Sprintf("Drive API HTTP %d (%s)", e.status, e.reason)
+	}
+	return fmt.Sprintf("Drive API HTTP %d", e.status)
+}
 
 // objectName is the name a new object gets: the intent's display name when
 // the caller supplied a usable one, else the operation key. The key, not the
