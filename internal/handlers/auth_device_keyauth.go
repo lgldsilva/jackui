@@ -21,6 +21,10 @@ import (
 // failure is transient (503) and the key must be kept.
 const codeInvalidDeviceKey = "invalid_device_key"
 
+// deviceUnavailableMsg is the generic body of every transient device-auth
+// failure; the cause is logged, never echoed.
+const deviceUnavailableMsg = "device session temporarily unavailable"
+
 // deviceKeyStore is what the "Authorization: Device …" routes need from
 // *auth.Store; narrow so tests can inject transient database failures.
 type deviceKeyStore interface {
@@ -32,6 +36,12 @@ type deviceSessionStore interface {
 	CheckDevicePIN(ctx context.Context, k *auth.DeviceKey, pin string, now time.Time) error
 	GetUserByID(ctx context.Context, id int) (*auth.User, error)
 	TouchDeviceKey(ctx context.Context, id int64, ip string) error
+}
+
+// deviceTokenStore is what DeviceToken needs: load the approver, persist the key.
+type deviceTokenStore interface {
+	GetUserByID(ctx context.Context, id int) (*auth.User, error)
+	CreateDeviceKey(ctx context.Context, userID int, meta auth.DeviceKeyMeta) (string, int64, error)
 }
 
 type deviceProfilesStore interface {
@@ -71,5 +81,15 @@ func respondDeviceUnavailable(c *gin.Context, op string, err error) {
 		return
 	}
 	slog.WarnContext(c.Request.Context(), "device auth: "+op+" failed", "err", err)
-	httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "device session temporarily unavailable")
+	httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, deviceUnavailableMsg)
+}
+
+// respondDeviceInternal is a non-transient server fault on a device route: a
+// generic 500 — the cause is logged, never echoed.
+func respondDeviceInternal(c *gin.Context, op string, err error) {
+	if httpshared.AbortIfClientGone(c, err) {
+		return
+	}
+	slog.ErrorContext(c.Request.Context(), "device auth: "+op+" failed", "err", err)
+	httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "internal error")
 }

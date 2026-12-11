@@ -21,7 +21,20 @@ type fakeDeviceStore struct {
 	pin      func(*auth.DeviceKey, string) error
 	user     func(int) (*auth.User, error)
 	profiles func(string) ([]auth.DeviceKey, error)
+	create   func(int, auth.DeviceKeyMeta) (string, int64, error)
 	touched  bool
+	created  struct {
+		UserID int
+		Meta   auth.DeviceKeyMeta
+	}
+}
+
+func (f *fakeDeviceStore) CreateDeviceKey(_ context.Context, userID int, meta auth.DeviceKeyMeta) (string, int64, error) {
+	f.created.UserID, f.created.Meta = userID, meta
+	if f.create != nil {
+		return f.create(userID, meta)
+	}
+	return auth.DeviceKeyPrefix + "fake", 9, nil
 }
 
 func (f *fakeDeviceStore) LookupDeviceKey(_ context.Context, plain string) (*auth.DeviceKey, error) {

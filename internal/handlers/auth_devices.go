@@ -27,7 +27,7 @@ func ListDevices(store *auth.Store) gin.HandlerFunc {
 		}
 		keys, err := store.ListDeviceKeys(c.Request.Context(), owner)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondDeviceInternal(c, "list device keys", err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"devices": keys})
@@ -56,7 +56,7 @@ func respondDeviceKeyErr(c *gin.Context, err error) {
 	case errors.Is(err, auth.ErrDevicePINFormat):
 		httpshared.RespondError(c, http.StatusBadRequest, err)
 	default:
-		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		respondDeviceInternal(c, "update device key", err)
 	}
 }
 
