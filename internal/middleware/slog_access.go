@@ -18,14 +18,14 @@ type UserIDFunc func(c *gin.Context) (id int, ok bool)
 
 // SlogAccessLog is the JSON-mode replacement for gin's access log: one
 // structured record per request on logger, with the route template (low
-// cardinality), the token-redacted raw path, status, latency and request id.
+// cardinality), the credential-redacted raw URI (RedactURI), status, latency and request id.
 // 5xx logs at ERROR, 4xx at WARN, the rest at INFO.
 func SlogAccessLog(logger *slog.Logger, userID UserIDFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		// Captured before c.Next(): handlers may rewrite the URL (spaFallback
 		// sets Path="/" to serve index.html for deep links).
-		path := logSafe(RedactToken(c.Request.URL.RequestURI()))
+		path := logSafe(RedactURI(c.Request.URL.RequestURI()))
 		c.Next()
 		status := c.Writer.Status()
 		attrs := []slog.Attr{

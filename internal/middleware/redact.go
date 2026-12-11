@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -44,9 +45,26 @@ func RedactToken(s string) string {
 	return tokenRe.ReplaceAllString(s, "${1}REDACTED")
 }
 
+// escapedLogURI rebuilds the request URI gin captured BEFORE the handlers ran.
+// p.Path is the decoded path + "?" + raw query, so a %3F in the path would
+// read as the query separator; re-escaping the captured path keeps the split
+// honest. The live p.Request.URL is not used for the path: handlers rewrite it
+// (spaFallback sets Path="/"). RawQuery is never rewritten in place.
+func escapedLogURI(p gin.LogFormatterParams) string {
+	if p.Request == nil || p.Request.URL == nil {
+		return p.Path
+	}
+	raw := p.Request.URL.RawQuery
+	decoded := p.Path
+	if raw != "" {
+		decoded = strings.TrimSuffix(p.Path, "?"+raw)
+	}
+	return (&url.URL{Path: decoded, RawQuery: raw}).RequestURI()
+}
+
 // RedactingLogFormatter is gin's default access-log line (timestamp, status,
 // latency, client IP, method, path+query) minus terminal colors, with
-// credential query values masked via RedactToken. Wire it with
+// credential query values masked via RedactURI. Wire it with
 // gin.LoggerWithFormatter instead of gin.Logger(): the default logger printed
 // media URLs verbatim, leaking the ?token= JWT of every stream/subtitle
 // request into the server log (verified in production).
@@ -55,13 +73,14 @@ func RedactingLogFormatter(p gin.LogFormatterParams) string {
 		// Same truncation as gin's default formatter — keeps the column readable.
 		p.Latency = p.Latency.Truncate(time.Second)
 	}
+	uri := escapedLogURI(p)
 	return fmt.Sprintf("[GIN] %s | %3d | %13v | %15s | %-7s %#v\n%s",
 		p.TimeStamp.Format("2006/01/02 - 15:04:05"),
 		p.StatusCode,
 		p.Latency,
 		p.ClientIP,
 		p.Method,
-		RedactToken(p.Path),
+		RedactURI(uri),
 		RedactToken(p.ErrorMessage),
 	)
 }
