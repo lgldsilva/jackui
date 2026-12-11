@@ -20,6 +20,7 @@ class ProgressTracker(
     private var sentAtMs: Long = Long.MIN_VALUE
 
     /** Records a player sample; true when a periodic heartbeat is due. */
+    @Synchronized
     fun sample(
         positionMs: Long,
         durationMs: Long,
@@ -34,35 +35,40 @@ class ProgressTracker(
      * Starts from the resume point as if it had already been sent: leaving
      * before anything played reports it back unchanged and saves nothing.
      */
+    @Synchronized
     fun seed(seconds: Double) {
         positionSec = seconds.coerceAtLeast(0.0)
         sentPositionSec = positionSec
     }
 
     /** Uses the probe's duration until the player knows the real one. */
+    @Synchronized
     fun fallbackDuration(seconds: Double) {
         if (durationSec <= 0 && seconds > 0) durationSec = seconds
     }
 
     /** The playhead reached the end: report it so the server marks the title watched. */
+    @Synchronized
     fun ended() {
         if (durationSec > 0) positionSec = durationSec
     }
 
     /** True when there is something worth saving now (pause, stop). */
+    @Synchronized
     fun pending(): Boolean = positionSec > 0 && moved()
 
     /** Marks the current position as sent; returns (position, duration) to send. */
+    @Synchronized
     fun take(): Pair<Double, Double> {
         sentPositionSec = positionSec
         sentAtMs = clock()
         return positionSec to durationSec
     }
 
-    /** A save failed: let the next tick retry it. */
+    /** A save failed: retry at the next interval (or pause/stop), never on every tick. */
+    @Synchronized
     fun failed() {
         sentPositionSec = null
-        sentAtMs = Long.MIN_VALUE
     }
 
     private fun moved(): Boolean = sentPositionSec?.let { abs(positionSec - it) >= minDeltaSec } ?: true

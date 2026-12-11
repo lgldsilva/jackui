@@ -1,11 +1,14 @@
 package io.github.lgldsilva.jackui.tv.ui.player
 
+import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import io.github.lgldsilva.jackui.tv.R
 import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
@@ -16,6 +19,7 @@ import io.github.lgldsilva.jackui.tv.core.player.PlayerState
 import io.github.lgldsilva.jackui.tv.ui.common.errorText
 
 /** HUD at the bottom + the track side panel on the right. */
+@OptIn(UnstableApi::class)
 @Composable
 fun BoxScope.ActiveOverlays(
     request: PlayRequest,
@@ -35,10 +39,11 @@ fun BoxScope.ActiveOverlays(
                 positionMs = view.positionMs,
                 durationMs = if (view.durationMs > 0) view.durationMs else (state.durationSec * MS).toLong(),
                 scrubTargetMs = view.scrubTargetMs,
+                subtitleStatus = state.tracks.subtitleStatus,
             )
         val actions =
             HudActions(
-                togglePlay = { if (player.isPlaying) player.pause() else player.play() },
+                togglePlay = { Util.handlePlayPauseButtonAction(player) },
                 seekBy = { delta -> player.seekTo((player.currentPosition + delta).coerceAtLeast(0)) },
                 openAudio = { view.panel = Panel.AUDIO },
                 openSubtitles = { view.panel = Panel.SUBTITLES },

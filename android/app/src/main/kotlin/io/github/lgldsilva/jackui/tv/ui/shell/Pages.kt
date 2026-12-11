@@ -70,7 +70,7 @@ private fun decode(v: List<Any?>): Page? =
             }
 
             PLAYER -> {
-                Page.Player(PlayRequest(v[1] as String, v[2] as Int, v[3] as String, v[4] as String, v[5] as Double))
+                Page.Player(PlayRequest(v[1] as String, v[2] as Int, v[3] as String, v[4] as String, v[5] as Double, restored = true))
             }
 
             else -> {

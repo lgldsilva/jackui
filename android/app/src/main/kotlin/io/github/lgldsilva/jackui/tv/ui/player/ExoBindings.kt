@@ -10,11 +10,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
 import io.github.lgldsilva.jackui.tv.core.player.PlayMode
 import io.github.lgldsilva.jackui.tv.core.player.PlaybackErrors
 import io.github.lgldsilva.jackui.tv.core.player.PlaybackFailure
 import io.github.lgldsilva.jackui.tv.core.player.PlaybackSession
+import io.github.lgldsilva.jackui.tv.core.player.TracksState
 
 // Thin glue between the :core PlaybackSession / TracksState and Media3.
 
@@ -54,10 +56,61 @@ fun Player.load(
 /** Number of audio groups the player exposes (container tracks or HLS renditions). */
 fun Tracks.audioGroupCount(): Int = groups.count { it.type == C.TRACK_TYPE_AUDIO }
 
-/** Selects the [ordinal]-th audio group (no reload); ignored when it does not exist. */
-fun Player.selectAudioOrdinal(ordinal: Int?) {
-    if (ordinal == null) return
-    val group = currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.getOrNull(ordinal) ?: return
+/**
+ * Selects the chosen audio track without a reload: by ordinal when the
+ * player's groups line up with the probe, else by label / language.
+ */
+@OptIn(UnstableApi::class)
+fun Player.applyAudio(tracks: TracksState) {
+    val selected = tracks.selectedAudio ?: return
+    val groups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+    val group =
+        when {
+            tracks.nativeAudioOrdinal != null -> groups.getOrNull(tracks.nativeAudioOrdinal!!)
+            tracks.nativeAudioByLabel -> groups.matching(selected.track.title, selected.track.language)
+            else -> null
+        }
+    group?.let(::select)
+}
+
+/**
+ * Shows the chosen subtitle: the side-loaded one, else the container's own
+ * text stream (direct play; by ordinal when Media3 lists every stream the
+ * probe saw, else by language), else none.
+ */
+@OptIn(UnstableApi::class)
+fun Player.applyText(
+    session: PlaybackSession,
+    tracks: TracksState,
+) {
+    val sideLoaded = session.subtitle?.id
+    val nativeText = tracks.nativeTextOrdinal
+    when {
+        sideLoaded != null -> {
+            selectSideLoadedText(sideLoaded)
+        }
+
+        nativeText != null -> {
+            val groups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            val group =
+                if (groups.size ==
+                    tracks.embeddedTextCount
+                ) {
+                    groups.getOrNull(nativeText)
+                } else {
+                    groups.matching(null, tracks.selectedSubtitle?.language)
+                }
+            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+            group?.let(::select)
+        }
+
+        else -> {
+            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        }
+    }
+}
+
+private fun Player.select(group: Tracks.Group) {
     if (group.isSelected) return
     trackSelectionParameters =
         trackSelectionParameters
@@ -66,31 +119,18 @@ fun Player.selectAudioOrdinal(ordinal: Int?) {
             .build()
 }
 
-/**
- * Shows the chosen subtitle: the side-loaded one, else the container's
- * [nativeText]-th text stream (direct play), else none.
- */
-fun Player.applyText(
-    session: PlaybackSession,
-    nativeText: Int?,
-) {
-    val sideLoaded = session.subtitle?.id
-    when {
-        sideLoaded != null -> {
-            selectSideLoadedText(sideLoaded)
+/** First group whose label is [label], else whose language is [language] (`eng` ≡ `en`). */
+@OptIn(UnstableApi::class)
+private fun List<Tracks.Group>.matching(
+    label: String?,
+    language: String?,
+): Tracks.Group? {
+    val lang = language?.let(Util::normalizeLanguageCode)
+    return firstOrNull { g -> label != null && (0 until g.length).any { g.getTrackFormat(it).label == label } }
+        ?: firstOrNull { g ->
+            lang != null &&
+                (0 until g.length).any { g.getTrackFormat(it).language?.let(Util::normalizeLanguageCode) == lang }
         }
-
-        nativeText != null -> {
-            val group = currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.getOrNull(nativeText)
-            val params = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            if (group != null && !group.isSelected) params.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
-            trackSelectionParameters = params.build()
-        }
-
-        else -> {
-            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-        }
-    }
 }
 
 /** Forces the side-loaded subtitle (format id = its configuration id, maybe period-prefixed `1:`). */
@@ -101,12 +141,7 @@ fun Player.selectSideLoadedText(id: String?) {
             g.type == C.TRACK_TYPE_TEXT &&
                 (0 until g.length).any { i -> g.getTrackFormat(i).id.let { it == id || it?.endsWith(":$id") == true } }
         } ?: return
-    if (group.isSelected) return
-    trackSelectionParameters =
-        trackSelectionParameters
-            .buildUpon()
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
-            .build()
+    select(group)
 }
 
 /** Media3 error → what the controller should do about it. */

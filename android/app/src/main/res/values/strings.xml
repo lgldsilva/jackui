@@ -119,6 +119,8 @@
     <string name="player_no_audio_tracks">This file reports no audio tracks.</string>
     <string name="player_mode_direct">Direct play</string>
     <string name="player_mode_hls">Transcoding on the server (%1$s)</string>
+    <string name="player_subtitle_loading">Loading subtitle…</string>
+    <string name="player_subtitle_failed">Subtitle unavailable</string>
     <string name="player_buffering">Buffering…</string>
     <string name="player_failed">Playback failed: %1$s</string>
     <string name="player_error_decoder">this TV cannot decode the file, even after the server transcode.</string>

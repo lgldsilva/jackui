@@ -303,4 +303,12 @@ class FileTreeTest {
         assertEquals(0, FileTree.defaultFile(listOf(file(0, "a.srt")), null, 5)!!.index)
         assertNull(FileTree.defaultFile(emptyList(), null, 0))
     }
+
+    @Test
+    fun `a restored request names the same file`() {
+        val live = PlayRequest(H1, 2, "T", "magnet:?xt=urn:btih:$H1&tr=x", 10.0)
+        assertTrue(live.sameFile(live.copy(magnet = "magnet:?xt=urn:btih:$H1", restored = true, startSeconds = 0.0)))
+        assertTrue(live.sameFile(live.copy(infoHash = H1.uppercase())))
+        assertFalse(live.sameFile(live.copy(fileIndex = 3)))
+    }
 }

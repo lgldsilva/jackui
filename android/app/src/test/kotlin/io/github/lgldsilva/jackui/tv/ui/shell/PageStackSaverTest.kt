@@ -20,7 +20,10 @@ class PageStackSaverTest {
                 Page.Player(PlayRequest(hash, 1, "T", "magnet:?xt=urn:btih:$hash", 42.0)),
             )
         val saved = with(PageStackSaver) { scope.save(pages) }!!
-        assertEquals(pages, PageStackSaver.restore(saved))
+        val restored = PageStackSaver.restore(saved)!!
+        assertEquals(pages[0], restored[0])
+        // A restored player knows Details did not activate the torrent this time.
+        assertEquals((pages[1] as Page.Player).request.copy(restored = true), (restored[1] as Page.Player).request)
     }
 
     @Test

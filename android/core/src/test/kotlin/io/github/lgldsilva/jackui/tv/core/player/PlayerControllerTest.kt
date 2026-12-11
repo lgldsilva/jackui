@@ -17,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -35,6 +36,15 @@ class FakePlayerApi : PlayerApi {
     var save: suspend () -> Unit = {}
     val saved = mutableListOf<Pair<Double, Double>>()
     var activate: suspend () -> Unit = {}
+    var subtitle: suspend (String) -> String = { "WEBVTT\n\n00:00.000 --> 00:01.000\nhi\n" }
+
+    override suspend fun subtitleText(
+        auth: ApiAuth,
+        url: String,
+    ): String {
+        calls += "subtitle:$url"
+        return subtitle(url)
+    }
 
     override suspend fun activate(
         auth: ApiAuth,
@@ -115,11 +125,12 @@ class PlayerControllerTest {
     private fun TestScope.controller(
         config: PlayerConfig = PlayerConfig(retryDelayMs = 10),
         screen: CoroutineScope = this,
+        req: PlayRequest = request,
     ) = PlayerController(
         PlayerRepository(api, auth),
         screen,
         this,
-        request,
+        req,
         { caps },
         prefs,
         "pt-BR,en",
@@ -128,6 +139,14 @@ class PlayerControllerTest {
         newPlaybackId = { "pb1" },
         capsDispatcher = Dispatchers.Unconfined,
     )
+
+    private fun assertSideLoaded(
+        expected: SubtitleOption,
+        actual: SubtitleOption?,
+    ) {
+        assertEquals(expected.id, actual?.id)
+        assertTrue(actual!!.url.startsWith("data:${expected.mimeType};base64,"))
+    }
 
     private fun active(c: PlayerController) = assertIs<PlayerState.Active>(c.state.value)
 
@@ -321,7 +340,7 @@ class PlayerControllerTest {
             val sub = active(c).tracks.subtitles.single()
             c.selectSubtitle(sub)
             advanceUntilIdle()
-            assertEquals(sub, active(c).session.subtitle)
+            assertSideLoaded(sub, active(c).session.subtitle)
             assertEquals(90_000, active(c).session.startPositionMs)
             assertEquals("e:4", kv.map["player.sub.$H1.1"])
             c.selectSubtitle(sub) // same choice: nothing to do
@@ -347,7 +366,8 @@ class PlayerControllerTest {
             assertNull(active(c).session.subtitle)
             assertEquals(1, active(c).tracks.nativeTextOrdinal) // the bitmap stream still counts in the container
             c.onError(PlaybackFailure.DECODER) // the HLS fallback side-loads it instead
-            assertEquals(sub, active(c).session.subtitle)
+            advanceUntilIdle() // after fetching it
+            assertSideLoaded(sub, active(c).session.subtitle)
             assertNull(active(c).tracks.nativeTextOrdinal)
             c.selectSubtitle(null)
             assertNull(active(c).session.subtitle)
@@ -532,14 +552,14 @@ class PlayerControllerTest {
             advanceUntilIdle()
             c.onError(PlaybackFailure.NETWORK)
             val sub = active(c).tracks.subtitles.single()
-            c.selectSubtitle(sub) // cancels the pending retry and reloads itself
+            c.selectSubtitle(sub) // the pending retry picks it up
             advanceUntilIdle()
             assertEquals(2, active(c).session.generation)
-            assertEquals(sub, active(c).session.subtitle)
+            assertSideLoaded(sub, active(c).session.subtitle)
             c.onError(PlaybackFailure.NETWORK)
             advanceUntilIdle()
             assertEquals(3, active(c).session.generation)
-            assertEquals(sub, active(c).session.subtitle)
+            assertSideLoaded(sub, active(c).session.subtitle)
         }
 
     @Test
@@ -620,14 +640,158 @@ class PlayerControllerTest {
         }
 
     @Test
-    fun `the torrent is re-activated before probing and its failure is not fatal`() =
+    fun `a normal play never re-adds the torrent`() =
         runTest {
-            api.activate = { throw IOException("down") }
             val c = controller()
             c.start()
             advanceUntilIdle()
             active(c)
-            assertEquals("activate", api.calls.first { it == "activate" || it.startsWith("probe") })
+            assertTrue("activate" !in api.calls) // Details already activated it (and set the library magnet)
+        }
+
+    @Test
+    fun `a restored page re-activates the torrent only when the probe fails`() =
+        runTest {
+            var probes = 0
+            api.probe = { if (probes++ == 0) throw ApiException.Http(404, null, null) else probe(playMethod = "direct") }
+            val c = controller(req = request.copy(restored = true))
+            c.start()
+            advanceUntilIdle()
+            active(c)
+            assertEquals(
+                listOf("probe", "activate", "probe"),
+                api.calls
+                    .filter {
+                        it == "activate" || it.startsWith("probe")
+                    }.map { it.substringBefore(':') },
+            )
+            val ok = controller(req = request.copy(restored = true))
+            api.calls.clear()
+            ok.start()
+            advanceUntilIdle()
+            assertTrue("activate" !in api.calls)
+        }
+
+    @Test
+    fun `a restored page whose re-activation fails shows the probe error`() =
+        runTest {
+            api.probe = { throw ApiException.Http(404, null, null) }
+            api.activate = { throw IOException("down") }
+            val c = controller(req = request.copy(restored = true))
+            c.start()
+            advanceUntilIdle()
+            assertIs<ApiException.Http>(assertIs<PlayerState.Failed>(c.state.value).error)
+        }
+
+    @Test
+    fun `a side-loaded subtitle is fetched first and its failure never stops the video`() =
+        runTest {
+            val gate = CompletableDeferred<String>()
+            api.subtitle = { gate.await() }
+            api.probe = { probe(playMethod = "transcode").copy(subtitles = listOf(track(4, "subrip", "eng"))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            val sub = active(c).tracks.subtitles.single()
+            c.selectSubtitle(sub)
+            runCurrent()
+            assertEquals(SubtitleStatus.LOADING, active(c).tracks.subtitleStatus)
+            assertEquals(1, active(c).session.generation) // the video keeps going meanwhile
+            assertNull(active(c).session.subtitle)
+            gate.completeExceptionally(ApiException.Timeout(IOException("slow")))
+            advanceUntilIdle()
+            assertEquals(SubtitleStatus.FAILED, active(c).tracks.subtitleStatus)
+            assertEquals(1, active(c).session.generation)
+            c.selectSubtitle(null)
+            api.subtitle = { "WEBVTT\n" }
+            c.selectSubtitle(sub) // picking it again retries
+            advanceUntilIdle()
+            assertSideLoaded(sub, active(c).session.subtitle)
+            assertEquals(SubtitleStatus.IDLE, active(c).tracks.subtitleStatus)
+            assertEquals(1, api.calls.count { it.startsWith("subtitle:") && it.endsWith("/4") } - 1) // one retry
+        }
+
+    @Test
+    fun `a subtitle that finished loading after the viewer moved on is ignored`() =
+        runTest {
+            val gate = CompletableDeferred<String>()
+            api.subtitle = { gate.await() }
+            api.probe = { probe(playMethod = "transcode").copy(subtitles = listOf(track(4, "subrip", "eng"))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            c.selectSubtitle(active(c).tracks.subtitles.single())
+            runCurrent()
+            c.selectSubtitle(null)
+            gate.complete("WEBVTT\n")
+            advanceUntilIdle()
+            assertNull(active(c).session.subtitle)
+            assertEquals(1, active(c).session.generation)
+        }
+
+    @Test
+    fun `a failed heartbeat waits for the next interval and a 403 stops them`() =
+        runTest {
+            api.save = { throw ApiException.Http(500, null, null) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            for (s in 31..40) {
+                c.onProgress(s * 1000L, 600_000, playing = true)
+                advanceTimeBy(1000)
+                runCurrent()
+            }
+            assertEquals(1, api.calls.count { it == "save" }) // not one per tick
+            api.save = { throw ApiException.Http(403, null, null) }
+            for (s in 41..80) {
+                c.onProgress(s * 1000L, 600_000, playing = true)
+                advanceTimeBy(1000)
+                runCurrent()
+            }
+            assertEquals(2, api.calls.count { it == "save" }) // the next interval gets a 403 → off
+            c.onPaused()
+            c.close()
+            advanceUntilIdle()
+            assertEquals(2, api.calls.count { it == "save" })
+        }
+
+    @Test
+    fun `close re-sends a heartbeat that failed in flight`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            var first = true
+            api.save = {
+                if (first) {
+                    first = false
+                    gate.await()
+                    throw ApiException.Http(502, null, null)
+                }
+            }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            c.onProgress(100_000, 600_000, playing = false)
+            c.onPaused()
+            runCurrent()
+            c.close()
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(100.0 to 600.0), api.saved)
+        }
+
+    @Test
+    fun `a native track change keeps a pending recovery reload`() =
+        runTest {
+            api.probe = { probe(playMethod = "direct").copy(audio = listOf(track(1), track(2))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            c.onError(PlaybackFailure.NETWORK)
+            c.selectAudio(active(c).tracks.audio[1]) // native: publishes only
+            assertEquals(1, active(c).session.generation)
+            advanceUntilIdle()
+            assertEquals(2, active(c).session.generation) // the player still recovers
+            assertEquals(1, active(c).tracks.nativeAudioOrdinal)
         }
 
     @Test
@@ -659,17 +823,30 @@ class PlayerControllerTest {
         }
 
     @Test
-    fun `HLS audio groups that do not match the probe still reload`() =
+    fun `HLS audio groups that do not match the probe are picked by label`() =
+        runTest {
+            api.probe = { probe(playMethod = "transcode").copy(audio = listOf(track(1), track(2), track(3))) }
+            val c = controller()
+            c.start()
+            advanceUntilIdle()
+            c.onTracksAvailable(2) // two renditions share a NAME: Media3 merged them
+            assertTrue(active(c).tracks.nativeAudioByLabel)
+            c.selectAudio(active(c).tracks.audio[2])
+            assertEquals(1, active(c).session.generation) // no useless ?audio= reload
+            assertTrue(active(c).tracks.nativeAudioByLabel)
+            assertNull(active(c).tracks.nativeAudioOrdinal)
+        }
+
+    @Test
+    fun `a single HLS rendition switches by reloading with audio`() =
         runTest {
             api.probe = { probe(playMethod = "transcode").copy(audio = listOf(track(1), track(2))) }
             val c = controller()
             c.start()
             advanceUntilIdle()
-            c.onTracksAvailable(3)
+            c.onTracksAvailable(1)
             c.selectAudio(active(c).tracks.audio[1])
             assertEquals(2, active(c).session.generation)
-            c.onError(PlaybackFailure.NETWORK)
-            advanceUntilIdle()
             assertTrue(active(c).session.mediaUrl.contains("audio=2"))
         }
 

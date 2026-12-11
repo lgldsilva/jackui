@@ -45,6 +45,26 @@ class PlayerClientTest {
     )
 
     @Test
+    fun `subtitle text is fetched with the bearer from this server only`() =
+        runTest {
+            respond(200, "WEBVTT\n\n00:00.000 --> 00:01.000\nolá\n")
+            val url = mock.url("/api/stream/subtrack/$HASH/1/4").toString()
+            assertTrue(api.subtitleText(auth, url).contains("olá"))
+            val req = mock.takeRequest()
+            assertEquals("Bearer tok-1", req.headers["Authorization"])
+            respond(502, "{\"error\":\"ffmpeg\"}")
+            assertEquals(502, assertFailsWith<ApiException.Http> { api.subtitleText(auth, url) }.status)
+            assertFailsWith<IllegalArgumentException> { api.subtitleText(auth, "https://evil.example/api/x") }
+            assertFailsWith<IllegalArgumentException> { api.subtitleText(auth, mock.url("/other").toString()) }
+            assertFailsWith<IllegalArgumentException> { api.subtitleText(auth, "not a url") }
+            assertFailsWith<IllegalArgumentException> { api.subtitleText(ApiAuth(auth.server, "bad token"), url) }
+            respond(200, "x".repeat((8 shl 20) + 1))
+            assertFailsWith<ApiException.Protocol> { api.subtitleText(auth, url) }
+            mock.close()
+            assertFailsWith<ApiException> { api.subtitleText(auth, url) }
+        }
+
+    @Test
     fun `probe sends caps and parses the decision`() =
         runTest {
             respond(

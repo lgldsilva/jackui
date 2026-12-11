@@ -1,8 +1,18 @@
 package io.github.lgldsilva.jackui.tv.core.api
 
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.time.Duration
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** Endpoints the player needs; the media itself is fetched by the player's data source. */
 interface PlayerApi {
@@ -31,6 +41,16 @@ interface PlayerApi {
         infoHash: String,
         fileIndex: Int,
     ): List<SidecarSubtitle>
+
+    /**
+     * The text of a subtitle URL built by [io.github.lgldsilva.jackui.tv.core.player.PlaybackUrls]
+     * (this server's `/api/` only). Embedded-track extraction answers only once
+     * ffmpeg has read the whole file, so this waits up to 6 minutes.
+     */
+    suspend fun subtitleText(
+        auth: ApiAuth,
+        url: String,
+    ): String
 
     /** `GET /api/subtitles/auto/:hash/:file?langs=` — OpenSubtitles by file hash, then title. */
     suspend fun onlineSubtitles(
@@ -97,6 +117,32 @@ class PlayerClient(
         infoHash: String,
         fileIndex: Int,
     ): List<SidecarSubtitle> = PlayerParsers.sidecars(calls.get(auth, filePath("/api/stream/sidecars", infoHash, fileIndex)).element)
+
+    private val subtitleClient: OkHttpClient by lazy {
+        client
+            .newBuilder()
+            .readTimeout(SUBTITLE_READ)
+            .callTimeout(SUBTITLE_CALL)
+            .build()
+    }
+
+    override suspend fun subtitleText(
+        auth: ApiAuth,
+        url: String,
+    ): String {
+        val target = requireNotNull(url.toHttpUrlOrNull()) { "bad subtitle URL" }
+        val origin = calls.base(auth, "/").build()
+        require(
+            target.scheme == origin.scheme && target.host == origin.host && target.port == origin.port &&
+                target.encodedPath.startsWith("/api/"),
+        ) { "subtitle URL outside this server" }
+        val builder = Request.Builder().url(target).get()
+        auth.bearer?.let {
+            require(it.all { c -> c in '!'..'~' }) { "access token must be header-safe" }
+            builder.header("Authorization", "Bearer $it")
+        }
+        return subtitleClient.awaitText(builder.build(), MAX_SUBTITLE_BYTES)
+    }
 
     override suspend fun onlineSubtitles(
         auth: ApiAuth,
@@ -176,4 +222,46 @@ object PlaybackIds {
         require(isValid(id)) { "invalid playback id" }
         return id
     }
+}
+
+private val SUBTITLE_READ: Duration = Duration.ofMinutes(6)
+private val SUBTITLE_CALL: Duration = Duration.ofMinutes(6).plusSeconds(30)
+private const val MAX_SUBTITLE_BYTES = 8L shl 20
+
+/** A text body (UTF-8, at most [maxBytes]); non-2xx → [ApiException.Http]. */
+internal suspend fun OkHttpClient.awaitText(
+    request: Request,
+    maxBytes: Long,
+): String =
+    suspendCancellableCoroutine { cont ->
+        val call = newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(
+                    call: Call,
+                    e: IOException,
+                ) {
+                    cont.resumeWithException(mapIoException(e))
+                }
+
+                override fun onResponse(
+                    call: Call,
+                    response: Response,
+                ) {
+                    val result = runCatching { response.use { readText(it, maxBytes) } }
+                    result.fold({ cont.resume(it) }, { cont.resumeWithException(if (it is IOException) mapIoException(it) else it) })
+                }
+            },
+        )
+    }
+
+private fun readText(
+    response: Response,
+    maxBytes: Long,
+): String {
+    if (!response.isSuccessful) throw ApiException.Http(response.code, null, null)
+    val source = response.body.source()
+    if (source.request(maxBytes + 1)) throw ApiException.Protocol("subtitle larger than $maxBytes bytes")
+    return source.buffer.readUtf8()
 }

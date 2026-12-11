@@ -44,7 +44,8 @@ class PlayerViewModel
         private var pageScope: CoroutineScope? = null
 
         fun controllerFor(request: PlayRequest): PlayerController {
-            controller?.takeIf { it.request == request }?.let { return it }
+            // sameFile, not ==: a request restored from saved state carries a bare magnet.
+            controller?.takeIf { it.request.sameFile(request) }?.let { return it }
             controller?.let { close(it.request) }
             val scope = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
             pageScope = scope
@@ -56,7 +57,7 @@ class PlayerViewModel
 
         /** The page for [request] is leaving: save + release (idempotent). Null if another page replaced it. */
         fun close(request: PlayRequest): PlaybackResult? {
-            val c = controller?.takeIf { it.request == request } ?: return null
+            val c = controller?.takeIf { it.request.sameFile(request) } ?: return null
             val result = c.close()
             pageScope?.cancel()
             pageScope = null

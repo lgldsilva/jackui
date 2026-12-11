@@ -27,6 +27,7 @@ import io.github.lgldsilva.jackui.tv.R
 import io.github.lgldsilva.jackui.tv.core.catalog.Formats
 import io.github.lgldsilva.jackui.tv.core.player.PlayMode
 import io.github.lgldsilva.jackui.tv.core.player.PlaybackSession
+import io.github.lgldsilva.jackui.tv.core.player.SubtitleStatus
 import io.github.lgldsilva.jackui.tv.ui.common.TextButton
 
 /** What the HUD shows; positions in ms (duration 0 = unknown). */
@@ -39,6 +40,7 @@ data class HudModel(
     val durationMs: Long,
     /** Where a held arrow will seek to (null = not scrubbing). */
     val scrubTargetMs: Long?,
+    val subtitleStatus: SubtitleStatus = SubtitleStatus.IDLE,
 )
 
 /** HUD callbacks (one per button). */
@@ -93,7 +95,17 @@ private fun modeLine(model: HudModel): String {
             PlayMode.DIRECT -> stringResource(R.string.player_mode_direct)
             PlayMode.HLS -> stringResource(R.string.player_mode_hls, model.session.reason ?: "")
         }
-    return if (model.buffering) "$mode · ${stringResource(R.string.player_buffering)}" else mode
+    val parts =
+        listOfNotNull(
+            mode,
+            stringResource(R.string.player_buffering).takeIf { model.buffering },
+            when (model.subtitleStatus) {
+                SubtitleStatus.LOADING -> stringResource(R.string.player_subtitle_loading)
+                SubtitleStatus.FAILED -> stringResource(R.string.player_subtitle_failed)
+                SubtitleStatus.IDLE -> null
+            },
+        )
+    return parts.joinToString(" · ")
 }
 
 @Composable

@@ -22,6 +22,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -50,21 +51,33 @@ fun PlayerBindings(
     val active = state as? PlayerState.Active
     val ended by rememberUpdatedState(onEnded)
     LaunchedEffect(active?.session?.generation) { active?.let { player.load(it.session, it.tracks.nativeTextOrdinal) } }
-    LaunchedEffect(active?.tracks?.nativeAudioOrdinal, active?.session?.generation) {
-        player.selectAudioOrdinal(active?.tracks?.nativeAudioOrdinal)
+    LaunchedEffect(
+        active?.tracks?.selectedAudio,
+        active?.tracks?.nativeAudioOrdinal,
+        active?.tracks?.nativeAudioByLabel,
+        active?.session?.generation,
+    ) {
+        active?.let { player.applyAudio(it.tracks) }
     }
     LaunchedEffect(active?.tracks?.nativeTextOrdinal, active?.session?.generation) {
-        active?.let { player.applyText(it.session, it.tracks.nativeTextOrdinal) }
+        active?.let { player.applyText(it.session, it.tracks) }
     }
     DisposableEffect(player, controller) {
         val listener =
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    view.playing = isPlaying
                     if (!isPlaying) {
-                        controller.onProgress(player.currentPosition, player.duration, playing = false)
+                        player.reportTo(controller, playing = false)
                         controller.onPaused()
                     }
+                }
+
+                // The viewer's intent (not "is a frame moving"): buffering still shows Pause and keeps the screen on.
+                override fun onPlayWhenReadyChanged(
+                    playWhenReady: Boolean,
+                    reason: Int,
+                ) {
+                    view.playing = playWhenReady
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -78,12 +91,12 @@ fun PlayerBindings(
                 override fun onTracksChanged(tracks: Tracks) {
                     controller.onTracksAvailable(tracks.audioGroupCount())
                     val current = controller.state.value as? PlayerState.Active ?: return
-                    player.selectAudioOrdinal(current.tracks.nativeAudioOrdinal)
-                    player.applyText(current.session, current.tracks.nativeTextOrdinal)
+                    player.applyAudio(current.tracks)
+                    player.applyText(current.session, current.tracks)
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    controller.onProgress(player.currentPosition, player.duration, playing = false)
+                    player.reportTo(controller, playing = false)
                     controller.onError(error.failure())
                 }
             }
@@ -105,7 +118,7 @@ private fun ProgressTicker(
         while (true) {
             view.positionMs = player.currentPosition
             view.durationMs = player.duration.coerceAtLeast(0)
-            controller.onProgress(view.positionMs, view.durationMs, player.isPlaying)
+            player.reportTo(controller, player.isPlaying)
             delay(TICK_MS)
         }
     }
@@ -146,17 +159,23 @@ private fun MediaSessionFor(
 /** The video (+ side-loaded subtitles) without Media3's own controls: the Compose HUD replaces them. */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoSurface(player: ExoPlayer) {
+fun VideoSurface(
+    player: ExoPlayer,
+    playing: Boolean,
+) {
     AndroidView(
         factory = { ctx ->
             PlayerView(ctx).apply {
                 useController = false
-                keepScreenOn = true
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 this.player = player
             }
         },
-        update = { it.player = player },
+        // Paused long enough, the TV's screensaver may start.
+        update = {
+            it.player = player
+            it.keepScreenOn = playing
+        },
         onRelease = { it.player = null },
         modifier = Modifier,
     )
@@ -167,6 +186,7 @@ fun VideoSurface(player: ExoPlayer) {
  * center toggles; shown HUD: the D-pad belongs to its buttons. Any key shows
  * the HUD and restarts its auto-hide timer.
  */
+@OptIn(UnstableApi::class)
 class PlayerKeyHandler(
     private val player: ExoPlayer,
     private val view: PlayerViewState,
@@ -208,7 +228,7 @@ class PlayerKeyHandler(
     ) {
         when (command) {
             PlayerCommand.TOGGLE_PLAY -> {
-                if (player.isPlaying) player.pause() else player.play()
+                Util.handlePlayPauseButtonAction(player)
             }
 
             PlayerCommand.PLAY -> {
@@ -252,3 +272,11 @@ class PlayerKeyHandler(
 }
 
 private const val TICK_MS = 1_000L
+
+/** Position samples only count once a source is loaded: an empty player reports 0. */
+fun Player.reportTo(
+    controller: PlayerController,
+    playing: Boolean,
+) {
+    if (currentMediaItem != null) controller.onProgress(currentPosition, duration, playing)
+}

@@ -61,17 +61,17 @@ fun PlayerScreen(
         if (!view.exited) {
             view.exited = true
             player.pause()
-            controller.onProgress(player.currentPosition, player.duration, playing = false)
+            player.reportTo(controller, playing = false)
             onExit(vm.close(request) ?: controller.close())
         }
     }
-    PlayerBindings(player, controller, view, onEnded = exit)
     val activity = LocalActivity.current
+    // Declared before PlayerBindings so it is disposed AFTER it: the MediaSession is released before the player.
     DisposableEffect(request) {
         onDispose {
             if (activity?.isChangingConfigurations == true) {
                 // The ViewModel (and the controller) survive: the next player resumes where this one is.
-                controller.onProgress(player.currentPosition, player.duration, playing = false)
+                player.reportTo(controller, playing = false)
                 controller.resync()
             } else {
                 vm.close(request)
@@ -79,6 +79,7 @@ fun PlayerScreen(
             player.release()
         }
     }
+    PlayerBindings(player, controller, view, onEnded = exit)
     BackHandler {
         if (view.panel != null) view.panel = null else exit()
     }
@@ -96,7 +97,7 @@ fun PlayerScreen(
             .onPreviewKeyEvent { keys.handle(it, interactive = state is PlayerState.Active) }
             .focusable(),
     ) {
-        VideoSurface(player)
+        VideoSurface(player, view.playing)
         when (val s = state) {
             PlayerState.Preparing -> {
                 Text(stringResource(R.string.player_preparing), Modifier.align(Alignment.Center), color = Color.White)

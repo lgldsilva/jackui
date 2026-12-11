@@ -41,6 +41,8 @@ class PlayerRepository(
         fileIndex: Int,
     ): List<SidecarSubtitle> = auth.authorized { api.sidecars(it, infoHash, fileIndex) }
 
+    suspend fun subtitleText(url: String): String = auth.authorized { api.subtitleText(it, url) }
+
     suspend fun onlineSubtitles(
         infoHash: String,
         fileIndex: Int,

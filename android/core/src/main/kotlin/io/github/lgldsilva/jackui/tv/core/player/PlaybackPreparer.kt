@@ -33,11 +33,28 @@ internal class PlaybackPreparer(
     suspend fun load(request: PlayRequest): Prepared {
         val urls = PlaybackUrls(repo.server(), request.infoHash, request.fileIndex)
         val device = withContext(capsDispatcher) { caps.capabilities() }
-        // Re-activates a torrent the server dropped (e.g. a page restored after process death).
-        bestEffort { repo.activate(request.magnet, request.infoHash) }
         return coroutineScope {
             val sidecars = async { sidecars(request) }
-            Prepared(urls, device, probe(request, device.query()), sidecars.await())
+            Prepared(urls, device, probeActive(request, device.query()), sidecars.await())
+        }
+    }
+
+    /**
+     * A page restored after process death never went through Details, so the
+     * server may have dropped the torrent: re-activate it, but only when the probe
+     * fails — `stream/add` with the restored bare magnet would otherwise replace the
+     * library's portable one.
+     */
+    private suspend fun probeActive(
+        request: PlayRequest,
+        capsQuery: String,
+    ): StreamProbe {
+        if (!request.restored) return probe(request, capsQuery)
+        return try {
+            probe(request, capsQuery)
+        } catch (e: ApiException) {
+            bestEffort { repo.activate(request.magnet, request.infoHash) } ?: throw e
+            probe(request, capsQuery)
         }
     }
 

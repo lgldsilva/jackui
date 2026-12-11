@@ -118,6 +118,8 @@
     <string name="player_no_audio_tracks">Este arquivo não informa faixas de áudio.</string>
     <string name="player_mode_direct">Reprodução direta</string>
     <string name="player_mode_hls">Transcodificando no servidor (%1$s)</string>
+    <string name="player_subtitle_loading">Carregando legenda…</string>
+    <string name="player_subtitle_failed">Legenda indisponível</string>
     <string name="player_buffering">Carregando…</string>
     <string name="player_failed">A reprodução falhou: %1$s</string>
     <string name="player_error_decoder">esta TV não consegue decodificar o arquivo, nem após a transcodificação do servidor.</string>

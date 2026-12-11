@@ -48,10 +48,21 @@ data class TracksState(
     val nativeAudioOrdinal: Int? = null,
     val subtitles: List<SubtitleOption> = emptyList(),
     val selectedSubtitle: SubtitleOption? = null,
+    /**
+     * The player's audio groups don't line up with the probe's tracks (e.g. HLS
+     * renditions sharing a name): pick [selectedAudio] by label / language.
+     */
+    val nativeAudioByLabel: Boolean = false,
     /** Non-null: show the container's own subtitle stream at this ordinal (direct play, embedded text). */
     val nativeTextOrdinal: Int? = null,
+    /** How many subtitle streams the probe saw (to check the player's text groups line up). */
+    val embeddedTextCount: Int = 0,
     val online: OnlineSearch = OnlineSearch.IDLE,
+    val subtitleStatus: SubtitleStatus = SubtitleStatus.IDLE,
 )
+
+/** The side-loaded subtitle is fetched before it's handed to the player, so a slow or failed one never stops the video. */
+enum class SubtitleStatus { IDLE, LOADING, FAILED }
 
 sealed interface PlayerState {
     /** Asking the server what the file is (probe, sidecars) and holding a viewer lease. */

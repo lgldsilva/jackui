@@ -62,7 +62,15 @@ data class PlayRequest(
     val magnet: String,
     /** Resume position; 0 = from the start. */
     val startSeconds: Double,
-)
+    /**
+     * Rebuilt from saved state (process death): Details never activated the
+     * torrent this time, so the player may have to (see `PlaybackPreparer`).
+     */
+    val restored: Boolean = false,
+) {
+    /** Same file: a restored copy (bare magnet) still names the same playback. */
+    fun sameFile(other: PlayRequest): Boolean = infoHash.equals(other.infoHash, ignoreCase = true) && fileIndex == other.fileIndex
+}
 
 data class FavoriteState(
     val isFavorite: Boolean,

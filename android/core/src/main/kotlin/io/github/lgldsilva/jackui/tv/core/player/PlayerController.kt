@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
  * [scope] dies with the screen; [background] outlives it so the last progress
  * save and the lease release still go out after Back.
  */
-@Suppress("TooManyFunctions") // one entry point per player event
+@Suppress("TooManyFunctions") // ~350 lines: one state machine; helpers in PlaybackPreparer, Heartbeat, TrackRouting
 class PlayerController(
     private val repo: PlayerRepository,
     private val scope: CoroutineScope,
@@ -59,11 +59,13 @@ class PlayerController(
     private var authReloads = 0
     private var nativeAudioGroups = 0
     private var closed = false
+
     private var lastActive: PlayerState.Active? = null
     private var startJob: Job? = null
-    private var saveJob: Job? = null
     private var reloadJob: Job? = null
     private var leaseJob: Job? = null
+    private val heartbeat = Heartbeat(progress, background) { pos, dur -> repo.saveProgress(request.infoHash, request.fileIndex, pos, dur) }
+    private val subtitleLoader = SubtitleLoader(scope, repo::subtitleText, ::onSubtitleLoaded)
 
     fun start() {
         if (closed || startJob?.isActive == true) return
@@ -94,6 +96,7 @@ class PlayerController(
                 selectedAudio = selectedAudio,
                 subtitles = subtitles,
                 selectedSubtitle = TrackMenu.initialSubtitle(subtitles, prefs.subtitle(request)),
+                embeddedTextCount = p.subtitles.size,
             )
         val start = PlayerState.Active(PlaybackSession(0, decision.mode, decision.reason, "", 0, null), tracks, p.durationSec)
         publish(sessionFor(start, decision.mode, decision.reason))
@@ -112,38 +115,28 @@ class PlayerController(
             reloads = 0
             authReloads = 0
         }
-        if (due) save()
+        if (due && heartbeat.idle) save()
     }
 
     /** Paused (or the app went to background): save now. */
     fun onPaused() {
-        if (!closed && progress.pending()) save()
+        if (!closed && progress.pending() && heartbeat.idle) save()
     }
 
     fun onEnded() {
         if (closed) return
         progress.ended()
-        if (progress.pending()) save()
+        if (progress.pending() && heartbeat.idle) save()
     }
 
-    /** Heartbeats run on the app scope: leaving the screen right after a pause/end must not cancel them. */
-    private fun save() {
-        if (saveJob?.isActive == true) return
-        val (pos, dur) = progress.take()
-        saveJob =
-            background.launch {
-                attempt { repo.saveProgress(request.infoHash, request.fileIndex, pos, dur) }.onFailure { progress.failed() }
-            }
-    }
+    private fun save() = heartbeat.save(progress.take())
 
-    /** How many audio groups the media player exposes; on HLS with renditions the chosen track is selected natively. */
+    /** Audio groups the media player exposes for the current source; re-routes the chosen track onto them. */
     fun onTracksAvailable(audioGroups: Int) {
         nativeAudioGroups = audioGroups
         val active = _state.value as? PlayerState.Active ?: return
-        val ordinal = active.tracks.selectedAudio?.ordinal ?: return
-        if (active.session.mode == PlayMode.HLS && hlsNativeAudio(active) && active.tracks.nativeAudioOrdinal != ordinal) {
-            publish(active.copy(tracks = active.tracks.copy(nativeAudioOrdinal = ordinal)))
-        }
+        val routed = AudioRouting.native(active.session.mode, audioGroups, active.tracks)
+        if (routed != active.tracks) publish(active.copy(tracks = routed))
     }
 
     fun onError(failure: PlaybackFailure) {
@@ -190,43 +183,62 @@ class PlayerController(
 
     /** A new media player took over (e.g. the screen was recreated): reload the current source where it stopped. */
     fun resync() {
-        if (!closed && _state.value is PlayerState.Active) reload()
+        if (!closed && _state.value is PlayerState.Active) reloadOrDefer()
     }
 
     fun selectAudio(option: AudioOption) {
         val active = _state.value as? PlayerState.Active ?: return
         if (closed) return
-        reloadJob?.cancel()
         background.launch { attempt { prefs.saveAudio(request, option.id) } }
-        val tracks = active.tracks.copy(selectedAudio = option)
         val mode = active.session.mode
+        val tracks = active.tracks.copy(selectedAudio = option)
         when {
             mode == PlayMode.DIRECT && !PlaybackPlanner.audioPlayable(option.track.codec, device) -> {
                 publish(active.copy(tracks = tracks))
+                reloadJob?.cancel()
                 reload(PlayMode.HLS, "acodec=${option.track.codec}")
             }
 
-            mode == PlayMode.DIRECT || hlsNativeAudio(active) -> {
-                publish(active.copy(tracks = tracks.copy(nativeAudioOrdinal = option.ordinal)))
+            AudioRouting.switchesNatively(mode, nativeAudioGroups) -> {
+                publish(active.copy(tracks = AudioRouting.native(mode, nativeAudioGroups, tracks)))
             }
 
             else -> {
-                publish(active.copy(tracks = tracks.copy(nativeAudioOrdinal = null)))
-                reload()
+                publish(active.copy(tracks = tracks))
+                reloadOrDefer()
             }
         }
     }
 
-    /** null = off. Embedded text on direct play switches in place; side-loaded ones need a re-prepare. */
+    /** null = off. Embedded text on direct play switches in place; side-loaded ones are fetched first, then re-prepared. */
     fun selectSubtitle(option: SubtitleOption?) {
         val active = _state.value as? PlayerState.Active ?: return
         if (closed || option == active.tracks.selectedSubtitle) return
-        reloadJob?.cancel()
         background.launch { attempt { prefs.saveSubtitle(request, option?.id ?: TrackMenu.OFF) } }
+        subtitleLoader.forgetFailure(option)
         val route = TrackMenu.route(option, active.session.mode)
-        val next = active.copy(tracks = active.tracks.copy(selectedSubtitle = option, nativeTextOrdinal = route.nativeOrdinal))
-        publish(next)
-        if (route.sideLoad != active.session.subtitle) reload()
+        val ready = subtitleLoader.ready(route.sideLoad)
+        val tracks =
+            active.tracks.copy(
+                selectedSubtitle = option,
+                nativeTextOrdinal = route.nativeOrdinal,
+                subtitleStatus = subtitleLoader.status(route.sideLoad),
+            )
+        publish(active.copy(tracks = tracks))
+        if (ready != active.session.subtitle) reloadOrDefer()
+    }
+
+    private fun onSubtitleLoaded(
+        option: SubtitleOption,
+        ok: Boolean,
+    ) {
+        val active = _state.value as? PlayerState.Active ?: return
+        if (closed || active.tracks.selectedSubtitle?.id != option.id) return
+        if (ok) {
+            reloadOrDefer()
+        } else {
+            publish(active.copy(tracks = active.tracks.copy(subtitleStatus = SubtitleStatus.FAILED)))
+        }
     }
 
     /** OpenSubtitles lookup (by file hash, then title) — adds its results to the subtitle list. */
@@ -256,12 +268,9 @@ class PlayerController(
         closed = true
         startJob?.cancel()
         reloadJob?.cancel()
-        val finalSave = if (progress.pending()) progress.take() else null
-        val pendingSave = saveJob
         val lease = leaseJob
         background.launch {
-            pendingSave?.join()
-            finalSave?.let { (pos, dur) -> attempt { repo.saveProgress(request.infoHash, request.fileIndex, pos, dur) } }
+            heartbeat.flush()
             if (lease != null) {
                 lease.join()
                 attempt { repo.closeViewer(request.infoHash, playbackId) }
@@ -270,8 +279,10 @@ class PlayerController(
         return result
     }
 
-    private fun hlsNativeAudio(active: PlayerState.Active): Boolean =
-        nativeAudioGroups >= 2 && nativeAudioGroups == active.tracks.audio.size
+    /** A reload already scheduled (network/401 recovery) will pick the latest choices up: don't drop it. */
+    private fun reloadOrDefer() {
+        if (reloadJob?.isActive != true) reload()
+    }
 
     /** Re-prepares the CURRENT state (read now, never a snapshot taken before a delay) in [mode]. */
     private fun reload(
@@ -289,12 +300,18 @@ class PlayerController(
         mode: PlayMode,
         reason: String?,
     ): PlayerState.Active {
+        // Another kind of source: its audio groups are unknown until the player lists them.
+        if (generation == 0 || mode != from.session.mode) nativeAudioGroups = 0
         val audio = from.tracks.selectedAudio
         val route = TrackMenu.route(from.tracks.selectedSubtitle, mode)
         val url = if (mode == PlayMode.DIRECT) urls.direct() else urls.hls(audio?.track?.index, playbackId)
-        val session = PlaybackSession(++generation, mode, reason, url, toMs(progress.positionSec), route.sideLoad)
-        val nativeAudio = if (mode == PlayMode.DIRECT || hlsNativeAudio(from)) audio?.ordinal else null
-        val tracks = from.tracks.copy(nativeAudioOrdinal = nativeAudio, nativeTextOrdinal = route.nativeOrdinal)
+        val subtitle = subtitleLoader.ready(route.sideLoad)
+        val session = PlaybackSession(++generation, mode, reason, url, toMs(progress.positionSec), subtitle)
+        val tracks =
+            AudioRouting.native(mode, nativeAudioGroups, from.tracks).copy(
+                nativeTextOrdinal = route.nativeOrdinal,
+                subtitleStatus = subtitleLoader.status(route.sideLoad),
+            )
         return from.copy(session = session, tracks = tracks)
     }
 
