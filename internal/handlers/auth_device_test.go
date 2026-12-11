@@ -154,8 +154,8 @@ func TestDevicePairing_EndToEnd(t *testing.T) {
 	if w, _ := e.do(http.MethodDelete, "/api/auth/devices/"+itoa(id), e.bearer(t, e.alice), nil); w.Code != http.StatusNoContent {
 		t.Fatalf("revoke = %d", w.Code)
 	}
-	if w, _ := e.do(http.MethodPost, "/api/auth/device/session", auth.DevicePrefix+key, nil); w.Code != http.StatusUnauthorized {
-		t.Fatalf("revoked key session = %d, want 401", w.Code)
+	if w, body := e.do(http.MethodPost, "/api/auth/device/session", auth.DevicePrefix+key, nil); w.Code != http.StatusUnauthorized || body["code"] != codeInvalidDeviceKey {
+		t.Fatalf("revoked key session = %d %v, want 401 %s", w.Code, body, codeInvalidDeviceKey)
 	}
 }
 
@@ -199,7 +199,7 @@ func TestDevicePairing_ProfilesPINAndIsolation(t *testing.T) {
 	if w.Code != http.StatusOK || len(prof["profiles"].([]any)) != 2 {
 		t.Fatalf("profiles = %d %v", w.Code, prof)
 	}
-	if w, _ := e.do(http.MethodGet, "/api/auth/device/profiles", "", nil); w.Code != http.StatusUnauthorized {
+	if w, body := e.do(http.MethodGet, "/api/auth/device/profiles", "", nil); w.Code != http.StatusUnauthorized || body["code"] != codeInvalidDeviceKey {
 		t.Fatalf("profiles w/o key = %d", w.Code)
 	}
 

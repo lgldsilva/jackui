@@ -181,3 +181,12 @@ func TestRevokeAllDeviceKeys_ScopedToUser(t *testing.T) {
 		t.Fatalf("revoking with nothing left must be a no-op: %v", err)
 	}
 }
+
+// The device-session handler tells a deleted user (401 invalid_device_key)
+// from a failing database (503) by this sentinel (#377).
+func TestGetUserByID_MissingIsErrUserNotFound(t *testing.T) {
+	s := newDeviceStore(t)
+	if _, err := s.GetUserByID(context.Background(), 999999); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("missing user err = %v, want ErrUserNotFound", err)
+	}
+}

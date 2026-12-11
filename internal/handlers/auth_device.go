@@ -152,19 +152,9 @@ func DeviceToken(flow *auth.DeviceFlow, store *auth.Store, tm *auth.TokenManager
 	}
 }
 
-// deviceKeyAuth resolves the "Authorization: Device …" key; writes 401 on failure.
-func deviceKeyAuth(c *gin.Context, store *auth.Store) (*auth.DeviceKey, bool) {
-	k, err := store.LookupDeviceKey(c.Request.Context(), auth.DeviceKeyFromHeader(c))
-	if err != nil {
-		httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "invalid device key")
-		return nil, false
-	}
-	return k, true
-}
-
 // DeviceSession handles POST /api/auth/device/session (Device key) — trades the
 // key (+ profile PIN when set) for a fresh access JWT + media token.
-func DeviceSession(store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
+func DeviceSession(store deviceSessionStore, tm *auth.TokenManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		k, ok := deviceKeyAuth(c, store)
 		if !ok {
@@ -179,7 +169,9 @@ func DeviceSession(store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
 		}
 		user, err := store.GetUserByID(c.Request.Context(), k.UserID)
 		if err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "invalid device key")
+			// The key's user vanished between the lookup and here (the delete
+			// cascades to device_keys): as dead as a revoked key.
+			respondDeviceKeyError(c, "load device user", err, auth.ErrUserNotFound)
 			return
 		}
 		if respondIfInactive(c, user.Status) {
@@ -196,7 +188,7 @@ func DeviceSession(store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
 	}
 }
 
-func checkDevicePIN(c *gin.Context, store *auth.Store, k *auth.DeviceKey, pin string) bool {
+func checkDevicePIN(c *gin.Context, store deviceSessionStore, k *auth.DeviceKey, pin string) bool {
 	// The attempt is charged in the database before the PIN is compared; a
 	// client that disconnects after guessing must still pay for the guess, so
 	// the check is detached from the request.
@@ -211,14 +203,14 @@ func checkDevicePIN(c *gin.Context, store *auth.Store, k *auth.DeviceKey, pin st
 	case errors.Is(err, auth.ErrDevicePINLocked):
 		httpshared.RespondErrorFields(c, http.StatusTooManyRequests, err, gin.H{"pinRequired": true})
 	default:
-		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		respondDeviceUnavailable(c, "check device PIN", err)
 	}
 	return false
 }
 
 // DeviceProfiles handles GET /api/auth/device/profiles (Device key) — the users
 // paired on the caller's device, for the TV profile picker.
-func DeviceProfiles(store *auth.Store) gin.HandlerFunc {
+func DeviceProfiles(store deviceProfilesStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		k, ok := deviceKeyAuth(c, store)
 		if !ok {
@@ -226,7 +218,7 @@ func DeviceProfiles(store *auth.Store) gin.HandlerFunc {
 		}
 		keys, err := store.DeviceProfiles(c.Request.Context(), k.DeviceID)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondDeviceUnavailable(c, "list device profiles", err)
 			return
 		}
 		out := make([]gin.H, 0, len(keys))
