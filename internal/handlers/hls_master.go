@@ -170,34 +170,20 @@ func writeMaster(c *gin.Context, o masterOpts) {
 	c.Data(http.StatusOK, httpshared.MIMEMPEGURL, buildMasterPlaylist(o))
 }
 
-// audioTrackName is the human label for an EXT-X-MEDIA NAME (Title → Language →
-// "Audio N"). NAME is required and must be unique per group.
-func audioTrackName(a streamer.Track, i int) string {
-	if a.Title != "" {
-		return a.Title
-	}
-	if a.Language != "" {
-		return a.Language
-	}
-	return fmt.Sprintf("Audio %d", i+1)
-}
-
 // writeAudioRenditions emits one EXT-X-MEDIA TYPE=AUDIO per track. The FIRST
 // track is the DEFAULT and carries NO URI — it is the audio muxed into every
 // video variant (v/:variant), the RFC 8216 §8.6 "default muxed + alternates"
 // pattern (no video re-encode per language). Alternates get a URI pointing to an
 // audio-only session (a/:track) mapping their absolute stream index.
 func writeAudioRenditions(b *strings.Builder, audio []streamer.Track, q string) {
+	names := renditionNames(audio)
 	for i, a := range audio {
-		b.WriteString(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME=`)
-		b.WriteString(strconv.Quote(audioTrackName(a, i)))
+		fmt.Fprintf(b, `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="%s"`, names[i])
 		if i == 0 {
 			b.WriteString(",DEFAULT=YES")
 		}
 		b.WriteString(",AUTOSELECT=YES")
-		if a.Language != "" {
-			b.WriteString(",LANGUAGE=" + strconv.Quote(a.Language))
-		}
+		writeRenditionLanguage(b, a.Language)
 		if i > 0 {
 			fmt.Fprintf(b, `,URI="a/%d/index.m3u8%s"`, a.Index, q)
 		}
@@ -262,16 +248,14 @@ func buildMasterPlaylist(o masterOpts) []byte {
 // track (URI → sub/:track WebVTT mini-playlist). The first is DEFAULT but subs
 // are never auto-shown (AUTOSELECT=NO) — the user opts in.
 func writeSubtitleRenditions(b *strings.Builder, subs []streamer.Track, q string) {
+	names := renditionNames(subs)
 	for i, s := range subs {
-		b.WriteString(`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME=`)
-		b.WriteString(strconv.Quote(audioTrackName(s, i)))
+		fmt.Fprintf(b, `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="%s"`, names[i])
 		if i == 0 {
 			b.WriteString(",DEFAULT=YES")
 		}
 		b.WriteString(",AUTOSELECT=NO,FORCED=NO")
-		if s.Language != "" {
-			b.WriteString(",LANGUAGE=" + strconv.Quote(s.Language))
-		}
+		writeRenditionLanguage(b, s.Language)
 		fmt.Fprintf(b, `,URI="sub/%d/index.m3u8%s"`, s.Index, q)
 		b.WriteString("\n")
 	}

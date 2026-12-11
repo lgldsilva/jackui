@@ -157,6 +157,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/DeviceTokenError' }
         '500': { $ref: '#/components/responses/AuthError' }
+        '503':
+          description: >
+            Transient server-side failure (e.g. the database is restarting) after
+            the approval was consumed. `code: service_unavailable`; the pairing
+            is single-use, so start a new one (POST /api/auth/device/start).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
 
   /api/auth/device/session:
     post:
@@ -770,12 +778,17 @@ components:
         user: { $ref: '#/components/schemas/User' }
     User:
       type: object
-      required: [id, username, role]
+      required: [id, username, email, role, status, emailVerified, mfaEnabled, ntfyTopic, createdAt]
       properties:
         id: { type: integer }
         username: { type: string }
+        email: { type: string, description: Empty when the account has no e-mail }
         role: { type: string, enum: [admin, user, guest] }
-        email: { type: string }
+        status: { type: string, enum: [active, pending, disabled], description: Only active accounts can sign in }
+        emailVerified: { type: boolean }
+        mfaEnabled: { type: boolean, description: TOTP enrolled }
+        ntfyTopic: { type: string, description: ntfy push topic for watchlist alerts; empty when unset }
+        createdAt: { type: string, format: date-time }
     DeviceStartRequest:
       type: object
       required: [deviceId]

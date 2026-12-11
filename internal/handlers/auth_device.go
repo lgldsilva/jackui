@@ -67,7 +67,7 @@ func DeviceStart(flow *auth.DeviceFlow) gin.HandlerFunc {
 			return
 		}
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondDeviceInternal(c, "start device pairing", err)
 			return
 		}
 		userCode := auth.FormatUserCode(p.UserCode)
@@ -108,7 +108,7 @@ func signDeviceSession(tm *auth.TokenManager, user *auth.User) (deviceSessionRes
 // DeviceToken handles POST /api/auth/device/token (public) — the TV polls it
 // with its device code; RFC 8628 error codes until approved, then ONCE the
 // device key + first access token.
-func DeviceToken(flow *auth.DeviceFlow, store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
+func DeviceToken(flow *auth.DeviceFlow, store deviceTokenStore, tm *auth.TokenManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
 			DeviceCode string `json:"deviceCode"`
@@ -131,15 +131,14 @@ func DeviceToken(flow *auth.DeviceFlow, store *auth.Store, tm *auth.TokenManager
 		// burnt without a key.
 		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		user, err := store.GetUserByID(ctx, poll.UserID)
-		if err != nil || user.Status != auth.StatusActive {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, auth.DeviceErrDenied)
+		user, ok := loadApprover(ctx, c, store, poll.UserID)
+		if !ok {
 			return
 		}
 		p := poll.Pairing
 		key, id, err := persistPairedDeviceKey(ctx, store, user.ID, auth.DeviceKeyMeta{DeviceID: p.DeviceID, Name: p.Name, Model: p.Model, IP: c.ClientIP()})
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondDeviceUnavailable(c, "persist device key", err)
 			return
 		}
 		resp, err := signDeviceSession(tm, user)
@@ -150,6 +149,23 @@ func DeviceToken(flow *auth.DeviceFlow, store *auth.Store, tm *auth.TokenManager
 		resp.DeviceKey, resp.DeviceKeyID, resp.DeviceID = key, id, p.DeviceID
 		c.JSON(http.StatusOK, resp)
 	}
+}
+
+// loadApprover loads the user who approved the pairing. A deleted or inactive
+// approver is the terminal RFC 8628 access_denied; a failure to load it (the
+// database restarting) is a transient 503 — never a denial, never echoed.
+func loadApprover(ctx context.Context, c *gin.Context, store deviceTokenStore, userID int) (*auth.User, bool) {
+	user, err := store.GetUserByID(ctx, userID)
+	switch {
+	case errors.Is(err, auth.ErrUserNotFound):
+	case err != nil:
+		respondDeviceUnavailable(c, "load device approver", err)
+		return nil, false
+	case user.Status == auth.StatusActive:
+		return user, true
+	}
+	httpshared.RespondErrorMessage(c, http.StatusBadRequest, auth.DeviceErrDenied)
+	return nil, false
 }
 
 // DeviceSession handles POST /api/auth/device/session (Device key) — trades the
@@ -203,7 +219,8 @@ func checkDevicePIN(c *gin.Context, store deviceSessionStore, k *auth.DeviceKey,
 	case errors.Is(err, auth.ErrDevicePINLocked):
 		httpshared.RespondErrorFields(c, http.StatusTooManyRequests, err, gin.H{"pinRequired": true})
 	default:
-		respondDeviceUnavailable(c, "check device PIN", err)
+		// ErrDeviceKeyInvalid: revoked (or its user deleted) since the lookup.
+		respondDeviceKeyError(c, "check device PIN", err, auth.ErrDeviceKeyInvalid)
 	}
 	return false
 }
@@ -300,7 +317,7 @@ func DeviceApprove(flow *auth.DeviceFlow, lockout *auth.Lockout) gin.HandlerFunc
 // persistPairedDeviceKey stores the key for a pairing that flow.Poll already
 // consumed (in memory, single-use): detached so a TV that drops the poll does
 // not burn the pairing without a key to show for it.
-func persistPairedDeviceKey(parent context.Context, store *auth.Store, userID int, meta auth.DeviceKeyMeta) (string, int64, error) {
+func persistPairedDeviceKey(parent context.Context, store deviceTokenStore, userID int, meta auth.DeviceKeyMeta) (string, int64, error) {
 	ctx, cancel := httpshared.DetachedCtx(parent)
 	defer cancel()
 	return store.CreateDeviceKey(ctx, userID, meta)
