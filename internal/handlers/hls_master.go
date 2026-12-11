@@ -176,7 +176,7 @@ func writeMaster(c *gin.Context, o masterOpts) {
 // pattern (no video re-encode per language). Alternates get a URI pointing to an
 // audio-only session (a/:track) mapping their absolute stream index.
 func writeAudioRenditions(b *strings.Builder, audio []streamer.Track, q string) {
-	names := renditionNames(audio)
+	names := renditionNames(audio, "Audio")
 	for i, a := range audio {
 		fmt.Fprintf(b, `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="%s"`, names[i])
 		if i == 0 {
@@ -248,7 +248,7 @@ func buildMasterPlaylist(o masterOpts) []byte {
 // track (URI → sub/:track WebVTT mini-playlist). The first is DEFAULT but subs
 // are never auto-shown (AUTOSELECT=NO) — the user opts in.
 func writeSubtitleRenditions(b *strings.Builder, subs []streamer.Track, q string) {
-	names := renditionNames(subs)
+	names := renditionNames(subs, "Subtitle")
 	for i, s := range subs {
 		fmt.Fprintf(b, `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="%s"`, names[i])
 		if i == 0 {

@@ -83,9 +83,15 @@ func TestBuildMasterPlaylistSubtitleNamesUniqueWithinGroup(t *testing.T) {
 		{Index: 6, Language: "por"},
 		{Index: 7, Language: "por", Title: "  "},
 		{Index: 8, Title: "Forced"},
+		{Index: 9},
 	}
 	master := string(bmp(transcode.VariantLadder(1920, 1080), 1920, 1080, nil, subs, "", false))
 	assertUniqueNames(t, master, "SUBTITLES", len(subs))
+	got := mediaNamesByGroup(t, master, "SUBTITLES")["\"sub\""]
+	want := []string{"por (1)", "por (2)", "Forced", "Subtitle 4"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("names = %q, want %q", got, want)
+	}
 }
 
 // A container title is free text: a double quote or a line break must not end
@@ -109,8 +115,8 @@ func TestBuildMasterPlaylistRenditionAttributesStayQuoted(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("names = %q, want %q", got, want)
 	}
-	if !strings.Contains(master, `LANGUAGE="en'g"`) {
-		t.Fatalf("LANGUAGE not sanitised:\n%s", master)
+	if strings.Contains(master, `LANGUAGE="en`) || !strings.Contains(master, `LANGUAGE="por"`) {
+		t.Fatalf("an invalid LANGUAGE tag must be dropped, a valid one kept:\n%s", master)
 	}
 }
 
@@ -125,7 +131,7 @@ func TestRenditionNamesAlwaysUnique(t *testing.T) {
 		for i := range tracks {
 			tracks[i] = streamer.Track{Index: i + 1, Title: pool[rng.Intn(len(pool))], Language: pool[rng.Intn(len(pool))]}
 		}
-		names := renditionNames(tracks)
+		names := renditionNames(tracks, "Audio")
 		if len(names) != n {
 			t.Fatalf("len = %d, want %d", len(names), n)
 		}
@@ -140,7 +146,7 @@ func TestRenditionNamesAlwaysUnique(t *testing.T) {
 }
 
 func TestRenditionNamesKeepsDistinctNamesUntouched(t *testing.T) {
-	got := renditionNames([]streamer.Track{{Title: "Português", Language: "por"}, {Language: "eng"}, {}})
+	got := renditionNames([]streamer.Track{{Title: "Português", Language: "por"}, {Language: "eng"}, {}}, "Audio")
 	want := []string{"Português", "eng", "Audio 3"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("names = %q, want %q", got, want)
@@ -150,9 +156,22 @@ func TestRenditionNamesKeepsDistinctNamesUntouched(t *testing.T) {
 // A literal title that equals a generated suffix must not be stolen: the
 // unique name keeps it, the duplicates skip past it.
 func TestRenditionNamesSkipsTakenSuffix(t *testing.T) {
-	got := renditionNames([]streamer.Track{{Title: "Portuguese"}, {Title: "Portuguese"}, {Title: "Portuguese (1)"}})
+	got := renditionNames([]streamer.Track{{Title: "Portuguese"}, {Title: "Portuguese"}, {Title: "Portuguese (1)"}}, "Audio")
 	want := []string{"Portuguese (2)", "Portuguese (3)", "Portuguese (1)"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("names = %q, want %q", got, want)
+	}
+}
+
+func TestWriteRenditionLanguageKeepsOnlyValidTags(t *testing.T) {
+	for lang, want := range map[string]string{
+		"por": `,LANGUAGE="por"`, "pt-BR": `,LANGUAGE="pt-BR"`, " eng ": `,LANGUAGE="eng"`,
+		"": "", "en US": "", "e": "", `en"g`: "", "português": "",
+	} {
+		var b strings.Builder
+		writeRenditionLanguage(&b, lang)
+		if b.String() != want {
+			t.Errorf("writeRenditionLanguage(%q) = %q, want %q", lang, b.String(), want)
+		}
 	}
 }
