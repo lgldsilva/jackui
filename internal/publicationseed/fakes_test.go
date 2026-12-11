@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 
@@ -27,6 +27,18 @@ type fakeIntents struct {
 	refuse     bool
 	unseedable int
 	roots      []string
+	unlinkErr  error
+	// stateful: Link moves a pending candidate to links, Unlink moves a
+	// link back to pending (its candidate kept in cands), Forget drops it —
+	// the PG store's transitions, for multi-tick convergence tests.
+	stateful bool
+	cands    map[string]Candidate
+	afters   []string // Pending's cursor per call
+	// beyond holds pending candidates past the Pending batch: only
+	// PendingTorrent sees them.
+	beyond       []Candidate
+	torrentCalls int
+	torrentErr   error
 }
 
 func (f *fakeIntents) SeedRoots(context.Context) ([]string, error) { return f.roots, nil }
@@ -35,8 +47,13 @@ type fakeRoots struct{ got [][]string }
 
 func (f *fakeRoots) SetRoots(r []string) { f.got = append(f.got, r) }
 
-func (f *fakeIntents) Pending(context.Context) ([]Candidate, error) { return f.pending, nil }
-func (f *fakeIntents) Linked(context.Context) ([]Link, error)       { return f.links, nil }
+func (f *fakeIntents) Pending(_ context.Context, after string) ([]Candidate, error) {
+	f.afters = append(f.afters, after)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.pending), nil
+}
+func (f *fakeIntents) Linked(context.Context) ([]Link, error) { return f.links, nil }
 func (f *fakeIntents) OrphanSeeds(context.Context) ([]downloads.Download, error) {
 	return f.orphans, nil
 }
@@ -68,7 +85,22 @@ func (f *fakeIntents) Link(_ context.Context, id string, dl int64) (bool, error)
 		return false, nil
 	}
 	f.linked[id] = dl
+	if f.stateful {
+		i := slices.IndexFunc(f.pending, func(c Candidate) bool { return c.IntentID == id })
+		if i < 0 {
+			return false, nil
+		}
+		c := f.pending[i]
+		f.cands[id] = c
+		f.pending = slices.Delete(f.pending, i, i+1)
+		f.links = append(f.links, Link{IntentID: id, OwnerID: c.OwnerID, SourcePath: c.SourcePath, Requested: true, DownloadID: dl})
+	}
 	return true, nil
+}
+
+// dropLink removes id's link; the caller holds mu.
+func (f *fakeIntents) dropLink(id string) {
+	f.links = slices.DeleteFunc(f.links, func(l Link) bool { return l.IntentID == id })
 }
 
 func (f *fakeIntents) linkedTo(id string) int64 {
@@ -77,11 +109,27 @@ func (f *fakeIntents) linkedTo(id string) int64 {
 	return f.linked[id]
 }
 func (f *fakeIntents) Unlink(_ context.Context, id string, _ int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unlinkErr != nil {
+		return f.unlinkErr
+	}
 	f.unlinks = append(f.unlinks, id)
+	if f.stateful {
+		f.dropLink(id)
+		if c, ok := f.cands[id]; ok {
+			f.pending = append(f.pending, c)
+		}
+	}
 	return nil
 }
 func (f *fakeIntents) Forget(_ context.Context, id string, _ int64, reason string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.forgets[id] = reason
+	if f.stateful {
+		f.dropLink(id)
+	}
 	return nil
 }
 
@@ -94,6 +142,8 @@ type fakeDownloads struct {
 	createErr error
 	other     bool        // OtherCompletedRow
 	vanished  map[int]int // Get answers ErrNoRows this many times, then the row
+	deleteErr error       // DeleteScoped fails (the row survives)
+	byKeyErr  error       // GetByKey fails for a key with no row
 }
 
 func (f *fakeDownloads) CreateSeedingFromFile(_ context.Context, d downloads.Download) (*downloads.Download, error) {
@@ -103,6 +153,11 @@ func (f *fakeDownloads) CreateSeedingFromFile(_ context.Context, d downloads.Dow
 	}
 	if f.existing != nil {
 		return f.existing, nil
+	}
+	for _, r := range f.rows {
+		if r.UserID == d.UserID && r.InfoHash == d.InfoHash && r.FileIndex == d.FileIndex {
+			return r, nil // ON CONFLICT DO NOTHING: the existing row
+		}
 	}
 	f.nextID++
 	d.ID, d.KeepSeeding, d.Status = f.nextID, true, downloads.StatusCompleted
@@ -119,12 +174,34 @@ func (f *fakeDownloads) Get(_ context.Context, _, id int) (*downloads.Download, 
 	}
 	return nil, sql.ErrNoRows
 }
+func (f *fakeDownloads) GetByKey(_ context.Context, userID int, hash string, idx int) (*downloads.Download, error) {
+	for _, r := range f.rows {
+		if r.UserID == userID && r.InfoHash == hash && r.FileIndex == idx {
+			return r, nil
+		}
+	}
+	if f.byKeyErr != nil {
+		return nil, f.byKeyErr
+	}
+	return nil, sql.ErrNoRows
+}
 func (f *fakeDownloads) DeleteScoped(_ context.Context, _, id int, _ bool) (*downloads.Download, error) {
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
 	f.deleted = append(f.deleted, id)
 	delete(f.rows, id)
 	return nil, nil
 }
-func (f *fakeDownloads) OtherCompletedRow(context.Context, string, int) (bool, error) {
+
+// OtherCompletedRow mirrors the store: another live (not archived) completed
+// row of the torrent, or the forced answer.
+func (f *fakeDownloads) OtherCompletedRowExcept(_ context.Context, hash string, except []int64) (bool, error) {
+	for id, r := range f.rows {
+		if !slices.Contains(except, int64(id)) && r.InfoHash == hash && r.Status == downloads.StatusCompleted && !r.Archived() {
+			return true, nil
+		}
+	}
 	return f.other, nil
 }
 
@@ -216,34 +293,8 @@ func (f *fakeSeeder) counts() (resolves, drops, ensured int) {
 	return f.resolves, f.drops, len(f.ensured)
 }
 
-type fakeLock struct {
-	ok       bool
-	err      error
-	released int
-}
-
-func (l *fakeLock) TryLock(context.Context) (func(), bool, error) {
-	if l.err != nil || !l.ok {
-		return nil, false, l.err
-	}
-	return func() { l.released++ }, true, nil
-}
-
-// fakeClock is a settable now().
-type fakeClock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *fakeClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *fakeClock) add(d time.Duration) {
-	c.mu.Lock()
-	c.t = c.t.Add(d)
-	c.mu.Unlock()
-}
-
 func newFakes() (*Reconciler, *fakeIntents, *fakeDownloads, *fakeSeeder) {
-	in := &fakeIntents{errs: map[string]string{}, linked: map[string]int64{}, forgets: map[string]string{}}
+	in := &fakeIntents{errs: map[string]string{}, linked: map[string]int64{}, forgets: map[string]string{}, cands: map[string]Candidate{}}
 	dl := &fakeDownloads{rows: map[int]*downloads.Download{}, vanished: map[int]int{}}
 	sd := newFakeSeeder()
 	return &Reconciler{Intents: in, Downloads: dl, Seeder: sd}, in, dl, sd

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -211,5 +212,30 @@ func TestOtherCompletedRow(t *testing.T) {
 	}
 	if other, err := store.OtherCompletedRow(ctx, strings.ToUpper(seedHash), kept.ID); err != nil || !other {
 		t.Fatalf("another user's completed row: %t, %v", other, err)
+	}
+}
+
+// OtherCompletedRowExcept ignores every excluded row (a whole pack stopped
+// together) and still sees a row outside the set.
+func TestOtherCompletedRowExcept(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	var ids []int64
+	for i := 0; i < 3; i++ {
+		row, err := store.CreateSeedingFromFile(ctx, Download{UserID: 1, InfoHash: seedHash, FileIndex: i,
+			FilePath: "/mnt/drive/f" + strconv.Itoa(i), FileSize: 5, Magnet: "magnet:?xt=urn:btih:" + seedHash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, int64(row.ID))
+	}
+	if other, err := store.OtherCompletedRowExcept(ctx, seedHash, ids); err != nil || other {
+		t.Fatalf("whole set excluded = %v, %v; want false", other, err)
+	}
+	if other, err := store.OtherCompletedRowExcept(ctx, seedHash, ids[:2]); err != nil || !other {
+		t.Fatalf("one row outside the set = %v, %v; want true", other, err)
+	}
+	if other, err := store.OtherCompletedRowExcept(ctx, seedHash, nil); err != nil || !other {
+		t.Fatalf("nothing excluded = %v, %v; want true", other, err)
 	}
 }
