@@ -30,6 +30,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/nodelease"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/publicationpieces"
 	"github.com/lgldsilva/jackui/internal/publicationpiecesstream"
 )
 
@@ -227,11 +228,15 @@ func buildIntent(node string, userID int64, account, logical string, t target) (
 	if err != nil {
 		return publicationintent.Intent{}, ErrSource
 	}
-	f := adm.File()
+	return intentOf(node, userID, account, logical, t, adm.File(), sha256.Sum256(t.doc)), nil
+}
+
+// intentOf builds the intent of an admitted file f of t; docSum is the
+// SHA-256 of t.doc (a batch computes it once for every file).
+func intentOf(node string, userID int64, account, logical string, t target, f *publicationpieces.V1File, docSum [32]byte) publicationintent.Intent {
 	infoHash := t.hash.HexString()
 	key := fmt.Sprintf("publication/v1/torrent/%d/%s/%d/%s/%s", userID, infoHash, f.FileIndex(), account, logical)
 	sum := sha256.Sum256([]byte(key))
-	docSum := sha256.Sum256(t.doc)
 	return publicationintent.Intent{
 		ID:             "pub-" + hex.EncodeToString(sum[:16]),
 		IdempotencyKey: hex.EncodeToString(sum[:]),
@@ -252,7 +257,7 @@ func buildIntent(node string, userID int64, account, logical string, t target) (
 		Origin:          &publicationintent.OriginIdentity{InfoHash: infoHash, FileIndex: f.FileIndex(), Offset: f.Offset(), Length: f.Length()},
 		DisplayName:     t.name,
 		RemoteDir:       t.dir,
-	}, nil
+	}
 }
 
 // singleFile returns the file a download row names and its size. A

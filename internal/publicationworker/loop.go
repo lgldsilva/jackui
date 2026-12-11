@@ -20,11 +20,19 @@ type worker struct {
 	ctx   context.Context
 	stop  context.CancelCauseFunc
 	retry map[string]retry
+	// pauses are the accounts a provider throttle paused (by account id).
+	pauses map[string]pause
+	clock  func() time.Time
 }
 
 // loop runs passes until the context ends; it waits Poll after any pass that
 // finished no intent, so nothing spins on intents that do not move.
 func (w *worker) loop() {
+	// A worker starts with no pause (they live in memory): forget any a
+	// previous run of this node recorded.
+	if w.cfg.OnThrottle != nil {
+		w.cfg.OnThrottle("", time.Time{}, "")
+	}
 	for w.ctx.Err() == nil {
 		if w.pass() {
 			continue
@@ -41,7 +49,7 @@ func (w *worker) loop() {
 // pass lists the node's claimable intents (minus those in backoff) and
 // executes them in order. It reports whether any intent finished.
 func (w *worker) pass() bool {
-	cands, err := w.cfg.Intents.ClaimableForNode(w.ctx, w.cfg.Node.NodeID, w.cfg.Batch, w.backingOff())
+	cands, err := w.cfg.Intents.ClaimableForNodeExcept(w.ctx, w.cfg.Node.NodeID, w.cfg.Batch, w.backingOff(), w.pausedAccounts())
 	if err != nil {
 		if w.ctx.Err() == nil {
 			w.cfg.Logger.Warn("publication worker: listing claimable intents failed", "node", w.cfg.Node.NodeID, "err", err)
@@ -57,6 +65,11 @@ func (w *worker) pass() bool {
 		// The exclude list is capped (MaxExcluded): an intent past the cap
 		// may still be listed inside its backoff.
 		if r, ok := w.retry[c.IntentID]; ok && now.Before(r.next) {
+			continue
+		}
+		// An account throttled during this pass: its next intents would
+		// only be refused too; the other accounts' go on.
+		if w.paused(c.AccountID) {
 			continue
 		}
 		if w.execute(c) {
@@ -112,6 +125,7 @@ func (w *worker) execute(c publicationintent.Candidate) bool {
 		// Terminal, whatever err says: Execute reports a terminal failure
 		// as (Failed, cause).
 		delete(w.retry, c.IntentID)
+		w.progressed(c.AccountID)
 		return true
 	case errors.Is(err, publicationintent.ErrLeaseUnavailable), errors.Is(err, publicationintent.ErrLeaseLost):
 		return false // another worker holds or took the intent
@@ -128,6 +142,11 @@ func (w *worker) execute(c publicationintent.Candidate) bool {
 			"owner", c.OwnerID, "failures", r.failures, "retry_in", w.cfg.RetryMax.String())
 		return false
 	}
+	if th, ok := w.throttleOf(err); ok {
+		// Not this intent's failure: it keeps its place and no backoff.
+		w.throttled(c.AccountID, th)
+		return false
+	}
 	r := w.retry[c.IntentID]
 	r.failures++
 	r.next = time.Now().Add(backoff(w.cfg, r.failures))
@@ -135,4 +154,11 @@ func (w *worker) execute(c publicationintent.Candidate) bool {
 	w.cfg.Logger.Warn("publication worker: intent not finished; backing off", "intent", c.IntentID,
 		"state", string(in.State), "failures", r.failures, "retry_in", time.Until(r.next).Round(time.Millisecond).String(), "err", err)
 	return false
+}
+
+func (w *worker) throttleOf(err error) (Throttle, bool) {
+	if err == nil || w.cfg.Throttled == nil {
+		return Throttle{}, false
+	}
+	return w.cfg.Throttled(err)
 }

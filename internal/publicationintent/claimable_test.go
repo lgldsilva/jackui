@@ -30,6 +30,9 @@ func TestClaimableForNodeListsOnlyWhatAClaimWouldAccept(t *testing.T) {
 	mk := func(id, node string) Intent {
 		in := stagedFixture()
 		in.ID, in.IdempotencyKey, in.AssetID, in.SourceNodeID, in.OwnerID = id, "key-"+id, "asset-"+id, node, 5
+		if id == "claimable-4" {
+			in.TargetAccountID = "other@example.com"
+		}
 		created, err := store.Create(ctx, in)
 		if err != nil {
 			t.Fatal(err)
@@ -58,7 +61,7 @@ func TestClaimableForNodeListsOnlyWhatAClaimWouldAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0] != (Candidate{IntentID: first.ID, OwnerID: 5}) || got[1].IntentID != last.ID {
+	if len(got) != 2 || got[0] != (Candidate{IntentID: first.ID, OwnerID: 5, AccountID: first.TargetAccountID}) || got[1].IntentID != last.ID {
 		t.Fatalf("claimable=%+v, want [%s %s] with owner 5", got, first.ID, last.ID)
 	}
 	if got, err := store.ClaimableForNode(ctx, "node-stager", 1, nil); err != nil || len(got) != 1 || got[0].IntentID != first.ID {
@@ -68,6 +71,14 @@ func TestClaimableForNodeListsOnlyWhatAClaimWouldAccept(t *testing.T) {
 	// past them instead of starving newer intents.
 	if got, err := store.ClaimableForNode(ctx, "node-stager", 1, []string{first.ID}); err != nil || len(got) != 1 || got[0].IntentID != last.ID {
 		t.Fatalf("excluding the oldest: %v err=%v, want [%s]", ids(got), err, last.ID)
+	}
+	// Excluded accounts (paused by a throttle) are skipped the same way.
+	if got, err := store.ClaimableForNodeExcept(ctx, "node-stager", 10, nil, []string{first.TargetAccountID}); err != nil ||
+		len(got) != 1 || got[0].IntentID != last.ID || got[0].AccountID != "other@example.com" {
+		t.Fatalf("excluding the first account: %+v err=%v, want only [%s]", got, err, last.ID)
+	}
+	if _, err := store.ClaimableForNodeExcept(ctx, "node-stager", 1, nil, make([]string, MaxExcludedAccounts+1)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("too many excluded accounts: %v", err)
 	}
 	if got, err := store.ClaimableForNode(ctx, "node-empty", 10, nil); err != nil || len(got) != 0 {
 		t.Fatalf("a node with nothing: %v err=%v", ids(got), err)

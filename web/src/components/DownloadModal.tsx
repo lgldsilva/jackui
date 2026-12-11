@@ -15,7 +15,8 @@ import { load, save, pushMRU } from '../lib/storage'
 import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
 import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
 import type { DestinationRef } from '../lib/publication'
-import { driveProgressLabel, type DriveProgress } from '../lib/driveDirect'
+import { driveProgressLabel, selectedTotals, type DriveProgress } from '../lib/driveDirect'
+import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLargeWarning'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { useTorrentFiles } from './files/useTorrentFiles'
 import DedupPrompt from './DedupPrompt'
@@ -207,6 +208,9 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     { notYet: t('downloads.modal.metadataNotYet'), fallbackFailed: t('downloads.modal.metadataResolveFailed') },
     (resolved) => setSelectedFiles(pickInitialSelection(resolved, initialFileIndices)),
   )
+  // A big Drive request (thousands of files, or more than a day of Drive's
+  // upload quota) is only sent once the user confirms the warning.
+  const largeDrive = useLargeDriveConfirm(driveDest ? selectedTotals(files, selectedFiles) : null)
 
   // finishInternal enqueues the internal download for `selection`. Clears the
   // dedup prompt either way so an error surfaces in the modal.
@@ -380,7 +384,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
           </button>
           <button
             onClick={handleDownload}
-            disabled={loading || !selectedClientId}
+            disabled={loading || !selectedClientId || !largeDrive.confirmed}
             className="btn-primary flex-1 flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
@@ -449,6 +453,9 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
           {/* Destination picker — internal download only (#16). */}
           {selectedClientId === INTERNAL_ID && (
             <DownloadDestinationPicker onChange={setDest} />
+          )}
+          {largeDrive.info && (
+            <DriveLargeWarning info={largeDrive.info} confirmed={largeDrive.confirmed} onConfirm={largeDrive.setConfirmed} />
           )}
 
           <div className={`relative ${selectedClientId === INTERNAL_ID ? 'hidden' : ''}`}>

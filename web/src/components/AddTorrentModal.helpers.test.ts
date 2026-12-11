@@ -17,11 +17,10 @@ vi.mock('../api/client', async (importOriginal) => {
 })
 
 import {
-  confirmDownloads, planDriveItems, drivePlanMessage, submitItemsToDrive, batchFailureMessage, singleAddedResult,
+  confirmDownloads, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive, batchFailureMessage, singleAddedResult,
   type TFn, type TorrentItem,
 } from './AddTorrentModal.helpers'
 import { AUTO_FILE_INDEX, WHOLE_TORRENT_FILE_INDEX } from '../api/downloads'
-import { MAX_DIRECT_FILES } from '../lib/driveDirect'
 import i18n from '../lib/i18n'
 
 const INTERNAL_ID = '__internal__'
@@ -151,7 +150,7 @@ describe('planDriveItems', () => {
       item({ id: '1', name: 'A', files: [f(0), f(1)], selectedFiles: new Set([0]) }),
       item({ id: '2', name: 'B', files: [f(0), f(1), f(2)], selectedFiles: new Set([1, 2]) }),
     ]
-    expect(planDriveItems(items)).toEqual({ ok: true, total: 3 })
+    expect(planDriveItems(items)).toEqual({ ok: true, total: 3, bytes: 30 })
   })
 
   it('refuses a torrent whose file list is not known yet', () => {
@@ -166,22 +165,20 @@ describe('planDriveItems', () => {
     )
   })
 
-  it('accepts two season packs that together reach the cap', () => {
-    const files = Array.from({ length: MAX_DIRECT_FILES / 2 }, (_, i) => f(i))
-    const items = [
-      item({ id: '1', name: 'S01', files, selectedFiles: new Set(files.map(x => x.index)) }),
-      item({ id: '2', name: 'S02', files, selectedFiles: new Set(files.map(x => x.index)) }),
-    ]
-    expect(planDriveItems(items)).toEqual({ ok: true, total: MAX_DIRECT_FILES })
-  })
-
-  it('refuses a request above the cap even when each torrent is under it', () => {
-    const files = Array.from({ length: MAX_DIRECT_FILES / 2 + 1 }, (_, i) => f(i))
+  it('never caps a request: it counts every file and byte of every torrent', () => {
+    const files = Array.from({ length: 7_070 }, (_, i) => ({ ...f(i), size: 1000 }))
     const items = [
       item({ id: '1', name: 'A', files, selectedFiles: new Set(files.map(x => x.index)) }),
-      item({ id: '2', name: 'B', files, selectedFiles: new Set(files.map(x => x.index)) }),
+      item({ id: '2', name: 'B', files, selectedFiles: new Set([0, 1]) }),
     ]
-    expect(planDriveItems(items)).toEqual({ ok: false, reason: 'tooMany', max: MAX_DIRECT_FILES })
+    expect(planDriveItems(items)).toEqual({ ok: true, total: 7_072, bytes: 7_072_000 })
+  })
+
+  it('totals only a valid request, leaving loading and failed items out', () => {
+    const ok = item({ id: '1', name: 'A', files: [f(0), f(1)], selectedFiles: new Set([0, 1]) })
+    const loading = { ...item({ id: '2', name: 'B', files: [f(0)], selectedFiles: new Set() }), loading: true }
+    expect(driveItemTotals([ok, loading])).toEqual({ count: 2, bytes: 20 })
+    expect(driveItemTotals([item({ id: '3', name: 'C', files: [f(0)], selectedFiles: new Set() })])).toBeNull()
   })
 
   it('refuses a torrent with no source, before any POST', () => {
@@ -200,7 +197,7 @@ describe('planDriveItems', () => {
       infoHash: undefined,
       magnet: `magnet:?xt=urn:btih:${HASH}&tr=https%3A%2F%2Ftracker.example%2Fannounce`,
     }
-    expect(planDriveItems([magnetOnly])).toEqual({ ok: true, total: 1 })
+    expect(planDriveItems([magnetOnly])).toEqual({ ok: true, total: 1, bytes: 10 })
   })
 })
 
@@ -222,12 +219,6 @@ describe('drivePlanMessage', () => {
   it('names the torrent a per-item failure refers to', () => {
     expect(drivePlanMessage(t, { ok: false, reason: 'empty', name: 'Pack' })).toBe(
       i18n.t('downloads.addTorrent.driveItemInvalid', { name: 'Pack', reason: i18n.t('publication.direct.validation.empty') }),
-    )
-  })
-
-  it('reports the aggregate cap without a torrent name', () => {
-    expect(drivePlanMessage(t, { ok: false, reason: 'tooMany', max: 10 })).toBe(
-      i18n.t('publication.direct.validation.tooMany', { max: 10 }),
     )
   })
 
