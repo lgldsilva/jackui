@@ -2,6 +2,8 @@ package publicationseed
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -53,9 +55,9 @@ func (r *Reconciler) seed(ctx context.Context, c Candidate, mounts map[string]er
 // Each file gets its own keep_seeding row (the completed-layout resolver
 // prefers per-file rows), every intent links to its row, and the torrent
 // activates once, after the last link. All mount files are checked before
-// any row is created; a failure mid-group leaves earlier links in place and
-// the next tick resumes idempotently (CreateSeedingFromFile conflicts do
-// nothing and return the existing row).
+// any row is created (packRowsUsable); a failure mid-group leaves a partial
+// pack linked, which the next tick's markBrokenPacks undoes (requests kept),
+// so the pack re-links whole.
 func (r *Reconciler) seedPack(ctx context.Context, group []Candidate, mounts map[string]error) error {
 	hash, _, err := parseSource(group[0].SourcePath)
 	if err != nil {
@@ -86,13 +88,17 @@ func (r *Reconciler) seedPack(ctx context.Context, group []Candidate, mounts map
 	if err != nil {
 		return err
 	}
+	if err := r.packRowsUsable(ctx, group, hash); err != nil {
+		return err
+	}
 	firstRow, err := r.linkPackFiles(ctx, group, hash, paths)
 	if err != nil {
 		return err
 	}
 	if firstRow == nil {
-		// A link was withdrawn mid-group: rows created so far are
-		// unreferenced and removed by a later tick's orphan sweep.
+		// A link was withdrawn mid-group: the withdrawn file's row is
+		// unreferenced (orphan sweep); the linked ones form a partial pack
+		// undone next tick (markBrokenPacks).
 		return nil
 	}
 	r.activate(ctx, group[0].IntentID, group[0].SeedError, hash, firstRow)
@@ -140,6 +146,28 @@ func (r *Reconciler) packPaths(group []Candidate, mounts map[string]error) ([]st
 	return paths, nil
 }
 
+// packRowsUsable refuses the pack before any row is created when one of its
+// files already has a row the seed cannot link to (the owner's own download,
+// a stopped seed): finding it mid-group would leave a partial pack linked,
+// undone next tick and re-created the tick after, forever.
+func (r *Reconciler) packRowsUsable(ctx context.Context, group []Candidate, hash metainfo.Hash) error {
+	for _, c := range group {
+		_, idx, _ := parseSource(c.SourcePath) // validated above
+		row, err := r.Downloads.GetByKey(ctx, int(c.OwnerID), hash.HexString(), idx)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			slog.Error("publicationseed: read the seed row", "intent", c.IntentID, "err", err)
+			return errRecordSeed
+		}
+		if err := usableRow(row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // linkPackFiles creates one keep_seeding row per file and links its
 // intent, returning the first row for the single activation. A nil row
 // with a nil error means a link was withdrawn (or failed to link)
@@ -170,9 +198,12 @@ func (r *Reconciler) linkPackFiles(ctx context.Context, group []Candidate, hash 
 
 // usableRow: a seed links only to a live kept row (the same file published
 // to another destination). The owner's own download of the file is seeded
-// from Downloads, never adopted; any other row is in the way.
+// from Downloads, never adopted; any other row is in the way — an archived
+// one too (linking to it would re-activate a parked seed).
 func usableRow(row *downloads.Download) error {
 	switch {
+	case row.Archived():
+		return errArchived
 	case row.SeedStoppedAt != nil:
 		return errExisting
 	case row.KeepSeeding:
@@ -232,6 +263,7 @@ func (r *Reconciler) resolveLater(ctx context.Context, hash metainfo.Hash) {
 // active elsewhere (a stream) keeps its handle, reported as in use and
 // retried by the next ticks.
 func (r *Reconciler) activate(ctx context.Context, intentID, current string, hash metainfo.Hash, row *downloads.Download) {
+	r.unpark(hash) // a parked torrent that runs again must be parkable again
 	r.Seeder.PinSeed(hash)
 	r.mu.Lock()
 	if r.activating[hash] {

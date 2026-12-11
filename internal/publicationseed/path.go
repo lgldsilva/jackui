@@ -26,6 +26,7 @@ var (
 	errPackIncomplete    = errors.New("waiting for every file of the pack to be verified before seeding from Drive")
 	errDuplicateSeedName = errors.New("pack files share a path on the Drive mount; seeding from Drive needs distinct file paths")
 	errExisting          = errors.New("a download of this file already exists")
+	errArchived          = errors.New("this file's seed is archived; unarchive it to seed from Drive")
 	errNotSeedable       = errors.New("the destination can no longer be seeded from")
 	errOwnDownload       = errors.New("you already have this file downloaded; seed it from Downloads")
 	errRecordSeed        = errors.New("could not record the seed")

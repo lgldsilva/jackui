@@ -7,13 +7,15 @@
 // the mount (one per-file row, distinct mount paths — a pack published as a
 // folder keeps the torrent's layout under <seed_path>/<remote_dir>): a
 // boundary piece reads across files, so a partial pack would verify against
-// the cache copy instead of the Drive copy.
+// the cache copy instead of the Drive copy. A linked pack must STAY whole: a
+// file leaving it (request withdrawn, row removed or stopped) undoes the
+// siblings' links too, their requests kept, so the pack re-links as one; an
+// archived file parks the whole pack (pack_links.go).
 package publicationseed
 
 import (
 	"context"
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 
@@ -58,11 +60,19 @@ type Link struct {
 	// Archived: the owner archived the publication. Its seed is parked
 	// (stopped, row and request kept) until unarchived.
 	Archived bool
+	// Destination identifies the intent's Drive destination: a pack is
+	// judged whole per destination.
+	Destination string
 }
 
 // Intents is the reconciler's view of publication_intents.
 type Intents interface {
-	Pending(ctx context.Context) ([]Candidate, error)
+	// Pending lists up to maxBatch candidates: healthy ones first, then the
+	// refused ones rotating by intent id after the cursor `after`.
+	Pending(ctx context.Context, after string) ([]Candidate, error)
+	// PendingTorrent lists one owner's pending candidates of one torrent
+	// (a pack the Pending batch cut short).
+	PendingTorrent(ctx context.Context, infoHash string, owner int64, seedPath string) ([]Candidate, error)
 	Linked(ctx context.Context) ([]Link, error)
 	// SetError records why a requested intent is not seeding ("" = healthy).
 	SetError(ctx context.Context, intentID, reason string) error
@@ -93,8 +103,9 @@ type RootSetter interface{ SetRoots(roots []string) }
 type Downloads interface {
 	CreateSeedingFromFile(ctx context.Context, d downloads.Download) (*downloads.Download, error)
 	Get(ctx context.Context, userID, id int) (*downloads.Download, error)
+	GetByKey(ctx context.Context, userID int, infoHash string, fileIndex int) (*downloads.Download, error)
 	DeleteScoped(ctx context.Context, userID, id int, isAdmin bool) (*downloads.Download, error)
-	OtherCompletedRow(ctx context.Context, infoHash string, exceptID int) (bool, error)
+	OtherCompletedRowExcept(ctx context.Context, infoHash string, exceptIDs []int64) (bool, error)
 }
 
 // Seeder is the subset of streamer.Streamer the reconciler uses.
@@ -143,6 +154,9 @@ type Reconciler struct {
 	// parked holds the torrents this process stopped for an archived link,
 	// so the stop runs once and not every tick.
 	parked map[metainfo.Hash]bool
+	// errCursor: where the next tick resumes the refused candidates (only
+	// the ticking goroutine touches it, under the reconcile lock).
+	errCursor string
 }
 
 func (r *Reconciler) init() {
@@ -223,15 +237,20 @@ func (r *Reconciler) tick(ctx context.Context) {
 	} else {
 		r.reconcileLinks(ctx, links)
 	}
-	pending, err := r.Intents.Pending(ctx)
+	pending, err := r.Intents.Pending(ctx, r.errCursor)
 	if err != nil {
 		slog.Error("publicationseed: list pending seeds", "err", err)
 		return
 	}
+	r.errCursor = nextCursor(pending, r.errCursor)
 	mounts := map[string]error{}
+	truncated := len(pending) >= maxBatch
 	for _, group := range groupCandidates(pending) {
 		if ctx.Err() != nil {
 			return
+		}
+		if truncated {
+			group = r.completeGroup(ctx, group)
 		}
 		r.seedGroup(ctx, group, mounts)
 	}
@@ -288,57 +307,6 @@ func (r *Reconciler) seedPackOrReport(ctx context.Context, group []Candidate, mo
 			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
 		}
 	}
-}
-
-// candidateGroup is the pack identity of pending candidates: one torrent
-// (by infohash), one owner, one destination mount.
-type candidateGroup struct {
-	key   string
-	items []Candidate
-}
-
-// groupCandidates groups pending candidates by (infohash, owner, seed_path)
-// preserving first-appearance order; each group is sorted by file index so
-// rows are created in torrent order. Unparseable sources stay singletons
-// (seed reports the invalid source).
-func groupCandidates(pending []Candidate) [][]Candidate {
-	var groups []*candidateGroup
-	byKey := map[string]*candidateGroup{}
-	for _, c := range pending {
-		key := c.SourcePath + "\x00" + c.SeedPath
-		if hash, _, err := parseSource(c.SourcePath); err == nil {
-			key = hash.HexString() + "\x00" + c.SeedPath + "\x00" + strconv.FormatInt(c.OwnerID, 10)
-		}
-		g, seen := byKey[key]
-		if !seen {
-			g = &candidateGroup{key: key}
-			byKey[key] = g
-			groups = append(groups, g)
-		}
-		g.items = append(g.items, c)
-	}
-	out := make([][]Candidate, 0, len(groups))
-	for _, g := range groups {
-		sortByFileIndex(g.items)
-		out = append(out, g.items)
-	}
-	return out
-}
-
-func sortByFileIndex(items []Candidate) {
-	for i := 1; i < len(items); i++ {
-		for j := i; j > 0 && fileIndexOf(items[j]) < fileIndexOf(items[j-1]); j-- {
-			items[j], items[j-1] = items[j-1], items[j]
-		}
-	}
-}
-
-func fileIndexOf(c Candidate) int {
-	_, idx, err := parseSource(c.SourcePath)
-	if err != nil {
-		return 0
-	}
-	return idx
 }
 
 // mountAlive stats a destination's seed_path once per tick, bounded.

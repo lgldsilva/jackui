@@ -40,9 +40,18 @@ func (s *Store) CreateSeedingFromFile(ctx context.Context, d Download) (*Downloa
 // exceptID (any owner) holds infoHash (an archived row does not seed): the Drive seed reconciler must not stop (nor forget
 // the persisted auto-seed of) a torrent another download still seeds.
 func (s *Store) OtherCompletedRow(ctx context.Context, infoHash string, exceptID int) (bool, error) {
+	return s.OtherCompletedRowExcept(ctx, infoHash, []int64{int64(exceptID)})
+}
+
+// OtherCompletedRowExcept is OtherCompletedRow excluding every row in
+// exceptIDs: the rows of a whole multi-file pack being stopped together.
+func (s *Store) OtherCompletedRowExcept(ctx context.Context, infoHash string, exceptIDs []int64) (bool, error) {
+	if exceptIDs == nil {
+		exceptIDs = []int64{}
+	}
 	var found bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
-		WHERE info_hash = ? AND id <> ? AND status = ? AND archived_at IS NULL)`,
-		strings.ToLower(infoHash), exceptID, StatusCompleted).Scan(&found)
+		WHERE info_hash = ? AND NOT (id = ANY(?)) AND status = ? AND archived_at IS NULL)`,
+		strings.ToLower(infoHash), exceptIDs, StatusCompleted).Scan(&found)
 	return found, err
 }

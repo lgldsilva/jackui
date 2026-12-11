@@ -54,7 +54,7 @@ func TestPGIntentsLifecycle(t *testing.T) {
 	insertIntent(t, db, "plain-dest", src+"3", "remote_verified", "plain", true)
 	insertIntent(t, db, "disabled-dest", src+"4", "remote_verified", "off", true)
 
-	pending, err := s.Pending(ctx)
+	pending, err := s.Pending(ctx, "")
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("pending = %+v, %v", pending, err)
 	}
@@ -65,7 +65,7 @@ func TestPGIntentsLifecycle(t *testing.T) {
 	if err := s.SetError(ctx, "ok", strings.Repeat("x", 2000)); err != nil {
 		t.Fatal(err)
 	}
-	if pending, _ = s.Pending(ctx); len(pending[0].SeedError) != maxErrorLen {
+	if pending, _ = s.Pending(ctx, ""); len(pending[0].SeedError) != maxErrorLen {
 		t.Fatalf("seed error len = %d", len(pending[0].SeedError))
 	}
 	if ok, err := s.Link(ctx, "ok", 77); err != nil || !ok {
@@ -77,11 +77,11 @@ func TestPGIntentsLifecycle(t *testing.T) {
 	if ok, _ := s.Link(ctx, "not-requested", 79); ok {
 		t.Fatal("linked an intent that does not ask to seed")
 	}
-	if pending, _ = s.Pending(ctx); len(pending) != 0 {
+	if pending, _ = s.Pending(ctx, ""); len(pending) != 0 {
 		t.Fatalf("linked intent still pending: %+v", pending)
 	}
 	links, err := s.Linked(ctx)
-	if err != nil || len(links) != 1 || links[0] != (Link{IntentID: "ok", OwnerID: 5, SourcePath: src, Requested: true, DownloadID: 77}) {
+	if err != nil || len(links) != 1 || links[0] != (Link{IntentID: "ok", OwnerID: 5, SourcePath: src, Requested: true, DownloadID: 77, Destination: "acct/lib"}) {
 		t.Fatalf("links = %+v, %v", links, err)
 	}
 	var seedErr string
@@ -132,7 +132,7 @@ func TestPGIntentsUnseedableAndOrdering(t *testing.T) {
 	if err := s.SetError(ctx, "a-failing", "file not found on the Drive mount"); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := s.Pending(ctx)
+	pending, err := s.Pending(ctx, "")
 	if err != nil || len(pending) != 2 || pending[0].IntentID != "b-fresh" || pending[1].IntentID != "a-failing" {
 		t.Fatalf("pending = %+v, %v", pending, err)
 	}
@@ -152,6 +152,44 @@ func TestPGIntentsUnseedableAndOrdering(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "off,plain" {
 		t.Fatalf("unseedable = %v", got)
+	}
+}
+
+// Refused candidates rotate after the cursor (wrapping), healthy ones always
+// come first.
+func TestPGIntentsPendingRotatesRefusedCandidates(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	s, err := NewPGIntents(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	insertDestination(t, db, "lib", "/mnt/gdrive/jackui", true)
+	src := "swarm/" + testHash + "/"
+	for i, id := range []string{"r-a", "r-b", "r-c", "z-fresh"} {
+		insertIntent(t, db, id, src+string(rune('0'+i)), "remote_verified", "lib", true)
+		if id != "z-fresh" {
+			if err := s.SetError(ctx, id, "waiting"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	order := func(after string) string {
+		pending, err := s.Pending(ctx, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, c := range pending {
+			ids = append(ids, c.IntentID)
+		}
+		return strings.Join(ids, ",")
+	}
+	if got := order(""); got != "z-fresh,r-a,r-b,r-c" {
+		t.Fatalf("no cursor = %s", got)
+	}
+	if got := order("r-b"); got != "z-fresh,r-c,r-a,r-b" {
+		t.Fatalf("after r-b = %s", got)
 	}
 }
 
@@ -244,7 +282,7 @@ func TestPGIntentsArchived(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO publication_intent_archives (intent_id) VALUES ('arch')`); err != nil {
 		t.Fatal(err)
 	}
-	if pending, err := s.Pending(ctx); err != nil || len(pending) != 0 {
+	if pending, err := s.Pending(ctx, ""); err != nil || len(pending) != 0 {
 		t.Fatalf("pending = %+v, %v; want the archived intent skipped", pending, err)
 	}
 	if _, err := db.Exec(`UPDATE publication_intents SET seed_download_id = 9 WHERE id = 'arch'`); err != nil {
@@ -259,5 +297,31 @@ func TestPGIntentsArchived(t *testing.T) {
 	}
 	if links, _ = s.Linked(ctx); len(links) != 1 || links[0].Archived {
 		t.Fatalf("links after unarchive = %+v", links)
+	}
+}
+
+// PendingTorrent lists only one owner's pending candidates of one torrent
+// (hash case-insensitive), with the same filters as Pending.
+func TestPGIntentsPendingTorrent(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	s, err := NewPGIntents(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	insertDestination(t, db, "lib", "/mnt/gdrive/jackui", true)
+	for i, src := range []string{"swarm/" + testHash + "/0", "swarm/" + testHash + "/1", "swarm/" + strings.Repeat("cd", 20) + "/0"} {
+		insertIntent(t, db, "p"+string(rune('a'+i)), src, "remote_verified", "lib", true)
+	}
+	insertIntent(t, db, "unverified", "swarm/"+testHash+"/2", "publishing", "lib", true)
+	got, err := s.PendingTorrent(ctx, strings.ToUpper(testHash), 5, "/mnt/gdrive/jackui")
+	if err != nil || len(got) != 2 || got[0].IntentID != "pa" || got[1].IntentID != "pb" || got[1].SeedPath != "/mnt/gdrive/jackui" {
+		t.Fatalf("pending torrent = %+v, %v", got, err)
+	}
+	if got, err := s.PendingTorrent(ctx, testHash, 6, "/mnt/gdrive/jackui"); err != nil || len(got) != 0 {
+		t.Fatalf("other owner = %+v, %v", got, err)
+	}
+	if got, err := s.PendingTorrent(ctx, testHash, 5, "/mnt/other"); err != nil || len(got) != 0 {
+		t.Fatalf("other mount = %+v, %v", got, err)
 	}
 }
