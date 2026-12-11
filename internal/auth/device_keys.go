@@ -145,14 +145,19 @@ func (s *Store) LookupDeviceKey(ctx context.Context, plain string) (*DeviceKey, 
 // change committed after it is ordered after the session, like any later one.
 // (Only the key row is locked: a disable committing while this waits on a
 // concurrent revoke of the same key may be read as the old status — that
-// revoke then wins with ErrDeviceKeyInvalid anyway.)
+// revoke then wins with ErrDeviceKeyInvalid anyway.) last_used_at/last_ip are
+// stamped only for an active (or legacy-empty) owner: any other status is
+// refused by the caller, and a refused attempt is not a use.
 func (s *Store) UseDeviceKey(ctx context.Context, id int64, ip string) (Status, Role, error) {
 	var status Status
 	var role Role
 	err := s.db.QueryRowContext(ctx,
-		`UPDATE device_keys k SET last_used_at = now(), last_ip = ? FROM users u
+		`UPDATE device_keys k SET
+			last_used_at = CASE WHEN u.status IN (?, ?) THEN now() ELSE k.last_used_at END,
+			last_ip = CASE WHEN u.status IN (?, ?) THEN ? ELSE k.last_ip END
+		FROM users u
 		WHERE k.id = ? AND k.revoked_at IS NULL AND u.id = k.user_id
-		RETURNING u.status, u.role`, ip, id,
+		RETURNING u.status, u.role`, StatusActive, StatusLegacyActive, StatusActive, StatusLegacyActive, ip, id,
 	).Scan(&status, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", ErrDeviceKeyInvalid

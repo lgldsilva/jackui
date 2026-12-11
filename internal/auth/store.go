@@ -35,6 +35,11 @@ const (
 	StatusActive   Status = "active"   // can log in
 	StatusPending  Status = "pending"  // self-registered, awaiting admin approval
 	StatusDisabled Status = "disabled" // blocked by an admin
+	// StatusLegacyActive is the empty status: users.status is NOT NULL DEFAULT
+	// 'active', so only a row written with an explicit '' carries it; it is
+	// still treated as active (characterised since SEC-1). Any OTHER value
+	// outside the three above is refused (fail closed).
+	StatusLegacyActive Status = ""
 )
 
 // Token purposes — single-use, TTL'd links sent by email (or copied by an admin).

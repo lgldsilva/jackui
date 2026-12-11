@@ -12,8 +12,8 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 )
 
-// brokenSigner fails DeviceToken at its very last step — after flow.Poll
-// consumed the single-use pairing and the key was stored. mediaOnly fails only
+// brokenSigner fails DeviceToken after flow.Poll consumed the single-use
+// pairing (and before the key is stored). mediaOnly fails only
 // the second signature, so a half-signed session is never sent either.
 type brokenSigner struct{ mediaOnly bool }
 

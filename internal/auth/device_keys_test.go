@@ -254,3 +254,45 @@ func TestUseDeviceKey_ReturnsCurrentStatusAndRole(t *testing.T) {
 		t.Fatalf("UseDeviceKey = %q %q %v, want disabled guest", st, role, err)
 	}
 }
+
+// UseDeviceKey stamps last_used_at/last_ip only for an active (or legacy-empty)
+// account: a
+// pending, disabled or unknown status is refused by the caller, and a refused
+// attempt is not a use. The current status/role are still returned.
+func TestUseDeviceKey_InactiveUserIsNotStamped(t *testing.T) {
+	for _, st := range []Status{StatusDisabled, StatusPending, "suspended"} {
+		t.Run(string(st), func(t *testing.T) {
+			s := newDeviceStore(t)
+			plain, id := mustDeviceKey(t, s, 1, "tv-1")
+			if _, err := s.db.Exec("UPDATE users SET status = ? WHERE id = 1", st); err != nil {
+				t.Fatal(err)
+			}
+			got, role, err := s.UseDeviceKey(context.Background(), id, "10.0.0.7")
+			if err != nil || got != st || role == "" {
+				t.Fatalf("UseDeviceKey = %q %q %v, want status %q", got, role, err, st)
+			}
+			k, err := s.LookupDeviceKey(context.Background(), plain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if k.LastUsedAt != nil || k.LastIP == "10.0.0.7" {
+				t.Fatalf("refused use stamped: %+v", k)
+			}
+		})
+	}
+}
+
+// The legacy empty status counts as active: its use is still stamped.
+func TestUseDeviceKey_LegacyEmptyStatusIsStamped(t *testing.T) {
+	s := newDeviceStore(t)
+	plain, id := mustDeviceKey(t, s, 1, "tv-1")
+	if _, err := s.db.Exec("UPDATE users SET status = '' WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _, err := s.UseDeviceKey(context.Background(), id, "10.0.0.8"); err != nil || st != StatusLegacyActive {
+		t.Fatalf("UseDeviceKey = %q %v", st, err)
+	}
+	if k, err := s.LookupDeviceKey(context.Background(), plain); err != nil || k.LastUsedAt == nil || k.LastIP != "10.0.0.8" {
+		t.Fatalf("legacy-active use not stamped: %+v %v", k, err)
+	}
+}
