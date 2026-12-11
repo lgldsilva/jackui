@@ -1,6 +1,6 @@
-# JackUI for Android TV
+# JackUI for Android TV (and phones / tablets)
 
-Native Android TV client for JackUI — epic [#203](https://github.com/lgldsilva/jackui/issues/203).
+Native Android TV client for JackUI — with an adaptive touch layout for phones and tablets — epic [#203](https://github.com/lgldsilva/jackui/issues/203).
 Kotlin + **Compose for TV** (`androidx.tv:tv-material`), **Media3 ExoPlayer** (+ HLS, MediaSession), OkHttp, Hilt, DataStore + Android Keystore, Coil.
 
 ## Status
@@ -11,7 +11,8 @@ Kotlin + **Compose for TV** (`androidx.tv:tv-material`), **Media3 ExoPlayer** (+
 | **2** | **Home** (Continue Watching, Trending, Favorites rails), **Search** (keyboard with debounce + voice via `RecognizerIntent`, category filter), **Details** (header, file tree, Watch/Resume, favorite/unfavorite), authenticated card art | ✅ #378 |
 | **3** | **Player**: Media3 ExoPlayer, device caps (`MediaCodecList` + `AudioCapabilities`) → probe → **direct play or HLS transcode** (decoder failure → HLS fallback), audio/subtitle side panel (embedded, sidecar, OpenSubtitles; per-file memory), viewer lease, progress every 15 s + on pause/stop, D-pad HUD with hold-to-scrub, MediaSession; Details/Home show the new resume point; saveable page stack; Compose UI tests with `performKeyInput` (Robolectric) | ✅ #380 |
 | **3.1** | D-pad Compose UI tests for the screens outside the player (Setup, Pairing, PIN, Home, Search, Details, Settings, the session status screens, shell Back/double-Back); the TV forgets its device key **only** on `401 invalid_device_key` (#379); opt-in signed release | ✅ #385 |
-| **3.2** | **Multi-profile** (`GET /api/auth/device/profiles`: picker in Settings / PIN / pairing, one stored key per profile, add a profile by pairing it) and the launcher's **Watch Next** row (Continue Watching, signed deep links back into the player) | ✅ this PR |
+| **3.2** | **Multi-profile** (`GET /api/auth/device/profiles`: picker in Settings / PIN / pairing, one stored key per profile, add a profile by pairing it) and the launcher's **Watch Next** row (Continue Watching, signed deep links back into the player) | ✅ #387 |
+| **4** | **Adaptive phone / tablet layout** (bottom navigation, responsive spacing and posters, touch everywhere incl. a touch player with a draggable seek bar, landscape + immersive on phones; TV/D-pad unchanged); pairing asks for a **new code when the server burnt the old one** (503/500 on `/device/token`); the profile list no longer holds the session lock | ✅ this PR |
 
 ## Layout
 
@@ -21,7 +22,9 @@ android/
           server/     ServerUrl: strict http(s) URL validation + same-origin resolve
           api/        JackuiApi (OkHttp, no redirects, 1 MiB body cap), typed errors, ErrorKind
           session/    SessionManager (restore/renew/logout, profiles: list/switch/add), EncryptedCredentialStore
-                      (active key + the other profiles' sealed keys), Keyring (pure transitions), ProfilePicker
+                      (active key + the other profiles' sealed keys), Keyring (pure transitions), ProfilePicker,
+                      ProfileListing (who asks for the profile list, what its late answer means)
+          layout/     FormFactor (TV / PHONE / TABLET) resolved from plain DisplayTraits
           pairing/    PairingController (RFC 8628 polling state machine)
           setup/      ServerSetupController (manual URL + discovery + probe)
           discovery/  ServerDiscovery interface + `_jackui._tcp` record validation
@@ -35,7 +38,7 @@ android/
                       TrackPreferences, RemoteKeys/Scrubber (key map, hold-to-scrub), PlaybackErrors
           watchnext/  WatchNextSync (launcher row ↔ Continue Watching, owner per profile), WatchNextPlanner
                       (pure diff: order, dedupe, limit), WatchNextLinks (signed `jackui://` deep links)
-  app/    Android TV app — Compose for TV screens, Hilt wiring, DataStore, Keystore cipher, NsdManager discovery,
+  app/    Android app — Compose for TV screens (adaptive: ui/adaptive + common/Touch.kt), Hilt wiring, DataStore, Keystore cipher, NsdManager discovery,
           Media3 player (ui/player), AndroidCapabilitiesProvider, profile picker (ui/profiles),
           TvProviderWatchNextStore (native `TvContract.WatchNextPrograms`), ProfileScope (ViewModels per profile)
 ```
@@ -80,7 +83,7 @@ responses in the server's tests:
 |------|------|
 | Probe | `GET /status` (must carry `status`), `GET /api/auth/config` → `{enabled}` |
 | Pairing start | `POST /api/auth/device/start` `{deviceId,name,model}` → `{deviceCode,userCode,verificationPath,expiresIn,interval}` |
-| Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}` |
+| Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}`; 503 `service_unavailable` / 500 = the server **consumed the single-use code** but failed to finish (see below) |
 | Session | `POST /api/auth/device/session` with `Authorization: Device <deviceKey>` (+ `{pin}`) → 200 bundle, 401 `{pinRequired}`, 401 `{code: "invalid_device_key"}`, 429 locked, 403 inactive, 503 transient |
 | Profiles | `GET /api/auth/device/profiles` with `Authorization: Device <deviceKey>` → `{deviceId, profiles: [{deviceKeyId, userId, username, hasPin}]}`, 401 `{code: "invalid_device_key"}`, 503 transient |
 
@@ -93,6 +96,14 @@ What the TV does with the device key on each session answer (`JackuiApi.openSess
 | 503, other 5xx, 429 without `pinRequired`, network/TLS/timeout | kept | "Server unavailable" + Retry (start-up), or the call fails and the next one retries (renewal) |
 | 401/429 `pinRequired` | kept | PIN |
 | 403 `status: pending\|disabled` | kept | Account inactive |
+
+**A spent pairing code** (#386): `/device/token` consumes the code before it loads the approver,
+stores the key and signs the session, so a 503 (database failing) or 500 (signing) there means the
+code is gone — polling it again could only say `expired_token`. The TV therefore never retries it:
+it fetches a fresh code at once and shows it with "approve this new code" (the approval has to be
+repeated). After two such replacements in a row it stops and leaves "Get a new code" to the viewer
+(a new code only pays off once the server recovers). A proxy's 502/504 may not have reached the
+server and stays a transient error (polling the same code with backoff).
 
 If the store cannot be written when a key is revoked, the key stays (and the Pairing screen
 offers to retry it); the next attempt gets the same answer and tries to forget it again.
@@ -115,7 +126,10 @@ key (or another stored one when none is active) and merges the answer with the l
 The listing follows the session's key rule: only `401 invalid_device_key` forgets the key that asked
 (the active one ends the session; the other profiles stay and the pairing screen offers them);
 an ambiguous 401, 503, 5xx or a network error keep every key and show the stored profiles with the
-error. Keys the server did not list are kept too (only that 401 forgets one). **Log out** now forgets
+error. The request runs **without the session lock** (token renewals for API calls never wait on a
+slow list); its answer is judged against what is stored when it arrives: after a logout or a server
+change it is dropped, a key forgotten meanwhile makes it stale (nothing changes), and a revocation of
+a key the viewer switched away from meanwhile only removes that key (the new session goes on). Keys the server did not list are kept too (only that 401 forgets one). **Log out** now forgets
 every profile stored on the TV. Each server + profile gets its own ViewModel scope (`ProfileScope`): Home rails,
 Details and the page stack never carry over a switch or a server change, and they are dropped
 on sign-out.
@@ -219,11 +233,41 @@ Keep the keystore: an update must be signed with the same key. CI does not sign 
 - Logout forgets every stored profile key locally. Revoke it server-side from the web UI (*Settings → Account → Devices*):
   `amr=device` tokens are not allowed to manage devices.
 
+## Phones and tablets (adaptive layout)
+
+The same APK runs on a TV, a phone and a tablet. `FormFactor` (`:core/layout`) decides, from the
+configuration and the width the content actually gets (so split screen counts):
+
+| Device | Form factor | Layout |
+|--------|-------------|--------|
+| `uiMode` television, a `android.software.leanback` device, or **no touchscreen** (a remote-driven box that does not report TV mode) | `TV` | the original 10-foot layout: side rail, initial focus on every screen, D-pad HUD — unchanged |
+| touch, window narrower than 600 dp (a phone held upright) | `PHONE` | bottom navigation bar, 16 dp margins, 112 × 162 dp posters, search field on its own row with the buttons under it, category chips scroll sideways, pairing code with the QR under it, wrapping action rows |
+| touch, 600 dp or wider (tablet, phone on its side) | `TABLET` | the side rail (narrower), medium spacing and posters |
+
+On every touch layout: tv-material's Button / Card / ListItem only click on the D-pad's Enter,
+so `Modifier.tapToClick` adds the tap (with the component's own pressed look, no second focus
+target — remote navigation is unchanged); lists and rails scroll under the finger; no button is
+focused on arrival (a keyboard's first arrow key still enters the screen); session screens scroll;
+content stays clear of the system bars, cutouts and the keyboard (target SDK 36 phones draw edge
+to edge). The manifest no longer locks the orientation.
+
+**Touch player**: a tap on the video shows/hides the controls (or closes an open track panel), a
+double tap on the left/right half seeks −/+10 s. The controls: Back + title on top, −10 s /
+Play-Pause / +10 s in the middle, and at the bottom the source line, a **seek bar** (tap to jump,
+drag to preview and seek on release; accessibility services can set it too) and Audio / Subtitles
+(the panels take the full width on a narrow screen). On a phone (smallest width < 600 dp) the
+player turns the screen to landscape (sensor) and hides the system bars; leaving it gives both
+back. The D-pad HUD, hold-to-scrub and remote keys are what a TV still gets.
+
 ## Known gaps (tracked for later slices)
 
 - The client is hand-written against the Go handlers. Since #379 the OpenAPI device schemas match
   them (camelCase), so generating the device client from the spec is now possible but not done.
-- Compose UI tests run on the JVM (Robolectric), remote-only (key events, no touch): the player
+- Phone / tablet: still tv-material components (dark 10-foot theme, no Material 3 phone widgets,
+  no ripple, the pressed look instead); no picture-in-picture, no Chromecast; Watch Next and voice
+  search only where the platform offers them; the touch layouts were tested on Robolectric
+  viewports, not yet on a real phone.
+- Compose UI tests run on the JVM (Robolectric). The TV ones are remote-only (key events, no touch): the player
   overlays (`PlayerUiTest`) and the other screens through their stateless composables —
   `ServerSetupUiTest`, `PairingUiTest`, `PinUiTest`, `HomeUiTest`, `SearchUiTest`, `DetailsUiTest`,
   `SessionStatusUiTest` (server unavailable / storage failing / account inactive), `ShellUiTest`
@@ -236,6 +280,10 @@ Keep the keystore: an update must be signed with the same key. CI does not sign 
   `TvUiTestSupport.press` sends the keys from a physical D-pad `InputDevice`, as a TV remote does
   (Compose only moves focus out of a text field for such events). The Hilt wrappers (`*Screen`) and
   `AppRoot`'s routing are not composed in tests. There is no emulator job yet (manual remote-only script below).
+  The phone ones (`ui/adaptive`: `AdaptiveLayoutTest`, `PhoneShellUiTest`, `PhoneScreensUiTest`,
+  `PhonePlayerUiTest`) run on a 411 × 891 dp portrait finger-touch viewport (`PHONE_QUALIFIERS`) and
+  drive everything with real touch input (`performClick`, swipes, drags on the seek bar), plus the form
+  factor per configuration (landscape, `notouch`, TV) and `DeviceConfigurationOverride.ForcedSize`.
 - Contract smoke against a real server: `CatalogSmokeTest` (skipped unless `JACKUI_SMOKE_URL` +
   `JACKUI_SMOKE_TOKEN`, a paired device's access JWT, are set; `JACKUI_SMOKE_MAGNET` adds a stream/add round trip).
 - Details activates the torrent on the server (`/api/stream/add`), exactly like the web contents modal;

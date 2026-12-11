@@ -32,6 +32,7 @@ import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
 import io.github.lgldsilva.jackui.tv.core.player.PlayerController
 import io.github.lgldsilva.jackui.tv.core.player.PlayerState
 import io.github.lgldsilva.jackui.tv.core.player.Scrubber
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
 import io.github.lgldsilva.jackui.tv.ui.common.MessageScreen
 import io.github.lgldsilva.jackui.tv.ui.common.TextButton
 import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
@@ -95,10 +96,19 @@ fun PlayerScreen(
     val currentExit by rememberUpdatedState(exit)
     // Remembered: it tracks which KeyDowns it consumed across recompositions.
     val keys = remember(file) { PlayerKeyHandler(player, view, scrubber, onExit = { currentExit() }) }
+    val touch = LocalFormFactor.current.touch
+    if (touch) HandheldPlayback()
+    val gestures =
+        if (touch) {
+            Modifier.playerTouchGestures(view) { delta -> player.seekTo((player.currentPosition + delta).coerceAtLeast(0)) }
+        } else {
+            Modifier
+        }
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .then(gestures)
             .focusRequester(rootFocus)
             .onPreviewKeyEvent { keys.handle(it, interactive = state is PlayerState.Active) }
             .focusable(),
@@ -114,14 +124,18 @@ fun PlayerScreen(
             }
 
             is PlayerState.Active -> {
-                ActiveOverlays(request, s, player, controller, view, playFocus)
+                ActiveOverlays(request, s, player, controller, view, playFocus, onExit = exit)
             }
         }
     }
-    HudFocus(view, rootFocus, playFocus, state)
+    HudFocus(view, rootFocus, if (touch) rootFocus else playFocus, state)
 }
 
-/** Moves focus: HUD shown → its Play button; HUD and panels hidden → the root (D-pad = scrub). */
+/**
+ * Moves focus: HUD shown → its Play button; HUD and panels hidden → the root
+ * (D-pad = scrub). Touch layouts pass the root as [playFocus]: no button lights
+ * up under the finger, and a keyboard's media keys still reach the root.
+ */
 @Composable
 private fun HudFocus(
     view: PlayerViewState,

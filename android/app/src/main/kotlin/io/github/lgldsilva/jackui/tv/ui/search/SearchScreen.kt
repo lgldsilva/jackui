@@ -2,6 +2,8 @@ package io.github.lgldsilva.jackui.tv.ui.search
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +44,8 @@ import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
 import io.github.lgldsilva.jackui.tv.core.catalog.Formats
 import io.github.lgldsilva.jackui.tv.core.catalog.SearchResults
 import io.github.lgldsilva.jackui.tv.core.catalog.SearchState
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
+import io.github.lgldsilva.jackui.tv.ui.adaptive.dimens
 import io.github.lgldsilva.jackui.tv.ui.catalog.SearchViewModel
 import io.github.lgldsilva.jackui.tv.ui.catalog.rememberFocusMemory
 import io.github.lgldsilva.jackui.tv.ui.catalog.restoreFocus
@@ -50,11 +55,13 @@ import io.github.lgldsilva.jackui.tv.ui.common.TextButton
 import io.github.lgldsilva.jackui.tv.ui.common.TvTextField
 import io.github.lgldsilva.jackui.tv.ui.common.errorText
 import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
+import io.github.lgldsilva.jackui.tv.ui.common.tapToClick
 
 /**
  * Search: text field (on-screen keyboard; typing searches after a pause, the
  * keyboard's search key at once), voice button, category chips and a D-pad
- * list of results. [seed] (from a Trending poster) is searched once.
+ * list of results. [seed] (from a Trending poster) is searched once. On a
+ * phone the field takes the whole width and everything works by touch.
  */
 @Composable
 fun SearchScreen(
@@ -96,18 +103,30 @@ internal fun SearchContent(
 ) {
     val fieldFocus = rememberInitialFocus()
     var voiceFailed by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(dimens.gap)) {
+        val field: @Composable (Modifier) -> Unit = { mod ->
             TvTextField(
                 value = state.query,
                 onValueChange = actions.onQueryChange,
                 placeholder = stringResource(R.string.search_hint),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 onDone = actions.onSubmit,
-                modifier = Modifier.weight(1f).focusRequester(fieldFocus),
+                modifier = mod.focusRequester(fieldFocus),
             )
+        }
+        val buttons: @Composable () -> Unit = {
             TextButton(stringResource(R.string.search_go), actions.onSubmit)
             if (voice?.available == true) TextButton(stringResource(R.string.search_voice), { voiceFailed = !voice.start() })
+        }
+        if (LocalFormFactor.current.bottomNavigation) {
+            // A phone: the field gets the whole width, the buttons go under it.
+            field(Modifier)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                field(Modifier.weight(1f))
+                buttons()
+            }
         }
         if (voiceFailed) ErrorLine(stringResource(R.string.search_voice_unavailable))
         CategoryChips(state.category, actions.onCategory)
@@ -134,14 +153,20 @@ private fun CategoryChips(
     // whichever chip happens to be nearest the field's centre; afterwards it restores the last one.
     // A plain Row is no focus group by itself, and focusRestorer only acts on one.
     val selectedFocus = remember { FocusRequester() }
-    Row(Modifier.focusRestorer(selectedFocus).focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Touch: five chips do not fit a phone, so the row scrolls under the finger.
+    val scroll = if (LocalFormFactor.current.touch) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+    Row(Modifier.focusRestorer(selectedFocus).focusGroup().then(scroll), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SearchCategory.entries.forEach { c ->
             // FilterChip is still experimental in tv-material 1.1: filled = selected, outlined = not;
             // one node per chip, only its look changes with the selection.
             val selectedChip = c == selected
+            val source = remember { MutableInteractionSource() }
             Button(
                 onClick = { onSelect(c) },
-                modifier = if (selectedChip) Modifier.focusRequester(selectedFocus) else Modifier,
+                modifier =
+                    (if (selectedChip) Modifier.focusRequester(selectedFocus) else Modifier)
+                        .tapToClick(source) { onSelect(c) },
+                interactionSource = source,
                 colors = if (selectedChip) ButtonDefaults.colors() else OutlinedButtonDefaults.colors(),
                 border = if (selectedChip) ButtonDefaults.border() else OutlinedButtonDefaults.border(),
             ) { Text(stringResource(c.label())) }
@@ -193,20 +218,23 @@ private fun ResultList(
         itemsIndexed(items, key = { i, r -> "$i:${r.infoHash ?: r.title}" }) { i, r ->
             val key = "$i:${r.infoHash ?: r.title}"
             val target = DetailsTarget.from(r)
+            val source = remember { MutableInteractionSource() }
+            val open = {
+                if (target != null) {
+                    memory.remember(key)
+                    onOpen(target)
+                }
+            }
             ListItem(
                 selected = false,
-                onClick = {
-                    if (target != null) {
-                        memory.remember(key)
-                        onOpen(target)
-                    }
-                },
+                onClick = open,
+                interactionSource = source,
                 headlineContent = { Text(r.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text(resultMeta(r), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingContent = {
                     Text(pluralStringResource(R.plurals.search_seeders, r.seeders, r.seeders), color = MaterialTheme.colorScheme.primary)
                 },
-                modifier = Modifier.restoreFocus(memory, key),
+                modifier = Modifier.restoreFocus(memory, key).tapToClick(source, onClick = open),
             )
         }
     }

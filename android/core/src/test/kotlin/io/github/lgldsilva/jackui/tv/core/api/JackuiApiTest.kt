@@ -224,6 +224,21 @@ class JackuiApiTest {
         }
 
     @Test
+    fun `poll maps a 503 or 500 after approval to a spent code, a proxy 502 or 504 stays transient`() =
+        runTest {
+            // The server already consumed the single-use pairing when it fails to load the
+            // approver / persist the key (503) or to sign the session (500): re-polling can only say expired.
+            respond(503, """{"error":"device authorization temporarily unavailable","code":"service_unavailable"}""")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            respond(500, """{"error":"token signing failed"}""")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            respond(503, "")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            respond(504, "")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+        }
+
+    @Test
     fun `poll approval returns the device key bundle`() =
         runTest {
             respond(200, PairingFixtures.APPROVED)

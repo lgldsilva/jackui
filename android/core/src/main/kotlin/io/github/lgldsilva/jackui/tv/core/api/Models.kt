@@ -71,6 +71,13 @@ sealed interface PairingPoll {
 
     data object Denied : PairingPoll
 
+    /**
+     * The server consumed the single-use code but failed to finish (503 while
+     * loading the approver / storing the key, 500 signing the session): polling
+     * it again can only answer `expired_token`, so a new code is needed.
+     */
+    data object Spent : PairingPoll
+
     data class Approved(
         val device: PairedDevice,
     ) : PairingPoll

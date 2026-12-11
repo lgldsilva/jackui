@@ -30,6 +30,8 @@ sealed interface PairingState {
         val verificationUrl: String,
         val secondsRemaining: Int,
         val retrying: Boolean = false,
+        /** This code replaces one the server burnt while finishing an approval ([PairingPoll.Spent]): approve again. */
+        val renewedAfterSpent: Boolean = false,
     ) : PairingState
 
     data object Approved : PairingState
@@ -37,6 +39,9 @@ sealed interface PairingState {
     data object Expired : PairingState
 
     data object Denied : PairingState
+
+    /** The server kept failing to finish approvals ([PairingController.MAX_SPENT_RENEWALS] fresh codes burnt): ask for a new code. */
+    data object Spent : PairingState
 
     /** [error] is an [ApiException] for server/network failures, anything else for a local failure (e.g. saving the key). */
     data class Failed(
@@ -101,7 +106,7 @@ class PairingController(
         if (activeServer == server && job?.isActive == true) return
         val paused = offer?.takeIf { activeServer == server && deadline > nowMs() }
         if (paused == null) return start(server, device, onApproved)
-        job = scope.launch { awaitApproval(server, paused, onApproved) }
+        job = scope.launch { awaitApproval(server, paused, device, onApproved) }
     }
 
     /** Stops polling but keeps the code (app in background); [ensureStarted] resumes it. */
@@ -124,9 +129,13 @@ class PairingController(
         onApproved: suspend (PairedDevice) -> Unit,
     ) {
         val started = requestOffer(server, device) ?: return
+        adopt(started)
+        awaitApproval(server, started, device, onApproved)
+    }
+
+    private fun adopt(started: PairingOffer) {
         offer = started
         deadline = nowMs() + started.expiresInSeconds * 1000L
-        awaitApproval(server, started, onApproved)
     }
 
     /** `/device/start`, retrying transient failures (429 = too many pending codes, 5xx, network) a few times. */
@@ -153,20 +162,50 @@ class PairingController(
         return null
     }
 
+    /**
+     * Polls [first] to a terminal answer. A [PairingPoll.Spent] code (the server
+     * burnt it finishing an approval) is replaced by a fresh one right away, at
+     * most [MAX_SPENT_RENEWALS] times per attempt — each needs a new approval,
+     * so this never loops on its own; past that the viewer asks for a new code.
+     */
     private suspend fun awaitApproval(
         server: ServerUrl,
-        offer: PairingOffer,
+        first: PairingOffer,
+        device: suspend () -> DeviceDescriptor,
         onApproved: suspend (PairedDevice) -> Unit,
     ) {
-        val deadline = this.deadline
-        _state.value = PairingState.AwaitingApproval(offer.userCode, offer.verificationUrl, secondsLeft(deadline))
-        val final =
-            coroutineScope {
-                val ticker = launch { tick(deadline) }
-                poll(server, offer, deadline).also { ticker.cancel() }
+        var current = first
+        var renewals = 0
+        while (true) {
+            val final = pollOffer(server, current, renewed = renewals > 0)
+            this.offer = null
+            if (final.getOrNull() != PairingPoll.Spent) {
+                _state.value = finish(final, onApproved)
+                return
             }
-        this.offer = null
-        _state.value = finish(final, onApproved)
+            if (renewals == MAX_SPENT_RENEWALS) {
+                _state.value = PairingState.Spent
+                return
+            }
+            renewals++
+            _state.value = PairingState.Starting
+            current = requestOffer(server, device) ?: return
+            adopt(current)
+        }
+    }
+
+    private suspend fun pollOffer(
+        server: ServerUrl,
+        offer: PairingOffer,
+        renewed: Boolean,
+    ): Result<PairingPoll> {
+        val deadline = this.deadline
+        _state.value =
+            PairingState.AwaitingApproval(offer.userCode, offer.verificationUrl, secondsLeft(deadline), renewedAfterSpent = renewed)
+        return coroutineScope {
+            val ticker = launch { tick(deadline) }
+            poll(server, offer, deadline).also { ticker.cancel() }
+        }
     }
 
     @Suppress("TooGenericExceptionCaught") // a failed save must surface on screen, not crash the scope
@@ -251,6 +290,9 @@ class PairingController(
         const val MAX_BACKOFF_MS = 60_000L
         const val START_ATTEMPTS = 3
         const val START_RETRY_MS = 2_500L
+
+        /** Fresh codes fetched on their own after [PairingPoll.Spent] before leaving it to the viewer. */
+        const val MAX_SPENT_RENEWALS = 2
 
         internal fun nextBackoff(
             previous: Long,

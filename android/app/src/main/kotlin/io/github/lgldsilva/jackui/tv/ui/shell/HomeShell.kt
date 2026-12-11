@@ -13,18 +13,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import io.github.lgldsilva.jackui.tv.core.catalog.DetailsTarget
 import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
 import io.github.lgldsilva.jackui.tv.core.session.SessionState
+import io.github.lgldsilva.jackui.tv.ui.adaptive.dimens
+import io.github.lgldsilva.jackui.tv.ui.adaptive.touchSafeArea
 import io.github.lgldsilva.jackui.tv.ui.details.DetailsScreen
 import io.github.lgldsilva.jackui.tv.ui.home.HomeScreen
 import io.github.lgldsilva.jackui.tv.ui.player.PlayerScreen
 import io.github.lgldsilva.jackui.tv.ui.search.SearchScreen
 
 /**
- * Signed-in shell: a D-pad side rail (its own focus group) + content, and a
+ * Signed-in shell: a D-pad side rail (a bottom bar on a phone) + content, and a
  * stack of full-screen pages (Details → Player) above it. Back pops a page,
  * then returns to Home; on Home, a second Back within 2 s exits. Each tab
  * keeps its scroll/focus state while another tab or a page is shown.
@@ -52,10 +53,10 @@ fun HomeShell(
         )
     val open: (DetailsTarget) -> Unit = { pages = pages + Page.Details(it) }
     DeepLinkEffect(onOpen = { pages = it })
-    val background = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+    val background = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).touchSafeArea()
     when (val top = pages.lastOrNull()) {
         is Page.Details -> {
-            Box(background.padding(horizontal = 58.dp, vertical = 32.dp)) {
+            Box(background.padding(horizontal = dimens.screenHorizontal, vertical = dimens.screenVertical)) {
                 DetailsScreen(top.target, lastPlayback, onPlay = { pages = pages + Page.Player(it) }, onBack = pop)
             }
         }

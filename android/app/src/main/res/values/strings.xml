@@ -42,6 +42,8 @@
     <string name="pairing_expired">The code expired.</string>
     <string name="pairing_denied">Pairing was denied.</string>
     <string name="pairing_failed">Pairing failed: %1$s</string>
+    <string name="pairing_spent_renewed">The server failed while finishing the last approval, so that code can no longer be used. Approve this new code.</string>
+    <string name="pairing_spent">The server keeps failing to finish the pairing. Try again in a moment with a new code.</string>
     <string name="pairing_new_code">Get a new code</string>
     <string name="pairing_cleartext_warning">This server uses http: the pairing travels unencrypted on your network.</string>
     <string name="pairing_retry_saved">Retry the saved pairing</string>
@@ -127,6 +129,7 @@
     <string name="player_error_network">the connection to the server keeps dropping.</string>
     <string name="player_error_other">the media could not be played.</string>
     <string name="player_exit">Back</string>
+    <string name="player_seek">Playback position</string>
     <plurals name="search_seeders">
         <item quantity="one">%1$d seeder</item>
         <item quantity="other">%1$d seeders</item>

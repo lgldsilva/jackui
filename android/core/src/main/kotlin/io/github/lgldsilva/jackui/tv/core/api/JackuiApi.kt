@@ -93,6 +93,8 @@ class JackuiApi(
     ): PairingPoll {
         val res = post(server, "/api/auth/device/token", mapOf("deviceCode" to deviceCode))
         if (res.isSuccessful) return PairingPoll.Approved(Parsers.pairedDevice(res))
+        // Only reached after `flow.Poll` consumed the code (auth_device.go): a proxy's 502/504 may not have, so those stay transient.
+        if (res.status == 503 || res.status == 500) return PairingPoll.Spent
         if (res.status != 400) throw res.toHttpException()
         return when (res.string("error")) {
             "authorization_pending" -> PairingPoll.Pending

@@ -43,12 +43,16 @@ data class HudModel(
     val subtitleStatus: SubtitleStatus = SubtitleStatus.IDLE,
 )
 
-/** HUD callbacks (one per button). */
+/** HUD callbacks (one per button; [seekTo], [exit] and [poke] serve the touch HUD's seek bar and Back). */
 class HudActions(
     val togglePlay: () -> Unit,
     val seekBy: (Long) -> Unit,
     val openAudio: () -> Unit,
     val openSubtitles: () -> Unit,
+    val seekTo: (Long) -> Unit = {},
+    val exit: () -> Unit = {},
+    /** The viewer is interacting (dragging the seek bar): keep the controls up. */
+    val poke: () -> Unit = {},
 )
 
 /** Bottom overlay: title, source mode, progress bar and the D-pad reachable controls. */
@@ -89,7 +93,7 @@ fun PlayerHud(
 }
 
 @Composable
-private fun modeLine(model: HudModel): String {
+internal fun modeLine(model: HudModel): String {
     val mode =
         when (model.session.mode) {
             PlayMode.DIRECT -> stringResource(R.string.player_mode_direct)

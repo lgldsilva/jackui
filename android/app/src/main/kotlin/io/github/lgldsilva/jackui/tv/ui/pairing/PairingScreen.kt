@@ -5,6 +5,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,6 +24,7 @@ import io.github.lgldsilva.jackui.tv.R
 import io.github.lgldsilva.jackui.tv.core.pairing.PairingState
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
 import io.github.lgldsilva.jackui.tv.core.session.SessionState
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
 import io.github.lgldsilva.jackui.tv.ui.common.Actions
 import io.github.lgldsilva.jackui.tv.ui.common.Body
 import io.github.lgldsilva.jackui.tv.ui.common.ErrorLine
@@ -114,10 +116,12 @@ internal fun PairingContent(
             is PairingState.AwaitingApproval -> AwaitingApproval(state)
             PairingState.Expired -> ErrorLine(stringResource(R.string.pairing_expired))
             PairingState.Denied -> ErrorLine(stringResource(R.string.pairing_denied))
+            PairingState.Spent -> ErrorLine(stringResource(R.string.pairing_spent))
             is PairingState.Failed -> ErrorLine(stringResource(R.string.pairing_failed, errorText(state.error)))
         }
         Actions {
-            val terminal = state is PairingState.Expired || state is PairingState.Denied || state is PairingState.Failed
+            val terminal =
+                state is PairingState.Expired || state is PairingState.Denied || state is PairingState.Spent || state is PairingState.Failed
             if (terminal) TextButton(stringResource(R.string.pairing_new_code), actions.onNewCode, Modifier.focusRequester(focus))
             // Adding a profile: going back re-opens the active one (the same "try the stored key" path).
             if (options.adding) {
@@ -140,20 +144,35 @@ internal fun PairingContent(
     }
 }
 
+/** Link + code beside the QR; on a phone, stacked (the QR under the code) so nothing is cut. */
 @Composable
 private fun AwaitingApproval(s: PairingState.AwaitingApproval) {
-    Row(horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val code: @Composable (Modifier) -> Unit = { mod ->
+        Column(mod, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Body(stringResource(R.string.pairing_open))
             Text(s.verificationUrl, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
             Body(stringResource(R.string.pairing_enter_code))
             Text(s.userCode, style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onBackground)
             Body(stringResource(R.string.pairing_expires, s.secondsRemaining / 60, s.secondsRemaining % 60))
+            if (s.renewedAfterSpent) ErrorLine(stringResource(R.string.pairing_spent_renewed))
             if (s.retrying) ErrorLine(stringResource(R.string.pairing_retrying))
         }
+    }
+    val qr: @Composable () -> Unit = {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             QrImage(s.verificationUrl, Modifier.width(220.dp))
             Body(stringResource(R.string.pairing_scan))
+        }
+    }
+    if (LocalFormFactor.current.bottomNavigation) {
+        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            code(Modifier.fillMaxWidth())
+            qr()
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            code(Modifier.width(520.dp))
+            qr()
         }
     }
 }

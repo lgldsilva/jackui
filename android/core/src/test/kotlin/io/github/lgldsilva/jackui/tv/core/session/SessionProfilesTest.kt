@@ -326,6 +326,73 @@ class SessionProfilesTest {
         }
 
     @Test
+    fun `a slow profile list does not hold the session lock`() =
+        runTest {
+            signedInAliceWithBob()
+            mgr.invalidate("ta") // the next API call needs a renewal (it takes the lock)
+            sessions.outcomes += SessionOutcome.Opened(session("ta2", 600_000))
+            val slow = kotlinx.coroutines.CompletableDeferred<Unit>()
+            profilesApi.gate = slow
+            profilesApi.outcomes += listed
+            val list = async { mgr.profiles() }
+            testScheduler.runCurrent()
+            val call = async { mgr.apiAuth() }
+            // Real-time bound (the store encrypts on Dispatchers.IO): with the lock held this would never finish.
+            val auth =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    kotlinx.coroutines.withTimeout(10_000) { call.await() }
+                }
+            assertEquals("ta2", auth?.bearer, "the renewal ran while the list was in flight")
+            assertTrue(list.isActive)
+            slow.complete(Unit)
+            assertTrue(list.await().listed)
+        }
+
+    @Test
+    fun `a key revoked while the viewer switched away is forgotten without ending the new session`() =
+        runTest {
+            signedInAliceWithBob()
+            val slow = kotlinx.coroutines.CompletableDeferred<Unit>()
+            profilesApi.gate = slow
+            profilesApi.outcomes += ProfilesOutcome.KeyRevoked // alice's key, asked before the switch
+            val list = async { mgr.profiles() }
+            testScheduler.runCurrent()
+            sessions.outcomes += SessionOutcome.Opened(session("tb", 600_000).copy(user = BOB))
+            mgr.switchProfile(9)
+            assertEquals(BOB, (mgr.state.value as SessionState.Authenticated).user)
+            slow.complete(Unit)
+            assertEquals(listOf("bob"), list.await().choices.map { it.username })
+            assertEquals("jkd_bob", store.load()!!.deviceKey)
+            assertTrue(store.load()!!.others.isEmpty(), "alice's revoked key is gone from the others")
+            assertEquals(BOB, (mgr.state.value as SessionState.Authenticated).user, "bob stays signed in")
+        }
+
+    @Test
+    fun `a list that comes back after a logout or a server change is dropped`() =
+        runTest {
+            signedInAliceWithBob()
+            val slow = kotlinx.coroutines.CompletableDeferred<Unit>()
+            profilesApi.gate = slow
+            profilesApi.outcomes += ProfilesOutcome.KeyRevoked
+            val list = async { mgr.profiles() }
+            testScheduler.runCurrent()
+            mgr.logout()
+            slow.complete(Unit)
+            assertEquals(ProfileDirectory(emptyList(), listed = false), list.await())
+            assertEquals(SessionState.Unpaired(server), mgr.state.value, "a late revocation republishes nothing")
+
+            signedInAliceWithBob()
+            val again = kotlinx.coroutines.CompletableDeferred<Unit>()
+            profilesApi.gate = again
+            profilesApi.outcomes += listed
+            val other = async { mgr.profiles() }
+            testScheduler.runCurrent()
+            store.save(StoredCredentials("https://other.example.com", "jkd_x", 1, "x", 1))
+            again.complete(Unit)
+            assertEquals(ProfileDirectory(emptyList(), listed = false), other.await())
+        }
+
+    @Test
     fun `a call that waited through a switch gets no token for the new profile`() =
         runTest {
             signedInAliceWithBob()

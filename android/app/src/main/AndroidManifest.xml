@@ -13,6 +13,7 @@
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <!-- No fixed orientation: TVs are landscape anyway, phones and tablets rotate (the player turns a phone sideways itself). -->
 
     <!--
       usesCleartextTraffic is ignored on API 24+ when a networkSecurityConfig is
@@ -35,7 +36,6 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

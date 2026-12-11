@@ -5,12 +5,14 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -23,17 +25,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.OutlinedButtonDefaults
+import androidx.tv.material3.Text
 import io.github.lgldsilva.jackui.tv.R
 import io.github.lgldsilva.jackui.tv.core.session.SessionState
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
+import io.github.lgldsilva.jackui.tv.ui.adaptive.dimens
+import io.github.lgldsilva.jackui.tv.ui.adaptive.touchSafeArea
 import io.github.lgldsilva.jackui.tv.ui.common.Body
 import io.github.lgldsilva.jackui.tv.ui.common.TextButton
 import io.github.lgldsilva.jackui.tv.ui.common.Title
 import io.github.lgldsilva.jackui.tv.ui.common.rememberInitialFocus
+import io.github.lgldsilva.jackui.tv.ui.common.tapToClick
 import kotlinx.coroutines.delay
 
-// The shell's chrome (side rail, Settings, Back handling) without the
+// The shell's chrome (side rail / bottom bar, Settings, Back handling) without the
 // Hilt-backed tab contents, so D-pad/Back behaviour is testable on the JVM.
 
 internal enum class Destination(
@@ -78,7 +92,12 @@ internal fun doubleBackToExit(
     return hint
 }
 
-/** Side rail (its own focus group, Home focused first) + the current tab's title, the exit hint and [content]. */
+/**
+ * The signed-in frame: the current tab's title, the exit hint and [content],
+ * with the navigation beside it — a side rail (its own focus group, Home
+ * focused first) on TV and wide touch screens, a bottom bar on a phone, where
+ * a rail would squeeze the content into a strip.
+ */
 @Composable
 internal fun ShellFrame(
     dest: Destination,
@@ -86,15 +105,34 @@ internal fun ShellFrame(
     onSelect: (Destination) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        NavRail(onSelect)
-        Box(Modifier.fillMaxSize().padding(32.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Title(stringResource(dest.label))
-                if (exitHint) Body(stringResource(R.string.exit_hint), MaterialTheme.colorScheme.primary)
-                content()
+    val background = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).touchSafeArea()
+    if (LocalFormFactor.current.bottomNavigation) {
+        Column(background) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = dimens.screenHorizontal, vertical = dimens.screenVertical)) {
+                TabContent(dest, exitHint, content)
+            }
+            BottomBar(dest, onSelect)
+        }
+    } else {
+        Row(background) {
+            NavRail(onSelect)
+            Box(Modifier.fillMaxSize().padding(if (LocalFormFactor.current.touch) dimens.screenVertical else 32.dp)) {
+                TabContent(dest, exitHint, content)
             }
         }
+    }
+}
+
+@Composable
+private fun TabContent(
+    dest: Destination,
+    exitHint: Boolean,
+    content: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(dimens.gap)) {
+        Title(stringResource(dest.label))
+        if (exitHint) Body(stringResource(R.string.exit_hint), MaterialTheme.colorScheme.primary)
+        content()
     }
 }
 
@@ -103,7 +141,7 @@ private fun NavRail(onSelect: (Destination) -> Unit) {
     val focus = rememberInitialFocus()
     Column(
         Modifier
-            .width(220.dp)
+            .width(if (LocalFormFactor.current.touch) 180.dp else 220.dp)
             .fillMaxHeight()
             .padding(24.dp)
             .focusGroup(),
@@ -112,6 +150,41 @@ private fun NavRail(onSelect: (Destination) -> Unit) {
         Destination.entries.forEach { d ->
             val mod = if (d == Destination.HOME) Modifier.focusRequester(focus) else Modifier
             TextButton(stringResource(d.label), { onSelect(d) }, mod)
+        }
+    }
+}
+
+/** Phone navigation: one equal-width item per tab, the current one filled. */
+@Composable
+private fun BottomBar(
+    dest: Destination,
+    onSelect: (Destination) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .focusGroup()
+            .semantics { isTraversalGroup = true },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Destination.entries.forEach { d ->
+            val selected = d == dest
+            val source = remember { MutableInteractionSource() }
+            Button(
+                onClick = { onSelect(d) },
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .tapToClick(source) { onSelect(d) }
+                        .semantics { this.selected = selected },
+                colors = if (selected) ButtonDefaults.colors() else OutlinedButtonDefaults.colors(),
+                border = if (selected) ButtonDefaults.border() else OutlinedButtonDefaults.border(),
+                interactionSource = source,
+            ) {
+                Text(stringResource(d.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

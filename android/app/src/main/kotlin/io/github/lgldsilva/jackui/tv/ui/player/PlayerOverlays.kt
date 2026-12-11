@@ -16,9 +16,10 @@ import io.github.lgldsilva.jackui.tv.core.player.PlaybackException
 import io.github.lgldsilva.jackui.tv.core.player.PlaybackFailure
 import io.github.lgldsilva.jackui.tv.core.player.PlayerController
 import io.github.lgldsilva.jackui.tv.core.player.PlayerState
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
 import io.github.lgldsilva.jackui.tv.ui.common.errorText
 
-/** HUD at the bottom + the track side panel on the right. */
+/** HUD (the D-pad one at the bottom on TV, [TouchPlayerHud] on touch screens) + the track side panel on the right. */
 @OptIn(UnstableApi::class)
 @Composable
 fun BoxScope.ActiveOverlays(
@@ -28,6 +29,7 @@ fun BoxScope.ActiveOverlays(
     controller: PlayerController,
     view: PlayerViewState,
     playFocus: FocusRequester,
+    onExit: () -> Unit,
 ) {
     if (view.hudVisible || view.panel != null) {
         val model =
@@ -47,8 +49,16 @@ fun BoxScope.ActiveOverlays(
                 seekBy = { delta -> player.seekTo((player.currentPosition + delta).coerceAtLeast(0)) },
                 openAudio = { view.panel = Panel.AUDIO },
                 openSubtitles = { view.panel = Panel.SUBTITLES },
+                seekTo = { ms -> player.seekTo(ms.coerceAtLeast(0)) },
+                exit = onExit,
+                poke = view::poke,
             )
-        PlayerHud(model, actions, playFocus, Modifier.align(Alignment.BottomCenter))
+        if (LocalFormFactor.current.touch) {
+            // A panel over the touch HUD: its buttons would sit under the panel's list.
+            if (view.panel == null) TouchPlayerHud(model, actions)
+        } else {
+            PlayerHud(model, actions, playFocus, Modifier.align(Alignment.BottomCenter))
+        }
     }
     when (view.panel) {
         Panel.AUDIO -> {

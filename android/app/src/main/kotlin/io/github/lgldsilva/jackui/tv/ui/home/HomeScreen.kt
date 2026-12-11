@@ -30,6 +30,8 @@ import io.github.lgldsilva.jackui.tv.core.catalog.HomeRules
 import io.github.lgldsilva.jackui.tv.core.catalog.HomeState
 import io.github.lgldsilva.jackui.tv.core.catalog.RowState
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
+import io.github.lgldsilva.jackui.tv.ui.adaptive.dimens
 import io.github.lgldsilva.jackui.tv.ui.catalog.FocusMemory
 import io.github.lgldsilva.jackui.tv.ui.catalog.HomeViewModel
 import io.github.lgldsilva.jackui.tv.ui.catalog.PosterCard
@@ -43,7 +45,8 @@ import io.github.lgldsilva.jackui.tv.ui.common.errorText
 /**
  * Home: Continue Watching, Trending and Favorites rails. D-pad: up/down moves
  * between rails (each rail restores its last focused card), left/right within
- * a rail; the leftmost card hands focus back to the side rail.
+ * a rail; the leftmost card hands focus back to the side rail. On touch
+ * layouts the rails scroll sideways under the finger and a tap opens a card.
  */
 @Composable
 fun HomeScreen(
@@ -74,7 +77,7 @@ internal fun HomeContent(
     val memory = rememberFocusMemory()
     LazyColumn(
         Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(28.dp),
+        verticalArrangement = Arrangement.spacedBy(if (LocalFormFactor.current.touch) 20.dp else 28.dp),
         contentPadding = PaddingValues(bottom = 48.dp),
     ) {
         item(key = "cw") {
@@ -135,8 +138,8 @@ private fun <T> CardRow(
 ) {
     LazyRow(
         Modifier.focusRestorer(),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        contentPadding = PaddingValues(end = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(dimens.railGap),
+        contentPadding = PaddingValues(end = if (LocalFormFactor.current.touch) dimens.screenHorizontal else 48.dp),
     ) {
         items(items, key = key) { item -> card(item, Modifier) }
     }
