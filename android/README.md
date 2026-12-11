@@ -3,14 +3,15 @@
 Native Android TV client for JackUI — epic [#203](https://github.com/lgldsilva/jackui/issues/203).
 Kotlin + **Compose for TV** (`androidx.tv:tv-material`), **Media3 ExoPlayer** (+ HLS, MediaSession), OkHttp, Hilt, DataStore + Android Keystore, Coil.
 
-## Status (3 slices)
+## Status
 
 | Slice | Scope | State |
 |-------|-------|-------|
 | **1** | Gradle monorepo, typed API client, secure credential storage, **Server Setup** (manual URL + mDNS), **device-code pairing** (code + QR, polling with backoff/expiry/cancel), profile PIN, logout/change server, D-pad shell with placeholders, CI | ✅ #375 |
 | **2** | **Home** (Continue Watching, Trending, Favorites rails), **Search** (keyboard with debounce + voice via `RecognizerIntent`, category filter), **Details** (header, file tree, Watch/Resume, favorite/unfavorite), authenticated card art | ✅ #378 |
 | **3** | **Player**: Media3 ExoPlayer, device caps (`MediaCodecList` + `AudioCapabilities`) → probe → **direct play or HLS transcode** (decoder failure → HLS fallback), audio/subtitle side panel (embedded, sidecar, OpenSubtitles; per-file memory), viewer lease, progress every 15 s + on pause/stop, D-pad HUD with hold-to-scrub, MediaSession; Details/Home show the new resume point; saveable page stack; Compose UI tests with `performKeyInput` (Robolectric) | ✅ #380 |
-| **3.1** | D-pad Compose UI tests for the screens outside the player (Setup, Pairing, PIN, Home, Search, Details, Settings, the session status screens, shell Back/double-Back); the TV forgets its device key **only** on `401 invalid_device_key` (#379); opt-in signed release | ✅ this PR |
+| **3.1** | D-pad Compose UI tests for the screens outside the player (Setup, Pairing, PIN, Home, Search, Details, Settings, the session status screens, shell Back/double-Back); the TV forgets its device key **only** on `401 invalid_device_key` (#379); opt-in signed release | ✅ #385 |
+| **3.2** | **Multi-profile** (`GET /api/auth/device/profiles`: picker in Settings / PIN / pairing, one stored key per profile, add a profile by pairing it) and the launcher's **Watch Next** row (Continue Watching, signed deep links back into the player) | ✅ this PR |
 
 ## Layout
 
@@ -19,7 +20,8 @@ android/
   core/   pure-JVM module — everything that is not pixels (compiled + tested on any JDK)
           server/     ServerUrl: strict http(s) URL validation + same-origin resolve
           api/        JackuiApi (OkHttp, no redirects, 1 MiB body cap), typed errors, ErrorKind
-          session/    SessionManager (restore/renew/logout), EncryptedCredentialStore
+          session/    SessionManager (restore/renew/logout, profiles: list/switch/add), EncryptedCredentialStore
+                      (active key + the other profiles' sealed keys), Keyring (pure transitions), ProfilePicker
           pairing/    PairingController (RFC 8628 polling state machine)
           setup/      ServerSetupController (manual URL + discovery + probe)
           discovery/  ServerDiscovery interface + `_jackui._tcp` record validation
@@ -31,8 +33,11 @@ android/
           player/     DeviceCapabilities (caps tokens), PlaybackPlanner (direct vs HLS), PlaybackUrls,
                       TrackMenu, ProgressTracker, PlayerController (state machine + recovery),
                       TrackPreferences, RemoteKeys/Scrubber (key map, hold-to-scrub), PlaybackErrors
+          watchnext/  WatchNextSync (launcher row ↔ Continue Watching, owner per profile), WatchNextPlanner
+                      (pure diff: order, dedupe, limit), WatchNextLinks (signed `jackui://` deep links)
   app/    Android TV app — Compose for TV screens, Hilt wiring, DataStore, Keystore cipher, NsdManager discovery,
-          Media3 player (ui/player), AndroidCapabilitiesProvider
+          Media3 player (ui/player), AndroidCapabilitiesProvider, profile picker (ui/profiles),
+          TvProviderWatchNextStore (native `TvContract.WatchNextPrograms`), ProfileScope (ViewModels per profile)
 ```
 
 `:app` is only included when an Android SDK is present (`ANDROID_HOME`, `ANDROID_SDK_ROOT`
@@ -77,6 +82,7 @@ responses in the server's tests:
 | Pairing start | `POST /api/auth/device/start` `{deviceId,name,model}` → `{deviceCode,userCode,verificationPath,expiresIn,interval}` |
 | Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}` |
 | Session | `POST /api/auth/device/session` with `Authorization: Device <deviceKey>` (+ `{pin}`) → 200 bundle, 401 `{pinRequired}`, 401 `{code: "invalid_device_key"}`, 429 locked, 403 inactive, 503 transient |
+| Profiles | `GET /api/auth/device/profiles` with `Authorization: Device <deviceKey>` → `{deviceId, profiles: [{deviceKeyId, userId, username, hasPin}]}`, 401 `{code: "invalid_device_key"}`, 503 transient |
 
 What the TV does with the device key on each session answer (`JackuiApi.openSession` → `SessionManager`):
 
@@ -90,6 +96,52 @@ What the TV does with the device key on each session answer (`JackuiApi.openSess
 
 If the store cannot be written when a key is revoked, the key stays (and the Pairing screen
 offers to retry it); the next attempt gets the same answer and tries to forget it again.
+
+### Profiles
+
+The server keeps one live device key per (device, user); the TV stores the **active** profile's key
+plus the keys of the other profiles paired on it (each sealed like the first one; older single-key
+data loads as the active profile). *Settings → Switch profile* (also offered on the PIN screen, the pairing
+screen and the "account inactive" screen when other keys are stored) asks `GET /api/auth/device/profiles` with the active
+key (or another stored one when none is active) and merges the answer with the local keys:
+
+| Row | Pick |
+|-----|------|
+| current profile (listed first) | closes the picker |
+| stored on this TV | switches: the previous profile's screens close ("Loading…") and the session reopens with that key (its PIN, if any, is asked; the PIN screen offers *Switch profile* again) |
+| listed by the server but not stored here (stale key or another TV's data) | pairs it: the code/QR screen, approved as that user; "Back to the current profile" (focused first) or the remote's Back withdraws the code and reopens the current profile |
+| "Add a profile" | same pairing; the new profile becomes active and the others stay (an older key of the same user is replaced) |
+
+The listing follows the session's key rule: only `401 invalid_device_key` forgets the key that asked
+(the active one ends the session; the other profiles stay and the pairing screen offers them);
+an ambiguous 401, 503, 5xx or a network error keep every key and show the stored profiles with the
+error. Keys the server did not list are kept too (only that 401 forgets one). **Log out** now forgets
+every profile stored on the TV. Each server + profile gets its own ViewModel scope (`ProfileScope`): Home rails,
+Details and the page stack never carry over a switch or a server change, and they are dropped
+on sign-out.
+
+### Watch Next (launcher row)
+
+`WatchNextSync` writes Continue Watching to the Android TV launcher's *Watch Next* row through the
+platform contract (`android.media.tv.TvContract.WatchNextPrograms`; apps write their own rows
+without a permission):
+
+- **Home** mirrors its Continue Watching rail (the server's view: unfinished titles) into the row;
+  the **player**, when it closes, updates that title's resume point (or removes it once watched, ≥ 90 %).
+- One row per info-hash, newest engagement first, at most 16; duplicate/stale rows are deleted and
+  unchanged rows are not rewritten (`WatchNextPlanner`).
+- A row opens `MainActivity` **explicitly** (an `intent:` URI with the component; there is no
+  `jackui://` intent filter) with `jackui://play?h=&f=&t=&n=&k=` (or `details` when the file is not known).
+  The link carries a per-install random secret (`k`), checked in constant time with strictly validated
+  values, so another app cannot make the TV play something by forging one. The player opens like a
+  restored page (bare info-hash magnet, the server activates it); Back returns Home.
+- A different profile, a sign-out or a server change **empties the row** (every row of the app)
+  **and rotates the secret**, so the previous profile's titles and links are gone. Each write carries
+  the profile it was made for; one that lands after the switch (a player closing late, a slow Home
+  answer) is dropped.
+- Devices without the TvProvider (phones, some emulator images) or a provider that refuses us turn
+  the feature off for the process; any other failure (a rejected row write, local storage) is
+  retried on the next update. Nothing throws into the UI.
 
 Catalog (slice 2) — every call carries `Authorization: Bearer <access>` (none on open servers); a 401
 drops the cached token, renews it from the device key and retries once:
@@ -152,8 +204,8 @@ Keep the keystore: an update must be signed with the same key. CI does not sign 
 
 ## Security notes
 
-- **Only the device key is persisted**, sealed with AES-256-GCM under a non-exportable Android
-  Keystore key; access/media JWTs and an entered PIN live in memory only. If the key no longer
+- **Only the device keys are persisted** (the active profile's and the other stored profiles'),
+  each sealed with AES-256-GCM under a non-exportable Android Keystore key; access/media JWTs and an entered PIN live in memory only. If the key no longer
   decrypts (keystore wiped, data moved to another device) it is dropped and the TV pairs again.
   Backups and device-to-device transfer exclude all app data.
 - **Server URLs** are validated strictly: http/https only; no userinfo, query/fragment,
@@ -164,7 +216,7 @@ Keep the keystore: an update must be signed with the same key. CI does not sign 
   tokens must be header-safe printable ASCII before they are stored or sent.
 - **Cleartext** is allowed (LAN servers are http; the mDNS URL is http by design) and the
   pairing screen warns about it. HTTPS trusts system CAs only (no user-installed CAs).
-- Logout forgets the key locally. Revoke it server-side from the web UI (*Settings → Account → Devices*):
+- Logout forgets every stored profile key locally. Revoke it server-side from the web UI (*Settings → Account → Devices*):
   `amr=device` tokens are not allowed to manage devices.
 
 ## Known gaps (tracked for later slices)
@@ -174,8 +226,10 @@ Keep the keystore: an update must be signed with the same key. CI does not sign 
 - Compose UI tests run on the JVM (Robolectric), remote-only (key events, no touch): the player
   overlays (`PlayerUiTest`) and the other screens through their stateless composables —
   `ServerSetupUiTest`, `PairingUiTest`, `PinUiTest`, `HomeUiTest`, `SearchUiTest`, `DetailsUiTest`,
-  `SessionStatusUiTest` (server unavailable / storage failing / account inactive) and `ShellUiTest`
-  (side rail, Settings, Back to Home, double-Back to exit). Not covered: the full-screen player itself
+  `SessionStatusUiTest` (server unavailable / storage failing / account inactive), `ShellUiTest`
+  (side rail, Settings, Back to Home, double-Back to exit) and `ProfilesUiTest` (picker rows, Back,
+  stored-only list, storage failure); `TvProviderWatchNextStoreTest` runs the Watch Next adapter
+  against an in-memory TvProvider (and without one). Not covered: the full-screen player itself
   (ExoPlayer surface), the plain "Loading…" message, and `HomeShell`'s page stack (Back popping
   Details/Player — `PageStackSaverTest` covers only its saved state). They cover initial focus, D-pad moves
   between rows/cards, focus restored on return from Details, and the empty / loading / error states.
@@ -196,10 +250,11 @@ Keep the keystore: an update must be signed with the same key. CI does not sign 
 - HLS audio renditions that share a `NAME` (two untitled tracks in the same language) are merged
   by Media3; the TV then picks by label/language, which cannot tell them apart (server follow-up:
   unique rendition names).
-- Profile switching (`GET /api/auth/device/profiles`) is not wired yet. When it is, it must follow the
-  same rule as the session: only `401 invalid_device_key` drops the key; a 503 keeps it.
-- Android TV *Watch Next* channel (Continue Watching on the launcher row) is not implemented
-  (it needs `androidx.tvprovider` and a sync with the library; post-MVP).
+- Watch Next rows have no poster: card art needs the session's bearer and the launcher cannot
+  send it (a `?token=` URL would hand a media token to the launcher). A server-side public,
+  short-lived art URL would fix it.
+- There is no "remove this profile only" action (the server lets device tokens list profiles but not
+  manage devices; Logout forgets every profile on the TV, revocation stays in the web UI).
 
 ## Player: remote-only test script (emulator or TV)
 

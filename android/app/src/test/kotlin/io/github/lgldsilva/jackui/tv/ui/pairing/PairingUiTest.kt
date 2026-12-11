@@ -1,11 +1,12 @@
 package io.github.lgldsilva.jackui.tv.ui.pairing
 
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lgldsilva.jackui.tv.R
@@ -29,19 +30,20 @@ import java.io.IOException
 @Config(sdk = [35], qualifiers = TV_QUALIFIERS)
 class PairingUiTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val https = ServerUrl.parseOrNull("https://jackui.example.com")!!
     private val http = ServerUrl.parseOrNull("http://192.168.0.10:8989")!!
     private val awaiting = PairingState.AwaitingApproval("ABCD-EFGH", "https://jackui.example.com/link?code=ABCD-EFGH", 125)
     private val calls = mutableListOf<String>()
-    private val actions = PairingActions({ calls += "new" }, { calls += "retry" }, { calls += "change" })
+    private val actions = PairingActions({ calls += "new" }, { calls += "retry" }, { calls += "change" }, { calls += "profiles" })
 
     private fun show(
         state: PairingState,
         keptKey: Boolean = false,
         server: ServerUrl = https,
-    ) = compose.setContent { JackuiTheme { PairingContent(server, state, keptKey, actions) } }
+        options: PairingOptions = PairingOptions(keptKey = keptKey),
+    ) = compose.setContent { JackuiTheme { PairingContent(server, state, options, actions) } }
 
     @Test
     fun awaitingApprovalShowsTheCodeAndFocusesChangeServer() {
@@ -79,7 +81,7 @@ class PairingUiTest {
     @Test
     fun deniedFailedAndStartingStatesAndTheCleartextWarning() {
         var state by mutableStateOf<PairingState>(PairingState.Starting)
-        compose.setContent { JackuiTheme { PairingContent(http, state, false, actions) } }
+        compose.setContent { JackuiTheme { PairingContent(http, state, PairingOptions(), actions) } }
         compose.onNodeWithText(str(R.string.pairing_cleartext_warning)).assertExists()
         compose.onNodeWithText(str(R.string.pairing_starting)).assertExists()
         compose.clickable(str(R.string.change_server)).assertIsFocused()
@@ -91,5 +93,21 @@ class PairingUiTest {
         state = PairingState.Failed(ApiException.Network(IOException("down")))
         compose.onNodeWithText(str(R.string.pairing_failed, str(R.string.error_network))).assertExists()
         compose.clickable(str(R.string.pairing_new_code)).assertIsFocused()
+    }
+
+    @Test
+    fun addingAProfileOffersTheWayBackAndOtherProfiles() {
+        show(awaiting, options = PairingOptions(keptKey = true, adding = true, canSwitch = true))
+        compose.onNodeWithText(str(R.string.pairing_retry_saved)).assertDoesNotExist()
+        // never starts on the destructive Change server
+        compose.clickable(str(R.string.pairing_back_to_profile)).assertIsFocused()
+        compose.press(listOf(Key.DirectionRight, Key.DirectionCenter))
+        compose.clickable(str(R.string.profiles_switch)).assertIsFocused()
+        compose.press(listOf(Key.DirectionLeft, Key.DirectionCenter))
+        assertEquals(listOf("profiles", "retry"), calls)
+        // Back goes to the current profile instead of leaving the app
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(listOf("profiles", "retry", "retry"), calls)
     }
 }

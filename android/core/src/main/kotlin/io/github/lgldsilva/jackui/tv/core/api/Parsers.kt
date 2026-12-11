@@ -1,8 +1,10 @@
 package io.github.lgldsilva.jackui.tv.core.api
 
 import io.github.lgldsilva.jackui.tv.core.server.ServerUrl
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import java.time.OffsetDateTime
@@ -14,6 +16,8 @@ internal object Parsers {
     private const val MAX_TOKEN = 8192
     private const val MAX_INTERVAL_S = 300
     private const val MAX_EXPIRES_S = 3600
+    private const val MAX_PROFILES = 50
+    private const val MAX_USERNAME = 128
 
     fun pairingOffer(
         server: ServerUrl,
@@ -29,6 +33,30 @@ internal object Parsers {
             expiresInSeconds = res.int("expiresIn")?.takeIf { it in 1..MAX_EXPIRES_S } ?: protocol("bad expiresIn"),
             intervalSeconds = res.int("interval")?.takeIf { it in 1..MAX_INTERVAL_S } ?: protocol("bad interval"),
         )
+    }
+
+    /**
+     * `{deviceId, profiles: [{deviceKeyId, userId, username, hasPin}]}`. A
+     * malformed entry is skipped (the rest of the list stays usable); a missing
+     * list or device id is off-contract. At most [MAX_PROFILES] are kept.
+     */
+    fun profiles(res: JsonResponse): ProfilesOutcome.Listed {
+        val deviceId = res.string("deviceId")?.takeIf { it.isNotEmpty() } ?: protocol("missing deviceId")
+        val list = res.body["profiles"] as? JsonArray ?: protocol("missing profiles")
+        val profiles =
+            list
+                .mapNotNull { (it as? JsonObject)?.let(::profileOrNull) }
+                .distinctBy { it.deviceKeyId }
+                .take(MAX_PROFILES)
+        return ProfilesOutcome.Listed(deviceId, profiles)
+    }
+
+    private fun profileOrNull(o: JsonObject): DeviceProfile? {
+        val id = (o["deviceKeyId"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: return null
+        val userId = (o["userId"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: return null
+        val name = str(o, "username")?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_USERNAME } ?: return null
+        val hasPin = (o["hasPin"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return null
+        return DeviceProfile(id, userId, name, hasPin)
     }
 
     fun pairedDevice(res: JsonResponse): PairedDevice =

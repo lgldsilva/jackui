@@ -108,3 +108,25 @@ sealed interface SessionOutcome {
         val status: String?,
     ) : SessionOutcome
 }
+
+/** One profile paired on this TV (`GET /api/auth/device/profiles`). */
+data class DeviceProfile(
+    val deviceKeyId: Long,
+    val userId: Long,
+    val username: String,
+    val hasPin: Boolean,
+)
+
+/** Result of listing this TV's profiles with a device key. */
+sealed interface ProfilesOutcome {
+    data class Listed(
+        val deviceId: String,
+        val profiles: List<DeviceProfile>,
+    ) : ProfilesOutcome
+
+    /** 401 `code: invalid_device_key`: the key used to ask is gone for good (see [SessionOutcome.KeyRevoked]). */
+    data object KeyRevoked : ProfilesOutcome
+
+    /** Any other 401: ambiguous, the key is kept (see [SessionOutcome.KeyRejected]). */
+    data object KeyRejected : ProfilesOutcome
+}

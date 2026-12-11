@@ -33,7 +33,12 @@ class SessionStatusUiTest {
     fun eachStateFocusesItsFirstActionAndRightReachesChangeServer() {
         var state by mutableStateOf<SessionState>(SessionState.Unavailable(server, ApiException.Http(503, null, null)))
         compose.setContent {
-            JackuiTheme { SessionStatusScreen(state, { calls += "retry" }, { calls += "logout" }, { calls += "change" }) }
+            JackuiTheme {
+                SessionStatusScreen(state, { calls += "retry" }, { calls += "logout" }, { calls += "change" }, {
+                    calls +=
+                        "profiles"
+                })
+            }
         }
         compose.onNodeWithText(str(R.string.unavailable_title, server.value)).assertExists()
         compose.onNodeWithText(str(R.string.error_server)).assertExists()
@@ -50,6 +55,14 @@ class SessionStatusUiTest {
         compose.clickable(str(R.string.logout)).assertIsFocused()
         compose.dpad(Key.DirectionCenter)
         assertEquals(listOf("retry", "change", "logout"), calls)
+        compose.onNodeWithText(str(R.string.profiles_switch)).assertDoesNotExist()
+
+        // other profiles stored here: one of them can be picked instead of logging everyone out
+        state = SessionState.AccountInactive(server, "disabled", canSwitch = true)
+        compose.clickable(str(R.string.profiles_switch)).assertIsFocused() // never the wipe-all Log out
+        compose.press(listOf(Key.DirectionCenter, Key.DirectionRight))
+        compose.clickable(str(R.string.logout)).assertIsFocused()
+        assertEquals(listOf("retry", "change", "logout", "profiles"), calls)
 
         state = SessionState.Loading
         compose.onNodeWithText(str(R.string.change_server)).assertDoesNotExist()

@@ -300,7 +300,7 @@ class SessionManagerTest {
             val dev = PairedDevice("jkd_new", 9, "tv", session("t1", 900_000))
             mgr.completePairing(server, dev)
             assertEquals(SessionState.Authenticated(server, ALICE, open = false), mgr.state.value)
-            assertEquals(StoredCredentials(server.value, "jkd_new", 9, "alice"), store.load())
+            assertEquals(StoredCredentials(server.value, "jkd_new", 9, "alice", userId = 3), store.load())
             assertEquals("t1", mgr.accessToken())
 
             mgr.logout()
