@@ -11,9 +11,8 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
-
-const maxTorrentBytes = 8 << 20 // 8 MB
 
 type importReq struct {
 	Magnet     string `json:"magnet"`
@@ -36,11 +35,15 @@ func StreamImport(s *streamer.Streamer) gin.HandlerFunc {
 }
 
 func streamImportHandler(c *gin.Context, s *streamer.Streamer) {
-	var req importReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid body")
+	req, torrentBytes, ok := bindImportRequest(c)
+	if !ok {
 		return
 	}
+	release, ok := acquireLargeTorrent(c, int64(len(torrentBytes)))
+	if !ok {
+		return
+	}
+	defer release()
 
 	favs := s.Favorites()
 	if favs == nil {
@@ -48,7 +51,7 @@ func streamImportHandler(c *gin.Context, s *streamer.Streamer) {
 		return
 	}
 
-	hash, name, magnet, err := resolveImportSource(s, &req)
+	hash, name, magnet, err := resolveImportSource(s, &req, torrentBytes)
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
 		return
@@ -78,7 +81,10 @@ func streamImportHandler(c *gin.Context, s *streamer.Streamer) {
 	c.JSON(http.StatusOK, gin.H{"infoHash": hash, "name": name, "magnet": magnet})
 }
 
-func resolveImportSource(s *streamer.Streamer, req *importReq) (hash, name, magnet string, err error) {
+func resolveImportSource(s *streamer.Streamer, req *importReq, torrentBytes []byte) (hash, name, magnet string, err error) {
+	if torrentBytes != nil {
+		return resolveTorrentBytesImport(s, torrentBytes)
+	}
 	if strings.TrimSpace(req.Magnet) != "" {
 		return resolveMagnetImport(s, req.Magnet)
 	}
@@ -108,8 +114,12 @@ func resolveTorrentB64Import(s *streamer.Streamer, b64 string) (hash, name, magn
 	if derr != nil {
 		return "", "", "", fmt.Errorf("invalid base64")
 	}
-	if len(data) > maxTorrentBytes {
-		return "", "", "", fmt.Errorf(".torrent exceeds 8 MB")
+	return resolveTorrentBytesImport(s, data)
+}
+
+func resolveTorrentBytesImport(s *streamer.Streamer, data []byte) (hash, name, magnet string, err error) {
+	if int64(len(data)) > torrentcap.MaxBytes {
+		return "", "", "", torrentcap.ErrTooLarge
 	}
 	hash, name, err = s.ImportTorrentBytes(data)
 	if err != nil {

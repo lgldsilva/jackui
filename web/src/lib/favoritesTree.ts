@@ -1,7 +1,7 @@
 // Folder tree + favorites import — extracted from FavoritesPage.tsx (pure
 // module: types + pure/I-O functions, no JSX and no component state).
 import type { TFunction } from 'i18next'
-import { FavoriteFolder, streamImport, ImportResult } from '../api/client'
+import { FavoriteFolder, streamImportFile, ImportResult } from '../api/client'
 import { errMessage } from './errMessage'
 
 export type FolderNode = {
@@ -36,22 +36,15 @@ export function flattenTree(nodes: FolderNode[], depth = 0): { folder: FavoriteF
   ])
 }
 
-export async function importTorrentB64(files: File[], viewMode: number | null, ALL_VIEW: number): Promise<{ ok: number; fails: string[]; imported: ImportResult[] }> {
+export async function uploadTorrentFiles(files: File[], viewMode: number | null, ALL_VIEW: number): Promise<{ ok: number; fails: string[]; imported: ImportResult[] }> {
   let ok = 0
   const fails: string[] = []
   const imported: ImportResult[] = []
   for (const file of files) {
     try {
-      const buf = await file.arrayBuffer()
-      // Byte→binary-string in 32KB chunks. The old char-by-char `bin +=` was
-      // O(n²) and stalled (read as "import failed") on real .torrent files.
-      const bytes = new Uint8Array(buf)
-      let bin = ''
-      const CHUNK = 0x8000
-      for (let i = 0; i < bytes.length; i += CHUNK) {
-        bin += String.fromCodePoint(...bytes.subarray(i, i + CHUNK))
-      }
-      const res = await streamImport({ torrentB64: btoa(bin), folderId: viewMode === ALL_VIEW ? null : viewMode })
+      // Multipart, not base64-in-JSON: real .torrent files outgrow the 2 MiB
+      // JSON body cap (a 190k-file pack is ~19 MiB).
+      const res = await streamImportFile(file, viewMode === ALL_VIEW ? null : viewMode)
       ok++
       imported.push(res)
     } catch (e: unknown) {

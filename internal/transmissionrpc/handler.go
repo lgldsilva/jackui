@@ -19,16 +19,17 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
 const errListDownloads = "failed to list downloads: %v"
 
-// Limites anti-DoS: o corpo do RPC e o .torrent baixado de uma URL são pequenos
-// por natureza; capamos generosamente p/ evitar alocação sob controle do cliente.
-const (
-	maxRPCBodyBytes     = 16 << 20 // 16 MiB
-	maxTorrentFileBytes = 16 << 20 // 16 MiB
-)
+// Anti-DoS bound on the RPC body. torrent-add may carry the .torrent as
+// base64 ("metainfo"), so the body must fit the shared .torrent cap
+// (torrentcap.MaxBytes) once encoded, plus the JSON envelope. A body that size
+// is held raw, unmarshalled and base64-decoded (~250 MB peak); the route is
+// authenticated (*arr clients), unlike the guest-reachable add-file.
+var maxRPCBodyBytes = torrentcap.MaxBase64Bytes + torrentcap.MultipartSlack
 
 // Constantes para literais duplicados (evita S1192 no Sonar e erros de digitação).
 const (

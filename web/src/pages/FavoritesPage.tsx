@@ -26,7 +26,7 @@ import { useRevealHidden } from '../lib/reveal'
 import { useFavoritesData } from '../lib/useFavoritesData'
 import { SortKey, SortDir, sortFavorites } from '../lib/favSort'
 import { errMessage } from '../lib/errMessage'
-import { buildTree, importTorrentB64, buildImportMsg } from '../lib/favoritesTree'
+import { buildTree, uploadTorrentFiles, buildImportMsg } from '../lib/favoritesTree'
 import FolderSidebar from '../components/favorites/FolderSidebar'
 import FavoriteCard from '../components/favorites/FavoriteCard'
 import ImportSheet from '../components/favorites/ImportSheet'
@@ -263,7 +263,7 @@ export default function FavoritesPage() {
     }
     setImporting(true)
     setImportMsg(null)
-    const { ok, fails, imported } = await importTorrentB64(torrents, viewMode, ALL_VIEW)
+    const { ok, fails, imported } = await uploadTorrentFiles(torrents, viewMode, ALL_VIEW)
     const { enqueued, enqueueFails } = await enqueueImported(imported)
     setImporting(false)
     let suffix = skipped > 0 ? t('favorites.importSkippedSuffix', { count: skipped }) : ''

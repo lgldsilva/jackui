@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,6 +17,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
 const extTorrent = ".torrent"
@@ -90,7 +91,7 @@ func resolveTorrentToMagnet(ctx context.Context, client *http.Client, torrentURL
 			return nil, &convertErr{http.StatusBadGateway, errFetchFailed}
 		}
 		if !isRedirectStatus(resp.StatusCode) {
-			return parseTorrentResponse(resp)
+			return parseTorrentResponse(ctx, resp)
 		}
 		res, next, cerr := followRedirect(resp)
 		if cerr != nil {
@@ -148,17 +149,24 @@ func magnetResolution(magnetURI string) (*torrentResolution, *convertErr) {
 
 // parseTorrentResponse reads the final response as a .torrent file and builds a
 // magnet from its metainfo. It closes resp.
-func parseTorrentResponse(resp *http.Response) (*torrentResolution, *convertErr) {
+func parseTorrentResponse(ctx context.Context, resp *http.Response) (*torrentResolution, *convertErr) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		log.Printf("[WARN] convert: .torrent fetch to %q returned HTTP %d", responseHost(resp), resp.StatusCode)
 		return nil, &convertErr{http.StatusBadGateway, errFetchFailed}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTorrentBytes))
+	data, err := torrentcap.ReadAll(resp.Body)
+	if errors.Is(err, torrentcap.ErrTooLarge) {
+		log.Printf("[WARN] convert: .torrent from %q is above %d bytes", responseHost(resp), torrentcap.MaxBytes)
+		return nil, &convertErr{http.StatusBadGateway, torrentcap.TooLargeMessage}
+	}
 	if err != nil {
 		return nil, &convertErr{http.StatusInternalServerError, "failed to read torrent bytes"}
 	}
-	mi, err := metainfo.Load(bytes.NewReader(data))
+	mi, err := torrentcap.Parse(ctx, data)
+	if errors.Is(err, torrentcap.ErrBusy) {
+		return nil, &convertErr{http.StatusServiceUnavailable, torrentcap.ErrBusy.Error()}
+	}
 	if err != nil {
 		// The parser error describes the target's bytes; keep it server-side.
 		log.Printf("[WARN] convert: body from %q is not a .torrent: %q", responseHost(resp), err.Error())
