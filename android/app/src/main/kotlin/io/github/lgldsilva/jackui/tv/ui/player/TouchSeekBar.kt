@@ -62,16 +62,21 @@ internal fun TouchSeekBar(
     val seek by rememberUpdatedState(onSeek)
     var dragMs by remember { mutableStateOf<Long?>(null) }
     var targetMs by remember { mutableStateOf<Long?>(null) }
+    var seeks by remember { mutableIntStateOf(0) }
     var widthPx by remember { mutableIntStateOf(0) }
-    LaunchedEffect(targetMs) {
+    // Each seek restarts the settle timer (even to the same spot); reaching the target ends it early.
+    LaunchedEffect(seeks) {
         if (targetMs != null) delay(SETTLE_MS)
         targetMs = null
     }
-    if (targetMs?.let { abs(it - positionMs) < SETTLE_DISTANCE_MS } == true) targetMs = null
+    LaunchedEffect(targetMs, positionMs) {
+        if (targetMs?.let { abs(it - positionMs) < SETTLE_DISTANCE_MS } == true) targetMs = null
+    }
     val shown = dragMs ?: targetMs ?: positionMs
     val fraction = if (durationMs > 0) (shown.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val jump = { ms: Long ->
         targetMs = ms
+        seeks++
         seek(ms)
     }
     val label = stringResource(R.string.player_seek)
