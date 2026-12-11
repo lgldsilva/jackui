@@ -211,7 +211,7 @@ func recheckPrepare(c *gin.Context, store *downloads.Store, s *streamer.Streamer
 		_, err := s.EnsureActive(ctx, d.Magnet)
 		cancel()
 		if err != nil {
-			respondAddError(c, http.StatusBadGateway, err)
+			respondRecheckLoadError(c, id, err)
 			return nil, h, false
 		}
 	}
@@ -239,7 +239,7 @@ func DownloadsRecheck(store *downloads.Store, s *streamer.Streamer) gin.HandlerF
 			recheck = func(_ metainfo.Hash, _ int) error { return s.RecheckAllFiles(recheckCtx, h) }
 		}
 		if err := recheck(h, d.FileIndex); err != nil {
-			httpshared.RespondError(c, http.StatusBadGateway, err)
+			respondRecheckError(c, id, err)
 			return
 		}
 		// Reset the row so the worker reconciles with reality after the hash check.
@@ -251,16 +251,16 @@ func DownloadsRecheck(store *downloads.Store, s *streamer.Streamer) gin.HandlerF
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
 		if err := store.UpdateProgress(wctx, userID, id, 0); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondRecheckInternal(c, id, "reset progress", err)
 			return
 		}
 		if err := store.SetStatus(wctx, userID, id, downloads.StatusQueued); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondRecheckInternal(c, id, "requeue", err)
 			return
 		}
 		updated, err := store.Get(wctx, userID, id)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondRecheckInternal(c, id, "reload row", err)
 			return
 		}
 		c.JSON(http.StatusOK, updated)

@@ -1,0 +1,49 @@
+package middleware
+
+import (
+	"net/url"
+	"strings"
+)
+
+// credentialParams are the query names whose values the access log must never
+// carry (see tokenRe for why each one is sensitive). Compared after decoding
+// and lower-casing the name.
+var credentialParams = map[string]bool{
+	"token": true, "apikey": true, "passkey": true, "url": true, "magnet": true,
+}
+
+// RedactURI masks credential query values in a request URI for the access log.
+// Unlike RedactToken, which scans free text and so stops a value at quotes and
+// brackets, it splits the query on '&' and replaces the WHOLE value of every
+// credential parameter: a request target may carry those characters unescaped
+// (`?url=http://h/dl"KEY`), and the handler still reads them as part of the
+// value. Names match after percent-decoding, case-insensitively, at every
+// occurrence. Everything else still goes through RedactToken, so a credential
+// pair nested inside another value is masked as before.
+func RedactURI(uri string) string {
+	path, query, ok := strings.Cut(uri, "?")
+	if !ok {
+		return RedactToken(uri)
+	}
+	pairs := strings.Split(query, "&")
+	for i, p := range pairs {
+		pairs[i] = redactQueryPair(p)
+	}
+	return RedactToken(path) + "?" + strings.Join(pairs, "&")
+}
+
+func redactQueryPair(pair string) string {
+	name, _, hasValue := strings.Cut(pair, "=")
+	if hasValue && isCredentialParam(name) {
+		return name + "=REDACTED"
+	}
+	return RedactToken(pair)
+}
+
+// isCredentialParam decodes a raw query name the way net/url does before a
+// handler sees it. An undecodable name is not a parameter net/url would hand to
+// a handler; RedactToken still scans it.
+func isCredentialParam(raw string) bool {
+	name, err := url.QueryUnescape(raw)
+	return err == nil && credentialParams[strings.ToLower(name)]
+}
