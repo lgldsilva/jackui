@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
+import { useBrowserArgLimit } from '../test/browserArgLimit'
 import { buildFileTree, type DirNode } from './fileTree'
 import {
   getFileIndicesUnder, dirTriState, toggleDirSelection, toggleFileSelection,
-  allIndicesUnderRoot, parentDir, filesUnderDir,
+  allIndicesUnderRoot, parentDir, filesUnderDir, summarizeDirs, triStateOf,
 } from './treeSelect'
 import { isWholeTorrentSelection } from '../api/downloads'
 import type { StreamFile } from '../api/client'
@@ -183,5 +184,68 @@ describe('filesUnderDir (recursive, prefix-safe)', () => {
   })
   it('the whole Show folder grabs every descendant', () => {
     expect(filesUnderDir(files, 'Show').map(f => f.index).sort((a, b) => a - b)).toEqual([0, 1, 2])
+  })
+})
+
+// Regression #397: a single folder with ~190k files crashed the picker with
+// "Maximum call stack size exceeded" (array spread into push() arguments).
+describe('huge folders (#397)', () => {
+  const N = 200_000
+  const files = Array.from({ length: N }, (_, i) => mk(i, `Pack/f${i}.bin`, 1, false))
+  const root = buildFileTree(files)
+  const pack = dirChild(root, 'Pack')
+
+  useBrowserArgLimit()
+
+  it('collects every index without throwing', () => {
+    expect(getFileIndicesUnder(pack)).toHaveLength(N)
+    expect(allIndicesUnderRoot(root).size).toBe(N)
+  })
+
+  it('dirTriState / toggleDirSelection work at this size', () => {
+    const all = toggleDirSelection(pack, new Set())
+    expect(all.size).toBe(N)
+    expect(dirTriState(pack, all)).toBe('all')
+    const some = toggleFileSelection(5, all)
+    expect(dirTriState(pack, some)).toBe('some')
+    expect(toggleDirSelection(pack, all).size).toBe(0)
+    expect(toggleDirSelection(root, new Set()).size).toBe(N)
+    expect(dirTriState(root, some)).toBe('some')
+  })
+
+  it('summarizeDirs counts the whole tree in one pass', () => {
+    const half = new Set(Array.from({ length: N / 2 }, (_, i) => i))
+    const sum = summarizeDirs(root, half)
+    expect(sum.get(pack)).toEqual({ total: N, selected: N / 2 })
+    expect(sum.get(root)).toEqual({ total: N, selected: N / 2 })
+  })
+
+  it('a deep nested chain still collects everything', () => {
+    const deep = Array.from({ length: N }, (_, i) => mk(i, `A/B/C/D/f${i}.bin`, 1, false))
+    const r = buildFileTree(deep, { collapseSingleChild: false })
+    expect(getFileIndicesUnder(r)).toHaveLength(N)
+  })
+})
+
+describe('triStateOf / summarizeDirs', () => {
+  it('maps counts to a tri-state', () => {
+    expect(triStateOf(0, 0)).toBe('none')
+    expect(triStateOf(3, 0)).toBe('none')
+    expect(triStateOf(3, 2)).toBe('some')
+    expect(triStateOf(3, 3)).toBe('all')
+  })
+
+  it('counts nested folders and keeps display order in getFileIndicesUnder', () => {
+    const root = buildFileTree([
+      mk(0, 'Show/S1/E01.mkv'), mk(1, 'Show/S1/E02.mkv'),
+      mk(2, 'Show/S2/E01.mkv'), mk(3, 'Show/notes.txt', 1, false),
+    ])
+    const show = dirChild(root, 'Show')
+    const s1 = dirChild(show, 'S1')
+    const sum = summarizeDirs(root, new Set([0, 1, 3]))
+    expect(sum.get(s1)).toEqual({ total: 2, selected: 2 })
+    expect(sum.get(dirChild(show, 'S2'))).toEqual({ total: 1, selected: 0 })
+    expect(sum.get(show)).toEqual({ total: 4, selected: 3 })
+    expect(getFileIndicesUnder(s1)).toEqual([0, 1])
   })
 })

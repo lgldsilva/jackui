@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { TorrentInfo } from '../../api/client'
 import { useHoverThumb } from '../FileThumbHover'
 import { FileRow } from './FileRow'
-import { buildFileTree, countFilesUnder, flattenTreeCapped, keyNavAction } from '../../lib/fileTree'
+import { buildFileTree, flattenTreeCapped, keyNavAction } from '../../lib/fileTree'
+import { summarizeDirs } from '../../lib/treeSelect'
 import { useIncrementalReveal } from './useIncrementalReveal'
 import type { FileType } from './playerFormat'
 
@@ -25,6 +26,7 @@ type FileTreeProps = {
 }
 
 const INDENT_PX = 14
+const NO_SELECTION: ReadonlySet<number> = new Set()
 
 // Rendering all FILE rows at once (season pack / discography with thousands)
 // freezes the modal — so we reveal in batches via useIncrementalReveal (more on
@@ -35,7 +37,7 @@ const INDENT_PX = 14
 const NAV_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Enter', ' '])
 
 // FileTree — collapsible folder view of the torrent's files for the player
-// sidebar. Pure layout lives in lib/fileTree (buildFileTree/countFilesUnder);
+// sidebar. Pure layout lives in lib/fileTree (buildFileTree) + lib/treeSelect (counts);
 // this component only renders + handles expand/collapse + keyboard nav.
 //
 // Accessibility: role="tree" with roving tabindex over the visible rows.
@@ -65,6 +67,10 @@ export function FileTree({
     () => buildFileTree(info.files, { filter: fileFilter, typeFilter: fileTypeFilter }),
     [info.infoHash, fileFilter, fileTypeFilter],
   )
+  // Per-folder file counts in ONE pass per tree: the 2s progress poll
+  // re-renders this body, and counting each folder row's subtree on every
+  // render cost O(files × folders) on a huge pack (#397).
+  const dirCounts = useMemo(() => summarizeDirs(root, NO_SELECTION), [root])
   // Total of eligible files (in open folders), uncapped — only to COUNT
   // (doesn't render): building the array is cheap; what's heavy is mounting the <button>s.
   const totalFiles = useMemo(
@@ -128,7 +134,7 @@ export function FileTree({
       {rows.map((row, i) => {
         const indent = { paddingLeft: `${row.depth * INDENT_PX + 4}px` }
         if (row.kind === 'dir') {
-          const count = countFilesUnder(row.node)
+          const count = dirCounts.get(row.node)?.total ?? 0
           return (
             <button
               key={`d:${row.node.path}`}
