@@ -334,7 +334,7 @@ func TestBatchErrorTexts(t *testing.T) {
 	if n := strings.Count(logs.String(), "publication batch failed"); n != 1 {
 		t.Fatalf("logged %d times, want once", n)
 	}
-	if got := batchKey("k", true); got == batchKey("k", false) {
+	if batchKey("k", true) == batchKey("k", false) {
 		t.Fatal("the seed request is not part of the batch key")
 	}
 	seeds := &fakeSeeds{}

@@ -122,6 +122,9 @@ func packViewOf(p publicationintent.PackSummary, progress PublicationProgress) p
 	return v
 }
 
+// errInvalidPack answers a malformed pack request.
+const errInvalidPack = "invalid pack request"
+
 // packPageLimit is the default page size of a pack's file list.
 const packPageLimit = 50
 
@@ -155,12 +158,12 @@ func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view
 		offset, okOffset := queryInt(c, "offset", 0)
 		limit, okLimit := queryInt(c, "limit", packPageLimit)
 		if !okOffset || !okLimit {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid pack request")
+			httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPack)
 			return
 		}
 		list, err := packs.PackPage(c.Request.Context(), c.GetInt64(publicationUserKey), key, filter, offset, limit)
 		if errors.Is(err, publicationintent.ErrInvalid) {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid pack request")
+			httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPack)
 			return
 		}
 		if err != nil {
@@ -202,7 +205,7 @@ func packUpdate(c *gin.Context, needGrant bool, grants grantSource, fn func(cont
 		LogicalID string `json:"logicalId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid pack request")
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPack)
 		return
 	}
 	key := publicationintent.PackKey{InfoHash: strings.ToLower(c.Param("hash")), AccountID: req.AccountID, LogicalID: req.LogicalID}
@@ -222,7 +225,7 @@ func packUpdate(c *gin.Context, needGrant bool, grants grantSource, fn func(cont
 	}
 	n, err := fn(c.Request.Context(), c.GetInt64(publicationUserKey), key)
 	if errors.Is(err, publicationintent.ErrInvalid) {
-		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid pack request")
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPack)
 		return
 	}
 	if err != nil {

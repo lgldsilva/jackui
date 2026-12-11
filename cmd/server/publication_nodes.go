@@ -74,8 +74,8 @@ func publicationNodesOf(s *publicationnodes.Store) handlers.PublicationNodes {
 
 // publicationThrottlesOf keeps a nil store a nil interface (no notice).
 func publicationThrottlesOf(s *publicationnodes.Store) handlers.PublicationThrottles {
-	if s == nil {
-		return nil
+	if s != nil {
+		return s
 	}
-	return s
+	return nil
 }

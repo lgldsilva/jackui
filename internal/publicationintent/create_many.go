@@ -89,7 +89,7 @@ func manyOf(ins []Intent) (manyColumns, map[string]Intent, error) {
 }
 
 func insertIntents(ctx context.Context, tx *sql.Tx, c manyColumns) (map[string]Intent, error) {
-	rows, err := tx.QueryContext(ctx, qInsertIntents, c.ids, c.keys, c.owners, c.sourceNodes, c.sourcePaths, c.assets, c.versions,
+	rows, err := tx.QueryContext(ctx, qInsertIntents, c.ids, c.keys, c.owners, c.sourceNodes, c.sourcePaths, c.assets, c.versions, // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 		c.destinations, c.accounts, c.sizes, c.algorithms, c.digests, c.modes, c.names, c.dirs, c.targets)
 	if err != nil {
 		return nil, err

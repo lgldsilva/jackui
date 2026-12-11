@@ -79,7 +79,7 @@ func registerPublicationBatch(p *gin.RouterGroup, deps PublicationUserDeps) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBatchBody)
 		var req batchRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid publication request")
+			httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPublication)
 			return
 		}
 		user := c.GetInt64(publicationUserKey)

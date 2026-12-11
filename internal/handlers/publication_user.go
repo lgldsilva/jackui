@@ -54,6 +54,9 @@ type PublicationUserDeps struct {
 	UserOf func(*gin.Context) (int64, bool)
 }
 
+// errInvalidPublication answers a malformed publication request.
+const errInvalidPublication = "invalid publication request"
+
 // PublicationProgress is the node's live read counter per intent.
 type PublicationProgress interface {
 	BytesRead(intentID string) (int64, bool)
@@ -106,7 +109,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 			LogicalID  string `json:"logicalId"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid publication request")
+			httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPublication)
 			return
 		}
 		in, err := deps.Publisher.PublishDownload(c.Request.Context(), c.GetInt64(publicationUserKey), req.DownloadID, req.AccountID, req.LogicalID)
@@ -170,7 +173,7 @@ func publishDirect(c *gin.Context, deps PublicationUserDeps, view func(publicati
 		TargetNodeID string `json:"targetNodeId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid publication request")
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPublication)
 		return
 	}
 	in, err := deps.Publisher.PublishDirect(c.Request.Context(), c.GetInt64(publicationUserKey), publicationrequest.DirectRequest{
@@ -264,7 +267,7 @@ func respondPublication(c *gin.Context, err error) {
 func publicationErrorMessage(err error) (int, string, bool) {
 	switch {
 	case errors.Is(err, publicationrequest.ErrInvalid):
-		return http.StatusBadRequest, "invalid publication request", true
+		return http.StatusBadRequest, errInvalidPublication, true
 	case errors.Is(err, publicationrequest.ErrNotFound):
 		return http.StatusNotFound, "download not found", true
 	case errors.Is(err, publicationrequest.ErrNotReady):

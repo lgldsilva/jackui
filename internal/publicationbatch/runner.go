@@ -74,7 +74,7 @@ type job struct {
 
 // Runner starts and tracks jobs.
 type Runner struct {
-	ctx  context.Context
+	ctx  context.Context // NOSONAR: go:S8242 — the Runner's lifetime: every job derives its own ctx from it and ends with it (shutdown)
 	cfg  Config
 	now  func() time.Time
 	mu   sync.Mutex

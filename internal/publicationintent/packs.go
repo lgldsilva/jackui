@@ -130,7 +130,7 @@ func (s *Store) Packs(ctx context.Context, owner int64, limit int) ([]PackSummar
 	if !s.valid() || ctx == nil || owner <= 0 || limit <= 0 || limit > MaxPacks {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qPacks, owner, limit)
+	rows, err := s.db.QueryContext(ctx, qPacks, owner, limit) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Store) PackPage(ctx context.Context, owner int64, k PackKey, f PackFilt
 	if !s.valid() || ctx == nil || owner <= 0 || !k.valid() || !ValidPackFilter(f) || offset < 0 || limit <= 0 || limit > MaxPackPage {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qPackPage, owner, strings.ToLower(k.InfoHash), k.AccountID, k.LogicalID, string(f), offset, limit)
+	rows, err := s.db.QueryContext(ctx, qPackPage, owner, strings.ToLower(k.InfoHash), k.AccountID, k.LogicalID, string(f), offset, limit) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +195,7 @@ func (s *Store) PackMembers(ctx context.Context, owner int64, k PackKey) ([]Inte
 	if !s.valid() || ctx == nil || owner <= 0 || !k.valid() {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qPackMembers, owner, strings.ToLower(k.InfoHash), k.AccountID, k.LogicalID)
+	rows, err := s.db.QueryContext(ctx, qPackMembers, owner, strings.ToLower(k.InfoHash), k.AccountID, k.LogicalID) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +243,7 @@ func (s *Store) ForOwnerStandalone(ctx context.Context, owner int64, limit int) 
 	if !s.valid() || ctx == nil || limit <= 0 || limit > MaxOwnerList {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qIntentsByOwnerStandalone, owner, limit)
+	rows, err := s.db.QueryContext(ctx, qIntentsByOwnerStandalone, owner, limit) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
