@@ -142,15 +142,19 @@ func DeviceToken(flow *auth.DeviceFlow, store deviceTokenStore, tm deviceSigner)
 		if !ok {
 			return
 		}
+		// Sign BEFORE storing the key: signing needs only the approver, and a
+		// key stored for a session that then fails to sign would be an active
+		// row never delivered — and storing it revokes this user's previous
+		// key on the same device, the one the TV still holds.
+		resp, err := signDeviceSession(tm, user)
+		if err != nil {
+			respondPairingConsumed(c, http.StatusInternalServerError, errTokenSigningFailed, "sign device session", err)
+			return
+		}
 		p := poll.Pairing
 		key, id, err := persistPairedDeviceKey(ctx, store, user.ID, auth.DeviceKeyMeta{DeviceID: p.DeviceID, Name: p.Name, Model: p.Model, IP: c.ClientIP()})
 		if err != nil {
 			respondPairingConsumed(c, http.StatusServiceUnavailable, deviceUnavailableMsg, "persist device key", err)
-			return
-		}
-		resp, err := signDeviceSession(tm, user)
-		if err != nil {
-			respondPairingConsumed(c, http.StatusInternalServerError, errTokenSigningFailed, "sign device session", err)
 			return
 		}
 		resp.DeviceKey, resp.DeviceKeyID, resp.DeviceID = key, id, p.DeviceID

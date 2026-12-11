@@ -117,11 +117,12 @@ func PasskeyLoginFinish(store *auth.Store, tm *auth.TokenManager, wa *auth.WAMan
 			return
 		}
 		switch user.Status {
+		case auth.StatusActive, auth.StatusLegacyActive:
 		case auth.StatusPending:
 			httpshared.RespondErrorMessageFields(c, http.StatusForbidden, "account awaiting approval", gin.H{"status": "pending"})
 			return
-		case auth.StatusDisabled:
-			httpshared.RespondErrorMessageFields(c, http.StatusForbidden, "account disabled", gin.H{"status": "disabled"})
+		default: // disabled, or an unknown status: fail closed
+			respondIfInactive(c, user.Status)
 			return
 		}
 		creds, _ := store.Credentials(c.Request.Context(), user.ID)

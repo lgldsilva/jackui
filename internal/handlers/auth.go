@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
@@ -85,17 +86,26 @@ func respondIfLocked(c *gin.Context, lockout *auth.Lockout, username string) boo
 	return true
 }
 
-// login/device-session/OAuth responder; refresh and media tokens use rejectInactiveAccount.
+// respondIfInactive is the login/passkey/device-session/OAuth responder
+// (refresh and media tokens use rejectInactiveAccount). It fails closed: only
+// StatusActive (and the legacy empty status, see auth.StatusLegacyActive)
+// passes; pending gets its own 403, anything else — disabled or an unknown
+// status — the disabled 403.
 func respondIfInactive(c *gin.Context, status auth.Status) bool {
 	switch status {
+	case auth.StatusActive, auth.StatusLegacyActive:
+		return false
 	case auth.StatusPending:
 		httpshared.RespondErrorMessageFields(c, http.StatusForbidden, "account awaiting approval or email confirmation", gin.H{"status": "pending"})
 		return true
-	case auth.StatusDisabled:
-		httpshared.RespondErrorMessageFields(c, http.StatusForbidden, "account disabled", gin.H{"status": "disabled"})
-		return true
+	case auth.StatusDisabled: // same answer as an unknown status, without the warning
+	default:
+		// Fail closed: users.status has no CHECK constraint, so an unknown
+		// value is refused like a disabled account — logged, never echoed.
+		slog.WarnContext(c.Request.Context(), "auth: refusing unknown account status", "status", string(status))
 	}
-	return false
+	httpshared.RespondErrorMessageFields(c, http.StatusForbidden, "account disabled", gin.H{"status": "disabled"})
+	return true
 }
 
 func verifyMFA(c *gin.Context, store *auth.Store, lockout *auth.Lockout, user *auth.User, totp string) bool {
