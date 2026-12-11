@@ -38,13 +38,14 @@ func pollDeviceToken(t *testing.T, h gin.HandlerFunc, deviceCode string) (int, m
 
 // Regression (#380 follow-up): a transient failure loading the approver (the
 // database restarting) used to answer 400 access_denied — a TERMINAL RFC 8628
-// answer that tells the TV the user refused. It is a 503, with no internals.
+// answer that tells the TV the user refused. It is a 503, with no internals,
+// marked pairing_consumed (the code is spent: the TV must start over).
 func TestDeviceToken_UserLoadDBDownIs503(t *testing.T) {
 	flow := auth.NewDeviceFlow()
 	code := approvedDeviceCode(t, flow, 1)
 	status, body, raw := pollDeviceToken(t, DeviceToken(flow, closedAuthStore(t), testTM()), code)
-	if status != http.StatusServiceUnavailable || body["code"] != "service_unavailable" {
-		t.Fatalf("got %d %v, want 503 service_unavailable", status, body)
+	if status != http.StatusServiceUnavailable || body["code"] != codePairingConsumed {
+		t.Fatalf("got %d %v, want 503 %s", status, body, codePairingConsumed)
 	}
 	if body["error"] == auth.DeviceErrDenied || strings.Contains(raw, "closed") || strings.Contains(raw, "sql") {
 		t.Fatalf("transient failure leaked or looked like a denial: %s", raw)

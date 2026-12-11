@@ -13,13 +13,14 @@ import (
 
 // loadApprover loads the user who approved the pairing. A deleted or inactive
 // approver is the terminal RFC 8628 access_denied; a failure to load it (the
-// database restarting) is a transient 503 — never a denial, never echoed.
+// database restarting) is a transient 503 code=pairing_consumed (DeviceToken
+// already consumed the code) — never a denial, never echoed.
 func loadApprover(ctx context.Context, c *gin.Context, store deviceTokenStore, userID int) (*auth.User, bool) {
 	user, err := store.GetUserByID(ctx, userID)
 	switch {
 	case errors.Is(err, auth.ErrUserNotFound):
 	case err != nil:
-		respondDeviceUnavailable(c, "load device approver", err)
+		respondPairingConsumed(c, http.StatusServiceUnavailable, deviceUnavailableMsg, "load device approver", err)
 		return nil, false
 	case user.Status == auth.StatusActive:
 		return user, true

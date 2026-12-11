@@ -156,15 +156,38 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DeviceTokenError' }
-        '500': { $ref: '#/components/responses/AuthError' }
-        '503':
+        '500':
           description: >
-            Transient server-side failure (e.g. the database is restarting) after
-            the approval was consumed. `code: service_unavailable`; the pairing
-            is single-use, so start a new one (POST /api/auth/device/start).
+            Signing the session failed AFTER the single-use pairing was consumed:
+            `code: pairing_consumed`. Polling the same deviceCode again can only
+            answer expired_token — start a new pairing (POST /api/auth/device/start).
+            The message is kept for clients from before the code; a 500 WITHOUT
+            `code: pairing_consumed` (e.g. a panic's bare 500) came from in front of
+            the handler, so the deviceCode may still be live: treat it as transient.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ApiError' }
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DevicePairingConsumedError'
+                  - type: object
+                    properties:
+                      error: { type: string, enum: ['token signing failed'] }
+        '503':
+          description: >
+            Transient server-side failure (e.g. the database is restarting) while
+            loading the approver or storing the device key, AFTER the single-use
+            pairing was consumed: `code: pairing_consumed` — start a new pairing
+            (POST /api/auth/device/start). A 503 WITHOUT that code (an edge's
+            read-only guard `{"error":"primary unavailable (read-only)"}`, a proxy)
+            was answered before the handler touched the deviceCode: keep polling it.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DevicePairingConsumedError'
+                  - type: object
+                    properties:
+                      error: { type: string, enum: ['device session temporarily unavailable'] }
 
   /api/auth/device/session:
     post:
@@ -814,6 +837,15 @@ components:
               type: string
               description: authorization_pending | slow_down | expired_token | access_denied | deviceCode required
             interval: { type: integer, description: Only on slow_down — the new polling interval in seconds }
+    DevicePairingConsumedError:
+      description: >
+        A POST /api/auth/device/token failure after the single-use pairing was
+        consumed. Clients branch on `code`, never on `error`.
+      allOf:
+        - $ref: '#/components/schemas/ApiError'
+        - type: object
+          properties:
+            code: { type: string, enum: [pairing_consumed] }
     DevicePinError:
       allOf:
         - $ref: '#/components/schemas/ApiError'

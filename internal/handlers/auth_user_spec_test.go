@@ -120,7 +120,7 @@ func TestOpenAPIUserEnumsMatchAuth(t *testing.T) {
 }
 
 // Every DeviceToken answer a TV acts on (200 with the full User, the RFC 8628
-// 400s, the transient 503) validates against the spec.
+// 400s, the post-consume 503/500 code=pairing_consumed) validates against the spec.
 func TestDeviceTokenResponsesMatchSpec(t *testing.T) {
 	router, err := legacy.NewRouter(loadSpec(t))
 	if err != nil {
@@ -133,11 +133,14 @@ func TestDeviceTokenResponsesMatchSpec(t *testing.T) {
 	cases := []struct {
 		name  string
 		store *fakeDeviceStore
+		tm    deviceSigner
 		want  int
 	}{
-		{"approved", &fakeDeviceStore{user: full}, http.StatusOK},
-		{"denied", &fakeDeviceStore{user: func(int) (*auth.User, error) { return nil, auth.ErrUserNotFound }}, http.StatusBadRequest},
-		{"db down", &fakeDeviceStore{user: func(int) (*auth.User, error) { return nil, errPGDown }}, http.StatusServiceUnavailable},
+		{"approved", &fakeDeviceStore{user: full}, testTM(), http.StatusOK},
+		{"denied", &fakeDeviceStore{user: func(int) (*auth.User, error) { return nil, auth.ErrUserNotFound }}, testTM(), http.StatusBadRequest},
+		{"db down", &fakeDeviceStore{user: func(int) (*auth.User, error) { return nil, errPGDown }}, testTM(), http.StatusServiceUnavailable},
+		{"key persist down", &fakeDeviceStore{create: func(int, auth.DeviceKeyMeta) (string, int64, error) { return "", 0, errPGDown }}, testTM(), http.StatusServiceUnavailable},
+		{"signing fails", &fakeDeviceStore{user: full}, brokenSigner{}, http.StatusInternalServerError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,7 +148,7 @@ func TestDeviceTokenResponsesMatchSpec(t *testing.T) {
 			code := approvedDeviceCode(t, flow, 3)
 			gin.SetMode(gin.TestMode)
 			r := gin.New()
-			r.POST("/api/auth/device/token", DeviceToken(flow, tc.store, testTM()))
+			r.POST("/api/auth/device/token", DeviceToken(flow, tc.store, tc.tm))
 			body := `{"deviceCode":"` + code + `"}`
 			req := httptest.NewRequest(http.MethodPost, "/api/auth/device/token", strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")

@@ -107,12 +107,17 @@ class JackuiApi(
     /**
      * The token handler's own failures after `flow.Poll` consumed the code
      * (auth_device.go): 503 loading the approver / storing the key, 500 signing
-     * the session. Matched on their exact messages — an edge's read-only guard,
-     * a proxy or a panic answer 503/500 before the code was touched.
+     * the session. A 5xx `code: pairing_consumed` says so and wins; without it (a
+     * server from before that code) only their exact status + message count —
+     * an edge's read-only guard, a proxy or a panic answer 503/500 before the
+     * code was touched and stay transient.
      */
-    private fun spentCode(res: JsonResponse): Boolean =
-        (res.status == 503 && res.string("error") == MSG_DEVICE_UNAVAILABLE) ||
-            (res.status == 500 && res.string("error") == MSG_TOKEN_SIGNING_FAILED)
+    private fun spentCode(res: JsonResponse): Boolean {
+        if (res.status >= 500 && res.string("code") == CODE_PAIRING_CONSUMED) return true
+        val error = res.string("error")
+        return (res.status == 503 && error == MSG_DEVICE_UNAVAILABLE) ||
+            (res.status == 500 && error == MSG_TOKEN_SIGNING_FAILED)
+    }
 
     override suspend fun openSession(
         server: ServerUrl,
@@ -198,7 +203,13 @@ class JackuiApi(
         /** The server's definitive "drop this key" answer (`internal/handlers/auth_device_keyauth.go`). */
         const val CODE_INVALID_DEVICE_KEY = "invalid_device_key"
 
-        /** `deviceUnavailableMsg` (auth_device_keyauth.go) and `errTokenSigningFailed` (auth.go). */
+        /** `/device/token` failed after consuming the single-use code (`codePairingConsumed`, auth_device_keyauth.go). */
+        const val CODE_PAIRING_CONSUMED = "pairing_consumed"
+
+        /**
+         * Legacy fallback for servers from before [CODE_PAIRING_CONSUMED]: `deviceUnavailableMsg`
+         * (auth_device_keyauth.go) and `errTokenSigningFailed` (auth.go).
+         */
         const val MSG_DEVICE_UNAVAILABLE = "device session temporarily unavailable"
         const val MSG_TOKEN_SIGNING_FAILED = "token signing failed"
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()

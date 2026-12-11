@@ -224,10 +224,33 @@ class JackuiApiTest {
         }
 
     @Test
-    fun `poll maps only the token handler's own 503 and 500 to a spent code`() =
+    fun `poll maps a 5xx code pairing_consumed to a spent code whatever the message`() =
         runTest {
             // The server already consumed the single-use pairing when it fails to load the approver /
-            // persist the key (503, auth_device_keyauth.go) or to sign the session (500, auth.go).
+            // persist the key (503) or to sign the session (500): it says so in `code` (auth_device_keyauth.go).
+            respond(503, """{"error":"device session temporarily unavailable","code":"pairing_consumed"}""")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            respond(500, """{"error":"token signing failed","code":"pairing_consumed"}""")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            // The code wins over the prose: a reworded (or localized) message is still a spent code.
+            respond(503, """{"error":"sessão indisponível","code":"pairing_consumed"}""")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            respond(500, """{"code":"pairing_consumed"}""")
+            assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
+            // Only on a server failure (the spec's 503/500): a 4xx carrying it is not one.
+            respond(429, """{"error":"x","code":"pairing_consumed"}""")
+            assertEquals(429, assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.status)
+            // Only that exact code: another one with a non-legacy message stays transient.
+            respond(503, """{"error":"sessão indisponível","code":"pairing_consumed_x"}""")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+            respond(503, """{"error":"primary unavailable (read-only)","code":"service_unavailable"}""")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+        }
+
+    @Test
+    fun `poll falls back to the legacy messages from servers before pairing_consumed`() =
+        runTest {
+            // Servers from before the code: the token handler's own 503 (with the status-derived code) and 500.
             respond(503, """{"error":"device session temporarily unavailable","code":"service_unavailable"}""")
             assertEquals(PairingPoll.Spent, api.pollPairing(server, "dc"))
             respond(500, """{"error":"token signing failed"}""")
@@ -239,6 +262,11 @@ class JackuiApiTest {
             respond(503, "")
             assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
             respond(500, """{"error":"internal error"}""")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+            // A legacy message on the other status is not one of the two answers.
+            respond(500, """{"error":"device session temporarily unavailable"}""")
+            assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
+            respond(503, """{"error":"token signing failed"}""")
             assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
             respond(504, "")
             assertTrue(assertFailsWith<ApiException.Http> { api.pollPairing(server, "dc") }.transient)
