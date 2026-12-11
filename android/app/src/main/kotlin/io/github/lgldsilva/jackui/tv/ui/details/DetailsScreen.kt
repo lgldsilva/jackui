@@ -34,6 +34,7 @@ import io.github.lgldsilva.jackui.tv.core.catalog.FileRow
 import io.github.lgldsilva.jackui.tv.core.catalog.Formats
 import io.github.lgldsilva.jackui.tv.core.catalog.PlayRequest
 import io.github.lgldsilva.jackui.tv.core.player.PlaybackResult
+import io.github.lgldsilva.jackui.tv.ui.adaptive.LocalFormFactor
 import io.github.lgldsilva.jackui.tv.ui.adaptive.dimens
 import io.github.lgldsilva.jackui.tv.ui.catalog.DetailsViewModel
 import io.github.lgldsilva.jackui.tv.ui.common.Actions
@@ -191,6 +192,7 @@ private fun FileItem(
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
+    val touch = LocalFormFactor.current.touch
     val f = row.file
     val meta =
         listOfNotNull(
@@ -201,7 +203,8 @@ private fun FileItem(
     ListItem(
         selected = isDefault,
         onClick = onClick,
-        headlineContent = { Text(row.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        // Touch: a long name gets a second line (a phone is narrow); TV keeps its one-line rows.
+        headlineContent = { Text(row.name, maxLines = if (touch) 2 else 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(meta) },
         leadingContent = { Text(if (f.isVideo) "▶" else "•") },
         modifier = Modifier.padding(start = indent * row.depth).tapToClick(source, onClick = onClick),

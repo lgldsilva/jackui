@@ -2,14 +2,19 @@ package io.github.lgldsilva.jackui.tv.ui.adaptive
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lgldsilva.jackui.tv.R
@@ -72,6 +77,29 @@ class PhoneShellUiTest {
         compose.waitForIdle()
         assertEquals(Destination.HOME, dest)
         assertEquals(0, exits)
+    }
+
+    @Test
+    fun rotatingThePhoneKeepsTheTabState() {
+        var width by mutableStateOf(411.dp)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width, 800.dp))) {
+                JackuiTheme {
+                    ShellFrame(Destination.HOME, exitHint = false, onSelect = {}) {
+                        var taps by remember { mutableIntStateOf(0) }
+                        TextButton("Tapped $taps", { taps++ })
+                    }
+                }
+            }
+        }
+        compose.tap("Tapped 0")
+        compose.onNodeWithText("Tapped 1").assertExists()
+        width = 891.dp // on its side: the rail replaces the bottom bar
+        compose.waitForIdle()
+        compose.onNodeWithText("Tapped 1").assertExists()
+        width = 411.dp
+        compose.waitForIdle()
+        compose.onNodeWithText("Tapped 1").assertExists()
     }
 
     @Test

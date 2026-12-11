@@ -68,6 +68,11 @@ class PhonePlayerUiTest {
             poke = { pokes++ },
         )
 
+    private fun track(
+        index: Int,
+        lang: String,
+    ) = MediaTrack(index, "aac", lang, null, false, false, 2, false)
+
     private fun model(durationMs: Long = 600_000) =
         HudModel("Movie", session, playing = true, buffering = false, positionMs = 60_000, durationMs = durationMs, scrubTargetMs = null)
 
@@ -104,6 +109,8 @@ class PhonePlayerUiTest {
         assertEquals(300_000.0, seeksTo.last().toDouble(), 2_000.0)
         assertTrue("the drag keeps the controls up", pokes > 0)
 
+        // the thumb waits on the target instead of snapping back to the (stale) position
+        compose.onNodeWithText("5:00").assertExists()
         // accessibility services set the position directly
         bar.performSemanticsAction(SemanticsActions.SetProgress) { it(0.25f) }
         assertEquals(150_000L, seeksTo.last())
@@ -152,37 +159,31 @@ class PhonePlayerUiTest {
     }
 
     @Test
-    fun aTrackIsPickedByTouchAndThePanelFitsTheScreen() {
-        val picked = mutableListOf<Int>()
-        val audio =
-            listOf(0, 1).map {
-                AudioOption(
-                    MediaTrack(
-                        it + 1,
-                        "aac",
-                        if (it ==
-                            0
-                        ) {
-                            "eng"
-                        } else {
-                            "por"
-                        },
-                        null,
-                        false,
-                        false,
-                        2,
-                        false,
-                    ),
-                    it,
-                )
-            }
+    fun aTapOnAControlStaysOnItAndKeepsTheControlsUp() {
+        val view = PlayerViewState()
         compose.setContent {
             JackuiTheme {
-                AudioPanel(TracksState(audio = audio, selectedAudio = audio[0]), onSelect = {
-                    picked +=
-                        it.track.index
-                })
+                Box(Modifier.fillMaxSize().playerTouchGestures(view) { seeks += it }) {
+                    TouchPlayerHud(model(), HudActions({ calls += "toggle" }, { seeks += it }, {}, {}, poke = { pokes++ }))
+                }
             }
+        }
+        compose.tap(str(R.string.player_fwd_10))
+        compose.tap(str(R.string.player_pause))
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertTrue("a button tap never reaches the video (which would hide the controls)", view.hudVisible)
+        assertEquals(listOf(SHORT_SEEK), seeks)
+        assertEquals(listOf("toggle"), calls)
+        assertEquals("each control bumps the auto-hide timer", 2, pokes)
+    }
+
+    @Test
+    fun aTrackIsPickedByTouchAndThePanelFitsTheScreen() {
+        val picked = mutableListOf<Int>()
+        val audio = listOf("eng", "por").mapIndexed { i, lang -> AudioOption(track(i + 1, lang), i) }
+        compose.setContent {
+            JackuiTheme { AudioPanel(TracksState(audio = audio, selectedAudio = audio[0]), onSelect = { picked += it.track.index }) }
         }
         compose.clickable("ENG · AAC 2.0").assertIsNotFocused()
         compose.tap("POR · AAC 2.0")

@@ -218,6 +218,17 @@ class PairingControllerTest {
             advanceTimeBy(5_001)
             assertEquals(2, api2.starts)
             assertTrue(assertIs<PairingState.AwaitingApproval>(c2.state.value).renewedAfterSpent)
+
+            // Background and back on the renewed code: the notice stays and the renewal budget is not reset.
+            c2.pause()
+            c2.ensureStarted(server, dev) {}
+            runCurrent()
+            assertEquals(2, api2.starts, "same renewed code resumed")
+            assertTrue(assertIs<PairingState.AwaitingApproval>(c2.state.value).renewedAfterSpent)
+            repeat(PairingController.MAX_SPENT_RENEWALS) { api2.script += PairingPoll.Spent }
+            advanceTimeBy(120_000)
+            assertEquals(PairingState.Spent, c2.state.value)
+            assertEquals(PairingController.MAX_SPENT_RENEWALS + 1, api2.starts)
         }
 
     @Test

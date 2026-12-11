@@ -72,6 +72,9 @@ class PairingController(
     private var offer: PairingOffer? = null
     private var deadline = 0L
 
+    /** Fresh codes fetched after [PairingPoll.Spent] in this attempt (kept across [pause], like [offer]). */
+    private var renewals = 0
+
     /** Starts (or restarts) pairing against [server]; cancels any previous attempt. */
     fun start(
         server: ServerUrl,
@@ -88,6 +91,7 @@ class PairingController(
         job?.cancel()
         activeServer = server
         offer = null
+        renewals = 0
         _state.value = PairingState.Starting
         job = scope.launch { run(server, device, onApproved) }
     }
@@ -120,6 +124,7 @@ class PairingController(
         pause()
         activeServer = null
         offer = null
+        renewals = 0
         _state.value = PairingState.Idle
     }
 
@@ -175,7 +180,6 @@ class PairingController(
         onApproved: suspend (PairedDevice) -> Unit,
     ) {
         var current = first
-        var renewals = 0
         while (true) {
             val final = pollOffer(server, current, renewed = renewals > 0)
             this.offer = null

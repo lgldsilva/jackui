@@ -83,7 +83,7 @@ responses in the server's tests:
 |------|------|
 | Probe | `GET /status` (must carry `status`), `GET /api/auth/config` → `{enabled}` |
 | Pairing start | `POST /api/auth/device/start` `{deviceId,name,model}` → `{deviceCode,userCode,verificationPath,expiresIn,interval}` |
-| Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}`; 503 `service_unavailable` / 500 = the server **consumed the single-use code** but failed to finish (see below) |
+| Pairing poll | `POST /api/auth/device/token` `{deviceCode}` → 400 `{error: authorization_pending \| slow_down(+interval) \| expired_token \| access_denied}` or 200 `{deviceKey,deviceKeyId,deviceId,access,expiresAt,mediaToken,mediaExpiresAt,user}`; 503 `device session temporarily unavailable` / 500 `token signing failed` = the server **consumed the single-use code** but failed to finish (see below) |
 | Session | `POST /api/auth/device/session` with `Authorization: Device <deviceKey>` (+ `{pin}`) → 200 bundle, 401 `{pinRequired}`, 401 `{code: "invalid_device_key"}`, 429 locked, 403 inactive, 503 transient |
 | Profiles | `GET /api/auth/device/profiles` with `Authorization: Device <deviceKey>` → `{deviceId, profiles: [{deviceKeyId, userId, username, hasPin}]}`, 401 `{code: "invalid_device_key"}`, 503 transient |
 
@@ -99,11 +99,13 @@ What the TV does with the device key on each session answer (`JackuiApi.openSess
 
 **A spent pairing code** (#386): `/device/token` consumes the code before it loads the approver,
 stores the key and signs the session, so a 503 (database failing) or 500 (signing) there means the
-code is gone — polling it again could only say `expired_token`. The TV therefore never retries it:
+code is gone — polling it again could only say `expired_token`. Only those two exact answers count
+(an edge's read-only guard, a proxy or a panic also answer 503/500, before the code was touched,
+and stay transient). The TV never retries a spent code:
 it fetches a fresh code at once and shows it with "approve this new code" (the approval has to be
 repeated). After two such replacements in a row it stops and leaves "Get a new code" to the viewer
-(a new code only pays off once the server recovers). A proxy's 502/504 may not have reached the
-server and stays a transient error (polling the same code with backoff).
+(a new code only pays off once the server recovers); going to the background and back keeps that
+count and the notice.
 
 If the store cannot be written when a key is revoked, the key stays (and the Pairing screen
 offers to retry it); the next attempt gets the same answer and tries to forget it again.
@@ -251,10 +253,14 @@ focused on arrival (a keyboard's first arrow key still enters the screen); sessi
 content stays clear of the system bars, cutouts and the keyboard (target SDK 36 phones draw edge
 to edge). The manifest no longer locks the orientation.
 
+Rotating a phone switches bottom bar ⇄ rail without losing the tab's state (it is moved, not
+rebuilt); the search field is laid out by touch vs TV, never by width, so it keeps the keyboard.
+
 **Touch player**: a tap on the video shows/hides the controls (or closes an open track panel), a
 double tap on the left/right half seeks −/+10 s. The controls: Back + title on top, −10 s /
 Play-Pause / +10 s in the middle, and at the bottom the source line, a **seek bar** (tap to jump,
-drag to preview and seek on release; accessibility services can set it too) and Audio / Subtitles
+drag to preview and seek on release, the thumb waiting on the target until the player gets there;
+accessibility services can set it too; every control keeps the controls up) and Audio / Subtitles
 (the panels take the full width on a narrow screen). On a phone (smallest width < 600 dp) the
 player turns the screen to landscape (sensor) and hides the system bars; leaving it gives both
 back. The D-pad HUD, hold-to-scrub and remote keys are what a TV still gets.

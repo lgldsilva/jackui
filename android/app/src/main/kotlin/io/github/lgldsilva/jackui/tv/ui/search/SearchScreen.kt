@@ -60,8 +60,8 @@ import io.github.lgldsilva.jackui.tv.ui.common.tapToClick
 /**
  * Search: text field (on-screen keyboard; typing searches after a pause, the
  * keyboard's search key at once), voice button, category chips and a D-pad
- * list of results. [seed] (from a Trending poster) is searched once. On a
- * phone the field takes the whole width and everything works by touch.
+ * list of results. [seed] (from a Trending poster) is searched once. On
+ * touch screens the field takes the whole width and everything works by touch.
  */
 @Composable
 fun SearchScreen(
@@ -118,8 +118,9 @@ internal fun SearchContent(
             TextButton(stringResource(R.string.search_go), actions.onSubmit)
             if (voice?.available == true) TextButton(stringResource(R.string.search_voice), { voiceFailed = !voice.start() })
         }
-        if (LocalFormFactor.current.bottomNavigation) {
-            // A phone: the field gets the whole width, the buttons go under it.
+        if (LocalFormFactor.current.touch) {
+            // Touch: the field gets the whole width (a phone's is narrow), the buttons go under it. Keyed on
+            // touch, which rotating never changes, so the field keeps its focus and keyboard across a rotation.
             field(Modifier)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() }
         } else {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,10 +107,12 @@ internal fun ShellFrame(
     content: @Composable () -> Unit,
 ) {
     val background = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).touchSafeArea()
+    // Rotating a phone flips bottom bar ⇄ rail: the tab moves with its state (scroll, fields) instead of starting over.
+    val tab = remember { movableContentOf { d: Destination, hint: Boolean, c: @Composable () -> Unit -> TabContent(d, hint, c) } }
     if (LocalFormFactor.current.bottomNavigation) {
         Column(background) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = dimens.screenHorizontal, vertical = dimens.screenVertical)) {
-                TabContent(dest, exitHint, content)
+                tab(dest, exitHint, content)
             }
             BottomBar(dest, onSelect)
         }
@@ -117,7 +120,7 @@ internal fun ShellFrame(
         Row(background) {
             NavRail(onSelect)
             Box(Modifier.fillMaxSize().padding(if (LocalFormFactor.current.touch) dimens.screenVertical else 32.dp)) {
-                TabContent(dest, exitHint, content)
+                tab(dest, exitHint, content)
             }
         }
     }
