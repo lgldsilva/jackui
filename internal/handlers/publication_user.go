@@ -77,7 +77,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		c.JSON(http.StatusOK, list)
 	})
 	p.GET("/intents", func(c *gin.Context) {
-		list, err := deps.Intents.ForOwner(c.Request.Context(), c.GetInt64(publicationUserKey), 100)
+		list, err := deps.Intents.ForOwner(c.Request.Context(), c.GetInt64(publicationUserKey), publicationintent.MaxOwnerList)
 		if err != nil {
 			publicationInternal(c, err)
 			return

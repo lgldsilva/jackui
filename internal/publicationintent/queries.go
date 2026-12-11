@@ -6,8 +6,12 @@ const (
 	qIntentByID          = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1`
 	qIntentByIDForShare  = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1 FOR SHARE`
 	qIntentByIDForUpdate = `SELECT ` + intentColumns + ` FROM publication_intents WHERE id=$1 FOR UPDATE`
-	qIntentsByOwner      = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents
-	 WHERE owner_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`
+	// qIntentsByOwner picks the page unfinished-first, then orders it newest
+	// first (see ForOwner).
+	qIntentsByOwner = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents
+	 WHERE id IN (SELECT p.id FROM publication_intents p WHERE p.owner_id = $1
+	  ORDER BY (p.state IN ('staged','publishing','remote_created')) DESC, p.created_at DESC, p.id DESC LIMIT $2)
+	 ORDER BY created_at DESC, id DESC`
 	qIntentByIDArchived = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents WHERE id = $1`
 	// archivedAtOfIntent reads the archive mark of the publication_intents row
 	// being selected (a qualified scalar subquery: no join, no ambiguous id).

@@ -4,7 +4,10 @@
 import { destinationKey, parseDestinationKey, type DestinationRef } from './publication'
 
 // Above this the modal refuses to submit: each file is a separate publication.
-export const MAX_DIRECT_FILES = 50
+// Sized for a whole season/series pack; the server lists up to as many
+// publications per owner (publicationintent.MaxOwnerList), so a full request
+// stays visible on the Downloads page.
+export const MAX_DIRECT_FILES = 500
 
 export type DirectRequest = {
   readonly magnet: string
@@ -119,18 +122,37 @@ const nodeConflictKeys: readonly (readonly [string, string])[] = [
 
 // mapLimit runs fn over items with at most `limit` calls in flight and keeps
 // the results in input order. fn must not throw (wrap failures in its result).
-export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+// onSettled, when given, is told how many calls have finished after each one.
+export async function mapLimit<T, R>(
+  items: readonly T[], limit: number, fn: (item: T) => Promise<R>, onSettled?: (done: number) => void,
+): Promise<R[]> {
   const out: R[] = new Array(items.length)
   let next = 0
+  let done = 0
   const worker = async () => {
     while (next < items.length) {
       const i = next++
       out[i] = await fn(items[i])
+      done++
+      onSettled?.(done)
     }
   }
   const n = Math.max(1, Math.min(limit, items.length))
   await Promise.all(Array.from({ length: n }, worker))
   return out
+}
+
+// DriveProgress counts the settled publication requests of one Drive submit.
+export type DriveProgress = { readonly done: number; readonly total: number }
+
+// driveProgressLabel is the confirm button's text while a Drive submit runs;
+// null (the caller keeps its own label) before the first request or for a
+// single file, where a counter adds nothing.
+export function driveProgressLabel(
+  t: (key: string, opts: Record<string, number>) => string, p: DriveProgress | null,
+): string | null {
+  if (!p || p.total <= 1) return null
+  return t('publication.direct.submitting', { done: p.done, total: p.total })
 }
 
 // The destination <select> mixes local paths and Drive destinations; a Drive

@@ -2115,6 +2115,7 @@
     "cancelFailed": "Could not cancel: {{reason}}",
     "progressAria": "Upload progress of {{name}}",
     "direct": {
+      "submitting": "Sending to Google Drive… {{done}}/{{total}}",
       "validation": {
         "noFiles": "The file list is still unknown. Wait for the metadata to load before sending to Google Drive.",
         "empty": "Select at least one file to send to Google Drive.",

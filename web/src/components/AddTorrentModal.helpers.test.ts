@@ -166,8 +166,17 @@ describe('planDriveItems', () => {
     )
   })
 
+  it('accepts two season packs that together reach the cap', () => {
+    const files = Array.from({ length: MAX_DIRECT_FILES / 2 }, (_, i) => f(i))
+    const items = [
+      item({ id: '1', name: 'S01', files, selectedFiles: new Set(files.map(x => x.index)) }),
+      item({ id: '2', name: 'S02', files, selectedFiles: new Set(files.map(x => x.index)) }),
+    ]
+    expect(planDriveItems(items)).toEqual({ ok: true, total: MAX_DIRECT_FILES })
+  })
+
   it('refuses a request above the cap even when each torrent is under it', () => {
-    const files = Array.from({ length: 30 }, (_, i) => f(i))
+    const files = Array.from({ length: MAX_DIRECT_FILES / 2 + 1 }, (_, i) => f(i))
     const items = [
       item({ id: '1', name: 'A', files, selectedFiles: new Set(files.map(x => x.index)) }),
       item({ id: '2', name: 'B', files, selectedFiles: new Set(files.map(x => x.index)) }),
@@ -257,6 +266,27 @@ describe('submitItemsToDrive', () => {
     expect(submit).toHaveBeenNthCalledWith(2, expect.objectContaining({
       result: expect.objectContaining({ magnetUri: `magnet:?xt=urn:btih:${HASH}` }),
     }))
+  })
+
+  it('reports progress across every torrent of the batch', async () => {
+    const submit = vi.fn(async (input: { onProgress?: (done: number, total: number) => void; selected: ReadonlySet<number> }) => {
+      const n = input.selected.size
+      for (let i = 1; i <= n; i++) input.onProgress?.(i, n)
+      return { created: n, failed: 0 }
+    })
+    const items = [
+      item({ id: '1', name: 'S01', files: [f(0), f(1), f(2)], selectedFiles: new Set([0, 1]) }),
+      item({ id: '2', name: 'S02', files: [f(0), f(1)], selectedFiles: new Set([0, 1]) }),
+    ]
+    const seen: [number, number][] = []
+    await submitItemsToDrive(submit, items, dest, { onProgress: (done, total) => seen.push([done, total]) })
+    expect(seen).toEqual([[1, 4], [2, 4], [3, 4], [4, 4]])
+  })
+
+  it('passes no progress callback when none was asked', async () => {
+    const submit = vi.fn().mockResolvedValue({ created: 1, failed: 0 })
+    await submitItemsToDrive(submit, [item({ id: '1', name: 'A', files: [f(0)], selectedFiles: new Set([0]) })], dest)
+    expect(submit.mock.calls[0][0]).not.toHaveProperty('onProgress')
   })
 
   it('keeps the first failing torrent when several fail', async () => {

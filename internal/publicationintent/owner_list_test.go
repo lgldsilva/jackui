@@ -59,3 +59,36 @@ func intentsAsCandidates(in []Intent) []Candidate {
 	}
 	return out
 }
+
+// A backlog of finished publications newer than the limit must not push an
+// older one still in flight off the page; the page stays newest first.
+func TestForOwnerKeepsUnfinishedIntentsPastTheLimit(t *testing.T) {
+	store, err := NewPostgresStore(dbtest.NewIsolatedDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, id := range []string{"backlog-a", "backlog-b", "backlog-c", "backlog-d"} {
+		in := stagedFixture()
+		in.ID, in.IdempotencyKey, in.AssetID, in.OwnerID = id, "key-"+id, "asset-"+id, 7
+		if _, err := store.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"backlog-b", "backlog-c", "backlog-d"} {
+		if _, err := store.Cancel(ctx, 7, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.ForOwner(ctx, 7, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "backlog-d" || got[1].ID != "backlog-a" || got[1].State != Staged {
+		t.Fatalf("limit 2: %v, want backlog-d then the staged backlog-a", ids(intentsAsCandidates(got)))
+	}
+	all, err := store.ForOwner(ctx, 7, MaxOwnerList)
+	if err != nil || len(all) != 4 || all[0].ID != "backlog-d" || all[3].ID != "backlog-a" {
+		t.Fatalf("full page: %v err=%v, want d, c, b, a", ids(intentsAsCandidates(all)), err)
+	}
+}
