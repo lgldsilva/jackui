@@ -123,9 +123,11 @@ Off by default. It runs only on the **primary** node and needs auth.
 - Two single-file torrents with the same file name in the same Drive
   sub-folder get the same display name, as flat publications already do.
 - `_done/<date>` uses the process's local time (the container's `TZ`).
-- A deployment with a hand-maintained compose file must add the
-  `JACKUI_WATCH_*` variables there. The repository's compose is not used in
-  that case.
+- The repository's `docker-compose.yml` lists the container environment
+  explicitly and does not forward `JACKUI_WATCH_*` (nor mount the watch
+  root): add them, and a bind mount for the root, to the compose file you
+  deploy with (hand-maintained or not).
+- A file the server cannot read (permissions) fails with `unreadable`.
 
 ## Extension point (Phase 3)
 

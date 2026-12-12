@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"syscall"
@@ -44,11 +45,23 @@ func readItem(ctx context.Context, root *os.Root, rel string, allowed func(conte
 	if isMagnet {
 		bad = ReasonInvalidMagnet
 	}
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, syscall.ELOOP) {
-		return Item{}, fail(bad) // a symlink: never read through it
-	}
+	// os.Root resolves a symlink that stays inside the root even with
+	// O_NOFOLLOW: Lstat first, then prove the opened file is that entry.
+	li, err := root.Lstat(rel)
 	if err != nil {
+		return Item{}, err
+	}
+	if !li.Mode().IsRegular() {
+		return Item{}, fail(bad) // a symlink or a special file: never read
+	}
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	switch {
+	case errors.Is(err, syscall.ELOOP):
+		return Item{}, fail(bad)
+	case errors.Is(err, fs.ErrPermission):
+		// Permanent until someone fixes the file: fail it, never retry forever.
+		return Item{}, fail(ReasonUnreadable)
+	case err != nil:
 		return Item{}, err
 	}
 	defer f.Close()
@@ -56,7 +69,7 @@ func readItem(ctx context.Context, root *os.Root, rel string, allowed func(conte
 	if err != nil {
 		return Item{}, err
 	}
-	if !fi.Mode().IsRegular() {
+	if !fi.Mode().IsRegular() || !os.SameFile(li, fi) {
 		return Item{}, fail(bad)
 	}
 	if isMagnet {

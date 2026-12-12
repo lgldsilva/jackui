@@ -22,6 +22,7 @@ const (
 	ReasonInvalidTorrent      Reason = "invalid_torrent"
 	ReasonInvalidMagnet       Reason = "invalid_magnet"
 	ReasonBadFileName         Reason = "bad_file_name"
+	ReasonUnreadable          Reason = "unreadable"
 	ReasonBadFolderName       Reason = "bad_folder_name"
 	ReasonUnknownAlias        Reason = "unknown_alias"
 	ReasonModifierUnsupported Reason = "modifier_unsupported"
@@ -39,7 +40,7 @@ const (
 	ReasonDriveGaveUp         Reason = "drive_gave_up"
 )
 
-var allReasons = []Reason{ReasonTooLarge, ReasonInvalidTorrent, ReasonInvalidMagnet, ReasonBadFileName,
+var allReasons = []Reason{ReasonTooLarge, ReasonInvalidTorrent, ReasonInvalidMagnet, ReasonBadFileName, ReasonUnreadable,
 	ReasonBadFolderName, ReasonUnknownAlias, ReasonModifierUnsupported, ReasonDestinationInvalid,
 	ReasonDriveDisabled, ReasonDriveNotAllowed, ReasonDrivePrivateRemote, ReasonDriveMetainfoLarge,
 	ReasonDriveUnavailable, ReasonDriveUnknownNode, ReasonDriveOtherNode, ReasonDriveTooManyFiles,
@@ -50,6 +51,7 @@ var reasonMessages = map[Reason]string{
 	ReasonInvalidTorrent:      "The file is not a valid .torrent.",
 	ReasonInvalidMagnet:       "The .magnet file must hold exactly one magnet link with a BitTorrent v1 infohash.",
 	ReasonBadFileName:         "The file name is too long (over 200 bytes) or has invalid characters.",
+	ReasonUnreadable:          "The server is not allowed to read the file (check its permissions).",
 	ReasonBadFolderName:       "A folder name is invalid (ASCII letters, digits, spaces and common punctuation only, at most 128 bytes, at most 8 levels).",
 	ReasonUnknownAlias:        "The first folder is not a configured destination.",
 	ReasonModifierUnsupported: "This _ folder (modifier) is not supported for this destination yet.",
