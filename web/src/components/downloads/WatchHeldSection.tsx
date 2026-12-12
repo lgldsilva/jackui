@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import axios from 'axios'
 import { useTranslation } from 'react-i18next'
 import { FolderInput, Play, Trash2 } from 'lucide-react'
 import { useConfirm } from '../ConfirmDialog'
@@ -20,11 +21,15 @@ export function WatchHeldSection({ isGuest }: { readonly isGuest: boolean }) {
   const { notifyError } = useToast()
   const [items, setItems] = useState<WatchHeldItem[]>([])
   const [busy, setBusy] = useState<number | null>(null)
+  // absent: this server has no watch folder (404) — stop asking.
+  const absent = useRef(false)
 
   const load = useCallback(async () => {
+    if (absent.current || document.hidden) return
     try {
       setItems(await listWatchHeld())
-    } catch {
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 404) absent.current = true
       setItems([]) // no watch folder (or offline): nothing to show
     }
   }, [])
@@ -32,7 +37,12 @@ export function WatchHeldSection({ isGuest }: { readonly isGuest: boolean }) {
   useEffect(() => {
     void load()
     const id = globalThis.setInterval(() => void load(), POLL_MS)
-    return () => globalThis.clearInterval(id)
+    const onVisible = () => void load()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      globalThis.clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [load])
 
   const start = async (item: WatchHeldItem) => {
@@ -91,17 +101,18 @@ export function WatchHeldSection({ isGuest }: { readonly isGuest: boolean }) {
                 ].filter(Boolean).join(' · ')}
               </p>
             </div>
-            {!isGuest && !item.starting && (
+            {!isGuest && (
               <div className="flex gap-2">
-                <button
+                {!item.starting && <button
                   type="button"
                   disabled={busy === item.id}
                   onClick={() => void start(item)}
+                  aria-label={t('downloads.watchHeld.startAria', { name: item.name })}
                   className="inline-flex items-center gap-1 rounded-md bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-cyan-500 disabled:opacity-50"
                 >
                   <Play className="w-3.5 h-3.5" aria-hidden />
                   {t('downloads.watchHeld.start')}
-                </button>
+                </button>}
                 <button
                   type="button"
                   disabled={busy === item.id}

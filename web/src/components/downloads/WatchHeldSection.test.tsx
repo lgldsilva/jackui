@@ -44,10 +44,11 @@ describe('WatchHeldSection', () => {
     render(<WatchHeldSection isGuest={false} />)
     expect(await screen.findByText('Pack.torrent')).toBeTruthy()
     expect(screen.getByText(/drive\/Cartoons/)).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('downloads.watchHeld.start') }))
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('downloads.watchHeld.startAria', { name: 'Pack.torrent' }) }))
     expect(api.startWatchHeld).toHaveBeenCalledWith(5)
     expect(await screen.findByText(new RegExp(i18n.t('downloads.watchHeld.starting')))).toBeTruthy()
-    expect(screen.queryByRole('button', { name: i18n.t('downloads.watchHeld.start') })).toBeNull()
+    expect(screen.queryByRole('button', { name: i18n.t('downloads.watchHeld.startAria', { name: 'Pack.torrent' }) })).toBeNull()
+    expect(screen.getByRole('button', { name: i18n.t('downloads.watchHeld.discardAria', { name: 'Pack.torrent' }) })).toBeTruthy()
   })
 
   it('discards after confirming', async () => {
@@ -68,7 +69,7 @@ describe('WatchHeldSection', () => {
     await userEvent.click(screen.getByRole('button', { name: i18n.t('downloads.watchHeld.discardAria', { name: 'Pack.torrent' }) }))
     expect(api.discardWatchHeld).not.toHaveBeenCalled()
     api.startWatchHeld.mockRejectedValueOnce(new Error('gone'))
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('downloads.watchHeld.start') }))
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('downloads.watchHeld.startAria', { name: 'Pack.torrent' }) }))
     await waitFor(() => expect(notifyError).toHaveBeenCalled())
   })
 
@@ -79,6 +80,20 @@ describe('WatchHeldSection', () => {
     await screen.findByText('Pack.torrent')
     await userEvent.click(screen.getByRole('button', { name: i18n.t('downloads.watchHeld.discardAria', { name: 'Pack.torrent' }) }))
     await waitFor(() => expect(notifyError).toHaveBeenCalled())
+  })
+
+  it('stops polling a server without a watch folder', async () => {
+    const err = Object.assign(new Error('nf'), { isAxiosError: true, response: { status: 404 } })
+    api.listWatchHeld.mockRejectedValue(err)
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(<WatchHeldSection isGuest={false} />)
+      await waitFor(() => expect(api.listWatchHeld).toHaveBeenCalledTimes(1))
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(api.listWatchHeld).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('hides the buttons from guests', async () => {

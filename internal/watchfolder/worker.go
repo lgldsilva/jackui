@@ -195,6 +195,14 @@ func (w *Worker) Scan(ctx context.Context) {
 		return
 	}
 	defer release()
+	deadline := w.cfg.Now().Add(w.cfg.ScanBudget)
+	w.scanFolder(ctx, owner, deadline)
+	// Started items need no folder: they run even while the share is away.
+	w.runStarted(ctx, deadline)
+}
+
+// scanFolder processes what the folder holds (claimed and new files).
+func (w *Worker) scanFolder(ctx context.Context, owner int, deadline time.Time) {
 	root, err := w.openRoot()
 	if err != nil {
 		w.logOnce("root", "watchfolder: watch folder unavailable, nothing scanned: %v", err)
@@ -206,7 +214,6 @@ func (w *Worker) Scan(ctx context.Context) {
 		w.logOnce("reserved", "watchfolder: cannot prepare the reserved folders: %v", err)
 		return
 	}
-	deadline := w.cfg.Now().Add(w.cfg.ScanBudget)
 	jobs := append(w.recover(root), w.discover(ctx, root, owner)...)
 	for _, j := range orderJobs(jobs, w.cfg.Aliases) {
 		if ctx.Err() != nil || w.cfg.Now().After(deadline) {
@@ -214,7 +221,6 @@ func (w *Worker) Scan(ctx context.Context) {
 		}
 		w.run(ctx, root, owner, j)
 	}
-	w.runStarted(ctx, deadline)
 	if now := w.cfg.Now(); now.Sub(w.lastPurge) >= purgeEvery {
 		w.lastPurge = now
 		if n := purgeDone(root, now); n > 0 {

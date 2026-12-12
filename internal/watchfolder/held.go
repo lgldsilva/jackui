@@ -47,11 +47,12 @@ func (l *Ledger) Start(ctx context.Context, id int64, owner int) error {
 	 WHERE id=? AND owner_id=? AND state='held'`, id, owner)
 }
 
-// Discard drops the owner's held item (failed/discarded): a later drop of
-// the same torrent is added again.
+// Discard drops the owner's held or started item (failed/discarded): a
+// later drop of the same torrent is added again. A started item whose run
+// already created Drive intents keeps them (cancel the pack in Downloads).
 func (l *Ledger) Discard(ctx context.Context, id int64, owner int) error {
 	return l.moveHeld(ctx, `UPDATE watch_folder_items SET state='failed', reason='discarded', updated_at=now()
-	 WHERE id=? AND owner_id=? AND state='held'`, id, owner)
+	 WHERE id=? AND owner_id=? AND state IN ('held', 'start')`, id, owner)
 }
 
 func (l *Ledger) moveHeld(ctx context.Context, q string, id int64, owner int) error {

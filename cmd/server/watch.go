@@ -132,11 +132,11 @@ func watchDrive(pub *publicationApp) watchfolder.DriveFunc {
 	}
 }
 
-// registerWatchRoutes mounts the held list of the Downloads page on every
-// node (it only reads and flips ledger rows in the shared database; the
-// primary's scanner runs what is started).
+// registerWatchRoutes mounts the held list of the Downloads page on a node
+// with JACKUI_WATCH_ENABLED (an edge too: it only reads and flips ledger
+// rows in the shared database; the primary's scanner runs what is started).
 func registerWatchRoutes(api *gin.RouterGroup, deps *appDeps) {
-	if deps.db == nil || !deps.cfg.Auth.Enabled {
+	if deps.db == nil || !deps.cfg.Auth.Enabled || !deps.cfg.Watch.Enabled {
 		return
 	}
 	held := watchfolder.NewLedger(deps.db)

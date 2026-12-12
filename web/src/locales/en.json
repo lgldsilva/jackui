@@ -969,6 +969,7 @@
       "days_other": "~{{count}} days of Drive upload",
       "seed": "keeps seeding",
       "start": "Start",
+      "startAria": "Start {{name}}",
       "discard": "Discard",
       "discardAria": "Discard {{name}}",
       "discardTitle": "Discard this item?",

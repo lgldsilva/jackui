@@ -969,6 +969,7 @@
       "days_other": "~{{count}} dias de upload no Drive",
       "seed": "continua semeando",
       "start": "Iniciar",
+      "startAria": "Iniciar {{name}}",
       "discard": "Descartar",
       "discardAria": "Descartar {{name}}",
       "discardTitle": "Descartar este item?",

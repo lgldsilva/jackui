@@ -89,3 +89,6 @@ sonar-out/
 # AI agent tooling artifacts (local only)
 .mimosa/
 .zcode/
+
+# tsc incremental build caches
+*.tsbuildinfo

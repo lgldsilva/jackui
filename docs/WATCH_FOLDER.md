@@ -44,10 +44,13 @@ Off by default. It runs only on the **primary** node and needs auth.
   ("Watch folder: N items waiting") with **Start** and **Discard**. The file
   goes to `_done/` when it is held (the ledger keeps what to publish). Start
   hands it to the primary's scanner, which publishes it on its next pass
-  (same path, limits and retries as a plain Drive drop). Discard drops it; a
-  later drop of the same torrent is added again. API (owner-scoped, any
-  node): `GET /api/watch/held`, `POST /api/watch/held/:id/start`,
-  `DELETE /api/watch/held/:id`.
+  (same path, limits and retries as a plain Drive drop; started items run
+  even while the share is away). Discard drops a held or starting item; a
+  later drop of the same torrent is added again (a starting item whose run
+  already created Drive uploads keeps them: cancel the pack in Downloads).
+  API (owner-scoped; mounted on nodes with `JACKUI_WATCH_ENABLED`, an edge
+  included): `GET /api/watch/held`, `POST /api/watch/held/:id/start`,
+  `DELETE /api/watch/held/:id`. The list shows at most 200 items.
 - Folder names must be printable ASCII (no `/\:*?"<>|`, no leading or trailing
   space), at most 128 bytes, and at most 8 levels below the alias. File names
   may be any UTF-8 up to 200 bytes.
@@ -133,7 +136,8 @@ Off by default. It runs only on the **primary** node and needs auth.
   folder did not add) restarts those uploads (the publication service
   restages cancelled files), but it is reported as "already added".
 - A held item whose alias is edited to another destination before it is
-  started fails (`destination_invalid`) when started: drop it again.
+  started fails (`destination_invalid`) when started: drop it again. A node
+  change alone is not detected: the item publishes from the new node.
 - Local `_seed` keeps the torrent's handle pinned like a seed-tracker
   torrent; stopping its seed (Downloads → stop seeding) ends it.
 - A Drive sub-folder shared by several torrents is one Drive folder. Trashing

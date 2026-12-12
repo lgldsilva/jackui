@@ -213,7 +213,10 @@ func (l *Ledger) Finish(ctx context.Context, x execer, token, state string, reas
 	if downloadID > 0 {
 		dl = downloadID
 	}
-	return one(x.ExecContext(ctx, `UPDATE watch_folder_items SET state=?, reason=?, download_id=?, failed_files=?, updated_at=now() WHERE claim_token=?`,
+	// Only a claimed or started row takes an outcome: an item discarded
+	// while its run was in flight keeps the discard.
+	return one(x.ExecContext(ctx, `UPDATE watch_folder_items SET state=?, reason=?, download_id=?, failed_files=?, updated_at=now()
+	 WHERE claim_token=? AND state IN ('claimed', 'start')`,
 		state, string(reason), dl, failedFiles, token))
 }
 

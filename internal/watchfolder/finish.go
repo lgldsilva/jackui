@@ -108,7 +108,7 @@ func message(j job, oc outcome) (string, string) {
 	if oc.failedFiles > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) refused: %s", oc.failedFiles, oc.reason.Message()))
 	}
-	if oc.state == StateHeld {
+	if oc.state == StateHeld || oc.state == StateStart {
 		parts = append(parts, "waiting: start it from Downloads")
 		return "Watch folder: held", strings.Join(parts, " · ")
 	}
