@@ -30,7 +30,7 @@ func TestEnqueueWatchedInsertsWholeTorrentRow(t *testing.T) {
 	s := newWatchStore(t)
 	ctx := context.Background()
 	var seen int
-	row, inserted, err := s.EnqueueWatched(ctx, watchRow(), false, func(_ context.Context, tx *dbutil.Tx, d *Download) error {
+	row, inserted, err := s.EnqueueWatched(ctx, watchRow(), WatchOptions{}, func(_ context.Context, tx *dbutil.Tx, d *Download) error {
 		seen = d.ID
 		return nil
 	})
@@ -44,7 +44,7 @@ func TestEnqueueWatchedInsertsWholeTorrentRow(t *testing.T) {
 
 func TestEnqueueWatchedPausedStartsPaused(t *testing.T) {
 	s := newWatchStore(t)
-	row, inserted, err := s.EnqueueWatched(context.Background(), watchRow(), true, nil)
+	row, inserted, err := s.EnqueueWatched(context.Background(), watchRow(), WatchOptions{Paused: true}, nil)
 	if err != nil || !inserted || row.Status != StatusPaused {
 		t.Fatalf("paused enqueue: %+v %v %v", row, inserted, err)
 	}
@@ -62,7 +62,7 @@ func TestEnqueueWatchedExistingRowIsDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	row, inserted, err := s.EnqueueWatched(ctx, watchRow(), false, func(context.Context, *dbutil.Tx, *Download) error { called = true; return nil })
+	row, inserted, err := s.EnqueueWatched(ctx, watchRow(), WatchOptions{}, func(context.Context, *dbutil.Tx, *Download) error { called = true; return nil })
 	if err != nil || inserted || called || row == nil || row.ID != first.ID {
 		t.Fatalf("duplicate: row=%+v inserted=%v called=%v err=%v", row, inserted, called, err)
 	}
@@ -75,14 +75,14 @@ func TestEnqueueWatchedExistingRowIsDuplicate(t *testing.T) {
 func TestEnqueueWatchedArchivedRowIsDuplicate(t *testing.T) {
 	s := newWatchStore(t)
 	ctx := context.Background()
-	row, _, err := s.EnqueueWatched(ctx, watchRow(), false, nil)
+	row, _, err := s.EnqueueWatched(ctx, watchRow(), WatchOptions{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE downloads SET archived_at=CURRENT_TIMESTAMP WHERE id=?`, row.ID); err != nil {
 		t.Fatal(err)
 	}
-	again, inserted, err := s.EnqueueWatched(ctx, watchRow(), false, nil)
+	again, inserted, err := s.EnqueueWatched(ctx, watchRow(), WatchOptions{}, nil)
 	if err != nil || inserted || again.ID != row.ID {
 		t.Fatalf("archived duplicate: %+v %v %v", again, inserted, err)
 	}
@@ -93,10 +93,10 @@ func TestEnqueueWatchedOtherUserIsNotDuplicate(t *testing.T) {
 	ctx := context.Background()
 	other := watchRow()
 	other.UserID = 2
-	if _, _, err := s.EnqueueWatched(ctx, other, false, nil); err != nil {
+	if _, _, err := s.EnqueueWatched(ctx, other, WatchOptions{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, inserted, err := s.EnqueueWatched(ctx, watchRow(), false, nil); err != nil || !inserted {
+	if _, inserted, err := s.EnqueueWatched(ctx, watchRow(), WatchOptions{}, nil); err != nil || !inserted {
 		t.Fatalf("other user's row must not dedupe: %v %v", inserted, err)
 	}
 }
@@ -105,7 +105,7 @@ func TestEnqueueWatchedAfterErrorRollsBack(t *testing.T) {
 	s := newWatchStore(t)
 	ctx := context.Background()
 	boom := errors.New("ledger down")
-	if _, _, err := s.EnqueueWatched(ctx, watchRow(), false, func(context.Context, *dbutil.Tx, *Download) error { return boom }); !errors.Is(err, boom) {
+	if _, _, err := s.EnqueueWatched(ctx, watchRow(), WatchOptions{}, func(context.Context, *dbutil.Tx, *Download) error { return boom }); !errors.Is(err, boom) {
 		t.Fatalf("want ledger error, got %v", err)
 	}
 	if _, err := s.GetByKey(ctx, 1, watchHash, FileIndexWholeTorrent); err == nil {
@@ -117,7 +117,7 @@ func TestEnqueueWatchedValidates(t *testing.T) {
 	s := newWatchStore(t)
 	bad := watchRow()
 	bad.Magnet = ""
-	if _, _, err := s.EnqueueWatched(context.Background(), bad, false, nil); err == nil {
+	if _, _, err := s.EnqueueWatched(context.Background(), bad, WatchOptions{}, nil); err == nil {
 		t.Fatal("missing magnet must be refused")
 	}
 }

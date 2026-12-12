@@ -30,6 +30,7 @@ import { useDownloadActions } from '../components/downloads/useDownloadActions'
 import { useArchiveActions } from '../components/downloads/useArchiveActions'
 import { useDownloadsPoll } from '../components/downloads/useDownloadsPoll'
 import { DownloadsLoadErrorBanner } from '../components/downloads/DownloadsLoadErrorBanner'
+import { WatchHeldSection } from '../components/downloads/WatchHeldSection'
 import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
 import { PublicationProvider } from '../components/publication/PublicationContext'
 import { useDriveTabPublications } from '../components/publication/useDrivePublications'
@@ -304,6 +305,7 @@ function DownloadsPageContent() {
       <NavHeader />
       <main id="main-content" tabIndex={-1} className="max-w-5xl mx-auto px-4 py-6 flex flex-col gap-6">
         <DownloadsLoadErrorBanner message={loadError} />
+        <WatchHeldSection isGuest={isGuest} />
         {/* ═══════════════ Summary Dashboard ═══════════════ */}
         <DownloadsSummary
           totalDown={totalDown}

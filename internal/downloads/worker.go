@@ -402,16 +402,18 @@ func (w *Worker) dropCompletedNonSeedHandles() {
 	if err != nil {
 		return
 	}
+	// Pin every kept seed first: another user's plain row of the same
+	// torrent, listed earlier, must not drop a handle a later row keeps.
+	kept := map[metainfo.Hash]bool{}
+	for _, d := range all {
+		if h, ok := completedHash(d); ok && w.pinKeptSeed(d, h) {
+			kept[h] = true
+		}
+	}
 	dropped := 0
 	for _, d := range all {
-		if d.Status != StatusCompleted || d.InfoHash == "" {
-			continue
-		}
-		var h metainfo.Hash
-		if err := h.FromHexString(d.InfoHash); err != nil {
-			continue
-		}
-		if w.pinKeptSeed(d, h) || w.streamer.MatchesSeedTrackerCached(h) {
+		h, ok := completedHash(d)
+		if !ok || kept[h] || w.streamer.MatchesSeedTrackerCached(h) {
 			continue
 		}
 		w.dropTorrent(h)
@@ -420,6 +422,15 @@ func (w *Worker) dropCompletedNonSeedHandles() {
 	if dropped > 0 {
 		log.Printf("downloads: dropped %d completed non-seed torrent handle(s) at boot", dropped)
 	}
+}
+
+// completedHash is a completed row's infohash (ok=false otherwise).
+func completedHash(d Download) (metainfo.Hash, bool) {
+	var h metainfo.Hash
+	if d.Status != StatusCompleted || d.InfoHash == "" || h.FromHexString(d.InfoHash) != nil {
+		return h, false
+	}
+	return h, true
 }
 
 // autoSeedCompleted re-activates, on boot, every COMPLETED download whose tracker
@@ -476,14 +487,14 @@ func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 	if err := h.FromHexString(d.InfoHash); err != nil {
 		return false
 	}
-	return d.KeepSeeding || matches(h)
+	return d.KeepSeeding || d.SeedAfter || matches(h)
 }
 
-// pinKeptSeed pins a keep_seeding row's torrent (unless the user stopped or
-// archived it) so the streamer keeps it like a seed-tracker torrent; reports
-// whether it did.
+// pinKeptSeed pins a keep_seeding or seed_after row's torrent (unless the
+// user stopped or archived it) so the streamer keeps it like a seed-tracker
+// torrent; reports whether it did.
 func (w *Worker) pinKeptSeed(d Download, h metainfo.Hash) bool {
-	if !d.KeepSeeding || d.SeedStoppedAt != nil || d.Archived() {
+	if (!d.KeepSeeding && !d.SeedAfter) || d.SeedStoppedAt != nil || d.Archived() {
 		return false
 	}
 	w.streamer.PinSeed(h)

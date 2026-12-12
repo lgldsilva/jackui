@@ -78,6 +78,7 @@ func (w *Worker) discover(ctx context.Context, root *os.Root, owner int) []job {
 	if wk.visits >= maxVisitsPerScan {
 		w.logOnce("visits", "watchfolder: more than %d entries under the aliases; the rest waits", maxVisitsPerScan)
 	}
+	w.carryOver(wk)
 	ready := wk.ready
 	var jobs []job
 	for _, rel := range ready {
@@ -91,6 +92,23 @@ func (w *Worker) discover(ctx context.Context, root *os.Root, owner int) []job {
 	}
 	w.stable = wk.seen
 	return jobs
+}
+
+// carryOver keeps, after a walk cut short by the visit cap, the earlier
+// sightings of files this walk did not reach, so a file seen only in
+// alternate scans still becomes stable (bounded at twice the cap).
+func (w *Worker) carryOver(wk *walker) {
+	if wk.visits < maxVisitsPerScan {
+		return
+	}
+	for rel, sig := range w.stable {
+		if len(wk.seen) >= 2*maxVisitsPerScan {
+			return
+		}
+		if _, ok := wk.seen[rel]; !ok {
+			wk.seen[rel] = sig
+		}
+	}
 }
 
 // walk lists dir (never following a symlink) and records candidates.
@@ -148,9 +166,6 @@ func (w *Worker) observe(wk *walker, rel string) {
 func (w *Worker) take(ctx context.Context, root *os.Root, rel string, owner int) (job, bool) {
 	r, _ := parseRoute(rel)
 	reason := r.Reason
-	if reason == "" && r.Paused && w.cfg.Aliases[r.Alias].drive() {
-		reason = ReasonModifierUnsupported // Phase 2: held Drive publications
-	}
 	token := newToken()
 	if reason != "" {
 		w.failInPlace(ctx, root, rel, r, reason, token, owner)

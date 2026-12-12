@@ -9,6 +9,8 @@ import (
 
 const (
 	modifierPaused   = "_paused"
+	modifierReview   = "_review"
+	modifierSeed     = "_seed"
 	maxFolderBytes   = 128
 	maxSubFolders    = 8
 	maxFileNameBytes = 200
@@ -20,9 +22,12 @@ const (
 type Route struct {
 	Alias   string
 	Folders []string // every folder after the alias, in order (modifiers included)
-	Paused  bool
-	Name    string
-	Reason  Reason
+	// Modifiers (they combine): Paused adds it paused, Review holds it
+	// until the owner confirms (local: paused; Drive: held), Seed keeps
+	// it seeding (local: once completed; Drive: from Drive once published).
+	Paused, Review, Seed bool
+	Name                 string
+	Reason               Reason
 }
 
 // parseRoute splits rel ("<alias>/.../<name>"); ok is false for a file
@@ -52,16 +57,33 @@ func parseRoute(rel string) (Route, bool) {
 
 func (r *Route) folder(f string) Reason {
 	if strings.HasPrefix(f, "_") {
-		if f != modifierPaused {
+		switch f {
+		case modifierPaused:
+			r.Paused = true
+		case modifierReview:
+			r.Review = true
+		case modifierSeed:
+			r.Seed = true
+		default:
 			return ReasonModifierUnsupported
 		}
-		r.Paused = true
 		return ""
 	}
 	if !validFolderName(f) {
 		return ReasonBadFolderName
 	}
 	return ""
+}
+
+// held reports whether a Drive drop waits for its owner to start it.
+func (r Route) held() bool { return r.Paused || r.Review }
+
+// hold is the ledger's reason for holding it (review wins over paused).
+func (r Route) hold() string {
+	if r.Review {
+		return HoldReview
+	}
+	return HoldPaused
 }
 
 // Subdir is the destination sub-folder: the non-modifier folders, joined.

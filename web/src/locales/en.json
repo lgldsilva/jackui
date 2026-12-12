@@ -956,6 +956,25 @@
       "invalidName": "The name cannot contain \"/\" or \"\\\".",
       "cancel": "Cancel",
       "submit": "Rename"
+    },
+    "watchHeld": {
+      "title_one": "Watch folder: {{count}} item waiting",
+      "title_other": "Watch folder: {{count}} items waiting",
+      "paused": "Paused",
+      "review": "Waiting for review",
+      "starting": "Starting…",
+      "files_one": "{{count}} file",
+      "files_other": "{{count}} files",
+      "days_one": "~{{count}} day of Drive upload",
+      "days_other": "~{{count}} days of Drive upload",
+      "seed": "keeps seeding",
+      "start": "Start",
+      "startAria": "Start {{name}}",
+      "discard": "Discard",
+      "discardAria": "Discard {{name}}",
+      "discardTitle": "Discard this item?",
+      "discardMessage": "{{name}} will not be published. Dropping the file again adds it later.",
+      "discardStartingMessage": "{{name}} stops here. Uploads its run already created keep going: cancel its pack in Downloads to stop them."
     }
   },
   "viewer": {

@@ -55,3 +55,39 @@ func TestSaveMetainfoFailsOnUnwritableDir(t *testing.T) {
 		t.Fatal("SaveMetainfo must not create the cache dir")
 	}
 }
+
+// A cached entry is never replaced: another indexer's .torrent of the same
+// infohash must not swap the trackers (or passkey) re-seeds announce to.
+func TestSaveMetainfoKeepsAnExistingEntry(t *testing.T) {
+	dir := t.TempDir()
+	s := &Streamer{metainfoDir: dir}
+	mi := tinyMetainfo(t)
+	if err := s.SaveMetainfo(mi); err != nil {
+		t.Fatal(err)
+	}
+	other := *mi
+	other.Announce = "http://other.example/announce"
+	if err := s.SaveMetainfo(&other); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.loadCachedMetainfo(mi.HashInfoBytes()); got == nil || got.Announce != mi.Announce {
+		t.Fatalf("the cached trackers were replaced: %+v", got)
+	}
+}
+
+// An entry without trackers (a bare magnet add) is replaced by one with.
+func TestSaveMetainfoReplacesATrackerlessEntry(t *testing.T) {
+	s := &Streamer{metainfoDir: t.TempDir()}
+	mi := tinyMetainfo(t)
+	bare := *mi
+	bare.Announce = ""
+	if err := s.SaveMetainfo(&bare); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveMetainfo(mi); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.loadCachedMetainfo(mi.HashInfoBytes()); got == nil || got.Announce != mi.Announce {
+		t.Fatalf("a tracker-less entry must be replaced: %+v", got)
+	}
+}

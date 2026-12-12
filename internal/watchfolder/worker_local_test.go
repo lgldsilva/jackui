@@ -172,7 +172,7 @@ func TestInvalidFilesFailWithANote(t *testing.T) {
 	doc, _ := torrentDoc(t, "Pack", 2)
 	e.drop("homelab/garbage.torrent", []byte("not bencode"))
 	e.drop("homelab/Bad:Name/a.torrent", doc)
-	e.drop("homelab/_seed/b.torrent", doc)
+	e.drop("homelab/_later/b.torrent", doc)
 	e.drop("homelab/1/2/3/4/5/6/7/8/9/c.torrent", doc)
 	long := strings.Repeat("n", 210) + ".torrent"
 	e.drop("homelab/"+long, doc)

@@ -54,11 +54,12 @@ func (a Alias) destination() string {
 
 // Downloads enqueues whole-torrent rows (downloads.Store).
 type Downloads interface {
-	EnqueueWatched(ctx context.Context, d downloads.Download, paused bool, after downloads.AfterEnqueue) (*downloads.Download, bool, error)
+	EnqueueWatched(ctx context.Context, d downloads.Download, opt downloads.WatchOptions, after downloads.AfterEnqueue) (*downloads.Download, bool, error)
 }
 
-// DriveFunc prepares and runs a direct Drive batch (publicationrequest).
-type DriveFunc func(ctx context.Context, userID int64, r publicationrequest.DirectBatchRequest) (publicationrequest.BatchProgress, error)
+// DriveFunc prepares and runs a direct Drive batch (publicationrequest);
+// seed asks to keep seeding every published file from Drive.
+type DriveFunc func(ctx context.Context, userID int64, r publicationrequest.DirectBatchRequest, seed bool) (publicationrequest.BatchProgress, error)
 
 // MetainfoSaver persists a .torrent in the node's metainfo cache.
 type MetainfoSaver interface {
@@ -194,6 +195,14 @@ func (w *Worker) Scan(ctx context.Context) {
 		return
 	}
 	defer release()
+	deadline := w.cfg.Now().Add(w.cfg.ScanBudget)
+	w.scanFolder(ctx, owner, deadline)
+	// Started items need no folder: they run even while the share is away.
+	w.runStarted(ctx, deadline)
+}
+
+// scanFolder processes what the folder holds (claimed and new files).
+func (w *Worker) scanFolder(ctx context.Context, owner int, deadline time.Time) {
 	root, err := w.openRoot()
 	if err != nil {
 		w.logOnce("root", "watchfolder: watch folder unavailable, nothing scanned: %v", err)
@@ -205,7 +214,6 @@ func (w *Worker) Scan(ctx context.Context) {
 		w.logOnce("reserved", "watchfolder: cannot prepare the reserved folders: %v", err)
 		return
 	}
-	deadline := w.cfg.Now().Add(w.cfg.ScanBudget)
 	jobs := append(w.recover(root), w.discover(ctx, root, owner)...)
 	for _, j := range orderJobs(jobs, w.cfg.Aliases) {
 		if ctx.Err() != nil || w.cfg.Now().After(deadline) {
@@ -232,7 +240,17 @@ func (w *Worker) openRoot() (*os.Root, error) {
 	if !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
 		return nil, errors.New("not a real directory")
 	}
-	return os.OpenRoot(w.cfg.Root)
+	root, err := os.OpenRoot(w.cfg.Root)
+	if err != nil {
+		return nil, err
+	}
+	// The folder checked must be the one opened (not swapped for a link
+	// in between).
+	if got, err := root.Stat("."); err != nil || !os.SameFile(fi, got) {
+		_ = root.Close()
+		return nil, errors.New("torrents/ changed while it was opened")
+	}
+	return root, nil
 }
 
 // ensureReserved creates _processing and _done owner-only and _failed with

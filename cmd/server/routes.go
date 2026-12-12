@@ -251,6 +251,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 
 		adminAPI := registerAdminRoutes(api, deps)
 		registerPublicationRoutes(api, adminAPI, deps)
+		registerWatchRoutes(api, deps)
 
 		api.GET("/status", handlers.Status(deps.jackettClient, deps.historyStore))
 

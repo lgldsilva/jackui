@@ -12,7 +12,7 @@ import (
 
 // outcome is what happened to an item; the file then moves accordingly.
 type outcome struct {
-	state       string // StateAdded, StateDuplicate or StateFailed
+	state       string // StateAdded, StateDuplicate, StateHeld or StateFailed
 	reason      Reason
 	failedFiles int
 	item        Item
@@ -48,7 +48,10 @@ func (w *Worker) process(ctx context.Context, root *os.Root, owner int, j job) (
 	if !known {
 		return failed(ReasonUnknownAlias, alias), nil
 	}
-	alias = w.resolveLocal(owner, alias)
+	alias, err := w.resolveLocal(ctx, owner, alias)
+	if err != nil {
+		return nil, err
+	}
 	it, err := readItem(ctx, root, j.path, w.cfg.TrackerAllowed)
 	var ie itemError
 	if errors.As(err, &ie) {
@@ -60,30 +63,30 @@ func (w *Worker) process(ctx context.Context, root *os.Root, owner int, j job) (
 	if r := w.precheck(alias, j.route, it); r != "" {
 		return failed(r, alias), nil
 	}
-	if it.Meta != nil {
-		if err := w.cfg.Metainfo.SaveMetainfo(it.Meta); err != nil {
-			return nil, err
-		}
-	}
 	return w.claimAndAdd(ctx, root, owner, j, alias, it)
 }
 
-// resolveLocal re-checks a local alias' destination for this owner.
-func (w *Worker) resolveLocal(owner int, a Alias) Alias {
+// resolveLocal re-checks a local alias' destination for this owner. A
+// refusal while the owner itself cannot be read (a database hiccup) is
+// infrastructure: the file waits instead of failing destination_invalid.
+func (w *Worker) resolveLocal(ctx context.Context, owner int, a Alias) (Alias, error) {
 	if a.drive() || w.cfg.Resolve == nil {
-		return a
+		return a, nil
 	}
 	if a.Base == "" {
 		a.BadDest = true // never the default download dir
-		return a
+		return a, nil
 	}
 	base, sub, err := w.cfg.Resolve(owner, a.Base, a.Subdir)
 	if err != nil || base == "" {
+		if _, oerr := w.cfg.Owner(ctx); oerr != nil {
+			return a, oerr
+		}
 		a.BadDest = true
-		return a
+		return a, nil
 	}
 	a.Base, a.Subdir, a.BadDest = base, sub, false
-	return a
+	return a, nil
 }
 
 // precheck refuses what is known to fail before touching the ledger.
@@ -95,8 +98,6 @@ func (w *Worker) precheck(a Alias, r Route, it Item) Reason {
 		return ReasonDestinationInvalid
 	case !a.drive():
 		return ""
-	case r.Paused:
-		return ReasonModifierUnsupported
 	case w.cfg.Drive == nil:
 		return ReasonDriveDisabled
 	case it.DocSize > publicationpieces.MaxMetainfoBytes:
@@ -126,8 +127,18 @@ func (w *Worker) claimAndAdd(ctx context.Context, root *os.Root, owner int, j jo
 	case got.final():
 		return &outcome{state: got.State, reason: got.Reason, failedFiles: got.FailedFiles, item: it, alias: a}, nil
 	}
-	if a.drive() {
-		return w.addDrive(ctx, owner, j, a, it, got.BackendCalled)
+	// Only a drop this scan owns writes the node's metainfo cache: a
+	// duplicate must not swap the trackers of a torrent already there.
+	if it.Meta != nil {
+		if err := w.cfg.Metainfo.SaveMetainfo(it.Meta); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case a.drive() && j.route.held():
+		return w.hold(ctx, j, a, it)
+	case a.drive():
+		return w.addDrive(ctx, owner, driveRun{token: j.token, subdir: j.route.Subdir(), seed: j.route.Seed, wasCalled: got.BackendCalled}, a, it)
 	}
 	return w.addLocal(ctx, owner, j, a, it)
 }
