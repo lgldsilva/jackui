@@ -74,3 +74,20 @@ func TestSaveMetainfoKeepsAnExistingEntry(t *testing.T) {
 		t.Fatalf("the cached trackers were replaced: %+v", got)
 	}
 }
+
+// An entry without trackers (a bare magnet add) is replaced by one with.
+func TestSaveMetainfoReplacesATrackerlessEntry(t *testing.T) {
+	s := &Streamer{metainfoDir: t.TempDir()}
+	mi := tinyMetainfo(t)
+	bare := *mi
+	bare.Announce = ""
+	if err := s.SaveMetainfo(&bare); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveMetainfo(mi); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.loadCachedMetainfo(mi.HashInfoBytes()); got == nil || got.Announce != mi.Announce {
+		t.Fatalf("a tracker-less entry must be replaced: %+v", got)
+	}
+}

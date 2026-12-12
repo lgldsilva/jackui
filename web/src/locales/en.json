@@ -973,7 +973,8 @@
       "discard": "Discard",
       "discardAria": "Discard {{name}}",
       "discardTitle": "Discard this item?",
-      "discardMessage": "{{name}} will not be published. Dropping the file again adds it later."
+      "discardMessage": "{{name}} will not be published. Dropping the file again adds it later.",
+      "discardStartingMessage": "{{name}} stops here. Uploads its run already created keep going: cancel its pack in Downloads to stop them."
     }
   },
   "viewer": {

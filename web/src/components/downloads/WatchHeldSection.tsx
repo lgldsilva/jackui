@@ -61,7 +61,7 @@ export function WatchHeldSection({ isGuest }: { readonly isGuest: boolean }) {
   const discard = async (item: WatchHeldItem) => {
     const ok = await confirm({
       title: t('downloads.watchHeld.discardTitle'),
-      message: t('downloads.watchHeld.discardMessage', { name: item.name }),
+      message: t(item.starting ? 'downloads.watchHeld.discardStartingMessage' : 'downloads.watchHeld.discardMessage', { name: item.name }),
       confirmLabel: t('downloads.watchHeld.discard'),
       destructive: true,
     })

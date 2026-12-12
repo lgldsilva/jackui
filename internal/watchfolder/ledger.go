@@ -191,12 +191,20 @@ func (l *Ledger) ByToken(ctx context.Context, token string) (LedgerRow, bool, er
 	return r, err == nil, err
 }
 
+// errNotRunnable: the item is no longer claimed or started (its owner
+// discarded it meanwhile): nothing to run.
+var errNotRunnable = errors.New("watchfolder: item no longer runnable")
+
 // MarkCalled records that the backend is about to be called for token and
-// returns how many attempts (this one included) the claim has made.
+// returns how many attempts (this one included) the claim has made. A row
+// no longer claimed or started (discarded) is errNotRunnable.
 func (l *Ledger) MarkCalled(ctx context.Context, token string) (int, error) {
 	var n int
 	err := l.db.QueryRowContext(ctx, `UPDATE watch_folder_items SET backend_called_at=now(), attempts=attempts+1, updated_at=now()
-	 WHERE claim_token=? RETURNING attempts`, token).Scan(&n)
+	 WHERE claim_token=? AND state IN ('claimed', 'start') RETURNING attempts`, token).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, errNotRunnable
+	}
 	return n, err
 }
 

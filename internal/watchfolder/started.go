@@ -2,6 +2,7 @@ package watchfolder
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -26,6 +27,9 @@ func (w *Worker) runStarted(ctx context.Context, deadline time.Time) {
 			return
 		}
 		oc, err := w.startOne(ctx, row)
+		if errors.Is(err, errNotRunnable) {
+			continue // discarded meanwhile
+		}
 		if err != nil {
 			log.Printf("watchfolder: started %q stays queued (will retry): %v", row.FileName, err)
 			continue

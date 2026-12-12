@@ -973,7 +973,8 @@
       "discard": "Descartar",
       "discardAria": "Descartar {{name}}",
       "discardTitle": "Descartar este item?",
-      "discardMessage": "{{name}} não será publicado. Soltar o arquivo de novo o adiciona depois."
+      "discardMessage": "{{name}} não será publicado. Soltar o arquivo de novo o adiciona depois.",
+      "discardStartingMessage": "{{name}} para aqui. Os uploads que a execução já criou continuam: cancele o pack dele em Downloads para pará-los."
     }
   },
   "viewer": {

@@ -8,10 +8,15 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 )
 
+func hasTrackers(mi *metainfo.MetaInfo) bool {
+	return mi.Announce != "" || len(mi.AnnounceList) > 0
+}
+
 // SaveMetainfo persists mi in the metainfo cache (tmp + rename) and reads it
 // back, so a caller that relies on the cache (a whole-torrent download of a
 // private torrent, a direct Drive publication) knows it is really there.
-// An entry already cached for that infohash is kept, never replaced:
+// An entry already cached for that infohash with trackers is kept, never
+// replaced:
 // another source's .torrent must not swap the trackers (or passkey) a
 // torrent already on the node re-seeds with. Unlike ImportTorrentBytes,
 // every failure is returned.
@@ -23,8 +28,8 @@ func (s *Streamer) SaveMetainfo(mi *metainfo.MetaInfo) error {
 		return errors.New("streamer: no metainfo cache directory")
 	}
 	h := mi.HashInfoBytes()
-	if got := s.loadCachedMetainfo(h); got != nil && got.HashInfoBytes() == h {
-		return nil
+	if got := s.loadCachedMetainfo(h); got != nil && got.HashInfoBytes() == h && hasTrackers(got) {
+		return nil // keep it: an entry without trackers (a bare magnet add) is replaced
 	}
 	f, err := os.CreateTemp(s.metainfoDir, ".tmp-*.torrent")
 	if err != nil {

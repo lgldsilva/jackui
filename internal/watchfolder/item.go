@@ -149,6 +149,10 @@ func sanitizedMagnet(ctx context.Context, h metainfo.Hash, name string, trackers
 		}
 	}
 	m := metainfo.Magnet{InfoHash: h, DisplayName: name, Trackers: netguard.PublicURLs(ctx, uniq, allowed)}
+	// Bounded (the ledger column allows 16384): drop trackers until it fits.
+	for len(m.String()) > maxMagnetBytes && len(m.Trackers) > 0 {
+		m.Trackers = m.Trackers[:len(m.Trackers)-1]
+	}
 	return m.String()
 }
 
