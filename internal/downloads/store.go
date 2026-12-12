@@ -147,6 +147,11 @@ type Download struct {
 	// tree (CreateSeedingFromFile, e.g. a Drive publication): it is pinned and
 	// re-seeded at boot like a seed-tracker torrent, whatever its trackers.
 	KeepSeeding bool `json:"keepSeeding,omitempty"`
+	// SeedAfter keeps a completed row seeding (pinned, re-seeded at boot)
+	// whatever its trackers, until the user stops or archives it: a watch
+	// folder _seed drop (migration 0035). Unlike KeepSeeding the file lives
+	// in the download tree, so promote/orphan rescue treat it as usual.
+	SeedAfter bool `json:"seedAfter,omitempty"`
 	// ArchivedAt is set while the user keeps the row archived: every torrent
 	// activity stops (no download, no seed) but the row and its files stay, to
 	// resume exactly where it was on unarchive. Status is never touched; the
@@ -310,7 +315,7 @@ const dlSelect = `SELECT id, user_id, info_hash, file_index, file_path, file_siz
 	COALESCE(active_magnet, ''), COALESCE(source, ''),
 	COALESCE(dest_base, ''), COALESCE(dest_subdir, ''),
 	COALESCE(completion_dest, ''), COALESCE(linked, 0),
-	seed_stopped_at, keep_seeding, archived_at FROM downloads `
+	seed_stopped_at, keep_seeding, archived_at, seed_after FROM downloads `
 
 // HashSetForUser returns all info_hashes the user has in the downloads table
 // as a set. Used by the search handler to enrich SearchResult with isDownloaded

@@ -12,7 +12,7 @@ import (
 
 // outcome is what happened to an item; the file then moves accordingly.
 type outcome struct {
-	state       string // StateAdded, StateDuplicate or StateFailed
+	state       string // StateAdded, StateDuplicate, StateHeld or StateFailed
 	reason      Reason
 	failedFiles int
 	item        Item
@@ -63,11 +63,6 @@ func (w *Worker) process(ctx context.Context, root *os.Root, owner int, j job) (
 	if r := w.precheck(alias, j.route, it); r != "" {
 		return failed(r, alias), nil
 	}
-	if it.Meta != nil {
-		if err := w.cfg.Metainfo.SaveMetainfo(it.Meta); err != nil {
-			return nil, err
-		}
-	}
 	return w.claimAndAdd(ctx, root, owner, j, alias, it)
 }
 
@@ -103,8 +98,6 @@ func (w *Worker) precheck(a Alias, r Route, it Item) Reason {
 		return ReasonDestinationInvalid
 	case !a.drive():
 		return ""
-	case r.Paused:
-		return ReasonModifierUnsupported
 	case w.cfg.Drive == nil:
 		return ReasonDriveDisabled
 	case it.DocSize > publicationpieces.MaxMetainfoBytes:
@@ -134,8 +127,18 @@ func (w *Worker) claimAndAdd(ctx context.Context, root *os.Root, owner int, j jo
 	case got.final():
 		return &outcome{state: got.State, reason: got.Reason, failedFiles: got.FailedFiles, item: it, alias: a}, nil
 	}
-	if a.drive() {
-		return w.addDrive(ctx, owner, j, a, it, got.BackendCalled)
+	// Only a drop this scan owns writes the node's metainfo cache: a
+	// duplicate must not swap the trackers of a torrent already there.
+	if it.Meta != nil {
+		if err := w.cfg.Metainfo.SaveMetainfo(it.Meta); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case a.drive() && j.route.held():
+		return w.hold(ctx, j, a, it)
+	case a.drive():
+		return w.addDrive(ctx, owner, driveRun{token: j.token, subdir: j.route.Subdir(), seed: j.route.Seed, wasCalled: got.BackendCalled}, a, it)
 	}
 	return w.addLocal(ctx, owner, j, a, it)
 }

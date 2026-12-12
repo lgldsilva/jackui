@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
+	"github.com/lgldsilva/jackui/internal/watchfolder/held"
 )
 
 // Ledger states.
@@ -14,10 +16,24 @@ const (
 	StateAdded     = "added"
 	StateDuplicate = "duplicate"
 	StateFailed    = "failed"
+	// StateHeld: a Drive drop under _paused/_review waits for its owner;
+	// StateStart: the owner started it, the primary's scanner runs it.
+	StateHeld  = "held"
+	StateStart = "start"
 )
+
+// Why a held item waits, and the error for a missing one (package held).
+const (
+	HoldPaused = held.Paused
+	HoldReview = held.Review
+)
+
+// ErrHeldNotFound is held.ErrNotFound.
+var ErrHeldNotFound = held.ErrNotFound
 
 // LedgerRow is one watch_folder_items row.
 type LedgerRow struct {
+	ID                                  int64
 	InfoHash, Destination, Alias, Token string
 	ProcessingPath, FileName            string
 	Subdir, Modifiers                   string
@@ -28,6 +44,10 @@ type LedgerRow struct {
 	TotalSize                           int64
 	FileCount, FailedFiles              int
 	BackendCalled                       bool
+	// Held items: the magnet the run publishes, why it waits, seed asked.
+	Magnet, Hold string
+	Seed         bool
+	CreatedAt    time.Time
 }
 
 // final reports whether the row has an outcome (only the move is left).
@@ -49,12 +69,14 @@ type Ledger struct{ db *dbutil.DB }
 func NewLedger(pool *sql.DB) *Ledger { return &Ledger{db: dbutil.Wrap(pool)} }
 
 const (
-	ledgerCols = `info_hash, destination, alias, claim_token, processing_path, file_name, subdir, modifiers, state, reason,
-	 owner_id, COALESCE(download_id, 0), total_size, file_count, failed_files, backend_called_at IS NOT NULL`
+	ledgerCols = `id, info_hash, destination, alias, claim_token, processing_path, file_name, subdir, modifiers, state, reason,
+	 owner_id, COALESCE(download_id, 0), total_size, file_count, failed_files, backend_called_at IS NOT NULL,
+	 magnet, hold, seed, created_at`
 	qLedgerInsert = `INSERT INTO watch_folder_items(info_hash, destination, alias, claim_token, processing_path, file_name, subdir, modifiers, state, owner_id, total_size, file_count)
 	 VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'claimed', ?, ?, ?) ON CONFLICT (info_hash, destination) DO NOTHING`
 	qLedgerTakeover = `UPDATE watch_folder_items SET claim_token=?, processing_path=?, file_name=?, alias=?, subdir=?, modifiers=?,
 	 state='claimed', reason='', owner_id=?, download_id=NULL, total_size=?, file_count=?, failed_files=0, attempts=0,
+	 magnet='', hold='', seed=false,
 	 backend_called_at=CASE WHEN state='added' THEN backend_called_at END, updated_at=now()
 	 WHERE info_hash=? AND destination=? AND claim_token=? AND state=?`
 )
@@ -62,8 +84,9 @@ const (
 func scanLedger(row interface{ Scan(...any) error }) (LedgerRow, error) {
 	var r LedgerRow
 	var reason string
-	err := row.Scan(&r.InfoHash, &r.Destination, &r.Alias, &r.Token, &r.ProcessingPath, &r.FileName, &r.Subdir, &r.Modifiers,
-		&r.State, &reason, &r.OwnerID, &r.DownloadID, &r.TotalSize, &r.FileCount, &r.FailedFiles, &r.BackendCalled)
+	err := row.Scan(&r.ID, &r.InfoHash, &r.Destination, &r.Alias, &r.Token, &r.ProcessingPath, &r.FileName, &r.Subdir, &r.Modifiers,
+		&r.State, &reason, &r.OwnerID, &r.DownloadID, &r.TotalSize, &r.FileCount, &r.FailedFiles, &r.BackendCalled,
+		&r.Magnet, &r.Hold, &r.Seed, &r.CreatedAt)
 	r.Reason = Reason(reason)
 	return r, err
 }
@@ -131,14 +154,17 @@ func (l *Ledger) dropStaleClaim(ctx context.Context, r LedgerRow) error {
 	return err
 }
 
-// judge decides a conflict that needs no write; decided=false means take over.
+// judge decides a conflict that needs no write; decided=false means take
+// over. A duplicate row records nothing this folder added (the owner
+// already had it), so it is taken over: the backend dedups on its own, and
+// a torrent removed meanwhile is added again.
 func judge(have, r LedgerRow, alive func(string) bool) (claimOutcome, bool) {
 	switch {
 	case have.Token == r.Token:
 		return claimResume, true
 	case have.State == StateAdded && have.FailedFiles > 0:
 		return 0, false // a partly refused pack: a re-drop fills what is missing
-	case have.State == StateAdded || have.State == StateDuplicate:
+	case have.State == StateAdded || have.State == StateHeld || have.State == StateStart:
 		return claimDuplicate, true
 	case have.State == StateClaimed && alive(have.ProcessingPath):
 		return claimBusy, true

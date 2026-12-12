@@ -14,6 +14,12 @@ import (
 // ledger) atomically with the row. An error rolls both back.
 type AfterEnqueue func(ctx context.Context, tx *dbutil.Tx, row *Download) error
 
+// WatchOptions are a watched row's start flags: Paused adds it paused;
+// SeedAfter keeps it seeding once completed (Download.SeedAfter).
+type WatchOptions struct {
+	Paused, SeedAfter bool
+}
+
 // EnqueueWatched enqueues a WHOLE torrent (FileIndexWholeTorrent) for the
 // watch folder. Unlike Create it never touches an existing row: when the
 // owner already has ANY row of that torrent (whole or per-file, any status,
@@ -21,7 +27,7 @@ type AfterEnqueue func(ctx context.Context, tx *dbutil.Tx, row *Download) error
 // nothing, so a dropped file can neither requeue, unpause nor overlap the
 // owner's own downloads. A fresh row starts queued, or paused when asked.
 // A unique violation from a concurrent insert is reported the same way.
-func (s *Store) EnqueueWatched(ctx context.Context, d Download, paused bool, after AfterEnqueue) (row *Download, inserted bool, err error) {
+func (s *Store) EnqueueWatched(ctx context.Context, d Download, opt WatchOptions, after AfterEnqueue) (row *Download, inserted bool, err error) {
 	if d.InfoHash == "" || d.Magnet == "" || d.UserID == 0 {
 		return nil, false, errors.New("userID, infoHash and magnet are required")
 	}
@@ -40,7 +46,7 @@ func (s *Store) EnqueueWatched(ctx context.Context, d Download, paused bool, aft
 	if existing, err := s.anyRowOf(ctx, tx, d.UserID, d.InfoHash); err != nil || existing != nil {
 		return existing, false, err
 	}
-	row, err = s.insertWatched(ctx, tx, d, paused)
+	row, err = s.insertWatched(ctx, tx, d, opt)
 	if isUniqueViolation(err) {
 		_ = tx.Rollback()
 		existing, gerr := s.anyRowOf(ctx, s.db, d.UserID, d.InfoHash)
@@ -60,16 +66,16 @@ func (s *Store) EnqueueWatched(ctx context.Context, d Download, paused bool, aft
 	return row, true, nil
 }
 
-func (s *Store) insertWatched(ctx context.Context, tx *dbutil.Tx, d Download, paused bool) (*Download, error) {
+func (s *Store) insertWatched(ctx context.Context, tx *dbutil.Tx, d Download, opt WatchOptions) (*Download, error) {
 	status := StatusQueued
-	if paused {
+	if opt.Paused {
 		status = StatusPaused
 	}
 	var id int64
 	err := tx.QueryRowContext(ctx, `
-		INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet, tracker, category, status, priority, source, dest_base, dest_subdir, queued_since)
-		VALUES(?, ?, ?, '', 0, ?, ?, '', ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) RETURNING id
-	`, d.UserID, d.InfoHash, FileIndexWholeTorrent, d.Name, d.Magnet, d.Category, status, PriorityNormal, d.Source, d.DestBase, d.DestSubdir).Scan(&id)
+		INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet, tracker, category, status, priority, source, dest_base, dest_subdir, queued_since, seed_after)
+		VALUES(?, ?, ?, '', 0, ?, ?, '', ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?) RETURNING id
+	`, d.UserID, d.InfoHash, FileIndexWholeTorrent, d.Name, d.Magnet, d.Category, status, PriorityNormal, d.Source, d.DestBase, d.DestSubdir, opt.SeedAfter).Scan(&id)
 	if err != nil {
 		return nil, err
 	}

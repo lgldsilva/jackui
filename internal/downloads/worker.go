@@ -476,14 +476,14 @@ func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 	if err := h.FromHexString(d.InfoHash); err != nil {
 		return false
 	}
-	return d.KeepSeeding || matches(h)
+	return d.KeepSeeding || d.SeedAfter || matches(h)
 }
 
-// pinKeptSeed pins a keep_seeding row's torrent (unless the user stopped or
-// archived it) so the streamer keeps it like a seed-tracker torrent; reports
-// whether it did.
+// pinKeptSeed pins a keep_seeding or seed_after row's torrent (unless the
+// user stopped or archived it) so the streamer keeps it like a seed-tracker
+// torrent; reports whether it did.
 func (w *Worker) pinKeptSeed(d Download, h metainfo.Hash) bool {
-	if !d.KeepSeeding || d.SeedStoppedAt != nil || d.Archived() {
+	if !(d.KeepSeeding || d.SeedAfter) || d.SeedStoppedAt != nil || d.Archived() {
 		return false
 	}
 	w.streamer.PinSeed(h)

@@ -112,8 +112,8 @@ func TestDrivePrechecks(t *testing.T) {
 		mutate func(*Config)
 		reason Reason
 	}{
-		"paused":   {"drive/_paused/a.torrent", nil, ReasonModifierUnsupported},
-		"disabled": {"drive/a.torrent", func(c *Config) { c.Drive = nil }, ReasonDriveDisabled},
+		"unknown modifier": {"drive/_later/a.torrent", nil, ReasonModifierUnsupported},
+		"disabled":         {"drive/a.torrent", func(c *Config) { c.Drive = nil }, ReasonDriveDisabled},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -130,7 +130,7 @@ func TestDrivePrechecks(t *testing.T) {
 			}
 		})
 	}
-	w := &Worker{cfg: Config{Drive: func(context.Context, int64, publicationrequest.DirectBatchRequest) (publicationrequest.BatchProgress, error) {
+	w := &Worker{cfg: Config{Drive: func(context.Context, int64, publicationrequest.DirectBatchRequest, bool) (publicationrequest.BatchProgress, error) {
 		return publicationrequest.BatchProgress{}, nil
 	}}}
 	a := Alias{Kind: "drive"}

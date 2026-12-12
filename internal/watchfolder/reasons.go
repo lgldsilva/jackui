@@ -38,13 +38,14 @@ const (
 	ReasonDriveNothing        Reason = "drive_nothing_to_publish"
 	ReasonDriveRefused        Reason = "drive_refused"
 	ReasonDriveGaveUp         Reason = "drive_gave_up"
+	ReasonDiscarded           Reason = "discarded"
 )
 
 var allReasons = []Reason{ReasonTooLarge, ReasonInvalidTorrent, ReasonInvalidMagnet, ReasonBadFileName, ReasonUnreadable,
 	ReasonBadFolderName, ReasonUnknownAlias, ReasonModifierUnsupported, ReasonDestinationInvalid,
 	ReasonDriveDisabled, ReasonDriveNotAllowed, ReasonDrivePrivateRemote, ReasonDriveMetainfoLarge,
 	ReasonDriveUnavailable, ReasonDriveUnknownNode, ReasonDriveOtherNode, ReasonDriveTooManyFiles,
-	ReasonDriveNothing, ReasonDriveRefused, ReasonDriveGaveUp}
+	ReasonDriveNothing, ReasonDriveRefused, ReasonDriveGaveUp, ReasonDiscarded}
 
 var reasonMessages = map[Reason]string{
 	ReasonTooLarge:            "The .torrent file is larger than the 64 MiB limit.",
@@ -54,7 +55,7 @@ var reasonMessages = map[Reason]string{
 	ReasonUnreadable:          "The server is not allowed to read the file (check its permissions).",
 	ReasonBadFolderName:       "A folder name is invalid (ASCII letters, digits, spaces and common punctuation only, at most 128 bytes, at most 8 levels).",
 	ReasonUnknownAlias:        "The first folder is not a configured destination.",
-	ReasonModifierUnsupported: "This _ folder (modifier) is not supported for this destination yet.",
+	ReasonModifierUnsupported: "Unknown _ folder (modifier): use _paused, _review or _seed.",
 	ReasonDestinationInvalid:  "The configured local destination is not available to the owner.",
 	ReasonDriveDisabled:       "Drive publication is not enabled on this server.",
 	ReasonDriveNotAllowed:     "The owner is not allowed to publish to this Drive destination.",
@@ -67,6 +68,7 @@ var reasonMessages = map[Reason]string{
 	ReasonDriveNothing:        "The torrent has no non-empty file to publish.",
 	ReasonDriveRefused:        "Drive publication refused this torrent.",
 	ReasonDriveGaveUp:         "Drive publication kept failing; gave up after repeated attempts.",
+	ReasonDiscarded:           "Discarded from Downloads before it started.",
 }
 
 // Message is the fixed English sentence for the reason.

@@ -141,6 +141,7 @@ func (w *Worker) reseedAfterCompletion(d Download, renamed bool) {
 		log.Printf("downloads: #%d %q complete while archived — not reseeded", d.ID, d.Name)
 		return
 	}
+	w.pinKeptSeed(d, h) // a seed_after row keeps seeding like a seed-tracker torrent
 	if !w.streamer.MatchesSeedTrackerCached(h) && !w.streamer.IsSeedPinned(h) {
 		// Public/indexer swarms: stop seeding and release mmap/RSS.
 		w.dropTorrent(h)

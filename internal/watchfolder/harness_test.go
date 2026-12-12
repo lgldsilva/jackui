@@ -45,6 +45,7 @@ func (r *recorder) SaveMetainfo(mi *metainfo.MetaInfo) error {
 type driveCall struct {
 	user int64
 	req  publicationrequest.DirectBatchRequest
+	seed bool
 }
 
 type env struct {
@@ -84,8 +85,8 @@ func newEnv(t *testing.T, mutate ...func(*Config)) *env {
 			"homelab": {Name: "homelab", Kind: config.WatchKindLocal, Base: "/media", Subdir: "Incoming"},
 			"drive":   {Name: "drive", Kind: config.WatchKindDrive, Account: "acct", Logical: "library", Node: "edge-1"},
 		},
-		Drive: func(_ context.Context, user int64, r publicationrequest.DirectBatchRequest) (publicationrequest.BatchProgress, error) {
-			e.drive = append(e.drive, driveCall{user, r})
+		Drive: func(_ context.Context, user int64, r publicationrequest.DirectBatchRequest, seed bool) (publicationrequest.BatchProgress, error) {
+			e.drive = append(e.drive, driveCall{user, r, seed})
 			return e.driveResult(r)
 		}}
 	for _, m := range mutate {

@@ -166,9 +166,6 @@ func (w *Worker) observe(wk *walker, rel string) {
 func (w *Worker) take(ctx context.Context, root *os.Root, rel string, owner int) (job, bool) {
 	r, _ := parseRoute(rel)
 	reason := r.Reason
-	if reason == "" && r.Paused && w.cfg.Aliases[r.Alias].drive() {
-		reason = ReasonModifierUnsupported // Phase 2: held Drive publications
-	}
 	token := newToken()
 	if reason != "" {
 		w.failInPlace(ctx, root, rel, r, reason, token, owner)

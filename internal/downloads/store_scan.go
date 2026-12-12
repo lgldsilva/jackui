@@ -38,7 +38,7 @@ func scanGenericInto(r rowScanner, d *Download) error {
 		&startedAt, &completedAt, &d.Error, &d.CreatedAt,
 		&d.Priority, &d.Stalls, &queuedSince, &d.ActiveMagnet, &d.Source,
 		&d.DestBase, &d.DestSubdir, &d.CompletionDest, &linkedInt,
-		&seedStoppedAt, &d.KeepSeeding, &archivedAt,
+		&seedStoppedAt, &d.KeepSeeding, &archivedAt, &d.SeedAfter,
 	)
 	if err != nil {
 		return err

@@ -101,16 +101,33 @@ func message(j job, oc outcome) (string, string) {
 	if oc.item.FileCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s)", oc.item.FileCount))
 	}
-	if j.route.Paused {
-		parts = append(parts, "paused")
-	}
+	parts = append(parts, modifierLabels(j.route, oc.alias)...)
 	if oc.alias.drive() && oc.item.TotalSize > 0 {
 		parts = append(parts, fmt.Sprintf("about %d day(s) of Drive upload", uploadDays(oc.item.TotalSize)))
 	}
 	if oc.failedFiles > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) refused: %s", oc.failedFiles, oc.reason.Message()))
 	}
+	if oc.state == StateHeld {
+		parts = append(parts, "waiting: start it from Downloads")
+		return "Watch folder: held", strings.Join(parts, " · ")
+	}
 	return "Watch folder: added", strings.Join(parts, " · ")
+}
+
+// modifierLabels names the modifiers a notification reports.
+func modifierLabels(r Route, a Alias) []string {
+	var out []string
+	switch {
+	case r.Review && !a.drive():
+		out = append(out, "paused for review")
+	case r.Paused && !a.drive():
+		out = append(out, "paused")
+	}
+	if r.Seed {
+		out = append(out, "keeps seeding")
+	}
+	return out
 }
 
 // driveDailyBytes is Google Drive's upload quota per account and day.

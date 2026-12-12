@@ -54,11 +54,12 @@ func (a Alias) destination() string {
 
 // Downloads enqueues whole-torrent rows (downloads.Store).
 type Downloads interface {
-	EnqueueWatched(ctx context.Context, d downloads.Download, paused bool, after downloads.AfterEnqueue) (*downloads.Download, bool, error)
+	EnqueueWatched(ctx context.Context, d downloads.Download, opt downloads.WatchOptions, after downloads.AfterEnqueue) (*downloads.Download, bool, error)
 }
 
-// DriveFunc prepares and runs a direct Drive batch (publicationrequest).
-type DriveFunc func(ctx context.Context, userID int64, r publicationrequest.DirectBatchRequest) (publicationrequest.BatchProgress, error)
+// DriveFunc prepares and runs a direct Drive batch (publicationrequest);
+// seed asks to keep seeding every published file from Drive.
+type DriveFunc func(ctx context.Context, userID int64, r publicationrequest.DirectBatchRequest, seed bool) (publicationrequest.BatchProgress, error)
 
 // MetainfoSaver persists a .torrent in the node's metainfo cache.
 type MetainfoSaver interface {
@@ -213,6 +214,7 @@ func (w *Worker) Scan(ctx context.Context) {
 		}
 		w.run(ctx, root, owner, j)
 	}
+	w.runStarted(ctx, deadline)
 	if now := w.cfg.Now(); now.Sub(w.lastPurge) >= purgeEvery {
 		w.lastPurge = now
 		if n := purgeDone(root, now); n > 0 {
@@ -232,7 +234,17 @@ func (w *Worker) openRoot() (*os.Root, error) {
 	if !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
 		return nil, errors.New("not a real directory")
 	}
-	return os.OpenRoot(w.cfg.Root)
+	root, err := os.OpenRoot(w.cfg.Root)
+	if err != nil {
+		return nil, err
+	}
+	// The folder checked must be the one opened (not swapped for a link
+	// in between).
+	if got, err := root.Stat("."); err != nil || !os.SameFile(fi, got) {
+		_ = root.Close()
+		return nil, errors.New("torrents/ changed while it was opened")
+	}
+	return root, nil
 }
 
 // ensureReserved creates _processing and _done owner-only and _failed with

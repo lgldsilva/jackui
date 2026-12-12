@@ -956,6 +956,23 @@
       "invalidName": "O nome não pode conter \"/\" ou \"\\\".",
       "cancel": "Cancelar",
       "submit": "Renomear"
+    },
+    "watchHeld": {
+      "title_one": "Pasta monitorada: {{count}} item aguardando",
+      "title_other": "Pasta monitorada: {{count}} itens aguardando",
+      "paused": "Pausado",
+      "review": "Aguardando revisão",
+      "starting": "Iniciando…",
+      "files_one": "{{count}} arquivo",
+      "files_other": "{{count}} arquivos",
+      "days_one": "~{{count}} dia de upload no Drive",
+      "days_other": "~{{count}} dias de upload no Drive",
+      "seed": "continua semeando",
+      "start": "Iniciar",
+      "discard": "Descartar",
+      "discardAria": "Descartar {{name}}",
+      "discardTitle": "Descartar este item?",
+      "discardMessage": "{{name}} não será publicado. Soltar o arquivo de novo o adiciona depois."
     }
   },
   "viewer": {

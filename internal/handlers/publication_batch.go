@@ -171,6 +171,12 @@ func batchErrorText(ctx context.Context, err error) string {
 	return "publication unavailable"
 }
 
+// RequestSeedQuietly is requestSeedQuietly for the watch folder's Drive
+// batches (a _seed drop).
+func RequestSeedQuietly(ctx context.Context, seeds PublicationSeeds, user int64, in publicationintent.Intent) {
+	requestSeedQuietly(ctx, seeds, user, in)
+}
+
 // requestSeedQuietly asks to keep seeding a published file; a file that
 // cannot seed (yet) is not an error of the batch.
 func requestSeedQuietly(ctx context.Context, seeds PublicationSeeds, user int64, in publicationintent.Intent) {

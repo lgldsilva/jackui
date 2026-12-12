@@ -6,14 +6,18 @@ package main
 
 import (
 	"context"
+
 	"errors"
 	"log"
 	"path/filepath"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/handlers"
+	"github.com/lgldsilva/jackui/internal/publicationintent"
 	"github.com/lgldsilva/jackui/internal/publicationrequest"
 	"github.com/lgldsilva/jackui/internal/watchfolder"
 )
@@ -115,11 +119,28 @@ func watchDrive(pub *publicationApp) watchfolder.DriveFunc {
 	if pub == nil || pub.requests == nil {
 		return nil
 	}
-	return func(ctx context.Context, user int64, r publicationrequest.DirectBatchRequest) (publicationrequest.BatchProgress, error) {
+	return func(ctx context.Context, user int64, r publicationrequest.DirectBatchRequest, seed bool) (publicationrequest.BatchProgress, error) {
 		b, err := pub.requests.PrepareDirectBatch(ctx, user, r)
 		if err != nil {
 			return publicationrequest.BatchProgress{}, err
 		}
-		return b.Run(ctx, nil, nil)
+		var each func(publicationintent.Intent)
+		if seed && pub.seeds.Store != nil {
+			each = func(in publicationintent.Intent) { handlers.RequestSeedQuietly(ctx, pub.seeds, user, in) }
+		}
+		return b.Run(ctx, nil, each)
 	}
+}
+
+// registerWatchRoutes mounts the held list of the Downloads page on every
+// node (it only reads and flips ledger rows in the shared database; the
+// primary's scanner runs what is started).
+func registerWatchRoutes(api *gin.RouterGroup, deps *appDeps) {
+	if deps.db == nil || !deps.cfg.Auth.Enabled {
+		return
+	}
+	held := watchfolder.NewLedger(deps.db)
+	api.GET("/watch/held", handlers.WatchHeldList(held))
+	api.POST("/watch/held/:id/start", handlers.WatchHeldStart(held))
+	api.DELETE("/watch/held/:id", handlers.WatchHeldDiscard(held))
 }
