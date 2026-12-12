@@ -57,8 +57,11 @@ const packMember = `i.owner_id = $1 AND i.asset_version = $2 AND i.target_accoun
  AND i.source_path LIKE 'swarm/%' AND i.remote_dir <> ''`
 
 const (
+	// The pack's name is the folder carrying its own " [<hash8>]" (a watch
+	// folder may put the pack under sub-folders); a single-file torrent
+	// under a sub-folder has no such folder and is named after its file.
 	leaseLive = `(i.state IN ('staged','publishing','remote_created') AND i.lease_expires_at > clock_timestamp())`
-	qPacks    = `SELECT i.asset_version, i.target_account_id, i.destination_id, split_part(min(i.remote_dir), '/', 1),
+	qPacks    = `SELECT i.asset_version, i.target_account_id, i.destination_id, COALESCE(substring(min(i.remote_dir) from '(?:^|/)([^/]* \[' || left(i.asset_version, 8) || '\])(?:/|$)'), min(i.display_name)),
 	 count(*),
 	 count(*) FILTER (WHERE ` + leaseLive + `),
 	 count(*) FILTER (WHERE i.state IN ('staged','publishing','remote_created') AND NOT COALESCE(` + leaseLive + `, false)),

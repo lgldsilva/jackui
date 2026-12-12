@@ -1,0 +1,42 @@
+package streamer
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/anacrolix/torrent/metainfo"
+)
+
+// SaveMetainfo persists mi in the metainfo cache (tmp + rename) and reads it
+// back, so a caller that relies on the cache (a whole-torrent download of a
+// private torrent, a direct Drive publication) knows it is really there.
+// Unlike ImportTorrentBytes, every failure is returned.
+func (s *Streamer) SaveMetainfo(mi *metainfo.MetaInfo) error {
+	if mi == nil {
+		return errors.New("streamer: nil metainfo")
+	}
+	if s.metainfoDir == "" {
+		return errors.New("streamer: no metainfo cache directory")
+	}
+	h := mi.HashInfoBytes()
+	f, err := os.CreateTemp(s.metainfoDir, ".tmp-*.torrent")
+	if err != nil {
+		return fmt.Errorf("streamer: save metainfo: %w", err)
+	}
+	werr := mi.Write(f)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(f.Name(), s.metainfoPath(h))
+	}
+	if werr != nil {
+		_ = os.Remove(f.Name())
+		return fmt.Errorf("streamer: save metainfo: %w", werr)
+	}
+	if got := s.loadCachedMetainfo(h); got == nil || got.HashInfoBytes() != h {
+		return errors.New("streamer: saved metainfo does not read back")
+	}
+	return nil
+}

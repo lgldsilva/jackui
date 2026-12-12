@@ -101,7 +101,7 @@ func (r *batchRun) intent(index int) (publicationintent.Intent, outcome, error) 
 		return publicationintent.Intent{}, outcomeFailed, ErrSource
 	}
 	_, name, _ := fileOf(r.info, index)
-	t := target{hash: b.hash, doc: r.doc, index: index, size: length, name: name, dir: packDir(r.info, b.hash, index), prefix: swarmSourcePrefix}
+	t := target{hash: b.hash, doc: r.doc, index: index, size: length, name: name, dir: packDirUnder(b.req.Subdir, r.info, b.hash, index), prefix: swarmSourcePrefix}
 	in := intentOf(b.at.node, b.userID, b.req.Account, b.req.Logical, t, f, r.docSum)
 	in.TargetNodeID = b.at.targetOf()
 	return in, outcomeCreated, nil
