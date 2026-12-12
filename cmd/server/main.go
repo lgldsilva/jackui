@@ -363,6 +363,7 @@ func bootstrapApp() *appDeps {
 	deps.destinations = newDestinationService(deps)
 	initHLSManager(deps)
 	initPublication(deps)
+	initWatchFolder(deps)
 	if deps.cfg.IsEdge() {
 		// The boot purge wipes EVERY user's incognito rows — on an edge that would
 		// kill sessions live on the primary. Keep only the TTL loop for its own.

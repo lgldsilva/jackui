@@ -106,8 +106,18 @@ type payload struct {
 
 // NotifyUser records the notification in the in-app feed and pushes it to all
 // of the user's browser subscriptions. The feed write is the source of truth —
-// push delivery is opportunistic.
+// push delivery is opportunistic. A click opens the Watchlist page.
 func (s *Sender) NotifyUser(ctx context.Context, userID int, title, body, magnet string) error {
+	return s.notify(ctx, userID, title, body, magnet, "")
+}
+
+// NotifyUserAt is NotifyUser with no magnet and a click that opens url (an
+// app path such as "/downloads").
+func (s *Sender) NotifyUserAt(ctx context.Context, userID int, title, body, url string) error {
+	return s.notify(ctx, userID, title, body, "", url)
+}
+
+func (s *Sender) notify(ctx context.Context, userID int, title, body, magnet, url string) error {
 	if err := s.store.AddNotification(ctx, userID, title, body, magnet); err != nil {
 		return err
 	}
@@ -115,14 +125,20 @@ func (s *Sender) NotifyUser(ctx context.Context, userID int, title, body, magnet
 	if err != nil || len(subs) == 0 {
 		return err
 	}
-	msg, err := json.Marshal(payload{Title: title, Body: body, Magnet: magnet, URL: "/watchlist"})
-	if err != nil {
-		return err
-	}
+	msg := payloadFor(title, body, magnet, url)
 	for _, sub := range subs {
 		s.sendOne(ctx, sub, msg)
 	}
 	return nil
+}
+
+// payloadFor is the pushed JSON; an empty url opens the Watchlist page.
+func payloadFor(title, body, magnet, url string) []byte {
+	if url == "" {
+		url = "/watchlist"
+	}
+	msg, _ := json.Marshal(payload{Title: title, Body: body, Magnet: magnet, URL: url}) // plain strings: cannot fail
+	return msg
 }
 
 func (s *Sender) sendOne(ctx context.Context, sub Subscription, msg []byte) {

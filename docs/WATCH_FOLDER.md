@@ -1,0 +1,122 @@
+# Watch folder
+
+A `.torrent` or `.magnet` file dropped into a watched folder is added
+automatically, as a **whole torrent**, for a configured owner. The sub-folder
+it lands in decides the destination. After it is processed, the file leaves the
+folder, so it is never added twice. Issue #392 describes the design.
+
+Off by default. It runs only on the **primary** node and needs auth.
+
+## Layout
+
+```
+<JACKUI_WATCH_ROOT>/torrents/       must already exist (operator-created)
+├─ <alias>/                         e.g. homelab/, drive/ (configured)
+│  ├─ _paused/                      modifier: add paused (local aliases only, for now)
+│  └─ <Sub folder>/                 becomes a sub-folder at the destination
+├─ _done/<YYYY-MM-DD>/              processed files (owner-only), purged after 30 days
+├─ _failed/                         failed files + <name>.error.txt (reason)
+└─ _processing/                     internal: claimed files (do not touch)
+```
+
+- **Alias** = the first folder, defined in `JACKUI_WATCH_ALIASES` (JSON):
+  - `{"kind":"local","base":"/path","subdir":"optional"}`: a whole-torrent
+    download (one queue row) under `base[/subdir]/<sub-folders>`. `base` must
+    be one of the owner's download destinations (an external mount or a
+    promote destination). If it is not, the alias's items fail with
+    `destination_invalid`. Local downloads always run on the primary's queue.
+  - `{"kind":"drive","account":"…","destination":"<logical id>","node":"optional"}`:
+    a direct-to-Drive publication of every file, run by `node` (empty = this
+    node). The owner needs a grant for that destination. The sub-folders become
+    Drive folders above the pack folder: `Cartoons/<torrent> [hash8]/…`. A
+    single-file torrent goes into the sub-folder itself.
+- A folder starting with `_` is a **modifier**. Phase 1 supports `_paused`
+  (local aliases), at any depth after the alias. Other modifiers (`_seed`,
+  `_review`), and `_paused` under a Drive alias, fail with
+  `modifier_unsupported` until Phase 2. Move the file back once it is
+  supported.
+- Folder names must be printable ASCII (no `/\:*?"<>|`, no leading or trailing
+  space), at most 128 bytes, and at most 8 levels below the alias. File names
+  may be any UTF-8 up to 200 bytes.
+- Files directly in `torrents/` and folders that are not aliases are left
+  alone.
+
+## Behaviour
+
+- **Polling scan** every `JACKUI_WATCH_INTERVAL` seconds (default 30). It
+  works on Samba/NFS/FUSE shares; no inotify is used.
+- **Only stable files** are picked up: same size and mtime on two consecutive
+  scans, and not empty. These are ignored: hidden files, `~` files, `.part`,
+  `.tmp`, `.crdownload`, and anything that is not `.torrent`/`.magnet`.
+- **Claim** = an atomic rename into `_processing/`. The scanner then:
+  1. validates the file (64 MiB `.torrent` cap; `.magnet` = one magnet line
+     with a v1 infohash, BOM and CRLF accepted);
+  2. caches the `.torrent` metainfo on the node;
+  3. records the item in the ledger (`watch_folder_items`);
+  4. adds it;
+  5. moves the file to `_done/<date>/`, or to `_failed/` with a sidecar.
+- **Dedup** by infohash + resolved destination (`local:<base>`,
+  `drive:<account>/<destination>`). A torrent already added there, or one the
+  owner already has in Downloads (any status, archived included), goes to
+  `_done/` as `<name>.duplicate.<ext>` and is not added again. To allow a
+  re-add, an admin deletes its `watch_folder_items` row.
+- **Retry**: nothing is retried automatically. Moving a file from `_failed/`
+  back into an alias folder retries it.
+- **Infrastructure errors** leave the file in `_processing/`, and the next
+  scan resumes it. Such errors are: the database, the metainfo cache, a busy
+  large-parse gate, a Drive batch cut short by a timeout or a shutdown, or a
+  failed final move. A restart in the middle is safe: the ledger outcome is
+  committed before the file moves, and a local download row is inserted in the
+  same transaction as its ledger record.
+- **Not blocking**: in each scan, local items run before Drive items. A scan
+  stops starting new items after 5 minutes. At most 50 new files are claimed
+  per scan. Large items need no confirmation. The notification carries the
+  size, the file count and, for Drive, the estimated upload days at
+  750 GB/day.
+- **Notifications** go to the owner's in-app feed and Web Push, for items
+  that are added, already added, or failed. They never carry a magnet or a
+  tracker URL.
+- **One scanner**: each scan holds a PostgreSQL advisory lock, so two
+  primaries that overlap during a rollout never scan at the same time.
+
+## Security
+
+- The folder is opened as an `os.Root` confinement: nothing outside
+  `torrents/` can be read, moved or deleted. Symlinks are never followed: a
+  symlinked file or folder is skipped, and `torrents/` itself must be a real
+  folder. A parent that is swapped for a symlink *inside* the root between
+  the walk and the claim may be followed, but it never leaves `torrents/`.
+- Moves never overwrite. A taken name gets `.<tag>` before the extension.
+- `.torrent` files can carry private-tracker passkeys:
+  - announce URLs are never logged;
+  - `_done/` and its files are owner-only (0700/0600);
+  - stored magnets keep only trackers on public hosts (no peer hints, no LAN
+    addresses).
+
+  `_failed/` takes the mode of `torrents/` so the share user can move files
+  back from it. Mode changes are best-effort on shares that refuse them.
+- Folder and file names are untrusted. Names that are invalid or too long
+  fail to `_failed/` (a too-long name gets a shortened one there).
+
+## Known limits
+
+- Drive publication refuses torrents with metainfo over 8 MiB or more than
+  65,536 files (`drive_metainfo_too_large`, `drive_too_many_files`). Use a
+  local alias for those.
+- A private torrent is never sent to another node (`drive_private_remote`).
+- A Drive sub-folder shared by several torrents is one Drive folder. Trashing
+  it makes the readback of every pack under it fail until a new upload
+  replaces it.
+- Two single-file torrents with the same file name in the same Drive
+  sub-folder get the same display name, as flat publications already do.
+- `_done/<date>` uses the process's local time (the container's `TZ`).
+- A deployment with a hand-maintained compose file must add the
+  `JACKUI_WATCH_*` variables there. The repository's compose is not used in
+  that case.
+
+## Extension point (Phase 3)
+
+Automatic category: when an item has no explicit sub-folder, a category
+function (for example the existing title classifier) could pick one. It would
+plug in where `Route.Subdir()` is read in `watchfolder.Worker.addLocal` and
+`addDrive`.

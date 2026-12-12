@@ -30,6 +30,10 @@ type DirectBatchRequest struct {
 	Account     string
 	Logical     string
 	TargetNode  string
+	// Subdir is a folder path under the destination every file publishes
+	// into (ValidSubdir); "" keeps the default layout. Set by the watch
+	// folder only: the HTTP batch request has no such field.
+	Subdir string
 }
 
 // BatchProgress counts a batch's files as it goes: Created (new intents),
@@ -61,7 +65,7 @@ func (s *Service) PrepareDirectBatch(ctx context.Context, userID int64, r Direct
 		return nil, ErrUnsupported
 	}
 	if ctx == nil || userID <= 0 || strings.TrimSpace(r.Account) == "" || strings.TrimSpace(r.Logical) == "" ||
-		r.All == (len(r.FileIndices) > 0) || len(r.FileIndices) > MaxBatchFiles {
+		r.All == (len(r.FileIndices) > 0) || len(r.FileIndices) > MaxBatchFiles || !ValidSubdir(r.Subdir) {
 		return nil, ErrInvalid
 	}
 	indices := slices.Clone(r.FileIndices)
@@ -90,7 +94,7 @@ func (s *Service) PrepareDirectBatch(ctx context.Context, userID int64, r Direct
 // so a second one only follows the first; another selection of the same
 // torrent is another batch.
 func (b *DirectBatch) Key() string {
-	return strings.Join([]string{b.hash.HexString(), b.req.Account, b.req.Logical, b.at.node, b.selection()}, "\x00")
+	return strings.Join([]string{b.hash.HexString(), b.req.Account, b.req.Logical, b.at.node, b.selection(), b.req.Subdir}, "\x00")
 }
 
 // selection names the files picked: "all", or a digest of the indices.

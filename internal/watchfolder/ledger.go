@@ -1,0 +1,165 @@
+package watchfolder
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/lgldsilva/jackui/internal/dbutil"
+)
+
+// Ledger states.
+const (
+	StateClaimed   = "claimed"
+	StateAdded     = "added"
+	StateDuplicate = "duplicate"
+	StateFailed    = "failed"
+)
+
+// LedgerRow is one watch_folder_items row.
+type LedgerRow struct {
+	InfoHash, Destination, Alias, Token string
+	ProcessingPath, FileName            string
+	Subdir, Modifiers                   string
+	State                               string
+	Reason                              Reason
+	OwnerID                             int
+	DownloadID                          int64
+	TotalSize                           int64
+	FileCount, FailedFiles              int
+	BackendCalled                       bool
+}
+
+// final reports whether the row has an outcome (only the move is left).
+func (r LedgerRow) final() bool { return r.State != StateClaimed }
+
+type claimOutcome int
+
+const (
+	claimFresh     claimOutcome = iota // this token owns the row (new or taken over)
+	claimResume                        // the row already belongs to this token
+	claimDuplicate                     // the torrent was already added/present for the destination
+	claimBusy                          // another drop of it is still being processed
+)
+
+// Ledger is the PostgreSQL ledger of claimed files.
+type Ledger struct{ db *dbutil.DB }
+
+// NewLedger wraps the shared pool.
+func NewLedger(pool *sql.DB) *Ledger { return &Ledger{db: dbutil.Wrap(pool)} }
+
+const (
+	ledgerCols = `info_hash, destination, alias, claim_token, processing_path, file_name, subdir, modifiers, state, reason,
+	 owner_id, COALESCE(download_id, 0), total_size, file_count, failed_files, backend_called_at IS NOT NULL`
+	qLedgerInsert = `INSERT INTO watch_folder_items(info_hash, destination, alias, claim_token, processing_path, file_name, subdir, modifiers, state, owner_id, total_size, file_count)
+	 VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'claimed', ?, ?, ?) ON CONFLICT (info_hash, destination) DO NOTHING`
+	qLedgerTakeover = `UPDATE watch_folder_items SET claim_token=?, processing_path=?, file_name=?, alias=?, subdir=?, modifiers=?,
+	 state='claimed', reason='', owner_id=?, download_id=NULL, total_size=?, file_count=?, failed_files=0, backend_called_at=NULL, updated_at=now()
+	 WHERE info_hash=? AND destination=? AND claim_token=? AND state=?`
+)
+
+func scanLedger(row interface{ Scan(...any) error }) (LedgerRow, error) {
+	var r LedgerRow
+	var reason string
+	err := row.Scan(&r.InfoHash, &r.Destination, &r.Alias, &r.Token, &r.ProcessingPath, &r.FileName, &r.Subdir, &r.Modifiers,
+		&r.State, &reason, &r.OwnerID, &r.DownloadID, &r.TotalSize, &r.FileCount, &r.FailedFiles, &r.BackendCalled)
+	r.Reason = Reason(reason)
+	return r, err
+}
+
+// Claim records r (state claimed) for its (infohash, destination). An
+// existing row decides: the same token resumes; added/duplicate makes this
+// drop a duplicate; failed — or claimed by a token whose file alive() says
+// is gone — is taken over; claimed by a live file is busy.
+func (l *Ledger) Claim(ctx context.Context, r LedgerRow, alive func(processingPath string) bool) (LedgerRow, claimOutcome, error) {
+	for range 3 {
+		res, err := l.db.ExecContext(ctx, qLedgerInsert, r.InfoHash, r.Destination, r.Alias, r.Token, r.ProcessingPath, r.FileName,
+			r.Subdir, r.Modifiers, r.OwnerID, r.TotalSize, r.FileCount)
+		if err != nil {
+			return LedgerRow{}, 0, err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			r.State, r.Reason, r.BackendCalled, r.DownloadID, r.FailedFiles = StateClaimed, "", false, 0, 0
+			return r, claimFresh, nil
+		}
+		have, err := scanLedger(l.db.QueryRowContext(ctx, `SELECT `+ledgerCols+` FROM watch_folder_items WHERE info_hash=? AND destination=?`, r.InfoHash, r.Destination))
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return LedgerRow{}, 0, err
+		}
+		if out, decided := judge(have, r, alive); decided {
+			return have, out, nil
+		}
+		if ok, err := l.takeover(ctx, have, r); err != nil || ok {
+			r.State, r.Reason, r.BackendCalled, r.DownloadID, r.FailedFiles = StateClaimed, "", false, 0, 0
+			return r, claimFresh, err
+		}
+	}
+	return LedgerRow{}, 0, errors.New("watchfolder: ledger row keeps changing")
+}
+
+// judge decides a conflict that needs no write; decided=false means take over.
+func judge(have, r LedgerRow, alive func(string) bool) (claimOutcome, bool) {
+	switch {
+	case have.Token == r.Token:
+		return claimResume, true
+	case have.State == StateAdded || have.State == StateDuplicate:
+		return claimDuplicate, true
+	case have.State == StateClaimed && alive(have.ProcessingPath):
+		return claimBusy, true
+	}
+	return 0, false
+}
+
+func (l *Ledger) takeover(ctx context.Context, have, r LedgerRow) (bool, error) {
+	res, err := l.db.ExecContext(ctx, qLedgerTakeover, r.Token, r.ProcessingPath, r.FileName, r.Alias, r.Subdir, r.Modifiers,
+		r.OwnerID, r.TotalSize, r.FileCount, have.InfoHash, have.Destination, have.Token, have.State)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// ByToken reads the row a claim token owns.
+func (l *Ledger) ByToken(ctx context.Context, token string) (LedgerRow, bool, error) {
+	r, err := scanLedger(l.db.QueryRowContext(ctx, `SELECT `+ledgerCols+` FROM watch_folder_items WHERE claim_token=?`, token))
+	if errors.Is(err, sql.ErrNoRows) {
+		return LedgerRow{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+// MarkCalled records that the backend is about to be called for token.
+func (l *Ledger) MarkCalled(ctx context.Context, token string) error {
+	return one(l.db.ExecContext(ctx, `UPDATE watch_folder_items SET backend_called_at=now(), updated_at=now() WHERE claim_token=?`, token))
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// Finish records token's outcome, through x (a transaction) when given.
+func (l *Ledger) Finish(ctx context.Context, x execer, token, state string, reason Reason, downloadID int64, failedFiles int) error {
+	if x == nil {
+		x = l.db
+	}
+	var dl any
+	if downloadID > 0 {
+		dl = downloadID
+	}
+	return one(x.ExecContext(ctx, `UPDATE watch_folder_items SET state=?, reason=?, download_id=?, failed_files=?, updated_at=now() WHERE claim_token=?`,
+		state, string(reason), dl, failedFiles, token))
+}
+
+func one(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errors.New("watchfolder: ledger row not found")
+	}
+	return nil
+}

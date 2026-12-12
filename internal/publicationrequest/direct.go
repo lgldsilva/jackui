@@ -2,8 +2,6 @@ package publicationrequest
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -209,22 +207,7 @@ func fileOf(info *metainfo.Info, index int) (int64, string, bool) {
 // torrent folder plus a digest of the directories, so files stay apart. A
 // single-file torrent publishes into the destination itself ("").
 func packDir(info *metainfo.Info, hash metainfo.Hash, index int) string {
-	if len(info.Files) == 0 || index < 0 || index >= len(info.Files) {
-		return ""
-	}
-	top := packFolderName(info.BestName(), hash)
-	parts := []string{top}
-	if p := info.Files[index].BestPath(); len(p) > 1 {
-		for _, c := range p[:len(p)-1] {
-			parts = append(parts, folderComponent(c))
-		}
-	}
-	dir := strings.Join(parts, "/")
-	if publicationintent.ValidRemoteDir(dir) {
-		return dir
-	}
-	sum := sha256.Sum256([]byte(dir))
-	return top + "/" + hex.EncodeToString(sum[:8])
+	return packDirUnder("", info, hash, index)
 }
 
 // packFolderName is the pack's top folder: its cleaned name, cut so the
