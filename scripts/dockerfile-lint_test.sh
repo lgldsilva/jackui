@@ -57,12 +57,26 @@ check_npm_ci_ignores_scripts() {
 	! grep -Fv -- '--ignore-scripts' <<<"${lines}" || fail "${file##*/}: npm install above runs dependency lifecycle scripts (add --ignore-scripts)"
 }
 
+# The Go binary is cross-compiled on $BUILDPLATFORM. A Dockerfile that builds
+# Go must take the target from BuildKit, refuse an empty one and check the
+# result, or a multi-arch build ships the builder's binary without any error.
+# shellcheck disable=SC2016 # The patterns are literal Dockerfile text.
+check_go_build_targets_platform() {
+	local file=$1
+	grep -Eq '(^|[^[:alnum:]_-])go[[:space:]]+build([[:space:]]|$)' "${file}" || return 0
+	grep -Eq '^ARG[[:space:]]+TARGETARCH$' "${file}" || fail "${file##*/}: go build without ARG TARGETARCH"
+	grep -Fq 'test -n "$TARGETARCH"' "${file}" || fail "${file##*/}: go build does not refuse an empty TARGETARCH"
+	grep -Fq 'GOARCH=${TARGETARCH} go build' "${file}" || fail "${file##*/}: go build does not target GOARCH=\${TARGETARCH}"
+	grep -Fq 'build[[:space:]]+GOARCH=${TARGETARCH}' "${file}" || fail "${file##*/}: built binary's GOARCH is not checked (go version -m)"
+}
+
 test_production_dockerfiles() {
 	local file count=0
 	while IFS= read -r file; do
 		[[ -n "$(external_bases "${file}")" ]] || fail "${file##*/}: no base image found"
 		check_bases_are_digest_pinned "${file}"
 		check_npm_ci_ignores_scripts "${file}"
+		check_go_build_targets_platform "${file}"
 		count=$((count + 1))
 	done < <(production_dockerfiles)
 	((count > 0)) || fail 'no production Dockerfile found'
@@ -97,6 +111,16 @@ RUN npm ci"
 	expect_fixture 1 'chained npm install with scripts' "FROM alpine:3${pin}
 RUN true && npm install --omit=dev"
 	expect_fixture 1 'no base image' '# empty'
+	expect_fixture 1 'go build for the builder platform' "FROM golang:1${pin}
+RUN go build -o app ."
+	expect_fixture 1 'go build with an unchecked target' "FROM golang:1${pin}
+ARG TARGETARCH
+RUN test -n \"\$TARGETARCH\" && GOARCH=\${TARGETARCH} go build -o app ."
+	expect_fixture 0 'go build for the target platform' "FROM golang:1${pin}
+ARG TARGETARCH
+RUN test -n \"\$TARGETARCH\" && GOARCH=\${TARGETARCH} go build -o app . && \\
+    go version -m app | grep -Eq \"^[[:space:]]+build[[:space:]]+GOARCH=\${TARGETARCH}\\\$\""
+
 }
 
 test_workflow_runs_this_suite() {

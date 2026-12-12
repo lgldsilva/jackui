@@ -7,13 +7,19 @@
 # Usage:
 #   release-images.sh scan    <repository@sha256:digest> <os/arch> <sbom-file>
 #   release-images.sh promote <repository@sha256:digest> <tag>...
+#   release-images.sh arch    <repository@sha256:digest> <os/arch>
 #
 # scan    fails on any fixable CRITICAL vulnerability in that platform of the
 #         digest, then writes its CycloneDX SBOM.
 # promote points each <tag> of the same repository at the digest and verifies
 #         the registry now serves that exact digest under every tag.
+# arch    fails unless /app/jackui in that platform of the digest is a static
+#         ELF for that CPU. The Go binary is cross-compiled on the builder's
+#         platform, so a build stage that lost TARGETARCH would otherwise ship
+#         an amd64 binary inside the arm64 image without any build error.
 #
-# Needs trivy (scan), docker buildx and jq (promote), and a logged-in registry.
+# Needs trivy (scan), docker buildx and jq (promote), docker and file (arch),
+# and a logged-in registry.
 set -euo pipefail
 
 readonly TRIVY_TIMEOUT="${TRIVY_TIMEOUT:-20m}"
@@ -25,7 +31,8 @@ die() {
 
 usage() {
 	die 'usage: release-images.sh scan <repo@sha256:digest> <os/arch> <sbom-file>' \
-		'| promote <repo@sha256:digest> <tag>...'
+		'| promote <repo@sha256:digest> <tag>...' \
+		'| arch <repo@sha256:digest> <os/arch>'
 }
 
 # A tag can be re-pointed between the scan and the promotion; a digest cannot.
@@ -90,11 +97,45 @@ promote() {
 	done
 }
 
+readonly BINARY_PATH=/app/jackui
+
+arch() {
+	[[ $# -eq 2 ]] || usage
+	local ref="$1" platform="$2" want cid desc bin
+	require_digest_ref "${ref}"
+	case "${platform}" in
+	linux/amd64) want='x86-64' ;;
+	linux/arm64) want='ARM aarch64' ;;
+	*) die "no expected ELF machine for platform: '${platform}'" ;;
+	esac
+
+	bin="$(mktemp)"
+	cid="$(docker create --platform "${platform}" "${ref}")" || {
+		rm -f -- "${bin}"
+		die "cannot create a container from ${ref} (${platform})"
+	}
+	if ! docker cp "${cid}:${BINARY_PATH}" "${bin}"; then
+		docker rm "${cid}" >/dev/null 2>&1 || true
+		rm -f -- "${bin}"
+		die "cannot copy ${BINARY_PATH} out of ${ref} (${platform})"
+	fi
+	docker rm "${cid}" >/dev/null 2>&1 || true
+	desc="$(file -b -- "${bin}")" || desc=''
+	rm -f -- "${bin}"
+
+	echo "${ref} (${platform}): ${desc}"
+	[[ "${desc}" == "ELF 64-bit LSB executable, ${want},"* ]] ||
+		die "${BINARY_PATH} in ${ref} (${platform}) is not built for ${want}: ${desc}"
+	[[ "${desc}" == *'statically linked'* ]] ||
+		die "${BINARY_PATH} in ${ref} (${platform}) is not statically linked: ${desc}"
+}
+
 [[ $# -ge 1 ]] || usage
 cmd="$1"
 shift
 case "${cmd}" in
 scan) scan "$@" ;;
 promote) promote "$@" ;;
+arch) arch "$@" ;;
 *) usage ;;
 esac

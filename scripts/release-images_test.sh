@@ -50,16 +50,28 @@ STUB
 
 # Stub docker: `imagetools create` succeeds unless STUB_CREATE=fail;
 # `imagetools inspect` reports STUB_SERVED as the digest behind any tag.
+# `create`/`cp`/`rm` (arch) fail on STUB_CONTAINER=fail / STUB_CP=fail.
 cat >"${work}/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "docker $*" >>"${CALLS:?}"
+case "$1" in
+create) [[ "${STUB_CONTAINER:-ok}" == ok ]] || exit 1; echo cid123; exit 0 ;;
+cp) [[ "${STUB_CP:-ok}" == ok ]] || exit 1; : >"$3"; exit 0 ;;
+rm) exit 0 ;;
+esac
 case "$3" in
 create) [[ "${STUB_CREATE:-ok}" == ok ]] || { echo 'denied' >&2; exit 1; } ;;
 inspect) printf '{"mediaType":"x","digest":"%s","manifests":[{"digest":"sha256:child"}]}\n' "${STUB_SERVED:?}" ;;
 *) exit 64 ;;
 esac
 STUB
-chmod +x "${work}/bin/trivy" "${work}/bin/docker"
+# Stub file: describes any binary as STUB_FILE.
+cat >"${work}/bin/file" <<'STUB'
+#!/usr/bin/env bash
+echo "file $*" >>"${CALLS:?}"
+echo "${STUB_FILE:?}"
+STUB
+chmod +x "${work}/bin/trivy" "${work}/bin/docker" "${work}/bin/file"
 
 # gate <args...> → exit status of release-images.sh with the stubs on PATH.
 gate() {
@@ -124,6 +136,29 @@ STUB_SERVED="${DIGEST}" expect_fail 'promotion of a tag' promote "${REPO}:stagin
 STUB_SERVED="${DIGEST}" expect_fail 'promotion to a bad tag' promote "${REF}" 'bad tag'
 STUB_SERVED="${DIGEST}" expect_fail 'promotion to a tag with a repository' promote "${REF}" other/app:latest
 STUB_SERVED="${DIGEST}" expect_fail 'promotion without tags' promote "${REF}"
+# --- arch -------------------------------------------------------------------
+readonly ELF_ARM='ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=x, stripped'
+readonly ELF_X86='ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=x, stripped'
+STUB_FILE="${ELF_ARM}" expect_pass 'arm64 binary in the arm64 image' arch "${REF}" linux/arm64
+called "docker create --platform linux/arm64 ${REF}" ||
+	fail "arch must open the asked platform of the digest: $(cat "${CALLS}")"
+called 'docker cp cid123:/app/jackui' || fail 'arch must inspect /app/jackui'
+called 'docker rm cid123' || fail 'arch must remove its container'
+STUB_FILE="${ELF_X86}" expect_pass 'amd64 binary in the amd64 image' arch "${REF}" linux/amd64
+STUB_FILE="${ELF_X86}" expect_fail 'amd64 binary in the arm64 image' arch "${REF}" linux/arm64
+grep -Fq 'is not built for ARM aarch64' "${work}/out" ||
+	fail "architecture mismatch must be explained: $(cat "${work}/out")"
+STUB_FILE="${ELF_ARM}" expect_fail 'arm64 binary in the amd64 image' arch "${REF}" linux/amd64
+STUB_FILE="${ELF_ARM/statically linked/dynamically linked}" expect_fail 'dynamic binary' arch "${REF}" linux/arm64
+STUB_FILE='ASCII text' expect_fail 'not an executable' arch "${REF}" linux/amd64
+STUB_FILE="${ELF_ARM}" STUB_CONTAINER=fail expect_fail 'image cannot be opened' arch "${REF}" linux/arm64
+STUB_FILE="${ELF_ARM}" STUB_CP=fail expect_fail 'binary missing' arch "${REF}" linux/arm64
+called 'docker rm cid123' || fail 'arch must remove its container after a failed copy'
+STUB_FILE="${ELF_ARM}" expect_fail 'arch of a tag' arch "${REPO}:latest" linux/arm64
+[[ ! -s "${CALLS}" ]] || fail 'a tag reference must be refused before docker runs'
+STUB_FILE="${ELF_ARM}" expect_fail 'arch of an unknown platform' arch "${REF}" linux/s390x
+STUB_FILE="${ELF_ARM}" expect_fail 'arch without a platform' arch "${REF}"
+
 expect_fail 'unknown command' publish "${REF}"
 expect_fail 'no command'
 
@@ -161,10 +196,17 @@ scan_nvidia="$(lines -E 'release-images\.sh scan "\$\{IMAGE\}@\$\{DIGEST\}" linu
 [[ -n "${scan_default_amd64}" ]] || fail 'release.yml: default image amd64 is not scanned'
 [[ -n "${scan_default_arm64}" ]] || fail 'release.yml: default image arm64 is not scanned'
 [[ -n "${scan_nvidia}" ]] || fail 'release.yml: nvidia image is not scanned'
-[[ "$(count -F 'DIGEST: ${{ steps.build_default.outputs.digest }}')" -eq 3 ]] ||
+[[ "$(count -F 'DIGEST: ${{ steps.build_default.outputs.digest }}')" -eq 4 ]] ||
 	fail 'release.yml: default scans and promotion must use the build_default digest'
 [[ "$(count -F 'DIGEST: ${{ steps.build_nvidia.outputs.digest }}')" -eq 2 ]] ||
 	fail 'release.yml: nvidia scan and promotion must use the build_nvidia digest'
+
+# Every platform of the default image is checked for the binary's CPU (the
+# build cross-compiles), before any tag moves.
+arch_amd64="$(lines -E 'release-images\.sh arch "\$\{IMAGE\}@\$\{DIGEST\}" linux/amd64$')"
+arch_arm64="$(lines -E 'release-images\.sh arch "\$\{IMAGE\}@\$\{DIGEST\}" linux/arm64$')"
+[[ -n "${arch_amd64}" && -n "${arch_arm64}" ]] ||
+	fail 'release.yml: the default image binary architecture is not checked on every platform'
 
 # Tags move only after the last scan.
 promote_default="$(lines -F 'release-images.sh promote "${IMAGE}@${DEFAULT_DIGEST}" "${VERSION}" latest')"
@@ -173,7 +215,7 @@ promote_nvidia="$(lines -F 'release-images.sh promote "${IMAGE}@${NVIDIA_DIGEST}
 [[ -n "${promote_nvidia}" ]] || fail 'release.yml: nvidia image is not promoted to :nvidia'
 [[ "$(count -F 'release-images.sh promote')" -eq 2 ]] ||
 	fail 'release.yml: unexpected extra promotion'
-for scan_line in "${scan_default_amd64}" "${scan_default_arm64}" "${scan_nvidia}"; do
+for scan_line in "${scan_default_amd64}" "${scan_default_arm64}" "${scan_nvidia}" "${arch_amd64}" "${arch_arm64}"; do
 	[[ "${scan_line}" -lt "${promote_default}" && "${scan_line}" -lt "${promote_nvidia}" ]] ||
 		fail 'release.yml: a tag is promoted before every scan has run'
 done
