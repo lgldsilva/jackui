@@ -92,7 +92,7 @@ func message(j job, oc outcome) (string, string) {
 	case StateFailed:
 		return "Watch folder: failed", fmt.Sprintf("%s: %s", j.route.Name, oc.reason.Message())
 	case StateDuplicate:
-		return "Watch folder: already added", fmt.Sprintf("%s → %s was already added; skipped.", name, where)
+		return "Watch folder: already added", fmt.Sprintf("%s (dropped in %s) is already in Downloads; skipped.", name, where)
 	}
 	parts := []string{fmt.Sprintf("%s → %s", name, where)}
 	if oc.item.TotalSize > 0 {

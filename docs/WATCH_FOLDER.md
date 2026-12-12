@@ -123,10 +123,15 @@ Off by default. It runs only on the **primary** node and needs auth.
 - Two single-file torrents with the same file name in the same Drive
   sub-folder get the same display name, as flat publications already do.
 - `_done/<date>` uses the process's local time (the container's `TZ`).
-- The repository's `docker-compose.yml` lists the container environment
-  explicitly and does not forward `JACKUI_WATCH_*` (nor mount the watch
-  root): add them, and a bind mount for the root, to the compose file you
-  deploy with (hand-maintained or not).
+- The repository's `docker-compose.yml` forwards `JACKUI_WATCH_*` but mounts
+  no extra folder: put the root under a path the container already sees (a
+  storage mount), or add a bind mount. A hand-maintained compose needs the
+  variables added by hand.
+- A `.magnet`'s trackers are filtered by resolving their hosts when the file
+  is read: during a DNS outage they are dropped, and the stored magnet then
+  relies on DHT and peer exchange.
+- More than 20,000 entries under the aliases are walked over several scans;
+  files beyond that in one huge alias wait until the folder shrinks.
 - A file the server cannot read (permissions) fails with `unreadable`.
 
 ## Extension point (Phase 3)

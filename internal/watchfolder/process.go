@@ -48,7 +48,10 @@ func (w *Worker) process(ctx context.Context, root *os.Root, owner int, j job) (
 	if !known {
 		return failed(ReasonUnknownAlias, alias), nil
 	}
-	alias = w.resolveLocal(owner, alias)
+	alias, err := w.resolveLocal(ctx, owner, alias)
+	if err != nil {
+		return nil, err
+	}
 	it, err := readItem(ctx, root, j.path, w.cfg.TrackerAllowed)
 	var ie itemError
 	if errors.As(err, &ie) {
@@ -68,22 +71,27 @@ func (w *Worker) process(ctx context.Context, root *os.Root, owner int, j job) (
 	return w.claimAndAdd(ctx, root, owner, j, alias, it)
 }
 
-// resolveLocal re-checks a local alias' destination for this owner.
-func (w *Worker) resolveLocal(owner int, a Alias) Alias {
+// resolveLocal re-checks a local alias' destination for this owner. A
+// refusal while the owner itself cannot be read (a database hiccup) is
+// infrastructure: the file waits instead of failing destination_invalid.
+func (w *Worker) resolveLocal(ctx context.Context, owner int, a Alias) (Alias, error) {
 	if a.drive() || w.cfg.Resolve == nil {
-		return a
+		return a, nil
 	}
 	if a.Base == "" {
 		a.BadDest = true // never the default download dir
-		return a
+		return a, nil
 	}
 	base, sub, err := w.cfg.Resolve(owner, a.Base, a.Subdir)
 	if err != nil || base == "" {
+		if _, oerr := w.cfg.Owner(ctx); oerr != nil {
+			return a, oerr
+		}
 		a.BadDest = true
-		return a
+		return a, nil
 	}
 	a.Base, a.Subdir, a.BadDest = base, sub, false
-	return a
+	return a, nil
 }
 
 // precheck refuses what is known to fail before touching the ledger.
