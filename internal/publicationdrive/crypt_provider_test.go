@@ -25,6 +25,7 @@ import (
 type memDrive struct {
 	objects map[string][]byte
 	names   map[string]string
+	partial []byte // what the last upload received before failing
 }
 
 func (m *memDrive) Capabilities(context.Context, string) (publicationintent.Capabilities, error) {
@@ -37,6 +38,7 @@ func (m *memDrive) LookupByIdempotencyKey(context.Context, string, string, strin
 
 func (m *memDrive) Upload(ctx context.Context, account, _, key string, size int64, body io.Reader) (publicationintent.RemoteObject, error) {
 	b, err := io.ReadAll(io.LimitReader(body, size))
+	m.partial = b
 	if err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
@@ -185,3 +187,36 @@ func TestCryptProviderObjectReadableByRclone(t *testing.T) {
 		t.Fatalf("rclone read %d bytes (err %v), want the %d-byte plaintext", len(got), err, len(plain))
 	}
 }
+
+// A block that fails authentication is a terminal digest mismatch, not a
+// read error the executor would retry forever.
+func TestCryptProviderTamperedObjectIsDigestMismatch(t *testing.T) {
+	cp, drive := newCryptFixture(t, "pw")
+	plain := make([]byte, 100_000)
+	remote, err := upload(t, cp, "secret", "", "a.bin", plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive.objects[remote.ObjectID][len(cryptMagic)+30] ^= 1 // inside the first block
+	if err := verify(t, cp, remote, plain); !errors.Is(err, publicationverify.ErrDigestMismatch) {
+		t.Fatalf("err=%v, want ErrDigestMismatch", err)
+	}
+}
+
+// A body that fails mid-upload sends no short sealed block.
+func TestCryptProviderFailingBodySendsWholeBlocksOnly(t *testing.T) {
+	cp, drive := newCryptFixture(t, "pw")
+	boom := errors.New("swarm read failed")
+	body := io.MultiReader(bytes.NewReader(make([]byte, 70_000)), iotestErr{boom})
+	ctx := publicationintent.WithDisplayName(context.Background(), "b.bin")
+	if _, err := cp.Upload(ctx, "acct", "secret", "swarm/b", 200_000, body); !errors.Is(err, boom) {
+		t.Fatalf("err=%v, want the body's failure", err)
+	}
+	if got, want := len(drive.partial), 32+64*1024+16; got != want {
+		t.Fatalf("sent %d bytes, want header + one whole block = %d", got, want)
+	}
+}
+
+type iotestErr struct{ err error }
+
+func (e iotestErr) Read([]byte) (int, error) { return 0, e.err }

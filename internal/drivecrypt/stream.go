@@ -7,48 +7,62 @@ import (
 	"golang.org/x/crypto/nacl/secretbox"
 )
 
-// EncryptReader returns the encrypted form of r: the 32-byte header, then
-// each 64 KiB block sealed with secretbox under an incrementing nonce.
-func (c *Cipher) EncryptReader(r io.Reader, nonce Nonce) io.Reader {
-	return &encrypter{c: c, src: r, nonce: nonce, buf: append([]byte(magic), nonce[:]...)}
+// EncryptReader returns the encrypted form of exactly size bytes of r: the
+// 32-byte header, then each 64 KiB block sealed with secretbox under an
+// incrementing nonce.
+//
+// A block is sealed only once all its plaintext was read. A source that fails
+// or ends early yields an error and never a short sealed block: with a nonce
+// derived from the upload key, a retried upload re-seals the same block under
+// the same nonce, so every sealed block must be the final one for its index
+// (otherwise two different messages share one secretbox key stream and the
+// resumed object mixes them).
+func (c *Cipher) EncryptReader(r io.Reader, nonce Nonce, size int64) io.Reader {
+	return &encrypter{c: c, src: r, nonce: nonce, left: size, buf: append([]byte(magic), nonce[:]...)}
 }
 
 type encrypter struct {
 	c     *Cipher
 	src   io.Reader
 	nonce Nonce
+	left  int64  // plaintext bytes still to seal
 	buf   []byte // pending output
 	plain [blockSize]byte
-	done  bool
 	err   error
 }
 
 func (e *encrypter) Read(p []byte) (int, error) {
 	for len(e.buf) == 0 {
-		if e.done {
+		if e.err != nil {
 			return 0, e.err
 		}
-		e.fill()
+		e.err = e.fill()
 	}
 	n := copy(p, e.buf)
 	e.buf = e.buf[n:]
 	return n, nil
 }
 
-// fill seals the next block (a short block only at the end of the source).
-func (e *encrypter) fill() {
-	n, err := io.ReadFull(e.src, e.plain[:])
-	if n > 0 {
-		e.buf = secretbox.Seal(e.buf[:0], e.plain[:n], (*[nonceSize]byte)(&e.nonce), &e.c.dataKey)
-		e.nonce.increment()
+// fill seals the next block, or reports why there is none (io.EOF once size
+// bytes were sealed).
+func (e *encrypter) fill() error {
+	if e.left <= 0 {
+		return io.EOF
 	}
-	switch {
-	case err == nil:
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		e.done, e.err = true, io.EOF
-	default:
-		e.done, e.err = true, err
+	want := int64(blockSize)
+	if e.left < want {
+		want = e.left
 	}
+	if _, err := io.ReadFull(e.src, e.plain[:want]); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return err
+	}
+	e.buf = secretbox.Seal(e.buf[:0], e.plain[:want], (*[nonceSize]byte)(&e.nonce), &e.c.dataKey)
+	e.nonce.increment()
+	e.left -= want
+	return nil
 }
 
 // DecryptReader returns the plaintext of an encrypted stream. A stream that

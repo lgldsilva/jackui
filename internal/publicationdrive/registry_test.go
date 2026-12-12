@@ -178,3 +178,23 @@ func TestRegistryEncryptedDestination(t *testing.T) {
 		t.Fatalf("unknown destination: err=%v", err)
 	}
 }
+
+// Regression: a pending upload session of an earlier destination with the
+// same key would resume under the new flag and mix plain and encrypted
+// bytes in one file, so an encrypted destination needs a fresh key.
+func TestRegistryEncryptedDestinationRefusesKeyWithEarlierUploads(t *testing.T) {
+	r, _ := newRegistry(t)
+	ctx := context.Background()
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO publication_drive_uploads (account_id, destination_id, idempotency_key, drive_file_id, drive_folder_id)
+	 VALUES ('acct@example.com', 'reused', 'k1', 'file-1', 'folder-1')`); err != nil {
+		t.Fatal(err)
+	}
+	d := Destination{AccountID: "acct@example.com", LogicalID: "reused", FolderID: "folder-1", Encrypted: true}
+	if err := r.CreateDestination(ctx, d); !errors.Is(err, ErrRegistryInUse) {
+		t.Fatalf("err=%v, want ErrRegistryInUse", err)
+	}
+	d.Encrypted = false
+	if err := r.CreateDestination(ctx, d); err != nil {
+		t.Fatalf("a plain destination keeps the old behaviour: %v", err)
+	}
+}

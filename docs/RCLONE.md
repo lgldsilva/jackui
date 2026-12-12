@@ -86,8 +86,10 @@ without them the node refuses those uploads instead of sending them in the
 clear. JackUI still verifies each upload by reading it back and hashing the
 decrypted bytes.
 
-Use a new, empty folder for an encrypted destination: the flag is fixed at
-creation, because one folder must not mix plain and encrypted objects. To play
+Use a new, empty folder and a new logical id for an encrypted destination:
+the flag is fixed at creation, because one folder must not mix plain and
+encrypted objects, and the API refuses an encrypted destination whose logical
+id already has uploads journaled (409). To play
 the files back, mount a crypt remote over that folder with the same two
 values:
 
@@ -99,7 +101,13 @@ rclone config create jackui-crypt crypt \
 rclone mount jackui-crypt: /mnt/jackui-crypt   # flags as above
 ```
 
-Leave `password2` out when the salt is empty (rclone's default salt). Point a
+Leave `password2` out when the salt is empty (rclone's default salt).
+
+Limits today: an interrupted upload to an encrypted destination resumes
+from Drive's acknowledged offset but re-reads its source from the start (the
+resume checkpoints are not block-aligned yet), and a file name too long to
+encrypt (about 150+ characters) is stored under the publication key, which the
+crypt mount cannot decode: rename such files before sending. Point a
 JackUI mount, and the destination's `seedPath` if you seed from Drive, at the
 decrypted mount. Losing the password loses the files: keep it in Vault.
 Existing plain files can be moved in with rclone itself

@@ -19,7 +19,7 @@ func mustNew(t *testing.T) *Cipher {
 
 func encrypt(t *testing.T, c *Cipher, plain []byte, nonce Nonce) []byte {
 	t.Helper()
-	out, err := io.ReadAll(c.EncryptReader(bytes.NewReader(plain), nonce))
+	out, err := io.ReadAll(c.EncryptReader(bytes.NewReader(plain), nonce, int64(len(plain))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,5 +99,65 @@ func TestNames(t *testing.T) {
 	}
 	if _, err := New("", ""); err == nil {
 		t.Fatal("an empty password must be refused")
+	}
+}
+
+// failAfter yields n bytes, then err.
+type failAfter struct {
+	n   int
+	err error
+}
+
+func (f *failAfter) Read(p []byte) (int, error) {
+	if f.n == 0 {
+		return 0, f.err
+	}
+	if len(p) > f.n {
+		p = p[:f.n]
+	}
+	for i := range p {
+		p[i] = 'x'
+	}
+	f.n -= len(p)
+	return len(p), nil
+}
+
+// Regression: a source failing (or ending early) mid-block must not emit a
+// short sealed block. With the derived nonce a retry re-seals that block
+// index in full under the same nonce, so a short one already sent would
+// leave a corrupt object and reuse the secretbox key stream.
+func TestEncryptNeverSealsAPartialBlock(t *testing.T) {
+	c, err := New("pw", "salt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("source failed")
+	for name, tc := range map[string]struct {
+		src     io.Reader
+		wantErr error
+	}{
+		"error mid second block": {&failAfter{n: blockSize + 100, err: boom}, boom},
+		"early end":              {&failAfter{n: blockSize + 100, err: io.EOF}, io.ErrUnexpectedEOF},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := io.ReadAll(c.EncryptReader(tc.src, Nonce{}, 3*blockSize))
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err=%v, want %v", err, tc.wantErr)
+			}
+			if want := headerSize + blockSize + blockOverhead; len(out) != want {
+				t.Fatalf("emitted %d bytes, want header + one whole block = %d", len(out), want)
+			}
+		})
+	}
+}
+
+func TestEncryptStopsAtSize(t *testing.T) {
+	c, err := New("pw", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(c.EncryptReader(&failAfter{n: 1 << 20, err: io.EOF}, Nonce{}, 10))
+	if err != nil || int64(len(out)) != EncryptedSize(10) {
+		t.Fatalf("len=%d err=%v, want %d", len(out), err, EncryptedSize(10))
 	}
 }

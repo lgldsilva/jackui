@@ -81,7 +81,7 @@ func TestRcloneReadsWhatWeWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			if _, err := buf.ReadFrom(c.EncryptReader(bytes.NewReader(plain), DeriveNonce(c, name))); err != nil {
+			if _, err := buf.ReadFrom(c.EncryptReader(bytes.NewReader(plain), DeriveNonce(c, name), int64(len(plain)))); err != nil {
 				t.Fatal(err)
 			}
 			if int64(buf.Len()) != EncryptedSize(int64(n)) {

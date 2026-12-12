@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/lgldsilva/jackui/internal/drivecrypt"
@@ -12,7 +13,7 @@ import (
 )
 
 // ErrCryptKeyMissing: the destination is encrypted but this node has no
-// JACKUI_DRIVE_CRYPT_PASSWORD, so it must not upload there in the clear.
+// JACKUI_PUBLICATION_CRYPT_PASSWORD, so it must not upload there in the clear.
 var ErrCryptKeyMissing = errors.New("drive destination is encrypted but this node has no crypt password")
 
 // cryptMagic opens every rclone crypt file.
@@ -54,7 +55,7 @@ func (p *CryptProvider) Upload(ctx context.Context, account, destination, key st
 		ctx = publicationintent.WithRemoteDir(ctx, p.Cipher.EncryptPath(dir))
 	}
 	nonce := drivecrypt.DeriveNonce(p.Cipher, account+"\x00"+destination+"\x00"+key)
-	encrypted := p.Cipher.EncryptReader(io.LimitReader(body, size), nonce)
+	encrypted := p.Cipher.EncryptReader(body, nonce, size)
 	return p.UploadProvider.Upload(ctx, account, destination, key, drivecrypt.EncryptedSize(size), encrypted)
 }
 
@@ -91,7 +92,20 @@ func (p *CryptProvider) OpenVersion(ctx context.Context, account, objectID, vers
 	if string(head) != cryptMagic {
 		return readCloser{whole, rc}, nil
 	}
-	return readCloser{p.Cipher.DecryptReader(whole), rc}, nil
+	return readCloser{corruptIsMismatch{p.Cipher.DecryptReader(whole)}, rc}, nil
+}
+
+// corruptIsMismatch reports a block that fails authentication as a digest
+// mismatch: the pinned revision is immutable, so re-downloading it would
+// only fail again (the readback treats ErrDigestMismatch as terminal).
+type corruptIsMismatch struct{ r io.Reader }
+
+func (c corruptIsMismatch) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if errors.Is(err, drivecrypt.ErrCorrupt) {
+		err = fmt.Errorf("%w: %w", publicationverify.ErrDigestMismatch, err)
+	}
+	return n, err
 }
 
 func (p *CryptProvider) isEncrypted(ctx context.Context, account, objectID, version string) (bool, error) {
