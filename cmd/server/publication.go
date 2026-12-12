@@ -27,6 +27,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/drivecrypt"
 	"github.com/lgldsilva/jackui/internal/handlers"
 	"github.com/lgldsilva/jackui/internal/nodelease"
 	"github.com/lgldsilva/jackui/internal/publicationbatch"
@@ -102,6 +103,10 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 	if err != nil {
 		return nil, err
 	}
+	crypt, err := newCryptProvider(provider, p)
+	if err != nil {
+		return nil, err
+	}
 	metainfo := publicationbridge.DirMetainfo{Dir: metaDir}
 	shared := announcePublicationNode(db, p)
 	stagers, err := newPublicationStagers(p, st, stagerMetainfo{dir: metainfo, shared: shared, resolver: torrents}, cacheRoot, peerPort)
@@ -126,7 +131,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher",
 			Throttled: driveThrottle, OnThrottle: recordThrottle(shared, p.NodeID)},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
-			return &publicationintent.Executor{Store: intents, Provider: provider, Stager: noManifestStager{},
+			return &publicationintent.Executor{Store: intents, Provider: crypt, Stager: noManifestStager{},
 				ObservedStager: observed, ObservedDigests: journal, Authorizer: authorizer,
 				LeaseTTL: publicationIntentTTL, Node: lease}, nil
 		}}
@@ -238,6 +243,24 @@ func openPublicationStores(db *sql.DB, key []byte) (publicationStores, error) {
 		return publicationStores{}, err
 	}
 	return st, nil
+}
+
+// newCryptProvider wraps the Drive provider so destinations marked encrypted
+// get rclone crypt objects; without a password those uploads are refused.
+func newCryptProvider(inner *publicationdrive.Provider, p config.PublicationConfig) (*publicationdrive.CryptProvider, error) {
+	guard, ok := inner.DestinationGuard.(*publicationdrive.SQLDestinationGuard)
+	if !ok {
+		return nil, errors.New("publication: crypt needs the SQL destination guard")
+	}
+	cp := &publicationdrive.CryptProvider{UploadProvider: inner, Encrypted: guard.Encrypted}
+	if p.CryptPassword != "" {
+		c, err := drivecrypt.New(p.CryptPassword, p.CryptSalt)
+		if err != nil {
+			return nil, err
+		}
+		cp.Cipher = c
+	}
+	return cp, nil
 }
 
 // newPublicationProvider is the write-enabled Drive provider, guarded by the

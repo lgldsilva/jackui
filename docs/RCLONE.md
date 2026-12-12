@@ -73,3 +73,34 @@ JackUI sees a generic filesystem path through FUSE and has no rclone remote
 mapping, so it can't ask for that hash portably. The size + head/tail fingerprint
 is the filesystem-generic equivalent: it avoids full downloads and works the
 same on rclone, NFS, SMB, or a local disk.
+
+## Encrypted Drive destinations (rclone crypt)
+
+A Drive publication destination created with `"encrypted": true`
+(admin `POST /api/publication/drive/destinations`) stores every upload in
+[rclone crypt](https://rclone.org/crypt/) format: file names, pack folder
+names and contents. Google only sees random names and ciphertext. Every node
+that uploads there needs `JACKUI_PUBLICATION_CRYPT_PASSWORD` (and optionally
+`JACKUI_PUBLICATION_CRYPT_SALT`), the plain values, not `rclone obscure`d;
+without them the node refuses those uploads instead of sending them in the
+clear. JackUI still verifies each upload by reading it back and hashing the
+decrypted bytes.
+
+Use a new, empty folder for an encrypted destination: the flag is fixed at
+creation, because one folder must not mix plain and encrypted objects. To play
+the files back, mount a crypt remote over that folder with the same two
+values:
+
+```bash
+rclone config create jackui-crypt crypt \
+  remote="gdrive:JackUI-crypt" \
+  password="$(rclone obscure "$JACKUI_PUBLICATION_CRYPT_PASSWORD")" \
+  password2="$(rclone obscure "$JACKUI_PUBLICATION_CRYPT_SALT")"
+rclone mount jackui-crypt: /mnt/jackui-crypt   # flags as above
+```
+
+Leave `password2` out when the salt is empty (rclone's default salt). Point a
+JackUI mount, and the destination's `seedPath` if you seed from Drive, at the
+decrypted mount. Losing the password loses the files: keep it in Vault.
+Existing plain files can be moved in with rclone itself
+(`rclone move gdrive:JackUI jackui-crypt:`), which re-uploads them encrypted.

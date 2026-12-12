@@ -152,3 +152,29 @@ func TestRegistryListsTheDestinationsGrantedToAUser(t *testing.T) {
 		t.Fatalf("user 0: %+v err=%v", got, err)
 	}
 }
+
+func TestRegistryEncryptedDestination(t *testing.T) {
+	r, _ := newRegistry(t)
+	ctx := context.Background()
+	for _, d := range []Destination{
+		{AccountID: "acct@example.com", LogicalID: "open", FolderID: "folder-1", Enabled: true},
+		{AccountID: "acct@example.com", LogicalID: "secret", FolderID: "folder-2", Enabled: true, Encrypted: true},
+	} {
+		if err := r.CreateDestination(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := r.Destinations(ctx)
+	if err != nil || len(list) != 2 || list[0].Encrypted || !list[1].Encrypted {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+	guard := &SQLDestinationGuard{db: r.db}
+	for logical, want := range map[string]bool{"open": false, "secret": true} {
+		if got, err := guard.Encrypted(ctx, "acct@example.com", logical); err != nil || got != want {
+			t.Fatalf("Encrypted(%s) = %v, %v; want %v", logical, got, err, want)
+		}
+	}
+	if _, err := guard.Encrypted(ctx, "acct@example.com", "missing"); !errors.Is(err, ErrDestinationUnknown) {
+		t.Fatalf("unknown destination: err=%v", err)
+	}
+}
