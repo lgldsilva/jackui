@@ -69,12 +69,29 @@ func (e *encrypter) fill() error {
 // is not rclone crypt reports ErrNotEncrypted; a block that fails
 // authentication (tampered, truncated or another key) reports ErrCorrupt.
 func (c *Cipher) DecryptReader(r io.Reader) io.Reader {
-	return &decrypter{c: c, src: r}
+	return &decrypter{c: c, src: &sourceErr{r: r}}
+}
+
+// sourceErr remembers a failure the source itself reported (anything but a
+// clean io.EOF, including its own io.ErrUnexpectedEOF, which net/http returns
+// for a body cut short of its Content-Length). io.ReadFull reports a short
+// last block and a broken transfer the same way; only the source can tell.
+type sourceErr struct {
+	r   io.Reader
+	err error
+}
+
+func (s *sourceErr) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && err != io.EOF && s.err == nil {
+		s.err = err
+	}
+	return n, err
 }
 
 type decrypter struct {
 	c       *Cipher
-	src     io.Reader
+	src     *sourceErr
 	started bool
 	nonce   Nonce
 	sealed  [blockSize + blockOverhead]byte
@@ -110,6 +127,9 @@ func (d *decrypter) next() error {
 		copy(d.nonce[:], h[len(magic):])
 	}
 	n, err := io.ReadFull(d.src, d.sealed[:])
+	if d.src.err != nil {
+		return d.src.err // a broken transfer, not a short last block
+	}
 	if n == 0 && errors.Is(err, io.EOF) {
 		return io.EOF
 	}

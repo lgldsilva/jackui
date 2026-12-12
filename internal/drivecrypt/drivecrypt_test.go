@@ -161,3 +161,22 @@ func TestEncryptStopsAtSize(t *testing.T) {
 		t.Fatalf("len=%d err=%v, want %d", len(out), err, EncryptedSize(10))
 	}
 }
+
+// Regression: a transfer cut mid-block (net/http's io.ErrUnexpectedEOF on a
+// body short of its Content-Length) is the transport's error, retryable, not
+// ErrCorrupt (which the readback treats as a terminal mismatch).
+func TestDecryptCutTransferIsNotCorrupt(t *testing.T) {
+	c, err := New("pw", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := io.ReadAll(c.EncryptReader(bytes.NewReader(make([]byte, 3*blockSize)), Nonce{}, 3*blockSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := io.MultiReader(bytes.NewReader(enc[:headerSize+blockSize+blockOverhead+500]), &failAfter{err: io.ErrUnexpectedEOF})
+	_, err = io.ReadAll(c.DecryptReader(cut))
+	if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrCorrupt) {
+		t.Fatalf("err=%v, want the transport's io.ErrUnexpectedEOF", err)
+	}
+}
