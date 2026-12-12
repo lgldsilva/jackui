@@ -36,6 +36,12 @@ type PublicationConfig struct {
 	// simultaneous sources allocate from base..base+255 (firewall-friendly),
 	// and 0 picks an ephemeral one (outbound connections only in practice).
 	SwarmPort int
+	// CryptPassword and CryptSalt are rclone crypt's password and password2
+	// (plain, not `rclone obscure`d) for destinations marked encrypted; read
+	// verbatim, never trimmed. Without a password this node refuses to upload
+	// to an encrypted destination.
+	CryptPassword string
+	CryptSalt     string
 	// Direct enables publishing straight from the swarm (nil: on).
 	Direct *bool
 	// RefusePrivate refuses direct publication of private torrents (nil:
@@ -84,6 +90,8 @@ func applyPublicationEnv(cfg *Config) {
 			*dst = n
 		}
 	}
+	p.CryptPassword = os.Getenv("JACKUI_PUBLICATION_CRYPT_PASSWORD")
+	p.CryptSalt = os.Getenv("JACKUI_PUBLICATION_CRYPT_SALT")
 	for env, dst := range map[string]*string{
 		"JACKUI_PUBLICATION_NODE_ID":             &p.NodeID,
 		"JACKUI_PUBLICATION_DRIVE_CLIENT_ID":     &p.DriveClientID,

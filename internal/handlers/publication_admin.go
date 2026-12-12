@@ -44,6 +44,8 @@ func respondRegistry(c *gin.Context, err error, ok int) {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid destination or grant")
 	case errors.Is(err, publicationdrive.ErrRegistryExists):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "already exists")
+	case errors.Is(err, publicationdrive.ErrRegistryInUse):
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "an encrypted destination needs a logical id with no earlier uploads")
 	case errors.Is(err, publicationdrive.ErrRegistryNotFound):
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, "destination or user not found")
 	default:

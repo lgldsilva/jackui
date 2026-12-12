@@ -152,3 +152,49 @@ func TestRegistryListsTheDestinationsGrantedToAUser(t *testing.T) {
 		t.Fatalf("user 0: %+v err=%v", got, err)
 	}
 }
+
+func TestRegistryEncryptedDestination(t *testing.T) {
+	r, _ := newRegistry(t)
+	ctx := context.Background()
+	for _, d := range []Destination{
+		{AccountID: "acct@example.com", LogicalID: "open", FolderID: "folder-1", Enabled: true},
+		{AccountID: "acct@example.com", LogicalID: "secret", FolderID: "folder-2", Enabled: true, Encrypted: true},
+	} {
+		if err := r.CreateDestination(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := r.Destinations(ctx)
+	if err != nil || len(list) != 2 || list[0].Encrypted || !list[1].Encrypted {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+	guard := &SQLDestinationGuard{db: r.db}
+	for logical, want := range map[string]bool{"open": false, "secret": true} {
+		if got, err := guard.Encrypted(ctx, "acct@example.com", logical); err != nil || got != want {
+			t.Fatalf("Encrypted(%s) = %v, %v; want %v", logical, got, err, want)
+		}
+	}
+	if _, err := guard.Encrypted(ctx, "acct@example.com", "missing"); !errors.Is(err, ErrDestinationUnknown) {
+		t.Fatalf("unknown destination: err=%v", err)
+	}
+}
+
+// Regression: a pending upload session of an earlier destination with the
+// same key would resume under the new flag and mix plain and encrypted
+// bytes in one file, so an encrypted destination needs a fresh key.
+func TestRegistryEncryptedDestinationRefusesKeyWithEarlierUploads(t *testing.T) {
+	r, _ := newRegistry(t)
+	ctx := context.Background()
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO publication_drive_uploads (account_id, destination_id, idempotency_key, drive_file_id, drive_folder_id)
+	 VALUES ('acct@example.com', 'reused', 'k1', 'file-1', 'folder-1')`); err != nil {
+		t.Fatal(err)
+	}
+	d := Destination{AccountID: "acct@example.com", LogicalID: "reused", FolderID: "folder-1", Encrypted: true}
+	if err := r.CreateDestination(ctx, d); !errors.Is(err, ErrRegistryInUse) {
+		t.Fatalf("err=%v, want ErrRegistryInUse", err)
+	}
+	d.Encrypted = false
+	if err := r.CreateDestination(ctx, d); err != nil {
+		t.Fatalf("a plain destination keeps the old behaviour: %v", err)
+	}
+}

@@ -16,6 +16,11 @@ var (
 	ErrRegistryInvalid  = errors.New("publicationdrive: invalid destination or grant")
 	ErrRegistryExists   = errors.New("publicationdrive: already exists")
 	ErrRegistryNotFound = errors.New("publicationdrive: not found")
+	// ErrRegistryInUse: an encrypted destination must start fresh, but
+	// uploads journaled under that account and logical id survive (an
+	// earlier destination with the same key): a pending session would
+	// resume and mix plain and encrypted bytes in one file.
+	ErrRegistryInUse = errors.New("publicationdrive: destination key has earlier uploads")
 )
 
 // maxIDLen bounds every identifier the registry stores.
@@ -32,6 +37,9 @@ type Destination struct {
 	// SeedPath is where the folder is mounted on the PRIMARY ("" = cannot be
 	// seeded from; see SetDestinationSeedPath).
 	SeedPath string `json:"seedPath"`
+	// Encrypted destinations hold rclone crypt objects (see CryptProvider);
+	// fixed at creation.
+	Encrypted bool `json:"encrypted"`
 }
 
 // Grant is one row of publication_drive_grants, with the user's name.
@@ -102,8 +110,13 @@ func (r *Registry) CreateDestination(ctx context.Context, d Destination) error {
 	if !validKey(d.AccountID, d.LogicalID) || !validID(d.FolderID, true) || d.FolderID == "root" || !validID(d.DriveID, false) || !seedOK {
 		return ErrRegistryInvalid
 	}
-	_, err := r.db.ExecContext(ctx, `INSERT INTO publication_drive_destinations (account_id, logical_id, folder_id, drive_id, enabled, seed_path)
-	 VALUES ($1, $2, $3, $4, $5, $6)`, d.AccountID, d.LogicalID, d.FolderID, d.DriveID, d.Enabled, seedPath)
+	if d.Encrypted {
+		if err := r.refuseEarlierUploads(ctx, d.AccountID, d.LogicalID); err != nil {
+			return err
+		}
+	}
+	_, err := r.db.ExecContext(ctx, `INSERT INTO publication_drive_destinations (account_id, logical_id, folder_id, drive_id, enabled, seed_path, encrypted)
+	 VALUES ($1, $2, $3, $4, $5, $6, $7)`, d.AccountID, d.LogicalID, d.FolderID, d.DriveID, d.Enabled, seedPath, d.Encrypted)
 	switch pgCode(err) {
 	case pgUnique:
 		return ErrRegistryExists
@@ -113,8 +126,18 @@ func (r *Registry) CreateDestination(ctx context.Context, d Destination) error {
 	return err
 }
 
+func (r *Registry) refuseEarlierUploads(ctx context.Context, account, logical string) error {
+	var earlier bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM publication_drive_uploads
+	 WHERE account_id = $1 AND destination_id = $2)`, account, logical).Scan(&earlier)
+	if err == nil && earlier {
+		err = ErrRegistryInUse
+	}
+	return err
+}
+
 func (r *Registry) Destinations(ctx context.Context) ([]Destination, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT account_id, logical_id, folder_id, drive_id, enabled, created_at, seed_path
+	rows, err := r.db.QueryContext(ctx, `SELECT account_id, logical_id, folder_id, drive_id, enabled, created_at, seed_path, encrypted
 	 FROM publication_drive_destinations ORDER BY account_id, logical_id`)
 	if err != nil {
 		return nil, err
@@ -123,7 +146,7 @@ func (r *Registry) Destinations(ctx context.Context) ([]Destination, error) {
 	out := []Destination{}
 	for rows.Next() {
 		var d Destination
-		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.FolderID, &d.DriveID, &d.Enabled, &d.CreatedAt, &d.SeedPath); err != nil {
+		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.FolderID, &d.DriveID, &d.Enabled, &d.CreatedAt, &d.SeedPath, &d.Encrypted); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

@@ -148,3 +148,21 @@ func (p *Provider) CheckFolder(ctx context.Context, account string, d DriveDesti
 	}
 	return nil
 }
+
+// Encrypted reports whether the destination is marked encrypted (migration
+// 0036). An unknown destination is an error, never "plain".
+func (g *SQLDestinationGuard) Encrypted(ctx context.Context, account, logical string) (bool, error) {
+	if g == nil || ctx == nil {
+		return false, ErrUnsupported
+	}
+	var enc bool
+	err := g.db.QueryRowContext(ctx, `SELECT encrypted FROM publication_drive_destinations
+	 WHERE account_id = $1 AND logical_id = $2`, account, logical).Scan(&enc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrDestinationUnknown
+	}
+	if err != nil {
+		return false, fmt.Errorf("drive destination lookup failed: %w", err)
+	}
+	return enc, nil
+}
