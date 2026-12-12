@@ -17,7 +17,7 @@ vi.mock('../api/client', async (importOriginal) => {
 })
 
 import {
-  confirmDownloads, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive, batchFailureMessage, singleAddedResult,
+  confirmDownloads, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive, batchFailureMessage,
   type TFn, type TorrentItem,
 } from './AddTorrentModal.helpers'
 import { AUTO_FILE_INDEX, WHOLE_TORRENT_FILE_INDEX } from '../api/downloads'
@@ -198,18 +198,6 @@ describe('planDriveItems', () => {
       magnet: `magnet:?xt=urn:btih:${HASH}&tr=https%3A%2F%2Ftracker.example%2Fannounce`,
     }
     expect(planDriveItems([magnetOnly])).toEqual({ ok: true, total: 1, bytes: 10 })
-  })
-})
-
-describe('singleAddedResult', () => {
-  it('hands over the one queued torrent', () => {
-    const out = singleAddedResult([item({ id: '1', name: 'A' })])
-    expect(out).toEqual(expect.objectContaining({ title: 'A', infoHash: HASH, magnetUri: `magnet:?xt=urn:btih:${HASH}` }))
-  })
-
-  it('hands over nothing for a batch', () => {
-    expect(singleAddedResult([item({ id: '1', name: 'A' }), item({ id: '2', name: 'B' })])).toBeNull()
-    expect(singleAddedResult([])).toBeNull()
   })
 })
 

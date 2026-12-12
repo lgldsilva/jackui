@@ -80,9 +80,9 @@ async function chooseDestination(user: ReturnType<typeof userEvent.setup>, optio
   await user.selectOptions(picker(), option)
 }
 
-function renderModal(preload: File[], onAdded = vi.fn(), onClose = vi.fn()) {
-  render(<AddTorrentModal isOpen onClose={onClose} onAdded={onAdded} preloadFiles={preload} />)
-  return { onAdded, onClose }
+function renderModal(preload: File[], onClose = vi.fn()) {
+  render(<AddTorrentModal isOpen onClose={onClose} preloadFiles={preload} />)
+  return { onClose }
 }
 
 beforeEach(() => {
@@ -124,7 +124,7 @@ describe('AddTorrentModal destination', () => {
 
   it('publishes the selected files straight to the chosen Google Drive destination', async () => {
     vi.mocked(pubApi.publishDirect).mockResolvedValue({} as pubApi.Publication)
-    const { onAdded } = renderModal(oneFile)
+    renderModal(oneFile)
     const user = userEvent.setup()
 
     await chooseDestination(user, driveOptionName())
@@ -139,7 +139,6 @@ describe('AddTorrentModal destination', () => {
     // A Drive publication is not a local download and must not open DownloadModal.
     expect(apiMocks.downloadCreate).not.toHaveBeenCalled()
     expect(apiMocks.downloadBatchCreate).not.toHaveBeenCalled()
-    expect(onAdded).not.toHaveBeenCalled()
     expect(await screen.findByRole('status')).toHaveTextContent(
       i18n.t('downloads.addTorrent.driveQueued', { count: 1 }),
     )
@@ -159,17 +158,19 @@ describe('AddTorrentModal destination', () => {
     expect(pubApi.publishDirect).not.toHaveBeenCalled()
   })
 
-  it('opens DownloadModal with the queued torrent for a single local item', async () => {
-    const onAdded = vi.fn()
-    renderModal(oneFile, onAdded)
+  // Regression: the modal already queued the torrent with the chosen files
+  // and destination; a second "Enviar para Download" dialog for the same
+  // torrent (reset to all files and the default folder) could queue it again
+  // somewhere else. One confirm = one enqueue, then the modal closes.
+  it('queues a single local torrent once and closes, opening no second dialog', async () => {
+    const { onClose } = renderModal(oneFile)
     const user = userEvent.setup()
 
     await chooseDestination(user, 'Media')
     await user.click(confirm())
 
-    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Pack', infoHash: hash, magnetUri: `magnet:?xt=urn:btih:${hash}`,
-    })))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    expect(apiMocks.downloadCreate.mock.calls.length + apiMocks.downloadBatchCreate.mock.calls.length).toBe(1)
   })
 
   it('refuses a Drive upload while the file list is unknown', async () => {
@@ -243,7 +244,7 @@ describe('AddTorrentModal destination', () => {
   it('keeps the modal open and reports a partial failure', async () => {
     apiMocks.streamAddTorrentFile.mockResolvedValue(videos(2, hash))
     vi.mocked(pubApi.publishDirectBatch).mockResolvedValue(batchJob({ total: 2, done: 2, created: 1, failed: 1, firstError: 'already published' }))
-    const { onAdded } = renderModal(oneFile)
+    renderModal(oneFile)
     const user = userEvent.setup()
 
     await chooseDestination(user, driveOptionName())
@@ -256,7 +257,6 @@ describe('AddTorrentModal destination', () => {
     }))).toBeInTheDocument()
     // No success panel and no auto-close: the user can fix and retry.
     expect(screen.queryByRole('status')).toBeNull()
-    expect(onAdded).not.toHaveBeenCalled()
     await waitFor(() => expect(confirm()).not.toBeDisabled())
     expect(apiMocks.downloadCreate).not.toHaveBeenCalled()
   })
@@ -298,11 +298,11 @@ describe('AddTorrentModal destination', () => {
     // passes a new preloadFiles). The mounted picker used to keep showing the
     // Drive base while `dest` was already reset, so Confirm ran a local
     // download to the default dir under a "Drive" label.
-    const { rerender } = render(<AddTorrentModal isOpen onClose={vi.fn()} onAdded={vi.fn()} preloadFiles={oneFile} />)
+    const { rerender } = render(<AddTorrentModal isOpen onClose={vi.fn()} preloadFiles={oneFile} />)
     const user = userEvent.setup()
 
     await chooseDestination(user, driveOptionName())
-    rerender(<AddTorrentModal isOpen onClose={vi.fn()} onAdded={vi.fn()} preloadFiles={[new File(['z'], 'again.torrent')]} />)
+    rerender(<AddTorrentModal isOpen onClose={vi.fn()} preloadFiles={[new File(['z'], 'again.torrent')]} />)
 
     await waitFor(() => expect(picker()).toHaveValue(''))
     await user.click(confirm())
@@ -316,7 +316,7 @@ describe('AddTorrentModal destination', () => {
     let resolvePublish!: (v: pubApi.Publication) => void
     vi.mocked(pubApi.publishDirect).mockReturnValue(new Promise((resolve) => { resolvePublish = resolve }))
     const onClose = vi.fn()
-    const { unmount } = render(<AddTorrentModal isOpen onClose={onClose} onAdded={vi.fn()} preloadFiles={oneFile} />)
+    const { unmount } = render(<AddTorrentModal isOpen onClose={onClose} preloadFiles={oneFile} />)
     const user = userEvent.setup()
 
     await chooseDestination(user, driveOptionName())
