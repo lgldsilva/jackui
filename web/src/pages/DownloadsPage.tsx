@@ -455,9 +455,6 @@ function DownloadsPageContent() {
             isOpen={showAddModal}
             onClose={() => setShowAddModal(false)}
             preloadFiles={preloadFiles}
-            onAdded={(result) => {
-              setDownloadTarget(result)
-            }}
           />
         )}
 

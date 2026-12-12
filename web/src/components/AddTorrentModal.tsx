@@ -7,7 +7,7 @@ import {
 import {
   streamAdd, streamAddTorrentFile, streamMetadata,
   getClients,
-  SearchResult, DownloadClient
+  DownloadClient
 } from '../api/client'
 import { Sheet } from './Sheet'
 import { load, save, pushMRU } from '../lib/storage'
@@ -22,7 +22,7 @@ import type { DestinationRef } from '../lib/publication'
 import { driveProgressLabel, type DriveProgress } from '../lib/driveDirect'
 import {
   TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID,
-  renderItemStatus, confirmDownloads, singleAddedResult, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive,
+  renderItemStatus, confirmDownloads, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive,
   batchFailureMessage,
 } from './AddTorrentModal.helpers'
 
@@ -32,11 +32,10 @@ const EMPTY_DEST: Picked = { destBase: '', destSubdir: '', drive: null, seed: fa
 type Props = {
   readonly isOpen: boolean
   readonly onClose: () => void
-  readonly onAdded: (result: SearchResult) => void
   readonly preloadFiles?: File[] | null
 }
 
-export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles }: Props) {
+export default function AddTorrentModal({ isOpen, onClose, preloadFiles }: Props) {
   const { t } = useTranslation()
   const [view, setView] = useState<'drop_paste' | 'configure'>('drop_paste')
   const [magnets, setMagnets] = useState('')
@@ -261,8 +260,7 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
   }
 
   // submitToDrive publishes each torrent's selected files straight to Drive:
-  // no local download, and no DownloadModal on success (onAdded) — the
-  // publications show up as cards on the Downloads list.
+  // no local download — the publications show up as cards on the Downloads list.
   const submitToDrive = async (readyItems: TorrentItem[], drive: DestinationRef) => {
     const plan = planDriveItems(readyItems)
     if (!plan.ok) {
@@ -307,9 +305,7 @@ export default function AddTorrentModal({ isOpen, onClose, onAdded, preloadFiles
       save(KEY_CLIENT, selectedClientId)
       if (savePath.trim()) { save(KEY_PATH, savePath.trim()); pushMRU(KEY_RECENT_PATHS, savePath.trim()) }
       setSuccess(true)
-      const added = singleAddedResult(readyItems)
-      if (added) onAdded(added)
-      else closeTimer.current = setTimeout(onClose, 1200)
+      closeTimer.current = setTimeout(onClose, 1200)
     } catch (err: any) {
       setError(errMessage(err) || t('downloads.addTorrent.startError'))
     } finally {

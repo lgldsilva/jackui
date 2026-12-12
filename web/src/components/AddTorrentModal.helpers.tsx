@@ -246,10 +246,3 @@ export async function confirmDownloads(
   })
   return queued.filter(Boolean).length
 }
-
-// singleAddedResult returns the one queued torrent's result for DownloadModal;
-// a batch has no result to hand over, so the caller closes the modal instead
-// (the caller owns the timer and can cancel it).
-export function singleAddedResult(readyItems: readonly TorrentItem[]): SearchResult | null {
-  return readyItems.length === 1 ? toSearchResult(readyItems[0]) : null
-}
