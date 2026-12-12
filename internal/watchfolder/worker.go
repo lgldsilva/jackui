@@ -21,9 +21,12 @@ import (
 const (
 	defaultScanBudget = 5 * time.Minute
 	driveItemTimeout  = 30 * time.Minute
-	maxClaimsPerScan  = 50
-	stopWait          = 10 * time.Second
-	purgeEvery        = time.Hour
+	// maxDriveAttempts bounds the batch runs of one claim that end in a
+	// transient error before it fails drive_gave_up.
+	maxDriveAttempts = 10
+	maxClaimsPerScan = 50
+	stopWait         = 10 * time.Second
+	purgeEvery       = time.Hour
 )
 
 // Alias is a resolved first-level folder.

@@ -73,8 +73,12 @@ func (w *Worker) resolveLocal(owner int, a Alias) Alias {
 	if a.drive() || w.cfg.Resolve == nil {
 		return a
 	}
+	if a.Base == "" {
+		a.BadDest = true // never the default download dir
+		return a
+	}
 	base, sub, err := w.cfg.Resolve(owner, a.Base, a.Subdir)
-	if err != nil {
+	if err != nil || base == "" {
 		a.BadDest = true
 		return a
 	}

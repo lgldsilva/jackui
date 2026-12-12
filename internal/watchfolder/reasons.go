@@ -36,13 +36,14 @@ const (
 	ReasonDriveTooManyFiles   Reason = "drive_too_many_files"
 	ReasonDriveNothing        Reason = "drive_nothing_to_publish"
 	ReasonDriveRefused        Reason = "drive_refused"
+	ReasonDriveGaveUp         Reason = "drive_gave_up"
 )
 
 var allReasons = []Reason{ReasonTooLarge, ReasonInvalidTorrent, ReasonInvalidMagnet, ReasonBadFileName,
 	ReasonBadFolderName, ReasonUnknownAlias, ReasonModifierUnsupported, ReasonDestinationInvalid,
 	ReasonDriveDisabled, ReasonDriveNotAllowed, ReasonDrivePrivateRemote, ReasonDriveMetainfoLarge,
 	ReasonDriveUnavailable, ReasonDriveUnknownNode, ReasonDriveOtherNode, ReasonDriveTooManyFiles,
-	ReasonDriveNothing, ReasonDriveRefused}
+	ReasonDriveNothing, ReasonDriveRefused, ReasonDriveGaveUp}
 
 var reasonMessages = map[Reason]string{
 	ReasonTooLarge:            "The .torrent file is larger than the 64 MiB limit.",
@@ -63,6 +64,7 @@ var reasonMessages = map[Reason]string{
 	ReasonDriveTooManyFiles:   "The torrent has more files than Drive publication accepts (65,536).",
 	ReasonDriveNothing:        "The torrent has no non-empty file to publish.",
 	ReasonDriveRefused:        "Drive publication refused this torrent.",
+	ReasonDriveGaveUp:         "Drive publication kept failing; gave up after repeated attempts.",
 }
 
 // Message is the fixed English sentence for the reason.

@@ -65,6 +65,11 @@ Off by default. It runs only on the **primary** node and needs auth.
   back into an alias folder retries it. A Drive pack added with some files
   refused (the notification says how many) can be dropped again: the re-run
   only creates the missing files.
+- **Drive retries are bounded**: a Drive batch that keeps ending in a
+  transient error gives up after 10 attempts (`drive_gave_up`), so it never
+  blocks the Drive items behind it.
+- If an alias is edited while an item is in `_processing/`, that item
+  follows the new destination.
 - **Infrastructure errors** leave the file in `_processing/`, and the next
   scan resumes it. Such errors are: the database, the metainfo cache, a busy
   large-parse gate, a Drive batch cut short by a timeout or a shutdown, or a

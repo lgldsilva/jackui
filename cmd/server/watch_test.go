@@ -48,7 +48,7 @@ func TestResolveWatchAliases(t *testing.T) {
 	if h := got["homelab"]; h.BadDest || h.Base != "/media" || h.Subdir != "Incoming" {
 		t.Fatalf("homelab %+v", h)
 	}
-	if !got["bad"].BadDest {
+	if b := got["bad"]; !b.BadDest || b.Base != "/elsewhere" {
 		t.Fatal("a base outside the owner's destinations is bad")
 	}
 	if d := got["drive"]; d.Account != "a" || d.Logical != "l" || d.Node != "n-1" || d.BadDest {

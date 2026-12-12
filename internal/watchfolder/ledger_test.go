@@ -41,7 +41,7 @@ func TestLedgerClaimLifecycle(t *testing.T) {
 	if _, out, _ := l.Claim(ctx, ledgerRow("cccccccccccccccc"), func(string) bool { return true }); out != claimBusy {
 		t.Fatalf("live claim must be busy, got %v", out)
 	}
-	if err := l.MarkCalled(ctx, "bbbbbbbbbbbbbbbb"); err != nil {
+	if n, err := l.MarkCalled(ctx, "bbbbbbbbbbbbbbbb"); err != nil || n != 1 {
 		t.Fatal(err)
 	}
 	if err := l.Finish(ctx, nil, "bbbbbbbbbbbbbbbb", StateFailed, ReasonDriveUnavailable, 0, 0); err != nil {
@@ -82,7 +82,7 @@ func TestLedgerFinishUnknownToken(t *testing.T) {
 	if err := l.Finish(context.Background(), nil, "0000000000000000", StateAdded, "", 0, 0); err == nil {
 		t.Fatal("finishing an unknown token must error")
 	}
-	if err := l.MarkCalled(context.Background(), "0000000000000000"); err == nil {
+	if _, err := l.MarkCalled(context.Background(), "0000000000000000"); err == nil {
 		t.Fatal("marking an unknown token must error")
 	}
 }

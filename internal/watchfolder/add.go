@@ -7,6 +7,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/publicationintent"
 	"github.com/lgldsilva/jackui/internal/publicationrequest"
 )
 
@@ -45,8 +46,14 @@ func (w *Worker) addLocal(ctx context.Context, owner int, j job, a Alias, it Ite
 // earlier attempt of THIS drop reached the backend, so intents found
 // already there are its own work (added), not a duplicate.
 func (w *Worker) addDrive(ctx context.Context, owner int, j job, a Alias, it Item, wasCalled bool) (*outcome, error) {
-	if err := w.cfg.Ledger.MarkCalled(ctx, j.token); err != nil {
+	n, err := w.cfg.Ledger.MarkCalled(ctx, j.token)
+	if err != nil {
 		return nil, err
+	}
+	if n > maxDriveAttempts {
+		// Never a stuck head of the Drive queue: a run that keeps failing
+		// the same way is given up (the user can drop it again).
+		return w.record(ctx, j, &outcome{state: StateFailed, reason: ReasonDriveGaveUp, item: it, alias: a})
 	}
 	dctx, cancel := context.WithTimeout(ctx, driveItemTimeout)
 	defer cancel()
@@ -125,6 +132,9 @@ func driveReason(err error) (Reason, bool) {
 		{publicationrequest.ErrDuplicate, ReasonDriveRefused},
 		{publicationrequest.ErrFinal, ReasonDriveRefused},
 		{publicationrequest.ErrNotReady, ReasonDriveRefused},
+		{publicationintent.ErrInvalid, ReasonDriveRefused},
+		{publicationintent.ErrNotFound, ReasonDriveRefused},
+		{publicationintent.ErrNodeMismatch, ReasonDriveRefused},
 	} {
 		if errors.Is(err, m.err) {
 			return m.r, true

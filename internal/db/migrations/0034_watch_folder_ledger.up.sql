@@ -7,7 +7,8 @@
 -- destination: 'local:<base>' or 'drive:<account>/<logical id>';
 -- reason: a fixed code (never a message: it reaches files and notifications);
 -- backend_called_at: set before the first add attempt, so a recovery tells
--- "this drop already added it" from "it was already there".
+-- "this drop already added it" from "it was already there";
+-- attempts: Drive batch runs of the current claim (bounded retries).
 CREATE TABLE IF NOT EXISTS watch_folder_items (
     id                BIGSERIAL PRIMARY KEY,
     info_hash         TEXT NOT NULL CHECK (info_hash ~ '^[0-9a-f]{40}$'),
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS watch_folder_items (
     file_count        INTEGER NOT NULL DEFAULT 0 CHECK (file_count >= 0),
     failed_files      INTEGER NOT NULL DEFAULT 0 CHECK (failed_files >= 0),
     backend_called_at TIMESTAMPTZ,
+    attempts          INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (info_hash, destination)

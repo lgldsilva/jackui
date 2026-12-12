@@ -46,7 +46,9 @@ func initWatchFolder(deps *appDeps) {
 		Aliases: resolveWatchAliases(aliases, deps.destinations, ownerID, oerr == nil),
 		Owner:   owner, Ledger: watchfolder.NewLedger(deps.db), Lock: watchfolder.NewPGLock(deps.db),
 		Downloads: deps.downloadsStore, Metainfo: deps.streamSrv, Drive: watchDrive(deps.publication),
-		Resolve: deps.destinations.Resolve,
+	}
+	if deps.destinations != nil {
+		cfg.Resolve = deps.destinations.Resolve
 	}
 	if deps.pushSender != nil {
 		cfg.Notify = deps.pushSender // never a typed-nil interface
@@ -91,8 +93,13 @@ func resolveWatchAliases(in map[string]config.WatchAlias, dests *handlers.Destin
 	for name, a := range in {
 		wa := watchfolder.Alias{Name: name, Kind: a.Kind, Account: a.Account, Logical: a.Destination, Node: a.Node}
 		if a.Kind == config.WatchKindLocal {
-			base, sub, err := dests.Resolve(ownerID, a.Base, a.Subdir)
-			wa.Base, wa.Subdir, wa.BadDest = base, sub, err != nil || !ownerOK || dests == nil
+			// Keep the CONFIGURED base: the worker re-resolves it per item.
+			wa.Base, wa.Subdir = a.Base, a.Subdir
+			wa.BadDest = dests == nil || !ownerOK
+			if !wa.BadDest {
+				base, _, err := dests.Resolve(ownerID, a.Base, a.Subdir)
+				wa.BadDest = err != nil || base == ""
+			}
 			if wa.BadDest {
 				log.Printf("Watch folder: alias %q: base is not one of the owner's download destinations; its items will fail", name)
 			}
