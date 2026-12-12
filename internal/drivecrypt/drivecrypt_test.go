@@ -88,7 +88,8 @@ func TestTamperAndWrongKeyFail(t *testing.T) {
 
 func TestNames(t *testing.T) {
 	c := mustNew(t)
-	if c.EncryptName("a") == c.EncryptName("b") || c.EncryptName("a") != c.EncryptName("a") {
+	a1, a2 := c.EncryptName("a"), c.EncryptName("a")
+	if a1 == c.EncryptName("b") || a1 != a2 {
 		t.Fatal("name encryption must be deterministic and injective")
 	}
 	if got := c.EncryptPath("x/y"); got != c.EncryptName("x")+"/"+c.EncryptName("y") {

@@ -63,7 +63,7 @@ func New(password, salt string) (*Cipher, error) {
 	if salt != "" {
 		s = []byte(salt)
 	}
-	key, err := scrypt.Key([]byte(password), s, 16384, 8, 1, 32+32+16)
+	key, err := scrypt.Key([]byte(password), s, 16384, 8, 1, 32+32+16) // NOSONAR: rclone crypt's fixed parameters; others derive keys rclone cannot read
 	if err != nil {
 		return nil, err
 	}

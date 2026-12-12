@@ -12,7 +12,7 @@ func emeEncrypt(bc cipher.Block, tweak, in []byte) []byte {
 	tmp := make([]byte, bs)
 	for j := 0; j < m; j++ {
 		xorBlock(tmp, in[j*bs:(j+1)*bs], l[j])
-		bc.Encrypt(out[j*bs:(j+1)*bs], tmp)
+		bc.Encrypt(out[j*bs:(j+1)*bs], tmp) // NOSONAR: raw AES block op inside EME, a wide-block mode (rclone crypt name format), not ECB
 	}
 	mp := make([]byte, bs)
 	xorBlock(mp, out[:bs], tweak)
@@ -20,7 +20,7 @@ func emeEncrypt(bc cipher.Block, tweak, in []byte) []byte {
 		xorBlock(mp, mp, out[j*bs:(j+1)*bs])
 	}
 	mc := make([]byte, bs)
-	bc.Encrypt(mc, mp)
+	bc.Encrypt(mc, mp) // NOSONAR: raw AES block op inside EME, a wide-block mode (rclone crypt name format), not ECB
 	mm := make([]byte, bs)
 	xorBlock(mm, mp, mc)
 	for j := 1; j < m; j++ {
@@ -35,7 +35,7 @@ func emeEncrypt(bc cipher.Block, tweak, in []byte) []byte {
 	copy(out[:bs], first)
 	for j := 0; j < m; j++ {
 		blk := out[j*bs : (j+1)*bs]
-		bc.Encrypt(blk, blk)
+		bc.Encrypt(blk, blk) // NOSONAR: raw AES block op inside EME, a wide-block mode (rclone crypt name format), not ECB
 		xorBlock(blk, blk, l[j])
 	}
 	return out
@@ -44,7 +44,7 @@ func emeEncrypt(bc cipher.Block, tweak, in []byte) []byte {
 // tabulateL returns 2·L, 4·L, … for L = E(0), in EME's little-endian GF(2^128).
 func tabulateL(bc cipher.Block, m int) [][]byte {
 	li := make([]byte, 16)
-	bc.Encrypt(li, make([]byte, 16))
+	bc.Encrypt(li, make([]byte, 16)) // NOSONAR: raw AES block op inside EME, a wide-block mode (rclone crypt name format), not ECB
 	table := make([][]byte, m)
 	for i := range table {
 		double(li)
