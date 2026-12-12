@@ -39,7 +39,15 @@ type Item struct {
 // parses it. Malformed content is an itemError; a busy large-parse gate
 // (torrentcap.ErrBusy) or an I/O error is returned as is (retried later).
 func readItem(ctx context.Context, root *os.Root, rel string, allowed func(context.Context, string) bool) (Item, error) {
+	isMagnet := strings.EqualFold(extOf(rel), ".magnet")
+	bad := ReasonInvalidTorrent
+	if isMagnet {
+		bad = ReasonInvalidMagnet
+	}
 	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return Item{}, fail(bad) // a symlink: never read through it
+	}
 	if err != nil {
 		return Item{}, err
 	}
@@ -48,9 +56,8 @@ func readItem(ctx context.Context, root *os.Root, rel string, allowed func(conte
 	if err != nil {
 		return Item{}, err
 	}
-	isMagnet := strings.EqualFold(extOf(rel), ".magnet")
 	if !fi.Mode().IsRegular() {
-		return Item{}, fail(map[bool]Reason{true: ReasonInvalidMagnet, false: ReasonInvalidTorrent}[isMagnet])
+		return Item{}, fail(bad)
 	}
 	if isMagnet {
 		return readMagnet(ctx, f, allowed)

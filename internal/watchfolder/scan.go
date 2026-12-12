@@ -114,13 +114,19 @@ func (w *Worker) walk(wk *walker, dir string, depth int) {
 		case e.Type()&fs.ModeSymlink != 0:
 			continue
 		case e.IsDir():
-			if depth < maxWalkDepth {
+			if depth < maxWalkDepth && !systemFolder(e.Name()) {
 				w.walk(wk, rel, depth+1)
 			}
 		case e.Type().IsRegular() && candidateName(e.Name()):
 			w.observe(wk, rel)
 		}
 	}
+}
+
+// systemFolder names folders a share or NAS keeps for itself (recycle
+// bins, thumbnails, snapshots): never walked, never a destination.
+func systemFolder(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "@") || strings.HasPrefix(name, "#")
 }
 
 // observe records rel's signature; it is ready when unchanged since the
@@ -174,6 +180,9 @@ func (w *Worker) recover(root *os.Root) []job {
 			rel := path.Join(dir, e.Name())
 			switch {
 			case e.Type()&fs.ModeSymlink != 0:
+				// Only a swap between walk and claim puts one here: drop the
+				// link itself (never its target).
+				_ = root.Remove(rel)
 			case e.IsDir() && depth < maxProcDepth:
 				visit(rel, depth+1)
 			case e.Type().IsRegular():

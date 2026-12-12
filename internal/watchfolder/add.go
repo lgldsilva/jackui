@@ -63,14 +63,25 @@ func (w *Worker) addDrive(ctx context.Context, owner int, j job, a Alias, it Ite
 	if p.Done < p.Total {
 		return nil, errors.New("watchfolder: drive batch did not finish")
 	}
-	return w.record(ctx, j, driveOutcome(p, wasCalled, it, a))
+	oc, err := driveOutcome(p, wasCalled, it, a)
+	if err != nil {
+		return nil, err
+	}
+	return w.record(ctx, j, oc)
 }
 
 // driveOutcome maps a finished batch: anything created → added (with the
 // refused count); only existing intents → duplicate, unless this drop's own
 // earlier attempt made them; only refusals → failed; nothing to publish
-// (every file empty) → failed.
-func driveOutcome(p publicationrequest.BatchProgress, wasCalled bool, it Item, a Alias) *outcome {
+// (every file empty) → failed. A per-file error that is not a known
+// refusal (a database hiccup, a context) is infrastructure: the batch is
+// idempotent, so the same token simply runs it again.
+func driveOutcome(p publicationrequest.BatchProgress, wasCalled bool, it Item, a Alias) (*outcome, error) {
+	if p.Failed > 0 {
+		if _, ok := driveReason(p.FirstError); !ok {
+			return nil, errors.New("watchfolder: drive batch hit a transient per-file error")
+		}
+	}
 	oc := &outcome{item: it, alias: a, failedFiles: p.Failed}
 	switch {
 	case p.Created > 0 || (p.Existing > 0 && wasCalled):
@@ -81,16 +92,12 @@ func driveOutcome(p publicationrequest.BatchProgress, wasCalled bool, it Item, a
 		oc.state = StateFailed
 	default:
 		oc.state, oc.reason = StateFailed, ReasonDriveNothing
-		return oc
+		return oc, nil
 	}
 	if p.Failed > 0 {
-		r, ok := driveReason(p.FirstError)
-		if !ok {
-			r = ReasonDriveRefused
-		}
-		oc.reason = r
+		oc.reason, _ = driveReason(p.FirstError)
 	}
-	return oc
+	return oc, nil
 }
 
 func (w *Worker) record(ctx context.Context, j job, oc *outcome) (*outcome, error) {

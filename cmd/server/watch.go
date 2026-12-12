@@ -46,6 +46,7 @@ func initWatchFolder(deps *appDeps) {
 		Aliases: resolveWatchAliases(aliases, deps.destinations, ownerID, oerr == nil),
 		Owner:   owner, Ledger: watchfolder.NewLedger(deps.db), Lock: watchfolder.NewPGLock(deps.db),
 		Downloads: deps.downloadsStore, Metainfo: deps.streamSrv, Drive: watchDrive(deps.publication),
+		Resolve: deps.destinations.Resolve,
 	}
 	if deps.pushSender != nil {
 		cfg.Notify = deps.pushSender // never a typed-nil interface
@@ -82,7 +83,9 @@ func ownerLookup(store *auth.Store, username string) func(context.Context) (int,
 }
 
 // resolveWatchAliases checks every local alias against the owner's download
-// destinations once; a bad one is kept (its items fail destination_invalid).
+// destinations at start, to log a misconfiguration early. The worker checks
+// again for every item (Config.Resolve), so an owner fixed later needs no
+// restart; until then the alias' items fail destination_invalid.
 func resolveWatchAliases(in map[string]config.WatchAlias, dests *handlers.DestinationService, ownerID int, ownerOK bool) map[string]watchfolder.Alias {
 	out := make(map[string]watchfolder.Alias, len(in))
 	for name, a := range in {

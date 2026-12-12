@@ -46,7 +46,7 @@ func TestDriveOutcomes(t *testing.T) {
 		{"existing", publicationrequest.BatchProgress{Total: 2, Done: 2, Existing: 2}, nil, "done-dup", ""},
 		{"partial", publicationrequest.BatchProgress{Total: 2, Done: 2, Created: 1, Failed: 1, FirstError: publicationrequest.ErrSource}, nil, "done", ReasonDriveRefused},
 		{"all refused", publicationrequest.BatchProgress{Total: 2, Done: 2, Failed: 2, FirstError: publicationrequest.ErrNotAllowed}, nil, "failed", ReasonDriveNotAllowed},
-		{"all refused unknown", publicationrequest.BatchProgress{Total: 2, Done: 2, Failed: 2, FirstError: errBoom}, nil, "failed", ReasonDriveRefused},
+		{"all refused unknown", publicationrequest.BatchProgress{Total: 2, Done: 2, Failed: 2, FirstError: errBoom}, nil, "processing", ""},
 		{"all empty", publicationrequest.BatchProgress{Total: 2, Done: 2, Skipped: 2}, nil, "failed", ReasonDriveNothing},
 		{"private", publicationrequest.BatchProgress{}, fmt.Errorf("x: %w", publicationrequest.ErrPrivate), "failed", ReasonDrivePrivateRemote},
 		{"unavailable", publicationrequest.BatchProgress{}, publicationrequest.ErrUnavailable, "failed", ReasonDriveUnavailable},

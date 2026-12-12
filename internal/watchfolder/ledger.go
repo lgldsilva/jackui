@@ -68,8 +68,8 @@ func scanLedger(row interface{ Scan(...any) error }) (LedgerRow, error) {
 }
 
 // Claim records r (state claimed) for its (infohash, destination). An
-// existing row decides: the same token resumes; added/duplicate makes this
-// drop a duplicate; failed — or claimed by a token whose file alive() says
+// existing row decides: the same token resumes; added (with no refused
+// file) or duplicate makes this drop a duplicate; failed — or claimed by a token whose file alive() says
 // is gone — is taken over; claimed by a live file is busy.
 func (l *Ledger) Claim(ctx context.Context, r LedgerRow, alive func(processingPath string) bool) (LedgerRow, claimOutcome, error) {
 	for range 3 {
@@ -105,6 +105,8 @@ func judge(have, r LedgerRow, alive func(string) bool) (claimOutcome, bool) {
 	switch {
 	case have.Token == r.Token:
 		return claimResume, true
+	case have.State == StateAdded && have.FailedFiles > 0:
+		return 0, false // a partly refused pack: a re-drop fills what is missing
 	case have.State == StateAdded || have.State == StateDuplicate:
 		return claimDuplicate, true
 	case have.State == StateClaimed && alive(have.ProcessingPath):

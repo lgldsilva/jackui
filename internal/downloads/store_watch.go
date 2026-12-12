@@ -34,6 +34,12 @@ func (s *Store) EnqueueWatched(ctx context.Context, d Download, paused bool, aft
 		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Re-check inside the transaction: narrows the window in which a UI
+	// download of the same torrent could slip in between (accepted: no lock
+	// is shared with the UI create path).
+	if existing, err := s.anyRowOf(ctx, tx, d.UserID, d.InfoHash); err != nil || existing != nil {
+		return existing, false, err
+	}
 	row, err = s.insertWatched(ctx, tx, d, paused)
 	if isUniqueViolation(err) {
 		_ = tx.Rollback()

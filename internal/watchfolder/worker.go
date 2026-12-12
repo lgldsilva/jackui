@@ -80,6 +80,11 @@ type Config struct {
 	Drive     DriveFunc // nil: Drive aliases fail with drive_disabled
 	Metainfo  MetainfoSaver
 	Notify    Notifier // optional
+	// Resolve checks a local alias' base/subdir against the owner's
+	// destinations for every item (DestinationService.Resolve), so an
+	// owner created or fixed after boot needs no restart; nil keeps the
+	// alias as configured.
+	Resolve func(owner int, base, subdir string) (string, string, error)
 	// TrackerAllowed filters stored trackers (nil: public hosts only).
 	TrackerAllowed func(ctx context.Context, tracker string) bool
 	Now            func() time.Time

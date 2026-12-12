@@ -56,11 +56,11 @@ func TestLedgerClaimLifecycle(t *testing.T) {
 	if err != nil || out != claimFresh || row.Reason != "" || row.BackendCalled {
 		t.Fatalf("retry after failure %+v %v %v", row, out, err)
 	}
-	if err := l.Finish(ctx, nil, "dddddddddddddddd", StateAdded, "", 42, 1); err != nil {
+	if err := l.Finish(ctx, nil, "dddddddddddddddd", StateAdded, "", 42, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _ = l.ByToken(ctx, "dddddddddddddddd")
-	if got.DownloadID != 42 || got.FailedFiles != 1 || got.State != StateAdded {
+	if got.DownloadID != 42 || got.FailedFiles != 0 || got.State != StateAdded {
 		t.Fatalf("added row %+v", got)
 	}
 	// Added → any later drop is a duplicate, whatever its file state.

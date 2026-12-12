@@ -39,7 +39,8 @@ Off by default. It runs only on the **primary** node and needs auth.
   space), at most 128 bytes, and at most 8 levels below the alias. File names
   may be any UTF-8 up to 200 bytes.
 - Files directly in `torrents/` and folders that are not aliases are left
-  alone.
+  alone, and so are hidden and NAS system folders under an alias (names
+  starting with `.`, `@` or `#`: recycle bins, thumbnails, snapshots).
 
 ## Behaviour
 
@@ -61,7 +62,9 @@ Off by default. It runs only on the **primary** node and needs auth.
   `_done/` as `<name>.duplicate.<ext>` and is not added again. To allow a
   re-add, an admin deletes its `watch_folder_items` row.
 - **Retry**: nothing is retried automatically. Moving a file from `_failed/`
-  back into an alias folder retries it.
+  back into an alias folder retries it. A Drive pack added with some files
+  refused (the notification says how many) can be dropped again: the re-run
+  only creates the missing files.
 - **Infrastructure errors** leave the file in `_processing/`, and the next
   scan resumes it. Such errors are: the database, the metainfo cache, a busy
   large-parse gate, a Drive batch cut short by a timeout or a shutdown, or a
@@ -104,6 +107,11 @@ Off by default. It runs only on the **primary** node and needs auth.
   65,536 files (`drive_metainfo_too_large`, `drive_too_many_files`). Use a
   local alias for those.
 - A private torrent is never sent to another node (`drive_private_remote`).
+- A `.magnet` whose metadata cannot be fetched in time fails with
+  `drive_unavailable` (no automatic retry): move it back to try again.
+- A drop of a Drive pack whose files the owner had cancelled restarts those
+  uploads (the publication service restages cancelled files), but it is
+  reported as "already added".
 - A Drive sub-folder shared by several torrents is one Drive folder. Trashing
   it makes the readback of every pack under it fail until a new upload
   replaces it.
