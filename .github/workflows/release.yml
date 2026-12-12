@@ -36,7 +36,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Runs here, before CI and the ~30 min build, so a run that would
+      # Runs here, before CI and the image build, so a run that would
       # overwrite a published version fails fast. The workflow-level
       # concurrency group keeps another run from publishing in between.
       - name: Refuse to overwrite a published version
@@ -57,6 +57,9 @@ jobs:
   build-and-push:
     needs: [semver, ci]
     runs-on: ubuntu-latest
+    # A hung build (e.g. QEMU crashing inside an emulated step) used to burn
+    # the 6 h default. The cross-compiled build plus scans fit well inside.
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -81,7 +84,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # Still needed: the arm64 runtime stage (apk add) runs under QEMU. The
+      # binfmt image is pinned like every other input (same as :latest today).
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130  # v3
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          # Pulled, never restored from the Actions cache (it runs privileged).
+          cache-image: false
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
 
@@ -129,10 +138,32 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          # Layer cache in the registry, one ref per Dockerfile. Not the Actions
+          # cache: any job running on main (CI, CodeQL, third-party actions)
+          # could write that one and slip a tampered node_modules or Go module
+          # layer into a release; this ref needs packages: write, the same right
+          # that pushes the image itself. mode=max keeps the build stages
+          # (npm ci, go mod download), not just the final image layers. A cache
+          # export error never fails the release (ignore-error). The `runtime`
+          # stage (OS packages: ffmpeg, CA certs, tzdata) is never taken from
+          # the cache, so every release still installs current security fixes,
+          # as it did before the cache existed.
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-default
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-default,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
+          no-cache-filters: runtime
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             APP_VERSION=${{ needs.semver.outputs.version }}
             BUILD_TIMESTAMP=${{ steps.ts.outputs.ts }}
+
+      # The Go binary is cross-compiled on the runner's platform: prove each
+      # platform of the pushed digest carries a binary for its own CPU.
+      - name: Verify binary architecture (default image)
+        env:
+          DIGEST: ${{ steps.build_default.outputs.digest }}
+        run: |
+          bash scripts/release-images.sh arch "${IMAGE}@${DIGEST}" linux/amd64
+          bash scripts/release-images.sh arch "${IMAGE}@${DIGEST}" linux/arm64
 
       # Scanned before the NVIDIA build so a failing default image stops the
       # run early.
@@ -154,6 +185,9 @@ jobs:
           file: Dockerfile.nvidia
           platforms: linux/amd64
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-nvidia
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-nvidia,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
+          no-cache-filters: runtime
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             APP_VERSION=${{ needs.semver.outputs.version }}
@@ -215,7 +249,7 @@ jobs:
           name: ${{ needs.semver.outputs.version }}
           # Pin a newly created tag to the commit that was BUILT. Without it the
           # action tags the branch HEAD at release time; if main moved during the
-          # ~30 min build, the tag lands on an unbuilt commit (v0.107.0).
+          # image build, the tag lands on an unbuilt commit (v0.107.0).
           target_commitish: ${{ github.sha }}
           body: ${{ steps.changelog.outputs.changelog }}
           fail_on_unmatched_files: true
