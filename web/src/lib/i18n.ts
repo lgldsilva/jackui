@@ -39,4 +39,10 @@ export const i18nReady = i18n
     },
   })
 
+function updateDocumentLanguage(language: string) {
+  if (typeof document !== 'undefined') document.documentElement.lang = language
+}
+i18n.on('languageChanged', updateDocumentLanguage)
+void i18nReady.then(() => updateDocumentLanguage(i18n.language))
+
 export default i18n

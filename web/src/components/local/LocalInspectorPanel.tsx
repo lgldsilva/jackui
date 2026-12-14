@@ -1,3 +1,4 @@
+import { useCanExport } from '../../auth/useCanExport'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -15,7 +16,7 @@ import {
   Trash2,
   FolderOpen,
 } from 'lucide-react'
-import { LocalEntry, localAudioCoverURL, localFileURL, localThumbURL } from '../../api/client'
+import { LocalEntry, localAudioCoverURL, localExportURL, localThumbURL } from '../../api/client'
 import { formatBytes, formatDateTime } from '../../lib/format'
 import { detectViewerKind, isEditableTextKind, isViewable } from '../viewer/viewerKind'
 import { fileExtensionLabel, formatCount, isAudio, isImage, isThumbableImage, isVideo } from './entryFormat'
@@ -99,6 +100,7 @@ export function LocalInspectorPanel({
   onDelete,
 }: Props) {
   const { t } = useTranslation()
+  const canExport = useCanExport()
 
   return (
     <aside className="hidden lg:flex lg:w-72 flex-shrink-0 flex-col bg-surface-secondary/50 border border-default rounded-xl p-4 overflow-y-auto gap-4">
@@ -116,15 +118,17 @@ export function LocalInspectorPanel({
         </button>
       </div>
 
-      {selectedCount > 1 ? (
+      {selectedCount > 1 && (
         <div className="text-sm text-text-secondary py-6 text-center">
           {t('local.inspector.multiSelected', { count: selectedCount })}
         </div>
-      ) : !entry ? (
+      )}
+      {selectedCount <= 1 && !entry && (
         <div className="text-xs text-text-muted py-6 text-center">
           {t('local.inspector.empty')}
         </div>
-      ) : (() => {
+      )}
+      {selectedCount <= 1 && entry && (() => {
         const kind = detectViewerKind(entry.name)
         const viewable = !entry.isDir && isViewable(entry.name)
         const editable = !entry.isDir && canModify && isEditableTextKind(kind)
@@ -180,9 +184,9 @@ export function LocalInspectorPanel({
                   {t('local.ctx.edit')}
                 </button>
               )}
-              {!entry.isDir && (
+              {!entry.isDir && canExport && (
                 <a
-                  href={localFileURL(mount, entry.path)}
+                  href={localExportURL(mount, entry.path)}
                   download={entry.name}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-surface-tertiary text-text-primary hover:bg-surface-elevated"
                 >

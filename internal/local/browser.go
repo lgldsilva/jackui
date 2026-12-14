@@ -108,19 +108,10 @@ func (b *Browser) MountsFor(username string) []Mount {
 	mounts := b.effectiveMounts()
 	out := make([]Mount, 0, len(mounts))
 	for _, m := range mounts {
-		visible := len(m.AllowedUsers) == 0
-		if !visible && username != "" {
-			for _, u := range m.AllowedUsers {
-				if u == username {
-					visible = true
-					break
-				}
-			}
-		}
-		if !visible {
+		if !m.VisibleTo(username) {
 			continue
 		}
-		out = append(out, Mount{Name: m.Name, Path: m.Path, UserSubpath: m.UserSubpath, Restricted: len(m.AllowedUsers) > 0})
+		out = append(out, Mount{Name: m.Name, Path: m.Path, UserSubpath: m.UserSubpath, Restricted: m.IsRestricted()})
 	}
 	return out
 }
@@ -140,7 +131,7 @@ func dedupePreferRestricted(mounts []config.ExternalMount) []config.ExternalMoun
 			out = append(out, m)
 			continue
 		}
-		if len(out[idx].AllowedUsers) == 0 && len(m.AllowedUsers) > 0 {
+		if !out[idx].IsRestricted() && m.IsRestricted() {
 			out[idx] = m
 		}
 	}
@@ -153,15 +144,7 @@ func dedupePreferRestricted(mounts []config.ExternalMount) []config.ExternalMoun
 func (b *Browser) UserCanAccess(username, mountName string) bool {
 	for _, m := range b.effectiveMounts() {
 		if m.Name == mountName {
-			if len(m.AllowedUsers) == 0 {
-				return true
-			}
-			for _, u := range m.AllowedUsers {
-				if u == username {
-					return true
-				}
-			}
-			return false
+			return m.VisibleTo(username)
 		}
 	}
 	return false

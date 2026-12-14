@@ -57,6 +57,10 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
+	if !w.groupDestinationAllowed(ctx, g) {
+		w.failOrRetryGroup(ctx, g, errDestinationDenied.Error())
+		return
+	}
 	rep := g.Members[0]
 	hash, err := w.ensureActiveWithFallback(ctx, &rep)
 	if err != nil {
@@ -73,6 +77,10 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 	case <-t.GotInfo():
 	case <-ctx.Done():
 		w.failOrRetryGroup(ctx, g, "timeout waiting for metadata")
+		return
+	}
+	if !w.rowsAllowed(ctx, g.Members, t.Name()) {
+		w.failOrRetryGroup(ctx, g, errDestinationDenied.Error())
 		return
 	}
 	w.applyFilePriorities(ctx, g, hash, t)

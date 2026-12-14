@@ -123,6 +123,10 @@ func LocalSetFolderLock(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
 			return
 		}
+		if !requireResources(c, resource{req.Mount, req.Path, "edit", false},
+			resource{req.Mount, joinRelPath(req.Path, ".keep"), "edit", false}) {
+			return
+		}
 		if err := b.SetFolderLock(req.Mount, ScopePath(b, c, req.Mount, req.Path), req.Locked); err != nil {
 			respondFolderLockErr(c, err)
 			return

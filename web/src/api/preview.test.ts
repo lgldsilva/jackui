@@ -9,7 +9,7 @@ vi.mock('./http', () => ({
   MAGNET_PREFIX: 'magnet:?xt=urn:btih:',
 }))
 
-import { buildLocalHash, setLocalViewAsUser } from './client'
+import { buildLocalHash, playerExportURL, setLocalViewAsUser } from './client'
 import { previewParams, previewRawURL, previewArchiveEntryURL, previewComicPageURL, previewArchiveList } from './preview'
 
 const HASH = 'a'.repeat(40)
@@ -40,6 +40,19 @@ describe('previewParams', () => {
 })
 
 describe('URL builders', () => {
+  it('exports the original local file with credentials and view-as, leaving torrent links unchanged', () => {
+    setLocalViewAsUser('alex')
+    try {
+      const hash = buildLocalHash('Data', 'Film & TV/a.mp4')
+      const local = playerExportURL(hash, '/api/local/hls/index.m3u8')
+      expect(local).toBe('/api/local/file?mount=Data&path=Film+%26+TV%2Fa.mp4&user=alex&token=tok&download=1')
+      expect(previewRawURL(hash, 0)).not.toContain('download=')
+      expect(playerExportURL(HASH, '/api/stream/movie/0')).toBe('/api/stream/movie/0')
+    } finally {
+      setLocalViewAsUser('')
+    }
+  })
+
   it('previewRawURL routes torrent vs local', () => {
     expect(previewRawURL(HASH, 2)).toBe(`/api/stream/${HASH}/2?token=tok`)
     const local = previewRawURL(buildLocalHash('M', 'a/b.pdf'), 0)

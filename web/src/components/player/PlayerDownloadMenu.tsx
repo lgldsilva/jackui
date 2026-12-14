@@ -1,6 +1,7 @@
+import { useCanExport } from '../../auth/useCanExport'
 import { useTranslation } from 'react-i18next'
 import { Download, Laptop, Server } from 'lucide-react'
-import { isLocalHash } from '../../api/client'
+import { isLocalHash, playerExportURL } from '../../api/client'
 import { LocalCacheButton } from './LocalCacheButton'
 import { serverDownloadIcon } from './playerFormat'
 import { ToolbarButton } from './ToolbarButton'
@@ -27,6 +28,7 @@ export function PlayerDownloadMenu(p: PlayerDownloadMenuProps) {
   const { t } = useTranslation()
   const pop = usePopover()
   const local = isLocalHash(p.infoHash)
+  const canExport = useCanExport()
   const anchored = useAnchoredPosition(pop.open, pop.ref)
   return (
     <div ref={pop.ref} className="relative">
@@ -60,11 +62,13 @@ export function PlayerDownloadMenu(p: PlayerDownloadMenuProps) {
               {p.serverDownloadSuccess ? t('player.controls.added') : t('player.controls.serverDownload')}
             </button>
           )}
-          <a href={p.streamURL} download onClick={pop.closeAndFocus} className={ITEM}>
-            <Download className="w-3.5 h-3.5 text-text-muted" />
-            {t('player.controls.downloadDirect')}
-          </a>
-          {globalThis.electronAPI && (
+          {canExport && (
+            <a href={playerExportURL(p.infoHash, p.streamURL)} download onClick={pop.closeAndFocus} className={ITEM}>
+              <Download className="w-3.5 h-3.5 text-text-muted" />
+              {t('player.controls.downloadDirect')}
+            </a>
+          )}
+          {canExport && globalThis.electronAPI && (
             <button
               type="button"
               onClick={() => { p.handleLocalDownload(); pop.closeAndFocus() }}

@@ -39,6 +39,26 @@ func (s *Store) CreateToken(ctx context.Context, purpose string, userID int, ema
 	return plain, nil
 }
 
+// CreateInvite issues an invite for a user or guest account. Admin accounts are
+// never created from a link.
+func (s *Store) CreateInvite(ctx context.Context, email string, role Role, ttl time.Duration) (string, error) {
+	if role != RoleUser && role != RoleGuest {
+		return "", errors.New("invites can only create user or guest accounts")
+	}
+	plain, err := randomToken(32)
+	if err != nil {
+		return "", err
+	}
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO auth_tokens(token_hash, purpose, email, expires_at, role) VALUES(?, ?, ?, ?, ?)`,
+		sha256Hex(plain), TokenInvite, email, time.Now().Add(ttl).UTC(), string(role),
+	)
+	if err != nil {
+		return "", err
+	}
+	return plain, nil
+}
+
 // ConsumeToken validates a token for the given purpose (exists, right purpose,
 // not used, not expired) and marks it used (single-use). Returns its payload.
 func (s *Store) ConsumeToken(ctx context.Context, plain, purpose string) (*TokenInfo, error) {

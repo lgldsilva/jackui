@@ -1,4 +1,5 @@
 import { createContext, Fragment, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { InternalAxiosRequestConfig } from 'axios'
 import api, { passkeyAuthenticate, oauthExchange, clearMediaToken } from '../api/client'
 import { authTransition } from '../api/http'
@@ -68,10 +69,31 @@ const Ctx = createContext<AuthContextValue | null>(null)
 const ACCESS_KEY = 'auth.access'
 const REFRESH_KEY = 'auth.refresh'
 
+// readAuthEnabled resolves to the server's explicit flag, or null when the
+// config is unavailable or not a boolean (callers fail closed).
+async function readAuthEnabled(cfg: Promise<{ data: { enabled?: unknown } | null }>): Promise<boolean | null> {
+  try {
+    const { data } = await cfg
+    return typeof data?.enabled === 'boolean' ? data.enabled : null
+  } catch {
+    return null
+  }
+}
+
+type MeResult = { ok: true; data: AuthUser } | { ok: false; err: unknown }
+
+async function restoreUser(result: MeResult, epoch: string): Promise<AuthUser | null> {
+  if (result.ok) return result.data
+  return bootstrapMeAfterFailure(result.err, epoch)
+}
+
 export function AuthProvider({ children }: { readonly children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [enabled, setEnabled] = useState(true) // assume enabled until config arrives
+  const { t } = useTranslation()
+  const [configFailed, setConfigFailed] = useState(false)
+  const [retryConfig, setRetryConfig] = useState(0)
   const [sessionVersion, setSessionVersion] = useState(0)
 
   // Inject Authorization header and tag the active session epoch on every API request
@@ -179,6 +201,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   // On mount: check if auth is enabled and restore session in parallel when a
   // stored access token exists (cuts 1 RTT off the initial render waterfall).
   useEffect(() => {
+    let current = true
     const restore = async () => {
       const restoreEpoch = getActiveTabEpoch()
       const access = load<string>(ACCESS_KEY, '')
@@ -188,36 +211,27 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
         err => ({ ok: false as const, err }),
       ) : null
 
-      let authEnabled = false
-      try {
-        const { data: cfg } = await cfgPromise
-        authEnabled = cfg.enabled
-        setEnabled(cfg.enabled)
-      } catch {
-        setEnabled(false)
+      const authEnabled = await readAuthEnabled(cfgPromise)
+      if (!current) return
+      if (authEnabled === null) {
+        // Only an explicit boolean from the server may switch auth off; an
+        // unreachable or malformed answer keeps everything closed behind a retry.
+        setEnabled(true)
+        setConfigFailed(true)
         setLoading(false)
         return
       }
-
-      if (!authEnabled) {
-        setLoading(false)
-        return
-      }
-
-      if (mePromise) {
-        const result = await mePromise
-        if (result.ok) {
-          if (isSessionEpochCurrent(restoreEpoch)) setUser(result.data)
-        } else {
-          const restored = await bootstrapMeAfterFailure(result.err, restoreEpoch)
-          if (restored && isSessionEpochCurrent(restoreEpoch)) setUser(restored)
-        }
+      setEnabled(authEnabled)
+      if (authEnabled && mePromise) {
+        const restored = await restoreUser(await mePromise, restoreEpoch)
+        if (restored && isSessionEpochCurrent(restoreEpoch)) setUser(restored)
       }
       setLoading(false)
     }
-    restore()
+    void restore()
+    return () => { current = false }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [retryConfig])
 
   const commitSession = useCallback((access: string, nextUser: AuthUser) => {
     save(ACCESS_KEY, access)
@@ -304,6 +318,22 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     logout,
     refresh,
   }), [user, loading, enabled, login, loginWithPasskey, loginWithOAuth, completeOAuthLogin, logout, refresh])
+
+  if (configFailed) {
+    return (
+      <main id="main-content" className="min-h-screen grid place-content-center p-6">
+        <section role="alert" className="card max-w-sm space-y-4">
+          <h1 className="font-semibold text-lg">{t('auth.unavailable_title')}</h1>
+          <p className="text-text-secondary">{t('auth.unavailable')}</p>
+          <button type="button" className="btn-primary" onClick={() => {
+            setLoading(true)
+            setConfigFailed(false)
+            setRetryConfig(n => n + 1)
+          }}>{t('common.retry')}</button>
+        </section>
+      </main>
+    )
+  }
 
   return (
     <Ctx.Provider value={ctx}>

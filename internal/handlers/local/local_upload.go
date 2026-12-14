@@ -33,17 +33,16 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 			return
 		}
 
-		// Size ceiling (anti disk-fill): MaxBytesReader cuts reading the whole
-		// body (multipart included) before anything is written to disk.
-		if maxUploadBytes > 0 {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
-		}
+		limitUploadBody(c, maxUploadBytes)
 
 		fileHeader, filename, ok := validateUpload(c, maxUploadBytes)
 		if !ok {
 			return
 		}
 
+		if !requireResources(c, resource{mount, joinRelPath(path, filename), "upload", false}) {
+			return
+		}
 		absDir, absPath, ok := resolveUploadDest(c, b, mount, path, filename)
 		if !ok {
 			return
@@ -55,6 +54,14 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 		}
 		b.InvalidatePath(absDir)
 		c.JSON(http.StatusCreated, gin.H{"uploaded": finalName, "path": filepath.Join(path, finalName)})
+	}
+}
+
+// limitUploadBody is the size ceiling (anti disk-fill): MaxBytesReader cuts
+// reading the whole body (multipart included) before anything reaches disk.
+func limitUploadBody(c *gin.Context, maxUploadBytes int64) {
+	if maxUploadBytes > 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
 	}
 }
 
@@ -156,6 +163,12 @@ func createUploadFile(c *gin.Context, absDir, absPath, filename string) (dstFile
 	stem := strings.TrimSuffix(filename, ext)
 	finalPath = absPath
 	for i := 1; ; i++ {
+		if callerAccess(c).service != nil {
+			rel := joinRelPath(c.Query("path"), filepath.Base(finalPath))
+			if !requireResources(c, resource{c.Query("mount"), rel, "upload", false}) {
+				return nil, "", false
+			}
+		}
 		// #nosec G304 G302 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config; media file; 0644 intentional for readability
 		f, err := os.OpenFile(finalPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
 		if err == nil {

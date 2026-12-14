@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/ai"
 	"github.com/lgldsilva/jackui/internal/audiometa"
 	"github.com/lgldsilva/jackui/internal/auth"
@@ -130,6 +131,7 @@ type appDeps struct {
 	subtitleLinks    *subtitles.LinksStore
 	subtitleAutoMeta subtitles.TorrentMeta
 	authStore        *auth.Store
+	access           *access.Service // nil when auth is off; see internal/access
 	tokenMgr         *auth.TokenManager
 	waManager        *auth.WAManager
 	loginLockout     *auth.Lockout
@@ -350,6 +352,7 @@ func bootstrapApp() *appDeps {
 	deps.lyricsClient = lyrics.New()
 	deps.musicTrending = musictrending.New()
 	initPlaylistsStore(deps)
+	initAuth(deps) // the queue must have its policy before the first tick
 	initDownloadsStore(deps)
 	initTMDBClient(deps)
 	initAIClient(deps)
@@ -357,7 +360,6 @@ func bootstrapApp() *appDeps {
 	initWatchlistStore(deps)
 	deps.subtitleClient = initSubtitles(deps.cfg)
 	initSubtitlesAuto(deps)
-	initAuth(deps)
 	migrateUserSubpathMounts(deps)
 	deps.promoteDests = buildPromoteDests(deps.cfg)
 	deps.destinations = newDestinationService(deps)
@@ -392,6 +394,25 @@ func initLocalCache(deps *appDeps) {
 }
 
 func newDestinationService(deps *appDeps) *handlers.DestinationService {
+	ds := newDestinationList(deps)
+	ds.DefaultDir = deps.cfg.Stream.DownloadDir
+	if deps.localBrowser != nil {
+		ds.LiveMounts = deps.localBrowser.Config
+	}
+	if deps.access != nil {
+		ds.Allowed = func(userID int, base, subdir string) (bool, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), destinationCheckTimeout)
+			defer cancel()
+			return deps.access.DestinationAllowed(ctx, userID, base, subdir)
+		}
+	}
+	return ds
+}
+
+// destinationCheckTimeout bounds one policy answer about a download destination.
+const destinationCheckTimeout = 5 * time.Second
+
+func newDestinationList(deps *appDeps) *handlers.DestinationService {
 	return &handlers.DestinationService{
 		Mounts:    deps.cfg.External.Mounts,
 		Promote:   deps.promoteDests,

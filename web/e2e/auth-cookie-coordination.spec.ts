@@ -3,6 +3,10 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
+// Mirrors PERMISSION_KEYS in src/api/permissions.ts.
+const PERMISSION_KEYS = ['play', 'search', 'stream', 'downloads', 'files', 'export',
+  'lists', 'history', 'share', 'drive', 'watch', 'admin']
+
 const DIST_DIR = path.resolve(__dirname, '../../ui/dist')
 
 const MIME_TYPES: Record<string, string> = {
@@ -136,10 +140,21 @@ async function startAuthHarness(): Promise<AuthHarness> {
     sendJson(res, 401, { error: 'unauthorized' })
   }
 
+  // The app hides screens until it knows the caller's permissions, so the
+  // harness must answer like a server whose access policy is inactive.
+  function handlePermissions(req: IncomingMessage, res: ServerResponse) {
+    if (!/access-(alice|bob)/.test(req.headers.authorization ?? '')) {
+      return sendJson(res, 401, { error: 'unauthorized' })
+    }
+    const permissions = Object.fromEntries(PERMISSION_KEYS.map((key) => [key, key !== 'admin']))
+    sendJson(res, 200, { role: 'user', version: 1, active: false, permissions, overrides: {} })
+  }
+
   const routes: Record<string, (req: IncomingMessage, res: ServerResponse) => Promise<void> | void> = {
     'GET /api/auth/config': (_req, res) => sendJson(res, 200, { enabled: true }),
     'GET /api/auth/oauth/providers': (_req, res) => sendJson(res, 200, { google: false }),
     'GET /api/auth/me': handleMe,
+    'GET /api/auth/me/permissions': handlePermissions,
     'POST /api/auth/login': handleLogin,
     'POST /api/auth/logout': async (req, res) => {
       await readBody(req)

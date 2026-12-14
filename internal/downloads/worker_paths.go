@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/anacrolix/torrent"
 )
@@ -113,20 +114,27 @@ func (w *Worker) completionDest(d Download, torrentName string) string {
 // storage writes exactly where the move expects, making the move a no-op.
 // Returns "" when no destination is configured (legacy: keep in DataDir).
 func (w *Worker) completionBaseDir(d Download) string {
+	base, _ := w.completionTarget(d)
+	return base
+}
+
+// Return the route and the exact path together so a settings refresh cannot
+// switch a validated personal directory into a shared Arr destination.
+func (w *Worker) completionTarget(d Download) (string, bool) {
 	// A destination the user explicitly picked (#16) wins over the defaults. It was
 	// validated against the user's allowed destinations at create time; the subdir
 	// is re-cleaned defensively against traversal here.
 	if d.DestBase != "" {
 		if sub := cleanDestSubdir(d.DestSubdir); sub != "" {
-			return filepath.Join(d.DestBase, sub)
+			return filepath.Join(d.DestBase, sub), false
 		}
-		return d.DestBase
+		return d.DestBase, false
 	}
 	if w.sharedDir != "" && d.Source == SourceArr && w.queueSettings().AutoPromoteArr {
-		return PromoteDir(w.sharedDir, d.Category)
+		return PromoteDir(w.sharedDir, d.Category), true
 	}
 	if w.downloadDir == "" {
-		return ""
+		return "", false
 	}
 	base := w.downloadDir
 	if w.resolveUsername != nil {
@@ -151,7 +159,7 @@ func (w *Worker) completionBaseDir(d Download) string {
 	if cat := categoryFolder(d.Category); cat != "" {
 		base = filepath.Join(base, cat)
 	}
-	return base
+	return base, false
 }
 
 // categoryFolder turns a download's category label into a folder segment for
@@ -240,7 +248,13 @@ func sanitizeFolderName(name string) string {
 		return r
 	}, name)
 	if len(name) > 200 {
-		name = name[:200]
+		// Never keep half a character: the database refuses to store such a
+		// path and the access policy refuses to judge it.
+		cut := 200
+		for cut > 0 && !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = name[:cut]
 	}
 	name = strings.TrimRight(strings.TrimSpace(name), ". ")
 	if name == "" || name == "." || name == ".." {

@@ -47,6 +47,15 @@ func (s *Store) CreateUserWithInvite(ctx context.Context, invite, username, emai
 	if _, err := consumeToken(ctx, tx, invite, TokenInvite); err != nil {
 		return 0, ErrInviteInvalid
 	}
+	// The invite's profile can only narrow the caller's default (a guest
+	// invite makes a guest); it never widens it.
+	var invited string
+	if err := tx.QueryRowContext(ctx, `SELECT role FROM auth_tokens WHERE token_hash = ?`, sha256Hex(invite)).Scan(&invited); err != nil {
+		return 0, err
+	}
+	if Role(invited) == RoleGuest {
+		role = RoleGuest
+	}
 	id, err := insertUserFull(ctx, tx, username, email, string(hash), role, StatusActive)
 	if err != nil {
 		return 0, err

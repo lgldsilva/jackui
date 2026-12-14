@@ -51,6 +51,15 @@ func (s *Store) Add(ctx context.Context, p Pending) (int64, error) {
 	return id, nil
 }
 
+// SetPayload rewrites the payload of a pending transfer (no-op on id 0).
+func (s *Store) SetPayload(ctx context.Context, id int64, payload string) error {
+	if s == nil || s.db == nil || id == 0 {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE pending_transfers SET payload = ? WHERE id = ?`, payload, id)
+	return err
+}
+
 // Remove deletes a pending transfer once its copy completed (no-op on id 0).
 func (s *Store) Remove(ctx context.Context, id int64) error {
 	if s == nil || s.db == nil || id == 0 {

@@ -20,6 +20,10 @@ func TestWatchOwnerLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Another admin, so disabling the watcher isn't refused as the last one.
+	if _, err := store.CreateUser(ctx, "keeper", "a-long-enough-password-1", auth.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := ownerLookup(store, "watcher")(ctx); err != nil || got != id {
 		t.Fatalf("owner %d %v", got, err)
 	}

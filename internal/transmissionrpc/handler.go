@@ -112,6 +112,7 @@ type Handler struct {
 	store       *downloads.Store
 	streamer    *streamer.Streamer
 	authStore   *auth.Store
+	accessCheck func(context.Context, int, bool) (bool, bool)
 	dataDir     string
 	downloadDir string
 	// sharedDir + autoPromote drive the *arr auto-promote: when autoPromote() is
@@ -175,6 +176,12 @@ func (h *Handler) SetLockout(l *auth.Lockout) {
 	h.lockout = l
 }
 
+// SetAccessCheck installs the server policy before the router is published.
+// It is evaluated again for every RPC, including pre-existing sessions.
+func (h *Handler) SetAccessCheck(check func(context.Context, int, bool) (bool, bool)) {
+	h.accessCheck = check
+}
+
 func (h *Handler) RegisterRoutes(router *gin.Engine) {
 	router.POST("/transmission/rpc", h.rpcHandler)
 	// *arr clients (Sonarr/Radarr/Prowlarr) fetch the CSRF session-id with a GET
@@ -218,6 +225,14 @@ func (h *Handler) rpcHandler(c *gin.Context) {
 	ident, ok := h.resolveSessionUser(c, sessionID)
 	if !ok {
 		return
+	}
+
+	if h.accessCheck != nil {
+		ok, ident.admin = h.accessCheck(c.Request.Context(), ident.userID, ident.admin)
+		if !ok {
+			c.JSON(http.StatusForbidden, rpcResponse{Result: "permission denied"})
+			return
+		}
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRPCBodyBytes)

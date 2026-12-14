@@ -197,6 +197,10 @@ func LocalSidecars(b *lb.Browser) gin.HandlerFunc {
 			httpshared.RespondError(c, http.StatusBadGateway, err)
 			return
 		}
+		subs, ok := filterSidecars(c, mount, path, subs)
+		if !ok {
+			return
+		}
 		if subs == nil {
 			subs = []localSidecarSub{}
 		}
@@ -230,6 +234,10 @@ func LocalSidecarRead(b *lb.Browser) gin.HandlerFunc {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 			return
 		}
+		rel := filepath.Join(filepath.Dir(path), cleanName)
+		if !requireResources(c, resource{mount, rel, "list", false}, resource{mount, rel, "play", false}) {
+			return
+		}
 		subPath := filepath.Join(filepath.Dir(abs), cleanName)
 		ext := strings.ToLower(filepath.Ext(cleanName))
 		format, ok := localSubtitleExtensions[ext]
@@ -243,22 +251,24 @@ func LocalSidecarRead(b *lb.Browser) gin.HandlerFunc {
 			httpshared.RespondError(c, http.StatusNotFound, err)
 			return
 		}
-		var body []byte
-		switch format {
-		case "srt":
-			body = subtitles.SRTToVTT(raw)
-		case "vtt":
-			body = raw
-		default:
-			c.Header(httpshared.ContentType, "text/plain; charset=utf-8")
-			c.Header(httpshared.CacheControl, httpshared.CacheImmutable)
-			_, _ = c.Writer.Write(raw)
-			return
-		}
-		c.Header(httpshared.ContentType, httpshared.MIMEVTT)
-		c.Header(httpshared.CacheControl, httpshared.CacheImmutable)
-		_, _ = c.Writer.Write(body)
+		writeSidecar(c, format, raw)
 	}
+}
+
+// writeSidecar serves a sidecar as WebVTT when it can be converted, and as
+// plain text otherwise.
+func writeSidecar(c *gin.Context, format string, raw []byte) {
+	mime := httpshared.MIMEVTT
+	switch format {
+	case "srt":
+		raw = subtitles.SRTToVTT(raw)
+	case "vtt":
+	default:
+		mime = "text/plain; charset=utf-8"
+	}
+	c.Header(httpshared.ContentType, mime)
+	c.Header(httpshared.CacheControl, httpshared.CacheImmutable)
+	_, _ = c.Writer.Write(raw)
 }
 
 // sanitizeSidecarName validates the sidecar name coming from the request: it must be a
@@ -536,7 +546,12 @@ func LocalSubtitleExtract(b *lb.Browser, cache *localcache.Cache) gin.HandlerFun
 		if !ok {
 			return
 		}
-		vttPath := localSubVTTPath(cache, req.abs, req.st, req.track)
+		if req.st != nil {
+			req.mount = sourceMount(c, req.mount, req.abs, req.st)
+		} else {
+			req.mount = cacheMount(c, req.mount)
+		}
+		vttPath := derivedPath(c, localSubVTTPath(cache, req.abs, req.st, req.track), req.abs, req.st)
 		// 1) Already-extracted VTT on disk → instant.
 		if serveCachedVTT(c, vttPath) {
 			return

@@ -19,6 +19,8 @@ const publicationAnnounceTimeout = 5 * time.Second
 type requestDeps struct {
 	torrents torrentActivator
 	shared   *publicationnodes.Store
+	// sourceAllowed is the access policy's say on a completed file (nil: none).
+	sourceAllowed func(ctx context.Context, userID int64, path string) (bool, error)
 }
 
 // stagerMetainfo is where the stagers read a torrent's metainfo: the node's

@@ -1,30 +1,38 @@
-// Cold-boot route restore, run BEFORE React mounts. On a PWA relaunch (iOS kills
-// the webview and reopens at start_url "/"), BrowserRouter would mount HomePage
-// and the in-app RouteRestorer navigates to the saved route a frame later — a
-// visible "flash of root". Jumping straight to the saved route here (history
-// replaceState) makes BrowserRouter mount on the right screen, no flash. The
-// in-app RouteRestorer stays as the post-auth safety net.
+import { load, remove, save } from './storage'
 
-import { load } from './storage'
+// Only non-sensitive location state survives a PWA restart. Unknown parameters,
+// authentication links, invite codes and player hints never reach localStorage.
+const restorable = new Set(['/', '/library', '/downloads', '/local', '/favorites',
+  '/history', '/playlists', '/watchlist', '/settings', '/stats', '/discover', '/search'])
 
-// bootRouteTarget decides where a cold boot should land: the saved lastRoute, but
-// only when we're actually sitting on "/" with no player deep-link, and the saved
-// route is a real screen (not "/" or an auth page). Pure + exported for tests.
-export function bootRouteTarget(pathname: string, search: string, last: string): string | null {
-  if (pathname !== '/' || search.includes('play=')) return null
-  if (!last || last === '/' || last.startsWith('/login')) return null
-  return last
+const keptParams: Record<string, string[]> = { '/local': ['mount', 'path'], '/downloads': ['tab'] }
+
+export function safeRoute(route: string): string | null {
+  if (typeof route !== 'string' || !route.startsWith('/') || route.startsWith('//')) return null
+  const [pathname, query] = route.split('?')
+  if (!restorable.has(pathname) && !/^\/playlists\/\d+$/.test(pathname)) return null
+  const allowed = keptParams[pathname] ?? []
+  const input = new URLSearchParams(query)
+  const output = new URLSearchParams()
+  for (const key of allowed) {
+    const value = input.get(key)
+    if (value) output.set(key, value)
+  }
+  // toString, not .size: URLSearchParams.size is missing before iOS 17.
+  const qs = output.toString()
+  return qs ? pathname + '?' + qs : pathname
 }
 
+export function bootRouteTarget(pathname: string, search: string, last: string): string | null {
+  if (pathname !== '/' || search || last === '/') return null
+  return safeRoute(last)
+}
+
+// Only sanitize here. RouteRestorer checks authentication and standalone mode
+// before navigating. Restoring before auth could cross accounts on a shared device.
 export function bootRouteRestore(): void {
-  try {
-    const target = bootRouteTarget(
-      globalThis.location.pathname,
-      globalThis.location.search,
-      load<string>('lastRoute', ''),
-    )
-    if (target) globalThis.history.replaceState(null, '', target)
-  } catch {
-    /* storage/history unavailable — fall back to the in-app RouteRestorer */
-  }
+  const old = load<unknown>('lastRoute', null)
+  const clean = typeof old === 'string' ? safeRoute(old) : null
+  if (!clean) remove('lastRoute')
+  else if (old !== clean) save('lastRoute', clean)
 }

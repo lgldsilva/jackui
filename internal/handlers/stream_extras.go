@@ -277,9 +277,10 @@ func StreamMetadataBatch(s *streamer.Streamer) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "metadata cache disabled")
 			return
 		}
-		normalized, keyForRaw := metadataBatchNormalize(req.Hashes)
+		hashes := heldOnly(c, req.Hashes, func(h string) string { return h })
+		normalized, keyForRaw := metadataBatchNormalize(hashes)
 		results := metadataBatchResults(cache.GetBatch(c.Request.Context(), normalized), keyForRaw)
-		c.Header(httpshared.CacheControl, httpshared.CachePublicDay)
+		c.Header(httpshared.CacheControl, batchCacheControl(c))
 		c.JSON(http.StatusOK, gin.H{"results": results})
 	}
 }

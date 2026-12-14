@@ -96,6 +96,10 @@ type Config struct {
 	// Nodes vets a direct request's target node and shares its .torrent;
 	// nil refuses every node but this one.
 	Nodes NodeDirectory
+	// SourceAllowed, when set, is asked whether the user may publish the
+	// completed file at path on this node's disks (the access policy's folder
+	// rules). false is ErrNotAllowed; an error means it could not tell.
+	SourceAllowed func(ctx context.Context, userID int64, path string) (bool, error)
 }
 
 type Service struct{ cfg Config }
@@ -128,6 +132,9 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
 		return publicationintent.Intent{}, fmt.Errorf("%w: %w", ErrNotAllowed, err)
 	}
+	if err := s.sourceAllowed(ctx, userID, dl.FilePath); err != nil {
+		return publicationintent.Intent{}, err
+	}
 	in, err := s.intentFor(ctx, userID, dl, account, logical)
 	if err != nil {
 		return publicationintent.Intent{}, err
@@ -137,6 +144,20 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 		return s.existingIntent(ctx, userID, in.ID)
 	}
 	return created, err
+}
+
+func (s *Service) sourceAllowed(ctx context.Context, userID int64, path string) error {
+	if s.cfg.SourceAllowed == nil {
+		return nil
+	}
+	ok, err := s.cfg.SourceAllowed(ctx, userID, path)
+	if err != nil {
+		return fmt.Errorf("publicationrequest: source permission: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("%w: the file's folder does not allow publication", ErrNotAllowed)
+	}
+	return nil
 }
 
 // completedDownload reads the user's download and requires it completed and

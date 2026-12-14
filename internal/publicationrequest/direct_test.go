@@ -314,3 +314,15 @@ func TestPackDir(t *testing.T) {
 		t.Errorf("long name folder = %d runes", len([]rune(long)))
 	}
 }
+
+func TestLocalSourceReadsOnlyCompletedDownloadSources(t *testing.T) {
+	const hash = "0123456789abcdef0123456789abcdef01234567"
+	if h, i, ok := LocalSource("torrent/" + hash + "/12"); !ok || h != hash || i != 12 {
+		t.Fatalf("got %q %d %t", h, i, ok)
+	}
+	for _, bad := range []string{"swarm/" + hash + "/1", "torrent/" + hash, "torrent/" + hash + "/x", "torrent/" + hash + "/-1", "torrent/short/1", ""} {
+		if _, _, ok := LocalSource(bad); ok {
+			t.Errorf("%q read as a completed-download source", bad)
+		}
+	}
+}

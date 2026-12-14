@@ -1,8 +1,10 @@
+import { useCanExport } from '../../auth/useCanExport'
 import { useState, useCallback, useRef } from 'react'
 import {
   SearchResult,
   TorrentInfo,
   streamFileURL,
+  playerExportURL,
   downloadLocalFileDirect,
   classifyCategory,
   isLocalHash,
@@ -20,6 +22,7 @@ export function usePlayerDownloads(deps: {
   notifyError: (err: unknown) => void
 }) {
   const { info, result, selectedFile, notifyError } = deps
+  const canExport = useCanExport()
 
   // Server-side background download state. Loading/success stay false now
   // that the button opens the unified modal (instead of downloading directly) — kept so
@@ -109,12 +112,12 @@ export function usePlayerDownloads(deps: {
   const effectiveCategory = overrideCategory ?? 'default'
 
   const handleLocalDownload = async () => {
-    if (!info || selectedFile < 0) return
+    if (!info || !canExport || selectedFile < 0) return
     setLocalDownloadLoading(true)
     try {
       const file = info.files[selectedFile]
       const name = file.path.split('/').pop() || info.name
-      const apiPath = streamFileURL(info.infoHash, selectedFile)
+      const apiPath = playerExportURL(info.infoHash, streamFileURL(info.infoHash, selectedFile))
       const categoryArg = effectiveCategory === 'default' ? undefined : effectiveCategory
       await downloadLocalFileDirect(apiPath, name, categoryArg)
     } catch (err) {

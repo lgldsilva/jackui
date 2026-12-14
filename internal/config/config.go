@@ -171,6 +171,42 @@ type ExternalMount struct {
 	Path              string   `yaml:"path" json:"path"`                  // Absolute path inside the container
 	AllowedUsers      []string `yaml:"allowed_users" json:"allowedUsers"` // Empty = visible to all; otherwise only these usernames
 	UserSubpath       bool     `yaml:"user_subpath" json:"userSubpath"`   // When true, each user sees/writes only their own subdir
+	// Restricted marks an explicit audience. With it, an empty AllowedUsers frees
+	// NOBODY; without it, an empty list keeps the legacy "open to every account".
+	Restricted bool `yaml:"restricted,omitempty" json:"restricted,omitempty"`
+}
+
+// IsRestricted reports whether the mount has a closed audience (explicit flag or
+// the legacy non-empty AllowedUsers list).
+func (m ExternalMount) IsRestricted() bool {
+	return m.Restricted || len(m.AllowedUsers) > 0
+}
+
+// HasRecipients reports whether AllowedUsers names at least one real account.
+func (m ExternalMount) HasRecipients() bool {
+	for _, u := range m.AllowedUsers {
+		if strings.TrimSpace(u) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// VisibleTo is the single audience rule for a mount: an open mount is visible to
+// everyone; a restricted one only to a named, non-blank username.
+func (m ExternalMount) VisibleTo(username string) bool {
+	if !m.IsRestricted() {
+		return true
+	}
+	if strings.TrimSpace(username) == "" {
+		return false
+	}
+	for _, u := range m.AllowedUsers {
+		if u == username {
+			return true
+		}
+	}
+	return false
 }
 
 type NotificationsConfig struct {

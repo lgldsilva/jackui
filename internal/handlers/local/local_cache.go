@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/localcache"
@@ -79,9 +80,10 @@ func LocalCacheStart(b *lb.Browser, cache *localcache.Cache) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, httpshared.ErrPathIsDir)
 			return
 		}
-		cache.Enqueue(mount, scoped, abs, st.Size())
+		key := sourceMount(c, mount, abs, st)
+		cache.Enqueue(key, scoped, abs, st.Size())
 		c.JSON(http.StatusAccepted, cacheStatusResponse{
-			Snapshot:  cache.StatusFor(mount, scoped),
+			Snapshot:  cache.StatusFor(key, scoped),
 			Cacheable: isRemoteFS(abs),
 		})
 	}
@@ -128,11 +130,15 @@ func localCacheFolderHandler(b *lb.Browser, cache *localcache.Cache, s *streamer
 	// mounts — otherwise the abs path and cache key are wrong and the read side
 	// (cachedAbs, keyed by the scoped path) never finds the pre-fetched copy.
 	entries = filterHiddenLocalScoped(c, s, b, mount, scopeUser(c), entries)
-	queued := enqueueCacheEntries(cache, b, mount, entries)
+	entries, ok := filterScopedReads(c, mount, entries)
+	if !ok {
+		return
+	}
+	queued := enqueueCacheEntries(c, cache, b, mount, entries)
 	c.JSON(http.StatusAccepted, gin.H{"queued": queued, "cacheable": true})
 }
 
-func enqueueCacheEntries(cache *localcache.Cache, b *lb.Browser, mount string, entries []lb.Entry) int {
+func enqueueCacheEntries(c *gin.Context, cache *localcache.Cache, b *lb.Browser, mount string, entries []lb.Entry) int {
 	queued := 0
 	for _, e := range entries {
 		if e.IsDir {
@@ -142,7 +148,11 @@ func enqueueCacheEntries(cache *localcache.Cache, b *lb.Browser, mount string, e
 		if rerr != nil {
 			continue
 		}
-		cache.Enqueue(mount, e.Path, abs, e.Size)
+		key, live := liveSourceMount(c, mount, abs)
+		if !live {
+			continue
+		}
+		cache.Enqueue(key, e.Path, abs, e.Size)
 		queued++
 	}
 	return queued
@@ -160,9 +170,14 @@ func LocalCacheStatus(b *lb.Browser, cache *localcache.Cache) gin.HandlerFunc {
 			return
 		}
 		scoped := ScopePath(b, c, mount, path)
+		key, live := cacheSourceKey(c, b, mount, scoped)
+		if !live {
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
+			return
+		}
 		snap := localcache.Snapshot{Status: "none"}
 		if cache != nil {
-			snap = cache.StatusFor(mount, scoped)
+			snap = cache.StatusFor(key, scoped)
 		}
 		c.JSON(http.StatusOK, cacheStatusResponse{
 			Snapshot:  snap,
@@ -182,11 +197,31 @@ func LocalCacheDelete(b *lb.Browser, cache *localcache.Cache) gin.HandlerFunc {
 		if !CheckMountAccess(b, c, mount) {
 			return
 		}
+		scoped := ScopePath(b, c, mount, path)
+		// A copy whose source is gone can no longer be named: it ages out (LRU).
+		key, live := cacheSourceKey(c, b, mount, scoped)
+		if !live {
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
+			return
+		}
 		if cache != nil {
-			cache.Remove(mount, ScopePath(b, c, mount, path))
+			cache.Remove(key, scoped)
 		}
 		c.JSON(http.StatusOK, gin.H{"removed": true})
 	}
+}
+
+// cacheSourceKey resolves the cache key of (mount, scoped) as it is on disk
+// now (see sourceMount). live=false only happens with the access service on.
+func cacheSourceKey(c *gin.Context, b *lb.Browser, mount, scoped string) (string, bool) {
+	if access.FromContext(c) == nil {
+		return mount, true
+	}
+	abs, err := b.ResolvePath(mount, scoped)
+	if err != nil {
+		return "", false
+	}
+	return liveSourceMount(c, mount, abs)
 }
 
 // mountPathParams reads the shared mount/path query params, writing a 400 and

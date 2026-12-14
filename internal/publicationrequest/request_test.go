@@ -278,3 +278,38 @@ func TestPublishDownloadKeepsALookupFailure(t *testing.T) {
 		t.Fatalf("err=%v, want the lookup failure", err)
 	}
 }
+
+// A completed download is a file on this node's disks: the folder it sits in
+// may withhold publication from the account, whatever the grant says.
+func TestPublishDownloadAsksAboutTheSourceFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		allowed bool
+		err     error
+		want    error
+	}{
+		"refused": {false, nil, ErrNotAllowed},
+		"unknown": {false, errors.New("mount away"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.svc.cfg.SourceAllowed = func(_ context.Context, userID int64, path string) (bool, error) {
+				if userID != 5 || path != "/bulk/alice/pack/b.bin" {
+					t.Errorf("asked about user %d, %q; want the download's owner and file", userID, path)
+				}
+				return tc.allowed, tc.err
+			}
+			_, err := e.svc.PublishDownload(context.Background(), 5, 1, "acct", "library")
+			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || (tc.err != nil && (!errors.Is(err, tc.err) || errors.Is(err, ErrNotAllowed))) {
+				t.Fatalf("err = %v", err)
+			}
+			if list, _ := e.store.ForOwner(context.Background(), 5, 10); len(list) != 0 {
+				t.Fatalf("created %d intents for a source that was not allowed", len(list))
+			}
+		})
+	}
+	e := newEnv(t, nil)
+	e.svc.cfg.SourceAllowed = func(context.Context, int64, string) (bool, error) { return true, nil }
+	if _, err := e.svc.PublishDownload(context.Background(), 5, 1, "acct", "library"); err != nil {
+		t.Fatalf("an allowed source: %v", err)
+	}
+}

@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -83,6 +84,9 @@ func (w *Worker) resolveAndTrackDownload(ctx context.Context, d Download) (*trac
 		return nil, "", false
 	}
 
+	if !w.checkResolvedTarget(ctx, d, t.Name()) {
+		return nil, "", false
+	}
 	f, whole, ok := w.initTarget(ctx, &d, hash, t)
 	if !ok {
 		return nil, "", false
@@ -240,8 +244,8 @@ func (w *Worker) resolveFileIndex(d *Download, files []*torrent.File) (int, bool
 func (w *Worker) ensureActiveWithFallback(ctx context.Context, d *Download) (metainfo.Hash, error) {
 	src := d.EffectiveMagnet()
 	hash, err := w.ensureActive(ctx, *d, src)
-	if err == nil {
-		return hash, nil
+	if err == nil || errors.Is(err, errDestinationDenied) {
+		return hash, err
 	}
 	alt, ok := fallbackMagnet(src, d.InfoHash)
 	if !ok {
@@ -268,7 +272,10 @@ func (w *Worker) ensureActiveWithFallback(ctx context.Context, d *Download) (met
 // storage appends <sanitizeFolderName(name)> itself once metadata resolves the
 // real name — keeping the write path identical to completionDest.
 func (w *Worker) ensureActive(ctx context.Context, d Download, src string) (metainfo.Hash, error) {
-	base := w.completionBaseDir(d)
+	base, permitted := w.authorizedBase(ctx, d)
+	if !permitted {
+		return metainfo.Hash{}, errDestinationDenied
+	}
 	if base == "" {
 		return w.streamer.EnsureActive(ctx, src)
 	}

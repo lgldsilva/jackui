@@ -138,6 +138,10 @@ type Reconciler struct {
 	Lock Locker
 	// Roots, when set, gets the seed roots every tick.
 	Roots RootSetter
+	// Allowed, when set, asks the access policy whether the owner may still
+	// publish to Drive before a request is linked: it may have waited (mount
+	// down, metadata missing) long after the owner asked.
+	Allowed func(ctx context.Context, owner int64) (bool, error)
 	// Interval defaults to DefaultInterval; StatTimeout to
 	// boundedfs.DefaultTimeout.
 	Interval    time.Duration
@@ -243,11 +247,17 @@ func (r *Reconciler) tick(ctx context.Context) {
 		return
 	}
 	r.errCursor = nextCursor(pending, r.errCursor)
-	mounts := map[string]error{}
+	mounts, owners := map[string]error{}, map[int64]error{}
 	truncated := len(pending) >= maxBatch
 	for _, group := range groupCandidates(pending) {
 		if ctx.Err() != nil {
 			return
+		}
+		if err := r.ownerAllowed(ctx, group[0].OwnerID, owners); err != nil {
+			for _, c := range group {
+				r.setError(ctx, c.IntentID, c.SeedError, err.Error())
+			}
+			continue
 		}
 		if truncated {
 			group = r.completeGroup(ctx, group)
@@ -307,6 +317,27 @@ func (r *Reconciler) seedPackOrReport(ctx context.Context, group []Candidate, mo
 			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
 		}
 	}
+}
+
+// ownerAllowed is nil when the access policy still lets owner publish; it asks
+// once per owner and tick.
+func (r *Reconciler) ownerAllowed(ctx context.Context, owner int64, seen map[int64]error) error {
+	if r.Allowed == nil {
+		return nil
+	}
+	if answer, ok := seen[owner]; ok {
+		return answer
+	}
+	allowed, err := r.Allowed(ctx, owner)
+	switch {
+	case err != nil:
+		slog.Warn("publicationseed: ask the access policy", "owner", owner, "err", err)
+		err = errPermissionUnknown
+	case !allowed:
+		err = errNotAllowed
+	}
+	seen[owner] = err
+	return err
 }
 
 // mountAlive stats a destination's seed_path once per tick, bounded.

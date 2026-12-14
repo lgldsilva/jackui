@@ -46,14 +46,20 @@ func (w *Worker) adoptGroupSiblings(g Group, state groupState) {
 	default:
 	}
 	w.doneWG.Add(1)
-	go w.runAdoption(ctx, sub, state.torrent)
+	go w.runAdoption(ctx, sub, g.Members, state.torrent)
 }
 
-func (w *Worker) runAdoption(ctx context.Context, g Group, t *torrent.Torrent) {
+// all is the full group: the live torrent already writes where its tracked
+// rows point, so a new sibling is only adopted while those are still allowed.
+func (w *Worker) runAdoption(ctx context.Context, g Group, all []Download, t *torrent.Torrent) {
 	defer w.doneWG.Done()
 	defer w.clearGroupPending(ctx, g)
 	ctx, cancel := context.WithTimeout(ctx, adoptTimeout)
 	defer cancel()
+	if !w.rowsAllowed(ctx, all, t.Name()) {
+		w.failOrRetryGroup(ctx, g, errDestinationDenied.Error())
+		return
+	}
 	w.adoptSiblings(ctx, g, t)
 }
 

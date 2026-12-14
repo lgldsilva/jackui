@@ -258,3 +258,48 @@ func TestGrantsCascadeFromUsersAndDestinations(t *testing.T) {
 		t.Fatalf("grants left=%d, want both cascaded away", n)
 	}
 }
+
+// A grant says where an account may publish; the access policy says whether
+// it may publish at all. The queue asks both, every time the grant is read.
+func TestSQLAuthorizerAsksTheAccessPolicy(t *testing.T) {
+	db := dbtest.NewIsolatedDB(t)
+	insertDestination(t, db, "acct", "library", "folder-1", "", true)
+	user := insertUser(t, db, "alice", "user", "active")
+	stranger := insertUser(t, db, "bob", "user", "active")
+	grant(t, db, user, "acct", "library")
+	a, clock := newTestAuthorizer(t, db)
+	allowed, policyErr, asked := true, error(nil), 0
+	a.Policy = func(_ context.Context, principal int64) (bool, error) {
+		if asked++; principal != user {
+			t.Errorf("the policy was asked about %d, want the granted principal only", principal)
+		}
+		return allowed, policyErr
+	}
+	ctx, bind := context.Background(), bindOf(user, "acct", "library")
+
+	if err := a.Authorize(ctx, bindOf(stranger, "acct", "library")); !errors.Is(err, ErrNotGranted) || asked != 0 {
+		t.Fatalf("no grant: err %v, policy asked %d times; the policy never widens a grant", err, asked)
+	}
+	if err := a.Authorize(ctx, bind); err != nil || asked != 1 {
+		t.Fatalf("granted and allowed: %v (asked %d)", err, asked)
+	}
+	allowed = false
+	if err := a.Authorize(ctx, bind); err != nil || asked != 1 {
+		t.Fatalf("inside the ttl the cached answer stands: %v (asked %d)", err, asked)
+	}
+	clock.advance(6 * time.Second)
+	if err := a.Authorize(ctx, bind); !errors.Is(err, ErrNotGranted) || !errors.Is(err, publicationintent.ErrAuthorizationRefused) {
+		t.Fatalf("permission taken away: err %v, want ErrNotGranted", err)
+	}
+	if a.cached() != 0 {
+		t.Fatal("a refusal was cached")
+	}
+	allowed, policyErr = true, errors.New("database away")
+	if err := a.Authorize(ctx, bind); err == nil || errors.Is(err, publicationintent.ErrAuthorizationRefused) || a.cached() != 0 {
+		t.Fatalf("a policy that could not answer is an outage, not a refusal and not a grant: %v", err)
+	}
+	policyErr = nil
+	if err := a.Authorize(ctx, bind); err != nil {
+		t.Fatalf("permission restored: %v", err)
+	}
+}

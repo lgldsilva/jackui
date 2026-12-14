@@ -124,22 +124,19 @@ func initDownloadsStore(deps *appDeps) {
 // startDownloadsWorker wires the primary-only side of downloads: pending-transfer
 // resume, the completed-file resolvers and the queue worker itself.
 func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
-	// Pending-transfers store: persists move/promote copy intents so a deploy or
-	// crash mid-copy resumes them on the next boot (resume-aware copy finishes
-	// only what's left). Best-effort — a failure here just disables resume.
-	if ts, err := transfer.OpenStore(deps.db); err != nil {
-		log.Printf("Warning: pending-transfers store init failed (resume disabled): %v", err)
-	} else {
-		deps.pendingTransfers = ts
-		handlers.ReconcilePendingTransfers(ts, deps.transferTracker, d, deps.streamSrv)
-	}
+	resumePendingTransfers(deps, d)
 
 	// Wired BEFORE the per-file resolver: boot-time seeding gates on
 	// HasFilePathResolver, so the batch one must already be in place by then.
 	deps.streamSrv.SetFileLayoutResolver(completedLayoutResolver(d))
 	deps.streamSrv.SetFilePathResolver(completedFileResolver(deps, d))
 
+	var check downloads.DestinationCheck
+	if deps.access != nil {
+		check = deps.access.DownloadAllowed
+	}
 	worker := downloads.NewWorker(downloads.WorkerConfig{
+		DownloadAllowed: check,
 		Store:           d,
 		Streamer:        deps.streamSrv,
 		DataDir:         deps.streamCfg.DataDir,
@@ -161,6 +158,24 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 	worker.Start()
 	deps.addCleanup(worker.Stop)
 	log.Printf("Downloads worker started (tick=2s, ntfy=%q)", deps.cfg.Notifications.NtfyDefaultTopic)
+}
+
+// resumePendingTransfers opens the pending-transfers store, which persists
+// move/promote copy intents so a deploy or crash mid-copy resumes them on the
+// next boot (resume-aware copy finishes only what's left), and resumes what it
+// holds. Best-effort — a failure here just disables resume.
+func resumePendingTransfers(deps *appDeps, d *downloads.Store) {
+	ts, err := transfer.OpenStore(deps.db)
+	if err != nil {
+		log.Printf("Warning: pending-transfers store init failed (resume disabled): %v", err)
+		return
+	}
+	deps.pendingTransfers = ts
+	resume := handlers.TransferResume{Pending: ts, Tracker: deps.transferTracker, Downloads: d, Streamer: deps.streamSrv}
+	if deps.access != nil {
+		resume.Allowed = deps.access.TransferAllowed
+	}
+	handlers.ReconcilePendingTransfers(resume)
 }
 
 func completedLayoutResolver(d *downloads.Store) func(metainfo.Hash, []string) map[int]string {
@@ -349,8 +364,8 @@ func initWatchlistStore(deps *appDeps) {
 	}
 	notifier := &watchlist.NtfyPoster{BaseURL: deps.cfg.Notifications.NtfyBaseURL, Token: deps.cfg.Notifications.NtfyToken}
 	worker := watchlist.NewWorker(w, deps.jackettClient, notifier, deps.cfg.Notifications.NtfyDefaultTopic, interval)
-	if deps.downloadsStore != nil {
-		worker.SetEnqueuer(deps.downloadsStore)
+	if q := watchlistEnqueuer(deps); q != nil {
+		worker.SetEnqueuer(q)
 	}
 	if deps.pushSender != nil {
 		worker.SetUserNotifier(deps.pushSender)

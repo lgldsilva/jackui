@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/library"
@@ -159,42 +160,52 @@ func LibraryUpdateResume(lib *library.Store) gin.HandlerFunc {
 // duration.
 func LibraryProgress(lib *library.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req struct {
-			InfoHash  string  `json:"infoHash"`
-			FileIndex *int    `json:"fileIndex"`
-			Position  float64 `json:"position"`
-			Duration  float64 `json:"duration"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, httpshared.ErrInvalidData)
+		in, ok := progressRequest(c)
+		if !ok {
 			return
-		}
-		if strings.TrimSpace(req.InfoHash) == "" {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, ErrInfoHashRequired)
-			return
-		}
-		// Pointer so an omitted fileIndex stays -1 (keep the stored value).
-		fileIndex := -1
-		if req.FileIndex != nil {
-			fileIndex = *req.FileIndex
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
 		// Detached: native clients save-and-close on exit; a hard close must
 		// not drop the heartbeat (same contract as LibraryUpdateResume).
 		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		err := lib.UpdateProgressByHash(ctx, userID, library.ProgressInput{
-			InfoHash:  req.InfoHash,
-			FileIndex: fileIndex,
-			Position:  req.Position,
-			Duration:  req.Duration,
-		})
-		if err != nil {
+		if err := lib.UpdateProgressByHash(ctx, userID, in); err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"message": "saved"})
 	}
+}
+
+// progressRequest reads a progress heartbeat; when it is not acceptable the
+// answer has already been written.
+func progressRequest(c *gin.Context) (library.ProgressInput, bool) {
+	var req struct {
+		InfoHash  string  `json:"infoHash"`
+		FileIndex *int    `json:"fileIndex"`
+		Position  float64 `json:"position"`
+		Duration  float64 `json:"duration"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, httpshared.ErrInvalidData)
+		return library.ProgressInput{}, false
+	}
+	if strings.TrimSpace(req.InfoHash) == "" {
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, ErrInfoHashRequired)
+		return library.ProgressInput{}, false
+	}
+	// Saving progress creates the library row it does not find: an account
+	// held to its collection must not grow it this way.
+	if !access.TorrentAllowed(c, strings.TrimSpace(req.InfoHash)) {
+		httpshared.RespondErrorMessage(c, http.StatusForbidden, "permission denied")
+		return library.ProgressInput{}, false
+	}
+	// Pointer so an omitted fileIndex stays -1 (keep the stored value).
+	fileIndex := -1
+	if req.FileIndex != nil {
+		fileIndex = *req.FileIndex
+	}
+	return library.ProgressInput{InfoHash: req.InfoHash, FileIndex: fileIndex, Position: req.Position, Duration: req.Duration}, true
 }
 
 // LibraryDeleteAll handles DELETE /api/library — clears the caller's whole

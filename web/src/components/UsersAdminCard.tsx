@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Loader2, Users, Check, Ban, Trash2, UserPlus, RotateCcw, Link2, Copy, KeyRound, MonitorSmartphone } from 'lucide-react'
+import { Loader2, Users, Check, Ban, Trash2, UserPlus, RotateCcw, Link2, Copy, KeyRound, MonitorSmartphone, SlidersHorizontal } from 'lucide-react'
 import { adminListUsers, adminCreateUser, adminDeleteUser, adminSetUserStatus, adminInvite, AdminUser } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import AdminResetPasswordModal from './AdminResetPasswordModal'
 import AdminUserSessionsModal from './AdminUserSessionsModal'
 import { useConfirm } from './ConfirmDialog'
+import { PermissionEditor } from './access/Policy'
+
+type Role = AdminUser['role']
+const ROLES = ['user', 'guest', 'admin'] as const
 
 // UsersAdminCard — admin-only user management: see everyone (with status/email),
 // approve pending accounts, disable/re-enable, delete, and create users.
@@ -15,8 +19,10 @@ export default function UsersAdminCard() {
   const { isAdmin, user } = useAuth()
   const [users, setUsers] = useState<AdminUser[] | null>(null)
   const [err, setErr] = useState('')
-  const [creating, setCreating] = useState({ username: '', password: '', role: 'user' as 'user' | 'admin' })
+  const [creating, setCreating] = useState({ username: '', password: '', role: 'user' as Role })
   const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState<'user' | 'guest'>('user')
+  const [editing, setEditing] = useState<number | null>(null)
   const [inviteLink, setInviteLink] = useState('')
   const [copied, setCopied] = useState(false)
   const [resetUser, setResetUser] = useState<AdminUser | null>(null)
@@ -60,12 +66,15 @@ export default function UsersAdminCard() {
               <div className="flex-1 min-w-0">
                 <p className="text-text-primary truncate">
                   {u.username}
-                  <span className="text-text-muted"> · {u.role === 'admin' ? 'admin' : 'user'}</span>
+                  <span className="text-text-muted"> · {t(`account.role_${u.role}`)}</span>
                   {u.email && <span className="text-text-muted"> · {u.email}{u.emailVerified ? '' : t('admin.email_unverified')}</span>}
                 </p>
               </div>
               {statusChip(u.status)}
               <div className="flex items-center gap-1 flex-shrink-0">
+                <button onClick={() => setEditing(e => e === u.id ? null : u.id)} title={t('access.edit_permissions')}
+                  aria-label={t('access.edit_permissions')} aria-expanded={editing === u.id}
+                  className="p-1.5 rounded text-text-muted hover:text-text-primary hover:bg-surface-tertiary/40"><SlidersHorizontal className="w-4 h-4" /></button>
                 <button onClick={() => setResetUser(u)} title={t('admin.reset_password')}
                   className="p-1.5 rounded text-text-muted hover:text-amber-400 hover:bg-amber-500/10"><KeyRound className="w-4 h-4" /></button>
                 <button onClick={() => setSessionsUser(u)} title={t('admin.user_sessions')}
@@ -87,6 +96,11 @@ export default function UsersAdminCard() {
                     className="p-1.5 rounded text-text-muted hover:text-red-400 hover:bg-red-500/10"><Trash2 className="w-4 h-4" /></button>
                 )}
               </div>
+              {editing === u.id && (
+                <div className="basis-full">
+                  <PermissionEditor account={u} onChanged={load} />
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -97,8 +111,13 @@ export default function UsersAdminCard() {
         <div className="flex flex-wrap items-center gap-2">
           <input value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder={t('admin.invite_email_placeholder')}
             className="bg-surface border border-default rounded-lg px-2 py-1 text-sm text-text-primary flex-1 min-w-[12rem]" />
+          <select aria-label={t('admin.invite_role')} value={inviteRole} onChange={e => setInviteRole(e.target.value as 'user' | 'guest')}
+            className="bg-surface border border-default rounded-lg px-2 py-1 text-sm text-text-primary">
+            <option value="user">{t('account.role_user')}</option>
+            <option value="guest">{t('account.role_guest')}</option>
+          </select>
           <button
-            onClick={() => act(async () => { const l = await adminInvite(inviteEmail); setInviteLink(l); setCopied(false) })}
+            onClick={() => act(async () => { const l = await adminInvite(inviteEmail, inviteRole); setInviteLink(l); setCopied(false) })}
             className="flex items-center gap-1.5 text-sm bg-surface-tertiary hover:bg-surface-tertiary text-text-primary rounded-lg px-3 py-1">
             <Link2 className="w-4 h-4" /> {t('admin.generate_invite')}
           </button>
@@ -118,10 +137,10 @@ export default function UsersAdminCard() {
           className="bg-surface border border-default rounded-lg px-2 py-1 text-sm text-text-primary w-32" />
         <input type="password" value={creating.password} onChange={e => setCreating(c => ({ ...c, password: e.target.value }))} placeholder={t('admin.password_placeholder')}
           className="bg-surface border border-default rounded-lg px-2 py-1 text-sm text-text-primary w-32" />
-        <select value={creating.role} onChange={e => setCreating(c => ({ ...c, role: e.target.value as 'user' | 'admin' }))}
+        <select value={creating.role} onChange={e => setCreating(c => ({ ...c, role: e.target.value as Role }))}
+          aria-label={t('admin.role')}
           className="bg-surface border border-default rounded-lg px-2 py-1 text-sm text-text-primary">
-          <option value="user">user</option>
-          <option value="admin">admin</option>
+          {ROLES.map(r => <option key={r} value={r}>{t(`account.role_${r}`)}</option>)}
         </select>
         <button
           onClick={() => act(async () => { await adminCreateUser(creating.username, creating.password, creating.role); setCreating({ username: '', password: '', role: 'user' }) })}

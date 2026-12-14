@@ -65,7 +65,9 @@ func registerPprofRoutes(router gin.IRouter, deps *appDeps) bool {
 	case static != "":
 		guards = append(guards, staticTokenGuard(static))
 	case jwtAvailable:
-		guards = append(guards, auth.Required(deps.tokenMgr), auth.AdminOnly())
+		guards = append(guards, auth.Required(deps.tokenMgr))
+		guards = append(guards, accessGuard(deps)...)
+		guards = append(guards, auth.AdminOnly())
 	default:
 		log.Printf("pprof: JACKUI_PPROF_ENABLED is on but there is no way to authenticate " +
 			"(set JACKUI_PPROF_TOKEN or enable JWT auth) — /debug/pprof was NOT exposed")

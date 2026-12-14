@@ -100,7 +100,14 @@ type Executor struct {
 	Provider   UploadProvider
 	Stager     Stager
 	Authorizer Authorizer
-	LeaseTTL   time.Duration
+	// SourceGuard, when set, is asked after the Authorizer wherever an intent
+	// is authorized (taking it from the queue, and before each step): may this
+	// intent's SOURCE still be published by its owner. The Authorizer knows
+	// the principal and the destination only. Its error is reported under
+	// ErrUnauthorized like the Authorizer's: wrap ErrAuthorizationRefused for
+	// a definitive refusal, anything else is "could not tell".
+	SourceGuard func(ctx context.Context, in Intent) error
+	LeaseTTL    time.Duration
 	// Node is this process's live lease of its node identity. Execute refuses
 	// an intent whose source is another node before any provider call, and
 	// every leased write (the Drive upload journal included) is fenced on this
@@ -243,6 +250,11 @@ func (e *Executor) authorize(ctx context.Context, principalID int64, in Intent) 
 	}
 	if err := e.Authorizer.Authorize(ctx, Authorization{PrincipalID: principalID, DestinationID: in.DestinationID, AccountID: in.TargetAccountID}); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnauthorized, err)
+	}
+	if e.SourceGuard != nil {
+		if err := e.SourceGuard(ctx, in); err != nil {
+			return fmt.Errorf("%w: %w", ErrUnauthorized, err)
+		}
 	}
 	return ctx.Err()
 }

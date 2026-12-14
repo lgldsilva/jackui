@@ -172,7 +172,8 @@ func ResolveArtBatch(s *streamer.Streamer, tmdbClient *tmdb.Client, aiClient *ai
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"results": resolveArtBatchConcurrent(
-			c.Request.Context(), &artResolver{s: s, cache: cache, tmdbClient: tmdbClient, aiClient: aiClient, webSearch: webSearch, frameJobs: &frameJobs}, req.Items,
+			c.Request.Context(), &artResolver{s: s, cache: cache, tmdbClient: tmdbClient, aiClient: aiClient, webSearch: webSearch, frameJobs: &frameJobs},
+			heldOnly(c, req.Items, func(i artBatchItem) string { return i.Hash }),
 		)})
 	}
 }

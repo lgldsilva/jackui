@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
@@ -35,12 +36,13 @@ func LocalHLSMaster(b *lb.Browser, mgr *transcode.HLSSessionManager, reg *locals
 		// UserSubpath mounts); it also keys the HLS session so two users with
 		// same-named files don't collide. path stays logical for the seg URLs.
 		scoped := ScopePath(b, c, mount, path)
-		abs, stat, knownDur, ok := resolveLocalHLSInput(c, b, cache, mount, scoped)
+		in, ok := resolveLocalHLSInput(c, b, cache, mount, scoped)
 		if !ok {
 			return
 		}
+		abs, stat, knownDur := in.abs, in.stat, in.knownDur
 		sess, err := startLocalHLSSession(c, mgr, reg, localHLSSource{
-			mount: mount, path: scoped, abs: abs, stat: stat,
+			mount: mount, path: scoped, abs: abs, stat: stat, sessMount: in.sessMount,
 			nativeHLS: httpshared.NativeHLSParam(c), knownDur: knownDur,
 			audioOnly:  isAudioByExt(path),
 			audioTrack: httpshared.ParseIntOr(c.Query("audio"), -1),
@@ -65,19 +67,29 @@ func LocalHLSMaster(b *lb.Browser, mgr *transcode.HLSSessionManager, reg *locals
 // probes the duration off it so the session can skip the slow 30s seekable
 // probe (the rclone "slow to load" win). Returns ok=false (after writing any
 // error) when the file can't be resolved.
-func resolveLocalHLSInput(c *gin.Context, b *lb.Browser, cache *localcache.Cache, mount, scoped string) (string, os.FileInfo, float64, bool) {
+func resolveLocalHLSInput(c *gin.Context, b *lb.Browser, cache *localcache.Cache, mount, scoped string) (localHLSInput, bool) {
 	abs, stat, err := resolveLocalFileStat(b, mount, scoped)
 	if err != nil || abs == "" {
-		return "", nil, 0, false
+		return localHLSInput{}, false
 	}
-	if cp, ok := cacheReady(cache, mount, scoped); ok {
-		abs, stat = cp.abs, cp.stat
+	// Both keys name the ORIGINAL file, whichever copy ends up being read.
+	in := localHLSInput{abs: abs, stat: stat, sessMount: hlsMount(c, mount, abs, stat)}
+	if cp, ok := cacheReady(cache, sourceMount(c, mount, abs, stat), scoped); ok {
+		in.abs, in.stat = cp.abs, cp.stat
 	}
-	knownDur := 0.0
-	if probe, perr := probeLocalFile(c.Request.Context(), abs); perr == nil {
-		knownDur = probe.DurationSec
+	if probe, perr := probeLocalFile(c.Request.Context(), in.abs); perr == nil {
+		in.knownDur = probe.DurationSec
 	}
-	return abs, stat, knownDur, true
+	return in, true
+}
+
+// localHLSInput is what an HLS session reads (the cached copy when ready) plus
+// the session-key mount of the file it stands for.
+type localHLSInput struct {
+	abs       string
+	stat      os.FileInfo
+	knownDur  float64
+	sessMount string
 }
 
 func resolveLocalFileStat(b *lb.Browser, mount, path string) (string, os.FileInfo, error) {
@@ -101,6 +113,7 @@ func resolveLocalFileStat(b *lb.Browser, mount, path string) (string, os.FileInf
 // duration). Grouped into a struct to keep startLocalHLSSession's signature lean.
 type localHLSSource struct {
 	mount, path, abs string
+	sessMount        string // hlsMount of the source; "" = the caller's plain view of mount
 	stat             os.FileInfo
 	nativeHLS        bool
 	knownDur         float64
@@ -108,12 +121,24 @@ type localHLSSource struct {
 	audioTrack       int  // chosen audio track (absolute index from the probe; <0 = first/default)
 }
 
-func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg *localstream.Registry, src localHLSSource) (*transcode.HLSSession, error) {
-	key := localSessionKey(src.mount, src.path)
-	if src.audioTrack >= 0 {
-		key += fmt.Sprintf("-a%d", src.audioTrack) // session per track: switching audio doesn't reuse the cache
+// localHLSKey is the one place a local HLS session key is built, so the
+// playlist that starts a session and the segments that look it up cannot drift.
+func localHLSKey(c *gin.Context, sessMount, path string, audioTrack int) string {
+	key := localSessionKey(sessMount, path)
+	if audioTrack >= 0 {
+		key += fmt.Sprintf("-a%d", audioTrack) // session per track: switching audio doesn't reuse the cache
 	}
-	key += httpshared.PlaybackSessionSuffix(c)
+	return key + httpshared.PlaybackSessionSuffix(c)
+}
+
+func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg *localstream.Registry, src localHLSSource) (*transcode.HLSSession, error) {
+	plain := sessionMount(c, src.mount)
+	if src.sessMount == "" {
+		src.sessMount = plain
+	}
+	key := localHLSKey(c, src.sessMount, src.path, src.audioTrack)
+	// The speed indicator is looked up by mount and path alone.
+	meterKey := localHLSKey(c, plain, src.path, src.audioTrack) + "-hls"
 	f, oerr := os.Open(src.abs)
 	if oerr != nil {
 		httpshared.RespondError(c, http.StatusInternalServerError, oerr)
@@ -124,7 +149,7 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 	// from aligned read-ahead on slow mounts. The HLS session owns the handle
 	// and closes it when it stops (it outlives this request). The metering key
 	// (transferKeyHLS == key+"-hls") is what /local/transfer-status looks up.
-	source := mountSource(reg, key+"-hls", f, src.stat.Size())
+	source := mountSource(reg, meterKey, f, src.stat.Size())
 	sess, err := mgr.GetOrStart(c.Request.Context(), transcode.HLSStartOpts{
 		Key:              key,
 		Source:           source,
@@ -292,13 +317,32 @@ func LocalHLSSegment(b *lb.Browser, mgr *transcode.HLSSessionManager) gin.Handle
 		if !validLocalSegPath(b, mount, scoped) {
 			return
 		}
-		sess := resolveLocalSession(c, mgr, mount, scoped)
+		sessMount, ok := segmentSessionMount(c, b, mount, scoped)
+		if !ok {
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
+			return
+		}
+		sess := resolveLocalSession(c, mgr, sessMount, scoped)
 		if sess == nil {
 			return
 		}
 		httpshared.EnsureVODSegment(sess, segName)
 		httpshared.ServeSegment(c, sess, segName)
 	}
+}
+
+// segmentSessionMount is the session mount key a segment request must present.
+// A replaced or removed source no longer matches its session: the player asks
+// for the playlist again and gets the file that is there now.
+func segmentSessionMount(c *gin.Context, b *lb.Browser, mount, scoped string) (string, bool) {
+	if access.FromContext(c) == nil {
+		return sessionMount(c, mount), true
+	}
+	abs, stat, err := resolveLocalFileStat(b, mount, scoped)
+	if err != nil {
+		return "", false
+	}
+	return hlsMount(c, mount, abs, stat), true
 }
 
 func validSegName(name string) bool {
@@ -310,13 +354,9 @@ func validLocalSegPath(b *lb.Browser, mount, path string) bool {
 	return err == nil
 }
 
-func resolveLocalSession(c *gin.Context, mgr *transcode.HLSSessionManager, mount, path string) *transcode.HLSSession {
+func resolveLocalSession(c *gin.Context, mgr *transcode.HLSSessionManager, sessMount, path string) *transcode.HLSSession {
 	// EffectiveKey must match the master's — native_hls E audio rodam em toda seg URL.
-	raw := localSessionKey(mount, path)
-	if a := httpshared.ParseIntOr(c.Query("audio"), -1); a >= 0 {
-		raw += fmt.Sprintf("-a%d", a)
-	}
-	raw += httpshared.PlaybackSessionSuffix(c)
+	raw := localHLSKey(c, sessMount, path, httpshared.ParseIntOr(c.Query("audio"), -1))
 	key := mgr.EffectiveKey(raw, httpshared.NativeHLSParam(c))
 	sess, err := mgr.Peek(key)
 	if err != nil {

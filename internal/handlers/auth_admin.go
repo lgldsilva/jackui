@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -51,7 +52,7 @@ func SetUserStatus(store *auth.Store) gin.HandlerFunc {
 		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
 		if err := store.SetStatus(ctx, id, req.Status); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondAdminChangeError(c, err)
 			return
 		}
 		// Disabling kills active sessions so the block takes effect within one
@@ -180,6 +181,14 @@ func postNtfyNotification(c *gin.Context, baseURL, topic string) bool {
 	return true
 }
 
+func respondAdminChangeError(c *gin.Context, err error) {
+	if errors.Is(err, auth.ErrLastAdmin) {
+		httpshared.RespondErrorMessage(c, http.StatusConflict, auth.ErrLastAdmin.Error())
+		return
+	}
+	httpshared.RespondError(c, http.StatusInternalServerError, err)
+}
+
 // DeleteUser handles DELETE /api/auth/users/:id (admin only).
 func DeleteUser(store *auth.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -194,7 +203,7 @@ func DeleteUser(store *auth.Store) gin.HandlerFunc {
 			return
 		}
 		if err := store.DeleteUser(c.Request.Context(), id); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondAdminChangeError(c, err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})

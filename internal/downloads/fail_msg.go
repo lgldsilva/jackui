@@ -12,6 +12,9 @@ import (
 // which belongs in the server log, not in the UI. Other failures (bad magnet,
 // metadata timeout) keep their detail.
 func loadTorrentFailure(err error) string {
+	if errors.Is(err, errDestinationDenied) {
+		return errDestinationDenied.Error() // not a torrent problem
+	}
 	if errors.Is(err, streamer.ErrTorrentFetch) {
 		return "load torrent: " + streamer.ErrTorrentFetch.Error()
 	}

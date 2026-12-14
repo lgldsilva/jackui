@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -22,7 +25,8 @@ import (
 // Called once at boot, AFTER the streamer/downloads stores are up. Each transfer
 // goes back through the same transfer pool (bounded concurrency), so a big
 // backlog won't thrash the disk.
-func ReconcilePendingTransfers(pending *transfer.Store, tr *transfer.Tracker, store *downloads.Store, s *streamer.Streamer) {
+func ReconcilePendingTransfers(r TransferResume) {
+	pending, store := r.Pending, r.Downloads
 	if pending == nil {
 		return
 	}
@@ -38,7 +42,11 @@ func ReconcilePendingTransfers(pending *transfer.Store, tr *transfer.Tracker, st
 	for _, pt := range list {
 		switch pt.Kind {
 		case "promote":
-			reconcilePromote(pending, tr, store, s, pt)
+			// A move that already left its source only needs recording; a copy
+			// still to be made is asked about first.
+			if !settlePromote(pending, store, pt) {
+				r.resumePromote(pt)
+			}
 		default:
 			// Unknown kind (older row / not yet supported): drop it so it doesn't
 			// linger forever. The source file stays intact (nothing was deleted).
@@ -48,21 +56,107 @@ func ReconcilePendingTransfers(pending *transfer.Store, tr *transfer.Tracker, st
 	}
 }
 
-// reconcilePromote finishes a promote whose copy was cut off by a restart.
-func reconcilePromote(pending *transfer.Store, tr *transfer.Tracker, store *downloads.Store, s *streamer.Streamer, pt transfer.Pending) {
+// TransferResume is what resuming interrupted transfers needs.
+type TransferResume struct {
+	Pending   *transfer.Store
+	Tracker   *transfer.Tracker
+	Downloads *downloads.Store
+	Streamer  *streamer.Streamer
+	// Allowed re-asks whether the account that started a transfer may still
+	// run it: the request that was checked is long gone. nil allows everything
+	// (authentication off); an error means "could not tell".
+	Allowed func(ctx context.Context, userID int) (bool, error)
+}
+
+// permitted reports whether a pending promote may go on. A refused or
+// unanswered one is left as it is — nothing is copied and nothing is deleted —
+// and asked about again on the next start.
+func (r TransferResume) permitted(pt transfer.Pending) bool {
+	if r.Allowed == nil {
+		return true
+	}
 	var pl promotePayload
 	_ = json.Unmarshal([]byte(pt.Payload), &pl)
+	ok, err := r.Allowed(pendingCtx(), pl.UserID)
+	switch {
+	case err != nil:
+		log.Printf("transfer reconcile: promote #%d kept pending, permission unknown: %v", pl.DownloadID, err)
+	case !ok:
+		log.Printf("transfer reconcile: promote #%d kept pending, its account may no longer promote", pl.DownloadID)
+	}
+	return err == nil && ok
+}
+
+// missing reports whether path is known not to exist. An error means the
+// filesystem did not answer: nothing may be concluded from it.
+func missing(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
+// settlePromote handles a promote with nothing left to copy. A source that is
+// gone means the copy finished (the destination exists, so the download row is
+// re-pointed at it) or the file was lost: either way the pending entry is
+// cleared. It reports false only when the source is still there to be copied.
+// A path that cannot be read, or a row that cannot be updated, keeps the entry
+// for the next start.
+func settlePromote(pending *transfer.Store, store *downloads.Store, pt transfer.Pending) bool {
+	gone, err := missing(pt.Src)
+	if err == nil && !gone {
+		return false
+	}
+	if err == nil {
+		err = recordPromote(store, pt)
+	}
+	if err != nil {
+		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+		return true
+	}
+	_ = pending.Remove(pendingCtx(), pt.ID)
+	return true
+}
+
+// recordPromote points the download row at the destination of a move that had
+// already finished. A move that never started, or a destination that does not
+// exist, records nothing.
+func recordPromote(store *downloads.Store, pt transfer.Pending) error {
+	pl := decodePromote(pt)
+	if pl.DownloadID <= 0 || pl.Queued {
+		return nil
+	}
+	gone, err := missing(pt.Dst)
+	if err != nil || gone {
+		return err
+	}
+	return store.SetFilePath(pendingCtx(), pl.UserID, pl.DownloadID, pt.Dst)
+}
+
+// resumePromote resumes the entry if its account still may. It owns what is at
+// the destination only if a copy had started; a destination that cannot be read
+// waits for the next start.
+func (r TransferResume) resumePromote(pt transfer.Pending) {
+	free, err := vacant(pt.Dst)
+	if err != nil {
+		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+		return
+	}
+	if r.permitted(pt) {
+		r.reconcilePromote(pt, !free && !decodePromote(pt).Queued)
+	}
+}
+
+// reconcilePromote finishes a promote whose copy was cut off by a restart.
+// resume: the destination holds what that copy had already written.
+func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
+	pending, tr, store, s := r.Pending, r.Tracker, r.Downloads, r.Streamer
+	pl := decodePromote(pt)
 
 	info, statErr := os.Stat(pt.Src)
 	if statErr != nil {
-		// Source gone: either the copy actually finished (then the row was about
-		// to be removed) or it was lost. If the destination exists, treat as done
-		// and re-point the download row; either way clear the pending entry.
-		if _, dstErr := os.Stat(pt.Dst); dstErr == nil && pl.DownloadID > 0 {
-			_ = store.SetFilePath(pendingCtx(), pl.UserID, pl.DownloadID, pt.Dst)
-		}
-		_ = pending.Remove(pendingCtx(), pt.ID)
-		return
+		return // changed since settlePromote looked: the next start decides
 	}
 
 	// Rebuild the download (for InfoHash → re-seed) when still present; fall back
@@ -79,16 +173,17 @@ func reconcilePromote(pending *transfer.Store, tr *transfer.Tracker, store *down
 		return
 	}
 	files, bytes := lh.CountTree(pt.Src)
-	o := &promoteOpts{store: store, s: s, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
-	p := &promotePlan{d: d, src: pt.Src, dst: pt.Dst, srcInfo: info, files: files, bytes: bytes}
+	o := &promoteOpts{allowed: r.Allowed, store: store, s: s, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
+	p := &promotePlan{d: d, src: pt.Src, dst: pt.Dst, srcInfo: info, files: files, bytes: bytes, pid: pt.ID, resume: resume}
 	label := safeBaseName(pt.Src, d.Name)
 	tr.SubmitFor(pl.UserID, label, "promote", files, bytes, func(job *transfer.Job) {
-		if err := runPromotePlan(o, p, job); err != nil {
+		err := runPromotePlan(o, p, job)
+		o.dropSettled(pt.ID, err)
+		if err != nil {
 			job.Fail(err)
 			log.Printf("transfer reconcile: resume promote #%d failed: %v", pl.DownloadID, err)
 			return
 		}
-		_ = pending.Remove(pendingCtx(), pt.ID)
 		job.Done()
 	})
 }

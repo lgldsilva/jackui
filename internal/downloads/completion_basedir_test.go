@@ -167,7 +167,7 @@ func TestFinalizeBulkCompletion_SingleFile(t *testing.T) {
 	if err := os.WriteFile(want, []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := w.tryFinalizeBulk(*d, "Movie.mkv", []string{"Movie.mkv"}, false)
+	got, ok, _ := w.tryFinalizeBulk(*d, "Movie.mkv", []string{"Movie.mkv"}, false)
 	if !ok {
 		t.Fatal("expected ok=true (file present in bulk)")
 	}
@@ -199,7 +199,7 @@ func TestFinalizeBulk_PrefersFrozenCompletionDest(t *testing.T) {
 		t.Fatal(err)
 	}
 	row, _ := store.Get(context.Background(), 1, d.ID) // re-load so CompletionDest is populated
-	got, ok := w.tryFinalizeBulk(*row, "Movie.mkv", []string{"Movie.mkv"}, false)
+	got, ok, _ := w.tryFinalizeBulk(*row, "Movie.mkv", []string{"Movie.mkv"}, false)
 	if !ok || got != want {
 		t.Fatalf("frozen dest not preferred: ok=%v got=%q want=%q", ok, got, want)
 	}
@@ -222,7 +222,7 @@ func TestFinalizeBulk_FallbackCategoryLessForWedgedRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Current completionDest is /dl/alice/Movies/Movie.mkv (empty) → must fall back.
-	got, ok := w.tryFinalizeBulk(*d, "Movie.mkv", []string{"Movie.mkv"}, false)
+	got, ok, _ := w.tryFinalizeBulk(*d, "Movie.mkv", []string{"Movie.mkv"}, false)
 	if !ok || got != want {
 		t.Fatalf("category-less fallback failed: ok=%v got=%q want=%q", ok, got, want)
 	}
@@ -246,7 +246,7 @@ func TestFinalizeBulkCompletion_SelectedFileInMulti(t *testing.T) {
 	if err := os.WriteFile(want, []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := w.tryFinalizeBulk(*d, "Pack", []string{"Pack/S01/E01.mkv"}, false)
+	got, ok, _ := w.tryFinalizeBulk(*d, "Pack", []string{"Pack/S01/E01.mkv"}, false)
 	if !ok {
 		t.Fatal("expected ok=true (selected file present in bulk)")
 	}
@@ -266,7 +266,7 @@ func TestFinalizeBulkCompletion_WholeTorrent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(destDir, "S01", "E01.mkv"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := w.tryFinalizeBulk(*d, "Pack", []string{"Pack/S01/E01.mkv"}, true)
+	got, ok, _ := w.tryFinalizeBulk(*d, "Pack", []string{"Pack/S01/E01.mkv"}, true)
 	if !ok {
 		t.Fatal("expected ok=true (whole torrent dir present in bulk)")
 	}
@@ -279,7 +279,7 @@ func TestFinalizeBulkCompletion_MissingErrors(t *testing.T) {
 	dl := t.TempDir()
 	w, store := newBulkWorker(t, dl, "", false)
 	d, _ := store.Create(context.Background(), Download{UserID: 1, InfoHash: "h", FileIndex: 0, Magnet: "m", Name: "Gone.mkv"})
-	if _, ok := w.tryFinalizeBulk(*d, "Gone.mkv", []string{"Gone.mkv"}, false); ok {
+	if _, ok, _ := w.tryFinalizeBulk(*d, "Gone.mkv", []string{"Gone.mkv"}, false); ok {
 		t.Error("expected ok=false when the bulk file is missing (falls back to move)")
 	}
 }

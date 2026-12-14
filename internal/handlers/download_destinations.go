@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,6 +34,48 @@ type DestinationService struct {
 	Promote     []httpshared.PromoteDest
 	SharedDir   string
 	ResolveUser func(userID int) string
+	// LiveMounts returns the mounts as configured right now (they are edited
+	// while the server runs); nil keeps the Mounts given at start.
+	LiveMounts func() []config.ExternalMount
+	// Allowed asks the access policy the downloads worker's own question, so
+	// the picker never offers — and a request never queues — a destination
+	// the worker would refuse later. nil allows everything; an error means the
+	// policy could not answer, which is not a refusal.
+	Allowed func(userID int, base, subdir string) (bool, error)
+	// DefaultDir is where a download without a chosen destination lands
+	// (<DefaultDir>/<username>); "" when no download dir is configured.
+	DefaultDir string
+}
+
+var (
+	// ErrDestinationRefused: the destination exists, but the access policy
+	// does not let this account download into it.
+	ErrDestinationRefused = errors.New("download destination not permitted")
+	// ErrDestinationUnavailable: the access policy could not be asked. The
+	// destination may be perfectly fine; try again.
+	ErrDestinationUnavailable = errors.New("download destination could not be checked")
+)
+
+func (ds *DestinationService) mounts() []config.ExternalMount {
+	if ds.LiveMounts != nil {
+		return ds.LiveMounts()
+	}
+	return ds.Mounts
+}
+
+// permit is nil when the policy lets the account download into base/subdir.
+func (ds *DestinationService) permit(userID int, base, subdir string) error {
+	if ds.Allowed == nil {
+		return nil
+	}
+	ok, err := ds.Allowed(userID, base, subdir)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrDestinationUnavailable, err)
+	case !ok:
+		return ErrDestinationRefused
+	}
+	return nil
 }
 
 func (ds *DestinationService) username(userID int) string {
@@ -41,15 +85,28 @@ func (ds *DestinationService) username(userID int) string {
 	return ds.ResolveUser(userID)
 }
 
-// For returns the destinations visible to the user, in display order (mounts
-// first, then promote destinations).
+// For returns the destinations the user may pick, in display order (mounts
+// first, then promote destinations). One the policy could not be asked about
+// is not offered.
 func (ds *DestinationService) For(userID int) []DownloadDestination {
+	out := []DownloadDestination{}
+	for _, d := range ds.candidates(userID) {
+		if ds.permit(userID, d.Path, "") == nil {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// candidates are the destinations visible to the user before the access
+// policy has its say.
+func (ds *DestinationService) candidates(userID int) []DownloadDestination {
 	out := []DownloadDestination{}
 	if ds == nil {
 		return out
 	}
 	user := ds.username(userID)
-	for _, m := range ds.Mounts {
+	for _, m := range ds.mounts() {
 		if !mountVisibleTo(m, user) {
 			continue
 		}
@@ -72,12 +129,15 @@ func (ds *DestinationService) For(userID int) []DownloadDestination {
 // pointing a download at an arbitrary path.
 func (ds *DestinationService) Resolve(userID int, base, subdir string) (string, string, error) {
 	if base == "" {
-		return "", "", nil
+		return "", "", ds.defaultAllowed(userID)
 	}
-	for _, d := range ds.For(userID) {
+	for _, d := range ds.candidates(userID) {
 		if d.Path == base {
 			sub, err := httpshared.SanitizeSubdir(subdir)
 			if err != nil {
+				return "", "", err
+			}
+			if err := ds.permit(userID, d.Path, sub); err != nil {
 				return "", "", err
 			}
 			return d.Path, sub, nil
@@ -86,16 +146,33 @@ func (ds *DestinationService) Resolve(userID int, base, subdir string) (string, 
 	return "", "", errors.New("invalid destination: " + base)
 }
 
+// defaultAllowed judges the default destination the way the worker resolves
+// it: the user's own folder under the download dir.
+func (ds *DestinationService) defaultAllowed(userID int) error {
+	if ds == nil || ds.DefaultDir == "" {
+		return nil
+	}
+	return ds.permit(userID, filepath.Join(ds.DefaultDir, ds.username(userID)), "")
+}
+
+// respondDestinationError answers a failed Resolve: 403 when the policy
+// refused a real destination, 503 when it could not be asked, 400 for
+// anything malformed.
+func respondDestinationError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrDestinationUnavailable):
+		// The cause stays in the log: it may name the database.
+		log.Printf("download destination: %q", err.Error())
+		httpshared.RespondError(c, http.StatusServiceUnavailable, ErrDestinationUnavailable)
+	case errors.Is(err, ErrDestinationRefused):
+		httpshared.RespondError(c, http.StatusForbidden, err)
+	default:
+		httpshared.RespondError(c, http.StatusBadRequest, err)
+	}
+}
+
 func mountVisibleTo(m config.ExternalMount, user string) bool {
-	if len(m.AllowedUsers) == 0 {
-		return true
-	}
-	for _, u := range m.AllowedUsers {
-		if u == user {
-			return true
-		}
-	}
-	return false
+	return m.VisibleTo(user)
 }
 
 // DownloadsDestinations handles GET /api/downloads/destinations — the writable
@@ -114,13 +191,21 @@ func DownloadsDestinationBrowse(ds *DestinationService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, _, _ := auth.UserIDFromCtx(c)
 		base, _, err := ds.Resolve(userID, c.Query("base"), "")
+		if errors.Is(err, ErrDestinationRefused) || errors.Is(err, ErrDestinationUnavailable) {
+			respondDestinationError(c, err)
+			return
+		}
 		if err != nil || base == "" {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid destination")
 			return
 		}
 		sub, err := httpshared.SanitizeSubdir(c.Query("path"))
+		if err == nil {
+			// The folder being listed is the one asked about, as when queueing.
+			err = ds.permit(userID, base, sub)
+		}
 		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
+			respondDestinationError(c, err)
 			return
 		}
 		entries, err := os.ReadDir(joinIfSub(base, sub))

@@ -1,3 +1,4 @@
+import { useCanExport } from '../auth/useCanExport'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -19,7 +20,7 @@ import {
 import { Sheet } from './Sheet'
 import { detectViewerKind, isEditableTextKind, type ViewerKind } from './viewer/viewerKind'
 import { previewRawURL } from '../api/preview'
-import { parseLocalHash } from '../api/client'
+import { localExportURL, parseLocalHash } from '../api/client'
 import TextViewer from './viewer/TextViewer'
 import TextEditor, { MAX_EDIT_BYTES } from './viewer/TextEditor'
 import ImageViewer, { type ImageItem } from './viewer/ImageViewer'
@@ -79,6 +80,8 @@ export default function FilePreviewModal({
   const fileName = filePath.split('/').at(-1) ?? filePath
   const Icon = KIND_ICON[kind]
   const localLoc = parseLocalHash(infoHash)
+  const canExport = useCanExport()
+  const exportURL = localLoc ? localExportURL(localLoc.mount, localLoc.path) : rawURL
 
   const editable = Boolean(
     canEdit && localLoc && isEditableTextKind(kind) && fileSize <= MAX_EDIT_BYTES,
@@ -131,14 +134,16 @@ export default function FilePreviewModal({
                 {editing ? t('viewer.editor.viewMode') : t('viewer.editor.editMode')}
               </button>
             )}
-            <a
-              href={rawURL}
-              download={fileName}
-              title={t('viewer.download_full')}
-              className="p-1.5 rounded hover:bg-surface-tertiary text-text-secondary hover:text-text-primary"
-            >
-              <Download className="w-4 h-4" />
-            </a>
+            {canExport && (
+              <a
+                href={exportURL}
+                download={fileName}
+                title={t('viewer.download_full')}
+                className="p-1.5 rounded hover:bg-surface-tertiary text-text-secondary hover:text-text-primary"
+              >
+                <Download className="w-4 h-4" />
+              </a>
+            )}
             <button
               onClick={handleClose}
               className="p-1.5 rounded hover:bg-surface-tertiary text-text-secondary hover:text-text-primary"
@@ -166,7 +171,7 @@ export default function FilePreviewModal({
                 <TextViewer url={rawURL} filePath={filePath} fileSize={fileSize} kind={kind} />
               )}
               {kind === 'image' && <ImageViewer items={images} start={imageStart ?? 0} />}
-              {kind === 'pdf' && <PdfViewer url={rawURL} fileName={fileName} />}
+              {kind === 'pdf' && <PdfViewer url={rawURL} exportURL={canExport ? exportURL : undefined} fileName={fileName} />}
               {kind === 'comic' && <ComicViewer infoHash={infoHash} fileIdx={fileIdx} />}
               {kind === 'archive' && <ArchiveViewer infoHash={infoHash} fileIdx={fileIdx} />}
               {kind === 'epub' && <EpubViewer infoHash={infoHash} fileIdx={fileIdx} />}

@@ -208,7 +208,7 @@ func LocalSetHidden(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "cannot hide a mount root")
 			return
 		}
-		if !CheckMountAccess(b, c, req.Mount) {
+		if !CheckMountAccess(b, c, req.Mount) || !requireResources(c, resource{req.Mount, req.Path, "list", false}) {
 			return
 		}
 		favs := s.Favorites()
@@ -246,6 +246,16 @@ func LocalListHidden(s *streamer.Streamer) gin.HandlerFunc {
 			}
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
+		}
+		a := callerAccess(c)
+		if a.service != nil {
+			out := paths[:0]
+			for _, p := range paths {
+				if a.allowed(c.Request.Context(), resource{p.Mount, p.Path, "list", false}) {
+					out = append(out, p)
+				}
+			}
+			paths = out
 		}
 		if paths == nil {
 			paths = []streamer.HiddenLocalPath{}

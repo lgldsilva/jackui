@@ -205,7 +205,7 @@ func GuestRestrict() gin.HandlerFunc {
 		if claims.Role == RoleGuest {
 			method := c.Request.Method
 			if method == http.MethodPost || method == http.MethodDelete || method == http.MethodPut || method == http.MethodPatch {
-				if guestStreamAllowed(method, c.Request.URL.Path) || guestAuthSelfAllowed(method, c.Request.URL.Path) {
+				if c.GetBool("auth.guestResume") || guestStreamAllowed(method, c.Request.URL.Path) || guestAuthSelfAllowed(method, c.Request.URL.Path) {
 					c.Next()
 					return
 				}
@@ -215,6 +215,13 @@ func GuestRestrict() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// SetClaims replaces the request's claims. The access policy uses it to narrow
+// the token's profile to the one in force (a demoted or admin-blocked account
+// stops being treated as admin by every handler that reads the claims).
+func SetClaims(c *gin.Context, claims *Claims) {
+	c.Set(ctxClaimsKey, claims)
 }
 
 // ClaimsFromCtx retrieves the authenticated Claims previously attached by Required/Optional.
@@ -285,7 +292,8 @@ func isMediaPath(path string) bool {
 	if strings.HasPrefix(path, "/api/stream/") {
 		return !strings.HasSuffix(path, "/subtitles/auto")
 	}
-	return strings.HasPrefix(path, "/api/preview/") ||
+	return isOneSegmentUnder(path, "/api/shares/", "/media") ||
+		strings.HasPrefix(path, "/api/preview/") ||
 		strings.HasPrefix(path, "/api/subtitles/download/") ||
 		strings.HasPrefix(path, "/api/local/file") ||
 		strings.HasPrefix(path, "/api/local/thumb") ||

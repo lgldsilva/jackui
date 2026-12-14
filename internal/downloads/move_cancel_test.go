@@ -2,9 +2,12 @@ package downloads
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -38,6 +41,29 @@ func TestAttemptCompletionMove_CanceledJob(t *testing.T) {
 	}
 	if dst != "" {
 		t.Errorf("dst = %q, want empty on cancel", dst)
+	}
+}
+
+// Nothing to move means nothing to cancel: a download that already sits at its
+// destination is finalized even when its transfer job was canceled.
+func TestAttemptCompletionMove_CanceledJobStillFinalizesInPlace(t *testing.T) {
+	store := newTestStore(t)
+	base := t.TempDir()
+	file := filepath.Join(base, "Movie", "movie.mkv")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("media"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := store.Create(context.Background(), Download{UserID: 1, InfoHash: "h", FileIndex: 0, Magnet: "m", Name: "Movie", DestBase: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{Store: store, Streamer: streamer.NewForTesting(), DataDir: t.TempDir()})
+	dst, err := w.attemptCompletionMove(*d, "Movie", []string{"Movie/movie.mkv"}, false, canceledJob(t))
+	if err != nil || dst != file {
+		t.Fatalf("got %q, %v; want the file finalized where it is", dst, err)
 	}
 }
 

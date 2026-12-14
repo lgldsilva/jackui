@@ -174,7 +174,7 @@ func DownloadsCreate(store *downloads.Store, dests *DestinationService) gin.Hand
 		// (rejects an arbitrary path); empty base → default download dir.
 		base, subdir, err := dests.Resolve(userID, req.DestBase, req.DestSubdir)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
+			respondDestinationError(c, err)
 			return
 		}
 		d, err := store.Create(wctx, downloads.Download{
@@ -243,7 +243,7 @@ func DownloadsBatchCreate(store *downloads.Store, dests *DestinationService) gin
 		// Validate the chosen destination ONCE — it's shared by every file.
 		base, subdir, err := dests.Resolve(userID, req.DestBase, req.DestSubdir)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
+			respondDestinationError(c, err)
 			return
 		}
 		rows := make([]downloads.Download, 0, len(req.Files))
