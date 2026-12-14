@@ -5,6 +5,16 @@ import { FolderLoad, fieldClass } from './FolderLoad'
 
 type Settings = Awaited<ReturnType<typeof loadResources>>
 
+// Rules carry no server id; each row keeps one for as long as it is edited.
+const rowIds = new WeakMap<Rule, number>()
+let lastRowId = 0
+function rowId(rule: Rule) {
+  const known = rowIds.get(rule)
+  if (known !== undefined) return known
+  rowIds.set(rule, ++lastRowId)
+  return lastRowId
+}
+
 export function CommonFolders() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -79,8 +89,9 @@ function RuleEditor({ resource, onSaved, reload }: Readonly<{
     <div className="mt-3">
       <fieldset disabled={status === 'busy' || status === 'conflict'} className="flex flex-col gap-3">
         {!rules.length && <p className="text-text-muted">{t('folders.inherit')}</p>}
-        {rules.map((rule, i) => (
-          <RuleRow key={i} rule={rule} update={next => change(rules.map(r => r === rule ? next : r))}
+        {rules.map(rule => (
+          <RuleRow key={rowId(rule)} rule={rule}
+            update={next => { rowIds.set(next, rowId(rule)); change(rules.map(r => r === rule ? next : r)) }}
             remove={() => change(rules.filter(r => r !== rule))} />
         ))}
         <div className="flex gap-2 flex-wrap justify-between">

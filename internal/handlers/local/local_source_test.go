@@ -115,7 +115,7 @@ func TestHLSSessionKeyFollowsTheSourceFile(t *testing.T) {
 	if err := os.Rename(file, file+".saved"); err != nil {
 		t.Fatal(err)
 	}
-	if replaced := hlsMount(ctx(true), "Test", file, write("new")); replaced == first {
+	if hlsMount(ctx(true), "Test", file, write("new")) == first {
 		t.Fatal("replaced source kept the session key")
 	}
 

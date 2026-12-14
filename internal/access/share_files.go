@@ -116,7 +116,7 @@ func (s *Service) sharedRequest(c *gin.Context, media bool) (sharedRequest, bool
 }
 
 func (s *Service) openShared(ctx context.Context, r sharedRequest) (*os.File, bool, error) {
-	g, err := readGrant(s.DB.QueryRowContext(ctx, grantQuery+` WHERE s.id=$1 AND s.user_id=$2 AND EXISTS (SELECT 1 FROM access_policy WHERE id=1 AND active)`, r.id, r.uid))
+	g, err := readGrant(s.DB.QueryRowContext(ctx, activeGrantQuery, r.id, r.uid))
 	if err != nil {
 		return nil, false, err
 	}

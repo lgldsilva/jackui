@@ -129,8 +129,8 @@ func absPath(p string) string {
 func realPath(p string) string {
 	rest := ""
 	for cur := p; ; cur = filepath.Dir(cur) {
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(real, rest)
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(resolved, rest)
 		}
 		if cur == filepath.Dir(cur) {
 			return p

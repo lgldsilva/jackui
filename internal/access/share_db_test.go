@@ -144,7 +144,7 @@ func TestShareRechecksAudienceRootAndAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.request(f.guest, "GET", media, "", 404)
-	if got := f.request(f.user, "GET", "/shares", "", 200); got == "[]" {
+	if f.request(f.user, "GET", "/shares", "", 200) == "[]" {
 		t.Fatal("owner must be able to revoke")
 	}
 	if _, err := f.svc.SetOverrides(ctx, f.admin, f.user, map[string]bool{}, 1); err != nil {

@@ -60,8 +60,8 @@ func TestFolderResourcesVersionAndInheritance(t *testing.T) {
 	if ok, err := f.svc.Allowed(ctx, f.user, 0, "Common", "Films/Trailer/x.mp4", Play, true); err != nil || ok {
 		t.Fatal(ok, err)
 	}
-	clear := fmt.Sprintf(`{"userId":%d,"mount":"Common","version":1,"rules":[]}`, f.user)
-	saved = f.request(f.admin, "PUT", endpoint, clear, 200)
+	emptied := fmt.Sprintf(`{"userId":%d,"mount":"Common","version":1,"rules":[]}`, f.user)
+	saved = f.request(f.admin, "PUT", endpoint, emptied, 200)
 	if got := f.request(f.admin, "GET", endpoint, "", 200); got != "["+saved+"]" || !strings.Contains(got, `"version":2`) {
 		t.Fatal(got, saved)
 	}

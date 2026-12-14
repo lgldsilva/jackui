@@ -330,37 +330,57 @@ func LocalPlayBatch(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		ctx := c.Request.Context()
 		token := localPlayToken(c)
 		username := scopeUser(c)
-		// Snapshot which paths are behind the closed curtain so worker goroutines
-		// don't race on gin.Context. Hidden items return the same "not found"
-		// as a missing file (no existence leak).
-		permitted, ok := batchPermissions(c, req.Mount, req.Paths)
+		hidden, ok := unavailableInBatch(c, s, req.Mount, req.Paths)
 		if !ok {
 			return
 		}
-		hidden := make([]bool, len(req.Paths))
-		for i, p := range req.Paths {
-			hidden[i] = (permitted != nil && !permitted[p]) || IsLocalPathHidden(c, s, req.Mount, p)
-		}
-
-		items := make([]LocalPlayBatchItem, len(req.Paths))
-		sem := make(chan struct{}, localPlayBatchConcurrency)
-		var wg sync.WaitGroup
-		for i, p := range req.Paths {
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(i int, p string) {
-				defer wg.Done()
-				defer func() { <-sem }()
-				if hidden[i] {
-					items[i] = LocalPlayBatchItem{Path: p, Error: "not found"}
-					return
-				}
-				items[i] = resolveBatchItem(ctx, b, req.Mount, p, username, token, req.ForceHLS)
-			}(i, p)
-		}
-		wg.Wait()
+		batch := playBatch{b: b, mount: req.Mount, username: username, token: token, forceHLS: req.ForceHLS}
+		items := batch.resolve(ctx, req.Paths, hidden)
 		c.JSON(http.StatusOK, gin.H{"items": items})
 	}
+}
+
+// unavailableInBatch marks the paths that answer as missing: refused by the
+// policy or behind the closed curtain (no existence leak). It runs before the
+// workers so none of them touches the gin.Context; false means the response is
+// already written.
+func unavailableInBatch(c *gin.Context, s *streamer.Streamer, mount string, paths []string) ([]bool, bool) {
+	permitted, ok := batchPermissions(c, mount, paths)
+	if !ok {
+		return nil, false
+	}
+	hidden := make([]bool, len(paths))
+	for i, p := range paths {
+		hidden[i] = (permitted != nil && !permitted[p]) || IsLocalPathHidden(c, s, mount, p)
+	}
+	return hidden, true
+}
+
+type playBatch struct {
+	b                      *lb.Browser
+	mount, username, token string
+	forceHLS               bool
+}
+
+func (pb playBatch) resolve(ctx context.Context, paths []string, hidden []bool) []LocalPlayBatchItem {
+	items := make([]LocalPlayBatchItem, len(paths))
+	sem := make(chan struct{}, localPlayBatchConcurrency)
+	var wg sync.WaitGroup
+	for i, p := range paths {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, p string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if hidden[i] {
+				items[i] = LocalPlayBatchItem{Path: p, Error: "not found"}
+				return
+			}
+			items[i] = resolveBatchItem(ctx, pb.b, pb.mount, p, pb.username, pb.token, pb.forceHLS)
+		}(i, p)
+	}
+	wg.Wait()
+	return items
 }
 
 // resolveBatchItem resolves ONE file for LocalPlayBatch: scope+resolve the path,

@@ -49,7 +49,7 @@ it('shares one snapshot and refuses unknown actions', async () => {
 it('fails closed when the policy service is unavailable', async () => {
   apiMock.get.mockRejectedValue(new Error())
   render(<PermissionsProvider><Probe /></PermissionsProvider>)
-  await screen.findByText('false,false,false')
+  expect(await screen.findByText('false,false,false')).toBeTruthy()
 })
 
 it('prevents a restricted mount from being saved without users', async () => {

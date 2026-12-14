@@ -5,11 +5,13 @@ import { load, remove, save } from './storage'
 const restorable = new Set(['/', '/library', '/downloads', '/local', '/favorites',
   '/history', '/playlists', '/watchlist', '/settings', '/stats', '/discover', '/search'])
 
+const keptParams: Record<string, string[]> = { '/local': ['mount', 'path'], '/downloads': ['tab'] }
+
 export function safeRoute(route: string): string | null {
   if (typeof route !== 'string' || !route.startsWith('/') || route.startsWith('//')) return null
   const [pathname, query] = route.split('?')
   if (!restorable.has(pathname) && !/^\/playlists\/\d+$/.test(pathname)) return null
-  const allowed = pathname === '/local' ? ['mount', 'path'] : pathname === '/downloads' ? ['tab'] : []
+  const allowed = keptParams[pathname] ?? []
   const input = new URLSearchParams(query)
   const output = new URLSearchParams()
   for (const key of allowed) {

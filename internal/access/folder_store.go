@@ -38,7 +38,8 @@ func mountFingerprint(browser *local.Browser, mount string) (string, error) {
 	return resourceHash(fmt.Sprintf("%s\x00%t\x00%d:%d", root, browser.IsUserSubpath(mount), st.Dev, st.Ino)), nil
 }
 
-const ruleColumns = `id,owner_id,user_id,mount,path,array_to_json(actions),deny,mount_key`
+const accountRulesQuery = `SELECT id,owner_id,user_id,mount,path,array_to_json(actions),deny,mount_key
+FROM resource_permissions WHERE user_id=$1 AND owner_id=$2 AND mount=$3 AND (mount_key=$4 OR deny)`
 
 func readRule(row interface{ Scan(...any) error }) (folderRule, error) {
 	var r folderRule
@@ -67,8 +68,7 @@ func (s *Service) rulesFor(ctx context.Context, uid, owner int, mount string) (f
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+ruleColumns+` FROM resource_permissions
- WHERE user_id=$1 AND owner_id=$2 AND mount=$3 AND (mount_key=$4 OR deny)`, uid, owner, mount, key)
+	rows, err := s.DB.QueryContext(ctx, accountRulesQuery, uid, owner, mount, key)
 	if err != nil {
 		return nil, err
 	}

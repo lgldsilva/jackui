@@ -33,11 +33,7 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 			return
 		}
 
-		// Size ceiling (anti disk-fill): MaxBytesReader cuts reading the whole
-		// body (multipart included) before anything is written to disk.
-		if maxUploadBytes > 0 {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
-		}
+		limitUploadBody(c, maxUploadBytes)
 
 		fileHeader, filename, ok := validateUpload(c, maxUploadBytes)
 		if !ok {
@@ -58,6 +54,14 @@ func LocalUpload(b *lb.Browser, maxUploadBytes int64) gin.HandlerFunc {
 		}
 		b.InvalidatePath(absDir)
 		c.JSON(http.StatusCreated, gin.H{"uploaded": finalName, "path": filepath.Join(path, finalName)})
+	}
+}
+
+// limitUploadBody is the size ceiling (anti disk-fill): MaxBytesReader cuts
+// reading the whole body (multipart included) before anything reaches disk.
+func limitUploadBody(c *gin.Context, maxUploadBytes int64) {
+	if maxUploadBytes > 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
 	}
 }
 

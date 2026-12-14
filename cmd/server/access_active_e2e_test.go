@@ -150,7 +150,7 @@ func TestActivePolicyEndToEnd(t *testing.T) {
 		return code
 	}
 	// Before activation nothing below is refused by the policy.
-	if code := play(t, e2eOther); code == http.StatusForbidden {
+	if play(t, e2eOther) == http.StatusForbidden {
 		t.Fatal("inactive policy: a guest was refused a torrent route")
 	}
 	e.activate(t)
@@ -159,7 +159,7 @@ func TestActivePolicyEndToEnd(t *testing.T) {
 		if code := play(t, e2eOther); code != http.StatusForbidden {
 			t.Errorf("torrent outside the collection: %d, want 403", code)
 		}
-		if code := play(t, e2eHeld); code == http.StatusForbidden {
+		if play(t, e2eHeld) == http.StatusForbidden {
 			t.Error("torrent of the guest's own library refused")
 		}
 		e.want(t, call{"visita", "PUT", "/api/library/progress", `{"infoHash":"` + e2eOther + `","position":5,"duration":100}`}, 403)

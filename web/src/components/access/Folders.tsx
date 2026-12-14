@@ -75,7 +75,7 @@ function ShareForm({ mounts, onCreated }: Readonly<{ mounts: string[]; onCreated
         <label>{t('folders.username')}
           <input required autoComplete="off" className={fieldClass} value={username} onChange={e => setUsername(e.target.value)} />
         </label>
-        <button className="btn-primary min-h-[44px] sm:justify-self-start" disabled={!username.trim() || !mount || !path.trim()}>
+        <button type="submit" className="btn-primary min-h-[44px] sm:justify-self-start" disabled={!username.trim() || !mount || !path.trim()}>
           {t('folders.create_share')}
         </button>
       </fieldset>

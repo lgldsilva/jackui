@@ -57,7 +57,7 @@ func TestEveryAPIRouteIsClassified(t *testing.T) {
 				continue
 			}
 			seen++
-			if key := access.Classify(rt.Method, rt.Path); key == access.Deny {
+			if access.Classify(rt.Method, rt.Path) == access.Deny {
 				t.Errorf("%s: %s %s has no access classification", name, rt.Method, rt.Path)
 			}
 		}

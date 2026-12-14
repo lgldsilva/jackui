@@ -20,7 +20,7 @@ const playbackInterval = 2 * time.Second
 
 type playbackWriter struct {
 	gin.ResponseWriter
-	ctx     context.Context
+	ctx     context.Context // NOSONAR: Write has no context parameter; this is the wrapped request's
 	end     context.CancelFunc
 	check   func(context.Context) bool
 	next    time.Time

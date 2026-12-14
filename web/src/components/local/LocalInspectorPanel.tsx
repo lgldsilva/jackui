@@ -118,15 +118,17 @@ export function LocalInspectorPanel({
         </button>
       </div>
 
-      {selectedCount > 1 ? (
+      {selectedCount > 1 && (
         <div className="text-sm text-text-secondary py-6 text-center">
           {t('local.inspector.multiSelected', { count: selectedCount })}
         </div>
-      ) : !entry ? (
+      )}
+      {selectedCount <= 1 && !entry && (
         <div className="text-xs text-text-muted py-6 text-center">
           {t('local.inspector.empty')}
         </div>
-      ) : (() => {
+      )}
+      {selectedCount <= 1 && entry && (() => {
         const kind = detectViewerKind(entry.name)
         const viewable = !entry.isDir && isViewable(entry.name)
         const editable = !entry.isDir && canModify && isEditableTextKind(kind)

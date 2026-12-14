@@ -117,6 +117,11 @@ func (s *Service) revokeShare(c *gin.Context) {
 const grantQuery = `SELECT s.id,s.mount,s.path,array_to_json(s.actions),s.mount_key,o.id,o.username,u.id,u.username
 FROM shares s JOIN users o ON s.owner_id=o.id JOIN users u ON s.user_id=u.id`
 
+const (
+	actorGrantsQuery = grantQuery + ` WHERE (s.owner_id=$1 AND $2) OR (s.user_id=$1 AND $3) ORDER BY s.id`
+	activeGrantQuery = grantQuery + ` WHERE s.id=$1 AND s.user_id=$2 AND EXISTS (SELECT 1 FROM access_policy WHERE id=1 AND active)`
+)
+
 func readGrant(row interface{ Scan(...any) error }) (grant, error) {
 	var g grant
 	var raw []byte
@@ -127,7 +132,7 @@ func readGrant(row interface{ Scan(...any) error }) (grant, error) {
 }
 
 func (s *Service) grants(ctx context.Context, actor folderActor) ([]grant, error) {
-	rows, err := s.DB.QueryContext(ctx, grantQuery+` WHERE (s.owner_id=$1 AND $2) OR (s.user_id=$1 AND $3) ORDER BY s.id`, actor.id, actor.rights[Share], actor.rights[Play])
+	rows, err := s.DB.QueryContext(ctx, actorGrantsQuery, actor.id, actor.rights[Share], actor.rights[Play])
 	if err != nil {
 		return nil, err
 	}

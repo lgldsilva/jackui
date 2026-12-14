@@ -192,14 +192,14 @@ func TestLocalPlaybackToleratesAnUnreadableMount(t *testing.T) {
 	if err := os.WriteFile(file, []byte("source"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	real, down := lstat, false
+	original, down := lstat, false
 	lstat = func(p string) (os.FileInfo, error) {
 		if down {
 			return nil, &fs.PathError{Op: "lstat", Path: p, Err: syscall.EIO}
 		}
-		return real(p)
+		return original(p)
 	}
-	t.Cleanup(func() { lstat = real })
+	t.Cleanup(func() { lstat = original })
 
 	served := 0
 	r := gin.New()
