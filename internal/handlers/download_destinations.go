@@ -162,7 +162,7 @@ func respondDestinationError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrDestinationUnavailable):
 		// The cause stays in the log: it may name the database.
-		log.Printf("download destination: %v", err)
+		log.Printf("download destination: %q", err.Error())
 		httpshared.RespondError(c, http.StatusServiceUnavailable, ErrDestinationUnavailable)
 	case errors.Is(err, ErrDestinationRefused):
 		httpshared.RespondError(c, http.StatusForbidden, err)

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -29,6 +30,10 @@ func openBelow(base *os.File, relative string, directory bool) (*os.File, error)
 	}
 	parts := strings.Split(relative, "/")
 	for i, part := range parts {
+		if part == "." || strings.HasPrefix(part, "..") || !filepath.IsLocal(part) {
+			_ = base.Close()
+			return nil, errAbsentShare
+		}
 		flags := unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
 		if i < len(parts)-1 || directory {
 			flags |= unix.O_DIRECTORY
