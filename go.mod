@@ -6,7 +6,7 @@ require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/anacrolix/generics v0.3.0
 	github.com/anacrolix/log v0.18.0
-	github.com/anacrolix/missinggo/v2 v2.12.0
+	github.com/anacrolix/missinggo/v2 v2.13.0
 	github.com/anacrolix/torrent v1.63.0
 	github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8
 	github.com/getkin/kin-openapi v0.153.0
