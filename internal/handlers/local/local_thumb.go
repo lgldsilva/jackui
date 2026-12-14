@@ -133,7 +133,7 @@ func localThumbHandler(b *lb.Browser, c *gin.Context) {
 	}
 	width := parseThumbWidth(c)
 	cacheDir := localThumbCacheDir
-	cachePath := thumbCachePath(cacheDir, abs, at, width)
+	cachePath := derivedPath(c, thumbCachePath(cacheDir, abs, at, width), abs, nil)
 	if serveCachedThumb(c, cachePath) {
 		return
 	}

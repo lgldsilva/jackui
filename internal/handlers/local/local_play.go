@@ -272,7 +272,7 @@ func LocalPlay(b *lb.Browser, lib *library.Store, fetcher ...subtitleAutoFetcher
 		// addressed by the pseudo-hash alone; the status route carries :file for
 		// wire symmetry and the web always sends 0.
 		if !isAudio && len(fetcher) > 0 && fetcher[0] != nil {
-			fetcher[0].StartLocal(localInfoHash(mount, path), 0, filepath.Base(path), abs)
+			fetcher[0].StartLocal(localInfoHash(cacheMount(c, mount), path), 0, filepath.Base(path), abs)
 		}
 		c.JSON(http.StatusOK, resp)
 	}
@@ -333,9 +333,13 @@ func LocalPlayBatch(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		// Snapshot which paths are behind the closed curtain so worker goroutines
 		// don't race on gin.Context. Hidden items return the same "not found"
 		// as a missing file (no existence leak).
+		permitted, ok := batchPermissions(c, req.Mount, req.Paths)
+		if !ok {
+			return
+		}
 		hidden := make([]bool, len(req.Paths))
 		for i, p := range req.Paths {
-			hidden[i] = IsLocalPathHidden(c, s, req.Mount, p)
+			hidden[i] = (permitted != nil && !permitted[p]) || IsLocalPathHidden(c, s, req.Mount, p)
 		}
 
 		items := make([]LocalPlayBatchItem, len(req.Paths))

@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -65,7 +66,7 @@ func TestPublicationSeedRoutesAreMounted(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	deps := authedDeps(t)
 	deps.cfg.Publication = publicationCfg(t)
-	pub, err := newPublication(deps.cfg, deps.db, t.TempDir(), 42069, &fakeTorrents{})
+	pub, err := newPublication(deps.cfg, deps.db, publicationHost{dataDir: t.TempDir(), peerPort: 42069, torrents: &fakeTorrents{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,5 +78,14 @@ func TestPublicationSeedRoutesAreMounted(t *testing.T) {
 		if code := pubServe(t, r, m, "/api/publication/intents/pub-missing/seed", user); code != http.StatusNotFound {
 			t.Fatalf("%s seed of an unknown intent: %d, want 404", m, code)
 		}
+	}
+}
+
+func TestPublicationSeedReconcilerAsksTheAccessPolicy(t *testing.T) {
+	if publicationSeedReconciler(&appDeps{}, nil).Allowed != nil {
+		t.Error("with authentication off there is no policy to ask")
+	}
+	if publicationSeedReconciler(&appDeps{access: &access.Service{}}, nil).Allowed == nil {
+		t.Error("a seed would start without asking whether its owner may publish")
 	}
 }

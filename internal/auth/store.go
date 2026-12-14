@@ -145,9 +145,17 @@ func (s *Store) SetPassword(ctx context.Context, userID int, password string) er
 }
 
 // SetStatus changes an account's lifecycle state (approve/disable/re-enable).
+// Taking an account out of "active" never removes the last administrator
+// (ErrLastAdmin), even when two admins disable each other at once.
 func (s *Store) SetStatus(ctx context.Context, userID int, status Status) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE users SET status = ? WHERE id = ?", string(status), userID)
-	return err
+	if status == StatusActive {
+		_, err := s.db.ExecContext(ctx, "UPDATE users SET status = ? WHERE id = ?", string(status), userID)
+		return err
+	}
+	return s.withAdminGuard(ctx, userID, func(q dbQuerier) error {
+		_, err := q.ExecContext(ctx, "UPDATE users SET status = ? WHERE id = ?", string(status), userID)
+		return err
+	})
 }
 
 // CreateUserFull creates a user with email + lifecycle status (used by the
@@ -329,7 +337,10 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 }
 
 // DeleteUser removes a user (and cascades refresh tokens via FK).
+// It refuses to delete the last effective administrator (ErrLastAdmin).
 func (s *Store) DeleteUser(ctx context.Context, id int) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", id)
-	return err
+	return s.withAdminGuard(ctx, id, func(q dbQuerier) error {
+		_, err := q.ExecContext(ctx, "DELETE FROM users WHERE id = ?", id)
+		return err
+	})
 }

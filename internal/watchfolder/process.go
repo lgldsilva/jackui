@@ -66,9 +66,14 @@ func (w *Worker) process(ctx context.Context, root *os.Root, owner int, j job) (
 	return w.claimAndAdd(ctx, root, owner, j, alias, it)
 }
 
+// ErrDestinationUnknown is what Config.Resolve returns (wrapped) when the
+// destination could not be checked at all, as opposed to checked and refused.
+var ErrDestinationUnknown = errors.New("destination could not be checked")
+
 // resolveLocal re-checks a local alias' destination for this owner. A
-// refusal while the owner itself cannot be read (a database hiccup) is
-// infrastructure: the file waits instead of failing destination_invalid.
+// destination that could not be checked, or a refusal while the owner itself
+// cannot be read (a database hiccup), is infrastructure: the file waits
+// instead of failing destination_invalid.
 func (w *Worker) resolveLocal(ctx context.Context, owner int, a Alias) (Alias, error) {
 	if a.drive() || w.cfg.Resolve == nil {
 		return a, nil
@@ -78,6 +83,9 @@ func (w *Worker) resolveLocal(ctx context.Context, owner int, a Alias) (Alias, e
 		return a, nil
 	}
 	base, sub, err := w.cfg.Resolve(owner, a.Base, a.Subdir)
+	if errors.Is(err, ErrDestinationUnknown) {
+		return a, err
+	}
 	if err != nil || base == "" {
 		if _, oerr := w.cfg.Owner(ctx); oerr != nil {
 			return a, oerr

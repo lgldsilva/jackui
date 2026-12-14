@@ -49,7 +49,7 @@ func (w *Worker) linkMatch(d *Download, size int64, pc contentid.PieceCheck) boo
 		if cand.FilePath == "" || cand.InfoHash == d.InfoHash {
 			continue
 		}
-		if !certainFileMatch(cand.FilePath, pc) {
+		if !w.pathAllowed(w.readCtx(), d.UserID, cand.FilePath) || !certainFileMatch(cand.FilePath, pc) {
 			continue
 		}
 		if _, err := w.store.CreateLinked(w.writeCtx(), *d, cand.FilePath, size); err != nil {

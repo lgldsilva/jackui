@@ -8,8 +8,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	appdb "github.com/lgldsilva/jackui/internal/db"
+	lh "github.com/lgldsilva/jackui/internal/handlers/local"
 	"github.com/lgldsilva/jackui/internal/metrics"
 )
 
@@ -93,6 +95,12 @@ func initAuthStore(deps *appDeps) {
 		log.Fatalf("Auth store init failed: %v", err)
 	}
 	deps.authStore = authStore
+	// The access policy shares the pool; it enforces nothing until an admin
+	// activates the reviewed preview (access_policy.active).
+	deps.access = access.New(deps.db, deps.localBrowser)
+	deps.access.RelayLocal = deps.cfg.IsEdge()
+	deps.access.DownloadDir = deps.cfg.Stream.DownloadDir
+	deps.access.RemoteFS = lh.DetectRemoteFS
 	log.Printf("Auth enabled: user store on PostgreSQL")
 }
 

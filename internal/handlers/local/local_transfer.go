@@ -35,6 +35,7 @@ func LocalTransferStatus(b *lb.Browser, reg *localstream.Registry) gin.HandlerFu
 			return
 		}
 		scoped := ScopePath(b, c, mount, path)
+		mount = sessionMount(c, mount)
 		// HLS first (the transcode path), then direct — a file uses one or the
 		// other, but checking both keeps the endpoint agnostic to the decision.
 		if sess, ok := reg.Get(transferKeyHLS(mount, scoped)); ok {

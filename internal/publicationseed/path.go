@@ -28,6 +28,8 @@ var (
 	errExisting          = errors.New("a download of this file already exists")
 	errArchived          = errors.New("this file's seed is archived; unarchive it to seed from Drive")
 	errNotSeedable       = errors.New("the destination can no longer be seeded from")
+	errNotAllowed        = errors.New("this account may no longer publish to Drive")
+	errPermissionUnknown = errors.New("permission to publish could not be checked")
 	errOwnDownload       = errors.New("you already have this file downloaded; seed it from Downloads")
 	errRecordSeed        = errors.New("could not record the seed")
 	errInUse             = errors.New("the torrent is in use; seeding from Drive starts when it is released")

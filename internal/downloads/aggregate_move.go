@@ -206,6 +206,16 @@ func (w *Worker) runGroupCompletionMove(g Group, name string, movers []groupMove
 // to the dest and the "move" is a no-op). A canceled job or a missing file aborts
 // with an error so runGroupCompletionMove marks the group failed.
 func (w *Worker) moveGroupFiles(g Group, name string, movers []groupMover, job *transfer.Job) error {
+	// The whole batch lands under the representative's folder, so it and every
+	// row being recorded there are checked before the first file moves.
+	rows := make([]Download, 0, len(movers)+1)
+	rows = append(rows, g.Members[0])
+	for _, mv := range movers {
+		rows = append(rows, mv.row)
+	}
+	if !w.rowsAllowed(w.readCtx(), rows, name) {
+		return errDestinationDenied
+	}
 	destDir := w.completionDest(g.Members[0], name)
 	if destDir == "" {
 		return nil // legacy mode (no destination configured): keep files in DataDir

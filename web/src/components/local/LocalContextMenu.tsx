@@ -39,7 +39,7 @@ type Props = {
   readonly onOpenNewTab: (e: LocalEntry) => void
   readonly onPreview: (e: LocalEntry) => void
   readonly onEdit: (e: LocalEntry) => void
-  readonly onDownload: (e: LocalEntry) => void
+  readonly onDownload?: (e: LocalEntry) => void
   readonly onCopyPath: (e: LocalEntry) => void
   readonly onRename: (e: LocalEntry) => void
   readonly onMove: (e: LocalEntry) => void
@@ -75,7 +75,7 @@ function buildEntryOpenItems(e: LocalEntry, props: Props, t: (k: string) => stri
   pushIf(items, e.isDir || e.isPlayable, { key: 'newtab', label: t('local.ctx.openNewTab'), icon: ExternalLink, run: () => props.onOpenNewTab(e) })
   pushIf(items, !e.isDir && isViewable(e.name), { key: 'preview', label: t('local.ctx.preview'), icon: Eye, run: () => props.onPreview(e) })
   pushIf(items, !e.isDir && props.canModify && isEditableTextKind(kind), { key: 'edit', label: t('local.ctx.edit'), icon: FileEdit, run: () => props.onEdit(e) })
-  pushIf(items, !e.isDir, { key: 'download', label: t('local.ctx.download'), icon: Download, dividerBefore: true, run: () => props.onDownload(e) })
+  pushIf(items, !e.isDir && !!props.onDownload, { key: 'download', label: t('local.ctx.download'), icon: Download, dividerBefore: true, run: () => props.onDownload?.(e) })
   items.push({ key: 'copy', label: t('local.ctx.copyPath'), icon: Copy, dividerBefore: e.isDir, run: () => props.onCopyPath(e) })
   return items
 }

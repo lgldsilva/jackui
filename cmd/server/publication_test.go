@@ -76,7 +76,7 @@ func TestPublicationRoutesFollowTheFlag(t *testing.T) {
 	}
 
 	deps.cfg.Publication = publicationCfg(t)
-	pub, err := newPublication(deps.cfg, deps.db, t.TempDir(), 42069, &fakeTorrents{})
+	pub, err := newPublication(deps.cfg, deps.db, publicationHost{dataDir: t.TempDir(), peerPort: 42069, torrents: &fakeTorrents{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestPublicationRoutesNeedAuth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	deps := authedDeps(t)
 	deps.cfg.Publication = publicationCfg(t)
-	pub, err := newPublication(deps.cfg, deps.db, t.TempDir(), 42069, &fakeTorrents{})
+	pub, err := newPublication(deps.cfg, deps.db, publicationHost{dataDir: t.TempDir(), peerPort: 42069, torrents: &fakeTorrents{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestPublicationSupervisorHoldsTheNodeUntilClosed(t *testing.T) {
 	db := dbtest.NewIsolatedDB(t)
 	cfg := &config.Config{Publication: publicationCfg(t)}
 	cfg.Auth.Enabled = true
-	pub, err := newPublication(cfg, db, t.TempDir(), 42069, &fakeTorrents{})
+	pub, err := newPublication(cfg, db, publicationHost{dataDir: t.TempDir(), peerPort: 42069, torrents: &fakeTorrents{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,11 +162,11 @@ func TestPublicationSupervisorHoldsTheNodeUntilClosed(t *testing.T) {
 func TestNewPublicationRefusesADisabledOrInvalidConfig(t *testing.T) {
 	db := dbtest.NewIsolatedDB(t)
 	cfg := &config.Config{}
-	if _, err := newPublication(cfg, db, t.TempDir(), 42069, &fakeTorrents{}); err == nil {
+	if _, err := newPublication(cfg, db, publicationHost{dataDir: t.TempDir(), peerPort: 42069, torrents: &fakeTorrents{}}); err == nil {
 		t.Fatal("built a pipeline with the flag off")
 	}
 	cfg.Publication = publicationCfg(t)
-	if _, err := newPublication(cfg, db, t.TempDir(), 42069, &fakeTorrents{}); err == nil {
+	if _, err := newPublication(cfg, db, publicationHost{dataDir: t.TempDir(), peerPort: 42069, torrents: &fakeTorrents{}}); err == nil {
 		t.Fatal("built a pipeline with auth off")
 	}
 }
@@ -177,7 +177,7 @@ func TestPublicationRestartsAStoppedSupervisor(t *testing.T) {
 	db := dbtest.NewIsolatedDB(t)
 	cfg := &config.Config{Publication: publicationCfg(t)}
 	cfg.Auth.Enabled = true
-	pub, err := newPublication(cfg, db, t.TempDir(), 42069, &fakeTorrents{})
+	pub, err := newPublication(cfg, db, publicationHost{dataDir: t.TempDir(), peerPort: 42069, torrents: &fakeTorrents{}})
 	if err != nil {
 		t.Fatal(err)
 	}

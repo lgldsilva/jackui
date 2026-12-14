@@ -68,8 +68,13 @@ func LocalDuplicates(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		groups, err := findDuplicates(c.Request.Context(), b, mount, scoped, func(entries []lb.Entry) []lb.Entry {
 			// Keep the full scoped Path so fingerprintGroup's ResolvePath lands on
 			// the real file (UserSubpath mounts); strip only for the hidden compare.
-			return filterHiddenLocalScoped(c, s, b, mount, scopeUser(c), entries)
+			entries = filterHiddenLocalScoped(c, s, b, mount, scopeUser(c), entries)
+			filtered, _ := filterScopedReads(c, mount, entries)
+			return filtered
 		})
+		if c.IsAborted() {
+			return
+		}
 		if err != nil {
 			if os.IsNotExist(err) {
 				httpshared.RespondErrorMessage(c, http.StatusNotFound, "path not found")
@@ -210,6 +215,14 @@ func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Stre
 		}
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
 			return
+		}
+		a := callerAccess(c)
+		for _, p := range req.Paths {
+			rel, valid := a.unscoped(req.Mount, p)
+			if !valid || !a.allowed(c.Request.Context(), resource{req.Mount, rel, "delete", false}) {
+				refuseResource(c)
+				return
+			}
 		}
 		visible := filterVisibleDedupPaths(c, s, req.Mount, req.Paths)
 		if len(visible) == 0 {

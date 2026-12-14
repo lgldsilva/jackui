@@ -30,6 +30,9 @@ const moveMaxAttempts = 3
 // skips `failed` rows, so marking it failed would strand the move).
 var errMoveShutdown = errors.New("completion move interrupted by shutdown")
 
+// errTransferCanceled ends the retries at once: the user stopped the move.
+var errTransferCanceled = errors.New("transfer canceled")
+
 // partialCopySuffix is the scratch extension the cross-filesystem copy writes
 // before the atomic rename onto the final name (".partial" — distinct from the
 // anacrolix storage's partSuffix ".part", which marks an unfinished DOWNLOAD).
@@ -163,28 +166,13 @@ func (w *Worker) reseedAfterCompletion(d Download, renamed bool) {
 // moveMaxAttempts. A shutdown signal (w.stop) aborts the retry loop early with
 // errMoveShutdown so the caller leaves the row `moving` for boot rescue.
 func (w *Worker) attemptCompletionMove(d Download, name string, relPaths []string, whole bool, job *transfer.Job) (string, error) {
-	// Download-to-bulk: when the data was written STRAIGHT to its final
-	// destination, there's nothing to move — finalize in place. Covers the
-	// selected-file-in-multi case too (the storage preserves the internal tree,
-	// which moveDownloadedFile would flatten). Falls through to the move when the
-	// data ISN'T at the bulk path (no destination configured, or a legacy cache
-	// download from before this change).
-	if dst, ok := w.tryFinalizeBulk(d, name, relPaths, whole); ok {
-		return dst, nil
-	}
-	var dst string
+	run := completionRun{d: d, name: name, relPaths: relPaths, whole: whole, job: job, inPlace: true}
 	var err error
 	for attempt := 1; attempt <= moveMaxAttempts; attempt++ {
-		if job.Canceled() {
-			return "", fmt.Errorf("transfer canceled")
-		}
-		if whole {
-			dst, err = w.moveCompletedTorrentFiles(d, name, relPaths, job)
-		} else {
-			dst, err = w.moveCompletedFile(d, relPaths[0], name, job)
-		}
-		if err == nil {
-			return dst, nil
+		var dst string
+		dst, err = w.completionAttempt(&run)
+		if err == nil || errors.Is(err, errTransferCanceled) {
+			return dst, err
 		}
 		log.Printf("downloads: completion move #%d %q attempt %d/%d: %v", d.ID, name, attempt, moveMaxAttempts, err)
 		if attempt == moveMaxAttempts {
@@ -199,15 +187,62 @@ func (w *Worker) attemptCompletionMove(d Download, name string, relPaths []strin
 	return "", err
 }
 
+// completionRun carries one finished download through its retried attempts.
+type completionRun struct {
+	d        Download
+	name     string
+	relPaths []string
+	whole    bool
+	job      *transfer.Job
+	// inPlace: whether the data already sits at its destination is still an
+	// open question. The first probe that finds nothing there settles it —
+	// once a move has started, a half-filled destination would pass for a
+	// finished download.
+	inPlace bool
+}
+
+// completionAttempt is one try at leaving a finished download where it belongs.
+// Download-to-bulk: when the data was written STRAIGHT to its final
+// destination, there's nothing to move — finalize in place. Covers the
+// selected-file-in-multi case too (the storage preserves the internal tree,
+// which moveDownloadedFile would flatten). The move runs when the data ISN'T at
+// the bulk path (no destination configured, or a legacy cache download).
+func (w *Worker) completionAttempt(r *completionRun) (string, error) {
+	if r.inPlace {
+		dst, ok, refused := w.tryFinalizeBulk(r.d, r.name, r.relPaths, r.whole)
+		switch {
+		case ok:
+			return dst, nil // nothing moved, so nothing a cancel could stop
+		case refused && !r.job.Canceled():
+			// The data sits where this user may not write right now, so this
+			// attempt moves nothing. Retried like any move error: a refusal may
+			// be a database blip.
+			return "", errDestinationDenied
+		}
+		r.inPlace = false
+	}
+	if r.job.Canceled() {
+		return "", errTransferCanceled
+	}
+	switch {
+	case !w.resolvedAllowed(w.readCtx(), r.d, r.name):
+		return "", errDestinationDenied
+	case r.whole:
+		return w.moveCompletedTorrentFiles(r.d, r.name, r.relPaths, r.job)
+	}
+	return w.moveCompletedFile(r.d, r.relPaths[0], r.name, r.job)
+}
+
 // tryFinalizeBulk finalizes a download whose data was written DIRECTLY to its
 // bulk destination (download-to-bulk): no move, just persist file_path and
 // release the eviction guard. Returns ok=false (so the caller falls back to the
 // cache→dest move) when no destination is configured OR the data isn't actually
 // at the expected bulk path — e.g. a legacy download that landed in the cache
-// before this change. dst is the file (or torrent dir) path on ok.
-func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, whole bool) (string, bool) {
+// before this change. dst is the file (or torrent dir) path on ok. refused
+// reports data found only where this user may not write right now.
+func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, whole bool) (dst string, ok, refused bool) {
 	if w.completionBaseDir(d) == "" {
-		return "", false
+		return "", false, false
 	}
 	// Probe each candidate destination dir (frozen → current → category-less) and
 	// finalize at the first one that actually holds the data. The fallbacks cover
@@ -226,14 +261,22 @@ func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, who
 				continue
 			}
 		}
+		// A frozen or legacy candidate is not derived from today's settings, so
+		// each one is judged as the exact directory it is — and only once the
+		// data is known to be there, so a row with nothing in bulk never waits
+		// on the policy.
+		if !w.pathAllowed(w.readCtx(), d.UserID, destDir) {
+			refused = true
+			continue
+		}
 		if err := w.store.SetFilePath(w.writeCtx(), d.UserID, d.ID, dst); err != nil {
 			log.Printf(logFmtSetFilePathFailed, d.ID, err)
 		}
 		w.releaseProtection(name, parseHash(d.InfoHash), d.ID)
 		log.Printf("downloads: #%d %q already in bulk (no move) → %s", d.ID, name, dst)
-		return dst, true
+		return dst, true, false
 	}
-	return "", false
+	return "", false, refused
 }
 
 // bulkDestCandidates lists the per-torrent destination dirs to probe when
@@ -498,6 +541,10 @@ func (w *Worker) aiRenameCompleted(d Download, currentPath string) string {
 	targetRel := renamer.ResolveTargetConflict(base, preview.TargetPath)
 	newDst := filepath.Join(base, targetRel)
 	if newDst == currentPath {
+		return ""
+	}
+	// The rename leaves the destination the completion was checked for.
+	if !w.pathAllowed(w.readCtx(), d.UserID, newDst) {
 		return ""
 	}
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it

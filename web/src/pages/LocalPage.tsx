@@ -1,3 +1,4 @@
+import { useCanExport } from '../auth/useCanExport'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
@@ -21,7 +22,7 @@ import {
   buildLocalHash,
   localList,
   localMounts,
-  localFileURL,
+  localExportURL,
   localThumbURL,
   adminListUsers,
   setLocalViewAsUser,
@@ -101,6 +102,7 @@ export default function LocalPage() {
   const navViaHistoryRef = useRef(false)
 
   const { isGuest, isAdmin } = useAuth()
+  const canExport = useCanExport()
   const [viewAsUser, setViewAsUser] = useState('')
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
   const activeMountObj = useMemo(() => mounts.find((m) => m.name === activeMount), [mounts, activeMount])
@@ -311,7 +313,7 @@ export default function LocalPage() {
   const handleDownloadEntry = useCallback((entry: LocalEntry) => {
     if (!activeMount || entry.isDir) return
     const a = document.createElement('a')
-    a.href = localFileURL(activeMount, entry.path)
+    a.href = localExportURL(activeMount, entry.path)
     a.download = entry.name
     document.body.appendChild(a)
     a.click()
@@ -702,7 +704,7 @@ export default function LocalPage() {
         onOpenNewTab={handleOpenNewTab}
         onPreview={(e) => openPreview(e, false)}
         onEdit={(e) => openPreview(e, true)}
-        onDownload={handleDownloadEntry}
+        onDownload={canExport ? handleDownloadEntry : undefined}
         onCopyPath={handleCopyPath}
         onRename={setRenameItem}
         onMove={setMoveItem}

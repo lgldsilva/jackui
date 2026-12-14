@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { usePermissions } from '../auth/permissions'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, CheckCircle2, Clock, Download, Flame, Music2, Play, Search, Sparkles } from 'lucide-react'
@@ -58,6 +59,9 @@ export default function HomePage() {
   const [params] = useSearchParams()
   const { playSingle } = usePlayer()
   const [mediaMode] = useMediaMode()
+  const { can } = usePermissions()
+  const canDownloads = can('downloads')
+  const canSearch = can('search')
   const [q, setQ] = useState('')
   const [library, setLibrary] = useState<LibraryEntry[]>([])
   const [completed, setCompleted] = useState<DownloadEntry[]>([])
@@ -92,12 +96,21 @@ export default function HomePage() {
     setError(null)
     setHealthError(false)
     const isAudio = mediaMode === 'audio'
+    // Each rail renders as soon as its own request lands: a slow trending or
+    // health probe must never hold Continue Watching back. The aggregate below
+    // only decides errors, the retry banner and the loading flag.
+    const early = <T,>(p: Promise<T>, apply: (v: T) => void): Promise<T> => {
+      p.then(v => { if (isCurrent()) apply(v) }, () => {})
+      return p
+    }
     void Promise.allSettled([
-      libraryList({ limit: 40 }),
-      downloadsListFiltered({ status: 'completed' }),
-      isAudio ? Promise.resolve<TmdbRecommendation[]>([]) : tmdbRecommendations(),
-      isAudio ? Promise.resolve<TmdbMatch[]>([]) : tmdbTrending(),
-      isAudio ? musicTrending({ limit: 16 }) : Promise.resolve<Awaited<ReturnType<typeof musicTrending>>>([]),
+      early(libraryList({ limit: 40 }), setLibrary),
+      // Rails the account may not use are not requested (the server would
+      // answer 403 and the page would show a section error on every visit).
+      canDownloads ? early(downloadsListFiltered({ status: 'completed' }), setCompleted) : Promise.resolve<DownloadEntry[]>([]),
+      isAudio ? Promise.resolve<TmdbRecommendation[]>([]) : early(tmdbRecommendations(), setRecs),
+      isAudio || !canSearch ? Promise.resolve<TmdbMatch[]>([]) : early(tmdbTrending(), setTrending),
+      isAudio && canSearch ? early(musicTrending({ limit: 16 }), setAlbums) : Promise.resolve<Awaited<ReturnType<typeof musicTrending>>>([]),
       getHealth(),
     ])
       .then(([libResult, doneResult, recResult, trendResult, albumResult, healthResult]) => {
@@ -131,7 +144,7 @@ export default function HomePage() {
         setHealth(healthResult.status === 'fulfilled' ? healthResult.value : null)
       })
       .finally(() => { if (isCurrent()) setLoading(false) })
-  }, [t, mediaMode])
+  }, [t, mediaMode, canDownloads, canSearch])
 
   useEffect(() => {
     if (previousReveal.current && !revealHidden) {

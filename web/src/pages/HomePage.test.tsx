@@ -65,6 +65,18 @@ describe('HomePage resilience', () => {
     vi.mocked(tmdbMatch).mockResolvedValue(null)
   })
 
+  it('renders the library before a slow trending and health request', async () => {
+    vi.mocked(libraryList).mockResolvedValue([{
+      id: 1, userId: 1, infoHash: 'hash', magnet: '', name: 'First rail',
+      primaryFileIndex: 0, lastFileIndex: 0, totalSize: 1, resumeSeconds: 10, durationSeconds: 100,
+      kind: 'video', lastPlayedAt: 'now', addedAt: 'now',
+    }])
+    vi.mocked(tmdbTrending).mockImplementation(() => new Promise(() => {}))
+    vi.mocked(getHealth).mockImplementation(() => new Promise(() => {}))
+    renderHome()
+    expect(await screen.findByText('First rail')).toBeVisible()
+  })
+
   it('shows a recoverable error instead of a misleading empty state when all rails fail', async () => {
     renderHome()
 

@@ -127,7 +127,7 @@ func LocalSubtitlesAutoStatus(b *lb.Browser, links *subtitles.LinksStore, client
 			respondLocalSubtitleAutoStatus(c, subtitles.AutoStatus{Status: subtitleStatusNone})
 			return
 		}
-		hashKey := localInfoHash(target.mount, target.path)
+		hashKey := localInfoHash(cacheMount(c, target.mount), target.path)
 		status := fetcher.Status(c.Request.Context(), hashKey, target.fileIdx)
 		if status.Status == subtitleStatusNone && cfg != nil && cfg.SubtitlesSnapshot().AutoFetch && client.Enabled() {
 			// No decision yet + auto-fetch on + OpenSubtitles configured → kick
@@ -179,7 +179,7 @@ func resolveLocalSubtitleAutoTarget(c *gin.Context, b *lb.Browser) (localSubtitl
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "local files always use file index 0")
 		return localSubtitleAutoTarget{}, false
 	}
-	if !CheckMountAccess(b, c, mount) {
+	if !CheckMountAccess(b, c, mount) || !requireResources(c, resource{mount, path, "play", false}) {
 		return localSubtitleAutoTarget{}, false
 	}
 	abs, err := b.ResolvePath(mount, ScopePath(b, c, mount, path))

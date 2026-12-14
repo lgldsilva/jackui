@@ -29,9 +29,15 @@ func startPublicationSeed(deps *appDeps) {
 		log.Printf("Warning: seed from Drive disabled: %v", err)
 		return
 	}
-	runPublicationSeed(deps, &publicationseed.Reconciler{Intents: intents, Downloads: deps.downloadsStore, Seeder: deps.streamSrv,
-		Lock: publicationseed.NewPGLock(deps.db), Roots: boundedfs.DriveMounts})
+	runPublicationSeed(deps, publicationSeedReconciler(deps, intents))
 	slog.Info("publication: seeding from Drive enabled on this primary")
+}
+
+// publicationSeedReconciler asks the access policy about each owner before it
+// starts a seed (nil Allowed with authentication off).
+func publicationSeedReconciler(deps *appDeps, intents publicationseed.Intents) *publicationseed.Reconciler {
+	return &publicationseed.Reconciler{Intents: intents, Downloads: deps.downloadsStore, Seeder: deps.streamSrv,
+		Lock: publicationseed.NewPGLock(deps.db), Roots: boundedfs.DriveMounts, Allowed: accessForPublication(deps).account}
 }
 
 // runPublicationSeed runs r in the background and registers its stop.

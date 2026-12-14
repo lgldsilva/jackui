@@ -37,6 +37,12 @@ const defaultMaxCached = 1024
 // included. A refusal or a database failure is never cached. Safe for
 // concurrent use.
 type SQLAuthorizer struct {
+	// Policy, when set, is asked whether a GRANTED principal may publish at
+	// all right now (the access policy's "drive" permission). It is read with
+	// the grant, so its answer is cached and revoked on the same terms; false
+	// is ErrNotGranted and an error is an outage. Set it before first use.
+	Policy func(ctx context.Context, principalID int64) (bool, error)
+
 	db  *sql.DB
 	ttl time.Duration
 	// now and maxEntries are test seams.
@@ -83,6 +89,15 @@ func (a *SQLAuthorizer) Authorize(ctx context.Context, bind publicationintent.Au
 	}
 	if err != nil {
 		return err
+	}
+	if a.Policy != nil {
+		allowed, err := a.Policy(ctx, bind.PrincipalID)
+		if err != nil {
+			return fmt.Errorf("publicationdrive: access policy: %w", err)
+		}
+		if !allowed {
+			return ErrNotGranted
+		}
 	}
 	a.store(bind)
 	return nil

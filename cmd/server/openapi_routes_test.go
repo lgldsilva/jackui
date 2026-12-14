@@ -14,6 +14,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -98,6 +99,7 @@ func leanbackRoutes() []string {
 		"POST   /api/auth/refresh",
 		"POST   /api/auth/logout",
 		"GET    /api/auth/me",
+		"GET    /api/auth/me/permissions",
 		"POST   /api/auth/device/start",
 		"POST   /api/auth/device/token",
 		"POST   /api/auth/device/session",
@@ -162,6 +164,7 @@ func TestLeanbackRoutesDocumented(t *testing.T) {
 		playlistsStore: &playlists.Store{},
 		watchlistStore: &watchlist.Store{},
 		authStore:      &auth.Store{},
+		access:         access.New(nil, nil),
 		// Real token manager so the /api/auth public group (login/refresh/
 		// logout) registers like production; the routes only capture it.
 		tokenMgr: auth.NewTokenManager([]byte("test-secret-0123456789abcdef0123"), 15*time.Minute),

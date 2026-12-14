@@ -147,16 +147,24 @@ func sendVerifyEmail(ctx context.Context, store *auth.Store, mlr *mailer.Mailer,
 func Invite(store *auth.Store, mlr *mailer.Mailer, cfgBaseURL string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			Email string `json:"email"`
+			Email string    `json:"email"`
+			Role  auth.Role `json:"role"`
 		}
 		_ = c.ShouldBindJSON(&req)
 		req.Email = strings.TrimSpace(strings.ToLower(req.Email))
+		if req.Role == "" {
+			req.Role = auth.RoleUser
+		}
+		if req.Role != auth.RoleUser && req.Role != auth.RoleGuest {
+			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invites can only create user or guest accounts")
+			return
+		}
 		base := baseURL(c, cfgBaseURL)
 		if base == "" {
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "public base URL not configured")
 			return
 		}
-		tok, err := store.CreateToken(c.Request.Context(), auth.TokenInvite, 0, req.Email, inviteTTL)
+		tok, err := store.CreateInvite(c.Request.Context(), req.Email, req.Role, inviteTTL)
 		if err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return

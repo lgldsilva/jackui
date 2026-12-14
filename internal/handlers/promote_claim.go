@@ -1,0 +1,103 @@
+package handlers
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"syscall"
+
+	"github.com/lgldsilva/jackui/internal/transfer"
+)
+
+// errPromoteDestTaken: something else reached the destination before the copy
+// started. The move would overwrite it, or delete the source believing it had
+// already been copied.
+var errPromoteDestTaken = errors.New("destination already exists")
+
+// vacant reports that nothing is at a destination. An error means that cannot
+// be told.
+func vacant(path string) (bool, error) {
+	gone, err := missing(path)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return true, nil // a parent is a file: nothing can be there
+	}
+	return gone, err
+}
+
+func decodePromote(pt transfer.Pending) promotePayload {
+	var pl promotePayload
+	_ = json.Unmarshal([]byte(pt.Payload), &pl)
+	return pl
+}
+
+func (o *promoteOpts) payload(p *promotePlan, queued bool) string {
+	raw, _ := json.Marshal(promotePayload{DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued})
+	return string(raw)
+}
+
+// errPromoteDestBusy: another move is writing that destination right now. The
+// entry is kept and judged again on the next start.
+var errPromoteDestBusy = errors.New("another move is writing the destination")
+
+// promoteDestinations holds what is being written: the pool runs moves in
+// parallel, and two to one name would overwrite each other (or share the same
+// scratch file, one deleting its source while the other still writes).
+var promoteDestinations sync.Map
+
+// claimDestination applies the no-clobber rule at the moment the copy starts
+// (the request checked it long ago, behind a queue), holds the destination
+// until release and records that the entry now owns it. A persisted entry that
+// cannot record that does not start.
+func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
+	key := filepath.Clean(p.dst)
+	if _, busy := promoteDestinations.LoadOrStore(key, struct{}{}); busy {
+		return nil, fmt.Errorf("%w: %s", errPromoteDestBusy, p.dst)
+	}
+	release := func() { promoteDestinations.Delete(key) }
+	err := destinationUsable(p)
+	if err == nil {
+		if err = o.pending.SetPayload(pendingCtx(), p.pid, o.payload(p, false)); err != nil {
+			err = fmt.Errorf("record the copy: %w", err)
+		}
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// destinationUsable: a fresh move needs an empty destination, a resumed one
+// must find nothing there that differs from its source.
+func destinationUsable(p *promotePlan) error {
+	check := func() (bool, error) { return vacant(p.dst) }
+	if p.resume {
+		check = func() (bool, error) { return resumable(p.src, p.dst) }
+	}
+	usable, err := check()
+	if err != nil {
+		return fmt.Errorf("destination cannot be read: %w", err)
+	}
+	if !usable {
+		return fmt.Errorf("%w: %s", errPromoteDestTaken, p.dst)
+	}
+	return nil
+}
+
+// releaseDestination gives the destination up after a failed copy that left
+// nothing there.
+func (o *promoteOpts) releaseDestination(p *promotePlan) {
+	if free, err := vacant(p.dst); err == nil && free {
+		_ = o.pending.SetPayload(pendingCtx(), p.pid, o.payload(p, true))
+	}
+}
+
+// dropSettled removes the pending entry of a move that finished, or that can
+// no longer happen.
+func (o *promoteOpts) dropSettled(pid int64, err error) {
+	if err == nil || errors.Is(err, errPromoteDestTaken) {
+		_ = o.pending.Remove(pendingCtx(), pid)
+	}
+}

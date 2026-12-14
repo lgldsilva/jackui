@@ -79,10 +79,10 @@ type publicationApp struct {
 	done   chan struct{}
 }
 
-// newPublication composes the pipeline. streamDataDir is the streamer's
-// DataDir (its cached .torrent files live in <DataDir>/.metainfo) and
-// peerPort the node's own BitTorrent port, reached over loopback.
-func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPort int, torrents torrentActivator) (*publicationApp, error) {
+// newPublication composes the pipeline. The node's own BitTorrent port
+// (host.peerPort) is reached over loopback.
+func newPublication(cfg *config.Config, db *sql.DB, host publicationHost) (*publicationApp, error) {
+	streamDataDir, peerPort, torrents := host.dataDir, host.peerPort, host.torrents
 	p, key, err := admitPublication(cfg, db, peerPort, torrents)
 	if err != nil {
 		return nil, err
@@ -96,6 +96,11 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 		return nil, err
 	}
 	st, err := openPublicationStores(db, key)
+	if err != nil {
+		return nil, err
+	}
+	st.authorizer.Policy = host.access.account
+	sourceGuard, err := publicationSourceGuard(db, host.access)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +118,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 	if err != nil {
 		return nil, err
 	}
-	requests, nodes, err := newPublicationRequests(db, cfg, metainfo, st, requestDeps{torrents: torrents, shared: shared})
+	requests, nodes, err := newPublicationRequests(db, cfg, metainfo, st, requestDeps{torrents: torrents, shared: shared, sourceAllowed: host.access.source})
 	if err != nil {
 		stagers.close()
 		return nil, err
@@ -132,7 +137,7 @@ func newPublication(cfg *config.Config, db *sql.DB, streamDataDir string, peerPo
 			Throttled: driveThrottle, OnThrottle: recordThrottle(shared, p.NodeID)},
 		NewExecutor: func(lease nodelease.Lease) (publicationworker.Executor, error) {
 			return &publicationintent.Executor{Store: intents, Provider: crypt, Stager: noManifestStager{},
-				ObservedStager: observed, ObservedDigests: journal, Authorizer: authorizer,
+				ObservedStager: observed, ObservedDigests: journal, Authorizer: authorizer, SourceGuard: sourceGuard,
 				LeaseTTL: publicationIntentTTL, Node: lease}, nil
 		}}
 	if p.DirectEnabled() {
@@ -284,7 +289,7 @@ func newPublicationRequests(db *sql.DB, cfg *config.Config, metainfo publication
 	if err != nil {
 		return nil, nil, err
 	}
-	rc := publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo,
+	rc := publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo, SourceAllowed: deps.sourceAllowed,
 		Authorizer: st.authorizer, Intents: st.intents, RefusePrivate: p.RefusesPrivate(cfg.Node), DirectOnly: cfg.IsEdge()}
 	nodes, err := nodelease.New(db)
 	if err != nil {
@@ -313,7 +318,8 @@ func initPublication(deps *appDeps) {
 	if deps.streamSrv == nil {
 		log.Fatalf("publication: needs the torrent client")
 	}
-	pub, err := newPublication(deps.cfg, deps.db, deps.streamCfg.DataDir, deps.streamSrv.ListenPort(), deps.streamSrv)
+	pub, err := newPublication(deps.cfg, deps.db, publicationHost{dataDir: deps.streamCfg.DataDir, peerPort: deps.streamSrv.ListenPort(),
+		torrents: deps.streamSrv, access: accessForPublication(deps)})
 	if err != nil {
 		log.Fatalf("publication: %v", err)
 	}

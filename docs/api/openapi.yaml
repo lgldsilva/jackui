@@ -103,6 +103,25 @@ paths:
               schema: { $ref: '#/components/schemas/User' }
         '401': { $ref: '#/components/responses/AuthError' }
 
+  /api/auth/me/permissions:
+    get:
+      operationId: authMePermissions
+      tags: [auth]
+      summary: >-
+        Effective permissions of the current session. Before activation
+        (active=false) they describe the legacy rules; afterwards the server
+        refuses any operation whose key is false with 403
+        {"error":"permission denied","permission":"<key>"}. Clients hide
+        what is not allowed (a guest TV profile has only "play").
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Permission snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionView' }
+        '401': { $ref: '#/components/responses/AuthError' }
+
   /api/auth/device/start:
     post:
       operationId: deviceStart
@@ -787,6 +806,21 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
   schemas:
+    PermissionView:
+      type: object
+      required: [role, version, active, permissions, overrides]
+      properties:
+        role: { type: string, enum: [admin, user, guest] }
+        version: { type: integer, format: int64, description: Version of this account's exceptions (0 = never edited). }
+        active: { type: boolean, description: Whether the new access policy is in force. }
+        permissions:
+          type: object
+          description: Effective value per operation key (play, search, stream, downloads, files, export, lists, history, share, drive, watch, admin).
+          additionalProperties: { type: boolean }
+        overrides:
+          type: object
+          description: Explicit exceptions; an absent key inherits the profile.
+          additionalProperties: { type: boolean }
     ApiError:
       type: object
       required: [error, code]

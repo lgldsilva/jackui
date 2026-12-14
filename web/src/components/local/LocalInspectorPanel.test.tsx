@@ -7,7 +7,15 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, opts?: Record<string, unknown>) => opts ? `${k}:${JSON.stringify(opts)}` : k }),
 }))
 
-afterEach(cleanup)
+const access = vi.hoisted(() => ({ active: true, allowed: true }))
+vi.mock('../../auth/permissions', () => ({
+  usePermissions: () => ({ view: access, can: (key: string) => key === 'export' && access.allowed }),
+}))
+afterEach(() => {
+  cleanup()
+  access.active = true
+  access.allowed = true
+})
 
 const baseProps = {
   mount: 'Media',
@@ -42,6 +50,23 @@ describe('LocalInspectorPanel', () => {
     expect(onPreview).toHaveBeenCalledWith(md)
     fireEvent.click(screen.getByText('local.ctx.edit'))
     expect(onEdit).toHaveBeenCalledWith(md)
+  })
+
+  it('marks explicit exports and suppresses them only on an active denial', () => {
+    const entry = { name: 'a & b.txt', path: 'docs/a & b.txt', isDir: false, size: 10, modTime: '', isPlayable: false }
+    const panel = () => <LocalInspectorPanel {...baseProps} entry={entry} />
+    const { rerender } = render(panel())
+    const link = screen.getByRole('link', { name: 'local.ctx.download' }) as HTMLAnchorElement
+    const url = new URL(link.href)
+    expect(url.searchParams.get('download')).toBe('1')
+    expect(url.searchParams.get('path')).toBe(entry.path)
+    access.allowed = false
+    rerender(panel())
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.getByText('local.ctx.preview')).toBeInTheDocument()
+    access.active = false
+    rerender(panel())
+    expect(screen.getByRole('link')).toBeInTheDocument()
   })
 
   it('renders folder, HEIC image, and audio cover previews', () => {

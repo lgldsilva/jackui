@@ -3,6 +3,7 @@ package local
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,6 +48,11 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 		return
 	}
 
+	a := callerAccess(c)
+	if !a.allowMove(c.Request.Context(), req) {
+		refuseResource(c)
+		return
+	}
 	srcAbs, srcStat, dstAbs, ok := resolveMoveEndpoints(b, c, &req)
 	if !ok {
 		return
@@ -82,6 +88,10 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 	moved := filepath.Join(req.DstMount, req.DstPath, filepath.Base(req.SrcPath))
 	userID, _, _ := auth.UserIDFromCtx(c)
 	job := tr.SubmitFor(userID, label, "local-move", files, total, func(job *transfer.Job) {
+		if !a.recheckMove(req, srcAbs, dstAbs, srcStat) {
+			job.Fail(fs.ErrPermission)
+			return
+		}
 		if err := MovePathJob(srcAbs, dstAbs, srcStat, job, files, total); err != nil {
 			job.Fail(err)
 			return
@@ -169,8 +179,8 @@ func isSelfMove(srcStat os.FileInfo, srcAbs, dstAbs string) bool {
 // (X/Y files, bytes) before a move starts. Best-effort: unreadable entries are
 // skipped (the move itself surfaces real errors).
 func CountTree(path string) (files int, bytes int64) {
-	st, err := os.Stat(path)
-	if err != nil {
+	st, err := os.Lstat(path)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 {
 		return 0, 0
 	}
 	if !st.IsDir() {
@@ -218,6 +228,11 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 			return
 		}
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+			return
+		}
+		dest := filepath.Join(filepath.Dir(req.Path), req.NewName)
+		if !requireResources(c, resource{req.Mount, req.Path, "rename", true},
+			resource{req.Mount, dest, "rename", true}) || AbortIfLocalPathHidden(c, s, req.Mount, dest) {
 			return
 		}
 		srcAbs, stat, ok := resolveRenameSource(b, c, req)
@@ -373,6 +388,9 @@ func copyFileAndRemoveJob(src, dst string, stat os.FileInfo, job *transfer.Job) 
 	// scratch file — never a truncated dst that a later same-size resume check
 	// could pass off as "already copied" while the source is deleted.
 	partial := dst + ".partial"
+	if info, err := os.Lstat(partial); err == nil && !info.Mode().IsRegular() {
+		return fs.ErrPermission
+	}
 	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config
 	out, err := os.OpenFile(partial, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, stat.Mode())
 	if err != nil {
@@ -432,6 +450,9 @@ func copyDirAndRemoveJob(src, dst string, stat os.FileInfo, job *transfer.Job) e
 			return err
 		}
 
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fs.ErrPermission
+		}
 		if entry.IsDir() {
 			if err := copyDirAndRemoveJob(srcPath, dstPath, info, job); err != nil {
 				return err

@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"errors"
+	"fmt"
 	"log"
 	"path/filepath"
 	"time"
@@ -52,7 +53,7 @@ func initWatchFolder(deps *appDeps) {
 		Downloads: deps.downloadsStore, Metainfo: deps.streamSrv, Drive: watchDrive(deps.publication),
 	}
 	if deps.destinations != nil {
-		cfg.Resolve = deps.destinations.Resolve
+		cfg.Resolve = watchResolve(deps.destinations)
 	}
 	if deps.pushSender != nil {
 		cfg.Notify = deps.pushSender // never a typed-nil interface
@@ -111,6 +112,18 @@ func resolveWatchAliases(in map[string]config.WatchAlias, dests *handlers.Destin
 		out[name] = wa
 	}
 	return out
+}
+
+// watchResolve is the destination check as the watch folder asks it: a check
+// that could not be made keeps the dropped file waiting instead of failing it.
+func watchResolve(dests *handlers.DestinationService) func(owner int, base, subdir string) (string, string, error) {
+	return func(owner int, base, subdir string) (string, string, error) {
+		b, sub, err := dests.Resolve(owner, base, subdir)
+		if errors.Is(err, handlers.ErrDestinationUnavailable) {
+			err = fmt.Errorf("%w: %w", watchfolder.ErrDestinationUnknown, err)
+		}
+		return b, sub, err
+	}
 }
 
 // watchDrive runs a Drive batch synchronously; nil when Drive publication

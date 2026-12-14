@@ -2,6 +2,7 @@ package watchfolder
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -36,6 +37,33 @@ func TestLocalResolveWithOwnerHiccupWaits(t *testing.T) {
 		t.Fatal("an owner hiccup must leave the file in _processing")
 	}
 	ownerDown = false
+	e.w.Scan(context.Background())
+	if len(e.rows()) != 1 {
+		t.Fatal("the next scan adds it")
+	}
+}
+
+// A destination that could not be checked (the access policy did not answer)
+// is infrastructure too, even while the owner itself still reads fine.
+func TestLocalResolveUnknownDestinationWaits(t *testing.T) {
+	policyDown := false
+	e := newEnv(t, func(c *Config) {
+		c.Resolve = func(int, string, string) (string, string, error) {
+			if policyDown {
+				return "", "", fmt.Errorf("%w: %w", ErrDestinationUnknown, errBoom)
+			}
+			return "/media", "", nil
+		}
+	})
+	doc, _ := torrentDoc(t, "Pack", 2)
+	e.drop("homelab/a.torrent", doc)
+	e.w.Scan(context.Background()) // observe
+	policyDown = true
+	e.w.Scan(context.Background()) // claim; the per-item resolve gets no answer
+	if e.exists("_failed/a.torrent") || len(e.processing()) != 1 {
+		t.Fatal("an unanswered destination check must leave the file in _processing")
+	}
+	policyDown = false
 	e.w.Scan(context.Background())
 	if len(e.rows()) != 1 {
 		t.Fatal("the next scan adds it")

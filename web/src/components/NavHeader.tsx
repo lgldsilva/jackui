@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
@@ -14,6 +14,9 @@ import { useIncognito } from '../lib/incognito'
 import { useMediaMode } from '../lib/mediaMode'
 import { useRevealHidden, isRevealHidden } from '../lib/reveal'
 import { useSwipe } from '../lib/useSwipe'
+import { useDrawerFocus, useIsDesktop } from './useDrawerA11y'
+import { usePermissions } from '../auth/permissions'
+import { routeAllowed } from '../auth/routePermission'
 
 type Props = {
   readonly rightExtra?: React.ReactNode
@@ -73,10 +76,16 @@ function NavLinks({
   readonly onNavigate: () => void
 }) {
   const { t } = useTranslation()
+  const { can } = usePermissions()
   const isActive = (to: string) => isRouteActive(to, pathname)
+  // Screens the account cannot use are not offered (the server refuses them anyway).
+  const primary = PRIMARY_LINKS.filter(l => routeAllowed(l.to, can))
+  const groups = SECONDARY_GROUPS
+    .map(g => ({ ...g, links: g.links.filter(l => routeAllowed(l.to, can)) }))
+    .filter(g => g.links.length > 0)
   return (
     <nav aria-label={t('nav.primary_navigation')} data-tv-sections="" className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5">
-      {PRIMARY_LINKS.map(({ to, icon: Icon, labelKey, hover }) => (
+      {primary.map(({ to, icon: Icon, labelKey, hover }) => (
         <Link
           key={to}
           to={to}
@@ -94,6 +103,7 @@ function NavLinks({
           <span className={collapsed ? 'md:hidden' : ''}>{t(labelKey)}</span>
         </Link>
       ))}
+      {groups.length > 0 && (<>
       <button
         type="button"
         onClick={onToggleMore}
@@ -110,7 +120,7 @@ function NavLinks({
         <ChevronDown className={`w-4 h-4 ml-auto transition-transform ${moreOpen ? 'rotate-180' : ''} ${collapsed ? 'md:hidden' : ''}`} aria-hidden />
       </button>
       <div id="secondary-navigation" className={moreOpen ? 'flex flex-col gap-2 mt-1' : 'hidden'}>
-        {SECONDARY_GROUPS.map(group => (
+        {groups.map(group => (
           <div key={group.labelKey} className="flex flex-col gap-0.5">
             <p className={`px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-text-muted ${collapsed ? 'md:hidden' : ''}`}>
               {t(group.labelKey)}
@@ -135,6 +145,7 @@ function NavLinks({
           </div>
         ))}
       </div>
+      </>)}
     </nav>
   )
 }
@@ -154,6 +165,10 @@ export default function NavHeader({ rightExtra }: Props) {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(STORAGE_KEY) === '1')
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const isDesktop = useIsDesktop()
+  const panelRef = useRef<HTMLElement>(null)
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
+  useDrawerFocus(drawerOpen && !isDesktop, closeDrawer, panelRef)
   const [incognito, setIncognito] = useIncognito()
   // Media-mode preference (Cinema/Music). Tie-breaker for ambiguous titles AND
   // — via the shared store — an immediate switch of whatever is playing right
@@ -270,6 +285,9 @@ export default function NavHeader({ rightExtra }: Props) {
 
   const panel = (
     <aside
+      ref={panelRef}
+      // A closed mobile drawer is off-screen: keep it out of Tab order and the a11y tree.
+      {...(!isDesktop && !drawerOpen ? { inert: '' } : {})}
       className={`fixed top-0 left-0 z-40 h-full bg-surface-secondary border-r border-default
         flex flex-col safe-top safe-left transition-transform md:transition-[width]
         w-60 ${railWidth} ${drawerTransform}`}
@@ -329,7 +347,7 @@ export default function NavHeader({ rightExtra }: Props) {
             Collapsed: stacks vertically (md:flex-col) to fit the 64px rail. */}
         <div className={`hidden md:flex items-center gap-2 ${collapsed ? 'md:flex-col md:justify-center' : ''}`}>
           <ThemeToggle variant="sidebar" />
-          <NotificationsBell />
+          {isDesktop && <NotificationsBell />}
           {mediaModeToggle('sidebar')}
           {incognitoToggle('sidebar')}
           {incognito && !collapsed && (
@@ -374,7 +392,7 @@ export default function NavHeader({ rightExtra }: Props) {
           </button>
           <div className="flex items-center gap-1 flex-shrink-0">
             <ThemeToggle variant="mobile" />
-            <NotificationsBell />
+            {!isDesktop && <NotificationsBell />}
             {mediaModeToggle('mobile')}
             {incognitoToggle('mobile')}
             {rightExtra}

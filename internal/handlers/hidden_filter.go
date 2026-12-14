@@ -162,6 +162,7 @@ func dropHiddenLibrary(list []library.Entry, curtain streamer.HiddenCurtain) []l
 // pass a hidden local folder still leaked into the home "Continue Watching"
 // strip.
 func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library.Entry, userID int) []library.Entry {
+	list = filterLocalLibrary(c, list)
 	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil || len(list) == 0 {
 		return list
 	}

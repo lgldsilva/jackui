@@ -164,7 +164,8 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	// names past the auth layer. Without auth it stays open as before.
 	promHandler := gin.WrapH(promhttp.Handler())
 	if deps.cfg.Auth.Enabled && deps.tokenMgr != nil {
-		router.GET("/api/metrics", metricsStaticTokenBypass(promHandler), auth.Required(deps.tokenMgr), auth.AdminOnly(), promHandler)
+		chain := append([]gin.HandlerFunc{metricsStaticTokenBypass(promHandler), auth.Required(deps.tokenMgr)}, accessGuard(deps)...)
+		router.GET("/api/metrics", append(chain, auth.AdminOnly(), promHandler)...)
 	} else {
 		router.GET("/api/metrics", promHandler)
 	}
@@ -194,6 +195,9 @@ func setupRouter(deps *appDeps) *gin.Engine {
 			deps.cfg.Stream.SharedDir, func() bool { return deps.cfg.DownloadsQueueSnapshot().AutoPromoteArr },
 		)
 		trpc.SetLockout(deps.loginLockout)
+		if deps.access != nil {
+			trpc.SetAccessCheck(deps.access.RPCAllowed)
+		}
 		trpc.RegisterRoutes(router)
 		log.Printf("Transmission RPC: /transmission/rpc (compat layer for *arr stack)")
 	}
@@ -232,6 +236,9 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	api.Use(middleware.BodyLimit(middleware.DefaultJSONBodyCap, bodyLimitExempt))
 	if deps.tokenMgr != nil {
 		api.Use(auth.Required(deps.tokenMgr))
+		if deps.access != nil {
+			api.Use(deps.access.Enforce())
+		}
 		api.Use(auth.GuestRestrict())
 		api.Use(auth.DeviceRestrict())
 	}
@@ -267,6 +274,15 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		registerSidecarRoutes(api, deps)
 	}
 	return router
+}
+
+// accessGuard is the access policy for routes registered outside the /api
+// group: once active it narrows the token's profile before AdminOnly runs.
+func accessGuard(deps *appDeps) []gin.HandlerFunc {
+	if deps == nil || deps.access == nil {
+		return nil
+	}
+	return []gin.HandlerFunc{deps.access.Enforce()}
 }
 
 func emailStatus(mlr *mailer.Mailer) string {
@@ -685,6 +701,9 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 		Pending:    deps.pendingTransfers,
 		Cfg:        deps.cfg,
 	}
+	if deps.access != nil {
+		promoteDeps.Allowed = deps.access.TransferAllowed
+	}
 	api.POST("/downloads/:id/promote", handlers.DownloadsPromote(promoteDeps))
 	api.POST("/downloads/promote", handlers.DownloadsPromoteBatch(promoteDeps))
 	api.POST("/downloads/promote/preview", handlers.DownloadsPromotePreview(deps.downloadsStore, deps.aiClient, deps.tmdbClient, deps.cfg.Stream.SharedDir, deps.promoteDests))
@@ -851,6 +870,15 @@ func registerAuthRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.DELETE("/user/incognito", handlers.ClearIncognito(deps.historyStore, deps.libraryStore))
 	api.POST("/user/incognito/heartbeat", handlers.IncognitoHeartbeat())
 
+	if deps.access != nil {
+		adminOnly := api.Group("")
+		adminOnly.Use(auth.AdminOnly())
+		if deps.edgeRelay != nil {
+			deps.access.RegisterEdge(api, adminOnly, deps.edgeRelay)
+		} else {
+			deps.access.Register(api, adminOnly)
+		}
+	}
 	adminGroup := api.Group("/auth/users")
 	adminGroup.Use(auth.AdminOnly())
 	adminGroup.GET("", handlers.ListUsers(deps.authStore))

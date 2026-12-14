@@ -1,3 +1,5 @@
+import { bootRouteTarget } from './bootRoute'
+
 // Route-restore policy for the installed PWA. Split out so the "should we
 // redirect to the saved route?" decision is unit-testable and so the bug it
 // fixes is pinned: on a normal browser REFRESH the current URL is authoritative
@@ -24,7 +26,5 @@ export function shouldRestoreRoute(opts: {
   lastRoute: string
 }): boolean {
   if (!opts.standalone || !opts.authenticated) return false
-  if (opts.search.includes('play=')) return false
-  if (opts.pathname !== '/') return false
-  return opts.lastRoute !== '' && opts.lastRoute !== '/'
+  return bootRouteTarget(opts.pathname, opts.search, opts.lastRoute) !== null
 }

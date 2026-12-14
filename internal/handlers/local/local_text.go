@@ -54,7 +54,8 @@ func mkdirAllowed(b *lb.Browser, s *streamer.Streamer, c *gin.Context, req mkdir
 	if AbortIfLocalPathHidden(c, s, req.Mount, relPath) {
 		return false
 	}
-	return CheckMountAccess(b, c, req.Mount) && canModifyMount(c, req.Mount)
+	return CheckMountAccess(b, c, req.Mount) && canModifyMount(c, req.Mount) &&
+		requireResources(c, resource{req.Mount, req.ParentPath, "create", false}, resource{req.Mount, relPath, "create", false})
 }
 
 func createSubdir(b *lb.Browser, c *gin.Context, req mkdirReq, cleanName, relPath string) {
@@ -137,12 +138,20 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
 			return
 		}
+		if a := callerAccess(c); a.service != nil && !a.safe(req.Mount, req.Path) {
+			refuseResource(c)
+			return
+		}
 		targetAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.Path))
 		if err != nil {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 			return
 		}
-		if !checkWritePreconditions(c, targetAbs, req) {
+		action := "edit"
+		if _, statErr := os.Lstat(targetAbs); os.IsNotExist(statErr) {
+			action = "create"
+		}
+		if !requireResources(c, resource{req.Mount, req.Path, action, false}) || !checkWritePreconditions(c, targetAbs, req) {
 			return
 		}
 		st, err := writeTextAtomic(targetAbs, []byte(req.Content))

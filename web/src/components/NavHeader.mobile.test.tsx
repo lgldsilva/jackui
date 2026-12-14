@@ -30,6 +30,21 @@ describe('NavHeader mobile drawer', () => {
     }))
   })
 
+  it('keeps the closed menu inert, loads one bell, closes on Escape, and restores focus', () => {
+    const { container } = render(<MemoryRouter><NavHeader /></MemoryRouter>)
+    const panel = container.querySelector('aside')!
+    expect(panel).toHaveAttribute('inert')
+    expect(screen.getAllByLabelText('notifications')).toHaveLength(1)
+    const button = screen.getByRole('button', { name: /open menu/i })
+    button.focus()
+    fireEvent.click(button)
+    expect(panel).not.toHaveAttribute('inert')
+    expect(panel.contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(panel).toHaveAttribute('inert')
+    expect(button).toHaveFocus()
+  })
+
   it('opens from the hamburger, keeps essential routes reachable, and closes from the backdrop', () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/']}>

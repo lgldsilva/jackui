@@ -159,6 +159,8 @@ export type ExternalMount = {
   path: string
   userSubpath?: boolean
   allowedUsers?: string[]
+  // Explicit closed audience: with it, an empty allowedUsers frees nobody.
+  restricted?: boolean
 }
 
 export const getMounts = async (): Promise<ExternalMount[]> => {
@@ -302,6 +304,16 @@ export const localSetFolderLock = async (mount: string, path: string, locked: bo
 export const localFileURL = (mount: string, path: string): string => {
   const params = appendViewAs(new URLSearchParams({ mount, path }))
   return withToken(`/api/local/file?${params}`)
+}
+
+// Export the original file, even if the player resolved it to an HLS playlist.
+// localFileURL already carries mount, path, view-as and media credentials.
+export const localExportURL = (mount: string, path: string): string =>
+  localFileURL(mount, path) + '&download=1'
+
+export function playerExportURL(hash: string, streamURL: string): string {
+  const loc = parseLocalHash(hash)
+  return loc ? localExportURL(loc.mount, loc.path) : streamURL
 }
 
 // Formats browsers can play natively without transcoding.

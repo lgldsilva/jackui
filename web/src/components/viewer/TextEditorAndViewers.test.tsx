@@ -112,6 +112,18 @@ describe('MermaidDiagram', () => {
 })
 
 describe('FilePreviewModal edit toggle', () => {
+  it('marks both PDF download links without changing inline playback', async () => {
+    render(<FilePreviewModal infoHash={buildLocalHash('Data', 'docs/a.pdf')} fileIdx={0}
+      filePath="docs/a.pdf" fileSize={100} onClose={vi.fn()} />)
+    const frame = (await screen.findAllByTitle('a.pdf')).find(el => el.tagName === 'IFRAME')
+    expect(frame).toBeDefined()
+    expect(frame?.getAttribute('src')).toContain('/api/local/file?')
+    expect(frame?.getAttribute('src')).not.toContain('download=1')
+    const links = screen.getAllByRole('link')
+    expect(links).toHaveLength(2)
+    for (const link of links) expect(link.getAttribute('href')).toContain('download=1')
+  })
+
   it('switches between view and edit modes for local markdown files', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(new Response('# Doc', { status: 200 })))
     render(

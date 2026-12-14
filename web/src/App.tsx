@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-react'
 import { load, save } from './lib/storage'
 import { isIncognito } from './lib/incognito'
 import { isStandalonePWA, shouldRestoreRoute } from './lib/routeRestore'
+import { safeRoute } from './lib/bootRoute'
 // Route-level code-splitting: each page loads on navigation, not up front.
 const SearchPage = lazy(() => import('./pages/SearchPage'))
 const HomePage = lazy(() => import('./pages/HomePage'))
@@ -27,6 +28,9 @@ const ResetPasswordPage = lazy(() => import('./pages/AuthFlows').then(m => ({ de
 const OAuthCallbackPage = lazy(() => import('./pages/OAuthCallback'))
 const LinkPage = lazy(() => import('./pages/LinkPage'))
 import { AuthProvider, useAuth } from './auth/AuthContext'
+import { PermissionsProvider, usePermissions } from './auth/permissions'
+import { routeAllowed } from './auth/routePermission'
+import RouteNotice from './components/access/RouteNotice'
 import PlayerProvider from './components/PlayerProvider'
 import { ConfirmProvider } from './components/ConfirmDialog'
 import { ToastProvider } from './components/Toast'
@@ -36,13 +40,13 @@ import TransfersDock from './components/TransfersDock'
 import { DegradedBanner } from './components/DegradedBanner'
 import SkipLink from './components/SkipLink'
 import TvNavigation from './components/TvNavigation'
-import { PLAY_HINT_PARAMS } from './lib/cardNav'
 
 function ProtectedRoute({ children }: { readonly children: React.ReactNode }) {
   const { isAuthenticated, loading } = useAuth()
+  const permissions = usePermissions()
   const location = useLocation()
 
-  if (loading) {
+  if (loading || (isAuthenticated && permissions.loading)) {
     return (
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-surface flex items-center justify-center text-text-secondary">
         <Loader2 className="w-6 h-6 animate-spin" />
@@ -51,6 +55,9 @@ function ProtectedRoute({ children }: { readonly children: React.ReactNode }) {
   }
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location }} replace />
+  }
+  if (!routeAllowed(location.pathname, permissions.can)) {
+    return <RouteNotice kind="denied" />
   }
   return <>{children}</>
 }
@@ -84,7 +91,7 @@ function RouteRestorer() {
       search: location.search,
       lastRoute: last,
     })) {
-      navigate(last, { replace: true })
+      navigate(safeRoute(last) ?? '/', { replace: true })
     }
   }, [isAuthenticated, location.pathname, location.search, navigate])
 
@@ -92,16 +99,12 @@ function RouteRestorer() {
     // Don't persist /login, nor a player deep-link (?play=) — restoring straight
     // into a stale ?play= on next launch would auto-reopen an old video. Incognito
     // leaves no trace, so it doesn't record the last route either.
-    if (location.pathname === '/login' || isIncognito()) return
-    // Remove ONLY the player deep-link params (play/f/t) so an old video isn't
-    // reopened on next launch — but PRESERVES the rest (e.g. ?mount=&path= from the
-    // Local tab), so the user lands exactly on the folder they were in. (It used to
-    // wipe the whole search when play= was present, losing mount/path if a song was playing.)
-    const params = new URLSearchParams(location.search)
-    params.delete('play'); params.delete('f'); params.delete('t')
-    for (const k of PLAY_HINT_PARAMS) params.delete(k)
-    const qs = params.toString()
-    save('lastRoute', location.pathname + (qs ? `?${qs}` : ''))
+    if (isIncognito()) return
+    // safeRoute keeps only an allowlisted screen and its harmless parameters
+    // (Local's mount/path, the Downloads tab): player hints, tokens, invite and
+    // pairing codes never reach storage. Auth flows are simply not recorded.
+    const clean = safeRoute(location.pathname + location.search)
+    if (clean) save('lastRoute', clean)
   }, [location.pathname, location.search])
 
   return null
@@ -139,6 +142,7 @@ function AppRoutes() {
       <Route path="/stats" element={<ProtectedRoute><StatsPage /></ProtectedRoute>} />
       <Route path="/local" element={<ProtectedRoute><LocalPage /></ProtectedRoute>} />
       <Route path="/downloads" element={<ProtectedRoute><DownloadsPage /></ProtectedRoute>} />
+      <Route path="*" element={<ProtectedRoute><RouteNotice kind="missing" /></ProtectedRoute>} />
     </Routes>
     </Suspense>
   )
@@ -148,6 +152,7 @@ function App() {
   const { t } = useTranslation()
   return (
     <AuthProvider>
+      <PermissionsProvider>
       <ConfirmProvider>
         <ToastProvider>
         <TransfersProvider>
@@ -172,6 +177,7 @@ function App() {
         </TransfersProvider>
         </ToastProvider>
       </ConfirmProvider>
+      </PermissionsProvider>
     </AuthProvider>
   )
 }

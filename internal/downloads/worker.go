@@ -56,6 +56,7 @@ func (q QueueSettings) sched() SchedSettings {
 
 // WorkerConfig groups the dependencies and options for creating a Worker.
 type WorkerConfig struct {
+	DownloadAllowed DestinationCheck // live policy check, nil when authentication is disabled
 	Store           *Store
 	Streamer        *streamer.Streamer
 	DataDir         string // streamer DataDir — where anacrolix stores pieces
@@ -87,12 +88,13 @@ type WorkerConfig struct {
 // state in `tracked` so we can cancel readers and unregister streamer
 // protection on user-initiated cancel.
 type Worker struct {
-	store       *Store
-	streamer    *streamer.Streamer
-	dataDir     string // streamer DataDir — where anacrolix stores pieces
-	downloadDir string // destination for completed files (empty = keep in DataDir)
-	sharedDir   string // shared "completed downloads" tree for *arr auto-promote (empty = disabled)
-	interval    time.Duration
+	downloadAllowed DestinationCheck
+	store           *Store
+	streamer        *streamer.Streamer
+	dataDir         string // streamer DataDir — where anacrolix stores pieces
+	downloadDir     string // destination for completed files (empty = keep in DataDir)
+	sharedDir       string // shared "completed downloads" tree for *arr auto-promote (empty = disabled)
+	interval        time.Duration
 
 	mu      sync.Mutex
 	tracked map[int]*trackedDL         // fully initialized, being sampled — by download.ID
@@ -267,6 +269,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 	}
 	life, cancelLife := context.WithCancel(context.Background())
 	w := &Worker{
+		downloadAllowed: cfg.DownloadAllowed,
 		life:            life,
 		cancelLife:      cancelLife,
 		store:           cfg.Store,

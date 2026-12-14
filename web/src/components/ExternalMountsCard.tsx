@@ -49,9 +49,13 @@ function UserAccessPicker({ allUsers, selected, onToggle }: {
             <ul className="absolute z-10 mt-1 w-full max-h-40 overflow-y-auto bg-surface border border-default rounded-lg shadow-2xl">
               {matches.map(u => (
                 <li key={u.id}>
-                  {/* onMouseDown fires before the input's onBlur, so the pick registers. */}
+                  {/* preventDefault on mousedown keeps the input from blurring (and
+                      closing the list) first; the pick itself is onClick, so Enter
+                      and Space on a focused option work too. */}
                   <button
-                    onMouseDown={() => { onToggle(u.username); setQuery(''); setOpen(false) }}
+                    type="button"
+                    onMouseDown={e => e.preventDefault()}
+                    onClick={() => { onToggle(u.username); setQuery(''); setOpen(false) }}
                     className="w-full text-left px-3 py-1.5 text-xs text-text-primary hover:bg-surface-secondary"
                   >
                     {u.username}
@@ -81,10 +85,9 @@ function withKeys(ms: ExternalMount[]): MountRow[] {
 
 function visibilityOf(m: ExternalMount): Visibility {
   if (m.userSubpath) return 'perUser'
-  // allowedUsers === undefined/null → "all" (everyone)
-  // allowedUsers === []        → "restricted" (no users picked yet)
-  // allowedUsers === ['...']   → "restricted" (the listed users)
-  if (Array.isArray(m.allowedUsers)) return 'restricted'
+  // Mirrors the server: the explicit flag or a non-empty legacy list closes the
+  // audience. A legacy empty list is OPEN on the server, so it shows as "all".
+  if (m.restricted || (m.allowedUsers?.length ?? 0) > 0) return 'restricted'
   return 'all'
 }
 
@@ -117,11 +120,12 @@ export default function ExternalMountsCard() {
     setMounts((ms) => ms ? replaceAt(ms, i, { ...ms[i], ...patch }) : ms)
 
   const setVisibility = (i: number, v: Visibility) => {
-    if (v === 'perUser') update(i, { userSubpath: true, allowedUsers: [] })
-    else if (v === 'all') update(i, { userSubpath: false, allowedUsers: undefined })
+    if (v === 'perUser') update(i, { userSubpath: true, allowedUsers: [], restricted: false })
+    else if (v === 'all') update(i, { userSubpath: false, allowedUsers: undefined, restricted: false })
     else setMounts((ms) => ms ? replaceAt(ms, i, {
       ...ms[i],
       userSubpath: false,
+      restricted: true,
       allowedUsers: Array.isArray(ms[i].allowedUsers) ? ms[i].allowedUsers : [],
     }) : ms)
   }
@@ -138,6 +142,12 @@ export default function ExternalMountsCard() {
 
   const handleSave = async () => {
     if (!mounts) return
+    // An explicit audience with nobody in it is refused by the server too; say so
+    // here before the request instead of after it.
+    if (mounts.some(m => visibilityOf(m) === 'restricted' && !(m.allowedUsers ?? []).some(u => u.trim()))) {
+      setNotice(''); setError(t('mounts.restricted_needs_user'))
+      return
+    }
     setSaving(true); setError(''); setNotice('')
     try {
       // Strip the UI-only _key before persisting.

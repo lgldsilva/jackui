@@ -4,6 +4,10 @@ import { Loader2, Trash2, LogOut, Monitor } from 'lucide-react'
 import { listSessions, revokeSession, revokeOtherSessions, SessionInfo } from '../../api/client'
 import AccountCard from '../../components/AccountCard'
 import UsersAdminCard from '../../components/UsersAdminCard'
+import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../auth/permissions'
+import { FolderAccess } from '../../components/access/Folders'
+import { Preview as AccessPolicyPreview } from '../../components/access/Policy'
 import ErrorBoundary from '../../components/ErrorBoundary'
 import { Sheet } from '../../components/Sheet'
 import { getRefreshToken } from '../../auth/AuthContext'
@@ -67,6 +71,8 @@ function SessionsList({ loading, sessions, onRevoke, onRevokeOthers }: {
 // non-admins (getConfig 403s for them).
 export default function AccountTab() {
   const { t } = useTranslation()
+  const { isAdmin } = useAuth()
+  const { can } = usePermissions()
   const [sessionModalOpen, setSessionModalOpen] = useState(false)
   const [sessions, setSessions] = useState<SessionInfo[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(false)
@@ -81,7 +87,9 @@ export default function AccountTab() {
     <>
       <ErrorBoundary title={t('settings.error_account_card')}><AccountCard /></ErrorBoundary>
       <ErrorBoundary title={t('settings.error_users_card')}><UsersAdminCard /></ErrorBoundary>
+      {isAdmin && can('admin') && <ErrorBoundary title={t('access.preview_title')}><AccessPolicyPreview /></ErrorBoundary>}
 
+      <ErrorBoundary title={t('folders.shared')}><FolderAccess /></ErrorBoundary>
       <ErrorBoundary title={t('devices.title')}><DevicesCard /></ErrorBoundary>
 
       {/* Sessions modal trigger */}

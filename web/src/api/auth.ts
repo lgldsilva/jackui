@@ -54,8 +54,8 @@ export const adminDeleteUser = async (id: number): Promise<void> => {
 export const adminSetUserStatus = async (id: number, status: 'active' | 'pending' | 'disabled'): Promise<void> => {
   await api.patch(`/auth/users/${id}/status`, { status })
 }
-export const adminInvite = async (email?: string): Promise<string> => {
-  const { data } = await api.post<{ link: string }>('/auth/users/invite', { email: email || '' })
+export const adminInvite = async (email?: string, role: 'user' | 'guest' = 'user'): Promise<string> => {
+  const { data } = await api.post<{ link: string }>('/auth/users/invite', { email: email || '', role })
   return data.link
 }
 // password empty → backend issues a 1h single-use reset link instead.

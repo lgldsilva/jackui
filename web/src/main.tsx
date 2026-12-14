@@ -23,8 +23,7 @@ bootstrapTheme()
 // TV mode (remote / D-pad): ?tv=1|0, the stored Settings choice, or a TV browser.
 bootstrapTvMode()
 
-// Jump to the last visited route before mount so a PWA cold-boot lands on the
-// right screen instead of flashing the root (SearchPage) for a frame.
+// Clean legacy entries before the authenticated PWA route restorer reads them.
 bootRouteRestore()
 
 // Push-only service worker (no fetch handler — see web/public/sw.js). Needed

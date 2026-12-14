@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -32,6 +33,18 @@ const resolveTimeout = 90 * time.Second
 // IsSwarmSource reports whether an intent's source path names a swarm
 // source (PublishDirect) rather than a completed download.
 func IsSwarmSource(sourcePath string) bool { return strings.HasPrefix(sourcePath, swarmSourcePrefix) }
+
+// LocalSource reads the source path of an intent served from a completed
+// download: the torrent and the file in it. ok is false for anything else.
+func LocalSource(sourcePath string) (infoHash string, fileIndex int, ok bool) {
+	rest, found := strings.CutPrefix(sourcePath, localSourcePrefix)
+	hash, index, cut := strings.Cut(rest, "/")
+	n, err := strconv.Atoi(index)
+	if !found || !cut || len(hash) != 40 || err != nil || n < 0 {
+		return "", 0, false
+	}
+	return hash, n, true
+}
 
 // DirectRequest names one file of a torrent by infohash, magnet or both
 // (they must agree).

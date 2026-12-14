@@ -77,7 +77,19 @@ func LocalMounts(b *lb.Browser) gin.HandlerFunc {
 		username := userFromCtx(c)
 		// Enriches each mount with the filesystem's free/total space (physical
 		// disks, rclone, etc) so the UI can show how much is usable.
-		c.JSON(http.StatusOK, mountsWithSpace(b.MountsFor(username)))
+		mounts := mountsWithSpace(b.MountsFor(username))
+		a := callerAccess(c)
+		if a.service != nil {
+			out := mounts[:0]
+			for _, m := range mounts {
+				if a.allowed(c.Request.Context(), resource{m.Name, "", "list", false}) {
+					m.Path = ""
+					out = append(out, m)
+				}
+			}
+			mounts = out
+		}
+		c.JSON(http.StatusOK, mounts)
 	}
 }
 
@@ -104,6 +116,10 @@ func LocalList(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		entries = b.StripUserScope(mount, username, entries)
+		entries, ok := filterList(c, mount, path, entries)
+		if !ok {
+			return
+		}
 		userID, _, _ := auth.UserIDFromCtx(c)
 		entries = dropHiddenLocalEntries(entries, hiddenLocalSet(c, s, userID, mount))
 		c.JSON(http.StatusOK, entries)
@@ -150,14 +166,19 @@ func LocalFile(b *lb.Browser, reg *localstream.Registry, cache *localcache.Cache
 			return
 		}
 		// Prefer the locally-cached copy when ready: fast disk, no rclone EIO.
-		abs = cachedAbs(cache, mount, scoped, abs)
+		key, live := liveSourceMount(c, mount, abs)
+		if !live {
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
+			return
+		}
+		abs = cachedAbs(cache, key, scoped, abs)
 
 		if !StatLocalFile(c, abs) {
 			return
 		}
 
 		SetLocalFileSecurityHeaders(c, path)
-		serveLocalFileMetered(c, reg, mount, scoped, abs)
+		serveLocalFileMetered(c, reg, sessionMount(c, mount), scoped, abs)
 	}
 }
 
@@ -338,6 +359,10 @@ func LocalWalk(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			entries = []lb.Entry{}
 		}
 		entries = b.StripUserScope(mount, username, entries)
+		entries, ok := filterTree(c, mount, entries, false)
+		if !ok {
+			return
+		}
 		entries = filterHiddenLocalTree(c, s, mount, entries)
 		c.JSON(http.StatusOK, gin.H{"entries": entries, "total": len(entries)})
 	}

@@ -7,6 +7,7 @@ import "testing"
 // must NOT be (the token would leak into access logs / downloaded files).
 func TestIsMediaPath(t *testing.T) {
 	media := []string{
+		"/api/shares/4/media",
 		"/api/stream/abc/0",
 		"/api/stream/hls/abc/0/index.m3u8",
 		"/api/stream/art/abc",
@@ -27,6 +28,7 @@ func TestIsMediaPath(t *testing.T) {
 		}
 	}
 	notMedia := []string{
+		"/api/shares", "/api/shares/4/files", "/api/shares/4/7/media", "/api/shares//media",
 		"/api/search", // axios, sends Bearer
 		"/api/config", // sensitive — token must NOT be allowed in query
 		"/api/download",

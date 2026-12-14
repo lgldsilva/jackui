@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -40,6 +39,31 @@ var errPromoteNotFound = errors.New(errDownloadNotFound)
 // its file IS the copy on the rclone mount, and the move would delete it.
 var errPromoteDriveSeed = errors.New("this download seeds a Drive publication; stop the seed first")
 
+// errPromoteRevoked: the account lost the right to promote while the copy
+// waited. Nothing is moved, and the pending entry is kept.
+var errPromoteRevoked = errors.New("this account may no longer promote")
+
+// promoteCheckTimeout bounds one policy answer about a queued promotion.
+const promoteCheckTimeout = 10 * time.Second
+
+// stillAllowed asks again when a copy is about to start: it may have waited in
+// the transfer queue long after whatever was checked.
+func (o *promoteOpts) stillAllowed() error {
+	if o.allowed == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), promoteCheckTimeout)
+	defer cancel()
+	ok, err := o.allowed(ctx, o.userID)
+	if err != nil {
+		return fmt.Errorf("permission to promote unknown: %w", err)
+	}
+	if !ok {
+		return errPromoteRevoked
+	}
+	return nil
+}
+
 // promoteReq is the body of POST /api/downloads/:id/promote and of the batch handler.
 // targetSubdir is relative to sharedDir; validated against path traversal.
 type promoteReq struct {
@@ -65,6 +89,9 @@ type PromoteDeps struct {
 	Tracker    *transfer.Tracker
 	Pending    *transfer.Store
 	Cfg        *config.Config
+	// Allowed is the access policy's question about the account, asked again
+	// when a queued copy starts; nil allows everything (authentication off).
+	Allowed func(ctx context.Context, userID int) (bool, error)
 }
 
 // BuildPromoteDests returns the full list of promote destinations: sharedDir
@@ -106,7 +133,7 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		}
 
 		userID, _, _ := auth.UserIDFromCtx(c)
-		o := &promoteOpts{reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
+		o := &promoteOpts{allowed: d.Allowed, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
 		plan, err := promotePreparePlan(o)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -148,7 +175,7 @@ func DownloadsPromoteBatch(d PromoteDeps) gin.HandlerFunc {
 			return
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
-		promoted, failed := promoteBatchItems(&promoteOpts{reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
+		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
 		c.JSON(http.StatusOK, gin.H{"promoted": promoted, "failed": failed})
 	}
 }
@@ -312,6 +339,9 @@ type previewDeps struct {
 }
 
 type promoteOpts struct {
+	// allowed asks again whether userID may still promote when a queued copy
+	// starts; nil allows everything (authentication off).
+	allowed func(ctx context.Context, userID int) (bool, error)
 	// reqCtx is the request ctx, used ONLY for the synchronous validation reads
 	// (a dead client may abort those). The follow-ups that run after the file is
 	// moved (SetFilePath, StopSeed) use pendingCtx() and never inherit it. Nil
@@ -366,6 +396,10 @@ type promotePayload struct {
 	DownloadID  int  `json:"downloadID"`
 	UserID      int  `json:"userID"`
 	KeepSeeding bool `json:"keepSeeding"`
+	// Queued: the copy has created nothing at the destination, so the entry
+	// does not own whatever is there. Absent in entries written before this
+	// field, which are read as started.
+	Queued bool `json:"queued,omitempty"`
 }
 
 // promotePlan is a validated promote ready to copy. Validation is synchronous
@@ -377,6 +411,10 @@ type promotePlan struct {
 	srcInfo os.FileInfo
 	files   int
 	bytes   int64
+	// pid is the persisted pending entry; resume marks a copy that may find
+	// its own earlier artifact at dst.
+	pid    int64
+	resume bool
 }
 
 // promotePreparePlan validates and resolves the paths SYNCHRONOUSLY (no copy).
@@ -416,7 +454,9 @@ func promotePreparePlan(o *promoteOpts) (*promotePlan, error) {
 	// src→dst pair (addPendingPromote writes it BEFORE the copy starts) turns an
 	// existing destination into a legitimate RESUME of that interrupted copy.
 	// Mirrors LocalMoveEntry's documented refuse-to-clobber behavior.
-	if _, err := os.Stat(dst); err == nil && !hasPendingPromoteIntent(o.pending, src, dst) {
+	_, dstErr := os.Stat(dst)
+	resume := dstErr == nil && hasPendingPromoteIntent(o.pending, src, dst)
+	if dstErr == nil && !resume {
 		return nil, fmt.Errorf("destination already exists: %s", dst)
 	}
 	srcInfo, statErr := os.Stat(src)
@@ -427,7 +467,7 @@ func promotePreparePlan(o *promoteOpts) (*promotePlan, error) {
 		return nil, err
 	}
 	files, bytes := lh.CountTree(src)
-	return &promotePlan{d: d, src: src, dst: dst, srcInfo: srcInfo, files: files, bytes: bytes}, nil
+	return &promotePlan{d: d, src: src, dst: dst, srcInfo: srcInfo, files: files, bytes: bytes, resume: resume}, nil
 }
 
 // runPromotePlan performs the copy + post-processing of a plan. Runs INSIDE the
@@ -437,7 +477,16 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 	if p.d != nil && p.d.KeepSeeding {
 		return errPromoteDriveSeed // never move a Drive copy, even on a resumed plan
 	}
+	if err := o.stillAllowed(); err != nil {
+		return err
+	}
+	release, err := o.claimDestination(p)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := lh.MovePathJob(p.src, p.dst, p.srcInfo, job, p.files, p.bytes); err != nil {
+		o.releaseDestination(p)
 		return errors.New("move file: " + err.Error())
 	}
 	_ = o.store.SetFilePath(pendingCtx(), o.userID, p.d.ID, p.dst)
@@ -465,14 +514,15 @@ func submitPromotePlans(o *promoteOpts, tr *transfer.Tracker, plans []*promotePl
 	}
 	for _, p := range plans {
 		p := p // capture per iteration
-		pid := addPendingPromote(o, p)
+		p.pid = addPendingPromote(o, p)
 		tr.SubmitFor(o.userID, safeBaseName(p.src, p.d.Name), "promote", p.files, p.bytes, func(job *transfer.Job) {
-			if err := runPromotePlan(o, p, job); err != nil {
+			err := runPromotePlan(o, p, job)
+			o.dropSettled(p.pid, err)
+			if err != nil {
 				job.Fail(err)
 				log.Printf("promote: #%d %q failed: %v", p.d.ID, httpshared.SanitizeForLog(p.d.Name), err)
 				return
 			}
-			_ = o.pending.Remove(pendingCtx(), pid)
 			job.Done()
 		})
 	}
@@ -481,10 +531,9 @@ func submitPromotePlans(o *promoteOpts, tr *transfer.Tracker, plans []*promotePl
 // submitPromoteSerial copies all the plans in a single job, one at a time —
 // used when the destination is an HDD (avoids seek thrashing from parallel copies).
 func submitPromoteSerial(o *promoteOpts, tr *transfer.Tracker, plans []*promotePlan) {
-	pids := make([]int64, len(plans))
 	files, bytes := 0, int64(0)
-	for i, p := range plans {
-		pids[i] = addPendingPromote(o, p)
+	for _, p := range plans {
+		p.pid = addPendingPromote(o, p)
 		files += p.files
 		bytes += p.bytes
 	}
@@ -494,15 +543,15 @@ func submitPromoteSerial(o *promoteOpts, tr *transfer.Tracker, plans []*promoteP
 	}
 	tr.SubmitFor(o.userID, label, "promote", files, bytes, func(job *transfer.Job) {
 		var firstErr error
-		for i, p := range plans {
-			if err := runPromotePlan(o, p, job); err != nil {
+		for _, p := range plans {
+			err := runPromotePlan(o, p, job)
+			o.dropSettled(p.pid, err)
+			if err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}
 				log.Printf("promote: #%d %q failed: %v", p.d.ID, httpshared.SanitizeForLog(p.d.Name), err)
-				continue
 			}
-			_ = o.pending.Remove(pendingCtx(), pids[i])
 		}
 		if firstErr != nil {
 			job.Fail(firstErr)
@@ -515,8 +564,7 @@ func submitPromoteSerial(o *promoteOpts, tr *transfer.Tracker, plans []*promoteP
 // addPendingPromote persists a promotion's intent (resume on boot) and returns
 // the id used to remove it on completion.
 func addPendingPromote(o *promoteOpts, p *promotePlan) int64 {
-	payload, _ := json.Marshal(promotePayload{DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding})
-	pid, _ := o.pending.Add(pendingCtx(), transfer.Pending{Kind: "promote", Src: p.src, Dst: p.dst, Payload: string(payload)})
+	pid, _ := o.pending.Add(pendingCtx(), transfer.Pending{Kind: "promote", Src: p.src, Dst: p.dst, Payload: o.payload(p, !p.resume)})
 	return pid
 }
 
@@ -553,7 +601,7 @@ func promoteDestPath(o *promoteOpts, baseName string, targetDir *string) string 
 }
 
 // hasPendingPromoteIntent reports whether a persisted transfer intent of kind
-// "promote" covers the src→dst pair — i.e. an existing destination is (the
+// "promote" whose copy has started covers the src→dst pair — i.e. an existing destination is (the
 // partial or complete artifact of) THAT interrupted copy, so proceeding is a
 // resume rather than a clobber. A nil or unreadable pending store means no
 // intent: the fresh-move collision rule applies.
@@ -563,7 +611,7 @@ func hasPendingPromoteIntent(pending *transfer.Store, src, dst string) bool {
 		return false
 	}
 	for _, p := range list {
-		if p.Kind == "promote" && p.Src == src && p.Dst == dst {
+		if p.Kind == "promote" && p.Src == src && p.Dst == dst && !decodePromote(p).Queued {
 			return true
 		}
 	}

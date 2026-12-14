@@ -70,6 +70,11 @@ func validateMounts(mounts []config.ExternalMount) string {
 			return "duplicate mount name: " + name
 		}
 		seen[name] = true
+		if m.Restricted && !m.HasRecipients() {
+			// An explicit audience with nobody in it would read as "public" to
+			// older servers and clients: refuse it instead of saving it.
+			return "restricted mount \"" + name + "\" needs at least one user"
+		}
 	}
 	return ""
 }
