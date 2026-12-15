@@ -38,12 +38,14 @@ func insertDestination(t *testing.T, db *sql.DB, logical, seedPath string, enabl
 
 func TestPGIntentsLifecycle(t *testing.T) {
 	db := dbtest.NewIsolatedDB(t)
+	dbtest.SeedUsers(t, db, 5)
 	s, err := NewPGIntents(db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	insertDestination(t, db, "lib", "/mnt/gdrive/jackui", true)
+	grantLib(t, db)
 	insertDestination(t, db, "plain", "", true)
 	insertDestination(t, db, "off", "/mnt/off", false)
 	src := "swarm/" + testHash + "/2"

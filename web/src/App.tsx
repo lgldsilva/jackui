@@ -29,7 +29,7 @@ const OAuthCallbackPage = lazy(() => import('./pages/OAuthCallback'))
 const LinkPage = lazy(() => import('./pages/LinkPage'))
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { PermissionsProvider, usePermissions } from './auth/permissions'
-import { routeAllowed } from './auth/routePermission'
+import PermissionScreen from './components/access/PermissionScreen'
 import RouteNotice from './components/access/RouteNotice'
 import PlayerProvider from './components/PlayerProvider'
 import { ConfirmProvider } from './components/ConfirmDialog'
@@ -56,10 +56,7 @@ function ProtectedRoute({ children }: { readonly children: React.ReactNode }) {
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location }} replace />
   }
-  if (!routeAllowed(location.pathname, permissions.can)) {
-    return <RouteNotice kind="denied" />
-  }
-  return <>{children}</>
+  return <PermissionScreen>{children}</PermissionScreen>
 }
 
 // RouteRestorer remembers the last screen the user was on and returns there

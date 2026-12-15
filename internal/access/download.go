@@ -12,10 +12,10 @@ import (
 )
 
 // DownloadAllowed checks the current account and live mounts at execution
-// time. A torrent may create arbitrary descendants after metadata arrives.
-// Keep automatic writes inside a private root until the worker can enforce
-// common-area rules independently for every output file. What cannot be
-// decided is refused: the worker tries again by itself.
+// time. A torrent may create arbitrary descendants after metadata arrives, so a
+// download stays inside a private root, except in the *arr tree (arr), where the
+// common-folder rules decide (download_common.go). What cannot be decided is
+// refused: the worker tries again by itself.
 func (s *Service) DownloadAllowed(ctx context.Context, uid int, base, subdir string, arr bool) bool {
 	ok, _ := s.destination(ctx, destinationAsk{uid: uid, base: base, subdir: subdir, arr: arr})
 	return ok
@@ -44,11 +44,12 @@ func (s *Service) destination(ctx context.Context, a destinationAsk) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	if a.arr || !Effective(sub.subject, true)[Downloads] || !validFolderPath(a.subdir) {
+	perms := Effective(sub.subject, true)
+	if !perms[Downloads] || !validFolderPath(a.subdir) || a.arr && !usesArr(perms) {
 		return false, nil
 	}
 	if a.base == "" {
-		return a.subdir == "", nil
+		return !a.arr && a.subdir == "", nil
 	}
 	var username string
 	err = s.DB.QueryRowContext(ctx, `SELECT username FROM users WHERE id=$1`, a.uid).Scan(&username)
@@ -58,7 +59,17 @@ func (s *Service) destination(ctx context.Context, a destinationAsk) (bool, erro
 	if err != nil {
 		return false, err
 	}
+	if a.arr {
+		return s.arrDestination(ctx, a, username)
+	}
 	return s.privateDestination(username, a.base, a.subdir), nil
+}
+
+func (s *Service) arrDestination(ctx context.Context, a destinationAsk, username string) (bool, error) {
+	if !filepath.IsAbs(a.base) || filepath.Clean(a.base) != a.base {
+		return false, nil
+	}
+	return s.commonDestination(ctx, commonWrite{uid: a.uid, username: username, target: filepath.Join(a.base, a.subdir)})
 }
 
 func (s *Service) privateDestination(username, base, subdir string) bool {

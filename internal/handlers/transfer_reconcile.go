@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -108,6 +109,10 @@ func settlePromote(pending *transfer.Store, store *downloads.Store, pt transfer.
 	if err == nil && !gone {
 		return false
 	}
+	if err == nil && diskAway(store, pt) {
+		log.Printf("transfer reconcile: pending entry #%d kept: neither source nor destination is there (is the disk mounted?)", pt.ID)
+		return true
+	}
 	if err == nil {
 		err = recordPromote(store, pt)
 	}
@@ -117,6 +122,22 @@ func settlePromote(pending *transfer.Store, store *downloads.Store, pt transfer.
 	}
 	_ = pending.Remove(pendingCtx(), pt.ID)
 	return true
+}
+
+// diskAway: with the source gone, a destination that is not there either means
+// the move did not finish, which is what an unmounted disk looks like. The entry
+// waits for it, unless the download itself was removed.
+func diskAway(store *downloads.Store, pt transfer.Pending) bool {
+	if gone, err := missing(pt.Dst); err != nil || !gone {
+		return false // recordPromote judges what can be read
+	}
+	pl := decodePromote(pt)
+	if pl.DownloadID <= 0 {
+		return false
+	}
+	d, err := store.Get(pendingCtx(), pl.UserID, pl.DownloadID)
+	removed := errors.Is(err, sql.ErrNoRows) || err == nil && d == nil
+	return !removed
 }
 
 // recordPromote points the download row at the destination of a move that had

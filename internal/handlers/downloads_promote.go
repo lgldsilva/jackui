@@ -477,6 +477,9 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 	if p.d != nil && p.d.KeepSeeding {
 		return errPromoteDriveSeed // never move a Drive copy, even on a resumed plan
 	}
+	if job.Canceled() {
+		return canceledWhileQueued(p)
+	}
 	if err := o.stillAllowed(); err != nil {
 		return err
 	}

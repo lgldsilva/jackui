@@ -28,6 +28,9 @@ var (
 	reNeverPlayTg = regexp.MustCompile(`(?i)\b(ebook|audiobook[. ]?pdf|programs?|software|game[. ]?iso)\b`)
 )
 
+// IsVideoFile reports whether the name carries a video extension.
+func IsVideoFile(name string) bool { return reVideoExt.MatchString(name) }
+
 // MediaKind is "video" | "audio" | "other". "video" is the default when the
 // classifier has no clear signal — the PlayerModal <video> plays audio too,
 // so nothing is lost; AudioBar does not render video, though. Mirror

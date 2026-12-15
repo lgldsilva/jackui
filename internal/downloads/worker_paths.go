@@ -136,23 +136,7 @@ func (w *Worker) completionTarget(d Download) (string, bool) {
 	if w.downloadDir == "" {
 		return "", false
 	}
-	base := w.downloadDir
-	if w.resolveUsername != nil {
-		// Per-user mode: ALWAYS land in a user subdir, never the bare downloadDir.
-		// When downloadDir is also a UserSubpath mount root, the bare root is exactly
-		// where the boot-time migration scans — a download there gets relocated into
-		// <user>/ and, racing the live torrent, duplicated as "name (1)", "name (2)".
-		// A transient resolveUsername failure must not drop us there: fall back to a
-		// stable user subdir (fallbackUser, typically the admin username — a known
-		// user the migration leaves alone).
-		u := w.resolveUsername(d.UserID)
-		if u == "" {
-			u = w.fallbackUser
-		}
-		if u != "" {
-			base = filepath.Join(base, u)
-		}
-	}
+	base := w.userRoot(d.UserID)
 	// Group downloads by their category folder (e.g. .../<user>/Movies/<torrent>) so
 	// the browser isn't a flat dump — the torrent's category is the natural grouping.
 	// Only when the user didn't pick an explicit destination (handled above).
@@ -160,6 +144,26 @@ func (w *Worker) completionTarget(d Download) (string, bool) {
 		base = filepath.Join(base, cat)
 	}
 	return base, false
+}
+
+// userRoot is the account's folder under downloadDir. In per-user mode it is
+// ALWAYS a user subdir, never the bare downloadDir: when that is also a
+// UserSubpath mount root, the boot migration relocates whatever sits in it into
+// <user>/ and, racing a live torrent, duplicates it as "name (1)". A transient
+// resolveUsername failure falls back to fallbackUser (typically the admin, a
+// known user the migration leaves alone).
+func (w *Worker) userRoot(userID int) string {
+	if w.resolveUsername == nil {
+		return w.downloadDir
+	}
+	u := w.resolveUsername(userID)
+	if u == "" {
+		u = w.fallbackUser
+	}
+	if u == "" {
+		return w.downloadDir
+	}
+	return filepath.Join(w.downloadDir, u)
 }
 
 // categoryFolder turns a download's category label into a folder segment for

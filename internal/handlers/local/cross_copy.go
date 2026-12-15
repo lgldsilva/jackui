@@ -1,0 +1,194 @@
+package local
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/lgldsilva/jackui/internal/transfer"
+)
+
+// crossCopy moves across filesystems by copying and removing the source.
+// before holds the files that were already at the destination when the move
+// started: what an interrupted run left, and the only ones it may take as
+// copied or replace. Anything that shows up later belongs to someone else.
+type crossCopy struct {
+	job    *transfer.Job
+	before map[string]bool
+}
+
+func newCrossCopy(dst string, job *transfer.Job) (crossCopy, error) {
+	before := map[string]bool{}
+	err := filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			before[path] = true
+		}
+		return err
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return crossCopy{job: job, before: before}, err
+}
+
+func copyFileAndRemove(src, dst string, stat os.FileInfo) error {
+	return copyFileAndRemoveJob(src, dst, stat, nil)
+}
+
+func copyFileAndRemoveJob(src, dst string, stat os.FileInfo, job *transfer.Job) error {
+	c, err := newCrossCopy(dst, job)
+	if err != nil {
+		return err
+	}
+	return c.file(src, dst, stat)
+}
+
+func copyDirAndRemove(src, dst string, stat os.FileInfo) error {
+	return copyDirAndRemoveJob(src, dst, stat, nil)
+}
+
+func copyDirAndRemoveJob(src, dst string, stat os.FileInfo, job *transfer.Job) error {
+	c, err := newCrossCopy(dst, job)
+	if err != nil {
+		return err
+	}
+	return c.dir(src, dst, stat)
+}
+
+func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
+	// Resume: a destination left by an earlier run with the SAME size was
+	// already copied (it was interrupted later, midway through the batch). Skip
+	// the copy, count it in the progress and remove the source.
+	place := placeFile
+	if c.before[dst] {
+		if di, err := os.Stat(dst); err == nil && !di.IsDir() && di.Size() == stat.Size() {
+			c.job.AddSkipped(stat.Size())
+			c.job.FileDone()
+			return os.Remove(src)
+		}
+		place = os.Rename // a truncated leftover is replaced
+	} else if err := absent(dst); err != nil {
+		return err
+	}
+
+	// Atomic copy: write to a scratch file, fsync, close, THEN give it the final
+	// name. A kill -9 / power loss mid-copy can only ever leave the scratch file,
+	// never a truncated dst that a later same-size resume check could pass off as
+	// "already copied" while the source is deleted.
+	partial := dst + ".partial"
+	if err := c.writeScratch(src, partial, stat); err != nil {
+		return err
+	}
+	// The scratch file lives in dst's directory: always the same filesystem.
+	if err := place(partial, dst); err != nil {
+		_ = os.Remove(partial)
+		return err
+	}
+	// Preserve the original mtime: this fallback (rclone/GDrive, another disk)
+	// would otherwise stamp "now", breaking date sort and mtime-based scans.
+	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
+	c.job.FileDone()
+	return os.Remove(src)
+}
+
+// absent is nil when nothing has the name yet.
+func absent(dst string) error {
+	_, err := os.Lstat(dst)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return &os.PathError{Op: "copy", Path: dst, Err: os.ErrExist}
+}
+
+// writeScratch copies src into partial and makes it durable; nothing is left
+// behind on failure.
+func (c crossCopy) writeScratch(src, partial string, stat os.FileInfo) error {
+	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	if info, err := os.Lstat(partial); err == nil && !info.Mode().IsRegular() {
+		return fs.ErrPermission
+	}
+	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config
+	out, err := os.OpenFile(partial, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, stat.Mode())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, transfer.ProgressReader(in, c.job.AddBytesFunc()))
+	if err == nil {
+		// Flush BEFORE the rename: once dst exists under its final name the
+		// source is about to go away, so every byte must already be durable.
+		err = out.Sync()
+	}
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(partial)
+	}
+	return err
+}
+
+// placeFile gives the finished scratch file its name without replacing what
+// reached that name while the copy ran (an upload, another move). A hard link
+// refuses that atomically; filesystems without links (rclone, SMB) get a look
+// and then the rename.
+func placeFile(partial, dst string) error {
+	err := os.Link(partial, dst)
+	if err == nil {
+		_ = os.Remove(partial)
+		return nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := absent(dst); err != nil {
+		return err
+	}
+	return os.Rename(partial, dst)
+}
+
+func (c crossCopy) dir(src, dst string, stat os.FileInfo) error {
+	if err := os.MkdirAll(dst, stat.Mode()); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := c.entry(src, dst, entry); err != nil {
+			return err
+		}
+	}
+	// Preserve the directory's mtime too (see file).
+	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
+	// After recursive copying, remove the source directory completely
+	return os.RemoveAll(src)
+}
+
+// entry moves one directory entry of src into dst. Symlinks are refused: they
+// could point anywhere.
+func (c crossCopy) entry(src, dst string, entry os.DirEntry) error {
+	srcPath := filepath.Join(src, entry.Name())
+	dstPath := filepath.Join(dst, entry.Name())
+	info, err := entry.Info()
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fs.ErrPermission
+	}
+	if entry.IsDir() {
+		return c.dir(srcPath, dstPath, info)
+	}
+	return c.file(srcPath, dstPath, info)
+}

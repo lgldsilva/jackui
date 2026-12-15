@@ -10,6 +10,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/library"
@@ -30,6 +31,7 @@ type streamAddReq struct {
 	// InfoHash (optional, 40-hex) lets a failed .torrent URL fetch fall back
 	// to a bare-hash magnet — see addWithHashFallback.
 	InfoHash string `json:"infoHash,omitempty"`
+	heldOnly bool   // set by ownSourceOnly; never bound from the request
 }
 
 // normalizeKind whitelists the player's kind hint to the values the library
@@ -46,7 +48,9 @@ func normalizeKind(k string) string {
 // persistStreamLibrary upserts the library row for a torrent StreamAdd just
 // registered. Split out so the write can be exercised on its own.
 func persistStreamLibrary(c *gin.Context, lib *library.Store, req streamAddReq, info *streamer.TorrentInfo) {
-	if lib == nil {
+	// Reactivating what is already held writes nothing in incognito: flagged, the
+	// record would be deleted later and the right to reactivate with it.
+	if lib == nil || req.heldOnly && middleware.IsIncognito(c) {
 		return
 	}
 	userID, _, _ := auth.UserIDFromCtx(c)
@@ -95,6 +99,22 @@ func sourcePreview(src string) string {
 	return trimmed
 }
 
+// ownSourceOnly swaps the source of an account that may only reactivate its
+// own torrents for the server's record of it; false when it holds none (the
+// answer is written).
+func ownSourceOnly(c *gin.Context, req *streamAddReq) bool {
+	source, restricted := access.ReAddSource(c, req.InfoHash, req.Magnet)
+	if !restricted {
+		return true
+	}
+	if source == "" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied", "permission": access.Stream})
+		return false
+	}
+	req.Magnet, req.heldOnly = source, true
+	return true
+}
+
 // StreamAdd handles POST /api/stream/add — registers a magnet, waits for metadata.
 // Side-effect: persists the magnet in the user's library so they can re-play after restart
 // or from /favorites without going through a new search.
@@ -103,6 +123,9 @@ func StreamAdd(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 		var req streamAddReq
 		if err := c.ShouldBindJSON(&req); err != nil || req.Magnet == "" {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "magnet is required")
+			return
+		}
+		if !ownSourceOnly(c, &req) {
 			return
 		}
 		info, used, err := addWithHashFallback(c.Request.Context(), s, req)

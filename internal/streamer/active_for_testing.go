@@ -56,6 +56,23 @@ func (s *Streamer) SeedActiveForTesting(name string, lastAccess time.Time) (meta
 	}
 }
 
+// NewOfflineForTesting is NewForTesting with a real torrent client that talks
+// to nobody (no DHT, trackers, TCP or uTP), so tests in other packages can add
+// torrents whose metainfo they provide. Test scaffolding only.
+func NewOfflineForTesting(dir string) (*Streamer, error) {
+	cfg := torrent.NewDefaultClientConfig()
+	cfg.DataDir = dir
+	cfg.NoDHT, cfg.DisableTrackers, cfg.DisableTCP, cfg.DisableUTP = true, true, true, true
+	cfg.ListenPort = 0
+	cl, err := torrent.NewClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	s := NewForTesting()
+	s.client, s.cfg.DataDir, s.cfg.MetadataWait = cl, dir, 5*time.Second
+	return s, nil
+}
+
 // mustFixture aborts the test binary when a SeedActiveForTesting step fails.
 // The fixture has no *testing.T to report to (it is called from other
 // packages), and a half-built fixture would only produce confusing downstream

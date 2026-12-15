@@ -5,6 +5,10 @@ import { api } from '../api/http'
 
 interface PermissionsState {
   readonly loading: boolean
+  // The account's permissions could not be loaded: everything is closed until
+  // a retry succeeds.
+  readonly failed: boolean
+  readonly retry: () => void
   readonly view: PermissionView | null
   readonly can: (key: string) => boolean
   readonly refresh: () => void
@@ -12,7 +16,9 @@ interface PermissionsState {
 
 // Outside a provider (isolated component tests) nothing is hidden: the UI only
 // mirrors the server, which enforces the policy on every request anyway.
-const Ctx = createContext<PermissionsState>({ loading: false, view: null, can: () => true, refresh: () => {} })
+const Ctx = createContext<PermissionsState>({
+  loading: false, failed: false, view: null, can: () => true, refresh: () => {}, retry: () => {},
+})
 
 // PermissionsProvider loads ONE snapshot of the caller's effective permissions
 // for the whole tree. A failed load fails closed (nothing allowed) until a
@@ -21,6 +27,7 @@ export function PermissionsProvider({ children }: { readonly children: ReactNode
   const { user, enabled } = useAuth()
   const [view, setView] = useState<PermissionView | null>(null)
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
   const [epoch, setEpoch] = useState(0)
   const loadedFor = useRef<number | undefined>(undefined)
   const lastRefresh = useRef(0)
@@ -30,6 +37,7 @@ export function PermissionsProvider({ children }: { readonly children: ReactNode
     if (!enabled || uid === undefined) {
       loadedFor.current = undefined
       setView(null)
+      setFailed(false)
       setLoading(false)
       return
     }
@@ -37,10 +45,15 @@ export function PermissionsProvider({ children }: { readonly children: ReactNode
     // Only the first load for an account blocks the screens; later loads
     // revalidate in the background so the open page is never unmounted.
     const first = loadedFor.current !== uid
-    if (first) { setLoading(true); setView(null) }
+    if (first) { setLoading(true); setView(null); setFailed(false) }
+    const show = (v: PermissionView | null) => {
+      if (!current) return
+      setView(v)
+      setFailed(v === null)
+    }
     myPermissions()
-      .then(v => { if (current) setView(v && typeof v.permissions === 'object' ? v : null) })
-      .catch(() => { if (current && first) setView(null) })
+      .then(v => show(v && typeof v.permissions === 'object' ? v : null))
+      .catch(() => { if (first) show(null) })
       .finally(() => {
         if (!current) return
         loadedFor.current = uid
@@ -50,6 +63,11 @@ export function PermissionsProvider({ children }: { readonly children: ReactNode
   }, [enabled, uid, epoch])
 
   const refresh = useCallback(() => setEpoch(n => n + 1), [])
+  // Asked for by the user: load like the first time, with the spinner.
+  const retry = useCallback(() => {
+    loadedFor.current = undefined
+    refresh()
+  }, [refresh])
   // A 403 naming a real operation means the snapshot may be stale (an admin
   // changed it, or the policy was activated elsewhere). Self/deny answers and
   // the snapshot endpoint itself never trigger it, and at most one refresh per
@@ -68,7 +86,7 @@ export function PermissionsProvider({ children }: { readonly children: ReactNode
     if (!enabled) return true
     return view?.permissions?.[key as keyof PermissionView['permissions']] === true
   }, [enabled, view])
-  const value = useMemo(() => ({ loading, view, can, refresh }), [loading, view, can, refresh])
+  const value = useMemo(() => ({ loading, failed, view, can, refresh, retry }), [loading, failed, view, can, refresh, retry])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 

@@ -1,6 +1,6 @@
 # JackUI | Plano de permissões, privacidade e experiência de uso
 
-Base conferida em 13/12/2026, `origin/main` em `a4e43dd3` (PR #404). **Plano aprovado, fases 1–5 implementadas no worktree (não commitadas), ativação pendente.** Os itens abaixo descrevem o estado desejado. A lista de retomada ao fim distingue os rascunhos já presentes.
+Base conferida em 13/12/2026, `origin/main` em `a4e43dd3` (PR #404). **Plano aprovado, fases 1–5 integradas à `main` (PR #412, `5cc4c7aa`), pendências pós-entrega na branch `feature/access-followups`, ativação pendente.** Os itens abaixo descrevem o estado desejado. A lista de retomada ao fim distingue os rascunhos já presentes.
 
 ## Decisões do proprietário
 
@@ -95,9 +95,28 @@ Referência de laboratório na base indicada, com Chromium e dados simulados. Ao
 
 Por entrega, registrar PR, revisão independente, evidências de regressão e limitações. Usar testes dirigidos e depois `scripts/ci-arm.sh all` com índice Git revisado, ambiente descartável e contexto ARM configurado. Conferir testes Go, race, TypeScript, Vitest, lint, i18n, build, Electron, smoke HTTP, Playwright, Android, qualidade e dependências conforme AGENTS.md. O script usa o índice, portanto arquivos novos fora dele não entram. Nunca usar o banco da aplicação nos testes.
 
-## Ponto de retomada | 14/12/2026 (quarta sessão)
+## Ponto de retomada | 14/12/2026 (quinta sessão)
 
-Worktree `jackui-access-control`, branch `feature/access-control`, base `3253be25`: os commits novos do `origin/main` (Go, Electron, HLS.js, dependências web e, depois, `anacrolix/log` e `missinggo`) foram incorporados por fast-forward com o índice preservado; nenhum toca arquivo desta branch. Tudo continua **não commitado** (sem commit, push, PR, issue, merge, deploy ou ativação). O índice Git contém o delta das fases 1 a 5 com as correções. A revisão independente fechou sem 🔴 nem 🟡 e a CI ARM nº 9 passou sobre o código final. Status: `⚡ implementado` (Playwright, Sonar, dependency-check, Android e verificação no navegador não foram executados). Esta sessão (Claude) fechou as sete pendências apontadas na revisão de entrega (quatro de prioridade alta, três médias), os achados da revisão independente e, depois, as quatro falhas de uma segunda revisão externa.
+As fases 1 a 5 entraram na `main` pelo PR #412 (squash `5cc4c7aa`), com CI e CodeQL verdes; nada foi implantado e a política segue desativada. Esta sessão fechou as pendências que sobraram, na branch `feature/access-followups`.
+
+Decisões do proprietário (14/12/2026):
+
+- **Seed do Drive**: para quando a conta perde a permissão `drive` ou a concessão do destino; nada é apagado e ele volta quando o acesso volta. Uma política que não responde não para nada. Vale também com a política inativa para a concessão: no primeiro ciclo depois do deploy, um seed sem concessão para.
+- **Dono que compartilha**: continua sem promover downloads e sem usar o RPC Transmission.
+- **Conta sem `stream`**: pode reativar o que já está na própria biblioteca ou nos próprios downloads (favoritos não contam). O servidor usa o registro dele, nunca o magnet enviado.
+- **Sonarr/Radarr**: a promoção automática para a pasta comum é aceita quando a conta poderia usar o RPC (`downloads`, `stream`, `files`), não compartilha pastas e as regras das montagens permitem criar e editar qualquer arquivo no destino (que também não pode ser o `download_dir` nem uma pasta acima dele). Uma conta com regras de pasta continua sem o RPC, como antes.
+
+Também corrigido: tela de "permissões indisponíveis" com "tentar novamente"; renomeio por IA que nunca rodava (ordem de inicialização desde `68a30d4b`), que **passa a rodar** em downloads de um único arquivo de vídeo quando há IA configurada (outros tipos ficam onde estão), menos nos do Sonarr/Radarr e nos com destino escolhido; torrent inteiro dado por concluído com a pasta incompleta; promoção cancelada na fila que rodava mesmo assim; arquivo surgido durante uma cópia que era substituído; entrada de retomada descartada com a unidade desmontada; funções acima do limite de complexidade.
+
+### Evidências da quinta sessão (14/12/2026, PostgreSQL 16 descartável, sem dados reais)
+
+- `gofmt`, `go vet` e `golangci-lint --new-from-rev=origin/main` limpos; `go test ./cmd/... ./internal/...` com 73 pacotes verdes. A última correção (nomes conflitantes em `internal/renamer`) veio depois: `renamer` e `downloads` foram rodados de novo por inteiro.
+- `-race` em `access`, `publicationseed`, `handlers/local`, `renamer` e nos testes de promoção, stream e política de `handlers` e `cmd/server`: limpo.
+- Web: `tsc`, `check:i18n`, `npm run build` e `vitest` (230 arquivos, 1773 testes) verdes; `eslint` sem erros, 71 avisos (no limite).
+- Smoke do binário final em rede isolada: sobe com banco vazio, autentica e responde às rotas tocadas, sem erro no log. A tela de permissões indisponíveis foi conferida em Chromium, em desktop e 360 px.
+- OWASP dependency-check: só `minimatch` (baixa). `govulncheck`: 6 falhas na biblioteca padrão do Go 1.27.4, todas corrigidas no 1.27.5 e anteriores a esta entrega.
+- Revisão bloqueante independente, 2 rodadas: a primeira com 1 🔴 (cópia de pasta sobrescrevia arquivo alheio) e 6 🟡, todos corrigidos com teste antes; a segunda sem 🔴 nem 🟡.
+- Não executados: CI ARM, Playwright (`scripts/e2e-smoke.sh`) e Sonar (rodam ou são cobrados no PR).
 
 ### Entregue na fase 5
 
@@ -195,12 +214,7 @@ Ajustes que saíram das rodadas de revisão: a pasta de um torrent nunca termina
 
 Decisões para o Luiz:
 
-- **Convidado e torrents**: "acervo autorizado" ficou definido como a própria `library` mais os próprios `downloads`; favoritos ficaram de fora. A conta sem `stream` continua sem chamar `POST /api/stream/add`, e o player usa essa rota até para itens da própria biblioteca: decidir se reativar um torrent que já está no acervo deve ser permitido, e se favoritos devem contar.
 - **Dispositivo pareado**: além do plano (admin, Drive), também bloqueia `share` e `watch` por prudência.
-- ***arr com a política ativa**: a promoção automática para a pasta comum é recusada por inteiro, porque o worker ainda não aplica regras de área comum por arquivo. Para manter Sonarr/Radarr com a política ativa é preciso decidir a regra desse destino.
-- **Seed já ligado**: a revogação de `drive` impede iniciar um seed, mas não para o que já foi ligado (inclusive o que ainda tenta ativar). Decidir se deve parar.
-- **Concessão do destino no seed**: o início do seed confere só a permissão `drive` da conta; a concessão do destino continua conferida apenas no pedido, como antes. Decidir se o reconciliador deve conferir também.
-- **Dono que compartilha**: continua sem promover downloads (mover arquivos pode mudar o que o destinatário vê) e sem usar o RPC Transmission (o que inclui a integração *arr dessa conta). Decidir se o dono deve poder fazer as duas coisas.
 - **Raiz pessoal sob outra montagem**: a regra "uma montagem traz audiência" protege só a raiz padrão `download_dir/<usuário>`. Uma montagem `UserSubpath` real colocada dentro de outra montagem configurada continua aceita como privada.
 
 Limitações conhecidas:
@@ -215,24 +229,19 @@ Limitações conhecidas:
 - Regra de pasta `drive`: vale para a publicação de download concluído, no pedido e em cada passo da fila. Apagar o download enquanto a publicação espera a deixa recusada (e tentada de novo) até ser cancelada.
 - SSE ocioso fecha na primeira escrita depois da revogação: até 25 s em `/api/events` e 15 s em `/api/search/stream`. A visão legada do convidado na prévia é aproximada.
 - Ao ativar a política, miniaturas e legendas extraídas antigas ficam órfãs no cache (os nomes mudam). Os caches de sondagem (ffprobe) e de tags de áudio continuam com chave de caminho e data: guardam só metadados.
-- Anteriores a esta entrega e não alteradas: cancelar uma promoção ainda na fila não impede que ela rode, e a reserva de destino vale entre promoções; upload ou movimentação local que caiam no mesmo nome durante uma cópia ainda podem ser substituídos pela renomeação final.
 - Promoção recusada (na retomada ou na fila) fica pendente sem prazo e é perguntada (e registrada no log) a cada início; uma entrada antiga sem dono (`UserID` 0, da época sem autenticação) é recusada sempre com a política ativa. A permissão é conferida quando a cópia começa: a que já está em andamento não é interrompida.
-- Retomada no início: se origem e destino respondem "não existe" (por exemplo, um ponto de montagem vazio porque a unidade não montou), a entrada ainda é descartada, como antes.
 - A lista de destinos lê as montagens em vigor também com a política inativa (era o defeito apontado); os destinos de promoção (`promote_dirs`) ainda são os da inicialização. A pergunta de destino usa contexto próprio com limite de 5 s, não o do pedido.
 - Com a política ativa, uma montagem travada adia (sem falhar) toda publicação de download concluído: decidir se o arquivo está numa montagem exige resolver a raiz de cada uma. A checagem cobre o `stat` das raízes e do arquivo (5 s, uma espera por montagem); a resolução de links que vem depois não tem limite de tempo.
 - Acervo e semeadura do Drive: a conta sem `stream` que pede à mão o download do mesmo arquivo que já é semeado a partir do Drive recebe de volta a linha de semeadura, que continua fora do acervo (outro arquivo do torrent, ou o torrent inteiro, cria linha própria e entra).
 - Auto-download da watchlist: se a política não responder naquele instante, o auto-download daquele resultado se perde (o aviso com o magnet continua), como já acontecia com qualquer erro de enfileiramento. Watchlist antiga sem dono (`UserID` 0) não enfileira com a política ativa.
 - **Rollback**: servidor anterior à 0037 ignora `auth_tokens.role` e a política; anterior à 0038 ignora regras de pasta e compartilhamentos. Nunca reverter com a política ativa, convites de convidado pendentes ou regras de pasta em uso.
-- Seis funções de `internal/handlers/local` passaram de 15 de complexidade cognitiva com as guardas de recurso da fase 5 (`LocalWriteText` 19, `LocalPlayBatch` 19, `LocalListHidden` 18, `LocalRename` 16, `copyDirAndRemoveJob` 16, `LocalUpload` 16). O lint da CI não acusa (só olha linhas alteradas), o Sonar pode acusar. Extrair antes do PR. `NavHeader.tsx` (415) e `AuthContext.tsx` (~500) seguem acima de 300 linhas.
-
-Defeitos que já existiam na base, encontrados pela revisão e **não corrigidos aqui** (merecem issue própria):
-
-- `startDownloadsWorker` lê `deps.aiClient` e `deps.tmdbClient` (`cmd/server/init_stores.go`) antes de `initTMDBClient`/`initAIClient` rodarem (`cmd/server/main.go`): o renomeio por IA ao concluir um download nunca é acionado.
-- A primeira sondagem de uma nova execução confia em "a pasta de destino tem arquivos": uma movimentação de torrent inteiro interrompida por reinício, ou sobras `.part`, pode ser dada como concluída. Esta sessão fechou só o caso dentro da mesma execução.
+- Promoção que nunca começou e cuja origem o usuário apagou fica na fila de retomada enquanto a linha do download existir: não há como distingui-la de uma unidade desmontada.
+- O mesmo arquivo publicado em dois destinos, com a concessão de um deles revogada: o outro pedido continua semeando o torrent.
+- Logo após um reinício ou um desarquivamento, um seed revogado pode ser ativado sem o pin (o reconciliador o para entre o pin e a ativação do worker) e segue enviando até o descarte por ociosidade (30 min por padrão).
+- Se um arquivo alheio surge no meio da cópia de uma pasta entre discos, a cópia para com erro e a pasta fica dividida; a retomada descarta a entrada porque o destino difere. Nada é perdido nem sobrescrito, mas o movimento é concluído à mão.
 
 ### Próximo passo sugerido
 
-1. Luiz revisa o diff (`git diff --cached` no worktree) e decide os itens acima.
-2. Antes do PR: Playwright completo (`scripts/e2e-smoke.sh`, que precisa de `E2E_ALLOW_HOST_NETWORK=1` fora da CI), extrair as seis funções acima do limite, rodar Sonar e dependency-check, abrir issues para os dois defeitos da base.
-3. Commit e PR só depois dessa revisão; nenhuma ativação automática da política.
-4. Fases 6 a 10: central administrativa completa (abas, filtros, simulação), suporte auditado, Android/TV com `/auth/me/permissions`, ensaio de prévia e reversão em banco isolado, metas de desempenho e acessibilidade.
+1. Revisar o PR das pendências e fazer o merge.
+2. Atualizar o Go para 1.27.5 em PR próprio (o `govulncheck` aponta falhas na biblioteca padrão do 1.27.4).
+3. Fases 6 a 10: central administrativa completa (abas, filtros, simulação), suporte auditado, Android/TV com `/auth/me/permissions`, ensaio de prévia e reversão em banco isolado, metas de desempenho e acessibilidade.

@@ -2,7 +2,6 @@ package local
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -224,15 +223,7 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		if !ok {
 			return
 		}
-		if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
-			return
-		}
-		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
-			return
-		}
-		dest := filepath.Join(filepath.Dir(req.Path), req.NewName)
-		if !requireResources(c, resource{req.Mount, req.Path, "rename", true},
-			resource{req.Mount, dest, "rename", true}) || AbortIfLocalPathHidden(c, s, req.Mount, dest) {
+		if !authorizeRename(c, b, s, req) {
 			return
 		}
 		srcAbs, stat, ok := resolveRenameSource(b, c, req)
@@ -252,6 +243,20 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		relinked := relinkMovedTorrents(dls, s, srcAbs, dstAbs)
 		c.JSON(http.StatusOK, gin.H{"renamed": filepath.Base(dstAbs), "relinked": relinked})
 	}
+}
+
+// authorizeRename checks both ends of the rename; false when the answer is
+// already written.
+func authorizeRename(c *gin.Context, b *lb.Browser, s *streamer.Streamer, req renameEntryReq) bool {
+	if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
+		return false
+	}
+	if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+		return false
+	}
+	dest := filepath.Join(filepath.Dir(req.Path), req.NewName)
+	return requireResources(c, resource{req.Mount, req.Path, "rename", true},
+		resource{req.Mount, dest, "rename", true}) && !AbortIfLocalPathHidden(c, s, req.Mount, dest)
 }
 
 // bindRenameReq parses + validates the rename request (required fields and a
@@ -356,116 +361,4 @@ func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int
 		return copyDirAndRemoveJob(src, dst, stat, job)
 	}
 	return copyFileAndRemoveJob(src, dst, stat, job)
-}
-
-func copyFileAndRemove(src, dst string, stat os.FileInfo) error {
-	return copyFileAndRemoveJob(src, dst, stat, nil)
-}
-
-func copyFileAndRemoveJob(src, dst string, stat os.FileInfo, job *transfer.Job) error {
-	// Resume: if the destination already has this file with the SAME size, a
-	// previous transfer already copied it (it was interrupted later, midway
-	// through the batch). Skip the copy — count it in the progress (without
-	// inflating the rate) and remove the source. This is what makes move/promote
-	// resumable without re-copying what is already done. Safe against unrelated
-	// same-size decoys: a FRESH move never gets here — the local-move handler
-	// refuses an existing destination (409) and the promote planner rejects
-	// existing destinations unless a pending intent owns the pair.
-	if di, err := os.Stat(dst); err == nil && !di.IsDir() && di.Size() == stat.Size() {
-		job.AddSkipped(stat.Size())
-		job.FileDone()
-		return os.Remove(src)
-	}
-	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-
-	// Atomic copy: write to a scratch file, fsync, close, THEN rename onto the
-	// final name. A kill -9 / power loss mid-copy can only ever leave the
-	// scratch file — never a truncated dst that a later same-size resume check
-	// could pass off as "already copied" while the source is deleted.
-	partial := dst + ".partial"
-	if info, err := os.Lstat(partial); err == nil && !info.Mode().IsRegular() {
-		return fs.ErrPermission
-	}
-	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config
-	out, err := os.OpenFile(partial, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, stat.Mode())
-	if err != nil {
-		return err
-	}
-
-	if _, err = io.Copy(out, transfer.ProgressReader(in, job.AddBytesFunc())); err != nil {
-		_ = out.Close()
-		_ = os.Remove(partial)
-		return err
-	}
-	// Flush to disk BEFORE the rename: once dst exists under its final name the
-	// source is about to go away, so every byte must already be durable.
-	if err := out.Sync(); err != nil {
-		_ = out.Close()
-		_ = os.Remove(partial)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(partial)
-		return err
-	}
-	// The scratch file lives in dst's directory, so this rename is always
-	// same-filesystem and cannot fail with EXDEV.
-	if err := os.Rename(partial, dst); err != nil {
-		_ = os.Remove(partial)
-		return err
-	}
-	// Preserve the original mtime — os.Rename keeps it, but this cross-device
-	// fallback (→ rclone/GDrive, other disk) would otherwise stamp "now",
-	// breaking date sort and mtime-based scans.
-	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
-	job.FileDone()
-	return os.Remove(src)
-}
-
-func copyDirAndRemove(src, dst string, stat os.FileInfo) error {
-	return copyDirAndRemoveJob(src, dst, stat, nil)
-}
-
-func copyDirAndRemoveJob(src, dst string, stat os.FileInfo, job *transfer.Job) error {
-	if err := os.MkdirAll(dst, stat.Mode()); err != nil {
-		return err
-	}
-
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		return err
-	}
-
-	for _, entry := range entries {
-		srcPath := filepath.Join(src, entry.Name())
-		dstPath := filepath.Join(dst, entry.Name())
-
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fs.ErrPermission
-		}
-		if entry.IsDir() {
-			if err := copyDirAndRemoveJob(srcPath, dstPath, info, job); err != nil {
-				return err
-			}
-		} else {
-			if err := copyFileAndRemoveJob(srcPath, dstPath, info, job); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Preserve the directory's mtime too (see copyFileAndRemove).
-	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
-	// After recursive copying, remove the source directory completely
-	return os.RemoveAll(src)
 }

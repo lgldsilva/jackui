@@ -132,26 +132,8 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
-			return
-		}
-		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
-			return
-		}
-		if a := callerAccess(c); a.service != nil && !a.safe(req.Mount, req.Path) {
-			refuseResource(c)
-			return
-		}
-		targetAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.Path))
-		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
-			return
-		}
-		action := "edit"
-		if _, statErr := os.Lstat(targetAbs); os.IsNotExist(statErr) {
-			action = "create"
-		}
-		if !requireResources(c, resource{req.Mount, req.Path, action, false}) || !checkWritePreconditions(c, targetAbs, req) {
+		targetAbs, ok := writeTextTarget(c, b, s, req)
+		if !ok {
 			return
 		}
 		st, err := writeTextAtomic(targetAbs, []byte(req.Content))
@@ -166,6 +148,32 @@ func LocalWriteText(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			"modTime": st.ModTime().UTC().Format(time.RFC3339Nano),
 		})
 	}
+}
+
+// writeTextTarget authorizes the write and resolves where it goes; ok=false
+// when the answer is already written.
+func writeTextTarget(c *gin.Context, b *lb.Browser, s *streamer.Streamer, req writeTextReq) (string, bool) {
+	if AbortIfLocalPathHidden(c, s, req.Mount, req.Path) {
+		return "", false
+	}
+	if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+		return "", false
+	}
+	if a := callerAccess(c); a.service != nil && !a.safe(req.Mount, req.Path) {
+		refuseResource(c)
+		return "", false
+	}
+	targetAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, req.Path))
+	if err != nil {
+		httpshared.RespondError(c, http.StatusBadRequest, err)
+		return "", false
+	}
+	action := "edit"
+	if _, statErr := os.Lstat(targetAbs); os.IsNotExist(statErr) {
+		action = "create"
+	}
+	ok := requireResources(c, resource{req.Mount, req.Path, action, false}) && checkWritePreconditions(c, targetAbs, req)
+	return targetAbs, ok
 }
 
 func bindWriteTextReq(c *gin.Context) (writeTextReq, bool) {

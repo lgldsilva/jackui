@@ -48,7 +48,7 @@ type activeEnv struct {
 	private string
 }
 
-func newActiveEnv(t *testing.T) *activeEnv {
+func newActiveEnv(t *testing.T, mutate ...func(*appDeps)) *activeEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	deps := authedDeps(t)
@@ -86,6 +86,9 @@ func newActiveEnv(t *testing.T) *activeEnv {
 	}
 	if err := os.MkdirAll(filepath.Join(e.private, "ana", "Films"), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	for _, m := range mutate {
+		m(deps)
 	}
 	srv := httptest.NewServer(setupRouter(deps))
 	t.Cleanup(srv.Close)

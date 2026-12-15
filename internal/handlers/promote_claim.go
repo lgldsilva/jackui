@@ -16,6 +16,19 @@ import (
 // already been copied.
 var errPromoteDestTaken = errors.New("destination already exists")
 
+// errPromoteCanceled: the user canceled a move that had moved nothing.
+var errPromoteCanceled = errors.New("promotion canceled")
+
+// canceledWhileQueued: this job touched nothing, but a resumed move may already
+// be split between both sides. Its entry only goes when the destination is
+// still vacant; otherwise the next start finishes it.
+func canceledWhileQueued(p *promotePlan) error {
+	if free, err := vacant(p.dst); p.resume && (err != nil || !free) {
+		return errors.New("canceled; the files already moved are finished on the next start")
+	}
+	return errPromoteCanceled
+}
+
 // vacant reports that nothing is at a destination. An error means that cannot
 // be told.
 func vacant(path string) (bool, error) {
@@ -97,7 +110,7 @@ func (o *promoteOpts) releaseDestination(p *promotePlan) {
 // dropSettled removes the pending entry of a move that finished, or that can
 // no longer happen.
 func (o *promoteOpts) dropSettled(pid int64, err error) {
-	if err == nil || errors.Is(err, errPromoteDestTaken) {
+	if err == nil || errors.Is(err, errPromoteDestTaken) || errors.Is(err, errPromoteCanceled) {
 		_ = o.pending.Remove(pendingCtx(), pid)
 	}
 }
