@@ -121,3 +121,41 @@ export function seedErrorMessage(status: number | undefined, data: unknown): See
   if (status === 422) return { key: 'publication.seed.errors.notSeedable' }
   return { key: 'publication.seed.errors.generic' }
 }
+
+// hashOfAsset is the info hash in a publication asset id
+// ("torrent:<hash>:<index>"), or '' for another shape.
+function hashOfAsset(assetId: string): string {
+  const m = /^torrent:([0-9a-f]{40}):\d+$/i.exec(assetId)
+  return m ? m[1].toLowerCase() : ''
+}
+
+// driveTorrentHashes lists the torrents the caller is sending to Drive right
+// now (publications still uploading, packs with files to upload; archived
+// ones left out): their Google Drive card already stands for them. A
+// finished, failed or cancelled upload hides nothing.
+export function driveTorrentHashes(
+  items: readonly (Pick<Publication, 'assetId' | 'state'> & { readonly archivedAt?: string | null })[],
+  packs: readonly { readonly infoHash: string; readonly running: number; readonly waiting: number }[],
+): Set<string> {
+  const out = new Set<string>()
+  for (const p of items) {
+    const h = !isArchived(p) && publicationTone(p.state) === 'pending' && hashOfAsset(p.assetId)
+    if (h) out.add(h)
+  }
+  for (const p of packs) {
+    if (p.running + p.waiting > 0) out.add(p.infoHash.toLowerCase())
+  }
+  return out
+}
+
+// withoutDriveGhosts drops the live torrents that only exist because the
+// torrent was opened to list its files before a Drive publication (the
+// upload itself may run on another node): no byte of it is on this node, and
+// its Google Drive card already stands for it. A torrent with data (someone
+// streams it here) keeps its card.
+export function withoutDriveGhosts<T extends { readonly infoHash: string; readonly progress: number }>(
+  torrents: readonly T[], driveHashes: ReadonlySet<string>,
+): T[] {
+  if (driveHashes.size === 0) return [...torrents]
+  return torrents.filter(t => !(driveHashes.has(t.infoHash.toLowerCase()) && !(t.progress > 0)))
+}

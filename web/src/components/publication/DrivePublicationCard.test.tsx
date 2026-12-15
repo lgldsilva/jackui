@@ -2,7 +2,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import i18n from '../../lib/i18n'
 import type { Publication } from '../../api/publication'
-import { DrivePublicationCard } from './DrivePublicationCard'
+import { DrivePublicationCard, uploadEta } from './DrivePublicationCard'
 
 const base: Publication = {
   id: 'pub-1', state: 'publishing', accountId: 'me@example.com', logicalId: 'library', assetId: 'torrent:x:0',
@@ -27,5 +27,34 @@ describe('DrivePublicationCard node tag', () => {
   it('shows nothing when the server does not say', () => {
     renderCard(base)
     expect(screen.queryByText(/homelab|arm/)).toBeNull()
+  })
+})
+
+describe('DrivePublicationCard laid out like a download', () => {
+  it('shows the upload speed, bytes and time left of a running upload', () => {
+    renderCard({ ...base, contentSize: 1000, progressBytes: 250, rateBps: 75, nodeId: 'arm' })
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
+    expect(screen.getByTitle(i18n.t('publication.card.uploadRate'))).toBeInTheDocument()
+    expect(screen.getByText(/\(25\.0%\)/)).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('downloads.page.etaRemaining', { time: '10s' }))).toBeInTheDocument()
+  })
+  it('shows a finished upload as complete with no speed', () => {
+    renderCard({ ...base, state: 'remote_verified', contentSize: 1000 })
+    expect(screen.getByText(/\(100\.0%\)/)).toBeInTheDocument()
+    expect(screen.queryByTitle(i18n.t('publication.card.uploadRate'))).toBeNull()
+  })
+  it('shows only the size while no progress is known', () => {
+    renderCard({ ...base, contentSize: 2048 })
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+})
+
+describe('uploadEta', () => {
+  it('is empty without a speed or when done', () => {
+    const t = i18n.t.bind(i18n)
+    expect(uploadEta(t, 10, 100, 0)).toBe('')
+    expect(uploadEta(t, undefined, 100, 5)).toBe('')
+    expect(uploadEta(t, 100, 100, 5)).toBe('')
+    expect(uploadEta(t, 50, 100, 5)).not.toBe('')
   })
 })

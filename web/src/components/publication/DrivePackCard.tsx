@@ -16,13 +16,22 @@ function serverText(e: unknown): string {
   return typeof msg === 'string' ? msg : errMessage(e)
 }
 import { ActionButton } from '../downloads/ActionButton'
-import { DriveBadge, ProgressBar } from './DrivePublicationCard'
+import { DriveBadge, uploadEta } from './DrivePublicationCard'
+import { CardProgress, CardShell, RateChips, type CardTone } from '../downloads/CardParts'
 import { DrivePackFiles } from './DrivePackFiles'
 
-const borderByTab: Partial<Record<Tab, string>> = {
-  completed: 'border-green-500/30 hover:border-green-500/50',
-  failed: 'border-red-500/30 hover:border-red-500/50',
-  downloading: 'border-cyan-500/30 hover:border-cyan-500/50',
+// packTone is the card tone a download in the same state would have.
+function packTone(p: PublicationPack): CardTone {
+  const tab = packTab(p)
+  if (tab === 'completed') return 'completed'
+  if (tab === 'failed') return 'failed'
+  if (tab === 'archived') return 'paused'
+  return 'active'
+}
+
+// packDoneBytes is what already reached Drive plus what uploads now.
+function packDoneBytes(p: PublicationPack): number {
+  return Math.min(p.totalBytes, p.verifiedBytes + (p.progressBytes ?? 0))
 }
 
 type PackAction = 'cancel' | 'resume'
@@ -91,7 +100,7 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
   // The open file list reloads whenever the summary shows a change.
   const version = [pack.updatedAt, pack.running, pack.waiting, pack.verified, pack.failed, pack.cancelled, pack.archived].join(':')
   return (
-    <div className={`relative overflow-hidden rounded-xl border ${borderByTab[packTab(pack)] ?? 'border-strong/40'} bg-card dark:bg-gradient-to-br dark:from-gray-800/80 dark:to-gray-900/60 backdrop-blur-sm p-4 flex flex-col gap-3`}>
+    <CardShell tone={packTone(pack)}>
       <div className="min-w-0">
         <h3 className="font-semibold text-text-primary text-sm leading-snug [overflow-wrap:anywhere] flex items-center gap-1.5" title={name}>
           <FolderOpen className="w-4 h-4 flex-shrink-0 text-amber-500" />{name}
@@ -108,7 +117,10 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
         </div>
       </div>
       <Counts pack={pack} />
-      {active > 0 && <ProgressBar pct={packPercent(pack)} name={name} />}
+      {active > 0 && <RateChips up={pack.rateBps ?? 0} upTitle={t('publication.card.uploadRate')} />}
+      <CardProgress tone={packTone(pack)} done={packDoneBytes(pack)} total={pack.totalBytes} pct={packPercent(pack)}
+        eta={active > 0 ? uploadEta(t, packDoneBytes(pack), pack.totalBytes, pack.rateBps) : undefined}
+        ariaLabel={active > 0 ? t('publication.progressAria', { name }) : undefined} />
       {throttle && active > 0 && <ThrottleNotice throttle={throttle} />}
       {action.error && <p role="alert" className="text-xs text-red-500">{action.error}</p>}
       <div className="flex items-center gap-2 flex-wrap">
@@ -127,6 +139,6 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
         )}
       </div>
       {open && <DrivePackFiles pack={pack} initialFilter={packFilterFor(tab)} seedable={seedable} version={version} onChanged={onChanged} />}
-    </div>
+    </CardShell>
   )
 }

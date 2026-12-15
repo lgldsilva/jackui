@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, CheckCircle2, Cloud, Loader2, Radio, Server, Square, X } from 'lucide-react'
 import type { Publication } from '../../api/publication'
@@ -5,19 +6,14 @@ import { publicationTone, type PublicationTone } from '../../lib/publication'
 import { isCancellable, progressPercent } from '../../lib/driveDirect'
 import { seedAction, seedStatus, type SeedStatus } from '../../lib/drivePublications'
 import { nodeBadge } from '../../lib/publicationNodes'
-import { formatBytes } from '../../lib/format'
+import { formatBytes, formatDurationShort } from '../../lib/format'
+import { CardProgress, CardShell, RateChips, type CardTone } from '../downloads/CardParts'
 import { ActionButton } from '../downloads/ActionButton'
 import { ArchiveButton } from '../downloads/ArchiveActions'
 import { isArchived } from '../../lib/archive'
 import type { SeedToggle } from './usePublicationActions'
 
 const pill = 'inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md border font-medium'
-
-const borderByTone: Record<PublicationTone, string> = {
-  ok: 'border-green-500/30 hover:border-green-500/50',
-  error: 'border-red-500/30 hover:border-red-500/50',
-  pending: 'border-cyan-500/30 hover:border-cyan-500/50',
-}
 
 // DriveBadge tags a card in the Downloads list as a Google Drive publication
 // (or, with seed, a download row that seeds one from the Drive mount).
@@ -68,19 +64,6 @@ function NodeTag({ p }: { readonly p: Publication }) {
   )
 }
 
-export function ProgressBar({ pct, name }: { readonly pct: number; readonly name: string }) {
-  const { t } = useTranslation()
-  return (
-    <div className="flex items-center gap-2">
-      <div className="h-2 flex-1 bg-surface-tertiary dark:bg-surface/80 rounded-full overflow-hidden" role="progressbar"
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t('publication.progressAria', { name })}>
-        <div className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-400 transition-all duration-500" style={{ width: `${pct}%` }} />
-      </div>
-      <span className="text-xs text-text-muted flex-shrink-0">{pct}%</span>
-    </div>
-  )
-}
-
 function Notice({ text }: { readonly text: string }) {
   return (
     <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
@@ -126,17 +109,33 @@ function CardActions({ p, name, seedable, busy, onCancel, onSeed, onArchive }: C
   )
 }
 
-// DrivePublicationCard shows one Drive publication like a download card:
-// Google Drive tag, state, size, upload progress, failure, seed status and
-// the cancel / seed-from-Drive actions.
+// toneOf maps a publication state to the card tone a download would have.
+function toneOf(tone: PublicationTone): CardTone {
+  if (tone === 'ok') return 'completed'
+  if (tone === 'error') return 'failed'
+  return 'active'
+}
+
+// uploadEta is the time left of an upload at its current speed ('' unknown).
+export function uploadEta(t: TFunction, done: number | undefined, total: number, rate: number | undefined): string {
+  if (done === undefined || !rate || rate <= 0 || total <= done) return ''
+  return t('downloads.page.etaRemaining', { time: formatDurationShort((total - done) / rate) })
+}
+
+// DrivePublicationCard shows one Drive publication laid out like a download
+// card (CardParts): name and badges (Google Drive, state, seed, destination,
+// node), the upload speed, the progress bar with bytes and ETA, the failure,
+// and the cancel / seed-from-Drive / archive actions.
 export function DrivePublicationCard(props: CardProps) {
   const { t } = useTranslation()
   const { p, name } = props
   const tone = publicationTone(p.state)
-  const pct = tone === 'pending' ? progressPercent(p.progressBytes, p.contentSize) : null
+  const running = tone === 'pending'
+  const pct = running ? progressPercent(p.progressBytes, p.contentSize) : null
+  const done = tone === 'ok' ? p.contentSize : (p.progressBytes ?? 0)
   const failure = tone === 'error' && p.failure && p.failure !== 'cancelled' ? p.failure : ''
   return (
-    <div className={`relative overflow-hidden rounded-xl border ${borderByTone[tone]} bg-card dark:bg-gradient-to-br dark:from-gray-800/80 dark:to-gray-900/60 backdrop-blur-sm p-4 flex flex-col gap-3 transition-all duration-300`}>
+    <CardShell tone={toneOf(tone)}>
       <div className="min-w-0">
         <h3 className="font-semibold text-text-primary text-sm leading-snug [overflow-wrap:anywhere]" title={name}>{name}</h3>
         <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
@@ -144,14 +143,21 @@ export function DrivePublicationCard(props: CardProps) {
           <StateBadge p={p} />
           <SeedBadge status={seedStatus(p)} />
           <span className="text-[10px] text-text-muted" title={p.accountId}>{p.logicalId}</span>
-          {p.contentSize > 0 && <span className="text-[10px] text-text-muted">{formatBytes(p.contentSize)}</span>}
           <NodeTag p={p} />
         </div>
       </div>
-      {pct !== null && <ProgressBar pct={pct} name={name} />}
+      {running && <RateChips up={p.rateBps ?? 0} upTitle={t('publication.card.uploadRate')} />}
+      {(pct !== null || tone === 'ok') && (
+        <CardProgress tone={toneOf(tone)} done={done} total={p.contentSize} pct={tone === 'ok' ? 100 : (pct ?? 0)}
+          eta={running ? uploadEta(t, p.progressBytes, p.contentSize, p.rateBps) : undefined}
+          ariaLabel={t('publication.progressAria', { name })} />
+      )}
+      {pct === null && tone !== 'ok' && p.contentSize > 0 && (
+        <span className="text-xs text-text-muted">{formatBytes(p.contentSize)}</span>
+      )}
       {failure && <Notice text={failure} />}
       {p.seedError && <Notice text={t('publication.seed.failed', { reason: p.seedError })} />}
       <CardActions {...props} />
-    </div>
+    </CardShell>
   )
 }

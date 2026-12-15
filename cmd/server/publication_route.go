@@ -58,6 +58,17 @@ func (p *publicationProgress) BytesRead(intentID string) (int64, bool) {
 	return n.Load(), true
 }
 
+// all is every counter this node has open, by intent.
+func (p *publicationProgress) all() map[string]int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[string]int64, len(p.read))
+	for id, n := range p.read {
+		out[id] = n.Load()
+	}
+	return out
+}
+
 func (p *publicationProgress) track(intentID string, body publicationintent.ProvenBody) publicationintent.ProvenBody {
 	n := &atomic.Int64{}
 	p.mu.Lock()

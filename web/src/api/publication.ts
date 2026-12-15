@@ -24,6 +24,8 @@ export type Publication = {
   sourceMode: 'local_seed' | 'swarm'
   // Bytes uploaded so far; present only when the node serving the request runs it.
   progressBytes?: number
+  // Upload speed (bytes/s) while it runs, whichever node runs it.
+  rateBps?: number
   failure?: string
   // Seeding from Drive (swarm publications only): requested by the owner,
   // actually seeding now, and the last reason it could not start.
@@ -193,6 +195,8 @@ export type PublicationPack = {
   verifiedBytes: number
   // Bytes read so far of the files running on the node serving the page.
   progressBytes?: number
+  // Summed upload speed (bytes/s) of the files uploading now, on any node.
+  rateBps?: number
   seedRequested: number
   seeding: number
   nodes: string[]

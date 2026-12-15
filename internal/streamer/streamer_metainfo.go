@@ -153,21 +153,41 @@ func (s *Streamer) DropSeed(hash metainfo.Hash) error {
 	return s.drop(hash, true)
 }
 
+// maybePersistSeed records a torrent that must keep seeding so it is resumed
+// at boot: a pinned one, or a seed-tracker one that already holds verified
+// data here. A seed-tracker torrent with no data yet (just opened to read its
+// file list) is left to tickSeeds, which persists it once a piece completes.
 func (s *Streamer) maybePersistSeed(t *torrent.Torrent) {
 	if s.seeds == nil || t == nil {
 		return
 	}
 	s.mu.Lock()
-	keep := s.shouldKeepSeeding(t)
+	_, pinned := s.pinnedSeeds[t.InfoHash()]
+	match := !pinned && s.matchesSeedTrackerLocked(t)
 	s.mu.Unlock()
-	if !keep {
+	// seedData takes the client lock: read it outside s.mu.
+	if keep := pinned || (match && seedData(t) == seedDataSome); !keep {
 		return
 	}
+	if s.persistSeed(t) != nil {
+		return
+	}
+	s.mu.Lock()
+	if e, ok := s.active[t.InfoHash()]; ok && e.t == t {
+		e.seedPersisted = true
+	}
+	s.mu.Unlock()
+}
+
+// persistSeed upserts t's seed record.
+func (s *Streamer) persistSeed(t *torrent.Torrent) error {
 	dbc, cancel := dbCtx()
 	defer cancel()
-	if err := s.seeds.Add(dbc, t.InfoHash().HexString(), magnetFromTorrent(t), t.Name()); err != nil {
+	err := s.seeds.Add(dbc, t.InfoHash().HexString(), magnetFromTorrent(t), t.Name())
+	if err != nil {
 		log.Printf("streamer: persist seed %s failed: %v", t.InfoHash().HexString()[:8], err)
 	}
+	return err
 }
 
 // magnetFromTorrent reconstructs a magnet URI (info_hash + full announce list,

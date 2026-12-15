@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Publication } from '../api/publication'
 import {
   addPublicationCounts, isSeedableDestination, needsPolling, promotable, publicationsForTab, seedAction,
-  seedErrorMessage, seedStatus, tabShowsPublications, withoutDriveSeeds,
+  seedErrorMessage, seedStatus, tabShowsPublications, withoutDriveSeeds, driveTorrentHashes, withoutDriveGhosts,
 } from './drivePublications'
 import type { Tab } from '../components/downloads/tabs'
 
@@ -178,5 +178,45 @@ describe('seedErrorMessage', () => {
     expect(seedErrorMessage(409, { error: '  ' })).toEqual({ key: 'publication.seed.errors.generic' })
     expect(seedErrorMessage(500, 'oops')).toEqual({ key: 'publication.seed.errors.generic' })
     expect(seedErrorMessage(undefined, null)).toEqual({ key: 'publication.seed.errors.generic' })
+  })
+})
+
+const H1 = 'a'.repeat(40)
+const H2 = 'b'.repeat(40)
+const H3 = 'c'.repeat(40)
+
+describe('driveTorrentHashes', () => {
+  it('collects the hashes of uploads still running', () => {
+    const got = driveTorrentHashes(
+      [
+        { assetId: `torrent:${H1.toUpperCase()}:0`, state: 'publishing' },
+        { assetId: `torrent:${H2}:3`, state: 'staged', archivedAt: '2026-01-01T00:00:00Z' },
+        { assetId: `torrent:${H2}:4`, state: 'remote_verified' },
+        { assetId: 'other', state: 'staged' },
+      ],
+      [{ infoHash: H3.toUpperCase(), running: 1, waiting: 0 }, { infoHash: H2, running: 0, waiting: 0 }],
+    )
+    expect([...got].sort()).toEqual([H1, H3])
+  })
+})
+
+describe('withoutDriveGhosts', () => {
+  // Regression: the primary showed a Drive upload run by the ARM node twice:
+  // its Google Drive card and the torrent it only opened to list the files.
+  it('drops a data-less torrent a Drive card stands for', () => {
+    const torrents = [
+      { infoHash: H1, progress: 0 },
+      { infoHash: H2, progress: 0.4 },
+      { infoHash: H3, progress: 0 },
+    ]
+    expect(withoutDriveGhosts(torrents, new Set([H1, H2]))).toEqual([
+      { infoHash: H2, progress: 0.4 },
+      { infoHash: H3, progress: 0 },
+    ])
+  })
+  it('keeps everything without Drive hashes', () => {
+    const torrents = [{ infoHash: H1.toUpperCase(), progress: 0 }]
+    expect(withoutDriveGhosts(torrents, new Set())).toEqual(torrents)
+    expect(withoutDriveGhosts(torrents, new Set([H1]))).toEqual([])
   })
 })
