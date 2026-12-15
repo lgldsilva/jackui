@@ -2175,7 +2175,8 @@
       "more_one": "+{{count}} publicação no Drive a mais",
       "more_other": "+{{count}} publicações no Drive a mais",
       "node": "Nó: {{node}}",
-      "nodePicked": "Nó: {{node}} (escolhido)"
+      "nodePicked": "Nó: {{node}} (escolhido)",
+      "uploadRate": "Envio para o Google Drive"
     },
     "seed": {
       "seeding": "Semeando pelo Drive",

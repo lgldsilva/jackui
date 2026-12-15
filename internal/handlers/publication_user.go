@@ -62,6 +62,20 @@ type PublicationProgress interface {
 	BytesRead(intentID string) (int64, bool)
 }
 
+// PublicationRates is optionally implemented by a PublicationProgress that
+// also knows each running upload's speed (bytes per second).
+type PublicationRates interface {
+	RateBps(intentID string) (int64, bool)
+}
+
+// rateOf is intentID's upload speed when progress knows it.
+func rateOf(progress PublicationProgress, intentID string) (int64, bool) {
+	if r, ok := progress.(PublicationRates); ok {
+		return r.RateBps(intentID)
+	}
+	return 0, false
+}
+
 // RegisterPublicationUser mounts the routes a signed-in user publishes
 // with; everything is scoped to the caller, and the anonymous user 0 gets
 // 401:
@@ -222,6 +236,8 @@ type publicationView struct {
 	// (from a completed download); the path itself stays private.
 	SourceMode    string `json:"sourceMode"`
 	ProgressBytes *int64 `json:"progressBytes,omitempty"`
+	// RateBps is the upload speed (bytes/s) while it runs, on any node.
+	RateBps *int64 `json:"rateBps,omitempty"`
 	// SeedRequested: the owner asked to keep seeding from Drive; Seeding:
 	// the primary links a seeding download to it; SeedError: why it cannot
 	// yet (retried every minute).
@@ -249,6 +265,9 @@ func viewOf(in publicationintent.Intent, progress PublicationProgress) publicati
 	if progress != nil && (in.State == publicationintent.Staged || in.State == publicationintent.Publishing) {
 		if n, ok := progress.BytesRead(in.ID); ok {
 			v.ProgressBytes = &n
+		}
+		if r, ok := rateOf(progress, in.ID); ok {
+			v.RateBps = &r
 		}
 	}
 	return v

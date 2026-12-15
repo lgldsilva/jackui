@@ -34,7 +34,7 @@ import { WatchHeldSection } from '../components/downloads/WatchHeldSection'
 import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
 import { PublicationProvider } from '../components/publication/PublicationContext'
 import { useDriveTabPublications } from '../components/publication/useDrivePublications'
-import { addPublicationCounts } from '../lib/drivePublications'
+import { addPublicationCounts, driveTorrentHashes } from '../lib/drivePublications'
 import { addPackCounts } from '../lib/drivePacks'
 import { GlobalActionToolbar } from '../components/downloads/GlobalActionToolbar'
 import { DownloadsFiltersBar } from '../components/downloads/DownloadsFiltersBar'
@@ -256,14 +256,17 @@ function DownloadsPageContent() {
 
   // ─── Derived data ─────────────────────────────────────────────────────────
 
+  // Drive publications: cards in the list and part of the tab badges; the
+  // live torrents they stand for are not listed again.
+  const drive = useDriveTabPublications(activeTab)
+  const driveHashes = useMemo(() => driveTorrentHashes(drive.items, drive.packs), [drive.items, drive.packs])
+
   const {
     downloadsByStatus, completedDownloads, queuedDownloads, stalledCount,
     totalDown, totalUp, totalPeers, queueSubtitle, activeValue,
     tabCounts, tabDownloads, tabTorrents,
     seedingCountForTab, onDiskCountForTab, hasCompletedForTab, effectiveCompletedFilter,
-  } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId: showAllUsers ? user?.id : undefined })
-  // Drive publications: cards in the list and part of the tab badges.
-  const drive = useDriveTabPublications(activeTab)
+  } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId: showAllUsers ? user?.id : undefined, driveHashes })
 
   // ─── Actions ──────────────────────────────────────────────────────────────
 

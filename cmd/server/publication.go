@@ -36,6 +36,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 	"github.com/lgldsilva/jackui/internal/publicationnodes"
 	"github.com/lgldsilva/jackui/internal/publicationpiecesstream"
+	"github.com/lgldsilva/jackui/internal/publicationprogress"
 	"github.com/lgldsilva/jackui/internal/publicationrequest"
 	"github.com/lgldsilva/jackui/internal/publicationstream"
 	"github.com/lgldsilva/jackui/internal/publicationworker"
@@ -61,6 +62,9 @@ type publicationApp struct {
 	nodeID   string
 	stagers  publicationStagers
 	progress *publicationProgress
+	// shared adds the other nodes' upload progress to this node's and
+	// reports this node's (nil when the store could not be made).
+	shared *sharedProgress
 	// seeds turns seeding from Drive on/off, re-checking the owner's grant.
 	seeds publicationintent.SeedRequests
 	sup   publicationworker.SupervisorConfig
@@ -140,6 +144,9 @@ func newPublication(cfg *config.Config, db *sql.DB, host publicationHost) (*publ
 				ObservedStager: observed, ObservedDigests: journal, Authorizer: authorizer, SourceGuard: sourceGuard,
 				LeaseTTL: publicationIntentTTL, Node: lease}, nil
 		}}
+	if share, serr := publicationprogress.New(db); serr == nil {
+		app.shared = newSharedProgress(progress, share, p.NodeID)
+	}
 	if p.DirectEnabled() {
 		batchCtx, stop := context.WithCancel(context.Background())
 		app.batches, app.stopBatches = publicationbatch.New(batchCtx, publicationbatch.Config{}), stop
@@ -370,6 +377,13 @@ func (a *publicationApp) start() {
 			runOrphanSweep(ctx, a.sweeper, publicationSweepEvery)
 		}()
 	}
+	if a.shared != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.shared.run(ctx, progressFlushEvery)
+		}()
+	}
 	wg.Add(1)
 	go func() {
 		wg.Wait()
@@ -423,11 +437,20 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	}
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
-		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.progress,
+		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.userProgress(),
 		Seeds: deps.publication.seeds, Archive: deps.publication.intents, UserOf: publicationUser,
 		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID,
 		Packs: deps.publication.intents, Throttles: publicationThrottlesOf(deps.publication.nodes),
 		Batches: publicationBatches(deps.publication.requests, deps.publication.batches)})
+}
+
+// userProgress is what the user routes report: every node's progress when
+// it is shared, else this node's own.
+func (a *publicationApp) userProgress() handlers.PublicationProgress {
+	if a.shared != nil {
+		return a.shared
+	}
+	return a.progress
 }
 
 // publicationUser is the signed-in caller; a paired device (TV) never

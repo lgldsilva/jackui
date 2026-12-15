@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { DownloadEntry, TorrentInfo } from '../../api/client'
 import { applyDownloadSort } from '../../lib/downloadSort'
 import { countTorrents, completedViewCounts } from '../../lib/downloadGroups'
-import { withoutDriveSeeds } from '../../lib/drivePublications'
+import { withoutDriveGhosts, withoutDriveSeeds } from '../../lib/drivePublications'
 import { splitArchived } from '../../lib/archive'
 import type { CompletedFilterKey } from './CompletedFilterChips'
 import type { Tab, TabDownloads, TabTorrents } from './tabs'
@@ -23,8 +23,11 @@ export function useDownloadsView(params: {
   // The admin's id in the all-users view: other users' Drive seed rows stay
   // listed there. Undefined hides every Drive seed row.
   readonly allUsersViewerId?: number
+  // Torrents the caller sends to Drive: a live torrent of one with no data
+  // here is not listed (its Google Drive card stands for it).
+  readonly driveHashes?: ReadonlySet<string>
 }) {
-  const { items: allItems, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId } = params
+  const { items: allItems, torrents: rawTorrents, driveHashes, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId } = params
   // The caller's rows that only seed a Drive publication are shown by its Google Drive card.
   // Archived rows are listed only under the "Archived" tab: every count, list
   // and total below works on the live rows.
@@ -33,6 +36,10 @@ export function useDownloadsView(params: {
     [allItems, allUsersViewerId],
   )
   const { t } = useTranslation()
+  const torrents = useMemo(
+    () => (driveHashes ? withoutDriveGhosts(rawTorrents, driveHashes) : rawTorrents),
+    [rawTorrents, driveHashes],
+  )
 
   // Hides the STREAMING card when ANY download row exists for the same
   // hash — including `completed`. We used to filter only `downloading|queued`, and

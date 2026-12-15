@@ -142,4 +142,13 @@ describe('Drive pack card', () => {
     await waitFor(() => expect(pubApi.listPublications).toHaveBeenCalled())
     expect(screen.queryByText('Big Pack [cccccccc]')).toBeNull()
   })
+
+  it('reads like a download: upload speed, bytes on Drive and time left', async () => {
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({ totalBytes: 1000, verifiedBytes: 400, progressBytes: 100, rateBps: 50 })])
+    renderList()
+    expect(await screen.findByText('Big Pack [cccccccc]')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50')
+    expect(screen.getByTitle(i18n.t('publication.card.uploadRate'))).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('downloads.page.etaRemaining', { time: '10s' }))).toBeInTheDocument()
+  })
 })

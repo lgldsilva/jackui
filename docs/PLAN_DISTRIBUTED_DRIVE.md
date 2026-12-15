@@ -112,6 +112,9 @@ Each node (primary or edge) can publish a torrent file straight to a Drive desti
 - Private torrents are refused where `JACKUI_PUBLICATION_REFUSE_PRIVATE` is on (default on the edge); such a node resolves metainfo with no tracker at all.
 - Cancel (`DELETE /api/publication/intents/:id`) fences the running worker through the revision; asking again restages an intent that failed before any remote object was recorded.
 
+- Live progress is shared between nodes (migration 0039, `publication_progress`): the node running an upload writes its bytes read and speed every 5 s (`cmd/server/publication_progress_shared.go`) and removes the row when the upload ends; every node answers `progressBytes`/`rateBps` on `GET /publication/intents` and `/packs` from its own counters first, then from the other nodes' rows not older than 30 s. The Downloads card of an upload run on the edge shows the same speed, bytes and ETA on the primary.
+- Listing a torrent's files on a node (the download modal) does not make that node seed it: a seed-tracker torrent is persisted in `seeds` only once it holds a verified piece there, and a persisted seed showing no data on the node for 3 gc ticks in a row, with no download row and no relocated copy, is forgotten (`internal/streamer/seed_data.go`). Before, the primary resumed such torrents at every boot and listed them as active torrents next to the Drive card of an upload the edge ran.
+
 Known limits (follow-up issues) — all closed under #350/#356: a retry resumes from the latest SHA-256 checkpoint at or before Drive's acknowledged offset (migration 0030); the fixed swarm port is the base of a port range; a pack publishes as a Drive folder; a file a cancel left behind is trashed by the cancel-orphan sweep.
 
 ## 10. Seeding from Drive (primary only)

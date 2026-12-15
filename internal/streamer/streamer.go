@@ -122,6 +122,8 @@ type FilePathResolver func(hash metainfo.Hash, fileIdx int) (string, bool)
 
 type Streamer struct {
 	cfg Config
+	// seedHasDownload tells tickSeeds a hash has a download row (nil: unknown).
+	seedHasDownload SeedHasDownload
 	// jackettMu guards cfg.JackettAddr/JackettAPIKey, which PUT /config rewrites
 	// while Add requests read them.
 	jackettMu sync.RWMutex
@@ -279,11 +281,12 @@ func normalizeSeedTrackers(in []string) []string {
 	return out
 }
 
-// shouldKeepSeeding reports whether the torrent is pinned (PinSeed) or belongs
-// to a configured seed-tracker, and must therefore be kept alive instead of
-// dropped. Caller must hold s.mu (reads s.pinnedSeeds and s.seedTrackers).
-// Matching is a case-insensitive substring of any announce URL — the same
-// announce source buildInfo surfaces to the UI.
+// shouldKeepSeeding reports whether the torrent is pinned (PinSeed), or
+// belongs to a configured seed-tracker and is not a ghost, and must therefore
+// be kept alive instead of dropped. A ghost (tickSeeds: no data here for
+// several ticks, no download row, opened only to list its files) is NOT kept:
+// it would linger as an "active" torrent and announce with no data. Caller
+// must hold s.mu (reads s.pinnedSeeds, s.seedTrackers and the entry).
 func (s *Streamer) shouldKeepSeeding(t *torrent.Torrent) bool {
 	if t == nil {
 		return false
@@ -291,15 +294,20 @@ func (s *Streamer) shouldKeepSeeding(t *torrent.Torrent) bool {
 	if _, pinned := s.pinnedSeeds[t.InfoHash()]; pinned {
 		return true
 	}
-	if len(s.seedTrackers) == 0 {
+	if e, ok := s.active[t.InfoHash()]; ok && e.ghost {
 		return false
 	}
-	mi := t.Metainfo()
-	var anns []string
-	for _, tier := range mi.UpvertedAnnounceList() {
-		anns = append(anns, tier...)
+	return s.matchesSeedTrackerLocked(t)
+}
+
+// matchesSeedTrackerLocked reports whether t announces to a configured
+// seed-tracker. Matching is a case-insensitive substring of any announce URL —
+// the same announce source buildInfo surfaces to the UI. Caller holds s.mu.
+func (s *Streamer) matchesSeedTrackerLocked(t *torrent.Torrent) bool {
+	if t == nil || len(s.seedTrackers) == 0 {
+		return false
 	}
-	return matchesSeedTracker(anns, s.seedTrackers)
+	return matchesSeedTracker(announcesOf(t), s.seedTrackers)
 }
 
 // matchesSeedTracker reports whether any announce URL contains any of the

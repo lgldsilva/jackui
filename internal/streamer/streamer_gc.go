@@ -90,6 +90,9 @@ func (s *Streamer) gcLoop() {
 			// Retention watchdog: log a client-vs-active gap that outlives any
 			// legitimate metadata wait (see watchOrphans).
 			s.watchOrphans()
+			// Persist seed-tracker torrents that got data; forget persisted
+			// seeds with none on this node.
+			s.tickSeeds()
 		}
 	}
 }

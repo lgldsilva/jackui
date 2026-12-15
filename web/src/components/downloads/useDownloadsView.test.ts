@@ -150,4 +150,12 @@ describe('useDownloadsView', () => {
     const { result } = renderHook(() => useDownloadsView({ ...defaultParams, items }))
     expect(result.current.stalledCount).toBe(1)
   })
+
+  it('does not list the data-less torrent a Drive card stands for', () => {
+    const torrents = [torrent({ infoHash: 'a'.repeat(40) }), torrent({ infoHash: 'b'.repeat(40) })]
+    const driveHashes = new Set(['a'.repeat(40)])
+    const { result } = renderHook(() => useDownloadsView({ ...defaultParams, torrents, driveHashes }))
+    expect(result.current.tabTorrents.downloading.map(t => t.infoHash)).toEqual(['b'.repeat(40)])
+    expect(result.current.tabCounts.downloading).toBe(1)
+  })
 })

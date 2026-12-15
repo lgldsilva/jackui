@@ -15,6 +15,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/playlists"
 	"github.com/lgldsilva/jackui/internal/push"
+	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
 	"github.com/lgldsilva/jackui/internal/watchlist"
 )
@@ -138,6 +139,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 	// HasFilePathResolver, so the batch one must already be in place by then.
 	deps.streamSrv.SetFileLayoutResolver(completedLayoutResolver(d))
 	deps.streamSrv.SetFilePathResolver(completedFileResolver(deps, d))
+	deps.streamSrv.SetSeedHasDownload(seedHasDownload(d))
 
 	var check downloads.DestinationCheck
 	if deps.access != nil {
@@ -387,3 +389,15 @@ func initWatchlistStore(deps *appDeps) {
 // resolverDBTimeout bounds the downloads lookups made by the streamer's
 // file-path resolvers, which run inside playback/seeding paths with no request.
 const resolverDBTimeout = 10 * time.Second
+
+// seedHasDownload tells the streamer whether a download row exists for a hash,
+// so a seed whose files are unreachable for now (bulk mount late at boot) is
+// never taken for a ghost and forgotten. On a lookup error it answers true.
+func seedHasDownload(d *downloads.Store) streamer.SeedHasDownload {
+	return func(hash metainfo.Hash) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		owners, err := d.HashOwnerIDs(ctx, hash.HexString())
+		return err != nil || len(owners) > 0
+	}
+}

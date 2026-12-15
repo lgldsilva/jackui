@@ -51,9 +51,11 @@ type publicationPackView struct {
 	// TotalBytes is every file's size, VerifiedBytes the published ones';
 	// ProgressBytes adds what this node has read of the files it runs now
 	// (absent: nothing runs here).
-	TotalBytes    int64     `json:"totalBytes"`
-	VerifiedBytes int64     `json:"verifiedBytes"`
-	ProgressBytes *int64    `json:"progressBytes,omitempty"`
+	TotalBytes    int64  `json:"totalBytes"`
+	VerifiedBytes int64  `json:"verifiedBytes"`
+	ProgressBytes *int64 `json:"progressBytes,omitempty"`
+	// RateBps sums the speed of the files uploading now, on any node.
+	RateBps       *int64    `json:"rateBps,omitempty"`
 	SeedRequested int       `json:"seedRequested"`
 	Seeding       int       `json:"seeding"`
 	Nodes         []string  `json:"nodes"`
@@ -108,16 +110,23 @@ func packViewOf(p publicationintent.PackSummary, progress PublicationProgress) p
 	if progress == nil {
 		return v
 	}
-	var live int64
-	seen := false
+	var live, rate int64
+	seen, rated := false, false
 	for _, id := range p.RunningIDs {
 		if n, ok := progress.BytesRead(id); ok {
 			live += n
 			seen = true
 		}
+		if r, ok := rateOf(progress, id); ok {
+			rate += r
+			rated = true
+		}
 	}
 	if seen {
 		v.ProgressBytes = &live
+	}
+	if rated {
+		v.RateBps = &rate
 	}
 	return v
 }

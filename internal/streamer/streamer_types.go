@@ -45,6 +45,13 @@ type entry struct {
 	// quick reopen — or React StrictMode's mount→unmount→mount in dev — doesn't
 	// tear the torrent down mid-playback.
 	dropTimer *time.Timer
+	// seedPersisted is set once the entry's seed record was written, so the
+	// gc tick does not upsert it again every minute (tickSeeds).
+	seedPersisted bool
+	// noDataTicks counts gc ticks in a row this seed-tracker torrent showed no
+	// data; ghost is set once it reached ghostTicks (see tickSeeds).
+	noDataTicks int
+	ghost       bool
 }
 
 // FileInfo is the JSON-friendly view of a file inside a torrent.
