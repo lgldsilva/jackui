@@ -2,11 +2,14 @@ package renamer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/ai"
 	"github.com/lgldsilva/jackui/internal/parser"
@@ -412,24 +415,32 @@ func sanitizeFilename(s string) string {
 }
 
 // ResolveTargetConflict checks if the target path exists and appends a numeric suffix (e.g. " (2)") to the filename if necessary to avoid conflicts.
+// A name is only taken when it is known to be free: the caller renames onto it.
 func ResolveTargetConflict(baseDir string, targetRelPath string) string {
-	fullPath := filepath.Join(baseDir, targetRelPath)
-	if _, err := os.Stat(fullPath); os.IsNotExist(err) {
+	if nothingAt(filepath.Join(baseDir, targetRelPath)) {
 		return targetRelPath
 	}
 
 	ext := filepath.Ext(targetRelPath)
 	dir := filepath.Dir(targetRelPath)
-	base := filepath.Base(targetRelPath)
-	baseNoExt := strings.TrimSuffix(base, ext)
-
-	counter := 2
-	for {
-		newRelPath := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", baseNoExt, counter, ext))
-		newFullPath := filepath.Join(baseDir, newRelPath)
-		if _, err := os.Stat(newFullPath); os.IsNotExist(err) {
-			return newRelPath
-		}
-		counter++
+	baseNoExt := strings.TrimSuffix(filepath.Base(targetRelPath), ext)
+	numbered := func(n int64) string {
+		return filepath.Join(dir, fmt.Sprintf("%s (%d)%s", baseNoExt, n, ext))
 	}
+	for counter := int64(2); counter < maxConflictSuffix; counter++ {
+		if candidate := numbered(counter); nothingAt(filepath.Join(baseDir, candidate)) {
+			return candidate
+		}
+	}
+	// The folder cannot be read at all: a suffix nothing else would have.
+	return numbered(time.Now().UnixNano())
+}
+
+const maxConflictSuffix = 1000
+
+// nothingAt: no file can be at path. ENOTDIR and ENAMETOOLONG say so too (the
+// move then reports them); any other failure to look says nothing.
+func nothingAt(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ENAMETOOLONG)
 }

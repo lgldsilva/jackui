@@ -45,7 +45,7 @@ func (s *Service) Enforce() gin.HandlerFunc {
 			return
 		}
 		key := Classify(c.Request.Method, routeOf(c))
-		if !allowed(d, key) {
+		if !allowed(d, key) && !readdRoute(c.Request.Method, routeOf(c), d) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "permission denied", "permission": key})
 			return
 		}

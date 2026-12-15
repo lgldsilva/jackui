@@ -299,3 +299,5 @@ func newFakes() (*Reconciler, *fakeIntents, *fakeDownloads, *fakeSeeder) {
 	sd := newFakeSeeder()
 	return &Reconciler{Intents: in, Downloads: dl, Seeder: sd}, in, dl, sd
 }
+
+func (f *fakeSeeder) IsSeedPinned(h metainfo.Hash) bool { return f.pinned[h] }

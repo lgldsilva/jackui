@@ -353,9 +353,7 @@ func bootstrapApp() *appDeps {
 	deps.musicTrending = musictrending.New()
 	initPlaylistsStore(deps)
 	initAuth(deps) // the queue must have its policy before the first tick
-	initDownloadsStore(deps)
-	initTMDBClient(deps)
-	initAIClient(deps)
+	initQueue(deps)
 	initPushStore(deps)
 	initWatchlistStore(deps)
 	deps.subtitleClient = initSubtitles(deps.cfg)

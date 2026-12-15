@@ -23,7 +23,10 @@ const (
 	// qPending: verified direct publications asked to seed and not linked,
 	// whose (enabled) destination is mounted on the primary; an archived
 	// publication starts no seed until unarchived.
-	qPendingBase = `SELECT i.id, i.owner_id, i.source_path, i.display_name, i.remote_dir, i.content_size, d.seed_path, i.seed_error
+	qPendingBase = `SELECT i.id, i.owner_id, i.source_path, i.display_name, i.remote_dir, i.content_size, d.seed_path, i.seed_error,
+	 NOT EXISTS (SELECT 1 FROM publication_drive_grants g JOIN users u ON u.id = g.user_id
+	   WHERE g.user_id = i.owner_id AND g.account_id = i.target_account_id AND g.logical_id = i.destination_id
+	     AND u.status = 'active' AND u.role IN ('user', 'admin'))
 	 FROM publication_intents i JOIN publication_drive_destinations d
 	   ON d.account_id = i.target_account_id AND d.logical_id = i.destination_id
 	 WHERE i.state = 'remote_verified' AND i.seed_requested AND i.seed_download_id IS NULL
@@ -45,7 +48,10 @@ const (
 	// referenced row (seeds are few).
 	qLinked = `SELECT i.id, i.owner_id, i.source_path, i.seed_requested, i.seed_download_id, i.seed_error,
 	 EXISTS (SELECT 1 FROM publication_intent_archives a WHERE a.intent_id = i.id),
-	 i.target_account_id || '/' || i.destination_id
+	 i.target_account_id || '/' || i.destination_id,
+	 NOT EXISTS (SELECT 1 FROM publication_drive_grants g JOIN users u ON u.id = g.user_id
+	   WHERE g.user_id = i.owner_id AND g.account_id = i.target_account_id AND g.logical_id = i.destination_id
+	     AND u.status = 'active' AND u.role IN ('user', 'admin'))
 	 FROM publication_intents i WHERE i.seed_download_id IS NOT NULL ORDER BY i.created_at, i.id`
 	qSetError       = `UPDATE publication_intents SET seed_error = $2 WHERE id = $1 AND seed_requested`
 	qMarkUnseedable = `UPDATE publication_intents i SET seed_error = $1
@@ -99,7 +105,7 @@ func (s *PGIntents) pending(ctx context.Context, q string, args ...any) ([]Candi
 	var out []Candidate
 	for rows.Next() {
 		var c Candidate
-		if err := rows.Scan(&c.IntentID, &c.OwnerID, &c.SourcePath, &c.DisplayName, &c.RemoteDir, &c.ContentSize, &c.SeedPath, &c.SeedError); err != nil {
+		if err := rows.Scan(&c.IntentID, &c.OwnerID, &c.SourcePath, &c.DisplayName, &c.RemoteDir, &c.ContentSize, &c.SeedPath, &c.SeedError, &c.NoGrant); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -116,7 +122,7 @@ func (s *PGIntents) Linked(ctx context.Context) ([]Link, error) {
 	var out []Link
 	for rows.Next() {
 		var l Link
-		if err := rows.Scan(&l.IntentID, &l.OwnerID, &l.SourcePath, &l.Requested, &l.DownloadID, &l.SeedError, &l.Archived, &l.Destination); err != nil {
+		if err := rows.Scan(&l.IntentID, &l.OwnerID, &l.SourcePath, &l.Requested, &l.DownloadID, &l.SeedError, &l.Archived, &l.Destination, &l.NoGrant); err != nil {
 			return nil, err
 		}
 		out = append(out, l)

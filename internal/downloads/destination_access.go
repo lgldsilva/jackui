@@ -48,8 +48,18 @@ func (w *Worker) targetAllowed(ctx context.Context, d Download, base string, arr
 
 // pathAllowed asks about one exact path the row did not derive from its own
 // settings: a destination frozen by an earlier run, or another row's file.
-func (w *Worker) pathAllowed(ctx context.Context, userID int, path string) bool {
-	return w.downloadAllowed == nil || w.downloadAllowed(ctx, userID, path, "", false)
+func (w *Worker) pathAllowed(ctx context.Context, d Download, path string) bool {
+	return w.downloadAllowed == nil || w.downloadAllowed(ctx, d.UserID, path, "", w.inArrTree(d, path))
+}
+
+// inArrTree: an *arr row's path inside the shared tree is judged by the
+// common-folder rules, like the destination that put it there.
+func (w *Worker) inArrTree(d Download, path string) bool {
+	if d.Source != SourceArr || d.DestBase != "" || w.sharedDir == "" {
+		return false
+	}
+	rel, err := filepath.Rel(w.sharedDir, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // checkResolvedTarget fails (or retries) the init when the named folder is

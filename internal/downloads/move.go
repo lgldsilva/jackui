@@ -14,6 +14,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/lgldsilva/jackui/internal/metrics/events"
+	"github.com/lgldsilva/jackui/internal/parser"
 	"github.com/lgldsilva/jackui/internal/renamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
@@ -93,8 +94,9 @@ func (w *Worker) runCompletionMove(d Download, name string, relPaths []string, w
 	// is already off the tick loop, in its own goroutine.
 	renamed := false
 	// AI auto-rename (Plex-style) when configured. Whole-torrent rows skip it:
-	// the rename chain targets ONE media file, not a tree of N files.
-	if w.aiClient != nil && dst != "" && !whole {
+	// the rename chain targets ONE video file, not a tree of N files, and its
+	// Movies/Series layout means nothing for a disc image or a music track.
+	if w.aiClient != nil && dst != "" && !whole && renamable(d) && parser.IsVideoFile(dst) {
 		if nd := w.aiRenameCompleted(d, dst); nd != "" {
 			d.FilePath = nd
 			renamed = true
@@ -252,7 +254,7 @@ func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, who
 	for _, destDir := range w.bulkDestCandidates(d, name) {
 		dst := destDir
 		if whole {
-			if !dirHasFiles(destDir) {
+			if !holdsTree(destDir, name, relPaths) {
 				continue
 			}
 		} else {
@@ -265,7 +267,7 @@ func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, who
 		// each one is judged as the exact directory it is — and only once the
 		// data is known to be there, so a row with nothing in bulk never waits
 		// on the policy.
-		if !w.pathAllowed(w.readCtx(), d.UserID, destDir) {
+		if !w.pathAllowed(w.readCtx(), d, destDir) {
 			refused = true
 			continue
 		}
@@ -277,6 +279,24 @@ func (w *Worker) tryFinalizeBulk(d Download, name string, relPaths []string, who
 		return dst, true, false
 	}
 	return "", false, refused
+}
+
+// holdsTree: every file of the torrent sits at its final name under dir. Part
+// of them (a move cut by a restart, leftover .part files) is not a finished
+// download: the move completes it.
+func holdsTree(dir, torrentName string, relPaths []string) bool {
+	found := false
+	for _, rel := range relPaths {
+		if isPadPath(torrentName, rel) {
+			continue
+		}
+		dst, err := wholeTorrentDest(dir, torrentName, rel)
+		if err != nil || !fileExists(dst) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // bulkDestCandidates lists the per-torrent destination dirs to probe when
@@ -517,6 +537,11 @@ func isPadPath(torrentName, rel string) bool {
 	return strings.HasPrefix(rel, ".pad/")
 }
 
+// renamable: the rename moves a file under downloadDir/<user>, so it is only for
+// downloads that landed there by default. An *arr import keeps the name and the
+// tree the *arr asked for, and a picked destination stays picked.
+func renamable(d Download) bool { return d.Source != SourceArr && d.DestBase == "" }
+
 // aiRenameCompleted re-organizes a completed download into a Plex-style path
 // under downloadDir, using the AI+TMDB rename chain — the same one the promote
 // flow uses. Runs off the tick loop and is best-effort: any failure leaves the
@@ -526,12 +551,7 @@ func isPadPath(torrentName, rel string) bool {
 // the caller knows whether the file was relocated and a stale torrent handle on
 // the old path must be released.
 func (w *Worker) aiRenameCompleted(d Download, currentPath string) string {
-	base := w.downloadDir
-	if w.resolveUsername != nil {
-		if u := w.resolveUsername(d.UserID); u != "" {
-			base = filepath.Join(base, u)
-		}
-	}
+	base := w.userRoot(d.UserID)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	preview, err := renamer.GeneratePreview(ctx, w.aiClient, w.tmdbClient, filepath.Base(currentPath))
@@ -544,7 +564,7 @@ func (w *Worker) aiRenameCompleted(d Download, currentPath string) string {
 		return ""
 	}
 	// The rename leaves the destination the completion was checked for.
-	if !w.pathAllowed(w.readCtx(), d.UserID, newDst) {
+	if !w.pathAllowed(w.readCtx(), d, newDst) {
 		return ""
 	}
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it

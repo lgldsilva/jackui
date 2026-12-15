@@ -47,6 +47,8 @@ type Candidate struct {
 	ContentSize int64
 	SeedPath    string
 	SeedError   string
+	// NoGrant: the owner no longer holds the destination grant.
+	NoGrant bool
 }
 
 // Link is an intent linked to the downloads row it seeds through.
@@ -63,6 +65,9 @@ type Link struct {
 	// Destination identifies the intent's Drive destination: a pack is
 	// judged whole per destination.
 	Destination string
+	// NoGrant: the owner no longer holds the destination grant; the seed is
+	// parked until it comes back.
+	NoGrant bool
 }
 
 // Intents is the reconciler's view of publication_intents.
@@ -118,6 +123,7 @@ type Seeder interface {
 	ResolveMetainfo(ctx context.Context, magnet string) (metainfo.Hash, error)
 	CachedFileCount(metainfo.Hash) (int, bool)
 	IsRelocated(metainfo.Hash) bool
+	IsSeedPinned(metainfo.Hash) bool
 	MatchesSeedTrackerCached(metainfo.Hash) bool
 }
 
@@ -139,8 +145,8 @@ type Reconciler struct {
 	// Roots, when set, gets the seed roots every tick.
 	Roots RootSetter
 	// Allowed, when set, asks the access policy whether the owner may still
-	// publish to Drive before a request is linked: it may have waited (mount
-	// down, metadata missing) long after the owner asked.
+	// publish to Drive, every tick: before a request is linked (it may have
+	// waited long after the owner asked) and while its seed runs.
 	Allowed func(ctx context.Context, owner int64) (bool, error)
 	// Interval defaults to DefaultInterval; StatTimeout to
 	// boundedfs.DefaultTimeout.
@@ -157,7 +163,8 @@ type Reconciler struct {
 	retryAt    map[metainfo.Hash]time.Time
 	// parked holds the torrents this process stopped for an archived link,
 	// so the stop runs once and not every tick.
-	parked map[metainfo.Hash]bool
+	parked  map[metainfo.Hash]bool
+	refused map[string]bool // intents whose owner was last told no
 	// errCursor: where the next tick resumes the refused candidates (only
 	// the ticking goroutine touches it, under the reconcile lock).
 	errCursor string
@@ -236,18 +243,24 @@ func (r *Reconciler) tick(ctx context.Context) {
 	if err := r.Intents.MarkUnseedable(ctx, errNotSeedable.Error()); err != nil {
 		slog.Error("publicationseed: mark unseedable requests", "err", err)
 	}
+	owners := map[int64]error{}
 	if links, err := r.Intents.Linked(ctx); err != nil {
 		slog.Error("publicationseed: list linked seeds", "err", err)
 	} else {
-		r.reconcileLinks(ctx, links)
+		r.reconcileLinks(ctx, links, owners)
 	}
+	r.seedPending(ctx, owners)
+}
+
+// seedPending links the requests waiting to seed, a group at a time.
+func (r *Reconciler) seedPending(ctx context.Context, owners map[int64]error) {
 	pending, err := r.Intents.Pending(ctx, r.errCursor)
 	if err != nil {
 		slog.Error("publicationseed: list pending seeds", "err", err)
 		return
 	}
 	r.errCursor = nextCursor(pending, r.errCursor)
-	mounts, owners := map[string]error{}, map[int64]error{}
+	mounts := map[string]error{}
 	truncated := len(pending) >= maxBatch
 	for _, group := range groupCandidates(pending) {
 		if ctx.Err() != nil {
@@ -262,7 +275,9 @@ func (r *Reconciler) tick(ctx context.Context) {
 		if truncated {
 			group = r.completeGroup(ctx, group)
 		}
-		r.seedGroup(ctx, group, mounts)
+		if group = r.granted(ctx, group); len(group) > 0 {
+			r.seedGroup(ctx, group, mounts)
+		}
 	}
 }
 
@@ -338,6 +353,20 @@ func (r *Reconciler) ownerAllowed(ctx context.Context, owner int64, seen map[int
 	}
 	seen[owner] = err
 	return err
+}
+
+// granted keeps the candidates whose owner still holds the destination grant,
+// recording the refusal on the others.
+func (r *Reconciler) granted(ctx context.Context, group []Candidate) []Candidate {
+	kept := group[:0:0]
+	for _, c := range group {
+		if c.NoGrant {
+			r.setError(ctx, c.IntentID, c.SeedError, errNotAllowed.Error())
+			continue
+		}
+		kept = append(kept, c)
+	}
+	return kept
 }
 
 // mountAlive stats a destination's seed_path once per tick, bounded.

@@ -113,7 +113,9 @@ func TestEnforceAfterActivation(t *testing.T) {
 	}{
 		{"guest plays", claims(f.guest, auth.RoleGuest, false), "GET", "/api/stream/:hash/:file", 204},
 		{"guest saves progress", claims(f.guest, auth.RoleGuest, false), "PUT", "/api/library/progress", 204},
-		{"guest cannot start a torrent", claims(f.guest, auth.RoleGuest, false), "POST", "/api/stream/add", 403},
+		// The handler limits this one to what the account already holds.
+		{"guest reaches reactivation", claims(f.guest, auth.RoleGuest, false), "POST", "/api/stream/add", 204},
+		{"guest cannot upload a torrent", claims(f.guest, auth.RoleGuest, false), "POST", "/api/stream/add-file", 403},
 		{"guest cannot search", claims(f.guest, auth.RoleGuest, false), "GET", "/api/search", 403},
 		{"guest cannot list downloads", claims(f.guest, auth.RoleGuest, false), "GET", "/api/downloads", 403},
 		{"guest manages own security", claims(f.guest, auth.RoleGuest, false), "POST", "/api/auth/password", 204},

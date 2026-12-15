@@ -229,6 +229,21 @@ func LocalSetHidden(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 	}
 }
 
+// listableHidden drops the hidden entries the caller may not list.
+func listableHidden(c *gin.Context, paths []streamer.HiddenLocalPath) []streamer.HiddenLocalPath {
+	a := callerAccess(c)
+	if a.service == nil {
+		return paths
+	}
+	out := paths[:0]
+	for _, p := range paths {
+		if a.allowed(c.Request.Context(), resource{p.Mount, p.Path, "list", false}) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // LocalListHidden handles GET /api/local/hidden — the user's hidden local paths,
 // for the UI to mark/indicate them when the curtain is open.
 func LocalListHidden(s *streamer.Streamer) gin.HandlerFunc {
@@ -247,16 +262,7 @@ func LocalListHidden(s *streamer.Streamer) gin.HandlerFunc {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
-		a := callerAccess(c)
-		if a.service != nil {
-			out := paths[:0]
-			for _, p := range paths {
-				if a.allowed(c.Request.Context(), resource{p.Mount, p.Path, "list", false}) {
-					out = append(out, p)
-				}
-			}
-			paths = out
-		}
+		paths = listableHidden(c, paths)
 		if paths == nil {
 			paths = []streamer.HiddenLocalPath{}
 		}

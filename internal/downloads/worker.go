@@ -636,3 +636,6 @@ func (w *Worker) writeCtx() context.Context {
 // removed rows, finish a completion) rather than abort on its first read, so the
 // scans survive Stop() like the writes do; the loop itself ends via w.stop.
 func (w *Worker) tickCtx() context.Context { return w.writeCtx() }
+
+// RenamesWithAI reports whether completed downloads are renamed by the AI chain.
+func (w *Worker) RenamesWithAI() bool { return w.aiClient != nil }

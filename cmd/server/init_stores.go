@@ -100,6 +100,14 @@ func initPlaylistsStore(deps *appDeps) {
 	log.Printf("Playlists: PostgreSQL")
 }
 
+// initQueue starts the downloads queue after the clients its worker is built
+// with: the worker keeps what it was given.
+func initQueue(deps *appDeps) {
+	initTMDBClient(deps)
+	initAIClient(deps)
+	initDownloadsStore(deps)
+}
+
 func initDownloadsStore(deps *appDeps) {
 	if deps.streamSrv == nil {
 		return

@@ -32,6 +32,7 @@ func TestPGArchiveParkUnarchiveReactivates(t *testing.T) {
 	}
 	root := driveCopy(t, 5)
 	insertDestination(t, db, "lib", root, true)
+	grantLib(t, db)
 	insertIntent(t, db, "pub", "swarm/"+testHash+"/0", "remote_verified", "lib", true)
 	row, err := dls.CreateSeedingFromFile(ctx, downloads.Download{UserID: 5, InfoHash: testHash, FileIndex: 0,
 		FilePath: filepath.Join(root, "movie.mkv"), FileSize: 5, Name: "movie.mkv", Magnet: "magnet:?xt=urn:btih:" + testHash})
