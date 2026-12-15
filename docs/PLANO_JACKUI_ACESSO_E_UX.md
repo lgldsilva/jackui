@@ -243,5 +243,5 @@ Limitações conhecidas:
 ### Próximo passo sugerido
 
 1. Revisar o PR das pendências e fazer o merge.
-2. Atualizar o Go para 1.27.5 em PR próprio (o `govulncheck` aponta falhas na biblioteca padrão do 1.27.4).
+2. ~~Atualizar o Go para 1.27.5~~ — feito em PR próprio; o govulncheck não aponta mais achados.
 3. Fases 6 a 10: central administrativa completa (abas, filtros, simulação), suporte auditado, Android/TV com `/auth/me/permissions`, ensaio de prévia e reversão em banco isolado, metas de desempenho e acessibilidade.
