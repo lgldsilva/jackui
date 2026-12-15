@@ -166,7 +166,7 @@ func (s *Streamer) maybePersistSeed(t *torrent.Torrent) {
 	match := !pinned && s.matchesSeedTrackerLocked(t)
 	s.mu.Unlock()
 	// seedData takes the client lock: read it outside s.mu.
-	if !pinned && !(match && seedData(t) == seedDataSome) {
+	if keep := pinned || (match && seedData(t) == seedDataSome); !keep {
 		return
 	}
 	if s.persistSeed(t) != nil {

@@ -100,27 +100,31 @@ func (s *Streamer) tickSeeds() {
 	}
 	cands, trackers, hasDownload := s.seedCandidates()
 	for _, c := range cands {
-		if !matchesSeedTracker(announcesOf(c.t), trackers) {
-			continue
+		if matchesSeedTracker(announcesOf(c.t), trackers) {
+			s.judgeSeed(c, hasDownload)
 		}
-		switch seedData(c.t) {
-		case seedDataSome:
-			s.setGhost(c.e, 0, false)
-			if !c.persisted && s.persistSeed(c.t) == nil {
-				s.setPersisted(c.e, true)
-			}
-		case seedDataNone:
-			if c.relocated || (hasDownload != nil && hasDownload(c.hash)) {
-				s.setGhost(c.e, 0, false)
-				continue
-			}
-			if s.bumpGhost(c.e) {
-				s.forgetDatalessSeed(c.hash)
-				s.setPersisted(c.e, false)
-			}
-		default:
-			s.setGhost(c.e, 0, false)
+	}
+}
+
+// judgeSeed applies tickSeeds' rules to one seed-tracker candidate.
+func (s *Streamer) judgeSeed(c seedCandidate, hasDownload SeedHasDownload) {
+	switch seedData(c.t) {
+	case seedDataSome:
+		s.setGhost(c.e, 0, false)
+		if !c.persisted && s.persistSeed(c.t) == nil {
+			s.setPersisted(c.e, true)
 		}
+	case seedDataNone:
+		if c.relocated || (hasDownload != nil && hasDownload(c.hash)) {
+			s.setGhost(c.e, 0, false)
+			return
+		}
+		if s.bumpGhost(c.e) {
+			s.forgetDatalessSeed(c.hash)
+			s.setPersisted(c.e, false)
+		}
+	default:
+		s.setGhost(c.e, 0, false)
 	}
 }
 
