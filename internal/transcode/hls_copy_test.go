@@ -107,3 +107,22 @@ func TestPreferCopyNeedsDedicatedPlayback(t *testing.T) {
 		}
 	}
 }
+
+func TestReportedPlaybackModes(t *testing.T) {
+	for _, tc := range []struct {
+		spec *encodeSpec
+		want string
+	}{
+		{nil, ""},
+		{&encodeSpec{audioOnly: true}, "audio"},
+		{&encodeSpec{encoder: "copy", copyAudio: true}, "remux"},
+		{&encodeSpec{encoder: "copy"}, "audio"},
+		{&encodeSpec{encoder: "h264_nvenc"}, "gpu"},
+		{&encodeSpec{encoder: "libx264"}, "cpu"},
+	} {
+		session := &HLSSession{spec: tc.spec}
+		if got := session.PlaybackMode(); got != tc.want {
+			t.Errorf("%+v: got %q, want %q", tc.spec, got, tc.want)
+		}
+	}
+}

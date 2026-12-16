@@ -48,3 +48,24 @@ it('handles fatal capacity events only for the current id', async () => {
   expect(result.current.status).toBe('busy')
   unmount()
 })
+
+it('stops an old player when the server reports replacement on another device', async () => {
+  const post = vi.mocked(api.post)
+  post.mockReset().mockResolvedValueOnce({ data: { status: 'ready' } })
+    .mockResolvedValueOnce({ data: { status: 'active', mode: 'remux' } })
+    .mockResolvedValue({ data: { status: 'replaced' } })
+  vi.useFakeTimers()
+  const { result, unmount } = renderHook(() => usePlaybackIntent('abc', true, true, false, true))
+  try {
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+    expect(result.current.mode).toBe('remux')
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(result.current.blocked).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000) })
+    expect(post).toHaveBeenCalledTimes(3)
+  } finally {
+    unmount()
+    vi.useRealTimers()
+  }
+})
