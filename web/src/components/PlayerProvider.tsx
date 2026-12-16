@@ -93,7 +93,7 @@ export function usePlayer(): PlayerAPI {
 }
 
 export default function PlayerProvider({ children }: { readonly children: ReactNode }) {
-  const [current, setCurrent] = useState<{ result: SearchResult; fileIdx?: number; initialSeek?: number } | null>(null)
+  const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number } | null>(null)
   const [playlist, setPlaylist] = useState<PlaylistState | null>(null)
   const [repeat, setRepeat] = useState<RepeatMode>('none')
   const [shuffle, setShuffle] = useState(false)
@@ -130,16 +130,16 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     savePlaylistSnapshot(playlist.name, playlist.items, playlist.order[playlist.position])
   }, [playlist])
 
-  const playSingle = useCallback((result: SearchResult, initialFileIndex?: number, initialSeek?: number, expand = false) => {
+  const playSingle = useCallback((result: SearchResult, initialFileIndex?: number, initialSeek?: number, expand = false, passive = false) => {
     setStartExpanded(expand)
     setPlaylist(null)
     // Single item replaces the playlist context — clears the snapshot so a
     // cold boot doesn't resurrect an old list the user is no longer in.
     clearPlaylistSnapshot()
-    setCurrent({ result, fileIdx: initialFileIndex, initialSeek })
+    setCurrent({ result, fileIdx: initialFileIndex, initialSeek, passive })
   }, [])
 
-  const playPlaylist = useCallback((name: string, items: PlaylistItem[], startIndex = 0, expand = false) => {
+  const playPlaylist = useCallback((name: string, items: PlaylistItem[], startIndex = 0, expand = false, passive = false) => {
     if (items.length === 0) return
     setStartExpanded(expand)
     const safeStart = Math.max(0, Math.min(items.length - 1, startIndex))
@@ -149,7 +149,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     const position = shuffle ? 0 : safeStart
     setPlaylist({ name, items, order, position })
     const first = playlistItemToResult(items[order[position]])
-    setCurrent(first)
+    setCurrent({ ...first, passive })
   }, [shuffle])
 
   // Jump to an arbitrary item (and file) of the active playlist. Used by the
@@ -185,7 +185,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     clearPlaylistSnapshot()
   }, [])
 
-  const goTo = useCallback((delta: number) => {
+  const goTo = useCallback((delta: number, passive = false) => {
     const pl = playlistRef.current
     // Diagnostic: helps debug "player closed mid-playlist" reports — captures
     // the exact state at the advance decision point. Inspect via DevTools when
@@ -210,7 +210,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // Repeat-one short-circuits with the same item (caller may use this to replay)
     if (repeatRef.current === 'one' && delta > 0) {
       const same = playlistItemToResult(pl.items[pl.order[pl.position]])
-      setCurrent(same)
+      setCurrent({ ...same, passive })
       return
     }
     if (next >= len) {
@@ -232,7 +232,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // DIAGNOSTIC: every item change by advance (gesture OR onEnded) lands in the
     // server log — to pin down "ghost" track switches on the iPhone.
     clientLog('info', 'player', 'goTo item change', { delta, from: pl.position, to: next, item: pl.order[next], repeat: repeatRef.current })
-    setCurrent(playlistItemToResult(pl.items[pl.order[next]]))
+    setCurrent({ ...playlistItemToResult(pl.items[pl.order[next]]), passive })
   }, [])
 
   const next = useCallback(() => goTo(1), [goTo])
@@ -377,8 +377,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     const hash = playUrlParam
     const realHash = () => new URLSearchParams(globalThis.location.search).get('play')
     const deps: PlayUrlDeps = {
-      playSingle,
-      playPlaylist,
+      playSingle: (result, file, seek, expand) => playSingle(result, file, seek, expand, true),
+      playPlaylist: (name, items, index, expand) => playPlaylist(name, items, index, expand, true),
       close,
       hasCurrent: !!current,
       loadSnapshot: loadPlaylistSnapshot,
@@ -400,7 +400,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       const f = urlFileSwitch(hash, fileUrlParam, { hash: lastSyncedHashRef.current, file: lastSyncedFileRef.current })
       lastSyncedFileRef.current = fileUrlParam
       // PlayerModal applies a changed initialFileIndex to the open player.
-      if (f !== undefined) setCurrent(c => (c ? { ...c, fileIdx: f } : c))
+      if (f !== undefined) setCurrent(c => (c ? { ...c, fileIdx: f, passive: true } : c))
       return
     }
     lastSyncedFileRef.current = fileUrlParam
@@ -508,6 +508,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
           onClose={close}
           playlist={playlistView}
           onPlaylistAdvance={next}
+          onAutoAdvance={() => goTo(1, true)}
+          passive={current.passive}
           onPlaylistPrevious={previous}
           onPlaylistJump={playPlaylistAt}
           repeat={repeat}

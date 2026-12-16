@@ -76,6 +76,9 @@ func ServeSegment(c *gin.Context, sess *transcode.HLSSession, segName string) {
 // HLSStartStatus maps a GetOrStart error to its HTTP status: the session cap
 // is a 429 (retryable once another playback ends), anything else a 500.
 func HLSStartStatus(err error) int {
+	if errors.Is(err, transcode.ErrPlaybackReplaced) {
+		return http.StatusGone
+	}
 	if errors.Is(err, transcode.ErrTooManySessions) {
 		return http.StatusTooManyRequests
 	}

@@ -35,8 +35,9 @@ describe('useTrackProbe', () => {
     expect(setProbe).not.toHaveBeenCalled()
     expect(setEmbeddedSub).not.toHaveBeenCalled()
 
-    await act(async () => { probes.get(2)!(probeOf('eng')) })
+    await act(async () => { probes.get(2)!({ ...probeOf('eng'), needsTranscode: false, videoCodec: 'h264' }) })
     expect(setProbe).toHaveBeenCalledTimes(1)
+    expect(setProbe.mock.calls[0][0]).toMatchObject({ needsTranscode: false, videoCodec: 'h264' })
     expect(setProbe.mock.calls[0][0].subtitles[0].language).toBe('eng')
   })
 

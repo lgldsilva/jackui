@@ -24,69 +24,100 @@ import (
 // it on stop); when an existing session is returned or creation fails, the
 // source is closed here (io.Closer sources only). Callers must NOT close it.
 func (m *HLSSessionManager) GetOrStart(ctx context.Context, opts HLSStartOpts) (*HLSSession, error) {
-	// effKey splits VOD-eligible from non-eligible clients (see EffectiveKey).
-	effKey := m.EffectiveKey(opts.Key, opts.NativeHLS)
+	key := m.EffectiveKey(opts.Key, opts.NativeHLS)
 	for {
-		m.mu.Lock()
-		if m.stopped {
-			// After Stop() the gcLoop is gone: a session started now would
-			// never be reaped (ffmpeg + loopback server leaked until exit).
-			m.mu.Unlock()
+		claim, err := m.claimSession(ctx, key, opts)
+		if err != nil || claim.hit != nil {
 			closeIfCloser(opts.Source)
-			return nil, ErrManagerStopped
+			return claim.hit, err
 		}
-		if s, ok := m.sess[effKey]; ok {
-			if s.failedBeforeOutput() {
-				// The encoder died before producing anything (bad args, invalid
-				// input, missing caps…). Reap and fall through to a fresh build so
-				// the client's retry relaunches instead of failing until the idle
-				// GC collects the corpse.
-				delete(m.sess, effKey)
-				m.mu.Unlock()
-				s.stop()
-				continue
-			}
-			s.mu.Lock()
-			s.LastAccess = time.Now()
-			s.mu.Unlock()
-			m.mu.Unlock()
-			// The session already owns ITS source; this caller's copy would leak.
-			closeIfCloser(opts.Source)
-			return s, nil
+		if claim.cleanup != nil {
+			claim.cleanup()
 		}
-		ch, inFlight := m.starting[effKey]
-		if !inFlight {
-			victim, aerr := m.admitLocked(opts.Owner)
-			if aerr != nil {
-				m.mu.Unlock()
+		if claim.build != nil {
+			return m.runBuild(claim.build, key, opts)
+		}
+		if claim.wait != nil {
+			select {
+			case <-claim.wait:
+			case <-ctx.Done():
 				closeIfCloser(opts.Source)
-				return nil, aerr
+				return nil, ctx.Err()
 			}
-			ch = make(chan struct{})
-			m.starting[effKey] = ch
-			if m.startingOwner != nil {
-				m.startingOwner[effKey] = opts.Owner
-			}
-			m.mu.Unlock()
-			if victim != nil {
-				victim.stop()
-			}
-			break // we are the builder
-		}
-		m.mu.Unlock()
-		// Another request is building this session (probe + launch can take
-		// ~30s). Wait and re-check instead of spawning a duplicate encoder
-		// into the same segment directory.
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			closeIfCloser(opts.Source)
-			return nil, ctx.Err()
 		}
 	}
+}
 
-	s, err := m.buildSession(ctx, effKey, opts)
-	return m.finishBuild(effKey, opts, s, err)
+// Admission is atomic under mu. Cleanup, waits and launches must run outside
+// the lock. A cleanup without a builder reaps a failed hit before retrying.
+type sessionClaim struct {
+	hit     *HLSSession
+	cleanup func()
+	wait    <-chan struct{}
+	build   context.Context
+}
+
+func (m *HLSSessionManager) claimSession(ctx context.Context, key string, opts HLSStartOpts) (sessionClaim, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopped {
+		return sessionClaim{}, ErrManagerStopped
+	}
+	if err := ctx.Err(); err != nil {
+		return sessionClaim{}, err
+	}
+	p, err := m.intentLocked(opts.Owner, opts.Playback)
+	if err != nil {
+		return sessionClaim{}, err
+	}
+	if s := m.sess[key]; s != nil {
+		return m.claimExistingLocked(opts, s)
+	}
+	if ch := m.starting[key]; ch != nil {
+		return sessionClaim{wait: ch}, nil
+	}
+	if m.draining != nil {
+		return sessionClaim{wait: m.draining}, nil
+	}
+	cleanup, err := m.prepareSlotLocked(opts.Owner, p)
+	if err != nil {
+		return sessionClaim{}, err
+	}
+	return sessionClaim{cleanup: cleanup, build: m.reserveBuildLocked(ctx, key, opts)}, nil
+}
+
+func (m *HLSSessionManager) claimExistingLocked(opts HLSStartOpts, s *HLSSession) (sessionClaim, error) {
+	if !s.matchesPlayback(opts.Owner, opts.Playback) {
+		return sessionClaim{}, ErrPlaybackReplaced
+	}
+	if s.failedBeforeOutput() {
+		delete(m.sess, s.Key)
+		return sessionClaim{cleanup: s.stop}, nil
+	}
+	s.mu.Lock()
+	s.LastAccess = time.Now()
+	s.mu.Unlock()
+	return sessionClaim{hit: s}, nil
+}
+
+func (m *HLSSessionManager) prepareSlotLocked(owner string, p *playbackIntent) (func(), error) {
+	if id := m.replacementLocked(p); id != "" {
+		events.HLSAdmissionEvent(events.HLSAdmitReplaced)
+		return m.retireLocked(id), nil
+	}
+	victim, err := m.admitIntentLocked(owner, p)
+	if victim != nil {
+		return victim.stop, nil
+	}
+	return nil, err
+}
+
+func (m *HLSSessionManager) runBuild(ctx context.Context, key string, opts HLSStartOpts) (*HLSSession, error) {
+	if err := ctx.Err(); err != nil {
+		return m.finishBuild(key, opts, nil, err)
+	}
+	s, err := m.buildSession(ctx, key, opts)
+	return m.finishBuild(key, opts, s, err)
 }
 
 // finishBuild publishes a freshly built session (or its failure) and releases
@@ -95,18 +126,25 @@ func (m *HLSSessionManager) GetOrStart(ctx context.Context, opts HLSStartOpts) (
 func (m *HLSSessionManager) finishBuild(effKey string, opts HLSStartOpts, s *HLSSession, err error) (*HLSSession, error) {
 	m.mu.Lock()
 	var orphan *HLSSession
-	if err == nil && m.stopped {
+	if _, stale := m.intentLocked(opts.Owner, opts.Playback); stale != nil {
+		orphan, s, err = s, nil, stale
+	} else if err == nil && m.stopped {
 		orphan, s, err = s, nil, ErrManagerStopped
 	}
 	if err == nil {
+		s.playback = opts.Playback
 		s.owner = opts.Owner
 		m.sess[effKey] = s
 	}
 	ch := m.starting[effKey]
 	delete(m.starting, effKey)
 	delete(m.startingOwner, effKey)
+	if b, ok := m.pending[effKey]; ok {
+		b.cancel()
+		delete(m.pending, effKey)
+	}
 	m.mu.Unlock()
-	close(ch) // wake waiters: on success they find the session; on failure one retries
+	defer close(ch) // cancelled builders only wake replacements after teardown
 	switch {
 	case orphan != nil:
 		orphan.stop() // owns (and closes) opts.Source
@@ -217,7 +255,7 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 	}
 
 	encoder := caps.Preferred
-	if opts.VideoCodec != "" {
+	if opts.VideoCodec != "" && opts.VideoCodec != "copy" {
 		encoder = opts.VideoCodec
 	}
 
@@ -228,6 +266,11 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 	}
 
 	durationSec := m.resolveDuration(ctx, effKey, opts, caps.FFmpegPath, inputURL)
+	if err := ctx.Err(); err != nil {
+		_ = srv.Close()
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
 	m.cacheDuration(opts.Key, durationSec)
 
 	// Encoding flags live in encodeSpec.args so seek-restart can rebuild them.
@@ -235,6 +278,10 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 	// playlist; vod=false keeps the proven EVENT/live path. See shouldVOD.
 	mode := m.vodMode
 	vod := shouldVOD(durationSec, opts.ForceVOD, mode, opts.NativeHLS)
+	copyVideo := opts.allowCopy(vod, durationSec)
+	if copyVideo {
+		encoder = "copy"
+	}
 	s := &HLSSession{
 		Key:         effKey,
 		Dir:         dir,
@@ -249,7 +296,9 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 			inputURL:        inputURL,
 			encoder:         encoder,
 			ffmpegPath:      caps.FFmpegPath,
-			vod:             vod,
+			vod:             vod && !copyVideo,
+			copyVOD:         copyVideo && vod,
+			copyAudio:       copyVideo && opts.PreserveSourceAudio,
 			audioOnly:       opts.AudioOnly,
 			audioTrack:      opts.AudioTrack,
 			variantHeight:   opts.Variant.Height,
@@ -264,17 +313,23 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 	m.reserveDecodeMode(s)
 
 	reason := ""
-	if !vod {
+	if copyVideo {
+		reason = " mode=" + s.PlaybackMode()
+	} else if !vod {
 		reason = " reason=" + vodReason(durationSec, opts.ForceVOD, mode, opts.NativeHLS)
 	}
-	log.Printf("hls: starting session %q (vod=%v sw_decode=%v%s)", effKey, s.spec.vod, s.spec.swDecode, reason)
+	log.Printf("hls: starting session %q (vod=%v sw_decode=%v%s)", effKey, vod, s.spec.swDecode, reason)
 	if err := s.launch(0); err != nil {
 		s.releaseGPUSlot()
 		_ = srv.Close()
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	events.HLSSessionStarted(s.spec.vod, !s.spec.usesHWDecode() || s.spec.swDecode)
+	if copyVideo {
+		events.HLSCopyStarted(vod, s.spec.copyAudio)
+	} else {
+		events.HLSSessionStarted(vod, !s.spec.usesHWDecode())
+	}
 
 	if durationSec <= 0 && mode != VODOff {
 		// Born EVENT only because the probe failed — re-probe in background so
@@ -333,6 +388,9 @@ func (m *HLSSessionManager) reclaimIdleGPUSlot() bool {
 	var victimKey string
 	var oldest time.Time
 	for k, cand := range m.sess {
+		if managedPlayback(cand.playback) {
+			continue
+		}
 		cand.mu.Lock()
 		idle := now.Sub(cand.LastAccess)
 		holds := cand.holdsGPUSlot

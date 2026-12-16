@@ -49,6 +49,10 @@ type HLSSessionManager struct {
 	// startingOwner mirrors starting with the owner of each in-flight build so
 	// the per-owner cap counts sessions that are still launching.
 	startingOwner map[string]string
+	intents       map[string]*playbackIntent
+	pending       map[string]pendingPlayback
+	intentOrder   uint64
+	draining      chan struct{} // closed after displaced encoders and pending builders have stopped
 	// maxSessions / maxPerOwner cap concurrent sessions (0 = unlimited); see
 	// hls_limits.go. Guarded by mu.
 	maxSessions int
@@ -77,6 +81,7 @@ type HLSSessionManager struct {
 // (deduped across concurrent requests for the same content).
 type HLSSession struct {
 	Key        string
+	playback   string
 	owner      string // HLSStartOpts.Owner — per-owner cap accounting
 	Dir        string
 	Cmd        *exec.Cmd
@@ -218,6 +223,9 @@ func (m *HLSSessionManager) Stop() {
 		return
 	}
 	m.stopped = true
+	for _, p := range m.pending {
+		p.cancel()
+	}
 	close(m.stopCh)
 	sessions := make([]*HLSSession, 0, len(m.sess))
 	for k, s := range m.sess {
@@ -263,6 +271,7 @@ func (m *HLSSessionManager) gcLoop() {
 		now := time.Now()
 		var reaped []*HLSSession
 		m.mu.Lock()
+		m.pruneIntentsLocked(now)
 		for k, s := range m.sess {
 			s.mu.Lock()
 			idle := now.Sub(s.LastAccess)
@@ -297,6 +306,7 @@ func (m *HLSSessionManager) gcLoop() {
 // fails on MP4 with `moov` at end of file because pipe input is non-seekable
 // — ffmpeg can't walk past a multi-GB mdat box to read the metadata.
 type HLSStartOpts struct {
+	Playback            string        // optional, isolated client playback identifier
 	Key                 string        // raw content key, e.g. `${hash}-${fileIdx}`; EffectiveKey may add a mode suffix
 	Source              io.ReadSeeker // seekable input — wrapped by an internal HTTP server
 	SourceSize          int64         // total size hint; required when the underlying reader lies about EOF

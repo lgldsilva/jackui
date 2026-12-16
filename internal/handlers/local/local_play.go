@@ -312,7 +312,8 @@ func LocalPlayBatch(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			// video to HLS): applied ONLY to video files below (audio ignores it),
 			// so a pre-warmed URL matches exactly what the actual play resolves —
 			// otherwise iOS would read a cached "direct" URL and stall on video.
-			ForceHLS bool `json:"forceHLS"`
+			Caps     string `json:"caps"`
+			ForceHLS bool   `json:"forceHLS"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil || req.Mount == "" || len(req.Paths) == 0 {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, ErrMissingMountOrPathParam)
@@ -335,6 +336,9 @@ func LocalPlayBatch(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		batch := playBatch{b: b, mount: req.Mount, username: username, token: token, forceHLS: req.ForceHLS}
+		if req.Caps != "" {
+			batch.caps = clientcaps.Parse(req.Caps)
+		}
 		items := batch.resolve(ctx, req.Paths, hidden)
 		c.JSON(http.StatusOK, gin.H{"items": items})
 	}
@@ -360,6 +364,7 @@ type playBatch struct {
 	b                      *lb.Browser
 	mount, username, token string
 	forceHLS               bool
+	caps                   map[string]bool
 }
 
 func (pb playBatch) resolve(ctx context.Context, paths []string, hidden []bool) []LocalPlayBatchItem {
@@ -376,7 +381,7 @@ func (pb playBatch) resolve(ctx context.Context, paths []string, hidden []bool) 
 				items[i] = LocalPlayBatchItem{Path: p, Error: "not found"}
 				return
 			}
-			items[i] = resolveBatchItem(ctx, pb.b, pb.mount, p, pb.username, pb.token, pb.forceHLS)
+			items[i] = resolveBatchItem(ctx, pb.b, pb.mount, p, pb.username, pb.token, pb.forceHLS, pb.caps)
 		}(i, p)
 	}
 	wg.Wait()
@@ -387,7 +392,7 @@ func (pb playBatch) resolve(ctx context.Context, paths []string, hidden []bool) 
 // stat it, then reuse the same audio/video resolvers as the single GET. Extracted
 // from the goroutine so LocalPlayBatch stays well under the cognitive-complexity
 // gate. Returns a per-file Error instead of failing the whole batch.
-func resolveBatchItem(ctx context.Context, b *lb.Browser, mount, p, username, token string, forceHLS bool) LocalPlayBatchItem {
+func resolveBatchItem(ctx context.Context, b *lb.Browser, mount, p, username, token string, forceHLS bool, caps map[string]bool) LocalPlayBatchItem {
 	abs, err := b.ResolvePathFor(mount, p, username)
 	if err != nil {
 		return LocalPlayBatchItem{Path: p, Error: err.Error()}
@@ -399,7 +404,7 @@ func resolveBatchItem(ctx context.Context, b *lb.Browser, mount, p, username, to
 	if isAudioByExt(p) {
 		resp = localPlayAudioResp(ctx, abs, mount, p, token)
 	} else {
-		resp = localPlayVideoResp(ctx, forceHLS, abs, mount, p, token, nil)
+		resp = localPlayVideoResp(ctx, forceHLS, abs, mount, p, token, caps)
 	}
 	return LocalPlayBatchItem{
 		Path: p, Kind: resp.Kind, URL: resp.URL,

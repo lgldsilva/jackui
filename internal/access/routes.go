@@ -105,6 +105,8 @@ var routeRules = []routeRule{
 	{"POST", "/api/stream/prefetch/:hash/:file", Play},
 	{"POST", "/api/stream/art/:hash/resolve", Play},
 	{"POST", "/api/stream/art/resolve/batch", Play},
+	{"POST", "/api/stream/playback", Play},
+	{"POST", "/api/local/playback", Play},
 	{"POST", "/api/stream/metadata/batch", Play},
 	{"POST", "/api/stream/:hash/viewer", Play},
 	{"DELETE", "/api/stream/:hash/viewer", Play},

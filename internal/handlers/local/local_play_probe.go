@@ -64,6 +64,7 @@ var browserSafeAudioCodecs = map[string]bool{
 // plus the FIRST video and audio codec names. Fast (a few hundred ms typical);
 // happens once when the user clicks Play.
 type localProbe struct {
+	media       *streamer.ProbeResult
 	Container   string
 	VideoCodec  string
 	AudioCodec  string
@@ -83,6 +84,7 @@ func probeLocalFile(ctx context.Context, path string) (localProbe, error) {
 		return localProbe{}, err
 	}
 	p := localProbe{
+		media:       &res,
 		DurationSec: res.DurationSec,
 		Container:   res.Container,
 		VideoCodec:  res.VideoCodec,

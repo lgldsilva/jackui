@@ -1,3 +1,5 @@
+import type { PlaybackPreference } from './playbackPreference'
+import { localQS, parseLocalHash } from '../../api/local-base'
 import {
   TorrentInfo,
   StreamProbe,
@@ -52,6 +54,7 @@ export type MediaUrlInput = {
   authEnabled: boolean
   probe: StreamProbe | null
   playbackID?: string
+  preference?: PlaybackPreference
 }
 
 // burnSubTranscodeURL: the PROGRESSIVE transcode URL carrying ?burnsub=<osFileId>
@@ -80,7 +83,7 @@ export function burnSubTranscodeURL(hash: string, fileIdx: number, fileId: strin
 // seekable and had ffmpeg dying on every byte-range (Chrome AND iOS Edge). (HLS uses the
 // default audio track → AAC; non-default track selection and image-based subtitle
 // burn don't go through here — the HLS-everywhere tradeoff.)
-type StreamURLInput = Pick<MediaUrlInput, 'info' | 'selectedFile' | 'serverReady' | 'mediaToken' | 'transcodeAudio' | 'playbackID'> & {
+type StreamURLInput = Pick<MediaUrlInput, 'info' | 'selectedFile' | 'serverReady' | 'mediaToken' | 'transcodeAudio' | 'playbackID' | 'preference' | 'forceH264'> & {
   tokenMissing: boolean
   isTranscoded: boolean
   burnSubFileId: string | null
@@ -95,8 +98,14 @@ function buildStreamURL(input: StreamURLInput): string {
   // transcodeAudio rides along (finding 2): the progressive MP4 must carry the
   // selected (browser-decodable) audio track, not the untouched source one.
   if (burnSubFileId) return burnSubTranscodeURL(info.infoHash, selectedFile, burnSubFileId, mediaToken, transcodeAudio)
-  if (!isTranscoded) return streamFileURL(info.infoHash, selectedFile, mediaToken)
-  return appendNativeHLS(streamHLSMasterURL(info.infoHash, selectedFile, mediaToken, transcodeAudio ?? undefined, playbackID))
+  if (!isTranscoded) {
+    const loc = input.preference === 'direct' && parseLocalHash(info.infoHash)
+    if (loc) return withToken(`/api/local/file?${localQS(loc.mount, loc.path)}`, mediaToken)
+    return streamFileURL(info.infoHash, selectedFile, mediaToken)
+  }
+  const url = streamHLSMasterURL(info.infoHash, selectedFile, mediaToken, transcodeAudio ?? undefined, playbackID)
+  const smart = playbackID && !input.forceH264 && input.preference !== 'compatibility' && info.files?.[selectedFile]?.isVideo
+  return appendNativeHLS(smart ? url + '&smart=1' : url)
 }
 
 // appendNativeHLS marks the HLS master URL when the client plays HLS natively
@@ -139,21 +148,16 @@ function buildSubtitleVttURL(input: MediaUrlInput, tokenMissing: boolean, burnSu
 }
 
 function pickEncoderLabel(caps: TranscodeCapabilities | null): string {
+  if (caps?.preferred === 'libx264') return 'CPU'
   if (caps?.hasNvidia) return 'NVENC'
   if (caps?.hasVaapi) return 'VAAPI'
   if (caps?.hasQsv) return 'QSV'
   return 'CPU'
 }
 
-// computeIsTranscoded: does the track go through HLS-transcode (true) or direct-play
-// (false)? Decided by the REAL CODEC (backend probe, browser-agnostic:
-// MKV/HEVC/AV1/AC3/DTS don't direct-play in any browser). It used to be by NAME, which
-// sent incompatible ones to direct-play → errorCode 4 on Safari. The probe
-// (useTrackProbe) arrives soon; until then, falls to a name heuristic just
-// to shrink the window — the probe overwrites as soon as available. Extracted so
-// PlayerModal can gate the gapless engine (direct-play only) BEFORE the early-return,
-// using the SAME truth as computeMediaUrls.
+// The legacy name denotes the HLS transport, which may also remux.
 export function computeIsTranscoded(input: {
+  preference?: PlaybackPreference
   info: TorrentInfo | null
   selectedFile: number
   transcodeAudio: number | null
@@ -163,17 +167,17 @@ export function computeIsTranscoded(input: {
   burnSubFileId?: string | null
   probe: StreamProbe | null
 }): boolean {
+  if (input.info?.files?.[input.selectedFile]?.isVideo) {
+    if (input.preference === 'direct') return false
+    if (input.preference === 'compatibility') return true
+  }
   const explicitTranscode = input.transcodeAudio !== null || input.forceH264 || input.burnSubTrack !== null || !!input.burnSubFileId
   if (explicitTranscode) return true
   if (input.info && isLocalHash(input.info.infoHash) && input.info.localPlaybackKind) {
-    return input.info.localPlaybackKind === 'hls'
+    return input.probe?.reason === 'decoder' || input.info.localPlaybackKind === 'hls'
   }
-  const selectedFilename = input.info?.files?.[input.selectedFile]?.path ?? ''
-  const nameSuggestsTranscode =
-    /(x265|h\.?265|hevc|av1|vp9|2160p?|4k|uhd)/i.test(selectedFilename) ||
-    /\.(mkv|avi|ts|m2ts|wmv|flv|mpg|mpeg|ogv)$/i.test(selectedFilename)
-  const needsTranscode = input.probe?.needsTranscode ?? nameSuggestsTranscode
-  return needsTranscode
+  if (input.probe?.playMethod) return input.probe.playMethod === 'transcode'
+  return input.probe?.needsTranscode === true
 }
 
 export function computeMediaUrls(input: MediaUrlInput) {
@@ -188,12 +192,13 @@ export function computeMediaUrls(input: MediaUrlInput) {
   // yet, so local playback keeps its normal routing (documented gap, lane W2).
   // A latched burn failure (onError on the burn URL) drops the routing so the
   // stream falls back to direct/HLS with the subtitle unburned on the <track>.
-  const burnSubFileId = burnDefault && !burnFailed && autoSub && info && !isLocalHash(info.infoHash) ? autoSub.id : null
-  const isTranscoded = computeIsTranscoded({ info, selectedFile, transcodeAudio, forceH264, burnSubTrack, burnSubFileId, probe })
+  const preference = info?.files?.[selectedFile]?.isVideo ? input.preference : undefined
+  const burnSubFileId = preference !== 'direct' && burnDefault && !burnFailed && autoSub && info && !isLocalHash(info.infoHash) ? autoSub.id : null
+  const isTranscoded = computeIsTranscoded({ preference, info, selectedFile, transcodeAudio, forceH264, burnSubTrack, burnSubFileId, probe })
 
   const streamURL = buildStreamURL({
     info, selectedFile, serverReady, tokenMissing, isTranscoded, mediaToken, transcodeAudio,
-    playbackID: input.playbackID,
+    preference, forceH264, playbackID: input.playbackID,
     burnSubFileId,
   })
   const subtitleVttURL = buildSubtitleVttURL(input, tokenMissing, burnSubFileId)
@@ -232,6 +237,12 @@ export function computeMediaUrls(input: MediaUrlInput) {
 // reference to it (a destroyed Hls must not be reused by menus/audio switching).
 export function recoverHlsFatal(hls: Hls, data: ErrorData): boolean {
   if (!data.fatal) return false
+  // Capacity and revocation belong to the playback control plane. Replaying
+  // the manifest from this instance cannot recover either condition.
+  if (data.response?.code === 410 || data.response?.code === 429) {
+    hls.destroy()
+    return true
+  }
   const errorTypes = (hls.constructor as typeof Hls).ErrorTypes ?? {
     NETWORK_ERROR: 'networkError',
     MEDIA_ERROR: 'mediaError',

@@ -7,8 +7,8 @@ import { ActiveStreamView } from './ActiveStreamView'
 import { PlayerLoadingOverlay } from './PlayerOverlays'
 
 const SLOW = 'Retrying via server transcode — source is slow'
-const CODEC = 'Converting via GPU — incompatible original codec (HEVC/AV1)'
-const ACTIVE = 'Transcoding active — the first frames take longer'
+const CODEC = 'Adapting an incompatible media format'
+const ACTIVE = 'Preparing playback on the server'
 
 beforeAll(async () => {
   await i18n.changeLanguage('en-US')

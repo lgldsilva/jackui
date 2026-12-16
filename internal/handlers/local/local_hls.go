@@ -43,7 +43,7 @@ func LocalHLSMaster(b *lb.Browser, mgr *transcode.HLSSessionManager, reg *locals
 		abs, stat, knownDur := in.abs, in.stat, in.knownDur
 		sess, err := startLocalHLSSession(c, mgr, reg, localHLSSource{
 			mount: mount, path: scoped, abs: abs, stat: stat, sessMount: in.sessMount,
-			nativeHLS: httpshared.NativeHLSParam(c), knownDur: knownDur,
+			nativeHLS: httpshared.NativeHLSParam(c), knownDur: knownDur, probe: in.probe,
 			audioOnly:  isAudioByExt(path),
 			audioTrack: httpshared.ParseIntOr(c.Query("audio"), -1),
 		})
@@ -79,6 +79,7 @@ func resolveLocalHLSInput(c *gin.Context, b *lb.Browser, cache *localcache.Cache
 	}
 	if probe, perr := probeLocalFile(c.Request.Context(), in.abs); perr == nil {
 		in.knownDur = probe.DurationSec
+		in.probe = probe
 	}
 	return in, true
 }
@@ -86,6 +87,7 @@ func resolveLocalHLSInput(c *gin.Context, b *lb.Browser, cache *localcache.Cache
 // localHLSInput is what an HLS session reads (the cached copy when ready) plus
 // the session-key mount of the file it stands for.
 type localHLSInput struct {
+	probe     localProbe
 	abs       string
 	stat      os.FileInfo
 	knownDur  float64
@@ -112,6 +114,7 @@ func resolveLocalFileStat(b *lb.Browser, mount, path string) (string, os.FileInf
 // (size), and the per-request transcode hints (native HLS client, known
 // duration). Grouped into a struct to keep startLocalHLSSession's signature lean.
 type localHLSSource struct {
+	probe            localProbe
 	mount, path, abs string
 	sessMount        string // hlsMount of the source; "" = the caller's plain view of mount
 	stat             os.FileInfo
@@ -150,7 +153,8 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 	// and closes it when it stops (it outlives this request). The metering key
 	// (transferKeyHLS == key+"-hls") is what /local/transfer-status looks up.
 	source := mountSource(reg, meterKey, f, src.stat.Size())
-	sess, err := mgr.GetOrStart(c.Request.Context(), transcode.HLSStartOpts{
+	opts := transcode.HLSStartOpts{
+		Playback:         httpshared.PlaybackSession(c),
 		Key:              key,
 		Source:           source,
 		SourceSize:       src.stat.Size(),
@@ -163,7 +167,11 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 		AudioOnly:  src.audioOnly,
 		AudioTrack: src.audioTrack,
 		Owner:      auth.UserKey(c),
-	})
+	}
+	if src.probe.media != nil && c.Query("smart") == "1" {
+		opts.PreferCopy(src.probe.media.HLSCopyTracks(opts.AudioTrack))
+	}
+	sess, err := mgr.GetOrStart(c.Request.Context(), opts)
 	if err != nil {
 		// GetOrStart owns the source and has already closed it, including when
 		// the session cap refuses the start.
@@ -358,7 +366,11 @@ func resolveLocalSession(c *gin.Context, mgr *transcode.HLSSessionManager, sessM
 	// EffectiveKey must match the master's — native_hls E audio rodam em toda seg URL.
 	raw := localHLSKey(c, sessMount, path, httpshared.ParseIntOr(c.Query("audio"), -1))
 	key := mgr.EffectiveKey(raw, httpshared.NativeHLSParam(c))
-	sess, err := mgr.Peek(key)
+	sess, err := mgr.PeekPlayback(key, auth.UserKey(c), httpshared.PlaybackSession(c))
+	if httpshared.HLSStartStatus(err) == http.StatusGone {
+		c.Status(http.StatusGone)
+		return nil
+	}
 	if err != nil {
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, "session not active — request the playlist again")
 		return nil

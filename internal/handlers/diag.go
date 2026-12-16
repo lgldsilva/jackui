@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/metrics/events"
 	"github.com/lgldsilva/jackui/internal/middleware"
 )
 
@@ -34,6 +35,15 @@ func ClientLog() gin.HandlerFunc {
 		var p ClientLogPayload
 		if err := c.ShouldBindJSON(&p); err != nil {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
+			return
+		}
+		if p.Tag == "playback-timing" {
+			ms, ok := p.Data["ms"].(float64)
+			transport, _ := p.Data["transport"].(string)
+			if ok {
+				events.ObservePlayback(p.Msg, transport, ms)
+			}
+			c.Status(http.StatusNoContent)
 			return
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)

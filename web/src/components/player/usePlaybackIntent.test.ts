@@ -1,0 +1,50 @@
+import { renderHook, waitFor, act } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { api } from '../../api/http'
+import { usePlaybackIntent } from './usePlaybackIntent'
+
+vi.mock('../../api/http', () => ({ api: { post: vi.fn() } }))
+
+it('releases the previous player, scopes library control to the primary and resumes with a fresh id', async () => {
+  const post = vi.mocked(api.post)
+  post.mockResolvedValue({ data: { status: 'ready' } })
+  const { result, rerender, unmount } = renderHook((source: string) =>
+    usePlaybackIntent(source, true, true, false), { initialProps: 'abc' })
+  await waitFor(() => expect(result.current.id).toMatch(/^p1-/))
+  const previous = result.current.id
+  rerender('local-abc')
+  await waitFor(() => expect(result.current.id).toMatch(/^p1-/))
+  expect(result.current.id).not.toEqual(previous)
+  expect(post).toHaveBeenCalledWith('/stream/playback', null, expect.objectContaining({params:{action:'release', playback:previous}}))
+  expect(post).toHaveBeenCalledWith('/local/playback', null, expect.anything())
+  const before = result.current.id
+  act(() => result.current.resume())
+  await waitFor(() => expect(result.current.id && result.current.id !== before).toBe(true))
+  unmount()
+})
+
+it('does not downgrade a failed registration or promote passive playback', async () => {
+  const post = vi.mocked(api.post)
+  post.mockReset().mockRejectedValue({ response: { status: 409 } })
+  const { result, unmount } = renderHook(() => usePlaybackIntent('abc', true, true, false))
+  await waitFor(() => expect(result.current.blocked).toBe(true))
+  expect(post.mock.calls[0][2]).toMatchObject({ params: { action: 'passive' } })
+  expect(result.current.status).toBe('unavailable')
+  unmount()
+})
+
+it('handles fatal capacity events only for the current id', async () => {
+  const post = vi.mocked(api.post)
+  post.mockReset().mockResolvedValue({ data: { status: 'ready' } })
+  const { result, unmount } = renderHook(() => usePlaybackIntent('abc', true, true, false, true))
+  await waitFor(() => expect(result.current.id).toBeTruthy())
+  expect(post.mock.calls[0][2]).toMatchObject({ params: { action: 'start' } })
+  const fire = (playback: string | undefined) => {
+    act(() => { document.dispatchEvent(new CustomEvent('playback-blocked', { detail: { playback, code: 429 } })) })
+  }
+  fire('old')
+  expect(result.current.blocked).toBe(false)
+  fire(result.current.id)
+  expect(result.current.status).toBe('busy')
+  unmount()
+})

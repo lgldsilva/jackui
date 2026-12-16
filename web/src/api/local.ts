@@ -1,3 +1,4 @@
+import { videoCapsParam } from '../lib/videoCaps'
 // Local files: mount browser (config `external.mounts`), whole-file cache,
 // upload, promote, and the "pseudo info-hash" (`local-<b64>`) that lets a disk
 // file pass as a torrent in PlayerModal. Extracted from client.ts (god-file, #417).
@@ -364,6 +365,8 @@ export const localPlay = async (mount: string, path: string, forceHLS = false): 
   // Tell the server which non-universal audio codecs this browser can play
   // inline, so it transcodes (audio-only HLS) the ones it can't — Safari can't
   // do FLAC/OGG/Opus. Harmless on video files (the server ignores it there).
+  const videoCaps = videoCapsParam()
+  if (videoCaps) sp.set('caps', videoCaps)
   const caps = audioCapsParam()
   if (caps) sp.set('acaps', caps)
   // forceHLS: local video on iOS/Safari. WebKit chokes on progressive MP4 over HTTP,
@@ -390,7 +393,7 @@ export async function localPlayBatch(mount: string, paths: string[]): Promise<vo
   if (paths.length === 0) return
   const { data } = await api.post<{ items: { path: string; kind?: 'direct' | 'hls'; url?: string; error?: string }[] }>(
     withViewAs('/local/play/batch'),
-    { mount, paths, forceHLS: isIOS() },
+    { mount, paths, forceHLS: isIOS(), caps: videoCapsParam() || undefined },
   )
   for (const it of data.items ?? []) {
     if (it.url && it.kind && !it.error) {

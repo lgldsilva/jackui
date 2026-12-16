@@ -97,3 +97,17 @@ func TestDownloadRecorders(t *testing.T) {
 		t.Error("transient init failure must count as retry")
 	}
 }
+
+func TestHLSCopyStartedLabels(t *testing.T) {
+	for _, tc := range []struct {
+		vod, copyAudio bool
+		mode, decode   string
+	}{{true, true, "vod", "remux"}, {false, false, "event", "audio"}} {
+		counter := HLSSessionsStarted.WithLabelValues(tc.mode, tc.decode)
+		before := testutil.ToFloat64(counter)
+		HLSCopyStarted(tc.vod, tc.copyAudio)
+		if testutil.ToFloat64(counter) != before+1 {
+			t.Error(tc)
+		}
+	}
+}

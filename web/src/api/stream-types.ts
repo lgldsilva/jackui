@@ -147,6 +147,15 @@ export type MediaChapter = {
 }
 
 export type StreamProbe = {
+  playMethod?: 'direct' | 'transcode'
+  reason?: string
+  videoWidth?: number
+  videoHeight?: number
+  videoBitrate?: number
+  videoFrameRate?: number
+  videoProfile?: string
+  videoLevel?: number
+  videoPixelFormat?: string
   audio: MediaTrack[]
   subtitles: MediaTrack[]
   chapters?: MediaChapter[]

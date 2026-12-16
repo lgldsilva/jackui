@@ -27,6 +27,7 @@ export function usePlayerTransport(deps: {
   mediaToken: string
   playlist: PlaylistMeta | null | undefined
   sidebarOpen: boolean
+  onAutoAdvance?: () => void
   onPlaylistAdvance?: () => void
   onPlaylistPrevious?: () => void
   onProgress?: (sec: number) => void
@@ -37,7 +38,7 @@ export function usePlayerTransport(deps: {
   fileTypeFilter: FileType
   fileSortBySize: boolean
   fileSizeDesc: boolean
-  resetForFile: (idx: number) => void
+  resetForFile: (idx: number, passive?: boolean) => void
   setCurrentTime: Setter<number>
   setDuration: Setter<number>
   chapters?: readonly MediaChapter[]
@@ -82,16 +83,18 @@ export function usePlayerTransport(deps: {
   // (lock-screen/headphones) and onEnded auto-advance. nextTrack/prevTrack
   // decide track vs. spill vs. wrap (repeat-all without playlist) — shuffle and
   // repeat now apply WITHIN the album, not only across torrents.
-  const handleNext = () => {
+  const advance = (passive: boolean) => {
     const step = nextTrack(trackOrder.order, selectedFile, repeat, !!onPlaylistAdvance)
-    if (step.kind === 'track') { playFile(step.fileIndex); return }
+    if (step.kind === 'track') { resetForFile(step.fileIndex, passive); return }
     if (step.kind === 'wrap-rebuild') {
       const first = trackOrder.rebuildAndFirst()
-      if (first != null) playFile(first)
+      if (first != null) resetForFile(first, passive)
       return
     }
-    onPlaylistAdvance?.()
+    if (passive && deps.onAutoAdvance) deps.onAutoAdvance()
+    else onPlaylistAdvance?.()
   }
+  const handleNext = () => advance(false)
   const handlePrev = () => {
     const step = prevTrack(trackOrder.order, selectedFile, repeat, !!onPlaylistPrevious)
     if (step.kind === 'track') { playFile(step.fileIndex); return }
@@ -130,7 +133,7 @@ export function usePlayerTransport(deps: {
       return
     }
     // Continuous advance: next track/episode, else next playlist item.
-    handleNext()
+    advance(true)
   }
 
   // ─── Simplified audio ─────────────────────────────────────────────────────

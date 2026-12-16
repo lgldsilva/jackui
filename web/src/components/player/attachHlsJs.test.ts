@@ -26,16 +26,33 @@ vi.mock('hls.js', () => ({ default: FakeHls }))
 
 import { attachHlsJs } from './VideoPlayerElement'
 
-function setup() {
+function setup(url = '/m.m3u8') {
   const hlsRef = { current: null as unknown }
   const onHls = vi.fn()
   const onAudio = vi.fn()
   const video = document.createElement('video')
-  const cleanup = attachHlsJs(video, '/m.m3u8', onAudio, hlsRef as never, onHls, FakeHls as never)
-  return { hlsRef, onHls, onAudio, cleanup, hls: instances[instances.length - 1] }
+  const cleanup = attachHlsJs(video, url, onAudio, hlsRef as never, onHls, FakeHls as never)
+  return { video, hlsRef, onHls, onAudio, cleanup, hls: instances[instances.length - 1] }
 }
 
 describe('attachHlsJs', () => {
+  it.each([410, 429])('reports fatal HTTP %i once to the owning player without reloading', code => {
+    const { video, hls } = setup('/m.m3u8?playback=p1-123&token=private')
+    const parent = document.createElement('div')
+    parent.append(video)
+    const blocked = vi.fn()
+    parent.addEventListener('playback-blocked', blocked)
+    const err = { type: FakeHls.ErrorTypes.NETWORK_ERROR, response: { code } }
+    hls.emit(FakeHls.Events.ERROR, { ...err, fatal: false })
+    expect(blocked).not.toHaveBeenCalled()
+    hls.emit(FakeHls.Events.ERROR, { ...err, fatal: true })
+    hls.emit(FakeHls.Events.ERROR, { ...err, fatal: true })
+    expect(blocked).toHaveBeenCalledTimes(1)
+    expect(blocked.mock.calls[0][0].detail).toEqual({ code, playback: 'p1-123' })
+    expect(hls.startLoad).not.toHaveBeenCalled()
+    expect(hls.destroy).toHaveBeenCalledTimes(1)
+  })
+
   // Regression (#200): after an unrecoverable fatal error hls.js destroyed the
   // instance but hlsRef/state still pointed at it.
   it('drops references when a fatal error destroys the instance', () => {

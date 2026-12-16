@@ -23,6 +23,8 @@ export type PlayerModalProps = {
   readonly onFileSelected?: (fileIndex: number) => void
   readonly initialSeek?: number
   readonly playlist?: PlaylistMeta | null
+  readonly passive?: boolean
+  readonly onAutoAdvance?: () => void
   readonly onPlaylistAdvance?: () => void
   readonly onPlaylistPrevious?: () => void
   readonly onPlaylistJump?: (itemIndex: number, fileIndex?: number) => void

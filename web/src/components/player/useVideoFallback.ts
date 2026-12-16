@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import type { PlaybackPreference } from './playbackPreference'
+import { useEffect, useRef } from 'react'
 import { TorrentInfo, StreamProbe, TranscodeCapabilities, isSafariBrowser } from '../../api/client'
 import { clientLog } from '../../lib/diag'
 import { useHevcBackstop } from './playerHooks'
@@ -10,6 +11,8 @@ type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 // error), and the Safari silent-failure backstop. Needs the resolved streamURL/
 // isTranscoded, so it's called AFTER computeMediaUrls; state stays in the modal.
 export function useVideoFallback(deps: {
+  preference?: PlaybackPreference
+  playbackBlocked?: boolean
   videoRef: React.RefObject<HTMLVideoElement>
   info: TorrentInfo | null
   probe: StreamProbe | null
@@ -52,20 +55,28 @@ export function useVideoFallback(deps: {
     setVideoError, setLastErrorDiag,
   } = deps
 
+  const originalOnly = deps.preference === 'direct' && !audioMode
+  const blocked = !!deps.playbackBlocked
+  // The local resolver negotiated the device's codecs. Only a rejection by
+  // the actual decoder can override it automatically.
+  const localDirect = info?.localPlaybackKind === 'direct' && probe?.reason !== 'decoder'
+  const retryTimer = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => clearTimeout(retryTimer.current), [streamURL, blocked, originalOnly])
+
   // Auto-transcodes the audio when the DEFAULT track's codec isn't decodable by the
   // browser (AC3/E-AC3/DDP/DTS/TrueHD/Atmos/PCM/WMA) — otherwise the video plays MUTED
   // (e.g. MKV DDP5.1 Atmos). Safari goes through the HLS path, which already handles this →
   // non-Safari only. Fires once per file; the track selector still lets
   // the user switch.
   useEffect(() => {
-    if (audioAutoRef.current || !probe || isSafariBrowser() || transcodeAudio !== null) return
+    if (originalOnly || blocked || localDirect || probe?.playMethod === 'direct' || audioAutoRef.current || !probe || isSafariBrowser() || transcodeAudio !== null) return
     const INCOMPATIBLE = /^(ac-?3|e-?ac-?3|eac3|ddp?|dts|dca|truehd|mlp|pcm|wmav?)/i
     const def = probe.audio.find(a => a.default) ?? probe.audio[0]
     if (def && INCOMPATIBLE.test(def.codec)) {
       audioAutoRef.current = true
       setTranscodeAudio(def.index)
     }
-  }, [probe, transcodeAudio])
+  }, [probe, transcodeAudio, originalOnly, blocked, localDirect, audioAutoRef, setTranscodeAudio])
 
   // Diagnostic snapshot helper. Returns a plain object with the MediaError code,
   // network state, ready state, current src and user-agent details — everything
@@ -82,7 +93,7 @@ export function useVideoFallback(deps: {
       errorMsg: v.error?.message,
       networkState: v.networkState,
       readyState: v.readyState,
-      currentSrc: v.currentSrc,
+      currentSrc: v.currentSrc?.split('?')[0],
       duration: v.duration,
       currentTime: v.currentTime,
       buffered: v.buffered.length > 0 ? `${v.buffered.start(0)}-${v.buffered.end(0)}` : 'empty',
@@ -109,7 +120,8 @@ export function useVideoFallback(deps: {
       clientLog('info', 'player', 'buffer retry — swarm still delivering, reloading playlist',
         { retry: bufferRetryRef.current, downRate: info?.downRate, ...diag })
       setVideoError(false)
-      globalThis.setTimeout(() => { videoRef.current?.load() }, 6000)
+      clearTimeout(retryTimer.current)
+      retryTimer.current = setTimeout(() => { videoRef.current?.load() }, 6000)
       return
     }
     let reason: string
@@ -138,11 +150,13 @@ export function useVideoFallback(deps: {
   }
 
   const handleVideoError = () => {
+    if (blocked) return
     const vEl = videoRef.current
     if (!streamURL || !vEl?.currentSrc) {
       clientLog('info', 'player', 'ignoring onError — no resolved source yet', { hasStreamURL: !!streamURL })
       return
     }
+    if (vEl.error?.code === 1) return
     const diag = videoDiagnostic()
     clientLog('warn', 'player', 'video onError fired', diag)
     setLastErrorDiag(diag)
@@ -155,12 +169,13 @@ export function useVideoFallback(deps: {
       setBurnFailed(true)
       return
     }
-    if (transcodeFallbackAttempted || forceH264 || !caps) {
+    const copyDecodeError = vEl.error?.code === 3 && streamURL.includes('smart=1')
+    if (originalOnly || (isTranscoded && !copyDecodeError) || vEl.error?.code === 2 || transcodeFallbackAttempted || forceH264 || !caps) {
       handleNoFallback(diag)
       return
     }
-    const hasGPU = caps.hasNvidia || caps.hasVaapi || caps.hasQsv
-    if (!hasGPU) {
+    const hasEncoder = !!caps.preferred || caps.hasNvidia || caps.hasVaapi || caps.hasQsv
+    if (!hasEncoder) {
       handleNoGPU()
       return
     }
@@ -176,7 +191,8 @@ export function useVideoFallback(deps: {
   // fallback while ffmpeg was still producing, causing a reload storm.
   useHevcBackstop({
     videoRef, info, selectedFile, audioMode, transcodeAudio, forceH264, burnSubTrack,
-    transcodeFallbackAttempted, videoError, bufferedEnd, getBufferedEnd, needsTranscode: probe?.needsTranscode, caps, videoDiagnostic,
+    transcodeFallbackAttempted, videoError: videoError || blocked || originalOnly || isTranscoded || localDirect,
+    bufferedEnd, getBufferedEnd, needsTranscode: probe?.playMethod ? probe.playMethod === 'transcode' : probe?.needsTranscode, caps, videoDiagnostic,
     setTranscodeFallbackAttempted, setForceH264,
   })
 

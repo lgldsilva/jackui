@@ -30,6 +30,7 @@ const (
 
 // HLS admission events.
 const (
+	HLSAdmitReplaced    = "replaced_playback"
 	HLSAdmitRejectedCap = "rejected_cap"      // ErrTooManySessions → HTTP 429
 	HLSAdmitEvictedLRU  = "evicted_owner_lru" // per-owner cap made room by stopping the owner's LRU session
 )
@@ -53,9 +54,9 @@ const (
 
 var (
 	hlsModes      = []string{"vod", "event"}
-	hlsDecodes    = []string{"hw", "sw"}
+	hlsDecodes    = []string{"hw", "sw", "remux", "audio"}
 	hlsFailures   = []string{HLSFailStartError, HLSFailFFmpegExit, HLSFailCUDAOOM, HLSFailRelaunchError}
-	hlsAdmissions = []string{HLSAdmitRejectedCap, HLSAdmitEvictedLRU}
+	hlsAdmissions = []string{HLSAdmitRejectedCap, HLSAdmitEvictedLRU, HLSAdmitReplaced}
 	probes        = []string{ProbeMedia, ProbeDuration}
 	probeReasons  = []string{ProbeReasonTimeout, ProbeReasonError, ProbeReasonParse, ProbeReasonNoDuration}
 	initOutcomes  = []string{"retry", "failed"}
@@ -66,7 +67,7 @@ var (
 	// HLSSessionsStarted counts HLS sessions whose first ffmpeg launch succeeded.
 	HLSSessionsStarted = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "jackui_hls_sessions_started_total",
-		Help: "HLS transcode sessions started, by playlist mode (vod|event) and decode path (hw|sw)",
+		Help: "HLS transcode sessions started, by playlist mode (vod|event) and decode path (hw|sw|remux|audio)",
 	}, []string{"mode", "decode"})
 
 	// HLSSessionFailures counts HLS session failures by reason class.
@@ -78,7 +79,7 @@ var (
 	// HLSAdmission counts session-cap admission outcomes other than a plain admit.
 	HLSAdmission = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "jackui_hls_admission_events_total",
-		Help: "HLS session-cap events: rejected_cap (HTTP 429) and evicted_owner_lru",
+		Help: "HLS session-cap events: rejected_cap (HTTP 429), evicted_owner_lru and replaced_playback",
 	}, []string{"event"})
 
 	// FFprobeFailures counts failed ffprobe invocations.
@@ -153,6 +154,18 @@ func bounded(v string, allowed []string) string {
 		}
 	}
 	return other
+}
+
+// HLSCopyStarted tracks sessions that never decode video.
+func HLSCopyStarted(vod, copyAudio bool) {
+	mode, decode := "event", "audio"
+	if vod {
+		mode = "vod"
+	}
+	if copyAudio {
+		decode = "remux"
+	}
+	HLSSessionsStarted.WithLabelValues(mode, decode).Inc()
 }
 
 // HLSSessionStarted records a session whose first launch succeeded.
