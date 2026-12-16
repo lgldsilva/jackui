@@ -441,7 +441,7 @@ export default function PlayerModal({
   )
 
   return (
-    <div ref={shellRef} {...shellProps({ minimized, audioMode, fullViewport, onHome, onClose, setMinimized, ariaLabel: info?.name || result.title })}>
+    <div ref={shellRef} data-mini-player={minimized || undefined} {...shellProps({ minimized, audioMode, fullViewport, onHome, onClose, setMinimized, ariaLabel: info?.name || result.title })}>
       <div className={minimizedOrFullClass(minimized, audioMode, fullViewport)}>
         {/* Minimized (PiP) control strip — renderPlayerHeader returns null when
             minimized. This bar restores the expand + close affordances. */}

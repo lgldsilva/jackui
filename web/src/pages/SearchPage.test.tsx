@@ -60,6 +60,7 @@ describe('SearchPage — Tab strip and multi-tab flows', () => {
     // Now should have 2 tab buttons in the strip
     const tabButtons = screen.getAllByRole('button', { name: /^new search$/i })
     expect(tabButtons).toHaveLength(2)
+    expect(document.querySelector('button button')).toBeNull()
   })
 
   it('allows closing a tab and switches active tab properly', async () => {
@@ -88,28 +89,12 @@ describe('SearchPage — Tab strip and multi-tab flows', () => {
     expect(remainingCloseButtons.length).toBe(closeButtons.length - 1)
   })
 
-  it('handles keyboard shortcuts (Cmd+T / Cmd+W)', async () => {
-    render(
-      <MemoryRouter>
-        <SearchPage />
-      </MemoryRouter>,
-    )
-
-    // Cmd+T -> add new tab
-    fireEvent.keyDown(window, { key: 't', metaKey: true })
-
-    await waitFor(() => {
-      const closeButtons = document.querySelectorAll('button > svg.lucide-x')
-      expect(closeButtons.length).toBeGreaterThan(0)
-    })
-
-    // Cmd+W -> close active tab
-    fireEvent.keyDown(window, { key: 'w', metaKey: true })
-
-    await waitFor(() => {
-      const closeButtons = document.querySelectorAll('button > svg.lucide-x')
-      expect(closeButtons.length).toBe(0) // Back to 1 tab (which has no close button)
-    })
+  it('leaves browser tab shortcuts untouched', () => {
+    render(<MemoryRouter><SearchPage /></MemoryRouter>)
+    for (const key of ['t', 'w', '1']) {
+      expect(fireEvent.keyDown(window, { key, metaKey: true })).toBe(true)
+      expect(fireEvent.keyDown(window, { key, ctrlKey: true })).toBe(true)
+    }
   })
 })
 

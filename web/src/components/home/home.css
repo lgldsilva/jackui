@@ -1,0 +1,59 @@
+.home-hub {
+  --tile-width: clamp(7rem, 28vw, 10rem);
+  --rail-gap: 1.35rem;
+}
+.home-hub[data-density=minimal] { --tile-width: clamp(8rem, 32vw, 11rem); --rail-gap: 1.75rem; }
+.home-hub[data-density=compact] { --tile-width: clamp(5.5rem, 22vw, 8rem); --rail-gap: .8rem; }
+.home-hub main, .home-rails { gap: var(--rail-gap); }
+.home-tile { width: var(--tile-width); }
+.home-resume { width: calc(var(--tile-width) * 1.5); }
+.home-feature {
+  display: flex;
+  align-items: flex-end;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(1.25rem, 4vw, 3rem);
+  border-radius: 1.25rem;
+  min-height: clamp(18rem, 42svh, 30rem);
+  background: linear-gradient(115deg, #10252b, #225649);
+  color: white;
+}
+.home-feature img { object-position: center 32%; }
+.home-feature::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent, #050d14cb 60%, #050d14f5);
+}
+.home-feature h1 { overflow-wrap: anywhere; text-shadow: 0 1px 5px black; }
+.home-feature:hover .btn-primary { text-decoration: underline; }
+[data-density=minimal] .home-feature { min-height: clamp(15rem, 32svh, 22rem); }
+[data-density=compact] .home-feature { min-height: 10rem; padding: 1rem; }
+[data-density=compact] .home-feature::after {
+  background: linear-gradient(90deg, #060e14f5, #060e14ac 70%, #060e1440);
+}
+[data-density=compact] .home-feature > .relative { width: 72%; gap: .5rem; }
+[data-density=compact] .home-feature h1 { font-size: 1.125rem; line-height: 1.25; }
+@media (max-width: 767px) {
+  .home-hub main { padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
+  [data-density=cinematic] .home-feature { margin-inline: -1rem; border-radius: 0; }
+  [data-density=cinematic] main:has(.home-feature) { padding-top: 0; }
+  .home-shortcuts {
+    display: flex;
+    position: fixed;
+    z-index: 25;
+    inset: auto 0 0;
+    background: var(--bg-secondary);
+    padding: .35rem 0 calc(.35rem + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--border-color);
+  }
+  .home-shortcuts > * {
+    flex: 1; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; min-height: 48px; gap: .2rem; font-size: .75rem;
+    color: var(--text-secondary);
+  }
+  .home-shortcuts [aria-current] { color: var(--accent); font-weight: 600; }
+  body:has([data-player-shell], [data-mini-player], [data-transfer-dock]) .home-shortcuts,
+  html.tv-mode .home-shortcuts { display: none; }
+}

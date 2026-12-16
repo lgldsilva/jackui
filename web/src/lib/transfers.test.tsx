@@ -17,6 +17,8 @@ vi.mock('../api/transfers', () => ({
 // Stable identity, like the real AuthContext state (a fresh object per render
 // would re-run the provider effect on every render).
 const authState = { user: { id: 1 } }
+const access = vi.hoisted(() => ({ files: true }))
+vi.mock('../auth/permissions', () => ({ usePermissions: () => ({ can: (key: string) => key === 'files' && access.files }) }))
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => authState }))
 
 const wrapper = ({ children }: { children: ReactNode }) => <TransfersProvider>{children}</TransfersProvider>
@@ -26,6 +28,7 @@ let pending: Array<(v: unknown[]) => void> = []
 
 beforeEach(() => {
   vi.useFakeTimers()
+  access.files = true
   pending = []
   sse.connected = false
   sse.callback = null
@@ -140,4 +143,37 @@ it('preserves identical snapshots and publishes changed progress', async () => {
   await act(async () => { pending.splice(0).forEach(r => r([{ ...job, bytesDone: 2 }])) })
   expect(result.current.transfers).not.toBe(previous)
   expect(result.current.transfers[0].bytesDone).toBe(2)
+})
+
+it('drops jobs, pending responses and refreshes after file access is revoked', async () => {
+  const { result, rerender } = renderHook(() => useTransfers(), { wrapper })
+  await act(async () => pending.shift()!([{ id: 'job', status: 'running' }]))
+  expect(result.current.transfers).toHaveLength(1)
+  act(() => result.current.bump())
+  access.files = false
+  rerender()
+  expect(result.current.transfers).toHaveLength(0)
+  await act(async () => pending.shift()!([{ id: 'old', status: 'running' }]))
+  act(() => result.current.bump())
+  expect(result.current.transfers).toHaveLength(0)
+  expect(list).toHaveBeenCalledTimes(2)
+  access.files = true
+  rerender()
+  expect(result.current.transfers).toHaveLength(0)
+  expect(list).toHaveBeenCalledTimes(3)
+})
+
+it('rejects stale refresh callbacks after an account switch', async () => {
+  const { result, rerender } = renderHook(() => useTransfers(), { wrapper })
+  const previous = result.current
+  await act(async () => pending.shift()!([{ id: 'job', status: 'running' }]))
+  authState.user.id = 2
+  try {
+    rerender()
+    expect(result.current.transfers).toHaveLength(0)
+    act(() => previous.bump())
+    expect(list).toHaveBeenCalledTimes(2)
+  } finally {
+    authState.user.id = 1
+  }
 })

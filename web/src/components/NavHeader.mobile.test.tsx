@@ -45,6 +45,15 @@ describe('NavHeader mobile drawer', () => {
     expect(button).toHaveFocus()
   })
 
+  it('restores focus to More after closing the mobile drawer', () => {
+    const { container } = render(<MemoryRouter><NavHeader /></MemoryRouter>)
+    const more = container.querySelector<HTMLButtonElement>('.home-shortcuts button')!
+    more.focus()
+    fireEvent.click(more)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(more).toHaveFocus()
+  })
+
   it('opens from the hamburger, keeps essential routes reachable, and closes from the backdrop', () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/']}>
@@ -66,4 +75,24 @@ describe('NavHeader mobile drawer', () => {
     fireEvent.click(backdrop!)
     expect(panel).toHaveClass('-translate-x-full')
   })
+})
+
+it('focuses desktop search with Ctrl/Cmd+K without stealing input, dialog or player shortcuts', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  const { container } = render(<MemoryRouter><NavHeader desktopHome /><input data-global-search="" /></MemoryRouter>)
+  const input = screen.getByRole('textbox')
+  for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+    expect(fireEvent.keyDown(document.body, { key: 'k', ...modifier })).toBe(false)
+    expect(input).toHaveFocus()
+    expect(fireEvent.keyDown(input, { key: 'k', ...modifier })).toBe(true)
+  }
+  input.blur()
+  for (const element of ['role', 'data-player-shell', 'data-mini-player']) {
+    const overlay = document.createElement('div')
+    overlay.setAttribute(element, 'dialog')
+    container.append(overlay)
+    expect(fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true })).toBe(true)
+    overlay.remove()
+  }
+  vi.unstubAllGlobals()
 })

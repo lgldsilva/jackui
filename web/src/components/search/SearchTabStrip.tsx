@@ -29,36 +29,40 @@ export function SearchTabStrip({
     <div className="bg-surface-secondary/60 border-b border-default px-4">
       <div ref={stripRef} className="max-w-7xl 2xl:max-w-[min(95vw,1600px)] mx-auto flex items-end gap-0.5 overflow-x-auto scroll-smooth snap-x safe-left">
         {tabs.map((tab, i) => (
-          <button
+          <div
             key={tab.id}
-            ref={tab.id === activeId ? activeTabRef : undefined}
-            onClick={() => onSelect(tab.id)}
             draggable
             onDragStart={(e) => { dragIndexRef.current = i; e.dataTransfer.effectAllowed = 'move' }}
             onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOverIndex !== i) setDragOverIndex(i) }}
             onDrop={(e) => { e.preventDefault(); if (dragIndexRef.current !== null) { onMoveTab(dragIndexRef.current, i) } dragIndexRef.current = null; setDragOverIndex(null) }}
             onDragEnd={() => { dragIndexRef.current = null; setDragOverIndex(null) }}
-            className={`group flex items-center gap-2 px-4 py-2.5 text-sm rounded-t-lg transition-colors min-w-0 max-w-[200px] border-t border-l border-r flex-shrink-0 snap-start cursor-grab active:cursor-grabbing ${
+            className={`group flex items-center text-sm rounded-t-lg transition-colors min-w-0 max-w-[200px] border-t border-l border-r flex-shrink-0 snap-start cursor-grab active:cursor-grabbing ${
               tab.id === activeId
                 ? 'bg-surface border-default text-text-primary'
                 : 'border-transparent text-text-muted hover:text-text-primary hover:bg-surface-secondary'
             } ${dragOverIndex === i && dragIndexRef.current !== null && dragIndexRef.current !== i ? 'ring-2 ring-green-500/60' : ''}`}
           >
-            <PhaseIndicator phase={tab.phase} />
-            <span className="truncate flex-1 min-w-0 text-left">
-              {tab.query.trim() || t('search.new_tab')}
-            </span>
+            <button
+              type="button"
+              className="flex items-center min-w-0 gap-2 px-4 py-2.5 cursor-grab"
+              ref={tab.id === activeId ? activeTabRef : undefined}
+              aria-pressed={tab.id === activeId}
+              onClick={() => onSelect(tab.id)}
+            >
+              <PhaseIndicator phase={tab.phase} />
+              <span className="truncate">{tab.query.trim() || t('search.new_tab')}</span>
+            </button>
             {tabs.length > 1 && (
               <button
                 type="button"
                 onClick={e => onCloseTab(tab.id, e)}
-                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCloseTab(tab.id) } }}
-                className="opacity-60 sm:opacity-0 sm:group-hover:opacity-100 hover:text-red-400 transition-all flex-shrink-0 cursor-pointer p-0.5"
+                aria-label={t('desktop.closeTab', { name: tab.query.trim() || t('search.new_tab') })}
+                className="sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 hover:text-red-400 transition-opacity flex-shrink-0 p-2"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
-          </button>
+          </div>
         ))}
         <button
           onClick={onAddTab}

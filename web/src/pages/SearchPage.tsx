@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { SearchX, X, Filter } from 'lucide-react'
+import { canFocusSearch } from '../components/useSearchShortcut'
 import SearchBar from '../components/SearchBar'
 import ResultCard, { refreshFavoritesCache } from '../components/ResultCard'
 import { usePlayer } from '../components/PlayerProvider'
@@ -170,40 +171,10 @@ export default function SearchPage() {
     })
   }, [activeId, closeStream])
 
-  const closeActiveTab = useCallback(() => {
-    closeTab(activeId)
-  }, [activeId, closeTab])
-
-  // Keyboard shortcuts
+  // Leave tab management to the browser. The tab strip has its own controls.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement
-      const inField = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
-      const cmd = e.metaKey || e.ctrlKey
-
-      // Cmd+T → new tab
-      if (cmd && e.key === 't') {
-        e.preventDefault()
-        addTabAndFocus()
-        return
-      }
-      // Cmd+W → close active tab
-      if (cmd && e.key === 'w') {
-        e.preventDefault()
-        closeActiveTab()
-        return
-      }
-      // Cmd+1..9 → switch tab by index
-      if (cmd && /^[1-9]$/.test(e.key)) {
-        const idx = Number.parseInt(e.key) - 1
-        if (idx < tabs.length) {
-          e.preventDefault()
-          setActiveId(tabs[idx].id)
-        }
-        return
-      }
-      // "/" → focus search input (only when not in a field)
-      if (!inField && e.key === '/') {
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && canFocusSearch(e)) {
         e.preventDefault()
         searchInputRef.current?.focus()
         searchInputRef.current?.select()
@@ -211,8 +182,7 @@ export default function SearchPage() {
     }
     globalThis.addEventListener('keydown', onKey)
     return () => globalThis.removeEventListener('keydown', onKey)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs, activeId])
+  }, [])
 
   // Seed a search from ?q= (e.g. clicking a poster on the Discover page). Runs
   // once: fills the active tab's query, fires the search via the override (so it
@@ -235,11 +205,6 @@ export default function SearchPage() {
     const id = nextTabId()
     setTabs(prev => [...prev, newTab(id)])
     setActiveId(id)
-  }
-
-  const addTabAndFocus = () => {
-    addTab()
-    setTimeout(() => searchInputRef.current?.focus(), 50)
   }
 
   // Drag-to-reorder the tab strip. dragIndexRef holds the index of the tab being

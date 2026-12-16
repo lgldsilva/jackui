@@ -65,6 +65,7 @@ const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function SearchBa
             onKeyDown={handleKeyDown}
             placeholder={t('search.placeholder')}
             className="input-field pl-10 text-lg py-3"
+            data-global-search=""
             autoFocus
             list={suggestions && suggestions.length > 0 ? 'search-suggestions' : undefined}
           />

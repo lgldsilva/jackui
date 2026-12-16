@@ -6,49 +6,50 @@
    palette. The .dark class is toggled by lib/theme.ts BEFORE React renders
    (see bootstrapTheme) so the first paint already matches.
 
-   Light design rationale: the canvas is a COOL gray (#eef0f3) and panels/
-   sidebar (--bg-secondary) are LIGHTER than it — same elevation semantics as
-   dark (lighter = closer to the user). Cards are pure white so they read as
-   elevated over the gray canvas (paired with --shadow-card). All text tokens
-   meet WCAG AA on every surface they sit on (slate-900/600 + a darkened
-   slate-500 for muted, 5.0:1 on white). */
+   Both palettes pair the action background with its own foreground. */
 :root {
-  --bg-primary: #eef0f3;
-  --bg-secondary: #f7f8fa;
+  --accent: #007354;
+  --on-accent: #ffffff;
+  --accent-wash: #dbf3e9;
+  --bg-primary: #f1f5f6;
+  --bg-secondary: #ffffff;
   --bg-tertiary: #e3e7ed;
   --bg-elevated: #ffffff;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #5d6b7f;
-  --border-color: #d6dbe3;
+  --text-primary: #102128;
+  --text-secondary: #475b65;
+  --text-muted: #506570;
+  --border-color: #d7e1e4;
   --border-strong: #b3bdcb;
   --input-bg: #ffffff;
   --card-bg: #ffffff;
   --hover-overlay: rgba(15, 23, 42, 0.06);
-  --header-bg: rgba(247, 248, 250, 0.85);
+  --header-bg: rgba(255, 255, 255, 0.85);
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 2px 8px rgba(15, 23, 42, 0.06);
   --shadow-elevated: 0 12px 32px rgba(15, 23, 42, 0.12), 0 4px 12px rgba(15, 23, 42, 0.08);
-  --focus-ring: #16a34a;
+  --focus-ring: #007354;
   color-scheme: light;
 }
 
 .dark {
-  --bg-primary: #111827;
-  --bg-secondary: #1f2937;
-  --bg-tertiary: #374151;
-  --bg-elevated: #1a202c;
-  --text-primary: #f3f4f6;
-  --text-secondary: #9ca3af;
-  --text-muted: #6b7280;
-  --border-color: #374151;
+  --accent: #35e0a3;
+  --on-accent: #06251c;
+  --accent-wash: #14392f;
+  --bg-primary: #0b1014;
+  --bg-secondary: #151e25;
+  --bg-tertiary: #2b3942;
+  --bg-elevated: #1a262e;
+  --text-primary: #f4f8fa;
+  --text-secondary: #aabbc5;
+  --text-muted: #9baeb9;
+  --border-color: #2b3942;
   --border-strong: #4b5563;
-  --input-bg: #1f2937;
-  --card-bg: #1f2937;
+  --input-bg: #151e25;
+  --card-bg: #151e25;
   --hover-overlay: rgba(255, 255, 255, 0.06);
-  --header-bg: rgba(17, 24, 39, 0.85);
+  --header-bg: rgba(11, 16, 20, 0.85);
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.2);
   --shadow-elevated: 0 10px 30px rgba(0, 0, 0, 0.5), 0 4px 8px rgba(0, 0, 0, 0.3);
-  --focus-ring: #22c55e;
+  --focus-ring: #35e0a3;
   color-scheme: dark;
 }
 
@@ -113,7 +114,12 @@
 
 @layer components {
   .btn-primary {
-    @apply bg-green-500 hover:bg-green-600 text-white font-medium py-2 px-4 rounded-lg transition-colors duration-200;
+    @apply font-medium py-2 px-4 rounded-lg transition-colors duration-200;
+    background-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .btn-primary:hover {
+    background-color: color-mix(in srgb, var(--accent) 90%, var(--on-accent));
   }
 
   .btn-secondary {
@@ -202,3 +208,14 @@ html.tv-mode *:not([tabindex="-1"]):focus-visible {
   box-shadow: 0 0 0 8px color-mix(in srgb, var(--focus-ring) 30%, transparent);
   scroll-margin: 4rem;
 }
+
+.appearance-trigger, .appearance-option {
+  @apply flex items-center gap-2 rounded-xl text-sm font-medium;
+}
+.appearance-trigger { justify-content: center; }
+.appearance-option { min-height: 46px; padding: 10px 6px; }
+.appearance-trigger, .appearance-option[aria-pressed=true], .appearance-option:hover {
+  color: var(--accent);
+  background: var(--accent-wash);
+}
+.appearance-option[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
