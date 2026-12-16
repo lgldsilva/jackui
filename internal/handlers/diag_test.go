@@ -124,3 +124,17 @@ func TestClientLog_RedactsTokens(t *testing.T) {
 		t.Errorf("expected token=REDACTED in log, got: %s", out)
 	}
 }
+
+func TestClientLogPlaybackTiming(t *testing.T) {
+	for _, value := range []string{"350", `"invalid"`} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		body := `{"tag":"playback-timing","level":"info","msg":"first_frame","data":{"transport":"direct","ms":` + value + `}}`
+		c.Request = httptest.NewRequest("POST", "/api/diag", strings.NewReader(body))
+		ClientLog()(c)
+		c.Writer.WriteHeaderNow()
+		if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+			t.Fatalf("unexpected response %d %s", w.Code, w.Body.String())
+		}
+	}
+}

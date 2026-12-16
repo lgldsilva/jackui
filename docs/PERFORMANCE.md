@@ -228,3 +228,73 @@ benchstat old.txt new.txt
 Os benchmarks atuais cobrem o poll de downloads (`BenchmarkStoreList` em 100/1000/5000
 linhas, `BenchmarkMarshalDownloadsList`) e `BenchmarkSubtitlesSearch`. São
 self-contained (SQLite in-memory) — nenhum precisa de Postgres nem de rede.
+
+## Smart playback validation
+
+A Play starts a logical playback on the serving node. Torrent playback uses
+`/api/stream/playback`. Library playback uses `/api/local/playback` so an edge
+relay sends control and media to the same primary. The opaque playback ID is
+a correlation key. Owner identity comes from the authenticated request.
+Only the first admission of an explicit Play can replace an older playback
+owned by that account. Autoplay can use a free slot. A displaced player
+must request a fresh ID to resume. Legacy and unauthenticated clients keep
+their existing playback URLs without explicit priority.
+
+The player preferences are automatic, direct only and compatibility.
+Direct playback bypasses HLS quotas. Each running or starting HLS rendition
+still consumes a session, including stream copy. Count sessions separately
+from viewers. A remux preserves the video bitstream and uses real segment
+durations. The finite VOD fast path is limited to complete sources up to
+64 MiB and 180 seconds with no scaling. Longer VOD retains keyframe-aligned
+transcoding for immediate random access. Do not infer encoder cost from
+the presence of an HLS playlist.
+
+### Measurements
+
+Run `scripts/playback-capacity.sh "$DOCKER_CONTEXT" cpu` or use `nvidia` for
+a Docker daemon with NVIDIA runtime support. The script reads the deployed
+image ID and CPU and memory limits, then starts a separate temporary
+container with synthetic input, no network, and no production volumes.
+Schedule it during idle time. It checks for FFmpeg before starting, but
+concurrent activity can change during a run. The test uses a shared host
+and the GPU is not isolated. Stop on resource contention.
+
+The 12-second 720p24 sample measures three rounds for each concurrency
+level. Wall time includes startup. CPU demand is aggregate CPU time divided
+by 12 media seconds and the CPU quota. Values over 100% mean the workload
+requires more CPU than the real-time budget. Peak memory is the cgroup
+high-water mark across the run, including fixture generation. The test
+does not measure VRAM, HTTP, file availability or browser playback.
+An encoder failure invalidates that level. Do not change limits from
+this microbenchmark alone.
+
+For release qualification, use the target image in a disposable stack
+with the target quotas, unique playback IDs, stable local fixtures and a
+controlled incomplete torrent. Run three ten-minute trials per level and
+a 30-minute soak at the highest passing level. Include H.264 and HEVC at
+720p, 1080p and 2160p, native WebKit and hls.js, multiple accounts,
+switching audio, forward and backward seek, pause and cross-device resume.
+Check the HTTP response, decoded audio/video, actual encoder arguments,
+session count, CPU, cgroup memory and GPU encoder, decoder and memory usage.
+Require at least 15% CPU and memory headroom, 1.1x encoding speed, p95
+first playing event under 8s on available sources, less than 1% buffering
+and zero unexpected errors, restarts or leaked encoders. Select the lowest
+passing ceiling across required scenarios, keeping the current limit when
+there is insufficient evidence. Never write environment-specific values
+into the compose defaults.
+
+For the first 24 hours after rollout compare by scrape target against a
+matching baseline. Use the following Prometheus queries alongside request
+errors, probe failures, FFmpeg exits, CPU throttling and GPU telemetry.
+
+- `histogram_quantile(0.95, sum by (instance,transport,le) (rate(jackui_player_delay_seconds_bucket{event="first_frame"}[15m])))`
+- `sum by (instance,transport) (increase(jackui_player_delay_seconds_sum{event="buffer"}[1h]))`
+- `sum by (instance,event) (increase(jackui_hls_admission_events_total[1h]))`
+- `sum by (instance,decode) (increase(jackui_hls_sessions_started_total[1h]))`
+
+Browser timing samples are best effort via the diagnostic route on the
+web entry node. The first sample measures loadstart to playing. Buffer
+samples cover completed waits after playback starts. Failed starts and
+abandoned waits need separate error counts. Restore the prior image and
+limits if playback failures rise, other owners lose sessions or resources
+exceed their budgets. No database migration is required.

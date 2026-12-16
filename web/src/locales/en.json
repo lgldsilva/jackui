@@ -1029,6 +1029,10 @@
     }
   },
   "player": {
+    "controlUnavailable": "Could not register playback. Please retry.",
+    "capacityBusy": "The server has reached its playback limit.",
+    "replaced": "Another video on your account took this playback slot.",
+    "resumeHere": "Resume here",
     "loadErrorTitle": "The player could not be opened",
     "view_list": "List view",
     "view_tree": "Folder tree",
@@ -1201,9 +1205,9 @@
       "seedersPeers": "{{seeders}} seeders / {{peers}} peers connected",
       "waitingPeers": "Waiting for peers...",
       "inBuffer": "{{size}} buffered",
-      "convertingGpuIncompat": "Converting via GPU — incompatible original codec (HEVC/AV1)",
+      "convertingGpuIncompat": "Adapting an incompatible media format",
       "fallbackSlowSource": "Retrying via server transcode — source is slow",
-      "transcodingActive": "Transcoding active — the first frames take longer",
+      "transcodingActive": "Preparing playback on the server",
       "prevEpisode": "Previous episode",
       "nextEpisode": "Next episode",
       "convertingGpu": "Converting via GPU",
@@ -1218,6 +1222,12 @@
       "qualityAuto": "Auto"
     },
     "modal": {
+      "videoPreference": "Playback preference",
+      "videoAutomatic": "Automatic",
+      "videoOnlyDirect": "Direct only",
+      "videoCompatibility": "Compatibility",
+      "videoOriginal": "Original",
+      "videoConvertedAudio": "Converted audio",
       "encoderTitle": "Encoder: {{encoder}}",
       "torrentInfo": "Torrent info",
       "removeFavorite": "Remove from favorites",

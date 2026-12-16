@@ -472,6 +472,56 @@ paths:
             application/json:
               schema: { type: object }
 
+  /api/local/playback:
+    post:
+      operationId: localPlaybackControl
+      tags: [hls]
+      summary: Register, inspect or release one authenticated playback on the serving node.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: playback, in: query, required: true, schema: { type: string, pattern: '^p1-[a-zA-Z0-9_-]{32,61}$' } }
+        - { name: action, in: query, required: true, schema: { type: string, enum: [start, passive, status, release] } }
+      responses:
+        '200':
+          description: Owner-scoped playback state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [unknown, ready, starting, active, replaced, busy] }
+                  mode: { type: string }
+                  encoder: { type: string }
+        '204': { description: Released }
+        '400': { description: Invalid action or playback identifier }
+        '403': { description: Authenticated owner required }
+        '409': { description: Playback registration refused }
+
+  /api/stream/playback:
+    post:
+      operationId: streamPlaybackControl
+      tags: [hls]
+      summary: Register, inspect or release one authenticated playback on the serving node.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: playback, in: query, required: true, schema: { type: string, pattern: '^p1-[a-zA-Z0-9_-]{32,61}$' } }
+        - { name: action, in: query, required: true, schema: { type: string, enum: [start, passive, status, release] } }
+      responses:
+        '200':
+          description: Owner-scoped playback state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [unknown, ready, starting, active, replaced, busy] }
+                  mode: { type: string }
+                  encoder: { type: string }
+        '204': { description: Released }
+        '400': { description: Invalid action or playback identifier }
+        '403': { description: Authenticated owner required }
+        '409': { description: Playback registration refused }
+
   /api/stream/probe/{hash}/{file}:
     get:
       operationId: streamProbe

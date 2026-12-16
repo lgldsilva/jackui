@@ -716,6 +716,7 @@ func registerHLSRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	if deps.hlsMgr == nil {
 		return
 	}
+	api.POST("/stream/playback", handlers.PlaybackControl(deps.hlsMgr))
 	api.GET("/stream/hls/:hash/:file/index.m3u8", handlers.StreamHLSMaster(deps.streamSrv, deps.hlsMgr, deps.downloadsStore, deps.cfg))
 	// ABR ladder variants (HLS master, Phase 2). `v` is a static segment →
 	// coexists with the `:seg` wildcard at the same level (gin evaluates statics
@@ -734,6 +735,7 @@ func registerHLSRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	api.GET("/stream/hls/:hash/:file/:seg", handlers.StreamHLSSegment(deps.streamSrv, deps.hlsMgr, deps.downloadsStore))
 	if !deps.cfg.IsEdge() { // edge relays /local/* (files live on the primary)
 		gate := lh.LocalHiddenGate(deps.streamSrv)
+		api.POST("/local/playback", handlers.PlaybackControl(deps.hlsMgr))
 		api.GET("/local/hls/index.m3u8", gate, lh.LocalHLSMaster(deps.localBrowser, deps.hlsMgr, deps.localStream, deps.localCache))
 		api.GET("/local/hls/seg", gate, lh.LocalHLSSegment(deps.localBrowser, deps.hlsMgr))
 	}

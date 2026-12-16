@@ -117,6 +117,8 @@ func leanbackRoutes() []string {
 		"GET    /api/search/stream",
 		"POST   /api/stream/add",
 		"GET    /api/stream/info/:hash",
+		"POST   /api/stream/playback",
+		"POST   /api/local/playback",
 		"GET    /api/stream/probe/:hash/:file",
 		"GET    /api/stream/:hash/:file",
 		"POST   /api/stream/:hash/viewer",

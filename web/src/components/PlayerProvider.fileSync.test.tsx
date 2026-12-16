@@ -1,3 +1,4 @@
+import { savePlaylistSnapshot } from './player/playlistSnapshot'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -40,6 +41,18 @@ const result = { title: 'Show', infoHash: HASH, magnetUri: `magnet:?xt=urn:btih:
 
 describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
   afterEach(() => { cleanup(); modal.props = null; localStorage.clear() })
+
+  it('restores a cold playlist passively and lets a manual play claim priority', async () => {
+    savePlaylistSnapshot('saved', [{
+      id: 1, playlistId: 1, position: 0, title: 'Film.mp4', infoHash: HASH, fileIndex: 0,
+      magnet: 'magnet:?xt=urn:btih:' + HASH, addedAt: new Date().toISOString(),
+    }], 0)
+    mount()
+    await screen.findByTestId('player')
+    expect(modal.props?.passive).toBe(true)
+    await act(async () => { api!.playSingle(result, 0) })
+    expect(modal.props?.passive).toBe(false)
+  })
 
   it('writes ?f= when the user switches file inside the open player', async () => {
     mount()

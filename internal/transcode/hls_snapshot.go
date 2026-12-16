@@ -23,12 +23,23 @@ func closeIfCloser(src io.ReadSeeker) {
 // segment handler which must NOT race the playlist handler into creating
 // a duplicate ffmpeg. Returns an error when the session isn't tracked.
 func (m *HLSSessionManager) Peek(key string) (*HLSSession, error) {
+	return m.PeekPlayback(key, "", "")
+}
+
+// PeekPlayback validates the caller on managed segments before refreshing LastAccess.
+func (m *HLSSessionManager) PeekPlayback(key, owner, id string) (*HLSSession, error) {
 	if m == nil {
 		return nil, errors.New("nil manager")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, err := m.intentLocked(owner, id); err != nil {
+		return nil, err
+	}
 	s, ok := m.sess[key]
+	if ok && !s.matchesPlayback(owner, id) {
+		return nil, ErrPlaybackReplaced
+	}
 	if !ok {
 		return nil, errors.New("session not found")
 	}

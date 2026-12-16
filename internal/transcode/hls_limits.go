@@ -91,7 +91,7 @@ func (m *HLSSessionManager) ownerLRULocked(owner string) *HLSSession {
 	var lru *HLSSession
 	var lruAt time.Time
 	for _, s := range m.sess {
-		if s.owner != owner {
+		if s.owner != owner || managedPlayback(s.playback) {
 			continue
 		}
 		s.mu.Lock()

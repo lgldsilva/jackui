@@ -139,7 +139,8 @@ var guestViewerPath = regexp.MustCompile(`^/api/stream/[0-9a-fA-F]{40}/viewer$`)
 func guestStreamAllowed(method, path string) bool {
 	switch method {
 	case http.MethodPost:
-		return path == "/api/stream/add" ||
+		return path == "/api/stream/playback" || path == "/api/local/playback" ||
+			path == "/api/stream/add" ||
 			path == "/api/stream/add-file" ||
 			strings.HasPrefix(path, "/api/stream/prefetch/") ||
 			(strings.HasPrefix(path, "/api/stream/art/") && strings.HasSuffix(path, "/resolve")) ||

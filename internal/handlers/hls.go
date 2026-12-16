@@ -234,7 +234,9 @@ func hlsSessionKeyFromReq(c *gin.Context, h metainfo.Hash, fileIdx int) string {
 }
 
 func startHLSSession(hc *hlsCtx, source io.ReadSeekCloser, sourceSize int64, complete bool) (*transcode.HLSSession, error) {
+	pr, probed := probeSource(hc)
 	opts := transcode.HLSStartOpts{
+		Playback:   httpshared.PlaybackSession(hc.c),
 		Key:        hlsSessionKeyFromReq(hc.c, hc.h, hc.fileIdx),
 		Source:     source,
 		SourceSize: sourceSize,
@@ -245,7 +247,7 @@ func startHLSSession(hc *hlsCtx, source io.ReadSeekCloser, sourceSize int64, com
 		ForceVOD: complete,
 		// Player already probed to pick HLS vs direct-play — reuse that
 		// duration so we don't block first-frame on a second 30s probe.
-		KnownDurationSec: pickKnownDuration(probeSource(hc)),
+		KnownDurationSec: pickKnownDuration(pr, probed),
 		Owner:            auth.UserKey(hc.c),
 	}
 	if t := hlsAudioTrackParam(hc.c); t >= 0 {
@@ -255,6 +257,9 @@ func startHLSSession(hc *hlsCtx, source io.ReadSeekCloser, sourceSize int64, com
 	} else {
 		opts.AudioTrack = httpshared.ParseIntOr(hc.c.Query("audio"), -1)
 		opts.Variant = hc.variant
+		if probed && hc.c.Query("smart") == "1" {
+			opts.PreferCopy(pr.HLSCopyTracks(opts.AudioTrack))
+		}
 	}
 	sess, err := hc.mgr.GetOrStart(hc.c.Request.Context(), opts)
 	if err != nil {
@@ -286,6 +291,10 @@ func readEventPlaylist(c *gin.Context, sess *transcode.HLSSession) []byte {
 		return nil
 	}
 	if q := mediaSegQueryWithPlayback(c.Query("token"), httpshared.NativeHLSParam(c), httpshared.PlaybackSession(c)); q != "" {
+		if sess.CopiesVideo() {
+			// A reaped stream-copy playlist cannot be resurrected at N*4s.
+			q += "&copied=1"
+		}
 		lines := strings.Split(string(data), "\n")
 		for i, line := range lines {
 			trim := strings.TrimSpace(line)
@@ -331,12 +340,15 @@ func resolveHLSSession(c *gin.Context, s *streamer.Streamer, mgr *transcode.HLSS
 	// EffectiveKey must match the one the master used — hence native_hls is
 	// carried on every segment URL (see mediaSegQuery).
 	key := mgr.EffectiveKey(hlsSessionKeyFromReq(c, h, fileIdx), httpshared.NativeHLSParam(c))
-	if sess, err := getSession(mgr, key); err == nil {
+	if sess, err := mgr.PeekPlayback(key, auth.UserKey(c), httpshared.PlaybackSession(c)); err == nil {
 		return sess
+	} else if httpshared.HLSStartStatus(err) == http.StatusGone {
+		c.Status(http.StatusGone)
+		return nil
 	}
 	// Without a streamer (degraded path/test) there is no way to respawn → 404 and
 	// the client refetches the playlist.
-	if s == nil {
+	if s == nil || c.Query("copied") == "1" {
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, "session not active — request the playlist again")
 		return nil
 	}
@@ -364,19 +376,6 @@ func resolveHLSSession(c *gin.Context, s *streamer.Streamer, mgr *transcode.HLSS
 		_ = sess.RestartAt(idx)
 	}
 	return sess
-}
-
-// getSession is a small helper to look up an existing session without
-// going through the start path. Avoids creating a duplicate ffmpeg if the
-// client races and hits the segment handler before the playlist handler.
-func getSession(mgr *transcode.HLSSessionManager, key string) (*transcode.HLSSession, error) {
-	// Manager exposes only GetOrStart; we cheat by passing a nil-ish opts
-	// but it'll dedupe on Key. The downside is theoretical: if the session
-	// was reaped and the segment request arrived first, we'd start a new
-	// ffmpeg without a Source. Mitigate by requiring Source non-nil there.
-	// For simplicity, return an error here when the session isn't already
-	// tracked — clients refetch the playlist which respawns properly.
-	return mgr.Peek(key)
 }
 
 // resolveTranscodeSource tries the completed-download store first, then falls

@@ -147,7 +147,7 @@ export function ActiveStreamView(props: Readonly<{
   // Honest loading-overlay copy: only the PROBE can blame the codec. A fallback
   // that engaged despite a browser-safe codec was stall-driven; without a probe
   // (starved swarm — the probe itself timed out) we assert nothing.
-  const codecIncompatFallback = probe?.needsTranscode === true
+  const codecIncompatFallback = probe?.playMethod ? probe.playMethod === 'transcode' : probe?.needsTranscode === true
   const slowSourceFallback = transcodeFallbackAttempted && probe != null && !probe.needsTranscode
   const { serverDownloadLoading, serverDownloadSuccess, localDownloadLoading, handleServerDownload, handleLocalDownload, downloadFolderFromPlayer, downloadDirFromPlayer } = downloads
   const parseEpisode = parseEpisodeTag

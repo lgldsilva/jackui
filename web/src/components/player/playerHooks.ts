@@ -405,10 +405,11 @@ export function useTrackProbe(opts: TrackProbeOpts) {
     // the persist effect would save ep1's subtitle pick under ep2's key.
     let cancelled = false
 
-    streamProbe(info.infoHash, selectedFile)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const run = (retry: boolean) => streamProbe(info.infoHash, selectedFile)
       .then(p => {
         if (cancelled) return
-        const safe = { audio: p.audio ?? [], subtitles: p.subtitles ?? [] }
+        const safe = { ...p, audio: p.audio ?? [], subtitles: p.subtitles ?? [] }
         setProbe(safe)
         const ptSub = safe.subtitles.find(t => !t.image && /^(pt|por)/i.test(t.language || ''))
         if (ptSub && !hasSavedChoice && !subActive) {
@@ -416,7 +417,12 @@ export function useTrackProbe(opts: TrackProbeOpts) {
           setAutoSource('embedded')
         }
       })
-      .catch(err => console.warn('probe failed:', err?.response?.data?.error || err.message))
+      .catch(err => {
+        if (!cancelled && !retry && err?.response?.status === 502) {
+          timer = setTimeout(() => { void run(true) }, 31000)
+        }
+      })
+    void run(false)
 
     // Sidecar subtitle files (separate .srt in the torrent) — cheap, parallel with probe
     streamSidecars(info.infoHash, selectedFile)
@@ -433,7 +439,7 @@ export function useTrackProbe(opts: TrackProbeOpts) {
         }
       })
       .catch(() => { if (!cancelled) setSidecars([]) })
-    return () => { cancelled = true }
+    return () => { cancelled = true; clearTimeout(timer) }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info?.infoHash, selectedFile, serverReady])
 }
@@ -734,11 +740,10 @@ export function startGapNudgeTarget(currentTime: number, bufferedStart: number |
 // backstopShouldFire decides whether the backstop should FORCE transcode (h264) on a stall.
 // Rule (#16): if the probe already confirmed a browser-safe codec (needsTranscode===false),
 // the stall is network/moov — transcoding H264→H264 from the same cold source doesn't help →
-// do NOT fire. If the codec needs transcode (true) or is unknown
-// (undefined, probe hasn't arrived yet), fire — as long as there's a GPU encoder.
+// A missing probe is inconclusive. Only a confirmed incompatibility can switch routes.
 export function backstopShouldFire(stuck: boolean, needsTranscode: boolean | undefined, hasEncoder: boolean): boolean {
   if (!stuck) return false
-  if (needsTranscode === false) return false
+  if (needsTranscode !== true) return false
   return hasEncoder
 }
 
@@ -773,7 +778,7 @@ export function useHevcBackstop(opts: HevcBackstopOpts) {
       const liveBufferedEnd = getBufferedEnd ? getBufferedEnd() : bufferedEnd
       const stuck = backstopStuck(v.readyState, v.currentTime, liveBufferedEnd)
       const hasEncoder = !!(caps && (caps.hasNvidia || caps.hasVaapi || caps.hasQsv))
-      clientLog('info', 'player', '20s backstop tick', { stuck, readyState: v.readyState, currentTime: v.currentTime, bufferedEnd: liveBufferedEnd, needsTranscode, src: v.currentSrc })
+      clientLog('info', 'player', '20s backstop tick', { stuck, readyState: v.readyState, currentTime: v.currentTime, bufferedEnd: liveBufferedEnd, needsTranscode, src: v.currentSrc?.split('?')[0] })
       if (stuck) {
         // Did the probe (#16) already confirm a browser-safe codec (H264/AAC/MP4)? Then
         // this stall (readyState 0, buffered ~0) is a network/moov problem — e.g.:
@@ -784,6 +789,7 @@ export function useHevcBackstop(opts: HevcBackstopOpts) {
           clientLog('info', 'player', 'backstop skipped — codec browser-safe (probe); stall is network/moov, not codec', { needsTranscode, readyState: v.readyState, bufferedEnd: liveBufferedEnd })
           return
         }
+        if (needsTranscode === undefined) return
         if (backstopShouldFire(stuck, needsTranscode, hasEncoder)) {
           clientLog('warn', 'player', 'backstop firing fallback — Safari silent HEVC path likely', videoDiagnostic())
           setTranscodeFallbackAttempted(true)

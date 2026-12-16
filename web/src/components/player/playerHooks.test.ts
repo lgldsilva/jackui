@@ -37,9 +37,8 @@ describe('backstopShouldFire', () => {
     expect(backstopShouldFire(stuck, true, true)).toBe(true)
   })
 
-  it('fires when the codec is unknown (probe hasn\'t arrived) with an encoder', () => {
-    // Preserves the historical behavior: in doubt, try the fallback.
-    expect(backstopShouldFire(stuck, undefined, true)).toBe(true)
+  it('does not fire when the codec is unknown (probe hasn\'t arrived) with an encoder', () => {
+    expect(backstopShouldFire(stuck, undefined, true)).toBe(false)
   })
 
   it('does NOT fire without a GPU encoder, even when transcode is needed', () => {

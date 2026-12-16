@@ -1,3 +1,4 @@
+import { usePlaybackTiming } from './playbackTiming'
 import { useEffect, useState, useRef } from 'react'
 import { Volume2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -161,7 +162,7 @@ function audioPreload(audioMode: boolean): 'auto' | undefined {
 // seek/resume): the play()→muted-fallback unlocks rs2. Desktop/Chrome keep going on
 // 'canplay' (which fires normally there, so the kick here is an idempotent no-op).
 function handleMetaLoaded(v: HTMLVideoElement, onTimeUpdate: () => void, kickAutoplay: () => void, disableNativeAutoplay: boolean) {
-  clientLog('info', 'player', 'loadedmetadata', { duration: v.duration, videoWidth: v.videoWidth, videoHeight: v.videoHeight, currentSrc: v.currentSrc })
+  clientLog('info', 'player', 'loadedmetadata', { duration: v.duration, videoWidth: v.videoWidth, videoHeight: v.videoHeight, currentSrc: v.currentSrc?.split('?')[0] })
   onTimeUpdate()
   if (canPlayNativeHls() && !disableNativeAutoplay) kickAutoplay()
 }
@@ -214,7 +215,16 @@ export function attachHlsJs(
     onHlsAudioCount?.(0)
     if (destroy) hls.destroy()
   }
-  hls.on(HlsCtor.Events.ERROR, (_evt, data) => { if (recoverHlsFatal(hls, data)) release(false) })
+  hls.on(HlsCtor.Events.ERROR, (_evt, data) => {
+    if (released || !recoverHlsFatal(hls, data)) return
+    release(false)
+    const code = data.response?.code
+    if (code !== 410 && code !== 429) return
+    const playback = new URL(streamURL, document.baseURI).searchParams.get('playback')
+    if (playback) video.dispatchEvent(new CustomEvent('playback-blocked', {
+      bubbles: true, detail: { code, playback },
+    }))
+  })
   hls.on(HlsCtor.Events.MANIFEST_PARSED, () => { tryAutoplayMutedFallback(video) })
   wireHlsAudioSubs(hls, onHlsAudioCount)
   hlsRef.current = hls
@@ -277,6 +287,7 @@ export function VideoPlayerElement({
   const { t } = useTranslation()
   // HLS (.m3u8) plays natively only on WebKit. Chrome/Firefox/Edge use hls.js.
   // With the gapless engine the <video> has no src → hls.js never attaches.
+  const timing = usePlaybackTiming()
   const useHlsJs = !engineActive && shouldAttachHlsJs(streamURL)
   const hlsRef = useRef<Hls | null>(null)
   const [hlsInstance, setHlsInstance] = useState<Hls | null>(null)
@@ -388,12 +399,14 @@ export function VideoPlayerElement({
           {...{ 'webkit-playsinline': 'true', 'x-webkit-airplay': 'allow' } as any}
           className={`max-h-full max-w-full${audioMode ? ' w-full h-full' : ''}`}
           onError={onVideoError}
-          onLoadStart={() => clientLog('info', 'player', 'loadstart', { src: streamURL })}
+          onLoadStart={() => { timing.load(); clientLog('info', 'player', 'loadstart', { src: streamURL.split('?')[0] }) }}
+          onPause={timing.pause}
           onStalled={() => {
             clientLog('warn', 'player', 'stalled', videoDiagnostic())
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (stalled)')
           }}
           onWaiting={() => {
+            timing.wait(videoRef.current?.paused ?? true)
             clientLog('info', 'player', 'waiting (buffering)', { readyState: videoRef.current?.readyState })
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (waiting)')
           }}
@@ -405,7 +418,7 @@ export function VideoPlayerElement({
           }}
           onEnded={onVideoEnded}
           onCanPlay={onVideoCanPlay}
-          onPlaying={onPlaybackStarted}
+          onPlaying={() => { timing.play(streamURL); onPlaybackStarted?.() }}
         >
           <track
             kind={subtitleVttURL ? 'subtitles' : 'metadata'}

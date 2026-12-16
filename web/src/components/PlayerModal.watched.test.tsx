@@ -74,6 +74,7 @@ vi.mock('./player/usePlayerShellFocus', async () => {
 })
 vi.mock('./player/useFullscreen', () => ({ useFullscreen: () => ({ handleRequestFullscreen: () => {} }) }))
 vi.mock('./player/mediaUrls', () => ({
+  computeIsTranscoded: () => false,
   computeMediaUrls: (_args: Record<string, unknown>) => ({ streamURL: '', encoderLabel: '', isTranscoded: false, burnSubFileId: null }),
 }))
 vi.mock('./player/PlayerHeader', () => ({

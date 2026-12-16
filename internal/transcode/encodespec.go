@@ -16,6 +16,8 @@ const hlsSegDur = 4
 // possibly at a non-zero segment offset for seek-restart. Stored on the
 // session so RestartAt can rebuild the command without the original handler.
 type encodeSpec struct {
+	copyAudio  bool
+	copyVOD    bool
 	dir        string
 	inputURL   string
 	encoder    string
@@ -126,6 +128,9 @@ func (e *encodeSpec) args(startSeg int) []string {
 		"-sn", "-dn", "-map_chapters", "-1", "-map_metadata", "-1",
 		"-c:v", e.encoder,
 	)
+	if e.encoder == "copy" {
+		return e.copyArgs(args)
+	}
 	args = append(args, encoderPresetArgs(e.encoder)...)
 	// HW encoders receive NV12 surfaces from their scale_* filter; -pix_fmt yuv420p
 	// would clash with the hardware surface format. CPU (libx264) keeps it.

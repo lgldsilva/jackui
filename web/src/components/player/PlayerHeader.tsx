@@ -1,4 +1,6 @@
-import { X, Play, Cpu, Heart, EyeOff, Eye, Info, Maximize2, Minimize2, Home, ExternalLink } from 'lucide-react'
+import { PlaybackMode } from './PlaybackMode'
+import type { StreamProbe } from '../../api/stream-types'
+import { X, Play, Heart, EyeOff, Eye, Info, Maximize2, Minimize2, Home, ExternalLink } from 'lucide-react'
 import { SearchResult, TorrentInfo, TranscodeCapabilities } from '../../api/client'
 import type { TFn } from './playerTypes'
 import { PLAYER_SHELL_ATTR, isFromNestedDialog } from '../../lib/keyboardLayering'
@@ -78,6 +80,8 @@ export function renderPlayerHeader(props: {
   minimized: boolean
   info: TorrentInfo | null
   result: SearchResult
+  playbackMode?: string
+  probe?: StreamProbe | null
   isTranscoded: boolean
   caps: TranscodeCapabilities | null
   encoderLabel: string
@@ -95,15 +99,14 @@ export function renderPlayerHeader(props: {
   onOpenNewTab?: () => void
   t: TFn
 }) {
-  const { minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo, headerRef, fullViewport, onHome, onOpenNewTab, t } = props
+  const { minimized, info, result, isTranscoded, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo, headerRef, fullViewport, onHome, onOpenNewTab, t } = props
   if (minimized) return null
   return (
     <div ref={headerRef} className="flex items-center justify-between px-4 pb-4 pt-statusbar sm:!pt-4 border-b border-default flex-shrink-0 touch-pan-y">
       <h2 className="text-base font-semibold text-text-primary flex items-center gap-2 min-w-0">
         <Play className="w-4 h-4 text-green-500 flex-shrink-0" />
         <span className="truncate">{info?.name || result.title}</span>
-        {isTranscoded && caps?.preferred && <span className="text-[10px] bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-500/30 px-1.5 py-0.5 rounded flex items-center gap-1 flex-shrink-0" title={t('player.modal.encoderTitle', { encoder: caps.preferred })}><Cpu className="w-2.5 h-2.5" />{encoderLabel}</span>}
-        {isTranscoded && !caps?.preferred && <span className="text-[10px] bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-500/30 px-1.5 py-0.5 rounded flex items-center gap-1 flex-shrink-0"><Cpu className="w-2.5 h-2.5" />GPU</span>}
+        {info?.files?.some(f => f.isVideo) && <PlaybackMode hls={isTranscoded} mode={props.playbackMode} encoder={props.encoderLabel} probe={props.probe} t={t} />}
       </h2>
       <div className="flex items-center gap-2 flex-shrink-0 ml-2">
         {info && <button onClick={onShowInfo} title={t('player.modal.torrentInfo')} className="text-text-secondary hover:text-text-primary transition-colors"><Info className="w-5 h-5" /></button>}

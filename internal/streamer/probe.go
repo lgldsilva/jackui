@@ -72,8 +72,13 @@ type ProbeResult struct {
 	// when unknown (ffprobe didn't run, stream without video, or header not yet
 	// downloaded). The HLS master variant ladder (Phase 2) uses the height;
 	// 0 → single-variant (can't build tiers without knowing the source resolution).
-	VideoWidth  int `json:"videoWidth,omitempty"`
-	VideoHeight int `json:"videoHeight,omitempty"`
+	VideoProfile     string  `json:"videoProfile,omitempty"`
+	VideoPixelFormat string  `json:"videoPixelFormat,omitempty"`
+	VideoLevel       int     `json:"videoLevel,omitempty"`
+	VideoBitrate     int64   `json:"videoBitrate,omitempty"`
+	VideoFrameRate   float64 `json:"videoFrameRate,omitempty"`
+	VideoWidth       int     `json:"videoWidth,omitempty"`
+	VideoHeight      int     `json:"videoHeight,omitempty"`
 }
 
 // Sets the browser <video> element plays DIRECTLY (no transcode). Anything else →
@@ -164,6 +169,11 @@ func runFFprobe(ctx context.Context, input string, stdin io.Reader) ([]byte, err
 }
 
 type ffprobeStream struct {
+	Profile     string            `json:"profile"`
+	PixelFormat string            `json:"pix_fmt"`
+	Level       int               `json:"level"`
+	Bitrate     string            `json:"bit_rate"`
+	FrameRate   string            `json:"avg_frame_rate"`
 	Index       int               `json:"index"`
 	CodecType   string            `json:"codec_type"`
 	CodecName   string            `json:"codec_name"`
@@ -281,6 +291,7 @@ func parseProbeOutput(out []byte) (*ProbeResult, error) {
 		VideoWidth:  videoW,
 		VideoHeight: videoH,
 	}
+	result.setVideoFacts(parsed.Streams)
 	if parsed.Format.Duration != "" {
 		if d, perr := strconv.ParseFloat(parsed.Format.Duration, 64); perr == nil {
 			result.DurationSec = d

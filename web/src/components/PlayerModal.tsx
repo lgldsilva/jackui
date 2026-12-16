@@ -1,3 +1,5 @@
+import { usePlaybackIntent } from './player/usePlaybackIntent'
+import { usePlaybackPreference } from './player/playbackPreference'
 import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Loader2, AlertCircle, Maximize2 } from 'lucide-react'
@@ -19,7 +21,7 @@ import { previewRawURL } from '../api/preview'
 import { useHoverThumb } from './FileThumbHover'
 import { parseEpisodeTag, type FileType } from './player/playerFormat'
 import { useSubtitles } from './player/useSubtitles'
-import { computeMediaUrls } from './player/mediaUrls'
+import { computeIsTranscoded, computeMediaUrls } from './player/mediaUrls'
 import { seamlessAudioAvailable } from './player/hlsAudioTracks'
 import { useToast } from './Toast'
 
@@ -46,13 +48,6 @@ import { popOutToNewTab } from './player/popOut'
 
 export type { PlaylistMeta } from './player/playerTypes'
 
-function newPlaybackID(): string {
-  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID()
-  const bytes = new Uint8Array(16)
-  globalThis.crypto.getRandomValues(bytes)
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
 export default function PlayerModal({
   result,
   onClose,
@@ -61,6 +56,8 @@ export default function PlayerModal({
   initialSeek,
   playlist = null,
   onPlaylistAdvance,
+  onAutoAdvance,
+  passive = false,
   onPlaylistPrevious,
   onPlaylistJump,
   repeat = 'none',
@@ -77,10 +74,6 @@ export default function PlayerModal({
 }: PlayerModalProps) {
   const { t } = useTranslation()
   const { notifyError } = useToast()
-	const playbackIDRef = useRef('')
-	if (!playbackIDRef.current) {
-		playbackIDRef.current = newPlaybackID()
-	}
   const [info, setInfo] = useState<TorrentInfo | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -291,7 +284,16 @@ export default function PlayerModal({
   }
 
   // Per-file reset when the user switches track/episode within the torrent.
-  const resetForFile = (idx: number) => {
+  const [fileGeneration, setFileGeneration] = useState(0)
+  const [fileOrigin, setFileOrigin] = useState<{ result: typeof result; passive: boolean }>()
+  const resetForFile = (idx: number, automatic = false) => {
+    setFileOrigin({ result, passive: automatic })
+    setFileGeneration(n => n + 1)
+    setForceH264(false)
+    setTranscodeFallbackAttempted(false)
+    setTranscodeAudio(null)
+    audioAutoRef.current = false
+    bufferRetryRef.current = 0
     setSelectedFile(idx)
     setVideoError(false)
     setLastErrorDiag(null)
@@ -323,6 +325,7 @@ export default function PlayerModal({
   // In-torrent queue + transport + audio engine + keyboard/media-session.
   const transport = usePlayerTransport({
     info, selectedFile, shuffle, repeat, audioMode, minimized, mediaToken, playlist, sidebarOpen,
+    onAutoAdvance,
     onPlaylistAdvance, onPlaylistPrevious, onProgress, videoRef, audioRef, handleRequestFullscreen,
     fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc, resetForFile, setCurrentTime, setDuration,
     chapters: probe?.chapters, playbackSpeed, setPlaybackSpeed,
@@ -343,13 +346,26 @@ export default function PlayerModal({
     setCurrentTime, setDuration, setBufferedEnd, setBufferedRanges, setIsFavorite,
   })
 
-  // URL builder: raw direct play unless any transcoding option is active. Safari
-  // + HEVC/x265/AV1/4K short-circuits to HLS before the first <video> attempt.
-  // burnDefault + an active auto subtitle additionally route the TORRENT through
-  // the progressive transcode (?burnsub=<id>) — HLS drops subtitle streams —
-  // until a burn error is latched (burnFailed), which falls back to non-burn.
-  const videoUrls = computeMediaUrls({ info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, subActive, sidecarIdx, embeddedSub, customSubURL, localEmbeddedVttURL, autoSub: subs.autoSub, burnDefault: subtitleSettings?.burn_default === true, burnFailed, caps, authEnabled, probe, playbackID: playbackIDRef.current })
-  const { streamURL, encoderLabel, isTranscoded, burnSubFileId } = videoUrls
+  // Register on open, before a slow add/probe can invert the user's play order.
+  const preference = usePlaybackPreference()
+  const mediaKey = result && !audioMode ? [result.infoHash || result.magnetUri || result.link || result.title, fileGeneration].join(':') : ''
+  const [copyFailure, setCopyFailure] = useState('')
+  const retryCopy = copyFailure === mediaKey && forceH264
+  const source = mediaKey && [mediaKey, preference, retryCopy].join(':')
+  const automatic = fileOrigin && fileOrigin.result === result ? fileOrigin.passive : passive
+  const hls = computeIsTranscoded({ info, selectedFile, preference, transcodeAudio, forceH264, burnSubTrack, probe })
+  const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
+  const retryPosition = useRef(0)
+  const lastMedia = useRef(mediaKey)
+  useEffect(() => {
+    setVideoError(false)
+    retryPosition.current = lastMedia.current === mediaKey ? progressStore.getSnapshot().currentTime : 0
+    lastMedia.current = mediaKey
+  }, [source, mediaKey, progressStore])
+  const videoUrls = computeMediaUrls({ preference, info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, subActive, sidecarIdx, embeddedSub, customSubURL, localEmbeddedVttURL, autoSub: subs.autoSub, burnDefault: subtitleSettings?.burn_default === true, burnFailed, caps, authEnabled, probe, playbackID: intent.id })
+  if (source && videoUrls.isTranscoded && !videoUrls.burnSubFileId && (!intent.id || intent.blocked)) videoUrls.streamURL = ''
+  const { streamURL, isTranscoded, burnSubFileId } = videoUrls
+  const encoderLabel = intent.encoder || videoUrls.encoderLabel
 
   // Phase 8: unified audio selection. When the master exposes >1 rendition, the switch
   // is seamless (seamlessAudio, via hls.audioTrack — without touching transcodeAudio,
@@ -365,6 +381,7 @@ export default function PlayerModal({
   // chain, Safari silent-failure backstop). Called AFTER computeMediaUrls so it
   // sees the resolved streamURL/isTranscoded.
   const { videoDiagnostic, handleVideoError } = useVideoFallback({
+    preference, playbackBlocked: intent.blocked,
     videoRef, info, probe, selectedFile, audioMode, getBufferedEnd, streamURL, isTranscoded,
     transcodeAudio, forceH264, burnSubTrack, transcodeFallbackAttempted, videoError,
     burnRoutingActive: burnSubFileId !== null, setBurnFailed, caps,
@@ -379,7 +396,7 @@ export default function PlayerModal({
     if (initialFileIndex === undefined || initialFileIndex < 0) return
     if (!info || initialFileIndex >= info.files.length) return
     if (initialFileIndex === selectedFile) return
-    playFile(initialFileIndex)
+    resetForFile(initialFileIndex, passive)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFileIndex])
 
@@ -408,7 +425,12 @@ export default function PlayerModal({
   // playback (blessed). The <video> on iOS suffers the same block as audio.
   const disableNativeAutoplay = isIOS() && !blessed
 
-  const renderVideoError = () => (
+  const renderVideoError = () => intent.blocked ? (
+    <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/85 text-white p-6 text-center">
+      <p>{t(intent.status === 'unavailable' ? 'player.controlUnavailable' : intent.status === 'busy' ? 'player.capacityBusy' : 'player.replaced')}</p>
+      <button className="rounded-lg bg-green-700 px-4 py-2" onClick={() => { retryPosition.current = progressStore.getSnapshot().currentTime; setVideoError(false); intent.resume() }}>{t('player.resumeHere')}</button>
+    </div>
+  ) : (
     <VideoErrorOverlay
       info={info}
       selectedFile={selectedFile}
@@ -435,7 +457,7 @@ export default function PlayerModal({
             </div>
           </div>
         )}
-        {renderPlayerHeader({ minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo: () => setShowInfo(true), headerRef, fullViewport, onHome, t,
+        {renderPlayerHeader({ playbackMode: intent.mode, probe, minimized, info, result, isTranscoded, caps, encoderLabel, isFavorite, toggleFavorite, incognito, setIncognito, setMinimized, onClose, onShowInfo: () => setShowInfo(true), headerRef, fullViewport, onHome, t,
           onOpenNewTab: () => popOutToNewTab({ hash: info?.infoHash || result.infoHash, result, fileIndex: selectedFile, media: (audioMode ? audioRef.current : null) ?? videoRef.current }) })}
         {!minimized && showInfo && info && renderTorrentInfoModal({
           info, result, isTranscoded, encoderLabel,
@@ -504,7 +526,7 @@ export default function PlayerModal({
               activeMediaRef={activeMediaRef}
               mediaToken={mediaToken}
               serverReady={serverReady}
-              videoError={videoError}
+              videoError={videoError || intent.blocked}
               progressStore={progressStore}
               disableNativeAutoplay={disableNativeAutoplay}
               showResumePrompt={showResumePrompt}
@@ -546,10 +568,19 @@ export default function PlayerModal({
               setPreviewFileIdx={setPreviewFileIdx}
               renderVideoError={renderVideoError}
               videoDiagnostic={videoDiagnostic}
-              onVideoError={handleVideoError}
+              onVideoError={() => {
+                if (isTranscoded && videoRef.current?.error?.code === 3 && streamURL.includes('smart=1')) setCopyFailure(mediaKey)
+                handleVideoError()
+              }}
               onTimeUpdate={handleTimeUpdate}
               onVideoEnded={handleVideoEnded}
-              onVideoCanPlay={handleVideoCanPlay}
+              onVideoCanPlay={() => {
+                if (retryPosition.current > 0 && videoRef.current) {
+                  videoRef.current.currentTime = retryPosition.current
+                  retryPosition.current = 0
+                }
+                handleVideoCanPlay()
+              }}
               onPlaybackStarted={handlePlaybackStarted}
               onAudioTimeUpdate={handleAudioTimeUpdate}
               handlePrev={handlePrev}

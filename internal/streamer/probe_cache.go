@@ -21,8 +21,9 @@ const (
 )
 
 type probeFailure struct {
-	err     error
-	expires time.Time
+	completed int64
+	err       error
+	expires   time.Time
 }
 
 // probeFlight is one in-flight ffprobe shared by every caller asking for the
@@ -57,6 +58,7 @@ var (
 // and a failure is remembered for probeFailureTTL.
 func (s *Streamer) Probe(ctx context.Context, hash metainfo.Hash, fileIdx int) (ProbeResult, error) {
 	key := hashKey{hash, fileIdx}
+	s.refreshFailedProbe(key)
 	probeCacheMu.Lock()
 	if r, ok := probeCache[key]; ok {
 		probeCacheMu.Unlock()
@@ -99,7 +101,7 @@ func rememberProbeFailureLocked(key hashKey, err error) {
 	if len(probeFailures) >= probeCacheMax {
 		probeFailures = make(map[hashKey]probeFailure)
 	}
-	probeFailures[key] = probeFailure{err: err, expires: probeNow().Add(probeFailureTTL)}
+	probeFailures[key] = probeFailure{completed: -1, err: err, expires: probeNow().Add(probeFailureTTL)}
 }
 
 func (s *Streamer) joinProbeFlightLocked(ctx context.Context, key hashKey) *probeFlight {
@@ -210,4 +212,41 @@ func probeFromInput(ctx context.Context, pi probeInput) (ProbeResult, error) {
 		return ProbeResult{}, fmt.Errorf("decode ffprobe: %w", perr)
 	}
 	return *result, nil
+}
+
+// After the first failure sample the active file on the next request.
+// Never take the streamer's mutex or the torrent client lock under probeCacheMu.
+func (s *Streamer) refreshFailedProbe(key hashKey) {
+	probeCacheMu.Lock()
+	f, failed := probeFailures[key]
+	probeCacheMu.Unlock()
+	if !failed {
+		return
+	}
+	s.mu.Lock()
+	e := s.active[key.hash]
+	s.mu.Unlock()
+	if e == nil || e.t == nil || key.fileIdx < 0 {
+		return
+	}
+	files := e.t.Files()
+	if key.fileIdx >= len(files) {
+		return
+	}
+	completed := files[key.fileIdx].BytesCompleted()
+	probeCacheMu.Lock()
+	defer probeCacheMu.Unlock()
+	if current, ok := probeFailures[key]; !ok || current.expires != f.expires {
+		return
+	}
+	if f.completed < 0 {
+		f.completed = completed
+		probeFailures[key] = f
+	} else if f.recovered(probeNow(), completed) {
+		delete(probeFailures, key)
+	}
+}
+
+func (f probeFailure) recovered(now time.Time, completed int64) bool {
+	return !now.Before(f.expires.Add(5*time.Second-probeFailureTTL)) && completed-f.completed >= 1<<20
 }

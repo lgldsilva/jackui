@@ -32,6 +32,13 @@ describe('local playback URL decisions', () => {
     expect(decision(localInfo('direct'))).toBe(false)
   })
 
+  it('lets the actual decoder reject a nominally direct local file', () => {
+    const input = { info: localInfo('direct'), selectedFile: 0, transcodeAudio: null, forceH264: false, burnSubTrack: null }
+    const probe = { audio: [], subtitles: [], needsTranscode: true }
+    expect(computeIsTranscoded({ ...input, probe })).toBe(false)
+    expect(computeIsTranscoded({ ...input, probe: { ...probe, reason: 'decoder' } })).toBe(true)
+  })
+
   it('trusts an authoritative HLS decision even for a native-looking file', () => {
     expect(decision(localInfo('hls', 'Movies/film.mp4'))).toBe(true)
   })
@@ -95,6 +102,22 @@ describe('burnsub routing (auto subtitle + burn_default)', () => {
       ...over,
     })
   }
+
+  it('does not convert by filename while the probe is pending', () => {
+    const info = torrentInfo()
+    info.files[0].path = 'Film 4K HEVC.mkv'
+    expect(urls({ info }).isTranscoded).toBe(false)
+  })
+
+  it('honors negotiated direct capability and explicit preferences', () => {
+    const probe = { audio: [], subtitles: [], needsTranscode: true, playMethod: 'direct' as const }
+    expect(urls({ probe }).isTranscoded).toBe(false)
+    expect(urls({ preference: 'compatibility', playbackID: 'abc' }).streamURL).not.toContain('smart=1')
+    expect(urls({ preference: 'compatibility' }).isTranscoded).toBe(true)
+    expect(urls({ preference: 'direct', forceH264: true, info: localInfo('hls') }).streamURL).toContain('/api/local/file?')
+    expect(urls({ forceH264: true, playbackID: 'abc' }).streamURL).not.toContain('smart=1')
+    expect(urls({ probe: { ...probe, playMethod: 'transcode' }, playbackID: 'abc' }).streamURL).toContain('smart=1')
+  })
 
   it('routes burn_default + auto subtitle through the progressive transcode with ?burnsub', () => {
     const out = urls({ autoSub: { id: '77', language: 'pt-BR' }, burnDefault: true })
