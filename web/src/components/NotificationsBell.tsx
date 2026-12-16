@@ -79,7 +79,7 @@ export default function NotificationsBell() {
       </button>
 
       {open && (
-        <div className="absolute bottom-full left-0 mb-2 w-80 max-w-[85vw] z-50 card !p-0 shadow-xl border border-default max-md:fixed max-md:left-3 max-md:right-3 max-md:top-14 max-md:bottom-auto max-md:w-auto">
+        <div className="notifications-panel absolute bottom-full left-0 mb-2 w-80 max-w-[85vw] z-50 card !p-0 shadow-xl border border-default max-md:fixed max-md:left-3 max-md:right-3 max-md:top-14 max-md:bottom-auto max-md:w-auto">
           <div className="flex items-center justify-between px-3 py-2 border-b border-default/60">
             <p className="text-sm font-medium text-text-primary">{t('notifications.title')}</p>
             {isPushSupported() && !pushOn && (

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { Fragment, useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
@@ -6,6 +6,7 @@ import {
   Bell, HardDrive, Download, Menu, X, PanelLeftClose, PanelLeftOpen, Flame,
   Eye, EyeOff, BarChart3, Film, Music2, MoreHorizontal, ChevronDown,
 } from 'lucide-react'
+import { useSearchShortcut } from './useSearchShortcut'
 import UserBadge from './UserBadge'
 import NotificationsBell from './NotificationsBell'
 import RateWidget from './RateWidget'
@@ -19,6 +20,7 @@ import { usePermissions } from '../auth/permissions'
 import { routeAllowed } from '../auth/routePermission'
 
 type Props = {
+  readonly desktopHome?: boolean
   readonly rightExtra?: React.ReactNode
 }
 
@@ -86,22 +88,26 @@ function NavLinks({
   return (
     <nav aria-label={t('nav.primary_navigation')} data-tv-sections="" className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5">
       {primary.map(({ to, icon: Icon, labelKey, hover }) => (
-        <Link
-          key={to}
-          to={to}
-          title={t(labelKey)}
-          onClick={onNavigate}
-          data-tv-section=""
-          aria-current={isActive(to) ? 'page' : undefined}
-          className={`flex items-center gap-3 rounded-lg px-3 py-2.5 min-h-[44px] text-sm transition-colors
-            ${isActive(to)
-              ? 'bg-surface-tertiary text-text-primary'
-              : `text-text-secondary hover:bg-surface-tertiary/40 ${hover}`}
-            ${collapsed ? 'md:justify-center md:px-2' : ''}`}
-        >
-          <Icon className="w-5 h-5 flex-shrink-0" />
-          <span className={collapsed ? 'md:hidden' : ''}>{t(labelKey)}</span>
-        </Link>
+        <Fragment key={to}>
+          {!collapsed && (to === '/library' || to === '/downloads') && (
+            <span className="desktop-group hidden">{t(to === '/library' ? 'nav.library_group' : 'desktop.manage')}</span>
+          )}
+          <Link
+            to={to}
+            title={t(labelKey)}
+            onClick={onNavigate}
+            data-tv-section=""
+            aria-current={isActive(to) ? 'page' : undefined}
+            className={`flex items-center gap-3 rounded-lg px-3 py-2.5 min-h-[44px] text-sm transition-colors
+              ${isActive(to)
+                ? 'bg-surface-tertiary text-text-primary'
+                : `text-text-secondary hover:bg-surface-tertiary/40 ${hover}`}
+              ${collapsed ? 'md:justify-center md:px-2' : ''}`}
+          >
+            <Icon className="w-5 h-5 flex-shrink-0" />
+            <span className={collapsed ? 'md:hidden' : ''}>{t(labelKey)}</span>
+          </Link>
+        </Fragment>
       ))}
       {groups.length > 0 && (<>
       <button
@@ -161,11 +167,13 @@ function NavLinks({
  * and the per-section accents were cramped. A vertical rail scales to more
  * destinations and gives each page the full viewport height.
  */
-export default function NavHeader({ rightExtra }: Props) {
+export default function NavHeader({ rightExtra, desktopHome }: Props) {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(STORAGE_KEY) === '1')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const isDesktop = useIsDesktop()
+  useSearchShortcut(isDesktop)
+  const { can } = usePermissions()
   const panelRef = useRef<HTMLElement>(null)
   const closeDrawer = useCallback(() => setDrawerOpen(false), [])
   useDrawerFocus(drawerOpen && !isDesktop, closeDrawer, panelRef)
@@ -297,7 +305,7 @@ export default function NavHeader({ rightExtra }: Props) {
         {/* Logo — hidden on the DESKTOP collapsed rail (no room beside the toggle);
             always shown on mobile (drawer) and on the expanded desktop rail. */}
         <button type="button" onClick={onLogoTap} className={`flex items-center gap-1 min-w-0 ${collapsed ? 'md:hidden' : ''}`} title="Jack UI">
-          <span className="text-xl font-bold text-green-500">Jack</span>
+          <span className="text-xl font-bold text-[var(--accent)]">Jack</span>
           <span className="text-xl font-bold text-text-primary">UI</span>
           {revealed && <Eye className="w-3.5 h-3.5 text-amber-400 ml-1 flex-shrink-0" aria-label={t('nav.revealed_visible')} />}
         </button>
@@ -346,8 +354,8 @@ export default function NavHeader({ rightExtra }: Props) {
             duplicating it in the drawer; md:flex brings it back on desktop, which has no top bar.
             Collapsed: stacks vertically (md:flex-col) to fit the 64px rail. */}
         <div className={`hidden md:flex items-center gap-2 ${collapsed ? 'md:flex-col md:justify-center' : ''}`}>
-          <ThemeToggle variant="sidebar" />
-          {isDesktop && <NotificationsBell />}
+          {!desktopHome && <ThemeToggle variant="sidebar" />}
+          {isDesktop && !desktopHome && <NotificationsBell />}
           {mediaModeToggle('sidebar')}
           {incognitoToggle('sidebar')}
           {incognito && !collapsed && (
@@ -356,7 +364,7 @@ export default function NavHeader({ rightExtra }: Props) {
             </span>
           )}
         </div>
-        <div className={collapsed ? 'md:hidden' : ''}><RateWidget /></div>
+        {!desktopHome && can('downloads') && can('stream') && <div className={collapsed ? 'md:hidden' : ''}><RateWidget /></div>}
         {rightExtra && <div className={collapsed ? 'md:hidden' : ''}>{rightExtra}</div>}
         <UserBadge />
       </div>
@@ -381,11 +389,11 @@ export default function NavHeader({ rightExtra }: Props) {
             <Menu className="w-6 h-6" />
           </button>
           <button type="button" onClick={onLogoTap} className="flex items-center gap-1 flex-1 min-w-0 text-left" title="Jack UI">
-            <span className="text-xl font-bold text-green-500">Jack</span>
+            <span className="text-xl font-bold text-[var(--accent)]">Jack</span>
             <span className="text-xl font-bold text-text-primary">UI</span>
             {revealed && <Eye className="w-3.5 h-3.5 text-amber-400 ml-1 flex-shrink-0" aria-label={t('nav.revealed_visible')} />}
             {incognito && (
-              <span className="ml-2 text-[9px] font-semibold tracking-wider text-amber-700/90 dark:text-amber-300/90 uppercase">
+              <span className="hidden min-[420px]:inline ml-2 text-[9px] font-semibold tracking-wider text-amber-700/90 dark:text-amber-300/90 uppercase">
                 {t('nav.incognito')}
               </span>
             )}
@@ -400,6 +408,10 @@ export default function NavHeader({ rightExtra }: Props) {
         </div>
       </header>
 
+      {location.pathname === '/' && !isDesktop && (
+        <HomeShortcuts drawerOpen={drawerOpen} onMore={() => setDrawerOpen(true)} />
+      )}
+
       {/* Mobile drawer backdrop */}
       {drawerOpen && (
         <div
@@ -411,5 +423,19 @@ export default function NavHeader({ rightExtra }: Props) {
 
       {panel}
     </>
+  )
+}
+
+function HomeShortcuts({ onMore, drawerOpen }: { readonly onMore: () => void; readonly drawerOpen: boolean }) {
+  const { t } = useTranslation()
+  const { can } = usePermissions()
+  return (
+    <nav className="home-shortcuts hidden" aria-hidden={drawerOpen} aria-label={t('nav.home')}>
+      <Link tabIndex={drawerOpen ? -1 : undefined} to="/" aria-current="page"><Home size={20} />{t('nav.home')}</Link>
+      {can('search') && <Link tabIndex={drawerOpen ? -1 : undefined} to="/search"><Search size={20} />{t('nav.search')}</Link>}
+      {can('play') && <Link tabIndex={drawerOpen ? -1 : undefined} to="/library"><LibraryIcon size={20} />{t('appearance.library')}</Link>}
+      {can('downloads') && <Link tabIndex={drawerOpen ? -1 : undefined} to="/downloads"><Download size={20} />{t('appearance.queue')}</Link>}
+      <button tabIndex={drawerOpen ? -1 : undefined} type="button" onClick={onMore}><MoreHorizontal size={20} />{t('appearance.more')}</button>
+    </nav>
   )
 }

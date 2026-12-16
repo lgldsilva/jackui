@@ -22,7 +22,7 @@ function kindLabel(kind: string): string {
   return i18n.t(KIND_KEY[kind] ?? 'transfers.kind.generic')
 }
 
-export default function TransfersDock() {
+export default function TransfersDock({ inline = false }: { readonly inline?: boolean }) {
   const { t } = useTranslation()
   const { transfers, cancel } = useTransfers()
   const [collapsed, setCollapsed] = useState(false)
@@ -34,11 +34,13 @@ export default function TransfersDock() {
 
   return (
     <div
-      className="fixed left-3 z-50 w-[340px] max-w-[calc(100vw-1.5rem)]"
-      style={{ bottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
+      data-transfer-dock=""
+      className={inline ? 'home-transfers' : 'fixed left-3 z-50 w-[340px] max-w-[calc(100vw-1.5rem)]'}
+      style={inline ? undefined : { bottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
     >
       <div className="rounded-xl border border-strong/60 bg-card dark:bg-gray-900/95 backdrop-blur-md shadow-xl overflow-hidden">
         <button
+          aria-expanded={!collapsed}
           onClick={() => setCollapsed((v) => !v)}
           className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-text-primary border-b border-strong/40 hover:bg-surface-tertiary/40 transition-colors"
         >

@@ -245,6 +245,31 @@ describe('Home card art', () => {
     }
   })
 
+  it('keeps an in-progress mobile search available when the featured item arrives', async () => {
+    let finish!: (items: Awaited<ReturnType<typeof libraryList>>) => void
+    vi.mocked(libraryList).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    renderHome()
+    const input = screen.getByRole('textbox')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Example' } })
+    await act(async () => finish([entry(libHash)]))
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('Example')
+    expect(input.closest('header')).not.toHaveClass('hidden')
+  })
+
+  it('does not request hidden art again when leaving reveal mode', async () => {
+    setRevealHidden(true)
+    vi.mocked(libraryList).mockResolvedValueOnce([entry(libHash, 'Private')]).mockResolvedValue([])
+    renderHome()
+    await screen.findByText('Private')
+    await waitFor(() => expect(resolveArtBatch).toHaveBeenCalledTimes(1))
+    vi.mocked(resolveArtBatch).mockClear()
+    act(() => setRevealHidden(false))
+    await waitFor(() => expect(screen.queryByText('Private')).toBeNull())
+    expect(resolveArtBatch).not.toHaveBeenCalled()
+  })
+
   // THE grey-card bug: a resolved art miss (204) used to leave the rail tile
   // blank; now the title's TMDB poster shows instead and the art GET is skipped.
   it('falls back to the TMDB poster when the torrent art is missing', async () => {

@@ -2037,6 +2037,31 @@
     "picker_empty": "Você ainda não tem playlists. Crie uma abaixo.",
     "new_name_placeholder": "Nome da nova playlist"
   },
+  "desktop": {
+    "closeTab": "Fechar aba {{name}}",
+    "manage": "Gerenciar",
+    "online": "Servidor online",
+    "torrents_one": "{{count}} torrent ativo",
+    "torrents_other": "{{count}} torrents ativos",
+    "prev": "Anteriores em {{title}}",
+    "next": "Próximos em {{title}}"
+  },
+  "appearance": {
+    "title": "Aparência",
+    "theme": "Tema",
+    "light": "Claro",
+    "system": "Sistema",
+    "dark": "Escuro",
+    "density": "Densidade da Home",
+    "cinematic": "Cinematográfica",
+    "minimal": "Minimalista",
+    "compact": "Compacta",
+    "resume": "Continuar",
+    "library": "Acervo",
+    "queue": "Fila",
+    "more": "Mais",
+    "empty": "Seu conteúdo aparecerá aqui quando estiver disponível."
+  },
   "theme": {
     "light": {
       "title": "Tema: claro (fixo)",

@@ -36,7 +36,7 @@ import { ConfirmProvider } from './components/ConfirmDialog'
 import { ToastProvider } from './components/Toast'
 import ErrorBoundary from './components/ErrorBoundary'
 import { TransfersProvider } from './lib/transfers'
-import TransfersDock from './components/TransfersDock'
+import { TransferPlacement } from './components/TransferPlacement'
 import { DegradedBanner } from './components/DegradedBanner'
 import SkipLink from './components/SkipLink'
 import TvNavigation from './components/TvNavigation'
@@ -161,14 +161,14 @@ function App() {
               {/* Global crash net: a render error in any page would otherwise blank
                   the whole app (white screen). Show a recoverable message; reset
                   does a hard reload to home so a wedged route always recovers. */}
+              <TransferPlacement>
               <ErrorBoundary title={t('common.errorTitle')} onReset={() => { globalThis.location.href = '/' }}>
                 <SkipLink />
                 <div id="route-root">
                   <AppRoutes />
                 </div>
               </ErrorBoundary>
-              {/* Global file-movement progress dock (bottom-left). */}
-              <TransfersDock />
+              </TransferPlacement>
             </div>
           </PlayerProvider>
         </TransfersProvider>

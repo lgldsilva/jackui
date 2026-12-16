@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from 'react'
 import { transfersList, transferCancel, type TransferSnapshot } from '../api/transfers'
+import { usePermissions } from '../auth/permissions'
 import { useAuth } from '../auth/AuthContext'
 import { isServerEventsConnected, subscribeServerEvent } from './eventStream'
 
@@ -48,6 +49,10 @@ type TransfersProviderProps = {
 
 export function TransfersProvider({ children }: TransfersProviderProps) {
   const { user } = useAuth()
+  const { can } = usePermissions()
+  const owner = user && can('files') ? user.id : undefined
+  const activeOwner = useRef(owner)
+  const [snapshotOwner, setSnapshotOwner] = useState(owner)
   const [transfers, setTransfers] = useState<TransferSnapshot[]>([])
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const stopped = useRef(false)
@@ -64,6 +69,7 @@ export function TransfersProvider({ children }: TransfersProviderProps) {
     try {
       const list = await transfersList()
       if (stopped.current || my !== gen.current) return
+      setSnapshotOwner(owner)
       setTransfers((prev) => (transfersEqual(prev, list) ? prev : list))
       // Keep polling fast while anything is still running OR queued.
       const hasActive = list.some((t) => t.status === 'running' || t.status === 'queued')
@@ -81,30 +87,33 @@ export function TransfersProvider({ children }: TransfersProviderProps) {
     } else {
       timer.current = null
     }
-  }, [])
+  }, [owner])
 
   // firePoll (re)starts THE poll loop: retires any previous loop (pending
   // timer or in-flight request) and polls now.
   const firePoll = useCallback(() => {
+    if (stopped.current || owner === undefined || activeOwner.current !== owner) return
     gen.current += 1
     if (timer.current) { clearTimeout(timer.current); timer.current = null }
     poll(gen.current).catch(() => { /* next interval retries */ })
-  }, [poll])
+  }, [poll, owner])
 
   const bump = firePoll
 
   // Optimistically drop the job from the dock, tell the backend to abort, then
   // refresh (the job will come back as "canceled" briefly, then prune).
   const cancel = useCallback((id: string) => {
+    if (stopped.current || owner === undefined || activeOwner.current !== owner) return
     setTransfers((prev) => prev.filter((t) => t.id !== id))
     transferCancel(id).catch(() => {}).finally(() => bump())
-  }, [bump])
+  }, [bump, owner])
 
   useEffect(() => {
-    stopped.current = false
-    if (!user) {
-      // Logged out: stop polling and clear any leftover jobs.
-      setTransfers((prev) => (prev.length === 0 ? prev : []))
+    activeOwner.current = owner
+    stopped.current = owner === undefined
+    // Never reuse a snapshot across accounts or after an access change.
+    setTransfers((prev) => (prev.length === 0 ? prev : []))
+    if (owner === undefined) {
       return () => { stopped.current = true }
     }
     firePoll()
@@ -123,11 +132,11 @@ export function TransfersProvider({ children }: TransfersProviderProps) {
       if (timer.current) { clearTimeout(timer.current); timer.current = null }
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [user, firePoll])
+  }, [owner, firePoll])
 
   const value = useMemo<TransfersAPI>(
-    () => ({ transfers, bump, cancel }),
-    [transfers, bump, cancel],
+    () => ({ transfers: owner !== undefined && owner === snapshotOwner ? transfers : [], bump, cancel }),
+    [owner, snapshotOwner, transfers, bump, cancel],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
