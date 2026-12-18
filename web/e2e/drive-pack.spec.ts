@@ -22,13 +22,18 @@ for (const width of [390, 1440]) {
   test(`Drive package and tracker actions at ${width}px`, async ({ page }) => {
     const calls: string[] = []
     await page.setViewportSize({ width, height: 900 })
-    await page.route('**/api/**', route => {
+    await page.route(/^https?:\/\/[^/]+\/api\//, route => {
       const req = route.request()
       const path = new URL(req.url()).pathname
       if (req.method() !== 'GET') calls.push(req.method() + ' ' + path)
       return route.fulfill({ json: fixtures[path] ?? (path.endsWith('/seed') ? { changed: 60 } : []) })
     })
     await page.goto('/downloads')
+    await expect(page.locator('.dm-row')).toHaveCount(1)
+    await page.getByRole('button', { name: 'Detalhes ' + pack.folder }).click()
+    await expect(page.locator('.dm-summary')).toContainText('primary')
+    await expect(page.locator('.dm-summary')).toContainText('upload')
+    await page.getByRole('button', { name: 'Arquivos e ações' }).click()
     await expect(page.getByRole('heading', { name: pack.folder })).toBeVisible()
     await expect(page.getByText('Nada semeando ou completo')).toHaveCount(0)
     const endpoint = '/api/publication/packs/' + pack.infoHash + '/seed'
@@ -41,6 +46,7 @@ for (const width of [390, 1440]) {
     page.once('dialog', dialog => dialog.accept())
     await stop.click()
     await expect.poll(() => calls).toEqual(['POST ' + endpoint, 'DELETE ' + endpoint])
+    await page.getByRole('button', { name: 'Cards', exact: true }).click()
     await page.getByRole('combobox', { name: 'Tracker', exact: true }).selectOption(pack.trackerDomains[0])
     await page.getByRole('button', { name: 'Semear grupo' }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Semear grupo' }).click()

@@ -5,12 +5,13 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const m = vi.hoisted(() => ({ list: vi.fn(), pause: vi.fn(), del: vi.fn() }))
+const m = vi.hoisted(() => ({ guest:false, admin:false, list: vi.fn(), pause: vi.fn(), del: vi.fn() }))
 
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
   return {
     ...actual,
+    downloadsListAll: (...a: unknown[]) => m.list(...a),
     downloadsList: (...a: unknown[]) => m.list(...a),
     downloadsListFiltered: (...a: unknown[]) => m.list(...a),
     downloadPause: (...a: unknown[]) => m.pause(...a),
@@ -25,7 +26,7 @@ vi.mock('../api/client', async () => {
 })
 vi.mock('../auth/AuthContext', async () => {
   const actual = await vi.importActual<typeof import('../auth/AuthContext')>('../auth/AuthContext')
-  return { ...actual, useAuth: () => ({ isAdmin: false, isGuest: false }) }
+  return { ...actual, useAuth: () => ({ isAdmin: m.admin, isGuest: m.guest }) }
 })
 vi.mock('../components/PlayerProvider', () => ({ usePlayer: () => ({ playSingle: vi.fn(), playLocal: vi.fn() }) }))
 vi.mock('../components/NavHeader', () => ({ default: () => null }))
@@ -51,6 +52,8 @@ let historyBack: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  m.guest = false
+  m.admin = false
   localStorage.clear()
   m.list.mockResolvedValue([row(1, 'Moving Pictures', 'downloading'), row(2, 'Quiet Waters', 'paused')])
   m.pause.mockResolvedValue(undefined)
@@ -67,9 +70,9 @@ afterEach(() => {
   historyBack.mockRestore()
 })
 
-async function renderDownloads() {
+async function renderDownloads(path = '/downloads') {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <ToastProvider><ConfirmProvider><TvNavigation /><DownloadsPage /></ConfirmProvider></ToastProvider>
     </MemoryRouter>,
   )
@@ -137,4 +140,21 @@ it('filters downloads using the real announce domain and clears the filter', asy
   expect(screen.getByText('Moving Pictures')).toBeTruthy()
   fireEvent.change(picker, { target: { value: '' } })
   expect(await screen.findByText('Quiet Waters')).toBeTruthy()
+})
+
+it.each([true,false])('classic restricts selection for guests and all users (guest=%s)', async guest => {
+  m.guest = guest
+  m.admin = !guest
+  await renderDownloads(guest ? '/downloads' : '/downloads?users=all')
+  expect(within(itemCard('Moving Pictures')).queryByRole('checkbox')).toBeNull()
+})
+
+it.each([true,false])('network links cannot expose admin settings to a guest (tv=%s)', async tv => {
+  if (!tv) resetTvMode()
+  m.guest = true
+  render(<MemoryRouter initialEntries={['/downloads?tab=network']}>
+    <ToastProvider><ConfirmProvider><DownloadsPage/></ConfirmProvider></ToastProvider>
+  </MemoryRouter>)
+  await waitFor(() => expect(m.list).toHaveBeenCalled())
+  expect(screen.queryAllByRole('spinbutton')).toHaveLength(0)
 })

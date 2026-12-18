@@ -50,7 +50,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   readonly onRetryMany: (ds: DownloadEntry[]) => void
   readonly onSetPriority: (id: number, p: DownloadPriority) => void
   readonly selected: Set<number>
-  readonly onToggleSelected: (id: number) => void
+  readonly onToggleSelected?: (id: number) => void
   readonly onPlay: (d: DownloadEntry) => void
   readonly onInspect: (d: DownloadEntry) => void
   readonly openLocalFor: (d: DownloadEntry) => (() => void) | undefined
@@ -89,7 +89,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
       busy={busyID === d.id}
       selected={selected.has(d.id)}
       multiFile={!!d.infoHash && (dlCountByHash.get(d.infoHash) ?? 0) > 1}
-      onToggleSelected={() => onToggleSelected(d.id)}
+      onToggleSelected={onToggleSelected ? () => onToggleSelected(d.id) : undefined}
       onPause={() => onPause?.(d.id)}
       onResume={() => onResume?.(d.id)}
       onDelete={() => onDelete(d.id)}

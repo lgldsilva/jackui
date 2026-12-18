@@ -26,7 +26,7 @@ export function DownloadsTabContent(props: {
   readonly busyHash: string | null
   readonly busyID: number | null
   readonly selected: Set<number>
-  readonly onToggleSelected: (id: number) => void
+  readonly onToggleSelected?: (id: number) => void
   readonly loading: boolean
   readonly onTorrentPause: (h: string) => void
   readonly onTorrentResume: (h: string) => void

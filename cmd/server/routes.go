@@ -346,6 +346,9 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	// GET /stream/cache is admin-only: it lists EVERY cached torrent's name +
 	// info hash + isFavorite flag across users — a cross-user surface the UI
 	// already gates behind the admin check, so the API must gate it too.
+	if !deps.cfg.IsEdge() {
+		adminAPI.GET("/downloads/peer-port", peerStatus(os.Getenv("JACKUI_GLUETUN_CONTROL_URL"), deps.streamSrv.ListenPort))
+	}
 	adminAPI.GET("/stream/cache", handlers.StreamCacheStats(deps.streamSrv))
 	adminAPI.DELETE("/stream/cache", handlers.StreamCacheClear(deps.streamSrv))
 	api.GET("/stream/rate", handlers.StreamRateStats(deps.streamSrv))
