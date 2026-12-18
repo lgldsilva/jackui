@@ -53,6 +53,7 @@ var routeRules = []routeRule{
 	{"PUT", "/api/downloads/settings", Admin},
 	{"POST", "/api/settings/subtitles", Admin},
 	{get, "/api/downloads/all", Admin},
+	{get, "/api/downloads/peer-port", Admin},
 	{get, "/api/downloads/users", Admin},
 	{anyMethod, "/api/transcode/active", Admin},
 	{anyMethod, "/api/transcode/active/*", Admin},

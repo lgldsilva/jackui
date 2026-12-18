@@ -22,11 +22,12 @@ export function DownloadsTabContent(props: {
   readonly seedingCountForTab: number
   readonly onDiskCountForTab: number
   readonly tabTorrents: TabTorrents
+  readonly downloadSwarms?: TorrentInfo[]
   readonly tabDownloads: TabDownloads
   readonly busyHash: string | null
   readonly busyID: number | null
   readonly selected: Set<number>
-  readonly onToggleSelected: (id: number) => void
+  readonly onToggleSelected?: (id: number) => void
   readonly loading: boolean
   readonly onTorrentPause: (h: string) => void
   readonly onTorrentResume: (h: string) => void
@@ -112,7 +113,7 @@ export function DownloadsTabContent(props: {
           {/* Background downloads for this tab */}
           <SeedingTab
             torrents={[]}
-            liveTorrents={tabTorrents[activeTab]}
+            liveTorrents={props.downloadSwarms ?? tabTorrents[activeTab]}
             downloads={tabDownloads[activeTab]}
             completedFilter={effectiveCompletedFilter}
             torrentsLoaded={torrentsLoaded}

@@ -1,3 +1,8 @@
+import { Manager } from '../components/downloads/manager/Manager'
+import type { Content } from '../components/downloads/manager/queue'
+import { useVisiblePolling } from '../lib/useVisiblePolling'
+import { DEGRADED_POLL_MS } from '../lib/degraded'
+import { useTvMode } from '../lib/tv/tvMode'
 import { DriveSwarms } from '../components/publication/DriveTorrentDetails'
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -12,7 +17,7 @@ import { useScrollRestoration } from '../lib/useScrollRestoration'
 import { useRevealHidden } from '../lib/reveal'
 import {
   DownloadEntry, DownloadFilterParams, downloadsList, downloadsListFiltered,
-  getDownloadsQueueSettings,
+  getDownloadsQueueSettings, getStatus,
   downloadTrackers, downloadCategories,
   downloadsListAll, DownloadUserEntry,
   TorrentInfo, streamActive, streamGetLimits,
@@ -55,7 +60,10 @@ export { countTorrents, groupByHash, completedViewCounts } from '../lib/download
 // Premium Downloads & Network Dashboard
 // ═══════════════════════════════════════════════════════════════════════════════
 
-function DownloadsPageContent() {
+function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
+  availableUsers: DownloadUserEntry[]
+  setAvailableUsers: (users: DownloadUserEntry[]) => void
+}>) {
   const [rows, setRows] = useState<DownloadEntry[]>([])
   // Multi-select of completed downloads for batch promote. Set of IDs.
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -130,7 +138,6 @@ function DownloadsPageContent() {
   const { isAdmin, isGuest, user } = useAuth()
   const [usersParam, setUsersParam] = useQueryParam('users')
   const showAllUsers = isAdmin && usersParam === 'all'
-  const [availableUsers, setAvailableUsers] = useState<DownloadUserEntry[]>([])
   const [filterUserId, setFilterUserId] = useQueryParam('uid')
   // Global hidden curtain: downloads tied to a hidden favourite folder drop out
   // unless it's open (re-fetch on flip; backend filters by the header).
@@ -266,7 +273,17 @@ function DownloadsPageContent() {
   const [domain, setDomain] = useState('')
   const scope = useMemo(() => trackerScope(rows, live, publications, domain), [rows, live, publications, domain])
   const { items, torrents, drive } = scope
-  const swarms = useMemo(() => new Map(torrents.map(t => [t.infoHash, t])), [torrents])
+  // /downloads is relayed to the primary. /stream is node-local. A playback on
+  // an edge with the same hash must never become a primary seed control.
+  const [primary, setPrimary] = useState(false)
+  const checkRole = async () => {
+    try { setPrimary((await getStatus()).role === 'primary') }
+    catch { setPrimary(false) }
+  }
+  useEffect(() => { void checkRole() }, [])
+  useVisiblePolling(checkRole, DEGRADED_POLL_MS)
+  const primaryScope = useMemo(() => primary ? scope : { ...scope, torrents: [] }, [scope, primary])
+  const swarms = useMemo(() => new Map(primaryScope.torrents.map(t => [t.infoHash, t])), [primaryScope])
   const driveHashes = useMemo(() => driveTorrentHashes(drive.items, drive.packs), [drive.items, drive.packs])
 
   const {
@@ -296,6 +313,66 @@ function DownloadsPageContent() {
     items, selected, setSelected, setBulkBusy, reloadDownloadsRef, loadTorrents,
   })
 
+  const allowSelection = !isGuest && !showAllUsers
+  const content: Content = {
+    activeTab,
+    torrentsLoaded,
+    hasCompletedForTab,
+    completedFilter,
+    setCompletedFilter,
+    effectiveCompletedFilter,
+    seedingCountForTab,
+    onDiskCountForTab,
+    tabTorrents,
+    tabDownloads,
+    busyHash,
+    busyID,
+    selected,
+    onToggleSelected: allowSelection ? onToggleSelected : undefined,
+    loading,
+    onTorrentPause,
+    onTorrentResume,
+    onTorrentPriority,
+    onTorrentDelete,
+    onTorrentPlay,
+    onPause,
+    onResume,
+    onDelete,
+    onPlay,
+    onInspect: (d: DownloadEntry) => setInspectId(String(d.id)),
+    openLocalFor,
+    onPromote,
+    onStopSeed,
+    onPromoteMany,
+    onDeleteMany,
+    onStopSeedMany,
+    onRetryMany,
+    drive,
+    onArchiveMany: allowSelection ? archiveMany : undefined,
+    onSetPriority,
+    limitDownKB,
+    limitUpKB,
+    setLimitDownKB,
+    setLimitUpKB,
+    limitsSaving,
+    limitsMsg,
+    onSaveLimits,
+    totalDown,
+    totalUp,
+    totalPeers,
+  }
+
+  const tv = useTvMode()
+  const [cards, setCards] = usePersistedState('downloads.cards', false)
+  const advanced = !!(filterStatus || filterTracker || filterCategory || filterSearch || showFilters || showAllUsers)
+  const manager = !tv.enabled && !cards && !advanced
+  function layout(next: boolean) {
+    setCards(next)
+    setSelected(new Set())
+    setBulkSheetOpen(false)
+    if (!next && advanced) setQuery({ q:null, status:null, tracker:null, cat:null, filters:null, users:null, uid:null })
+  }
+
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
@@ -316,9 +393,16 @@ function DownloadsPageContent() {
       )}
 
       <NavHeader />
-      <main id="main-content" tabIndex={-1} className="max-w-5xl mx-auto px-4 py-3 flex flex-col gap-3">
+      <main id="main-content" tabIndex={-1} className={manager ? "dm-root" : "max-w-5xl mx-auto px-4 py-3 flex flex-col gap-3"}>
         <DownloadsLoadErrorBanner message={loadError} />
         <WatchHeldSection isGuest={isGuest} />
+        {manager ? <DriveSwarms.Provider value={swarms}>
+          <Manager content={content} scope={primaryScope} admin={isAdmin} guest={isGuest}
+            add={() => { setPreloadFiles(null); setShowAddModal(true) }}
+            classic={() => layout(true)} domain={domain} change={setDomain} tab={setActiveTab}
+            refresh={async () => { await Promise.allSettled([loadTorrents(), reloadDownloadsRef.current(), drive.reload()]) }}/>
+        </DriveSwarms.Provider> : <>
+        {!tv.enabled && <button className="text-sm text-text-secondary self-end" onClick={() => layout(false)}>{t('manager.table')}</button>}
         {/* ═══════════════ Summary Dashboard ═══════════════ */}
         <DownloadsSummary
           totalDown={totalDown}
@@ -337,7 +421,7 @@ function DownloadsPageContent() {
           failedCount={downloadsByStatus.failed.length}
           queuedCount={queuedDownloads.length}
           stalledCount={stalledCount}
-          isGuest={isGuest}
+          isGuest={!allowSelection}
           bulkBusy={bulkBusy}
           onResumeAll={doResumeAll}
           onPauseAll={doPauseAll}
@@ -346,7 +430,7 @@ function DownloadsPageContent() {
           onClearQueued={doClearQueued}
           onOpenSheet={() => setBulkSheetOpen(true)}
         />}
-        <TrackerBar domain={domain} scope={scope} disabled={isGuest || showAllUsers || bulkBusy}
+        <TrackerBar domain={domain} scope={primaryScope} disabled={isGuest || showAllUsers || bulkBusy}
           change={next => { setDomain(next); setSelected(new Set()); setBulkSheetOpen(false) }}
           refresh={async () => { await Promise.allSettled([loadTorrents(), reloadDownloadsRef.current(), drive.reload()]) }} />
         </div>
@@ -394,54 +478,9 @@ function DownloadsPageContent() {
 
         {/* ═══════════════ Tab Content ═══════════════ */}
         <DriveSwarms.Provider value={swarms}>
-        <DownloadsTabContent
-          activeTab={activeTab}
-          torrentsLoaded={torrentsLoaded}
-          hasCompletedForTab={hasCompletedForTab}
-          completedFilter={completedFilter}
-          setCompletedFilter={setCompletedFilter}
-          effectiveCompletedFilter={effectiveCompletedFilter}
-          seedingCountForTab={seedingCountForTab}
-          onDiskCountForTab={onDiskCountForTab}
-          tabTorrents={tabTorrents}
-          tabDownloads={tabDownloads}
-          busyHash={busyHash}
-          busyID={busyID}
-          selected={selected}
-          onToggleSelected={onToggleSelected}
-          loading={loading}
-          onTorrentPause={onTorrentPause}
-          onTorrentResume={onTorrentResume}
-          onTorrentPriority={onTorrentPriority}
-          onTorrentDelete={onTorrentDelete}
-          onTorrentPlay={onTorrentPlay}
-          onPause={onPause}
-          onResume={onResume}
-          onDelete={onDelete}
-          onPlay={onPlay}
-          onInspect={(d: DownloadEntry) => setInspectId(String(d.id))}
-          openLocalFor={openLocalFor}
-          onPromote={onPromote}
-          onStopSeed={onStopSeed}
-          onPromoteMany={onPromoteMany}
-          onDeleteMany={onDeleteMany}
-          onStopSeedMany={onStopSeedMany}
-          onRetryMany={onRetryMany}
-          drive={drive}
-          onArchiveMany={isGuest ? undefined : archiveMany}
-          onSetPriority={onSetPriority}
-          limitDownKB={limitDownKB}
-          limitUpKB={limitUpKB}
-          setLimitDownKB={setLimitDownKB}
-          setLimitUpKB={setLimitUpKB}
-          limitsSaving={limitsSaving}
-          limitsMsg={limitsMsg}
-          onSaveLimits={onSaveLimits}
-          totalDown={totalDown}
-          totalUp={totalUp}
-          totalPeers={totalPeers}
-        />
+        <DownloadsTabContent {...content} />
         </DriveSwarms.Provider>
+        </>}
       </main>
 
       <Suspense fallback={null}>
@@ -493,7 +532,7 @@ function DownloadsPageContent() {
 
       {/* Global actions (mobile) */}
       <BulkActionsSheet
-        open={bulkSheetOpen}
+        open={allowSelection && !manager && bulkSheetOpen}
         onClose={() => setBulkSheetOpen(false)}
         bulkBusy={bulkBusy}
         completedCount={completedDownloads.length}
@@ -507,7 +546,7 @@ function DownloadsPageContent() {
       />
 
       {/* Floating bulk-actions bar, only shows with an active selection. */}
-      {selected.size > 0 && (
+      {allowSelection && !manager && selected.size > 0 && (
         <BulkActionBar
           selectedCount={selected.size}
           allSelected={items.length > 0 && selected.size === items.length}
@@ -528,5 +567,15 @@ function DownloadsPageContent() {
 // The publication provider wraps the page so download cards can offer
 // "Publish to Drive" without threading props through every tab.
 export default function DownloadsPage() {
-  return <PublicationProvider><DownloadsPageContent /></PublicationProvider>
+  const { user, isAdmin } = useAuth()
+  const [users] = useQueryParam('users')
+  const [uid] = useQueryParam('uid')
+  const [reveal] = useRevealHidden()
+  const [availableUsers, setAvailableUsers] = useState<DownloadUserEntry[]>([])
+  // Never render a previous account's rows, dialogs or selections while a
+  // different scope loads, even when the replacement request fails.
+  const key = JSON.stringify([user?.id, isAdmin && users === 'all', uid, reveal])
+  return <PublicationProvider key={key}>
+    <DownloadsPageContent availableUsers={isAdmin ? availableUsers : []} setAvailableUsers={setAvailableUsers}/>
+  </PublicationProvider>
 }

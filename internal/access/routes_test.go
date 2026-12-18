@@ -32,6 +32,7 @@ func TestClassify(t *testing.T) {
 		{"POST", "/api/local/upload", Files},
 		{"GET", "/api/downloads", Downloads},
 		{"GET", "/api/downloads/all", Admin},
+		{"GET", "/api/downloads/peer-port", Admin},
 		{"PUT", "/api/downloads/settings", Admin},
 		{"GET", "/api/publication/destinations", Drive},
 		{"POST", "/api/publication/direct/batch", Drive},

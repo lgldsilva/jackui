@@ -35,7 +35,7 @@ function connectionCommands(scope: Scope, action: Action) {
   const resuming = new Set(local.filter(d => d.status === 'paused').map(d => d.infoHash))
   const complete = new Set(local.filter(d => d.status === 'completed').map(d => d.infoHash))
   for (const t of scope.torrents) {
-    if (action === 'resume' && t.status === 'paused' && resuming.has(t.infoHash)) jobs.push(() => streamResume(t.infoHash))
+    if (action === 'resume' && t.status === 'paused' && (resuming.has(t.infoHash) || complete.has(t.infoHash))) jobs.push(() => streamResume(t.infoHash))
     if (!complete.has(t.infoHash)) continue
     if (action === 'pause' && t.status !== 'paused') jobs.push(() => streamPause(t.infoHash))
   }

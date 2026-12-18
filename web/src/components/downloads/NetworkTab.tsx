@@ -1,3 +1,4 @@
+import { useAuth } from '../../auth/AuthContext'
 import { useTranslation } from 'react-i18next'
 import { Loader2, Gauge, Wifi, ArrowDownCircle, ArrowUpCircle } from 'lucide-react'
 import { formatRate } from '../../lib/format'
@@ -18,6 +19,7 @@ export function NetworkTab({ limitDownKB, limitUpKB, setLimitDownKB, setLimitUpK
   readonly totalPeers: number
 }) {
   const { t } = useTranslation()
+  const { isAdmin } = useAuth()
   return (
     <div className="flex flex-col gap-6">
       {/* Live network overview */}
@@ -43,7 +45,7 @@ export function NetworkTab({ limitDownKB, limitUpKB, setLimitDownKB, setLimitUpK
       </div>
 
       {/* Bandwidth limits form */}
-      <div className="rounded-xl border border-default/50 bg-card dark:bg-gradient-to-br dark:from-gray-800/60 dark:to-gray-900/60 backdrop-blur-sm p-6">
+      {isAdmin && <div className="rounded-xl border border-default/50 bg-card dark:bg-gradient-to-br dark:from-gray-800/60 dark:to-gray-900/60 backdrop-blur-sm p-6">
         <h3 className="text-sm font-semibold text-text-primary uppercase tracking-wider flex items-center gap-2 mb-5">
           <Gauge className="w-4 h-4 text-amber-400" />
           {t('downloads.page.speedLimits')}
@@ -96,7 +98,7 @@ export function NetworkTab({ limitDownKB, limitUpKB, setLimitDownKB, setLimitUpK
             </span>
           )}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }
