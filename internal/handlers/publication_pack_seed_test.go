@@ -27,6 +27,9 @@ func TestPackSeedRoutes(t *testing.T) {
 	seeds := &packSeedRecorder{}
 	registerPackSeed(group, seeds)
 	url := "/api/publication/packs/" + packTestHash + "/seed"
+	if got, _ := call(t, r, http.MethodPost, url, `{`); got != http.StatusBadRequest {
+		t.Fatal(got)
+	}
 	for _, method := range []string{http.MethodPost, http.MethodDelete} {
 		status, body := call(t, r, method, url, `{"accountId":"a","logicalId":"l","owner":9}`)
 		if status != 200 || body != `{"changed":300}` || seeds.owner != 7 || seeds.start != (method == http.MethodPost) || seeds.key != (publicationintent.PackKey{InfoHash: packTestHash, AccountID: "a", LogicalID: "l"}) {

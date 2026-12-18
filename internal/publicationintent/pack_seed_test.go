@@ -64,3 +64,69 @@ func TestPackSeedOrders(t *testing.T) {
 		t.Fatalf("repeat stop %d %v", n, err)
 	}
 }
+
+func TestPackSeedOrdersRejectInvalidRequests(t *testing.T) {
+	store, key, _ := packFixture(t)
+	ctx := context.Background()
+	auth := &fakeAuthorizer{}
+	service := SeedRequests{Store: store, Authorizer: auth}
+	check := func(owner int64, k PackKey, want error) {
+		t.Helper()
+		if _, err := service.SetPackSeed(ctx, owner, k, true); !errors.Is(err, want) {
+			t.Fatalf("owner %d, got %v want %v", owner, err, want)
+		}
+	}
+	check(0, key, ErrInvalid)
+	check(5, PackKey{}, ErrInvalid)
+	check(12345, key, ErrNotFound)
+	auth.err = ErrAuthorizationRefused
+	check(5, key, ErrSeedNotGranted)
+	auth.err = context.Canceled
+	check(5, key, context.Canceled)
+	batch, err := store.BeginSeedBatch(ctx, 5, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RequestBatchSeed(ctx, batch, "invalid"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	service.Authorizer = nil
+	check(5, key, ErrSeedNotGranted)
+	if err := service.RequestBatchSeed(ctx, batch, "invalid"); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	// A withdrawn grant may not prevent stopping.
+	if _, err := service.SetPackSeed(ctx, 5, key, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPackSeedOrdersDatabaseUnavailable(t *testing.T) {
+	store, key, _ := packFixture(t)
+	service := SeedRequests{Store: store, Authorizer: &fakeAuthorizer{}}
+	active := context.Background()
+	batch, err := store.BeginSeedBatch(active, 5, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(active)
+	cancel()
+	if _, err := store.BeginSeedBatch(ctx, 5, key); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := service.SetPackSeed(ctx, 5, key, true); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := service.RequestBatchSeed(ctx, batch, "id"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := store.TrackerDomains(ctx, 5, []string{key.InfoHash}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if got, err := store.TrackerDomains(ctx, 5, nil); got != nil || err != nil {
+		t.Fatal(got, err)
+	}
+	if err := store.RememberTrackers(ctx, 5, key.InfoHash, "invalid"); err != nil {
+		t.Fatal(err)
+	}
+}
