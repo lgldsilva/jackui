@@ -113,7 +113,7 @@ func TestTickReportsSeedHealth(t *testing.T) {
 }
 
 // A kept row no intent references (the SQL picks them) is removed; its
-// torrent is stopped only when no other row or seed-tracker needs it.
+// torrent is stopped only when no other row needs it.
 func TestTickSweepsOrphanKeptRows(t *testing.T) {
 	for name, tc := range map[string]struct {
 		other, tracker bool
@@ -121,7 +121,7 @@ func TestTickSweepsOrphanKeptRows(t *testing.T) {
 	}{
 		"alone":          {dropSeed: 1},
 		"other download": {other: true},
-		"seed-tracker":   {tracker: true},
+		"seed-tracker":   {tracker: true, dropSeed: 1},
 	} {
 		r, in, dl, sd := newFakes()
 		dl.other, sd.tracker = tc.other, tc.tracker

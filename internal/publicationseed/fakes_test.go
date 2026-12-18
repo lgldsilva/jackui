@@ -227,7 +227,7 @@ type fakeSeeder struct {
 }
 
 func newFakeSeeder() *fakeSeeder {
-	return &fakeSeeder{pinned: map[metainfo.Hash]bool{}, relocated: map[metainfo.Hash]bool{}, files: 1, relocate: true}
+	return &fakeSeeder{tracker: true, pinned: map[metainfo.Hash]bool{}, relocated: map[metainfo.Hash]bool{}, files: 1, relocate: true}
 }
 
 func (f *fakeSeeder) PinSeed(h metainfo.Hash)   { f.mu.Lock(); f.pinned[h] = true; f.mu.Unlock() }

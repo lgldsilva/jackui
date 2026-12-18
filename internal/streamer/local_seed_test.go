@@ -35,7 +35,7 @@ func TestLocalSeedPartialLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mi := metainfo.MetaInfo{InfoBytes: raw}
+	mi := metainfo.MetaInfo{InfoBytes: raw, AnnounceList: [][]string{{"https://allowed.test/a", "https://other.test/a"}}}
 	h := mi.HashInfoBytes()
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.DataDir = t.TempDir()
@@ -56,6 +56,10 @@ func TestLocalSeedPartialLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	yes := func() bool { return true }
+	if s.StartLocalSeed(h, 3, yes) {
+		t.Fatal("empty list allowed a seed")
+	}
+	s.SetSeedTrackers([]string{"allowed.test"})
 	if s.StartLocalSeed(h, 0, yes) || s.StartLocalSeed(h, 3, func() bool { return false }) {
 		t.Fatal("invalid seed accepted")
 	}
@@ -66,6 +70,10 @@ func TestLocalSeedPartialLifecycle(t *testing.T) {
 		t.Fatal("file 3 not seeded")
 	}
 	before, _ := cl.Torrent(h)
+	handle, _ := cl.Torrent(h)
+	if got := announcesOf(handle); len(got) != 1 || got[0] != "https://allowed.test/a" {
+		t.Fatal("unexpected seed trackers")
+	}
 	if s.StartLocalSeed(h, 3, yes) {
 		t.Fatal("existing handle must not be replaced")
 	}

@@ -29,3 +29,11 @@ func TestPrivateInfoBytes(t *testing.T) {
 		t.Fatal("wrong privacy flag")
 	}
 }
+
+func TestSeedHostOnly(t *testing.T) {
+	for _, raw := range []string{"https://others.invalid/amigos-share", "https://notamigos-share.club/a", "https://other.invalid/?x=amigos-share", "http://%"} {
+		if matchesSeedTracker([]string{raw}, []string{"amigos-share"}) {
+			t.Fatal("matched outside domain")
+		}
+	}
+}

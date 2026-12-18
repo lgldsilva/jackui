@@ -1840,7 +1840,7 @@
     "unlimited_placeholder": "0 = unlimited",
     "seed_tracker_title": "Continuous seed by tracker",
     "seed_trackers_label": "Trackers to keep seeding (one per line)",
-    "seed_trackers_help": "Torrents whose announce matches any line (substring, case-insensitive) are NOT dropped after use — they stay in the swarm uploading, and resume seeding on their own after a restart. Ideal for private trackers where ratio matters. Empty = no one is kept (default behavior). Public ones keep being dropped normally.",
+    "seed_trackers_help": "Download from any tracker. Only listed domains or names such as amigos-share continue seeding after completion, including Drive copies. An empty list disables continued seeding.",
     "hls_renditions_title": "HLS audio/subtitle tracks (beta)",
     "hls_renditions_label": "EXT-X-MEDIA renditions in the HLS master",
     "hls_renditions_help": "Advertise alternate audio tracks and text subtitles as renditions in the HLS master (the protocol-native way). Takes effect on the next play, no restart. ⚠ Beta: while enabled, the player's audio picker on Chrome/Firefox may not switch tracks (Safari's native menu works). Leave off to keep the current behavior.",

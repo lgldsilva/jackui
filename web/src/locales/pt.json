@@ -1840,7 +1840,7 @@
     "unlimited_placeholder": "0 = ilimitado",
     "seed_tracker_title": "Seed contínuo por tracker",
     "seed_trackers_label": "Trackers para manter seedando (um por linha)",
-    "seed_trackers_help": "Torrents cujo announce casa qualquer linha (substring, sem diferenciar maiúsculas) NÃO são dropados após o uso — continuam no swarm enviando, e voltam a seedar sozinhos após reiniciar. Ideal pra trackers privados onde o ratio importa. Vazio = ninguém é mantido (comportamento padrão). Públicos seguem sendo dropados normalmente.",
+    "seed_trackers_help": "Baixe de qualquer tracker. Só os domínios ou nomes listados aqui mantêm seed após a conclusão, inclusive no Drive. Exemplo de nome válido é amigos-share. Com a lista vazia, nenhum seed é mantido.",
     "hls_renditions_title": "Faixas de áudio/legenda no HLS (beta)",
     "hls_renditions_label": "Renditions EXT-X-MEDIA no master HLS",
     "hls_renditions_help": "Anuncia faixas de áudio alternativas e legendas de texto como renditions no master HLS (padrão do protocolo). Vale no próximo play, sem reiniciar. ⚠ Beta: enquanto ligado, o seletor de áudio do player no Chrome/Firefox pode não trocar a faixa (o menu nativo do Safari funciona). Deixe desligado se preferir o comportamento atual.",

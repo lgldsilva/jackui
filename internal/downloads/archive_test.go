@@ -236,6 +236,7 @@ func TestWorkerArchiveLeavesMovingRowToItsMove(t *testing.T) {
 func TestWorkerUnarchiveResumesSeed(t *testing.T) {
 	w, store, _ := newRemoveWorker(t)
 	activated := make(chan string, 2)
+	w.matchesSeed = func(metainfo.Hash) bool { return true }
 	w.activateSeed = func(_ context.Context, magnet string) error {
 		activated <- magnet
 		return nil

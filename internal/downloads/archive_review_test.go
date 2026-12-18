@@ -215,6 +215,7 @@ func TestUnarchiveRacingReArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustArchive(t, store, 1, kept.ID, false, true)
+	w.matchesSeed = func(metainfo.Hash) bool { return true }
 	w.activateSeed = func(context.Context, string) error {
 		mustArchive(t, store, 1, kept.ID, false, true)
 		return nil

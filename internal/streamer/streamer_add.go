@@ -78,7 +78,7 @@ func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent) (*TorrentI
 		return nil, err
 	}
 	// Never announce an unknown or private hash to the public fallback list.
-	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) && !protectedAnnounces([][]string{announcesOf(t)}) {
+	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) && s.allowFallbacks(t) {
 		t.AddTrackers(publicTrackers)
 	}
 	s.endAddWait(h)
@@ -201,6 +201,9 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 			if st := s.relocatedStorage(&info, hash); st != nil {
 				spec.Storage = st
 				relocated = true
+				if allowed := s.seedTiers(spec.Trackers); len(allowed) > 0 {
+					spec.Trackers = allowed
+				}
 				log.Printf("streamer: seeding %s from relocated storage (file outside cache)", hash.HexString()[:8])
 			}
 		}
@@ -264,7 +267,9 @@ func (s *Streamer) registerTorrent(t *torrent.Torrent) *TorrentInfo {
 		s.active[t.InfoHash()] = e
 	}
 	s.mu.Unlock()
-	s.persistMetainfo(t)
+	if !s.IsRelocated(t.InfoHash()) || s.loadCachedMetainfo(t.InfoHash()) == nil {
+		s.persistMetainfo(t)
+	}
 	s.maybePersistSeed(t)
 	info := s.buildInfo(e, true)
 	if s.cache != nil {

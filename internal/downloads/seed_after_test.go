@@ -9,13 +9,12 @@ import (
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
-// A watch-folder _seed row keeps seeding once completed, like a
-// seed-tracker torrent, until the user stops or archives it.
-func TestSeedAfterRowAutoSeedsAndPins(t *testing.T) {
+// Watch-folder requests also require an allowed tracker.
+func TestSeedAfterRowRequiresListedTracker(t *testing.T) {
 	never := func(metainfo.Hash) bool { return false }
 	d := Download{Status: StatusCompleted, InfoHash: seedHash, SeedAfter: true}
-	if !shouldAutoSeed(d, never) {
-		t.Fatal("a seed_after row must auto-seed whatever its tracker")
+	if shouldAutoSeed(d, never) {
+		t.Fatal("a seed_after row must respect tracker settings")
 	}
 	stopped := mustTime(t, "2026-08-14T00:00:00Z")
 	d.SeedStoppedAt = &stopped
@@ -27,13 +26,13 @@ func TestSeedAfterRowAutoSeedsAndPins(t *testing.T) {
 	var h metainfo.Hash
 	_ = h.FromHexString(seedHash)
 	d.SeedStoppedAt = nil
-	if !w.pinKeptSeed(d, h) || !st.IsSeedPinned(h) {
-		t.Fatal("a seed_after row must be pinned")
+	if w.pinKeptSeed(d, h) || st.IsSeedPinned(h) {
+		t.Fatal("unlisted tracker pinned")
 	}
 }
 
-// Completion does not drop a seed_after torrent: it pins and reseeds it.
-func TestReseedAfterCompletionKeepsSeedAfterRows(t *testing.T) {
+// Completion releases an unlisted torrent even for an explicit seed request.
+func TestReseedAfterCompletionRejectsUnlistedSeedAfterRows(t *testing.T) {
 	st := streamer.NewForTesting()
 	w := NewWorker(WorkerConfig{Store: newTestStore(t), Streamer: st, DataDir: t.TempDir()})
 	var drops []metainfo.Hash
@@ -41,7 +40,7 @@ func TestReseedAfterCompletionKeepsSeedAfterRows(t *testing.T) {
 	w.reseedAfterCompletion(Download{UserID: 1, ID: 7, InfoHash: seedHash, Name: "x", SeedAfter: true}, false)
 	var h metainfo.Hash
 	_ = h.FromHexString(seedHash)
-	if len(drops) != 0 || !st.IsSeedPinned(h) {
+	if len(drops) != 1 || st.IsSeedPinned(h) {
 		t.Fatalf("drops=%d pinned=%v", len(drops), st.IsSeedPinned(h))
 	}
 }

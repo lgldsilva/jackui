@@ -218,7 +218,7 @@ func (w *Worker) unarchiveLocked(d Download) {
 	delete(w.arch.quiesced, d.ID)
 	delete(w.arch.quiet, h)
 	w.mu.Unlock()
-	if w.streamer == nil || w.activateSeed == nil || !shouldAutoSeed(d, w.streamer.MatchesSeedTrackerCached) {
+	if w.streamer == nil || w.activateSeed == nil || !shouldAutoSeed(d, w.matchesSeed) {
 		return
 	}
 	w.pinKeptSeed(d, h)

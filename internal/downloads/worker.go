@@ -148,6 +148,7 @@ type Worker struct {
 	// (streamer.EnsureActive). A seam so Unarchive is testable without a
 	// live swarm.
 	activateSeed func(ctx context.Context, magnet string) error
+	matchesSeed  func(metainfo.Hash) bool
 
 	// hashLoaded reports whether a torrent is loaded (streamer.IsActive).
 	// A seam so the archive sweep is testable without a live client.
@@ -310,6 +311,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		w.dropSeed = cfg.Streamer.DropSeed
 		w.verifyFile = cfg.Streamer.VerifyFile
 		w.hashLoaded = cfg.Streamer.IsActive
+		w.matchesSeed = cfg.Streamer.MatchesSeedTrackerCached
 		w.activateSeed = func(ctx context.Context, magnet string) error {
 			_, err := cfg.Streamer.EnsureActive(ctx, magnet)
 			return err
@@ -416,7 +418,7 @@ func (w *Worker) dropCompletedNonSeedHandles() {
 	dropped := 0
 	for _, d := range all {
 		h, ok := completedHash(d)
-		if !ok || kept[h] || w.streamer.MatchesSeedTrackerCached(h) {
+		if !ok || kept[h] || (w.matchesSeed != nil && w.matchesSeed(h)) {
 			continue
 		}
 		w.dropTorrent(h)
@@ -456,7 +458,7 @@ func (w *Worker) autoSeedCompletedWithContext(ctx context.Context) {
 	var wg sync.WaitGroup
 	started := 0
 	for _, d := range all {
-		if !shouldAutoSeed(d, w.streamer.MatchesSeedTrackerCached) {
+		if !shouldAutoSeed(d, w.matchesSeed) {
 			continue
 		}
 		started++
@@ -480,7 +482,7 @@ func (w *Worker) autoSeedCompletedWithContext(ctx context.Context) {
 
 // shouldAutoSeed reports whether a completed download row is a candidate for the
 // boot-time auto-seed pass. It filters out rows without info_hash, rows the user
-// explicitly stopped or archived, and rows that neither keep seeding (KeepSeeding) nor have
+// explicitly stopped or archived, and rows that lack
 // a configured seed-tracker.
 func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 	if d.Status != StatusCompleted || d.InfoHash == "" || d.SeedStoppedAt != nil || d.Archived() {
@@ -490,7 +492,7 @@ func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 	if err := h.FromHexString(d.InfoHash); err != nil {
 		return false
 	}
-	return d.KeepSeeding || d.SeedAfter || matches(h)
+	return matches != nil && matches(h)
 }
 
 // pinKeptSeed pins a keep_seeding or seed_after row's torrent (unless the
@@ -498,6 +500,9 @@ func shouldAutoSeed(d Download, matches func(metainfo.Hash) bool) bool {
 // torrent; reports whether it did.
 func (w *Worker) pinKeptSeed(d Download, h metainfo.Hash) bool {
 	if (!d.KeepSeeding && !d.SeedAfter) || d.SeedStoppedAt != nil || d.Archived() {
+		return false
+	}
+	if w.matchesSeed == nil || !w.matchesSeed(h) {
 		return false
 	}
 	w.streamer.PinSeed(h)

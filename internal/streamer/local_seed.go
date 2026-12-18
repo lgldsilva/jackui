@@ -24,6 +24,10 @@ func (s *Streamer) StartLocalSeed(hash metainfo.Hash, index int, save func() boo
 		return false
 	}
 	spec := torrent.TorrentSpecFromMetaInfo(cached)
+	spec.Trackers = s.seedTiers(spec.Trackers)
+	if len(spec.Trackers) == 0 {
+		return false
+	}
 	spec.Storage = s.storageFromLayout(&info, layout)
 	s.beginAddWait(hash)
 	handle, fresh, err := s.addSpec(spec)

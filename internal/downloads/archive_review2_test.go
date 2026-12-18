@@ -36,6 +36,7 @@ func TestSweepKeepsDemotedPausedSiblingProtected(t *testing.T) {
 func TestSweepResumesRowUnarchivedElsewhere(t *testing.T) {
 	w, store, _ := newSeedDropWorker(t)
 	activated := make(chan string, 2)
+	w.matchesSeed = func(metainfo.Hash) bool { return true }
 	w.activateSeed = func(_ context.Context, magnet string) error {
 		activated <- magnet
 		return nil

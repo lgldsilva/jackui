@@ -9,6 +9,11 @@ import { amigos, type trackerScope } from '../../lib/trackerScope'
 
 type Scope = ReturnType<typeof trackerScope>
 type Action = 'pause' | 'resume' | 'seed'
+const actionKeys: Record<Action, string> = {
+  pause: 'downloads.page.trackerActions.pause',
+  resume: 'downloads.page.trackerActions.resume',
+  seed: 'downloads.page.trackerActions.seed',
+}
 type Command = () => Promise<unknown>
 
 export function commands(scope: Scope, dests: readonly PublicationDestination[], action: Action) {
@@ -82,7 +87,7 @@ export function TrackerBar({ domain, change, scope, disabled, refresh }: {
   const [result, setResult] = useState('')
   if (!domain && !scope.domains.length) return null
   async function run(action: Action, jobs: Command[]) {
-    const title = t('downloads.page.trackerActions.' + action)
+    const title = t(actionKeys[action])
     const risk = scope.items.some(scope.risk) || scope.drive.packs.some(p => scope.atRisk(p.infoHash))
       || scope.drive.items.some(p => p.trackerDomains?.some(amigos))
     const warning = action === 'pause' && risk ? t('downloads.page.hrWarning') : ''
@@ -106,7 +111,7 @@ export function TrackerBar({ domain, change, scope, disabled, refresh }: {
     {domain && !disabled && (['pause', 'resume', 'seed'] as const).map(action => {
       const jobs = commands(scope, dests, action)
       return <button key={action} className="rounded-lg border border-default px-3 py-2 disabled:opacity-50"
-        disabled={busy || !jobs.length} onClick={() => void run(action, jobs)}>{t('downloads.page.trackerActions.' + action)}</button>
+        disabled={busy || !jobs.length} onClick={() => void run(action, jobs)}>{t(actionKeys[action])}</button>
     })}
     {domain && seedNode && <span>Seed · {seedNode}</span>}
     {domain && <span>{t('downloads.page.trackerScope')}</span>}
