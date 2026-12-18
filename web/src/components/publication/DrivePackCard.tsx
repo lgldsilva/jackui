@@ -1,7 +1,7 @@
 import { DriveTorrentDetails } from './DriveTorrentDetails'
 import { amigos } from '../../lib/trackerScope'
 import axios from 'axios'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Clock, FolderOpen, Loader2, Play, Radio, Square, Server, X } from 'lucide-react'
 import { cancelPack, resumePack, setPackSeed, type PublicationPack } from '../../api/publication'
@@ -19,7 +19,7 @@ function serverText(e: unknown): string {
 }
 import { ActionButton } from '../downloads/ActionButton'
 import { DriveBadge, uploadEta, SeedLocation } from './DrivePublicationCard'
-import { CardProgress, CardShell, RateChips, type CardTone } from '../downloads/CardParts'
+import { CardProgress, CardShell, FileListContext, RateChips, type CardTone } from '../downloads/CardParts'
 import { DrivePackFiles } from './DrivePackFiles'
 
 // packTone is the card tone a download in the same state would have.
@@ -101,6 +101,7 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
   readonly onChanged: () => unknown
 }) {
   const { t } = useTranslation()
+  const direct = useContext(FileListContext)
   const [open, setOpen] = useState(false)
   const action = usePackAction(pack, onChanged)
   const active = packActive(pack)
@@ -108,7 +109,13 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
   // The open file list reloads whenever the summary shows a change.
   const version = [pack.updatedAt, pack.running, pack.waiting, pack.verified, pack.failed, pack.cancelled, pack.archived, pack.seedRequested, pack.seeding, pack.seedErrors, pack.seedPending].join(':')
   return (
-    <CardShell tone={packTone(pack)}>
+    <CardShell pack tone={packTone(pack)}>
+      {direct ? <>
+        <h3 title={name}>{name} · {pack.total}</h3>
+        <span className="text-xs text-text-muted" title={pack.accountId}>{pack.logicalId}</span>
+        <SeedLocation target={pack} />
+        <DriveTorrentDetails hash={pack.infoHash} domains={pack.trackerDomains} />
+      </> : <>
       <div className="min-w-0">
         <h3 className="font-semibold text-text-primary text-sm leading-snug [overflow-wrap:anywhere] flex items-center gap-1.5" title={name}>
           <FolderOpen className="w-4 h-4 flex-shrink-0 text-amber-500" />{name}
@@ -131,12 +138,13 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
       <CardProgress tone={packTone(pack)} done={packDoneBytes(pack)} total={pack.totalBytes} pct={packPercent(pack)}
         eta={active > 0 ? uploadEta(t, packDoneBytes(pack), pack.totalBytes, pack.rateBps) : undefined}
         ariaLabel={active > 0 ? t('publication.progressAria', { name }) : undefined} />
+      </>}
       {throttle && active > 0 && <ThrottleNotice throttle={throttle} />}
       {action.error && <p role="alert" className="text-xs text-red-500">{action.error}</p>}
-      <div className="flex items-center gap-2 flex-wrap">
-        <ActionButton onClick={() => setOpen(!open)} disabled={false} variant="neutral"
+      <div className="pack-actions flex items-center gap-2 flex-wrap">
+        {!direct && <ActionButton onClick={() => setOpen(!open)} disabled={false} variant="neutral"
           icon={open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-          label={t(open ? 'publication.pack.hideFiles' : 'publication.pack.showFiles', { count: pack.total })} />
+          label={t(open ? 'publication.pack.hideFiles' : 'publication.pack.showFiles', { count: pack.total })} />}
         {seedable && (
           <ActionButton onClick={() => action.run('seedAll')} disabled={action.busy !== null} variant="success"
             icon={<Radio className="w-3.5 h-3.5" />} label={t('publication.pack.seedAll')} title={t('publication.pack.seedHint')} />
@@ -156,7 +164,7 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
             label={t('publication.pack.resume', { count: pack.cancelled })} />
         )}
       </div>
-      {open && <DrivePackFiles pack={pack} initialFilter={packFilterFor(tab)} seedable={seedable} version={version} onChanged={onChanged} />}
+      {(direct || open) && <DrivePackFiles pack={pack} initialFilter={packFilterFor(tab)} seedable={seedable} version={version} onChanged={onChanged} />}
     </CardShell>
   )
 }

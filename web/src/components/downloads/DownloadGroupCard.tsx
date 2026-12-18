@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { FileListContext } from './CardParts'
+import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Pause, Play, Trash2, ArrowUpCircle, ChevronDown, ChevronRight, Folder, RotateCcw } from 'lucide-react'
 import type { DownloadEntry } from '../../api/client'
@@ -88,6 +89,7 @@ export function DownloadGroupCard({
   readonly renderFile: (d: DownloadEntry) => React.ReactNode
 }) {
   const { t } = useTranslation()
+  const direct = useContext(FileListContext)
   // Torrent-internal filter/sorting (only multi-file reaches here). Default
   // 'all' + name asc preserves the previous behavior (natural order by name).
   const [statusFilter, setStatusFilter] = useState<GroupFileStatusFilter>('all')
@@ -104,8 +106,11 @@ export function DownloadGroupCard({
   const prog = groupProgress(group)
   const showBar = !group.files.every(f => f.status === 'completed')
   return (
-    <div className="rounded-xl border border-default/50 bg-surface-secondary/40 overflow-hidden">
-      <div className="flex items-center gap-2 p-3">
+    <div className={direct ? 'dm-local' : "rounded-xl border border-default/50 bg-surface-secondary/40 overflow-hidden"}>
+      {direct ? <div className="flex flex-wrap items-center gap-2">
+        <h3 className="min-w-0 flex-1 truncate" title={group.name}>{group.name}</h3>
+        {actions}
+      </div> : <div className="flex items-center gap-2 p-3">
         <button onClick={onToggle} className="flex items-center gap-2 min-w-0 flex-1 text-left">
           {expanded ? <ChevronDown className="w-4 h-4 flex-shrink-0 text-text-secondary" /> : <ChevronRight className="w-4 h-4 flex-shrink-0 text-text-secondary" />}
           <Folder className="w-4 h-4 flex-shrink-0 text-emerald-400" />
@@ -118,8 +123,8 @@ export function DownloadGroupCard({
           )}
         </button>
         <div className="flex items-center gap-1.5 flex-shrink-0">{actions}</div>
-      </div>
-      {showBar && (
+      </div>}
+      {!direct && showBar && (
         <div className="px-3 pb-2 -mt-1">
           <div className="h-1.5 rounded-full bg-surface-tertiary/60 overflow-hidden">
             <div className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-all" style={{ width: `${prog.pct}%` }} />
@@ -129,8 +134,8 @@ export function DownloadGroupCard({
           </div>
         </div>
       )}
-      {expanded && (
-        <div className="px-3 pb-3 pl-6 border-l-2 border-default/50 ml-3">
+      {(direct || expanded) && (
+        <div className={direct ? '' : 'px-3 pb-3 pl-6 border-l-2 border-default/50 ml-3'}>
           <DownloadGroupFilterBar
             counts={counts}
             statusFilter={statusFilter}

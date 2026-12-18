@@ -204,7 +204,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
       )}
 
       {/* Action bar */}
-      <div className="flex items-center gap-2 pt-1 flex-wrap">
+      <div className="flex items-center gap-2 file-actions pt-1 flex-wrap">
         {onPlay && !archived && !isFailed && d.bytesDownloaded > 0 && (
           <ActionButton
             onClick={onPlay}

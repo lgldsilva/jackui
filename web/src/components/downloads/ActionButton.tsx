@@ -19,14 +19,14 @@ export function ActionButton({ onClick, disabled, variant, icon, label, classNam
     <button
       onClick={onClick}
       disabled={disabled}
-      title={title}
+      title={title ?? label}
       className={`
         flex items-center gap-1.5 text-xs border px-3 py-1.5 rounded-lg
         disabled:opacity-50 transition-all duration-200 font-medium
         ${styles[variant]} ${className}
       `}
     >
-      {icon} {label}
+      {icon} <span className="action-label">{label}</span>
     </button>
   )
 }

@@ -1,3 +1,4 @@
+import { useContext } from 'react'
 import { DriveTorrentDetails } from './DriveTorrentDetails'
 import { usePublication } from './PublicationContext'
 import { destinationKey, type DestinationRef, publicationTone, type PublicationTone } from '../../lib/publication'
@@ -10,7 +11,7 @@ import { isCancellable, progressPercent } from '../../lib/driveDirect'
 import { hashOfAsset, seedAction, seedStatus, type SeedStatus } from '../../lib/drivePublications'
 import { nodeBadge } from '../../lib/publicationNodes'
 import { formatBytes, formatDurationShort } from '../../lib/format'
-import { CardProgress, CardShell, RateChips, type CardTone } from '../downloads/CardParts'
+import { CardProgress, CardShell, FileListContext, RateChips, type CardTone } from '../downloads/CardParts'
 import { ActionButton } from '../downloads/ActionButton'
 import { ArchiveButton } from '../downloads/ArchiveActions'
 import { isArchived } from '../../lib/archive'
@@ -100,7 +101,7 @@ function CardActions({ p, name, seedable, busy, onCancel, onSeed, onArchive }: C
   const archived = isArchived(p)
   if (!isCancellable(p.state) && !seed && !onArchive) return null
   return (
-    <div className="flex items-center gap-2 pt-1 flex-wrap">
+    <div className="flex items-center gap-2 file-actions pt-1 flex-wrap">
       {seed === 'start' && (
         <ActionButton onClick={() => onSeed(p.id, 'start')} disabled={busy} variant="success"
           icon={<Radio className="w-3.5 h-3.5" />} label={t('publication.seed.start')} title={t('publication.seed.startTitle')} />
@@ -138,6 +139,7 @@ export function uploadEta(t: TFunction, done: number | undefined, total: number,
 // and the cancel / seed-from-Drive / archive actions.
 export function DrivePublicationCard(props: CardProps) {
   const { t } = useTranslation()
+  const inPack = useContext(FileListContext) === 'pack'
   const { p, name } = props
   const tone = publicationTone(p.state)
   const running = tone === 'pending'
@@ -146,7 +148,14 @@ export function DrivePublicationCard(props: CardProps) {
   const failure = tone === 'error' && p.failure && p.failure !== 'cancelled' ? p.failure : ''
   return (
     <CardShell tone={toneOf(tone)}>
-      <div className="min-w-0">
+      {inPack ? <div className="dm-file-name">
+        <h3 title={name}>{name}</h3>
+        <div className="flex flex-wrap items-center">
+          <StateBadge p={p} />
+          <SeedBadge status={seedStatus(p)} />
+          {running && <NodeTag p={p} />}
+        </div>
+      </div> : <div className="min-w-0">
         <h3 className="font-semibold text-text-primary text-sm leading-snug [overflow-wrap:anywhere]" title={name}>{name}</h3>
         <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
           <DriveBadge />
@@ -157,7 +166,7 @@ export function DrivePublicationCard(props: CardProps) {
           <DriveTorrentDetails hash={hashOfAsset(p.assetId)} domains={p.trackerDomains} />
           {p.sourceMode === 'swarm' && <SeedLocation target={p} />}
         </div>
-      </div>
+      </div>}
       {running && <RateChips up={p.rateBps ?? 0} upTitle={t('publication.card.uploadRate')} />}
       {(pct !== null || tone === 'ok') && (
         <CardProgress tone={toneOf(tone)} done={done} total={p.contentSize} pct={tone === 'ok' ? 100 : (pct ?? 0)}
@@ -165,7 +174,7 @@ export function DrivePublicationCard(props: CardProps) {
           ariaLabel={t('publication.progressAria', { name })} />
       )}
       {pct === null && tone !== 'ok' && p.contentSize > 0 && (
-        <span className="text-xs text-text-muted">{formatBytes(p.contentSize)}</span>
+        <span className="file-progress text-xs text-text-muted">{formatBytes(p.contentSize)}</span>
       )}
       {failure && <Notice text={failure} />}
       {p.seedError && <Notice text={t('publication.seed.failed', { reason: p.seedError })} />}
