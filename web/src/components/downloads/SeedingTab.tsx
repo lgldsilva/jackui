@@ -219,6 +219,9 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
         />
       )}
 
+      {/* Moving files cannot be paused as a group. */}
+      {showOthers && downloads.filter(d => d.status === 'moving').map(renderDownloadCard)}
+
       {/* Baixando agora */}
       {showOthers && downloadingGroups.length > 0 && (
         <>

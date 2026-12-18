@@ -36,6 +36,7 @@ function Files({row:r, content:c}: Readonly<{row:Row; content:Content}>) {
   const tab = c.activeTab
   const stream = !r.files.length && !r.nodes && r.live ? [r.live] : []
   return <DownloadsTabContent {...c} onToggleSelected={undefined} hasCompletedForTab={false} effectiveCompletedFilter="all"
+    downloadSwarms={r.files.length > 0 && r.live ? [r.live] : undefined}
     tabDownloads={{ ...c.tabDownloads, [tab]: r.files }}
     tabTorrents={{ ...c.tabTorrents, [tab]: stream }}
     drive={{ reload: c.drive.reload, items: r.pub ? [r.pub] : [], packs: r.pack ? [r.pack] : [] }}/>
