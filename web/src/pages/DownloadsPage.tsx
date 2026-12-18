@@ -56,7 +56,7 @@ export { countTorrents, groupByHash, completedViewCounts } from '../lib/download
 // ═══════════════════════════════════════════════════════════════════════════════
 
 function DownloadsPageContent() {
-  const [rows, setItems] = useState<DownloadEntry[]>([])
+  const [rows, setRows] = useState<DownloadEntry[]>([])
   // Multi-select of completed downloads for batch promote. Set of IDs.
   const [selected, setSelected] = useState<Set<number>>(new Set())
   // Items passed to the promote modal (null = closed). Single = [d], batch = [d1, d2, ...]
@@ -97,7 +97,7 @@ function DownloadsPageContent() {
   // between the active and the completed cards).
   const [completedFilter, setCompletedFilter] = usePersistedState<CompletedFilterKey>('downloads.completedFilter', 'all')
 
-  const [live, setTorrents] = useState<TorrentInfo[]>([])
+  const [live, setLive] = useState<TorrentInfo[]>([])
   const [torrentsLoaded, setTorrentsLoaded] = useState(false)
   const [maxActive, setMaxActive] = useState<number>(0)
   const [busyHash, setBusyHash] = useState<string | null>(null)
@@ -159,7 +159,7 @@ function DownloadsPageContent() {
           })
         : await downloadsList()
       // Drop stale/out-of-order responses: only the latest load reconciles.
-      if (mountedRef.current && seq === loadSeqRef.current) setItems(reconcile(pendingDeletesRef.current, list))
+      if (mountedRef.current && seq === loadSeqRef.current) setRows(reconcile(pendingDeletesRef.current, list))
     } finally {
       if (mountedRef.current) setLoading(false)
     }
@@ -180,7 +180,7 @@ function DownloadsPageContent() {
       const list = showAllUsers
         ? await downloadsListAll(params)
         : await downloadsListFiltered(params)
-      if (mountedRef.current && seq === loadSeqRef.current) setItems(reconcile(pendingDeletesRef.current, list))
+      if (mountedRef.current && seq === loadSeqRef.current) setRows(reconcile(pendingDeletesRef.current, list))
     } finally {
       if (mountedRef.current) setLoading(false)
     }
@@ -217,7 +217,7 @@ function DownloadsPageContent() {
   const loadTorrents = async () => {
     try {
       const list = await streamActive()
-      if (mountedRef.current) setTorrents(list)
+      if (mountedRef.current) setLive(list)
     } catch { /* keep last */ } finally {
       if (mountedRef.current) setTorrentsLoaded(true)
     }
@@ -286,7 +286,7 @@ function DownloadsPageContent() {
     doResumeAll, doPauseAll, doRemoveCompleted, doClearFailed, doClearQueued, onToggleSelected,
   } = useDownloadActions({
     risk: scope.risk, riskHash: scope.atRisk,
-    items, setItems, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
+    items, setItems: setRows, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
     pendingDeletesRef, reloadDownloadsRef, loadTorrents, loadLimits, mountedRef,
     limitDownKB, limitUpKB, setLimitsSaving, setLimitsMsg,
     completedDownloads, downloadsByStatus, queuedDownloads,
@@ -460,10 +460,10 @@ function DownloadsPageContent() {
             siblings={items.filter(i => i.infoHash === inspectTarget.infoHash)}
             onAdopted={() => { reloadDownloadsRef.current().catch(() => {}) }}
             onMutated={(updated) => {
-              setItems(prev => prev.map(item => item.id === updated.id ? updated : item))
+              setRows(prev => prev.map(item => item.id === updated.id ? updated : item))
             }}
             onDeleted={() => {
-              setItems(prev => prev.filter(item => item.id !== inspectTarget.id))
+              setRows(prev => prev.filter(item => item.id !== inspectTarget.id))
               setQuery({ inspect: null }, { replace: true })
             }}
             onPromote={onPromote}

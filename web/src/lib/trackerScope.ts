@@ -7,13 +7,18 @@ export function amigos(host: string) {
   return host === 'amigos-share.club' || host.endsWith('.amigos-share.club')
 }
 
+function since(value: string | null | undefined, cutoff: string) {
+  const time = Date.parse(value ?? '')
+  return Number.isNaN(time) || time >= Date.parse(cutoff)
+}
+
 export function mayOweSeed(d: DownloadEntry, matched = false) {
   if (!matched && !trackerHosts([], d.magnet).some(amigos)) return false
   if (d.status === 'completed') {
-    return !d.completedAt || !(Date.parse(d.completedAt) < Date.parse('2026-09-26T00:00:00-03:00'))
+    return since(d.completedAt, '2026-09-26T00:00:00-03:00')
   }
   // File progress alone cannot establish the share of the entire pack.
-  return (!d.startedAt || !(Date.parse(d.startedAt) < Date.parse('2026-12-07T00:00:00-03:00')))
+  return since(d.startedAt, '2026-12-07T00:00:00-03:00')
     && (d.fileIndex === -2 && d.fileSize > 0 ? d.bytesDownloaded > d.fileSize / 10 : d.bytesDownloaded > 0)
 }
 
@@ -30,7 +35,7 @@ export function trackerScope(rows: DownloadEntry[], live: TorrentInfo[], drive: 
   drive.items.forEach(p => register(hashOfAsset(p.assetId), p.trackerDomains ?? []))
   rows.forEach(d => register(d.infoHash, trackerHosts([], d.magnet)))
   live.forEach(t => register(t.infoHash, trackerHosts(t.trackers)))
-  const domains = [...new Set([...index.values()].flatMap(set => [...set]))].sort()
+  const domains = [...new Set([...index.values()].flatMap(set => [...set]))].sort((a, b) => a.localeCompare(b))
   const matches = (hash: string) => !!index.get(hash.toLowerCase())?.has(domain)
   const atRisk = (hash: string) => [...(index.get(hash.toLowerCase()) ?? [])].some(amigos)
   const risk = (d: DownloadEntry) => mayOweSeed(d, atRisk(d.infoHash))

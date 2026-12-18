@@ -75,7 +75,11 @@ export function useDownloadActions(deps: {
 
   const onPause = async (id: number) => {
     setBusyID(id)
-    try { if (await approvePause(items.filter(d => d.id === id))) await downloadPause(id); await reloadDownloadsRef.current() } finally { setBusyID(null) }
+    try {
+      if (!await approvePause(items.filter(d => d.id === id))) return
+      await downloadPause(id)
+      await reloadDownloadsRef.current()
+    } finally { setBusyID(null) }
   }
   const onResume = async (id: number) => {
     setBusyID(id)
@@ -127,7 +131,12 @@ export function useDownloadActions(deps: {
     const ids = items.filter(d => selected.has(d.id) && (d.status === 'downloading' || d.status === 'queued')).map(d => d.id)
     if (ids.length === 0) return
     setBulkBusy(true)
-    try { if (!await approvePause(items.filter(d => selected.has(d.id)))) return; await downloadBatchPause(ids); await reloadDownloadsRef.current(); setSelected(new Set()) } finally { setBulkBusy(false) }
+    try {
+      if (!await approvePause(items.filter(d => selected.has(d.id)))) return
+      await downloadBatchPause(ids)
+      await reloadDownloadsRef.current()
+      setSelected(new Set())
+    } finally { setBulkBusy(false) }
   }
 
   const onBatchResume = async () => {

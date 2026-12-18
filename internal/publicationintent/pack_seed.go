@@ -35,14 +35,19 @@ func (o packOrder) lock(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-const canSeedPack = `EXISTS (SELECT 1 FROM publication_drive_destinations d
- WHERE d.account_id=$3 AND d.logical_id=$4 AND d.enabled AND d.seed_path<>'')`
-
-const seedEligible = `i.state <> 'failed' AND NOT EXISTS
- (SELECT 1 FROM publication_intent_archives a WHERE a.intent_id=i.id)`
-
+// Use one parameterized statement for package commands and batch inheritance.
+// A NULL id list targets the entire pack, an empty list targets no rows.
 const changePackSeed = `UPDATE publication_intents i SET seed_requested=$5,seed_error=''
- WHERE ` + packMember + ` AND i.seed_requested<>$5 AND (NOT $5 OR (` + seedEligible + `))`
+ WHERE i.owner_id = $1 AND i.asset_version = $2 AND i.target_account_id = $3 AND i.destination_id = $4
+ AND i.source_path LIKE 'swarm/%' AND i.remote_dir <> ''
+ AND ($6::text[] IS NULL OR i.id=ANY($6::text[]))
+ AND i.seed_requested<>$5 AND (NOT $5 OR (
+ i.state <> 'failed' AND NOT EXISTS
+ (SELECT 1 FROM publication_intent_archives a WHERE a.intent_id=i.id)
+ AND EXISTS (SELECT 1 FROM publication_drive_destinations d
+ WHERE d.account_id=$3 AND d.logical_id=$4 AND d.enabled AND d.seed_path<>'')
+ AND EXISTS (SELECT 1 FROM publication_drive_grants g JOIN users u ON u.id=g.user_id
+ WHERE g.user_id=$1 AND g.account_id=$3 AND g.logical_id=$4 AND u.status='active' AND u.role IN ('user','admin'))))`
 
 func (s SeedRequests) SetPackSeed(ctx context.Context, owner int64, k PackKey, start bool) (int64, error) {
 	if s.Store == nil || ctx == nil || owner <= 0 || !k.valid() {
@@ -76,7 +81,12 @@ func (s SeedRequests) SetPackSeed(ctx context.Context, owner int64, k PackKey, s
 func (o packOrder) change(ctx context.Context, tx *sql.Tx, start bool) (int64, error) {
 	args := []any{o.Owner, o.InfoHash, o.AccountID, o.LogicalID}
 	var exists, seedable, granted bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM publication_intents i WHERE `+packMember+`),`+canSeedPack+`,`+hasGrant, args...).Scan(&exists, &seedable, &granted)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM publication_intents i WHERE i.owner_id = $1 AND i.asset_version = $2 AND i.target_account_id = $3 AND i.destination_id = $4
+ AND i.source_path LIKE 'swarm/%' AND i.remote_dir <> ''),
+ EXISTS (SELECT 1 FROM publication_drive_destinations d
+ WHERE d.account_id=$3 AND d.logical_id=$4 AND d.enabled AND d.seed_path<>''),
+ EXISTS (SELECT 1 FROM publication_drive_grants g JOIN users u ON u.id=g.user_id
+ WHERE g.user_id=$1 AND g.account_id=$3 AND g.logical_id=$4 AND u.status='active' AND u.role IN ('user','admin'))`, args...).Scan(&exists, &seedable, &granted)
 	if err != nil {
 		return 0, err
 	}
@@ -97,7 +107,7 @@ func (o packOrder) change(ctx context.Context, tx *sql.Tx, start bool) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	result, err := tx.ExecContext(ctx, changePackSeed, args...)
+	result, err := tx.ExecContext(ctx, changePackSeed, append(args, nil)...)
 	if err != nil {
 		return 0, NodeFenced(err)
 	}
@@ -142,12 +152,9 @@ func inheritOrder(ctx context.Context, tx *sql.Tx, ids []string) error {
 	if err != nil || generation <= o.Generation {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, changePackSeed+` AND i.id=ANY($6::text[]) AND (NOT $5 OR (`+canSeedPack+` AND `+hasGrant+`))`, append(args, requested, ids)...)
+	_, err = tx.ExecContext(ctx, changePackSeed, append(args, requested, ids)...)
 	return err
 }
-
-const hasGrant = `EXISTS (SELECT 1 FROM publication_drive_grants g JOIN users u ON u.id=g.user_id
- WHERE g.user_id=$1 AND g.account_id=$3 AND g.logical_id=$4 AND u.status='active' AND u.role IN ('user','admin'))`
 
 // RequestBatchSeed handles the original seed=true default. Serialize it
 // with pack commands so an old callback cannot undo a stop.
@@ -168,7 +175,11 @@ func (s SeedRequests) RequestBatchSeed(ctx context.Context, b *BatchSeedOrder, i
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE publication_intents i SET seed_requested=true,seed_error=''
- WHERE `+packMember+` AND i.id=$5 AND NOT i.seed_requested AND `+seedEligible+` AND `+canSeedPack+` AND `+hasGrant+`
+ WHERE i.owner_id = $1 AND i.asset_version = $2 AND i.target_account_id = $3 AND i.destination_id = $4
+ AND i.source_path LIKE 'swarm/%' AND i.remote_dir <> '' AND i.id=$5 AND NOT i.seed_requested AND i.state <> 'failed' AND NOT EXISTS
+ (SELECT 1 FROM publication_intent_archives a WHERE a.intent_id=i.id) AND EXISTS (SELECT 1 FROM publication_drive_destinations d
+ WHERE d.account_id=$3 AND d.logical_id=$4 AND d.enabled AND d.seed_path<>'') AND EXISTS (SELECT 1 FROM publication_drive_grants g JOIN users u ON u.id=g.user_id
+ WHERE g.user_id=$1 AND g.account_id=$3 AND g.logical_id=$4 AND u.status='active' AND u.role IN ('user','admin'))
  AND NOT EXISTS(SELECT 1 FROM publication_pack_seed_orders WHERE owner_id=$1 AND info_hash=$2
  AND account_id=$3 AND logical_id=$4 AND generation>$6)`, o.Owner, o.InfoHash, o.AccountID, o.LogicalID, id, o.Generation)
 	if err != nil {

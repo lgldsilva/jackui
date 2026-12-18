@@ -10,5 +10,5 @@ export function trackerHosts(trackers: readonly string[] = [], magnet = ''): str
       if (host && !host.includes('%')) hosts.add(host)
     } catch { /* Malformed and missing trackers have no displayable identity. */ }
   }
-  return [...hosts].sort()
+  return [...hosts].sort((a, b) => a.localeCompare(b))
 }
