@@ -277,7 +277,7 @@ func TestCancelAndRestagePack(t *testing.T) {
 		t.Fatalf("refused file was restaged: %+v", got)
 	}
 	members, err := store.PackMembers(ctx, 5, key)
-	if err != nil || len(members) != 6 {
+	if err != nil || len(members) != 6 || members[0].RemoteDir == "" {
 		t.Fatalf("members %d err=%v", len(members), err)
 	}
 	other, err := store.PackMembers(ctx, 5, PackKey{InfoHash: packHash, AccountID: "a", LogicalID: "other"})

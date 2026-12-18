@@ -384,7 +384,7 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	api.POST("/stream/metadata/batch", handlers.StreamMetadataBatch(deps.streamSrv))
 	api.GET("/stream/health/:hash", handlers.StreamHealth(deps.streamSrv))
 	api.POST("/stream/health/batch", handlers.StreamHealthBatch(deps.streamSrv))
-	api.GET("/stream/trackers/:hash", handlers.StreamTrackers(deps.streamSrv))
+	api.GET("/stream/trackers/:hash", handlers.StreamTrackers(deps.streamSrv, deps.libraryStore))
 	api.GET("/stream/thumb/:hash/:file", handlers.StreamThumbnail(deps.streamSrv))
 	if !deps.cfg.IsEdge() { // edge relays /stream/art/* (see edgeProxyPaths)
 		api.GET("/stream/art/:hash", handlers.StreamArt(deps.streamSrv))
@@ -709,6 +709,9 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.POST("/downloads/promote/preview", handlers.DownloadsPromotePreview(deps.downloadsStore, deps.aiClient, deps.tmdbClient, deps.cfg.Stream.SharedDir, deps.promoteDests))
 	api.GET("/downloads/promote/browse", handlers.DownloadsPromoteBrowse(deps.cfg.Stream.SharedDir, deps.promoteDests))
 	api.GET("/promote/destinations", handlers.DownloadsPromoteDests(deps.cfg.Stream.SharedDir, deps.promoteDests))
+	if deps.streamSrv != nil {
+		api.POST("/downloads/:id/start-seed", handlers.DownloadsStartSeed(deps.downloadsStore, deps.streamSrv))
+	}
 	api.POST("/downloads/:id/stop-seed", handlers.DownloadsStopSeed(deps.downloadsStore, deps.streamSrv, downloadRemoverDep(deps)))
 }
 

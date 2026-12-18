@@ -64,7 +64,6 @@ func (s *Streamer) AddMetainfo(ctx context.Context, mi *metainfo.MetaInfo) (*Tor
 func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent) (*TorrentInfo, error) {
 	h := t.InfoHash()
 	s.beginAddWait(h)
-	t.AddTrackers(publicTrackers)
 	if err := waitForMetadata(ctx, t, s.cfg.MetadataWait); err != nil {
 		// The handle the client created must not outlive the failed Add: it was
 		// never registered in s.active, so no reaper can reach it — left
@@ -77,6 +76,10 @@ func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent) (*TorrentI
 			t.Drop()
 		}
 		return nil, err
+	}
+	// Never announce an unknown or private hash to the public fallback list.
+	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) {
+		t.AddTrackers(publicTrackers)
 	}
 	s.endAddWait(h)
 	return s.registerTorrent(t), nil

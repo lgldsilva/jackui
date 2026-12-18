@@ -316,14 +316,17 @@ func TestPGIntentsPendingTorrent(t *testing.T) {
 		insertIntent(t, db, "p"+string(rune('a'+i)), src, "remote_verified", "lib", true)
 	}
 	insertIntent(t, db, "unverified", "swarm/"+testHash+"/2", "publishing", "lib", true)
-	got, err := s.PendingTorrent(ctx, strings.ToUpper(testHash), 5, "/mnt/gdrive/jackui")
+	insertDestination(t, db, "lib2", "/mnt/gdrive/jackui", true)
+	insertIntent(t, db, "foreign", "swarm/"+testHash+"/3", "remote_verified", "lib2", true)
+	scope := Candidate{OwnerID: 5, SeedPath: "/mnt/gdrive/jackui", AccountID: "acct", LogicalID: "lib"}
+	got, err := s.PendingTorrent(ctx, strings.ToUpper(testHash), scope)
 	if err != nil || len(got) != 2 || got[0].IntentID != "pa" || got[1].IntentID != "pb" || got[1].SeedPath != "/mnt/gdrive/jackui" {
 		t.Fatalf("pending torrent = %+v, %v", got, err)
 	}
-	if got, err := s.PendingTorrent(ctx, testHash, 6, "/mnt/gdrive/jackui"); err != nil || len(got) != 0 {
+	if got, err := s.PendingTorrent(ctx, testHash, Candidate{OwnerID: 6, SeedPath: scope.SeedPath, AccountID: "acct", LogicalID: "lib"}); err != nil || len(got) != 0 {
 		t.Fatalf("other owner = %+v, %v", got, err)
 	}
-	if got, err := s.PendingTorrent(ctx, testHash, 5, "/mnt/other"); err != nil || len(got) != 0 {
+	if got, err := s.PendingTorrent(ctx, testHash, Candidate{OwnerID: 5, SeedPath: "/mnt/other", AccountID: "acct", LogicalID: "lib"}); err != nil || len(got) != 0 {
 		t.Fatalf("other mount = %+v, %v", got, err)
 	}
 }

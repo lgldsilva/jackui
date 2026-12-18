@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lgldsilva/jackui/internal/netguard"
+
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/tracker"
@@ -69,13 +71,11 @@ func scrapeSwarmPerTracker(ctx context.Context, hash metainfo.Hash, trackers []s
 	return rows
 }
 
-// TrackerStats scrapes every known tracker (magnet tr= + the cached .torrent's
-// announce list, which carries a private tracker's passkey) and returns the
-// per-tracker swarm sizes for the info panel. Tracker hosts are masked — the
-// passkey is used to scrape but never returned.
+// TrackerStats only queries the caller's own magnet. The global metainfo
+// cache may belong to a different account with a different passkey.
 func (s *Streamer) TrackerStats(ctx context.Context, hash metainfo.Hash, magnet string) []TrackerScrape {
 	trackers := trackersFromMagnet(magnet)
-	trackers = append(trackers, trackersFromMetainfo(s.loadCachedMetainfo(hash))...)
+
 	return scrapeSwarmPerTracker(ctx, hash, trackers)
 }
 
@@ -112,7 +112,10 @@ func trackerDisplayName(trURL string) string {
 
 // scrapeHTTPClient is reused across HTTP scrapes; per-call timeout comes from the
 // context. No redirect-following surprises — a scrape is a single GET.
-var scrapeHTTPClient = &http.Client{}
+var scrapeHTTPClient = &http.Client{
+	Transport:     &http.Transport{DialContext: netguard.TrackerDialContext(nil), MaxIdleConns: 32, IdleConnTimeout: 30 * time.Second},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 // scrapeOneTracker scrapes a single tracker. HTTP(S) goes through our own client
 // (httpScrapeTracker) instead of anacrolix's — the latter log.Printf's the full
@@ -169,7 +172,7 @@ func httpScrapeTracker(ctx context.Context, announce *url.URL, ih infohash.T) (s
 // udpScrapeTracker scrapes a UDP tracker via anacrolix (handles the connect+scrape
 // handshake). UDP scrape URLs don't carry a passkey, so the log leak isn't a concern.
 func udpScrapeTracker(ctx context.Context, trURL string, ih infohash.T) (seeders, leechers int, ok bool) {
-	cl, err := tracker.NewClient(trURL, tracker.NewClientOpts{})
+	cl, err := tracker.NewClient(trURL, tracker.NewClientOpts{ListenPacket: netguard.TrackerListenPacket(nil)})
 	if err != nil {
 		return 0, 0, false
 	}

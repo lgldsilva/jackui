@@ -16,6 +16,7 @@ export type TorrentInfo = {
   name: string
   totalSize: number
   files: StreamFile[]
+  activePeers?: number
   peers: number
   seeders: number
   downRate: number

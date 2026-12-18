@@ -99,7 +99,7 @@ export function useDownloadsView(params: {
   // torrent is counted exactly once.
   const totalDown = torrents.reduce((sum, t) => sum + (t.downRate || 0), 0)
   const totalUp = torrents.reduce((sum, t) => sum + (t.upRate || 0), 0)
-  const totalPeers = torrents.reduce((sum, t) => sum + (t.peers || 0), 0)
+  const totalPeers = torrents.reduce((sum, t) => sum + (t.activePeers ?? t.peers ?? 0), 0)
   // Counts are by TORRENT, not by file row (a 778-file pack is 1 torrent) — see
   // countTorrents. Keeps the badges/indicators aligned with the grouped cards.
   const activeCount = streamingActiveTorrents.length + countTorrents(downloadsByStatus.downloading)

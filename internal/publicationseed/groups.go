@@ -27,6 +27,7 @@ func groupCandidates(pending []Candidate) [][]Candidate {
 		if hash, _, err := parseSource(c.SourcePath); err == nil {
 			key = hash.HexString() + "\x00" + c.SeedPath + "\x00" + strconv.FormatInt(c.OwnerID, 10)
 		}
+		key += "\x00" + c.AccountID + "\x00" + c.LogicalID
 		g, seen := byKey[key]
 		if !seen {
 			g = &candidateGroup{key: key}
@@ -67,7 +68,7 @@ func (r *Reconciler) completeGroup(ctx context.Context, group []Candidate) []Can
 	if n, ok := r.Seeder.CachedFileCount(hash); !ok || n < 2 || len(group) >= n {
 		return group
 	}
-	out, err := r.Intents.PendingTorrent(ctx, hash.HexString(), group[0].OwnerID, group[0].SeedPath)
+	out, err := r.Intents.PendingTorrent(ctx, hash.HexString(), group[0])
 	if err != nil {
 		slog.Error("publicationseed: list a pack's pending seeds", "err", err)
 		return group

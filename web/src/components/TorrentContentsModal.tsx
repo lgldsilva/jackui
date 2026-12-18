@@ -5,6 +5,7 @@ import { SearchResult, TorrentInfo, streamAdd, pickTorrentSource, StreamFile, st
 import { previewRawURL } from '../api/preview'
 import { detectViewerKind } from './viewer/viewerKind'
 import FilePreviewModal from './FilePreviewModal'
+import { TorrentConnections } from './TorrentConnections'
 import TrackerStatsList from './TrackerStatsList'
 import { useConfirm } from './ConfirmDialog'
 import { useToast } from './Toast'
@@ -272,7 +273,8 @@ export default function TorrentContentsModal({ result, onClose, onPlayFile, onAd
           )}
 
           {/* Live activity row — only when the torrent is actively downloading */}
-          {info && (info.downRate > 0 || info.peers > 0) && (
+          {info && <TorrentConnections info={info} magnet={result.magnetUri} />}
+          {info && info.activePeers === undefined && (info.downRate > 0 || info.peers > 0) && (
             <div className="mt-1.5 flex items-center gap-3 text-xs flex-wrap">
               {info.downRate > 0 && (
                 <span className="flex items-center gap-1 text-emerald-400">

@@ -23,7 +23,7 @@ const (
 	// qPending: verified direct publications asked to seed and not linked,
 	// whose (enabled) destination is mounted on the primary; an archived
 	// publication starts no seed until unarchived.
-	qPendingBase = `SELECT i.id, i.owner_id, i.source_path, i.display_name, i.remote_dir, i.content_size, d.seed_path, i.seed_error,
+	qPendingBase = `SELECT i.id, i.owner_id, i.source_path, i.display_name, i.remote_dir, i.content_size, d.seed_path, i.seed_error,i.target_account_id,i.destination_id,
 	 NOT EXISTS (SELECT 1 FROM publication_drive_grants g JOIN users u ON u.id = g.user_id
 	   WHERE g.user_id = i.owner_id AND g.account_id = i.target_account_id AND g.logical_id = i.destination_id
 	     AND u.status = 'active' AND u.role IN ('user', 'admin'))
@@ -38,11 +38,14 @@ const (
 	// starves a later one whose cause cleared.
 	qPending = qPendingBase + `
 	 ORDER BY (i.seed_error <> ''), (i.seed_error <> '' AND i.id <= $2),
-	   CASE WHEN i.seed_error = '' THEN i.created_at END, i.id LIMIT $1`
+	   CASE WHEN i.seed_error = '' THEN EXISTS(SELECT 1 FROM publication_tracker_domains tr
+       WHERE tr.owner_id=i.owner_id AND tr.info_hash=i.asset_version
+         AND (tr.domain='amigos-share.club' OR tr.domain LIKE '%.amigos-share.club')) END DESC,
+     CASE WHEN i.seed_error = '' THEN i.created_at END, i.id LIMIT $1`
 	// qPendingTorrent: one owner's pending candidates of one torrent, for a
 	// pack larger than (or cut by) the qPending batch.
 	qPendingTorrent = qPendingBase + `
-	   AND i.owner_id = $2 AND i.source_path LIKE 'swarm/' || $3 || '/%' AND d.seed_path = $4
+	   AND i.owner_id = $2 AND i.source_path LIKE 'swarm/' || $3 || '/%' AND d.seed_path = $4 AND i.target_account_id=$5 AND i.destination_id=$6
 	 ORDER BY i.created_at, i.id LIMIT $1`
 	// qLinked is unbounded on purpose: the orphan sweep must see EVERY
 	// referenced row (seeds are few).
@@ -92,8 +95,8 @@ func (s *PGIntents) Pending(ctx context.Context, after string) ([]Candidate, err
 // (lower-case hex) on one destination mount, bounded by maxPackBatch. The
 // first link of a pack that large is a long serial tick (a few queries and
 // one bounded lstat per file), once.
-func (s *PGIntents) PendingTorrent(ctx context.Context, infoHash string, owner int64, seedPath string) ([]Candidate, error) {
-	return s.pending(ctx, qPendingTorrent, maxPackBatch, owner, strings.ToLower(infoHash), seedPath)
+func (s *PGIntents) PendingTorrent(ctx context.Context, infoHash string, scope Candidate) ([]Candidate, error) {
+	return s.pending(ctx, qPendingTorrent, maxPackBatch, scope.OwnerID, strings.ToLower(infoHash), scope.SeedPath, scope.AccountID, scope.LogicalID)
 }
 
 func (s *PGIntents) pending(ctx context.Context, q string, args ...any) ([]Candidate, error) {
@@ -105,7 +108,7 @@ func (s *PGIntents) pending(ctx context.Context, q string, args ...any) ([]Candi
 	var out []Candidate
 	for rows.Next() {
 		var c Candidate
-		if err := rows.Scan(&c.IntentID, &c.OwnerID, &c.SourcePath, &c.DisplayName, &c.RemoteDir, &c.ContentSize, &c.SeedPath, &c.SeedError, &c.NoGrant); err != nil {
+		if err := rows.Scan(&c.IntentID, &c.OwnerID, &c.SourcePath, &c.DisplayName, &c.RemoteDir, &c.ContentSize, &c.SeedPath, &c.SeedError, &c.AccountID, &c.LogicalID, &c.NoGrant); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

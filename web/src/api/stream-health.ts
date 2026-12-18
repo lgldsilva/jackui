@@ -36,11 +36,9 @@ export const streamHealth = async (hash: string, magnet?: string, probe = false)
   })
 }
 
-export const streamTrackers = async (hash: string, magnet?: string): Promise<TrackerScrape[]> => {
+export const streamTrackers = async (hash: string, _magnet?: string): Promise<TrackerScrape[]> => {
   try {
-    const params = new URLSearchParams()
-    if (magnet) params.set('magnet', magnet)
-    const { data } = await api.get<TrackerScrape[]>(`/stream/trackers/${hash}?${params.toString()}`)
+    const { data } = await api.get<TrackerScrape[]>(`/stream/trackers/${encodeURIComponent(hash)}`)
     return data || []
   } catch {
     return []

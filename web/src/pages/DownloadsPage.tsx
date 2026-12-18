@@ -1,6 +1,10 @@
+import { DriveSwarms } from '../components/publication/DriveTorrentDetails'
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { UploadCloud } from 'lucide-react'
+import { SeedRisk } from '../components/downloads/SeedRisk'
+import { trackerScope } from '../lib/trackerScope'
+import { TrackerBar } from '../components/downloads/TrackerBar'
 import NavHeader from '../components/NavHeader'
 import { usePersistedState } from '../lib/storage'
 import { useEnumQueryParam, useQueryParam, useQuerySetter } from '../lib/useQueryState'
@@ -52,7 +56,7 @@ export { countTorrents, groupByHash, completedViewCounts } from '../lib/download
 // ═══════════════════════════════════════════════════════════════════════════════
 
 function DownloadsPageContent() {
-  const [items, setItems] = useState<DownloadEntry[]>([])
+  const [rows, setItems] = useState<DownloadEntry[]>([])
   // Multi-select of completed downloads for batch promote. Set of IDs.
   const [selected, setSelected] = useState<Set<number>>(new Set())
   // Items passed to the promote modal (null = closed). Single = [d], batch = [d1, d2, ...]
@@ -62,8 +66,8 @@ function DownloadsPageContent() {
   // item hasn't loaded yet (poll) or is gone, it stays null and the modal waits/closes.
   const [inspectId, setInspectId] = useQueryParam('inspect', '', { replace: false })
   const inspectTarget = useMemo(
-    () => (inspectId ? items.find(d => String(d.id) === inspectId) ?? null : null),
-    [inspectId, items],
+    () => (inspectId ? rows.find(d => String(d.id) === inspectId) ?? null : null),
+    [inspectId, rows],
   )
   // Browsable mounts — used to decide whether Play goes through the local player
   // (file on a mount like /mnt/downloads) or the torrent one (in /data/streams).
@@ -93,7 +97,7 @@ function DownloadsPageContent() {
   // between the active and the completed cards).
   const [completedFilter, setCompletedFilter] = usePersistedState<CompletedFilterKey>('downloads.completedFilter', 'all')
 
-  const [torrents, setTorrents] = useState<TorrentInfo[]>([])
+  const [live, setTorrents] = useState<TorrentInfo[]>([])
   const [torrentsLoaded, setTorrentsLoaded] = useState(false)
   const [maxActive, setMaxActive] = useState<number>(0)
   const [busyHash, setBusyHash] = useState<string | null>(null)
@@ -258,7 +262,11 @@ function DownloadsPageContent() {
 
   // Drive publications: cards in the list and part of the tab badges; the
   // live torrents they stand for are not listed again.
-  const drive = useDriveTabPublications(activeTab)
+  const publications = useDriveTabPublications(activeTab)
+  const [domain, setDomain] = useState('')
+  const scope = useMemo(() => trackerScope(rows, live, publications, domain), [rows, live, publications, domain])
+  const { items, torrents, drive } = scope
+  const swarms = useMemo(() => new Map(torrents.map(t => [t.infoHash, t])), [torrents])
   const driveHashes = useMemo(() => driveTorrentHashes(drive.items, drive.packs), [drive.items, drive.packs])
 
   const {
@@ -277,12 +285,14 @@ function DownloadsPageContent() {
     onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete, onSaveLimits,
     doResumeAll, doPauseAll, doRemoveCompleted, doClearFailed, doClearQueued, onToggleSelected,
   } = useDownloadActions({
+    risk: scope.risk, riskHash: scope.atRisk,
     items, setItems, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
     pendingDeletesRef, reloadDownloadsRef, loadTorrents, loadLimits, mountedRef,
     limitDownKB, limitUpKB, setLimitsSaving, setLimitsMsg,
     completedDownloads, downloadsByStatus, queuedDownloads,
   })
   const { archiveMany, onBatchArchive } = useArchiveActions({
+    risk: scope.risk,
     items, selected, setSelected, setBulkBusy, reloadDownloadsRef, loadTorrents,
   })
 
@@ -306,7 +316,7 @@ function DownloadsPageContent() {
       )}
 
       <NavHeader />
-      <main id="main-content" tabIndex={-1} className="max-w-5xl mx-auto px-4 py-6 flex flex-col gap-6">
+      <main id="main-content" tabIndex={-1} className="max-w-5xl mx-auto px-4 py-3 flex flex-col gap-3">
         <DownloadsLoadErrorBanner message={loadError} />
         <WatchHeldSection isGuest={isGuest} />
         {/* ═══════════════ Summary Dashboard ═══════════════ */}
@@ -319,7 +329,8 @@ function DownloadsPageContent() {
         />
 
         {/* ═══════════════ Global Action Toolbar ═══════════════ */}
-        <GlobalActionToolbar
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+        {!domain && <GlobalActionToolbar
           downloadingCount={downloadsByStatus.downloading.length}
           pausedCount={downloadsByStatus.paused.length}
           completedCount={completedDownloads.length}
@@ -334,7 +345,12 @@ function DownloadsPageContent() {
           onClearFailed={doClearFailed}
           onClearQueued={doClearQueued}
           onOpenSheet={() => setBulkSheetOpen(true)}
-        />
+        />}
+        <TrackerBar domain={domain} scope={scope} disabled={isGuest || showAllUsers || bulkBusy}
+          change={next => { setDomain(next); setSelected(new Set()); setBulkSheetOpen(false) }}
+          refresh={async () => { await Promise.allSettled([loadTorrents(), reloadDownloadsRef.current(), drive.reload()]) }} />
+        </div>
+        <SeedRisk scope={scope} />
 
         {/* ═══════════════ Filters Bar ═══════════════ */}
         <DownloadsFiltersBar
@@ -377,6 +393,7 @@ function DownloadsPageContent() {
         />
 
         {/* ═══════════════ Tab Content ═══════════════ */}
+        <DriveSwarms.Provider value={swarms}>
         <DownloadsTabContent
           activeTab={activeTab}
           torrentsLoaded={torrentsLoaded}
@@ -424,6 +441,7 @@ function DownloadsPageContent() {
           totalUp={totalUp}
           totalPeers={totalPeers}
         />
+        </DriveSwarms.Provider>
       </main>
 
       <Suspense fallback={null}>

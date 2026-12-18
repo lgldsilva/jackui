@@ -13,7 +13,7 @@ const FILTERS: readonly PackFilter[] = ['all', 'active', 'failed', 'done']
 // `version` changes whenever the pack summary was reloaded, so the shown
 // pages follow it.
 export function DrivePackFiles({ pack, initialFilter, seedable, version, onChanged }: {
-  readonly pack: PackRef
+  readonly pack: PackRef & Pick<Publication, 'trackerDomains'>
   readonly initialFilter: PackFilter
   readonly seedable: boolean
   readonly version: string
@@ -52,7 +52,7 @@ export function DrivePackFiles({ pack, initialFilter, seedable, version, onChang
       {error && <p role="alert" className="text-xs text-red-500">{t('publication.pack.loadFailed')}</p>}
       {items?.length === 0 && <p className="text-xs text-text-muted">{t('publication.pack.noFiles')}</p>}
       {items?.slice(0, PACK_PAGE).map(p => (
-        <DrivePublicationCard key={p.id} p={p} name={p.name || p.assetId} seedable={seedable}
+        <DrivePublicationCard key={p.id} p={{ ...p, trackerDomains: pack.trackerDomains }} name={p.name || p.assetId} seedable={seedable}
           busy={actions.busyId === p.id} onCancel={actions.cancel} onSeed={actions.toggleSeed} onArchive={actions.toggleArchive} />
       ))}
       {(offset > 0 || (items?.length ?? 0) > PACK_PAGE) && (

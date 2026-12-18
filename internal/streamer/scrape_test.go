@@ -2,10 +2,12 @@ package streamer
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/anacrolix/torrent/bencode"
@@ -16,6 +18,24 @@ import (
 	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
+// Only loopback ports owned by a running fixture may bypass the dial guard.
+var fixtureHosts sync.Map
+
+func init() {
+	tr := scrapeHTTPClient.Transport.(*http.Transport)
+	dial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if _, ok := fixtureHosts.Load(addr); ok {
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		}
+		return dial(ctx, network, addr)
+	}
+}
+func trustScrapeFixture(t *testing.T, s *httptest.Server) {
+	addr := s.Listener.Addr().String()
+	fixtureHosts.Store(addr, true)
+	t.Cleanup(func() { fixtureHosts.Delete(addr) })
+}
 func scrapeTestHash() metainfo.Hash {
 	var h metainfo.Hash
 	for i := range h {
@@ -47,6 +67,7 @@ func fakeScrapeTracker(t *testing.T, hash metainfo.Hash, complete, incomplete in
 		_, _ = w.Write(b)
 	}))
 	t.Cleanup(srv.Close)
+	trustScrapeFixture(t, srv)
 	return srv
 }
 
@@ -85,6 +106,7 @@ func TestScrapeSwarm_AllZeroIsNoData(t *testing.T) {
 		_, _ = w.Write(b)
 	}))
 	t.Cleanup(empty.Close)
+	trustScrapeFixture(t, empty)
 	if _, _, ok := scrapeSwarm(context.Background(), hash, []string{empty.URL + "/announce"}); ok {
 		t.Fatal("expected ok=false for all-zero row")
 	}
@@ -191,6 +213,7 @@ func TestHTTPScrapeTracker_Non200(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(srv.Close)
+	trustScrapeFixture(t, srv)
 	u, _ := url.Parse(srv.URL + "/announce")
 	if _, _, ok := httpScrapeTracker(context.Background(), u, infohash.T(scrapeTestHash())); ok {
 		t.Fatal("HTTP 500 → false")
@@ -265,5 +288,18 @@ func TestProbeHealth_UsesScrape(t *testing.T) {
 	h := mc.GetHealth(context.Background(), hash.HexString())
 	if h == nil || h.Seeders != 123 || h.Peers != 9 {
 		t.Fatalf("GetHealth = %+v, want seeders=123 peers=9", h)
+	}
+}
+
+func TestScrapeTransportRejectsLocalDestinations(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer srv.Close()
+	resp, err := scrapeHTTPClient.Get(srv.URL)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("reached loopback")
+	}
+	if scrapeHTTPClient.CheckRedirect == nil || scrapeHTTPClient.CheckRedirect(nil, nil) == nil {
+		t.Fatal("redirects allowed")
 	}
 }

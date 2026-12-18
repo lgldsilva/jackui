@@ -99,7 +99,10 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	}
 	created, err := s.cfg.Intents.Create(ctx, in)
 	if errors.Is(err, publicationintent.ErrConflict) {
-		return s.existingDirect(ctx, userID, in.ID, at)
+		created, err = s.existingDirect(ctx, userID, in.ID, at)
+	}
+	if err == nil {
+		err = s.rememberTrackers(ctx, userID, hash, r.Magnet)
 	}
 	return created, err
 }
@@ -278,4 +281,15 @@ func distinct(ss []string) []string {
 		}
 	}
 	return out
+}
+
+// Keep only the owner's supplied domains. Resolved metainfo can be shared
+// between users and must not be used to infer who owns a private tracker.
+func (s *Service) rememberTrackers(ctx context.Context, owner int64, hash metainfo.Hash, magnet string) error {
+	if store, ok := s.cfg.Intents.(interface {
+		RememberTrackers(context.Context, int64, string, string) error
+	}); ok {
+		return store.RememberTrackers(ctx, owner, hash.HexString(), magnet)
+	}
+	return nil
 }

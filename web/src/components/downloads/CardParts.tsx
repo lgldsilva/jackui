@@ -31,7 +31,7 @@ export function CardShell({ tone, children }: { readonly tone: CardTone; readonl
     <div className={`
       relative overflow-hidden rounded-xl border ${borderByTone[tone]}
       bg-card dark:bg-gradient-to-br dark:from-gray-800/80 dark:to-gray-900/60 backdrop-blur-sm
-      p-4 flex flex-col gap-3 transition-all duration-300
+      p-3 flex flex-col gap-2 transition-all duration-300
     `}>
       {children}
     </div>

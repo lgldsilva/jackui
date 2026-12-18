@@ -7,6 +7,7 @@ import type { Tab, TabDownloads, TabTorrents } from './tabs'
 import { DrivePublicationList } from '../publication/DrivePublicationList'
 import type { DriveTabPublications } from '../publication/useDrivePublications'
 import { publicationsForTab } from '../../lib/drivePublications'
+import { packsForTab } from '../../lib/drivePacks'
 
 // DownloadsTabContent — the body under the tab bar: the completed-view filter
 // chips, the active/seeding lists for a status tab, or the network panel. Pure
@@ -138,7 +139,7 @@ export function DownloadsTabContent(props: {
             onInspect={onInspect}
             openLocalFor={openLocalFor}
             loading={loading}
-            extraItems={publicationsForTab(drive.items, activeTab).length}
+            extraItems={publicationsForTab(drive.items, activeTab).length + packsForTab(drive.packs, activeTab).length}
             onArchiveMany={onArchiveMany}
             archivedView={activeTab === 'archived'}
           />

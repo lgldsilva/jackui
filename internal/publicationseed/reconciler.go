@@ -37,10 +37,11 @@ const (
 // Candidate is a verified direct publication asked to seed, not linked yet,
 // whose destination is enabled and has a seed_path.
 type Candidate struct {
-	IntentID    string
-	OwnerID     int64
-	SourcePath  string
-	DisplayName string
+	AccountID, LogicalID string
+	IntentID             string
+	OwnerID              int64
+	SourcePath           string
+	DisplayName          string
 	// RemoteDir is the intent's folder path under the destination ("" for
 	// a file published into the destination folder itself).
 	RemoteDir   string
@@ -77,7 +78,7 @@ type Intents interface {
 	Pending(ctx context.Context, after string) ([]Candidate, error)
 	// PendingTorrent lists one owner's pending candidates of one torrent
 	// (a pack the Pending batch cut short).
-	PendingTorrent(ctx context.Context, infoHash string, owner int64, seedPath string) ([]Candidate, error)
+	PendingTorrent(ctx context.Context, infoHash string, scope Candidate) ([]Candidate, error)
 	Linked(ctx context.Context) ([]Link, error)
 	// SetError records why a requested intent is not seeding ("" = healthy).
 	SetError(ctx context.Context, intentID, reason string) error
@@ -137,6 +138,7 @@ type Locker interface {
 // Reconciler links seed requests to seeding downloads rows, keeps them
 // active and undoes them.
 type Reconciler struct {
+	Announce  func(context.Context) error
 	Intents   Intents
 	Downloads Downloads
 	Seeder    Seeder
@@ -221,6 +223,11 @@ func (r *Reconciler) Tick(ctx context.Context) {
 			return
 		}
 		defer release()
+	}
+	if r.Announce != nil {
+		if err := r.Announce(ctx); err != nil {
+			slog.Warn("publicationseed: report seed worker", "err", err)
+		}
 	}
 	r.tick(ctx)
 }

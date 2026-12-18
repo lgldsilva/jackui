@@ -8,9 +8,11 @@ export type PublicationDestination = DestinationRef & {
   // True when this node can keep seeding a file published here by reading it
   // back from Drive (the destination has a seed path mounted).
   readonly seedable?: boolean
+  readonly seedNode?: string
 }
 
 export type Publication = {
+  trackerDomains?: string[]
   id: string
   state: string
   accountId: string
@@ -180,6 +182,7 @@ export const getBatchJob = async (id: string): Promise<BatchJob> => {
 
 // A pack: every file of one multi-file torrent sent to one Drive destination.
 export type PublicationPack = {
+  trackerDomains?: string[]
   infoHash: string
   accountId: string
   logicalId: string
@@ -198,6 +201,8 @@ export type PublicationPack = {
   // Summed upload speed (bytes/s) of the files uploading now, on any node.
   rateBps?: number
   seedRequested: number
+  seedErrors?: number
+  seedPending?: number
   seeding: number
   nodes: string[]
   createdAt: string
@@ -246,4 +251,11 @@ export const resumePack = async (pack: PackRef): Promise<number> => {
   const { data } = await api.post<{ resumed: number }>(`/publication/packs/${encodeURIComponent(pack.infoHash)}/resume`,
     { accountId: pack.accountId, logicalId: pack.logicalId })
   return data.resumed
+}
+
+export async function setPackSeed(pack: PackRef, start: boolean): Promise<number> {
+  const url = `/publication/packs/${encodeURIComponent(pack.infoHash)}/seed`
+  const data = { accountId: pack.accountId, logicalId: pack.logicalId }
+  const response = await api.request<{ changed: number }>({ method: start ? 'POST' : 'DELETE', url, data })
+  return response.data.changed
 }

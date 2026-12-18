@@ -2,6 +2,7 @@ package publicationintent
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"github.com/lgldsilva/jackui/internal/nodelease"
@@ -37,7 +38,25 @@ func (s *Store) RestageOn(ctx context.Context, owner int64, id string, at Placem
 	if !s.valid() || ctx == nil || owner <= 0 || id == "" || !at.valid() {
 		return Intent{}, ErrInvalid
 	}
-	out, err := scanIntent(s.db.QueryRowContext(ctx, qRestageOn, id, owner, CancelledFailure, at.Node, at.Target)) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return Intent{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if b, ok := ctx.Value(orderContextKey{}).(*BatchSeedOrder); ok {
+		if err := b.order.lock(ctx, tx); err != nil {
+			return Intent{}, err
+		}
+	}
+	out, err := scanIntent(tx.QueryRowContext(ctx, qRestageOn, id, owner, CancelledFailure, at.Node, at.Target)) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
+	if err == nil {
+		err = inheritOrder(ctx, tx, []string{id})
+	}
+	if err == nil {
+		err = tx.Commit()
+	} else {
+		_ = tx.Rollback()
+	}
 	if !errors.Is(err, ErrNotFound) {
 		return s.withArchive(ctx, out, NodeFenced(err))
 	}

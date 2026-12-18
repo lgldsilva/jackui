@@ -91,8 +91,8 @@ export default function PeersTab({ downloadId }: Props) {
             </tr>
           </thead>
           <tbody>
-            {sorted.map((p) => (
-              <tr key={`${p.addr}-${p.network ?? ''}`} className="border-b border-default/50">
+            {sorted.map((p, index) => (
+              <tr key={`${index}-${p.addr}-${p.network ?? ''}`} className="border-b border-default/50">
                 <td className="py-1.5 pr-2 align-top">
                   <code className="font-mono text-text-primary break-all">{p.addr || '—'}</code>
                   <div className="text-[10px] text-text-muted flex items-center gap-1">

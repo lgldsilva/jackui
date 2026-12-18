@@ -15,6 +15,7 @@ vi.mock('../../api/publication', () => ({
   listPublicationPacks: vi.fn(),
   listPackPublications: vi.fn(),
   cancelPack: vi.fn(),
+  setPackSeed: vi.fn(),
   resumePack: vi.fn(),
   cancelPublication: vi.fn(),
   requestPublicationSeed: vi.fn(),
@@ -151,4 +152,17 @@ describe('Drive pack card', () => {
     expect(screen.getByTitle(i18n.t('publication.card.uploadRate'))).toBeInTheDocument()
     expect(screen.getByText(i18n.t('downloads.page.etaRemaining', { time: '10s' }))).toBeInTheDocument()
   })
+})
+
+it('starts and stops all 14140 files without fetching pages', async () => {
+  vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ ...dest, seedable: true }])
+  vi.mocked(pubApi.setPackSeed).mockResolvedValue(0)
+  renderList()
+  const user = userEvent.setup()
+  for (const [key, start] of [['seedAll', true], ['stopAll', false]] as const) {
+    await user.click(await screen.findByRole('button', { name: i18n.t(`publication.pack.${key}`) }))
+    await waitFor(() => expect(pubApi.setPackSeed).toHaveBeenCalledWith(pack(), start))
+  }
+  expect(pubApi.setPackSeed).toHaveBeenCalledTimes(2)
+  expect(pubApi.listPackPublications).not.toHaveBeenCalled()
 })

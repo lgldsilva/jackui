@@ -37,6 +37,11 @@ func startPublicationSeed(deps *appDeps) {
 // starts a seed (nil Allowed with authentication off).
 func publicationSeedReconciler(deps *appDeps, intents publicationseed.Intents) *publicationseed.Reconciler {
 	return &publicationseed.Reconciler{Intents: intents, Downloads: deps.downloadsStore, Seeder: deps.streamSrv,
+		Announce: func(ctx context.Context) error {
+			_, err := deps.db.ExecContext(ctx, `INSERT INTO publication_seed_worker(node_id) VALUES ($1)
+ ON CONFLICT(singleton) DO UPDATE SET node_id=EXCLUDED.node_id, seen_at=EXCLUDED.seen_at`, deps.publication.nodeID)
+			return err
+		},
 		Lock: publicationseed.NewPGLock(deps.db), Roots: boundedfs.DriveMounts, Allowed: accessForPublication(deps).account}
 }
 

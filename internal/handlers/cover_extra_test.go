@@ -519,7 +519,7 @@ func TestStreamTrackers_Extra(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	s := streamer.NewForTesting()
 	router := gin.New()
-	router.GET("/api/stream/trackers/:hash", StreamTrackers(s))
+	router.GET("/api/stream/trackers/:hash", StreamTrackers(s, nil))
 
 	// Invalid hash → 400.
 	w := httptest.NewRecorder()

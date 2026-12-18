@@ -1,3 +1,4 @@
+import { trackerHosts } from '../lib/trackerHosts'
 import type { TFunction } from 'i18next'
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -149,21 +150,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
   const torrent = details?.torrent
   const fileStat = details?.file
 
-  // Extract tracker URLs from the magnet URI as a client-side fallback.
-  const magnetQ = d.magnet ?? ''
-  const magnetTrackers: string[] = magnetQ
-    ? (() => {
-        try {
-          const q = magnetQ.includes('?') ? magnetQ.split('?')[1] : magnetQ
-          return new URLSearchParams(q).getAll('tr')
-        } catch { return [] as string[] }
-      })()
-    : []
-
-  const displayTrackers: string[] = (torrent?.trackers?.length ?? 0) > 0
-    ? (torrent?.trackers ?? [])
-    : magnetTrackers
-
+  const displayTrackers = trackerHosts(torrent?.trackers, d.magnet)
 
   const copyMagnet = async () => {
     if (!d.magnet) return
@@ -352,7 +339,9 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
                 <>
                   <Field label={t('downloads.inspect.fieldSwarm')}>
                     <span className="text-text-primary">
-                      {t('downloads.inspect.swarmValue', { seeders: torrent.seeders, peers: torrent.peers })}
+                      {torrent.activePeers === undefined
+                        ? t('downloads.inspect.swarmValue', { seeders: torrent.seeders, peers: torrent.peers })
+                        : `${torrent.seeders} seeds · ${Math.max(0, torrent.activePeers - torrent.seeders)} leechers`}
                     </span>
                   </Field>
                   <Field label={t('downloads.inspect.fieldSpeed')}>

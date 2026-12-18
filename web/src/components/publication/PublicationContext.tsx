@@ -24,10 +24,12 @@ export function PublicationProvider({ children }: { readonly children: ReactNode
 
   useEffect(() => {
     let alive = true
-    listPublicationDestinations()
+    const refresh = () => listPublicationDestinations()
       .then(list => { if (alive) setDestinations(list ?? []) })
       .catch(() => { if (alive) setDestinations([]) })
-    return () => { alive = false }
+    void refresh()
+    const timer = setInterval(refresh, 60000)
+    return () => { alive = false; clearInterval(timer) }
   }, [])
 
   const open = useCallback((d: DownloadEntry) => setTarget(d), [])

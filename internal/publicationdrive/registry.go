@@ -232,6 +232,7 @@ func (r *Registry) Revoke(ctx context.Context, userID int64, account, logical st
 // UserDestination is what a user may publish to: no Drive folder, and of
 // the seed path only whether one is set.
 type UserDestination struct {
+	SeedNode  string `json:"seedNode,omitempty"`
 	AccountID string `json:"accountId"`
 	LogicalID string `json:"logicalId"`
 	// Seedable: a direct publication there can be kept seeding from Drive.
@@ -246,7 +247,9 @@ func (r *Registry) GrantedTo(ctx context.Context, userID int64) ([]UserDestinati
 	if userID <= 0 {
 		return out, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT g.account_id, g.logical_id, d.seed_path <> '' FROM publication_drive_grants g
+	rows, err := r.db.QueryContext(ctx, `SELECT g.account_id, g.logical_id, d.seed_path <> '',
+ CASE WHEN d.seed_path <> '' THEN COALESCE((SELECT node_id FROM publication_seed_worker
+ WHERE seen_at > clock_timestamp() - interval '3 minutes'),'') ELSE '' END FROM publication_drive_grants g
 	 JOIN publication_drive_destinations d ON d.account_id = g.account_id AND d.logical_id = g.logical_id
 	 WHERE g.user_id = $1 AND d.enabled ORDER BY g.account_id, g.logical_id`, userID)
 	if err != nil {
@@ -255,7 +258,7 @@ func (r *Registry) GrantedTo(ctx context.Context, userID int64) ([]UserDestinati
 	defer rows.Close()
 	for rows.Next() {
 		var d UserDestination
-		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.Seedable); err != nil {
+		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.Seedable, &d.SeedNode); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

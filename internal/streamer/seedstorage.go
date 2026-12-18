@@ -33,6 +33,10 @@ func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) sto
 	if !s.outsideDataDir(layout[0]) {
 		return nil
 	}
+	return s.storageFromLayout(info, layout)
+}
+
+func (s *Streamer) storageFromLayout(info *metainfo.Info, layout map[int]string) storage.ClientImpl {
 	relocated := newFileIndexSet()
 	return readOnlyClient{relocated: relocated, inner: storage.NewFileOpts(storage.NewFileClientOpts{
 		// ClientBaseDir only roots the FilePathMaker fallback below.

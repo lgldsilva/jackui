@@ -60,7 +60,7 @@ describe('TrackerStatsList', () => {
     mocks.streamTrackers.mockResolvedValue([])
     render(<TrackerStatsList infoHash={HASH} />)
 
-    expect(await screen.findByText('No trackers to query (magnet/.torrent without announce).')).toBeInTheDocument()
+    expect(await screen.findByText('Tracker statistics unavailable for this account.')).toBeInTheDocument()
     expect(screen.queryByText('Querying trackers…')).not.toBeInTheDocument()
   })
 

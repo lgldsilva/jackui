@@ -140,6 +140,7 @@ type Intent struct {
 	// from the published copy (direct publications only, see seed.go).
 	// SeedDownloadID is the downloads row the primary seeds through, once
 	// linked; SeedError is why it could not link yet ("" when fine).
+	BatchOrder     *BatchSeedOrder `json:"-"`
 	SeedRequested  bool
 	SeedDownloadID *int64
 	SeedError      string
@@ -250,6 +251,9 @@ func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 			return Intent{}, sourceBound(err)
 		}
 		out.Origin = &OriginIdentity{InfoHash: in.Origin.InfoHash, FileIndex: in.Origin.FileIndex, Offset: in.Origin.Offset, Length: in.Origin.Length}
+	}
+	if err := inheritOrder(ctx, tx, []string{in.ID}); err != nil {
+		return Intent{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Intent{}, err

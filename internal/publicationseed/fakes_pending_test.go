@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func (f *fakeIntents) PendingTorrent(_ context.Context, hash string, owner int64, seedPath string) ([]Candidate, error) {
+func (f *fakeIntents) PendingTorrent(_ context.Context, hash string, scope Candidate) ([]Candidate, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.torrentCalls++
@@ -17,7 +17,7 @@ func (f *fakeIntents) PendingTorrent(_ context.Context, hash string, owner int64
 	}
 	var out []Candidate
 	for _, c := range append(slices.Clone(f.pending), f.beyond...) {
-		if c.OwnerID == owner && c.SeedPath == seedPath && strings.HasPrefix(c.SourcePath, "swarm/"+hash+"/") {
+		if c.OwnerID == scope.OwnerID && c.SeedPath == scope.SeedPath && c.AccountID == scope.AccountID && c.LogicalID == scope.LogicalID && strings.HasPrefix(c.SourcePath, "swarm/"+hash+"/") {
 			out = append(out, c)
 		}
 	}

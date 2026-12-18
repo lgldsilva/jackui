@@ -1,3 +1,4 @@
+import { TorrentConnections } from '../TorrentConnections'
 import { Loader2, FileVideo, Download, Upload, Users, Activity, Check, Cpu, Info, Hash, Server, Copy } from 'lucide-react'
 import { SearchResult, TorrentInfo } from '../../api/client'
 import { formatRate } from '../../lib/format'
@@ -43,7 +44,8 @@ export function renderTorrentInfoModal(props: {
       <Row icon={<FileVideo className="w-3.5 h-3.5" />} label={t('player.modal.info.name')}>{info.name || result.title}</Row>
       {info.name && info.name !== result.title && <Row label={t('player.modal.info.release')}>{result.title}</Row>}
       <Row icon={<Download className="w-3.5 h-3.5" />} label={t('player.modal.info.size')}>{formatSize(info.totalSize)} · {info.files.length} {info.files.length === 1 ? t('player.files.file') : t('player.files.files')}</Row>
-      <Row icon={<Users className="w-3.5 h-3.5" />} label={t('player.modal.info.seedsPeers')}>{info.seeders ?? 0} / {info.peers ?? 0}</Row>
+      <TorrentConnections info={info} magnet={result.magnetUri} />
+      {info.activePeers === undefined && <Row icon={<Users className="w-3.5 h-3.5" />} label={t('player.modal.info.seedsPeers')}>{info.seeders ?? 0} / {info.peers ?? 0}</Row>}
       {(info.downRate ?? 0) > 0 && <Row icon={<Activity className="w-3.5 h-3.5" />} label={t('player.modal.info.speed')}>{formatRate(info.downRate)}{pct && ` · ${t('player.modal.info.pctDownloaded', { pct })}`}</Row>}
       {(info.bytesDownloaded ?? 0) > 0 && <Row icon={<Download className="w-3.5 h-3.5" />} label={t('player.modal.info.downloaded')}>{formatSize(info.bytesDownloaded ?? 0)}{pct && ` · ${pct}`}</Row>}
       {((info.bytesUploaded ?? 0) > 0 || (info.upRate ?? 0) > 0) && <Row icon={<Upload className="w-3.5 h-3.5" />} label={t('player.modal.info.uploaded')}>{formatSize(info.bytesUploaded ?? 0)}{(info.upRate ?? 0) > 0 ? ` · ${formatRate(info.upRate)}` : ''}</Row>}
