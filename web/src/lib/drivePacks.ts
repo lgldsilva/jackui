@@ -3,7 +3,7 @@
 import type { PackFilter, PublicationPack } from '../api/publication'
 import type { Tab } from '../components/downloads/tabs'
 
-type PackCounts = Pick<PublicationPack, 'total' | 'running' | 'waiting' | 'verified' | 'cancelled' | 'failed' | 'archived'>
+type PackCounts = Pick<PublicationPack, 'total' | 'running' | 'waiting' | 'verified' | 'cancelled' | 'failed' | 'archived' | 'seedPending'>
 
 // packActive counts the files still to upload (running or queued).
 export function packActive(p: PackCounts): number {
@@ -37,7 +37,7 @@ export function addPackCounts(counts: Readonly<Record<Tab, number>>, list: reado
 
 // packsNeedPolling is true while a pack still has files to upload.
 export function packsNeedPolling(list: readonly PackCounts[]): boolean {
-  return list.some(p => packTab(p) !== 'archived' && packActive(p) > 0)
+  return list.some(p => packTab(p) !== 'archived' && (packActive(p) > 0 || (p.seedPending ?? 0) > 0))
 }
 
 // packFilterFor picks the files a pack's expanded list starts with: the

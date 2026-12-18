@@ -1,8 +1,10 @@
+import { DriveTorrentDetails } from './DriveTorrentDetails'
+import { amigos } from '../../lib/trackerScope'
 import axios from 'axios'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronRight, Clock, FolderOpen, Loader2, Play, Server, X } from 'lucide-react'
-import { cancelPack, resumePack, type PublicationPack } from '../../api/publication'
+import { ChevronDown, ChevronRight, Clock, FolderOpen, Loader2, Play, Radio, Square, Server, X } from 'lucide-react'
+import { cancelPack, resumePack, setPackSeed, type PublicationPack } from '../../api/publication'
 import { packActive, packFilterFor, packPercent, packTab, type PackThrottle } from '../../lib/drivePacks'
 import type { Tab } from '../downloads/tabs'
 import { formatBytes } from '../../lib/format'
@@ -16,7 +18,7 @@ function serverText(e: unknown): string {
   return typeof msg === 'string' ? msg : errMessage(e)
 }
 import { ActionButton } from '../downloads/ActionButton'
-import { DriveBadge, uploadEta } from './DrivePublicationCard'
+import { DriveBadge, uploadEta, SeedLocation } from './DrivePublicationCard'
 import { CardProgress, CardShell, RateChips, type CardTone } from '../downloads/CardParts'
 import { DrivePackFiles } from './DrivePackFiles'
 
@@ -34,7 +36,7 @@ function packDoneBytes(p: PublicationPack): number {
   return Math.min(p.totalBytes, p.verifiedBytes + (p.progressBytes ?? 0))
 }
 
-type PackAction = 'cancel' | 'resume'
+type PackAction = 'cancel' | 'resume' | 'seedAll' | 'stopAll'
 
 // usePackAction runs one pack-wide action at a time and keeps its error.
 function usePackAction(pack: PublicationPack, onChanged: () => unknown) {
@@ -42,13 +44,17 @@ function usePackAction(pack: PublicationPack, onChanged: () => unknown) {
   const [busy, setBusy] = useState<PackAction | null>(null)
   const [error, setError] = useState('')
   const run = (action: PackAction) => {
+    if ((action === 'stopAll' || action === 'cancel') && pack.trackerDomains?.some(amigos) && !window.confirm(t('downloads.page.hrWarning'))) return
     setBusy(action)
     setError('')
-    const call = action === 'cancel' ? cancelPack(pack) : resumePack(pack)
+    const call = {
+      cancel: cancelPack, resume: resumePack,
+      seedAll: () => setPackSeed(pack, true), stopAll: () => setPackSeed(pack, false),
+    }[action](pack)
     call
       // Files already created on Drive (being verified) cannot be cancelled:
       // say so instead of nothing happening.
-      .then(n => { if (n === 0) setError(t(`publication.pack.nothingTo.${action}`)) })
+      .then(n => { if (n === 0 && (action === 'cancel' || action === 'resume')) setError(t(`publication.pack.nothingTo.${action}`)) })
       .catch(e => setError(t(`publication.pack.${action}Failed`, { reason: batchReason(t, serverText(e)) })))
       .finally(() => { setBusy(null); onChanged() })
   }
@@ -63,6 +69,8 @@ function Counts({ pack }: { readonly pack: PublicationPack }) {
     pack.waiting > 0 && t('publication.pack.waiting', { count: pack.waiting }),
     pack.failed > 0 && t('publication.pack.failed', { count: pack.failed }),
     pack.cancelled > 0 && t('publication.pack.cancelled', { count: pack.cancelled }),
+    pack.seedRequested > 0 && t('publication.pack.requested', { count: pack.seedRequested }),
+    (pack.seedErrors ?? 0) > 0 && t('publication.pack.seedBlocked', { count: pack.seedErrors }),
     pack.seeding > 0 && t('publication.pack.seeding', { count: pack.seeding }),
   ].filter(Boolean)
   return <p className="text-xs text-text-muted">{parts.join(' · ')}</p>
@@ -98,7 +106,7 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
   const active = packActive(pack)
   const name = pack.folder || pack.infoHash
   // The open file list reloads whenever the summary shows a change.
-  const version = [pack.updatedAt, pack.running, pack.waiting, pack.verified, pack.failed, pack.cancelled, pack.archived].join(':')
+  const version = [pack.updatedAt, pack.running, pack.waiting, pack.verified, pack.failed, pack.cancelled, pack.archived, pack.seedRequested, pack.seeding, pack.seedErrors, pack.seedPending].join(':')
   return (
     <CardShell tone={packTone(pack)}>
       <div className="min-w-0">
@@ -109,6 +117,8 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
           <DriveBadge />
           <span className="text-[10px] text-text-muted" title={pack.accountId}>{pack.logicalId}</span>
           <span className="text-[10px] text-text-muted">{formatBytes(pack.totalBytes)}</span>
+          <SeedLocation target={pack} />
+          <DriveTorrentDetails hash={pack.infoHash} domains={pack.trackerDomains} />
           {pack.nodes.length > 0 && (
             <span className="inline-flex items-center gap-1 text-[10px] text-text-muted">
               <Server className="w-2.5 h-2.5" />{t('publication.card.node', { node: pack.nodes.join(', ') })}
@@ -127,6 +137,14 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
         <ActionButton onClick={() => setOpen(!open)} disabled={false} variant="neutral"
           icon={open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
           label={t(open ? 'publication.pack.hideFiles' : 'publication.pack.showFiles', { count: pack.total })} />
+        {seedable && (
+          <ActionButton onClick={() => action.run('seedAll')} disabled={action.busy !== null} variant="success"
+            icon={<Radio className="w-3.5 h-3.5" />} label={t('publication.pack.seedAll')} title={t('publication.pack.seedHint')} />
+        )}
+        {(seedable || pack.seedRequested > 0) && (
+          <ActionButton onClick={() => action.run('stopAll')} disabled={action.busy !== null} variant="neutral"
+            icon={<Square className="w-3.5 h-3.5" />} label={t('publication.pack.stopAll')} />
+        )}
         {pack.waiting + pack.running > 0 && (
           <ActionButton onClick={() => action.run('cancel')} disabled={action.busy !== null} variant="danger"
             icon={action.busy === 'cancel' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}

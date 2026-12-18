@@ -117,6 +117,38 @@ describe('useDownloadActions', () => {
     return { result, state }
   }
 
+  it.each([true, false])('checks H&R approval before any pause (approved %s)', async approved => {
+    confirmMock.mockResolvedValue(approved)
+    const { result } = setup({ selected: new Set([1]), risk: () => true, riskHash: () => true })
+    await act(async () => {
+      await result.current.onPause(1)
+      await result.current.onBatchPause()
+      await result.current.onTorrentPause('a')
+      await result.current.doPauseAll()
+    })
+    expect(confirmMock).toHaveBeenCalledTimes(4)
+    for (const command of [mocks.downloadPause, mocks.downloadBatchPause, mocks.streamPause, mocks.downloadPauseAll]) {
+      expect(command).toHaveBeenCalledTimes(approved ? 1 : 0)
+    }
+  })
+
+  it('honors cancellation for risky stream and download removal', async () => {
+    confirmMock.mockResolvedValue(false)
+    const rows = [dl({ id: 1, status: 'completed' })]
+    const { result } = setup({ items: rows, selected: new Set([1]), risk: () => true, riskHash: () => true })
+    await act(async () => {
+      await result.current.onDelete(1)
+      await result.current.onBatchDelete()
+      await result.current.onStopSeed(1, 'x')
+      await result.current.onDeleteMany(rows)
+      await result.current.onStopSeedMany(rows)
+      await result.current.onTorrentDelete('hash')
+    })
+    expect(confirmMock).toHaveBeenCalledTimes(6)
+    for (const command of [mocks.downloadDelete, mocks.downloadBatchDelete, mocks.downloadStopSeed, mocks.streamDrop]) {
+      expect(command).not.toHaveBeenCalled()
+    }
+  })
   it('never promotes a Drive seed row', () => {
     const seed = dl({ id: 3, infoHash: 'c', status: 'completed', keepSeeding: true })
     const done = dl({ id: 4, infoHash: 'e', status: 'completed' })

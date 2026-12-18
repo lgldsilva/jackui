@@ -49,13 +49,14 @@ type BatchProgress struct {
 // cheap (no metainfo fetch); Run does the slow part and may outlive the
 // HTTP request that asked for it.
 type DirectBatch struct {
-	s       *Service
-	userID  int64
-	req     DirectBatchRequest
-	hash    metainfo.Hash
-	magnet  string
-	at      placement
-	indices []int
+	s         *Service
+	userID    int64
+	req       DirectBatchRequest
+	hash      metainfo.Hash
+	magnet    string
+	at        placement
+	indices   []int
+	seedOrder *publicationintent.BatchSeedOrder
 }
 
 // PrepareDirectBatch checks what can be checked without the metainfo: the
@@ -86,7 +87,16 @@ func (s *Service) PrepareDirectBatch(ctx context.Context, userID int64, r Direct
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNotAllowed, err)
 	}
-	return &DirectBatch{s: s, userID: userID, req: r, hash: hash, magnet: magnet, at: at, indices: indices}, nil
+	var order *publicationintent.BatchSeedOrder
+	if store, ok := s.cfg.Intents.(interface {
+		BeginSeedBatch(context.Context, int64, publicationintent.PackKey) (*publicationintent.BatchSeedOrder, error)
+	}); ok {
+		order, err = store.BeginSeedBatch(ctx, userID, publicationintent.PackKey{InfoHash: hash.HexString(), AccountID: r.Account, LogicalID: r.Logical})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &DirectBatch{seedOrder: order, s: s, userID: userID, req: r, hash: hash, magnet: magnet, at: at, indices: indices}, nil
 }
 
 // Key identifies what the batch publishes (torrent, destination, node and
@@ -123,6 +133,7 @@ func (b *DirectBatch) InfoHash() metainfo.Hash { return b.hash }
 // progress; the error is set when nothing could be created at all (the
 // metainfo, the policy or ctx) — per-file refusals are counted instead.
 func (b *DirectBatch) Run(ctx context.Context, report func(BatchProgress), each func(publicationintent.Intent)) (BatchProgress, error) {
+	ctx = b.seedOrder.Context(ctx)
 	var p BatchProgress
 	s := b.s
 	magnet := s.resolvableMagnet(ctx, b.hash, b.magnet)
@@ -155,11 +166,18 @@ func (b *DirectBatch) Run(ctx context.Context, report func(BatchProgress), each 
 	}
 	run := batchRun{b: b, doc: doc, docSum: sha256.Sum256(doc), info: info, pack: pack, report: report, each: each, p: p}
 	run.known = run.packMembers(ctx)
+	recorded := false
 	for chunk := range slices.Chunk(indices, publicationintent.MaxCreateMany) {
 		if err := ctx.Err(); err != nil {
 			return run.p, err
 		}
 		run.chunk(ctx, chunk)
+		if b.magnet != "" && (run.p.Created+run.p.Existing) > 0 && !recorded {
+			if err := s.rememberTrackers(ctx, b.userID, b.hash, b.magnet); err != nil {
+				return run.p, err
+			}
+			recorded = true
+		}
 	}
 	return run.p, ctx.Err()
 }

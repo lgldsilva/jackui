@@ -276,7 +276,8 @@ func resumeSeeding(s *streamer.Streamer, seeds *streamer.SeedsStore, archivedOnl
 	sem := make(chan struct{}, 3)
 	var wg sync.WaitGroup
 	for _, e := range entries {
-		if e.Magnet == "" {
+		var h metainfo.Hash
+		if e.Magnet == "" || h.FromHexString(e.InfoHash) != nil || !s.MatchesSeedTrackerCached(h) {
 			continue
 		}
 		wg.Add(1)

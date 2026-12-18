@@ -26,14 +26,7 @@ import (
 // this on Resume() after a Pause() temporarily zeroed it.
 const defaultMaxEstablishedConns = 80
 
-// publicTrackers is a curated set of high-uptime public BitTorrent trackers
-// injected into EVERY added torrent — including replays from the library /
-// favorites, whose stored magnet is often just a bare infoHash with no announce
-// list. DHT-only magnets report 0 peers during quiet DHT windows; announcing to
-// a broad tracker set recovers peers whenever seeds exist, regardless of where
-// the magnet came from. Each tier is a single-element list (announce-list format
-// — each gets its own tier so the client queries all of them in parallel rather
-// than failing over one-by-one). Curated from the ngosang/trackerslist "best".
+// publicTrackers supplements eligible public torrents after metadata arrives.
 var publicTrackers = [][]string{
 	{"udp://tracker.opentrackr.org:1337/announce"},
 	{"udp://open.tracker.cl:1337/announce"},
@@ -111,7 +104,7 @@ type Config struct {
 	HalfOpenConns      int
 	PeersHighWater     int
 	PieceHashers       int
-	// SeedTrackers lists announce URL substrings whose torrents should keep
+	// SeedTrackers lists tracker names or domains whose torrents should keep
 	// seeding after use (not dropped). See Streamer.seedTrackers.
 	SeedTrackers []string
 }
@@ -260,14 +253,24 @@ func (s *Streamer) SetFavorites(f *FavoritesStore) { s.favs = f }
 // persistence (seeding still works in-memory until the process exits).
 func (s *Streamer) SetSeeds(st *SeedsStore) { s.seeds = st }
 
-// SetSeedTrackers replaces the live list of tracker substrings whose torrents
+// SetSeedTrackers replaces the live list of tracker names and domains whose torrents
 // must keep seeding. Applied immediately; matched case-insensitively against
 // announce URLs. Safe to call at runtime (e.g. from the settings endpoint).
 func (s *Streamer) SetSeedTrackers(trackers []string) {
 	norm := normalizeSeedTrackers(trackers)
 	s.mu.Lock()
 	s.seedTrackers = norm
+	var old []metainfo.Hash
+	for hash, e := range s.active {
+		if e.t != nil && !s.matchesSeedTrackerLocked(e.t) && (e.seedPersisted || s.relocatedTorrents[hash] == e.t) {
+			delete(s.pinnedSeeds, hash)
+			old = append(old, hash)
+		}
+	}
 	s.mu.Unlock()
+	for _, h := range old {
+		s.Drop(h)
+	}
 }
 
 // normalizeSeedTrackers lower-cases and trims entries, dropping empties.
@@ -301,28 +304,13 @@ func (s *Streamer) shouldKeepSeeding(t *torrent.Torrent) bool {
 }
 
 // matchesSeedTrackerLocked reports whether t announces to a configured
-// seed-tracker. Matching is a case-insensitive substring of any announce URL —
+// seed-tracker. Matching uses the announce host only —
 // the same announce source buildInfo surfaces to the UI. Caller holds s.mu.
 func (s *Streamer) matchesSeedTrackerLocked(t *torrent.Torrent) bool {
 	if t == nil || len(s.seedTrackers) == 0 {
 		return false
 	}
 	return matchesSeedTracker(announcesOf(t), s.seedTrackers)
-}
-
-// matchesSeedTracker reports whether any announce URL contains any of the
-// (already lower-cased) seed-tracker substrings. Pure helper so the matching is
-// unit-testable without constructing a live *torrent.Torrent.
-func matchesSeedTracker(announces, trackers []string) bool {
-	for _, ann := range announces {
-		la := strings.ToLower(ann)
-		for _, want := range trackers {
-			if want != "" && strings.Contains(la, want) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // RegisterDownload marks a torrent (by directory name == torrent.Name()) as

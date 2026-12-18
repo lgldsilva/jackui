@@ -1,0 +1,53 @@
+import type { DownloadEntry, TorrentInfo } from '../api/client'
+import type { DriveTabPublications } from '../components/publication/useDrivePublications'
+import { hashOfAsset } from './drivePublications'
+import { trackerHosts } from './trackerHosts'
+
+export function amigos(host: string) {
+  return host === 'amigos-share.club' || host.endsWith('.amigos-share.club')
+}
+
+function since(value: string | null | undefined, cutoff: string) {
+  const time = Date.parse(value ?? '')
+  return Number.isNaN(time) || time >= Date.parse(cutoff)
+}
+
+export function mayOweSeed(d: DownloadEntry, matched = false) {
+  if (!matched && !trackerHosts([], d.magnet).some(amigos)) return false
+  if (d.status === 'completed') {
+    return since(d.completedAt, '2026-09-26T00:00:00-03:00')
+  }
+  // File progress alone cannot establish the share of the entire pack.
+  return since(d.startedAt, '2026-12-07T00:00:00-03:00')
+    && (d.fileIndex === -2 && d.fileSize > 0 ? d.bytesDownloaded > d.fileSize / 10 : d.bytesDownloaded > 0)
+}
+
+export function trackerScope(rows: DownloadEntry[], live: TorrentInfo[], drive: DriveTabPublications, domain: string) {
+  const index = new Map<string, Set<string>>()
+  function register(hash: string, hosts: string[]) {
+    if (!hash) return
+    const key = hash.toLowerCase()
+    const set = index.get(key) ?? new Set<string>()
+    hosts.forEach(host => set.add(host))
+    index.set(key, set)
+  }
+  drive.packs.forEach(p => register(p.infoHash, p.trackerDomains ?? []))
+  drive.items.forEach(p => register(hashOfAsset(p.assetId), p.trackerDomains ?? []))
+  rows.forEach(d => register(d.infoHash, trackerHosts([], d.magnet)))
+  live.forEach(t => register(t.infoHash, trackerHosts(t.trackers)))
+  const domains = [...new Set([...index.values()].flatMap(set => [...set]))].sort((a, b) => a.localeCompare(b))
+  const matches = (hash: string) => !!index.get(hash.toLowerCase())?.has(domain)
+  const atRisk = (hash: string) => [...(index.get(hash.toLowerCase()) ?? [])].some(amigos)
+  const risk = (d: DownloadEntry) => mayOweSeed(d, atRisk(d.infoHash))
+  if (!domain) return { domains, items: rows, torrents: live, drive, atRisk, risk }
+  return {
+    domains, atRisk, risk,
+    items: rows.filter(d => matches(d.infoHash)),
+    torrents: live.filter(t => matches(t.infoHash)),
+    drive: {
+      ...drive,
+      items: drive.items.filter(p => matches(hashOfAsset(p.assetId))),
+      packs: drive.packs.filter(p => matches(p.infoHash)),
+    },
+  }
+}

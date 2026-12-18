@@ -37,10 +37,11 @@ const (
 // Candidate is a verified direct publication asked to seed, not linked yet,
 // whose destination is enabled and has a seed_path.
 type Candidate struct {
-	IntentID    string
-	OwnerID     int64
-	SourcePath  string
-	DisplayName string
+	AccountID, LogicalID string
+	IntentID             string
+	OwnerID              int64
+	SourcePath           string
+	DisplayName          string
 	// RemoteDir is the intent's folder path under the destination ("" for
 	// a file published into the destination folder itself).
 	RemoteDir   string
@@ -77,7 +78,7 @@ type Intents interface {
 	Pending(ctx context.Context, after string) ([]Candidate, error)
 	// PendingTorrent lists one owner's pending candidates of one torrent
 	// (a pack the Pending batch cut short).
-	PendingTorrent(ctx context.Context, infoHash string, owner int64, seedPath string) ([]Candidate, error)
+	PendingTorrent(ctx context.Context, infoHash string, scope Candidate) ([]Candidate, error)
 	Linked(ctx context.Context) ([]Link, error)
 	// SetError records why a requested intent is not seeding ("" = healthy).
 	SetError(ctx context.Context, intentID, reason string) error
@@ -137,6 +138,7 @@ type Locker interface {
 // Reconciler links seed requests to seeding downloads rows, keeps them
 // active and undoes them.
 type Reconciler struct {
+	Announce  func(context.Context) error
 	Intents   Intents
 	Downloads Downloads
 	Seeder    Seeder
@@ -222,6 +224,11 @@ func (r *Reconciler) Tick(ctx context.Context) {
 		}
 		defer release()
 	}
+	if r.Announce != nil {
+		if err := r.Announce(ctx); err != nil {
+			slog.Warn("publicationseed: report seed worker", "err", err)
+		}
+	}
 	r.tick(ctx)
 }
 
@@ -281,12 +288,29 @@ func (r *Reconciler) seedPending(ctx context.Context, owners map[int64]error) {
 	}
 }
 
+const trackerBlocked = "Seed desativado para este tracker nas configurações"
+
+func (r *Reconciler) trackerDenied(source string) bool {
+	h, _, err := parseSource(source)
+	if err != nil {
+		return false
+	}
+	_, known := r.Seeder.CachedFileCount(h)
+	return known && !r.Seeder.MatchesSeedTrackerCached(h)
+}
+
 // seedGroup routes one (hash, owner, seed_path) group and records each
 // candidate's refusal on its own intent: a lone candidate of a known
 // multi-file torrent is an incomplete pack (seedPack reports it as such),
 // a multi-candidate group of a single-file torrent seeds each intent on
 // the single-file path with its own error, everything else is a pack.
 func (r *Reconciler) seedGroup(ctx context.Context, group []Candidate, mounts map[string]error) {
+	if r.trackerDenied(group[0].SourcePath) {
+		for _, c := range group {
+			r.setError(ctx, c.IntentID, c.SeedError, trackerBlocked)
+		}
+		return
+	}
 	if len(group) > 1 {
 		if n, ok := r.cachedFileCount(group[0].SourcePath); ok && n == 1 {
 			for _, c := range group {

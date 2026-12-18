@@ -28,6 +28,7 @@ export function failedCount(res: ArchiveBatchResult | null, requested: number): 
 // API: one bulk-busy flag, a toast with the outcome, then a reload so the rows
 // move between the "Archived" tab and the others (no optimistic move).
 export function useArchiveActions(deps: {
+  readonly risk?: (d: DownloadEntry) => boolean
   readonly items: DownloadEntry[]
   readonly selected: Set<number>
   readonly setSelected: Dispatch<SetStateAction<Set<number>>>
@@ -42,6 +43,7 @@ export function useArchiveActions(deps: {
   const archiveMany = async (ds: readonly DownloadEntry[], archived: boolean) => {
     const ids = ds.map(d => d.id)
     if (ids.length === 0) return
+    if (archived && deps.risk && ds.some(deps.risk) && !window.confirm(t('downloads.page.hrWarning'))) return
     setBulkBusy(true)
     try {
       const failed = failedCount(await archiveCall(ids, archived), ids.length)

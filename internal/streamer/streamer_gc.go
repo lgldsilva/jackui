@@ -28,6 +28,7 @@ func (s *Streamer) buildInfo(e *entry, withFiles bool) *TorrentInfo {
 		Name:            t.Name(),
 		TotalSize:       t.Length(),
 		Peers:           st.TotalPeers,
+		ActivePeers:     st.ActivePeers,
 		Seeders:         st.ConnectedSeeders,
 		DownRate:        dn,
 		UpRate:          up,

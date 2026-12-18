@@ -21,6 +21,7 @@ export default function TrackerStatsList({ infoHash, magnet }: Props) {
     setRows(null)
     streamTrackers(infoHash, magnet)
       .then(r => { if (!cancelled) setRows(r) })
+      .catch(() => { if (!cancelled) setRows([]) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [infoHash, magnet])
@@ -36,7 +37,7 @@ export default function TrackerStatsList({ infoHash, magnet }: Props) {
         </div>
       )}
       {!loading && rows?.length === 0 && (
-        <div className="text-xs text-text-muted">No trackers to query (magnet/.torrent without announce).</div>
+        <div className="text-xs text-text-muted">Tracker statistics unavailable for this account.</div>
       )}
       {!loading && !!rows?.length && (
         <ul className="flex flex-col gap-1">

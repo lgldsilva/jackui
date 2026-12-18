@@ -434,3 +434,14 @@ func TestTickPackFolderMustBeARealDirectory(t *testing.T) {
 		t.Fatalf("created=%+v errs=%v, want the symlinked folder refused", dl.created, in.errsSnapshot())
 	}
 }
+
+func TestBlockedTrackerDoesNotSeed(t *testing.T) {
+	r, in, dl, sd := newFakes()
+	sd.tracker = false
+	in.pending = []Candidate{candidate(driveCopy(t, 5))}
+	r.Tick(context.Background())
+	r.wg.Wait()
+	if len(dl.created) != 0 || len(sd.ensured) != 0 || in.errsSnapshot()["pub-1"] != trackerBlocked {
+		t.Fatal("tracker policy bypass")
+	}
+}

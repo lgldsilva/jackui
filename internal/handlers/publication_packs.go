@@ -37,17 +37,18 @@ type PublicationPacks interface {
 
 // publicationPackView is what a user sees of a pack.
 type publicationPackView struct {
-	InfoHash  string `json:"infoHash"`
-	AccountID string `json:"accountId"`
-	LogicalID string `json:"logicalId"`
-	Folder    string `json:"folder"`
-	Total     int    `json:"total"`
-	Running   int    `json:"running"`
-	Waiting   int    `json:"waiting"`
-	Verified  int    `json:"verified"`
-	Cancelled int    `json:"cancelled"`
-	Failed    int    `json:"failed"`
-	Archived  int    `json:"archived"`
+	TrackerDomains []string `json:"trackerDomains,omitempty"`
+	InfoHash       string   `json:"infoHash"`
+	AccountID      string   `json:"accountId"`
+	LogicalID      string   `json:"logicalId"`
+	Folder         string   `json:"folder"`
+	Total          int      `json:"total"`
+	Running        int      `json:"running"`
+	Waiting        int      `json:"waiting"`
+	Verified       int      `json:"verified"`
+	Cancelled      int      `json:"cancelled"`
+	Failed         int      `json:"failed"`
+	Archived       int      `json:"archived"`
 	// TotalBytes is every file's size, VerifiedBytes the published ones';
 	// ProgressBytes adds what this node has read of the files it runs now
 	// (absent: nothing runs here).
@@ -56,6 +57,8 @@ type publicationPackView struct {
 	ProgressBytes *int64 `json:"progressBytes,omitempty"`
 	// RateBps sums the speed of the files uploading now, on any node.
 	RateBps       *int64    `json:"rateBps,omitempty"`
+	SeedErrors    int       `json:"seedErrors"`
+	SeedPending   int       `json:"seedPending"`
 	SeedRequested int       `json:"seedRequested"`
 	Seeding       int       `json:"seeding"`
 	Nodes         []string  `json:"nodes"`
@@ -106,7 +109,7 @@ func packViewOf(p publicationintent.PackSummary, progress PublicationProgress) p
 	v := publicationPackView{InfoHash: p.InfoHash, AccountID: p.AccountID, LogicalID: p.LogicalID, Folder: p.Folder,
 		Total: p.Total, Running: p.Running, Waiting: p.Waiting, Verified: p.Verified, Cancelled: p.Cancelled, Failed: p.Failed,
 		Archived: p.Archived, TotalBytes: p.TotalBytes, VerifiedBytes: p.VerifiedBytes, SeedRequested: p.SeedRequested,
-		Seeding: p.Seeding, Nodes: p.Nodes, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		Seeding: p.Seeding, SeedPending: p.SeedPending, SeedErrors: p.SeedErrors, Nodes: p.Nodes, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 	if progress == nil {
 		return v
 	}
@@ -152,10 +155,20 @@ func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view
 			publicationInternal(c, err)
 			return
 		}
+		hashes := make([]string, 0, len(list))
+		for _, pk := range list {
+			hashes = append(hashes, pk.InfoHash)
+		}
+		domains, err := deps.domains(c, hashes)
+		if err != nil {
+			publicationInternal(c, err)
+			return
+		}
 		throttles := packThrottles(c, deps.Throttles, list)
 		out := make([]publicationPackView, 0, len(list))
 		for _, pk := range list {
 			v := packViewOf(pk, deps.Progress)
+			v.TrackerDomains = domains[pk.InfoHash]
 			v.withThrottle(throttles)
 			out = append(out, v)
 		}

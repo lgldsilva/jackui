@@ -1,10 +1,13 @@
+import { DriveTorrentDetails } from './DriveTorrentDetails'
+import { usePublication } from './PublicationContext'
+import { destinationKey, type DestinationRef, publicationTone, type PublicationTone } from '../../lib/publication'
+import { amigos } from '../../lib/trackerScope'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, CheckCircle2, Cloud, Loader2, Radio, Server, Square, X } from 'lucide-react'
 import type { Publication } from '../../api/publication'
-import { publicationTone, type PublicationTone } from '../../lib/publication'
 import { isCancellable, progressPercent } from '../../lib/driveDirect'
-import { seedAction, seedStatus, type SeedStatus } from '../../lib/drivePublications'
+import { hashOfAsset, seedAction, seedStatus, type SeedStatus } from '../../lib/drivePublications'
 import { nodeBadge } from '../../lib/publicationNodes'
 import { formatBytes, formatDurationShort } from '../../lib/format'
 import { CardProgress, CardShell, RateChips, type CardTone } from '../downloads/CardParts'
@@ -38,6 +41,12 @@ function StateBadge({ p }: { readonly p: Publication }) {
     return <span className={`${pill} bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30`}><AlertCircle className="w-3 h-3" /> {label}</span>
   }
   return <span className={`${pill} bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30`}><Loader2 className="w-3 h-3 animate-spin" /> {label}</span>
+}
+
+export function SeedLocation({ target }: { readonly target: DestinationRef }) {
+  const ctx = usePublication()
+  const node = ctx?.destinations.find(d => destinationKey(d) === destinationKey(target))?.seedNode
+  return node ? <span className="text-xs text-text-muted">Seed · {node}</span> : null
 }
 
 function SeedBadge({ status }: { readonly status: SeedStatus }) {
@@ -86,6 +95,7 @@ type CardProps = {
 
 function CardActions({ p, name, seedable, busy, onCancel, onSeed, onArchive }: CardProps) {
   const { t } = useTranslation()
+  const approve = () => !p.trackerDomains?.some(amigos) || window.confirm(t('downloads.page.hrWarning'))
   const seed = seedAction(p, seedable)
   const archived = isArchived(p)
   if (!isCancellable(p.state) && !seed && !onArchive) return null
@@ -96,15 +106,15 @@ function CardActions({ p, name, seedable, busy, onCancel, onSeed, onArchive }: C
           icon={<Radio className="w-3.5 h-3.5" />} label={t('publication.seed.start')} title={t('publication.seed.startTitle')} />
       )}
       {seed === 'stop' && (
-        <ActionButton onClick={() => onSeed(p.id, 'stop')} disabled={busy} variant="neutral"
+        <ActionButton onClick={() => approve() && onSeed(p.id, 'stop')} disabled={busy} variant="neutral"
           icon={<Square className="w-3.5 h-3.5" />} label={t('publication.seed.stop')} />
       )}
       {isCancellable(p.state) && (
-        <ActionButton onClick={() => onCancel(p.id)} disabled={busy} variant="danger"
+        <ActionButton onClick={() => approve() && onCancel(p.id)} disabled={busy} variant="danger"
           icon={busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
           label={t('publication.cancel')} title={t('publication.cancelAria', { name })} />
       )}
-      {onArchive && <ArchiveButton archived={archived} onClick={() => onArchive(p.id, !archived)} disabled={busy} />}
+      {onArchive && <ArchiveButton archived={archived} onClick={() => (archived || approve()) && onArchive(p.id, !archived)} disabled={busy} />}
     </div>
   )
 }
@@ -144,6 +154,8 @@ export function DrivePublicationCard(props: CardProps) {
           <SeedBadge status={seedStatus(p)} />
           <span className="text-[10px] text-text-muted" title={p.accountId}>{p.logicalId}</span>
           <NodeTag p={p} />
+          <DriveTorrentDetails hash={hashOfAsset(p.assetId)} domains={p.trackerDomains} />
+          {p.sourceMode === 'swarm' && <SeedLocation target={p} />}
         </div>
       </div>
       {running && <RateChips up={p.rateBps ?? 0} upTitle={t('publication.card.uploadRate')} />}

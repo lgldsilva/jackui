@@ -60,7 +60,7 @@ describe('TrackerStatsList', () => {
     mocks.streamTrackers.mockResolvedValue([])
     render(<TrackerStatsList infoHash={HASH} />)
 
-    expect(await screen.findByText('No trackers to query (magnet/.torrent without announce).')).toBeInTheDocument()
+    expect(await screen.findByText('Tracker statistics unavailable for this account.')).toBeInTheDocument()
     expect(screen.queryByText('Querying trackers…')).not.toBeInTheDocument()
   })
 
@@ -83,4 +83,11 @@ describe('TrackerStatsList', () => {
     expect(await screen.findByText(/no response/)).toBeInTheDocument()
     expect(screen.queryByText('leech')).not.toBeInTheDocument()
   })
+})
+
+it('renders unavailable statistics on a rejected request', async () => {
+  mocks.streamTrackers.mockRejectedValueOnce(new Error('offline'))
+  render(<TrackerStatsList infoHash={HASH} />)
+  expect(await screen.findByText('Tracker statistics unavailable for this account.')).toBeInTheDocument()
+  cleanup()
 })

@@ -60,6 +60,9 @@ func (r *batchRun) packMembers(ctx context.Context) map[string]publicationintent
 func (r *batchRun) record(in publicationintent.Intent, o outcome, err error) {
 	r.p.count(o, err)
 	if r.each != nil && (o == outcomeCreated || o == outcomeExisting) {
+		if in.RemoteDir != "" || r.pack.NumFiles() > 1 {
+			in.BatchOrder = r.b.seedOrder
+		}
 		r.each(in)
 	}
 	notify(r.report, r.p)

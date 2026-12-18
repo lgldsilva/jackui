@@ -95,7 +95,7 @@ func (s *Streamer) Peers(hash metainfo.Hash) ([]PeerInfo, error) {
 			Encrypted:  pc.PeerPrefersEncryption,
 		}
 		if pc.RemoteAddr != nil {
-			pi.Addr = pc.RemoteAddr.String()
+			pi.Addr = peerNetwork(pc.RemoteAddr.String())
 		}
 		if name, _ := pc.PeerClientName.Load().(string); name != "" {
 			pi.Client = name

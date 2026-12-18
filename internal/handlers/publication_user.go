@@ -110,9 +110,20 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 			publicationInternal(c, err)
 			return
 		}
+		hashes := make([]string, 0, len(list))
+		for _, in := range list {
+			hashes = append(hashes, in.AssetVersion)
+		}
+		domains, err := deps.domains(c, hashes)
+		if err != nil {
+			publicationInternal(c, err)
+			return
+		}
 		out := make([]publicationView, 0, len(list))
 		for _, in := range list {
-			out = append(out, view(in))
+			v := view(in)
+			v.TrackerDomains = domains[in.AssetVersion]
+			out = append(out, v)
 		}
 		c.JSON(http.StatusOK, out)
 	})
@@ -139,6 +150,9 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	}
 	if deps.Packs != nil {
 		registerPublicationPacks(p, deps, view)
+		if seeds, ok := deps.Seeds.(packSeeds); ok {
+			registerPackSeed(p, seeds)
+		}
 	}
 	if deps.Batches.Runner != nil && deps.Batches.Validate != nil {
 		registerPublicationBatch(p, deps)
@@ -222,16 +236,17 @@ func publicationCaller(userOf func(*gin.Context) (int64, bool)) gin.HandlerFunc 
 // Drive file or revision id. The node that runs it is shown by name only
 // (the names the nodes route already lists).
 type publicationView struct {
-	ID          string    `json:"id"`
-	State       string    `json:"state"`
-	AccountID   string    `json:"accountId"`
-	LogicalID   string    `json:"logicalId"`
-	AssetID     string    `json:"assetId"`
-	ContentSize int64     `json:"contentSize"`
-	Failure     string    `json:"failure,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	Name        string    `json:"name"`
+	TrackerDomains []string  `json:"trackerDomains,omitempty"`
+	ID             string    `json:"id"`
+	State          string    `json:"state"`
+	AccountID      string    `json:"accountId"`
+	LogicalID      string    `json:"logicalId"`
+	AssetID        string    `json:"assetId"`
+	ContentSize    int64     `json:"contentSize"`
+	Failure        string    `json:"failure,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+	Name           string    `json:"name"`
 	// SourceMode is "swarm" (fetched straight from peers) or "local_seed"
 	// (from a completed download); the path itself stays private.
 	SourceMode    string `json:"sourceMode"`
@@ -316,4 +331,13 @@ func publicationErrorMessage(err error) (int, string, bool) {
 func publicationInternal(c *gin.Context, err error) {
 	slog.ErrorContext(c.Request.Context(), "publication request failed", "err", err)
 	httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "publication unavailable")
+}
+
+func (deps PublicationUserDeps) domains(c *gin.Context, hashes []string) (map[string][]string, error) {
+	if source, ok := deps.Intents.(interface {
+		TrackerDomains(context.Context, int64, []string) (map[string][]string, error)
+	}); ok {
+		return source.TrackerDomains(c.Request.Context(), c.GetInt64(publicationUserKey), hashes)
+	}
+	return nil, nil
 }

@@ -59,6 +59,9 @@ func (s *Store) CreateMany(ctx context.Context, ins []Intent) (map[string]Intent
 			return nil, sourceBound(err)
 		}
 	}
+	if err := inheritOrder(ctx, tx, idsOf(created)); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -144,4 +147,12 @@ func (o *originColumns) add(in Intent) {
 	o.indices = append(o.indices, int64(in.Origin.FileIndex))
 	o.offsets = append(o.offsets, in.Origin.Offset)
 	o.lengths = append(o.lengths, in.Origin.Length)
+}
+
+func idsOf(created map[string]Intent) []string {
+	ids := make([]string, 0, len(created))
+	for id := range created {
+		ids = append(ids, id)
+	}
+	return ids
 }

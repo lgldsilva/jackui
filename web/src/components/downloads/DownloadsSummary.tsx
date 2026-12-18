@@ -13,9 +13,9 @@ export function DownloadsSummary({ totalDown, totalUp, totalPeers, activeValue, 
 }) {
   const { t } = useTranslation()
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
       <StatCard
-        icon={<ArrowDownCircle className="w-5 h-5" />}
+        icon={<ArrowDownCircle className="w-4 h-4" />}
         label={t('downloads.page.statDownload')}
         value={formatRate(totalDown)}
         gradient="from-emerald-500/20 to-teal-500/10"
@@ -23,7 +23,7 @@ export function DownloadsSummary({ totalDown, totalUp, totalPeers, activeValue, 
         pulse={totalDown > 0}
       />
       <StatCard
-        icon={<ArrowUpCircle className="w-5 h-5" />}
+        icon={<ArrowUpCircle className="w-4 h-4" />}
         label={t('downloads.page.statUpload')}
         value={formatRate(totalUp)}
         gradient="from-violet-500/20 to-purple-500/10"
@@ -31,14 +31,14 @@ export function DownloadsSummary({ totalDown, totalUp, totalPeers, activeValue, 
         pulse={totalUp > 0}
       />
       <StatCard
-        icon={<Users className="w-5 h-5" />}
+        icon={<Users className="w-4 h-4" />}
         label={t('downloads.page.statPeers')}
         value={String(totalPeers)}
         gradient="from-blue-500/20 to-cyan-500/10"
         iconColor="text-blue-400"
       />
       <StatCard
-        icon={<Activity className="w-5 h-5" />}
+        icon={<Activity className="w-4 h-4" />}
         label={t('downloads.page.statQueue')}
         value={activeValue}
         subtitle={queueSubtitle}

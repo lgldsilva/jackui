@@ -29,9 +29,9 @@ export function GlobalActionToolbar(props: {
   } = props
   const { t } = useTranslation()
   return (
-    <div className="flex items-center justify-between gap-3 flex-wrap">
+    <div className="order-last sm:order-first flex items-center justify-between gap-3 flex-wrap sm:grow">
       {/* Quick stats strip */}
-      <div className="flex items-center gap-3 text-xs text-text-secondary flex-wrap">
+      <div className="hidden sm:flex items-center gap-3 text-xs text-text-secondary flex-wrap">
         {downloadingCount > 0 && (
           <span className="flex items-center gap-1">
             <Download className="w-3.5 h-3.5 text-cyan-400" />

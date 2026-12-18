@@ -87,8 +87,8 @@ func TestCreateSeedingFromFileRefusesInvalid(t *testing.T) {
 func TestShouldAutoSeedKeepSeedingRows(t *testing.T) {
 	never := func(metainfo.Hash) bool { return false }
 	d := Download{Status: StatusCompleted, InfoHash: seedHash, KeepSeeding: true}
-	if !shouldAutoSeed(d, never) {
-		t.Fatal("a keep_seeding row must auto-seed whatever its tracker")
+	if shouldAutoSeed(d, never) {
+		t.Fatal("a keep_seeding row must respect tracker settings")
 	}
 	stopped := mustTime(t, "2026-08-14T00:00:00Z")
 	d.SeedStoppedAt = &stopped
@@ -97,9 +97,8 @@ func TestShouldAutoSeedKeepSeedingRows(t *testing.T) {
 	}
 }
 
-// At boot a keep_seeding row is pinned in the streamer and its handle kept,
-// while a plain completed row is dropped.
-func TestBootPinsKeepSeedingRows(t *testing.T) {
+// A request cannot bypass the configured tracker list at boot.
+func TestBootSkipsUnlistedKeepSeedingRows(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	kept, err := store.CreateSeedingFromFile(ctx, seedRow())
@@ -122,13 +121,13 @@ func TestBootPinsKeepSeedingRows(t *testing.T) {
 
 	w.dropCompletedNonSeedHandles()
 
-	if len(drops) != 1 || drops[0] != plainHash {
-		t.Fatalf("drops = %v, want only the plain row", drops)
+	if len(drops) != 2 || drops[0] == drops[1] {
+		t.Fatalf("drops = %v, want both unlisted torrents", drops)
 	}
 	var h metainfo.Hash
 	_ = h.FromHexString(kept.InfoHash)
-	if !st.IsSeedPinned(h) {
-		t.Fatal("the keep_seeding row was not pinned at boot")
+	if st.IsSeedPinned(h) {
+		t.Fatal("unlisted tracker pinned at boot")
 	}
 }
 
@@ -237,5 +236,34 @@ func TestOtherCompletedRowExcept(t *testing.T) {
 	}
 	if other, err := store.OtherCompletedRowExcept(ctx, seedHash, nil); err != nil || !other {
 		t.Fatalf("nothing excluded = %v, %v; want true", other, err)
+	}
+}
+
+func TestRequestLocalSeedFencesOwnershipAndState(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	d, err := s.Create(ctx, seedRow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(row Download, want bool) {
+		t.Helper()
+		ok, err := s.RequestLocalSeed(ctx, &row)
+		if err != nil || ok != want {
+			t.Fatalf("requested %t want %t: %v", ok, want, err)
+		}
+	}
+	check(*d, false)
+	if err = s.SetStatus(ctx, 1, d.ID, StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	wrong := *d
+	wrong.UserID++
+	check(wrong, false)
+	check(*d, true)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if ok, err := s.RequestLocalSeed(canceled, d); ok || err == nil {
+		t.Fatal("ignored cancellation")
 	}
 }

@@ -11,8 +11,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/clientcaps"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/library"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/subtitles"
 )
@@ -395,11 +397,11 @@ func StreamHealthBatch(s *streamer.Streamer) gin.HandlerFunc {
 	}
 }
 
-// StreamTrackers handles GET /api/stream/trackers/:hash?magnet=... — per-tracker
+// StreamTrackers handles GET /api/stream/trackers/:hash — per-tracker
 // swarm sizes via BEP 48 scrape, for the torrent info panel. Returns each
 // tracker's host (passkeys are never exposed) with its reported seeders/leechers
 // and whether it answered. Synchronous (bounded) — the panel shows a spinner.
-func StreamTrackers(s *streamer.Streamer) gin.HandlerFunc {
+func StreamTrackers(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		h, ok := bindHash(c)
 		if !ok {
@@ -407,7 +409,18 @@ func StreamTrackers(s *streamer.Streamer) gin.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 		defer cancel()
-		stats := s.TrackerStats(ctx, h, c.Query("magnet"))
+		var stats []streamer.TrackerScrape
+		if lib != nil {
+			user, _, _ := auth.UserIDFromCtx(c)
+			entry, err := lib.GetByHashPublic(ctx, user, h.HexString())
+			if err != nil {
+				httpshared.RespondError(c, http.StatusInternalServerError, err)
+				return
+			}
+			if visibleLibraryEntry(c, s, user, entry) != nil {
+				stats = s.TrackerStats(ctx, h, entry.Magnet)
+			}
+		}
 		if stats == nil {
 			stats = []streamer.TrackerScrape{}
 		}

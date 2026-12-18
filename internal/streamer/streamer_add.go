@@ -64,7 +64,6 @@ func (s *Streamer) AddMetainfo(ctx context.Context, mi *metainfo.MetaInfo) (*Tor
 func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent) (*TorrentInfo, error) {
 	h := t.InfoHash()
 	s.beginAddWait(h)
-	t.AddTrackers(publicTrackers)
 	if err := waitForMetadata(ctx, t, s.cfg.MetadataWait); err != nil {
 		// The handle the client created must not outlive the failed Add: it was
 		// never registered in s.active, so no reaper can reach it — left
@@ -77,6 +76,10 @@ func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent) (*TorrentI
 			t.Drop()
 		}
 		return nil, err
+	}
+	// Never announce an unknown or private hash to the public fallback list.
+	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) && s.allowFallbacks(t) {
+		t.AddTrackers(publicTrackers)
 	}
 	s.endAddWait(h)
 	return s.registerTorrent(t), nil
@@ -176,6 +179,9 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	if spec.InfoHash.IsZero() && !spec.InfoHashV2.Ok {
 		return nil, false, errZeroInfoHash
 	}
+	if protectedAnnounces(spec.Trackers) || privateInfoBytes(spec.InfoBytes) {
+		spec.Trackers = withoutFallbacks(spec.Trackers)
+	}
 	return s.client.AddTorrentSpec(spec)
 }
 
@@ -195,6 +201,9 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 			if st := s.relocatedStorage(&info, hash); st != nil {
 				spec.Storage = st
 				relocated = true
+				if allowed := s.seedTiers(spec.Trackers); len(allowed) > 0 {
+					spec.Trackers = allowed
+				}
 				log.Printf("streamer: seeding %s from relocated storage (file outside cache)", hash.HexString()[:8])
 			}
 		}
@@ -258,7 +267,9 @@ func (s *Streamer) registerTorrent(t *torrent.Torrent) *TorrentInfo {
 		s.active[t.InfoHash()] = e
 	}
 	s.mu.Unlock()
-	s.persistMetainfo(t)
+	if !s.IsRelocated(t.InfoHash()) || s.loadCachedMetainfo(t.InfoHash()) == nil {
+		s.persistMetainfo(t)
+	}
 	s.maybePersistSeed(t)
 	info := s.buildInfo(e, true)
 	if s.cache != nil {

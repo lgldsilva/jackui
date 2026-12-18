@@ -67,14 +67,15 @@ type FileInfo struct {
 
 // TorrentInfo is the JSON-friendly view returned to the frontend.
 type TorrentInfo struct {
-	InfoHash  string     `json:"infoHash"`
-	Name      string     `json:"name"`
-	TotalSize int64      `json:"totalSize"`
-	Files     []FileInfo `json:"files"`
-	Peers     int        `json:"peers"`
-	Seeders   int        `json:"seeders"`
-	DownRate  int64      `json:"downRate"` // bytes/sec, sampled between polls
-	UpRate    int64      `json:"upRate"`   // bytes/sec, sampled between polls
+	InfoHash    string     `json:"infoHash"`
+	Name        string     `json:"name"`
+	TotalSize   int64      `json:"totalSize"`
+	Files       []FileInfo `json:"files"`
+	ActivePeers int        `json:"activePeers"`
+	Peers       int        `json:"peers"`
+	Seeders     int        `json:"seeders"`
+	DownRate    int64      `json:"downRate"` // bytes/sec, sampled between polls
+	UpRate      int64      `json:"upRate"`   // bytes/sec, sampled between polls
 	// Cumulative payload byte counters. BytesDownloaded is the completed bytes of
 	// the selected pieces; BytesUploaded is what we've served this SESSION (the
 	// anacrolix counter resets when the torrent is re-added — e.g. after a restart).

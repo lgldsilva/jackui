@@ -18,6 +18,7 @@ type linkState struct {
 	row  *downloads.Download
 	// revoked: the owner lost the destination grant or the drive permission.
 	revoked bool
+	blocked bool
 	// brokenPack: a seeding link of a multi-file pack that is no longer
 	// whole (markBrokenPacks); it is undone, never kept seeding.
 	brokenPack bool
@@ -48,7 +49,7 @@ func (l live) wanted(st linkState) bool {
 // the row, the link and the request stay, so unarchiving or granting again
 // resumes it.
 func (st linkState) dormant() bool {
-	return st.Archived || st.revoked || st.packDormant || (st.row != nil && st.row.Archived())
+	return st.Archived || st.blocked || st.revoked || st.packDormant || (st.row != nil && st.row.Archived())
 }
 
 // reconcileLinks undoes the links whose request was withdrawn (stop the seed,
@@ -69,7 +70,9 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 			}
 			r.unlink(ctx, st.Link)
 		case st.dormant() && st.row != nil:
-			if st.revoked {
+			if st.blocked {
+				r.setError(ctx, st.IntentID, st.SeedError, trackerBlocked)
+			} else if st.revoked {
 				r.setError(ctx, st.IntentID, st.SeedError, errNotAllowed.Error())
 			}
 			r.park(ctx, st, lv)
@@ -86,6 +89,7 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 
 func (r *Reconciler) loadLinks(ctx context.Context, links []Link, owners map[int64]error) ([]linkState, live, bool) {
 	lv := live{rows: map[int64]bool{}, hashes: map[metainfo.Hash]bool{}, stopped: map[metainfo.Hash]bool{}}
+	allowed := map[metainfo.Hash]bool{}
 	states := make([]linkState, 0, len(links))
 	for _, l := range links {
 		st, err := r.loadLink(ctx, l)
@@ -95,6 +99,10 @@ func (r *Reconciler) loadLinks(ctx context.Context, links []Link, owners map[int
 		}
 		if st != nil {
 			st.revoked = r.revoked(ctx, l, owners)
+			if _, ok := allowed[st.hash]; !ok {
+				allowed[st.hash] = r.Seeder.MatchesSeedTrackerCached(st.hash)
+			}
+			st.blocked = !allowed[st.hash]
 			states = append(states, *st)
 		}
 	}
@@ -220,7 +228,7 @@ func (r *Reconciler) release(ctx context.Context, st linkState, lv live) bool {
 }
 
 // stopSeed stops a kept seed's torrent, unless another completed row (any
-// owner) or a seed-tracker still needs it: then it is only unpinned, its
+// owner) still needs it: then it is only unpinned, its
 // persisted auto-seed (shared by info hash) left alone. DropSeed's refusal
 // (a viewer) still unpins; the idle GC reclaims the torrent later.
 func (r *Reconciler) stopSeed(ctx context.Context, st linkState) {
@@ -235,7 +243,7 @@ func (r *Reconciler) stopSeed(ctx context.Context, st linkState) {
 // told).
 func (r *Reconciler) stillNeeded(ctx context.Context, st linkState) bool {
 	other, err := r.Downloads.OtherCompletedRowExcept(ctx, st.row.InfoHash, append([]int64{int64(st.row.ID)}, st.stoppingRows...))
-	return err != nil || other || r.Seeder.MatchesSeedTrackerCached(st.hash)
+	return err != nil || other
 }
 
 // sweepOrphans removes the kept rows no intent links (a crash or a DB error

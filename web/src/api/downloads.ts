@@ -538,3 +538,8 @@ export const downloadBatchArchive = async (ids: number[], archived: boolean): Pr
     total: a.total + b.total,
     failed: [...(a.failed ?? []), ...(b.failed ?? [])],
   }), { affected: 0, total: 0, failed: [] })
+
+// Reactivate a completed local download from its relocated files.
+export async function downloadStartSeed(id: number): Promise<void> {
+  await api.post(`/downloads/${id}/start-seed`)
+}

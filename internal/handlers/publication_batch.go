@@ -183,7 +183,12 @@ func requestSeedQuietly(ctx context.Context, seeds PublicationSeeds, user int64,
 	if in.SeedRequested {
 		return
 	}
-	_, err := seeds.RequestSeed(ctx, user, in.ID)
+	var err error
+	if svc, ok := seeds.(publicationintent.SeedRequests); ok && in.BatchOrder != nil {
+		err = svc.RequestBatchSeed(ctx, in.BatchOrder, in.ID)
+	} else {
+		_, err = seeds.RequestSeed(ctx, user, in.ID)
+	}
 	if err != nil && !errors.Is(err, publicationintent.ErrNotSeedable) && !errors.Is(err, publicationintent.ErrNotSwarmSource) &&
 		!errors.Is(err, publicationintent.ErrConflict) && !errors.Is(err, publicationintent.ErrSeedNotGranted) {
 		slog.WarnContext(ctx, "publication batch: seed request failed", "intent", in.ID, "err", err)

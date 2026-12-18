@@ -126,3 +126,15 @@ describe('DownloadsPage in TV mode', () => {
     expect(document.body).toHaveFocus()
   })
 })
+
+it('filters downloads using the real announce domain and clears the filter', async () => {
+  const first = row(1, 'Moving Pictures', 'downloading')
+  m.list.mockResolvedValue([{ ...first, magnet: first.magnet + '&tr=https://tracker.test/private' }, row(2, 'Quiet Waters', 'paused')])
+  await renderDownloads()
+  const picker = screen.getByRole('combobox', { name: 'Tracker' })
+  fireEvent.change(picker, { target: { value: 'tracker.test' } })
+  expect(screen.queryByText('Quiet Waters')).toBeNull()
+  expect(screen.getByText('Moving Pictures')).toBeTruthy()
+  fireEvent.change(picker, { target: { value: '' } })
+  expect(await screen.findByText('Quiet Waters')).toBeTruthy()
+})

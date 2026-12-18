@@ -15,6 +15,7 @@ vi.mock('../../api/publication', () => ({
   listPublicationPacks: vi.fn(),
   listPackPublications: vi.fn(),
   cancelPack: vi.fn(),
+  setPackSeed: vi.fn(),
   resumePack: vi.fn(),
   cancelPublication: vi.fn(),
   requestPublicationSeed: vi.fn(),
@@ -57,6 +58,7 @@ beforeEach(() => {
   vi.mocked(pubApi.listPublicationPacks).mockReset().mockResolvedValue([pack()])
   vi.mocked(pubApi.listPackPublications).mockReset()
   vi.mocked(pubApi.cancelPack).mockReset()
+  vi.mocked(pubApi.setPackSeed).mockReset()
   vi.mocked(pubApi.resumePack).mockReset()
 })
 afterEach(cleanup)
@@ -151,4 +153,29 @@ describe('Drive pack card', () => {
     expect(screen.getByTitle(i18n.t('publication.card.uploadRate'))).toBeInTheDocument()
     expect(screen.getByText(i18n.t('downloads.page.etaRemaining', { time: '10s' }))).toBeInTheDocument()
   })
+})
+
+it('starts and stops all 14140 files without fetching pages', async () => {
+  vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ ...dest, seedable: true }])
+  vi.mocked(pubApi.setPackSeed).mockResolvedValue(0)
+  renderList()
+  const user = userEvent.setup()
+  for (const [key, start] of [['seedAll', true], ['stopAll', false]] as const) {
+    await user.click(await screen.findByRole('button', { name: i18n.t(`publication.pack.${key}`) }))
+    await waitFor(() => expect(pubApi.setPackSeed).toHaveBeenCalledWith(pack(), start))
+  }
+  expect(pubApi.setPackSeed).toHaveBeenCalledTimes(2)
+  expect(pubApi.listPackPublications).not.toHaveBeenCalled()
+})
+
+it('keeps a blocked Amigos Share pack requested when stopping is declined', async () => {
+  const approve = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ ...dest, seedable: true }])
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({ seedRequested: 2, seedErrors: 1, trackerDomains: ['amigos-share.club'] })])
+    renderList()
+    await userEvent.setup().click(await screen.findByRole('button', { name: i18n.t('publication.pack.stopAll') }))
+    expect(approve).toHaveBeenCalledOnce()
+    expect(pubApi.setPackSeed).not.toHaveBeenCalled()
+  } finally { approve.mockRestore() }
 })

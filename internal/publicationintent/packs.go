@@ -35,7 +35,7 @@ type PackSummary struct {
 	// remote_created without one (queued, or backing off after an error).
 	Running, Waiting, Verified, Cancelled, Failed, Archived int
 	TotalBytes, VerifiedBytes                               int64
-	SeedRequested, Seeding                                  int
+	SeedRequested, Seeding, SeedErrors, SeedPending         int
 	// Nodes run the pack's intents; RunningIDs are the intents leased now
 	// (their live progress is per node).
 	Nodes      []string
@@ -73,7 +73,9 @@ const (
 	 COALESCE(sum(i.content_size) FILTER (WHERE i.state = 'remote_verified'), 0),
 	 count(*) FILTER (WHERE i.seed_requested),
 	 count(*) FILTER (WHERE i.seed_download_id IS NOT NULL AND a.intent_id IS NULL),
-	 string_agg(DISTINCT i.source_node_id, ','),
+	 count(*) FILTER (WHERE i.seed_requested AND i.seed_error<>'' AND a.intent_id IS NULL),
+ count(*) FILTER (WHERE i.seed_requested<>(i.seed_download_id IS NOT NULL) AND i.seed_error='' AND i.state<>'failed' AND a.intent_id IS NULL),
+ string_agg(DISTINCT i.source_node_id, ','),
 	 COALESCE(string_agg(i.id, ',') FILTER (WHERE ` + leaseLive + `), ''),
 	 min(i.created_at), max(i.updated_at)
 	 FROM publication_intents i LEFT JOIN publication_intent_archives a ON a.intent_id = i.id
@@ -94,7 +96,7 @@ const (
 	 OR ($5 = 'active' AND i.state IN ('staged','publishing','remote_created'))
 	 OR ($5 = 'failed' AND i.state = 'failed')
 	 OR ($5 = 'done' AND i.state = 'remote_verified')`
-	qPackMembers = `SELECT i.id, i.owner_id, i.source_path, i.source_node_id, i.state, i.seed_requested FROM publication_intents i WHERE ` + packMember
+	qPackMembers = `SELECT i.id, i.owner_id, i.source_path, i.source_node_id, i.state, i.seed_requested,i.remote_dir FROM publication_intents i WHERE ` + packMember
 	qCancelPack  = `UPDATE publication_intents i SET state='failed', failure=$5,
 	 lease_owner=NULL, lease_expires_at=NULL, lease_node_instance=NULL, lease_node_epoch=NULL,
 	 revision=revision+1, updated_at=clock_timestamp()
@@ -153,7 +155,7 @@ func scanPack(rows *sql.Rows) (PackSummary, error) {
 	var p PackSummary
 	var nodes, running string
 	if err := rows.Scan(&p.InfoHash, &p.AccountID, &p.LogicalID, &p.Folder, &p.Total, &p.Running, &p.Waiting, &p.Verified,
-		&p.Cancelled, &p.Failed, &p.Archived, &p.TotalBytes, &p.VerifiedBytes, &p.SeedRequested, &p.Seeding,
+		&p.Cancelled, &p.Failed, &p.Archived, &p.TotalBytes, &p.VerifiedBytes, &p.SeedRequested, &p.Seeding, &p.SeedErrors, &p.SeedPending,
 		&nodes, &running, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return PackSummary{}, err
 	}
@@ -191,7 +193,7 @@ func (s *Store) PackPage(ctx context.Context, owner int64, k PackKey, f PackFilt
 }
 
 // PackMembers lists every intent of a pack, LIGHT: only ID, OwnerID,
-// SourcePath, SourceNodeID, State and SeedRequested are set — what a batch
+// SourcePath, SourceNodeID, State, RemoteDir and SeedRequested are set — what a batch
 // request reads once to tell the files already asked for (a pack may hold
 // tens of thousands of files).
 func (s *Store) PackMembers(ctx context.Context, owner int64, k PackKey) ([]Intent, error) {
@@ -207,7 +209,7 @@ func (s *Store) PackMembers(ctx context.Context, owner int64, k PackKey) ([]Inte
 	for rows.Next() {
 		var in Intent
 		var state string
-		if err := rows.Scan(&in.ID, &in.OwnerID, &in.SourcePath, &in.SourceNodeID, &state, &in.SeedRequested); err != nil {
+		if err := rows.Scan(&in.ID, &in.OwnerID, &in.SourcePath, &in.SourceNodeID, &state, &in.SeedRequested, &in.RemoteDir); err != nil {
 			return nil, err
 		}
 		in.State = State(state)

@@ -1,0 +1,50 @@
+import { expect, test } from '@playwright/test'
+
+// Exercise the production bundle against a deterministic API. Never issue
+// a real mutation, even when E2E_BASE_URL points at an authenticated server.
+test.use({ locale: 'pt-BR', serviceWorkers: 'block' })
+
+const destination = { accountId: 'demo', logicalId: 'Filmes', seedable: true, seedNode: 'primary' }
+const pack = {
+  ...destination, infoHash: 'a'.repeat(40), folder: 'Coleção semanal',
+  total: 60, waiting: 24, running: 1, verified: 35, failed: 0, cancelled: 0,
+  archived: 0, seeding: 0, seedRequested: 0, totalBytes: 6000, verifiedBytes: 3500,
+  nodes: ['upload'], trackerDomains: ['tr.amigos-share.club'],
+}
+const fixtures: Record<string, unknown> = {
+  '/api/auth/config': { enabled: false },
+  '/api/publication/destinations': [destination],
+  '/api/publication/packs': [pack],
+  '/api/downloads/settings': { maxActive: 3 },
+}
+
+for (const width of [390, 1440]) {
+  test(`Drive package and tracker actions at ${width}px`, async ({ page }) => {
+    const calls: string[] = []
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/api/**', route => {
+      const req = route.request()
+      const path = new URL(req.url()).pathname
+      if (req.method() !== 'GET') calls.push(req.method() + ' ' + path)
+      return route.fulfill({ json: fixtures[path] ?? (path.endsWith('/seed') ? { changed: 60 } : []) })
+    })
+    await page.goto('/downloads')
+    await expect(page.getByRole('heading', { name: pack.folder })).toBeVisible()
+    await expect(page.getByText('Nada semeando ou completo')).toHaveCount(0)
+    const endpoint = '/api/publication/packs/' + pack.infoHash + '/seed'
+    await page.getByRole('button', { name: 'Semear tudo' }).click()
+    await expect.poll(() => calls).toEqual(['POST ' + endpoint])
+    const stop = page.getByRole('button', { name: 'Parar seed de tudo' })
+    page.once('dialog', dialog => dialog.dismiss())
+    await stop.click()
+    expect(calls).toHaveLength(1)
+    page.once('dialog', dialog => dialog.accept())
+    await stop.click()
+    await expect.poll(() => calls).toEqual(['POST ' + endpoint, 'DELETE ' + endpoint])
+    await page.getByRole('combobox', { name: 'Tracker', exact: true }).selectOption(pack.trackerDomains[0])
+    await page.getByRole('button', { name: 'Semear grupo' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Semear grupo' }).click()
+    await expect.poll(() => calls).toEqual(['POST ' + endpoint, 'DELETE ' + endpoint, 'POST ' + endpoint])
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(width)
+  })
+}

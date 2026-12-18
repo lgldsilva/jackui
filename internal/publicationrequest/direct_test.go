@@ -55,7 +55,10 @@ type directEnv struct {
 func newDirectEnv(t *testing.T, refusePrivate bool, extra ...[]byte) directEnv {
 	t.Helper()
 	doc, hash, sizes := torrentFixture(t)
-	store, err := publicationintent.NewPostgresStore(dbtest.NewIsolatedDB(t))
+	db := dbtest.NewIsolatedDB(t)
+	// Tracker associations reference the publishing account, like a real request.
+	dbtest.SeedUsers(t, db, 5)
+	store, err := publicationintent.NewPostgresStore(db)
 	if err != nil {
 		t.Fatal(err)
 	}

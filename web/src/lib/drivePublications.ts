@@ -124,7 +124,7 @@ export function seedErrorMessage(status: number | undefined, data: unknown): See
 
 // hashOfAsset is the info hash in a publication asset id
 // ("torrent:<hash>:<index>"), or '' for another shape.
-function hashOfAsset(assetId: string): string {
+export function hashOfAsset(assetId: string): string {
   const m = /^torrent:([0-9a-f]{40}):\d+$/i.exec(assetId)
   return m ? m[1].toLowerCase() : ''
 }
