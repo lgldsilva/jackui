@@ -44,7 +44,7 @@ function Context({menu, open, close, priority}: Readonly<{
   return <dialog ref={ref} onCancel={close} className="dm-context">
     <button className="dm-overlay" aria-label={t('manager.close')} onClick={close}/>
     <div className="dm-menu" style={{left:Math.max(0,Math.min(menu.x, innerWidth-204)),top:Math.max(0,Math.min(menu.y,innerHeight-(priority ? 330 : 184)))}}>
-      {panels.map(p => <button key={p} onClick={() => open(p)}>{t('manager.'+p)}</button>)}
+      {panels.map(p => <button key={p} onClick={() => open(p)}>{t(`manager.${p}`)}</button>)}
       {priority && <div className="border-t border-default">
         <p className="px-2 pt-2 text-xs text-text-muted">{t('downloads.page.priority')}</p>
         {(['low','normal','high'] as const).map(v => <button key={v} onClick={() => { close(); priority(v) }}>
@@ -107,7 +107,7 @@ export function Manager(p: Readonly<Props>) {
         {(Object.keys(filters) as Filter[]).map(f => {
           const Icon = filters[f]
           return <button key={f} aria-pressed={filter===f && c.activeTab==='all'} onClick={() => changeFilter(f)}>
-            <Icon size={15}/>{t('manager.'+f)}<small>{rows.filter(r => matches(r,f)).length}</small>
+            <Icon size={15}/>{t(`manager.${f}`)}<small>{rows.filter(r => matches(r,f)).length}</small>
           </button>
         })}
         <button aria-pressed={c.activeTab==='archived'} onClick={() => { reset(); setFilter('all'); setServer(''); setSearch(''); p.tab('archived') }}><Archive size={15}/>{t('manager.archived')}</button>
@@ -136,7 +136,7 @@ export function Manager(p: Readonly<Props>) {
           </div>
           {(p.domain || server || filter!=='all' || c.activeTab!=='all') && <button className="dm-clear" onClick={() => {
             changeFilter('all'); setServer(''); p.change('')
-          }}>{[p.domain,server,t('manager.'+(effective!=='all'?effective:c.activeTab))].filter(Boolean).join(' · ')} ×</button>}
+          }}>{[p.domain,server,t(`manager.${effective!=='all'?effective:c.activeTab}`)].filter(Boolean).join(' · ')} ×</button>}
           {c.loading ? <p className="p-4">{t('manager.loading')}</p> :
             <ManagerTable rows={visible} selected={new Set(chosen.map(r=>r.id))} select={select}
               active={focus} inspect={r => inspect(r.id,'summary')} disabled={readonly}

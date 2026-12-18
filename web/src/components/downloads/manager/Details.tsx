@@ -16,7 +16,7 @@ function Summary({row:r}: Readonly<{row:Row}>) {
   const rate = r.pack?.rateBps ?? r.pub?.rateBps
   const uploaded = r.live?.bytesUploaded ?? r.files[0]?.bytesUploaded
   return <div className="dm-summary">
-    <div><b>{t('manager.'+r.state)}</b>
+    <div><b>{t(`manager.${r.state}`)}</b>
       <span>↓ {speed(r.down)} · ↑ {speed(r.up)}</span>
       {uploaded !== undefined && <span>{t('manager.session')} · {formatBytes(uploaded)}</span>}
     </div>
@@ -51,7 +51,7 @@ export function Details({ row, content, panel, open, close }: Readonly<{
   ])
   return <section className="dm-detail">
     <div className="dm-tabs">{panels.map(p =>
-      <button key={p} aria-pressed={p===panel} onClick={() => open(p)}>{t('manager.'+p)}</button>)}
+      <button key={p} aria-pressed={p===panel} onClick={() => open(p)}>{t(`manager.${p}`)}</button>)}
       <button className="ml-auto" aria-label={t('manager.close')} onClick={close}><X size={17}/></button>
     </div>
     <div className="dm-detail-body">

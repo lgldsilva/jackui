@@ -34,7 +34,7 @@ export function Actions({ rows, scope, refresh, disabled }: Readonly<Props>) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState('')
   async function run(action: Action, jobs: ReturnType<typeof commands>) {
-    const title = t('manager.'+action)
+    const title = t(`manager.${action}`)
     const warning = action === 'pause' && rows.some(r => r.risk) ? t('downloads.page.hrSummary') + '. ' + t('downloads.page.hrWarning') : ''
     const note = action === 'pause' && rows.some(r => r.nodes) ? t('manager.pauseDrive') : ''
     const message = [t('manager.jobs',{ total: rows.length, jobs: jobs.length }), note, warning].filter(Boolean).join(' ')
@@ -55,8 +55,8 @@ export function Actions({ rows, scope, refresh, disabled }: Readonly<Props>) {
       const Icon = buttons[action]
       const jobs = planJobs(rows, scope, dests, action)
       return <button className="dm-btn" key={action} disabled={busy || !jobs.length}
-        aria-label={t('manager.'+action)} title={t('manager.'+action)} onClick={() => void run(action,jobs)}>
-        <Icon size={15}/><span>{t('manager.'+action)}</span>
+        aria-label={t(`manager.${action}`)} title={t(`manager.${action}`)} onClick={() => void run(action,jobs)}>
+        <Icon size={15}/><span>{t(`manager.${action}`)}</span>
       </button>
     })}
     {result && <span role="status"><button onClick={() => setResult('')}>{result} ×</button></span>}

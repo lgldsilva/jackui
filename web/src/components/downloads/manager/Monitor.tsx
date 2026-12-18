@@ -23,7 +23,7 @@ export function PortStatus() {
     return () => { ctrl.abort(); clearInterval(id) }
   }, [])
   return <span title={t('manager.external')} className={status?.vpn === 'mismatch' ? 'dm-risk' : ''}>
-    {t('manager.port')} {status?.listen || '—'} · {t('manager.'+(status?.vpn ?? 'unknown'))} {status?.forwarded}
+    {t('manager.port')} {status?.listen || '—'} · {t(`manager.${status?.vpn ?? 'unknown'}`)} {status?.forwarded}
   </span>
 }
 

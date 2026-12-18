@@ -74,7 +74,7 @@ export function ManagerTable(p: Readonly<Props>) {
           checked={all} onChange={() => p.select(new Set(all ? [] : sorted.map(r => r.id)))}/>
         {shown.map(c => <div key={c} className={'dm-label dm-'+c}>
           <button onClick={() => setSort({ key: c, dir: sort?.key === c ? -sort.dir : 1 })}>
-            {t('manager.' + c)} {sort?.key === c && (sort.dir > 0 ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}
+            {t(`manager.${c}`)} {sort?.key === c && (sort.dir > 0 ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}
           </button>
           <span className="dm-handle" onPointerDown={e => startResize(e, e.currentTarget.parentElement?.offsetWidth ?? sizes[c], n => width(c,n))}/>
         </div>)}
@@ -84,9 +84,9 @@ export function ManagerTable(p: Readonly<Props>) {
         <input type="checkbox" aria-label={r.name} disabled={p.disabled} checked={p.selected.has(r.id)}
           onChange={() => toggle(r)}/>
         {shown.map(c => <div key={c} className={'dm-'+c} title={c === 'name' ? r.name : undefined}>
-          {c === 'state' ? <span data-state={r.state}>{t('manager.'+r.state)}</span> : cell(r,c)}
+          {c === 'state' ? <span data-state={r.state}>{t(`manager.${r.state}`)}</span> : cell(r,c)}
         </div>)}
-        <span className="dm-mobile">{Math.floor(r.progress)}% · {t('manager.'+r.state)} · {speed(r.down || r.up)}</span>
+        <span className="dm-mobile">{Math.floor(r.progress)}% · {t(`manager.${r.state}`)} · {speed(r.down || r.up)}</span>
         <button className="dm-hit" onClick={() => p.inspect(r)}
           onContextMenu={e => { e.preventDefault(); p.menu(r,e.clientX,e.clientY) }}
           aria-label={t('manager.details')+' '+r.name}><Info size={16}/></button>
@@ -102,7 +102,7 @@ function ColumnOptions({hidden,hide,reset}: Readonly<{hidden: Column[]; hide: (v
     <summary aria-label={t('manager.columns')} title={t('manager.columns')}>•••</summary>
     <div>{columns.slice(1).map(c => <label key={c}>
       <input type="checkbox" checked={!hidden.includes(c)} onChange={() => hide(hidden.includes(c) ? hidden.filter(x => x !== c) : [...hidden,c])}/>
-      {t('manager.' + c)}</label>)}
+      {t(`manager.${c}`)}</label>)}
       <button onClick={reset}>{t('manager.reset')}</button>
     </div>
   </details>
