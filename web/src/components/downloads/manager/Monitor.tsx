@@ -33,7 +33,11 @@ export function Monitor({ down, up, sample }: Readonly<{down:number; up:number; 
   return <div className="dm-rates">
     {[down, up].map((v,i) => {
       const peak = Math.max(1, ...history.map(s => s[i]))
-      const points = history.map((s,n) => n * 78 / Math.max(1, history.length - 1)+','+(22-s[i]*20/peak)).join(' ')
+      const points = history.map((s, n) => {
+        const x = n * 78 / Math.max(1, history.length - 1)
+        const y = 22 - (s[i] * 20 / peak)
+        return `${x},${y}`
+      }).join(' ')
       return <span className={i ? 'dm-up' : 'dm-down'} key={i ? 'up' : 'down'}>
         {i ? <ArrowUp size={16}/> : <ArrowDown size={16}/>}{speed(v)}
         <svg width="80" height="24" aria-hidden="true"><polyline points={points} fill="none" stroke="currentColor" strokeWidth="2"/></svg>
