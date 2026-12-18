@@ -26,14 +26,7 @@ import (
 // this on Resume() after a Pause() temporarily zeroed it.
 const defaultMaxEstablishedConns = 80
 
-// publicTrackers is a curated set of high-uptime public BitTorrent trackers
-// injected into EVERY added torrent — including replays from the library /
-// favorites, whose stored magnet is often just a bare infoHash with no announce
-// list. DHT-only magnets report 0 peers during quiet DHT windows; announcing to
-// a broad tracker set recovers peers whenever seeds exist, regardless of where
-// the magnet came from. Each tier is a single-element list (announce-list format
-// — each gets its own tier so the client queries all of them in parallel rather
-// than failing over one-by-one). Curated from the ngosang/trackerslist "best".
+// publicTrackers supplements eligible public torrents after metadata arrives.
 var publicTrackers = [][]string{
 	{"udp://tracker.opentrackr.org:1337/announce"},
 	{"udp://open.tracker.cl:1337/announce"},

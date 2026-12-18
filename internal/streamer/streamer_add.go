@@ -78,7 +78,7 @@ func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent) (*TorrentI
 		return nil, err
 	}
 	// Never announce an unknown or private hash to the public fallback list.
-	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) {
+	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) && !protectedAnnounces([][]string{announcesOf(t)}) {
 		t.AddTrackers(publicTrackers)
 	}
 	s.endAddWait(h)
@@ -178,6 +178,9 @@ var errZeroInfoHash = errors.New("invalid torrent: zero info hash")
 func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew bool, err error) {
 	if spec.InfoHash.IsZero() && !spec.InfoHashV2.Ok {
 		return nil, false, errZeroInfoHash
+	}
+	if protectedAnnounces(spec.Trackers) || privateInfoBytes(spec.InfoBytes) {
+		spec.Trackers = withoutFallbacks(spec.Trackers)
 	}
 	return s.client.AddTorrentSpec(spec)
 }
