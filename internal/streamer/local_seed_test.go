@@ -56,6 +56,9 @@ func TestLocalSeedPartialLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	yes := func() bool { return true }
+	if new(Streamer).StartLocalSeed(h, 3, yes) || s.StartLocalSeed(metainfo.Hash{}, 3, yes) {
+		t.Fatal("started with no client or missing metainfo")
+	}
 	if s.StartLocalSeed(h, 3, yes) {
 		t.Fatal("empty list allowed a seed")
 	}
@@ -79,5 +82,9 @@ func TestLocalSeedPartialLifecycle(t *testing.T) {
 	}
 	if after, ok := cl.Torrent(h); !ok || after != before {
 		t.Fatal("existing handle dropped")
+	}
+	s.SetSeedTrackers(nil)
+	if s.IsSeedPinned(h) {
+		t.Fatal("removed tracker still pinned")
 	}
 }

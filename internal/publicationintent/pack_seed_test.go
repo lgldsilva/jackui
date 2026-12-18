@@ -130,3 +130,70 @@ func TestPackSeedOrdersDatabaseUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPackSeedOrdersTransactionFailures(t *testing.T) {
+	store, k, intents := packFixture(t)
+	ctx := context.Background()
+	svc := SeedRequests{Store: store, Authorizer: &fakeAuthorizer{}}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := store.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO users(id,username,password_hash,role,status) VALUES(5,'seedtest','x','user','active')")
+	exec("INSERT INTO publication_drive_destinations(account_id,logical_id,folder_id,seed_path) VALUES('a','l','folder','')")
+	exec("INSERT INTO publication_drive_grants(user_id,account_id,logical_id) VALUES(5,'a','l')")
+	if _, err := svc.SetPackSeed(ctx, 5, k, true); !errors.Is(err, ErrNotSeedable) {
+		t.Fatal(err)
+	}
+	exec("UPDATE publication_drive_destinations SET seed_path='/drive'")
+	var empty *BatchSeedOrder
+	if empty.Context(ctx) != ctx {
+		t.Fatal("empty batch changed context")
+	}
+	batch, err := store.BeginSeedBatch(ctx, 5, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inherit := func(wantError bool) {
+		t.Helper()
+		tx, err := store.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err = inheritOrder(batch.Context(ctx), tx, []string{intents[5].ID}); (err != nil) != wantError {
+			t.Fatalf("inherit: %v", err)
+		}
+	}
+	inherit(false)
+	if _, err = svc.SetPackSeed(ctx, 5, k, false); err != nil {
+		t.Fatal(err)
+	}
+	batch, err = store.BeginSeedBatch(ctx, 5, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inherit(false)
+	exec("ALTER TABLE publication_intents ADD CONSTRAINT refuse_seed CHECK (NOT seed_requested) NOT VALID")
+	if _, err = svc.SetPackSeed(ctx, 5, k, true); err == nil {
+		t.Fatal("accepted blocked update")
+	}
+	if err = svc.RequestBatchSeed(ctx, batch, intents[5].ID); err == nil {
+		t.Fatal("accepted blocked row")
+	}
+	after, err := store.BeginSeedBatch(ctx, 5, k)
+	if err != nil || after.order.Generation != batch.order.Generation {
+		t.Fatal("failed update committed an order")
+	}
+	exec("ALTER TABLE publication_pack_seed_orders RENAME TO unavailable_orders")
+	inherit(true)
+	if _, err = svc.SetPackSeed(ctx, 5, k, false); err == nil {
+		t.Fatal("missing order table ignored")
+	}
+	exec("ALTER TABLE publication_drive_grants RENAME TO unavailable_grants")
+	if _, err = svc.SetPackSeed(ctx, 5, k, false); err == nil {
+		t.Fatal("missing grants table ignored")
+	}
+}

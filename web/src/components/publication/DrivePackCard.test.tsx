@@ -58,6 +58,7 @@ beforeEach(() => {
   vi.mocked(pubApi.listPublicationPacks).mockReset().mockResolvedValue([pack()])
   vi.mocked(pubApi.listPackPublications).mockReset()
   vi.mocked(pubApi.cancelPack).mockReset()
+  vi.mocked(pubApi.setPackSeed).mockReset()
   vi.mocked(pubApi.resumePack).mockReset()
 })
 afterEach(cleanup)
@@ -165,4 +166,16 @@ it('starts and stops all 14140 files without fetching pages', async () => {
   }
   expect(pubApi.setPackSeed).toHaveBeenCalledTimes(2)
   expect(pubApi.listPackPublications).not.toHaveBeenCalled()
+})
+
+it('keeps a blocked Amigos Share pack requested when stopping is declined', async () => {
+  const approve = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ ...dest, seedable: true }])
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({ seedRequested: 2, seedErrors: 1, trackerDomains: ['amigos-share.club'] })])
+    renderList()
+    await userEvent.setup().click(await screen.findByRole('button', { name: i18n.t('publication.pack.stopAll') }))
+    expect(approve).toHaveBeenCalledOnce()
+    expect(pubApi.setPackSeed).not.toHaveBeenCalled()
+  } finally { approve.mockRestore() }
 })

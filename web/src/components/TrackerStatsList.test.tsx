@@ -84,3 +84,10 @@ describe('TrackerStatsList', () => {
     expect(screen.queryByText('leech')).not.toBeInTheDocument()
   })
 })
+
+it('renders unavailable statistics on a rejected request', async () => {
+  mocks.streamTrackers.mockRejectedValueOnce(new Error('offline'))
+  render(<TrackerStatsList infoHash={HASH} />)
+  expect(await screen.findByText('Tracker statistics unavailable for this account.')).toBeInTheDocument()
+  cleanup()
+})

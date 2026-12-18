@@ -55,3 +55,10 @@ it('uses a strict ten percent threshold only when the whole torrent size is know
   expect(mayOweSeed({ ...d, bytesDownloaded: 11 })).toBe(true)
   expect(mayOweSeed({ ...d, bytesDownloaded: 11, startedAt: '2026-12-07T02:59:59Z' })).toBe(false)
 })
+
+it('does not assign an unknown domain to a missing torrent', () => {
+  const scope = trackerScope([{ ...row, infoHash: '' }], [], { ...drive, packs: [], items: [{ assetId: '' } as import('../api/publication').Publication] }, 'other.test')
+  expect(scope.atRisk('absent')).toBe(false)
+  expect(scope.items).toHaveLength(0)
+  expect(scope.domains).toEqual([])
+})

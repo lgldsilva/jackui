@@ -238,3 +238,32 @@ func TestOtherCompletedRowExcept(t *testing.T) {
 		t.Fatalf("nothing excluded = %v, %v; want true", other, err)
 	}
 }
+
+func TestRequestLocalSeedFencesOwnershipAndState(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	d, err := s.Create(ctx, seedRow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(row Download, want bool) {
+		t.Helper()
+		ok, err := s.RequestLocalSeed(ctx, &row)
+		if err != nil || ok != want {
+			t.Fatalf("requested %t want %t: %v", ok, want, err)
+		}
+	}
+	check(*d, false)
+	if err = s.SetStatus(ctx, 1, d.ID, StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	wrong := *d
+	wrong.UserID++
+	check(wrong, false)
+	check(*d, true)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if ok, err := s.RequestLocalSeed(canceled, d); ok || err == nil {
+		t.Fatal("ignored cancellation")
+	}
+}

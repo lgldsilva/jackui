@@ -102,3 +102,21 @@ describe('useArchiveActions', () => {
     expect(mocks.downloadBatchArchive).not.toHaveBeenCalled()
   })
 })
+
+it('asks before archiving a seed with H&R risk and respects cancellation', async () => {
+  const approve = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const items = [{ id: 77 } as DownloadEntry]
+  const setBulkBusy = vi.fn()
+  try {
+    const { result } = renderHook(() => useArchiveActions({
+      items, selected: new Set([77]), setSelected: vi.fn(), risk: () => true, setBulkBusy,
+      reloadDownloadsRef: { current: async () => {} }, loadTorrents: async () => {},
+    }))
+    await act(async () => result.current.archiveMany(items, true))
+    expect(setBulkBusy).not.toHaveBeenCalled()
+    approve.mockReturnValue(true)
+    await act(async () => result.current.archiveMany(items, true))
+    expect(approve).toHaveBeenCalledTimes(2)
+    expect(mocks.downloadArchive).toHaveBeenCalledWith(77)
+  } finally { approve.mockRestore() }
+})
