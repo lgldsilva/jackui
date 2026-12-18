@@ -14,7 +14,7 @@ vi.mock('../DownloadCard', () => ({
 afterEach(cleanup)
 
 function show(files: DownloadEntry[]) {
-  const live = { infoHash: 'abc', files: [{}, {}] } as TorrentInfo
+  const live = { infoHash: 'abc', files: [0, 1].map(index => ({ index, path: 'Season/' + index, size: 100, progress: 0.5, downloaded: 50, isVideo: true, priority: 'normal' })) } as TorrentInfo
   const row = { files, live, hash: 'abc' } as Row
   const content = {
     activeTab: 'all', tabTorrents: {}, tabDownloads: {}, torrentsLoaded: true,
@@ -35,4 +35,21 @@ it('keeps moving files visible alongside completed siblings', () => {
   show([{ ...completed, fileIndex: 0 }, { ...completed, id: 2, fileIndex: 1, status: 'moving' }])
   expect(screen.getByText(/^moving files=/)).toBeTruthy()
   expect(screen.getByText(/^completed files=/)).toBeTruthy()
+})
+
+it('lists all local siblings immediately without expanding a second card', () => {
+  show([0, 1].map(fileIndex => ({
+    ...completed, id: fileIndex + 1, fileIndex, name: 'Pack', filePath: 'Pack/' + fileIndex,
+  })))
+  expect(screen.getAllByText('completed files=2')).toHaveLength(2)
+})
+
+it('shows the live file list for a whole torrent', () => {
+  show([completed])
+  expect(screen.getByText('Season/1')).toBeTruthy()
+})
+
+it('never adds unselected swarm files to a partial download', () => {
+  show([{ ...completed, fileIndex: 0 }])
+  expect(screen.queryByText('Season/1')).toBeNull()
 })

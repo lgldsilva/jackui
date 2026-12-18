@@ -1,4 +1,7 @@
+import { useState } from 'react'
+import { WHOLE_TORRENT_FILE_INDEX } from '../../../api/downloads'
 import { useTranslation } from 'react-i18next'
+import { FileListContext } from '../CardParts'
 import { X } from 'lucide-react'
 import { trackerHosts } from '../../../lib/trackerHosts'
 import { formatBytes } from '../../../lib/format'
@@ -32,14 +35,41 @@ function Summary({row:r}: Readonly<{row:Row}>) {
   </div>
 }
 
+// Streams and whole torrents have one set of commands, even with many files.
+function TorrentContents({ row }: Readonly<{ row: Row }>) {
+  const { t } = useTranslation()
+  const [offset, setOffset] = useState(0)
+  const files = row.live?.files
+  if (!files || files.length < 2 || row.nodes) return null
+  if (row.files.length && !row.files.some(f => f.fileIndex === WHOLE_TORRENT_FILE_INDEX)) return null
+  const limit = 50
+  const start = offset < files.length ? offset : 0
+  const end = Math.min(start + limit, files.length)
+  return <>
+    {files.slice(start, end).map(f => <div key={f.index} className="dm-torrent-file">
+      <span className="truncate" title={f.path}>{f.path}</span>
+      <progress aria-label={f.path} value={f.progress} max={1} />
+      <span>{formatBytes(f.size)}</span>
+    </div>)}
+    {files.length > limit && <div className="flex justify-between py-2">
+      <button disabled={!start} onClick={() => setOffset(start - limit)}>{t('publication.pack.prev')}</button>
+      {t('publication.pack.range', { from: start + 1, to: end })}
+      <button disabled={end === files.length} onClick={() => setOffset(end)}>{t('publication.pack.next')}</button>
+    </div>}
+  </>
+}
+
 function Files({row:r, content:c}: Readonly<{row:Row; content:Content}>) {
   const tab = c.activeTab
   const stream = !r.files.length && !r.nodes && r.live ? [r.live] : []
-  return <DownloadsTabContent {...c} onToggleSelected={undefined} hasCompletedForTab={false} effectiveCompletedFilter="all"
-    downloadSwarms={r.files.length > 0 && r.live ? [r.live] : undefined}
-    tabDownloads={{ ...c.tabDownloads, [tab]: r.files }}
-    tabTorrents={{ ...c.tabTorrents, [tab]: stream }}
-    drive={{ reload: c.drive.reload, items: r.pub ? [r.pub] : [], packs: r.pack ? [r.pack] : [] }}/>
+  return <FileListContext.Provider value={r.pack ? 'pack' : 'single'}>
+    <DownloadsTabContent {...c} onToggleSelected={undefined} hasCompletedForTab={false} effectiveCompletedFilter="all"
+      downloadSwarms={r.files.length > 0 && r.live ? [r.live] : undefined}
+      tabDownloads={{ ...c.tabDownloads, [tab]: r.files }}
+      tabTorrents={{ ...c.tabTorrents, [tab]: stream }}
+      drive={{ reload: c.drive.reload, items: r.pub ? [r.pub] : [], packs: r.pack ? [r.pack] : [] }}/>
+    <TorrentContents row={r}/>
+  </FileListContext.Provider>
 }
 
 export function Details({ row, content, panel, open, close }: Readonly<{
@@ -55,7 +85,7 @@ export function Details({ row, content, panel, open, close }: Readonly<{
       <button key={p} aria-pressed={p===panel} onClick={() => open(p)}>{t(`manager.${p}`)}</button>)}
       <button className="ml-auto" aria-label={t('manager.close')} onClick={close}><X size={17}/></button>
     </div>
-    <div className="dm-detail-body">
+    <div className={panel === 'files' ? 'dm-detail-body dm-files' : 'dm-detail-body'}>
       {panel !== 'files' && <h3 className="font-semibold truncate">{row.name}</h3>}
       {panel === 'summary' && <Summary row={row}/>}
       {panel === 'peers' && <>
@@ -64,7 +94,7 @@ export function Details({ row, content, panel, open, close }: Readonly<{
         {!row.live && !row.files.length && t('downloads.page.swarmUnknown')}
       </>}
       {panel === 'trackers' && <p className="break-all">{[...hosts].join(' · ') || '—'}</p>}
-      {panel === 'files' && <Files row={row} content={content}/>}
+      {panel === 'files' && <Files key={row.id} row={row} content={content}/>}
     </div>
   </section>
 }

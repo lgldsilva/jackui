@@ -15,6 +15,10 @@ const fixtures: Record<string, unknown> = {
   '/api/auth/config': { enabled: false },
   '/api/publication/destinations': [destination],
   '/api/publication/packs': [pack],
+  ['/api/publication/packs/' + pack.infoHash + '/intents']: [1, 2, 3].map(i => ({
+    ...destination, id: i, name: `Episódio ${i}.mkv`, assetId: `swarm:${pack.infoHash}:${i}`,
+    sourceMode: 'swarm', contentSize: 100, state: 'remote_verified',
+  })),
   '/api/downloads/settings': { maxActive: 3 },
 }
 
@@ -36,6 +40,15 @@ for (const width of [390, 1440]) {
     await page.getByRole('button', { name: 'Arquivos e ações' }).click()
     await expect(page.getByRole('heading', { name: pack.folder })).toBeVisible()
     await expect(page.getByText('Nada semeando ou completo')).toHaveCount(0)
+    const files = page.locator('.dm-file-row')
+    await expect(files).toHaveCount(3)
+    await expect(files.first()).toContainText('Episódio 1.mkv')
+    await expect(files.first().getByRole('button', { name: 'Semear pelo Drive', exact: true })).toBeVisible()
+    expect(await files.first().evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    expect(await files.first().evaluate(el => el.clientHeight)).toBeLessThan(width < 500 ? 115 : 60)
+    await files.nth(1).getByRole('button', { name: 'Semear pelo Drive', exact: true }).click()
+    await expect.poll(() => calls).toEqual(['POST /api/publication/intents/2/seed'])
+    calls.length = 0
     const endpoint = '/api/publication/packs/' + pack.infoHash + '/seed'
     await page.getByRole('button', { name: 'Semear tudo' }).click()
     await expect.poll(() => calls).toEqual(['POST ' + endpoint])

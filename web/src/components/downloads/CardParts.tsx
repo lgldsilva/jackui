@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDownCircle, ArrowUpCircle, Clock, Users } from 'lucide-react'
 import { formatBytesPair, formatRate } from '../../lib/format'
@@ -25,8 +25,14 @@ const barByTone: Record<CardTone, string> = {
   active: 'from-cyan-500 to-blue-400',
 }
 
+// The manager already shows aggregate progress and owns the scrolling panel.
+export const FileListContext = createContext<'pack' | 'single' | null>(null)
+
 // CardShell is the card frame, its border colored by tone.
-export function CardShell({ tone, children }: { readonly tone: CardTone; readonly children: ReactNode }) {
+export function CardShell({ tone, children, pack }: { readonly pack?: boolean; readonly tone: CardTone; readonly children: ReactNode }) {
+  if (useContext(FileListContext)) {
+    return <div className={pack ? 'dm-pack' : 'dm-file-row'}>{children}</div>
+  }
   return (
     <div className={`
       relative overflow-hidden rounded-xl border ${borderByTone[tone]}
@@ -98,7 +104,7 @@ export function CardProgress({ tone, done, total, pct, extra, eta, status, ariaL
     ? { role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.floor(bounded), 'aria-label': ariaLabel }
     : {}
   return (
-    <div>
+    <div className="file-progress">
       <div className="h-2 bg-surface-tertiary dark:bg-surface/80 rounded-full overflow-hidden" {...a11y}>
         <div
           className={`h-full rounded-full bg-gradient-to-r ${barByTone[tone]} transition-all duration-500 ease-out`}

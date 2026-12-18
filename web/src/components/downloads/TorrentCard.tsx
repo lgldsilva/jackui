@@ -67,7 +67,7 @@ export const TorrentCard = memo(function TorrentCard({ t: torrent, busy, onPause
 
   return (
     <div className={`
-      relative overflow-hidden rounded-xl border ${borderClass}
+      stream-entry relative overflow-hidden rounded-xl border ${borderClass}
       bg-card dark:bg-gradient-to-br dark:from-gray-800/80 dark:to-gray-900/60 backdrop-blur-sm
       p-4 flex flex-col gap-3 transition-all duration-300
     `}>
@@ -116,7 +116,7 @@ export const TorrentCard = memo(function TorrentCard({ t: torrent, busy, onPause
       </div>
 
       {/* Progress bar */}
-      <div>
+      <div className="file-progress">
         <div className="h-2 bg-surface-tertiary dark:bg-surface/80 rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full bg-gradient-to-r ${barGradient} transition-all duration-500 ease-out`}
@@ -138,7 +138,7 @@ export const TorrentCard = memo(function TorrentCard({ t: torrent, busy, onPause
       </div>
 
       {/* Action bar */}
-      <div className="flex items-center gap-2 flex-wrap pt-1">
+      <div className="flex items-center gap-2 flex-wrap file-actions pt-1">
         {/* View files / play: opens the player by info_hash (resolves the primary
             file and lists the rest). Available as soon as anything is in cache —
             including when complete/seeding, which before only had pause/stop. */}
