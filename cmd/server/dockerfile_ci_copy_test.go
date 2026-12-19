@@ -22,9 +22,11 @@ func TestDockerfileCICopiesEveryTestReadFile(t *testing.T) {
 	copied := dockerfileCISources(t, filepath.Join(root, "Dockerfile.ci"))
 	candidates := testReadRepoPaths(t, root)
 
-	// Scanner health: these are read today; if none are found the scan broke
-	// silently and the ratchet would pass vacuously.
-	for _, known := range []string{"docs/api/openapi.yaml", "docker-compose.yml", ".env.example", ".github/workflows"} {
+	// Stat filters out traversal fixtures but also paths absent from the
+	// built image. Pin every known external input here so a missing COPY
+	// or .dockerignore exclusion cannot silently shrink that set. Check
+	// new readers from the source checkout and extend this list too.
+	for _, known := range []string{"Dockerfile.ci", "docs/api/openapi.yaml", "docker-compose.yml", ".env.example", ".github/workflows"} {
 		if _, ok := candidates[known]; !ok {
 			t.Fatalf("scanner found no candidate %q — the test-read path scan is broken", known)
 		}
@@ -44,38 +46,17 @@ func TestDockerfileCICopiesEveryTestReadFile(t *testing.T) {
 	t.Logf("test-read paths outside cmd/internal covered by Dockerfile.ci COPY: %d", len(candidates))
 }
 
-// dockerfileCISources returns the normalized source path of every COPY in
-// the CI dockerfile (flags dropped, the destination dropped, a trailing
-// "/*" or "/*.go" reduced to its directory).
+// Only the final stage's workspace is visible to tests. This recognizes
+// the project's single-line shell form, not arbitrary Dockerfile syntax.
 func dockerfileCISources(t *testing.T, path string) []string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	var sources []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 || fields[0] != "COPY" {
-			continue
-		}
-		args := fields[1:]
-		for len(args) > 0 && strings.HasPrefix(args[0], "--") {
-			args = args[1:]
-		}
-		if len(args) < 2 {
-			continue
-		}
-		for _, src := range args[:len(args)-1] {
-			src = strings.TrimSuffix(src, "/")
-			if i := strings.Index(src, "/*"); i >= 0 {
-				src = src[:i]
-			}
-			sources = append(sources, filepath.ToSlash(src))
-		}
-	}
+	sources := parseCICopies(filepath.Dir(path), string(raw))
 	if len(sources) == 0 {
-		t.Fatalf("no COPY sources parsed from %s — parser broken?", path)
+		t.Fatalf("no workspace COPY sources parsed from %s", path)
 	}
 	return sources
 }
