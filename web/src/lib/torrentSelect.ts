@@ -19,3 +19,18 @@ export function defaultSelectedFiles(files: StreamFile[]): Set<number> {
   }
   return sel
 }
+
+// Initial selection of the resolved files: the explicit pre-selection (e.g. the folder
+// coming from the player) takes priority, filtered against what actually resolved
+// (defensive: cache vs streamAdd); falls back to the heuristic when empty/absent.
+export function pickInitialSelection(files: StreamFile[], initial?: readonly number[]): Set<number> {
+  if (initial?.length) {
+    const requested = new Set(initial)
+    const preset = new Set<number>()
+    for (const file of files) {
+      if (requested.has(file.index)) preset.add(file.index)
+    }
+    if (preset.size > 0) return preset
+  }
+  return defaultSelectedFiles(files)
+}

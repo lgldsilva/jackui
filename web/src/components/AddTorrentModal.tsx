@@ -13,6 +13,7 @@ import { Sheet } from './Sheet'
 import { load, save, pushMRU } from '../lib/storage'
 import { uid } from '../lib/uid'
 import { errMessage } from '../lib/errMessage'
+import { LargeSubsetWarning } from './files/LargeSubsetWarning'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { defaultSelectedFiles } from '../lib/torrentSelect'
 import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
@@ -580,6 +581,9 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles }: Props
                         </div>
                       </div>
 
+                      {selectedClientId === INTERNAL_ID && !driveDest && item.files && (
+                        <LargeSubsetWarning selected={item.selectedFiles.size} total={item.files.length} />
+                      )}
                       {/* Expandable files checklist (only for internal downloads) */}
                       {item.expanded && (item.files?.length ?? 0) > 0 && selectedClientId === INTERNAL_ID && (
                         <div className="border-t border-default bg-surface-elevated/60 p-3">

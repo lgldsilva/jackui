@@ -63,6 +63,7 @@
     "skipToContent": "Skip to content"
   },
   "files": {
+    "large_subset": "A partial selection queues one entry per file. The queue shows only the latest {{limit}} entries for your account. Choose “{{all}}” to download the whole pack in one entry, including files hidden by the filter.",
     "to_download": "Files to download",
     "selected": "{{n}}/{{total}} selected",
     "all": "All",

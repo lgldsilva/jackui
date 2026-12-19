@@ -17,28 +17,18 @@ import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
 import type { DestinationRef } from '../lib/publication'
 import { driveProgressLabel, selectedTotals, type DriveProgress } from '../lib/driveDirect'
 import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLargeWarning'
+import { LargeSubsetWarning } from './files/LargeSubsetWarning'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { useTorrentFiles } from './files/useTorrentFiles'
 import DedupPrompt from './DedupPrompt'
 import { linkableItems, planAfterLink } from '../lib/dedup'
 import { errMessage } from '../lib/errMessage'
 import { canonicalInfoHash } from '../lib/magnet'
-import { defaultSelectedFiles } from '../lib/torrentSelect'
+import { pickInitialSelection } from '../lib/torrentSelect'
 
 // Sentinel client id for "download inside JackUI itself" (anacrolix → /data),
 // as opposed to handing the torrent to an external qBittorrent/Transmission.
 const INTERNAL_ID = '__internal__'
-
-// Initial selection of the resolved files: the explicit pre-selection (e.g. the folder
-// coming from the player) takes priority, filtered against what actually resolved
-// (defensive: cache vs streamAdd); falls back to the heuristic when empty/absent.
-function pickInitialSelection(files: StreamFile[], initial?: readonly number[]): Set<number> {
-  if (initial) {
-    const preset = new Set(files.filter(f => initial.includes(f.index)).map(f => f.index))
-    if (preset.size > 0) return preset
-  }
-  return defaultSelectedFiles(files)
-}
 
 type DownloadDest = { destBase: string; destSubdir: string }
 const EMPTY_DEST: DownloadDest = { destBase: '', destSubdir: '' }
@@ -440,6 +430,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
                   {filesError}
                 </p>
               )}
+              {!driveDest && files && <LargeSubsetWarning selected={selectedFiles.size} total={files.length} />}
               {(files?.length ?? 0) > 0 && (
                 <FileSelectionSection
                   files={files ?? []}
