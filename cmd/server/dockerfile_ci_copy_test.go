@@ -2,10 +2,8 @@ package main
 
 import (
 	"os"
-	dockerpath "path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -56,101 +54,11 @@ func dockerfileCISources(t *testing.T, path string) []string {
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	var sources []string
-	inWorkspace := false
-	for _, line := range strings.Split(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		switch strings.ToUpper(fields[0]) {
-		case "FROM":
-			sources = nil
-			inWorkspace = false
-		case "WORKDIR":
-			inWorkspace = dockerpath.Clean(fields[1]) == "/workspace"
-		case "COPY":
-			if inWorkspace {
-				sources = dropOverwrittenCopies(sources, fields[1:])
-				sources = append(sources, workspaceCopies(filepath.Dir(path), fields[1:])...)
-			}
-		}
-	}
+	sources := parseCICopies(filepath.Dir(path), string(raw))
 	if len(sources) == 0 {
 		t.Fatalf("no workspace COPY sources parsed from %s", path)
 	}
 	return sources
-}
-
-func workspaceTarget(dest string) string {
-	if dockerpath.IsAbs(dest) {
-		return dockerpath.Clean(dest)
-	}
-	return dockerpath.Join("/workspace", dest)
-}
-
-// A later COPY can replace an input even when its source (for example
-// another stage) cannot itself establish coverage. Invalidate explicit
-// destinations, including files under a previously copied directory.
-func dropOverwrittenCopies(sources, args []string) []string {
-	dest := args[len(args)-1]
-	target := workspaceTarget(dest)
-	return slices.DeleteFunc(sources, func(src string) bool {
-		prev := dockerpath.Join("/workspace", src)
-		if target == prev || strings.HasPrefix(target, prev+"/") {
-			return true
-		}
-		if strings.HasSuffix(dest, "/") {
-			for _, arg := range args[:len(args)-1] {
-				if !strings.HasPrefix(arg, "--") && dockerpath.Join(target, dockerpath.Base(arg)) == prev {
-					return true
-				}
-			}
-		}
-		return false
-	})
-}
-
-// Flags that change provenance (--from) or omit files (--exclude) cannot
-// establish that a checkout path was copied in full. Neither can a glob.
-func workspaceCopies(root string, args []string) []string {
-	for len(args) > 0 && strings.HasPrefix(args[0], "--") {
-		if !strings.HasPrefix(args[0], "--chown=") && !strings.HasPrefix(args[0], "--chmod=") {
-			return nil
-		}
-		args = args[1:]
-	}
-	if len(args) < 2 {
-		return nil
-	}
-	dest := args[len(args)-1]
-	if len(args) > 2 && !strings.HasSuffix(dest, "/") {
-		return nil
-	}
-	var copied []string
-	for _, src := range args[:len(args)-1] {
-		if copiesInPlace(root, src, dest) {
-			copied = append(copied, dockerpath.Clean(src))
-		}
-	}
-	return copied
-}
-
-func copiesInPlace(root, src, dest string) bool {
-	if !filepath.IsLocal(src) || strings.ContainsAny(src, "*?[") {
-		return false
-	}
-	info, err := os.Lstat(filepath.Join(root, src))
-	if err != nil || info.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	target := workspaceTarget(dest)
-	// COPY of a directory transfers its contents. Only a file copied
-	// to a trailing slash gets its basename appended.
-	if !info.IsDir() && strings.HasSuffix(dest, "/") {
-		target = dockerpath.Join(target, dockerpath.Base(src))
-	}
-	return target == dockerpath.Join("/workspace", src)
 }
 
 var (
