@@ -11,6 +11,8 @@ type resumableBytes struct {
 	data    []byte
 	pos     int64
 	retStep int64
+	retZero bool
+	retErr  error
 }
 
 func (r *resumableBytes) Read(p []byte) (int, error) {
@@ -23,6 +25,12 @@ func (r *resumableBytes) Read(p []byte) (int, error) {
 }
 
 func (r *resumableBytes) ResumeTo(offset int64) (int64, error) {
+	if r.retErr != nil {
+		return 0, r.retErr
+	}
+	if r.retZero {
+		return 0, nil
+	}
 	if r.retStep > 0 {
 		r.pos = r.retStep
 		return r.retStep, nil
@@ -115,5 +123,38 @@ func TestEncryptReaderResumeEdgeCases(t *testing.T) {
 	}
 	if n, err := e4.(interface{ ResumeTo(int64) (int64, error) }).ResumeTo(int64(headerSize) + blockSize + blockOverhead); n != 0 || err != nil {
 		t.Fatalf("started: got (%d, %v), want (0, nil)", n, err)
+	}
+
+	// Offset past header but before first full sealed block returns (0, nil).
+	e5 := c.EncryptReader(&resumableBytes{data: plain}, nonce, int64(len(plain)))
+	if n, err := e5.(interface{ ResumeTo(int64) (int64, error) }).ResumeTo(int64(headerSize) + 10); n != 0 || err != nil {
+		t.Fatalf("sub-block offset: got (%d, %v), want (0, nil)", n, err)
+	}
+
+	// File smaller than one block returns (0, nil).
+	small := make([]byte, 128)
+	e6 := c.EncryptReader(&resumableBytes{data: small}, nonce, int64(len(small)))
+	if n, err := e6.(interface{ ResumeTo(int64) (int64, error) }).ResumeTo(int64(headerSize) + blockSize + blockOverhead); n != 0 || err != nil {
+		t.Fatalf("small file: got (%d, %v), want (0, nil)", n, err)
+	}
+
+	// Offset beyond file size clamps to max full blocks.
+	e7 := c.EncryptReader(&resumableBytes{data: plain}, nonce, int64(len(plain)))
+	wantMax := int64(headerSize) + 2*(blockSize+blockOverhead)
+	if n, err := e7.(interface{ ResumeTo(int64) (int64, error) }).ResumeTo(wantMax * 4); n != wantMax || err != nil {
+		t.Fatalf("clamped: got (%d, %v), want (%d, nil)", n, err, wantMax)
+	}
+
+	// Underlying resumer returning (0, nil) leaves encrypter at byte 0.
+	e8 := c.EncryptReader(&resumableBytes{data: plain, retZero: true}, nonce, int64(len(plain)))
+	if n, err := e8.(interface{ ResumeTo(int64) (int64, error) }).ResumeTo(int64(headerSize) + blockSize + blockOverhead); n != 0 || err != nil {
+		t.Fatalf("zero skip: got (%d, %v), want (0, nil)", n, err)
+	}
+
+	// Underlying resumer error propagates and sticks.
+	boom := errors.New("boom")
+	e9 := c.EncryptReader(&resumableBytes{data: plain, retErr: boom}, nonce, int64(len(plain)))
+	if _, err := e9.(interface{ ResumeTo(int64) (int64, error) }).ResumeTo(int64(headerSize) + blockSize + blockOverhead); !errors.Is(err, boom) {
+		t.Fatalf("err propagate: got %v, want %v", err, boom)
 	}
 }
