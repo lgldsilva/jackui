@@ -482,12 +482,16 @@ func shutdownHTTP(ctx context.Context, srv *http.Server, hub *events.Hub, upload
 		slog.Info("waiting for in-flight local uploads before closing connections", "uploads", n, "drain", uploadDrain)
 		waitCtx, cancel := context.WithTimeout(context.Background(), uploadDrain)
 		drained := uploads.WaitIdle(waitCtx)
-		cancel()
 		if drained {
 			slog.Info("in-flight local uploads finished during shutdown")
+			// Upload handlers decrement before net/http finishes flushing the
+			// response buffer to the socket. Wait within the remaining upload
+			// drain budget for connections to go idle so clients do not see EOF.
+			_ = srv.Shutdown(waitCtx)
 		} else {
 			slog.Info("upload drain window elapsed; closing remaining connections", "uploads", uploads.ActiveCount())
 		}
+		cancel()
 	}
 	closeErr := srv.Close()
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
