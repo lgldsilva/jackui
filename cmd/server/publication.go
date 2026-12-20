@@ -171,7 +171,7 @@ func (s publicationStagers) close() {
 
 func newPublicationStagers(p config.PublicationConfig, st publicationStores, meta stagerMetainfo, cacheRoot string, peerPort int) (publicationStagers, error) {
 	base := publicationbridge.Config{NodeID: p.NodeID, Origins: st.intents, Metainfo: meta.dir, Checkpoints: st.checkpoints,
-		CacheRoot: cacheRoot, Capacity: p.CacheBytes(), StallTimeout: publicationStall,
+		CheckpointAlign: drivecrypt.BlockSize, CacheRoot: cacheRoot, Capacity: p.CacheBytes(), StallTimeout: publicationStall,
 		Memory: publicationpiecesstream.NewMemoryBudget(publicationMemory)}
 	local := base
 	local.Peers = []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(peerPort))}
