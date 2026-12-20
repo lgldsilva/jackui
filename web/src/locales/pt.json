@@ -63,6 +63,7 @@
     "skipToContent": "Pular para o conteúdo"
   },
   "files": {
+    "large_subset": "A seleção parcial cria uma entrada por arquivo. A fila mostra só as {{limit}} entradas mais recentes da sua conta. Para baixar o pacote inteiro em uma entrada, escolha “{{all}}”. Isso inclui os arquivos ocultos pelo filtro.",
     "to_download": "Arquivos pra baixar",
     "selected": "{{n}}/{{total}} selecionados",
     "all": "Todos",
