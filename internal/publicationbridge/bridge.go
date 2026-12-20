@@ -130,6 +130,11 @@ type Config struct {
 	// CheckpointEvery is the spacing of checkpoints; zero means
 	// DefaultCheckpointEvery.
 	CheckpointEvery int64
+	// CheckpointAlign, when > 0, aligns every saved checkpoint to a multiple of
+	// CheckpointAlign bytes (e.g. drivecrypt.BlockSize = 64 KiB so encrypted
+	// Drive uploads resume straight at a sealed block boundary, #405). Zero
+	// keeps the existing unaligned cadence.
+	CheckpointAlign int64
 	// IdleTTL, when positive, keeps a torrent's Source open across consecutive
 	// bodies from the same torrent so swarm peer discovery is paid once per
 	// torrent instead of once per file (#396). Opening a different torrent

@@ -34,6 +34,13 @@ func (s *Stager) checkpointEvery() int64 {
 	return DefaultCheckpointEvery
 }
 
+func (s *Stager) checkpointAlign() int64 {
+	if s.cfg.CheckpointAlign > 0 {
+		return s.cfg.CheckpointAlign
+	}
+	return 0
+}
+
 // stagedBody is the proven body plus its Source's lifetime: closing it
 // closes the pass first, then the Source, and frees the torrent's slot. With
 // a CheckpointStore it is also a publicationintent.ResumableBody: its pass
@@ -46,24 +53,44 @@ type stagedBody struct {
 	ctx       context.Context // the attempt's
 	ckpt      CheckpointStore
 	every     int64
+	align     int64 // when > 0, saved and resumed checkpoints must be multiples of align
 	lastSaved int64
 	delivered int64 // bytes this body counts as delivered (Read, or a resume)
 }
 
 func (b *stagedBody) Read(p []byte) (int, error) {
+	if b.ckpt != nil && b.align > 0 && len(p) > 0 {
+		if limit := b.checkpointCap(len(p)); limit < len(p) {
+			p = p[:limit]
+		}
+	}
 	n, err := b.Body.Read(p)
 	b.delivered += int64(n)
-	if n > 0 && b.ckpt != nil && b.delivered-b.lastSaved >= b.every {
+	if n > 0 && b.ckpt != nil && b.delivered-b.lastSaved >= b.every && (b.align == 0 || b.delivered%b.align == 0) {
 		b.maybeCheckpoint()
 	}
 	return n, err
+}
+
+// checkpointCap trims a Read buffer so delivered lands cleanly on the next
+// align-aligned checkpoint offset at or after lastSaved + every.
+func (b *stagedBody) checkpointCap(bufLen int) int {
+	minOff := b.lastSaved + b.every
+	target := ((minOff + b.align - 1) / b.align) * b.align
+	if b.delivered >= target {
+		target = ((b.delivered / b.align) + 1) * b.align
+	}
+	if rem := target - b.delivered; rem < int64(bufLen) {
+		return int(rem)
+	}
+	return bufLen
 }
 
 // maybeCheckpoint saves the pass's checkpoint once it is every bytes past
 // the last one saved (or resumed from).
 func (b *stagedBody) maybeCheckpoint() {
 	cp, ok := b.Checkpoint()
-	if !ok || cp.Offset-b.lastSaved < b.every {
+	if !ok || cp.Offset-b.lastSaved < b.every || (b.align > 0 && cp.Offset%b.align != 0) {
 		return
 	}
 	b.lastSaved = cp.Offset
@@ -89,6 +116,10 @@ func (b *stagedBody) ResumeTo(ctx context.Context, offset int64) (int64, error) 
 		return 0, nil
 	}
 	if !ok {
+		return 0, nil
+	}
+	if b.align > 0 && cp.Offset%b.align != 0 {
+		slog.Warn("publication: ignoring unaligned resume checkpoint; re-reading the prefix", "infohash", b.Origin().InfoHash, "offset", cp.Offset, "align", b.align)
 		return 0, nil
 	}
 	if err := b.ResumeAt(cp); err != nil {
