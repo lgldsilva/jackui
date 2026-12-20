@@ -18,20 +18,67 @@ import (
 // (otherwise two different messages share one secretbox key stream and the
 // resumed object mixes them).
 func (c *Cipher) EncryptReader(r io.Reader, nonce Nonce, size int64) io.Reader {
-	return &encrypter{c: c, src: r, nonce: nonce, left: size, buf: append([]byte(magic), nonce[:]...)}
+	return &encrypter{c: c, src: r, baseNonce: nonce, nonce: nonce, size: size, left: size, buf: append([]byte(magic), nonce[:]...)}
 }
 
 type encrypter struct {
-	c     *Cipher
-	src   io.Reader
-	nonce Nonce
-	left  int64  // plaintext bytes still to seal
-	buf   []byte // pending output
-	plain [blockSize]byte
-	err   error
+	c         *Cipher
+	src       io.Reader
+	baseNonce Nonce
+	nonce     Nonce
+	size      int64
+	left      int64  // plaintext bytes still to seal
+	buf       []byte // pending output
+	plain     [blockSize]byte
+	started   bool
+	err       error
+}
+
+// ResumeTo skips straight to a 64 KiB plaintext block boundary at or before
+// cipherOffset when the underlying reader supports ResumeTo(int64) (int64, error).
+// It returns the corresponding ciphertext offset (header + sealed blocks).
+func (e *encrypter) ResumeTo(cipherOffset int64) (int64, error) {
+	if e.started || e.err != nil || cipherOffset < int64(headerSize) {
+		return 0, nil
+	}
+	resumer, ok := e.src.(interface{ ResumeTo(int64) (int64, error) })
+	if !ok {
+		return 0, nil
+	}
+	targetBlocks := (cipherOffset - int64(headerSize)) / (blockSize + blockOverhead)
+	if targetBlocks <= 0 {
+		return 0, nil
+	}
+	plainTarget := targetBlocks * blockSize
+	maxBlocks := e.size / blockSize
+	if plainTarget > maxBlocks*blockSize {
+		plainTarget = maxBlocks * blockSize
+	}
+	if plainTarget <= 0 {
+		return 0, nil
+	}
+	plainSkipped, err := resumer.ResumeTo(plainTarget)
+	if err != nil {
+		e.err = err
+		return 0, err
+	}
+	if plainSkipped <= 0 {
+		return 0, nil
+	}
+	if plainSkipped > plainTarget || plainSkipped%blockSize != 0 {
+		e.err = ErrUnalignedResume
+		return 0, ErrUnalignedResume
+	}
+	blocks := plainSkipped / blockSize
+	e.nonce = e.baseNonce
+	e.nonce.add(uint64(blocks))
+	e.left = e.size - plainSkipped
+	e.buf = nil
+	return int64(headerSize) + blocks*(blockSize+blockOverhead), nil
 }
 
 func (e *encrypter) Read(p []byte) (int, error) {
+	e.started = true
 	for len(e.buf) == 0 {
 		if e.err != nil {
 			return 0, e.err
