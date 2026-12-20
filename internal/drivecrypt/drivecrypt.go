@@ -28,9 +28,14 @@ const (
 // defaultSalt is rclone's salt when password2 is not set.
 var defaultSalt = []byte{0xA8, 0x0D, 0xF4, 0x3A, 0x8F, 0xBD, 0x03, 0x08, 0xA7, 0xCA, 0xB8, 0x3E, 0x58, 0x1F, 0x86, 0xB1}
 
+// BlockSize is rclone crypt's plaintext block size (64 KiB). Resume
+// checkpoints aligned to BlockSize can skip straight to a block boundary.
+const BlockSize = blockSize
+
 var (
-	ErrNotEncrypted = errors.New("drivecrypt: not an rclone crypt file")
-	ErrCorrupt      = errors.New("drivecrypt: corrupt or wrong-key block")
+	ErrNotEncrypted    = errors.New("drivecrypt: not an rclone crypt file")
+	ErrCorrupt         = errors.New("drivecrypt: corrupt or wrong-key block")
+	ErrUnalignedResume = errors.New("drivecrypt: source resumed to an offset not aligned to a block boundary")
 )
 
 // Nonce is a file's initial secretbox nonce.
@@ -42,6 +47,19 @@ func (n *Nonce) increment() {
 		if n[i] != 0 {
 			return
 		}
+	}
+}
+
+// add advances n by delta blocks using the same little-endian carry as increment.
+func (n *Nonce) add(delta uint64) {
+	var carry uint64 = delta
+	for i := range n {
+		if carry == 0 {
+			return
+		}
+		sum := uint64(n[i]) + (carry & 0xff)
+		n[i] = byte(sum)
+		carry = (carry >> 8) + (sum >> 8)
 	}
 }
 
