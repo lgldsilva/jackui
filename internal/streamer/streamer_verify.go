@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -26,7 +27,7 @@ func (s *Streamer) acquireVerify(ctx context.Context, label string) bool {
 		return false
 	}
 	if label != "" {
-		log.Printf("streamer: piece-verify acquired (%s) limit=%d", label, s.verifyLim.Limit())
+		slog.Debug("streamer: piece-verify acquired", "label", label, "limit", s.verifyLim.Limit())
 	}
 	return true
 }
@@ -38,7 +39,7 @@ func (s *Streamer) releaseVerify(label string) {
 	}
 	s.verifyLim.Release()
 	if label != "" {
-		log.Printf("streamer: piece-verify released (%s)", label)
+		slog.Debug("streamer: piece-verify released", "label", label)
 	}
 }
 
@@ -73,9 +74,11 @@ func (s *Streamer) VerifyFile(ctx context.Context, hash metainfo.Hash, fileIdx i
 }
 
 // VerifyTorrent reconciles on-disk pieces for EVERY file of a torrent — the
-// whole-torrent download path. Same rationale and per-(hash,file) dedupe as
-// VerifyFile, applied file by file (sequential: cost proportional to what's on
-// disk; missing pieces fail the hash quickly via sparse reads).
+// whole-torrent download path (#394 item 2). Batches the pass into a single
+// verifyLim acquisition and a single pass over the torrent's pieces instead of
+// per-file loops (which acquired the limiter and hashed shared pieces once per
+// file on 190k-file packs). Claims every unverified file's key in verifiedFiles
+// and rolls back only its own claims if interrupted.
 func (s *Streamer) VerifyTorrent(ctx context.Context, hash metainfo.Hash) error {
 	s.mu.Lock()
 	e, ok := s.active[hash]
@@ -83,12 +86,52 @@ func (s *Streamer) VerifyTorrent(ctx context.Context, hash metainfo.Hash) error 
 	if !ok {
 		return ErrTorrentNotActive
 	}
-	for i, f := range e.t.Files() {
+	files := e.t.Files()
+	hexHash := hash.HexString()
+	claimed := make([]string, 0, len(files))
+	s.verifiedMu.Lock()
+	if s.verifiedFiles == nil {
+		s.verifiedFiles = make(map[string]bool)
+	}
+	for i := range files {
+		key := fmt.Sprintf("%s-%d", hexHash, i)
+		if !s.verifiedFiles[key] {
+			s.verifiedFiles[key] = true
+			claimed = append(claimed, key)
+		}
+	}
+	s.verifiedMu.Unlock()
+	if len(claimed) == 0 {
+		return ctx.Err()
+	}
+	completed := false
+	defer func() {
+		if !completed {
+			s.verifiedMu.Lock()
+			for _, key := range claimed {
+				delete(s.verifiedFiles, key)
+			}
+			s.verifiedMu.Unlock()
+		}
+	}()
+	if !s.acquireVerify(ctx, hexHash) {
+		return ctx.Err()
+	}
+	defer s.releaseVerify(hexHash)
+	numPieces := e.t.NumPieces()
+	for i := 0; i < numPieces; i++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		s.verifyFilePieces(ctx, hash, i, f)
+		p := e.t.Piece(i)
+		if p.State().Complete {
+			continue
+		}
+		if err := p.VerifyData(); err != nil {
+			slog.Debug("streamer: piece verify I/O error", "hash", hexHash, "piece", i, "err", err)
+		}
 	}
+	completed = true
 	return ctx.Err()
 }
 
