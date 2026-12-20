@@ -1,8 +1,11 @@
 package streamer
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,5 +90,68 @@ func TestRecheckAllFiles_RehashesEveryFile(t *testing.T) {
 		if !s.verifiedFiles[key] {
 			t.Errorf("file %d was not rechecked (key %q missing)", i, key)
 		}
+	}
+}
+
+// VerifyTorrent and VerifyFile must not spam standard log (INFO) with per-file
+// piece-verify acquired/released lines (#394 item 2), and a cancelled pass
+// must roll back only its own claims.
+func TestVerifyTorrent_SilentInfoLogsAndCancelRollback(t *testing.T) {
+	dir := t.TempDir()
+	s, err := newTestStreamer(t, Config{DataDir: dir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+
+	spec := str3TorrentSpec(t)
+	tor, _, err := s.client.AddTorrentSpec(spec)
+	if err != nil {
+		t.Fatalf("AddTorrentSpec: %v", err)
+	}
+	hash := tor.InfoHash()
+	s.mu.Lock()
+	s.active[hash] = &entry{t: tor, lastAccess: time.Now()}
+	s.mu.Unlock()
+
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(origOut)
+
+	// Pre-claim file 0, cancel context, verify file 0 stays claimed while others roll back.
+	key0 := fmt.Sprintf("%s-0", hash.HexString())
+	s.verifiedMu.Lock()
+	s.verifiedFiles = map[string]bool{key0: true}
+	s.verifiedMu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.VerifyTorrent(ctx, hash); err == nil {
+		t.Fatal("expected context cancellation error")
+	}
+	s.verifiedMu.Lock()
+	if !s.verifiedFiles[key0] {
+		s.verifiedMu.Unlock()
+		t.Fatal("pre-existing claim for file 0 was dropped on cancel")
+	}
+	for i := 1; i < len(tor.Files()); i++ {
+		if s.verifiedFiles[fmt.Sprintf("%s-%d", hash.HexString(), i)] {
+			s.verifiedMu.Unlock()
+			t.Fatalf("cancelled pass left file %d claimed", i)
+		}
+	}
+	s.verifiedMu.Unlock()
+
+	// Full pass succeeds and writes no piece-verify acquired/released INFO lines.
+	if err := s.VerifyTorrent(context.Background(), hash); err != nil {
+		t.Fatalf("VerifyTorrent: %v", err)
+	}
+	// Second pass is an instant no-op (already claimed).
+	if err := s.VerifyTorrent(context.Background(), hash); err != nil {
+		t.Fatalf("second VerifyTorrent: %v", err)
+	}
+	if strings.Contains(buf.String(), "piece-verify acquired") || strings.Contains(buf.String(), "piece-verify released") {
+		t.Fatalf("unexpected INFO piece-verify logs: %s", buf.String())
 	}
 }
