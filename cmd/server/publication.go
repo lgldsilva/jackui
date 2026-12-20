@@ -192,6 +192,7 @@ func newPublicationStagers(p config.PublicationConfig, st publicationStores, met
 	swarm := base
 	swarm.CacheRoot, swarm.Swarm = swarmRoot, &sc
 	swarm.Metainfo = meta.swarm()
+	swarm.IdleTTL = 2 * time.Minute
 	ss, err := publicationbridge.New(swarm)
 	if err != nil {
 		_ = ls.Close()
