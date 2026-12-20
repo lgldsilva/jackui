@@ -1,12 +1,17 @@
 package publicationbridge
 
 import (
+	"context"
 	"errors"
 	"io"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/metainfo"
+
+	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/publicationpiecesstream"
 	"github.com/lgldsilva/jackui/internal/publicationsource"
 )
 
@@ -129,4 +134,117 @@ func TestZeroIdleTTLClosesImmediately(t *testing.T) {
 	if got := opens.Load(); got != 2 {
 		t.Fatalf("beforeOpen called %d times, want 2 with zero IdleTTL", got)
 	}
+}
+
+func TestOpeningAnotherTorrentEvictsIdleSource(t *testing.T) {
+	fx1 := buildFixture(t, 25)
+	fx2 := buildFixture(t, 26)
+	ref2 := publicationintent.SourceRef{NodeID: node, Path: "/staging/other.bin", AssetID: "a2", AssetVersion: "v2"}
+
+	origins := &mapOrigins{table: map[publicationintent.SourceRef]publicationintent.OriginIdentity{
+		ref:  fx1.origin(1),
+		ref2: fx2.origin(1),
+	}}
+	meta1 := DirMetainfo{Dir: fx1.metaDir}
+	meta2 := DirMetainfo{Dir: fx2.metaDir}
+	s, err := New(Config{
+		NodeID:       node,
+		Origins:      origins,
+		Metainfo:     multiMetainfo{stores: []MetainfoStore{meta1, meta2}},
+		Peers:        []string{fx1.seedAddr, fx2.seedAddr},
+		CacheRoot:    fx1.cacheRoot,
+		Capacity:     cacheCap,
+		StallTimeout: stallIn,
+		Memory:       publicationpiecesstream.NewMemoryBudget(16 << 20),
+		IdleTTL:      30 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Open & close torrent 1 -> parked idle.
+	b1, err := open(withTimeout(t), s, ref)
+	if err != nil {
+		t.Fatalf("open 1: %v", err)
+	}
+	if err := b1.Close(); err != nil {
+		t.Fatalf("close 1: %v", err)
+	}
+	if s.slots() != 1 {
+		t.Fatalf("slots=%d, want 1 idle", s.slots())
+	}
+
+	// Open torrent 2 -> evicts idle torrent 1 immediately.
+	b2, err := open(withTimeout(t), s, ref2)
+	if err != nil {
+		t.Fatalf("open 2: %v", err)
+	}
+	if s.slots() != 1 {
+		_ = b2.Close()
+		t.Fatalf("slots=%d, want 1 (torrent 1 should have been evicted)", s.slots())
+	}
+	if err := b2.Close(); err != nil {
+		t.Fatalf("close 2: %v", err)
+	}
+}
+
+func TestStaleIdleEvictAndCloseWhileInUse(t *testing.T) {
+	fx := buildFixture(t, 27)
+	s := fx.stager(t, func(c *Config) { c.IdleTTL = 30 * time.Second })
+
+	b1, err := open(withTimeout(t), s, ref)
+	if err != nil {
+		t.Fatalf("open 1: %v", err)
+	}
+	if err := b1.Close(); err != nil {
+		t.Fatalf("close 1: %v", err)
+	}
+
+	// Capture idle entry & stale generation, re-acquire, then invoke stale evictIdle.
+	s.mu.Lock()
+	var idleEntry *entry
+	var staleGen uint64
+	for _, e := range s.open {
+		idleEntry = e
+		staleGen = e.gen
+	}
+	s.mu.Unlock()
+
+	b2, err := open(withTimeout(t), s, ref)
+	if err != nil {
+		t.Fatalf("open 2: %v", err)
+	}
+	// Stale timer firing for old gen must be a no-op.
+	s.evictIdle(idleEntry, staleGen)
+	if s.slots() != 1 {
+		t.Fatalf("stale evict dropped active slot")
+	}
+
+	// Closing stager while b2 is in-use, then closing b2 destroys via releaseEntry.
+	if err := s.Close(); err != nil {
+		t.Fatalf("stager close: %v", err)
+	}
+	if err := b2.Close(); err != nil {
+		t.Fatalf("close 2: %v", err)
+	}
+	if s.slots() != 0 || len(entries(t, fx.cacheRoot)) != 0 {
+		t.Fatalf("closed stager body leaked slot/cache")
+	}
+}
+
+type multiMetainfo struct {
+	stores []MetainfoStore
+}
+
+func (m multiMetainfo) Metainfo(ctx context.Context, h metainfo.Hash) ([]byte, error) {
+	var lastErr error
+	for _, st := range m.stores {
+		b, err := st.Metainfo(ctx, h)
+		if err == nil {
+			return b, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
