@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
 const btihMagnetPrefix = "magnet:?xt=urn:btih:"
@@ -34,12 +35,17 @@ func streamAddFallbackMagnet(src, infoHash string) (string, bool) {
 	return btihMagnetPrefix + h, true
 }
 
+type streamSourceAdder interface {
+	Add(context.Context, string) (*streamer.TorrentInfo, error)
+	AddFromCache(context.Context, string) (*streamer.TorrentInfo, error)
+}
+
 // addWithHashFallback is Streamer.Add plus one retry by info_hash when the
 // .torrent fetch failed. It returns the source that worked (the bare magnet
 // after a fallback, so the library keeps a portable source instead of the
 // dead link). If the retry fails too, the ORIGINAL fetch error is returned so
-// the response stays the generic "failed to fetch .torrent".
-func addWithHashFallback(ctx context.Context, s *streamer.Streamer, req streamAddReq) (*streamer.TorrentInfo, string, error) {
+// the handler can still return the original HTTP status and safe message.
+func addWithHashFallback(ctx context.Context, s streamSourceAdder, req streamAddReq) (*streamer.TorrentInfo, string, error) {
 	info, err := s.Add(ctx, req.Magnet)
 	if err == nil || !errors.Is(err, streamer.ErrTorrentFetch) {
 		return info, req.Magnet, err
@@ -47,6 +53,15 @@ func addWithHashFallback(ctx context.Context, s *streamer.Streamer, req streamAd
 	magnet, ok := streamAddFallbackMagnet(req.Magnet, req.InfoHash)
 	if !ok {
 		return nil, "", err
+	}
+	// A saturated parse gate is local backpressure, not a dead indexer
+	// link. Reuse known metadata, but never wait for the swarm on a miss.
+	if errors.Is(err, torrentcap.ErrBusy) {
+		cached, cacheErr := s.AddFromCache(ctx, req.InfoHash)
+		if cacheErr != nil {
+			return nil, "", err
+		}
+		return cached, magnet, nil
 	}
 	// Logs carry no request-derived text: on failure the caller logs the
 	// original error (host only); on success the hash comes from the torrent.
