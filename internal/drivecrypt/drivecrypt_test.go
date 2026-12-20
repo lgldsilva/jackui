@@ -17,9 +17,41 @@ func mustNew(t *testing.T) *Cipher {
 	return c
 }
 
+var errOutputLimit = errors.New("drivecrypt test: reader exceeded expected byte limit")
+
+// readBounded reads up to maxBytes from r, failing fast if a buggy or mutated
+// reader emits unbounded output or loops returning (0, nil) without progress.
+func readBounded(r io.Reader, maxBytes int64) ([]byte, error) {
+	const maxZeroReads = 16
+	out := make([]byte, 0)
+	buf := make([]byte, 32*1024)
+	zeroReads := 0
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			zeroReads = 0
+			if int64(len(out))+int64(n) > maxBytes {
+				return out, errOutputLimit
+			}
+			out = append(out, buf[:n]...)
+		} else if err == nil {
+			zeroReads++
+			if zeroReads >= maxZeroReads {
+				return out, io.ErrNoProgress
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return out, nil
+			}
+			return out, err
+		}
+	}
+}
+
 func encrypt(t *testing.T, c *Cipher, plain []byte, nonce Nonce) []byte {
 	t.Helper()
-	out, err := io.ReadAll(c.EncryptReader(bytes.NewReader(plain), nonce, int64(len(plain))))
+	out, err := readBounded(c.EncryptReader(bytes.NewReader(plain), nonce, int64(len(plain))), EncryptedSize(int64(len(plain))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +67,7 @@ func TestRoundTripAndSizes(t *testing.T) {
 		if got := DecryptedSize(int64(len(enc))); got != int64(n) {
 			t.Fatalf("DecryptedSize(EncryptedSize(%d)) = %d", n, got)
 		}
-		dec, err := io.ReadAll(c.DecryptReader(bytes.NewReader(enc)))
+		dec, err := readBounded(c.DecryptReader(bytes.NewReader(enc)), int64(n))
 		if err != nil || !bytes.Equal(dec, plain) {
 			t.Fatalf("size %d: round trip failed: %v", n, err)
 		}
@@ -70,18 +102,18 @@ func TestTamperAndWrongKeyFail(t *testing.T) {
 	plain := make([]byte, blockSize+10)
 	enc := encrypt(t, c, plain, DeriveNonce(c, "k"))
 	enc[headerSize+100] ^= 1
-	if _, err := io.ReadAll(c.DecryptReader(bytes.NewReader(enc))); !errors.Is(err, ErrCorrupt) {
+	if _, err := readBounded(c.DecryptReader(bytes.NewReader(enc)), int64(len(plain))); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("tampered block: err = %v, want ErrCorrupt", err)
 	}
 	enc = encrypt(t, c, plain, DeriveNonce(c, "k"))
 	other, _ := New("wrong", testSalt)
-	if _, err := io.ReadAll(other.DecryptReader(bytes.NewReader(enc))); !errors.Is(err, ErrCorrupt) {
+	if _, err := readBounded(other.DecryptReader(bytes.NewReader(enc)), int64(len(plain))); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("wrong key: err = %v, want ErrCorrupt", err)
 	}
-	if _, err := io.ReadAll(c.DecryptReader(bytes.NewReader([]byte("not an rclone file at all, long enough")))); !errors.Is(err, ErrNotEncrypted) {
+	if _, err := readBounded(c.DecryptReader(bytes.NewReader([]byte("not an rclone file at all, long enough"))), 64); !errors.Is(err, ErrNotEncrypted) {
 		t.Fatalf("plain file: err = %v, want ErrNotEncrypted", err)
 	}
-	if _, err := io.ReadAll(c.DecryptReader(bytes.NewReader(enc[:headerSize+5]))); !errors.Is(err, ErrCorrupt) {
+	if _, err := readBounded(c.DecryptReader(bytes.NewReader(enc[:headerSize+5])), int64(len(plain))); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("truncated block: err = %v, want ErrCorrupt", err)
 	}
 }
@@ -141,7 +173,7 @@ func TestEncryptNeverSealsAPartialBlock(t *testing.T) {
 		"early end":              {&failAfter{n: blockSize + 100, err: io.EOF}, io.ErrUnexpectedEOF},
 	} {
 		t.Run(name, func(t *testing.T) {
-			out, err := io.ReadAll(c.EncryptReader(tc.src, Nonce{}, 3*blockSize))
+			out, err := readBounded(c.EncryptReader(tc.src, Nonce{}, 3*blockSize), EncryptedSize(3*blockSize))
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err=%v, want %v", err, tc.wantErr)
 			}
@@ -157,7 +189,7 @@ func TestEncryptStopsAtSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := io.ReadAll(c.EncryptReader(&failAfter{n: 1 << 20, err: io.EOF}, Nonce{}, 10))
+	out, err := readBounded(c.EncryptReader(&failAfter{n: 1 << 20, err: io.EOF}, Nonce{}, 10), EncryptedSize(10))
 	if err != nil || int64(len(out)) != EncryptedSize(10) {
 		t.Fatalf("len=%d err=%v, want %d", len(out), err, EncryptedSize(10))
 	}
@@ -171,13 +203,35 @@ func TestDecryptCutTransferIsNotCorrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := io.ReadAll(c.EncryptReader(bytes.NewReader(make([]byte, 3*blockSize)), Nonce{}, 3*blockSize))
+	enc, err := readBounded(c.EncryptReader(bytes.NewReader(make([]byte, 3*blockSize)), Nonce{}, 3*blockSize), EncryptedSize(3*blockSize))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cut := io.MultiReader(bytes.NewReader(enc[:headerSize+blockSize+blockOverhead+500]), &failAfter{err: io.ErrUnexpectedEOF})
-	_, err = io.ReadAll(c.DecryptReader(cut))
+	_, err = readBounded(c.DecryptReader(cut), 3*blockSize)
 	if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrCorrupt) {
 		t.Fatalf("err=%v, want the transport's io.ErrUnexpectedEOF", err)
+	}
+}
+
+type repeatByteReader byte
+
+func (r repeatByteReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(r)
+	}
+	return len(p), nil
+}
+
+type zeroProgressReader struct{}
+
+func (zeroProgressReader) Read([]byte) (int, error) { return 0, nil }
+
+func TestReadBoundedFailsFast(t *testing.T) {
+	if _, err := readBounded(repeatByteReader('a'), 1024); !errors.Is(err, errOutputLimit) {
+		t.Fatalf("infinite output: err=%v, want errOutputLimit", err)
+	}
+	if _, err := readBounded(zeroProgressReader{}, 1024); !errors.Is(err, io.ErrNoProgress) {
+		t.Fatalf("zero progress: err=%v, want io.ErrNoProgress", err)
 	}
 }

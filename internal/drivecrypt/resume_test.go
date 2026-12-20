@@ -61,7 +61,7 @@ func TestEncryptReaderResumeMatchesFullEncryption(t *testing.T) {
 		plain[i] = byte(i*31 + 7)
 	}
 	nonce := DeriveNonce(c, "acc\x00dest\x00key")
-	full, err := io.ReadAll(c.EncryptReader(bytes.NewReader(plain), nonce, int64(len(plain))))
+	full, err := readBounded(c.EncryptReader(bytes.NewReader(plain), nonce, int64(len(plain))), EncryptedSize(int64(len(plain))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestEncryptReaderResumeMatchesFullEncryption(t *testing.T) {
 		if skipped != wantSkipped {
 			t.Fatalf("blocks=%d skipped=%d, want %d", blocks, skipped, wantSkipped)
 		}
-		rest, err := io.ReadAll(enc)
+		rest, err := readBounded(enc, int64(len(full))-skipped)
 		if err != nil {
 			t.Fatalf("blocks=%d ReadAll: %v", blocks, err)
 		}

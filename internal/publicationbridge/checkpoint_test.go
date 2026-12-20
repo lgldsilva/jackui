@@ -85,7 +85,37 @@ func (p *ackProvider) Lookup(context.Context, string, string) (publicationverify
 func (p *ackProvider) OpenVersion(context.Context, string, string, string) (io.ReadCloser, error) {
 	return nil, publicationverify.ErrIdentityMismatch
 }
-func (p *ackProvider) Upload(_ context.Context, account, _, _ string, _ int64, body io.Reader) (publicationintent.RemoteObject, error) {
+var errBridgeOutputLimit = errors.New("publicationbridge test: reader exceeded expected byte limit")
+
+func readBoundedTest(r io.Reader, maxBytes int64) ([]byte, error) {
+	const maxZeroReads = 16
+	out := make([]byte, 0)
+	buf := make([]byte, 32*1024)
+	zeroReads := 0
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			zeroReads = 0
+			if int64(len(out))+int64(n) > maxBytes {
+				return out, errBridgeOutputLimit
+			}
+			out = append(out, buf[:n]...)
+		} else if err == nil {
+			zeroReads++
+			if zeroReads >= maxZeroReads {
+				return out, io.ErrNoProgress
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return out, nil
+			}
+			return out, err
+		}
+	}
+}
+
+func (p *ackProvider) Upload(_ context.Context, account, _, _ string, size int64, body io.Reader) (publicationintent.RemoteObject, error) {
 	jumped, err := body.(publicationintent.ResumableReader).ResumeTo(p.ack)
 	if err != nil {
 		return publicationintent.RemoteObject{}, err
@@ -95,7 +125,7 @@ func (p *ackProvider) Upload(_ context.Context, account, _, _ string, _ int64, b
 	if err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
-	rest, err := io.ReadAll(body)
+	rest, err := readBoundedTest(body, size-p.ack)
 	if err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
@@ -215,7 +245,7 @@ func (p *encryptedAckProvider) Upload(_ context.Context, account, _, _ string, s
 	if err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
-	rest, err := io.ReadAll(enc)
+	rest, err := readBoundedTest(enc, drivecrypt.EncryptedSize(size)-p.cipherAck)
 	if err != nil {
 		return publicationintent.RemoteObject{}, err
 	}
@@ -254,7 +284,7 @@ func TestStagedBodyCheckpointAlignSavesAlignedAndResumesEncrypted(t *testing.T) 
 		t.Fatalf("drivecrypt.New: %v", err)
 	}
 	nonce := drivecrypt.DeriveNonce(cipher, "acc\x00dest\x00key")
-	fullCipher, err := io.ReadAll(cipher.EncryptReader(bytes.NewReader(fx.files[1]), nonce, int64(len(fx.files[1]))))
+	fullCipher, err := readBoundedTest(cipher.EncryptReader(bytes.NewReader(fx.files[1]), nonce, int64(len(fx.files[1]))), drivecrypt.EncryptedSize(int64(len(fx.files[1]))))
 	if err != nil {
 		t.Fatalf("encrypt fixture: %v", err)
 	}
@@ -276,7 +306,7 @@ func TestStagedBodyCheckpointAlignSavesAlignedAndResumesEncrypted(t *testing.T) 
 	if provider.read != int64(len(fullCipher))-wantCipherJump {
 		t.Fatalf("read=%d, want %d", provider.read, int64(len(fullCipher))-wantCipherJump)
 	}
-	decrypted, err := io.ReadAll(cipher.DecryptReader(bytes.NewReader(provider.stored)))
+	decrypted, err := readBoundedTest(cipher.DecryptReader(bytes.NewReader(provider.stored)), int64(len(fx.files[1])))
 	if err != nil {
 		t.Fatalf("DecryptReader: %v", err)
 	}
