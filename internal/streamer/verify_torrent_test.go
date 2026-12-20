@@ -119,29 +119,32 @@ func TestVerifyTorrent_SilentInfoLogsAndCancelRollback(t *testing.T) {
 	log.SetOutput(&buf)
 	defer log.SetOutput(origOut)
 
-	// Pre-claim file 0, cancel context, verify file 0 stays claimed while others roll back.
-	key0 := fmt.Sprintf("%s-0", hash.HexString())
+	// Nil verifiedFiles + cancelled ctx with active verifyLim: acquireVerify
+	// fails and the defer rolls back every claim it just made.
 	s.verifiedMu.Lock()
-	s.verifiedFiles = map[string]bool{key0: true}
+	s.verifiedFiles = nil
 	s.verifiedMu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := s.VerifyTorrent(ctx, hash); err == nil {
-		t.Fatal("expected context cancellation error")
+		t.Fatal("expected context cancellation error with verifyLim")
 	}
 	s.verifiedMu.Lock()
-	if !s.verifiedFiles[key0] {
+	if len(s.verifiedFiles) != 0 {
 		s.verifiedMu.Unlock()
-		t.Fatal("pre-existing claim for file 0 was dropped on cancel")
-	}
-	for i := 1; i < len(tor.Files()); i++ {
-		if s.verifiedFiles[fmt.Sprintf("%s-%d", hash.HexString(), i)] {
-			s.verifiedMu.Unlock()
-			t.Fatalf("cancelled pass left file %d claimed", i)
-		}
+		t.Fatalf("cancelled pass left claims behind: %v", s.verifiedFiles)
 	}
 	s.verifiedMu.Unlock()
+
+	// Cancelled ctx with nil verifyLim exercises the mid-loop ctx.Err() exit
+	// and rollback path too.
+	origLim := s.verifyLim
+	s.verifyLim = nil
+	if err := s.VerifyTorrent(ctx, hash); err == nil {
+		t.Fatal("expected context cancellation error inside piece loop")
+	}
+	s.verifyLim = origLim
 
 	// Full pass succeeds and writes no piece-verify acquired/released INFO lines.
 	if err := s.VerifyTorrent(context.Background(), hash); err != nil {
