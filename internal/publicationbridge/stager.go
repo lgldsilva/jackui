@@ -42,10 +42,10 @@ func (s *Stager) OpenProvenBody(ctx context.Context, nodeID, sourcePath, assetID
 	}
 	body, err := adm.OpenBody(ctx, e.src, s.cfg.Memory)
 	if err != nil {
-		e.release()
+		e.destroy()
 		return nil, err
 	}
-	return &stagedBody{Body: body, release: e.release, ctx: ctx, ckpt: s.cfg.Checkpoints, every: s.checkpointEvery()}, nil
+	return &stagedBody{Body: body, release: func() { s.releaseEntry(e) }, ctx: ctx, ckpt: s.cfg.Checkpoints, every: s.checkpointEvery()}, nil
 }
 
 // admit resolves ref to its journaled origin and admits the node's cached

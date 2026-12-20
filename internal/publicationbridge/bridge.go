@@ -130,6 +130,12 @@ type Config struct {
 	// CheckpointEvery is the spacing of checkpoints; zero means
 	// DefaultCheckpointEvery.
 	CheckpointEvery int64
+	// IdleTTL, when positive, keeps a torrent's Source open across consecutive
+	// bodies from the same torrent so swarm peer discovery is paid once per
+	// torrent instead of once per file (#396). Opening a different torrent
+	// evicts any other idle Source so cache usage stays bounded by Capacity.
+	// Zero closes each Source immediately when its body closes.
+	IdleTTL time.Duration
 }
 
 // Stager is a publicationintent.ProvenStager. Safe for concurrent use.
@@ -202,17 +208,31 @@ func (s *Stager) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	// An entry still opening is left to acquire: s.cancel ends its open,
-	// and acquire releases it on seeing the stager closed.
-	entries := make([]*entry, 0, len(s.open))
+	// and acquire destroys it on seeing the stager closed. Idle entries have
+	// no body left to release them, so Close destroys them directly.
+	var closeOnly, destroyAll []*entry
 	for _, e := range s.open {
-		if e.src != nil {
-			entries = append(entries, e)
+		if e.idleTimer != nil {
+			e.idleTimer.Stop()
+			e.idleTimer = nil
+		}
+		if e.src == nil {
+			continue
+		}
+		if e.inUse {
+			closeOnly = append(closeOnly, e)
+		} else {
+			e.inUse = true
+			destroyAll = append(destroyAll, e)
 		}
 	}
 	s.mu.Unlock()
 	s.cancel()
-	for _, e := range entries {
+	for _, e := range closeOnly {
 		e.close()
+	}
+	for _, e := range destroyAll {
+		e.destroy()
 	}
 	return nil
 }
