@@ -80,14 +80,14 @@ func TestRcloneReadsWhatWeWrite(t *testing.T) {
 			if err := os.MkdirAll(encDir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			var buf bytes.Buffer
-			if _, err := buf.ReadFrom(c.EncryptReader(bytes.NewReader(plain), DeriveNonce(c, name), int64(len(plain)))); err != nil {
+			encBytes, err := readBounded(c.EncryptReader(bytes.NewReader(plain), DeriveNonce(c, name), int64(len(plain))), EncryptedSize(int64(n)))
+			if err != nil {
 				t.Fatal(err)
 			}
-			if int64(buf.Len()) != EncryptedSize(int64(n)) {
-				t.Fatalf("size %d: wrote %d bytes, EncryptedSize says %d", n, buf.Len(), EncryptedSize(int64(n)))
+			if int64(len(encBytes)) != EncryptedSize(int64(n)) {
+				t.Fatalf("size %d: wrote %d bytes, EncryptedSize says %d", n, len(encBytes), EncryptedSize(int64(n)))
 			}
-			if err := os.WriteFile(filepath.Join(encDir, c.EncryptName(name)), buf.Bytes(), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(encDir, c.EncryptName(name)), encBytes, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -130,8 +130,8 @@ func TestWeReadWhatRcloneWrites(t *testing.T) {
 	if DecryptedSize(int64(len(raw))) != int64(len(plain)) {
 		t.Fatalf("DecryptedSize(%d) = %d, want %d", len(raw), DecryptedSize(int64(len(raw))), len(plain))
 	}
-	var got bytes.Buffer
-	if _, err := got.ReadFrom(c.DecryptReader(bytes.NewReader(raw))); err != nil || !bytes.Equal(got.Bytes(), plain) {
-		t.Fatalf("decrypting rclone's file: err %v, equal %v", err, bytes.Equal(got.Bytes(), plain))
+	got, err := readBounded(c.DecryptReader(bytes.NewReader(raw)), int64(len(plain)))
+	if err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("decrypting rclone's file: err %v, equal %v", err, bytes.Equal(got, plain))
 	}
 }
