@@ -52,7 +52,7 @@ func (n *Nonce) increment() {
 
 // add advances n by delta blocks using the same little-endian carry as increment.
 func (n *Nonce) add(delta uint64) {
-	var carry uint64 = delta
+	carry := delta
 	for i := range n {
 		if carry == 0 {
 			return
