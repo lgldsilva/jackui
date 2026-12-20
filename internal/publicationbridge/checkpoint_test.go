@@ -85,6 +85,7 @@ func (p *ackProvider) Lookup(context.Context, string, string) (publicationverify
 func (p *ackProvider) OpenVersion(context.Context, string, string, string) (io.ReadCloser, error) {
 	return nil, publicationverify.ErrIdentityMismatch
 }
+
 var errBridgeOutputLimit = errors.New("publicationbridge test: reader exceeded expected byte limit")
 
 func readBoundedTest(r io.Reader, maxBytes int64) ([]byte, error) {
