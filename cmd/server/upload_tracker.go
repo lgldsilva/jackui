@@ -75,7 +75,10 @@ func (t *uploadTracker) WaitIdle(ctx context.Context) bool {
 func trackUploads(t *uploadTracker) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		t.inc()
-		defer t.dec()
+		defer func() {
+			c.Writer.Flush()
+			t.dec()
+		}()
 		c.Next()
 	}
 }
