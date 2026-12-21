@@ -30,14 +30,14 @@ Screenshots will be added here as the UI evolves.
 
 JackUI requires PostgreSQL and a configured search backend such as Jackett.
 
-1. Create a local directory and copy the example configuration:
+1. From a checkout of this repository, create the data directories and copy the example configuration.
 
 ```bash
 mkdir -p data/{config,streams,postgres,downloads,library}
 cp config.yaml.example data/config/config.yaml
 ```
 
-2. Create `compose.yaml`:
+2. Create `compose.yaml` in the same directory. Replace both occurrences of `change-me` with the same URL-safe database password. Set a unique admin password, a random JWT secret of at least 32 characters, and your Jackett API key.
 
 ```yaml
 services:
@@ -68,6 +68,7 @@ services:
       - "51469:51469/udp"
     environment:
       JACKUI_DATABASE_URL: postgres://jackui:change-me@postgres:5432/jackui?sslmode=disable
+      TZ: America/Sao_Paulo
       JACKUI_STREAM_DIR: /data/streams
       JACKUI_DOWNLOAD_DIR: /data/downloads
       JACKUI_SHARED_DIR: /data/library
@@ -98,12 +99,12 @@ For a release-specific, reproducible image, replace `latest` with a tag such as 
 
 ### Development
 
-Requirements: Go 1.27+, Node.js 20.19+, PostgreSQL, and ffmpeg.
+Use Go 1.27.5 or later, Node.js 24, PostgreSQL and ffmpeg. Create a local database and export `JACKUI_DATABASE_URL` with its PostgreSQL connection string. The Go binary embeds the web build, so build the frontend before starting the server.
 
 ```bash
 git clone https://github.com/lgldsilva/jackui.git
 cd jackui
-npm ci
+npm --prefix web ci
 npm run build:frontend
 
 make dev-backend
@@ -113,7 +114,7 @@ make dev-frontend
 
 Open <http://localhost:5173>. The Vite server proxies API traffic to the Go server on port `8989`.
 
-Use `make test` for the Go suite. Frontend tests and Electron tests are available through `npm run test` in `web/` and `npm run test:electron` from the repository root.
+Stop the development backend before running `make test`. Point `JACKUI_TEST_DATABASE_URL` at a separate disposable database because integration tests drop tables. Run `npm --prefix web test` for frontend tests. For Electron, run `npm ci` at the repository root before `npm run test:electron`.
 
 ## Features
 
