@@ -152,6 +152,12 @@ func (s *Streamer) addMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torr
 	}
 	spec, err := torrent.TorrentSpecFromMagnetUri(src)
 	if err != nil {
+		// Since v1.66 the library rejects a zero v1 hash before addSpec.
+		// Match its parser so malformed and hybrid magnets retain their semantics.
+		m, parseErr := metainfo.ParseMagnetV2Uri(src)
+		if parseErr == nil && m.InfoHash.Ok && m.InfoHash.Value.IsZero() && !m.V2InfoHash.Ok {
+			return nil, fmt.Errorf("add magnet: %w", errZeroInfoHash)
+		}
 		return nil, fmt.Errorf("add magnet: %w", err)
 	}
 	if ds != nil {
