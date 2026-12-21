@@ -68,3 +68,37 @@ for (const width of [390, 1440]) {
     expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(width)
   })
 }
+
+test('an archived pack lists every file page without write actions', async ({ page }) => {
+  const archived = { ...pack, running: 0, waiting: 0, archived: 60, verified: 60 }
+  const entries = Array.from({ length: 60 }, (_, i) => ({
+    ...destination, id: i + 1, name: 'Archive-' + (i + 1) + '.mkv', assetId: 'swarm:' + pack.infoHash + ':' + i,
+    sourceMode: 'swarm', contentSize: 100, state: 'remote_verified', archivedAt: '2026-12-15',
+  }))
+  const writes: string[] = []
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => {
+    const req = route.request()
+    const { pathname, searchParams } = new URL(req.url())
+    if (req.method() !== 'GET') writes.push(pathname)
+    if (pathname === '/api/publication/packs') return route.fulfill({ json: [archived] })
+    if (pathname === '/api/publication/packs/' + pack.infoHash + '/intents') {
+      const offset = Number(searchParams.get('offset'))
+      const limit = Number(searchParams.get('limit'))
+      expect(searchParams.get('accountId')).toBe(destination.accountId)
+      expect(searchParams.get('logicalId')).toBe(destination.logicalId)
+      return route.fulfill({ json: entries.slice(offset, offset + limit) })
+    }
+    return route.fulfill({ json: fixtures[pathname] ?? [] })
+  })
+  await page.goto('/downloads')
+  await page.locator('.dm aside').getByText('Arquivados').click()
+  await page.locator('.dm-main > .dm-scroll .dm-hit').click()
+  const panel = page.locator('.dm-files')
+  await expect(panel).toContainText('Archive-1.mkv')
+  await expect(panel).not.toContainText('Archive-51.mkv')
+  await panel.getByRole('button', { name: /Próxim/ }).click()
+  await expect(panel).toContainText('Archive-60.mkv')
+  await expect(panel).not.toContainText('Archive-1.mkv')
+  await expect(panel.locator('.dm-file-actions, .dm-legacy-files, .file-actions')).toHaveCount(0)
+  expect(writes).toEqual([])
+})

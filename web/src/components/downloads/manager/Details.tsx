@@ -12,7 +12,8 @@ import { DownloadsTabContent } from '../DownloadsTabContent'
 import { TrackerTab } from './TrackerTab'
 import { FilesActions } from './FilesActions'
 import { FilesTable } from './FilesTable'
-import { useParentFiles } from './useParentFiles'
+import { PackFilesReadonly } from './PackFilesReadonly'
+import { useKnownFiles, useParentFiles } from './useParentFiles'
 import type { Content, Row, Scope } from './queue'
 import { speed } from './ManagerTable'
 
@@ -65,8 +66,9 @@ function LegacyFiles({ row: r, content: c }: Readonly<{ row: Row; content: Conte
  * no file is ever dropped between pages (unlike a first-page API cut). */
 const COMPACT_LIMIT = 50
 
-function Files({ row: r, content: c, scope, readonly, refresh }: Readonly<{
+function Files({ row: r, content: c, scope, readonly, refresh, onKnownFiles }: Readonly<{
   row: Row; content: Content; scope?: Scope; readonly?: boolean; refresh?: () => Promise<void>
+  onKnownFiles?: (parent: Row, names: string[]) => void
 }>) {
   const { t } = useTranslation()
   const tab = c.activeTab
@@ -75,18 +77,23 @@ function Files({ row: r, content: c, scope, readonly, refresh }: Readonly<{
   // One row per file of THIS parent only (flattenQueue([row]) — whole -2 and
   // streams expand via the live/parent-scoped metadata; a partial selection
   // never pulls in same-hash siblings). Rate/ETA per delta reuses rates.ts.
-  const { rows, rates } = useParentFiles(r, tab)
+  const { rows, rates, paths } = useParentFiles(r, tab)
   const [selected, setSelected] = useState(() => new Set<string>())
   const [offset, setOffset] = useState(0)
   const [expanded, setExpanded] = useState(false)
   // Read-only (guest/archived): the legacy card view stays UNREACHABLE — no
   // summary, and info/context-click cannot expand it. Only the compact list.
   const openLegacy = ro ? () => {} : () => setExpanded(true)
-  // Drive pack: the pack card owns its pagination, actions AND heading — a
-  // compact list would duplicate its rows and a panel h3 would duplicate its
-  // title. A read-only session must not render the card's mutable controls,
-  // so it falls back to the compact list.
-  if (r.pack && !ro) return <LegacyFiles row={r} content={c}/>
+  // Known-files notification: ONLY whole -2 and stream parents (a partial
+  // selection never reports same-hash siblings; Drive is not a local list).
+  const notifyParent = !!r.files.some(f => f.fileIndex === -2)
+    || (!r.files.length && !r.pack && !r.pub && liveSwarmVisible(r))
+  useKnownFiles({ row: r, rows, paths, enabled: notifyParent }, onKnownFiles)
+  // Drive pack: EDITABLE sessions keep the pack card (its pagination, actions
+  // AND heading). READ-ONLY sessions get the pack's REAL paginated files via
+  // listPackPublications — no mutable actions anywhere.
+  if (r.pack && ro) return <PackFilesReadonly pack={r.pack} name={r.pack.folder}/>
+  if (r.pack) return <LegacyFiles row={r} content={c}/>
   const start = offset < rows.length ? offset : 0
   const pageRows = rows.slice(start, start + COMPACT_LIMIT)
   // Selection spans pages: resolved against ALL the parent's rows, deduped
@@ -124,8 +131,9 @@ const MIN_DETAIL = 96
 const maxDetail = () => Math.max(MIN_DETAIL, Math.round(window.innerHeight * 0.6))
 const clampDetail = (h: number) => Math.min(maxDetail(), Math.max(MIN_DETAIL, h))
 
-export function Details({ row, content, scope, readonly, refresh, panel, open, close }: Readonly<{
+export function Details({ row, content, scope, readonly, refresh, onKnownFiles, panel, open, close }: Readonly<{
   row: Row; content: Content; scope?: Scope; readonly?: boolean; refresh?: () => Promise<void>
+  onKnownFiles?: (parent: Row, names: string[]) => void
   panel: Panel; open:(p:Panel)=>void; close:()=>void
 }>) {
   const { t } = useTranslation()
@@ -188,7 +196,7 @@ export function Details({ row, content, scope, readonly, refresh, panel, open, c
         {!row.live && !row.files.length && t('downloads.page.swarmUnknown')}
       </>}
       {panel === 'trackers' && <TrackerTab hash={row.hash} fallbackHosts={Array.from(hosts) /* masked domains only */}/>}
-      {panel === 'files' && <Files key={row.id} row={row} content={content} scope={scope} readonly={readonly} refresh={refresh}/>}
+      {panel === 'files' && <Files key={row.id} row={row} content={content} scope={scope} readonly={readonly} refresh={refresh} onKnownFiles={onKnownFiles}/>}
     </div>
   </section>
 }

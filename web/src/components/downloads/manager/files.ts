@@ -100,10 +100,14 @@ const liveSwarmState = (d: { status: string }, live: TorrentInfo | undefined): s
   return d.status === 'completed' && (liveState === 'seeding' || liveState === 'paused') ? liveState : d.status
 }
 
+function childState(state: string, progress: number) {
+  return state === 'downloading' && progress >= 1 ? 'completed' : state
+}
+
 function localChildRow(d: DownloadEntry, live: TorrentInfo | undefined, idx: number, file: TorrentInfo['files'][number], torrentName: string): FileRow {
   return {
     id: `local:${d.id}:${idx}`, kind: 'local', name: baseName(file.path), parentName: torrentName || d.name,
-    hash: d.infoHash, state: liveSwarmState(d, live), size: file.size, progress: clampPercent(file.progress * 100),
+    hash: d.infoHash, state: childState(liveSwarmState(d, live), file.progress), size: file.size, progress: clampPercent(file.progress * 100),
     downloaded: file.downloaded, fileIndex: idx, downloadId: d.id, parent: 'torrent', files: [d], live,
     risk: undefined,
   }
@@ -126,7 +130,7 @@ function streamRow(t: TorrentInfo, file?: TorrentInfo['files'][number]): FileRow
   return {
     id: idx === undefined ? `stream:${t.infoHash}` : `stream:${t.infoHash}:${idx}`, kind: 'stream',
     name: file ? baseName(file.path) : t.name, parentName: t.name, hash: t.infoHash,
-    state: t.status ?? (t.progress >= 1 ? 'complete' : 'downloading'), size: file?.size ?? t.totalSize,
+    state: childState(t.status ?? 'downloading', file?.progress ?? t.progress), size: file?.size ?? t.totalSize,
     progress: clampPercent((file?.progress ?? t.progress) * 100), downloaded: file?.downloaded,
     fileIndex: idx, parent: 'torrent', files: [], live: t,
   }
@@ -141,7 +145,7 @@ function driveRowFromPack(pack: PublicationPack, state: string, live?: TorrentIn
   }
 }
 
-function driveRowFromPub(pub: Publication): FileRow {
+export function driveRowFromPub(pub: Publication): FileRow {
   const done = DRIVE_DONE.has(pub.state)
   // A standalone publication carries its OWN transfer state (never the pack
   // aggregate): percent and bytes from progressBytes, the intent's rateBps as

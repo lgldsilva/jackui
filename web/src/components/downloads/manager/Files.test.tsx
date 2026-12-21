@@ -6,6 +6,10 @@ import { Details } from './Details'
 import type { Content, Row, Scope } from './queue'
 
 vi.mock('../ActiveTab', () => ({ ActiveTab: () => <div>stream</div> }))
+// PackFilesReadonly fetches the pack's real intents; the API module is mocked
+// (the pack card's own heading stays exposed via the DrivePublicationList mock).
+const packMocks = vi.hoisted(() => ({ listPackPublications: vi.fn() }))
+vi.mock('../../../api/publication', () => ({ listPackPublications: packMocks.listPackPublications }))
 // Expose the pack card's own heading: the panel must NOT add a second one.
 vi.mock('../../publication/DrivePublicationList', () => ({
   DrivePublicationList: ({ drive }: { drive: { packs: unknown[]; items: unknown[] } }) =>
@@ -34,6 +38,7 @@ const compactRows = () => document.querySelectorAll('.dm-detail .dm-files .dm-ro
 
 function show(files: DownloadEntry[], opts: {
   scope?: Scope; readonly?: boolean; refresh?: () => Promise<void>; tab?: string; row?: Partial<Row>; liveCount?: number
+  onKnownFiles?: (parent: Row, names: string[]) => void
 } = {}) {
   const count = opts.liveCount ?? 2
   const live = { infoHash: 'abc', files: Array.from({ length: count }, (_, index) => ({ index, path: 'Season/' + index, size: 100, progress: 0.5, downloaded: 50, isVideo: true, priority: 'normal' })) } as TorrentInfo
@@ -42,8 +47,8 @@ function show(files: DownloadEntry[], opts: {
     activeTab: opts.tab ?? 'all', tabTorrents: {}, tabDownloads: {}, torrentsLoaded: true,
     drive: { items: [], packs: [], reload: vi.fn() }, selected: new Set(), openLocalFor: vi.fn(),
   } as unknown as Content
-  render(<Details row={row} content={content} panel="files" open={vi.fn()} close={vi.fn()}
-    scope={opts.scope} readonly={opts.readonly} refresh={opts.refresh}/>)
+  return render(<Details row={row} content={content} panel="files" open={vi.fn()} close={vi.fn()}
+    scope={opts.scope} readonly={opts.readonly} refresh={opts.refresh} onKnownFiles={opts.onKnownFiles}/>)
 }
 
 const completed = { id: 1, infoHash: 'abc', status: 'completed', fileIndex: -2, name: 'Show', fileSize: 100, bytesDownloaded: 10, progress: 0.1 } as DownloadEntry
@@ -210,9 +215,57 @@ it('a Drive pack keeps the pack card directly — no compact duplication, ONE he
   expect(screen.getByRole('heading', { name: 'Coleção semanal' })).toBeTruthy()
 })
 
-it('a read-only pack falls back to the compact list without mutable actions', () => {
-  const pack = { folder: 'P', infoHash: 'abc', accountId: 'a', logicalId: 'l', totalBytes: 100, verifiedBytes: 50, nodes: ['n'], seeding: 0, total: 2 } as never
-  show([], { row: { id: 'pack:k', name: 'P', pack, files: [], nodes: ['n'] }, readonly: true, scope: parentScope([]) })
-  expect(screen.queryByText('drive packs=1 items=0')).toBeNull() // pack card (with its actions) not rendered
+it('a read-only pack lists the pack’s REAL paginated files with no mutable actions', async () => {
+  const pub = (i: number) => ({ id: 'p' + i, state: i === 0 ? 'remote_verified' : 'uploading', name: 'File ' + i,
+    assetId: 'torrent:abc/f' + i, contentSize: 100, progressBytes: 50, accountId: 'acc', logicalId: 'log', sourceMode: 'local_seed' })
+  const ALL = Array.from({ length: 51 }, (_, i) => pub(i)) // 51 real intents: 50 + 1 next-page marker
+  packMocks.listPackPublications.mockImplementation(
+    (_ref: unknown, _filter: unknown, offset: number, limit: number) => Promise.resolve(ALL.slice(offset, offset + limit)))
+  const pack = { folder: 'P', infoHash: 'abc', accountId: 'acc', logicalId: 'log', totalBytes: 100, verifiedBytes: 50, nodes: ['n'], seeding: 0, total: 2 } as never
+  show([], { row: { id: 'pack:k', name: 'P', pack, files: [], nodes: ['n'] }, readonly: true })
+  await waitFor(() => expect(document.querySelectorAll('.dm-files .dm-row')).toHaveLength(50)) // page 1 only
+  expect(packMocks.listPackPublications).toHaveBeenCalledWith({ infoHash: 'abc', accountId: 'acc', logicalId: 'log' }, 'all', 0, 51)
+  expect(screen.queryByText('File 50')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'P' })).toBeTruthy() // pack title
+  expect(screen.queryByText('drive packs=1 items=0')).toBeNull() // pack card (mutable) never renders
   expect(screen.queryByRole('button', { name: i18n.t('manager.pause') })).toBeNull()
+  // remote_verified shows completed — never 0% — via driveRowFromPub
+  expect(document.querySelector('.dm-files .dm-row [data-state="completed"]')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Próximos →' })) // page 2
+  await waitFor(() => expect(document.querySelectorAll('.dm-files .dm-row')).toHaveLength(1))
+  expect(screen.getByText('File 50')).toBeTruthy()
+  expect(packMocks.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'all', 50, 51)
+})
+
+it('switching packs refetches with the new account/destination and clears the old page', async () => {
+  packMocks.listPackPublications.mockResolvedValue([])
+  const pack = (accountId: string) => ({ folder: 'P', infoHash: 'abc', accountId, logicalId: 'log', totalBytes: 0, verifiedBytes: 0, nodes: [], seeding: 0, total: 0 }) as never
+  const view = show([], { row: { id: 'pack:k1', name: 'P', pack: pack('acc1'), files: [], nodes: [] }, readonly: true })
+  await waitFor(() => expect(packMocks.listPackPublications).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'acc1' }), 'all', 0, 51))
+  view.rerender(<Details row={{ id: 'pack:k2', name: 'P', pack: pack('acc2'), files: [], nodes: [], hash: 'abc', state: 'uploading', size: 0, progress: 0 } as unknown as Row}
+    content={{ activeTab: 'all', tabTorrents: {}, tabDownloads: {}, torrentsLoaded: true, drive: { items: [], packs: [], reload: vi.fn() }, selected: new Set(), openLocalFor: vi.fn() } as unknown as Content}
+    panel="files" open={vi.fn()} close={vi.fn()} readonly/>)
+  await waitFor(() => expect(packMocks.listPackPublications).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: 'acc2' }), 'all', 0, 51))
+})
+
+it('notifies known files for a whole -2 parent (paths, once per change)', async () => {
+  const known = vi.fn()
+  show([completed], { onKnownFiles: known })
+  await waitFor(() => expect(known).toHaveBeenCalledTimes(1))
+  expect(known.mock.calls[0][0]).toEqual(expect.objectContaining({ id: 'local:1:-2' }))
+  expect(known.mock.calls[0][1]).toEqual(['Season/0', 'Season/1'])
+  expect(known).toHaveBeenCalledTimes(1) // the sig ref suppresses repeats on re-render
+})
+
+it('notifies known files for a stream parent and NEVER for a partial or pack', () => {
+  const known = vi.fn()
+  show([], { row: { id: 'stream:abc', files: [], live: { infoHash: 'abc', files: [0].map(index => ({ index, path: 'S/e' + index, size: 1, progress: 0, downloaded: 0, isVideo: true })) } as unknown as TorrentInfo }, onKnownFiles: known })
+  expect(known.mock.calls[0]?.[1]).toEqual(['S/e0'])
+  const partial = vi.fn()
+  show([{ ...completed, fileIndex: 0, name: 'ep0' }], { onKnownFiles: partial })
+  expect(partial).not.toHaveBeenCalled()
+  const packRow = { id: 'pack:k', name: 'P', files: [], nodes: ['n'], pack: { folder: 'P', infoHash: 'abc', accountId: 'a', logicalId: 'l', totalBytes: 1, verifiedBytes: 0, nodes: ['n'], seeding: 0, total: 0 } } as unknown as Partial<Row>
+  const packKnown = vi.fn()
+  show([], { row: packRow, onKnownFiles: packKnown })
+  expect(packKnown).not.toHaveBeenCalled()
 })

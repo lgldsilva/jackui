@@ -79,6 +79,14 @@ export function FilesTable(p: Readonly<Props>) {
   const template = shown.map(c => c === 'name' ? `minmax(${sizes.name}px,1fr)` : sizes[c] + 'px').join(' ')
   const sorted = sort ? [...p.rows].sort((a, b) => sort.dir * compare(a, b, sort.key)) : p.rows
   const all = sorted.length > 0 && sorted.every(r => p.selected.has(r.id))
+  const togglePage = () => {
+    const next = new Set(p.selected)
+    for (const row of sorted) {
+      if (all) next.delete(row.id)
+      else next.add(row.id)
+    }
+    p.select(next)
+  }
   const width = (c: Column, n: number) => setSizes(prev => ({ ...prev, [c]: n }))
   const now = Date.now()
   const predicted = (r: FileRow & Partial<Row>) =>
@@ -116,8 +124,8 @@ export function FilesTable(p: Readonly<Props>) {
     <div className="dm-grid" style={{ gridTemplateColumns: '30px ' + template + ' 36px' }}>
       <div className="dm-head">
         <input type="checkbox" aria-label={t('manager.selectAll')} disabled={p.disabled || !sorted.length}
-          ref={el => { if (el) el.indeterminate = !all && p.selected.size > 0 }}
-          checked={all} onChange={() => p.select(new Set(all ? [] : sorted.map(r => r.id)))}/>
+          ref={el => { if (el) el.indeterminate = !all && sorted.some(r => p.selected.has(r.id)) }}
+          checked={all} onChange={togglePage}/>
         {shown.map(c => <div key={c} className={'dm-label dm-' + c}>
           <button onClick={() => setSort({ key: c, dir: sort?.key === c ? -sort.dir : 1 })}>
             {t(`manager.${c}`)} {sort?.key === c && (sort.dir > 0 ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}

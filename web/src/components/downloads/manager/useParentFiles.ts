@@ -3,7 +3,7 @@ import { useVisiblePolling } from '../../../lib/useVisiblePolling'
 import { downloadDetails, WHOLE_TORRENT_FILE_INDEX } from '../../../api/downloads'
 import { streamInfo } from '../../../api/client'
 import { flattenQueue, liveSwarmVisible, type FileRow } from './files'
-import { advanceSamples, type RateRow, type RateSample } from './rates'
+import { advanceSamples, fileEta, type RateRow, type RateSample } from './rates'
 
 import type { Row } from './queue'
 import type { DownloadEntry, TorrentInfo } from '../../../api/client'
@@ -88,7 +88,13 @@ function useFileRates(rows: readonly FileRow[]): ReadonlyMap<string, number> {
   return rates
 }
 
-export function useParentFiles(row: Row, tab: string): { rows: FileRow[]; rates: ReadonlyMap<string, number> } {
+export function useParentFiles(row: Row, tab: string): {
+  rows: (FileRow & { down?: number; eta?: number; predictedAt?: number })[]
+  rates: ReadonlyMap<string, number>
+  /** File PATHS of the known files (whole -2 / stream parents only; empty
+   * otherwise — a partial selection never reports siblings). */
+  paths: readonly string[]
+} {
   const whole = row.files.find(f => f.fileIndex === undefined || f.fileIndex === WHOLE_TORRENT_FILE_INDEX)
   const needDetails = !row.live?.files?.length && !!whole
   const needStreamInfo = !row.live?.files?.length && !row.files.length && !row.pack && !row.pub && liveSwarmVisible(row)
@@ -98,6 +104,43 @@ export function useParentFiles(row: Row, tab: string): { rows: FileRow[]; rates:
   const live = useMemo<TorrentInfo | undefined>(() => meta && !row.live?.files?.length
     ? ({ ...(row.live ?? { infoHash: row.hash, name: row.name }), files: meta.files } as TorrentInfo)
     : row.live, [meta, row.live, row.hash, row.name])
-  const rows = useMemo(() => flattenQueue([{ ...row, live }], tab), [row, tab, live])
-  return { rows, rates: useFileRates(rows) }
+  const raw = useMemo(() => flattenQueue([{ ...row, live }], tab), [row, tab, live])
+  const rates = useFileRates(raw)
+  // Decorate NON-drive rows with the estimate (down/eta/predictedAt) so sort
+  // and the mobile summary see it without recomputing; Drive rows (rateBps =
+  // upload) are untouched, exactly like the flat view's decorateRows.
+  const rows = useMemo(() => {
+    const now = Date.now()
+    return raw.map((r: FileRow) => {
+      if (r.kind === 'drive') return r
+      const rate = rates.get(r.id)
+      const { eta, predictedAt } = fileEta({ size: r.size, downloaded: r.downloaded, state: r.state }, rate, now) ?? {}
+      return { ...r, down: rate, eta, predictedAt }
+    })
+  }, [raw, rates])
+  const paths = useMemo(() => (whole || !row.files.length) && live?.files?.length
+    ? live.files.map((f: { path: string }) => f.path).filter((p: string | undefined): p is string => !!p)
+    : [], [whole, row.files.length, live])
+  return { rows, rates, paths }
+}
+
+/** Known-files notification for the panel: fires ONCE per real change with
+ * the parent and its file paths (row names as fallback), ONLY for the parents
+ * the caller gates (whole -2 / stream — a partial selection never reports
+ * same-hash siblings and Drive is not a local file list). Works in read-only
+ * sessions too: known files feed the scope's file search. */
+export function useKnownFiles(
+  { row, rows, paths, enabled }: { row: Row; rows: readonly FileRow[]; paths: readonly string[]; enabled: boolean },
+  onKnownFiles?: (parent: Row, names: string[]) => void,
+) {
+  const sig = useRef('')
+  useEffect(() => {
+    if (!enabled || !onKnownFiles) return
+    const names = paths.length ? [...paths] : rows.map((x: FileRow) => x.name)
+    if (!names.length) return
+    const next = row.id + '|' + names.join('\n')
+    if (sig.current === next) return // same parent, same files: no repeat
+    sig.current = next
+    onKnownFiles(row, names)
+  }, [row.id, row, rows, paths, enabled, onKnownFiles])
 }

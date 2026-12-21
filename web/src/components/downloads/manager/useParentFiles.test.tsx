@@ -32,19 +32,25 @@ const detailsTorrent = (files: { index: number; downloaded: number }[]): Torrent
   ({ infoHash: hash, name: 'Show', status: 'downloading', progress: 0.15, totalSize: 200, downRate: 0, upRate: 0,
     files: files.map(f => ({ index: f.index, path: 'Show/ep' + f.index, size: 100, progress: f.downloaded / 100, downloaded: f.downloaded, isVideo: true })) }) as unknown as TorrentInfo
 
-function Hook({ downloaded, entry, noLiveFiles, streamParent, parentId }: {
-  downloaded: number[]; entry?: DownloadEntry; noLiveFiles?: boolean; streamParent?: boolean; parentId?: string
+function Hook({ downloaded, entry, noLiveFiles, streamParent, parentId, drive }: {
+  downloaded: number[]; entry?: DownloadEntry; noLiveFiles?: boolean; streamParent?: boolean; parentId?: string; drive?: boolean
 }) {
   const live = noLiveFiles ? liveWith(downloaded, []) : liveWith(downloaded)
   const entryId = parentId === 'local:10' ? 10 : 9
   const entry0 = entry ?? { ...wholeEntry(), id: entryId }
-  const row = (streamParent
-    ? { id: 'stream:' + hash, name: 'Show', hash, state: 'downloading', size: 200, progress: 10, down: 0, up: 0, files: [], live }
-    : { id: parentId ?? 'local:9', name: 'Show', hash, state: 'downloading', size: 100 * downloaded.length, progress: 10, down: 0, up: 0, files: [entry0], live }) as Row
-  const { rows, rates } = useParentFiles(row, 'all')
-  return <ul>{rows.map(r =>
-    <li key={r.id} data-testid="prow" data-rate={rates.get(r.id) ?? '-'}>{r.id}|{r.downloaded}</li>)}
-  </ul>
+  const row = (drive
+    ? { id: 'pub:1', name: 'Pub', hash, state: 'uploading', size: 200, progress: 50, down: 0, up: 0, files: [],
+        pub: { id: '1', name: 'Pub', assetId: 'torrent:' + hash, state: 'uploading', contentSize: 200, progressBytes: 100 } }
+    : streamParent
+      ? { id: 'stream:' + hash, name: 'Show', hash, state: 'downloading', size: 200, progress: 10, down: 0, up: 0, files: [], live }
+      : { id: parentId ?? 'local:9', name: 'Show', hash, state: 'downloading', size: 100 * downloaded.length, progress: 10, down: 0, up: 0, files: [entry0], live }) as Row
+  const { rows, rates, paths } = useParentFiles(row, 'all')
+  return <div data-testid="paths" data-value={paths.join(';')}>
+    <ul>{rows.map((r, i) =>
+      <li key={r.id} data-testid="prow" data-rate={rates.get(r.id) ?? '-'} data-down={r.down ?? '-'}
+        data-eta={r.eta ?? '-'} data-pred={r.predictedAt ?? '-'} data-i={i}>{r.id}|{r.downloaded}</li>)}
+    </ul>
+  </div>
 }
 
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }) })
@@ -130,6 +136,34 @@ it('estimates the per-file rate from a positive byte delta across polls', () => 
   act(() => { vi.advanceTimersByTime(500) }) // ≥ MIN_INTERVAL_S so the delta is trusted
   view.rerender(<Hook downloaded={[40]}/>)
   expect(Number(rows()[0].dataset.rate)).toBeGreaterThan(0)
+})
+
+it('decorates non-drive rows with down, eta and predictedAt from the estimate', () => {
+  const view = render(<Hook downloaded={[10]}/>)
+  act(() => { vi.advanceTimersByTime(500) })
+  view.rerender(<Hook downloaded={[40]}/>)
+  expect(Number(rows()[0].dataset.down)).toBeGreaterThan(0) // the estimate itself, for sort/mobile
+  expect(Number(rows()[0].dataset.eta)).toBeGreaterThan(0) // seconds to finish
+  expect(Number(rows()[0].dataset.pred)).toBeGreaterThan(Date.now()) // predicted finish epoch
+})
+
+it('drive rows are never decorated (rateBps is upload, not per-file down)', () => {
+  render(<Hook downloaded={[]} drive/>)
+  expect(rows()[0].textContent).toContain('drive:1')
+  expect(rows()[0].dataset.down).toBe('-')
+  expect(rows()[0].dataset.eta).toBe('-')
+  expect(rows()[0].dataset.pred).toBe('-')
+})
+
+it('exposes the known file paths for whole/stream parents, never for partials', () => {
+  const view = render(<Hook downloaded={[10, 20]}/>) // whole -2
+  const value = () => (view.getByTestId('paths') as HTMLElement).dataset.value
+  expect(value()).toBe('Show/ep0;Show/ep1')
+  view.rerender(<Hook downloaded={[10, 20]} streamParent/>) // stream parent
+  expect(value()).toBe('Show/ep0;Show/ep1')
+  view.rerender(<Hook downloaded={[30]} entry={partialEntry(30)}/>) // partial: never reports siblings
+  expect(value()).toBe('')
+  view.unmount()
 })
 
 it('keeps the rate on a same-data re-render and expires it after 10 s stable', () => {

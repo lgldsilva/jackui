@@ -253,3 +253,13 @@ it('fills a standalone Drive publication with progress, uploaded bytes, up rate,
   expect(archFlat.eta).toBeUndefined()
   expect(archFlat.predictedAt).toBeUndefined()
 })
+
+it('marks a finished child as completed while its torrent is still downloading', () => {
+  const done = { index: 0, path: 'Pack/done.mkv', size: 50, downloaded: 50, progress: 1, isVideo: true, priority: 'normal' }
+  const info = live([done, { ...done, index: 1, path: 'Pack/next.mkv', downloaded: 0, progress: 0 }] as TorrentInfo['files'])
+  const row = rows()[0]
+  for (const files of [[entry(2, -2)], []]) {
+    const children = flattenQueue([{ ...row, files, live: info }], 'all')
+    expect(children.map(child => child.state)).toEqual(['completed', 'downloading'])
+  }
+})

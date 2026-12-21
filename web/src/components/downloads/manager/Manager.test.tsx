@@ -18,8 +18,6 @@ vi.mock('../../publication/PublicationContext',()=>({
   usePublication:()=>({destinations:[{accountId:'a',logicalId:'b',seedable:true,seedNode:'Seed1'}]}),
 }))
 vi.mock('../DownloadsTabContent',()=>({DownloadsTabContent:()=> <p>File actions</p>}))
-// O painel de arquivos é do worker: nos testes do Manager a lista compacta e a
-// barra de ações são stubs que expõem só o que o Manager controla (pai/escopo).
 vi.mock('./FilesTable',()=>({FilesTable:({rows}:{rows?:readonly unknown[]}) => <p>{rows?.length ?? 0} file rows</p>}))
 vi.mock('./FilesActions',()=>({FilesActions:({rows}:{rows?:readonly unknown[]}) => rows?.length ? <p>{rows.length} chosen</p> : null}))
 vi.mock('../../downloadInspect/PeersTab',()=>({default:()=> <p>Peer list</p>}))
@@ -225,4 +223,51 @@ it('constrains column drags and persists their width',async()=>{
   handle.onpointermove?.(new PointerEvent('pointermove',{clientX:1000}))
   handle.onlostpointercapture?.(new PointerEvent('lostpointercapture'))
   await waitFor(()=>expect(at('.dm-grid').style.gridTemplateColumns).toContain('580px'))
+})
+
+const searchQueue = (value: string) => fireEvent.change(at('input[type=search]'), { target: { value } })
+const episodes = [{ index: 0, path: 'Season/Space.mkv', size: 100, downloaded: 10, progress: 0.1 }] as TorrentInfo['files']
+
+it('finds a stream by known files and keeps its panel only while the stream matches', async () => {
+  const streams = [{ ...torrent, infoHash: 'other', files: episodes }]
+  render(<Manager {...props()} content={{ ...content, tabTorrents: { ...content.tabTorrents, all: streams } }}/>)
+  await screen.findByText(/VPN divergente/)
+  searchQueue('Space.mkv')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
+  click('.dm-row .dm-hit')
+  searchQueue('Season')
+  expect(at('.dm-detail')).toHaveTextContent('1 file rows')
+  searchQueue('unrelated')
+  expect(document.querySelector('.dm-detail')).toBeNull()
+  searchQueue('')
+  expect(document.querySelector('.dm-detail')).toBeNull()
+})
+
+it('remembers files loaded by the panel until the whole torrent leaves the queue', async () => {
+  const whole = { ...file, fileIndex: -2 }
+  mocks.port.mockImplementation(async (path: string) => ({
+    data: path.endsWith('/details') ? { download: whole, torrent: { ...torrent, files: [...episodes!, { ...episodes![0], index: 1, path: 'Extra.mkv' }] } }
+      : { listen: 321, vpn: 'mismatch', forwarded: 654 },
+  }))
+  const queueWith = (all: DownloadEntry[]) => ({ ...content, tabDownloads: { ...content.tabDownloads, all } })
+  const view = render(<Manager {...props()} content={queueWith([whole])}/>)
+  await screen.findByText(/VPN divergente/)
+  click('.dm-row .dm-hit')
+  await screen.findByText('2 file rows')
+  searchQueue('Space.mkv')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
+  click('.dm-tabs button:last-child')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
+  view.rerender(<Manager {...props()} content={queueWith([])}/>)
+  view.rerender(<Manager {...props()} content={queueWith([whole])}/>)
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(0)
+})
+
+it('does not match unselected siblings in live metadata', async () => {
+  const liveScope = trackerScope([file], [{ ...torrent, files: episodes }], scope.drive, '')
+  render(<Manager {...props()} scope={liveScope}/>)
+  await screen.findByText(/VPN divergente/)
+  click('.dm-row .dm-hit')
+  searchQueue('Space.mkv')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(0)
 })

@@ -78,3 +78,16 @@ it('shows an empty state', () => {
   table([])
   expect(screen.getByText(i18n.t('manager.empty'))).toBeVisible()
 })
+
+it('selects or clears the visible page without changing selections on other pages', () => {
+  const other = 'local:9:51'
+  const add = table([base], { selected: new Set([other]) })
+  const all = screen.getByLabelText(i18n.t('manager.selectAll'))
+  expect(all).not.toBePartiallyChecked()
+  fireEvent.click(all)
+  expect(add).toHaveBeenCalledWith(new Set([other, base.id]))
+  cleanup()
+  const clear = table([base], { selected: new Set([other, base.id]) })
+  fireEvent.click(screen.getByLabelText(i18n.t('manager.selectAll')))
+  expect(clear).toHaveBeenCalledWith(new Set([other]))
+})

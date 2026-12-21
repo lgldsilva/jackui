@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { Archive, ArrowDown, Check, CircleAlert, Clock, Gauge, LayoutGrid, Layers, ListFilter, Pause, Plus, Search, ShieldAlert, Upload } from 'lucide-react'
 import { usePublication } from '../../publication/PublicationContext'
 import { queue, visibleSelection, type Content, type Scope, type Row } from './queue'
+import { liveSwarmVisible } from './files'
+import { WHOLE_TORRENT_FILE_INDEX } from '../../../api/downloads'
 import { ManagerTable } from './ManagerTable'
 import { Actions } from './Actions'
 import { Monitor, PortStatus } from './Monitor'
@@ -170,6 +172,33 @@ export function Manager(p: Readonly<Props>) {
   const destinations = usePublication()?.destinations
   const rows = queue(c,p.scope,destinations ?? [])
   const [search,setSearch] = useState('')
+  // Child names learned from the details panel. In-memory only (never
+  // persisted); pruned when the parent leaves the queue.
+  const [knownFiles,setKnownFiles] = useState(new Map<string, string[]>())
+  const remember = useCallback((parent: Row, names: string[]) => {
+    // Confirmed parents only: streams and whole -2 (with or without live —
+    // the panel may fetch details later). A partial selection never
+    // registers its same-hash siblings.
+    if (!names.length) return
+    if (!parent.files.some(f => f.fileIndex === WHOLE_TORRENT_FILE_INDEX) && !liveSwarmVisible(parent)) return
+    const clean = [...new Set(names.map(n => n.trim().toLowerCase()))].filter(Boolean).sort()
+    const key = parent.id + '|' + parent.hash
+    setKnownFiles(prev => {
+      const current = prev.get(key)
+      if (current && current.length === clean.length && current.every((n, i) => n === clean[i])) return prev
+      const next = new Map(prev)
+      next.set(key, clean)
+      return next
+    })
+  }, [])
+  useEffect(() => {
+    setKnownFiles(prev => {
+      if (!prev.size) return prev
+      const alive = new Set(rows.map(r => r.id + '|' + r.hash))
+      const kept = [...prev].filter(([k]) => alive.has(k))
+      return kept.length === prev.size ? prev : new Map(kept)
+    })
+  }, [rows])
   const ui = useManagerUi(c, p.tab)
   const { filter, setFilter, server, setServer, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect } = ui
   const effective = c.activeTab === 'all' ? filter : 'all'
@@ -179,14 +208,21 @@ export function Manager(p: Readonly<Props>) {
       && (!query
         || r.name.toLowerCase().includes(query)
         || r.hash.toLowerCase().includes(query)
-        || r.files.some(f => (f.name ?? '').toLowerCase().includes(query) || (f.filePath ?? '').toLowerCase().includes(query)))
-  }, [server, search])
+        || r.files.some(f => (f.name ?? '').toLowerCase().includes(query) || (f.filePath ?? '').toLowerCase().includes(query))
+        || (liveSwarmVisible(r) && !!r.live?.files?.some(f => f.path.toLowerCase().includes(query)))
+        || !!knownFiles.get(r.id + '|' + r.hash)?.some(n => n.includes(query)))
+  }, [server, search, knownFiles])
   const view = useMemo(
     () => selection(rows, selected, effective, inScope),
     [rows, selected, effective, inScope],
   )
   const { visible } = view
   const chosen = visibleSelection(visible, selected)
+  // Busca/filtro não fecham o painel enquanto o pai continua visível; se o
+  // pai sai do recorte, o focus é limpo (não reabre quando o filtro sai).
+  useEffect(() => {
+    if (focus && !visible.some(r => r.id === focus)) setFocus('')
+  }, [visible, focus, setFocus])
   useEffect(() => {
     if (view.chosen.length !== selected.size) setSelected(new Set(view.chosen.map(r => r.id)))
   }, [view, selected.size, setSelected])
@@ -214,7 +250,7 @@ export function Manager(p: Readonly<Props>) {
       <div className="dm-main">
         {c.activeTab === 'network' ? <div className="dm-net p-4"><NetworkTab {...c}/></div> : <>
           <MainBar guest={p.guest} add={() => { reset(); p.add() }} search={search}
-            onSearch={q => { reset(); setSearch(q) }}
+            onSearch={q => { setSelected(new Set()); setMenu(undefined); setShow(false); setSearch(q) }}
             actions={<Actions rows={chosen} scope={p.scope} disabled={readonly}
               refresh={async () => { setSelected(new Set()); await p.refresh() }}/>}
             chip={(p.domain || server || filter!=='all' || c.activeTab!=='all')
@@ -226,7 +262,8 @@ export function Manager(p: Readonly<Props>) {
                 active={focus} inspect={r => inspect(r.id)} disabled={readonly}
                 menu={(r,x,y) => setMenu({ id:r.id,x,y })}/>}
           {active && <Details key={active.id} row={active} content={c} panel={panel} open={setPanel}
-            close={() => setFocus('')} scope={p.scope} readonly={readonly} refresh={p.refresh}/>}
+            close={() => setFocus('')} scope={p.scope} readonly={readonly} refresh={p.refresh}
+            onKnownFiles={remember}/>}
           {menu && <Context menu={menu} priority={menuPriority(c, visible, menu, readonly)}
             open={section => inspect(menu.id,section)} close={() => setMenu(undefined)}/>}
         </>}

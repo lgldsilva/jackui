@@ -84,6 +84,17 @@ test('without login only the progressing file gets a rate and ETA', async ({ pag
   await expect(first.locator('.dm-eta')).toHaveText(/\d/)
   await expect(second.locator('.dm-down')).toHaveText('—')
   await expect(second.locator('.dm-eta')).toHaveText('—')
+  const header = page.locator('.dm-files .dm-head')
+  for (const col of ['down', 'eta']) {
+    await header.locator('.dm-' + col + ' button').click()
+    await expect(children.first()).toContainText('second.mkv')
+    await header.locator('.dm-' + col + ' button').click()
+    await expect(children.first()).toContainText('first.mkv')
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(first.locator('.dm-mobile')).toBeVisible()
+  await expect(first.locator('.dm-mobile')).toContainText(/↓ .*\/s/)
+  await expect(second.locator('.dm-mobile')).not.toContainText('↓')
 })
 
 test('whole torrent without inline metadata loads its files only when selected', async ({ page }) => {
@@ -122,6 +133,11 @@ test('whole torrent without inline metadata loads its files only when selected',
   await expect(children).toHaveCount(2)
   await expect(children.filter({ hasText: 'Space.mkv' })).toContainText('10%')
   await expect(children.filter({ hasText: 'Wildlife.mkv' })).toContainText('90%')
+  const search = page.getByRole('searchbox')
+  await search.fill('Space.mkv')
+  await expect(queue).toHaveCount(1)
+  await expect(queue).toContainText('Documentaries')
+  await search.clear()
   await children.first().getByRole('checkbox').check()
   await children.last().getByRole('checkbox').check()
   const pause = page.locator('.dm-files').getByRole('button', { name: 'Pausar', exact: true })
