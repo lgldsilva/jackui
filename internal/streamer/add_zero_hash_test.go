@@ -104,3 +104,32 @@ func TestAddMagnet_ValidHashesUnaffected(t *testing.T) {
 		t.Fatalf("Add(invalid hex) = %v; want the library's error, not errZeroInfoHash", err)
 	}
 }
+
+func TestMagnetParseCause(t *testing.T) {
+	parseErr := errors.New("parser sentinel")
+	v1 := "urn:btih:" + strings.Repeat("ab", 20)
+	v2 := "urn:btmh:1220" + strings.Repeat("01", 32)
+	tests := []struct {
+		name string
+		src  string
+		want error
+	}{
+		{"zero v1 hex", zeroV1Magnet, errZeroInfoHash},
+		{"zero with tracker", zeroV1MagnetLong, errZeroInfoHash},
+		{"zero v1 base32", zeroV1MagnetB32, errZeroInfoHash},
+		{"duplicate v1", zeroV1Magnet + "&xt=" + v1, parseErr},
+		{"valid v1", "magnet:?xt=" + v1, parseErr},
+		{"v2 only", "magnet:?xt=" + v2, parseErr},
+		{"hybrid", "magnet:?xt=" + v1 + "&xt=" + v2, parseErr},
+		{"hybrid zero v1", zeroV1Magnet + "&xt=" + v2, parseErr},
+		{"missing xt", "magnet:?dn=name", parseErr},
+		{"invalid xt", "magnet:?xt=urn:btih:not-a-hash", parseErr},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := magnetParseCause(tc.src, parseErr); got != tc.want {
+				t.Fatalf("cause = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

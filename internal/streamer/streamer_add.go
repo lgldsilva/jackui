@@ -152,13 +152,7 @@ func (s *Streamer) addMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torr
 	}
 	spec, err := torrent.TorrentSpecFromMagnetUri(src)
 	if err != nil {
-		// Since v1.66 the library rejects a zero v1 hash before addSpec.
-		// Match its parser so malformed and hybrid magnets retain their semantics.
-		m, parseErr := metainfo.ParseMagnetV2Uri(src)
-		if parseErr == nil && m.InfoHash.Ok && m.InfoHash.Value.IsZero() && !m.V2InfoHash.Ok {
-			return nil, fmt.Errorf("add magnet: %w", errZeroInfoHash)
-		}
-		return nil, fmt.Errorf("add magnet: %w", err)
+		return nil, fmt.Errorf("add magnet: %w", magnetParseCause(src, err))
 	}
 	if ds != nil {
 		spec.Storage = s.downloadStorage(*ds)
@@ -168,6 +162,16 @@ func (s *Streamer) addMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torr
 		return nil, fmt.Errorf("add magnet: %w", err)
 	}
 	return t, nil
+}
+
+// Since v1.66 the parser can reject a zero v1 hash before addSpec.
+// Preserve the original failure for malformed magnets and those with a v2 hash.
+func magnetParseCause(src string, cause error) error {
+	m, err := metainfo.ParseMagnetV2Uri(src)
+	if err == nil && m.InfoHash.Ok && m.InfoHash.Value.IsZero() && !m.V2InfoHash.Ok {
+		return errZeroInfoHash
+	}
+	return cause
 }
 
 // errZeroInfoHash rejects a spec that identifies no torrent at all.
