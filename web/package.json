@@ -13,16 +13,16 @@
   },
   "dependencies": {
     "axios": "^1.22.0",
-    "highlight.js": "^11.12.0",
+    "highlight.js": "^11.13.0",
     "hls.js": "^1.7.5",
-    "i18next": "^27.2.11",
+    "i18next": "^27.2.13",
     "lucide-react": "^0.577.0",
     "mermaid": "^12.4.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-i18next": "^18.0.3",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^7.18.7",
+    "react-router-dom": "^7.18.8",
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
