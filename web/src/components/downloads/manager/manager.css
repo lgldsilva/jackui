@@ -1,5 +1,11 @@
-.dm-root {container-type:inline-size;min-width:0}
-.dm {--blue:#3157ce;--line:var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font-size:13px;font-variant-numeric:tabular-nums}
+.dm-root {container-type:inline-size;min-width:0;display:flex;flex-direction:column;height:calc(100dvh - var(--dm-chrome,0px));min-height:0;overflow:hidden}
+/* Mobile: the sticky navbar (h-12 row + border + safe-area padding) is in flow
+   above <main>, so the manager page reserves exactly that much chrome. */
+@media (max-width:767.98px) { .dm-root {--dm-chrome:calc(3rem + 1px + env(safe-area-inset-top))} }
+/* The watch-held banner is bounded: with many held items it scrolls its own
+   content instead of pushing the manager and the footer off-screen. */
+.dm-held {flex:none;max-height:38dvh;min-height:0;overflow:auto}
+.dm {--blue:#3157ce;--line:var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font-size:13px;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .dark .dm {--blue:#8ab4ff}
 .dm-heading,.dm-rates,.dm-rates span,.dm-bar,.dm-btn,.dm-bar label,.dm-tabs,.dm footer,.dm-layout {display:flex;align-items:center;gap:8px}
 .dm-heading {padding:14px 18px;border-bottom:1px solid var(--line)}
@@ -15,7 +21,7 @@
 .dm-btn:hover,.dm-classic:hover,.dm-row:hover,.dm-menu button:hover {background:var(--hover-overlay)}
 .dm-btn:disabled {opacity:.5;cursor:default}
 .dm-btn.dm-new {background:#3157ce;color:white;border-color:transparent}
-.dm-layout {align-items:stretch;gap:0;position:relative}
+.dm-layout {align-items:stretch;gap:0;position:relative;flex:1 1 0;min-height:0}
 .dm aside {width:178px;flex:none;background:#16233b;color:#e5ecff;padding:10px;overflow:auto}
 .dm aside h4 {text-transform:uppercase;font-size:10px;letter-spacing:1.3px;color:#b8c6e1;margin:15px 7px 9px}
 .dm aside button {display:flex;align-items:center;gap:8px;font-weight:500;border-radius:6px;padding:9px 8px;width:100%}
@@ -23,13 +29,13 @@
 .dm aside button[aria-pressed=true] {background:#3157ce;color:white}
 .dm aside small {margin-left:auto;font-size:12px}
 .dm aside select {background:#223351;border-color:#435577;width:100%;font-size:12px;color:white}
-.dm-main {flex:1;min-width:0;display:flex;flex-direction:column}
+.dm-main {flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}
 .dm-bar {flex-wrap:wrap;padding:12px 14px}
 .dm-bar label {margin-left:auto;color:var(--text-secondary)}
 .dm-bar label:focus-within {border-color:var(--blue)}
 .dm-bar input {background:none;width:142px;outline:none}
 .dm-clear {color:var(--blue);align-self:start;margin:0 14px 8px;overflow-wrap:anywhere}
-.dm-scroll {flex:1;overflow:auto;max-height:calc(100dvh - 195px);min-height:160px}
+.dm-scroll {flex:1 1 0;overflow:auto;min-height:96px}
 .dm-grid {display:grid;min-width:100%;width:100%}
 .dm-head,.dm-row {display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center;padding-left:0;border-bottom:1px solid var(--line);font-size:12px;min-height:41px}
 .dm-head {background:var(--bg-primary);border-top:1px solid var(--line);position:sticky;z-index:2;top:0;min-height:35px;color:var(--text-secondary)}
@@ -57,11 +63,29 @@
 .dm-context::backdrop {background:transparent}
 .dm-overlay {position:absolute;inset:0;width:100%;height:100%}
 .dm-menu {right:auto}
-.dm-detail {position:sticky;bottom:0;background:var(--bg-secondary);border-top:1px solid var(--line);z-index:3}
+/* The panel keeps its height when there is room but SHRINKS (flex-shrink,
+   min-height:0) when the parent is smaller — banners above or a window
+   resize with a persisted tall height — so the queue minimum and the footer
+   are preserved instead of being clipped. */
+.dm-detail {display:flex;flex-direction:column;flex:0 1 auto;background:var(--bg-secondary);border-top:1px solid var(--line);z-index:3;height:var(--dm-detail-h,30dvh);min-height:0}
+/* Splitter between the queue and the panel: a NATIVE range input, so the
+   keyboard (arrows/PageUp/Down step, Home/End clamp to the bounds) and
+   pointer drags are native and accessible with no custom handlers — the
+   thumb is the grip. */
+.dm-resize {display:block;flex:none;appearance:none;-webkit-appearance:none;width:100%;height:14px;margin:0;background:transparent;cursor:ew-resize}
+.dm-resize::-webkit-slider-runnable-track {height:14px;background:transparent}
+.dm-resize::-webkit-slider-thumb {appearance:none;width:36px;height:3px;border:0;border-radius:2px;background:var(--border-color);margin-top:5.5px}
+.dm-resize::-moz-range-track {height:14px;background:transparent}
+.dm-resize::-moz-range-thumb {width:36px;height:3px;border:0;border-radius:2px;background:var(--border-color)}
+.dm-resize:hover::-webkit-slider-thumb,.dm-resize:hover::-moz-range-thumb {background:var(--blue)}
+.dm-resize:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
 .dm-tabs {background:var(--bg-primary);gap:15px;padding:0 14px;border-bottom:1px solid var(--line)}
 .dm-tabs button {padding:10px 0;border-bottom:2px solid transparent}
 .dm-tabs button[aria-pressed=true] {color:var(--blue);border-color:currentColor}
-.dm-detail-body {padding:14px;max-height:34dvh;overflow:auto;min-height:100px}
+.dm-detail-body {padding:14px;flex:1 1 0;min-height:0;overflow:auto}
+/* Network/limits view: shrink and scroll internally so the save controls
+   stay reachable above the footer. */
+.dm-net {flex:1 1 0;min-height:0;overflow:auto}
 .dm-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:12px;font-size:12px;margin-top:10px;overflow-wrap:anywhere}
 .dm-summary>div {display:flex;flex-direction:column;gap:5px}
 .dm footer {justify-content:space-between;padding:8px 13px;background:var(--bg-primary);font-size:12px;border-top:1px solid var(--line);flex-wrap:wrap;color:var(--text-secondary)}
@@ -69,7 +93,7 @@
 @container (max-width:1030px) {
   .dm-toggle {display:block}
   .dm aside {display:none}
-  .dm aside[data-show=true] {display:block;position:absolute;left:0;top:0;z-index:5;max-height:75dvh;box-shadow:var(--shadow-elevated)}
+  .dm aside[data-show=true] {display:block;position:absolute;left:0;top:0;z-index:7;max-height:100%;box-shadow:var(--shadow-elevated)}
   .dm-rates svg[width="80"] {display:none}
 }
 @container (max-width:930px) {
@@ -93,17 +117,18 @@
   .dm-mobile {display:block;grid-row:2;grid-column:2;padding-left:6px;color:var(--text-secondary)}
   .dm-tabs {gap:10px;font-size:12px;padding:0 9px}
   .dm footer {font-size:11px}
+  /* Full-area details: the panel overlays the queue (bar, list and footer) so
+     the list and its scroll position stay mounted underneath — going back
+     restores the exact scroll. */
+  .dm-detail {position:absolute;inset:0;height:auto;z-index:6;box-shadow:var(--shadow-elevated)}
+  .dm-resize {display:none}
 }
 
-@container (min-width:1031px) {
-  .dm-layout {min-height:calc(100dvh - 65px)}
-}
 .dm-grid progress {appearance:none;border:0;background:var(--bg-tertiary);border-radius:6px;overflow:hidden}
 .dm-grid progress::-webkit-progress-bar {background:var(--bg-tertiary)}
 .dm-grid progress::-webkit-progress-value {background:var(--blue)}
 .dm-grid progress[value="100"]::-webkit-progress-value {background:var(--accent)}
 .dm-grid progress::-moz-progress-bar {background:var(--blue)}
-.dm-scroll:has(+ .dm-detail) {max-height:calc(100dvh - 345px)}
 .dm-row:has(.dm-hit:focus-visible) {background:var(--accent-wash)}
 @container (max-width:370px) {
   .dm-heading h1 {font-size:15px}

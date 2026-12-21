@@ -54,7 +54,21 @@
     "unknown": "VPN desconhecida",
     "off": "Sem monitor da VPN",
     "jobs": "Linhas selecionadas · {{total}}. Operações disponíveis · {{jobs}}. Deseja continuar? Uma operação pode afetar o pacote inteiro.",
-    "pauseDrive": "No Drive, interrompe o seed e mantém o envio."
+    "pauseDrive": "No Drive, interrompe o seed e mantém o envio.",
+    "viewFiles": "Arquivos",
+    "viewTorrents": "Torrents",
+    "groupNote": "Também opera no grupo inteiro: {{names}}",
+    "kindLocal": "Local",
+    "kindStream": "Stream",
+    "kindDrive": "Drive",
+    "ofTorrent": "de {{name}}",
+    "predicted": "Previsão: {{when}}",
+    "legacySource": "fila local (endpoint indisponível)",
+    "prev": "Anterior",
+    "next": "Próxima",
+    "range": "{{from}}–{{to}} de {{total}}",
+    "scrapeFailed": "Sem resposta",
+    "streamNote": "A operação também afeta o torrent ao vivo de {{total}} arquivo(s)."
   },
   "common": {
     "errorTitle": "Algo deu errado",
@@ -646,7 +660,11 @@
       "filterAllTrackers": "Todas as fontes",
       "sortTracker": "Fonte",
       "domains": "Trackers · todos os domínios",
-      "trackerActions": {"pause": "Pausar grupo", "resume": "Retomar downloads", "seed": "Semear grupo"},
+      "trackerActions": {
+        "pause": "Pausar grupo",
+        "resume": "Retomar downloads",
+        "seed": "Semear grupo"
+      },
       "trackerConfirm": "{{domain}} · {{count}} operações. Inclui torrents com outros trackers. Os envios ao Drive continuam.",
       "trackerResult": "{{count}} operações · {{failed}} falhas",
       "trackerScope": "Grupo em todas as abas · downloads carregados, seeds locais inclusive em disco e Drive com domínio identificado.",
@@ -889,11 +907,19 @@
         "headerPeer": "Peer",
         "headerAvailable": "Disponível",
         "headerState": "Estado",
-        "encrypted": "criptografado",
+        "headerDownloaded": "Total ↓",
+        "headerUploaded": "Total ↑",
+        "headerDirection": "Direção",
+        "direction": {
+          "receiving": "recebendo",
+          "sending": "enviando",
+          "both": "ambos",
+          "idle": "ocioso"
+        },
         "badgeSeeder": "seeder",
         "badgeSending": "enviando",
         "badgeReceiving": "recebendo",
-        "footerNote": "\"Enviando\"/\"recebendo\" são inferidos das taxas atuais — a lib não expõe o estado de choke/interest."
+        "footerNote": "\"Enviando\"/\"recebendo\" são derivados dos bytes realmente transferidos entre as atualizações — a lib não expõe o estado de choke/interest."
       }
     },
     "modal": {

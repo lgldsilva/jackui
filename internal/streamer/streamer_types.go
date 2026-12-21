@@ -100,8 +100,10 @@ type GlobalRate struct {
 }
 
 // PeerInfo is the JSON-friendly view of one connected peer, for the downloads
-// "Peers" panel. anacrolix v1.61.0 doesn't export choke/interest, so Sending /
-// Receiving are INFERRED from live transfer rates rather than read directly.
+// "Peers" panel. Receiving/Sending are rate-inferred legacy booleans (the
+// anacrolix lib doesn't export choke/interest); the inspector UI does not use
+// them — it derives direction from total-byte deltas between polls. No
+// encryption is ever claimed: the lib only exposes a preference.
 type PeerInfo struct {
 	Addr         string  `json:"addr"`
 	Client       string  `json:"client,omitempty"`
@@ -114,5 +116,4 @@ type PeerInfo struct {
 	IsSeeder     bool    `json:"isSeeder"`          // peer reports all pieces
 	Receiving    bool    `json:"receiving"`         // inferred: downRate > 0
 	Sending      bool    `json:"sending"`           // inferred: upRate > 0
-	Encrypted    bool    `json:"encrypted,omitempty"`
 }

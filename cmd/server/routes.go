@@ -659,7 +659,30 @@ func subtitlesAutoDep(deps *appDeps) handlers.SubtitleAutoFetcher {
 	return deps.subtitlesAuto
 }
 
+// managerFilesDepsOf assembles the manager file listing's sources from the
+// live app, nil-guarding each one (a nil store must not become a typed-nil
+// interface: the handler's nil checks would never fire).
+func managerFilesDepsOf(deps *appDeps) handlers.ManagerFilesDeps {
+	favs, meta := handlers.ManagerStreamerSources(deps.streamSrv)
+	d := handlers.ManagerFilesDeps{Favorites: favs, Meta: meta,
+		Hidden: handlers.ManagerHiddenCurtain(deps.streamSrv, deps.localBrowser, deps.authStore)}
+	if deps.downloadsStore != nil {
+		d.Downloads = deps.downloadsStore
+	}
+	if deps.publication != nil && deps.publication.intents != nil {
+		d.Intents = deps.publication.intents
+		d.Progress = deps.publication.userProgress()
+	}
+	return d
+}
+
 func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
+	// The file manager lists the caller's individual files across local
+	// downloads, live streams and Drive publications. Mounted before the
+	// downloads-store guard: every source is optional and the handler
+	// nil-guards them, so the route answers (with the sources it has) even
+	// when the queue itself is not wired.
+	api.GET("/downloads/manager/files", handlers.ManagerFilesList(managerFilesDepsOf(deps)))
 	if deps.downloadsStore == nil {
 		return
 	}
