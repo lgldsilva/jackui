@@ -102,3 +102,40 @@ test('an archived pack lists every file page without write actions', async ({ pa
   await expect(panel.locator('.dm-file-actions, .dm-legacy-files, .file-actions')).toHaveCount(0)
   expect(writes).toEqual([])
 })
+
+test('active Drive pack jumps to the last server page on a small screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const active = { ...pack, total: 307, verified: 306, waiting: 0 }
+  const offsets: number[] = []
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (pathname === '/api/publication/packs') return route.fulfill({ json: [active] })
+    if (pathname === '/api/publication/packs/' + pack.infoHash + '/intents') {
+      const offset = Number(searchParams.get('offset'))
+      offsets.push(offset)
+      expect(Number(searchParams.get('limit'))).toBe(50)
+      const json = Array.from({ length: Math.min(50, 307 - offset) }, (_, i) => ({
+        ...destination, id: offset + i + 1, name: 'Parte-' + (offset + i + 1) + '.mkv',
+        assetId: 'swarm:' + pack.infoHash + ':' + (offset + i), sourceMode: 'swarm',
+        contentSize: 100, state: 'remote_verified',
+      }))
+      return route.fulfill({ json })
+    }
+    return route.fulfill({ json: fixtures[pathname] ?? [] })
+  })
+  await page.goto('/downloads')
+  await page.locator('.dm-main > .dm-scroll .dm-hit').click()
+  const panel = page.locator('.dm-files')
+  const rows = panel.locator('.dm-file-row')
+  const last = panel.getByRole('button', { name: 'Última página' })
+  await expect(rows).toHaveCount(50)
+  await expect(last).toBeInViewport({ ratio: 0.95 })
+  await last.click()
+  await expect(rows).toHaveCount(7)
+  await expect(rows.first()).toContainText('Parte-301.mkv')
+  await expect(rows.first()).toBeInViewport()
+  await expect(last).toBeDisabled()
+  await panel.getByRole('button', { name: 'Primeira página' }).click()
+  await expect(rows.first()).toContainText('Parte-1.mkv')
+  expect([...new Set(offsets)]).toEqual([0, 300])
+})

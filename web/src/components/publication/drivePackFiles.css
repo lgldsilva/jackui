@@ -1,0 +1,21 @@
+.dm-pack-files {
+  min-height: 0;
+}
+
+.dm-pack-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-y: auto;
+  min-height: 0;
+  max-height: min(70dvh, 40rem);
+  overscroll-behavior: contain;
+  padding-right: 0.125rem;
+}
+
+.dm-pack-files-pager {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--bg-primary);
+}

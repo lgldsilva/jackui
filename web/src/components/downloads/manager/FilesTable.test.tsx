@@ -12,6 +12,8 @@ const base: FileRow = {
   live: { infoHash: 'f'.repeat(40), name: 'Show S01', seeders: 3, activePeers: 5, upRate: 12, bytesUploaded: 60, bytesDownloaded: 100 } as never,
 }
 
+const names = () => [...document.querySelectorAll('.dm-row .dm-name')].map(el => el.textContent)
+
 function table(rows: FileRow[], extra: Partial<Parameters<typeof FilesTable>[0]> = {}) {
   const select = vi.fn()
   render(<FilesTable rows={rows} selected={new Set()} select={select} disabled={false}
@@ -90,4 +92,47 @@ it('selects or clears the visible page without changing selections on other page
   const clear = table([base], { selected: new Set([other, base.id]) })
   fireEvent.click(screen.getByLabelText(i18n.t('manager.selectAll')))
   expect(clear).toHaveBeenCalledWith(new Set([other]))
+})
+
+it('with the paging prop, sorting covers ALL rows before the page slice', () => {
+  // Deliberately out of order: ccc, aaa, bbb — the sort must see every row,
+  // not just the current page, before the parent-owned cut. parentName ===
+  // name so the “of <parent>” sub-label (part of .dm-name's textContent)
+  // does not pollute the names() comparison.
+  const rows = [
+    { ...base, id: 'r3', name: 'ccc', parentName: 'ccc' },
+    { ...base, id: 'r1', name: 'aaa', parentName: 'aaa' },
+    { ...base, id: 'r2', name: 'bbb', parentName: 'bbb' },
+  ]
+  const paging = { page: 1, pageSize: 2 }
+  const view = render(<FilesTable rows={rows} selected={new Set()} select={vi.fn()} disabled={false}
+    inspect={vi.fn()} menu={vi.fn()} paging={paging}/>)
+  fireEvent.click(document.querySelector('.dm-head .dm-name button')!) // asc over ALL rows: aaa,bbb,ccc
+  expect(names()).toEqual(['aaa', 'bbb']) // page 1 = first two of the SORTED collection
+  const select = vi.fn()
+  view.rerender(<FilesTable rows={rows} selected={new Set()} select={select} disabled={false}
+    inspect={vi.fn()} menu={vi.fn()} paging={paging}/>)
+  // Select-all covers ONLY the visible page — other pages keep their state.
+  fireEvent.click(screen.getByLabelText(i18n.t('manager.selectAll')))
+  expect(select).toHaveBeenCalledWith(new Set(['r1', 'r2']))
+  view.rerender(<FilesTable rows={rows} selected={new Set()} select={vi.fn()} disabled={false}
+    inspect={vi.fn()} menu={vi.fn()} paging={{ ...paging, page: 2 }}/>)
+  expect(names()).toEqual(['ccc']) // page 2 continues the sorted collection
+})
+
+it('turning the page (or size) resets the table scroll to the top', () => {
+  const rows = [base, { ...base, id: 'r2', name: 'second', parentName: 'p' }, { ...base, id: 'r3', name: 'third', parentName: 'p' }]
+  const paging = { page: 1, pageSize: 2 }
+  const view = render(<FilesTable rows={rows} selected={new Set()} select={vi.fn()} disabled={false}
+    inspect={vi.fn()} menu={vi.fn()} paging={paging}/>)
+  const scroll = document.querySelector('.dm-scroll') as HTMLElement
+  scroll.scrollTop = 300
+  view.rerender(<FilesTable rows={rows} selected={new Set()} select={vi.fn()} disabled={false}
+    inspect={vi.fn()} menu={vi.fn()} paging={{ ...paging, page: 2 }}/>)
+  expect(scroll.scrollTop).toBe(0)
+  // Without the paging prop (server-paged callers) the scroll is never touched.
+  scroll.scrollTop = 300
+  view.rerender(<FilesTable rows={rows} selected={new Set()} select={vi.fn()} disabled={false}
+    inspect={vi.fn()} menu={vi.fn()}/>)
+  expect(scroll.scrollTop).toBe(300)
 })

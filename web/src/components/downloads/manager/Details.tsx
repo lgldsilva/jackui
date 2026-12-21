@@ -12,6 +12,8 @@ import { DownloadsTabContent } from '../DownloadsTabContent'
 import { TrackerTab } from './TrackerTab'
 import { FilesActions } from './FilesActions'
 import { FilesTable } from './FilesTable'
+import { FilePager } from './FilePager'
+import { useFilePages } from './useFilePages'
 import { PackFilesReadonly } from './PackFilesReadonly'
 import { useKnownFiles, useParentFiles } from './useParentFiles'
 import type { Content, Row, Scope } from './queue'
@@ -62,10 +64,6 @@ function LegacyFiles({ row: r, content: c }: Readonly<{ row: Row; content: Conte
   </FileListContext.Provider>
 }
 
-/** Compact list page size — offset paging over the FULL flattened list, so
- * no file is ever dropped between pages (unlike a first-page API cut). */
-const COMPACT_LIMIT = 50
-
 function Files({ row: r, content: c, scope, readonly, refresh, onKnownFiles }: Readonly<{
   row: Row; content: Content; scope?: Scope; readonly?: boolean; refresh?: () => Promise<void>
   onKnownFiles?: (parent: Row, names: string[]) => void
@@ -79,8 +77,9 @@ function Files({ row: r, content: c, scope, readonly, refresh, onKnownFiles }: R
   // never pulls in same-hash siblings). Rate/ETA per delta reuses rates.ts.
   const { rows, rates, paths } = useParentFiles(r, tab)
   const [selected, setSelected] = useState(() => new Set<string>())
-  const [offset, setOffset] = useState(0)
   const [expanded, setExpanded] = useState(false)
+  // Parent id + tab: changing EITHER restarts at page 1 with the same size.
+  const paging = useFilePages(rows.length, r.id + ':' + tab)
   // Read-only (guest/archived): the legacy card view stays UNREACHABLE — no
   // summary, and info/context-click cannot expand it. Only the compact list.
   const openLegacy = ro ? () => {} : () => setExpanded(true)
@@ -94,26 +93,25 @@ function Files({ row: r, content: c, scope, readonly, refresh, onKnownFiles }: R
   // listPackPublications — no mutable actions anywhere.
   if (r.pack && ro) return <PackFilesReadonly pack={r.pack} name={r.pack.folder}/>
   if (r.pack) return <LegacyFiles row={r} content={c}/>
-  const start = offset < rows.length ? offset : 0
-  const pageRows = rows.slice(start, start + COMPACT_LIMIT)
   // Selection spans pages: resolved against ALL the parent's rows, deduped
   // by the operational parent inside FilesActions/planFileJobs.
   const chosen = rows.filter(x => selected.has(x.id))
   return <>
     <div className="dm-file-head">
       <h3 className="font-semibold truncate">{r.name}</h3>
+      {/* Selection stays comprehensible while browsing: count + armed actions. */}
+      {chosen.length > 0 && <span className="dm-file-count">{t('downloads.page.selectedCount', { count: chosen.length })}</span>}
       {scope && !ro && chosen.length > 0 && <div className="dm-file-actions">
         <FilesActions rows={chosen} scope={scope} content={c} disabled={false}
           refresh={refresh ?? (async () => {})}/>
       </div>}
     </div>
-    <FilesTable rows={pageRows} rates={rates} selected={selected} select={setSelected}
-      inspect={openLegacy} menu={openLegacy} disabled={ro} showParent={false}/>
-    {rows.length > COMPACT_LIMIT && <div className="dm-pager">
-      <button disabled={!start} onClick={() => setOffset(Math.max(0, start - COMPACT_LIMIT))}>{t('publication.pack.prev')}</button>
-      <span>{t('publication.pack.range', { from: start + 1, to: Math.min(start + COMPACT_LIMIT, rows.length) })}</span>
-      <button disabled={start + COMPACT_LIMIT >= rows.length} onClick={() => setOffset(start + COMPACT_LIMIT)}>{t('publication.pack.next')}</button>
-    </div>}
+    {/* FilesTable sorts ALL rows before the parent-owned page slice — the
+        whole collection is passed, never a pre-cut page. */}
+    <FilesTable rows={rows} rates={rates} selected={selected} select={setSelected}
+      inspect={openLegacy} menu={openLegacy} disabled={ro} showParent={false}
+      paging={paging}/>
+    <FilePager total={rows.length} {...paging}/>
     {!ro && <details className="dm-legacy-files" open={expanded} onToggle={e => setExpanded((e.target as HTMLDetailsElement).open)}>
       <summary>{t('manager.individualActions')}</summary>
       {/* Mounted ONLY while expanded — a collapsed render would keep every

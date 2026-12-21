@@ -198,11 +198,41 @@ it('an editable pack keeps the 30dvh default (no compact grid)', () => {
   expect(Number((document.querySelector('.dm-resize') as HTMLInputElement).value)).toBe(Math.round(window.innerHeight * 0.3))
 })
 
-it('paginates the compact list without losing files', () => {
+it('paginates the compact list: first/prev/next/last, selection and scroll reset', () => {
+  show([completed], { liveCount: 51 })
+  expect(compactRows()).toHaveLength(50) // page 1 of 2
+  expect((screen.getByRole('button', { name: 'Primeira página' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Página anterior' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Próxima página' }) as HTMLButtonElement).disabled).toBe(false)
+  // Selection on page 1, then scroll away and turn the page: the row count
+  // follows the page and the table scroll returns to the top.
+  fireEvent.click(document.querySelector('.dm-files .dm-row input') as HTMLElement)
+  expect(screen.getByText('1 selecionado(s)')).toBeTruthy() // selection stays VISIBLE in the head
+  const scroll = document.querySelector('.dm-files .dm-scroll') as HTMLElement
+  scroll.scrollTop = 400
+  fireEvent.click(screen.getByRole('button', { name: 'Próxima página' }))
+  expect(compactRows()).toHaveLength(1) // partial last page
+  expect(scroll.scrollTop).toBe(0)
+  expect(screen.getByText('1 selecionado(s)')).toBeTruthy() // kept while browsing page 2
+  // Back to page 1: the earlier selection is still checked.
+  fireEvent.click(screen.getByRole('button', { name: 'Página anterior' }))
+  expect(compactRows()).toHaveLength(50)
+  expect(document.querySelectorAll('.dm-files .dm-row input:checked')).toHaveLength(1)
+  // Direct jump to the last page and back to the first via its button.
+  fireEvent.click(screen.getByRole('button', { name: 'Última página' }))
+  expect(compactRows()).toHaveLength(1)
+  expect((screen.getByRole('button', { name: 'Última página' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Primeira página' }))
+  expect(compactRows()).toHaveLength(50)
+})
+
+it('switching the page size re-slices from page 1 and clamps when the total shrinks', () => {
   show([completed], { liveCount: 60 })
   expect(compactRows()).toHaveLength(50)
-  fireEvent.click(screen.getByRole('button', { name: 'Próximos →' }))
-  expect(compactRows()).toHaveLength(10)
+  fireEvent.change(screen.getByLabelText('Arquivos por página'), { target: { value: '100' } })
+  expect(compactRows()).toHaveLength(60) // size 100 → single page with everything
+  fireEvent.change(screen.getByLabelText('Arquivos por página'), { target: { value: '25' } })
+  expect(compactRows()).toHaveLength(25) // size change ALWAYS restarts at page 1
 })
 
 it('a Drive pack keeps the pack card directly — no compact duplication, ONE heading', () => {
@@ -218,34 +248,53 @@ it('a Drive pack keeps the pack card directly — no compact duplication, ONE he
 it('a read-only pack lists the pack’s REAL paginated files with no mutable actions', async () => {
   const pub = (i: number) => ({ id: 'p' + i, state: i === 0 ? 'remote_verified' : 'uploading', name: 'File ' + i,
     assetId: 'torrent:abc/f' + i, contentSize: 100, progressBytes: 50, accountId: 'acc', logicalId: 'log', sourceMode: 'local_seed' })
-  const ALL = Array.from({ length: 51 }, (_, i) => pub(i)) // 51 real intents: 50 + 1 next-page marker
+  const ALL = Array.from({ length: 51 }, (_, i) => pub(i)) // 51 real intents: 50 + 1 on the last page
   packMocks.listPackPublications.mockImplementation(
     (_ref: unknown, _filter: unknown, offset: number, limit: number) => Promise.resolve(ALL.slice(offset, offset + limit)))
-  const pack = { folder: 'P', infoHash: 'abc', accountId: 'acc', logicalId: 'log', totalBytes: 100, verifiedBytes: 50, nodes: ['n'], seeding: 0, total: 2 } as never
+  const pack = { folder: 'P', infoHash: 'abc', accountId: 'acc', logicalId: 'log', totalBytes: 100, verifiedBytes: 50, nodes: ['n'], seeding: 0, total: 51 } as never
   show([], { row: { id: 'pack:k', name: 'P', pack, files: [], nodes: ['n'] }, readonly: true })
   await waitFor(() => expect(document.querySelectorAll('.dm-files .dm-row')).toHaveLength(50)) // page 1 only
-  expect(packMocks.listPackPublications).toHaveBeenCalledWith({ infoHash: 'abc', accountId: 'acc', logicalId: 'log' }, 'all', 0, 51)
+  expect(packMocks.listPackPublications).toHaveBeenCalledWith({ infoHash: 'abc', accountId: 'acc', logicalId: 'log' }, 'all', 0, 50)
   expect(screen.queryByText('File 50')).toBeNull()
   expect(screen.getByRole('heading', { name: 'P' })).toBeTruthy() // pack title
   expect(screen.queryByText('drive packs=1 items=0')).toBeNull() // pack card (mutable) never renders
   expect(screen.queryByRole('button', { name: i18n.t('manager.pause') })).toBeNull()
   // remote_verified shows completed — never 0% — via driveRowFromPub
   expect(document.querySelector('.dm-files .dm-row [data-state="completed"]')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Próximos →' })) // page 2
+  fireEvent.click(screen.getByRole('button', { name: 'Próxima página' })) // page 2
   await waitFor(() => expect(document.querySelectorAll('.dm-files .dm-row')).toHaveLength(1))
   expect(screen.getByText('File 50')).toBeTruthy()
-  expect(packMocks.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'all', 50, 51)
+  expect(packMocks.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'all', 50, 50)
+  // NO scroll assertion here: the pack list is SERVER-paged (one fetched page
+  // per request, no paging prop into FilesTable) — the scroll reset is a
+  // contract of the LOCAL paged table, covered in FilesTable.test.
 })
 
 it('switching packs refetches with the new account/destination and clears the old page', async () => {
   packMocks.listPackPublications.mockResolvedValue([])
   const pack = (accountId: string) => ({ folder: 'P', infoHash: 'abc', accountId, logicalId: 'log', totalBytes: 0, verifiedBytes: 0, nodes: [], seeding: 0, total: 0 }) as never
   const view = show([], { row: { id: 'pack:k1', name: 'P', pack: pack('acc1'), files: [], nodes: [] }, readonly: true })
-  await waitFor(() => expect(packMocks.listPackPublications).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'acc1' }), 'all', 0, 51))
+  await waitFor(() => expect(packMocks.listPackPublications).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'acc1' }), 'all', 0, 50))
   view.rerender(<Details row={{ id: 'pack:k2', name: 'P', pack: pack('acc2'), files: [], nodes: [], hash: 'abc', state: 'uploading', size: 0, progress: 0 } as unknown as Row}
     content={{ activeTab: 'all', tabTorrents: {}, tabDownloads: {}, torrentsLoaded: true, drive: { items: [], packs: [], reload: vi.fn() }, selected: new Set(), openLocalFor: vi.fn() } as unknown as Content}
     panel="files" open={vi.fn()} close={vi.fn()} readonly/>)
-  await waitFor(() => expect(packMocks.listPackPublications).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: 'acc2' }), 'all', 0, 51))
+  await waitFor(() => expect(packMocks.listPackPublications).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: 'acc2' }), 'all', 0, 50))
+})
+
+it('switching parents resets the compact list to page 1', () => {
+  // Whole -2 rows expand from the LIVE metadata (same construction as show).
+  const live = { infoHash: 'abc', files: Array.from({ length: 51 }, (_, index) => ({ index, path: 'Season/' + index, size: 100, progress: 0.5, downloaded: 50, isVideo: true, priority: 'normal' })) } as TorrentInfo
+  const row = (id: string) => ({ id, name: 'Show', files: [], live, hash: 'abc' }) as unknown as Row
+  const content = {
+    activeTab: 'all', tabTorrents: {}, tabDownloads: {}, torrentsLoaded: true,
+    drive: { items: [], packs: [], reload: vi.fn() }, selected: new Set(), openLocalFor: vi.fn(),
+  } as unknown as Content
+  const view = render(<Details row={row('local:1:-2')} content={content} panel="files" open={vi.fn()} close={vi.fn()}/>)
+  fireEvent.click(screen.getByRole('button', { name: 'Próxima página' }))
+  expect(compactRows()).toHaveLength(1)
+  // A different parent remounts the files list (keyed by row id): page 1 again.
+  view.rerender(<Details row={row('local:2:-2')} content={content} panel="files" open={vi.fn()} close={vi.fn()}/>)
+  expect(compactRows()).toHaveLength(50)
 })
 
 it('notifies known files for a whole -2 parent (paths, once per change)', async () => {
