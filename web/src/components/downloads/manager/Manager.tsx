@@ -63,7 +63,7 @@ function Context({menu, open, close, priority}: Readonly<{
 /** Flat view priority: ONLY a resolved local row, file-scoped, single file,
  * concrete fileIndex (>=0). Every other kind/parent gets NO priority command. */
 function flatPriorityAction(c: Content, r: FileRow | undefined) {
-  if (!r || r.kind !== 'local' || r.parent !== 'file') return
+  if (r?.kind !== 'local' || r.parent !== 'file') return
   if (r.files.length !== 1 || (r.fileIndex ?? -1) < 0) return
   if (r.nodes || !['downloading', 'queued', 'paused'].includes(r.files[0].status)) return
   return (v: DownloadPriority) => c.onSetPriority(r.files[0].id, v)
@@ -209,13 +209,13 @@ function Heading({ show, setShow, count, down, up, sample, flat, onToggleView, c
 function useManagerUi(c: Content, tab: (t: Tab) => void) {
   const [filter,setFilter] = useState<Filter>('all')
   const [server,setServer] = useState('')
-  const [selected,select] = useState(new Set<string>())
+  const [selected,setSelected] = useState(new Set<string>())
   const [focus,setFocus] = useState('')
   const [panel,setPanel] = useState<Panel>('summary')
   const [menu,setMenu] = useState<Menu>()
   const [show,setShow] = useState(false)
   function reset() {
-    select(new Set()); setFocus(''); setShow(false); setMenu(undefined)
+    setSelected(new Set()); setFocus(''); setShow(false); setMenu(undefined)
   }
   function changeFilter(f:Filter) {
     reset(); setFilter(f)
@@ -224,7 +224,7 @@ function useManagerUi(c: Content, tab: (t: Tab) => void) {
   function inspect(id:string, section:Panel) {
     setFocus(id); setPanel(section); setMenu(undefined)
   }
-  return { filter, setFilter, server, setServer, selected, select, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect }
+  return { filter, setFilter, server, setServer, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect }
 }
 
 export function Manager(p: Readonly<Props>) {
@@ -237,7 +237,7 @@ export function Manager(p: Readonly<Props>) {
   const files = useManagerFiles({ content: c, scope: p.scope, destinations: destinations ?? [],
     search, tab: c.activeTab, enabled: flat && !p.guest, domain: p.domain })
   const ui = useManagerUi(c, p.tab)
-  const { filter, setFilter, server, setServer, selected, select, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect } = ui
+  const { filter, setFilter, server, setServer, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect } = ui
   const effective = c.activeTab === 'all' ? filter : 'all'
   const inScope = useCallback((r: { nodes?: string[]; seedNode?: string; name: string; hash: string }) => {
     const query = search.trim().toLowerCase()
@@ -253,8 +253,8 @@ export function Manager(p: Readonly<Props>) {
   const chosenFiles = (flat ? view.chosen : []) as FileRow[]
   const chosenIds = useMemo(() => new Set(view.chosen.map(r => r.id)), [view])
   useEffect(() => {
-    if (view.chosen.length !== selected.size) select(new Set(view.chosen.map(r => r.id)))
-  }, [view, selected.size, select])
+    if (view.chosen.length !== selected.size) setSelected(new Set(view.chosen.map(r => r.id)))
+  }, [view, selected.size, setSelected])
   const activeRows = flat ? fileVisible : visible
   const active = activeRows.find(r => r.id === focus) as Row | undefined
   const servers = useMemo(
@@ -283,13 +283,13 @@ export function Manager(p: Readonly<Props>) {
             onSearch={q => { reset(); setSearch(q) }}
             actions={flat
               ? <FilesActions rows={chosenFiles} scope={p.scope} content={c} disabled={readonly || files.navPending}
-                  refresh={async () => { select(new Set()); await Promise.allSettled([p.refresh(), files.reload()]) }}/>
-              : <Actions rows={chosen} scope={p.scope} disabled={readonly} refresh={async () => { select(new Set()); await p.refresh() }}/>}
+                  refresh={async () => { setSelected(new Set()); await Promise.allSettled([p.refresh(), files.reload()]) }}/>
+              : <Actions rows={chosen} scope={p.scope} disabled={readonly} refresh={async () => { setSelected(new Set()); await p.refresh() }}/>}
             chip={(p.domain || server || filter!=='all' || c.activeTab!=='all')
               ? [p.domain,server,t(`manager.${effective!=='all'?effective:c.activeTab}`)].filter(Boolean).join(' · ') : ''}
             clear={() => { changeFilter('all'); setServer(''); p.change('') }}/>
           <ViewSwitch flat={flat} files={files} fileVisible={fileVisible} visible={visible} selected={chosenIds}
-            select={select} focus={focus} inspect={id => inspect(id,'summary')} disabled={readonly || files.navPending}
+            select={setSelected} focus={focus} inspect={id => inspect(id,'summary')} disabled={readonly || files.navPending}
             setMenu={setMenu} loading={!!c.loading || (flat && files.source === 'loading')}/>
           {active && <Details key={active.id} row={active} content={c} panel={panel} open={setPanel} close={() => setFocus('')}/>}
           {menu && <Context menu={menu} priority={menuPriority(flat, c, fileVisible, visible, menu, readonly)}

@@ -280,7 +280,9 @@ function decorateRows(raw: readonly FileRow[], rates: ReadonlyMap<string, number
     // publishing/uploading (real bytes/size, positive rate) — never a pack
     // aggregate; verifying/done states get none. Non-drive rows keep the
     // sampled per-file rate.
-    const ownRate = r.kind === 'drive' ? (r.rate !== undefined && r.rate > 0 ? r.rate : undefined) : undefined
+    // S3358: the drive branch flattened into a single-level conditional.
+    let ownRate: number | undefined
+    if (r.kind === 'drive') ownRate = r.rate !== undefined && r.rate > 0 ? r.rate : undefined
     const { eta, predictedAt } = fileEta({ size: r.size, downloaded: r.downloaded, state: r.state }, ownRate ?? estimated, now) ?? {}
     const driveUpload = r.kind === 'drive' ? r.rate : undefined // Drive rateBps = UPLOAD
     return {

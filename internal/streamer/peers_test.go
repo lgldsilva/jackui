@@ -218,7 +218,7 @@ func TestPeerConnID_ScopedPerTorrent(t *testing.T) {
 	if sameTorrent == otherTorrent {
 		t.Error("connID identical across torrents — usable as a cross-torrent tracking identifier")
 	}
-	if again := peerConnID(other, "198.51.100.10:1234", "tcp", "conn-1"); again != otherTorrent {
+	if peerConnID(other, "198.51.100.10:1234", "tcp", "conn-1") != otherTorrent {
 		t.Error("connID not stable for the same torrent+connection")
 	}
 }

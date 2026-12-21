@@ -23,9 +23,7 @@ function nextSample(
   // A negative delta means the counter RESET: keep a fresh sample so the
   // next positive delta measures from the new baseline, and no rate now.
   // Zero delta keeps the older sample so a longer window still averages.
-  const sample: RateSample = delta < 0 || !last
-    ? { downloaded, at: now }
-    : delta === 0 ? last : { downloaded, at: now }
+  const sample: RateSample = last && delta === 0 ? last : { downloaded, at: now }
   const interval = last ? (now - last.at) / 1000 : 0
   const rate = last && delta > 0 && interval >= MIN_INTERVAL_S ? delta / interval : undefined
   return { rate, sample }

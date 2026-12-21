@@ -103,6 +103,11 @@ export function FilesTable(p: Readonly<Props>) {
       case 'ratio': return v.ratio?.toFixed(2) ?? '—'
     }
   }
+  const cellTitle = (c: Column, r: FileRow & Partial<Row>): string | undefined => {
+    if (c === 'name') return r.name
+    if (c === 'eta') return predicted(r)
+    return undefined
+  }
   return <div className="dm-scroll">
     <div className="dm-grid" style={{ gridTemplateColumns: '30px ' + template + ' 36px' }}>
       <div className="dm-head">
@@ -127,7 +132,7 @@ export function FilesTable(p: Readonly<Props>) {
       {sorted.map(r => <div key={r.id} className="dm-row" data-active={p.active === r.id} data-checked={p.selected.has(r.id)}>
         <input type="checkbox" aria-label={r.name} disabled={p.disabled} checked={p.selected.has(r.id)}
           onChange={() => toggle(r)}/>
-        {shown.map(c => <div key={c} className={'dm-' + c} title={c === 'name' ? r.name : c === 'eta' ? predicted(r) : undefined}>
+        {shown.map(c => <div key={c} className={'dm-' + c} title={cellTitle(c, r)}>
           {c === 'state' ? <span data-state={r.state}>{t(`manager.${r.state}`)}</span> : cell(r, c)}
         </div>)}
         <span className="dm-mobile">{Math.floor(r.progress)}% · {t(`manager.${r.state}`)} · {[

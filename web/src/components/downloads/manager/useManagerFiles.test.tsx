@@ -84,7 +84,7 @@ it('serves the bounded active page only: one request per poll, explicit next/pre
   // A poll tick re-fetches exactly the CURRENT page, never pages 1..depth.
   const before = get.mock.calls.length
   await vi.advanceTimersByTimeAsync(5200)
-  expect(get.mock.calls.length).toBe(before + 1)
+  expect(get.mock.calls).toHaveLength(before + 1)
 })
 
 it('resets the cursor stack when the account switches', async () => {
@@ -212,7 +212,7 @@ it('rapid double next issues ONE navigation and keeps the page consistent', asyn
   fireEvent.click(screen.getByText('next'))
   fireEvent.click(screen.getByText('next')) // synchronous lock: second is a no-op
   await waitFor(() => expect(screen.getByTestId('page').textContent).toBe('1'))
-  expect(get.mock.calls.length).toBe(before + 1) // exactly one page-2 request
+  expect(get.mock.calls).toHaveLength(before + 1) // exactly one page-2 request
 })
 
 it('a failed navigation keeps the current page and rows (2 calls only, no retry)', async () => {
@@ -224,7 +224,7 @@ it('a failed navigation keeps the current page and rows (2 calls only, no retry)
   const rowsBefore = screen.getAllByTestId('row').map(r => r.textContent)
   fireEvent.click(screen.getByText('next'))
   await waitFor(() => expect(screen.getByTestId('navPending').textContent).toBe('false'))
-  expect(get.mock.calls.length).toBe(2) // initial page + the failed turn; NO automatic retry
+  expect(get.mock.calls).toHaveLength(2) // initial page + the failed turn; NO automatic retry
   expect(screen.getByTestId('page').textContent).toBe('0') // no page commit on failure
   expect(screen.getAllByTestId('row').map(r => r.textContent)).toEqual(rowsBefore)
 })

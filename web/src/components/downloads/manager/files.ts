@@ -104,7 +104,7 @@ function localChildRow(d: DownloadEntry, live: TorrentInfo | undefined, idx: num
     id: `local:${d.id}:${idx}`, kind: 'local', name: baseName(file.path), parentName: torrentName || d.name,
     hash: d.infoHash, state: liveSwarmState(d, live), size: file.size, progress: clampPercent(file.progress * 100),
     downloaded: file.downloaded, fileIndex: idx, downloadId: d.id, parent: 'torrent', files: [d], live,
-    risk: d.status !== 'completed' ? undefined : undefined,
+    risk: undefined,
   }
 }
 
@@ -214,9 +214,11 @@ function adaptDriveItem(
   // id/size/name/state come from the API item; progress from verified state or
   // the intent's own progressBytes — never the pack aggregate.
   const state = normalizeState(it.status)
-  const progress = state === 'completed' ? 100
-    : it.progressBytes !== undefined && it.size > 0 ? clampPercent(100 * it.progressBytes / it.size)
-      : clampPercent(100 * (it.progress ?? 0))
+  let progress = 100
+  if (state !== 'completed') {
+    progress = it.progressBytes !== undefined && it.size > 0 ? 100 * it.progressBytes / it.size : 100 * (it.progress ?? 0)
+  }
+  progress = clampPercent(progress)
   const base: FileRow = {
     id: it.id, kind: 'drive', name: it.name, parentName: it.name, hash: it.infoHash, state,
     origin: it.status, size: it.size, progress, downloaded: it.progressBytes ?? it.downloaded, rate: it.rateBps,
@@ -248,7 +250,7 @@ function adaptStreamItem(it: ManagerFile, live: TorrentInfo | undefined): FileRo
 }
 
 function adaptLocalItem(it: ManagerFile, parent: DownloadEntry | undefined, live: TorrentInfo | undefined): FileRow {
-  const parentScope: ParentScope = !parent || parent.fileIndex === undefined || parent.fileIndex === -2 ? 'torrent' : 'file'
+  const parentScope: ParentScope = parent?.fileIndex === undefined || parent.fileIndex === -2 ? 'torrent' : 'file'
   if (!parent) {
     return {
       id: it.id, kind: 'local', name: it.name, parentName: it.name, hash: it.infoHash,

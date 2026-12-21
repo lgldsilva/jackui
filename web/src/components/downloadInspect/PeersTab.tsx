@@ -13,7 +13,7 @@ type Props = { readonly downloadId: number }
 // (matters for ratio), then who sends to us, then highest availability.
 function sortPeers(peers: PeerInfo[]): PeerInfo[] {
   return [...peers].sort((a, b) =>
-    b.upRate - a.upRate || b.downRate - a.downRate || b.availability - b.availability,
+    b.upRate - a.upRate || b.downRate - a.downRate || b.availability - a.availability,
   )
 }
 

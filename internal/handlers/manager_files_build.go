@@ -21,6 +21,10 @@ import (
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
+// managerLocalIDPrefix is the ID stem of kind-local manager rows:
+// "local:<downloadId>" (fallback) or "local:<downloadId>:<fileIndex>".
+const managerLocalIDPrefix = "local:"
+
 func managerHiddenFilter(deps ManagerFilesDeps, c *gin.Context, userID int) hiddenDownloadFilter {
 	if deps.Hidden == nil {
 		return hiddenDownloadFilter{}
@@ -44,7 +48,7 @@ func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta) []ManagerF
 			for _, f := range files {
 				idx := f.Index
 				out = append(out, ManagerFile{
-					ID:   "local:" + strconv.Itoa(id) + ":" + strconv.Itoa(idx),
+					ID:   managerLocalIDPrefix + strconv.Itoa(id) + ":" + strconv.Itoa(idx),
 					Kind: managerKindLocal, DownloadID: &id, InfoHash: hash, FileIndex: &idx,
 					Name: managerBaseName(f.Path), Size: f.Size, Downloaded: f.Downloaded, Progress: f.Progress,
 					Status: d.Status, CompletedAt: managerCompletedAt(d),
@@ -57,7 +61,7 @@ func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta) []ManagerF
 		idx := d.FileIndex
 		id := d.ID
 		return []ManagerFile{{
-			ID:   "local:" + strconv.Itoa(id) + ":" + strconv.Itoa(idx),
+			ID:   managerLocalIDPrefix + strconv.Itoa(id) + ":" + strconv.Itoa(idx),
 			Kind: managerKindLocal, DownloadID: &id, InfoHash: hash, FileIndex: &idx,
 			Name: managerRowDisplayName(d), Size: d.FileSize, Downloaded: d.BytesDownloaded, Progress: d.Progress,
 			Status: d.Status, CompletedAt: managerCompletedAt(d),
@@ -87,7 +91,7 @@ func managerRowDisplayName(d downloads.Download) string {
 func managerLocalFallback(d downloads.Download, hash string) ManagerFile {
 	id := d.ID
 	return ManagerFile{
-		ID: "local:" + strconv.Itoa(id), Kind: managerKindLocal, DownloadID: &id, InfoHash: hash,
+		ID: managerLocalIDPrefix + strconv.Itoa(id), Kind: managerKindLocal, DownloadID: &id, InfoHash: hash,
 		Name: d.Name, Size: d.FileSize, Downloaded: d.BytesDownloaded, Progress: d.Progress,
 		Status: d.Status, CompletedAt: managerCompletedAt(d),
 	}
