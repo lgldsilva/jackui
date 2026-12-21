@@ -22,6 +22,7 @@ tags:
   - name: hls
   - name: subtitles
   - name: favorites
+  - name: downloads
 
 paths:
   /api/auth/login:
@@ -827,6 +828,45 @@ paths:
       responses:
         '200': { description: OK }
 
+  /api/downloads/manager/files:
+    get:
+      operationId: downloadsManagerFiles
+      tags: [downloads]
+      summary: The caller's individual files across local downloads, live streams and Drive publications.
+      description: >
+        User-scoped file manager listing. kind "local" rows come from the
+        caller's downloads (a whole-torrent row expands to one item per file
+        via live metadata; a concrete fileIndex lists only the selected file;
+        an inactive whole torrent keeps a single fallback item). kind "stream"
+        rows are the caller's favourites whose torrent is live now, expanded
+        to individual files (inactive favourites are not listed). kind
+        "drive" rows are the caller's publication intents (pack members and
+        standalone publications), carrying accountId + logicalId so the client
+        can group same-hash packs. Seed-only and archived rows are excluded;
+        the hidden curtain applies. Search runs before pagination; ordering
+        is stable (kind, name, id).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 }, description: 'Page size, bounded 1..200.' }
+        - { name: cursor, in: query, required: false, schema: { type: string }, description: Opaque nextCursor from a previous page. }
+        - { name: search, in: query, required: false, schema: { type: string, maxLength: 256 }, description: 'Case-insensitive substring on name or infoHash, applied before pagination.' }
+      responses:
+        '200':
+          description: One page of manager files.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagerFilesPage' }
+        '400':
+          description: Bad limit or cursor.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '401':
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -986,3 +1026,33 @@ components:
       properties:
         playMethod: { type: string, enum: [direct, transcode] }
         reason: { type: string }
+    ManagerFilesPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          description: 'One page of files, stable order (kind, name, id).'
+          items: { $ref: '#/components/schemas/ManagerFile' }
+        total: { type: integer, description: 'Count after search, before pagination.' }
+        nextCursor: { type: string, description: 'Opaque cursor of the next page; absent on the last page.' }
+    ManagerFile:
+      type: object
+      required: [id, kind, infoHash, name, size, status]
+      properties:
+        id: { type: string, description: 'Stable: local:<downloadId>[:<fileIndex>] | stream:<infoHash>[:<fileIndex>] | drive:<intentId>' }
+        kind: { type: string, enum: [local, stream, drive] }
+        downloadId: { type: integer, description: kind local only }
+        publicationId: { type: string, description: kind drive only }
+        infoHash: { type: string, description: Lowercase hex torrent info hash }
+        fileIndex: { type: integer, description: Torrent file index when known }
+        name: { type: string }
+        size: { type: integer, format: int64 }
+        downloaded: { type: integer, format: int64 }
+        progress: { type: number, minimum: 0, maximum: 1 }
+        status: { type: string, description: 'local: download status; stream: live torrent status; drive: intent state' }
+        completedAt: { type: string, format: date-time }
+        progressBytes: { type: integer, format: int64, description: 'kind drive only: bytes this node has read of the file while it uploads' }
+        rateBps: { type: integer, format: int64, description: 'kind drive only: upload speed in bytes/s while it runs; ETA is computed client-side' }
+        accountId: { type: string, description: kind drive only — pack matching }
+        logicalId: { type: string, description: kind drive only — pack matching }

@@ -15,7 +15,7 @@ afterEach(cleanup)
 
 function show(files: DownloadEntry[]) {
   const live = { infoHash: 'abc', files: [0, 1].map(index => ({ index, path: 'Season/' + index, size: 100, progress: 0.5, downloaded: 50, isVideo: true, priority: 'normal' })) } as TorrentInfo
-  const row = { files, live, hash: 'abc' } as Row
+  const row = { id: 'local:1:-2', files, live, hash: 'abc' } as Row // real id: swarm gates match on it
   const content = {
     activeTab: 'all', tabTorrents: {}, tabDownloads: {}, torrentsLoaded: true,
     drive: { items: [], packs: [] }, selected: new Set(), openLocalFor: vi.fn(),

@@ -19,6 +19,7 @@ vi.mock('../../publication/PublicationContext',()=>({
 }))
 vi.mock('../DownloadsTabContent',()=>({DownloadsTabContent:()=> <p>File actions</p>}))
 vi.mock('../../downloadInspect/PeersTab',()=>({default:()=> <p>Peer list</p>}))
+vi.mock('../../../api/stream-health',()=>({streamTrackers:vi.fn(async()=>[])}))
 vi.mock('../NetworkTab',()=>({NetworkTab:()=> <p>Limits</p>}))
 
 const infoHash = 'f'.repeat(40)
@@ -48,6 +49,7 @@ function props(){
 beforeEach(async()=>{
   await i18n.changeLanguage('pt')
   localStorage.clear()
+  localStorage.setItem('jackui:downloads.filesView', 'false')
   mocks.port.mockResolvedValue({data:{listen:321,vpn:'mismatch',forwarded:654}})
   mocks.confirm.mockResolvedValue(true)
 })
@@ -68,6 +70,7 @@ it('shows swarm, seed and upload nodes separately and drills into the selected f
   click('.dm-tabs button:nth-child(2)')
   expect(screen.getByText('Peer list')).toBeVisible()
   click('.dm-tabs button:nth-child(3)')
+  await screen.findByText('test.test') // TrackerTab scrapes async, then falls back to the masked announce hosts
   expect(at('.dm-detail')).toHaveTextContent('test.test')
   expect(at('.dm-detail')).not.toHaveTextContent('secret')
   click('.dm-tabs button:nth-child(4)')
@@ -128,7 +131,7 @@ it('sorts, hides and restores columns, filters server and tracker, toggles rows 
   ui.rerender(<Manager {...p} content={{...content,tabDownloads:{...content.tabDownloads,all:[]}}}/>)
   expect(at('.dm-head input')).not.toBeChecked()
   click('.dm-new')
-  click('.dm-classic')
+  fireEvent.click(document.querySelectorAll('.dm-classic')[1]!) // SECOND header button switches to the card view
   expect(p.add).toHaveBeenCalled()
   expect(p.classic).toHaveBeenCalled()
   click('.dm aside button:last-child')

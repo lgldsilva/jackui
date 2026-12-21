@@ -1,13 +1,15 @@
-import { useState } from 'react'
-import { WHOLE_TORRENT_FILE_INDEX } from '../../../api/downloads'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { liveSwarmVisible } from './files'
 import { useTranslation } from 'react-i18next'
 import { FileListContext } from '../CardParts'
 import { X } from 'lucide-react'
 import { trackerHosts } from '../../../lib/trackerHosts'
 import { formatBytes } from '../../../lib/format'
+import { usePersistedState } from '../../../lib/storage'
 import PeersTab from '../../downloadInspect/PeersTab'
 import { TorrentConnections } from '../../TorrentConnections'
 import { DownloadsTabContent } from '../DownloadsTabContent'
+import { TrackerTab } from './TrackerTab'
 import type { Content, Row } from './queue'
 import { speed } from './ManagerTable'
 
@@ -40,8 +42,11 @@ function TorrentContents({ row }: Readonly<{ row: Row }>) {
   const { t } = useTranslation()
   const [offset, setOffset] = useState(0)
   const files = row.live?.files
-  if (!files || files.length < 2 || row.nodes) return null
-  if (row.files.length && !row.files.some(f => f.fileIndex === WHOLE_TORRENT_FILE_INDEX)) return null
+  // Only CONFIRMED parents may list the live torrent's contents (stream
+  // parents, joined whole-torrent locals): a Drive row without pack/pub/node
+  // or a parentless local with a same-hash live would list files outside the
+  // cut. File-scoped children (no WHOLE index) are excluded by the same gate.
+  if (!files || files.length < 2 || row.nodes || !liveSwarmVisible(row)) return null
   const limit = 50
   const start = offset < files.length ? offset : 0
   const end = Math.min(start + limit, files.length)
@@ -61,7 +66,11 @@ function TorrentContents({ row }: Readonly<{ row: Row }>) {
 
 function Files({row:r, content:c}: Readonly<{row:Row; content:Content}>) {
   const tab = c.activeTab
-  const stream = !r.files.length && !r.nodes && r.live ? [r.live] : []
+  // Stream inference only for CONFIRMED parents (liveSwarmVisible), and
+  // never for rows that already carry their own files — a whole-torrent
+  // local row (-2) already gets the swarm via downloadSwarms: duplicating
+  // it in tabTorrents would render the stream twice and double streamDrop.
+  const stream = !r.files.length && liveSwarmVisible(r) && r.live ? [r.live] : []
   return <FileListContext.Provider value={r.pack ? 'pack' : 'single'}>
     <DownloadsTabContent {...c} onToggleSelected={undefined} hasCompletedForTab={false} effectiveCompletedFilter="all"
       downloadSwarms={r.files.length > 0 && r.live ? [r.live] : undefined}
@@ -72,15 +81,58 @@ function Files({row:r, content:c}: Readonly<{row:Row; content:Content}>) {
   </FileListContext.Provider>
 }
 
+// Lower-panel resize bounds, in px. The splitter is a native range input:
+// arrows/PageUp/PageDown step the height, Home/End jump to the bounds and
+// pointer drags are native — no custom handlers, accessible by default.
+const MIN_DETAIL = 96
+const maxDetail = () => Math.max(MIN_DETAIL, Math.round(window.innerHeight * 0.6))
+const clampDetail = (h: number) => Math.min(maxDetail(), Math.max(MIN_DETAIL, h))
+
 export function Details({ row, content, panel, open, close }: Readonly<{
   row: Row; content: Content; panel: Panel; open:(p:Panel)=>void; close:()=>void
 }>) {
   const { t } = useTranslation()
+  // Persisted panel height (0 = default 30dvh from CSS). Set as a CSS var so
+  // the mobile full-details overlay (height:auto) ignores it cleanly; the
+  // panel flex-shrinks if the available space is smaller than the value.
+  const [detailHeight, setDetailHeight] = usePersistedState('downloads.detailHeight', 0)
+  const apply = (h: number) => setDetailHeight(clampDetail(h))
+  const section = useRef<HTMLElement>(null)
+  // The full-details overlay is driven by a CONTAINER query on .dm-root
+  // (≤930px), not by the window, so watch the real container width.
+  const [overlay, setOverlay] = useState(false)
+  useEffect(() => {
+    const root = section.current?.closest('.dm-root') as HTMLElement | null
+    if (!root || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setOverlay(root.clientWidth <= 930))
+    ro.observe(root)
+    return () => ro.disconnect()
+  }, [])
+  // Overlay open: the panel takes focus and the covered bar/queue/footer are
+  // inert (out of the tab order) while open; closing restores focus to the
+  // element that opened the panel. Desktop never applies inert (overlay false).
+  useEffect(() => {
+    const el = section.current
+    if (!el || !overlay) return
+    const siblings = [...el.parentElement!.children].filter(c => c !== el)
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    siblings.forEach(c => c.setAttribute('inert', ''))
+    el.focus({ preventScroll: true })
+    return () => {
+      siblings.forEach(c => c.removeAttribute('inert'))
+      before?.focus({ preventScroll: true })
+    }
+  }, [overlay])
   const hosts = new Set([
     ...trackerHosts(row.live?.trackers), ...row.files.flatMap(f => trackerHosts([],f.magnet)),
     ...(row.pack?.trackerDomains ?? row.pub?.trackerDomains ?? []),
   ])
-  return <section className="dm-detail">
+  return <section ref={section} tabIndex={-1} className="dm-detail"
+    style={detailHeight > 0 ? ({ '--dm-detail-h': `${detailHeight}px` } as CSSProperties) : undefined}>
+    <input type="range" className="dm-resize" aria-label={t('manager.details')}
+      min={MIN_DETAIL} max={maxDetail()} step={16}
+      value={detailHeight > 0 ? detailHeight : Math.round(window.innerHeight * 0.3)}
+      onChange={e => apply(Number(e.target.value))}/>
     <div className="dm-tabs">{panels.map(p =>
       <button key={p} aria-pressed={p===panel} onClick={() => open(p)}>{t(`manager.${p}`)}</button>)}
       <button className="ml-auto" aria-label={t('manager.close')} onClick={close}><X size={17}/></button>
@@ -93,7 +145,7 @@ export function Details({ row, content, panel, open, close }: Readonly<{
         {row.files.length > 0 && <PeersTab downloadId={row.files[0].id}/>}
         {!row.live && !row.files.length && t('downloads.page.swarmUnknown')}
       </>}
-      {panel === 'trackers' && <p className="break-all">{[...hosts].join(' · ') || '—'}</p>}
+      {panel === 'trackers' && <TrackerTab hash={row.hash} fallbackHosts={Array.from(hosts) /* masked domains only */}/>}
       {panel === 'files' && <Files key={row.id} row={row} content={content}/>}
     </div>
   </section>

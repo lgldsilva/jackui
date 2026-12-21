@@ -1,0 +1,39 @@
+/* Flat individual-files view additions (new file: manager.css is owned by the
+   classic layout worktree). Only the classes the files view introduces; every
+   reused .dm-* rule keeps coming from manager.css so both tables stay aligned. */
+
+.dm-file-parent {
+  color: var(--text-muted, var(--text-secondary));
+  font-size: 10px;
+  font-weight: 400;
+  flex: none;
+  max-width: 45%;
+}
+
+.dm-kind { flex: none; color: var(--text-secondary) }
+
+.dm-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--line);
+}
+
+.dm-pager button {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 10px;
+  background: var(--bg-secondary);
+}
+
+.dm-pager button:disabled { opacity: .5; cursor: default }
+
+.dm-scrape { display: flex; flex-direction: column; gap: 6px; font-size: 12px }
+.dm-scrape li { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere }
+.dm-scrape li span:last-child { color: var(--text-secondary); flex: none }
+
+.dm-source-note { color: var(--text-muted, var(--text-secondary)) }

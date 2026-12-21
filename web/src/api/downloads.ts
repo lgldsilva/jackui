@@ -363,11 +363,18 @@ export const downloadDetails = async (id: number): Promise<DownloadDetails> => {
   return data
 }
 
-// PeerInfo: a peer connected to the torrent. `availability` is the fraction (0..1) of
-// the pieces the peer has. `sending`/`receiving` are INFERRED from the rates (the
-// anacrolix lib does not expose choke/interest). `addr` may repeat across polls.
+// PeerInfo: a peer connected to the torrent. `availability` is the fraction (0..1)
+// of the pieces the peer has. Direction is NOT shipped by the backend: it is
+// derived by the UI from `downloaded`/`uploaded` total deltas between polls
+// (rates and lifetime totals both misreport idle connections). `addr` may
+// repeat across polls (masked prefix) — key rows on `connId`, which is unique
+// per connection (reconnects and parallel TCP/uTP connections split).
+// `ip`/`port` are present ONLY in an interactive-admin response (the backend
+// omits them for everyone else): the full address is displayed only when the
+// response actually carries it.
 export type PeerInfo = {
   addr: string
+  connId?: string
   client?: string
   network?: string
   availability: number
@@ -376,9 +383,8 @@ export type PeerInfo = {
   downloaded: number
   uploaded: number
   isSeeder: boolean
-  receiving: boolean
-  sending: boolean
-  encrypted?: boolean
+  ip?: string
+  port?: number
 }
 
 // DownloadPeers: live snapshot of the peers. `active=false` when the torrent is not
@@ -387,8 +393,8 @@ export type DownloadPeers = {
   peers: PeerInfo[]
   active: boolean
 }
-export const downloadPeers = async (id: number): Promise<DownloadPeers> => {
-  const { data } = await api.get<DownloadPeers>(`/downloads/${id}/peers`)
+export const downloadPeers = async (id: number, signal?: AbortSignal): Promise<DownloadPeers> => {
+  const { data } = await api.get<DownloadPeers>(`/downloads/${id}/peers`, { signal })
   return data
 }
 

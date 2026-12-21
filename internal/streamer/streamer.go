@@ -133,6 +133,10 @@ type Streamer struct {
 	// relocatedTorrents is the handle each hash was last opened with on the
 	// relocated seed storage (IsRelocated); guarded by mu.
 	relocatedTorrents map[metainfo.Hash]*torrent.Torrent
+	// peerSnapshotsOverride replaces the PeerSnapshots read when set (nil in
+	// production). Test seam for packages that can't build live peer
+	// connections; guarded by mu.
+	peerSnapshotsOverride func(metainfo.Hash) ([]PeerSnapshot, error)
 	// mountFS stats relocated files: bounded under the Drive seed roots,
 	// plain elsewhere; nil = boundedfs.DriveMounts.
 	mountFS interface {

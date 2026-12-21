@@ -54,7 +54,21 @@
     "unknown": "VPN unknown",
     "off": "No VPN monitor",
     "jobs": "Selected {{total}} rows. Run {{jobs}} available operations? An operation may affect a whole package.",
-    "pauseDrive": "On Drive this stops seeding and keeps uploading."
+    "pauseDrive": "On Drive this stops seeding and keeps uploading.",
+    "viewFiles": "Files",
+    "viewTorrents": "Torrents",
+    "groupNote": "Also operates on the whole group: {{names}}",
+    "kindLocal": "Local",
+    "kindStream": "Stream",
+    "kindDrive": "Drive",
+    "ofTorrent": "of {{name}}",
+    "predicted": "Predicted: {{when}}",
+    "legacySource": "local queue (endpoint unavailable)",
+    "prev": "Previous",
+    "next": "Next",
+    "range": "{{from}}–{{to}} of {{total}}",
+    "scrapeFailed": "No response",
+    "streamNote": "The operation also affects the live torrent behind {{total}} file(s)."
   },
   "common": {
     "errorTitle": "Something went wrong",
@@ -646,7 +660,11 @@
       "filterAllTrackers": "All sources",
       "sortTracker": "Source",
       "domains": "Trackers · all domains",
-      "trackerActions": {"pause": "Pause group", "resume": "Resume downloads", "seed": "Seed group"},
+      "trackerActions": {
+        "pause": "Pause group",
+        "resume": "Resume downloads",
+        "seed": "Seed group"
+      },
       "trackerConfirm": "{{domain}} · {{count}} operations. Includes torrents with other trackers. Drive uploads continue.",
       "trackerResult": "{{count}} operations · {{failed}} failed",
       "trackerScope": "Across tabs · loaded downloads, local seeds including on-disk files and Drive items with known domains.",
@@ -889,11 +907,19 @@
         "headerPeer": "Peer",
         "headerAvailable": "Available",
         "headerState": "State",
-        "encrypted": "encrypted",
+        "headerDownloaded": "Total ↓",
+        "headerUploaded": "Total ↑",
+        "headerDirection": "Direction",
+        "direction": {
+          "receiving": "receiving",
+          "sending": "sending",
+          "both": "both",
+          "idle": "idle"
+        },
         "badgeSeeder": "seeder",
         "badgeSending": "sending",
         "badgeReceiving": "receiving",
-        "footerNote": "\"Sending\"/\"receiving\" are inferred from current rates — the lib doesn't expose choke/interest state."
+        "footerNote": "\"Sending\"/\"receiving\" are derived from the bytes actually transferred between polls — the lib doesn't expose choke/interest state."
       }
     },
     "modal": {
