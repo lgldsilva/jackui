@@ -9,7 +9,7 @@ require (
 	github.com/anacrolix/missinggo/v2 v2.13.0
 	github.com/anacrolix/torrent v1.63.0
 	github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8
-	github.com/getkin/kin-openapi v0.153.0
+	github.com/getkin/kin-openapi v0.154.0
 	github.com/gin-contrib/cors v1.7.11
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-webauthn/webauthn v0.18.2
