@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { DownloadEntry, TorrentInfo } from '../../../api/client'
-import type { PublicationPack } from '../../../api/publication'
+import type { Publication, PublicationPack } from '../../../api/publication'
 import { trackerScope } from '../../../lib/trackerScope'
 import { queue, type Content } from './queue'
 import { adaptManagerFiles, flattenQueue, fileMatches, liveSwarmVisible, normalizeState, tabAdmits, type ManagerFile, type FileRow } from './files'
@@ -197,4 +197,59 @@ it('drive rows disclose the pack folder as parent and the REAL destination seed 
   const pubRows = adaptManagerFiles([{ id: 'drive:2', kind: 'drive' as const, infoHash: hash, name: 'File2', size: 5, status: 'downloading', downloaded: 1, accountId: 'a', logicalId: 'l', publicationId: 'p1' }], [], [], { items: [pub], packs: [] }, dests)
   expect(pubRows[0].parentName).toBe('PubName')
   expect(pubRows[0].seedNode).toBe('seed-1')
+})
+
+it('keeps a completed child completed in a mixed group, with only the live overlay and the archived cut', () => {
+  const done = { ...entry(2, 1, 'completed'), bytesDownloaded: 1000, progress: 1 }
+  const mixed = { ...content, tabDownloads: { all: [entry(1, 0), done] } } as unknown as Content
+  const row = queue(mixed, scope, [])[0]
+  expect(row.state).toBe('downloading') // grupo misto [baixando, concluído]
+  const flat = flattenQueue([row], 'all')
+  expect(flat.find(f => f.id === 'local:1:0')?.state).toBe('downloading')
+  expect(flat.find(f => f.id === 'local:2:1')?.state).toBe('completed') // não herda o grupo
+  // Overlay live ESPECÍFICO: torrent pausado → só o filho concluído mostra 'paused'.
+  const pausedScope = trackerScope([entry(1, 0), done], [{ ...live([]), status: 'paused' } as TorrentInfo],
+    { items: [], packs: [], reload: async () => {} }, '')
+  const pausedFlat = flattenQueue(queue(mixed, pausedScope, []), 'all')
+  expect(pausedFlat.find(f => f.id === 'local:1:0')?.state).toBe('downloading')
+  expect(pausedFlat.find(f => f.id === 'local:2:1')?.state).toBe('paused')
+  // Archived corta por cima de tudo.
+  const archived = flattenQueue(queue(mixed, scope, []), 'archived')
+  expect(archived.every(f => f.state === 'archived')).toBe(true)
+})
+
+it('fills a standalone Drive publication with progress, uploaded bytes, up rate, ETA and predictedAt', () => {
+  const before = Date.now()
+  const pub = {
+    id: 'p1', state: 'uploading', accountId: 'a', logicalId: 'l', assetId: 'torrent:' + hash,
+    name: 'Standalone', contentSize: 100, progressBytes: 50, rateBps: 5, sourceMode: 'local_seed', createdAt: '',
+  } as Publication
+  // Fixture isolado: sem locais/streams na fila — a linha [0] é a pub.
+  const empty = { ...content, tabDownloads: { all: [] }, tabTorrents: { all: [] } } as unknown as Content
+  const pubScope = trackerScope([], [], { items: [pub], packs: [], reload: async () => {} }, '')
+  const row = queue(empty, pubScope, [])[0]
+  const [flat] = flattenQueue([row], 'all')
+  expect(flat).toMatchObject({ id: 'drive:p1', kind: 'drive', progress: 50, downloaded: 50, up: 5, rate: 5 })
+  expect(flat?.down).toBeUndefined() // publicação é UPLOAD: nunca down
+  expect(flat?.eta).toBe(10) // (100−50)/5 B/s
+  expect(flat?.predictedAt).toBeGreaterThanOrEqual(before + 9_900)
+  expect(flat?.predictedAt).toBeLessThanOrEqual(Date.now() + 10_100)
+  // Sucesso REAL do Drive: remote_verified → 100%, sem ETA mesmo com rate residual.
+  const donePub = { ...pub, state: 'remote_verified', progressBytes: 100, rateBps: 5 }
+  const [doneFlat] = flattenQueue(
+    [queue(empty, trackerScope([], [], { items: [donePub], packs: [], reload: async () => {} }, ''), [])[0]], 'all')
+  expect(doneFlat).toMatchObject({ progress: 100, downloaded: 100 })
+  expect(doneFlat?.eta).toBeUndefined()
+  expect(doneFlat?.predictedAt).toBeUndefined()
+  // Falha: normalizeState('cancelled') → 'failed' → sem ETA mesmo com rate.
+  const failedPub = { ...pub, state: 'cancelled', progressBytes: 50, rateBps: 5 }
+  const [failedFlat] = flattenQueue(
+    [queue(empty, trackerScope([], [], { items: [failedPub], packs: [], reload: async () => {} }, ''), [])[0]], 'all')
+  expect(failedFlat?.eta).toBeUndefined()
+  expect(failedFlat?.predictedAt).toBeUndefined()
+  // Archived: estado cortado, sem ETA.
+  const [archFlat] = flattenQueue([row], 'archived')
+  expect(archFlat.state).toBe('archived')
+  expect(archFlat.eta).toBeUndefined()
+  expect(archFlat.predictedAt).toBeUndefined()
 })

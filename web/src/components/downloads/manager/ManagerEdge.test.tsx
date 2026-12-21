@@ -23,8 +23,16 @@ vi.mock('../../../api/stream-health',()=>({streamTrackers:vi.fn(async()=>[])}))
 vi.mock('../NetworkTab',()=>({NetworkTab:()=> <p>Limits</p>}))
 
 const hash = 'f'.repeat(40)
-// fileIndex >= 0 torna a linha achatada file-scoped (parent 'file'), a única
-// forma que recebe comando de prioridade na visão flat.
+const showHash = 'd'.repeat(40)
+// Dois episódios do mesmo torrent, sem enxame ao vivo: a linha mostra a pasta
+// comum ('Season'), nunca o nome de um episódio (paridade com o E2E dm-files).
+const episodes = [25, 75].map((percent, fileIndex) => ({
+  name:`Episode ${fileIndex + 1}.mkv`, infoHash:showHash, id:fileIndex + 1, fileIndex,
+  filePath:`Season/Episode ${fileIndex + 1}.mkv`, fileSize:1000, status:'completed',
+  bytesDownloaded:percent * 10, progress:percent / 100, downRate:0,
+})) as DownloadEntry[]
+// fileIndex >= 0 torna a linha file-scoped no modelo achatado do painel; aqui
+// a tabela agrupada exibe o torrent, com o nome armazenado (arquivo único).
 const fileEntry = {
   name:'Movie',infoHash:hash,id:4,fileIndex:0,filePath:'/data/Movie.mkv',status:'downloading',
   magnet:'magnet:?tr=https://amigos-share.club/key',bytesDownloaded:345,fileSize:1000,downRate:100,eta:8,
@@ -32,6 +40,11 @@ const fileEntry = {
 const doneEntry = {
   name:'Done',infoHash:'b'.repeat(40),id:5,fileIndex:0,filePath:'/data/Done.mkv',status:'completed',
   magnet:'magnet:?tr=https://amigos-share.club/key',bytesDownloaded:1000,fileSize:1000,downRate:0,
+} as DownloadEntry
+// Filho SEM name: a busca deve casar pelo filePath sem quebrar.
+const unnamedEntry = {
+  infoHash:'e'.repeat(40),id:9,filePath:'/data/NoName/clip.mkv',fileSize:10,
+  status:'downloading',bytesDownloaded:1,downRate:0,
 } as DownloadEntry
 const streamTorrent = {
   infoHash:'a'.repeat(40),name:'Stream',status:'downloading',progress:0.6,bytesDownloaded:30,bytesUploaded:10,
@@ -44,7 +57,7 @@ const pack = {
 } satisfies PublicationPack
 const scope = trackerScope([fileEntry,doneEntry],[streamTorrent],{items:[],packs:[pack],reload:vi.fn()},'')
 const content = {
-  tabDownloads:{all:[fileEntry,doneEntry],completed:[doneEntry],network:[],paused:[],queued:[],failed:[]},
+  tabDownloads:{all:[...episodes,fileEntry,doneEntry,unnamedEntry],completed:[...episodes,doneEntry],network:[],paused:[],queued:[],failed:[]},
   tabTorrents:{all:[streamTorrent],completed:[streamTorrent],network:[],paused:[],queued:[],failed:[]},
   drive:scope.drive,totalDown:10,totalUp:4,totalPeers:0,activeTab:'all',
   onSetPriority:mocks.priority,onTorrentPriority:mocks.priority,
@@ -57,8 +70,9 @@ function props(){
 beforeEach(async()=>{
   await i18n.changeLanguage('pt')
   localStorage.clear()
-  // Sem 'jackui:downloads.filesView' o default é a visão FLAT de arquivos.
-  mocks.get.mockResolvedValue({data:{listen:321,vpn:'mismatch',forwarded:654}}) // payload sem items → legacy
+  // Preferência antiga filesView=true (lista de arquivos) deve ser ignorada.
+  localStorage.setItem('jackui:downloads.filesView','true')
+  mocks.get.mockResolvedValue({data:{listen:321,vpn:'mismatch',forwarded:654}})
   mocks.confirm.mockResolvedValue(true)
 })
 afterEach(()=>{ cleanup();vi.resetAllMocks() })
@@ -68,78 +82,49 @@ function at(selector:string) {
   if (!el) throw Error(selector)
   return el
 }
-const hit = (name:string) => screen.getByLabelText(`${i18n.t('manager.details')} ${name}`)
-const flatNames = () => [...document.querySelectorAll('.dm-row .dm-name')].map(el => el.textContent)
+const groupedNames = () => [...document.querySelectorAll('.dm-row .dm-name')].map(el => el.textContent)
 const asideButton = (label:string) => [...document.querySelectorAll('aside button')]
   .find(b => b.textContent?.includes(label)) as HTMLElement
 
-it('offers context-menu priority in the flat view only for active local files',async()=>{
-  const original = HTMLDialogElement.prototype.showModal
-  HTMLDialogElement.prototype.showModal = vi.fn()
-  try {
-    render(<Manager {...props()}/>)
-    await screen.findByText('Movie.mkv')
-    // Header da visão flat: alterna para torrents (aria-label de 'Torrents').
-    expect(at('.dm-classic')).toHaveAttribute('aria-label','Torrents')
-    // Arquivo local ativo e file-scoped: prioridade disponível.
-    fireEvent.contextMenu(hit('Movie.mkv'))
-    expect(at('.dm-menu div')).not.toBeNull()
-    fireEvent.click(at('.dm-menu div button')) // Baixa
-    expect(mocks.priority).toHaveBeenCalledWith(4,'low')
-    // Arquivo concluído: nenhuma prioridade.
-    fireEvent.contextMenu(hit('Done.mkv'))
-    expect(document.querySelector('.dm-menu div')).toBeNull()
-    // Linha de stream: nenhuma prioridade.
-    fireEvent.contextMenu(hit('Stream'))
-    expect(document.querySelector('.dm-menu div')).toBeNull()
-    // Linha de Drive (pack com nós): nenhuma prioridade, mas o menu abre.
-    fireEvent.contextMenu(hit('Folder'))
-    expect(document.querySelector('.dm-menu div')).toBeNull()
-    expect(at('.dm-menu button')).not.toBeNull()
-  } finally { HTMLDialogElement.prototype.showModal=original }
+it('ignores the persisted files preference and always renders the grouped queue without mixing origins',async()=>{
+  render(<Manager {...props()}/>)
+  await screen.findByText('Season') // pasta comum, não 'Episode 1.mkv'
+  expect(at('.dm-head')).not.toBeNull()                 // tabela agrupada
+  expect(document.querySelector('.dm-pager')).toBeNull() // paginação da lista flat saiu do topo
+  // Sem misturar origens: locais primeiro, depois stream, depois Drive.
+  expect(groupedNames()).toEqual(['Season','Movie','Done','/data/NoName/clip.mkv','Stream','Folder'])
 })
 
-it('filters flat rows by search and state, and flags the local legacy source',async()=>{
+it('finds a torrent by known child names even when the row shows the folder',async()=>{
   render(<Manager {...props()}/>)
-  await screen.findByText('Movie.mkv')
-  expect(document.querySelector('.dm-source-note')).not.toBeNull() // endpoint indisponível → fila local
+  await screen.findByText('Season')
+  fireEvent.change(at('input[type=search]'),{target:{value:'Episode 2.mkv'}}) // nome do FILHO, não da linha ('Season')
+  expect(at('.dm-row .dm-name')).toHaveTextContent('Season')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
+  fireEvent.change(at('input[type=search]'),{target:{value:showHash}}) // hash também casa
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
+  fireEvent.change(at('input[type=search]'),{target:{value:'clip.mkv'}}) // filho sem name: casa pelo filePath
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
   fireEvent.change(at('input[type=search]'),{target:{value:'zzz'}})
   expect(screen.getByText(i18n.t('manager.empty'))).toBeVisible()
-  fireEvent.change(at('input[type=search]'),{target:{value:''}})
-  fireEvent.click(asideButton(i18n.t('manager.downloading')))
-  const shown = flatNames().join('|')
-  expect(shown).toContain('Movie')
-  expect(shown).not.toContain('Done')
 })
 
-it('pages the API-backed flat view with explicit next/previous',async()=>{
-  const page = { items:[{ id:'m1',kind:'local',downloadId:4,infoHash:hash,fileIndex:0,
-    name:'movie.mkv',size:1000,downloaded:400,progress:0.4,status:'downloading' }], total:60, nextCursor:'c2' }
-  mocks.get.mockImplementation((url:string,config?:{params?:{cursor?:string}})=>{
-    if (url.includes('manager/files')) return Promise.resolve({ data: config?.params?.cursor
-      ? { items:[], total:60 } : page })
-    return Promise.resolve({ data:{ listen:321,vpn:'mismatch',forwarded:654 } })
-  })
+it('filters grouped rows by state from the sidebar',async()=>{
   render(<Manager {...props()}/>)
-  await screen.findByText('movie.mkv')
-  const pager = at('.dm-pager')
-  const buttons = [...pager.querySelectorAll('button')]
-  expect(buttons[0]).toBeDisabled() // página 0
-  expect(buttons[1]).toBeEnabled()  // nextCursor presente
-  fireEvent.click(buttons[1])
-  await vi.waitFor(()=>expect(mocks.get.mock.calls.some(call => {
-    const [u, cfg] = call as [string, { params?: { cursor?: string } } | undefined]
-    return String(u).includes('manager/files') && cfg?.params?.cursor === 'c2'
-  })).toBe(true))
-  await screen.findByText(i18n.t('manager.empty'))
-  expect([...at('.dm-pager').querySelectorAll('button')][1]).toBeDisabled() // sem nextCursor
-  expect([...at('.dm-pager').querySelectorAll('button')][0]).toBeEnabled()
+  await screen.findByText('Season')
+  fireEvent.click(asideButton(i18n.t('manager.downloading')))
+  const names = groupedNames()
+  expect(names).toContain('Movie')           // local baixando
+  expect(names).toContain('Stream')          // stream baixando
+  expect(names).toContain('Folder')          // pack publicando (uploading)
+  expect(names).not.toContain('Season')      // episódios concluídos
+  expect(names).not.toContain('Done')        // concluído
 })
 
 it('shows the active-tab chip and returns to the all tab when a filter is picked',async()=>{
   const p = props()
   render(<Manager {...p} content={{...content,activeTab:'completed'}}/>)
-  await screen.findByText('Done.mkv')
+  await screen.findByText('Done')
   expect(at('.dm-clear')).toHaveTextContent(i18n.t('manager.completed'))
   fireEvent.click(asideButton(i18n.t('manager.downloading')))
   expect(p.tab).toHaveBeenCalledWith('all')
@@ -154,15 +139,16 @@ it('replaces the table with the network panel on the network tab',()=>{
 it('shows the loading placeholder while the content loads',()=>{
   render(<Manager {...props()} content={{...content,loading:true}}/>)
   expect(screen.getByText(i18n.t('manager.loading'))).toBeVisible()
+  expect(document.querySelector('.dm-row')).toBeNull()
 })
 
-it('does not offer priority to guests even in the flat view',async()=>{
+it('does not offer priority to guests',async()=>{
   const original = HTMLDialogElement.prototype.showModal
   HTMLDialogElement.prototype.showModal = vi.fn()
   try {
     render(<Manager {...props()} guest admin={false}/>)
-    await screen.findByText('Movie.mkv')
-    fireEvent.contextMenu(hit('Movie.mkv'))
+    await screen.findByText('Season')
+    fireEvent.contextMenu(at('.dm-row .dm-hit'))
     expect(at('.dm-menu')).not.toBeNull()          // menu abre
     expect(document.querySelector('.dm-menu div')).toBeNull() // sem prioridade
   } finally { HTMLDialogElement.prototype.showModal=original }

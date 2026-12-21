@@ -11,6 +11,7 @@ import type { Publication, PublicationPack, PublicationDestination } from '../..
 import { hashOfAsset } from '../../../lib/drivePublications'
 import { packKey } from '../../../lib/drivePacks'
 import { queue, type Content, type Row, type Scope } from './queue'
+import { fileEta } from './rates'
 import type { ManagerFile } from './filesApi'
 
 export type { ManagerFile }
@@ -142,10 +143,21 @@ function driveRowFromPack(pack: PublicationPack, state: string, live?: TorrentIn
 
 function driveRowFromPub(pub: Publication): FileRow {
   const done = DRIVE_DONE.has(pub.state)
+  // A standalone publication carries its OWN transfer state (never the pack
+  // aggregate): percent and bytes from progressBytes, the intent's rateBps as
+  // UPLOAD traffic on `up`/`rate` (never `down`) and an ETA from the same
+  // fileEta rule the compact list uses — only while actively uploading.
+  const downloaded = pub.progressBytes
+  const progress = done ? 100 : clampPercent(pub.contentSize > 0 ? (pub.progressBytes ?? 0) / pub.contentSize * 100 : 0)
+  // Real semantic state: failed/staged/queued/verifying never get an ETA,
+  // even with a stale rateBps.
+  const eta = done ? undefined
+    : fileEta({ size: pub.contentSize, downloaded, state: normalizeState(pub.state) }, pub.rateBps, Date.now())
   return {
     id: `drive:${pub.id}`, kind: 'drive', name: pub.name || pub.assetId, parentName: pub.name || pub.assetId,
     hash: pub.assetId?.startsWith('torrent:') ? pub.assetId.split(':')[1] ?? '' : '', state: done ? 'completed' : 'uploading',
-    size: pub.contentSize, progress: done ? 100 : 0, parent: 'pack', files: [], pub,
+    size: pub.contentSize, progress, downloaded, up: pub.rateBps, rate: pub.rateBps,
+    eta: eta?.eta, predictedAt: eta?.predictedAt, parent: 'pack', files: [], pub,
     nodes: pub.nodeId ? [pub.nodeId] : undefined, publicationId: pub.id,
   }
 }
@@ -155,23 +167,22 @@ function driveRowFromPub(pub: Publication): FileRow {
  * the legacy fallback. Whole torrents expand through LIVE metadata; inactive
  * whole torrents and fileless swarms keep a single row (the API's fallback
  * item semantics). Archived/hidden exclusion is inherited from queue(). */
-const localFileState = (d: DownloadEntry, live: TorrentInfo | undefined, r: Row, tab: string): string => {
-  if (tab === 'archived') return 'archived'
-  // queue.ts:51: a completed local download shows the live swarm state
-  // (seeding/paused) so pause/resume semantics keep working.
-  const liveState = live?.status
-  if (d.status === 'completed' && (liveState === 'seeding' || liveState === 'paused')) return liveState
-  return d.status === 'completed' && r.state ? r.state : d.status
-}
 
 function flatLocalRow(d: DownloadEntry, r: Row, tab: string, whole: boolean): FileRow {
   return { ...localRowFromFile(d, r.live, whole ? 'torrent' : 'file'),
-    state: localFileState(d, r.live, r, tab), risk: r.risk }
+    // Archived cuts first; otherwise a completed file mirrors ONLY the
+    // specific live overlay (liveSwarmState) — in a mixed group
+    // [downloading, completed] the completed child keeps 'completed'.
+    state: tab === 'archived' ? 'archived' : liveSwarmState(d, r.live), risk: r.risk }
 }
 
 function flatDriveRow(r: Row, tab: string): FileRow | undefined {
   if (r.pack) return { ...driveRowFromPack(r.pack, tab === 'archived' ? 'archived' : r.state, r.live), seedNode: r.seedNode, risk: r.risk }
-  if (r.pub) return { ...driveRowFromPub(r.pub), state: tab === 'archived' ? 'archived' : r.state, seedNode: r.seedNode, risk: r.risk }
+  if (r.pub) {
+    const flat = { ...driveRowFromPub(r.pub), state: tab === 'archived' ? 'archived' : r.state, seedNode: r.seedNode, risk: r.risk }
+    if (tab === 'archived') { flat.eta = undefined; flat.predictedAt = undefined } // arquivado não transfere
+    return flat
+  }
   return undefined
 }
 

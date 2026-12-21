@@ -1,16 +1,11 @@
 import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode } from 'react'
 import type { DownloadPriority } from '../../../api/client'
 import { useTranslation } from 'react-i18next'
-import { Archive, ArrowDown, Check, CircleAlert, Clock, FileText, Folder, Gauge, LayoutGrid, Layers, ListFilter, Pause, Plus, Search, ShieldAlert, Upload } from 'lucide-react'
-import { usePersistedState } from '../../../lib/storage'
+import { Archive, ArrowDown, Check, CircleAlert, Clock, Gauge, LayoutGrid, Layers, ListFilter, Pause, Plus, Search, ShieldAlert, Upload } from 'lucide-react'
 import { usePublication } from '../../publication/PublicationContext'
 import { queue, visibleSelection, type Content, type Scope, type Row } from './queue'
-import { fileMatches, type FileRow } from './files'
-import { useManagerFiles } from './useManagerFiles'
 import { ManagerTable } from './ManagerTable'
-import { FilesTable } from './FilesTable'
 import { Actions } from './Actions'
-import { FilesActions } from './FilesActions'
 import { Monitor, PortStatus } from './Monitor'
 import { Details, panels, type Panel } from './Details'
 import { NetworkTab } from '../NetworkTab'
@@ -60,20 +55,10 @@ function Context({menu, open, close, priority}: Readonly<{
   </dialog>
 }
 
-/** Flat view priority: ONLY a resolved local row, file-scoped, single file,
- * concrete fileIndex (>=0). Every other kind/parent gets NO priority command. */
-function flatPriorityAction(c: Content, r: FileRow | undefined) {
-  if (r?.kind !== 'local' || r.parent !== 'file') return
-  if (r.files.length !== 1 || (r.fileIndex ?? -1) < 0) return
-  if (r.nodes || !['downloading', 'queued', 'paused'].includes(r.files[0].status)) return
-  return (v: DownloadPriority) => c.onSetPriority(r.files[0].id, v)
-}
-
-/** Context-menu priority for the ACTIVE row, per view mode. */
-function menuPriority(flat: boolean, c: Content, fileVisible: readonly FileRow[], visible: readonly Row[], menu: Menu | undefined, readonly: boolean) {
+/** Context-menu priority for the ACTIVE row of the grouped queue. */
+function menuPriority(c: Content, visible: readonly Row[], menu: Menu | undefined, readonly: boolean) {
   if (readonly || !menu) return undefined
-  const row = (flat ? fileVisible : visible).find(r => r.id === menu.id)
-  return flat ? flatPriorityAction(c, row as FileRow | undefined) : priorityAction(c, row as Row | undefined)
+  return priorityAction(c, visible.find(r => r.id === menu.id))
 }
 
 function priorityAction(c: Content, r: Row | undefined) {
@@ -82,17 +67,14 @@ function priorityAction(c: Content, r: Row | undefined) {
   if (r.files.length === 0) return (v:DownloadPriority) => c.onTorrentPriority(r.hash,v)
 }
 
-/** Visible rows + selection for the ACTIVE mode (flat files or grouped
- * torrents), computed outside the component to keep it readable. */
+/** Visible rows + selection for the grouped queue, computed outside the
+ * component to keep it readable. */
 function selection(
-  flat: boolean, fileRows: readonly FileRow[], rows: readonly Row[],
-  selected: ReadonlySet<string>, effective: Filter,
-  inScope: (r: { nodes?: string[]; seedNode?: string; name: string; hash: string }) => boolean,
+  rows: readonly Row[], selected: ReadonlySet<string>, effective: Filter,
+  inScope: (r: Row) => boolean,
 ) {
-  const fileVisible = flat ? fileRows.filter(r => fileMatches(r, effective) && inScope(r)) : [] as FileRow[]
-  const visible = flat ? [] : rows.filter(r => matches(r, effective) && inScope(r))
-  const activeRows = flat ? fileVisible : visible
-  return { fileVisible, visible, chosen: activeRows.filter(r => selected.has(r.id)) }
+  const visible = rows.filter(r => matches(r, effective) && inScope(r))
+  return { visible, chosen: visible.filter(r => selected.has(r.id)) }
 }
 
 /** Filter sidebar: transfers states, archived, tracker domain, servers. */
@@ -129,47 +111,19 @@ function Aside({ show, filter, activeTab, rows, domain, domains, servers, server
   </aside>
 }
 
-/** Explicit pager for the flat view (cursor stack, never auto-advancing). */
-function Pager({ files }: Readonly<{ files: ReturnType<typeof useManagerFiles> }>) {
-  const { t } = useTranslation()
-  const range = files.pageRange
-  if (!range || (range.total <= 0 && files.page <= 0)) return null
-  return <div className="dm-pager">
-    <button disabled={!files.page || files.navPending} onClick={files.prev}>{t('manager.prev')}</button>
-    <span>{t('manager.range', range)}</span>
-    <button disabled={!files.nextCursor || files.navPending} onClick={files.next}>{t('manager.next')}</button>
-  </div>
-}
-
-/** The table area: flat individual files (default) or the grouped classic table. */
-function ViewSwitch({ flat, files, fileVisible, visible, selected, select, focus, inspect, disabled, setMenu, loading }: Readonly<{
-  flat: boolean
-  files: ReturnType<typeof useManagerFiles>
-  fileVisible: readonly FileRow[]
-  visible: readonly Row[]
-  selected: ReadonlySet<string>
-  select: (ids: Set<string>) => void
-  focus: string
-  inspect: (id: string) => void
-  disabled: boolean
-  setMenu: (m: Menu) => void
-  loading: boolean
+/** Title bar: filters toggle, count, rate monitor, cards switch. */
+function Heading({ show, setShow, count, down, up, sample, classic }: Readonly<{
+  show: boolean; setShow: (v: boolean) => void; count: number; down: number; up: number
+  sample: unknown; classic: () => void
 }>) {
   const { t } = useTranslation()
-  if (loading) return <p className="p-4">{t('manager.loading')}</p>
-  return <>
-    {flat
-      ? <FilesTable rows={fileVisible} selected={selected} select={select}
-          active={focus} inspect={r => inspect(r.id)} disabled={disabled}
-          menu={(r,x,y) => setMenu({ id:r.id,x,y })}/>
-      : <ManagerTable rows={[...visible]} selected={new Set(selected)} select={select}
-          active={focus} inspect={r => inspect(r.id)} disabled={disabled}
-          menu={(r,x,y) => setMenu({ id:r.id,x,y })}/>}
-    {flat && files.source === 'api' && <Pager files={files}/>}
-  </>
+  return <div className="dm-heading">
+    <button className="dm-toggle" onClick={() => setShow(!show)} aria-expanded={show} aria-label={t('manager.filters')}><ListFilter size={19}/></button>
+    <h1>Downloads</h1><span>{count}</span>
+    <Monitor down={down} up={up} sample={sample}/>
+    <button className="dm-classic" onClick={classic} aria-label={t('manager.cards')} title={t('manager.cards')}><LayoutGrid size={16}/></button>
+  </div>
 }
-
-/** Action/search bar + active-filter chip (shared by both view modes). */
 function MainBar({ guest, add, actions, search, onSearch, clear, chip }: Readonly<{
   guest: boolean; add: () => void; actions: ReactNode; search: string
   onSearch: (q: string) => void; clear: () => void; chip: string
@@ -184,25 +138,6 @@ function MainBar({ guest, add, actions, search, onSearch, clear, chip }: Readonl
     </div>
     {chip && <button className="dm-clear" onClick={clear}>{chip} ×</button>}
   </>
-}
-
-/** Title bar: filters toggle, count, rate monitor, view + layout switches. */
-function Heading({ show, setShow, count, down, up, sample, flat, onToggleView, classic }: Readonly<{
-  show: boolean; setShow: (v: boolean) => void; count: number; down: number; up: number
-  sample: unknown; flat: boolean; onToggleView: () => void; classic: () => void
-}>) {
-  const { t } = useTranslation()
-  return <div className="dm-heading">
-    <button className="dm-toggle" onClick={() => setShow(!show)} aria-expanded={show} aria-label={t('manager.filters')}><ListFilter size={19}/></button>
-    <h1>Downloads</h1><span>{count}</span>
-    <Monitor down={down} up={up} sample={sample}/>
-    <button className="dm-classic" onClick={onToggleView} aria-pressed={flat}
-      aria-label={flat ? t('manager.viewTorrents') : t('manager.viewFiles')}
-      title={flat ? t('manager.viewTorrents') : t('manager.viewFiles')}>
-      {flat ? <Folder size={16}/> : <FileText size={16}/>}
-    </button>
-    <button className="dm-classic" onClick={classic} aria-label={t('manager.cards')} title={t('manager.cards')}><LayoutGrid size={16}/></button>
-  </div>
 }
 
 /** UI-local manager state (selection, focus, panels, filters) + its handlers. */
@@ -221,8 +156,10 @@ function useManagerUi(c: Content, tab: (t: Tab) => void) {
     reset(); setFilter(f)
     if (c.activeTab !== 'all') tab('all')
   }
-  function inspect(id:string, section:Panel) {
-    setFocus(id); setPanel(section); setMenu(undefined)
+  function inspect(id:string, section?:Panel) {
+    setFocus(id); setMenu(undefined)
+    if (section) setPanel(section)
+    else if (!focus) setPanel('files') // first open: files tab; switching parents keeps the last tab
   }
   return { filter, setFilter, server, setServer, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect }
 }
@@ -232,40 +169,37 @@ export function Manager(p: Readonly<Props>) {
   const c = p.content
   const destinations = usePublication()?.destinations
   const rows = queue(c,p.scope,destinations ?? [])
-  const [flat, setFlat] = usePersistedState('downloads.filesView', true)
   const [search,setSearch] = useState('')
-  const files = useManagerFiles({ content: c, scope: p.scope, destinations: destinations ?? [],
-    search, tab: c.activeTab, enabled: flat && !p.guest, domain: p.domain })
   const ui = useManagerUi(c, p.tab)
   const { filter, setFilter, server, setServer, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect } = ui
   const effective = c.activeTab === 'all' ? filter : 'all'
-  const inScope = useCallback((r: { nodes?: string[]; seedNode?: string; name: string; hash: string }) => {
+  const inScope = useCallback((r: Row) => {
     const query = search.trim().toLowerCase()
     return (!server || r.nodes?.includes(server) || r.seedNode === server)
-      && (r.name.toLowerCase().includes(query) || r.hash.toLowerCase().includes(query))
+      && (!query
+        || r.name.toLowerCase().includes(query)
+        || r.hash.toLowerCase().includes(query)
+        || r.files.some(f => (f.name ?? '').toLowerCase().includes(query) || (f.filePath ?? '').toLowerCase().includes(query)))
   }, [server, search])
   const view = useMemo(
-    () => selection(flat, files.rows, rows, selected, effective, inScope),
-    [flat, files.rows, rows, selected, effective, inScope],
+    () => selection(rows, selected, effective, inScope),
+    [rows, selected, effective, inScope],
   )
-  const { fileVisible, visible } = view
-  const chosen = flat ? [] : visibleSelection(visible, selected)
-  const chosenFiles = (flat ? view.chosen : []) as FileRow[]
-  const chosenIds = useMemo(() => new Set(view.chosen.map(r => r.id)), [view])
+  const { visible } = view
+  const chosen = visibleSelection(visible, selected)
   useEffect(() => {
     if (view.chosen.length !== selected.size) setSelected(new Set(view.chosen.map(r => r.id)))
   }, [view, selected.size, setSelected])
-  const activeRows = flat ? fileVisible : visible
-  const active = activeRows.find(r => r.id === focus) as Row | undefined
+  const active = visible.find(r => r.id === focus)
   const servers = useMemo(
-    () => [...new Set((flat ? files.rows : rows).flatMap(r => [...(r.nodes ?? []), r.seedNode]).filter((v): v is string => !!v))],
-    [flat, files.rows, rows],
+    () => [...new Set(rows.flatMap(r => [...(r.nodes ?? []), r.seedNode]).filter((v): v is string => !!v))],
+    [rows],
   )
   const readonly = p.guest || c.activeTab === 'archived'
   return <div className="dm">
-    <Heading show={show} setShow={setShow} count={(flat ? fileVisible : visible).length}
-      down={c.totalDown} up={c.totalUp} sample={c.tabTorrents.all} flat={flat}
-      onToggleView={() => { reset(); setFlat(!flat) }} classic={() => { reset(); p.classic() }}/>
+    <Heading show={show} setShow={setShow} count={visible.length}
+      down={c.totalDown} up={c.totalUp} sample={c.tabTorrents.all}
+      classic={() => { reset(); p.classic() }}/>
     <div className="dm-layout">
       <Aside show={show} filter={filter} activeTab={c.activeTab} rows={rows} domain={p.domain}
         domains={p.scope.domains} servers={servers} server={server}
@@ -281,22 +215,22 @@ export function Manager(p: Readonly<Props>) {
         {c.activeTab === 'network' ? <div className="dm-net p-4"><NetworkTab {...c}/></div> : <>
           <MainBar guest={p.guest} add={() => { reset(); p.add() }} search={search}
             onSearch={q => { reset(); setSearch(q) }}
-            actions={flat
-              ? <FilesActions rows={chosenFiles} scope={p.scope} content={c} disabled={readonly || files.navPending}
-                  refresh={async () => { setSelected(new Set()); await Promise.allSettled([p.refresh(), files.reload()]) }}/>
-              : <Actions rows={chosen} scope={p.scope} disabled={readonly} refresh={async () => { setSelected(new Set()); await p.refresh() }}/>}
+            actions={<Actions rows={chosen} scope={p.scope} disabled={readonly}
+              refresh={async () => { setSelected(new Set()); await p.refresh() }}/>}
             chip={(p.domain || server || filter!=='all' || c.activeTab!=='all')
               ? [p.domain,server,t(`manager.${effective!=='all'?effective:c.activeTab}`)].filter(Boolean).join(' · ') : ''}
             clear={() => { changeFilter('all'); setServer(''); p.change('') }}/>
-          <ViewSwitch flat={flat} files={files} fileVisible={fileVisible} visible={visible} selected={chosenIds}
-            select={setSelected} focus={focus} inspect={id => inspect(id,'summary')} disabled={readonly || files.navPending}
-            setMenu={setMenu} loading={!!c.loading || (flat && files.source === 'loading')}/>
-          {active && <Details key={active.id} row={active} content={c} panel={panel} open={setPanel} close={() => setFocus('')}/>}
-          {menu && <Context menu={menu} priority={menuPriority(flat, c, fileVisible, visible, menu, readonly)}
+          {c.loading
+            ? <p className="p-4">{t('manager.loading')}</p>
+            : <ManagerTable rows={[...visible]} selected={selected} select={setSelected}
+                active={focus} inspect={r => inspect(r.id)} disabled={readonly}
+                menu={(r,x,y) => setMenu({ id:r.id,x,y })}/>}
+          {active && <Details key={active.id} row={active} content={c} panel={panel} open={setPanel}
+            close={() => setFocus('')} scope={p.scope} readonly={readonly} refresh={p.refresh}/>}
+          {menu && <Context menu={menu} priority={menuPriority(c, visible, menu, readonly)}
             open={section => inspect(menu.id,section)} close={() => setMenu(undefined)}/>}
         </>}
-        <footer><span>{t('manager.selected',{total:view.chosen.length})} · {c.totalPeers} peers
-          {flat && files.source === 'legacy' && <span className="dm-source-note"> · {t('manager.legacySource')}</span>}</span>
+        <footer><span>{t('manager.selected',{total:view.chosen.length})} · {c.totalPeers} peers</span>
           {p.admin && <PortStatus/>}</footer>
       </div>
     </div>
