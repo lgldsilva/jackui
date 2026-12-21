@@ -28,6 +28,7 @@ export type FileRow = {
   name: string
   /** Torrent folder / pack folder the file belongs to (display only). */
   parentName: string
+  sourcePath?: string
   hash: string
   state: string
   size: number
@@ -104,10 +105,15 @@ function childState(state: string, progress: number) {
   return state === 'downloading' && progress >= 1 ? 'completed' : state
 }
 
+function completionDate(d: DownloadEntry) {
+  return d.status === 'completed' ? d.completedAt ?? undefined : undefined
+}
+
 function localChildRow(d: DownloadEntry, live: TorrentInfo | undefined, idx: number, file: TorrentInfo['files'][number], torrentName: string): FileRow {
   return {
     id: `local:${d.id}:${idx}`, kind: 'local', name: baseName(file.path), parentName: torrentName || d.name,
     hash: d.infoHash, state: childState(liveSwarmState(d, live), file.progress), size: file.size, progress: clampPercent(file.progress * 100),
+    sourcePath: file.path, completedAt: completionDate(d),
     downloaded: file.downloaded, fileIndex: idx, downloadId: d.id, parent: 'torrent', files: [d], live,
     risk: undefined,
   }
@@ -120,6 +126,7 @@ function localRowFromFile(d: DownloadEntry, live: TorrentInfo | undefined, paren
   return {
     id: d.fileIndex >= 0 ? `local:${d.id}:${d.fileIndex}` : `local:${d.id}`, kind: 'local', name,
     parentName: d.name, hash: d.infoHash, state: d.status, size: d.fileSize, progress: clampPercent(d.progress * 100),
+    sourcePath: d.filePath, completedAt: completionDate(d),
     downloaded: d.bytesDownloaded, fileIndex: d.fileIndex >= 0 ? d.fileIndex : undefined, downloadId: d.id,
     parent, files: [d], live,
   }
@@ -129,8 +136,8 @@ function streamRow(t: TorrentInfo, file?: TorrentInfo['files'][number]): FileRow
   const idx = file?.index
   return {
     id: idx === undefined ? `stream:${t.infoHash}` : `stream:${t.infoHash}:${idx}`, kind: 'stream',
-    name: file ? baseName(file.path) : t.name, parentName: t.name, hash: t.infoHash,
-    state: childState(t.status ?? 'downloading', file?.progress ?? t.progress), size: file?.size ?? t.totalSize,
+    name: file ? baseName(file.path) : t.name, parentName: t.name, sourcePath: file?.path, hash: t.infoHash,
+    state: childState(t.status ?? (t.progress >= 1 ? 'complete' : 'downloading'), file?.progress ?? t.progress), size: file?.size ?? t.totalSize,
     progress: clampPercent((file?.progress ?? t.progress) * 100), downloaded: file?.downloaded,
     fileIndex: idx, parent: 'torrent', files: [], live: t,
   }
@@ -146,7 +153,9 @@ function driveRowFromPack(pack: PublicationPack, state: string, live?: TorrentIn
 }
 
 export function driveRowFromPub(pub: Publication): FileRow {
-  const done = DRIVE_DONE.has(pub.state)
+  const state = normalizeState(pub.state)
+  const done = state === 'completed'
+  const rate = state === 'uploading' ? pub.rateBps : undefined
   // A standalone publication carries its OWN transfer state (never the pack
   // aggregate): percent and bytes from progressBytes, the intent's rateBps as
   // UPLOAD traffic on `up`/`rate` (never `down`) and an ETA from the same
@@ -156,11 +165,11 @@ export function driveRowFromPub(pub: Publication): FileRow {
   // Real semantic state: failed/staged/queued/verifying never get an ETA,
   // even with a stale rateBps.
   const eta = done ? undefined
-    : fileEta({ size: pub.contentSize, downloaded, state: normalizeState(pub.state) }, pub.rateBps, Date.now())
+    : fileEta({ size: pub.contentSize, downloaded, state }, rate, Date.now())
   return {
     id: `drive:${pub.id}`, kind: 'drive', name: pub.name || pub.assetId, parentName: pub.name || pub.assetId,
-    hash: pub.assetId?.startsWith('torrent:') ? pub.assetId.split(':')[1] ?? '' : '', state: done ? 'completed' : 'uploading',
-    size: pub.contentSize, progress, downloaded, up: pub.rateBps, rate: pub.rateBps,
+    hash: pub.assetId?.startsWith('torrent:') ? pub.assetId.split(':')[1] ?? '' : '', state,
+    size: pub.contentSize, progress, downloaded, up: rate, rate,
     eta: eta?.eta, predictedAt: eta?.predictedAt, parent: 'pack', files: [], pub,
     nodes: pub.nodeId ? [pub.nodeId] : undefined, publicationId: pub.id,
   }
@@ -197,12 +206,29 @@ function flatStreamRows(r: Row): FileRow[] {
   return [{ ...streamRow(r.live), risk: r.risk }]
 }
 
+// Only disambiguate siblings. Keep absolute storage paths out of the UI.
+function distinguishNames(files: FileRow[]) {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const file of files) {
+    if (seen.has(file.name)) duplicates.add(file.name)
+    seen.add(file.name)
+  }
+  for (const file of files) {
+    if (!duplicates.has(file.name)) continue
+    const path = file.sourcePath?.replaceAll('\\', '/')
+    file.name = path && !/^(?:[a-z]:)?\//i.test(path) && path !== file.name
+      ? path : `${file.name} (#${file.fileIndex ?? file.downloadId})`
+  }
+}
+
 export function flattenQueue(rows: readonly Row[], tab: string): FileRow[] {
   const out: FileRow[] = []
   for (const r of rows) {
     const drive = flatDriveRow(r, tab)
     if (drive) { out.push(drive); continue }
-    if (!r.files.length) { out.push(...flatStreamRows(r)); continue }
+    const start = out.length
+    if (!r.files.length) out.push(...flatStreamRows(r))
     const liveFiles = r.live?.files
     for (const d of r.files) {
       const whole = d.fileIndex === undefined || d.fileIndex === -2
@@ -211,6 +237,7 @@ export function flattenQueue(rows: readonly Row[], tab: string): FileRow[] {
         liveFiles.forEach(f => out.push({ ...localChildRow(d, r.live, f.index, f, name), risk: r.risk }))
       } else out.push(flatLocalRow(d, r, tab, whole))
     }
+    distinguishNames(out.slice(start))
   }
   return out
 }

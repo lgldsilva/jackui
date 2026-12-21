@@ -3,7 +3,7 @@ import type { DownloadEntry, TorrentInfo } from '../../../api/client'
 import type { Publication, PublicationPack } from '../../../api/publication'
 import { trackerScope } from '../../../lib/trackerScope'
 import { queue, type Content } from './queue'
-import { adaptManagerFiles, flattenQueue, fileMatches, liveSwarmVisible, normalizeState, tabAdmits, type ManagerFile, type FileRow } from './files'
+import { driveRowFromPub, adaptManagerFiles, flattenQueue, fileMatches, liveSwarmVisible, normalizeState, tabAdmits, type ManagerFile, type FileRow } from './files'
 
 const hash = 'a'.repeat(40)
 const entry = (id: number, fileIndex: number, status = 'downloading'): DownloadEntry =>
@@ -261,5 +261,31 @@ it('marks a finished child as completed while its torrent is still downloading',
   for (const files of [[entry(2, -2)], []]) {
     const children = flattenQueue([{ ...row, files, live: info }], 'all')
     expect(children.map(child => child.state)).toEqual(['completed', 'downloading'])
+  }
+})
+
+it('keeps completion dates only for completed local downloads including whole torrents', () => {
+  const completedAt = '2026-12-19T10:30:00Z'
+  const files = [0, 1, -2].map((index, i) => ({
+    ...entry(i + 1, index, i === 1 ? 'downloading' : 'completed'), completedAt,
+  }))
+  const info = live([{ index: 0, path: 'One.mkv', size: 50, downloaded: 50, progress: 1 }] as TorrentInfo['files'])
+  const flat = flattenQueue([{ ...rows()[0], files, live: info }], 'all')
+  expect(flat.map(f => f.completedAt)).toEqual([completedAt, undefined, completedAt])
+})
+
+it.each(['failed', 'cancelled'])('keeps %s publications out of active uploads', state => {
+  const item = driveRowFromPub({ id: 'f', state, rateBps: 5, contentSize: 100, progressBytes: 50 } as Publication)
+  expect(item.state).toBe('failed')
+  expect(item.eta).toBeUndefined()
+  expect(item.up).toBeUndefined()
+})
+
+it('distinguishes duplicate names in torrent subfolders and streams', () => {
+  const paths = ['S1/01.mkv', 'S2/01.mkv', 'S2/02.mkv']
+  const info = live(paths.map((path, index) => ({ path, index, size: 50, downloaded: 0, progress: 0 })) as TorrentInfo['files'])
+  for (const files of [[], [entry(9, -2)], paths.map((filePath, i) => ({ ...entry(i, i), filePath }))]) {
+    const flat = flattenQueue([{ ...rows()[0], files, live: info }], 'all')
+    expect(flat.map(f => f.name)).toEqual(['S1/01.mkv', 'S2/01.mkv', '02.mkv'])
   }
 })
