@@ -124,7 +124,9 @@ describe('DownloadsPage in TV mode', () => {
 
   it('does not move focus with the arrows when TV mode is off', async () => {
     resetTvMode()
-    await renderDownloads('/downloads', 'Moving Pictures.mkv')
+    // Fila agrupada: a linha mostra o nome do torrent ('Moving Pictures'),
+    // não o basename do arquivo.
+    await renderDownloads('/downloads', 'Moving Pictures')
     expect(fireEvent.keyDown(document.body, { key: 'ArrowDown' })).toBe(true)
     expect(document.body).toHaveFocus()
   })

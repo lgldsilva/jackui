@@ -32,6 +32,10 @@ type Props = {
   inspect: (r: FileRow) => void
   menu: (r: FileRow, x: number, y: number) => void
   disabled: boolean
+  /** Show the “of {{parent}}” sub-label under the name. The Details panel
+   * already shows the parent as its title — pass false there to avoid
+   * repeating it on every row. */
+  showParent?: boolean
 }
 
 function startResize(event: PointerEvent, size: number, change: (width: number) => void) {
@@ -75,6 +79,14 @@ export function FilesTable(p: Readonly<Props>) {
   const template = shown.map(c => c === 'name' ? `minmax(${sizes.name}px,1fr)` : sizes[c] + 'px').join(' ')
   const sorted = sort ? [...p.rows].sort((a, b) => sort.dir * compare(a, b, sort.key)) : p.rows
   const all = sorted.length > 0 && sorted.every(r => p.selected.has(r.id))
+  const togglePage = () => {
+    const next = new Set(p.selected)
+    for (const row of sorted) {
+      if (all) next.delete(row.id)
+      else next.add(row.id)
+    }
+    p.select(next)
+  }
   const width = (c: Column, n: number) => setSizes(prev => ({ ...prev, [c]: n }))
   const now = Date.now()
   const predicted = (r: FileRow & Partial<Row>) =>
@@ -92,7 +104,7 @@ export function FilesTable(p: Readonly<Props>) {
         return <>
           <Icon size={15} className="dm-kind" aria-label={t(kindLabels[r.kind])}/>
           <span className="truncate">{r.name}</span>
-          {r.parentName !== r.name && <span className="dm-file-parent truncate">{t('manager.ofTorrent', { name: r.parentName })}</span>}
+          {p.showParent !== false && r.parentName !== r.name && <span className="dm-file-parent truncate">{t('manager.ofTorrent', { name: r.parentName })}</span>}
         </>
       }
       case 'size': return r.size > 0 ? formatBytes(r.size) : '—'
@@ -112,8 +124,8 @@ export function FilesTable(p: Readonly<Props>) {
     <div className="dm-grid" style={{ gridTemplateColumns: '30px ' + template + ' 36px' }}>
       <div className="dm-head">
         <input type="checkbox" aria-label={t('manager.selectAll')} disabled={p.disabled || !sorted.length}
-          ref={el => { if (el) el.indeterminate = !all && p.selected.size > 0 }}
-          checked={all} onChange={() => p.select(new Set(all ? [] : sorted.map(r => r.id)))}/>
+          ref={el => { if (el) el.indeterminate = !all && sorted.some(r => p.selected.has(r.id)) }}
+          checked={all} onChange={togglePage}/>
         {shown.map(c => <div key={c} className={'dm-label dm-' + c}>
           <button onClick={() => setSort({ key: c, dir: sort?.key === c ? -sort.dir : 1 })}>
             {t(`manager.${c}`)} {sort?.key === c && (sort.dir > 0 ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}
@@ -139,8 +151,8 @@ export function FilesTable(p: Readonly<Props>) {
           r.down ? '↓ ' + formatRate(r.down) : '',
           r.up ? '↑ ' + formatRate(r.up) : '',
         ].filter(Boolean).join(' ') || '—'}</span>
-        <button className="dm-hit" onClick={() => p.inspect(r)}
-          onContextMenu={e => { e.preventDefault(); p.menu(r, e.clientX, e.clientY) }}
+        <button className="dm-hit" disabled={p.disabled} onClick={() => p.inspect(r)}
+          onContextMenu={p.disabled ? undefined : e => { e.preventDefault(); p.menu(r, e.clientX, e.clientY) }}
           aria-label={t('manager.details') + ' ' + r.name}><Info size={16}/></button>
       </div>)}
     </div>

@@ -95,7 +95,7 @@ for (const [width, height] of VIEWPORTS) {
 
     if (mobile) {
       // Scroll the list, open full details, go back: scroll must be preserved.
-      const list = page.locator('.dm-scroll')
+      const list = page.locator('.dm-main > .dm-scroll')
       await list.evaluate((el: HTMLElement) => { el.scrollTop = 600 })
       await page.locator('.dm-row .dm-hit').first().click()
       await expect(page.locator('.dm-detail')).toBeVisible()
@@ -126,7 +126,7 @@ for (const [width, height] of VIEWPORTS) {
       const detail = page.locator('.dm-detail')
       const before = await detail.boundingBox()
       expect(before, 'detail box').toBeTruthy()
-      await page.locator('.dm-resize').click()
+      await page.locator('.dm-resize').focus()
       await page.keyboard.press('ArrowUp')
       await expect.poll(async () => (await detail.boundingBox())?.height ?? 0,
         'panel grows with ArrowUp').toBeGreaterThan(before!.height)

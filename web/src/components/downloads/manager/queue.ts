@@ -34,6 +34,41 @@ export function visibleSelection(rows: Row[], selected: Set<string>) {
   return rows.filter(r => selected.has(r.id))
 }
 
+/** Episode-shaped stored name (S01E02 / 1x02 markers) or a bare file name. */
+const EPISODE_NAME = /(^|[\s.\-_])(?:S\d{1,3}E\d{1,3}|\d{1,3}x\d{1,3})([\s.\-_]|$)/i
+const FILE_NAME = /\.[a-z0-9]{1,4}$/i
+
+/** Deepest folder segment shared by EVERY file path of the group ('' when the
+ * paths share no folder or any path is missing). Absolute paths yield a
+ * leading empty segment from split('/'); it is ignored, not a mismatch. */
+function commonFolder(files: readonly DownloadEntry[]): string {
+  const dirs = files.map(f => (f.filePath ?? '').replaceAll('\\', '/'))
+  if (dirs.some(d => !d.includes('/'))) return ''
+  const parts = dirs.map(d => d.slice(0, d.lastIndexOf('/')).split('/'))
+  let shared: string[] = []
+  for (let i = 0; i < parts[0].length; i++) {
+    const seg = parts[0][i]
+    if (!parts.every(p => p[i] === seg)) break
+    shared.push(seg)
+  }
+  const named = shared.filter(Boolean)
+  return named.length ? named[named.length - 1] : ''
+}
+
+/** Display name of a torrent row: the live swarm's name wins; when the stored
+ * name is an episode file name, the common folder represents the torrent;
+ * otherwise the download's own name. Pure + exported for unit tests. */
+export function torrentName(files: readonly DownloadEntry[], live?: TorrentInfo): string {
+  if (live?.name) return live.name
+  // Parity with groupByHash: legacy rows may carry the name in the path.
+  const name = files[0]?.name || files[0]?.filePath || ''
+  if (files.length > 1 && (EPISODE_NAME.test(name) || FILE_NAME.test(name))) {
+    const folder = commonFolder(files)
+    if (folder) return folder
+  }
+  return name
+}
+
 function metrics(live?: TorrentInfo) {
   const ratio = live?.bytesDownloaded && live.bytesUploaded !== undefined
     ? live.bytesUploaded / live.bytesDownloaded : undefined
@@ -43,9 +78,10 @@ function metrics(live?: TorrentInfo) {
 const priority = ['downloading', 'moving', 'queued', 'failed', 'paused', 'completed']
 export function localRows(entries: DownloadEntry[], swarms: Map<string, TorrentInfo>): Row[] {
   return groupByHash(entries, []).map(group => {
-    const { files, name } = group
+    const { files } = group
     const hash = files[0].infoHash
     const live = swarms.get(hash)
+    const name = torrentName(files, live)
     const { total: size, pct } = groupProgress(group)
     const status = priority.find(s => files.some(f => f.status === s)) ?? files[0].status
     const state = status === 'completed' && (live?.status === 'seeding' || live?.status === 'paused')
@@ -113,7 +149,7 @@ export function queue(content: Content, scope: Scope, destinations: readonly Pub
   const local = localRows(content.tabDownloads[tab], tab === 'archived' ? new Map() : swarms)
   if (tab === 'paused') {
     const shown = new Set(local.map(r => r.hash))
-    const pausedSeeds = content.tabDownloads.completed.filter(f =>
+    const pausedSeeds = content.tabDownloads.completed.filter((f: DownloadEntry) =>
       !shown.has(f.infoHash) && swarms.get(f.infoHash)?.status === 'paused')
     local.push(...localRows(pausedSeeds, swarms))
   }

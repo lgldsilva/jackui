@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
 import type { DownloadEntry, TorrentInfo } from '../../../api/client'
-import type { PublicationPack } from '../../../api/publication'
+import type { Publication, PublicationPack } from '../../../api/publication'
 import { trackerScope } from '../../../lib/trackerScope'
 import { queue, type Content } from './queue'
-import { adaptManagerFiles, flattenQueue, fileMatches, liveSwarmVisible, normalizeState, tabAdmits, type ManagerFile, type FileRow } from './files'
+import { driveRowFromPub, adaptManagerFiles, flattenQueue, fileMatches, liveSwarmVisible, normalizeState, tabAdmits, type ManagerFile, type FileRow } from './files'
 
 const hash = 'a'.repeat(40)
 const entry = (id: number, fileIndex: number, status = 'downloading'): DownloadEntry =>
@@ -197,4 +197,95 @@ it('drive rows disclose the pack folder as parent and the REAL destination seed 
   const pubRows = adaptManagerFiles([{ id: 'drive:2', kind: 'drive' as const, infoHash: hash, name: 'File2', size: 5, status: 'downloading', downloaded: 1, accountId: 'a', logicalId: 'l', publicationId: 'p1' }], [], [], { items: [pub], packs: [] }, dests)
   expect(pubRows[0].parentName).toBe('PubName')
   expect(pubRows[0].seedNode).toBe('seed-1')
+})
+
+it('keeps a completed child completed in a mixed group, with only the live overlay and the archived cut', () => {
+  const done = { ...entry(2, 1, 'completed'), bytesDownloaded: 1000, progress: 1 }
+  const mixed = { ...content, tabDownloads: { all: [entry(1, 0), done] } } as unknown as Content
+  const row = queue(mixed, scope, [])[0]
+  expect(row.state).toBe('downloading') // grupo misto [baixando, concluído]
+  const flat = flattenQueue([row], 'all')
+  expect(flat.find(f => f.id === 'local:1:0')?.state).toBe('downloading')
+  expect(flat.find(f => f.id === 'local:2:1')?.state).toBe('completed') // não herda o grupo
+  // Overlay live ESPECÍFICO: torrent pausado → só o filho concluído mostra 'paused'.
+  const pausedScope = trackerScope([entry(1, 0), done], [{ ...live([]), status: 'paused' } as TorrentInfo],
+    { items: [], packs: [], reload: async () => {} }, '')
+  const pausedFlat = flattenQueue(queue(mixed, pausedScope, []), 'all')
+  expect(pausedFlat.find(f => f.id === 'local:1:0')?.state).toBe('downloading')
+  expect(pausedFlat.find(f => f.id === 'local:2:1')?.state).toBe('paused')
+  // Archived corta por cima de tudo.
+  const archived = flattenQueue(queue(mixed, scope, []), 'archived')
+  expect(archived.every(f => f.state === 'archived')).toBe(true)
+})
+
+it('fills a standalone Drive publication with progress, uploaded bytes, up rate, ETA and predictedAt', () => {
+  const before = Date.now()
+  const pub = {
+    id: 'p1', state: 'uploading', accountId: 'a', logicalId: 'l', assetId: 'torrent:' + hash,
+    name: 'Standalone', contentSize: 100, progressBytes: 50, rateBps: 5, sourceMode: 'local_seed', createdAt: '',
+  } as Publication
+  // Fixture isolado: sem locais/streams na fila — a linha [0] é a pub.
+  const empty = { ...content, tabDownloads: { all: [] }, tabTorrents: { all: [] } } as unknown as Content
+  const pubScope = trackerScope([], [], { items: [pub], packs: [], reload: async () => {} }, '')
+  const row = queue(empty, pubScope, [])[0]
+  const [flat] = flattenQueue([row], 'all')
+  expect(flat).toMatchObject({ id: 'drive:p1', kind: 'drive', progress: 50, downloaded: 50, up: 5, rate: 5 })
+  expect(flat?.down).toBeUndefined() // publicação é UPLOAD: nunca down
+  expect(flat?.eta).toBe(10) // (100−50)/5 B/s
+  expect(flat?.predictedAt).toBeGreaterThanOrEqual(before + 9_900)
+  expect(flat?.predictedAt).toBeLessThanOrEqual(Date.now() + 10_100)
+  // Sucesso REAL do Drive: remote_verified → 100%, sem ETA mesmo com rate residual.
+  const donePub = { ...pub, state: 'remote_verified', progressBytes: 100, rateBps: 5 }
+  const [doneFlat] = flattenQueue(
+    [queue(empty, trackerScope([], [], { items: [donePub], packs: [], reload: async () => {} }, ''), [])[0]], 'all')
+  expect(doneFlat).toMatchObject({ progress: 100, downloaded: 100 })
+  expect(doneFlat?.eta).toBeUndefined()
+  expect(doneFlat?.predictedAt).toBeUndefined()
+  // Falha: normalizeState('cancelled') → 'failed' → sem ETA mesmo com rate.
+  const failedPub = { ...pub, state: 'cancelled', progressBytes: 50, rateBps: 5 }
+  const [failedFlat] = flattenQueue(
+    [queue(empty, trackerScope([], [], { items: [failedPub], packs: [], reload: async () => {} }, ''), [])[0]], 'all')
+  expect(failedFlat?.eta).toBeUndefined()
+  expect(failedFlat?.predictedAt).toBeUndefined()
+  // Archived: estado cortado, sem ETA.
+  const [archFlat] = flattenQueue([row], 'archived')
+  expect(archFlat.state).toBe('archived')
+  expect(archFlat.eta).toBeUndefined()
+  expect(archFlat.predictedAt).toBeUndefined()
+})
+
+it('marks a finished child as completed while its torrent is still downloading', () => {
+  const done = { index: 0, path: 'Pack/done.mkv', size: 50, downloaded: 50, progress: 1, isVideo: true, priority: 'normal' }
+  const info = live([done, { ...done, index: 1, path: 'Pack/next.mkv', downloaded: 0, progress: 0 }] as TorrentInfo['files'])
+  const row = rows()[0]
+  for (const files of [[entry(2, -2)], []]) {
+    const children = flattenQueue([{ ...row, files, live: info }], 'all')
+    expect(children.map(child => child.state)).toEqual(['completed', 'downloading'])
+  }
+})
+
+it('keeps completion dates only for completed local downloads including whole torrents', () => {
+  const completedAt = '2026-12-19T10:30:00Z'
+  const files = [0, 1, -2].map((index, i) => ({
+    ...entry(i + 1, index, i === 1 ? 'downloading' : 'completed'), completedAt,
+  }))
+  const info = live([{ index: 0, path: 'One.mkv', size: 50, downloaded: 50, progress: 1 }] as TorrentInfo['files'])
+  const flat = flattenQueue([{ ...rows()[0], files, live: info }], 'all')
+  expect(flat.map(f => f.completedAt)).toEqual([completedAt, undefined, completedAt])
+})
+
+it.each(['failed', 'cancelled'])('keeps %s publications out of active uploads', state => {
+  const item = driveRowFromPub({ id: 'f', state, rateBps: 5, contentSize: 100, progressBytes: 50 } as Publication)
+  expect(item.state).toBe('failed')
+  expect(item.eta).toBeUndefined()
+  expect(item.up).toBeUndefined()
+})
+
+it('distinguishes duplicate names in torrent subfolders and streams', () => {
+  const paths = ['S1/01.mkv', 'S2/01.mkv', 'S2/02.mkv']
+  const info = live(paths.map((path, index) => ({ path, index, size: 50, downloaded: 0, progress: 0 })) as TorrentInfo['files'])
+  for (const files of [[], [entry(9, -2)], paths.map((filePath, i) => ({ ...entry(i, i), filePath }))]) {
+    const flat = flattenQueue([{ ...rows()[0], files, live: info }], 'all')
+    expect(flat.map(f => f.name)).toEqual(['S1/01.mkv', 'S2/01.mkv', '02.mkv'])
+  }
 })

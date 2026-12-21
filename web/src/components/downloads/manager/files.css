@@ -2,6 +2,64 @@
    classic layout worktree). Only the classes the files view introduces; every
    reused .dm-* rule keeps coming from manager.css so both tables stay aligned. */
 
+/* The detail panel's compact grid must NOT be a container: manager.css loads
+   last, so only a higher-specificity :has rule survives it. Without this the
+   queue's ≤1030px mobile block (hidden columns, 64px card rows, icon-only
+   buttons) matches the ~half-window panel and hides the files on desktop.
+   Scoped to the compact grid so the pack card keeps its container rules. */
+.dm-detail-body.dm-files:has(.dm-grid) { container-type: normal }
+
+/* Compact panel layout: title + selection actions on ONE line, then the file
+   table with its OWN reserved vertical scroll. */
+.dm-detail-body.dm-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px;
+}
+.dm-file-head { display: flex; align-items: center; gap: 8px; flex: none; min-height: 0 }
+.dm-file-head h3 { margin: 0; font-size: 13px; flex: 1 1 auto; min-width: 0 }
+
+.dm-file-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.dm-file-actions:empty { display: none }
+.dm-file-actions .dm-btn { padding: 3px 9px; font-size: 12px; flex: none }
+.dm-file-actions .dm-btn span { white-space: nowrap }
+
+/* The table region keeps the panel's remaining height and scrolls internally;
+   the 96px floor guarantees ≥2 rows even with the legacy view expanded. */
+.dm-files .dm-scroll { flex: 1 1 auto; min-height: 96px; overflow: auto }
+
+/* The legacy card view expands INSIDE the panel without stealing the table's
+   height: it scrolls internally instead of pushing rows to zero. */
+.dm-legacy-files { flex: none; margin: 0; min-height: 0 }
+.dm-legacy-files summary {
+  cursor: pointer;
+  padding: 5px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.dm-legacy-files summary:hover { color: var(--text-primary, inherit) }
+.dm-legacy-files[open] summary { border-bottom: 1px solid var(--line); margin-bottom: 4px }
+.dm-legacy-files > :not(summary) { max-height: 45dvh; overflow: auto; min-height: 0 }
+
+/* Files panel default height: 40dvh keeps ≥4 rows visible on a 768px-tall
+   desktop window (30dvh hid every row behind the stacked controls). Manual
+   resize (persisted --dm-detail-h) still wins; mobile keeps height:auto —
+   this matches the ≤930px overlay container window, never fighting it. */
+/* Desktop compact rows: 32px guarantees ≥4 visible rows inside the 40dvh
+   panel at 1366×768 (mobile keeps the queue's own row metrics untouched). */
+@container (min-width: 931px) {
+  .dm-detail:has(> .dm-detail-body.dm-files .dm-grid) { height: var(--dm-detail-h, 40dvh) }
+  .dm-files .dm-row { min-height: 32px }
+}
+
 .dm-file-parent {
   color: var(--text-muted, var(--text-secondary));
   font-size: 10px;

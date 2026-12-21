@@ -11,7 +11,7 @@ P0 is the current implementation target under review. Keep means preserve the ex
 | qBittorrent workflow | JackUI equivalent or gap | Recommendation and acceptance |
 | --- | --- | --- |
 | Transfers table, sidebar and lower details | Manager, classic view, monitor | P0. Keep footer visible and last row reachable with details open and closed. Check phone, desktop and keyboard resizing. |
-| Torrent row and content tree | Queue grouped by hash, files in details, Drive packs | P0. Default to individual files. Offer grouping without changing queue slots. Preserve selected files and distinct Drive accounts. |
+| Torrent row and content tree | Queue grouped by hash, files in details, Drive packs | P0. The table always shows the grouped queue (torrent, pack or stream per row); the flat file list lives only in the details panel, which opens on the files tab and keeps the last selected tab when the parent changes. The old filesView preference is ignored. Keep queue slots, per-file controls in the panel and distinct Drive accounts. |
 | Name, size, done, status, remaining | Manager files endpoint plus legacy queue | P0. Show actual file names, distinguish pending metadata from zero bytes and avoid using allocated space as progress. |
 | Speeds, ETA, finish time and completion date | Torrent rates and publication progress | P0. Sample positive file deltas, distinguish upload and download, leave estimates blank on verification or insufficient samples. |
 | Seeds, peers, availability, ratio, active time | Live torrent details and monitor | P0. Show shared metrics once per torrent. P1 for availability and historical activity where the engine provides samples. |
@@ -19,7 +19,7 @@ P0 is the current implementation target under review. Keep means preserve the ex
 | Add peer, ban peer, permanent IP filter | Shared engine with multiple owners | External. A personal command must never disconnect other users. |
 | Tracker status, seeds, leeches and errors | Tracker domains and stream scrape | P0. Keep domains when live data is unavailable. Exclude passkeys and private query strings. |
 | Add, edit, remove trackers, force announce | No equivalent manager editor established | P1. Require ownership and network policy checks before enabling mutations. |
-| Search, state, tracker and category filters | Queue filters, servers and paginated file search | P0. Match names and hashes before paging. P1 for global filter counts across pages. |
+| Search, state, tracker and category filters | Queue filters, servers and paginated file search | P0. Match torrent names, hashes and known child file names before paging. P1 for global filter counts across pages. |
 | Sorting, column picker and saved widths | Existing grouped table preferences | P1. Persist separate file and group preferences, with reset and mobile defaults. |
 | Multiple selection, context menu, keyboard | Batch actions and inline controls | P0. Deduplicate by target, confirm package effects, suppress unsupported commands and report partial failures. |
 | Start, stop, remove, delete data | Pause, resume, stop seed, archive and delete are distinct | Keep. Stop seed removes the row and retains disk data. Never equate it with pause. |
