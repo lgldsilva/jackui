@@ -161,7 +161,8 @@ export function driveRowFromPub(pub: Publication): FileRow {
   // UPLOAD traffic on `up`/`rate` (never `down`) and an ETA from the same
   // fileEta rule the compact list uses — only while actively uploading.
   const downloaded = pub.progressBytes
-  const progress = done ? 100 : clampPercent(pub.contentSize > 0 ? (pub.progressBytes ?? 0) / pub.contentSize * 100 : 0)
+  const transferred = pub.contentSize > 0 ? (downloaded ?? 0) / pub.contentSize * 100 : 0
+  const progress = done ? 100 : clampPercent(transferred)
   // Real semantic state: failed/staged/queued/verifying never get an ETA,
   // even with a stale rateBps.
   const eta = done ? undefined

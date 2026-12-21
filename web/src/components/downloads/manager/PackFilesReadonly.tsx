@@ -14,7 +14,7 @@ const PAGE = 50
  * Rows reuse files.ts driveRowFromPub: remote_verified shows COMPLETED (never
  * 0%) and rateBps shows as the file's real upload. NO mutable actions:
  * selection is disabled and the context/details button is inert. */
-export function PackFilesReadonly({ pack, name }: { pack: PackRef; name: string }) {
+export function PackFilesReadonly({ pack, name }: Readonly<{ pack: PackRef; name: string }>) {
   const { t } = useTranslation()
   const [offset, setOffset] = useState(0)
   // null = loading: neither stale rows nor the empty message render mid-load.

@@ -174,12 +174,13 @@ export function Details({ row, content, scope, readonly, refresh, onKnownFiles, 
     ...trackerHosts(row.live?.trackers), ...row.files.flatMap(f => trackerHosts([],f.magnet)),
     ...(row.pack?.trackerDomains ?? row.pub?.trackerDomains ?? []),
   ])
+  const defaultFraction = panel === 'files' && (!row.pack || readonly) ? 0.4 : 0.3
   return <section ref={section} tabIndex={-1} className="dm-detail"
     style={detailHeight > 0 ? ({ '--dm-detail-h': `${detailHeight}px` } as CSSProperties) : undefined}>
     <input type="range" className="dm-resize" aria-label={t('manager.details')}
       min={MIN_DETAIL} max={maxDetail()} step={16}
       value={detailHeight > 0 ? detailHeight
-        : Math.round(window.innerHeight * (panel === 'files' && !(row.pack && readonly !== true) ? 0.4 : 0.3))}
+        : Math.round(window.innerHeight * defaultFraction)}
       onChange={e => apply(Number(e.target.value))}/>
     <div className="dm-tabs">{panels.map(p =>
       <button key={p} aria-pressed={p===panel} onClick={() => open(p)}>{t(`manager.${p}`)}</button>)}

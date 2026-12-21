@@ -181,11 +181,11 @@ export function Manager(p: Readonly<Props>) {
     // registers its same-hash siblings.
     if (!names.length) return
     if (!parent.files.some(f => f.fileIndex === WHOLE_TORRENT_FILE_INDEX) && !liveSwarmVisible(parent)) return
-    const clean = [...new Set(names.map(n => n.trim().toLowerCase()))].filter(Boolean).sort()
+    const clean = [...new Set(names.map(n => n.trim().toLowerCase()))].filter(Boolean).sort((a, b) => a.localeCompare(b))
     const key = parent.id + '|' + parent.hash
     setKnownFiles(prev => {
       const current = prev.get(key)
-      if (current && current.length === clean.length && current.every((n, i) => n === clean[i])) return prev
+      if (current?.length === clean.length && current.every((n, i) => n === clean[i])) return prev
       const next = new Map(prev)
       next.set(key, clean)
       return next
