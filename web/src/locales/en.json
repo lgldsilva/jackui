@@ -69,7 +69,19 @@
     "next": "Next",
     "range": "{{from}}–{{to}} of {{total}}",
     "scrapeFailed": "No response",
-    "streamNote": "The operation also affects the live torrent behind {{total}} file(s)."
+    "streamNote": "The operation also affects the live torrent behind {{total}} file(s).",
+    "pagerNav": "File pagination",
+    "pagerFirst": "First page",
+    "pagerPrev": "Previous page",
+    "pagerNext": "Next page",
+    "pagerLast": "Last page",
+    "pagerGoTo": "Go to page",
+    "pagerSize": "Files per page",
+    "pagerPage": "Page {{page}}",
+    "pagerPageOf": "Page {{page}} of {{total}}",
+    "pagerRange": "{{start}}–{{end}} of {{total}}",
+    "pagerGoToLabel": "Go to",
+    "pagerSizeLabel": "per page"
   },
   "common": {
     "errorTitle": "Something went wrong",

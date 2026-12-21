@@ -7,7 +7,6 @@ import type { Tab } from '../downloads/tabs'
 import { PublicationProvider } from './PublicationContext'
 import { DrivePublicationList } from './DrivePublicationList'
 import { useDriveTabPublications } from './useDrivePublications'
-import { PACK_PAGE } from './DrivePackFiles'
 
 vi.mock('../../api/publication', () => ({
   listPublicationDestinations: vi.fn(),
@@ -52,7 +51,10 @@ function renderList(tab: Tab = 'downloading') {
   return render(<PublicationProvider><Harness tab={tab} /></PublicationProvider>)
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  // The shared FilePager names its controls in pt-BR; pin the language so
+  // both the aria-labels and the i18n.t() expectations agree.
+  await i18n.changeLanguage('pt-BR')
   vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([dest])
   vi.mocked(pubApi.listPublications).mockReset().mockResolvedValue([])
   vi.mocked(pubApi.listPublicationPacks).mockReset().mockResolvedValue([pack()])
@@ -104,22 +106,45 @@ describe('Drive pack card', () => {
   })
 
   it('pages through the files the tab is about', async () => {
-    vi.mocked(pubApi.listPackPublications).mockImplementation(async (_p, _f, offset) =>
-      Array.from({ length: PACK_PAGE + 1 }, (_, i) => member(offset + i)))
+    // The pager's totals are the summary's own (packs.go packFilters):
+    // active = running+waiting = 14,001 of the coherent 14,140 counts.
+    // One bounded page per request, limit = pageSize (50) — no +1 probe.
+    vi.mocked(pubApi.listPackPublications).mockImplementation(async (
+      _p: pubApi.PackRef, f: pubApi.PackFilter, offset: number, limit: number) => {
+      const tot = f === 'active' ? 14_001 : f === 'failed' ? 0 : f === 'done' ? 139 : 14_140
+      return Array.from({ length: Math.max(0, Math.min(limit, tot - offset)) }, (_, i) => member(offset + i))
+    })
     const user = userEvent.setup()
     renderList()
     await user.click(await screen.findByRole('button', { name: i18n.t('publication.pack.showFiles', { count: 14_140 }) }))
     expect(await screen.findByText('file0.jpg')).toBeInTheDocument()
-    expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.objectContaining({ infoHash: hash }), 'active', 0, PACK_PAGE + 1)
-    expect(screen.queryByText(`file${PACK_PAGE}.jpg`)).toBeNull()
+    expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.objectContaining({ infoHash: hash }), 'active', 0, 50)
+    expect(screen.queryByText('file50.jpg')).toBeNull() // exactly one page
 
-    await user.click(screen.getByRole('button', { name: i18n.t('publication.pack.next') }))
-    expect(await screen.findByText(`file${PACK_PAGE}.jpg`)).toBeInTheDocument()
-    expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'active', PACK_PAGE, PACK_PAGE + 1)
+    await user.click(screen.getByRole('button', { name: 'Próxima página' }))
+    expect(await screen.findByText('file50.jpg')).toBeInTheDocument()
+    expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'active', 50, 50)
+
+    await user.click(screen.getByRole('button', { name: 'Última página' }))
+    expect(await screen.findByText('file14000.jpg')).toBeInTheDocument() // the last active file
+    expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'active', 14_000, 50)
 
     const filters = screen.getByRole('group', { name: i18n.t('publication.pack.filterLabel') })
     await user.click(within(filters).getByRole('button', { name: i18n.t('publication.pack.filter.failed') }))
-    await waitFor(() => expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'failed', 0, PACK_PAGE + 1))
+    await waitFor(() => expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'failed', 0, 50))
+  })
+
+  it('offers retry when a pack file page fails to load', async () => {
+    vi.mocked(pubApi.listPackPublications).mockRejectedValueOnce(new Error('down'))
+    const user = userEvent.setup()
+    renderList()
+    await user.click(await screen.findByRole('button', { name: i18n.t('publication.pack.showFiles', { count: 14_140 }) }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('publication.pack.loadFailed'))
+    expect(screen.queryByText('file0.jpg')).toBeNull() // no stale rows
+    vi.mocked(pubApi.listPackPublications).mockResolvedValue([member(0)])
+    await user.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText('file0.jpg')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('says when Drive throttles the pack\'s node', async () => {

@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ArrowDown, ArrowUp, Cloud, File, Info, Radio } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { usePersistedState } from '../../../lib/storage'
@@ -36,6 +36,12 @@ type Props = {
    * already shows the parent as its title — pass false there to avoid
    * repeating it on every row. */
   showParent?: boolean
+  /** Offset paging owned by the PARENT (useFilePages): when present, the
+   * column sort runs over ALL the rows BEFORE the page slice, so page 2 of a
+   * sorted list is the sorted list's true second page — never a re-sorted
+   * page. Server-paged callers (Drive packs) omit it and pass exactly one
+   * page, which is never re-cut here. Page is 1-based. */
+  paging?: { page: number; pageSize: number }
 }
 
 function startResize(event: PointerEvent, size: number, change: (width: number) => void) {
@@ -77,7 +83,18 @@ export function FilesTable(p: Readonly<Props>) {
   const [sort, setSort] = useState<{ key: Column; dir: number }>()
   const shown = columns.filter(c => c === 'name' || !hidden.includes(c))
   const template = shown.map(c => c === 'name' ? `minmax(${sizes.name}px,1fr)` : sizes[c] + 'px').join(' ')
-  const sorted = sort ? [...p.rows].sort((a, b) => sort.dir * compare(a, b, sort.key)) : p.rows
+  // Sort the WHOLE collection first, then cut the page — the parent owns the
+  // offset (useFilePages), this component only applies it to the sorted rows.
+  const sortedAll = sort ? [...p.rows].sort((a, b) => sort.dir * compare(a, b, sort.key)) : p.rows
+  const start = p.paging ? (p.paging.page - 1) * p.paging.pageSize : 0
+  const sorted = p.paging ? sortedAll.slice(start, start + p.paging.pageSize) : sortedAll
+  // A page turn (or size change) returns the table scroll to the top; the
+  // parent scrolling (window/panel) is untouched.
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const pageKey = p.paging ? p.paging.page + ':' + p.paging.pageSize : undefined
+  useEffect(() => {
+    if (pageKey !== undefined && scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [pageKey])
   const all = sorted.length > 0 && sorted.every(r => p.selected.has(r.id))
   const togglePage = () => {
     const next = new Set(p.selected)
@@ -120,7 +137,7 @@ export function FilesTable(p: Readonly<Props>) {
     if (c === 'eta') return predicted(r)
     return undefined
   }
-  return <div className="dm-scroll">
+  return <div className="dm-scroll" ref={scrollRef}>
     <div className="dm-grid" style={{ gridTemplateColumns: '30px ' + template + ' 36px' }}>
       <div className="dm-head">
         <input type="checkbox" aria-label={t('manager.selectAll')} disabled={p.disabled || !sorted.length}
