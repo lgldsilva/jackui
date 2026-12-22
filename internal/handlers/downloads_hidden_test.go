@@ -89,7 +89,7 @@ func (f *dlHiddenFixture) listFor(t *testing.T, userID int, reveal bool) []downl
 		c.Next()
 	})
 	router.Use(middleware.RevealHidden())
-	router.GET("/api/downloads", DownloadsList(f.dl, f.s, f.browser, f.authSt, ""))
+	router.GET("/api/downloads", DownloadsList(f.dl, f.s, f.browser, f.authSt, "", nil))
 
 	req := httptest.NewRequest("GET", "/api/downloads", nil)
 	if reveal {
@@ -315,7 +315,7 @@ func TestDownloadsList_NilBrowserStillFiltersByHash(t *testing.T) {
 		c.Next()
 	})
 	router.Use(middleware.RevealHidden())
-	router.GET("/api/downloads", DownloadsList(f.dl, f.s, nil, f.authSt, ""))
+	router.GET("/api/downloads", DownloadsList(f.dl, f.s, nil, f.authSt, "", nil))
 
 	req := httptest.NewRequest("GET", "/api/downloads", nil)
 	w := httptest.NewRecorder()

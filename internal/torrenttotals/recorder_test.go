@@ -21,6 +21,7 @@ type fakeStore struct {
 	writes   [][]Delta
 	err      error
 	rowsErr  error
+	stored   map[string]Totals
 	finished map[string]bool
 	born     map[string]time.Time // default: long ago
 	rowless  map[string]bool
@@ -43,6 +44,15 @@ func (f *fakeStore) Add(ctx context.Context, d []Delta) error {
 	defer f.mu.Unlock()
 	f.writes = append(f.writes, d)
 	return nil
+}
+
+func (f *fakeStore) Get(_ context.Context, asked []Asked) (map[Asked]Stored, error) {
+	out := map[Asked]Stored{}
+	for _, a := range asked {
+		tot, written := f.stored[a.InfoHash]
+		out[a] = Stored{Totals: tot, Written: written}
+	}
+	return out, f.err
 }
 
 func (f *fakeStore) Rows(_ context.Context, hashes []string) (map[string]Row, error) {

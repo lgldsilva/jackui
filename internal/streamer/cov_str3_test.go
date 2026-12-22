@@ -272,7 +272,7 @@ func Test_str3_NewSSRFTransport(t *testing.T) {
 
 func Test_str3_AddFromFetchedMetainfoBadInfo(t *testing.T) {
 	s := NewForTesting()
-	_, err := s.addFromFetchedMetainfo(&metainfo.MetaInfo{InfoBytes: []byte("not bencode")}, "idx.example", nil)
+	_, _, err := s.addFromFetchedMetainfo(&metainfo.MetaInfo{InfoBytes: []byte("not bencode")}, "idx.example", nil)
 	if !errors.Is(err, ErrTorrentFetch) || !strings.Contains(err.Error(), "idx.example") {
 		t.Errorf("err = %v, want ErrTorrentFetch naming the host", err)
 	}

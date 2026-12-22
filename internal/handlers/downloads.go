@@ -15,7 +15,7 @@ import (
 )
 
 // DownloadsList handles GET /api/downloads — current user's queue.
-func DownloadsList(store *downloads.Store, streamer *streamer.Streamer, browser *local.Browser, authStore *auth.Store, downloadDir string) gin.HandlerFunc {
+func DownloadsList(store *downloads.Store, streamer *streamer.Streamer, browser *local.Browser, authStore *auth.Store, downloadDir string, totals TorrentTotals) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, _, _ := auth.UserIDFromCtx(c)
 		list, err := store.List(c.Request.Context(), userID)
@@ -27,7 +27,8 @@ func DownloadsList(store *downloads.Store, streamer *streamer.Streamer, browser 
 			return
 		}
 		list = dropHiddenDownloads(list, buildHiddenDownloadFilter(c, streamer, browser, authStore, userID, false))
-		enrichETAList(list, streamer)
+		live := enrichETAList(list, streamer)
+		enrichTorrentStats(c.Request.Context(), list, live, streamer, totals)
 		enrichDisplayState(list, store, streamer)
 		markPromoted(list, downloadDir)
 		downloads.AssignQueuePositions(list)

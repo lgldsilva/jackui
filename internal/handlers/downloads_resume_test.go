@@ -152,7 +152,7 @@ func TestDownloadsDetails_NotFound_NewCode(t *testing.T) {
 	s := streamer.NewForTesting()
 
 	params := gin.Params{{Key: "id", Value: "999"}}
-	w := invokeCoverageHandlerWithParams(t, DownloadsDetails(store, s), http.MethodGet, "/api/downloads/999/details", "", params)
+	w := invokeCoverageHandlerWithParams(t, DownloadsDetails(store, s, nil), http.MethodGet, "/api/downloads/999/details", "", params)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", w.Code)
 	}
