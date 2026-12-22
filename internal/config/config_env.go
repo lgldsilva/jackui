@@ -51,7 +51,7 @@ func applyEnvOverrides(cfg *Config) {
 		// Unknown-duration sources still fall back to EVENT (see shouldVOD).
 		cfg.Stream.HLSVODMode = "all"
 	}
-	if v := os.Getenv("JACKUI_HLS_MEDIA_RENDITIONS"); v == "1" || v == "true" {
+	if EnvHLSRenditionsManaged("JACKUI_HLS_MEDIA_RENDITIONS") {
 		cfg.Stream.HLSMediaRenditions = true
 	}
 	if cfg.External.MaxUploadMB <= 0 {
@@ -121,10 +121,10 @@ func applyDownloadsQueueEnv(cfg *Config) {
 	stallsFromEnv := applyEnvInt(&cfg.DownloadsQueue.MaxStalls, "JACKUI_DL_MAX_STALLS")
 	applyEnvInt(&cfg.DownloadsQueue.AgingStepMin, "JACKUI_DL_AGING_STEP_MIN")
 	applyEnvInt(&cfg.DownloadsQueue.AgingCap, "JACKUI_DL_AGING_CAP")
-	if v := os.Getenv("JACKUI_DL_ROTATION"); v == "1" || strings.EqualFold(v, "true") {
+	if EnvFlagManaged("JACKUI_DL_ROTATION") {
 		cfg.DownloadsQueue.RotationEnabled = true
 	}
-	if v := os.Getenv("JACKUI_DL_AUTO_PROMOTE_ARR"); v == "1" || strings.EqualFold(v, "true") {
+	if EnvFlagManaged("JACKUI_DL_AUTO_PROMOTE_ARR") {
 		cfg.DownloadsQueue.AutoPromoteArr = true
 	}
 	if cfg.DownloadsQueue.MaxActive <= 0 {

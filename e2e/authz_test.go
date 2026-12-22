@@ -87,6 +87,7 @@ var apiGroupProbePaths = []string{
 	"/api/auth/users",
 	"/api/config",
 	"/api/stream/settings",
+	"/api/preferences",
 	"/api/mounts",
 	"/api/ai/benchmark",
 	"/api/metrics",
@@ -150,6 +151,7 @@ func TestAdminRoutesRejectPlainUser(t *testing.T) {
 	adminPaths := []string{
 		"/api/config",
 		"/api/stream/settings",
+		"/api/preferences",
 		"/api/mounts",
 		"/api/ai/benchmark",
 		"/api/auth/users",

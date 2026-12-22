@@ -151,7 +151,7 @@ func TestUpdateConfig_SavesToFile(t *testing.T) {
 	router := gin.New()
 	router.PUT("/api/config", UpdateConfig(cfg, configPath, nil, nil))
 
-	body := configUpdateRequest{
+	body := configResponse{
 		Port: 9000,
 		Jackett: jackettConfigResponse{
 			URL: "http://new-jackett:9117",
@@ -205,7 +205,7 @@ func TestUpdateConfig_KeepsApiKeyWhenOmitted(t *testing.T) {
 	router := gin.New()
 	router.PUT("/api/config", UpdateConfig(cfg, configPath, nil, nil))
 
-	body := configUpdateRequest{
+	body := configResponse{
 		Port: 9000,
 		Jackett: jackettConfigResponse{
 			URL:    "http://new:9117",
@@ -237,7 +237,7 @@ func TestUpdateConfig_OverwritesApiKeyWhenProvided(t *testing.T) {
 	router := gin.New()
 	router.PUT("/api/config", UpdateConfig(cfg, configPath, nil, nil))
 
-	body := configUpdateRequest{
+	body := configResponse{
 		Jackett: jackettConfigResponse{
 			URL:    "http://j:9117",
 			APIKey: "new-key",
@@ -270,7 +270,7 @@ func TestUpdateConfig_ClientPasswordPreserved(t *testing.T) {
 	router := gin.New()
 	router.PUT("/api/config", UpdateConfig(cfg, configPath, nil, nil))
 
-	body := configUpdateRequest{
+	body := configResponse{
 		Clients: []downloadClientResponse{
 			{ID: "q1", Name: "qBit", Type: "qbittorrent", Password: "", Default: true},
 		},
@@ -302,7 +302,7 @@ func TestUpdateConfig_ClientPasswordOverwritten(t *testing.T) {
 	router := gin.New()
 	router.PUT("/api/config", UpdateConfig(cfg, configPath, nil, nil))
 
-	body := configUpdateRequest{
+	body := configResponse{
 		Clients: []downloadClientResponse{
 			{ID: "q1", Name: "qBit", Type: "qbittorrent", Password: "new-pass", Default: true},
 		},
@@ -331,7 +331,7 @@ func TestUpdateConfig_NewClientAdded(t *testing.T) {
 	router := gin.New()
 	router.PUT("/api/config", UpdateConfig(cfg, configPath, nil, nil))
 
-	body := configUpdateRequest{
+	body := configResponse{
 		Clients: []downloadClientResponse{
 			{ID: "q1", Name: "New qBit", Type: "qbittorrent", Password: "new-pass", Default: true},
 		},
