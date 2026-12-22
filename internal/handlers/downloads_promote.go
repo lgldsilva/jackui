@@ -148,7 +148,10 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		}
 		if plan != nil {
 			// Copy runs in the background (transfer pool) → reply immediately.
-			submitPromotePlans(o, d.Tracker, []*promotePlan{plan})
+			if err := submitPromotePlans(o, d.Tracker, []*promotePlan{plan})[id]; err != nil {
+				httpshared.RespondError(c, http.StatusInternalServerError, err)
+				return
+			}
 		}
 		// Optimistic return: file_path still points at the original until the copy
 		// finishes (the list reflects the destination once the dock job completes).
@@ -207,6 +210,7 @@ func promoteBatchItems(o *promoteOpts, req *promoteReq, tr *transfer.Tracker) ([
 	promoted := []downloads.Download{}
 	failed := []gin.H{}
 	var plans []*promotePlan
+	defer func() { unholdPlans(plans) }() // also when a later item panics
 	for _, id := range req.IDs {
 		o.id = id
 		plan, err := promotePreparePlan(o)
@@ -221,10 +225,14 @@ func promoteBatchItems(o *promoteOpts, req *promoteReq, tr *transfer.Tracker) ([
 			continue
 		}
 		plans = append(plans, plan)
-		promoted = append(promoted, *plan.d)
 	}
-	if len(plans) > 0 {
-		submitPromotePlans(o, tr, plans)
+	refused := submitPromotePlans(o, tr, plans)
+	for _, p := range plans {
+		if err := refused[p.d.ID]; err != nil {
+			failed = append(failed, gin.H{"id": p.d.ID, httpshared.ErrorField: err.Error()})
+			continue
+		}
+		promoted = append(promoted, *p.d)
 	}
 	return promoted, failed
 }
@@ -400,6 +408,8 @@ type promotePayload struct {
 	// does not own whatever is there. Absent in entries written before this
 	// field, which are read as started.
 	Queued bool `json:"queued,omitempty"`
+	// Refused: a resume found other content at the destination (settleResumed).
+	Refused bool `json:"refused,omitempty"`
 }
 
 // promotePlan is a validated promote ready to copy. Validation is synchronous
@@ -415,6 +425,8 @@ type promotePlan struct {
 	// its own earlier artifact at dst.
 	pid    int64
 	resume bool
+	// unhold ends the hold on src taken before there was a job; nil for none.
+	unhold func()
 }
 
 // promotePreparePlan validates and resolves the paths SYNCHRONOUSLY (no copy).
@@ -423,7 +435,7 @@ type promotePlan struct {
 // reportable in the immediate response. Separating validation from the copy lets
 // the handler reply right away and push the copy (slow for large files) to the
 // transfer pool, avoiding the reverse proxy's 504 on a long synchronous copy.
-func promotePreparePlan(o *promoteOpts) (*promotePlan, error) {
+func promotePreparePlan(o *promoteOpts) (plan *promotePlan, err error) {
 	d, err := o.store.Get(o.readCtx(), o.userID, o.id)
 	if err != nil || d == nil {
 		return nil, errPromoteNotFound
@@ -437,6 +449,21 @@ func promotePreparePlan(o *promoteOpts) (*promotePlan, error) {
 	if d.FilePath == "" {
 		return nil, errors.New("file_path empty — nothing to promote")
 	}
+	// Naming the destination may ask the AI, which takes its time.
+	unhold := o.tracker.Hold(d.FilePath)
+	defer func() { // a panic is recovered by the server: it must not hold on either
+		if plan == nil {
+			unhold()
+		}
+	}()
+	if plan, err = o.planMove(d); plan != nil {
+		plan.unhold = unhold
+	}
+	return plan, err
+}
+
+// planMove decides where d's data goes; nil when it is there already.
+func (o *promoteOpts) planMove(d *downloads.Download) (*promotePlan, error) {
 	targetDir, err := promoteTargetDir(o)
 	if err != nil {
 		return nil, err
@@ -506,8 +533,37 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 //     per-file progress and no seek penalty.
 //
 // In both cases the intent is persisted BEFORE copying (resume on boot) and
-// removed on completion, and the request returns immediately (no 504).
-func submitPromotePlans(o *promoteOpts, tr *transfer.Tracker, plans []*promotePlan) {
+// removed on completion, and the request returns immediately (no 504). A plan
+// whose intent cannot be saved does not start: its error is returned by download.
+func submitPromotePlans(o *promoteOpts, tr *transfer.Tracker, plans []*promotePlan) map[int]error {
+	defer unholdPlans(plans) // their jobs hold them now
+	started, failed := recordPlans(o, plans)
+	startPlans(o, tr, started)
+	return failed
+}
+
+func unholdPlans(plans []*promotePlan) {
+	for _, p := range plans {
+		if p.unhold != nil {
+			p.unhold()
+		}
+	}
+}
+
+func recordPlans(o *promoteOpts, plans []*promotePlan) (recorded []*promotePlan, failed map[int]error) {
+	failed = map[int]error{}
+	for _, p := range plans {
+		if err := addPendingPromote(o, p); err != nil {
+			log.Printf("promote: #%d not started, its intent was not saved: %v", p.d.ID, err)
+			failed[p.d.ID] = errPromoteNotRecorded
+			continue
+		}
+		recorded = append(recorded, p)
+	}
+	return recorded, failed
+}
+
+func startPlans(o *promoteOpts, tr *transfer.Tracker, plans []*promotePlan) {
 	if len(plans) == 0 {
 		return
 	}
@@ -517,7 +573,6 @@ func submitPromotePlans(o *promoteOpts, tr *transfer.Tracker, plans []*promotePl
 	}
 	for _, p := range plans {
 		p := p // capture per iteration
-		p.pid = addPendingPromote(o, p)
 		tr.SubmitFor(o.userID, safeBaseName(p.src, p.d.Name), "promote", p.files, p.bytes, func(job *transfer.Job) {
 			err := runPromotePlan(o, p, job)
 			o.dropSettled(p.pid, err)
@@ -527,7 +582,7 @@ func submitPromotePlans(o *promoteOpts, tr *transfer.Tracker, plans []*promotePl
 				return
 			}
 			job.Done()
-		})
+		}, p.src, p.dst)
 	}
 }
 
@@ -535,8 +590,9 @@ func submitPromotePlans(o *promoteOpts, tr *transfer.Tracker, plans []*promotePl
 // used when the destination is an HDD (avoids seek thrashing from parallel copies).
 func submitPromoteSerial(o *promoteOpts, tr *transfer.Tracker, plans []*promotePlan) {
 	files, bytes := 0, int64(0)
+	var paths []string
 	for _, p := range plans {
-		p.pid = addPendingPromote(o, p)
+		paths = append(paths, p.src, p.dst)
 		files += p.files
 		bytes += p.bytes
 	}
@@ -561,14 +617,14 @@ func submitPromoteSerial(o *promoteOpts, tr *transfer.Tracker, plans []*promoteP
 			return
 		}
 		job.Done()
-	})
+	}, paths...)
 }
 
-// addPendingPromote persists a promotion's intent (resume on boot) and returns
-// the id used to remove it on completion.
-func addPendingPromote(o *promoteOpts, p *promotePlan) int64 {
-	pid, _ := o.pending.Add(pendingCtx(), transfer.Pending{Kind: "promote", Src: p.src, Dst: p.dst, Payload: o.payload(p, !p.resume)})
-	return pid
+// addPendingPromote persists a promotion's intent (resume on boot) and
+// keeps the id used to remove it on completion.
+func addPendingPromote(o *promoteOpts, p *promotePlan) (err error) {
+	p.pid, err = o.pending.Add(pendingCtx(), transfer.Pending{Kind: "promote", Src: p.src, Dst: p.dst, Payload: o.payload(p, !p.resume)})
+	return err
 }
 
 func promoteTargetDir(o *promoteOpts) (string, error) {
@@ -604,9 +660,10 @@ func promoteDestPath(o *promoteOpts, baseName string, targetDir *string) string 
 }
 
 // hasPendingPromoteIntent reports whether a persisted transfer intent of kind
-// "promote" whose copy has started covers the src→dst pair — i.e. an existing destination is (the
-// partial or complete artifact of) THAT interrupted copy, so proceeding is a
-// resume rather than a clobber. A nil or unreadable pending store means no
+// "promote" whose copy has started covers the src→dst pair — i.e. an existing
+// destination is (the partial or complete artifact of) THAT interrupted copy, so
+// proceeding is a resume rather than a clobber. A refused entry does not own
+// what is at the destination. A nil or unreadable pending store means no
 // intent: the fresh-move collision rule applies.
 func hasPendingPromoteIntent(pending *transfer.Store, src, dst string) bool {
 	list, err := pending.List(pendingCtx())
@@ -614,7 +671,10 @@ func hasPendingPromoteIntent(pending *transfer.Store, src, dst string) bool {
 		return false
 	}
 	for _, p := range list {
-		if p.Kind == "promote" && p.Src == src && p.Dst == dst && !decodePromote(p).Queued {
+		if p.Kind != "promote" || p.Src != src || p.Dst != dst {
+			continue
+		}
+		if pl := decodePromote(p); !pl.Queued && !pl.Refused {
 			return true
 		}
 	}

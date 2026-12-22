@@ -1,8 +1,6 @@
 package transmissionrpc
 
 import (
-	"fmt"
-
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -38,7 +36,7 @@ func scopeRowsForCaller(all []downloads.Download, ident rpcIdentity) []downloads
 	}
 	scoped := make([]downloads.Download, 0, len(all))
 	for _, d := range all {
-		if d.UserID == ident.userID {
+		if ident.owns(d) {
 			scoped = append(scoped, d)
 		}
 	}
@@ -50,23 +48,17 @@ func (h *Handler) methodTorrentGet(args map[string]interface{}, ident rpcIdentit
 		return successResp(map[string]interface{}{"torrents": []interface{}{}})
 	}
 
-	all, err := h.store.ListAll(rpcCtx())
+	rows, err := h.selectRows(parseIDs(args["ids"]), ident)
 	if err != nil {
-		return failResp(fmt.Sprintf(errListDownloads, err))
+		return failResp(err.Error())
 	}
-	all = scopeRowsForCaller(all, ident)
-
 	fieldSet := torrentFieldSet(args)
-	idFilter := parseIDs(args["ids"])
 
-	activeHashes := h.activeTorrentInfo(all)
-	activeTorrentObjs := h.activeTorrentObjects(all)
+	activeHashes := h.activeTorrentInfo(rows)
+	activeTorrentObjs := h.activeTorrentObjects(rows)
 
-	torrents := make([]interface{}, 0, len(all))
-	for _, d := range all {
-		if idFilter != nil && !idFilter[d.ID] {
-			continue
-		}
+	torrents := make([]interface{}, 0, len(rows))
+	for _, d := range rows {
 		si := activeHashes[d.InfoHash]
 		to := activeTorrentObjs[d.InfoHash]
 		t := h.buildTorrent(d, si, to, fieldSet)

@@ -196,6 +196,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		trpc.SetLockout(deps.loginLockout)
 		trpc.SetRateLimitSaver(handlers.RateLimitSaver(deps.cfg, deps.configPath, deps.streamSrv))
 		trpc.SetRemover(downloadRemoverDep(deps))
+		trpc.SetMoves(deps.transferTracker) // nil-safe
 		if deps.access != nil {
 			trpc.SetAccessCheck(deps.access.RPCAllowed)
 		}

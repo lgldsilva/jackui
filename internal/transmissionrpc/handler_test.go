@@ -144,30 +144,6 @@ func TestExtractCategory(t *testing.T) {
 	}
 }
 
-func TestParseIDs(t *testing.T) {
-	tests := []struct {
-		input interface{}
-		want  map[int]bool
-	}{
-		{nil, nil},
-		{float64(5), map[int]bool{5: true}},
-		{[]interface{}{float64(1), float64(2), float64(3)}, map[int]bool{1: true, 2: true, 3: true}},
-	}
-
-	for _, tc := range tests {
-		got := parseIDs(tc.input)
-		if len(got) != len(tc.want) {
-			t.Errorf("parseIDs(%v) = %v, want %v", tc.input, got, tc.want)
-			continue
-		}
-		for k := range tc.want {
-			if !got[k] {
-				t.Errorf("parseIDs(%v) missing key %d", tc.input, k)
-			}
-		}
-	}
-}
-
 func TestRPCErrorOnMissingMethod(t *testing.T) {
 	h := &Handler{sessions: make(map[string]rpcSession)}
 	gin.SetMode(gin.ReleaseMode)
@@ -714,7 +690,7 @@ func TestForEachDownload_NoStore(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 
 	called := false
-	resp := h.forEachDownload(nil, sysIdent, func(d downloads.Download) error {
+	resp := h.forEachDownload(idSet{}, sysIdent, func(d downloads.Download) error {
 		called = true
 		return nil
 	})
@@ -741,7 +717,7 @@ func TestForEachDownload_WithStore(t *testing.T) {
 	})
 
 	var visited []int
-	resp := h.forEachDownload(nil, sysIdent, func(d downloads.Download) error {
+	resp := h.forEachDownload(idSet{}, sysIdent, func(d downloads.Download) error {
 		visited = append(visited, d.ID)
 		return nil
 	})

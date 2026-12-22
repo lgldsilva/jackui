@@ -179,7 +179,7 @@ func Test_ReconcilePromote_AsksAgainBeforeResuming(t *testing.T) {
 			if err := os.WriteFile(src, []byte("movie-content"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			d, err := store.Create(context.Background(), downloads.Download{InfoHash: hgAValidHash, Magnet: MagnetPrefix + hgAValidHash, Name: "movie.mkv", FilePath: src})
+			d, err := store.Create(context.Background(), downloads.Download{UserID: 7, InfoHash: hgAValidHash, Magnet: MagnetPrefix + hgAValidHash, Name: "movie.mkv", FilePath: src})
 			if err != nil {
 				t.Fatal(err)
 			}

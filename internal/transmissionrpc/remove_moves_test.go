@@ -127,3 +127,68 @@ func TestRemoveMoves_EntryAddedDuringALongDelete(t *testing.T) {
 	f.wantGone(e1)
 	f.wantKept(e2)
 }
+
+// moveList is a MoveLister made of a function.
+type moveList func() []string
+
+func (m moveList) MovingPaths() []string { return m() }
+
+// A move between disks that only this process knows of (no entry in the table):
+// the files it did not copy yet stay, and so does what arrived.
+func TestRemoveMoves_RunningJob(t *testing.T) {
+	f := newRemoveFixture(t)
+	hash := f.torrent("Pack", "e1.mkv", "e2.mkv")
+	e1, e2 := f.file("alice/Pack/e1.mkv"), f.file("alice/Pack/e2.mkv")
+	remove := func() {
+		f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: whole, FilePath: filepath.Dir(e1)}).ID)
+	}
+	tr := transfer.New(1)
+	f.h.SetMoves(tr)
+	gate, running := make(chan struct{}), make(chan struct{})
+	tr.SubmitFor(2, "Pack", "local-move", 2, 14, func(j *transfer.Job) { close(running); <-gate; j.Done() }, filepath.Dir(e1), "/elsewhere/Pack")
+	<-running
+	remove()
+	f.wantKept(e1, e2)
+
+	close(gate)
+	for end := time.Now().Add(5 * time.Second); len(tr.MovingPaths()) > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the job did not let go")
+		}
+	}
+	remove()
+	f.wantGone(e1, e2)
+}
+
+// A promotion that starts and fails, or a job that starts, while the lists are
+// being read is in one of them.
+func TestRemoveMoves_ChangesBetweenTheLists(t *testing.T) {
+	for name, at := range map[string]int{"job seen before the table only": 1, "job seen after the table only": 2} {
+		t.Run(name, func(t *testing.T) {
+			f := newRemoveFixture(t)
+			file := f.file("alice/film.mkv")
+			calls := 0
+			f.h.SetMoves(moveList(func() []string {
+				if calls++; calls == at {
+					return []string{file}
+				}
+				return nil
+			}))
+			f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file}).ID)
+			f.wantKept(file)
+		})
+	}
+	t.Run("entry left between them", func(t *testing.T) {
+		f := newRemoveFixture(t)
+		file, added := f.file("alice/film.mkv"), false
+		f.h.SetMoves(moveList(func() []string {
+			if !added {
+				added = true
+				f.pendingMove(file, "/library/film.mkv")
+			}
+			return nil
+		}))
+		f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file}).ID)
+		f.wantKept(file)
+	})
+}

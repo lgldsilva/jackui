@@ -71,6 +71,8 @@ type Job struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	onChange func(userID int)
+	tracker  *Tracker
+	hold     *hold // paths it moves (moves.go)
 
 	mu         sync.Mutex
 	id         string
@@ -190,6 +192,7 @@ func (j *Job) finish(s Status, msg string) {
 	if onChange != nil {
 		onChange(uid)
 	}
+	j.tracker.release(j.hold)
 }
 
 // Context returns the job's cancellation context (Background for a nil job). A
@@ -324,6 +327,8 @@ type Tracker struct {
 	mu   sync.Mutex
 	seq  int64
 	jobs []*Job // insertion order (newest last)
+	// holds are the paths being moved; internal, see MovingPaths.
+	holds map[*hold]struct{}
 
 	// sem bounds concurrent Submit() jobs; the rest wait (queued). nil = unbounded
 	// (e.g. a hand-built Tracker in tests that only uses Start()).
@@ -360,11 +365,12 @@ func (t *Tracker) Start(label, kind string, filesTotal int, bytesTotal int64) *J
 }
 
 // StartFor is Start with an explicit owner userID for multi-tenant filtering.
-func (t *Tracker) StartFor(userID int, label, kind string, filesTotal int, bytesTotal int64) *Job {
-	return t.startJob(userID, label, kind, filesTotal, bytesTotal, StatusRunning)
+// paths are what it moves, from and to (see MovingPaths), until Done or Fail.
+func (t *Tracker) StartFor(userID int, label, kind string, filesTotal int, bytesTotal int64, paths ...string) *Job {
+	return t.startJob(userID, label, kind, filesTotal, bytesTotal, StatusRunning, paths)
 }
 
-func (t *Tracker) startJob(userID int, label, kind string, filesTotal int, bytesTotal int64, status Status) *Job {
+func (t *Tracker) startJob(userID int, label, kind string, filesTotal int, bytesTotal int64, status Status, paths []string) *Job {
 	if t == nil {
 		return nil
 	}
@@ -377,7 +383,9 @@ func (t *Tracker) startJob(userID int, label, kind string, filesTotal int, bytes
 		now: t.now, id: idFor(t.seq, now), label: label, kind: kind, userID: userID,
 		status: status, filesTotal: filesTotal, bytesTotal: bytesTotal,
 		startedAt: now, updatedAt: now, ctx: ctx, cancel: cancel, onChange: onChange,
+		tracker: t, hold: &hold{},
 	}
+	t.holdLocked(j.hold, paths)
 	t.jobs = append(t.jobs, j)
 	t.pruneLocked(now)
 	t.mu.Unlock()
@@ -395,14 +403,16 @@ func (t *Tracker) Submit(label, kind string, filesTotal int, bytesTotal int64, f
 	return t.SubmitFor(0, label, kind, filesTotal, bytesTotal, fn)
 }
 
-// SubmitFor is Submit with an explicit owner userID.
-func (t *Tracker) SubmitFor(userID int, label, kind string, filesTotal int, bytesTotal int64, fn func(*Job)) *Job {
+// SubmitFor is Submit with an explicit owner userID. paths are what it moves,
+// from and to (see MovingPaths), from this call until fn is over.
+func (t *Tracker) SubmitFor(userID int, label, kind string, filesTotal int, bytesTotal int64, fn func(*Job), paths ...string) *Job {
 	if t == nil {
 		go fn(nil)
 		return nil
 	}
-	j := t.startJob(userID, label, kind, filesTotal, bytesTotal, StatusQueued)
+	j := t.startJob(userID, label, kind, filesTotal, bytesTotal, StatusQueued, paths)
 	go func() {
+		defer t.release(j.hold)
 		if t.sem != nil {
 			t.sem <- struct{}{} // blocks while queued
 			defer func() { <-t.sem }()

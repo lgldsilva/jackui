@@ -16,11 +16,20 @@ type DownloadRemover interface {
 // no worker runs on this node.
 func (h *Handler) SetRemover(r DownloadRemover) { h.remover = r }
 
+// MoveLister tells what the running and queued file moves of this process touch,
+// whoever asked for them: most kinds leave no trace in the database.
+type MoveLister interface {
+	MovingPaths() []string
+}
+
+// SetMoves wires the file transfers. Call right after NewHandler; nil means none run.
+func (h *Handler) SetMoves(m MoveLister) { h.moves = m }
+
 // ─── torrent-remove ────────────────────────────────────────────────────────
 
 func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIdentity) rpcResponse {
 	ids := parseIDs(args["ids"])
-	if ids == nil {
+	if !ids.explicit() {
 		return failResp("missing 'ids' argument")
 	}
 	if h.store == nil {
@@ -37,7 +46,8 @@ func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIden
 	if err != nil {
 		return failResp(fmt.Sprintf(errListDownloads, err))
 	}
-	removed, remaining, err := h.deleteRows(all, func(d downloads.Download) bool { return ids[d.ID] && ident.owns(d) })
+	chosen := ids.removable(h.pickRows(all, ids, ident))
+	removed, remaining, err := h.deleteRows(all, func(d downloads.Download) bool { return chosen[d.ID] })
 	if deleteLocal && len(removed) > 0 {
 		h.purge(removed, remaining)
 	}
