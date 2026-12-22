@@ -103,7 +103,7 @@ func TestMassHandlerConstructors(t *testing.T) {
 	}
 
 	lists := map[string]gin.HandlerFunc{
-		"downloads list":     DownloadsList(store, s, browser, nil, ""),
+		"downloads list":     DownloadsList(store, s, browser, nil, "", nil),
 		"downloads filtered": DownloadsListFiltered(store, s, browser, nil),
 		"downloads all":      DownloadsListAll(store, nil, s, browser),
 		"recommendations":    Recommendations(lib, s, tmdbClient),

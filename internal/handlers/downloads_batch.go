@@ -455,7 +455,9 @@ func DownloadsPeers(store *downloads.Store, s *streamer.Streamer) gin.HandlerFun
 	}
 }
 
-func DownloadsDetails(store *downloads.Store, s *streamer.Streamer) gin.HandlerFunc {
+// DownloadsDetails returns one download row, its file on disk and its torrent:
+// the files (while loaded), the stats of the list and the general data.
+func DownloadsDetails(store *downloads.Store, s *streamer.Streamer, totals TorrentTotals) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := strconv.Atoi(c.Param("id"))
 		if err != nil {
@@ -471,11 +473,14 @@ func DownloadsDetails(store *downloads.Store, s *streamer.Streamer) gin.HandlerF
 
 		stat := getDownloadFileStat(d.FilePath)
 		info := getDownloadTorrentInfo(s, d.InfoHash, d.Magnet)
+		stats, general := torrentDetails(c.Request.Context(), store, s, totals, *d)
 
 		c.JSON(http.StatusOK, gin.H{
 			"download": d,
 			"file":     stat,
 			"torrent":  info,
+			"stats":    stats,
+			"general":  general,
 		})
 	}
 }

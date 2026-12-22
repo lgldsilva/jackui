@@ -30,7 +30,7 @@ func TestDownloadsList_Empty(t *testing.T) {
 	store := newDownloadsStore(t)
 
 	router := gin.New()
-	router.GET("/api/downloads", DownloadsList(store, nil, nil, nil, ""))
+	router.GET("/api/downloads", DownloadsList(store, nil, nil, nil, "", nil))
 
 	req := httptest.NewRequest("GET", "/api/downloads", nil)
 	w := httptest.NewRecorder()
@@ -318,7 +318,7 @@ func TestDownloadsDetails_InvalidID(t *testing.T) {
 	s := streamer.NewForTesting()
 
 	router := gin.New()
-	router.GET("/api/downloads/:id/details", DownloadsDetails(store, s))
+	router.GET("/api/downloads/:id/details", DownloadsDetails(store, s, nil))
 
 	req := httptest.NewRequest("GET", "/api/downloads/notanumber/details", nil)
 	w := httptest.NewRecorder()

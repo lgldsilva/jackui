@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -260,5 +262,50 @@ func TestResolveTorrentToMagnet_LoopbackBlockedByDialerControl(t *testing.T) {
 	}
 	if !strings.Contains(cerr.Message, "failed to download .torrent") {
 		t.Errorf("message = %q, want the download-failure wrap", cerr.Message)
+	}
+}
+
+// A .torrent cached before its texts were cleaned is cleaned when it is served.
+func TestConvertMagnetToTorrent_CleansTheText(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s, err := streamer.NewOfflineForTesting(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	mi := detailsTorrent(t)
+	h := mi.HashInfoBytes()
+	mi.Comment = "from https://t.org/x?passkey=KEY1"
+	write := func(data []byte) {
+		t.Helper()
+		if err := os.WriteFile(s.MetainfoPath(h), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serve := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/x?magnet=magnet:?xt=urn:btih:"+h.HexString(), nil)
+		ConvertMagnetToTorrent(s)(c)
+		return w
+	}
+	var doc bytes.Buffer
+	if err := mi.Write(&doc); err != nil {
+		t.Fatal(err)
+	}
+	write(doc.Bytes())
+	for range 2 {
+		w := serve()
+		got, err := metainfo.Load(w.Body)
+		if err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%d, %v", w.Code, err)
+		}
+		if got.Comment != "from https://t.org" || got.HashInfoBytes() != h {
+			t.Errorf("served comment %q of %s", got.Comment, got.HashInfoBytes())
+		}
+	}
+	write([]byte("garbage"))
+	if w := serve(); w.Code != http.StatusInternalServerError {
+		t.Errorf("unreadable file: %d", w.Code)
 	}
 }
