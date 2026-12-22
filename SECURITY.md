@@ -56,7 +56,7 @@ Implemented in `internal/middleware` and applied to every route. They act on wha
 
 **What the origin check accepts**, in order:
 
-1. a request relayed by an edge node, because the edge is the one that talks to the browser and checks it. **When upgrading, upgrade the edge before the primary**: a primary accepts relayed requests from any edge, and an edge on an older release does not check them;
+1. a request relayed by an edge node, because the edge is the one that talks to the browser and checks it. **When upgrading, upgrade the primary first and the edge right after it**: an edge refuses to start on a database schema older than its own, and an edge on an older release does not check the requests it relays;
 2. `Sec-Fetch-Site: same-origin` or `none`. The browser sets it, so it holds behind a proxy that rewrites `Host`; with `same-site` or `cross-site` only step 4 can accept the request;
 3. neither `Origin` nor `Sec-Fetch-Site`, which is a native client;
 4. the origin of `JACKUI_BASE_URL` or an entry of `JACKUI_ALLOWED_ORIGINS`;
