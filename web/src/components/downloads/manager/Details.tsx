@@ -19,6 +19,7 @@ import { PackFilesReadonly } from './PackFilesReadonly'
 import { useKnownFiles, useParentFiles } from './useParentFiles'
 import type { Content, Row, Scope } from './queue'
 import { speed } from './columns'
+import { stateOf, states } from './states'
 
 export type Panel = 'summary' | 'peers' | 'trackers' | 'files'
 export const panels: Panel[] = ['summary','peers','trackers','files']
@@ -28,7 +29,7 @@ function Summary({row:r}: Readonly<{row:Row}>) {
   const rate = r.pack?.rateBps ?? r.pub?.rateBps
   const uploaded = r.live?.bytesUploaded ?? r.files[0]?.bytesUploaded
   return <div className="dm-summary">
-    <div><b>{t(`manager.${r.state}`)}</b>
+    <div><b>{t(states[stateOf(r)].label)}</b>
       <span>↓ {speed(r.down)} · ↑ {speed(r.up)}</span>
       {uploaded !== undefined && <span>{t('manager.session')} · {formatBytes(uploaded)}</span>}
     </div>

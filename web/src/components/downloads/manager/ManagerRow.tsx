@@ -2,6 +2,7 @@ import { Info } from 'lucide-react'
 import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { speed, type ColumnDef } from './columns'
+import { stateOf, states } from './states'
 import type { Row } from './queue'
 
 export type OpenMenu = (r: Row, x: number, y: number, opener: HTMLElement) => void
@@ -28,7 +29,7 @@ export function ManagerRow({ row, columns, active, checked, disabled, toggle, in
   return <div className="dm-row" data-active={active} data-checked={checked}>
     <input type="checkbox" aria-label={row.name} disabled={disabled} checked={checked} onChange={() => toggle(row)} onKeyDown={menuKeys}/>
     {columns.map(c => <div key={c.id} className={'dm-'+c.id} title={c.title?.(row)}>{c.render(row, t)}</div>)}
-    <span className="dm-mobile">{Math.floor(row.progress)}% · {t(`manager.${row.state}`)} · {speed(row.down || row.up)}</span>
+    <span className="dm-mobile">{Math.floor(row.progress)}% · {t(states[stateOf(row)].label)} · {speed(row.down || row.up)}</span>
     <button className="dm-hit" onClick={() => inspect(row)} onKeyDown={menuKeys}
       onContextMenu={e => { e.preventDefault(); menu(row,e.clientX,e.clientY,e.currentTarget) }}
       aria-label={t('manager.details')+' '+row.name}><Info size={16}/></button>

@@ -23,7 +23,7 @@ function naturalFileCompare(a: DownloadEntry, b: DownloadEntry): number {
 // count torrents, not files, so a 778-file pack reads as 1 (matching the grouped
 // card view). Hashless rows (pre-metadata) count individually, mirroring the
 // backend grpKey id-fallback.
-export function countTorrents(rows: readonly DownloadEntry[]): number {
+export function countTorrents(rows: readonly { infoHash: string; id: number | string }[]): number {
   const seen = new Set<string>()
   for (const d of rows) seen.add(d.infoHash || `id:${d.id}`)
   return seen.size

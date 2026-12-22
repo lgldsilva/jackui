@@ -136,9 +136,10 @@ it('sorts, hides and restores columns, filters server and tracker, toggles rows 
   click('.dm-head input')
   click('.dm-head input')
   click('.dm-toggle')
-  fireEvent.change(at('select[aria-label=Tracker]'),{target:{value:'test.test'}})
-  expect(p.change).toHaveBeenCalledWith('test.test')
-  fireEvent.change(at('aside select:last-of-type'),{target:{value:'Drive1'}})
+  fireEvent.click(screen.getByRole('button',{name:/^test\.test/}))
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(2)
+  click('.dm-clear')
+  fireEvent.change(at('aside select'),{target:{value:'Drive1'}})
   expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
   click('.dm-clear')
   click('.dm-row input')
@@ -148,7 +149,7 @@ it('sorts, hides and restores columns, filters server and tracker, toggles rows 
   fireEvent.click(document.querySelector('.dm-classic')!) // header button switches to the card view
   expect(p.add).toHaveBeenCalled()
   expect(p.classic).toHaveBeenCalled()
-  click('.dm aside button:last-child')
+  fireEvent.click(screen.getByRole('button',{name:i18n.t('manager.limits')}))
   expect(p.tab).toHaveBeenCalledWith('network')
 })
 

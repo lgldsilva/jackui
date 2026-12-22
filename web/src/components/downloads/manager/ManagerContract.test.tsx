@@ -181,19 +181,23 @@ describe('context menu', () => {
 
 describe('sidebar', () => {
   const filterButton = (label: string) => all('aside button').find(b => b.textContent?.startsWith(label))!
+  const section = (title: string) => all('aside section').find(s => at('h4', s).textContent === title)!
+  const entries = (title: string) => [...section(title).querySelectorAll('li button')].map(b => b.textContent)
   const expected: [string, string[]][] = [
-    ['All', queueOrder], ['Downloading', ['Track 10', 'Stream', 'Pack']], ['Queued', ['Track 9']],
-    ['Seeding', ['Pack']], ['Paused', ['Duo']], ['Completed', ['Done', 'Published']],
-    ['Failed', ['Broken']], ['H&R risk', ['Track 10']],
+    ['All', queueOrder], ['Downloading', ['Track 10', 'Stream', 'Pack']], ['Seeding', ['Pack']],
+    ['Completed', ['Done', 'Published']], ['Running', ['Track 10', 'Track 9', 'Stream', 'Pack']], ['Paused', ['Duo']],
+    ['Active', ['Track 10', 'Stream', 'Pack']], ['Inactive', ['Track 9', 'Duo', 'Done', 'Broken', 'Published']],
+    ['Queued', ['Track 9']], ['Stalled (downloading)', []], ['Stalled (seeding)', []], ['Checking', []], ['Moving', []],
+    ['Fetching metadata', []], ['Missing files', []], ['Failed', ['Broken']], ['H&R risk', ['Track 10']],
   ]
 
   it.each(expected)('counts and lists the rows of "%s"', async (label, rows) => {
     await show()
-    expect(filterButton(label)).toHaveTextContent(`${label}${rows.length}`)
+    expect(filterButton(label)).toHaveTextContent(`${label} ${rows.length}`)
     fireEvent.click(filterButton(label))
     expect(names()).toEqual(rows)
     expect(filterButton(label)).toHaveAttribute('aria-pressed', 'true')
-    expect(all('aside [aria-pressed=true]')).toHaveLength(1)
+    expect(section('Transfers').querySelectorAll('[aria-pressed=true]')).toHaveLength(1)
   })
 
   it('keeps the counts of the whole queue while a filter and a search narrow the table', async () => {
@@ -201,26 +205,32 @@ describe('sidebar', () => {
     fireEvent.click(filterButton('Failed'))
     fireEvent.change(at('input[type=search]'), { target: { value: 'nothing' } })
     expect(names()).toEqual([])
-    expect(texts('aside small')).toEqual(expected.map(([, rows]) => String(rows.length)))
+    expect(entries('Transfers')).toEqual([...expected.map(([label, rows]) => `${label} ${rows.length}`), 'Archived 5'])
   })
 
   it('lists trackers and servers and filters by the node or the seed node', async () => {
     const p = await show()
-    expect(texts('aside select[aria-label=Tracker] option')).toEqual(['All', 'amigos-share.club', 'test.test'])
+    expect(entries('Trackers')).toEqual(['All 8', 'No tracker 6', 'amigos-share.club 1', 'test.test 1'])
     expect(texts('aside select:last-of-type option')).toEqual(['All', 'Drive1', 'Seed1', 'Drive2'])
     fireEvent.change(at('aside select:last-of-type'), { target: { value: 'Seed1' } })
     expect(names()).toEqual(['Pack'])
     fireEvent.change(at('aside select:last-of-type'), { target: { value: 'Drive2' } })
     expect(names()).toEqual(['Published'])
-    fireEvent.change(at('aside select'), { target: { value: 'test.test' } })
-    expect(p.change).toHaveBeenCalledWith('test.test')
+    fireEvent.change(at('aside select'), { target: { value: '' } })
+    fireEvent.click(filterButton('test.test'))
+    expect(names()).toEqual(['Stream'])
+    fireEvent.click(at('.dm-classic'))
+    expect(p.change).toHaveBeenCalledWith('test.test') // the cards keep the tracker
+    expect(p.classic).toHaveBeenCalled()
   })
 
   it('keeps a chosen tracker that left the queue and hides servers without Drive rows', async () => {
     const localOnly = trackerScope(downloads, [stream], { items: [], packs: [], reload: vi.fn() }, '')
-    await show({ scope: localOnly, domain: 'gone.test' })
-    expect(texts('aside option')).toEqual(['All', 'amigos-share.club', 'test.test', 'gone.test'])
-    expect(all('aside select')).toHaveLength(1)
+    const p = await show({ scope: localOnly, domain: 'gone.test' })
+    expect(entries('Trackers')).toEqual(['All 6', 'No tracker 4', 'amigos-share.club 1', 'gone.test 0', 'test.test 1'])
+    expect(names()).toEqual([])
+    expect(p.change).toHaveBeenCalledWith('') // the filter moved from the page to the manager
+    expect(all('aside select')).toHaveLength(0)
   })
 
   it('opens the archived and the limits views, the latter for admins only', async () => {
@@ -271,7 +281,7 @@ describe('columns and rows', () => {
 
   it.each([
     ['name', ['Broken', 'Done', 'Duo', 'Pack', 'Published', 'Stream', 'Track 9', 'Track 10']],
-    ['state', ['Done', 'Published', 'Track 10', 'Stream', 'Broken', 'Duo', 'Track 9', 'Pack']],
+    ['state', ['Broken', 'Duo', 'Track 9', 'Track 10', 'Stream', 'Pack', 'Done', 'Published']],
     ['size', ['Broken', 'Pack', 'Stream', 'Track 10', 'Done', 'Duo', 'Track 9', 'Published']],
     ['progress', ['Track 9', 'Broken', 'Duo', 'Pack', 'Track 10', 'Stream', 'Done', 'Published']],
     ['down', ['Track 9', 'Duo', 'Done', 'Broken', 'Pack', 'Published', 'Stream', 'Track 10']],

@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import type { TFunction } from 'i18next'
 import { Cloud, File, Folder, ShieldAlert } from 'lucide-react'
 import { formatBytes, formatRate, formatDurationShort } from '../../../lib/format'
+import { StateLabel } from './StateLabel'
+import { stateRank } from './states'
 import type { Row } from './queue'
 
 /** Persisted in the hidden-columns and widths preferences: never rename one. */
@@ -33,8 +35,8 @@ export const columns: readonly ColumnDef[] = [
       <span className="truncate">{r.name}</span>{r.risk && <ShieldAlert className="dm-risk" size={15} aria-label="H&R"/>}</>,
   },
   {
-    id: 'state', label: 'manager.state', width: 108, value: r => r.state,
-    render: (r, t) => <span data-state={r.state}>{t(`manager.${r.state}`)}</span>,
+    id: 'state', label: 'manager.state', width: 108, value: stateRank,
+    render: r => <StateLabel row={r}/>,
   },
   { id: 'size', label: 'manager.size', width: 90, value: r => r.size, render: r => r.size > 0 ? formatBytes(r.size) : '—' },
   {
