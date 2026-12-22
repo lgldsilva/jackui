@@ -7,16 +7,14 @@ import (
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
-const kbpsUnit = 1024 / 8
-
 // Regression: setting (or disabling) one direction reset the other to unlimited.
 func TestSessionSpeedLimits_OneDirectionKeepsTheOther(t *testing.T) {
 	for name, tc := range map[string]struct {
 		args     map[string]interface{}
 		down, up int64
 	}{
-		"only down":         {map[string]interface{}{keySpeedLimitDown: float64(8)}, 8 * kbpsUnit, 222},
-		"only up":           {map[string]interface{}{keySpeedLimitUp: float64(8)}, 111, 8 * kbpsUnit},
+		"only down":         {map[string]interface{}{keySpeedLimitDown: float64(8)}, 8 * 1000, 222},
+		"only up":           {map[string]interface{}{keySpeedLimitUp: float64(8)}, 111, 8 * 1000},
 		"disable down":      {map[string]interface{}{keySpeedLimitDownEn: false}, 0, 222},
 		"disabled value":    {map[string]interface{}{keySpeedLimitUp: float64(8), keySpeedLimitUpEn: false}, 111, 0},
 		"enabled, no value": {map[string]interface{}{keySpeedLimitDownEn: true}, 111, 222},
@@ -50,7 +48,7 @@ func TestSpeedLimits_GoThroughSaver(t *testing.T) {
 	if r := h.methodGroupSet(map[string]interface{}{"name": "Default", keySpeedLimitUp: float64(16)}); r.Result != "success" {
 		t.Fatalf("group-set: %q", r.Result)
 	}
-	if len(saved) != 2 || saved[0] != nil || saved[1] == nil || *saved[1] != 16*kbpsUnit {
+	if len(saved) != 2 || saved[0] != nil || saved[1] == nil || *saved[1] != 16*1000 {
 		t.Errorf("saver got %v", saved)
 	}
 	if down, up := s.RateLimits(); down != 0 || up != 0 {

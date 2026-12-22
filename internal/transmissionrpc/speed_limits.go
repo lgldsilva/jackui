@@ -2,6 +2,8 @@ package transmissionrpc
 
 import "github.com/lgldsilva/jackui/internal/streamer"
 
+const bytesPerKB = 1000
+
 // SetRateLimitSaver wires the persisted base limits. Without it a limit set over
 // RPC reaches only the live limiters: lost on restart, invisible in Settings and
 // overwritten by the bandwidth scheduler.
@@ -50,6 +52,8 @@ func positiveKbps(args map[string]interface{}, key string) *int64 {
 	return nil
 }
 
+// parseKbps reads a Transmission speed (kB/s, 1000 bytes: the speed-bytes unit
+// session-get announces) as bytes/sec.
 func parseKbps(args map[string]interface{}, key string) int64 {
 	v, ok := args[key].(float64)
 	if !ok {
@@ -60,5 +64,5 @@ func parseKbps(args map[string]interface{}, key string) int64 {
 	if v > float64(streamer.MaxRateLimit) {
 		return streamer.MaxRateLimit + 1
 	}
-	return int64(v) * 1024 / 8
+	return int64(v) * bytesPerKB
 }

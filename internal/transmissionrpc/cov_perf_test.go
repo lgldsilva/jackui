@@ -29,7 +29,7 @@ func TestMethodSessionSet(t *testing.T) {
 	if !h.downloadQueueEnabled || h.downloadQueueSize != 7 || !h.seedQueueEnabled || h.seedQueueSize != 3 {
 		t.Error("queue não aplicou")
 	}
-	if down, _ := s.RateLimits(); down != 800*1024/8 {
+	if down, _ := s.RateLimits(); down != 800*1000 {
 		t.Errorf("speed limit não aplicou: %d", down)
 	}
 }
@@ -62,10 +62,10 @@ func TestMethodGroupGetSet(t *testing.T) {
 	}
 }
 
-// parseKbps: kbps do Transmission → bytes/seg (v*1024/8); 0 p/ ausente/tipo errado.
+// parseKbps: kB/s do Transmission → bytes/seg (v*1000); 0 p/ ausente/tipo errado.
 func TestParseKbps(t *testing.T) {
-	if got := parseKbps(map[string]interface{}{"x": float64(800)}, "x"); got != 800*1024/8 {
-		t.Errorf("parseKbps(800) = %d, want %d", got, 800*1024/8)
+	if got := parseKbps(map[string]interface{}{"x": float64(800)}, "x"); got != 800*1000 {
+		t.Errorf("parseKbps(800) = %d, want %d", got, 800*1000)
 	}
 	if got := parseKbps(map[string]interface{}{}, "x"); got != 0 {
 		t.Errorf("parseKbps(ausente) = %d, want 0", got)
@@ -84,8 +84,8 @@ func TestApplySessionSpeedLimits(t *testing.T) {
 		keySpeedLimitUp: float64(400), keySpeedLimitUpEn: true,
 	})
 	down, up := s.RateLimits()
-	if down != 800*1024/8 || up != 400*1024/8 {
-		t.Errorf("rate limits = %d/%d, want %d/%d", down, up, 800*1024/8, 400*1024/8)
+	if down != 800*1000 || up != 400*1000 {
+		t.Errorf("rate limits = %d/%d, want %d/%d", down, up, 800*1000, 400*1000)
 	}
 	// down setado mas DESABILITADO → zera (cobre os ramos de enabled=false)
 	s2 := streamer.NewForTesting()

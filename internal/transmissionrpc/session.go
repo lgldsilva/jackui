@@ -273,7 +273,7 @@ func (h *Handler) methodSessionGet(sessionID string) rpcResponse {
 			"memory-units": []string{"B", "KiB", "MiB", "GiB", "TiB"},
 			"size-bytes":   1000,
 			"size-units":   []string{"B", "kB", "MB", "GB", "TB"},
-			"speed-bytes":  1000,
+			"speed-bytes":  bytesPerKB,
 			"speed-units":  []string{"B/s", "kB/s", "MB/s", "GB/s", "TB/s"},
 		},
 	})
