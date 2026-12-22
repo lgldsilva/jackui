@@ -23,6 +23,9 @@ type entry struct {
 	// paused tracks the soft-pause state. anacrolix has no native Pause; we
 	// model it by setting MaxEstablishedConns to 0 so no new peers connect.
 	paused bool
+	// peerLimit is the connection limit a client chose (SetPeerLimit); 0 = the
+	// configured one.
+	peerLimit int
 	// priority is the user-facing label ("low" | "normal" | "high"). Applied to
 	// every wanted file via File.SetPriority on transitions.
 	priority string

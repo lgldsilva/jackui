@@ -128,8 +128,14 @@ type Handler struct {
 	// wire it; production calls SetLockout right after NewHandler.
 	lockout *auth.Lockout
 
-	// saveRateLimits persists the global caps (SetRateLimitSaver).
+	// saveRateLimits persists the global caps (SetRateLimitSaver) and
+	// readRateLimits reads them back (SetRateLimitReader).
 	saveRateLimits func(down, up *int64) error
+	readRateLimits func() (down, up int64)
+	// limitMu orders the read-modify-write of session-set/group-set and guards
+	// the caps (bytes/sec) of a direction that is switched off.
+	limitMu        sync.Mutex
+	offDown, offUp int64
 
 	// torrent-remove (remove.go, purge.go). now is a seam for tests.
 	remover DownloadRemover
@@ -142,14 +148,10 @@ type Handler struct {
 	sessions map[string]rpcSession
 
 	// Mutable session state (set via session-set)
-	altSpeedEnabled      bool
-	altSpeedDown         int
-	altSpeedUp           int
-	startAddedTorrents   bool
-	downloadQueueEnabled bool
-	downloadQueueSize    int
-	seedQueueEnabled     bool
-	seedQueueSize        int
+	altSpeedDown      int
+	altSpeedUp        int
+	downloadQueueSize int
+	seedQueueSize     int
 
 	// Port test caching (port-test RPC)
 	portTestResult     bool
@@ -159,22 +161,19 @@ type Handler struct {
 
 func NewHandler(store *downloads.Store, s *streamer.Streamer, authStore *auth.Store, dataDir, downloadDir, sharedDir string, autoPromote func() bool) *Handler {
 	return &Handler{
-		store:                store,
-		streamer:             s,
-		authStore:            authStore,
-		dataDir:              dataDir,
-		downloadDir:          downloadDir,
-		sharedDir:            sharedDir,
-		autoPromote:          autoPromote,
-		sessions:             make(map[string]rpcSession),
-		startAddedTorrents:   true,
-		downloadQueueEnabled: true,
-		downloadQueueSize:    5,
-		seedQueueEnabled:     false,
-		seedQueueSize:        10,
-		altSpeedDown:         50,
-		altSpeedUp:           50,
-		now:                  time.Now,
+		store:             store,
+		streamer:          s,
+		authStore:         authStore,
+		dataDir:           dataDir,
+		downloadDir:       downloadDir,
+		sharedDir:         sharedDir,
+		autoPromote:       autoPromote,
+		sessions:          make(map[string]rpcSession),
+		downloadQueueSize: 5,
+		seedQueueSize:     10,
+		altSpeedDown:      50,
+		altSpeedUp:        50,
+		now:               time.Now,
 	}
 }
 

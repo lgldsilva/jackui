@@ -93,6 +93,23 @@ Returns session configuration. Used by the `*arr` apps to test connectivity.
 `download-dir-free-space`, `seedRatioLimit`, `units`, `speed-limit-*`, `peer-limit-*`,
 `queue-*`, `script-torrent-*`, etc.
 
+`speed-limit-down`/`-up` and their `-enabled` flags are the limits configured in JackUI
+(Settings), not the ones a scheduled window has in force. `peer-limit-per-torrent` is the
+configured connection limit.
+
+### session-set
+Admin only (see [Authentication](#authentication)). An omitted field changes nothing.
+
+| Argument | Effect |
+|----------|--------|
+| `speed-limit-down`, `speed-limit-up` | Global limits in kB/s (1 kB = 1000 bytes, the `speed-bytes` of `units`), saved in Settings. Each direction is independent. A limit alone does not switch a disabled direction on: it is remembered (until a restart) for the day it is enabled. `0` is ignored: JackUI cannot block all transfer |
+| `speed-limit-down-enabled`, `speed-limit-up-enabled` | Switches the direction off or back on at its limit. Without a known limit it stays off, and session-get says so |
+| `alt-speed-down`, `alt-speed-up`, `download-queue-size`, `seed-queue-size` | Kept in memory and reported back; no effect on transfers |
+| anything else, including `alt-speed-enabled`, `download-queue-enabled`, `seed-queue-enabled` and `start-added-torrents` | Ignored. session-get reports what is true: `false`, `true`, `false` and `true` |
+
+`group-set` on the group `Default` takes the same speed arguments, and `group-get` reports
+them; other groups do not exist (setting one succeeds and does nothing).
+
 ### session-stats
 Returns session statistics. Used by Prowlarr to test connectivity.
 
@@ -123,13 +140,43 @@ Lists torrents with selectable fields. Used by the `*arr` apps to poll progress.
 `bandwidthPriority`, `recheckProgress`, `secondsDownloading`, `secondsSeeding`,
 `files`, `fileStats`, etc.
 
+- `rateDownload` and `rateUpload` are in bytes/s.
+- `labels` holds the category and nothing else. The tracker is never a label.
+- `trackers`, `trackerStats` and `trackerList` hold announce URLs only. They are empty for a
+  torrent whose row names no tracker, and while a torrent whose tracker is an indexer name
+  is not loaded.
+- `peerLimit` (also `peer-limit`, `maxConnectedPeers`) is the limit the torrent runs with,
+  or resumes with when paused.
+- Always the default, whatever torrent-set received: `downloadLimited` and `uploadLimited`
+  (`false`), `seedRatioMode` and `seedIdleMode` (`0`, the session's), `honorsSessionLimits`
+  (`true`), `sequentialDownload` (`false`), `bandwidthPriority` (`0`, even though it can be
+  set).
+
 **Filter:** `ids` (optional) — see [Selecting torrents](#selecting-torrents-ids).
 
 ### torrent-set
-Modifies properties of existing torrents.
+Modifies properties of existing torrents. An omitted field changes nothing.
 
-**Commands:** `paused` (pause/resume), `labels` (→ category), `seedRatioLimit`,
-`seedRatioMode`, `bandwidthPriority`.
+| Argument | Effect |
+|----------|--------|
+| `labels` | The first label becomes the category. An empty list is ignored |
+| `paused` | Pauses or resumes (JackUI extension) |
+| `bandwidthPriority` | Priority of the wanted files, while the torrent is loaded |
+| `peer-limit` (also `peerLimit`) | Connection limit, 1 to 65535, while the torrent is loaded. A paused torrent stays paused and resumes with it |
+| `trackerList` | Replaces the trackers of the loaded torrent. Not saved; never touches the category |
+| `trackerAdd` | Adds trackers to the loaded torrent. Not saved |
+| `trackerReplace` | Adds the new URL; the old one stays |
+
+Accepted and ignored, because JackUI cannot honour them: `downloadLimit`,
+`downloadLimited`, `uploadLimit`, `uploadLimited`, `honorsSessionLimits`,
+`seedRatioLimit`, `seedRatioMode`, `seedIdleLimit`, `seedIdleMode` (JackUI's own seeding
+rules apply), `sequentialDownload`, `queuePosition`, `group`, `trackerRemove`, `location`,
+`files-wanted`, `files-unwanted` and `priority-*`.
+
+### torrent-verify
+Re-hashes the row's file, or every file of a whole-torrent row, in the background: the
+call returns at once. Only a torrent that is loaded is checked. Progress is not reported
+(`recheckProgress` stays `0`).
 
 ### torrent-remove
 Removes torrents from the download queue.
@@ -313,7 +360,7 @@ curl -s -X POST http://localhost:8989/transmission/rpc \
 
 - [ ] `uploadRatio` / `uploadedEver` return 0 (we don't track per-torrent upload).
 - [ ] `torrentFile` returns empty (we don't store `.torrent` files on disk).
-- [ ] `torrent-set` doesn't persist per-download `seedRatioLimit` (accepted without error).
+- [ ] `torrent-set` ignores per-download seed limits (accepted without error).
 - [ ] `files` `begin_piece`/`end_piece` are generic (don't reflect the real torrent layout).
 - [ ] Frequent `*arr` polling (~every 10s) over `ListAll()` + `streamer.Get()` can be
       costly with many torrents — consider caching the response.
