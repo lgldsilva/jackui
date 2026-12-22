@@ -91,7 +91,9 @@ func writeDirOf(st storage.ClientImpl, dataDir string) string {
 }
 
 // onWriteError stops t and reports the fault. Chunks already in flight fail
-// too, each with its own call: only the first one does anything.
+// too, each with its own call: only the first one does anything. One that
+// arrives after a retry stops the torrent again: the error does not say when
+// its write began, and a needless stop is recoverable, a missed one is not.
 func (s *Streamer) onWriteError(t *torrent.Torrent, dir string, err error) {
 	h := t.InfoHash()
 	f := &s.faults

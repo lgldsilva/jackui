@@ -60,6 +60,14 @@ func (f *faultFixture) wait(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// settle waits until no refused chunk is in flight. The engine reports each one
+// on its own goroutine, so a retry made too early is stopped by an old error.
+func (f *faultFixture) settle() {
+	for last := int64(-1); last != f.disk.Failed(); time.Sleep(300 * time.Millisecond) {
+		last = f.disk.Failed()
+	}
+}
+
 func (f *faultFixture) complete() bool { return f.tor.BytesMissing() == 0 }
 
 // A stream nobody resumes: the first refused chunk stops the data download and
@@ -110,7 +118,11 @@ func TestWriteFault_BacksOffWhileItKeepsFailing(t *testing.T) {
 	h := f.tor.InfoHash()
 	want := writeRetryMin
 	for i := int64(1); i <= 7; i++ {
-		f.wait(t, "the fault report", func() bool { return f.reports.Load() == i })
+		f.wait(t, "the fault report", func() bool { return f.reports.Load() >= i })
+		f.settle()
+		if n := f.reports.Load(); n != i {
+			t.Fatalf("%d reports after %d faults", n, i)
+		}
 		f.s.faults.mu.Lock()
 		got := f.s.faults.byHash[h].wait
 		f.s.faults.mu.Unlock()
@@ -129,6 +141,7 @@ func TestWriteFault_BacksOffWhileItKeepsFailing(t *testing.T) {
 func TestWriteFault_RetryWritesResumesAtOnce(t *testing.T) {
 	f := newFaultFixture(t, syscall.EROFS)
 	f.wait(t, "the fault report", func() bool { return f.reports.Load() == 1 })
+	f.settle()
 	f.disk.Fail(nil)
 	f.s.RetryWrites(f.tor.InfoHash())
 	f.wait(t, "the download to finish", f.complete)
