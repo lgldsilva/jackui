@@ -106,8 +106,13 @@ func (p *Purger) DeleteRows(all []downloads.Download, chosen func(downloads.Down
 // a live torrent or a publication uses. It looks once, within the call: whatever
 // is in use then, or written later, stays on disk, because nothing would prove
 // afterwards that the files are still the removed download's.
+//
+// Files of archived rows, and any outside the download roots, stay.
 func (p *Purger) Purge(rows, remaining []downloads.Download) []Result {
-	refs := p.newDataRefs(remaining)
+	return p.purge(rows, p.newDataRefs(remaining))
+}
+
+func (p *Purger) purge(rows []downloads.Download, refs *dataRefs) []Result {
 	p.stopTorrents(rows, refs)
 	out := make([]Result, 0, len(rows))
 	for _, d := range rows {

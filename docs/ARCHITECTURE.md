@@ -63,7 +63,7 @@ web/src/             React 18 + TS + Vite + Tailwind. PlayerProvider sits ABOVE 
 | `internal/jackett` | Jackett search client. Strips the API key from download links and re-injects it server-side. |
 | `internal/config` | `config.yaml` load/save + env overrides; stream perf knobs. |
 | `internal/downloads` | Background download queue + async worker (`EnsureActive`+`GotInfo` in a goroutine). The **aggregate-by-torrent model** lives in `aggregate.go` (see below). |
-| `internal/downloadpurge` | Removes download rows together with the torrent's own files. The only place that decides which files may go: the web UI's opt-in `deleteFiles` (`POST /api/downloads/batch/delete`) and the RPC's `delete-local-data` both use it. |
+| `internal/downloadpurge` | Removes download rows together with the torrent's own files. The only place that decides which files may go: the web UI's opt-in `deleteFiles` (`POST /api/downloads/batch/delete`) and the RPC's `delete-local-data` both use it. The web UI removes whole torrents, may delete the files of archived rows, and also reaches a destination picked inside a mount when `DELETE /api/local/file` would let the caller delete there (`internal/handlers/local/delete_rule.go`); the RPC does none of these. |
 | `internal/downloader` | qBittorrent / Transmission client adapters. |
 | `internal/transmissionrpc` | Transmission-RPC compatibility layer so `*arr` apps treat JackUI as a Transmission daemon (opt-in). |
 | `internal/tmdb` | TMDB enrichment (posters, metadata, trending) with PostgreSQL cache. |

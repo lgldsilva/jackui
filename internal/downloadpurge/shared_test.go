@@ -28,14 +28,16 @@ func TestShared_CacheOfAnUnfinishedRow(t *testing.T) {
 	f.want(false, cached)
 }
 
-// A row of the same torrent left out of the request keeps only its own file, and
+// An archived row of the same torrent is left out and keeps only its own file, and
 // the stubs beside the wanted files go with the last row.
-func TestShared_SiblingLeftOut(t *testing.T) {
+func TestShared_ArchivedSibling(t *testing.T) {
 	f := newFixture(t)
 	h := f.torrent("Pack", "e1.mkv", "sub/e2.mkv", "e3.mkv")
 	dest := filepath.Join(f.dl, "a", "Pack")
 	e1, e2, stub := f.file("a/Pack/e1.mkv"), f.file("a/Pack/sub/e2.mkv"), f.file("a/Pack/e3.mkv.part")
 	a, b := f.unfinished(me, h, 0, dest), f.unfinished(me, h, 1, dest)
+	_, err := f.st.SetArchivedScoped(context.Background(), me, b.ID, false, true)
+	f.must(err)
 	f.wantTorrents(f.remove(a), Torrent{InfoHash: h, DeletedFiles: 1, Kept: []Kept{}})
 	f.want(true, e2, stub)
 	f.wantTorrents(f.remove(b), Torrent{InfoHash: h, DeletedFiles: 2, Kept: []Kept{}})

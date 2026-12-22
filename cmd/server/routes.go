@@ -658,7 +658,12 @@ func downloadRemovals(deps *appDeps) *handlers.Removals {
 	if worker := downloadRemoverDep(deps); worker != nil {
 		cfg.Remover = worker
 	}
-	return handlers.NewRemovals(downloadpurge.New(cfg))
+	var mounts handlers.RemovalMounts
+	if b := deps.localBrowser; b != nil {
+		mounts.Rule = func(c *gin.Context) downloadpurge.Mounts { return lh.NewDeleteRule(c, b, deps.streamSrv) }
+		mounts.Changed = b.InvalidateAll
+	}
+	return handlers.NewRemovals(downloadpurge.New(cfg), mounts)
 }
 
 // downloadArchiverDep is downloadRemoverDep for the archive handlers (same

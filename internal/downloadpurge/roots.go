@@ -17,10 +17,11 @@ type dataRoots struct {
 	local   []dataRoot // download root and piece cache
 	shared  dataRoot   // zero when unset
 	perUser string     // real download root when its children are users' folders
+	mounted map[string]mountRoot
 }
 
 func (p *Purger) newDataRoots() dataRoots {
-	var r dataRoots
+	r := dataRoots{mounted: map[string]mountRoot{}}
 	for _, dir := range []string{p.downloadDir, p.dataDir} {
 		if dir != "" {
 			r.local = append(r.local, newDataRoot(dir))
@@ -87,7 +88,11 @@ func (r dataRoots) promoted(d downloads.Download) bool {
 
 // container reports whether dir is a root, holds one, or is a user's folder.
 func (r dataRoots) container(dir string) bool {
-	for _, root := range append([]dataRoot{r.shared}, r.local...) {
+	roots := append([]dataRoot{r.shared}, r.local...)
+	for _, m := range r.mounted {
+		roots = append(roots, m.dataRoot)
+	}
+	for _, root := range roots {
 		if root.path != "" && (within(root.path, dir) || within(root.real, dir)) {
 			return true
 		}

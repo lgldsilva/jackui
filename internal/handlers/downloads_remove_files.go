@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"log"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,7 +26,7 @@ var removalWait = 4 * time.Second
 
 // filePurger is the part of downloadpurge.Purger the handlers use.
 type filePurger interface {
-	RemoveOwned(owner int, ids []int) (downloadpurge.Report, error)
+	RemoveOwned(req downloadpurge.Request) (downloadpurge.Report, error)
 }
 
 // Removals runs the removals that also delete files, one at a time. A pack can
@@ -34,10 +35,19 @@ type filePurger interface {
 // after a restart the id is unknown, and the client must say so.
 type Removals struct {
 	purger filePurger
+	mounts RemovalMounts
 	turn   sync.Mutex // one removal runs at a time
 	now    func() time.Time
 	mu     sync.Mutex
 	jobs   map[string]*removal
+}
+
+// RemovalMounts is what a removal needs to know of the mounts; either may be nil.
+type RemovalMounts struct {
+	// Rule tells which folders outside the download roots the caller may delete from.
+	Rule func(c *gin.Context) downloadpurge.Mounts
+	// Changed runs once files were deleted, wherever they were.
+	Changed func()
 }
 
 // removal is one request; done closes once the fields after it are set.
@@ -51,11 +61,12 @@ type removal struct {
 }
 
 // NewRemovals returns the runner; a nil purger refuses every request.
-func NewRemovals(p filePurger) *Removals {
-	return &Removals{purger: p, now: time.Now, jobs: map[string]*removal{}}
+func NewRemovals(p filePurger, m RemovalMounts) *Removals {
+	return &Removals{purger: p, mounts: m, now: time.Now, jobs: map[string]*removal{}}
 }
 
-// start answers the request to remove ids of its user with their files.
+// start answers the request to remove the torrents of ids, its user's, with their
+// files.
 func (r *Removals) start(c *gin.Context, ids []int) {
 	switch {
 	case r == nil || r.purger == nil:
@@ -71,7 +82,11 @@ func (r *Removals) start(c *gin.Context, ids []int) {
 		httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "too many removals running; nothing was removed")
 		return
 	}
-	go r.run(job, ids)
+	req := downloadpurge.Request{Owner: owner, IDs: ids}
+	if r.mounts.Rule != nil {
+		req.Mounts = r.mounts.Rule(c) // now: c is gone once the request is answered
+	}
+	go r.run(job, req)
 	respondRemoval(c, job)
 }
 
@@ -111,7 +126,7 @@ func (r *Removals) add(owner int) *removal {
 	return job
 }
 
-func (r *Removals) run(job *removal, ids []int) {
+func (r *Removals) run(job *removal, req downloadpurge.Request) {
 	r.turn.Lock()
 	defer r.turn.Unlock()
 	job.failure = "the removal stopped before the end; check which files are left"
@@ -124,13 +139,16 @@ func (r *Removals) run(job *removal, ids []int) {
 		r.mu.Unlock()
 		close(job.done)
 	}()
-	report, err := r.purger.RemoveOwned(job.owner, ids)
+	report, err := r.purger.RemoveOwned(req)
 	job.report, job.failure = report, ""
 	if err != nil {
 		log.Printf("downloads: removal with files: user=%d: %v", job.owner, err)
 		job.failure = "the downloads could not be read; nothing was removed"
 	}
 	logRemoval(job.owner, report)
+	if r.mounts.Changed != nil && slices.ContainsFunc(report.Torrents, func(t downloadpurge.Torrent) bool { return t.DeletedFiles > 0 }) {
+		r.mounts.Changed()
+	}
 }
 
 func logRemoval(owner int, rep downloadpurge.Report) {

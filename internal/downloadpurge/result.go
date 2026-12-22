@@ -2,7 +2,10 @@ package downloadpurge
 
 import (
 	"errors"
+	"os"
+	"syscall"
 
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/downloads"
 )
 
@@ -22,6 +25,7 @@ var (
 	errPublishing     = errors.New("a publication still reads this file")
 	errMoving         = errors.New("a move not finished yet needs this file")
 	errUnknownUse     = errors.New("cannot tell whether another download uses these files")
+	errOffline        = errors.New("the mount does not answer or is empty")
 )
 
 // Reason is a stable code for why files stayed; it carries no path.
@@ -42,6 +46,8 @@ const (
 	ReasonPublishing Reason = "publishing"
 	ReasonMoving     Reason = "moving"
 	ReasonUnknownUse Reason = "unknown_use"
+	ReasonOffline    Reason = "offline"
+	ReasonReadOnly   Reason = "read_only"
 	ReasonFailed     Reason = "failed" // the disk or the database refused; the log says how
 )
 
@@ -53,6 +59,8 @@ var reasons = []struct {
 	{errDrivePath, ReasonDriveCopy}, {errThroughSymlink, ReasonSymlink}, {errOtherFile, ReasonOtherFile},
 	{errReplaced, ReasonOtherFile}, {errPromoted, ReasonPromoted}, {errLive, ReasonActive}, {errDataInUse, ReasonInUse},
 	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse},
+	{errOffline, ReasonOffline}, {boundedfs.ErrTimeout, ReasonOffline}, {syscall.ENOTCONN, ReasonOffline}, {syscall.ESTALE, ReasonOffline},
+	{syscall.EROFS, ReasonReadOnly}, {os.ErrPermission, ReasonReadOnly},
 }
 
 func reasonOf(d downloads.Download, err error) Reason {

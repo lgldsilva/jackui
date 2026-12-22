@@ -113,7 +113,7 @@ func (f *fixture) remove(rows ...*downloads.Download) Report {
 	for _, d := range rows {
 		ids = append(ids, d.ID)
 	}
-	rep, err := New(f.cfg).RemoveOwned(me, ids)
+	rep, err := New(f.cfg).RemoveOwned(Request{Owner: me, IDs: ids})
 	f.must(err)
 	return rep
 }
@@ -233,13 +233,6 @@ func TestRemoveOwned_ReasonsFilesStay(t *testing.T) {
 			f.must(err)
 			return d, p
 		}, kept(ReasonLinked, 0)},
-		"archived": {func(f *fixture) (*downloads.Download, string) {
-			p := f.file("a/film.mkv")
-			d := f.done(me, hash("a"), 0, p)
-			_, err := f.st.SetArchivedScoped(ctx, me, d.ID, false, true)
-			f.must(err)
-			return d, p
-		}, kept(ReasonArchived, 0)},
 		"no metainfo": {func(f *fixture) (*downloads.Download, string) {
 			p := f.file("a/Pack/e1.mkv")
 			return f.done(me, hash("a"), whole, filepath.Dir(p)), p
@@ -262,7 +255,7 @@ func TestRemoveOwned_ReasonsFilesStay(t *testing.T) {
 			f.must(os.Chmod(filepath.Dir(p), 0o500))                     //nolint:gosec // read-only on purpose
 			f.t.Cleanup(func() { _ = os.Chmod(filepath.Dir(p), 0o700) }) //nolint:gosec // test folder
 			return f.done(me, hash("a"), 0, p), p
-		}, kept(ReasonFailed, 1)},
+		}, kept(ReasonReadOnly, 1)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -368,7 +361,7 @@ func TestRemoveOwned_DatabaseLostAfterTheRows(t *testing.T) {
 	f.want(true, p)
 	f.wantTorrents(rep, Torrent{InfoHash: hash("a"), Kept: kept(ReasonFailed, 0)})
 
-	if _, err := New(f.cfg).RemoveOwned(me, []int{d.ID}); err == nil {
+	if _, err := New(f.cfg).RemoveOwned(Request{Owner: me, IDs: []int{d.ID}}); err == nil {
 		t.Error("want an error when the rows cannot be read")
 	}
 }

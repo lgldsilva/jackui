@@ -45,13 +45,16 @@ type dataRefs struct {
 	metas      map[string]*torrentMeta
 	swept      map[string]bool // destinations neighbourParts already listed
 	blind      bool            // absent stopped looking
+	mounts     Mounts          // nil: the download roots only
+	archived   bool            // archived rows may lose their files
+	down       map[string]bool // destinations that do not answer
 }
 
 func (p *Purger) newDataRefs(remaining []downloads.Download) *dataRefs {
 	r := &dataRefs{
 		p: p, roots: p.newDataRoots(), hashes: map[string]bool{}, unfinished: map[string][]downloads.Download{},
 		at: map[fileID][]downloads.Download{}, byPath: map[string][]downloads.Download{}, seen: map[string]bool{}, dirs: map[string]fileID{},
-		metas: map[string]*torrentMeta{}, swept: map[string]bool{},
+		metas: map[string]*torrentMeta{}, swept: map[string]bool{}, down: map[string]bool{},
 	}
 	for _, d := range remaining {
 		r.add(d)
@@ -108,10 +111,10 @@ func missing(err error) bool {
 }
 
 // absent reports whether f, refused by its place alone, is not there at all: a
-// file that does not exist was not kept. A Drive path is never looked at, and
-// after one look fails (a mount that hangs) neither is any other.
+// file that does not exist was not kept. A Drive path is never looked at, nor a
+// mount that is not there, and after one look fails (a mount that hangs) neither is any other.
 func (r *dataRefs) absent(f dataFile, refused error) bool {
-	if errors.Is(refused, errDrivePath) {
+	if errors.Is(refused, errDrivePath) || errors.Is(refused, errOffline) {
 		return f.part // counted under its own name
 	}
 	if r.blind || (!errors.Is(refused, errOutsideRoots) && !errors.Is(refused, errPromoted)) {

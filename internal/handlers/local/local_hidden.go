@@ -1,6 +1,7 @@
 package local
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -36,11 +37,16 @@ func hiddenLocalSet(c *gin.Context, s *streamer.Streamer, userID int, mount stri
 // depend on the client staying connected (a cancelled read used to read as
 // "nothing hidden").
 func hiddenLocalSetErr(c *gin.Context, s *streamer.Streamer, userID int, mount string) (map[string]bool, error) {
-	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil {
-		return nil, nil
-	}
 	ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 	defer cancel()
+	return hiddenPaths(ctx, s, middleware.IsRevealHidden(c), userID, mount)
+}
+
+// hiddenPaths is the hidden set for a caller whose curtain is open or not.
+func hiddenPaths(ctx context.Context, s *streamer.Streamer, reveal bool, userID int, mount string) (map[string]bool, error) {
+	if reveal || s == nil || s.Favorites() == nil {
+		return nil, nil
+	}
 	paths, err := s.Favorites().HiddenLocalPaths(ctx, userID)
 	if err != nil {
 		return nil, err

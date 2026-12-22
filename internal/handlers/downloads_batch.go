@@ -66,10 +66,11 @@ func DownloadsBatchResume(store *downloads.Store) gin.HandlerFunc {
 }
 
 // DownloadsBatchDelete handles POST /api/downloads/batch/delete — delete
-// specific downloads by IDs. Body: { ids: [1, 2, 3], deleteFiles?: true }
+// specific downloads by IDs. Body: { ids: [1, 2, 3], wholeTorrent?: true, deleteFiles?: true }
 //
-// With deleteFiles the caller's own rows go together with their files (see
-// Removals). Without it no file is touched, and it is as follows.
+// With wholeTorrent the ids stand for the caller's torrents, which go whole (see
+// downloads.TorrentRowIDs); deleteFiles implies it and deletes their files too (see
+// Removals). Without deleteFiles no file is touched, and it is as follows.
 //
 // Admin-aware (DeleteScoped honors isAdmin so the "all users" view can remove
 // any row) and authoritative: each successful delete tears down the worker's
@@ -79,8 +80,9 @@ func DownloadsBatchResume(store *downloads.Store) gin.HandlerFunc {
 func DownloadsBatchDelete(store *downloads.Store, worker DownloadRemover, removals *Removals) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			IDs         []int `json:"ids"`
-			DeleteFiles bool  `json:"deleteFiles"`
+			IDs          []int `json:"ids"`
+			WholeTorrent bool  `json:"wholeTorrent"`
+			DeleteFiles  bool  `json:"deleteFiles"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
@@ -91,6 +93,14 @@ func DownloadsBatchDelete(store *downloads.Store, worker DownloadRemover, remova
 			return
 		}
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)
+		if req.WholeTorrent {
+			ids, err := store.TorrentRowIDs(c.Request.Context(), userID, req.IDs)
+			if err != nil {
+				httpshared.RespondError(c, http.StatusInternalServerError, err)
+				return
+			}
+			req.IDs, isAdmin = ids, false
+		}
 		deleted := 0
 		failed := make([]int, 0)
 		for _, id := range req.IDs {

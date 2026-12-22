@@ -12,7 +12,7 @@ import (
 // removeData deletes the files of a removed row and tells what stayed.
 func (p *Purger) removeData(d downloads.Download, refs *dataRefs) Result {
 	res := Result{Row: d}
-	if d.KeepSeeding || d.Linked || d.Archived() {
+	if d.KeepSeeding || d.Linked || (d.Archived() && !refs.archived) {
 		res.keep(0, errNotOwnCopy)
 		return res
 	}
@@ -109,7 +109,7 @@ func renamedFolder(path string) string {
 // removeFile deletes f, then the folders it leaves empty, up to own. It goes
 // through os.Root, so nothing outside the root is ever reached.
 func (p *Purger) removeFile(d downloads.Download, f dataFile, own string, refs *dataRefs) error {
-	root, err := refs.roots.rootFor(d, f.path)
+	root, err := refs.rootFor(d, f.path)
 	if err != nil {
 		return err
 	}

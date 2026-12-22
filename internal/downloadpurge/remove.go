@@ -2,6 +2,8 @@ package downloadpurge
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -25,23 +27,41 @@ type Report struct {
 	RowErr   error     `json:"-"` // why Failed is not empty, for the log
 }
 
-// RemoveOwned removes the rows of owner among ids, then their files. All rows of a
-// torrent belong in one call, or the ones left out keep the files they share. The
-// rows go first: a crash in between leaves files without a row, never a row whose
+// Mounts tells which folders outside the download roots the caller of one removal
+// may delete from. An answer holds for one file, when it is about to go.
+type Mounts interface {
+	// RootOf returns the folder of the mount holding path, below which everything
+	// is reached, if the caller may delete path for good.
+	RootOf(path string) (root string, ok bool)
+}
+
+// Request is one removal asked for by a user.
+type Request struct {
+	Owner  int
+	IDs    []int
+	Mounts Mounts // nil: the download roots only
+}
+
+// RemoveOwned removes the torrents that Owner has among the rows IDs, whole
+// (see downloads.TorrentRowIDs), then their files. The rows go first: a crash in between leaves files without a row, never a row whose
 // files are gone, and the report counts only what was unlinked.
-func (p *Purger) RemoveOwned(owner int, ids []int) (Report, error) {
+func (p *Purger) RemoveOwned(req Request) (Report, error) {
 	rep := Report{Failed: []int{}, Skipped: []int{}, Torrents: []Torrent{}}
-	wanted := make(map[int]bool, len(ids))
-	for _, id := range ids {
-		wanted[id] = true
-	}
-	rep.Total = len(wanted)
 	// What remains decides which files go: every row must be readable first.
 	all, err := p.store.ListAllStrict(callCtx())
 	if err != nil {
 		return rep, fmt.Errorf("list downloads: %w", err)
 	}
-	mine := func(d downloads.Download) bool { return wanted[d.ID] && d.UserID == owner }
+	ids, err := p.store.TorrentRowIDs(callCtx(), req.Owner, req.IDs)
+	if err != nil {
+		return rep, fmt.Errorf("list the torrents: %w", err)
+	}
+	wanted := make(map[int]bool, len(ids)) // whose fate is not told yet
+	for _, id := range slices.Concat(ids, req.IDs) {
+		wanted[id] = true
+	}
+	rep.Total = len(wanted)
+	mine := func(d downloads.Download) bool { return wanted[d.ID] && d.UserID == req.Owner }
 	removed, remaining, err := p.DeleteRows(all, mine)
 	for _, d := range remaining {
 		if mine(d) {
@@ -52,15 +72,13 @@ func (p *Purger) RemoveOwned(owner int, ids []int) (Report, error) {
 	for _, d := range removed {
 		delete(wanted, d.ID)
 	}
-	for _, id := range ids {
-		if wanted[id] {
-			rep.Skipped = append(rep.Skipped, id)
-			delete(wanted, id)
-		}
-	}
+	rep.Skipped = slices.AppendSeq(rep.Skipped, maps.Keys(wanted))
+	slices.Sort(rep.Skipped)
 	rep.Deleted, rep.RowErr = len(removed), err
 	if len(removed) > 0 {
-		rep.Results = p.Purge(removed, remaining)
+		refs := p.newDataRefs(remaining)
+		refs.mounts, refs.archived = req.Mounts, true
+		rep.Results = p.purge(removed, refs)
 		rep.Torrents = byTorrent(rep.Results)
 	}
 	return rep, nil
