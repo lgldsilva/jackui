@@ -437,6 +437,7 @@ func startStreamWorkers(deps *appDeps) {
 	deps.addCleanup(cancelWorkers)
 	metrics.StartWorker(workerCtx, deps.streamSrv, deps.hlsMgr)
 	streamer.StartBandwidthScheduler(workerCtx, deps.streamSrv, deps.cfg)
+	startTorrentTotals(deps)
 }
 
 // serveUntilShutdown listens, waits for stop signal/restart, then drains transfers.

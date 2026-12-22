@@ -187,6 +187,20 @@ func TestSortPreferDual_SourceRankWithinResolution(t *testing.T) {
 
 // --- contract 1: annotation ---
 
+// Downloads keep their hash in lower case; indexers do not always.
+func TestEnrich_DownloadedWhateverTheSpelling(t *testing.T) {
+	const hash = "0123456789abcdef0123456789abcdef01234567"
+	e := &resultEnricher{dlHashes: map[string]bool{hash: true}}
+	for _, h := range []string{hash, strings.ToUpper(hash)} {
+		if !e.enrich(jackett.Result{InfoHash: h}, false).IsDownloaded {
+			t.Errorf("search result %s not marked as downloaded", h)
+		}
+		if got := enrichCached([]history.CachedResult{{InfoHash: h}}, e); !got[0].IsDownloaded {
+			t.Errorf("history result %s not marked as downloaded", h)
+		}
+	}
+}
+
 func TestEnrich_AnnotatesAudioFlags(t *testing.T) {
 	e := &resultEnricher{}
 

@@ -29,8 +29,8 @@ func savePrefs(ctx context.Context, x execer, p AddParams, fresh bool) error {
 
 // dropUnusedPrefs forgets the preferences once no row of the torrent is left.
 func dropUnusedPrefs(ctx context.Context, x execer, userID int, infoHash string) error {
-	hash := strings.ToLower(infoHash)
+	lower, upper := hashSpellings(infoHash)
 	_, err := x.ExecContext(ctx, `DELETE FROM torrent_prefs WHERE user_id=? AND info_hash=?
-		AND NOT EXISTS (SELECT 1 FROM downloads WHERE user_id=? AND lower(info_hash)=?)`, userID, hash, userID, hash)
+		AND NOT EXISTS (SELECT 1 FROM downloads WHERE user_id=? AND info_hash IN (?, ?))`, userID, lower, userID, lower, upper)
 	return err
 }

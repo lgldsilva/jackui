@@ -94,16 +94,18 @@ func (s *Store) IsArchived(ctx context.Context, id int) (bool, error) {
 	return archived, err
 }
 
+const sqlOtherLiveRow = `SELECT EXISTS (SELECT 1 FROM downloads
+		WHERE info_hash IN (?, ?) AND id <> ? AND archived_at IS NULL
+		  AND (status IN (?, ?, ?) OR (status = ? AND seed_stopped_at IS NULL)))`
+
 // OtherLiveRow reports whether a row other than exceptID (any owner) still
 // needs torrent infoHash running: not archived, and either wanting data
 // (queued/downloading/moving) or completed and not seed-stopped. Archiving
 // one row must not stop a torrent another row still downloads or seeds.
 func (s *Store) OtherLiveRow(ctx context.Context, infoHash string, exceptID int) (bool, error) {
 	var found bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
-		WHERE info_hash = ? AND id <> ? AND archived_at IS NULL
-		  AND (status IN (?, ?, ?) OR (status = ? AND seed_stopped_at IS NULL)))`,
-		infoHash, exceptID, StatusQueued, StatusDownloading, StatusMoving, StatusCompleted).Scan(&found)
+	lower, upper := hashSpellings(infoHash)
+	err := s.db.QueryRowContext(ctx, sqlOtherLiveRow, lower, upper, exceptID, StatusQueued, StatusDownloading, StatusMoving, StatusCompleted).Scan(&found)
 	return found, err
 }
 
@@ -111,8 +113,8 @@ func (s *Store) OtherLiveRow(ctx context.Context, infoHash string, exceptID int)
 // archive sweep — only what the sweep reads (id, owner, hash, name, status),
 // grouped by torrent (ordered by info_hash).
 func (s *Store) ListArchivedBrief(ctx context.Context) ([]Download, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, info_hash, name, status FROM downloads
-		WHERE archived_at IS NOT NULL ORDER BY info_hash, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, lower(info_hash), name, status FROM downloads
+		WHERE archived_at IS NOT NULL ORDER BY lower(info_hash), id`)
 	if err != nil {
 		return nil, err
 	}

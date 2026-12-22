@@ -8,12 +8,12 @@ import "context"
 const (
 	sqlCompletedRowsForUser = `
 		SELECT file_index, file_path, name FROM downloads
-		WHERE info_hash=? AND status='completed' AND file_path != ''
+		WHERE info_hash IN (?, ?) AND status='completed' AND file_path != ''
 		  AND user_id=?
 		ORDER BY id`
 	sqlCompletedRowsAny = `
 		SELECT file_index, file_path, name FROM downloads
-		WHERE info_hash=? AND status='completed' AND file_path != ''
+		WHERE info_hash IN (?, ?) AND status='completed' AND file_path != ''
 		ORDER BY id`
 )
 
@@ -54,9 +54,10 @@ func (s *Store) GetCompletedPathsRel(ctx context.Context, infoHash string, relPa
 
 func (s *Store) completedRows(ctx context.Context, infoHash string, userID int) (completedRows, error) {
 	res := completedRows{perFile: map[int]string{}}
-	query, args := sqlCompletedRowsAny, []any{infoHash}
+	lower, upper := hashSpellings(infoHash)
+	query, args := sqlCompletedRowsAny, []any{lower, upper}
 	if userID >= 0 {
-		query, args = sqlCompletedRowsForUser, []any{infoHash, userID}
+		query, args = sqlCompletedRowsForUser, []any{lower, upper, userID}
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
