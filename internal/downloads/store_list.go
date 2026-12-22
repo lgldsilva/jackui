@@ -111,8 +111,9 @@ func (s *Store) WantedRowsByHash(ctx context.Context, userID int, infoHash strin
 	if s == nil || infoHash == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE user_id=? AND info_hash=? AND status IN (?, ?) AND archived_at IS NULL",
-		userID, infoHash, StatusDownloading, StatusQueued)
+	lower, upper := hashSpellings(infoHash)
+	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE user_id=? AND info_hash IN (?, ?) AND status IN (?, ?) AND archived_at IS NULL",
+		userID, lower, upper, StatusDownloading, StatusQueued)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +143,8 @@ func (s *Store) ListAllStrict(ctx context.Context) ([]Download, error) {
 // whose highest id was lastID: newer rows, rows of the same torrent, and rows
 // at, under or headed for d's paths.
 func (s *Store) ListTouching(ctx context.Context, lastID int, d Download) ([]Download, error) {
-	where, args := "WHERE id > ? OR info_hash IN (?, ?)", []any{lastID, d.InfoHash, strings.ToLower(d.InfoHash)}
+	lower, upper := hashSpellings(d.InfoHash)
+	where, args := "WHERE id > ? OR info_hash IN (?, ?)", []any{lastID, lower, upper}
 	for _, c := range []struct{ column, path string }{{"file_path", d.FilePath}, {"completion_dest", d.CompletionDest}} {
 		if c.path != "" {
 			where += " OR " + c.column + " = ? OR starts_with(" + c.column + ", ?)"
@@ -291,6 +293,8 @@ func scanSlice(rows *sql.Rows) ([]Download, error) {
 	return out, rows.Err()
 }
 
+const sqlHashOwners = `SELECT DISTINCT user_id FROM downloads WHERE info_hash IN (?, ?)`
+
 // HashOwnerIDs returns the set of users holding ANY download row (any status)
 // for infoHash — the owners allowed to control that torrent's swarm state.
 func (s *Store) HashOwnerIDs(ctx context.Context, infoHash string) (map[int]bool, error) {
@@ -298,7 +302,8 @@ func (s *Store) HashOwnerIDs(ctx context.Context, infoHash string) (map[int]bool
 	if s == nil || infoHash == "" {
 		return owners, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT user_id FROM downloads WHERE info_hash = ?`, strings.ToLower(infoHash))
+	lower, upper := hashSpellings(infoHash)
+	rows, err := s.db.QueryContext(ctx, sqlHashOwners, lower, upper)
 	if err != nil {
 		return nil, err
 	}

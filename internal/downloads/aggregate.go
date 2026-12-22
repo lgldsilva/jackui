@@ -25,6 +25,7 @@ package downloads
 import (
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -40,7 +41,7 @@ func grpKey(userID, id int, infoHash string) string {
 	if infoHash == "" {
 		return fmt.Sprintf("%d:id:%d", userID, id)
 	}
-	return fmt.Sprintf("%d:%s", userID, infoHash)
+	return fmt.Sprintf("%d:%s", userID, strings.ToLower(infoHash))
 }
 
 // grpKeyOf derives the grouping key for a row.

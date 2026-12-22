@@ -89,7 +89,7 @@ func (e *resultEnricher) enrich(r jackett.Result, cached bool) searchResult {
 	}
 	if e != nil && r.InfoHash != "" {
 		out.IsFavorited = e.favHashes[r.InfoHash]
-		out.IsDownloaded = e.dlHashes[r.InfoHash]
+		out.IsDownloaded = e.dlHashes[strings.ToLower(r.InfoHash)]
 	}
 	return out
 }

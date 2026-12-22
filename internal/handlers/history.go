@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
@@ -46,7 +47,7 @@ func enrichCached(items []history.CachedResult, e *resultEnricher) []enrichedCac
 		}
 		if e != nil && r.InfoHash != "" {
 			row.IsFavorited = e.favHashes[r.InfoHash]
-			row.IsDownloaded = e.dlHashes[r.InfoHash]
+			row.IsDownloaded = e.dlHashes[strings.ToLower(r.InfoHash)]
 		}
 		out[i] = row
 	}

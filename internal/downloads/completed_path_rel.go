@@ -36,10 +36,11 @@ func (s *Store) GetCompletedPathRelFunc(ctx context.Context, infoHash string, fi
 		return "", nil
 	}
 	var destDir, name string
+	lower, upper := hashSpellings(infoHash)
 	if userID >= 0 {
-		err = s.db.QueryRowContext(ctx, sqlCompletedWholeForUser, infoHash, FileIndexWholeTorrent, userID).Scan(&destDir, &name)
+		err = s.db.QueryRowContext(ctx, sqlCompletedWholeForUser, lower, upper, FileIndexWholeTorrent, userID).Scan(&destDir, &name)
 	} else {
-		err = s.db.QueryRowContext(ctx, sqlCompletedWholeAny, infoHash, FileIndexWholeTorrent).Scan(&destDir, &name)
+		err = s.db.QueryRowContext(ctx, sqlCompletedWholeAny, lower, upper, FileIndexWholeTorrent).Scan(&destDir, &name)
 	}
 	if err == sql.ErrNoRows {
 		return "", nil
