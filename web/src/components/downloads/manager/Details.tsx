@@ -17,7 +17,7 @@ import { useFilePages } from './useFilePages'
 import { PackFilesReadonly } from './PackFilesReadonly'
 import { useKnownFiles, useParentFiles } from './useParentFiles'
 import type { Content, Row, Scope } from './queue'
-import { speed } from './ManagerTable'
+import { speed } from './columns'
 
 export type Panel = 'summary' | 'peers' | 'trackers' | 'files'
 export const panels: Panel[] = ['summary','peers','trackers','files']

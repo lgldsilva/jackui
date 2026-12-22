@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { api } from '../../../api/http'
-import { speed } from './ManagerTable'
+import { speed } from './columns'
 
 type Status = { listen: number; forwarded?: number; vpn: 'aligned' | 'unknown' | 'off' | 'mismatch' }
 
