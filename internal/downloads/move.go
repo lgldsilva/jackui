@@ -59,23 +59,15 @@ func (w *Worker) runCompletionMove(d Download, name string, relPaths []string, w
 		return
 	}
 	if err != nil {
-		// The move gave up: release the eviction protection this move was
-		// holding (checkCompletion dropped the tracked entry WITHOUT
-		// unregistering precisely so the copy survives eviction). Without this
-		// the name stays protected until the next restart — user Remove can't
-		// release it either, because nothing tracks it anymore. Sibling-aware:
-		// a still-tracked row of the same torrent keeps its protection.
-		w.unregisterByName(name)
-		if e := w.store.SetError(w.writeCtx(), d.UserID, d.ID, "move failed: "+err.Error()); e != nil {
-			log.Printf("downloads: failed to mark move-failed #%d: %v", d.ID, e)
-		}
-		job.Fail(err)
-		log.Printf("downloads: completion move #%d %q failed after %d attempts: %v", d.ID, name, moveMaxAttempts, err)
-		events.DownloadMoveFailed(events.DownloadKindSingle)
+		w.endFailedMove(d, name, job, err)
 		return
 	}
-	if err := w.store.SetStatus(w.writeCtx(), d.UserID, d.ID, StatusCompleted); err != nil {
+	exists, err := w.store.FinishMove(w.writeCtx(), d.UserID, d.ID)
+	if err != nil {
 		log.Printf("downloads: failed to set status completed for download %d: %v", d.ID, err)
+	} else if !exists {
+		w.abandonMove(d, name, job) // deleted after the copy, before this update
+		return
 	}
 	job.Done()
 	log.Printf("downloads: completed #%d %q", d.ID, name)
@@ -108,7 +100,33 @@ func (w *Worker) runCompletionMove(d Download, name string, relPaths []string, w
 	// updated by now, so EnsureActive's relocatedStorage resolves to the real file.
 	// For non-seed downloads that were renamed, reseedAfterCompletion still drops
 	// the torrent so the stale handle on the moved file is released.
+	if w.rowDeleted(d.ID) {
+		w.dropDeletedTorrent(d) // deleted while it was being renamed
+		return
+	}
 	w.reseedAfterCompletion(d, renamed)
+}
+
+// endFailedMove settles a move that gave up or was canceled: silently when the
+// row was deleted, as `failed` otherwise.
+func (w *Worker) endFailedMove(d Download, name string, job *transfer.Job, err error) {
+	if w.rowDeleted(d.ID) {
+		w.abandonMove(d, name, job)
+		return
+	}
+	// The move gave up: release the eviction protection this move was
+	// holding (checkCompletion dropped the tracked entry WITHOUT
+	// unregistering precisely so the copy survives eviction). Without this
+	// the name stays protected until the next restart — user Remove can't
+	// release it either, because nothing tracks it anymore. Sibling-aware:
+	// a still-tracked row of the same torrent keeps its protection.
+	w.releaseProtection(name, parseHash(d.InfoHash), d.ID)
+	if e := w.store.SetError(w.writeCtx(), d.UserID, d.ID, "move failed: "+err.Error()); e != nil {
+		log.Printf("downloads: failed to mark move-failed #%d: %v", d.ID, e)
+	}
+	job.Fail(err)
+	log.Printf("downloads: completion move #%d %q failed after %d attempts: %v", d.ID, name, moveMaxAttempts, err)
+	events.DownloadMoveFailed(events.DownloadKindSingle)
 }
 
 // reseedAfterCompletion finalizes the torrent client handle after a download
@@ -183,6 +201,7 @@ func (w *Worker) attemptCompletionMove(d Download, name string, relPaths []strin
 		select {
 		case <-w.stop:
 			return "", errMoveShutdown
+		case <-job.Context().Done(): // canceled: the next attempt ends at once
 		case <-time.After(time.Duration(attempt) * w.moveBackoff):
 		}
 	}

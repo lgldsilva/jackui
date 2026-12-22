@@ -27,7 +27,10 @@ func (w *Worker) protectionInUseLocked(name string, h metainfo.Hash, excludeID i
 // another row still needs it.
 func (w *Worker) releaseProtection(name string, h metainfo.Hash, excludeID int) {
 	w.mu.Lock()
-	inUse := w.protectionInUseLocked(name, h, excludeID)
+	if own := w.moves[excludeID]; own != nil {
+		own.released = true
+	}
+	inUse := w.protectionInUseLocked(name, h, excludeID) || w.moveReadsLocked(name, h, excludeID)
 	w.mu.Unlock()
 	if !inUse {
 		w.streamer.UnregisterDownload(name)

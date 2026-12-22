@@ -16,6 +16,8 @@ import (
 //   - records a tombstone so a late initDownload (one that finished EnsureActive
 //     /GotInfo just as the delete landed) does NOT re-promote the row or
 //     re-register streamer protection — closing the resurrection window;
+//   - cancels the row's post-download move once no other row is left in it
+//     (the move goroutine then ends silently, see abandonMove);
 //   - drops the torrent from anacrolix (outside the lock) so it stops leeching,
 //     mirroring the tick-driven cancel/pause path.
 //
@@ -23,6 +25,7 @@ import (
 // used to drop the torrent even when nothing was tracked yet (delete of a
 // queued/initializing row). A safe no-op when the worker never tracked the ID.
 func (w *Worker) Remove(id int, infoHash string) {
+	w.cancelMoveOf(id)
 	rm := w.removeState(id, infoHash, true)
 	// Removing ONE file of a multi-file torrent: keep the torrent leeching the
 	// rest and stop fetching this file — unless another row (any user) still
@@ -94,9 +97,10 @@ func (w *Worker) removeState(id int, infoHash string, tombstone bool) removal {
 	// Aggregate-by-torrent: keep the torrent alive if ANY sibling file of the SAME
 	// torrent still needs it — one already tracked OR one still resolving in a
 	// shared init (pendingHash). Both checks run AFTER deleting our own entries so
-	// we never count ourselves.
+	// we never count ourselves. Rows still being moved count too: their move ends
+	// by re-seeding or dropping the torrent itself.
 	rm.siblingKeepsTorrent = rm.haveHash &&
-		(w.hashTrackedLocked(rm.hash) || w.pendingSiblingLocked(rm.hash, id))
+		(w.hashTrackedLocked(rm.hash) || w.pendingSiblingLocked(rm.hash, id) || w.moveHoldsLocked(rm.hash, id))
 	return rm
 }
 
