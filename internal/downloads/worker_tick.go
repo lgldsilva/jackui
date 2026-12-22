@@ -84,6 +84,7 @@ func (w *Worker) tick() {
 	w.detectStalls(qs)
 	w.applySchedule(qs)
 
+	w.cancelDeletedMoves()
 	w.maybeSweepStuckMoving()
 	w.maybeSweepArchived()
 }
