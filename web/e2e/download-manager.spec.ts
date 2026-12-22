@@ -33,7 +33,7 @@ for (const width of [320,390,1440]) {
     await expect(page.locator('.dm-detail-body')).not.toContainText('private')
     await page.locator('.dm-tabs button').last().click()
     if (width < 1000) await page.locator('.dm-toggle').click()
-    await page.getByRole('combobox',{name:'Tracker'}).selectOption('amigos-share.club')
+    await page.locator('.dm aside').getByText('amigos-share.club').click()
     await expect(page.locator('.dm-row')).toHaveCount(1)
     await page.locator('.dm-head input').first().check()
     await page.getByRole('button',{name:'Pausar',exact:true}).click()

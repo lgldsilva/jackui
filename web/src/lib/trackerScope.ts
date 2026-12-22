@@ -36,12 +36,14 @@ export function trackerScope(rows: DownloadEntry[], live: TorrentInfo[], drive: 
   rows.forEach(d => register(d.infoHash, trackerHosts([], d.magnet)))
   live.forEach(t => register(t.infoHash, trackerHosts(t.trackers)))
   const domains = [...new Set([...index.values()].flatMap(set => [...set]))].sort((a, b) => a.localeCompare(b))
+  // Tracker hosts of a torrent, never the announce URLs.
+  const hosts = (hash: string): ReadonlySet<string> => index.get(hash.toLowerCase()) ?? new Set()
   const matches = (hash: string) => !!index.get(hash.toLowerCase())?.has(domain)
   const atRisk = (hash: string) => [...(index.get(hash.toLowerCase()) ?? [])].some(amigos)
   const risk = (d: DownloadEntry) => mayOweSeed(d, atRisk(d.infoHash))
-  if (!domain) return { domains, items: rows, torrents: live, drive, atRisk, risk }
+  if (!domain) return { domains, hosts, items: rows, torrents: live, drive, atRisk, risk }
   return {
-    domains, atRisk, risk,
+    domains, hosts, atRisk, risk,
     items: rows.filter(d => matches(d.infoHash)),
     torrents: live.filter(t => matches(t.infoHash)),
     drive: {

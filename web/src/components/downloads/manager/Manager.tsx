@@ -1,21 +1,26 @@
-import { useState, useEffect, useMemo, type ReactNode } from 'react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { LayoutGrid, ListFilter, Plus, Search } from 'lucide-react'
+import type { TFunction } from 'i18next'
+import { LayoutGrid, ListFilter } from 'lucide-react'
+import type { PublicationDestination } from '../../../api/publication'
 import { usePublication } from '../../publication/PublicationContext'
-import { queue, visibleSelection, type Content, type Scope, type Row } from './queue'
-import { matchesFilter, matchesSearch, matchesServer, serverNames, type Filter, type KnownFiles } from './filters'
+import { queue, type Content, type Scope } from './queue'
+import { countArchived, countRows, facets, serverNames, type Filters } from './filters'
 import { useKnownFiles } from './useKnownFiles'
+import { useManagerUi, useVisibleRows } from './useManagerView'
 import { ManagerTable } from './ManagerTable'
-import { ManagerSidebar } from './ManagerSidebar'
-import { ManagerMenu, type Menu } from './ManagerMenu'
+import { ManagerSidebar, filterLabel } from './ManagerSidebar'
+import { ManagerMenu } from './ManagerMenu'
+import { SearchBar } from './SearchBar'
 import { Actions } from './Actions'
 import { menuRows } from './rowActions'
 import { useRowActions } from './useRowActions'
 import { Monitor, PortStatus } from './Monitor'
-import { Details, type Panel } from './Details'
+import { Details } from './Details'
 import { NetworkTab } from '../NetworkTab'
 import type { Tab } from '../tabs'
 import './manager.css'
+import './sidebar.css'
 
 type Props = {
   content: Content
@@ -42,105 +47,55 @@ function Heading({ show, setShow, count, down, up, sample, classic }: Readonly<{
     <button className="dm-classic" onClick={classic} aria-label={t('manager.cards')} title={t('manager.cards')}><LayoutGrid size={16}/></button>
   </div>
 }
-function MainBar({ guest, add, actions, search, onSearch, clear, chip }: Readonly<{
-  guest: boolean; add: () => void; actions: ReactNode; search: string
-  onSearch: (q: string) => void; clear: () => void; chip: string
-}>) {
-  const { t } = useTranslation()
-  return <>
-    <div className="dm-bar">
-      {!guest && <button className="dm-btn dm-new" onClick={add} aria-label={t('manager.new')}><Plus size={17}/><span>{t('manager.new')}</span></button>}
-      {actions}
-      <label><Search size={15}/><input type="search" placeholder={t('manager.search')} aria-label={t('manager.search')}
-        value={search} onChange={e => onSearch(e.target.value)}/></label>
-    </div>
-    {chip && <button className="dm-clear" onClick={clear}>{chip} ×</button>}
-  </>
+/** The active filters, for the chip that clears them. */
+function activeFilters({ state, category, tracker, server }: Filters, tab: Tab, t: TFunction) {
+  const picked = state === 'all' ? '' : t(filterLabel(state))
+  return [
+    tracker === '' ? t('manager.noTracker') : tracker, server,
+    category === '' ? t('manager.noCategory') : category,
+    tab === 'all' ? picked : t(`manager.${tab}`),
+  ].filter(Boolean).join(' · ')
 }
 
-/** UI-local manager state (selection, focus, panels, filters) + its handlers. */
-function useManagerUi(c: Content, tab: (t: Tab) => void) {
-  const [filter,setFilter] = useState<Filter>('all')
-  const [search,setSearch] = useState('')
-  const [server,setServer] = useState('')
-  const [selected,setSelected] = useState(new Set<string>())
-  const [focus,setFocus] = useState('')
-  const [panel,setPanel] = useState<Panel>('summary')
-  const [menu,setMenu] = useState<Menu>()
-  const [show,setShow] = useState(false)
-  function reset() {
-    setSelected(new Set()); setFocus(''); setShow(false); setMenu(undefined)
-  }
-  function changeFilter(f:Filter) {
-    reset(); setFilter(f)
-    if (c.activeTab !== 'all') tab('all')
-  }
-  function inspect(id:string, section?:Panel) {
-    setFocus(id); setMenu(undefined)
-    if (section) setPanel(section)
-    else if (!focus) setPanel('files') // first open: files tab; switching parents keeps the last tab
-  }
-  return { filter, setFilter, search, setSearch, server, setServer, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect }
-}
+const noDestinations: PublicationDestination[] = []
 
-/** Rows left by the filters and the search, plus the selected ones; drops the
- * focus and the selection of rows that left the view. */
-function useVisibleRows(rows: Row[], ui: ReturnType<typeof useManagerUi>, effective: Filter, knownFiles: KnownFiles) {
-  const { search, server, selected, setSelected, focus, setFocus } = ui
-  const view = useMemo(() => {
-    const visible = rows.filter(r => matchesFilter(r, effective) && matchesServer(r, server) && matchesSearch(r, search, knownFiles))
-    return { visible, chosen: visibleSelection(visible, selected) }
-  }, [rows, selected, effective, server, search, knownFiles])
-  const { visible, chosen } = view
-  // Busca/filtro não fecham o painel enquanto o pai continua visível; se o
-  // pai sai do recorte, o focus é limpo (não reabre quando o filtro sai).
-  useEffect(() => {
-    if (focus && !visible.some(r => r.id === focus)) setFocus('')
-  }, [visible, focus, setFocus])
-  useEffect(() => {
-    if (chosen.length !== selected.size) setSelected(new Set(chosen.map(r => r.id)))
-  }, [chosen, selected.size, setSelected])
-  return view
+/** The rows of this tab, and the sidebar's counts: always of the live queue,
+ * whatever tab or filter is on. */
+function useQueue(c: Content, scope: Scope) {
+  const destinations = usePublication()?.destinations ?? noDestinations
+  const rows = useMemo(() => queue(c, scope, destinations), [c, scope, destinations])
+  const live = useMemo(() => c.activeTab === 'all' ? rows : queue({ ...c, activeTab: 'all' }, scope, destinations), [c, rows, scope, destinations])
+  const counts = useMemo(() => ({
+    facets: facets(live, scope.hosts), archived: countArchived(c, scope), servers: serverNames(live),
+  }), [c, live, scope])
+  return { rows, counts }
 }
 
 export function Manager(p: Readonly<Props>) {
   const { t } = useTranslation()
   const c = p.content
-  const destinations = usePublication()?.destinations
-  const rows = queue(c,p.scope,destinations ?? [])
+  const { rows, counts } = useQueue(c, p.scope)
   const { knownFiles, remember } = useKnownFiles(rows)
-  const ui = useManagerUi(c, p.tab)
-  const { filter, setFilter, search, setSearch, server, setServer, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, changeFilter, inspect } = ui
-  const effective = c.activeTab === 'all' ? filter : 'all'
-  const { visible, chosen } = useVisibleRows(rows, ui, effective, knownFiles)
+  const ui = useManagerUi({ activeTab: c.activeTab, tab: p.tab, domain: p.domain, changeDomain: p.change })
+  const { filters, search, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, inspect } = ui
+  const { visible, chosen, error } = useVisibleRows(rows, ui, c.activeTab, p.scope.hosts, knownFiles)
   const active = visible.find(r => r.id === focus)
-  const servers = useMemo(() => serverNames(rows), [rows])
   const readonly = p.guest || c.activeTab === 'archived'
   const actions = useRowActions({ content: c, scope: p.scope, guest: p.guest, admin: p.admin, refresh: p.refresh, clear: () => setSelected(new Set()) })
   const targets = menuRows(menu, visible, chosen)
   return <div className="dm">
-    <Heading show={show} setShow={setShow} count={visible.length}
+    <Heading show={show} setShow={setShow} count={countRows(visible)}
       down={c.totalDown} up={c.totalUp} sample={c.tabTorrents.all}
-      classic={() => { reset(); p.classic() }}/>
+      classic={() => { reset(); ui.release(); p.classic() }}/>
     <div className="dm-layout">
-      <ManagerSidebar show={show} filter={filter} activeTab={c.activeTab} rows={rows} domain={p.domain}
-        domains={p.scope.domains} servers={servers} server={server}
-        admin={p.admin} on={{
-          filter: changeFilter,
-          archived: () => { reset(); setFilter('all'); setServer(''); setSearch(''); p.tab('archived') },
-          domain: (d: string) => { reset(); p.change(d) },
-          server: (s: string) => { reset(); setServer(s) },
-          limits: () => { reset(); setFilter('all'); p.tab('network') },
-        }}/>
+      <ManagerSidebar show={show} activeTab={c.activeTab} filters={filters} {...counts}
+        admin={p.admin} pick={ui.filter} open={ui.open}/>
       <div className="dm-main">
         {c.activeTab === 'network' ? <div className="dm-net p-4"><NetworkTab {...c}/></div> : <>
-          <MainBar guest={p.guest} add={() => { reset(); p.add() }} search={search}
-            onSearch={q => { setSelected(new Set()); setMenu(undefined); setShow(false); setSearch(q) }}
+          <SearchBar guest={p.guest} add={() => { reset(); p.add() }} search={search} error={error} change={ui.changeSearch}
             actions={<Actions rows={chosen} actions={actions} disabled={readonly}
               more={(x,y,opener) => setMenu({ x,y,opener })}/>}
-            chip={(p.domain || server || filter!=='all' || c.activeTab!=='all')
-              ? [p.domain,server,t(`manager.${effective!=='all'?effective:c.activeTab}`)].filter(Boolean).join(' · ') : ''}
-            clear={() => { changeFilter('all'); setServer(''); p.change('') }}/>
+            chip={activeFilters(filters, c.activeTab, t)} clear={ui.clear}/>
           {c.loading
             ? <p className="p-4">{t('manager.loading')}</p>
             : <ManagerTable rows={[...visible]} selected={selected} select={setSelected}

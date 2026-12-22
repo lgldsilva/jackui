@@ -1,5 +1,29 @@
 {
   "manager": {
+    "missingFiles": "Arquivos ausentes",
+    "checking": "Verificando",
+    "stalledDownloading": "Estagnado (baixando)",
+    "stalledUploading": "Estagnado (enviando)",
+    "running": "Em execução",
+    "active": "Ativos",
+    "inactive": "Inativos",
+    "categories": "Categorias",
+    "noCategory": "Sem categoria",
+    "noTracker": "Sem tracker",
+    "hideEmpty": "Ocultar vazios",
+    "find": {
+      "field": "Onde procurar",
+      "any": "Tudo",
+      "name": "Nome",
+      "path": "Caminho",
+      "hash": "Hash",
+      "regex": "Expressão regular",
+      "wildcards": "* vale por qualquer texto e ? por um caractere",
+      "invalid": "Expressão regular inválida. A busca não foi aplicada.",
+      "tooLong": "Busca longa demais (máximo de 200 caracteres). A busca não foi aplicada.",
+      "tooComplex": "Expressão regular complexa demais, poderia travar a página. A busca não foi aplicada.",
+      "tooSlow": "A expressão regular demorou demais. A busca não foi aplicada."
+    },
     "menu": {
       "more": "Mais ações",
       "counted": "{{action}} ({{count}})",

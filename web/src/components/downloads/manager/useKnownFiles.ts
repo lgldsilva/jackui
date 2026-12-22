@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { WHOLE_TORRENT_FILE_INDEX } from '../../../api/downloads'
 import { liveSwarmVisible } from './files'
-import { knownKey, type KnownFiles } from './filters'
+import { knownKey, type KnownFiles } from './search'
 import type { Row } from './queue'
 
 /** Child names learned from the details panel, so the search finds them.

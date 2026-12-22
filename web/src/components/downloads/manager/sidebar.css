@@ -1,0 +1,24 @@
+.dm aside {width:204px}
+.dm aside h4 button {padding:4px 0;gap:5px;text-transform:inherit;letter-spacing:inherit}
+.dm aside li ul {padding-left:12px}
+.dm aside li button {text-align:left}
+.dm aside :is(button,select,input):focus-visible {outline:2px solid #8ab4ff;outline-offset:-2px}
+.dm-hide-empty {display:flex;align-items:center;gap:8px;padding:9px 8px;margin-top:8px}
+.dm-state-label {display:flex;align-items:center;gap:5px;min-width:0}
+.dm-state-label svg {flex:none}
+.dm :is([data-state=error],[data-state=missingFiles]) {color:#ac5300}
+.dark .dm :is([data-state=error],[data-state=missingFiles]) {color:#ffbe6b}
+.dm-search {display:flex;align-items:center;gap:6px;margin-left:auto}
+.dm-search .dm-btn[aria-pressed=true] {background:#3157ce;color:white;border-color:transparent}
+.dm-search-error {color:#ac5300;margin:0 14px 8px;font-size:12px}
+.dark .dm-search-error {color:#ffbe6b}
+.dm-bar input[aria-invalid=true] {text-decoration:underline wavy #d9822b}
+@container (max-width:930px) {
+  .dm-search {flex:1;min-width:92px}
+  .dm-search:is(:focus-within,[data-on=true]) {flex-basis:100%}
+  .dm-search:not(:focus-within):not([data-on=true]) .dm-search-option {display:none}
+}
+@media (max-width:767.98px),(pointer:coarse) {
+  .dm aside :is(button,select),.dm-hide-empty,.dm-search-option,.dm-clear {min-height:44px}
+  .dm-search-option {min-width:44px}
+}

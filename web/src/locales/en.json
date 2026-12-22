@@ -1,5 +1,29 @@
 {
   "manager": {
+    "missingFiles": "Missing files",
+    "checking": "Checking",
+    "stalledDownloading": "Stalled (downloading)",
+    "stalledUploading": "Stalled (seeding)",
+    "running": "Running",
+    "active": "Active",
+    "inactive": "Inactive",
+    "categories": "Categories",
+    "noCategory": "No category",
+    "noTracker": "No tracker",
+    "hideEmpty": "Hide empty",
+    "find": {
+      "field": "Search in",
+      "any": "Everything",
+      "name": "Name",
+      "path": "Path",
+      "hash": "Hash",
+      "regex": "Regular expression",
+      "wildcards": "* stands for any text and ? for one character",
+      "invalid": "Invalid regular expression. The search was not applied.",
+      "tooLong": "Search too long (200 characters at most). The search was not applied.",
+      "tooComplex": "Regular expression too complex, it could freeze the page. The search was not applied.",
+      "tooSlow": "The regular expression took too long. The search was not applied."
+    },
     "menu": {
       "more": "More actions",
       "counted": "{{action}} ({{count}})",
