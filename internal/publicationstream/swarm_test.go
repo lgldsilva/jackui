@@ -114,36 +114,63 @@ func TestSwarmModeReadsFromANonLoopbackPeerThroughTheBoundedCache(t *testing.T) 
 	}
 	s := swarmSource(t, h, capacity, nil)
 	seed := startHostSeeder(t, fx, ip)
-	seed.AddPeers([]torrent.PeerInfo{{Addr: &net.TCPAddr{IP: ip, Port: listenPort(t, s)}, Source: "I"}})
-
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 	f, err := s.File(context.Background(), 0, fx.Files[0].Length)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
 	body, err := f.OpenContext(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer body.Close()
-	stop := make(chan struct{})
-	peaks := sampleCache(s, stop)
-	hsh := sha256.New()
-	n, err := io.Copy(hsh, body)
-	close(stop)
-	if err != nil || n != fx.Files[0].Length {
-		t.Fatalf("read %d of %d bytes: %v", n, fx.Files[0].Length, err)
+	n, digest, pk := copyFromSwarm(t, s, body, func() {
+		addr := &net.TCPAddr{IP: ip, Port: listenPort(t, s)}
+		seed.AddPeers([]torrent.PeerInfo{{Addr: addr, Source: "I"}})
+	})
+	if n != fx.Files[0].Length {
+		t.Fatalf("read %d of %d bytes", n, fx.Files[0].Length)
 	}
-	if got := hex.EncodeToString(hsh.Sum(nil)); got != fx.Files[0].SHA256 {
-		t.Fatalf("digest %s, want %s", got, fx.Files[0].SHA256)
+	if digest != fx.Files[0].SHA256 {
+		t.Fatalf("digest %s, want %s", digest, fx.Files[0].SHA256)
 	}
-	if pk := <-peaks; pk.filled > capacity {
+	if pk.filled > capacity {
 		t.Fatalf("cache accounting peaked at %d, above capacity %d", pk.filled, capacity)
 	}
 	if st := s.Stats(); st.PeerBytesRead < fx.Total/2 {
 		t.Fatalf("only %d bytes came from the peer", st.PeerBytesRead)
 	}
+}
+
+// copyFromSwarm waits for the reader to request data before the seeder's
+// only dial. A non-seeding client can reject incoming peers while idle.
+func copyFromSwarm(t *testing.T, s *Source, body *Body, dial func()) (int64, string, cachePeaks) {
+	t.Helper()
+	stop := make(chan struct{})
+	peaks := sampleCache(s, stop)
+	dst := sha256.New()
+	var n int64
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(stop)
+		n, err = io.Copy(dst, body)
+	}()
+	defer func() {
+		_ = body.Close()
+		<-done
+	}()
+	waitFor(t, "demand for piece 0", 10*time.Second, func() bool {
+		tr, ok := s.torrentHandle()
+		return ok && tr.PieceState(0).Priority != torrent.PiecePriorityNone
+	})
+	dial()
+	<-done
+	if err != nil {
+		t.Fatalf("swarm read failed after %d bytes: %v", n, err)
+	}
+	return n, hex.EncodeToString(dst.Sum(nil)), <-peaks
 }
 
 // With BlockPrivatePeers the same non-loopback (private) peer is refused by
