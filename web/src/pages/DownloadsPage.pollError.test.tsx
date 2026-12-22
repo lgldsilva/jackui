@@ -12,7 +12,6 @@ vi.mock('../api/client', async () => {
     ...actual,
     downloadsList: vi.fn(),
     streamActive: vi.fn().mockResolvedValue([]),
-    streamGetLimits: vi.fn().mockResolvedValue({ down: 0, up: 0 }),
     downloadTrackers: vi.fn().mockResolvedValue([]),
     downloadCategories: vi.fn().mockResolvedValue([]),
     localMounts: vi.fn().mockResolvedValue([]),

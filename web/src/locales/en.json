@@ -739,10 +739,9 @@
       "currentUpload": "Current upload",
       "connectedPeers": "Connected peers",
       "speedLimits": "Speed Limits",
-      "speedLimitsHint": "Set limits in KB/s. Leave blank or 0 for unlimited.",
-      "downloadLimit": "Download limit (KB/s)",
-      "uploadLimit": "Upload limit (KB/s)",
-      "unlimited": "Unlimited",
+      "speedLimitsHint": "Set limits in KiB/s. Leave blank or 0 for unlimited.",
+      "downloadLimit": "Download limit",
+      "uploadLimit": "Upload limit",
       "applyLimits": "Apply limits",
       "invalidValues": "Invalid values",
       "limitsApplied": "Limits applied",
@@ -1922,6 +1921,14 @@
     "status_incomplete": "incomplete",
     "status_unknown": "—",
     "missing": "missing"
+  },
+  "rateLimit": {
+    "unlimited": "Unlimited",
+    "down": "download",
+    "up": "upload",
+    "window": "Bandwidth window {{window}} is active now: download {{down}}, upload {{up}}. The limits saved here take effect when it ends.",
+    "savedForLater": "Limits saved. They take effect when the {{window}} window ends.",
+    "env": "Set by an environment variable on the server ({{directions}}): a change made here only lasts until the next restart."
   },
   "stream": {
     "badge_live": "live",

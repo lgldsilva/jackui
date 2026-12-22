@@ -20,7 +20,7 @@ import {
   getDownloadsQueueSettings, getStatus,
   downloadTrackers, downloadCategories,
   downloadsListAll, DownloadUserEntry,
-  TorrentInfo, streamActive, streamGetLimits,
+  TorrentInfo, streamActive,
   LocalMount, localMounts, SearchResult,
 } from '../api/client'
 import { newPendingDeletes, reconcile } from '../lib/downloadsReconcile'
@@ -112,11 +112,6 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkSheetOpen, setBulkSheetOpen] = useState(false)
   const { t } = useTranslation()
-
-  const [limitDownKB, setLimitDownKB] = useState<string>('')
-  const [limitUpKB, setLimitUpKB] = useState<string>('')
-  const [limitsSaving, setLimitsSaving] = useState(false)
-  const [limitsMsg, setLimitsMsg] = useState<string>('')
 
   // ─── Filter & Sort state (in the URL: survives navigation/reload/reopen) ──────
   // All via useQueryParam (same [v,set] signature as useState) → the reload effect
@@ -212,15 +207,6 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     } catch { /* silent */ }
   }
 
-  const loadLimits = async () => {
-    try {
-      const cur = await streamGetLimits()
-      if (!mountedRef.current) return
-      setLimitDownKB(cur.down > 0 ? String(Math.round(cur.down / 1024)) : '')
-      setLimitUpKB(cur.up > 0 ? String(Math.round(cur.up / 1024)) : '')
-    } catch { /* leave empty */ }
-  }
-
   const loadTorrents = async () => {
     try {
       const list = await streamActive()
@@ -236,7 +222,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
 
   useEffect(() => {
     mountedRef.current = true
-    reloadDownloadsRef.current().catch(() => {}); loadTorrents(); loadLimits(); loadFilterOptions()
+    reloadDownloadsRef.current().catch(() => {}); loadTorrents(); loadFilterOptions()
     localMounts().then(setMounts).catch(() => {})
     getDownloadsQueueSettings().then(s => setMaxActive(s.maxActive)).catch(() => {})
     return () => { mountedRef.current = false }
@@ -299,13 +285,12 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     onPause, onResume, onSetPriority, onDelete, onPromote, onPromoteSelected,
     onBatchPause, onBatchResume, onBatchDelete, handleToggleSelectAll, onPromoted,
     onStopSeed, onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany,
-    onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete, onSaveLimits,
+    onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete,
     doResumeAll, doPauseAll, doRemoveCompleted, doClearFailed, doClearQueued, onToggleSelected,
   } = useDownloadActions({
     risk: scope.risk, riskHash: scope.atRisk,
     items, setItems: setRows, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
-    pendingDeletesRef, reloadDownloadsRef, loadTorrents, loadLimits, mountedRef,
-    limitDownKB, limitUpKB, setLimitsSaving, setLimitsMsg,
+    pendingDeletesRef, reloadDownloadsRef, loadTorrents,
     completedDownloads, downloadsByStatus, queuedDownloads,
   })
   const { archiveMany, onBatchArchive } = useArchiveActions({
@@ -350,13 +335,6 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     drive,
     onArchiveMany: allowSelection ? archiveMany : undefined,
     onSetPriority,
-    limitDownKB,
-    limitUpKB,
-    setLimitDownKB,
-    setLimitUpKB,
-    limitsSaving,
-    limitsMsg,
-    onSaveLimits,
     totalDown,
     totalUp,
     totalPeers,

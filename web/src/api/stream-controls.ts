@@ -39,7 +39,7 @@ export const streamGetLimits = async (): Promise<StreamLimits> => {
   return data
 }
 
-export const streamSetLimits = async (limits: StreamLimits): Promise<StreamLimits> => {
+export const streamSetLimits = async (limits: Partial<Pick<StreamLimits, 'down' | 'up'>>): Promise<StreamLimits> => {
   const { data } = await api.post<StreamLimits>('/stream/limits', limits)
   return data
 }
