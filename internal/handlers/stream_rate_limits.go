@@ -105,6 +105,15 @@ func RateLimitSaver(cfg *config.Config, configPath string, s *streamer.Streamer)
 	}
 }
 
+// RateLimitBase reads the caps RateLimitSaver writes: the configured base, not
+// the one a scheduled window has in force.
+func RateLimitBase(cfg *config.Config) func() (down, up int64) {
+	return func() (down, up int64) {
+		v := currentRateLimits(cfg)
+		return v.Down, v.Up
+	}
+}
+
 // StreamGetLimits handles GET /api/stream/limits — base and effective caps.
 func StreamGetLimits(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {

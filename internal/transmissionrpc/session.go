@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -106,36 +107,28 @@ func (h *Handler) methodSessionSet(args map[string]interface{}) rpcResponse {
 	return successResp(nil)
 }
 
+// The enabled flags of the alternative speeds, the queues and start-added are
+// ignored: nothing in JackUI obeys them, so session-get reports what is really
+// in force instead of echoing them.
+
 // applySessionAltSpeed mutates the live session state under the handler
 // mutex: the *arr session-get poll reads these fields concurrently.
 func (h *Handler) applySessionAltSpeed(args map[string]interface{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if v, ok := args[keyAltSpeedEn].(bool); ok {
-		h.altSpeedEnabled = v
-	}
 	if v, ok := args[keyAltSpeedDown].(float64); ok {
 		h.altSpeedDown = int(v)
 	}
 	if v, ok := args[keyAltSpeedUp].(float64); ok {
 		h.altSpeedUp = int(v)
 	}
-	if v, ok := args[keyStartAdded].(bool); ok {
-		h.startAddedTorrents = v
-	}
 }
 
 func (h *Handler) applySessionQueue(args map[string]interface{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if v, ok := args[keyDLQueueEn].(bool); ok {
-		h.downloadQueueEnabled = v
-	}
 	if v, ok := args[keyDLQueueSize].(float64); ok {
 		h.downloadQueueSize = int(v)
-	}
-	if v, ok := args[keySeedQueueEn].(bool); ok {
-		h.seedQueueEnabled = v
 	}
 	if v, ok := args[keySeedQueueSize].(float64); ok {
 		h.seedQueueSize = int(v)
@@ -196,17 +189,13 @@ func (h *Handler) methodSessionGet(sessionID string) rpcResponse {
 	// Snapshot the mutable session state under the read lock: session-set may
 	// be mutating it concurrently (live *arr poll vs UI settings change).
 	h.mu.RLock()
-	startAdded := h.startAddedTorrents
-	altSpeedEnabled := h.altSpeedEnabled
 	altSpeedDown := h.altSpeedDown
 	altSpeedUp := h.altSpeedUp
-	dlQueueEnabled := h.downloadQueueEnabled
 	dlQueueSize := h.downloadQueueSize
-	seedQueueEnabled := h.seedQueueEnabled
 	seedQueueSize := h.seedQueueSize
 	h.mu.RUnlock()
 
-	return successResp(map[string]interface{}{
+	out := map[string]interface{}{
 		"version":                              "4.1.1",
 		"rpc-version":                          19,
 		"rpc-version-semver":                   "6.0.1",
@@ -223,28 +212,24 @@ func (h *Handler) methodSessionGet(sessionID string) rpcResponse {
 		"peer-port":                            peerPort,
 		"peer-port-random-on-start":            false,
 		"peer-limit-global":                    200,
-		"peer-limit-per-torrent":               50,
+		"peer-limit-per-torrent":               h.peerLimit(metainfo.Hash{}),
 		"pex-enabled":                          true,
 		"dht-enabled":                          true,
 		"lpd-enabled":                          false,
 		"utp-enabled":                          true,
 		"tcp-enabled":                          true,
 		"encryption":                           "preferred",
-		"start-added-torrents":                 startAdded,
-		"alt-speed-enabled":                    altSpeedEnabled,
+		keyStartAdded:                          true,
+		keyAltSpeedEn:                          false,
 		"alt-speed-down":                       altSpeedDown,
 		"alt-speed-up":                         altSpeedUp,
 		"alt-speed-time-begin":                 540,
 		"alt-speed-time-day":                   127,
 		"alt-speed-time-enabled":               false,
 		"alt-speed-time-end":                   1020,
-		keySpeedLimitDown:                      0,
-		keySpeedLimitDownEn:                    false,
-		keySpeedLimitUp:                        0,
-		keySpeedLimitUpEn:                      false,
-		"download-queue-enabled":               dlQueueEnabled,
+		keyDLQueueEn:                           true,
 		"download-queue-size":                  dlQueueSize,
-		"seed-queue-enabled":                   seedQueueEnabled,
+		keySeedQueueEn:                         false,
 		"seed-queue-size":                      seedQueueSize,
 		"queue-stalled-enabled":                true,
 		"queue-stalled-minutes":                30,
@@ -276,7 +261,9 @@ func (h *Handler) methodSessionGet(sessionID string) rpcResponse {
 			"speed-bytes":  bytesPerKB,
 			"speed-units":  []string{"B/s", "kB/s", "MB/s", "GB/s", "TB/s"},
 		},
-	})
+	}
+	h.putSpeedLimits(out)
+	return successResp(out)
 }
 
 // ─── session-stats ─────────────────────────────────────────────────────────

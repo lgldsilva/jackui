@@ -360,9 +360,6 @@ func TestSessionSet_AltSpeed(t *testing.T) {
 	if resp.Result != "success" {
 		t.Fatalf("expected success, got %q", resp.Result)
 	}
-	if !h.altSpeedEnabled {
-		t.Error("altSpeedEnabled should be true")
-	}
 	if h.altSpeedDown != 100 {
 		t.Errorf("altSpeedDown=%d, want 100", h.altSpeedDown)
 	}
@@ -370,10 +367,10 @@ func TestSessionSet_AltSpeed(t *testing.T) {
 		t.Errorf("altSpeedUp=%d, want 200", h.altSpeedUp)
 	}
 
-	// Verify the values propagate to session-get
-	sg := h.methodSessionGet("")
-	if sg.Arguments["alt-speed-enabled"] != true {
-		t.Error("session-get alt-speed-enabled should be true")
+	// The limits propagate to session-get; the switch does not, nothing obeys it.
+	sg := h.methodSessionGet("").Arguments
+	if sg["alt-speed-enabled"] != false || sg["alt-speed-down"] != 100 || sg["alt-speed-up"] != 200 {
+		t.Errorf("session-get alt speed = %v %v/%v", sg["alt-speed-enabled"], sg["alt-speed-down"], sg["alt-speed-up"])
 	}
 }
 
@@ -390,14 +387,13 @@ func TestSessionSet_QueueSettings(t *testing.T) {
 	if resp.Result != "success" {
 		t.Fatalf("expected success, got %q", resp.Result)
 	}
-	if h.downloadQueueEnabled {
-		t.Error("downloadQueueEnabled should be false")
+	// JackUI always queues downloads and has no seed queue: the switches change nothing.
+	sg := h.methodSessionGet("").Arguments
+	if sg["download-queue-enabled"] != true || sg["seed-queue-enabled"] != false {
+		t.Errorf("session-get queues = %v/%v, want true/false", sg["download-queue-enabled"], sg["seed-queue-enabled"])
 	}
 	if h.downloadQueueSize != 3 {
 		t.Errorf("downloadQueueSize=%d, want 3", h.downloadQueueSize)
-	}
-	if !h.seedQueueEnabled {
-		t.Error("seedQueueEnabled should be true")
 	}
 	if h.seedQueueSize != 5 {
 		t.Errorf("seedQueueSize=%d, want 5", h.seedQueueSize)
@@ -414,8 +410,8 @@ func TestSessionSet_StartAdded(t *testing.T) {
 	if resp.Result != "success" {
 		t.Fatalf("expected success, got %q", resp.Result)
 	}
-	if h.startAddedTorrents {
-		t.Error("startAddedTorrents should be false")
+	if h.methodSessionGet("").Arguments["start-added-torrents"] != true {
+		t.Error("torrents always start when added; session-get must say so")
 	}
 }
 
@@ -755,12 +751,6 @@ func TestHashFromDownload_Invalid(t *testing.T) {
 
 func TestNewHandler_Defaults(t *testing.T) {
 	h := NewHandler(nil, nil, nil, "/data", "/data", "", nil)
-	if !h.startAddedTorrents {
-		t.Error("startAddedTorrents defaults to true")
-	}
-	if !h.downloadQueueEnabled {
-		t.Error("downloadQueueEnabled defaults to true")
-	}
 	if h.downloadQueueSize != 5 {
 		t.Errorf("downloadQueueSize=%d, want 5", h.downloadQueueSize)
 	}
