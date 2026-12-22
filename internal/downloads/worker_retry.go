@@ -43,8 +43,9 @@ func loadFailure(err error) initFailure {
 
 // initWait is the retry state of one row.
 type initWait struct {
-	failures int
-	until    time.Time // zero: it may start
+	failures  int       // in a row, for the length of the wait
+	permanent int       // those among them that time cannot fix
+	until     time.Time // zero: it may start
 	// queuedSince and priority are the row's as it was sent back to the queue. A
 	// user's resume or priority change, made on any node, shows as a difference.
 	// queuedSince is zero until that write is committed.
@@ -85,7 +86,10 @@ func (r *initRetries) fail(d Download, transient bool) bool {
 		iw = &initWait{}
 	}
 	iw.failures++
-	if !transient && iw.failures >= maxInitRetries {
+	if !transient {
+		iw.permanent++
+	}
+	if iw.permanent >= maxInitRetries {
 		r.forget(d.ID)
 		return false
 	}
@@ -123,7 +127,7 @@ func (w *Worker) failInit(ctx context.Context, rows []Download, f initFailure) i
 		w.reportInitWait(waiting[0], f)
 	}
 	for _, d := range failed {
-		log.Printf("downloads: init #%d (%s) failed after %d tries: %s", d.ID, d.InfoHash, maxInitRetries, f.msg)
+		log.Printf("downloads: init #%d (%s) failed %d times, giving up: %s", d.ID, d.InfoHash, maxInitRetries, f.msg)
 		if err := w.store.SetError(w.writeCtx(), d.UserID, d.ID, f.msg); err != nil {
 			log.Printf("downloads: failed to set error for download %d: %v", d.ID, err)
 		}

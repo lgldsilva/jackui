@@ -20,7 +20,7 @@ func setInitFailures(w *Worker, id, n int) {
 	if w.retries.rows == nil {
 		w.retries.rows = map[int]*initWait{}
 	}
-	w.retries.rows[id] = &initWait{failures: n}
+	w.retries.rows[id] = &initWait{failures: n, permanent: n}
 }
 
 func failuresOf(w *Worker, id int) int {
@@ -434,5 +434,23 @@ func TestInitRetry_ResumedFileRowStartsTheWholeTorrent(t *testing.T) {
 	}
 	if !f.tracked(whole.ID) {
 		t.Fatal("the whole-torrent row did not start")
+	}
+}
+
+// Timeouts are never given up, so they must not use up the tries of a failure
+// that is.
+func TestInitRetry_TimeoutsDoNotUseUpTheTries(t *testing.T) {
+	r := initRetries{now: func() time.Time { return time.Unix(0, 0) }}
+	d := Download{ID: 1}
+	for range 10 {
+		r.fail(d, true)
+	}
+	for try := 1; try < maxInitRetries; try++ {
+		if !r.fail(d, false) {
+			t.Fatalf("gave up at permanent failure %d of %d", try, maxInitRetries)
+		}
+	}
+	if r.fail(d, false) {
+		t.Fatal("still trying after the last permanent failure")
 	}
 }
