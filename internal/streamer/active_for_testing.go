@@ -111,3 +111,13 @@ func mustFixture(step string, err error) {
 func (s *Streamer) FileListBuildsForTesting() int64 {
 	return s.fileListBuilds.Load()
 }
+
+// TorrentLimitsForTesting returns the rate limits in force on a running
+// torrent: anacrolix does not tell them.
+func (s *Streamer) TorrentLimitsForTesting(hash metainfo.Hash) (down, up int64) {
+	e := s.activeEntry(hash)
+	if e == nil {
+		return 0, 0
+	}
+	return e.limits.downNow, e.limits.up
+}

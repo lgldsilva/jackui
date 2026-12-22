@@ -80,6 +80,8 @@ export type FileDisplayOpts = {
   typeFilter: FileType
   sortBySize: boolean
   sizeDesc: boolean
+  // Only filters: the caller has its own order (and skips the regex sort).
+  keepOrder?: boolean
 }
 
 // filterAndSortFiles is THE display order of the player's file list. The
@@ -92,10 +94,11 @@ export function filterAndSortFiles<T extends SortableFile>(files: readonly T[], 
     !filterLower ||
     f.path.toLowerCase().includes(filterLower) ||
     (parseEpisodeTag(f.path) || '').toLowerCase().includes(filterLower)
-  return files
+  const kept = files
     .filter(f => matches(f))
     .filter(f => opts.typeFilter === 'all' || fileType(f) === opts.typeFilter)
-    .slice()
+  if (opts.keepOrder) return kept
+  return kept
     .sort((a, b) => {
       if (opts.sortBySize) {
         if (a.size !== b.size) return opts.sizeDesc ? b.size - a.size : a.size - b.size

@@ -28,7 +28,7 @@ func TestStoreCallsHonourCancelledContext(t *testing.T) {
 			return err
 		},
 		"BatchCreate": func() error {
-			_, err := s.BatchCreate(ctx, []Download{{UserID: 1, InfoHash: "cc", FileIndex: 0, Magnet: "m"}})
+			_, err := s.Add(ctx, batchOf(Download{UserID: 1, InfoHash: "cc", Magnet: "m"}, Download{FileIndex: 1}))
 			return err
 		},
 		"EnqueueMagnet": func() error { _, err := s.EnqueueMagnet(ctx, 1, "dd", "n", "m", ""); return err },

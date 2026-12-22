@@ -944,7 +944,7 @@ func registerAuthRoutes(api *gin.RouterGroup, deps *appDeps) {
 	adminGroup.Use(auth.AdminOnly())
 	adminGroup.GET("", handlers.ListUsers(deps.authStore))
 	adminGroup.POST("", handlers.CreateUser(deps.authStore))
-	adminGroup.DELETE("/:id", handlers.DeleteUser(deps.authStore))
+	adminGroup.DELETE("/:id", handlers.DeleteUser(deps.authStore, deps.streamSrv.ApplyAllTorrentLimits))
 	adminGroup.PATCH("/:id/status", handlers.SetUserStatus(deps.authStore))
 	adminGroup.POST("/invite", handlers.Invite(deps.authStore, deps.mlr, deps.cfg.BaseURL))
 	adminGroup.POST("/:id/reset-password", handlers.AdminResetPassword(deps.authStore, deps.mlr, deps.cfg.BaseURL))

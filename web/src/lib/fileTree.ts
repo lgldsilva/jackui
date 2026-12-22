@@ -49,6 +49,9 @@ export type BuildTreeOpts = {
   // Collapse single-child pass-through folders ("a/b" with one dir child →
   // "a / b") to reduce depth. On by default.
   readonly collapseSingleChild?: boolean
+  // Keep the given file order instead of the player's episode/extra order: for
+  // callers that sort the finished tree themselves.
+  readonly keepOrder?: boolean
 }
 
 // countFilesUnder returns the number of file leaves under a node (1 for a file).
@@ -127,6 +130,7 @@ export function buildFileTree<T extends FileTreeFile>(files: readonly T[], opts:
     typeFilter: opts.typeFilter ?? 'all',
     sortBySize: false,
     sizeDesc: false,
+    keepOrder: opts.keepOrder,
   })
   const root = newDir<T>('', '')
   for (const f of ordered) {

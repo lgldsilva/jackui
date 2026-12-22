@@ -208,6 +208,8 @@ func (d Download) SeedSource() string {
 type Store struct {
 	db      *dbutil.DB
 	missing missingFiles // written by the worker's missing-files sweep
+	// limitsHook is set once at start (OnLimitsChange).
+	limitsHook func(infoHash string)
 }
 
 // New wires the downloads store onto the shared Postgres pool. Schema is applied
@@ -235,7 +237,7 @@ func (s *Store) Get(ctx context.Context, userID, id int) (*Download, error) {
 	return s.getWith(ctx, s.db, userID, id)
 }
 
-// getWith reads a row through `x`. createOne passes the open Tx so a batch's
+// getWith reads a row through `x`. Add passes the open Tx so a batch's
 // idempotency read sees rows inserted earlier in the SAME transaction — reading
 // off s.db (a separate connection) wouldn't see those uncommitted writes.
 func (s *Store) getWith(ctx context.Context, x execer, userID, id int) (*Download, error) {
@@ -249,11 +251,12 @@ func (s *Store) GetByKey(ctx context.Context, userID int, infoHash string, fileI
 	return s.getByKeyWith(ctx, s.db, userID, infoHash, fileIndex)
 }
 
+const sqlByKey = dlSelect + "WHERE user_id=? AND info_hash IN (?, ?) AND file_index=? ORDER BY id LIMIT 1"
+
 // getByKeyWith is GetByKey through an explicit execer (see getWith for why).
 func (s *Store) getByKeyWith(ctx context.Context, x execer, userID int, infoHash string, fileIndex int) (*Download, error) {
 	lower, upper := hashSpellings(infoHash)
-	row := x.QueryRowContext(ctx, dlSelect+"WHERE user_id=? AND info_hash IN (?, ?) AND file_index=? ORDER BY id LIMIT 1",
-		userID, lower, upper, fileIndex)
+	row := x.QueryRowContext(ctx, sqlByKey, userID, lower, upper, fileIndex) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	return scanRow(row)
 }
 

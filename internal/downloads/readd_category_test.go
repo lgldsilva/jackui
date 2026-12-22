@@ -79,7 +79,7 @@ func TestReaddOtherSelectionInheritsTheCategory(t *testing.T) {
 func TestBatchReaddKeepsTheCategory(t *testing.T) {
 	s := newTestStore(t)
 	mustAdd(t, s, readdRow(0, "Movies", ""))
-	res, err := s.BatchCreate(context.Background(), []Download{readdRow(0, "", "trk"), readdRow(1, "", "trk")})
+	res, err := s.Add(context.Background(), batchOf(readdRow(0, "", "trk"), readdRow(1, "", "trk")))
 	if err != nil || res.Created != 1 || res.Requeued != 1 {
 		t.Fatalf("batch: %+v, %v", res, err)
 	}

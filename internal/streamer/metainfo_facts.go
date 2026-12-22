@@ -60,7 +60,7 @@ type addingAuthor struct {
 func (s *Streamer) rememberAuthorship(h metainfo.Hash, mi *metainfo.MetaInfo) (forget func()) {
 	a := authorshipOf(mi)
 	if a == (authorship{}) {
-		return func() {}
+		return func() { /* nothing was remembered */ }
 	}
 	own := &addingAuthor{h, a}
 	s.authors.Store(own, nil)

@@ -263,6 +263,10 @@ func (r *trackingReader) bumpAccess() {
 		if e.viewers > 0 {
 			e.leaseAt = time.Now()
 		}
+		e.limits.lastStreamed, e.limits.viewedAt = e.lastAccess, e.lastAccess
+		if e.limits.downNow > 0 {
+			r.streamer.enforceLimitsLocked(e, e.lastAccess)
+		}
 	}
 	r.streamer.mu.Unlock()
 }
