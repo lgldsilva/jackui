@@ -26,6 +26,7 @@ func (s *Streamer) acquireVerify(ctx context.Context, label string) bool {
 		}
 		return false
 	}
+	s.verifying.add(label, 1)
 	if label != "" {
 		slog.Debug("streamer: piece-verify acquired", "label", label, "limit", s.verifyLim.Limit())
 	}
@@ -37,6 +38,7 @@ func (s *Streamer) releaseVerify(label string) {
 	if s.verifyLim == nil {
 		return
 	}
+	s.verifying.add(label, -1)
 	s.verifyLim.Release()
 	if label != "" {
 		slog.Debug("streamer: piece-verify released", "label", label)
