@@ -22,7 +22,10 @@ export type UserStats = {
   watchlists: { count: number; hits: number }
 }
 
+// Per attempt; without it a hung connection would keep the page loading forever.
+const STATS_TIMEOUT_MS = 20_000
+
 export const statsGet = async (): Promise<UserStats> => {
-  const { data } = await api.get<UserStats>('/stats')
+  const { data } = await api.get<UserStats>('/stats', { timeout: STATS_TIMEOUT_MS })
   return data
 }
