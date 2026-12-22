@@ -255,8 +255,9 @@ func (s *Store) getByKeyWith(ctx context.Context, x execer, userID int, infoHash
 }
 
 // hashSpellings returns the two spellings an info hash may be stored under:
-// inserts write the first, rows from before that rule may have the second. A
-// condition naming both, unlike lower(info_hash), can use the indexes.
+// inserts write the first, rows from before that rule may have the second, and
+// one torrent may have rows of both. A condition naming both, unlike
+// lower(info_hash), can use the indexes. Rows are read back in lower case.
 func hashSpellings(infoHash string) (lower, upper string) {
 	return strings.ToLower(infoHash), strings.ToUpper(infoHash)
 }
@@ -266,21 +267,21 @@ func hashSpellings(infoHash string) (lower, upper string) {
 const (
 	sqlCompletedPathForUser = `
 		SELECT file_path FROM downloads
-		WHERE info_hash=? AND file_index=? AND status='completed' AND file_path != ''
+		WHERE info_hash IN (?, ?) AND file_index=? AND status='completed' AND file_path != ''
 		  AND user_id=?
 		LIMIT 1`
 	sqlCompletedPathAny = `
 		SELECT file_path FROM downloads
-		WHERE info_hash=? AND file_index=? AND status='completed' AND file_path != ''
+		WHERE info_hash IN (?, ?) AND file_index=? AND status='completed' AND file_path != ''
 		LIMIT 1`
 	sqlCompletedWholeForUser = `
 		SELECT file_path, name FROM downloads
-		WHERE info_hash=? AND file_index=? AND status='completed' AND file_path != ''
+		WHERE info_hash IN (?, ?) AND file_index=? AND status='completed' AND file_path != ''
 		  AND user_id=?
 		LIMIT 1`
 	sqlCompletedWholeAny = `
 		SELECT file_path, name FROM downloads
-		WHERE info_hash=? AND file_index=? AND status='completed' AND file_path != ''
+		WHERE info_hash IN (?, ?) AND file_index=? AND status='completed' AND file_path != ''
 		LIMIT 1`
 )
 
@@ -294,10 +295,11 @@ func (s *Store) GetCompletedPath(ctx context.Context, infoHash string, fileIndex
 	}
 	var filePath string
 	var err error
+	lower, upper := hashSpellings(infoHash)
 	if userID >= 0 {
-		err = s.db.QueryRowContext(ctx, sqlCompletedPathForUser, infoHash, fileIndex, userID).Scan(&filePath)
+		err = s.db.QueryRowContext(ctx, sqlCompletedPathForUser, lower, upper, fileIndex, userID).Scan(&filePath)
 	} else {
-		err = s.db.QueryRowContext(ctx, sqlCompletedPathAny, infoHash, fileIndex).Scan(&filePath)
+		err = s.db.QueryRowContext(ctx, sqlCompletedPathAny, lower, upper, fileIndex).Scan(&filePath)
 	}
 	if err == sql.ErrNoRows {
 		return "", nil
@@ -336,8 +338,8 @@ const dlSelect = `SELECT id, user_id, info_hash, file_index, file_path, file_siz
 	COALESCE(completion_dest, ''), COALESCE(linked, 0),
 	seed_stopped_at, keep_seeding, archived_at, seed_after FROM downloads `
 
-// HashSetForUser returns all info_hashes the user has in the downloads table
-// as a set. Used by the search handler to enrich SearchResult with isDownloaded
+// HashSetForUser returns all info_hashes (lower case) the user has in the
+// downloads table as a set. Used by the search handler to enrich SearchResult with isDownloaded
 // in a single query. includeAll=true returns hashes from all users
 // (admin "all=1"). Includes any status (queued/downloading/completed/failed) —
 // once the user started it, "already downloaded this" keeps applying to the UI
@@ -346,7 +348,7 @@ func (s *Store) HashSetForUser(ctx context.Context, userID int, includeAll bool)
 	if s == nil {
 		return map[string]bool{}, nil
 	}
-	q := `SELECT info_hash FROM downloads WHERE info_hash != ''`
+	q := `SELECT DISTINCT lower(info_hash) FROM downloads WHERE info_hash != ''`
 	args := []any{}
 	if !includeAll {
 		q += ` AND user_id = ?`

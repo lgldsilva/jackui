@@ -3,6 +3,7 @@ package publicationintent
 import (
 	"context"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -50,9 +51,14 @@ func (s *Store) TrackerDomains(ctx context.Context, owner int64, hashes []string
 	if len(hashes) == 0 {
 		return nil, nil
 	}
+	// Download rows from before hashes were lowered may be in upper case.
+	spellings := slices.Clone(hashes)
+	for _, h := range hashes {
+		spellings = append(spellings, strings.ToUpper(h))
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT info_hash,domain,'' FROM publication_tracker_domains
  WHERE owner_id=$1 AND info_hash=ANY($2::text[])
- UNION SELECT info_hash,'',magnet FROM downloads WHERE user_id=$1 AND info_hash=ANY($2::text[]) AND NOT keep_seeding`, owner, hashes)
+ UNION SELECT lower(info_hash),'',magnet FROM downloads WHERE user_id=$1 AND info_hash=ANY($3::text[]) AND NOT keep_seeding`, owner, hashes, spellings)
 	if err != nil {
 		return nil, err
 	}

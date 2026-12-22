@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"log"
+	"strings"
 	"sync/atomic"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -113,7 +114,7 @@ func groupArchivedByHash(rows []Download) [][]Download {
 			continue
 		}
 		n := len(out)
-		if n > 0 && d.InfoHash != "" && out[n-1][0].InfoHash == d.InfoHash {
+		if n > 0 && d.InfoHash != "" && strings.EqualFold(out[n-1][0].InfoHash, d.InfoHash) {
 			out[n-1] = append(out[n-1], d)
 			continue
 		}

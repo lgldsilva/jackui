@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"log"
+	"strings"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
@@ -46,7 +47,7 @@ func (w *Worker) linkMatch(d *Download, size int64, pc contentid.PieceCheck) boo
 		return false
 	}
 	for _, cand := range candidates {
-		if cand.FilePath == "" || cand.InfoHash == d.InfoHash {
+		if cand.FilePath == "" || strings.EqualFold(cand.InfoHash, d.InfoHash) {
 			continue
 		}
 		if !w.pathAllowed(w.readCtx(), *d, cand.FilePath) || !certainFileMatch(cand.FilePath, pc) {
