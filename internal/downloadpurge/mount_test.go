@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -16,13 +17,15 @@ import (
 // mounts lets the caller delete below these folders.
 type mounts []string
 
-func (m mounts) RootOf(path string) (string, bool) {
+func (m mounts) Refresh() { /* they never change */ }
+
+func (m mounts) RootOf(path string) (string, Place) {
 	for _, root := range m {
 		if within(path, root) && path != root {
-			return root, true
+			return root, Allowed
 		}
 	}
-	return "", false
+	return "", Denied
 }
 
 // picked is a finished download of a pack into a folder the user chose.
@@ -36,9 +39,9 @@ func (f *fixture) picked(user int, hash string, index int, dest string, status s
 	return d
 }
 
-func (f *fixture) removeWith(m Mounts, rows ...*downloads.Download) Report {
+func (f *fixture) removeWith(m Rule, rows ...*downloads.Download) Report {
 	f.t.Helper()
-	req := Request{Owner: rows[0].UserID, Mounts: m}
+	req := Request{Owner: rows[0].UserID, Rule: m, Folder: "me"}
 	for _, d := range rows {
 		req.IDs = append(req.IDs, d.ID)
 	}
@@ -51,68 +54,68 @@ func TestRemoveOwned_DestinationInAMount(t *testing.T) {
 	done := downloads.StatusCompleted
 	for name, tc := range map[string]struct {
 		// set returns the row, the mounts the caller may delete from, and files that stay.
-		set  func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string)
+		set  func(f *fixture, h, nas string) (*downloads.Download, Rule, []string)
 		want Torrent
 	}{
-		"allowed": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"allowed": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			f.file("../nas/films/Pack/e1.mkv")
 			keep := f.file("../nas/films/other.mkv")
 			return f.picked(me, h, whole, filepath.Join(nas, "films", "Pack"), done), mounts{nas}, []string{keep}
 		}, Torrent{DeletedFiles: 1, Kept: []Kept{}}},
-		"not allowed": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"not allowed": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p := f.file("../nas/Pack/e1.mkv")
 			return f.picked(me, h, whole, filepath.Dir(p), done), mounts{}, []string{p}
 		}, Torrent{Kept: kept(ReasonOutside, 1)}},
-		"no rule for this caller": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"no rule for this caller": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p := f.file("../nas/Pack/e1.mkv")
 			return f.picked(me, h, whole, filepath.Dir(p), done), nil, []string{p}
 		}, Torrent{Kept: kept(ReasonOutside, 1)}},
-		"moved there since": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"moved there since": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p := f.file("../nas/Pack/e1.mkv")
 			d := f.picked(me, h, whole, filepath.Dir(p), done)
 			f.must(f.st.SetCompletionDest(context.Background(), me, d.ID, filepath.Join(f.dl, "a", "Pack")))
 			return d, mounts{nas}, []string{p}
 		}, Torrent{Kept: kept(ReasonOutside, 1)}},
-		"in the shared library": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"in the shared library": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p := f.file("../nas/library/Pack/e1.mkv")
 			f.cfg.SharedDir = filepath.Join(nas, "library")
 			return f.picked(me, h, whole, filepath.Dir(p), done), mounts{nas}, []string{p}
 		}, Torrent{Kept: kept(ReasonPromoted, 1)}},
-		"in the shared library under another name": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"in the shared library under another name": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p := f.file("../nas/library/Pack/e1.mkv")
 			f.cfg.SharedDir = filepath.Join(filepath.Dir(nas), "shared")
 			f.must(os.Symlink(filepath.Join(nas, "library"), f.cfg.SharedDir))
 			return f.picked(me, h, whole, filepath.Dir(p), done), mounts{nas}, []string{p}
 		}, Torrent{Kept: kept(ReasonPromoted, 1)}},
-		"seeds a Drive publication": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"seeds a Drive publication": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p := f.file("../nas/drive/Pack/e1.mkv")
 			boundedfs.DriveMounts.SetRoots([]string{filepath.Join(nas, "drive")})
 			f.t.Cleanup(func() { boundedfs.DriveMounts.SetRoots(nil) })
 			return f.picked(me, h, whole, filepath.Dir(p), done), mounts{nas}, []string{p}
 		}, Torrent{Kept: kept(ReasonDriveCopy, 1)}},
-		"a folder that is a symlink": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"a folder that is a symlink": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p := f.file("../nas/private/e1.mkv")
 			f.must(os.Symlink(filepath.Dir(p), filepath.Join(nas, "Pack")))
 			return f.picked(me, h, whole, filepath.Join(nas, "Pack"), done), mounts{nas}, []string{p}
 		}, Torrent{Kept: kept(ReasonSymlink, 1)}},
-		"a file that is a symlink": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"a file that is a symlink": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p, link := f.file("../elsewhere/e1.mkv"), filepath.Join(nas, "Pack", "e1.mkv")
 			f.must(os.Mkdir(filepath.Dir(link), 0o700))
 			f.must(os.Symlink(p, link))
 			return f.picked(me, h, whole, filepath.Dir(link), done), mounts{nas}, []string{p, link}
 		}, Torrent{Kept: kept(ReasonSymlink, 1)}},
-		"offline, its folder empty": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"offline, its folder empty": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			return f.picked(me, h, whole, filepath.Join(nas, "Pack"), done), mounts{nas}, nil
 		}, Torrent{Kept: kept(ReasonOffline, 1)}},
-		"offline, its folder gone": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"offline, its folder gone": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			f.must(os.Remove(nas))
 			return f.picked(me, h, whole, filepath.Join(nas, "Pack"), done), mounts{nas}, nil
 		}, Torrent{Kept: kept(ReasonOffline, 1)}},
-		"already deleted there": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"already deleted there": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			keep := f.file("../nas/other.mkv")
 			return f.picked(me, h, whole, filepath.Join(nas, "Pack"), done), mounts{nas}, []string{keep}
 		}, Torrent{Kept: []Kept{}}},
-		"read-only": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"read-only": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			if os.Geteuid() == 0 {
 				f.t.Skip("root ignores folder permissions")
 			}
@@ -121,12 +124,12 @@ func TestRemoveOwned_DestinationInAMount(t *testing.T) {
 			f.t.Cleanup(func() { _ = os.Chmod(filepath.Dir(p), 0o700) }) //nolint:gosec // test folder
 			return f.picked(me, h, whole, filepath.Dir(p), done), mounts{nas}, []string{p}
 		}, Torrent{Kept: kept(ReasonReadOnly, 1)}},
-		"partly in the cache": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"partly in the cache": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			f.file("../nas/Pack/e1.mkv.part")
 			f.file("../cache/Pack/e1.mkv")
 			return f.picked(me, h, whole, filepath.Join(nas, "Pack"), downloads.StatusPaused), mounts{nas}, nil
 		}, Torrent{DeletedFiles: 2, Kept: []Kept{}}},
-		"partly in the cache, not allowed": {func(f *fixture, h, nas string) (*downloads.Download, Mounts, []string) {
+		"partly in the cache, not allowed": {func(f *fixture, h, nas string) (*downloads.Download, Rule, []string) {
 			p := f.file("../nas/Pack/e1.mkv.part")
 			f.file("../cache/Pack/e1.mkv")
 			return f.picked(me, h, whole, filepath.Dir(p), downloads.StatusPaused), mounts{}, []string{p}
@@ -173,20 +176,20 @@ func TestRootFor_StopsAskingAMountThatHangs(t *testing.T) {
 	f := newFixture(t)
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
-	refs, asked := New(f.cfg).newDataRefs(nil), 0
+	refs, asked := New(f.cfg).newDataRefs(nil), atomic.Int32{}
 	old := boundedfs.Default
-	stuck := func(string) (os.FileInfo, error) { asked++; <-hang; return nil, syscall.EIO }
+	stuck := func(string) (os.FileInfo, error) { asked.Add(1); <-hang; return nil, syscall.EIO }
 	boundedfs.Default = boundedfs.NewWith(20*time.Millisecond, stuck, stuck)
 	t.Cleanup(func() { boundedfs.Default = old })
-	refs.mounts = mounts{"/nas"}
+	refs.ofUser, refs.rule = true, mounts{"/nas"}
 	d := downloads.Download{CompletionDest: "/nas/Pack"}
 	for _, path := range []string{"/nas/Pack/e1.mkv", "/nas/Pack/e2.mkv"} {
-		if _, err := refs.rootFor(d, path); !errors.Is(err, errOffline) {
+		if _, err := refs.rootFor(d, dataFile{path: path}); !errors.Is(err, errOffline) {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
-	if asked != 1 {
-		t.Errorf("the mount was asked %d times", asked)
+	if n := asked.Load(); n != 1 {
+		t.Errorf("the mount was asked %d times", n)
 	}
 }
 
@@ -221,7 +224,7 @@ func TestPurge_KeepsTheRPCRules(t *testing.T) {
 	f := newFixture(t)
 	h := f.torrent("Pack", "e1.mkv")
 	p, q := f.file("a/film.mkv"), f.file("../nas/Pack/e1.mkv")
-	d := f.done(me, hash("a"), 0, p)
+	d := f.done(me, f.film("a"), 0, p)
 	_, err := f.st.SetArchivedScoped(context.Background(), me, d.ID, false, true)
 	f.must(err)
 	f.picked(me, h, whole, filepath.Dir(q), downloads.StatusCompleted)

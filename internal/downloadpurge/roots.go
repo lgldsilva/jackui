@@ -1,6 +1,7 @@
 package downloadpurge
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,26 +13,36 @@ import (
 // dataRoot is a download root as configured and with its symlinks resolved.
 type dataRoot struct{ path, real string }
 
+// contains goes by names only.
+func (d dataRoot) contains(path string) bool {
+	return d.path != "" && (within(path, d.path) || within(path, d.real))
+}
+
 // dataRoots are the folders torrent data may be deleted from.
 type dataRoots struct {
-	local   []dataRoot // download root and piece cache
-	shared  dataRoot   // zero when unset
-	perUser string     // real download root when its children are users' folders
-	mounted map[string]mountRoot
+	local            []dataRoot // download root and piece cache
+	downloads, cache dataRoot   // of these; zero when unset, as shared
+	shared           dataRoot
+	perUser          string // real download root when its children are users' folders
+	mounted          map[string]mountRoot
 }
 
 func (p *Purger) newDataRoots() dataRoots {
 	r := dataRoots{mounted: map[string]mountRoot{}}
-	for _, dir := range []string{p.downloadDir, p.dataDir} {
-		if dir != "" {
-			r.local = append(r.local, newDataRoot(dir))
+	for _, dir := range []struct {
+		path string
+		root *dataRoot
+	}{{p.downloadDir, &r.downloads}, {p.dataDir, &r.cache}} {
+		if dir.path != "" {
+			*dir.root = newDataRoot(dir.path)
+			r.local = append(r.local, *dir.root)
 		}
 	}
 	if p.sharedDir != "" {
 		r.shared = newDataRoot(p.sharedDir)
 	}
 	if p.perUser && p.downloadDir != "" {
-		r.perUser = newDataRoot(p.downloadDir).real
+		r.perUser = r.downloads.real
 	}
 	return r
 }
@@ -45,7 +56,7 @@ func newDataRoot(dir string) dataRoot {
 	if _, err := boundedfs.Default.Stat(abs); err != nil {
 		return dataRoot{abs, abs}
 	}
-	real, err := filepath.EvalSymlinks(abs)
+	real, err := boundedfs.Do(boundedfs.DefaultTimeout, func(context.Context) (string, error) { return filepath.EvalSymlinks(abs) })
 	if err != nil {
 		real = abs
 	}
@@ -86,9 +97,41 @@ func (r dataRoots) promoted(d downloads.Download) bool {
 	return parent == lib || filepath.Dir(parent) == lib
 }
 
+// inLibrary reports whether path is in the shared library, by either of its names.
+func (r dataRoots) inLibrary(path string) bool { return r.shared.contains(path) }
+
+// inCache reports whether path is in the piece cache, and not in a download folder
+// kept inside it.
+func (r dataRoots) inCache(path string) bool {
+	inside := r.downloads.contains(path) && r.cache.contains(r.downloads.path)
+	return r.cache.contains(path) && !inside
+}
+
+// inDownloads is the same for the download folder.
+func (r dataRoots) inDownloads(path string) bool {
+	return r.downloads.contains(path) && !r.inCache(path)
+}
+
+// inFolderOf reports whether path is in the user's own part of the download folder:
+// all of it when there are no accounts.
+func (r dataRoots) inFolderOf(user, path string) bool {
+	if r.perUser == "" {
+		return true
+	}
+	return filepath.IsLocal(user) && filepath.Base(user) == user && user != "." &&
+		(within(path, filepath.Join(r.downloads.path, user)) || within(path, filepath.Join(r.downloads.real, user)))
+}
+
 // container reports whether dir is a root, holds one, or is a user's folder.
-func (r dataRoots) container(dir string) bool {
+func (r *dataRefs) container(dir string) bool {
+	return r.roots.holdsRoot(dir, r.drive.roots)
+}
+
+func (r dataRoots) holdsRoot(dir string, drive []driveRoot) bool {
 	roots := append([]dataRoot{r.shared}, r.local...)
+	for _, d := range drive {
+		roots = append(roots, d.dataRoot)
+	}
 	for _, m := range r.mounted {
 		roots = append(roots, m.dataRoot)
 	}

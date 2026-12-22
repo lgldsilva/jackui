@@ -1,7 +1,7 @@
 package downloadpurge
 
 import (
-	"fmt"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -20,64 +20,53 @@ type Torrent struct {
 type Report struct {
 	Deleted  int       `json:"deleted"` // rows
 	Total    int       `json:"total"`
-	Failed   []int     `json:"failed"`  // still in the list, files untouched
 	Skipped  []int     `json:"skipped"` // not the caller's, or already gone
 	Torrents []Torrent `json:"torrents"`
 	Results  []Result  `json:"-"` // per row, for the log
-	RowErr   error     `json:"-"` // why Failed is not empty, for the log
-}
-
-// Mounts tells which folders outside the download roots the caller of one removal
-// may delete from. An answer holds for one file, when it is about to go.
-type Mounts interface {
-	// RootOf returns the folder of the mount holding path, below which everything
-	// is reached, if the caller may delete path for good.
-	RootOf(path string) (root string, ok bool)
 }
 
 // Request is one removal asked for by a user.
 type Request struct {
 	Owner  int
+	Folder string // the owner's folder in the download folder, with accounts on
 	IDs    []int
-	Mounts Mounts // nil: the download roots only
+	Rule   Rule // nil: there are no mounts
+	// Selection is what the user confirmed (downloads.SelectionOf); empty: not asked.
+	Selection string
+	Stop      <-chan struct{} // closed to stop between two files; nil: never
 }
 
-// RemoveOwned removes the torrents that Owner has among the rows IDs, whole
-// (see downloads.TorrentRowIDs), then their files. The rows go first: a crash in between leaves files without a row, never a row whose
-// files are gone, and the report counts only what was unlinked.
+// ErrSelectionChanged: the torrents are not what the user confirmed any more.
+var ErrSelectionChanged = errors.New("the downloads changed since they were confirmed")
+
+// RemoveOwned removes the torrents that Owner has among the rows IDs, whole (see
+// downloads.TorrentRows), then their files. The rows go first, all or none: an
+// error leaves every row and file, a crash later leaves files without a row, never
+// a row whose files are gone, and the report counts only what was unlinked.
 func (p *Purger) RemoveOwned(req Request) (Report, error) {
-	rep := Report{Failed: []int{}, Skipped: []int{}, Torrents: []Torrent{}}
-	// What remains decides which files go: every row must be readable first.
-	all, err := p.store.ListAllStrict(callCtx())
-	if err != nil {
-		return rep, fmt.Errorf("list downloads: %w", err)
-	}
-	ids, err := p.store.TorrentRowIDs(callCtx(), req.Owner, req.IDs)
-	if err != nil {
-		return rep, fmt.Errorf("list the torrents: %w", err)
-	}
-	wanted := make(map[int]bool, len(ids)) // whose fate is not told yet
-	for _, id := range slices.Concat(ids, req.IDs) {
-		wanted[id] = true
-	}
-	rep.Total = len(wanted)
-	mine := func(d downloads.Download) bool { return wanted[d.ID] && d.UserID == req.Owner }
-	removed, remaining, err := p.DeleteRows(all, mine)
-	for _, d := range remaining {
-		if mine(d) {
-			rep.Failed = append(rep.Failed, d.ID)
-			delete(wanted, d.ID)
+	rep := Report{Skipped: []int{}, Torrents: []Torrent{}}
+	removed, remaining, err := p.store.RemoveTorrents(callCtx(), req.Owner, req.IDs, func(rows []downloads.Download) error {
+		if req.Selection != "" && req.Selection != downloads.SelectionOf(rows) {
+			return ErrSelectionChanged
 		}
+		return nil
+	})
+	if err != nil {
+		return rep, err
+	}
+	left := make(map[int]bool, len(req.IDs))
+	for _, id := range req.IDs {
+		left[id] = true
 	}
 	for _, d := range removed {
-		delete(wanted, d.ID)
+		delete(left, d.ID)
 	}
-	rep.Skipped = slices.AppendSeq(rep.Skipped, maps.Keys(wanted))
+	rep.Skipped = slices.AppendSeq(rep.Skipped, maps.Keys(left))
 	slices.Sort(rep.Skipped)
-	rep.Deleted, rep.RowErr = len(removed), err
+	rep.Deleted, rep.Total = len(removed), len(removed)+len(left)
 	if len(removed) > 0 {
 		refs := p.newDataRefs(remaining)
-		refs.mounts, refs.archived = req.Mounts, true
+		refs.ofUser, refs.archived, refs.rule, refs.folder, refs.stop = true, true, req.Rule, req.Folder, req.Stop
 		rep.Results = p.purge(removed, refs)
 		rep.Torrents = byTorrent(rep.Results)
 	}

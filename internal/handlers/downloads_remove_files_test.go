@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha1" //nolint:gosec // BitTorrent v1
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 
 	"github.com/lgldsilva/jackui/internal/auth"
@@ -24,6 +28,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	localhandlers "github.com/lgldsilva/jackui/internal/handlers/local"
 	lb "github.com/lgldsilva/jackui/internal/local"
+	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 // fakePurger answers once release is closed (nil: at once).
@@ -53,6 +58,7 @@ func removalRouter(store *downloads.Store, rm *Removals, claims *auth.Claims) *g
 	r := gin.New()
 	r.Use(claimsMW(claims), auth.GuestRestrict())
 	r.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, nil, rm))
+	r.POST("/api/downloads/removals/preview", DownloadsRemovalPreview(store))
 	r.GET("/api/downloads/removals/:id", rm.Status())
 	return r
 }
@@ -80,13 +86,14 @@ const deletePath = "/api/downloads/batch/delete"
 
 func TestRemoveFiles_OnlyWhenAsked(t *testing.T) {
 	store, dir := newDownloadsStore(t), t.TempDir()
-	rm := NewRemovals(downloadpurge.New(downloadpurge.Config{Store: store, DownloadDir: dir}), RemovalMounts{})
+	srv := metainfoServer(t)
+	rm := NewRemovals(downloadpurge.New(downloadpurge.Config{Store: store, Streamer: srv, DownloadDir: dir}), RemovalMounts{})
 	add := func(owner int, name string) (string, string) {
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, []byte("payload"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		d, err := store.Create(t.Context(), downloads.Download{UserID: owner, InfoHash: strings.Repeat(name[:1], 40), FilePath: path, Magnet: "m"})
+		d, err := store.Create(t.Context(), downloads.Download{UserID: owner, InfoHash: cacheFilm(t, srv, name), FilePath: path, Magnet: "m"})
 		if err == nil {
 			err = store.SetStatus(t.Context(), owner, d.ID, downloads.StatusCompleted)
 		}
@@ -156,7 +163,8 @@ func TestRemoveFiles_FailuresAreNotReportedAsDeleted(t *testing.T) {
 		code   int
 		text   string
 	}{
-		"nothing could be read": {&fakePurger{err: errors.New("pq: /secret")}, `{"ids":[1],"deleteFiles":true}`, http.StatusInternalServerError, "nothing was removed"},
+		"nothing could be read": {&fakePurger{err: errors.New("pq: /secret")}, `{"ids":[1],"deleteFiles":true}`, http.StatusInternalServerError, "no file was deleted"},
+		"changed since":         {&fakePurger{err: downloadpurge.ErrSelectionChanged}, `{"ids":[1],"deleteFiles":true}`, http.StatusConflict, "nothing was removed"},
 		"stopped midway":        {&fakePurger{panics: true}, `{"ids":[1],"deleteFiles":true}`, http.StatusInternalServerError, "stopped before the end"},
 		"no ids":                {&fakePurger{}, `{"ids":[],"deleteFiles":true}`, http.StatusBadRequest, "ids is required"},
 		"not available here":    {nil, `{"ids":[1],"deleteFiles":true}`, http.StatusServiceUnavailable, "not available"},
@@ -193,11 +201,112 @@ func TestRemoveFiles_BoundsAndForgets(t *testing.T) {
 		t.Errorf("finished: %d", code)
 	}
 	later.Store(int64(removalKept + time.Second))
+	if code, _ := send(t, r, "GET", poll, ""); code != http.StatusNotFound {
+		t.Errorf("kept past its time: %d", code)
+	}
 	if code, _ := send(t, r, "POST", deletePath, body); code != http.StatusOK {
 		t.Errorf("after the others finished: %d", code)
 	}
-	if code, _ := send(t, r, "GET", poll, ""); code != http.StatusNotFound {
-		t.Errorf("an old one must be forgotten: %d", code)
+}
+
+func metainfoServer(t *testing.T) *streamer.Streamer {
+	t.Helper()
+	srv, err := streamer.NewOfflineForTesting(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	return srv
+}
+
+// cacheFilm caches the metainfo of a torrent of one file holding "payload".
+func cacheFilm(t *testing.T, srv *streamer.Streamer, name string) string {
+	t.Helper()
+	sum := sha1.Sum([]byte("payload")) //nolint:gosec // BitTorrent v1
+	raw, err := bencode.Marshal(metainfo.Info{Name: name, Length: 7, PieceLength: 7, Pieces: sum[:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := (&metainfo.MetaInfo{InfoBytes: raw}).Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	hash, _, err := srv.ImportTorrentBytes(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hash
+}
+
+// One removal held up by its disk leaves room for another; the third waits, and is
+// refused when the server stops, with every row in place.
+func TestRemoveFiles_SlowOnesAndStop(t *testing.T) {
+	shortWait(t)
+	p := &fakePurger{release: make(chan struct{}), calls: make(chan []int, removalsAtOnce+1)}
+	rm := NewRemovals(p, RemovalMounts{})
+	r := removalRouter(nil, rm, removalUser(5))
+	var last map[string]any
+	for range removalsAtOnce {
+		_, last = send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true}`)
+		<-p.calls
+	}
+	_, waiting := send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true}`)
+	rm.Stop(10 * time.Millisecond) // some still run
+	if code, _ := send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true}`); code != http.StatusServiceUnavailable {
+		t.Errorf("started while stopping: %d", code)
+	}
+	close(p.release)
+	rm.Stop(time.Minute)
+	if len(p.calls) != 0 {
+		t.Error("the waiting removal ran")
+	}
+	if code, out := send(t, r, "GET", "/api/downloads/removals/"+waiting["removal"].(string), ""); code != http.StatusServiceUnavailable || out["done"] != true || out["error"] == nil {
+		t.Errorf("waiting: %d %v", code, out)
+	}
+	if code, out := send(t, r, "GET", "/api/downloads/removals/"+last["removal"].(string), ""); code != http.StatusOK || out["done"] != true {
+		t.Errorf("running: %d %v", code, out)
+	}
+}
+
+// The preview is of the whole torrents, and a removal confirmed on another one
+// removes nothing.
+func TestRemovalPreview(t *testing.T) {
+	store, dir := newDownloadsStore(t), t.TempDir()
+	add := func(owner int, hash string, index int) int {
+		d, err := store.Create(t.Context(), downloads.Download{UserID: owner, InfoHash: strings.Repeat(hash, 40), FileIndex: index, FileSize: 10, Magnet: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.ID
+	}
+	first, theirs := add(5, "a", 0), add(6, "a", 0)
+	add(5, "a", 1)
+	rm := NewRemovals(downloadpurge.New(downloadpurge.Config{Store: store, DownloadDir: dir}), RemovalMounts{})
+	r := removalRouter(store, rm, &auth.Claims{UserID: 5, Role: auth.RoleAdmin})
+	const path = "/api/downloads/removals/preview"
+	ids := fmt.Sprintf(`"ids":[%d,%d]`, first, theirs)
+	code, out := send(t, r, "POST", path, "{"+ids+"}")
+	if code != http.StatusOK || out["rows"] != 2.0 || out["torrents"] != 1.0 || out["size"] != 20.0 {
+		t.Fatalf("%d %v", code, out)
+	}
+	add(5, "a", 2)
+	confirmed := fmt.Sprintf(`{%s,"deleteFiles":true,"selection":%q}`, ids, out["selection"])
+	if code, out := send(t, r, "POST", deletePath, confirmed); code != http.StatusConflict {
+		t.Errorf("another file was added meanwhile: %d %v", code, out)
+	}
+	_, out = send(t, r, "POST", path, "{"+ids+"}")
+	if code, res := send(t, r, "POST", deletePath, fmt.Sprintf(`{%s,"deleteFiles":true,"selection":%q}`, ids, out["selection"])); code != http.StatusOK || res["deleted"] != 3.0 {
+		t.Errorf("as confirmed: %d %v", code, res)
+	}
+	if code, _ := send(t, r, "POST", path, `{"ids":[]}`); code != http.StatusBadRequest {
+		t.Errorf("no ids: %d", code)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", path, strings.NewReader("{"+ids+"}")))
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("rows unreadable: %d", w.Code)
 	}
 }
 
@@ -249,17 +358,18 @@ func TestRemoveDownloads_WholeTorrent(t *testing.T) {
 func TestRemoveFiles_InAMountOfTheCaller(t *testing.T) {
 	store, base := newDownloadsStore(t), t.TempDir()
 	browser := lb.NewBrowser([]config.ExternalMount{{Name: "Meus downloads", Path: filepath.Join(base, "mine"), UserSubpath: true}, {Name: "NAS", Path: filepath.Join(base, "nas")}})
-	changed := 0
-	rm := NewRemovals(downloadpurge.New(downloadpurge.Config{Store: store, DownloadDir: filepath.Join(base, "dl")}), RemovalMounts{
-		Rule:    func(c *gin.Context) downloadpurge.Mounts { return localhandlers.NewDeleteRule(c, browser, nil) },
+	changed, srv := 0, metainfoServer(t)
+	hash := cacheFilm(t, srv, "film.mkv")
+	rm := NewRemovals(downloadpurge.New(downloadpurge.Config{Store: store, Streamer: srv, DownloadDir: filepath.Join(base, "dl")}), RemovalMounts{
+		Rule:    func(c *gin.Context) downloadpurge.Rule { return localhandlers.NewDeleteRule(c, browser, nil, nil) },
 		Changed: func() { changed++ },
 	})
 	r := removalRouter(store, rm, &auth.Claims{UserID: 5, Username: "ana", Role: auth.RoleUser})
-	for i, tc := range []struct {
+	for _, tc := range []struct {
 		folder string
 		gone   bool
 	}{{"mine/ana/Pack", true}, {"mine/bia/Pack", false}, {"nas/Pack", false}} {
-		path, hash := filepath.Join(base, tc.folder, "film.mkv"), strings.Repeat(strconv.Itoa(i), 40)
+		path := filepath.Join(base, tc.folder, "film.mkv")
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}

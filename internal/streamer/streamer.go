@@ -125,6 +125,9 @@ type FilePathResolver func(hash metainfo.Hash, fileIdx int) (string, bool)
 
 type Streamer struct {
 	cfg Config
+	// addGate is held for reading while the client opens a torrent, and for
+	// writing by HoldAdds; taken before mu.
+	addGate sync.RWMutex
 	// bandwidthMu orders ApplyBandwidth calls; taken before mu.
 	bandwidthMu sync.Mutex
 	// seedHasDownload tells tickSeeds a hash has a download row (nil: unknown).

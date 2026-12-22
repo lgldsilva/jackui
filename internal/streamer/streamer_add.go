@@ -203,6 +203,8 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	if protectedAnnounces(spec.Trackers) || privateInfoBytes(spec.InfoBytes) {
 		spec.Trackers = withoutFallbacks(spec.Trackers)
 	}
+	s.addGate.RLock()
+	defer s.addGate.RUnlock()
 	t, isNew, err = s.client.AddTorrentSpec(spec)
 	if err == nil && isNew {
 		s.watchWrites(t, spec.Storage)

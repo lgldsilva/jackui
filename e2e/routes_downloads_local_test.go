@@ -44,6 +44,7 @@ func TestDownloadsRoutes(t *testing.T) {
 		{method: "PATCH", path: "/api/downloads/batch/resume", body: `{"ids":[]}`, want: 200},
 		{method: "POST", path: "/api/downloads/batch/delete", body: `{"ids":[]}`, want: 200},
 		{method: "POST", path: "/api/downloads/batch/delete", body: `{"ids":[],"deleteFiles":true}`, want: 400},
+		{method: "POST", path: "/api/downloads/removals/preview", body: `{"ids":[1]}`, want: 200},
 		{method: "GET", path: "/api/downloads/removals/unknown", want: 404},
 		// Unlike batch/delete, an empty stop-seed list is rejected.
 		{method: "POST", path: "/api/downloads/batch/stop-seed", body: `{"ids":[]}`, want: 400},

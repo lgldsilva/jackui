@@ -1,14 +1,38 @@
 package downloadpurge
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/downloads"
 )
+
+// Place is what a Rule says about a path.
+type Place int
+
+const (
+	Denied    Place = iota // the caller may not delete it
+	Unmounted              // no mount holds it: there is no rule for it
+	Allowed
+)
+
+// Rule tells what the caller of one removal may delete for good.
+type Rule interface {
+	// Refresh reads the caller's permissions again. What RootOf answers must hold
+	// from then on for as long as the access policy does not change.
+	Refresh()
+	// RootOf returns, when the caller may delete path, the folder of the mount holding
+	// it, below which everything is reached.
+	RootOf(path string) (root string, where Place)
+}
+
+// ruleWait bounds one answer, which takes a few looks at the disk and the database.
+const ruleWait = 15 * time.Second
 
 // mountRoot is the folder of a mount files are deleted from.
 type mountRoot struct {
@@ -16,45 +40,98 @@ type mountRoot struct {
 	offline bool // nothing in it when first looked at: a mount that is not there looks the same
 }
 
-// rootFor returns the root d's file at path may be deleted from: a download root,
-// or else a mount of the caller, for the folder the worker froze for d alone.
-// Data moved elsewhere since (promoted, renamed) is no longer in that folder.
-func (r *dataRefs) rootFor(d downloads.Download, path string) (dataRoot, error) {
-	root, err := r.roots.rootFor(d, path)
-	if !errors.Is(err, errOutsideRoots) || r.mounts == nil || d.CompletionDest == "" || !within(path, filepath.Clean(d.CompletionDest)) {
-		return root, err
+// rootFor returns the root d's file may be deleted from. For a user that takes the
+// caller's rule, whatever the path: the RPC has no caller, and its roots are the
+// download folders.
+func (r *dataRefs) rootFor(d downloads.Download, f dataFile) (dataRoot, error) {
+	if !r.ofUser {
+		return r.roots.rootFor(d, f.path)
 	}
-	place := d.DestBase
-	if place == "" {
-		place = d.CompletionDest
+	mine := r.roots.inDownloads(f.path)
+	switch {
+	case boundedfs.DriveMounts.Holds(f.path):
+		return dataRoot{}, errDrivePath
+	case r.roots.inLibrary(f.path):
+		return dataRoot{}, errPromoted
+	case r.roots.inCache(f.path):
+		if !f.cached {
+			return dataRoot{}, errOutsideRoots
+		}
+		return r.roots.cache, nil // nobody browses it: the torrent's layout is the rule
+	case mine && !r.roots.inFolderOf(r.folder, f.path):
+		return dataRoot{}, errOutsideRoots
+	case !mine && (d.CompletionDest == "" || !within(f.path, filepath.Clean(d.CompletionDest))):
+		// Data moved elsewhere since (promoted, renamed) is not the worker's to judge.
+		return dataRoot{}, errOutsideRoots
+	case !mine:
+		if err := r.answers(d, f.path); err != nil {
+			return dataRoot{}, err
+		}
+	}
+	return r.ruled(f.path, mine)
+}
+
+// ruled asks the caller's rule. Only the caller's own download folder may be in no
+// mount.
+func (r *dataRefs) ruled(path string, mine bool) (dataRoot, error) {
+	where, dir := Unmounted, ""
+	if r.stuck {
+		return dataRoot{}, errOffline
+	}
+	if r.rule != nil {
+		type answer struct {
+			dir   string
+			where Place
+		}
+		got, err := onDisk(r.roots, path, ruleWait, func(context.Context) (answer, error) {
+			dir, where := r.rule.RootOf(path)
+			return answer{dir, where}, nil
+		})
+		if err != nil {
+			r.stuck = true // it is still answering, and answers one at a time
+			return dataRoot{}, errOffline
+		}
+		dir, where = got.dir, got.where
 	}
 	switch {
-	case boundedfs.DriveMounts.Holds(path):
-		return root, errDrivePath
-	case r.roots.inLibrary(path):
-		return root, errPromoted
-	case r.down[place]:
-		return root, errOffline
+	case where == Allowed:
+		return r.mountedAt(dir, path)
+	case where == Unmounted && mine:
+		return r.roots.downloads, nil
 	}
-	// Bounded, and before anything else looks at the mount: it may hang.
-	if _, err := boundedfs.Default.Lstat(path); err != nil && !missing(err) {
-		if errors.Is(err, os.ErrPermission) {
-			return root, err
-		}
-		r.down[place] = true
-		return root, errOffline
+	return dataRoot{}, errOutsideRoots
+}
+
+// answers looks at the mount before anything else does, and only once if it hangs.
+func (r *dataRefs) answers(d downloads.Download, path string) error {
+	if r.down[placeOf(d)] {
+		return errOffline
 	}
-	dir, ok := r.mounts.RootOf(path)
-	if !ok {
-		return root, errOutsideRoots
+	_, err := boundedfs.Default.Lstat(path)
+	switch {
+	case err == nil || missing(err):
+		return nil
+	case errors.Is(err, os.ErrPermission):
+		return err
 	}
-	return r.mountedAt(dir, path)
+	r.goneDown(d)
+	return errOffline
+}
+
+// goneDown stops asking the mount of d's destination.
+func (r *dataRefs) goneDown(d downloads.Download) { r.down[placeOf(d)] = true }
+
+func placeOf(d downloads.Download) string {
+	if d.DestBase != "" {
+		return d.DestBase
+	}
+	return d.CompletionDest
 }
 
 func (r *dataRefs) mountedAt(dir, path string) (dataRoot, error) {
 	m, known := r.roots.mounted[dir]
 	if !known {
-		m = mountRoot{newDataRoot(dir), nothingIn(dir)}
+		m = mountRoot{newDataRoot(dir), !r.roots.isLocal(dir) && nothingIn(dir)}
 		r.roots.mounted[dir] = m
 	}
 	rel, err := filepath.Rel(m.path, path)
@@ -63,23 +140,55 @@ func (r *dataRefs) mountedAt(dir, path string) (dataRoot, error) {
 		return dataRoot{}, errOutsideRoots
 	case m.offline:
 		return dataRoot{}, errOffline
-	case r.roots.inLibrary(filepath.Join(m.real, rel)):
-		return dataRoot{}, errPromoted
 	}
 	return m.dataRoot, nil
 }
 
-func nothingIn(dir string) bool {
-	f, err := os.Open(dir) //nolint:gosec // a configured mount
-	if err != nil {
-		return missing(err)
+// protected returns why a user may not delete the file at the real path real,
+// whatever name led there: it is everybody's, or the cache's.
+func (r *dataRefs) protected(f dataFile, real string) error {
+	switch {
+	case !r.ofUser:
+		return nil
+	case r.roots.inLibrary(real):
+		return errPromoted
+	case !f.cached && r.roots.inCache(real):
+		return errOutsideRoots
 	}
-	defer func() { _ = f.Close() }()
-	_, err = f.Readdirnames(1)
-	return errors.Is(err, io.EOF)
+	if r.roots.shared.path == "" {
+		return nil
+	}
+	info, err := r.roots.stat(r.roots.shared.real)
+	if missing(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for dir := filepath.Dir(real); ; dir = filepath.Dir(dir) {
+		id, err := r.dirID(dir)
+		if err != nil {
+			return err
+		}
+		if id == idOf(info) {
+			return errPromoted
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+	}
 }
 
-// inLibrary reports whether path is in the shared library, by either of its names.
-func (r dataRoots) inLibrary(path string) bool {
-	return r.shared.path != "" && (within(path, r.shared.path) || within(path, r.shared.real))
+// nothingIn also holds for a mount that does not answer.
+func nothingIn(dir string) bool {
+	empty, err := boundedfs.Do(boundedfs.DefaultTimeout, func(context.Context) (bool, error) {
+		f, err := os.Open(dir) //nolint:gosec // a configured mount
+		if err != nil {
+			return missing(err), nil
+		}
+		defer func() { _ = f.Close() }()
+		_, err = f.Readdirnames(1)
+		return errors.Is(err, io.EOF), nil
+	})
+	return empty || err != nil
 }

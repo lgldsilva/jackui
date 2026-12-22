@@ -3,6 +3,7 @@ package transmissionrpc
 import (
 	"bytes"
 	"context"
+	"crypto/sha1" //nolint:gosec // BitTorrent v1
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -19,9 +20,8 @@ import (
 )
 
 const (
-	partSuffix   = ".part"
-	dropWait     = downloadpurge.DropWait
-	recheckEvery = downloadpurge.RecheckEvery
+	partSuffix = ".part"
+	dropWait   = downloadpurge.DropWait
 )
 
 func hashOf(c byte) string { return strings.Repeat(string(c), 40) }
@@ -57,10 +57,10 @@ func newRemoveFixture(t *testing.T) *removeFixture {
 }
 
 // torrent caches the metainfo of a torrent called name whose files all hold
-// "payload", and returns its info hash. No files: a single-file torrent.
+// "payload", one piece each, and returns its info hash. No files: a single-file torrent.
 func (f *removeFixture) torrent(name string, files ...string) string {
 	f.t.Helper()
-	info := metainfo.Info{Name: name, PieceLength: 1 << 14, Pieces: make([]byte, 20)}
+	info := metainfo.Info{Name: name, PieceLength: int64(len("payload")), Pieces: pieces(max(1, len(files)))}
 	if len(files) == 0 {
 		info.Length = int64(len("payload"))
 	}
@@ -80,6 +80,17 @@ func (f *removeFixture) torrent(name string, files ...string) string {
 		f.t.Fatal(err)
 	}
 	return hash
+}
+
+// film caches the metainfo of a torrent of one file, told apart by c.
+func (f *removeFixture) film(c byte) string {
+	f.t.Helper()
+	return f.torrent("film-" + string(c) + ".mkv")
+}
+
+func pieces(n int) []byte {
+	sum := sha1.Sum([]byte("payload")) //nolint:gosec // BitTorrent v1
+	return bytes.Repeat(sum[:], n)
 }
 
 // start opens the torrent in the live client, as a download the worker runs.

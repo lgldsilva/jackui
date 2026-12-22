@@ -25,6 +25,12 @@ var (
 	errPublishing     = errors.New("a publication still reads this file")
 	errMoving         = errors.New("a move not finished yet needs this file")
 	errUnknownUse     = errors.New("cannot tell whether another download uses these files")
+	errDiffers        = errors.New("not the torrent's file: the content differs")
+	errUnverified     = errors.New("nothing proves that the file is the torrent's")
+	errNotOurs        = errors.New("another file, with a name the torrent could have used")
+	errUnresolved     = errors.New("which file the download is was never settled")
+	errDriveUnknown   = errors.New("cannot tell where the published Drive copies are")
+	errInterrupted    = errors.New("the server is going down")
 	errOffline        = errors.New("the mount does not answer or is empty")
 )
 
@@ -48,6 +54,11 @@ const (
 	ReasonUnknownUse Reason = "unknown_use"
 	ReasonOffline    Reason = "offline"
 	ReasonReadOnly   Reason = "read_only"
+	ReasonDiffers    Reason = "content_differs"
+	ReasonUnverified Reason = "unverified"
+	ReasonUnresolved Reason = "unresolved"
+	ReasonDriveBlind Reason = "drive_unknown"
+	ReasonStopped    Reason = "interrupted"
 	ReasonFailed     Reason = "failed" // the disk or the database refused; the log says how
 )
 
@@ -56,7 +67,8 @@ var reasons = []struct {
 	code Reason
 }{
 	{errNotPlaced, ReasonNotPlaced}, {errNoMetainfo, ReasonNoMetainfo}, {errOutsideRoots, ReasonOutside},
-	{errDrivePath, ReasonDriveCopy}, {errThroughSymlink, ReasonSymlink}, {errOtherFile, ReasonOtherFile},
+	{errDiffers, ReasonDiffers}, {errUnverified, ReasonUnverified}, {errNotOurs, ReasonOtherFile}, {errUnresolved, ReasonUnresolved},
+	{errDriveUnknown, ReasonDriveBlind}, {errInterrupted, ReasonStopped}, {errDrivePath, ReasonDriveCopy}, {errThroughSymlink, ReasonSymlink}, {errOtherFile, ReasonOtherFile},
 	{errReplaced, ReasonOtherFile}, {errPromoted, ReasonPromoted}, {errLive, ReasonActive}, {errDataInUse, ReasonInUse},
 	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse},
 	{errOffline, ReasonOffline}, {boundedfs.ErrTimeout, ReasonOffline}, {syscall.ENOTCONN, ReasonOffline}, {syscall.ESTALE, ReasonOffline},

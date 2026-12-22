@@ -2,6 +2,7 @@ package downloadpurge
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -56,39 +57,27 @@ func TestShared_FolderOfTwoTorrents(t *testing.T) {
 	f.want(true, e2)
 }
 
-// What auto-promote put in the library for an *arr is the row's own.
-func TestShared_AutoPromoted(t *testing.T) {
-	f := newFixture(t)
-	f.cfg.SharedDir, f.cfg.PerUser = filepath.Join(f.dl, "..", "shared"), true
-	p := f.file("../shared/tv/Show/e1.mkv")
-	ctx := context.Background()
-	d, err := f.st.Create(ctx, downloads.Download{UserID: me, InfoHash: hash("a"), FilePath: p, Magnet: "m", Category: "tv", Source: downloads.SourceArr})
-	f.must(err)
-	f.must(f.st.SetCompletionDest(ctx, me, d.ID, filepath.Dir(p)))
-	f.must(f.st.SetStatus(ctx, me, d.ID, downloads.StatusCompleted))
-	f.wantTorrents(f.remove(d), Torrent{InfoHash: hash("a"), DeletedFiles: 1, Kept: []Kept{}})
-	f.want(false, filepath.Dir(p))
-	f.want(true, filepath.Join(f.cfg.SharedDir, "tv"))
-}
-
 // Paths that name no file of the row: nothing is looked for.
 func TestShared_NothingPlaced(t *testing.T) {
 	f := newFixture(t)
 	dir := filepath.Dir(f.file("a/Pack/e1.mkv"))
-	queued := f.row(me, hash("a"), 0, filepath.Join(dir, "e1.mkv"), downloads.StatusPaused)
-	rep := f.remove(queued, f.done(me, hash("b"), 0, dir), f.done(me, hash("c"), 0, "relative.mkv"))
-	f.wantTorrents(rep, Torrent{InfoHash: hash("a"), Kept: kept(ReasonNotPlaced, 0)},
-		Torrent{InfoHash: hash("b"), Kept: kept(ReasonNotPlaced, 0)}, Torrent{InfoHash: hash("c"), Kept: kept(ReasonNotPlaced, 0)})
+	queued := f.row(me, f.film("a"), 0, filepath.Join(dir, "e1.mkv"), downloads.StatusPaused)
+	rep := f.remove(queued, f.done(me, f.film("b"), 0, dir), f.done(me, f.film("c"), 0, "relative.mkv"))
+	f.wantTorrents(rep, Torrent{InfoHash: f.film("a"), Kept: kept(ReasonNotPlaced, 0)},
+		Torrent{InfoHash: f.film("b"), Kept: kept(ReasonNotPlaced, 0)}, Torrent{InfoHash: f.film("c"), Kept: kept(ReasonNotPlaced, 0)})
 	f.want(true, filepath.Join(dir, "e1.mkv"))
 }
 
 // Hundreds of rows of one pack, removed at once.
 func TestShared_BigPack(t *testing.T) {
 	f := newFixture(t)
-	rows := make([]*downloads.Download, 0, 300)
-	for i := range cap(rows) {
-		name := filepath.Join("a/Pack", "e"+string(rune('a'+i%26)), "f"+string(rune('a'+i/26))+".mkv")
-		rows = append(rows, f.done(me, hash("a"), i, f.file(name)))
+	names := make([]string, 300)
+	for i := range names {
+		names[i] = fmt.Sprintf("s%02d/e%02d.mkv", i/26, i%26)
 	}
-	f.wantTorrents(f.remove(rows...), Torrent{InfoHash: hash("a"), DeletedFiles: len(rows), Kept: []Kept{}})
+	h, rows := f.torrent("Pack", names...), make([]*downloads.Download, 0, len(names))
+	for i, name := range names {
+		rows = append(rows, f.done(me, h, i, f.file("a/Pack/"+name)))
+	}
+	f.wantTorrents(f.remove(rows...), Torrent{InfoHash: h, DeletedFiles: len(rows), Kept: []Kept{}})
 }

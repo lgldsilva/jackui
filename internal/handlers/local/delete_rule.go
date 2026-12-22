@@ -14,15 +14,15 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 var (
-	errMountDenied     = errors.New("access denied to this mount")
-	errMountNotOurs    = errors.New("this mount cannot be modified")
-	deleteRuleLifetime = time.Second // how old the permissions a file is judged by may be
+	errMountDenied  = errors.New("access denied to this mount")
+	errMountNotOurs = errors.New("this mount cannot be modified")
 )
 
 // deleter is who deletes: scope is whose folder of a per-user mount it is about.
@@ -53,39 +53,83 @@ func mayModifyMount(admin bool, mount string) bool {
 type DeleteRule struct {
 	b              *lb.Browser
 	s              *streamer.Streamer
-	who            localAccess
-	admin          bool // by the token; the access policy decides when it is active
+	policy         *access.Service // nil: there is none to consult
+	who            localAccess     // with a service only while the policy is active
+	role           bool            // administrator by the token, for when it is not
+	admin          bool
 	device, reveal bool
 
-	read   time.Time // of the two below
-	active bool
-	hidden map[string]map[string]bool // by mount
-	reals  map[string]string
+	allowed bool                       // of what Refresh read last
+	hidden  map[string]map[string]bool // by mount
+	reals   map[string]string
 }
 
-// NewDeleteRule captures the caller of c.
-func NewDeleteRule(c *gin.Context, b *lb.Browser, s *streamer.Streamer) *DeleteRule {
+var _ downloadpurge.Rule = (*DeleteRule)(nil)
+
+// NewDeleteRule captures the caller of c. The policy is asked by the rule itself:
+// one activated after the request was accepted counts too.
+func NewDeleteRule(c *gin.Context, b *lb.Browser, s *streamer.Streamer, policy *access.Service) *DeleteRule {
 	claims, _ := auth.ClaimsFromCtx(c)
-	return &DeleteRule{b: b, s: s, who: callerAccess(c), reveal: middleware.IsRevealHidden(c), active: true,
-		admin:  claims != nil && claims.Role == auth.RoleAdmin,
-		device: claims != nil && claims.AMR == auth.AMRDevice, reals: map[string]string{}}
+	who := callerAccess(c)
+	if policy == nil {
+		policy = who.service
+	}
+	return &DeleteRule{b: b, s: s, policy: policy, who: who, reveal: middleware.IsRevealHidden(c),
+		role:   claims != nil && claims.Role == auth.RoleAdmin,
+		device: claims != nil && claims.AMR == auth.AMRDevice}
+}
+
+// Refresh reads the caller's permissions, and forgets the rest.
+func (r *DeleteRule) Refresh() {
+	r.hidden, r.reals = map[string]map[string]bool{}, map[string]string{}
+	r.admin, r.allowed = r.role, true
+	if r.policy == nil || r.who.userID == 0 {
+		return
+	}
+	ctx, cancel := ruleCtx()
+	defer cancel()
+	// ViewFor reads the database: the service's own copy may be seconds old.
+	view, err := r.policy.ViewFor(ctx, r.who.userID, r.device)
+	switch {
+	case err != nil:
+		r.allowed = false
+	case view.Active:
+		r.who.service = r.policy
+		r.allowed, r.admin = view.Permissions[access.Files], view.Permissions[access.Admin]
+	default:
+		// The role may have changed since the token was made: the lower of both counts.
+		r.who.service = nil
+		r.admin = r.role && view.Role == auth.RoleAdmin
+		r.allowed = view.Permissions[access.Files]
+	}
+}
+
+func ruleCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 10*time.Second)
 }
 
 // RootOf returns the folder the caller sees as the root of the mount holding path,
 // when the caller may delete path. The innermost mount decides, so one with its
 // own audience is not reached through another that contains it.
-func (r *DeleteRule) RootOf(path string) (string, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if !r.refresh(ctx) {
-		return "", false
+func (r *DeleteRule) RootOf(path string) (string, downloadpurge.Place) {
+	if !r.allowed {
+		return "", downloadpurge.Denied
 	}
-	for _, m := range innermost(r.b.Config(), path) {
-		if root, ok := r.rootIn(ctx, m, path); ok {
-			return root, !r.crossesMount(root, path)
+	holding := innermost(r.b.Config(), path)
+	if len(holding) == 0 {
+		if r.reachesMount(path) {
+			return "", downloadpurge.Denied
+		}
+		return "", downloadpurge.Unmounted
+	}
+	ctx, cancel := ruleCtx()
+	defer cancel()
+	for _, m := range holding {
+		if root, ok := r.rootIn(ctx, m, path); ok && !r.crossesMount(root, path) {
+			return root, downloadpurge.Allowed
 		}
 	}
-	return "", false
+	return "", downloadpurge.Denied
 }
 
 func (r *DeleteRule) rootIn(ctx context.Context, m config.ExternalMount, path string) (string, bool) {
@@ -105,22 +149,6 @@ func (r *DeleteRule) rootIn(ctx context.Context, m config.ExternalMount, path st
 		return "", false
 	}
 	return root, err != nil || abs == path
-}
-
-// refresh reads the caller's permissions again once they are old; false when the
-// caller may no longer manage files.
-func (r *DeleteRule) refresh(ctx context.Context) bool {
-	if time.Since(r.read) < deleteRuleLifetime {
-		return r.active
-	}
-	r.read, r.hidden = time.Now(), map[string]map[string]bool{}
-	if r.who.service == nil {
-		return r.active
-	}
-	view, err := r.who.service.ViewFor(ctx, r.who.userID, r.device)
-	r.active = err == nil && view.Active && view.Permissions[access.Files]
-	r.admin = r.active && view.Permissions[access.Admin]
-	return r.active
 }
 
 func (r *DeleteRule) isHidden(ctx context.Context, mount, rel string) bool {
@@ -143,6 +171,19 @@ func (r *DeleteRule) crossesMount(root, path string) bool {
 	for _, m := range r.b.Config() {
 		inner := r.realOf(m.Path)
 		if withinBase(real, inner) && withinBase(inner, filepath.Join(real, rel)) {
+			return true
+		}
+	}
+	return false
+}
+
+// reachesMount reports whether path, in no mount by its name, is one or is in one
+// under another name: the caller goes there through the mount or not at all.
+func (r *DeleteRule) reachesMount(path string) bool {
+	real := filepath.Join(r.realOf(filepath.Dir(path)), filepath.Base(path))
+	for _, m := range r.b.Config() {
+		mount := r.realOf(m.Path)
+		if mount == real || withinBase(mount, real) {
 			return true
 		}
 	}

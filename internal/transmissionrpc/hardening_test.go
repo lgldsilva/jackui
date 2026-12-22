@@ -284,8 +284,8 @@ func TestSessionSetGet_ConcurrentNoRace(t *testing.T) {
 // when the path is outside those roots (row deletion still succeeds).
 func TestTorrentRemove_DeleteLocalData_RemovesConfinedFiles(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
-	st := newTestStore(t)
-	root := t.TempDir()
+	f := newRemoveFixture(t)
+	st, root, hash := f.st, f.dl, f.torrent("release.mkv")
 
 	inside := filepath.Join(root, "release.mkv")
 	if err := os.WriteFile(inside, []byte("payload"), 0o600); err != nil {
@@ -298,8 +298,8 @@ func TestTorrentRemove_DeleteLocalData_RemovesConfinedFiles(t *testing.T) {
 	}
 
 	dIn, err := st.Create(context.Background(), downloads.Download{
-		UserID: 1, InfoHash: strings.Repeat("1", 40), FileIndex: -1,
-		FilePath: inside, Magnet: "magnet:?xt=urn:btih:" + strings.Repeat("1", 40),
+		UserID: 1, InfoHash: hash, FileIndex: -1,
+		FilePath: inside, Magnet: "magnet:?xt=urn:btih:" + hash,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +318,7 @@ func TestTorrentRemove_DeleteLocalData_RemovesConfinedFiles(t *testing.T) {
 		}
 	}
 
-	h := NewHandler(st, nil, nil, root, root, "", nil)
+	h := f.h
 	router := gin.New()
 	h.RegisterRoutes(router)
 

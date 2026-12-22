@@ -57,7 +57,7 @@ func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIden
 func (h *Handler) purger() *downloadpurge.Purger {
 	return downloadpurge.New(downloadpurge.Config{
 		Store: h.store, Streamer: h.streamer, DataDir: h.dataDir, DownloadDir: h.downloadDir, SharedDir: h.sharedDir,
-		PerUser: h.authStore != nil, Remover: h.remover, Moves: h.moves, Now: h.now,
+		PerUser: h.authStore != nil, Remover: h.remover, Moves: h.moves,
 	})
 }
 

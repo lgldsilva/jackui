@@ -3,6 +3,7 @@ package downloadpurge
 import (
 	"bytes"
 	"context"
+	"crypto/sha1" //nolint:gosec // BitTorrent v1
 	"database/sql"
 	"errors"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
@@ -69,13 +69,31 @@ func (f *fixture) must(err error) {
 	}
 }
 
-// torrent caches the metainfo of a pack whose files all hold the payload.
+// torrent caches the metainfo of a pack whose files all hold the payload, one
+// piece each; without files, of the single file name.
 func (f *fixture) torrent(name string, files ...string) string {
 	f.t.Helper()
-	info := metainfo.Info{Name: name, PieceLength: 1 << 14, Pieces: make([]byte, 20)}
+	info := metainfo.Info{Name: name, PieceLength: int64(len(payload)), Pieces: pieces(max(1, len(files)))}
+	if len(files) == 0 {
+		info.Length = int64(len(payload))
+	}
 	for _, rel := range files {
 		info.Files = append(info.Files, metainfo.FileInfo{Path: strings.Split(rel, "/"), Length: int64(len(payload))})
 	}
+	return f.cache(info)
+}
+
+// film is the torrent of one file called name.
+func (f *fixture) film(name string) string { return f.torrent(name + ".mkv") }
+
+// pieces are the hashes of n files that hold the payload, at a piece each.
+func pieces(n int) []byte {
+	sum := sha1.Sum([]byte(payload)) //nolint:gosec // BitTorrent v1
+	return bytes.Repeat(sum[:], n)
+}
+
+func (f *fixture) cache(info metainfo.Info) string {
+	f.t.Helper()
 	raw, err := bencode.Marshal(info)
 	f.must(err)
 	var buf bytes.Buffer
@@ -156,7 +174,7 @@ func TestRemoveOwned_SiblingsOfOneRequest(t *testing.T) {
 	rep := f.remove(a, b)
 	f.want(false, e1, e2)
 	f.wantTorrents(rep, Torrent{InfoHash: h, DeletedFiles: 2, Kept: []Kept{}})
-	if rep.Deleted != 2 || rep.Total != 2 || len(rep.Failed)+len(rep.Skipped) != 0 {
+	if rep.Deleted != 2 || rep.Total != 2 || len(rep.Skipped) != 0 {
 		t.Errorf("report = %+v", rep)
 	}
 	if f.hasRow(a) || f.hasRow(b) {
@@ -169,8 +187,8 @@ func TestRemoveOwned_SiblingsOfOneRequest(t *testing.T) {
 func TestRemoveOwned_NeverTouchesAnotherUsersRow(t *testing.T) {
 	f := newFixture(t)
 	theirs, mine := f.file("b/film.mkv"), f.file("a/film.mkv")
-	foreign := f.done(other, hash("b"), 0, theirs)
-	rep := f.remove(foreign, f.done(me, hash("a"), 0, mine), &downloads.Download{ID: 999999})
+	foreign := f.done(other, f.film("b"), 0, theirs)
+	rep := f.remove(foreign, f.done(me, f.film("a"), 0, mine), &downloads.Download{ID: 999999})
 	f.want(true, theirs)
 	f.want(false, mine)
 	if !f.hasRow(foreign) {
@@ -189,8 +207,8 @@ func TestRemoveOwned_ReasonsFilesStay(t *testing.T) {
 	}{
 		"shared with another user": {func(f *fixture) (*downloads.Download, string) {
 			p := f.file("a/film.mkv")
-			f.done(other, hash("b"), 0, p)
-			return f.done(me, hash("a"), 0, p), p
+			f.done(other, f.film("b"), 0, p)
+			return f.done(me, f.film("a"), 0, p), p
 		}, kept(ReasonInUse, 1)},
 		"still active": {func(f *fixture) (*downloads.Download, string) {
 			h := f.torrent("Pack", "e1.mkv")
@@ -204,32 +222,32 @@ func TestRemoveOwned_ReasonsFilesStay(t *testing.T) {
 		"promoted by hand": {func(f *fixture) (*downloads.Download, string) {
 			f.cfg.SharedDir = filepath.Join(f.dl, "library")
 			p := f.file("library/film.mkv")
-			return f.done(me, hash("a"), 0, p), p
+			return f.done(me, f.film("a"), 0, p), p
 		}, kept(ReasonPromoted, 1)},
 		"outside the roots": {func(f *fixture) (*downloads.Download, string) {
 			p := f.file("../elsewhere/film.mkv")
-			return f.done(me, hash("a"), 0, p), p
+			return f.done(me, f.film("a"), 0, p), p
 		}, kept(ReasonOutside, 1)},
 		"symlink": {func(f *fixture) (*downloads.Download, string) {
 			target, link := f.file("../elsewhere/film.mkv"), filepath.Join(f.dl, "film.mkv")
 			f.must(os.Symlink(target, link))
-			return f.done(me, hash("a"), 0, link), target
+			return f.done(me, f.film("a"), 0, link), target
 		}, kept(ReasonSymlink, 1)},
 		"published copy": {func(f *fixture) (*downloads.Download, string) {
 			p := f.file("drive/film.mkv")
 			boundedfs.DriveMounts.SetRoots([]string{filepath.Dir(p)})
 			f.t.Cleanup(func() { boundedfs.DriveMounts.SetRoots(nil) })
-			return f.done(me, hash("a"), 0, p), p
+			return f.done(me, f.film("a"), 0, p), p
 		}, kept(ReasonDriveCopy, 1)},
 		"seeded from a published copy": {func(f *fixture) (*downloads.Download, string) {
 			p := f.file("a/film.mkv")
-			d, err := f.st.CreateSeedingFromFile(ctx, downloads.Download{UserID: me, InfoHash: hash("a"), FilePath: p, Magnet: "m"})
+			d, err := f.st.CreateSeedingFromFile(ctx, downloads.Download{UserID: me, InfoHash: f.film("a"), FilePath: p, Magnet: "m"})
 			f.must(err)
 			return d, p
 		}, kept(ReasonDriveCopy, 0)},
 		"linked": {func(f *fixture) (*downloads.Download, string) {
 			p := f.file("a/film.mkv")
-			d, err := f.st.CreateLinked(ctx, downloads.Download{UserID: me, InfoHash: hash("a"), Magnet: "m"}, p, 7)
+			d, err := f.st.CreateLinked(ctx, downloads.Download{UserID: me, InfoHash: f.film("a"), Magnet: "m"}, p, 7)
 			f.must(err)
 			return d, p
 		}, kept(ReasonLinked, 0)},
@@ -245,7 +263,7 @@ func TestRemoveOwned_ReasonsFilesStay(t *testing.T) {
 		"being moved": {func(f *fixture) (*downloads.Download, string) {
 			p := f.file("a/film.mkv")
 			f.cfg.Moves = moves{p}
-			return f.done(me, hash("a"), 0, p), p
+			return f.done(me, f.film("a"), 0, p), p
 		}, kept(ReasonMoving, 1)},
 		"the disk refuses": {func(f *fixture) (*downloads.Download, string) {
 			if os.Geteuid() == 0 {
@@ -254,7 +272,7 @@ func TestRemoveOwned_ReasonsFilesStay(t *testing.T) {
 			p := f.file("a/film.mkv")
 			f.must(os.Chmod(filepath.Dir(p), 0o500))                     //nolint:gosec // read-only on purpose
 			f.t.Cleanup(func() { _ = os.Chmod(filepath.Dir(p), 0o700) }) //nolint:gosec // test folder
-			return f.done(me, hash("a"), 0, p), p
+			return f.done(me, f.film("a"), 0, p), p
 		}, kept(ReasonReadOnly, 1)},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -273,6 +291,7 @@ func TestRemoveOwned_ReasonsFilesStay(t *testing.T) {
 type moves []string
 
 func (m moves) MovingPaths() []string { return m }
+func (m moves) Freeze() func()        { return func() { /* they never change */ } }
 
 var _ MoveLister = (*transfer.Tracker)(nil)
 
@@ -281,7 +300,7 @@ func TestRemoveOwned_PartialResult(t *testing.T) {
 	f := newFixture(t)
 	h := f.torrent("Pack", "e1.mkv", "e2.mkv")
 	e1, e2 := f.file("a/Pack/e1.mkv"), f.file("a/Pack/e2.mkv")
-	_, err := f.st.CreateLinked(context.Background(), downloads.Download{UserID: other, InfoHash: hash("b"), Magnet: "m"}, e2, 7)
+	_, err := f.st.CreateLinked(context.Background(), downloads.Download{UserID: other, InfoHash: f.film("b"), Magnet: "m"}, e2, 7)
 	f.must(err)
 	rep := f.remove(f.done(me, h, whole, filepath.Dir(e1)))
 	f.want(false, e1)
@@ -315,25 +334,25 @@ func TestRemoveOwned_SeedingAndUnfinished(t *testing.T) {
 // Files already gone are neither deleted nor kept, inside the roots or not.
 func TestRemoveOwned_MissingFiles(t *testing.T) {
 	f := newFixture(t)
-	rep := f.remove(f.done(me, hash("a"), 0, filepath.Join(f.dl, "a", "gone.mkv")), f.done(me, hash("b"), 0, "/nowhere/gone.mkv"))
-	f.wantTorrents(rep, Torrent{InfoHash: hash("a"), Kept: []Kept{}}, Torrent{InfoHash: hash("b"), Kept: []Kept{}})
+	rep := f.remove(f.done(me, f.film("a"), 0, filepath.Join(f.dl, "a", "gone.mkv")), f.done(me, f.film("b"), 0, "/nowhere/gone.mkv"))
+	f.wantTorrents(rep, Torrent{InfoHash: f.film("a"), Kept: []Kept{}}, Torrent{InfoHash: f.film("b"), Kept: []Kept{}})
 }
 
 // A renamed film goes with the folder made for it.
 func TestRemoveOwned_RenamedFilm(t *testing.T) {
 	f := newFixture(t)
 	film := f.file("a/Film (2020)/Film (2020).mkv")
-	rep := f.remove(f.done(me, hash("a"), 0, film))
+	rep := f.remove(f.done(me, f.film("a"), 0, film))
 	f.want(false, filepath.Dir(film))
 	f.want(true, f.dl)
-	f.wantTorrents(rep, Torrent{InfoHash: hash("a"), DeletedFiles: 1, Kept: []Kept{}})
+	f.wantTorrents(rep, Torrent{InfoHash: f.film("a"), DeletedFiles: 1, Kept: []Kept{}})
 }
 
-// A row the database refuses to delete keeps its place and its files.
+// A row the database refuses to delete: every row keeps its place and its files.
 func TestRemoveOwned_FailedRow(t *testing.T) {
 	f := newFixture(t)
 	e1, e2 := f.file("a/e1.mkv"), f.file("a/e2.mkv")
-	a, b := f.done(me, hash("a"), 0, e1), f.done(me, hash("a"), 1, e2)
+	a, b := f.done(me, f.film("a"), 0, e1), f.done(me, f.film("b"), 0, e2)
 	ctx := context.Background()
 	for _, q := range []string{
 		`CREATE FUNCTION purge_test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`,
@@ -343,23 +362,22 @@ func TestRemoveOwned_FailedRow(t *testing.T) {
 		f.must(err)
 	}
 	t.Cleanup(func() { _, _ = f.pool.ExecContext(ctx, `DROP FUNCTION purge_test_refuse CASCADE`) })
-	rep := f.remove(a, b)
-	if !reflect.DeepEqual(rep.Failed, []int{b.ID}) || rep.Deleted != 1 || !f.hasRow(b) {
-		t.Errorf("report = %+v", rep)
+	_, err := New(f.cfg).RemoveOwned(Request{Owner: me, IDs: []int{a.ID, b.ID}})
+	if err == nil || !f.hasRow(a) || !f.hasRow(b) {
+		t.Errorf("err = %v; want both rows left", err)
 	}
-	f.want(false, e1)
-	f.want(true, e2)
+	f.want(true, e1, e2)
 }
 
 // The database goes away once the rows are deleted: nothing is claimed deleted.
 func TestRemoveOwned_DatabaseLostAfterTheRows(t *testing.T) {
 	f := newFixture(t)
 	p := f.file("a/film.mkv")
-	d := f.done(me, hash("a"), 0, p)
+	d := f.done(me, f.film("a"), 0, p)
 	f.cfg.Remover = remover(func() { _ = f.pool.Close() })
 	rep := f.remove(d)
 	f.want(true, p)
-	f.wantTorrents(rep, Torrent{InfoHash: hash("a"), Kept: kept(ReasonFailed, 0)})
+	f.wantTorrents(rep, Torrent{InfoHash: d.InfoHash, Kept: kept(ReasonFailed, 1)})
 
 	if _, err := New(f.cfg).RemoveOwned(Request{Owner: me, IDs: []int{d.ID}}); err == nil {
 		t.Error("want an error when the rows cannot be read")
@@ -370,23 +388,27 @@ type remover func()
 
 func (r remover) Remove(int, string) { r() }
 
-// The database goes away between two files.
+// The database goes away while a big torrent is being deleted.
 func TestRemoveOwned_DatabaseLostBetweenFiles(t *testing.T) {
 	f := newFixture(t)
-	e1, e2 := f.file("a/Pack/e1.mkv"), f.file("a/Pack/e2.mkv")
-	d := f.done(me, f.torrent("Pack", "e1.mkv", "e2.mkv"), whole, filepath.Dir(e1))
-	clock := time.Now()
-	f.cfg.Now = func() time.Time {
-		if _, err := os.Stat(e1); os.IsNotExist(err) {
-			_ = f.pool.Close()
-		}
-		clock = clock.Add(RecheckEvery)
-		return clock
+	names := make([]string, batch+3)
+	for i := range names {
+		names[i] = fmt.Sprintf("e%02d.mkv", i)
+		f.file("a/Pack/" + names[i])
 	}
-	rep := f.remove(d)
-	f.want(false, e1)
-	f.want(true, e2)
-	f.wantTorrents(rep, Torrent{InfoHash: d.InfoHash, DeletedFiles: 1, Kept: kept(ReasonFailed, 0)})
+	d := f.done(me, f.torrent("Pack", names...), whole, filepath.Join(f.dl, "a", "Pack"))
+	p := New(f.cfg)
+	p.renamed = func() { _ = f.pool.Close() }
+	rep, err := p.RemoveOwned(Request{Owner: me, IDs: []int{d.ID}})
+	f.must(err)
+	left, err := filepath.Glob(filepath.Join(f.dl, "a", "Pack", "*"))
+	f.must(err)
+	if len(left) == 0 || len(left) == len(names) || rep.Torrents[0].DeletedFiles != len(names)-len(left) {
+		t.Errorf("%d files left, report %+v", len(left), rep.Torrents)
+	}
+	if got := rep.Torrents[0].Kept; !reflect.DeepEqual(got, kept(ReasonFailed, len(left))) {
+		t.Errorf("kept = %+v, %d files left", got, len(left))
+	}
 }
 
 func TestReasonOf_EveryErrorHasACode(t *testing.T) {

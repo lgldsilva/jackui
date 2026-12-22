@@ -648,6 +648,9 @@ func downloadRemoverDep(deps *appDeps) handlers.DownloadRemover {
 	return deps.downloadsWkr
 }
 
+// removalStopTimeout leaves the rest of the cleanup budget to the others.
+const removalStopTimeout = 5 * time.Second
+
 // downloadRemovals runs the removals that also delete the files.
 func downloadRemovals(deps *appDeps) *handlers.Removals {
 	cfg := downloadpurge.Config{
@@ -660,10 +663,12 @@ func downloadRemovals(deps *appDeps) *handlers.Removals {
 	}
 	var mounts handlers.RemovalMounts
 	if b := deps.localBrowser; b != nil {
-		mounts.Rule = func(c *gin.Context) downloadpurge.Mounts { return lh.NewDeleteRule(c, b, deps.streamSrv) }
+		mounts.Rule = func(c *gin.Context) downloadpurge.Rule { return lh.NewDeleteRule(c, b, deps.streamSrv, deps.access) }
 		mounts.Changed = b.InvalidateAll
 	}
-	return handlers.NewRemovals(downloadpurge.New(cfg), mounts)
+	removals := handlers.NewRemovals(downloadpurge.New(cfg), mounts)
+	deps.addCleanup(func() { removals.Stop(removalStopTimeout) })
+	return removals
 }
 
 // downloadArchiverDep is downloadRemoverDep for the archive handlers (same
@@ -741,6 +746,7 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.PATCH("/downloads/batch/resume", handlers.DownloadsBatchResume(deps.downloadsStore))
 	removals := downloadRemovals(deps)
 	api.POST("/downloads/batch/delete", handlers.DownloadsBatchDelete(deps.downloadsStore, downloadRemoverDep(deps), removals))
+	api.POST("/downloads/removals/preview", handlers.DownloadsRemovalPreview(deps.downloadsStore))
 	api.GET("/downloads/removals/:id", removals.Status())
 	api.POST("/downloads/batch/stop-seed", handlers.DownloadsBatchStopSeed(deps.downloadsStore, deps.streamSrv, downloadRemoverDep(deps)))
 	api.POST("/downloads/batch/archive", handlers.DownloadsBatchArchive(deps.downloadsStore, downloadArchiverDep(deps)))

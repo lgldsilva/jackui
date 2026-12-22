@@ -29,6 +29,8 @@ type Remover interface {
 // whoever asked for them: most kinds leave no trace in the database.
 type MoveLister interface {
 	MovingPaths() []string
+	// Freeze keeps new ones waiting until release is called.
+	Freeze() (release func())
 }
 
 // Config is what a Purger works on. The folders may be empty.
@@ -41,7 +43,6 @@ type Config struct {
 	PerUser     bool       // the children of DownloadDir are users' folders
 	Remover     Remover    // nil: no worker runs here
 	Moves       MoveLister // nil: no moves run here
-	Now         func() time.Time
 }
 
 // Purger removes rows and their files.
@@ -52,16 +53,13 @@ type Purger struct {
 	perUser                         bool
 	remover                         Remover
 	moves                           MoveLister
-	now                             func() time.Time
+	renamed                         func() // a test looks at the disk halfway through a removal
 }
 
-// New returns a Purger; a nil Now means the wall clock.
+// New returns a Purger.
 func New(c Config) *Purger {
-	if c.Now == nil {
-		c.Now = time.Now
-	}
 	return &Purger{store: c.Store, streamer: c.Streamer, dataDir: c.DataDir, downloadDir: c.DownloadDir, sharedDir: c.SharedDir,
-		perUser: c.PerUser, remover: c.Remover, moves: c.Moves, now: c.Now}
+		perUser: c.PerUser, remover: c.Remover, moves: c.Moves, renamed: func() { /* only tests look */ }}
 }
 
 // callTimeout bounds one store call (they are single short statements).
@@ -103,21 +101,44 @@ func (p *Purger) DeleteRows(all []downloads.Download, chosen func(downloads.Down
 
 // Purge stops the torrents of rows already deleted and removes their files,
 // except what remaining (every other row, of any user, read with ListAllStrict),
-// a live torrent or a publication uses. It looks once, within the call: whatever
-// is in use then, or written later, stays on disk, because nothing would prove
-// afterwards that the files are still the removed download's.
+// a live torrent, a move or a publication uses, and what their content does not
+// prove to be the torrent's. It looks once, within the call: whatever is in use
+// then, or written later, stays on disk, because nothing would prove afterwards
+// that the files are still the removed download's.
 //
-// Files of archived rows, and any outside the download roots, stay.
+// It is the RPC's side: files of archived rows, and any outside the download roots,
+// stay, and no user's permissions are asked for.
 func (p *Purger) Purge(rows, remaining []downloads.Download) []Result {
 	return p.purge(rows, p.newDataRefs(remaining))
 }
 
 func (p *Purger) purge(rows []downloads.Download, refs *dataRefs) []Result {
 	p.stopTorrents(rows, refs)
-	out := make([]Result, 0, len(rows))
-	for _, d := range rows {
-		out = append(out, p.removeData(d, refs))
+	out := make([]Result, len(rows))
+	var first, second []item
+	for i, d := range rows {
+		out[i].Row = d
+		files, own, err := p.filesOf(d, refs)
+		if err != nil {
+			out[i].keep(0, err)
+		}
+		listed := map[string]bool{}
+		for _, f := range files {
+			if listed[f.path] {
+				continue // also a stub beside a wanted file
+			}
+			listed[f.path] = true
+			it := item{res: &out[i], f: f, own: own}
+			// What only its siblings can prove waits for them.
+			if refs.metainfo(d).checkable(f.index) {
+				first = append(first, it)
+			} else {
+				second = append(second, it)
+			}
+		}
 	}
+	p.process(first, refs)
+	p.process(second, refs)
 	return out
 }
 

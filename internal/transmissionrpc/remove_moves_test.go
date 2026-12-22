@@ -104,7 +104,7 @@ func TestRemoveMoves_UnreadableTableKeepsTheFile(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.file("alice/film.mkv")
 	f.exec(`ALTER TABLE pending_transfers RENAME TO pending_transfers_away`)
-	f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file}).ID)
+	f.remove(f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: file}).ID)
 	f.exec(`ALTER TABLE pending_transfers_away RENAME TO pending_transfers`)
 	f.wantKept(file)
 }
@@ -114,24 +114,29 @@ func TestRemoveMoves_EntryAddedDuringALongDelete(t *testing.T) {
 	f := newRemoveFixture(t)
 	e1, e2 := f.file("alice/Pack/e1.mkv"), f.file("alice/Pack/e2.mkv")
 	d := f.row(downloads.Download{UserID: 1, InfoHash: f.torrent("Pack", "e1.mkv", "e2.mkv"), FileIndex: whole, FilePath: filepath.Dir(e1)})
-	clock, added := time.Now(), false
-	f.h.now = func() time.Time {
-		if _, err := os.Stat(e1); os.IsNotExist(err) && !added {
-			added = true
-			f.pendingMove(filepath.Dir(e1), "/library/Pack")
-		}
-		clock = clock.Add(recheckEvery)
-		return clock
-	}
+	f.h.moves = onExamination(func() { f.pendingMove(filepath.Dir(e1), "/library/Pack") })
 	f.remove(d.ID)
-	f.wantGone(e1)
-	f.wantKept(e2)
+	f.wantKept(e1, e2)
 }
 
 // moveList is a MoveLister made of a function.
 type moveList func() []string
 
 func (m moveList) MovingPaths() []string { return m() }
+func (m moveList) Freeze() func()        { return func() { /* a list starts no move */ } }
+
+// onExamination runs do once, after the rows were deleted and before the files are
+// claimed: moves are listed when the removal starts, when it examines the files, and
+// under the claim, where a new use would wait.
+func onExamination(do func()) moveList {
+	calls := 0
+	return func() []string {
+		if calls++; calls == 2 {
+			do()
+		}
+		return nil
+	}
+}
 
 // A move between disks that only this process knows of (no entry in the table):
 // the files it did not copy yet stay, and so does what arrived.
@@ -174,7 +179,7 @@ func TestRemoveMoves_ChangesBetweenTheLists(t *testing.T) {
 				}
 				return nil
 			}))
-			f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file}).ID)
+			f.remove(f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: file}).ID)
 			f.wantKept(file)
 		})
 	}
@@ -188,7 +193,7 @@ func TestRemoveMoves_ChangesBetweenTheLists(t *testing.T) {
 			}
 			return nil
 		}))
-		f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file}).ID)
+		f.remove(f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: file}).ID)
 		f.wantKept(file)
 	})
 }

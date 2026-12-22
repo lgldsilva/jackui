@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/middleware"
@@ -92,7 +92,7 @@ func newRuleFixture(t *testing.T, policy bool) *ruleFixture {
 	f.r = gin.New()
 	f.r.Use(func(c *gin.Context) { c.Set("auth.claims", f.as) }, middleware.RevealHidden(), f.svc.Enforce())
 	f.r.DELETE("/api/local/file", LocalHiddenGate(f.s), LocalDelete(f.b, dls, f.s))
-	f.r.POST("/api/downloads/batch/delete", func(c *gin.Context) { f.rule = NewDeleteRule(c, f.b, f.s) })
+	f.r.POST("/api/downloads/batch/delete", func(c *gin.Context) { f.rule = NewDeleteRule(c, f.b, f.s, f.svc); f.rule.Refresh() })
 	return f
 }
 
@@ -137,7 +137,8 @@ func TestDeleteRule_AnswersLikeLocalDelete(t *testing.T) {
 				if w.Code != http.StatusOK {
 					t.Fatalf("downloads route: %d %s", w.Code, w.Body)
 				}
-				root, ok := f.rule.RootOf(filepath.Join(f.base, tc.file))
+				root, where := f.rule.RootOf(filepath.Join(f.base, tc.file))
+				ok := where == downloadpurge.Allowed
 				want := tc.root
 				if want != "" {
 					want = filepath.Join(f.base, want)
@@ -168,17 +169,23 @@ func TestDeleteRule_Refuses(t *testing.T) {
 	if err := os.Symlink(filepath.Join(f.base, "real"), link); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink(filepath.Join(f.base, "nas"), filepath.Join(f.base, "names")); err != nil {
+		t.Fatal(err)
+	}
 	for name, file := range map[string]string{
 		"another user's folder":           "mine/testuser1/a.mkv",
 		"a mount inside another":          "nas/vault/d.mkv",
 		"a mount inside, by another name": "alias/deep/h.mkv",
 		"out of the mount by a link":      "nas/link/g.mkv",
-		"in no mount":                     "other.mkv",
 		"the mount itself":                "nas",
+		"in a mount by another name":      "names/c.mkv",
 	} {
-		if root, ok := f.ask(t, boss).RootOf(filepath.Join(f.base, file)); ok {
-			t.Errorf("%s: allowed below %q", name, root)
+		if root, ok := f.ask(t, boss).RootOf(filepath.Join(f.base, file)); ok != downloadpurge.Denied {
+			t.Errorf("%s: %v below %q", name, ok, root)
 		}
+	}
+	if _, where := f.ask(t, boss).RootOf(filepath.Join(f.base, "other.mkv")); where != downloadpurge.Unmounted {
+		t.Errorf("in no mount: %v", where)
 	}
 	// Nor through a personal folder that leads to somebody else's.
 	mine := filepath.Join(f.base, "mine")
@@ -188,34 +195,46 @@ func TestDeleteRule_Refuses(t *testing.T) {
 	if err := os.Symlink(filepath.Join(mine, "testuser1"), filepath.Join(mine, "testuser2")); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := f.ask(t, boss).RootOf(filepath.Join(mine, "testuser2", "a.mkv")); ok {
+	if _, ok := f.ask(t, boss).RootOf(filepath.Join(mine, "testuser2", "a.mkv")); ok != downloadpurge.Denied {
 		t.Error("allowed through a personal folder that is a link")
 	}
 }
 
-// A file that is gone is not a refusal, and a permission lost meanwhile counts.
+// A file that is gone is not a refusal. What an administrator changes while the
+// removal runs counts from the next Refresh on, an access policy activated after
+// the request was accepted included.
 func TestDeleteRule_WhileTheRemovalRuns(t *testing.T) {
-	f := newRuleFixture(t, true)
-	old := deleteRuleLifetime
-	deleteRuleLifetime = time.Hour
-	t.Cleanup(func() { deleteRuleLifetime = old })
-	rule, path := f.ask(t, boss), filepath.Join(f.base, "nas", "gone.mkv")
-	if _, ok := rule.RootOf(path); !ok {
-		t.Fatal("refused a file that is gone")
-	}
-	if _, err := f.svc.DB.Exec(`UPDATE users SET role='user' WHERE id=2`); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := rule.RootOf(path); !ok {
-		t.Error("the permissions were read again at once")
-	}
-	deleteRuleLifetime = 0
-	if _, ok := rule.RootOf(path); ok {
-		t.Error("no longer an administrator, still allowed")
-	}
-	_ = f.svc.DB.Close()
-	if _, ok := rule.RootOf(path); ok {
-		t.Error("allowed without an answer from the policy")
+	for name, tc := range map[string]struct {
+		policy bool
+		file   string // allowed at first
+		change string
+		where  downloadpurge.Place
+	}{
+		"no administrator any more":    {true, "nas/gone.mkv", `UPDATE users SET role='user' WHERE id=2`, downloadpurge.Denied},
+		"the same without a policy":    {false, "nas/gone.mkv", `UPDATE users SET role='user' WHERE id=2`, downloadpurge.Denied},
+		"account disabled, own folder": {false, "mine/testuser2/b.mkv", `UPDATE users SET status='disabled' WHERE id=2`, downloadpurge.Denied},
+		"policy activated":             {false, "nas/denied/f.mkv", `INSERT INTO access_policy(id, active) VALUES (1, true) ON CONFLICT (id) DO UPDATE SET active=true`, downloadpurge.Denied},
+		"nothing that matters":         {true, "nas/gone.mkv", `UPDATE users SET role='user' WHERE id=1`, downloadpurge.Allowed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRuleFixture(t, tc.policy)
+			rule, path := f.ask(t, boss), filepath.Join(f.base, tc.file)
+			if _, where := rule.RootOf(path); where != downloadpurge.Allowed {
+				t.Fatalf("refused at first: %v", where)
+			}
+			if _, err := f.svc.DB.Exec(tc.change); err != nil {
+				t.Fatal(err)
+			}
+			rule.Refresh()
+			if _, where := rule.RootOf(path); where != tc.where {
+				t.Errorf("then: %v, want %v", where, tc.where)
+			}
+			_ = f.svc.DB.Close()
+			rule.Refresh()
+			if _, where := rule.RootOf(path); where != downloadpurge.Denied {
+				t.Errorf("without an answer from the policy: %v", where)
+			}
+		})
 	}
 }
 
@@ -223,7 +242,7 @@ func TestDeleteRule_HiddenFoldersUnreadable(t *testing.T) {
 	f := newRuleFixture(t, false)
 	rule := f.ask(t, boss)
 	_ = f.svc.DB.Close()
-	if _, ok := rule.RootOf(filepath.Join(f.base, "nas", "c.mkv")); ok {
+	if _, ok := rule.RootOf(filepath.Join(f.base, "nas", "c.mkv")); ok != downloadpurge.Denied {
 		t.Error("allowed without knowing what is hidden")
 	}
 }

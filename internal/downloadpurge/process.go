@@ -1,0 +1,185 @@
+package downloadpurge
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/lgldsilva/jackui/internal/boundedfs"
+	"github.com/lgldsilva/jackui/internal/downloads"
+)
+
+const (
+	// batch is how many files are examined, and then deleted, at a time: nothing may
+	// start to use a downloaded file while a batch is being deleted.
+	batch = 32
+	// claimLimit is how long one claim may last: past it, the uses are read again.
+	claimLimit = 5 * time.Second
+	// removeWait bounds the last steps of one file on a mount.
+	removeWait = 10 * time.Second
+)
+
+// item is one file to delete: res is what becomes of its row's files.
+type item struct {
+	res  *Result
+	f    dataFile
+	own  string      // the folder that goes once empty
+	info os.FileInfo // the file as its content was checked
+}
+
+func (it item) row() downloads.Download { return it.res.Row }
+
+// process deletes what may be deleted of items. Reading content takes long, so each
+// file is examined first and looked at again, under a claim, when it goes.
+func (p *Purger) process(items []item, refs *dataRefs) {
+	for len(items) > 0 {
+		n := min(batch, len(items))
+		p.take(p.examined(items[:n], refs), refs)
+		items = items[n:]
+	}
+}
+
+// examined returns the items whose content was checked; the others are settled.
+func (p *Purger) examined(items []item, refs *dataRefs) (ready []item) {
+	err := refs.refresh(items)
+	for _, it := range items {
+		if err == nil && refs.interrupted() {
+			err = errInterrupted
+		}
+		fail := err
+		if fail == nil {
+			it.info, fail = p.examine(it, refs)
+		}
+		if fail != nil {
+			it.settle(fail, refs)
+			continue
+		}
+		ready = append(ready, it)
+	}
+	return ready
+}
+
+func (p *Purger) examine(it item, refs *dataRefs) (os.FileInfo, error) {
+	root, rel, _, err := p.reach(it, refs)
+	if err != nil {
+		return nil, err
+	}
+	return refs.verify(it.f, root, rel)
+}
+
+// reach says where it is below which root, and what is there, or why it must stay.
+func (p *Purger) reach(it item, refs *dataRefs) (root dataRoot, rel string, info os.FileInfo, err error) {
+	if root, err = refs.rootFor(it.row(), it.f); err != nil {
+		return root, "", nil, err
+	}
+	if rel, err = filepath.Rel(root.path, it.f.path); err != nil {
+		return root, "", nil, err
+	}
+	info, err = p.checkFile(it.row(), it.f, filepath.Join(root.real, rel), refs)
+	return root, rel, info, err
+}
+
+// take deletes the examined items, all of them under one claim unless it gets old.
+func (p *Purger) take(items []item, refs *dataRefs) {
+	release, claimed := func() { /* nothing held yet */ }, time.Time{}
+	defer func() { release() }()
+	for i, it := range items {
+		if time.Since(claimed) > claimLimit {
+			release()
+			var err error
+			if release, err = p.claim(items[i:], refs); err != nil {
+				release = func() { /* nothing held */ }
+				for _, left := range items[i:] {
+					left.settle(err, refs)
+				}
+				return
+			}
+			claimed = time.Now()
+		}
+		it.settle(p.removeFile(it, refs), refs)
+	}
+}
+
+// claim keeps every other use of downloaded files from starting until release is
+// called, and reads the ones there are. Links, adds, publications and stored moves
+// wait in the database, moves of this process in the tracker, torrents in the
+// client; always claimed in this order.
+func (p *Purger) claim(items []item, refs *dataRefs) (release func(), err error) {
+	inTables, err := p.store.ClaimFiles(callCtx())
+	if err != nil {
+		return nil, err
+	}
+	releases := []func(){inTables}
+	if p.moves != nil {
+		releases = append(releases, p.moves.Freeze())
+	}
+	if p.streamer != nil {
+		releases = append(releases, p.streamer.HoldAdds())
+	}
+	release = func() {
+		for i := len(releases) - 1; i >= 0; i-- {
+			releases[i]()
+		}
+	}
+	if err := refs.refresh(items); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// removeFile deletes an examined file if it is still the one examined and nothing
+// uses it, then the folders it leaves empty, up to its torrent's own.
+func (p *Purger) removeFile(it item, refs *dataRefs) error {
+	root, rel, info, err := p.reach(it, refs)
+	if err != nil {
+		return err
+	}
+	if !unchanged(info, it.info) {
+		return errReplaced
+	}
+	_, err = onDisk(refs.roots, it.f.path, removeWait, func(ctx context.Context) (struct{}, error) {
+		dir, err := os.OpenRoot(root.real)
+		if err != nil {
+			return struct{}{}, err
+		}
+		defer func() { _ = dir.Close() }()
+		if err := p.unlink(ctx, dir, rel, it.info); err != nil {
+			return struct{}{}, err
+		}
+		for up := filepath.Dir(it.f.path); it.own != "" && within(up, it.own) && !refs.container(up); up = filepath.Dir(up) {
+			if rel, _ := filepath.Rel(root.path, up); dir.Remove(rel) != nil {
+				break // not empty
+			}
+		}
+		return struct{}{}, nil
+	})
+	if errors.Is(err, boundedfs.ErrTimeout) {
+		refs.goneDown(it.row())
+	}
+	return err
+}
+
+// settle records what became of the file: nil means it was deleted.
+func (it item) settle(err error, refs *dataRefs) {
+	switch {
+	case err == nil:
+		it.res.Deleted++
+	case missing(err):
+	case errors.Is(err, errNotOurs), refs.absent(it.f, err):
+		it.res.note(err)
+	default:
+		it.res.keep(1, err)
+	}
+}
+
+// onDisk runs fn, bounded unless path is on a local root: a slow local disk is
+// waited for, a mount that hangs is not.
+func onDisk[T any](r dataRoots, path string, limit time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
+	if r.isLocal(path) {
+		return fn(context.Background())
+	}
+	return boundedfs.Do(limit, fn)
+}

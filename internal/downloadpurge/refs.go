@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -35,9 +34,9 @@ type dataRefs struct {
 	unfinished map[string][]downloads.Download
 	at         map[fileID][]downloads.Download
 	byPath     map[string][]downloads.Download // placed paths, as written in the row
-	publishing map[int]bool                    // files of the torrent refreshed last
+	publishing map[string]map[int]bool         // files, by torrent
 	moves      pendingMoves
-	checked    time.Time
+	drive      driveRoots
 	seen       map[string]bool
 	lastID     int
 	unknown    error // a row's data could not be examined: everything stays
@@ -45,16 +44,34 @@ type dataRefs struct {
 	metas      map[string]*torrentMeta
 	swept      map[string]bool // destinations neighbourParts already listed
 	blind      bool            // absent stopped looking
-	mounts     Mounts          // nil: the download roots only
 	archived   bool            // archived rows may lose their files
 	down       map[string]bool // destinations that do not answer
+	cacheUse   cacheUse
+	proven     map[string]bool // torrent folders with a file known to be the torrent's
+	readBytes  int64
+
+	ofUser bool            // a user asked, and folder and rule tell what they may delete
+	rule   Rule            // nil: no mounts
+	stuck  bool            // the rule did not answer: it is not asked again
+	folder string          // their own in the download folder
+	stop   <-chan struct{} // closed when the server is going down
+}
+
+// interrupted reports whether the removal must stop where it is.
+func (r *dataRefs) interrupted() bool {
+	select {
+	case <-r.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *Purger) newDataRefs(remaining []downloads.Download) *dataRefs {
 	r := &dataRefs{
 		p: p, roots: p.newDataRoots(), hashes: map[string]bool{}, unfinished: map[string][]downloads.Download{},
 		at: map[fileID][]downloads.Download{}, byPath: map[string][]downloads.Download{}, seen: map[string]bool{}, dirs: map[string]fileID{},
-		metas: map[string]*torrentMeta{}, swept: map[string]bool{}, down: map[string]bool{},
+		metas: map[string]*torrentMeta{}, swept: map[string]bool{}, down: map[string]bool{}, proven: map[string]bool{},
 	}
 	for _, d := range remaining {
 		r.add(d)
@@ -76,6 +93,7 @@ func (r *dataRefs) add(d downloads.Download) {
 		return
 	}
 	r.unfinished[hash] = append(r.unfinished[hash], d)
+	r.cacheUse.rows = append(r.cacheUse.rows, d)
 	r.addPath(d, d.CompletionDest, true)
 	r.addPath(d, d.FilePath, false)
 }
@@ -110,14 +128,14 @@ func missing(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-// absent reports whether f, refused by its place alone, is not there at all: a
-// file that does not exist was not kept. A Drive path is never looked at, nor a
+// absent reports whether f, refused before anything looked for it, is not there at
+// all: a file that does not exist was not kept. A Drive path is never looked at, nor a
 // mount that is not there, and after one look fails (a mount that hangs) neither is any other.
 func (r *dataRefs) absent(f dataFile, refused error) bool {
 	if errors.Is(refused, errDrivePath) || errors.Is(refused, errOffline) {
 		return f.part // counted under its own name
 	}
-	if r.blind || (!errors.Is(refused, errOutsideRoots) && !errors.Is(refused, errPromoted)) {
+	if r.blind {
 		return false
 	}
 	_, err := r.roots.lstat(f.path)
@@ -130,7 +148,7 @@ func (r *dataRefs) usedBy(f dataFile, real string, info os.FileInfo) error {
 	if r.unknown != nil {
 		return r.unknown
 	}
-	if r.publishing[f.index] || (f.index < 0 && len(r.publishing) > 0) {
+	if publishing := r.publishing[f.hash]; publishing[f.index] || (f.index < 0 && len(publishing) > 0) {
 		return errPublishing
 	}
 	if r.moves.at[idOf(info)] || r.moves.touches(f.path) || r.moves.touches(real) {
@@ -139,6 +157,11 @@ func (r *dataRefs) usedBy(f dataFile, real string, info os.FileInfo) error {
 	for _, rows := range [][]downloads.Download{r.at[idOf(info)], r.byPath[strings.TrimSuffix(f.path, partSuffix)]} {
 		if len(rows) > 0 {
 			return inUseBy(rows[0].ID)
+		}
+	}
+	if f.cached {
+		if id := r.cacheUse.of(f.path, r); id != 0 {
+			return inUseBy(id)
 		}
 	}
 	return r.folderNeeded(f, real)
@@ -214,26 +237,44 @@ func (r *dataRefs) claimed(d downloads.Download, f dataFile) int {
 	return 0
 }
 
-// RecheckEvery is how stale the picture of who uses what may get while files are
-// deleted; a use that starts within it can still lose its file.
-const RecheckEvery = 100 * time.Millisecond
-
-// refresh adds what changed in the tables since the snapshot: a long request must
-// not delete the files of a row, publication or move created meanwhile.
-func (r *dataRefs) refresh(d downloads.Download) error {
-	rows, err := r.p.store.ListTouching(callCtx(), r.lastID, d)
-	if err != nil {
+// refresh adds what changed since the snapshot, for the rows of items: a long
+// request must not delete the files of a row, publication or move created meanwhile.
+func (r *dataRefs) refresh(items []item) error {
+	r.dirs, r.publishing = map[string]fileID{}, map[string]map[int]bool{}
+	rows := map[int]bool{}
+	for _, it := range items {
+		d := it.row()
+		if rows[d.ID] {
+			continue
+		}
+		rows[d.ID] = true
+		if err := r.refreshRow(d); err != nil {
+			return err
+		}
+	}
+	if err := r.readDrive(); err != nil {
 		return err
 	}
-	for _, o := range rows {
-		r.add(o)
+	if r.rule != nil && !r.stuck {
+		r.rule.Refresh()
 	}
-	if r.publishing, err = r.p.store.PublishingFiles(callCtx(), d.InfoHash); err != nil {
-		return err
-	}
+	var err error
 	r.moves, err = r.readMoves()
-	r.checked = r.p.now()
 	return err
 }
 
-func (r *dataRefs) stale() bool { return r.p.now().Sub(r.checked) >= RecheckEvery }
+func (r *dataRefs) refreshRow(d downloads.Download) error {
+	touching, err := r.p.store.ListTouching(callCtx(), r.lastID, d)
+	if err != nil {
+		return err
+	}
+	for _, o := range touching {
+		r.add(o)
+	}
+	hash := strings.ToLower(d.InfoHash)
+	if _, known := r.publishing[hash]; known {
+		return nil
+	}
+	r.publishing[hash], err = r.p.store.PublishingFiles(callCtx(), hash)
+	return err
+}
