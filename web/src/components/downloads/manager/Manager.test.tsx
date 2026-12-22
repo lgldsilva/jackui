@@ -151,11 +151,14 @@ it('sorts, hides and restores columns, filters server and tracker, toggles rows 
   expect(p.classic).toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:i18n.t('manager.limits')}))
   expect(p.tab).toHaveBeenCalledWith('network')
+  click('button.dm-down')
+  expect(p.tab).toHaveBeenCalledTimes(2)
+  expect(p.tab).toHaveBeenLastCalledWith('network')
 })
 
 it('does not expose admin probes or selection commands to guests',()=>{
   render(<Manager {...props()} admin={false} guest/>)
-  expect(mocks.port).not.toHaveBeenCalled()
+  expect(mocks.port.mock.calls.map(c => c[0])).toEqual(['/downloads/node-status'])
   expect(at('.dm-row input')).toBeDisabled()
   expect(document.querySelector('.dm-new')).toBeNull()
   expect(document.querySelector('[aria-label=Pausar]')).toBeNull()

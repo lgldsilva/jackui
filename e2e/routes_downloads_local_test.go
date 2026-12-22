@@ -17,6 +17,7 @@ func TestDownloadsRoutes(t *testing.T) {
 		{method: "POST", path: "/api/downloads/dedup-check", body: `{"infoHash":"` + bogusHash + `","files":[]}`, want: 400},
 		{method: "POST", path: "/api/downloads/link", body: `{}`, want: 400},
 		{method: "GET", path: "/api/downloads/destinations", want: 200},
+		{method: "GET", path: "/api/downloads/node-status", want: 200},
 		{method: "GET", path: "/api/downloads/dest/browse", want: 400},
 
 		// Deleting an unknown download answers 204 (idempotent).
