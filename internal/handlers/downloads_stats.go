@@ -31,7 +31,7 @@ func torrentsOf(list []downloads.Download) []torrenttotals.Asked {
 	seen := map[torrenttotals.Asked]bool{}
 	var out []torrenttotals.Asked
 	for i := range list {
-		k := torrenttotals.Asked{UserID: list[i].UserID, InfoHash: list[i].InfoHash}
+		k := askedOf(list[i])
 		if k.InfoHash != "" && !seen[k] {
 			seen[k] = true
 			out = append(out, k)
@@ -40,10 +40,9 @@ func torrentsOf(list []downloads.Download) []torrenttotals.Asked {
 	return out
 }
 
-// spelled is a as the engine and the side tables spell its hash.
-func spelled(a torrenttotals.Asked) torrenttotals.Asked {
-	a.InfoHash = strings.ToLower(a.InfoHash)
-	return a
+// askedOf spells the hash as the engine and the side tables do.
+func askedOf(d downloads.Download) torrenttotals.Asked {
+	return torrenttotals.Asked{UserID: d.UserID, InfoHash: strings.ToLower(d.InfoHash)}
 }
 
 // loadTorrentStats is best effort: a source that fails leaves its fields
@@ -53,15 +52,14 @@ func loadTorrentStats(ctx context.Context, asked []torrenttotals.Asked, live map
 	hashes := make([]string, len(asked))
 	out := make(map[torrenttotals.Asked]downloads.TorrentStats, len(asked))
 	for i, a := range asked {
-		key := spelled(a)
-		hashes[i] = key.InfoHash
+		hashes[i] = a.InfoHash
 		var st downloads.TorrentStats
 		var reading torrenttotals.Live
 		if l, ok := liveOf(s, a.InfoHash, live); ok {
 			setLiveStats(&st, l)
 			reading = torrenttotals.Live{Handle: l.Handle, Counters: l.Counters}
 		}
-		readings[key] = reading
+		readings[a] = reading
 		out[a] = st
 	}
 	lifetime := map[torrenttotals.Asked]torrenttotals.Totals{}
@@ -72,12 +70,12 @@ func loadTorrentStats(ctx context.Context, asked []torrenttotals.Asked, live map
 	if s != nil {
 		probes, _ = s.MetadataCache().GetHealths(ctx, hashes)
 	}
-	for i, a := range asked {
+	for _, a := range asked {
 		st := out[a]
-		if t, ok := lifetime[spelled(a)]; ok {
+		if t, ok := lifetime[a]; ok {
 			setTotals(&st, t)
 		}
-		if p, ok := probes[hashes[i]]; ok {
+		if p, ok := probes[a.InfoHash]; ok {
 			setSwarm(&st, p)
 		}
 		out[a] = st

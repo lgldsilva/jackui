@@ -8,7 +8,6 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
-	"github.com/lgldsilva/jackui/internal/torrenttotals"
 )
 
 // torrentGeneral is the part of the General tab too costly, or too rarely
@@ -53,7 +52,7 @@ func torrentDetails(ctx context.Context, store *downloads.Store, s *streamer.Str
 	if st, ok := liveStatsOf(s, d.InfoHash); ok {
 		live = map[string]liveStats{d.InfoHash: st}
 	}
-	stats := loadTorrentStats(ctx, torrentsOf([]downloads.Download{d}), live, s, totals)[torrenttotals.Asked{UserID: d.UserID, InfoHash: d.InfoHash}]
+	stats := loadTorrentStats(ctx, torrentsOf([]downloads.Download{d}), live, s, totals)[askedOf(d)]
 	if added, completed, err := store.TorrentTimes(ctx, d); err == nil {
 		stats.AddedAt, stats.CompletedAt = &added, completed
 	}

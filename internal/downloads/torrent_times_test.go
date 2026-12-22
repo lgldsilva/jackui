@@ -49,3 +49,21 @@ func TestTorrentTimes(t *testing.T) {
 		t.Error("closed pool: want an error")
 	}
 }
+
+// Rows of one torrent whose hash is spelled differently count together.
+func TestTorrentTimesOfMixedSpellings(t *testing.T) {
+	s := newTestStore(t)
+	upper, ids := mixedRows(t, s)
+	setRows(t, s, "status='completed', completed_at=created_at, created_at=created_at - (3 - file_index) * interval '1 hour'")
+	want, err := s.Get(t.Context(), 1, ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRows(t, s, "status='queued', completed_at=NULL WHERE file_index = 2")
+	for _, hash := range []string{upper, testHashHex} {
+		added, completed, err := s.TorrentTimes(t.Context(), Download{UserID: 1, InfoHash: hash})
+		if err != nil || !added.Equal(want.CreatedAt) || completed != nil {
+			t.Errorf("%s: %v, %v, %v; want %v and not completed", hash, added, completed, err, want.CreatedAt)
+		}
+	}
+}
