@@ -17,8 +17,8 @@ vi.mock('../../ConfirmDialog', () => ({ useConfirm: () => vi.fn() }))
 vi.mock('../../publication/PublicationContext', () => ({
   usePublication: () => ({ destinations: [{ accountId: 'a', logicalId: 'b', seedable: true, seedNode: 'Seed1' }] }),
 }))
-vi.mock('../DownloadsTabContent', () => ({ DownloadsTabContent: () => <p>File actions</p> }))
-vi.mock('./FilesTable', () => ({ FilesTable: () => <p>File rows</p> }))
+vi.mock('../../publication/DrivePublicationList', () => ({ DrivePublicationList: () => <p>File actions</p> }))
+vi.mock('./tree/FileTree', () => ({ FileTree: () => <p>File rows</p> }))
 vi.mock('./FilesActions', () => ({ FilesActions: () => null }))
 vi.mock('../../downloadInspect/PeersTab', () => ({ default: () => <p>Peer list</p> }))
 vi.mock('../../../api/stream-health', () => ({ streamTrackers: vi.fn(async () => []) }))

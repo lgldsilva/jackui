@@ -17,7 +17,7 @@ vi.mock('../../ConfirmDialog',()=>({useConfirm:()=>mocks.confirm}))
 vi.mock('../../publication/PublicationContext',()=>({
   usePublication:()=>({destinations:[{accountId:'a',logicalId:'b',seedable:true,seedNode:'Seed1'}]}),
 }))
-vi.mock('../DownloadsTabContent',()=>({DownloadsTabContent:()=> <p>File actions</p>}))
+vi.mock('../../publication/DrivePublicationList', () => ({ DrivePublicationList:()=> <p>File actions</p>}))
 vi.mock('../../downloadInspect/PeersTab',()=>({default:()=> <p>Peer list</p>}))
 vi.mock('../../../api/stream-health',()=>({streamTrackers:vi.fn(async()=>[])}))
 vi.mock('../NetworkTab',()=>({NetworkTab:()=> <p>Limits</p>}))

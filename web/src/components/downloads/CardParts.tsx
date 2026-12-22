@@ -26,7 +26,7 @@ const barByTone: Record<CardTone, string> = {
 }
 
 // The manager already shows aggregate progress and owns the scrolling panel.
-export const FileListContext = createContext<'pack' | 'single' | null>(null)
+export const FileListContext = createContext<'pack' | null>(null)
 
 // CardShell is the card frame, its border colored by tone.
 export function CardShell({ tone, children, pack }: { readonly pack?: boolean; readonly tone: CardTone; readonly children: ReactNode }) {

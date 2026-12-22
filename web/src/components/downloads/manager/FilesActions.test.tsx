@@ -43,7 +43,7 @@ const content = { activeTab: 'all' } as unknown as Content
 it('names the affected whole torrents in the confirm dialog before any job runs', async () => {
   const refresh = vi.fn()
   render(<FilesActions rows={[child(0), child(1)]} scope={scope} content={content} disabled={false} refresh={refresh} confirm={confirm as never}/>)
-  const pause = screen.getByRole('button', { name: i18n.t('manager.pause') })
+  const pause = screen.getByRole('button', { name: 'Pausar torrent' })
   expect(pause).not.toBeDisabled()
   fireEvent.click(pause)
   expect(confirm.mock.calls).toHaveLength(1)
@@ -57,7 +57,7 @@ it('runs one deduped batch job for the whole torrent, not one per child', async 
   const refresh = vi.fn()
   render(<FilesActions rows={[child(0), child(1), child(2)]} scope={scope} content={content} disabled={false}
     refresh={refresh} confirm={confirm as never}/>)
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('manager.pause') }))
+  fireEvent.click(screen.getByRole('button', { name: 'Pausar torrent' }))
   await waitFor(() => expect(downloadBatchPause).toHaveBeenCalledTimes(1))
   expect(downloadBatchPause).toHaveBeenCalledWith([9])
 })
@@ -67,7 +67,7 @@ it('keeps the H&R warning and the Drive seed note like the classic actions', () 
   const risky: FileRow = { ...child(0), risk: true }
   const drive: FileRow = { ...child(0), id: 'drive:x', kind: 'drive', parent: 'pack', name: 'D', nodes: ['n'] }
   render(<FilesActions rows={[risky, drive]} scope={scope} content={content} disabled={false} refresh={vi.fn()} confirm={confirm as never}/>)
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('manager.pause') }))
+  fireEvent.click(screen.getByRole('button', { name: 'Pausar torrent' }))
   const message = confirm.mock.calls[0][0].message
   expect(message).toContain(i18n.t('downloads.page.hrSummary'))
   expect(message).toContain(i18n.t('manager.pauseDrive'))
@@ -109,7 +109,17 @@ it('warns that pausing a completed file stops its live torrent (effective comman
     files: [{ id: 9, infoHash: hash, fileIndex: -2, name: 'WholeTorrent', status: 'completed', fileSize: 100, bytesDownloaded: 1, progress: 1 } as never],
   }
   render(<FilesActions rows={[done]} scope={scope} content={content} disabled={false} refresh={vi.fn()} confirm={confirm as never}/>)
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('manager.pause') }))
+  fireEvent.click(screen.getByRole('button', { name: 'Pausar torrent' }))
   const message = confirm.mock.calls[0][0].message
   expect(message).toContain(i18n.t('manager.streamNote', { total: 1 }).split(' ').slice(0, 2).join(' '))
+})
+
+it('says "torrent" only when a chosen file belongs to a whole-torrent download', () => {
+  const single = { ...child(0), parent: 'file' as const }
+  const bar = (rows: FileRow[]) => <FilesActions rows={rows} scope={scope} content={content} disabled={false} refresh={vi.fn()}/>
+  const view = render(bar([single]))
+  const labels = () => screen.getAllByRole('button').map(b => b.textContent)
+  expect(labels()).toEqual(['Retomar', 'Pausar', 'Semear'])
+  view.rerender(bar([single, child(1)]))
+  expect(labels()).toEqual(['Retomar torrent', 'Pausar torrent', 'Semear torrent'])
 })

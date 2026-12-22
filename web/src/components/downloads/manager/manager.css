@@ -130,30 +130,30 @@
 .dm-files>div {min-height:0}
 .dm-files :is(.flex-col,.pack-actions) {gap:4px;margin-bottom:0}
 .dm-pack {display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding-top:6px}
-.dm-pack>h3,.dm-local h3 {flex:1;min-width:9rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-pack>h3 {flex:1;min-width:9rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dm-pack>div:not(.pack-actions),.dm-pack>p {width:100%}
 
 .dm-file-name {display:flex;align-items:center;gap:6px}
 .dm-file-name h3 {flex:1;min-width:0}
 .dm-file-name>div {max-width:65%}
 .dm-files .dm-file-name h3+div {margin:0}
-.dm-files :is(.dm-file-row,.stream-entry) {
+.dm-files .dm-file-row {
   display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,22%) minmax(148px,30%);
   align-items:center;gap:4px 12px;padding:6px 2px;border:none;border-top:1px solid var(--line);
   border-radius:0;background:none;backdrop-filter:none
 }
-.dm-files :is(.dm-file-row,.stream-entry):hover {background:var(--hover-overlay)}
-.dm-files :is(.dm-file-row,.stream-entry)>* {min-width:0;grid-column:1/-1}
-.dm-files :is(.dm-file-row,.stream-entry)>:first-child {grid-area:1/1}
-.dm-files :is(.dm-file-row,.stream-entry) h3 {font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.dm-files .dm-file-row:hover {background:var(--hover-overlay)}
+.dm-files .dm-file-row>* {min-width:0;grid-column:1/-1}
+.dm-files .dm-file-row>:first-child {grid-area:1/1}
+.dm-files .dm-file-row h3 {font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .dm-files h3+div {margin-top:2px;gap:3px}
-.dm-files :is(.dm-file-row,.stream-entry)>.file-progress {grid-area:1/2}
+.dm-files .dm-file-row>.file-progress {grid-area:1/2}
 .dm-files .file-progress>div:first-child {height:4px}
 .dm-files .file-progress>div+div {margin-top:3px;font-size:11px;flex-wrap:wrap;gap:2px}
-.dm-files :is(.dm-file-row,.stream-entry)>.file-actions {grid-area:1/3;justify-content:flex-end;gap:4px;padding:0}
-.dm-files :is(.dm-file-row,.stream-entry)>.file-actions button {padding:6px;margin:0;gap:0;min-height:28px}
-.dm-files :is(.dm-file-row,.stream-entry)>.file-actions .action-label {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-.dm-files :is(.dm-file-row,.stream-entry)>.file-actions label,.dm-files :is(.dm-file-row,.stream-entry)>.file-actions select {min-width:0;max-width:100%}
+.dm-files .dm-file-row>.file-actions {grid-area:1/3;justify-content:flex-end;gap:4px;padding:0}
+.dm-files .dm-file-row>.file-actions button {padding:6px;margin:0;gap:0;min-height:28px}
+.dm-files .dm-file-row>.file-actions .action-label {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.dm-files .dm-file-row>.file-actions label,.dm-files .dm-file-row>.file-actions select {min-width:0;max-width:100%}
 .dm-files .pack-actions button {padding:5px 8px}
 .dm-files .pack-actions:empty {display:none}
 @container (min-width:681px) {
@@ -165,13 +165,10 @@
   .dm-files .pack-actions button {font-size:11px;padding:5px}
   .dm-pack>details>summary {font-size:0;gap:0;padding:6px}
   .dm-files .pack-actions button svg {display:none}
-  .dm-files :is(.dm-file-row,.stream-entry) {grid-template-columns:minmax(0,1fr) auto;gap:5px}
-  .dm-files :is(.dm-file-row,.stream-entry)>:first-child {grid-column:1/-1}
-  .dm-files :is(.dm-file-row,.stream-entry)>.file-progress {grid-area:2/1}
-  .dm-files :is(.dm-file-row,.stream-entry)>.file-actions {grid-area:2/2;max-width:48cqw}
-  .dm-files :is(.dm-file-row,.stream-entry)>.file-actions button {min-width:32px;min-height:32px;justify-content:center}
+  .dm-files .dm-file-row {grid-template-columns:minmax(0,1fr) auto;gap:5px}
+  .dm-files .dm-file-row>:first-child {grid-column:1/-1}
+  .dm-files .dm-file-row>.file-progress {grid-area:2/1}
+  .dm-files .dm-file-row>.file-actions {grid-area:2/2;max-width:48cqw}
+  .dm-files .dm-file-row>.file-actions button {min-width:32px;min-height:32px;justify-content:center}
   .dm-files .pack-actions {width:100%}
 }
-.dm-torrent-file {display:grid;grid-template-columns:minmax(0,1fr) 20% 85px;gap:10px;align-items:center;padding:8px 2px;border-top:1px solid var(--line)}
-.dm-torrent-file progress {width:100%;height:5px;accent-color:var(--blue)}
-.dm-torrent-file span:last-child {text-align:right;font-size:11px}

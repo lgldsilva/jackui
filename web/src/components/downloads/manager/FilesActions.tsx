@@ -14,6 +14,10 @@ import type { Content, Scope } from './queue'
 
 const buttons = { resume: Play, pause: Pause, seed: Upload }
 type Action = keyof typeof buttons
+// Any file of a whole-torrent download (or stream) moves all of it.
+const torrentLabels: Record<Action, string> = {
+  resume: 'downloads.page.resumeTorrent', pause: 'downloads.page.pauseTorrent', seed: 'manager.tree.seed',
+}
 type Props = {
   rows: FileRow[]
   scope: Scope
@@ -50,9 +54,12 @@ export function FilesActions(p: Readonly<Props>) {
   const confirm = p.confirm ?? contextConfirm
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState('')
+  const whole = p.rows.some(r => r.parent === 'torrent')
+  // Also a file of its own when the command goes to its live torrent.
+  const label = (action: Action, streams: readonly string[]) => t(whole || streams.length ? torrentLabels[action] : `manager.${action}`)
   async function run(action: Action) {
     const { jobs, groups, streams } = planFileJobs(p.rows, p.scope, destinations, action)
-    const title = t(`manager.${action}`)
+    const title = label(action, streams)
     const message = confirmMessage(p.rows, jobs.length, groups, streams, action, t as never)
     if (!await confirm({ title, message, destructive: action === 'pause', confirmLabel: title })) return
     setBusy(true)
@@ -69,10 +76,11 @@ export function FilesActions(p: Readonly<Props>) {
   return <>
     {(Object.keys(buttons) as Action[]).map(action => {
       const Icon = buttons[action]
-      const { jobs } = planFileJobs(p.rows, p.scope, destinations, action)
+      const { jobs, streams } = planFileJobs(p.rows, p.scope, destinations, action)
+      const text = label(action, streams)
       return <button className="dm-btn" key={action} disabled={busy || !jobs.length}
-        aria-label={t(`manager.${action}`)} title={t(`manager.${action}`)} onClick={() => void run(action)}>
-        <Icon size={15}/><span>{t(`manager.${action}`)}</span>
+        aria-label={text} title={text} onClick={() => void run(action)}>
+        <Icon size={15}/><span>{text}</span>
       </button>
     })}
     {result && <span role="status"><button onClick={() => setResult('')}>{result} ×</button></span>}

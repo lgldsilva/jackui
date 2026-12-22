@@ -122,10 +122,14 @@ describe('PackFilesReadonly', () => {
     expect(screen.queryByText(i18n.t('publication.pack.noFiles'))).toBeNull()
   })
 
-  it('keeps the read-only contract: selection disabled, no mutable actions', async () => {
+  it('offers nothing but opening its columns: no selection, no file menu', async () => {
     renderRO()
-    await screen.findByText('file0.jpg')
-    expect(screen.getByRole('checkbox', { name: 'file0.jpg' })).toBeDisabled()
-    expect(screen.queryByRole('button', { name: i18n.t('manager.details') + ' file0.jpg' })).toBeDisabled()
+    const file = await screen.findByText('file0.jpg')
+    expect(screen.getByRole('treegrid', { name: 'Arquivos de ' + name })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'file0.jpg' })).toBeNull()
+    await userEvent.click(file)
+    await userEvent.keyboard('{Enter}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Ações de file0.jpg' })).toBeNull()
   })
 })
