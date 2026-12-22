@@ -3,6 +3,7 @@ package downloads
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -13,8 +14,7 @@ func TestInfoHashIsStoredInLowerCase(t *testing.T) {
 	upper := strings.ToUpper(testHashHex)
 	base := Download{UserID: 1, InfoHash: upper, Name: "n", Magnet: "m", FilePath: "/x/f"}
 	at := func(file int) Download { d := base; d.FileIndex = file; return d }
-	batch := at(2)
-	res, err := s.BatchCreate(t.Context(), []Download{batch})
+	res, err := s.Add(t.Context(), AddParams{UserID: 1, InfoHash: upper, Name: "n", Magnet: "m", Files: []AddFile{{Index: 2}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +239,9 @@ func TestUpperCaseWholeRowResolves(t *testing.T) {
 	}
 }
 
+// The hash is among what the index looks up, not filtered afterwards.
+var hashIndexed = regexp.MustCompile(`Index Cond: .*info_hash`)
+
 // Finding both spellings does not read the whole table.
 func TestHashSpellingsUseTheIndex(t *testing.T) {
 	s := newTestStore(t)
@@ -255,6 +258,9 @@ func TestHashSpellingsUseTheIndex(t *testing.T) {
 		sqlTorrentNeeded:     {lower, upper, 1, "a", "b", "c", true, "d"},
 		sqlOtherCompletedRow: {lower, upper, []int64{1}, StatusCompleted},
 		sqlHashOwners:        {lower, upper},
+		sqlByKey:             {1, lower, upper, 0},
+		sqlAnyRow:            {1, lower, upper},
+		sqlLockForAdd:        {1, lower, upper, false, "a"},
 		sqlCompletedPathAny:  {lower, upper, 0},
 		sqlCompletedRowsAny:  {lower, upper},
 	} {
@@ -271,8 +277,31 @@ func TestHashSpellingsUseTheIndex(t *testing.T) {
 			plan += line + "\n"
 		}
 		_ = rows.Close()
-		if err := rows.Err(); err != nil || !strings.Contains(plan, "Index Cond: (info_hash") && !strings.Contains(plan, "Index Cond: ((info_hash") {
+		if err := rows.Err(); err != nil || strings.Contains(plan, "Seq Scan") || !hashIndexed.MatchString(plan) {
 			t.Errorf("%s\n%s%v", name, plan, err)
 		}
+	}
+}
+
+// An overtaken torrent gives up its place, and takes the next one, as a whole.
+func TestQueueTopMovesMixedSpellingsTogether(t *testing.T) {
+	s := newTestStore(t)
+	_, ids := mixedRows(t, s)
+	setRows(t, s, "queued_since = now() - interval '9 minutes' + file_index * interval '1 minute'")
+	next := Download{UserID: 1, InfoHash: strings.Repeat("b", 40), Name: "n", Magnet: "m"}
+	if _, err := s.Create(t.Context(), next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(t.Context(), AddParams{UserID: 1, InfoHash: strings.Repeat("c", 40), Magnet: "m", Files: WholeTorrent(), QueueTop: true}); err != nil {
+		t.Fatal(err)
+	}
+	var places, before int
+	if err := s.db.QueryRowContext(t.Context(), `SELECT COUNT(DISTINCT queued_since),
+		COUNT(*) FILTER (WHERE queued_since < (SELECT queued_since FROM downloads WHERE info_hash=?))
+		FROM downloads WHERE id = ANY(?)`, next.InfoHash, ids).Scan(&places, &before); err != nil {
+		t.Fatal(err)
+	}
+	if places != 1 || before != 3 {
+		t.Errorf("the torrent waits at %d places, %d of its 3 files before the next torrent", places, before)
 	}
 }

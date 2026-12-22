@@ -121,18 +121,18 @@ func (h *Handler) finalizeTorrentAdd(userID int, infoHash, name, magnet string, 
 	// import broken if we only fetched the single "best file" (pickBestFile).
 	// The JackUI UI keeps single-file/streaming behavior via its own create path
 	// (handlers/downloads.go), which passes an explicit FileIndex.
-	d, err := h.store.Create(rpcCtx(), downloads.Download{
-		UserID: userID, InfoHash: infoHash, FileIndex: downloads.FileIndexWholeTorrent,
+	priority := addPriority(ta.bandwidthPriority)
+	res, err := h.store.Add(rpcCtx(), downloads.AddParams{
+		UserID: userID, InfoHash: infoHash, Files: downloads.WholeTorrent(),
 		Name: name, Magnet: magnet, Category: category, Source: downloads.SourceArr,
+		Paused: ta.paused, Priority: priority,
 	})
 	if err != nil {
 		return failResp(fmt.Sprintf("failed to create download: %v", err))
 	}
-	if ta.paused {
-		_ = h.store.SetStatus(rpcCtx(), d.UserID, d.ID, downloads.StatusPaused)
-	}
+	d := res.Rows[0]
 	h.applyPeerLimit(*d, ta.peerLimit)
-	h.applyAddPriority(*d, ta.bandwidthPriority)
+	h.applyAddPriority(*d, priority)
 	return successResp(map[string]interface{}{
 		"torrent-added": map[string]interface{}{
 			"id": d.ID, "hashString": infoHash, "name": d.Name, "downloadDir": ta.downloadDir,
@@ -193,22 +193,25 @@ func (h *Handler) addTorrentFilename(filename string) (infoHash, magnet string, 
 	return infoHash, magnet, nil
 }
 
-// applyAddPriority maps Transmission's bandwidth-priority to both the streamer's
-// piece priority (if active) and the download's queue priority column, so a
-// torrent added via a *arr client lands in the right queue tier.
-func (h *Handler) applyAddPriority(d downloads.Download, priority float64) {
-	if priority == 0 {
-		return
-	}
-	label := "normal"
+// addPriority maps Transmission's bandwidth-priority to the queue priority, so
+// a torrent added via a *arr client lands in the right queue tier; "" when the
+// client asked for none.
+func addPriority(priority float64) string {
 	switch int(priority) {
 	case -1:
-		label = downloads.PriorityLow
+		return downloads.PriorityLow
 	case 1:
-		label = downloads.PriorityHigh
+		return downloads.PriorityHigh
 	}
-	_ = h.store.SetPriority(rpcCtx(), d.UserID, d.ID, label)
-	if h.streamer == nil {
+	if priority == 0 {
+		return ""
+	}
+	return downloads.PriorityNormal
+}
+
+// applyAddPriority biases the pieces of a torrent that is already loaded.
+func (h *Handler) applyAddPriority(d downloads.Download, label string) {
+	if label == "" || h.streamer == nil {
 		return
 	}
 	if hh, err := hashFromDownload(d); err == nil {

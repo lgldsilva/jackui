@@ -16,7 +16,7 @@ import (
 // wins. Returns the ids it paused.
 func (s *Store) PauseDownloading(ctx context.Context, ids []int, reason string) ([]int, error) {
 	rows, err := s.db.QueryContext(ctx, `UPDATE downloads SET status=?, error=?
-		WHERE id = ANY(?) AND status=? RETURNING id`, StatusPaused, reason, int64s(ids), StatusDownloading)
+		WHERE id IN (SELECT id FROM downloads WHERE id = ANY(?) AND status=? ORDER BY id FOR UPDATE) RETURNING id`, StatusPaused, reason, int64s(ids), StatusDownloading)
 	if err != nil {
 		return nil, err
 	}
