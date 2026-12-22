@@ -104,7 +104,7 @@ func (w *Worker) runCompletionMove(d Download, name string, relPaths []string, w
 	// updated by now, so EnsureActive's relocatedStorage resolves to the real file.
 	// For non-seed downloads that were renamed, reseedAfterCompletion still drops
 	// the torrent so the stale handle on the moved file is released.
-	if renamed && w.rowDeleted(d.ID) { // the rename can take half a minute
+	if w.rowDeleted(d.ID) { // the AI call can take half a minute, renaming or not
 		w.dropDeletedTorrent(d)
 		return
 	}

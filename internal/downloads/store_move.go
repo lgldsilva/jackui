@@ -49,13 +49,14 @@ func (s *Store) ExistingIDs(ctx context.Context, ids []int) (map[int]bool, error
 
 // TorrentNeeded reports whether a row other than exceptID (any owner) still
 // needs torrent infoHash loaded: one wanting its data or, when completedSeeds,
-// a finished one that was not seed-stopped. Unlike OtherLiveRow, a finished
-// download of a torrent nobody seeds does not count.
+// a finished one that was not seed-stopped. A seed from Drive always counts: its
+// pin may be gone already, cleared by the delete itself. Unlike OtherLiveRow, a
+// finished download of a torrent nobody seeds does not count.
 func (s *Store) TorrentNeeded(ctx context.Context, infoHash string, exceptID int, completedSeeds bool) (bool, error) {
 	var found bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
 		WHERE lower(info_hash) = lower(?) AND id <> ? AND archived_at IS NULL
-		  AND (status IN (?, ?, ?) OR (? AND status = ? AND seed_stopped_at IS NULL)))`,
+		  AND (status IN (?, ?, ?) OR ((? OR keep_seeding) AND status = ? AND seed_stopped_at IS NULL)))`,
 		infoHash, exceptID, StatusQueued, StatusDownloading, StatusMoving, completedSeeds, StatusCompleted).Scan(&found)
 	return found, err
 }
