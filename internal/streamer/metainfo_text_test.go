@@ -196,7 +196,9 @@ func TestMetainfoTextBlanksKeys(t *testing.T) {
 		"https://t.org/x?passkey= SECRET":  "https://t.org *",
 		"Author: Bob":                      "Author: Bob",
 		"token ring, key of C, auth by me, pass-through": "token ring, key of C, auth by me, pass-through",
-		"passkeys": "passkeys",
+		"torrent_pass SECRET":                            "torrent_pass *",
+		"passkey2=SECRET":                                "passkey2=*",
+		"passkeys":                                       "passkeys",
 	} {
 		if got := factsWith(t, text).Comment; got != want {
 			t.Errorf("%q → %q, want %q", text, got, want)

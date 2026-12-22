@@ -87,7 +87,7 @@ func blankKeys(text string) string {
 		value := i + len(sep)
 		if value == len(u.s) || !namesKey(before, word, sep) {
 			before = ""
-			if len(sep) == 1 && strings.Contains("_- ", sep) {
+			if sep == "_" || sep == "-" || sep == " " {
 				before = word
 			}
 			continue
