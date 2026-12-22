@@ -28,6 +28,10 @@ describe('localBrowseTarget', () => {
     expect(t).toEqual({ mount: 'Filmes', path: 'Dune' })
   })
 
+  it('ignores a mount whose folder the server does not tell', () => {
+    expect(localBrowseTarget('/mnt/storage/movies/Dune/Dune.mkv', [{ name: 'X', path: '' }], 'admin')).toBeNull()
+  })
+
   it('returns null when the path is not under any mount', () => {
     expect(localBrowseTarget('/data/streams/x.mkv', mounts, 'admin')).toBeNull()
     expect(localBrowseTarget('', mounts, 'admin')).toBeNull()

@@ -17,8 +17,7 @@ type Answer = RemovalReport | { done: false; removal: string }
 /** The removal may have run, but nobody can tell what it deleted. */
 export class RemovalUnconfirmed extends Error {}
 
-/** Removes the rows AND their files. All rows of a torrent must go in one call:
- * one left out counts as another download using the files. A long removal goes
+/** Removes the torrents of these rows, whole, AND their files. A long removal goes
  * on without the request, and each question is held by the server until it ends
  * or a few seconds pass. */
 export async function downloadRemoveWithFiles(ids: number[]): Promise<RemovalReport> {

@@ -1,4 +1,4 @@
-import { Archive, ArrowUpCircle, MoreHorizontal, Pause, Play, Trash2, Upload, type LucideIcon } from 'lucide-react'
+import { Archive, ArrowUpCircle, FolderOpen, MoreHorizontal, Pause, Play, Trash2, Upload, type LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { Row } from './queue'
 import type { RowActionsApi } from './useRowActions'
@@ -21,7 +21,7 @@ export function Actions({ rows, actions, disabled, more }: Readonly<{
   more: (x: number, y: number, opener: HTMLElement) => void
 }>) {
   const { t } = useTranslation()
-  const { busy, result } = actions
+  const { busy, result, links } = actions
   const planned = disabled ? [] : actions.plan(rows)
   // Pause, resume and seed keep acting on every selected row, Drive included.
   const targets = (id: Button['id']) => id === 'pause' || id === 'resume' || id === 'seed'
@@ -42,5 +42,6 @@ export function Actions({ rows, actions, disabled, more }: Readonly<{
         more(box.left, box.bottom, e.currentTarget)
       }}><MoreHorizontal size={15}/></button>}
     {result && <span role="status"><button onClick={actions.dismiss}>{result} ×</button></span>}
+    {links.map(l => <button className="dm-btn" key={l.label} onClick={l.open}><FolderOpen size={15}/>{l.label}</button>)}
   </>
 }

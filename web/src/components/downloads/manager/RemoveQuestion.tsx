@@ -7,8 +7,9 @@ import type { Row } from './queue'
 const sizeOf = (rows: readonly Row[]) => formatBytesOrDash(rows.reduce((sum, r) => sum + r.size, 0))
 
 /** Body of the removal dialog. The tick starts off every time: deleting files
- * is chosen for these torrents, never remembered. */
-export function RemoveQuestion({ rows, onFiles }: Readonly<{ rows: readonly Row[]; onFiles: (v: boolean) => void }>) {
+ * is chosen for these torrents, never remembered. leftOut: some of them also have
+ * archived items, which this removal does not reach. */
+export function RemoveQuestion({ rows, leftOut, onFiles }: Readonly<{ rows: readonly Row[]; leftOut?: boolean; onFiles: (v: boolean) => void }>) {
   const { t } = useTranslation()
   const [files, setFiles] = useState(false)
   const id = useId()
@@ -28,5 +29,6 @@ export function RemoveQuestion({ rows, onFiles }: Readonly<{ rows: readonly Row[
       {t('manager.remove.scope', { count: local.length, size: sizeOf(local) })}
     </p>
     {local.some(r => r.files.some(isArchived)) && <p className="text-text-secondary">{t('manager.remove.archivedNote')}</p>}
+    {leftOut && <p className="text-text-secondary">{t('manager.remove.archivedLeft')}</p>}
   </div>
 }

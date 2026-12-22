@@ -40,7 +40,7 @@ export function useRowActions({ content: c, scope, guest, admin, refresh, clear 
   const publication = usePublication()
   const userId = useAuthOptional()?.user?.id
   const { execute, track, ...status } = useJobRunner(refresh, clear)
-  const remove = useRemoveRows(c, track)
+  const remove = useRemoveRows(c, scope.risk, track)
   const destinations = publication?.destinations ?? []
   const context: ActionContext = {
     content: c, scope, destinations, guest, admin,

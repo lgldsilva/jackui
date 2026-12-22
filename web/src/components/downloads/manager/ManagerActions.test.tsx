@@ -45,7 +45,7 @@ const pack = {
 const pub = {
   id: 'p1', name: 'Pub', state: 'publishing', sourceMode: 'swarm', seedRequested: true, accountId: 'a', logicalId: 'b', assetId: 'x', contentSize: 10, createdAt: '', updatedAt: '',
 } satisfies Publication
-const page: Calls = Object.fromEntries('onDelete onDeleteMany onTorrentDelete onStopSeed onStopSeedMany onPromoteMany onPlay onTorrentPlay onSetPriority onTorrentPriority onArchiveMany'.split(' ').map(n => [n, vi.fn()]))
+const page: Calls = Object.fromEntries('onDeleteMany onTorrentDelete onStopSeed onStopSeedMany onPromoteMany onPlay onTorrentPlay onSetPriority onTorrentPriority onArchiveMany'.split(' ').map(n => [n, vi.fn()]))
 const openLocal = vi.fn()
 
 function show({ extra: more, ...extra }: { activeTab?: string; magnet?: string; extra?: DownloadEntry } = {}) {
@@ -116,7 +116,7 @@ describe('one row', () => {
   })
 
   it.each([
-    ['Active', ['Remove'], page.onDelete, [1, true]], ['Stream e', ['Remove'], page.onTorrentDelete, ['e'.repeat(40)]],
+    ['Active', ['Remove'], page.onDeleteMany, [[expect.objectContaining({ id: 1 })], [], true]], ['Stream e', ['Remove'], page.onTorrentDelete, ['e'.repeat(40)]],
     ['Done', ['Stop & remove'], page.onStopSeed, [3, 'Done']], ['Done', ['Promote'], page.onPromoteMany, [[expect.objectContaining({ id: 3 })]]],
     ['Active', ['Play'], page.onPlay, [expect.objectContaining({ id: 1 })]], ['Stream e', ['Play'], page.onTorrentPlay, [expect.objectContaining({ name: 'Stream e' })]],
     ['Done', ['Open in local'], openLocal, []], ['Done', ['Publish to Drive'], ui.open, [expect.objectContaining({ id: 3 })]],
@@ -230,6 +230,19 @@ it('stops several seeds at once through the batch handler', () => {
 })
 
 describe('toolbar', () => {
+  it('leads to the files that stayed until the message is dismissed', async () => {
+    ui.confirm.mockImplementation(async ({ message }) => { message.props.onFiles(true); return true })
+    const post = vi.fn(async () => ({ data: { done: true, deleted: 1, total: 1, failed: [], skipped: [], torrents: [{ infoHash: '3'.repeat(40), deletedFiles: 0, kept: [{ reason: 'in_use', files: 1 }] }] } }))
+    Object.assign((await import('../../../api/http')).api, { post })
+    show()
+    menu('Done', 'Remove')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open in Local' }))
+    expect(openLocal).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith('/downloads/batch/delete', { ids: [3], deleteFiles: true })
+    fireEvent.click(screen.getByRole('status').querySelector('button')!)
+    expect(screen.queryByRole('button', { name: 'Open in Local' })).toBeNull()
+  })
+
   it('offers the common actions for the selection and asks before archiving', async () => {
     const refresh = show()
     expect(tool('More actions')).toBeDisabled()
@@ -237,7 +250,7 @@ describe('toolbar', () => {
     check('Done', 'Pub')
     expect(tool('Promote')).toBeEnabled()
     fireEvent.click(tool('Remove'))
-    await waitFor(() => expect(page.onDelete).toHaveBeenCalledWith(3, true))
+    await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 3 })], [], true))
     ui.confirm.mockClear()
     fireEvent.click(tool('Archive'))
     await settle(refresh)

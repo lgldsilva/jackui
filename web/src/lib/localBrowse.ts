@@ -9,7 +9,8 @@ export type LocalBrowseTarget = { mount: string; path: string }
  * lives under + the folder to open. Strips the per-user subdir prefix the same
  * way the player does (UserSubpath mounts isolate files under `/{username}/` and
  * the backend re-scopes by username when resolving). Returns null when the path
- * isn't under any browsable mount (e.g. a cache-only completion).
+ * isn't under any browsable mount (e.g. a cache-only completion), or when the
+ * server does not tell where the mounts are (access policy active).
  *
  * `targetIsDir` is true for whole-torrent downloads (file_path IS the folder, so
  * open it directly) and false for a single file (open the folder containing it).
@@ -21,7 +22,7 @@ export function localBrowseTarget(
   targetIsDir = false,
 ): LocalBrowseTarget | null {
   if (!filePath) return null
-  const m = mounts.find(mt => filePath === mt.path || filePath.startsWith(mt.path + '/'))
+  const m = mounts.find(mt => mt.path && (filePath === mt.path || filePath.startsWith(mt.path + '/')))
   if (!m) return null
 
   let rel = filePath.slice(m.path.length).replace(/^\/+/, '')

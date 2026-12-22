@@ -36,8 +36,7 @@ export function DownloadsTabContent(props: {
   readonly onTorrentPlay: (t: TorrentInfo) => void
   readonly onPause: (id: number) => void
   readonly onResume: (id: number) => void
-  /** confirmed: the caller already asked. */
-  readonly onDelete: (id: number, confirmed?: boolean) => void
+  readonly onDelete: (id: number) => void
   readonly onPlay: (d: DownloadEntry) => void
   readonly onInspect: (d: DownloadEntry) => void
   readonly openLocalFor: (d: DownloadEntry) => (() => void) | undefined
@@ -45,6 +44,7 @@ export function DownloadsTabContent(props: {
   readonly onStopSeed: (id: number, name: string) => void
   readonly onPromoteMany: (ds: DownloadEntry[]) => void
   /** hashes: live torrents without a download row, removed in the same go. */
+  /** confirmed: the caller already asked, about whole torrents. */
   readonly onDeleteMany: (ds: DownloadEntry[], hashes?: readonly string[], confirmed?: boolean) => void
   readonly onStopSeedMany: (ds: DownloadEntry[]) => void
   readonly onRetryMany: (ds: DownloadEntry[]) => void
