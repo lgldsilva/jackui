@@ -64,6 +64,7 @@ func NewOfflineForTesting(dir string) (*Streamer, error) {
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.DataDir = dir
 	cfg.NoDHT, cfg.DisableTrackers, cfg.DisableTCP, cfg.DisableUTP = true, true, true, true
+	cfg.NoDefaultPortForwarding = true
 	cfg.ListenPort = 0
 	return newWithClientForTesting(dir, cfg)
 }
