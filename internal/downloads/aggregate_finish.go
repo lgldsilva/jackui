@@ -24,16 +24,23 @@ func (w *Worker) runGroupCompletionMove(g Group, name string, movers []groupMove
 	if errors.Is(err, errMoveShutdown) {
 		return // leave rows `moving` for boot rescue
 	}
-	left := w.survivingMovers(movers)
-	switch {
-	case len(left) == 0:
-		w.endGroupMove(movers)
-		w.abandonMove(g.Members[0], name, job)
-	case err != nil:
-		w.failGroupMove(g, name, left, job, err)
-	default:
-		w.finishGroupMove(g, name, left, total, job)
+	if err == nil {
+		w.finishGroupMove(g, name, movers, total, job)
+		return
 	}
+	left := w.survivingMovers(movers)
+	if len(left) == 0 {
+		w.abandonGroupMove(name, movers, job)
+		return
+	}
+	w.failGroupMove(g, name, left, job, err)
+}
+
+// abandonGroupMove settles on a row that WAS in the move: the group may also
+// hold a member that was not (paused at the hand-off) and is live again.
+func (w *Worker) abandonGroupMove(name string, movers []groupMover, job *transfer.Job) {
+	w.endGroupMove(movers)
+	w.abandonMove(movers[0].row, name, job)
 }
 
 // attemptGroupMove is moveGroupFiles with bounded retries, like
@@ -92,14 +99,14 @@ func (w *Worker) finishGroupMove(g Group, name string, movers []groupMover, tota
 	if _, err := w.store.CompleteGroup(w.writeCtx(), ids); err != nil {
 		log.Printf("downloads: set group %s completed: %v", g.Key, err)
 	}
-	w.endGroupMove(movers)
-	// Every row may have been deleted since the caller looked: settle the
-	// outcome on who is left AFTER the update.
-	movers = w.survivingMovers(movers)
-	if len(movers) == 0 {
-		w.abandonMove(g.Members[0], name, job)
+	// Settled on who is left AFTER the update: a row can go at any point of it.
+	left := w.survivingMovers(movers)
+	if len(left) == 0 {
+		w.abandonGroupMove(name, movers, job)
 		return
 	}
+	w.endGroupMove(movers)
+	movers = left
 	w.releaseProtection(name, parseHash(g.Members[0].InfoHash), -1)
 	job.Done()
 	log.Printf("downloads: completed group %s %q (%d files)", g.Key, name, len(movers))

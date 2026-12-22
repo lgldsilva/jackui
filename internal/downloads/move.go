@@ -84,6 +84,10 @@ func (w *Worker) runCompletionMove(d Download, name string, relPaths []string, w
 	// first (and persisting the new path via SetFilePath) lets the reseed's
 	// relocatedStorage resolve the FINAL location. Runs inline: runCompletionMove
 	// is already off the tick loop, in its own goroutine.
+	if w.rowDeleted(d.ID) {
+		w.dropDeletedTorrent(d)
+		return
+	}
 	renamed := false
 	// AI auto-rename (Plex-style) when configured. Whole-torrent rows skip it:
 	// the rename chain targets ONE video file, not a tree of N files, and its
@@ -100,8 +104,8 @@ func (w *Worker) runCompletionMove(d Download, name string, relPaths []string, w
 	// updated by now, so EnsureActive's relocatedStorage resolves to the real file.
 	// For non-seed downloads that were renamed, reseedAfterCompletion still drops
 	// the torrent so the stale handle on the moved file is released.
-	if w.rowDeleted(d.ID) {
-		w.dropDeletedTorrent(d) // deleted while it was being renamed
+	if renamed && w.rowDeleted(d.ID) { // the rename can take half a minute
+		w.dropDeletedTorrent(d)
 		return
 	}
 	w.reseedAfterCompletion(d, renamed)
@@ -174,7 +178,14 @@ func (w *Worker) reseedAfterCompletion(d Download, renamed bool) {
 	w.streamer.Drop(h)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	if _, err := w.streamer.EnsureActive(ctx, d.SeedSource()); err != nil {
+	err := w.activateSeed(ctx, d.SeedSource())
+	if w.rowDeleted(d.ID) {
+		// Deleted meanwhile: Remove found nothing loaded to drop, and the
+		// activation persisted the seed again.
+		w.dropDeletedTorrent(d)
+		return
+	}
+	if err != nil {
 		log.Printf("downloads: reseed #%d %q failed: %v", d.ID, d.Name, err)
 		return
 	}

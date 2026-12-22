@@ -64,7 +64,9 @@ func TestReleaseProtection_LastReadingMoveReleases(t *testing.T) {
 	if w.streamer.IsDownloadProtected("Pack") {
 		t.Fatal("nobody reads the files anymore")
 	}
-	if !w.moveHolds(h, 1) || w.moveHolds(parseHash(""), 1) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.moveHoldsLocked(h, 1) || w.moveHoldsLocked(parseHash(""), 1) {
 		t.Fatal("a move that has not ended still settles the torrent")
 	}
 }

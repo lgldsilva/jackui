@@ -47,7 +47,8 @@ func newMoveRig(t *testing.T) *moveRig {
 	})
 	r.w.moveBackoff = time.Hour // a retry must never be what ends a test
 	r.w.drop, r.w.dropSeed = r.rec.drop, r.rec.dropSeed
-	r.w.matchesSeed = func(metainfo.Hash) bool { r.reseeds.Add(1); return false }
+	r.w.matchesSeed = func(metainfo.Hash) bool { return true }
+	r.w.activateSeed = func(context.Context, string) error { r.reseeds.Add(1); return nil }
 	r.tor = wholeSpecTorrent(t, "Pack", [][]string{{"a.bin"}, {"b.bin"}})
 	r.writeCache("a.bin")
 	r.writeCache("b.bin")
@@ -122,6 +123,12 @@ func (r *moveRig) remove(d Download) {
 func (r *moveRig) settle() {
 	r.t.Helper()
 	waitFor(r.t, "the move to release its files", func() bool { return !r.s.IsDownloadProtected("Pack") })
+	r.settleSlot()
+}
+
+// settleSlot waits for the slot only: enough once the move is known to hold it.
+func (r *moveRig) settleSlot() {
+	r.t.Helper()
 	idle := make(chan struct{})
 	r.w.tracker.Submit("probe", "probe", 0, 0, func(j *transfer.Job) { j.Done(); close(idle) })
 	select {
@@ -309,7 +316,7 @@ func TestDeleteOneRowOfMovingPack_KeepsTheRest(t *testing.T) {
 	if n := completions(events.DownloadKindGroup) + completions(events.DownloadKindSingle) - r.done; n != 1 {
 		t.Errorf("completions = %v, want 1", n)
 	}
-	waitFor(t, "re-seed decision", func() bool { return r.reseeds.Load() == 1 })
+	waitFor(t, "re-seed", func() bool { return r.reseeds.Load() == 1 })
 	waitFor(t, "notification", func() bool { return r.ntfy.Load() == 1 })
 }
 

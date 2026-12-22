@@ -152,12 +152,6 @@ func (w *Worker) moveHoldsLocked(h metainfo.Hash, excludeID int) bool {
 	return false
 }
 
-func (w *Worker) moveHolds(h metainfo.Hash, excludeID int) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.moveHoldsLocked(h, excludeID)
-}
-
 // cancelDeletedMoves catches the deletes that never reach Remove: the
 // Transmission RPC and a node sharing this database without running a worker.
 func (w *Worker) cancelDeletedMoves() {
@@ -207,12 +201,27 @@ func (w *Worker) abandonMove(d Download, name string, job *transfer.Job) {
 }
 
 // dropDeletedTorrent stops a deleted row's torrent unless another row needs it.
+// Only the database is asked: a row tracked, resolving or moving in memory has
+// one there too, and deferring to another move could leave the drop to one that
+// is being abandoned as well.
 func (w *Worker) dropDeletedTorrent(d Download) {
 	h := parseHash(d.InfoHash)
-	if h == (metainfo.Hash{}) || w.hashInUse(h, d.ID) || w.moveHolds(h, d.ID) || w.otherRowNeeds(d) {
+	if h == (metainfo.Hash{}) {
 		return
 	}
-	w.dropTorrentSeed(h)
+	needed, err := w.store.TorrentNeeded(w.writeCtx(), d.InfoHash, d.ID, w.seedsWhenDone(h))
+	if err != nil {
+		log.Printf("downloads: deleted #%d: check other rows: %v", d.ID, err)
+		return // stopping someone else's transfer is worse than an idle handle
+	}
+	if !needed {
+		w.dropTorrentSeed(h)
+	}
+}
+
+// seedsWhenDone reports whether a completed row keeps torrent h loaded.
+func (w *Worker) seedsWhenDone(h metainfo.Hash) bool {
+	return (w.matchesSeed != nil && w.matchesSeed(h)) || w.streamer.IsSeedPinned(h)
 }
 
 // survivingMovers filters out the pack members deleted during the move.
