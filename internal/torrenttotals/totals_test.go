@@ -8,6 +8,8 @@ import (
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
+func mine(hash string) Asked { return Asked{InfoHash: hash} }
+
 func TestTotalsAddWhatIsNotWrittenYet(t *testing.T) {
 	b := newBench()
 	h := &fakeHandle{streamer.TransferCounters{Downloaded: 10, Uploaded: 1}}
@@ -21,11 +23,11 @@ func TestTotalsAddWhatIsNotWrittenYet(t *testing.T) {
 	b.clock = b.clock.Add(20 * time.Second)
 	now := streamer.TransferCounters{Downloaded: 15, Uploaded: 1}
 	const unknown = "cccccccccccccccccccccccccccccccccccccccc"
-	got, err := b.r.Totals(t.Context(), map[string]Live{hashA: {h, now}, hashB: {}, unknown: {}})
+	got, err := b.r.Totals(t.Context(), map[Asked]Live{mine(hashA): {h, now}, mine(hashB): {}, mine(unknown): {}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := got[hashA]
+	a := got[mine(hashA)]
 	if a.Downloaded != 1015 || a.Uploaded != 1 || a.ActiveSeconds != 660 {
 		t.Errorf("totals = %+v, want stored + measured + moved since", a)
 	}
@@ -36,17 +38,17 @@ func TestTotalsAddWhatIsNotWrittenYet(t *testing.T) {
 	// node's: the later one is the answer.
 	newer := b.clock.Add(-time.Second)
 	b.store.stored = map[string]Totals{hashA: {LastActivityAt: &newer}}
-	again, err := b.r.Totals(t.Context(), map[string]Live{hashA: {}})
-	if err != nil || !again[hashA].LastActivityAt.Equal(newer) {
-		t.Errorf("last activity = %v (%v), want %v", again[hashA].LastActivityAt, err, newer)
+	again, err := b.r.Totals(t.Context(), map[Asked]Live{mine(hashA): {}})
+	if err != nil || !again[mine(hashA)].LastActivityAt.Equal(newer) {
+		t.Errorf("last activity = %v (%v), want %v", again[mine(hashA)].LastActivityAt, err, newer)
 	}
 	if a.LastActivityAt == nil || !a.LastActivityAt.Equal(b.clock) {
 		t.Errorf("bytes moved since the sample: last activity = %v, want now", a.LastActivityAt)
 	}
-	if bt := got[hashB]; !bt.CountedSince.Equal(time.Unix(1000, 0)) || bt.LastActivityAt != nil {
+	if bt := got[mine(hashB)]; !bt.CountedSince.Equal(time.Unix(1000, 0)) || bt.LastActivityAt != nil {
 		t.Errorf("not stored yet = %+v, want counted since first seen and no activity", bt)
 	}
-	if _, ok := got[unknown]; ok {
+	if _, ok := got[mine(unknown)]; ok {
 		t.Error("a torrent never measured must be absent, not zero")
 	}
 }
@@ -57,16 +59,83 @@ func TestTotalsIgnoreAnUnsampledHandle(t *testing.T) {
 	b := newBench()
 	b.loaded[hashA] = Loaded{Handle: &fakeHandle{streamer.TransferCounters{Downloaded: 10}}}
 	b.step(0)
-	got, err := b.r.Totals(t.Context(), map[string]Live{hashA: {&fakeHandle{}, streamer.TransferCounters{Downloaded: 500}}})
-	if err != nil || got[hashA].Downloaded != 10 {
-		t.Errorf("downloaded = %d (%v), want 10", got[hashA].Downloaded, err)
+	got, err := b.r.Totals(t.Context(), map[Asked]Live{mine(hashA): {&fakeHandle{}, streamer.TransferCounters{Downloaded: 500}}})
+	if err != nil || got[mine(hashA)].Downloaded != 10 {
+		t.Errorf("downloaded = %d (%v), want 10", got[mine(hashA)].Downloaded, err)
 	}
 }
 
 func TestTotalsReportAFailedRead(t *testing.T) {
 	b := newBench()
 	b.store.err = errors.New("down")
-	if _, err := b.r.Totals(t.Context(), map[string]Live{hashA: {}}); err == nil {
+	if _, err := b.r.Totals(t.Context(), map[Asked]Live{mine(hashA): {}}); err == nil {
 		t.Error("want the error")
+	}
+}
+
+// Somebody else's use of the torrent is not told to who added it later, but who
+// added it first sees their own from the first minute on.
+func TestTotalsHideWhatBeganBeforeTheUsersRow(t *testing.T) {
+	s, db := newStore(t)
+	exec(t, db, `INSERT INTO users (id, username, password_hash, role) OVERRIDING SYSTEM VALUE VALUES (71, 'second', 'x', 'user')`)
+	addRow(t, db, hashA, 0, "completed")
+	b := newBench()
+	b.r.store = s
+	b.r.now, b.r.lookedAt = time.Now, time.Now()
+	h := &fakeHandle{streamer.TransferCounters{Uploaded: 10}}
+	b.loaded[hashA] = Loaded{Handle: h}
+	b.step(0)
+	exec(t, db, `INSERT INTO downloads (user_id, info_hash, file_index, file_path, file_size, name, magnet, status)
+	 VALUES (71, $1, 0, '', 1, 'n', 'm', 'queued')`, hashA)
+	second, stranger := Asked{71, hashA}, Asked{72, hashA}
+	check := func(when string, uploaded int64, to Asked) {
+		t.Helper()
+		l := Live{h, h.c}
+		got, err := b.r.Totals(t.Context(), map[Asked]Live{mine(hashA): l, second: l, stranger: l})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[to].Uploaded != uploaded {
+			t.Errorf("%s: got %+v, want %d uploaded for %+v only", when, got, uploaded, to)
+		}
+	}
+	check("measured", 10, mine(hashA))
+	b.flush(true)
+	check("written", 10, mine(hashA))
+	h.c.Uploaded = 12
+	check("moved since", 12, mine(hashA))
+
+	// The first user leaves: what was counted for them goes with them.
+	exec(t, db, `DELETE FROM downloads WHERE user_id = 0`)
+	if got, err := b.r.Totals(t.Context(), map[Asked]Live{second: {h, h.c}}); err != nil || len(got) != 0 {
+		t.Errorf("before the next sample: %+v, %v; want nothing", got, err)
+	}
+	b.step(0)
+	h.c.Uploaded = 15
+	check("the second user's own", 3, second)
+	b.flush(true)
+	b.step(0)
+	b.flush(true)
+	check("and written", 3, second)
+}
+
+// Between two samples the looks at a torrent count too.
+func TestTotalsIncludeWhatWasLookedAt(t *testing.T) {
+	b := newBench()
+	h := &fakeHandle{}
+	b.loaded[hashA] = Loaded{Handle: h}
+	b.step(0)
+	h.c.Uploaded = 4
+	reopened := &fakeHandle{streamer.TransferCounters{Uploaded: 6}}
+	b.loaded[hashA] = Loaded{Handle: reopened}
+	b.look(time.Second)
+	got, err := b.r.Totals(t.Context(), map[Asked]Live{mine(hashA): {reopened, streamer.TransferCounters{Uploaded: 7}}})
+	if err != nil || got[mine(hashA)].Uploaded != 11 {
+		t.Errorf("uploaded = %d (%v), want 4 + 7", got[mine(hashA)].Uploaded, err)
+	}
+	b.step(time.Second)
+	b.flush(true)
+	if got := b.store.sum(hashA).Uploaded; got != 10 {
+		t.Errorf("written = %d, want 4 + 6: asking must not change what is measured", got)
 	}
 }

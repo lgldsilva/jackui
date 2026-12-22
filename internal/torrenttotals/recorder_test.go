@@ -46,10 +46,11 @@ func (f *fakeStore) Add(ctx context.Context, d []Delta) error {
 	return nil
 }
 
-func (f *fakeStore) Get(context.Context, []string) (map[string]Totals, error) {
-	out := maps.Clone(f.stored)
-	if out == nil {
-		out = map[string]Totals{}
+func (f *fakeStore) Get(_ context.Context, asked []Asked) (map[Asked]Stored, error) {
+	out := map[Asked]Stored{}
+	for _, a := range asked {
+		tot, written := f.stored[a.InfoHash]
+		out[a] = Stored{Totals: tot, Written: written}
 	}
 	return out, f.err
 }

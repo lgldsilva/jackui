@@ -27,7 +27,7 @@ func TestDownloadsDetails_General(t *testing.T) {
 	}
 	s.SetRateLimits(1000, 0)
 	d := newStatsRow(t, store, hash, 0)
-	totals := &fakeTotals{out: map[string]torrenttotals.Totals{hash: {Downloaded: 1000, Uploaded: 300, ActiveSeconds: 30, SeedingSeconds: 10}}}
+	totals := &fakeTotals{out: map[torrenttotals.Asked]torrenttotals.Totals{{InfoHash: hash}: {Downloaded: 1000, Uploaded: 300, ActiveSeconds: 30, SeedingSeconds: 10}}}
 	details := DownloadsDetails(store, s, totals)
 
 	type answer struct {

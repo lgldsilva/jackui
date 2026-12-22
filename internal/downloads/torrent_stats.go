@@ -33,8 +33,8 @@ type TorrentStats struct {
 // AssignTorrentStats sets TorrentStats on the first row of each torrent in
 // list, which must hold all its rows. One row only: a pack is thousands of rows
 // and repeating the object on each would grow every poll with its files. stats
-// is asked once per torrent and may leave AddedAt/CompletedAt out.
-func AssignTorrentStats(list []Download, stats func(infoHash string) TorrentStats) {
+// is asked once per owner and torrent and may leave AddedAt/CompletedAt out.
+func AssignTorrentStats(list []Download, stats func(userID int, infoHash string) TorrentStats) {
 	type group struct {
 		first     int
 		added     time.Time
@@ -60,7 +60,7 @@ func AssignTorrentStats(list []Download, stats func(infoHash string) TorrentStat
 		}
 	}
 	for k, g := range groups {
-		st := stats(k.infoHash)
+		st := stats(k.userID, k.infoHash)
 		st.AddedAt = &g.added
 		if !g.open {
 			st.CompletedAt = &g.completed

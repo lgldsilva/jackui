@@ -32,11 +32,12 @@ func TestTorrentTotalsWrittenOnCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := totals.Get(t.Context(), []string{h.HexString()})
+	asked := torrenttotals.Asked{InfoHash: h.HexString()}
+	got, err := totals.Get(t.Context(), []torrenttotals.Asked{asked})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got[h.HexString()]; !ok {
+	if !got[asked].Written {
 		t.Error("the cleanup must write the loaded torrent's totals")
 	}
 }

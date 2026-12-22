@@ -17,7 +17,7 @@ func TestAssignTorrentStats(t *testing.T) {
 		{ID: 6, Status: StatusQueued, CreatedAt: day(7)},
 		{ID: 7, Status: StatusQueued, CreatedAt: day(8)},
 	}
-	AssignTorrentStats(list, func(string) TorrentStats { return TorrentStats{} })
+	AssignTorrentStats(list, func(int, string) TorrentStats { return TorrentStats{} })
 	want := map[int][2]*time.Time{1: {at(2), at(6)}, 3: {at(1), nil}, 5: {at(1), at(9)}, 6: {at(7), nil}, 7: {at(8), nil}}
 	for _, d := range list {
 		w, first := want[d.ID]

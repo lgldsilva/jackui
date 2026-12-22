@@ -16,7 +16,8 @@ export type DownloadDisplayState =
 
 // What is known about a whole torrent. An unknown field is absent; 0 is a
 // measured zero. total*, *Seconds, lastActivityAt and seenCompleteAt count since
-// totalsSince: an older torrent has moved more.
+// totalsSince: an older torrent has moved more. They are unknown to who added a
+// torrent others already had here.
 export type TorrentStats = {
   addedAt?: string
   completedAt?: string        // absent until every row is completed

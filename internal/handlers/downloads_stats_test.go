@@ -21,12 +21,12 @@ import (
 
 type fakeTotals struct {
 	calls int
-	asked map[string]torrenttotals.Live
-	out   map[string]torrenttotals.Totals
+	asked map[torrenttotals.Asked]torrenttotals.Live
+	out   map[torrenttotals.Asked]torrenttotals.Totals
 	err   error
 }
 
-func (f *fakeTotals) Totals(_ context.Context, live map[string]torrenttotals.Live) (map[string]torrenttotals.Totals, error) {
+func (f *fakeTotals) Totals(_ context.Context, live map[torrenttotals.Asked]torrenttotals.Live) (map[torrenttotals.Asked]torrenttotals.Totals, error) {
 	f.calls++
 	f.asked = live
 	return f.out, f.err
@@ -76,7 +76,7 @@ func TestDownloadsList_TorrentStats(t *testing.T) {
 	}
 	newStatsRow(t, store, unloaded, 0)
 	since := time.Now().Add(-time.Hour)
-	totals := &fakeTotals{out: map[string]torrenttotals.Totals{live: {Downloaded: 5, ActiveSeconds: 60, CountedSince: since}}}
+	totals := &fakeTotals{out: map[torrenttotals.Asked]torrenttotals.Totals{{InfoHash: live}: {Downloaded: 5, ActiveSeconds: 60, CountedSince: since}}}
 
 	var rows []map[string]json.RawMessage
 	getJSON(t, DownloadsList(store, s, nil, nil, "", totals), "/d", "/d", &rows)
@@ -107,7 +107,7 @@ func TestDownloadsList_TorrentStats(t *testing.T) {
 	if b := stats[unloaded]; len(b) != 1 || b["addedAt"] == nil {
 		t.Errorf("a torrent never seen here = %v, want only addedAt", b)
 	}
-	if got := totals.asked[live]; got.Handle == nil || totals.asked[unloaded].Handle != nil {
+	if got := totals.asked[torrenttotals.Asked{InfoHash: live}]; got.Handle == nil || totals.asked[torrenttotals.Asked{InfoHash: unloaded}].Handle != nil {
 		t.Error("the totals must get the live reading of loaded torrents only")
 	}
 }
@@ -142,6 +142,25 @@ func TestDownloadsList_StatsDoNotGrowWithFiles(t *testing.T) {
 	}
 	if with != 1 {
 		t.Errorf("stats on %d rows, want 1", with)
+	}
+}
+
+// Each owner's rows of one torrent get what that owner may know: here only the
+// first may be told the totals.
+func TestTorrentStatsArePerOwner(t *testing.T) {
+	hash := strings.Repeat("E", 40)
+	list := append(packRows(hash, 2), packRows(hash, 2)...)
+	list[2].UserID, list[3].UserID = 7, 7
+	totals := &fakeTotals{out: map[torrenttotals.Asked]torrenttotals.Totals{{InfoHash: strings.ToLower(hash)}: {Uploaded: 9}}}
+	enrichTorrentStats(t.Context(), list, nil, nil, totals)
+	if totals.calls != 1 || len(totals.asked) != 2 {
+		t.Errorf("asked %d times about %+v, want once about both owners", totals.calls, totals.asked)
+	}
+	if st := list[0].TorrentStats; st == nil || st.TotalUploaded == nil || *st.TotalUploaded != 9 {
+		t.Errorf("first owner = %+v", st)
+	}
+	if st := list[2].TorrentStats; st == nil || st.TotalUploaded != nil || st.TotalsSince != nil {
+		t.Errorf("second owner = %+v, want no totals", st)
 	}
 }
 

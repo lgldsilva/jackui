@@ -58,7 +58,7 @@ func FromStreamer(s *streamer.Streamer) Source {
 
 type totalsStore interface {
 	Add(ctx context.Context, deltas []Delta) error
-	Get(ctx context.Context, hashes []string) (map[string]Totals, error)
+	Get(ctx context.Context, asked []Asked) (map[Asked]Stored, error)
 	Rows(ctx context.Context, hashes []string) (map[string]Row, error)
 }
 

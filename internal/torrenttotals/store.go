@@ -135,33 +135,57 @@ func timePtr(t time.Time) *time.Time {
 	return &t
 }
 
-const qGet = `SELECT info_hash, downloaded, uploaded, active_seconds, seeding_seconds,
-   last_activity_at, seen_complete_at, counted_since
- FROM torrent_totals t WHERE info_hash = ANY($1::text[]) AND ` + current
+// Asked is one user's view of one torrent (lowercase hex).
+type Asked struct {
+	UserID   int
+	InfoHash string
+}
 
-// Get returns the persisted totals of the given torrents in one query; a
-// torrent never measured, or not under the download rows it has, is absent.
-func (s *Store) Get(ctx context.Context, hashes []string) (map[string]Totals, error) {
+// Stored is what the database knows about an Asked.
+type Stored struct {
+	Totals
+	Written bool // false: there are no totals yet
+	// When the torrent's oldest download row was created, and that user's.
+	Oldest, First time.Time
+}
+
+const qGet = `SELECT u.id, u.h, r.oldest, r.first, t.info_hash IS NOT NULL,
+   COALESCE(t.downloaded, 0), COALESCE(t.uploaded, 0), COALESCE(t.active_seconds, 0), COALESCE(t.seeding_seconds, 0),
+   t.last_activity_at, t.seen_complete_at, COALESCE(t.counted_since, r.oldest)
+ FROM unnest($1::bigint[], $2::text[]) AS u(id, h)
+   CROSS JOIN LATERAL (SELECT min(dl.created_at) AS oldest, min(dl.created_at) FILTER (WHERE dl.user_id = u.id) AS first
+     ` + rowsOfDelta + `) r
+   LEFT JOIN torrent_totals t ON t.info_hash = u.h AND t.counted_since >= r.oldest
+ WHERE r.first IS NOT NULL`
+
+// Get answers many questions in one query. A torrent its user has no download
+// row of is absent.
+func (s *Store) Get(ctx context.Context, asked []Asked) (map[Asked]Stored, error) {
 	if s == nil {
 		return nil, ErrInvalid
 	}
-	out := make(map[string]Totals, len(hashes))
-	if len(hashes) == 0 {
+	out := make(map[Asked]Stored, len(asked))
+	if len(asked) == 0 {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, qGet, hashes)
+	users, hashes := make([]int64, len(asked)), make([]string, len(asked))
+	for i, a := range asked {
+		users[i], hashes[i] = int64(a.UserID), a.InfoHash
+	}
+	rows, err := s.db.QueryContext(ctx, qGet, users, hashes)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var h string
-		var t Totals
-		if err := rows.Scan(&h, &t.Downloaded, &t.Uploaded, &t.ActiveSeconds, &t.SeedingSeconds,
+		var a Asked
+		var t Stored
+		if err := rows.Scan(&a.UserID, &a.InfoHash, &t.Oldest, &t.First, &t.Written,
+			&t.Downloaded, &t.Uploaded, &t.ActiveSeconds, &t.SeedingSeconds,
 			&t.LastActivityAt, &t.SeenCompleteAt, &t.CountedSince); err != nil {
 			return nil, err
 		}
-		out[h] = t
+		out[a] = t
 	}
 	return out, rows.Err()
 }

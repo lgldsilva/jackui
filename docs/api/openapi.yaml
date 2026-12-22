@@ -1231,8 +1231,10 @@ components:
         from the others), so look for the row that has it. A field that is not
         known is absent; 0 is a measured zero. total*, *Seconds, lastActivityAt
         and seenCompleteAt cover every opening of the torrent on every node
-        since totalsSince (it may be older than that), and are absent until it
-        was first measured. session*, connected* are absent while the torrent is
+        since totalsSince (it may be older than that). They are absent until it
+        was first measured, and when totalsSince is before the row's owner
+        first added the torrent; they start over when the oldest download of
+        the torrent is removed. session*, connected* are absent while the torrent is
         not loaded; so is private in the list. swarm* come from the last probe,
         at swarmCheckedAt.
       properties:
@@ -1286,8 +1288,8 @@ components:
             count: { type: integer }
             size: { type: integer, format: int64 }
             have: { type: integer }
-        comment: { type: string, description: 'Free text of the .torrent (untrusted), announce URLs masked, at most 4 KiB' }
-        createdBy: { type: string }
+        comment: { type: string, description: 'Free text of the .torrent (untrusted), every URL reduced to its origin, at most 4 KiB' }
+        createdBy: { type: string, description: As comment }
         createdAt: { type: string, format: date-time, description: When the .torrent was made }
         hashV1: { type: string }
         hashV2: { type: string }
