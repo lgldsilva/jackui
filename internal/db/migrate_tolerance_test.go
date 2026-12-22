@@ -138,9 +138,9 @@ func withTestSearchPath(t *testing.T, base, schema string) string {
 	return u.String()
 }
 
-// truncatedMigrationsFS copies every embedded migration whose leading number is
-// ≤ latest-1 into a MapFS (keys migrations/<name>) — the highest-numbered one
-// is excluded, simulating an older binary after an image rollback.
+// truncatedMigrationsFS copies every embedded migration except the
+// highest-numbered one into a MapFS (keys migrations/<name>), simulating an
+// older binary after an image rollback.
 func truncatedMigrationsFS(t *testing.T) fs.FS {
 	t.Helper()
 	latest := mustLatest(t)
@@ -152,7 +152,7 @@ func truncatedMigrationsFS(t *testing.T) fs.FS {
 	for _, e := range entries {
 		num, _, _ := strings.Cut(e.Name(), "_")
 		v, perr := strconv.ParseUint(num, 10, 32)
-		if perr != nil || uint(v) > latest-1 {
+		if perr != nil || uint(v) >= latest {
 			continue
 		}
 		data, err := fs.ReadFile(migrationsFS, "migrations/"+e.Name())
@@ -162,10 +162,21 @@ func truncatedMigrationsFS(t *testing.T) fs.FS {
 		out["migrations/"+e.Name()] = &fstest.MapFile{Data: data}
 	}
 	got, err := latestMigrationVersion(out)
-	if err != nil || got != latest-1 {
-		t.Fatalf("truncated source max = %d, %v; want %d", got, err, latest-1)
+	if err != nil || got >= latest {
+		t.Fatalf("truncated source max = %d, %v; want below %d", got, err, latest)
 	}
 	return out
+}
+
+// mustPrevious is the version truncatedMigrationsFS ends at. Not latest-1: a
+// number reserved by a branch that is not merged yet leaves a gap.
+func mustPrevious(t *testing.T) uint {
+	t.Helper()
+	v, err := latestMigrationVersion(truncatedMigrationsFS(t))
+	if err != nil {
+		t.Fatalf("latestMigrationVersion: %v", err)
+	}
+	return v
 }
 
 // captureLog swaps the process-global log writer for buf and restores the
@@ -215,7 +226,7 @@ func TestMigrateRollbackNewerSchema(t *testing.T) {
 	if v, dirty := schemaRow(t, pool); v != latest || dirty {
 		t.Fatalf("row changed to (%d, %v); want (%d, false)", v, dirty, latest)
 	}
-	needle := fmt.Sprintf("WARNING: schema version %d is newer than this binary's %d", latest, latest-1)
+	needle := fmt.Sprintf("WARNING: schema version %d is newer than this binary's %d", latest, mustPrevious(t))
 	if got := strings.Count(buf.String(), needle); got != 1 {
 		t.Fatalf("WARNING occurrences = %d, want 1; log:\n%s", got, buf.String())
 	}
@@ -285,13 +296,13 @@ func assertDirtyActionable(t *testing.T, pool *sql.DB, fsys fs.FS, dirtyVersion 
 }
 
 // TestMigrateBehindAppliesPending: a schema seeded by a truncated source sits
-// at latest-1; migrateUp with the full source applies the pending migration,
+// at the previous version; migrateUp with the full source applies the pending migration,
 // leaves (latest, false) and keeps the pool alive (guards a stray m.Close).
 func TestMigrateBehindAppliesPending(t *testing.T) {
-	latest := mustLatest(t)
-	pool := newMigratedPool(t, truncatedMigrationsFS(t)) // seeding lands at latest-1
-	if v, dirty := schemaRow(t, pool); v != latest-1 || dirty {
-		t.Fatalf("seeded row = (%d, %v); want (%d, false)", v, dirty, latest-1)
+	latest, previous := mustLatest(t), mustPrevious(t)
+	pool := newMigratedPool(t, truncatedMigrationsFS(t))
+	if v, dirty := schemaRow(t, pool); v != previous || dirty {
+		t.Fatalf("seeded row = (%d, %v); want (%d, false)", v, dirty, previous)
 	}
 	if err := migrateUp(pool, migrationsFS); err != nil {
 		t.Fatalf("apply pending: %v", err)
