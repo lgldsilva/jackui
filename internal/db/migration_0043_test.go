@@ -21,6 +21,10 @@ func TestMigration0043RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		exec(string(raw))
+		var indexed bool
+		if err := pool.QueryRowContext(t.Context(), `SELECT to_regclass('idx_dl_lower_hash') IS NOT NULL`).Scan(&indexed); err != nil || indexed != (direction == "up") {
+			t.Fatalf("after %s: index present = %t, %v", direction, indexed, err)
+		}
 	}
 	dbtest.SeedUsers(t, pool, 1)
 	exec(`INSERT INTO torrent_prefs (user_id, info_hash, down_limit) VALUES (1, 'ab', 0)`)
@@ -33,6 +37,8 @@ func TestMigration0043RoundTrip(t *testing.T) {
 			t.Errorf("%s must be refused", name)
 		}
 	}
+	// An older release keeps writing hashes in any case, both of one torrent too.
+	exec(`INSERT INTO downloads (user_id, info_hash, file_index, file_path, file_size, name, magnet, tracker, category, status) VALUES (1, 'AB', 0, '', 0, 'n', 'm', '', '', 'queued'), (1, 'ab', 0, '', 0, 'n', 'm', '', '', 'queued')`)
 	exec(`DELETE FROM users WHERE id = 1`)
 	var left int
 	if err := pool.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM torrent_prefs`).Scan(&left); err != nil || left != 0 {

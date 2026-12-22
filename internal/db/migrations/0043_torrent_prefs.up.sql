@@ -10,3 +10,7 @@ CREATE TABLE IF NOT EXISTS torrent_prefs (
     up_limit   BIGINT CHECK (up_limit >= 0),
     PRIMARY KEY (user_id, info_hash)
 );
+
+-- A torrent is looked up whatever the case of its stored hash: older releases
+-- stored it as it was sent.
+CREATE INDEX IF NOT EXISTS idx_dl_lower_hash ON downloads (lower(info_hash), user_id, file_index);
