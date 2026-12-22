@@ -312,6 +312,12 @@ func TestTorrentRemove_DeleteLocalData_RemovesConfinedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for _, id := range []int{dIn.ID, dOut.ID} {
+		if err := st.SetStatus(context.Background(), 1, id, downloads.StatusCompleted); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	h := NewHandler(st, nil, nil, root, root, "", nil)
 	router := gin.New()
 	h.RegisterRoutes(router)

@@ -6,7 +6,6 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"os"
 	"syscall"
 	"time"
 
@@ -174,72 +173,6 @@ func (h *Handler) methodGroupSet(args map[string]interface{}) rpcResponse {
 		}
 	}
 	return successResp(nil)
-}
-
-// ─── torrent-remove ────────────────────────────────────────────────────────
-
-func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIdentity) rpcResponse {
-	ids := parseIDs(args["ids"])
-	if ids == nil {
-		return failResp("missing 'ids' argument")
-	}
-	if h.store == nil {
-		return successResp(nil)
-	}
-	deleteLocal, _ := args["delete-local-data"].(bool)
-
-	all, err := h.store.ListAll(rpcCtx())
-	if err != nil {
-		return failResp(fmt.Sprintf(errListDownloads, err))
-	}
-	for _, d := range all {
-		if !ids[d.ID] || !ident.owns(d) {
-			continue
-		}
-		if err := h.removeDownload(d, deleteLocal); err != nil {
-			return failResp(err.Error())
-		}
-	}
-	return successResp(nil)
-}
-
-func (h *Handler) removeDownload(d downloads.Download, deleteLocal bool) error {
-	if deleteLocal && h.streamer != nil {
-		if hh, herr := hashFromDownload(d); herr == nil {
-			// DropSeed (not Drop): an *arr removal is explicit and the row is
-			// being deleted — the persisted auto-seed must die with it, or
-			// resumeSeeding resurrects the torrent on the next boot.
-			_ = h.streamer.DropSeed(hh)
-		}
-	}
-	if deleteLocal {
-		h.removeLocalData(d)
-	}
-	if err := h.store.SetStatus(rpcCtx(), d.UserID, d.ID, downloads.StatusFailed); err != nil {
-		return err
-	}
-	return h.store.Delete(rpcCtx(), d.UserID, d.ID)
-}
-
-// removeLocalData deletes the download's files from disk after a
-// delete-local-data removal. Best-effort and path-confined: the row's
-// file_path must resolve inside the download roots (confinePath), otherwise
-// it is skipped with a warning — row deletion always proceeds. Callers own
-// the row (scoped upstream by rpcIdentity).
-func (h *Handler) removeLocalData(d downloads.Download) {
-	if d.FilePath == "" {
-		return
-	}
-	resolved, ok := h.confinePath(d.FilePath)
-	if !ok {
-		log.Printf("transmission-rpc: delete-local-data: skipping %q (outside download roots), download %d", d.FilePath, d.ID)
-		return
-	}
-	if err := os.RemoveAll(resolved); err != nil {
-		log.Printf("transmission-rpc: delete-local-data: failed to remove %q (download %d): %v", resolved, d.ID, err)
-		return
-	}
-	log.Printf("transmission-rpc: delete-local-data: removed %q (download %d)", resolved, d.ID)
 }
 
 // ─── free-space ────────────────────────────────────────────────────────────

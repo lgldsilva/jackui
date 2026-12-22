@@ -131,6 +131,10 @@ type Handler struct {
 	// saveRateLimits persists the global caps (SetRateLimitSaver).
 	saveRateLimits func(down, up *int64) error
 
+	// torrent-remove (remove.go, purge.go). now is a seam for tests.
+	remover DownloadRemover
+	now     func() time.Time
+
 	mu sync.RWMutex
 	// sessionID → authenticated client (see rpc_sessions.go). Empty when auth
 	// is disabled: every request is then the system identity.
@@ -169,6 +173,7 @@ func NewHandler(store *downloads.Store, s *streamer.Streamer, authStore *auth.St
 		seedQueueSize:        10,
 		altSpeedDown:         50,
 		altSpeedUp:           50,
+		now:                  time.Now,
 	}
 }
 
