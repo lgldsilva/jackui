@@ -22,9 +22,10 @@ import (
 	"github.com/lgldsilva/jackui/internal/netguard"
 )
 
-// defaultMaxEstablishedConns mirrors the anacrolix client default. We re-apply
-// this on Resume() after a Pause() temporarily zeroed it.
-const defaultMaxEstablishedConns = 80
+// engineMaxEstablishedConns is the anacrolix default an unset
+// Config.MaxConnsPerTorrent leaves in place, read from the library so the two
+// cannot drift.
+var engineMaxEstablishedConns = torrent.NewDefaultClientConfig().EstablishedConnsPerTorrent
 
 // publicTrackers supplements eligible public torrents after metadata arrives.
 var publicTrackers = [][]string{
@@ -109,6 +110,15 @@ type Config struct {
 	SeedTrackers []string
 }
 
+// establishedConns is the per-torrent connection limit the client gives a newly
+// added torrent (see applyPeerTuning); Resume restores the same one.
+func (c Config) establishedConns() int {
+	if c.MaxConnsPerTorrent > 0 {
+		return c.MaxConnsPerTorrent
+	}
+	return engineMaxEstablishedConns
+}
+
 // FilePathResolver resolves an info_hash and file index to a local physical file path.
 // Returns the file path and true if the file is completed and exists on disk.
 type FilePathResolver func(hash metainfo.Hash, fileIdx int) (string, bool)
@@ -123,6 +133,9 @@ type Streamer struct {
 	client    *torrent.Client
 	mu        sync.Mutex
 	active    map[metainfo.Hash]*entry
+	// prioMu serializes torrent-wide priority changes, which run outside mu.
+	// Taken before mu.
+	prioMu sync.Mutex
 	// addWaiters counts Adds still waiting for metadata per hash (guarded by
 	// mu): concurrent Adds of one magnet share a single anacrolix handle, so a
 	// giving-up Add may only Drop it when nobody else is waiting on it.
@@ -501,9 +514,7 @@ func New(cfg Config) (*Streamer, error) {
 // applyPeerTuning overrides the ClientConfig connection/peer/hasher limits when
 // configured (>0). A value of 0 preserves the anacrolix library default.
 func applyPeerTuning(tcfg *torrent.ClientConfig, cfg Config) {
-	if cfg.MaxConnsPerTorrent > 0 {
-		tcfg.EstablishedConnsPerTorrent = cfg.MaxConnsPerTorrent
-	}
+	tcfg.EstablishedConnsPerTorrent = cfg.establishedConns()
 	if cfg.HalfOpenConns > 0 {
 		tcfg.HalfOpenConnsPerTorrent = cfg.HalfOpenConns
 	}

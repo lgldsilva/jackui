@@ -180,9 +180,9 @@ func (w *Worker) initTarget(ctx context.Context, d *Download, hash metainfo.Hash
 		if err := w.streamer.VerifyTorrent(ctx, hash); err != nil {
 			log.Printf("downloads: verify torrent (structural error) for download %d: %v", d.ID, err)
 		}
-		// DownloadAll sets piece priority to Normal across the whole torrent —
-		// anacrolix schedules every file to completion. ONE queue row, ONE slot.
+		// Every PIECE to Normal: anacrolix schedules all files. ONE row, ONE slot.
 		t.DownloadAll()
+		w.streamer.SetWholeWanted(hash, true)
 		return nil, t, true
 	}
 	files := t.Files()

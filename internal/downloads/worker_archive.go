@@ -193,6 +193,7 @@ func (w *Worker) idleArchivedTorrent(h metainfo.Hash, files []*torrent.File) {
 	if w.streamer != nil && w.streamer.Client() != nil {
 		if t, ok := w.streamer.Client().Torrent(h); ok && t.Info() != nil {
 			t.CancelPieces(0, t.NumPieces())
+			w.streamer.SetWholeWanted(h, false)
 			files = t.Files()
 		}
 	}
