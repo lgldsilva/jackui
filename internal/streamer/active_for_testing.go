@@ -8,6 +8,7 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
 )
 
 // SeedActiveForTesting registers a minimal info-complete torrent as an ACTIVE
@@ -64,6 +65,21 @@ func NewOfflineForTesting(dir string) (*Streamer, error) {
 	cfg.DataDir = dir
 	cfg.NoDHT, cfg.DisableTrackers, cfg.DisableTCP, cfg.DisableUTP = true, true, true, true
 	cfg.ListenPort = 0
+	return newWithClientForTesting(dir, cfg)
+}
+
+// NewLoopbackForTesting is NewOfflineForTesting with TCP on the loopback
+// interface, so a test can feed it from its own seeder. The default storage is
+// st. Test scaffolding only.
+func NewLoopbackForTesting(dir string, st storage.ClientImpl) (*Streamer, error) {
+	cfg := torrent.NewDefaultClientConfig()
+	cfg.DataDir, cfg.DefaultStorage = dir, st
+	cfg.NoDHT, cfg.DisableTrackers, cfg.DisableUTP, cfg.NoDefaultPortForwarding = true, true, true, true
+	cfg.ListenHost, cfg.ListenPort = torrent.LoopbackListenHost, 0
+	return newWithClientForTesting(dir, cfg)
+}
+
+func newWithClientForTesting(dir string, cfg *torrent.ClientConfig) (*Streamer, error) {
 	cl, err := torrent.NewClient(cfg)
 	if err != nil {
 		return nil, err

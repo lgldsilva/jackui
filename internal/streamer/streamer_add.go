@@ -192,7 +192,11 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	if protectedAnnounces(spec.Trackers) || privateInfoBytes(spec.InfoBytes) {
 		spec.Trackers = withoutFallbacks(spec.Trackers)
 	}
-	return s.client.AddTorrentSpec(spec)
+	t, isNew, err = s.client.AddTorrentSpec(spec)
+	if err == nil && isNew {
+		s.watchWrites(t, spec.Storage)
+	}
+	return t, isNew, err
 }
 
 // addCachedMetainfo adds a torrent from its cached .torrent file. When the

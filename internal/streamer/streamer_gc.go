@@ -88,6 +88,9 @@ func (s *Streamer) gcLoop() {
 			}
 			// Then enforce cache size cap (LRU over inactive entries)
 			s.enforceCacheLimit()
+			// After the eviction, which may have made room for a stream that
+			// stopped on a full disk.
+			s.retryFaultedWrites(now)
 			// Retention watchdog: log a client-vs-active gap that outlives any
 			// legitimate metadata wait (see watchOrphans).
 			s.watchOrphans()

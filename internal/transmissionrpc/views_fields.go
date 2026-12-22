@@ -33,7 +33,8 @@ func coreTorrentField(t map[string]interface{}, field string, v torrentView) boo
 		t["doneDate"] = v.doneTime
 	case "error":
 		errCode := 0
-		if d.Status == downloads.StatusFailed && d.Error != "" {
+		// A paused row carries an error only when the disk stopped it.
+		if d.Error != "" && (d.Status == downloads.StatusFailed || d.Status == downloads.StatusPaused) {
 			errCode = 1
 		}
 		t["error"] = errCode

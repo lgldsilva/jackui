@@ -94,6 +94,9 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 func (w *Worker) applyFilePriorities(ctx context.Context, g Group, hash metainfo.Hash, t *torrent.Torrent) {
 	files := t.Files()
 	name := t.Name()
+	if !w.admitTarget(ctx, fileTarget(hash, g.Members, memberFiles(g.Members, files))) {
+		return
+	}
 	for _, m := range g.Members {
 		// A member removed while this shared init was resolving metadata must NOT be
 		// marked wanted / tracked — that would resurrect a deleted row and fetch a
@@ -113,7 +116,7 @@ func (w *Worker) applyFilePriorities(ctx context.Context, g Group, hash metainfo
 		}
 		w.claimAndWant(ctx, m.ID, hash, files[idx])
 		w.persistMemberMetadata(m, t, files[idx], name)
-		w.trackMember(m, t, files[idx], nil, name, hash)
+		w.trackMember(ctx, m, t, files[idx], name, hash)
 	}
 	// Everything no row wants stays unwanted (PiecePriorityNone) so anacrolix never
 	// fetches it — the whole point of per-file selection on a multi-file torrent.
@@ -171,18 +174,19 @@ func (w *Worker) isRemoved(id int) bool {
 
 // trackMember registers eviction protection and adds a member's trackedDL under
 // w.mu, honoring the deletion tombstone so a row removed mid-tick isn't
-// resurrected. Exactly one of file/whole is set.
-func (w *Worker) trackMember(d Download, t *torrent.Torrent, f *torrent.File, whole wholeTarget, name string, hash metainfo.Hash) {
+// resurrected, and the init's ownership: a row paused meanwhile (its first chunk
+// hit a full disk) must not make its file wanted again.
+func (w *Worker) trackMember(ctx context.Context, d Download, t *torrent.Torrent, f *torrent.File, name string, hash metainfo.Hash) {
 	w.streamer.RegisterDownload(name)
 	now := time.Now()
 	td := &trackedDL{
 		id: d.ID, userID: d.UserID, infoHash: d.InfoHash, hash: hash,
-		torrent: t, file: f, whole: whole, name: name,
+		torrent: t, file: f, name: name,
 		startedAt: now, lastProgressAt: now,
 	}
 	td.lastProgressBytes, _, _ = td.progress()
 	w.mu.Lock()
-	if _, tomb := w.removed[d.ID]; tomb {
+	if _, tomb := w.removed[d.ID]; tomb || !w.ownsPendingLocked(d.ID, initGen(ctx)) {
 		w.mu.Unlock()
 		w.unregisterByName(name)
 		return

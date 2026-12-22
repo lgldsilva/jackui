@@ -45,3 +45,25 @@ func TestScopeRowsForCaller(t *testing.T) {
 		t.Fatalf("unknown user sees %d rows, want none", len(got))
 	}
 }
+
+// error and errorString must agree: a row the disk paused reports a local
+// error, a user pause and a running row report none.
+func TestTorrentFields_ErrorFollowsStatus(t *testing.T) {
+	for _, c := range []struct {
+		status, msg string
+		want        int
+	}{
+		{downloads.StatusFailed, "no files", 1},
+		{downloads.StatusPaused, "disk full: /dl", 1},
+		{downloads.StatusPaused, "", 0},
+		{downloads.StatusDownloading, "", 0},
+	} {
+		got := map[string]interface{}{}
+		v := torrentView{d: downloads.Download{Status: c.status, Error: c.msg}}
+		coreTorrentField(got, "error", v)
+		coreTorrentField(got, "errorString", v)
+		if got["error"] != c.want || got["errorString"] != c.msg {
+			t.Errorf("%s %q → %v %v", c.status, c.msg, got["error"], got["errorString"])
+		}
+	}
+}

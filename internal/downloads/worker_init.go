@@ -180,6 +180,9 @@ func (w *Worker) initTarget(ctx context.Context, d *Download, hash metainfo.Hash
 		if err := w.streamer.VerifyTorrent(ctx, hash); err != nil {
 			log.Printf("downloads: verify torrent (structural error) for download %d: %v", d.ID, err)
 		}
+		if !w.admitTarget(ctx, spaceTarget{hash, []Download{*d}, t.Length() - t.BytesCompleted(), t.Files}) {
+			return nil, nil, false
+		}
 		// Every PIECE to Normal: anacrolix schedules all files. ONE row, ONE slot.
 		t.DownloadAll()
 		w.streamer.SetWholeWanted(hash, true)
@@ -200,6 +203,9 @@ func (w *Worker) initTarget(ctx context.Context, d *Download, hash metainfo.Hash
 	}
 	if err := w.streamer.VerifyFile(ctx, hash, fileIdx); err != nil {
 		log.Printf("downloads: verify file (structural error) for download %d: %v", d.ID, err)
+	}
+	if !w.admitTarget(ctx, fileTarget(hash, []Download{*d}, []*torrent.File{f})) {
+		return nil, nil, false
 	}
 	// File.Download() sets piece priority to Normal across the file's piece
 	// range — anacrolix then schedules a full download to completion. Claimed so
