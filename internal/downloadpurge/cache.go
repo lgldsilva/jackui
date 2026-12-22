@@ -16,7 +16,11 @@ type cacheUse struct {
 	names map[string]int       // the whole torrent, when its metainfo is not known
 }
 
+// of returns the row that uses path (0: none), which is below dataDir, or "".
 func (c *cacheUse) of(path string, r *dataRefs) int {
+	if path == "" {
+		return 0
+	}
 	c.index(r)
 	whole := strings.TrimSuffix(path, partSuffix)
 	rel, _ := filepath.Rel(filepath.Clean(r.p.dataDir), whole)

@@ -113,9 +113,10 @@ func (p *Purger) Purge(rows, remaining []downloads.Download) []Result {
 }
 
 func (p *Purger) purge(rows []downloads.Download, refs *dataRefs) []Result {
+	refs.readRecords(rows)
 	p.stopTorrents(rows, refs)
 	out := make([]Result, len(rows))
-	var first, second []item
+	var items, empty []item
 	for i, d := range rows {
 		out[i].Row = d
 		files, own, err := p.filesOf(d, refs)
@@ -129,16 +130,14 @@ func (p *Purger) purge(rows []downloads.Download, refs *dataRefs) []Result {
 			}
 			listed[f.path] = true
 			it := item{res: &out[i], f: f, own: own}
-			// What only its siblings can prove waits for them.
-			if refs.metainfo(d).checkable(f.index) {
-				first = append(first, it)
+			if f.size == 0 {
+				empty = append(empty, it) // only its siblings can prove it
 			} else {
-				second = append(second, it)
+				items = append(items, it)
 			}
 		}
 	}
-	p.process(first, refs)
-	p.process(second, refs)
+	p.process(append(items, empty...), refs)
 	return out
 }
 

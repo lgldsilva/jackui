@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/ai"
 	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/diskutil"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
@@ -206,7 +207,7 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	if err := MovePathJob(src, dst, stat, deps.job, files, bytes); err != nil {
 		// Remove the empty dir we created if the move failed — avoids orphan dirs
 		// (e.g. FUSE mounts that reject cross-device writes).
-		_ = os.Remove(filepath.Dir(dst))
+		_ = diskutil.RemoveEmptyDir(filepath.Dir(dst))
 		return gin.H{"path": scopedRel, httpshared.ErrorField: "move file: " + err.Error()}
 	}
 	b.InvalidatePath(src)

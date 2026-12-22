@@ -8,6 +8,7 @@ package boundedfs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,6 +162,8 @@ func (s *Scoped) Roots() []string {
 	return append([]string(nil), s.roots...)
 }
 
+var errPanicked = errors.New("the call panicked")
+
 // Do runs fn, which may hang on a wedged mount, for at most limit; past it the
 // answer is ErrTimeout and the ctx given to fn is canceled, for it to stop at the
 // next step once the disk answers.
@@ -173,8 +176,14 @@ func Do[T any](limit time.Duration, fn func(ctx context.Context) (T, error)) (T,
 	defer cancel()
 	done := make(chan answer, 1)
 	go func() {
-		v, err := fn(ctx)
-		done <- answer{v, err}
+		a := answer{err: errPanicked}
+		defer func() {
+			if p := recover(); p != nil { // nobody else could: it would end the process
+				a.err = fmt.Errorf("%w: %v", errPanicked, p)
+			}
+			done <- a
+		}()
+		a.v, a.err = fn(ctx)
 	}()
 	select {
 	case a := <-done:

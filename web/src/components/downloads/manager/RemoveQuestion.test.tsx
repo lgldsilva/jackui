@@ -210,3 +210,18 @@ it('leaves the streams alone when the removal was refused', async () => {
   await waitFor(() => expect(said()).toContain('Nothing was removed'))
   expect(dropStreams).not.toHaveBeenCalled()
 })
+
+it('confirms again only what the server says by then', async () => {
+  remove.mockRejectedValue(Error('409'))
+  const user = await open(row('a', [1]))
+  await user.click(box())
+  await user.click(accept())
+  await waitFor(() => expect(said()).toContain('Nothing was removed'))
+  preview.mockResolvedValue({ rows: 2, torrents: 1, size: 9 * 1024, selection: 'later' })
+  await user.click(screen.getByRole('button', { name: 'go' }))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('(9 KB)')
+  expect(box()).not.toBeChecked()
+  await user.click(box())
+  await user.click(accept())
+  await waitFor(() => expect(remove.mock.calls).toEqual([[[1], 'sel'], [[1], 'later']]))
+})

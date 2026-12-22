@@ -70,7 +70,7 @@ func DownloadsBatchResume(store *downloads.Store) gin.HandlerFunc {
 //
 // With wholeTorrent the ids stand for the caller's torrents, which go whole (see
 // downloads.TorrentRows); deleteFiles implies it and deletes their files too (see
-// Removals), and then selection is the one of the confirmed preview. Without deleteFiles no file is touched, and it is as follows.
+// Removals), and then selection is required: the one of the confirmed preview. Without deleteFiles no file is touched, and it is as follows.
 //
 // Admin-aware (DeleteScoped honors isAdmin so the "all users" view can remove
 // any row) and authoritative: each successful delete tears down the worker's

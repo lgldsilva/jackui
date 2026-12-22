@@ -6,6 +6,7 @@ import (
 	"crypto/sha1" //nolint:gosec // BitTorrent v1
 	"errors"
 	"io"
+	"slices"
 	"testing"
 	"testing/quick"
 )
@@ -19,49 +20,74 @@ func hashes(data []byte, pieceLen int64) (out []byte) {
 	return out
 }
 
-func TestPieceSample_Inside(t *testing.T) {
+// split maps data to files of these sizes.
+func split(data []byte, pieceLen int64, sizes ...int64) (m PieceMap, files [][]byte) {
+	m = PieceMap{PieceLen: pieceLen, Total: int64(len(data)), Hashes: hashes(data, pieceLen)}
+	at := int64(0)
+	for _, n := range sizes {
+		m.Files = append(m.Files, Span{Start: at, Len: n})
+		files = append(files, bytes.Clone(data[at:at+n]))
+		at += n
+	}
+	return m, files
+}
+
+func opener(files [][]byte) func(int, int64) (io.ReaderAt, error) {
+	return func(i int, _ int64) (io.ReaderAt, error) { return bytes.NewReader(files[i]), nil }
+}
+
+func TestPieceMap_InsideAndTouching(t *testing.T) {
 	data := bytes.Repeat([]byte("abcdefghij"), 5) // 50 bytes, pieces of 8: the last has 2
-	for name, tc := range map[string]struct{ start, size, want int64 }{
-		"the whole torrent, its short last piece too": {0, 50, 7},
-		"between two pieces":                          {3, 9, 0},
-		"one piece, not aligned":                      {5, 11, 1},
-		"the end only":                                {47, 3, 1},
-		"the end, sharing the last piece":             {49, 1, 0},
-		"empty":                                       {8, 0, 0},
+	for name, tc := range map[string]struct{ before, size, first, end, from, to int64 }{
+		"the whole torrent, its short last piece too": {0, 50, 0, 7, 0, 7},
+		"between two pieces":                          {3, 9, 1, 1, 0, 2},
+		"one piece, not aligned":                      {5, 11, 1, 2, 0, 2},
+		"the end only":                                {47, 3, 6, 7, 5, 7},
+		"the end, sharing the last piece":             {49, 1, 7, 7, 6, 7},
+		"empty":                                       {8, 0, 0, 0, 0, 0},
 	} {
-		s := PieceSample{PieceLen: 8, FileStart: tc.start, FileLen: tc.size, Total: 50, Hashes: hashes(data, 8)}
-		if got := s.Count(); got != tc.want {
-			t.Errorf("%s: %d pieces, want %d", name, got, tc.want)
-		}
-		checked, matched, _, err := s.Check(context.Background(), bytes.NewReader(data[tc.start:tc.start+tc.size]), 100, 1<<20)
-		if err != nil || int64(checked) != tc.want || matched != checked {
-			t.Errorf("%s: checked %d, matched %d, %v", name, checked, matched, err)
+		m, _ := split(data, 8, tc.before, tc.size, 50-tc.before-tc.size)
+		first, end := m.Inside(1)
+		from, to := m.Touching(1)
+		if first != tc.first || end != tc.end || from != tc.from || to != tc.to {
+			t.Errorf("%s: inside %d-%d, touching %d-%d", name, first, end, from, to)
 		}
 	}
-	for _, s := range []PieceSample{{}, {PieceLen: maxSamplePiece + 1, FileLen: 1 << 40, Total: 1 << 40, Hashes: make([]byte, 100)}, {PieceLen: 8, FileStart: -1, FileLen: 16, Total: 16, Hashes: make([]byte, 40)}} {
-		if s.Count() != 0 {
-			t.Errorf("%+v has pieces", s)
+	one := []Span{{Len: 16}}
+	for name, m := range map[string]PieceMap{
+		"nothing known": {}, "a file not there": {PieceLen: 8, Total: 16, Hashes: make([]byte, 40)},
+		"huge pieces":    {PieceLen: maxSamplePiece + 1, Total: 16, Hashes: make([]byte, 20), Files: one},
+		"hashes missing": {PieceLen: 8, Total: 16, Hashes: make([]byte, 20), Files: one},
+	} {
+		first, end := m.Inside(0)
+		if from, to := m.Touching(0); first != end || from != to {
+			t.Errorf("%s: has pieces", name)
 		}
 	}
 }
 
-// Whatever the layout, the first and the last piece inside the file are read, and
-// a change in either is seen.
-func TestPieceSample_EndsAreAlwaysChecked(t *testing.T) {
-	property := func(raw []byte, a, b, p uint8) bool {
-		pieceLen := int64(p%16) + 1
-		start := int64(a) % (int64(len(raw)) + 1)
-		size := int64(b) % (int64(len(raw)) - start + 1)
-		s := PieceSample{PieceLen: pieceLen, FileStart: start, FileLen: size, Total: int64(len(raw)), Hashes: hashes(raw, pieceLen)}
-		first, n := s.inside()
-		if n == 0 {
+// Whatever the layout, every piece matches when read across its files, and a change
+// of any byte is seen in its piece and in no other.
+func TestPieceMap_CheckSeesAnyChange(t *testing.T) {
+	property := func(data []byte, cuts []uint8, p, where uint8) bool {
+		if len(data) == 0 {
 			return true
 		}
-		for _, piece := range []int64{first, first + n - 1} {
-			file := bytes.Clone(raw[start : start+size])
-			file[piece*pieceLen-start] ^= 0xff
-			checked, matched, _, err := s.Check(context.Background(), bytes.NewReader(file), 2, 0)
-			if err != nil || matched != checked-1 {
+		sizes, left := []int64{}, int64(len(data))
+		for _, c := range cuts {
+			n := int64(c) % (left + 1)
+			sizes, left = append(sizes, n), left-n
+		}
+		m, files := split(data, int64(p%16)+1, append(sizes, left)...)
+		changed := int64(where) % int64(len(data))
+		for i, f := range m.Files {
+			if changed >= f.Start && changed < f.Start+f.Len {
+				files[i][changed-f.Start] ^= 0xff
+			}
+		}
+		for piece := range m.count() {
+			ok, _, err := m.Check(context.Background(), piece, opener(files))
+			if err != nil || ok == (piece == changed/m.PieceLen) {
 				return false
 			}
 		}
@@ -72,32 +98,40 @@ func TestPieceSample_EndsAreAlwaysChecked(t *testing.T) {
 	}
 }
 
-func TestPieceSample_CheckLimits(t *testing.T) {
-	data := make([]byte, 80)
-	s := PieceSample{PieceLen: 8, FileLen: 80, Total: 80, Hashes: hashes(data, 8)}
-	for _, tc := range []struct {
-		limit   int
-		budget  int64
-		checked int
-	}{{5, 1000, 5}, {5, 24, 3}, {5, 1, 2}, {1, 1000, 1}, {0, 1000, 0}} {
-		checked, matched, read, err := s.Check(context.Background(), bytes.NewReader(data), tc.limit, tc.budget)
-		if err != nil || checked != tc.checked || matched != checked || read != int64(8*checked) {
-			t.Errorf("%+v: checked %d, matched %d, read %d, %v", tc, checked, matched, read, err)
-		}
+func TestPieceMap_CheckFailures(t *testing.T) {
+	ctx := context.Background()
+	m, files := split([]byte("abcd\x00\x00\x00\x00efgh"), 8, 4, 4, 4)
+	m.Files[1].Pad, files[1] = true, nil
+	if ok, read, err := m.Check(ctx, 0, opener(files)); !ok || read != 8 || err != nil {
+		t.Errorf("padding is zeros nobody opens: %v %d %v", ok, read, err)
 	}
-	if checked, matched, _, err := s.Check(context.Background(), bytes.NewReader(data[:12]), 10, 1000); err != nil || checked != 10 || matched != 1 {
-		t.Errorf("a file cut short: checked %d, matched %d, %v", checked, matched, err)
+	files[2] = files[2][:2]
+	if ok, _, err := m.Check(ctx, 1, opener(files)); ok || !errors.Is(err, ErrShort) {
+		t.Errorf("a file cut short: %v %v", ok, err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	gone := func(int, int64) (io.ReaderAt, error) { return nil, io.ErrClosedPipe }
+	if _, _, err := m.Check(ctx, 1, gone); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("a file that does not open: %v", err)
+	}
+	if _, _, err := m.Check(ctx, 1, func(int, int64) (io.ReaderAt, error) { return broken{}, nil }); !errors.Is(err, io.ErrNoProgress) {
+		t.Errorf("a disk that fails: %v", err)
+	}
+	over, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, _, _, err := s.Check(ctx, bytes.NewReader(data), 5, 1000); !errors.Is(err, context.Canceled) {
+	if _, _, err := m.Check(over, 0, opener(files)); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled: %v", err)
-	}
-	if _, _, _, err := s.Check(context.Background(), broken{}, 5, 1000); !errors.Is(err, io.ErrClosedPipe) {
-		t.Errorf("broken disk: %v", err)
 	}
 }
 
 type broken struct{}
 
-func (broken) ReadAt([]byte, int64) (int, error) { return 0, io.ErrClosedPipe }
+func (broken) ReadAt([]byte, int64) (int, error) { return 0, io.ErrNoProgress }
+
+func TestSpread(t *testing.T) {
+	items := []int64{3, 5, 7, 9, 11, 13}
+	for limit, want := range map[int][]int64{2: {3, 13}, 3: {3, 7, 13}, 6: items, 9: items} {
+		if got := Spread(items, limit); !slices.Equal(got, want) {
+			t.Errorf("%d of them: %v, want %v", limit, got, want)
+		}
+	}
+}

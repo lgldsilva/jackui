@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
@@ -120,4 +121,18 @@ func (s *Streamer) TorrentLimitsForTesting(hash metainfo.Hash) (down, up int64) 
 		return 0, 0
 	}
 	return e.limits.downNow, e.limits.up
+}
+
+// MarkCompleteForTesting records pieces as verified, as a download written to its
+// destination does. Test scaffolding only.
+func (s *Streamer) MarkCompleteForTesting(hash metainfo.Hash, pieces ...int) error {
+	if s.dlPieceCompletion == nil {
+		s.dlPieceCompletion = storage.NewMapPieceCompletion()
+	}
+	for _, i := range pieces {
+		if err := s.dlPieceCompletion.Set(metainfo.PieceKey{InfoHash: hash, Index: i}, generics.Some(true)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

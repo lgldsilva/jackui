@@ -7,68 +7,106 @@ import (
 	"crypto/sha1"
 	"errors"
 	"io"
+	"sort"
 )
 
 // maxSamplePiece is the largest piece worth reading to tell a file apart.
 const maxSamplePiece = 256 << 20
 
-// PieceSample checks some of the pieces that lie wholly inside one file of a v1
-// torrent, where PieceCheck wants them all. The torrent's last piece may be short,
-// and counts when it is inside the file.
-type PieceSample struct {
-	PieceLen           int64
-	FileStart, FileLen int64  // of the file, in the torrent's data
-	Total              int64  // length of the torrent's data
-	Hashes             []byte // the SHA-1 of every piece, one after the other
+// ErrShort: a file ends before the part of it a piece needs.
+var ErrShort = errors.New("the file ends inside the piece")
+
+// Span is where a file lies in its torrent's data.
+type Span struct {
+	Start, Len int64
+	Pad        bool // zeros, not kept on disk
 }
 
-// inside returns the first piece wholly inside the file and how many there are.
-func (s PieceSample) inside() (first, count int64) {
-	if s.PieceLen <= 0 || s.PieceLen > maxSamplePiece || s.FileLen <= 0 || s.FileStart < 0 {
+// PieceMap relates the pieces of a v1 torrent to its files, to check one piece at a
+// time where PieceCheck reads a whole file.
+type PieceMap struct {
+	PieceLen, Total int64
+	Hashes          []byte // the SHA-1 of every piece, one after the other
+	Files           []Span // in order, without gaps
+}
+
+func (m PieceMap) usable(file int) bool {
+	return m.PieceLen > 0 && m.PieceLen <= maxSamplePiece && file >= 0 && file < len(m.Files) &&
+		m.Files[file].Len > 0 && m.count()*m.PieceLen >= m.Total
+}
+
+func (m PieceMap) count() int64 { return int64(len(m.Hashes) / sha1.Size) }
+
+// Inside returns the pieces first <= p < end that lie wholly inside the file. The
+// torrent's last piece may be short, and counts when it does.
+func (m PieceMap) Inside(file int) (first, end int64) {
+	if !m.usable(file) {
 		return 0, 0
 	}
-	end := s.FileStart + s.FileLen
-	first = (s.FileStart + s.PieceLen - 1) / s.PieceLen
-	last := end / s.PieceLen // the first one not inside
-	if end == s.Total && end%s.PieceLen != 0 {
-		last++
+	f := m.Files[file]
+	first, end = (f.Start+m.PieceLen-1)/m.PieceLen, (f.Start+f.Len)/m.PieceLen
+	if f.Start+f.Len == m.Total && m.Total%m.PieceLen != 0 {
+		end++
 	}
-	last = min(last, int64(len(s.Hashes)/sha1.Size))
-	return first, max(0, last-first)
+	return first, max(first, end)
 }
 
-// Count is how many pieces lie wholly inside the file.
-func (s PieceSample) Count() int64 { _, n := s.inside(); return n }
+// Touching returns the pieces first <= p < end that hold some of the file.
+func (m PieceMap) Touching(file int) (first, end int64) {
+	if !m.usable(file) {
+		return 0, 0
+	}
+	f := m.Files[file]
+	return f.Start / m.PieceLen, (f.Start+f.Len-1)/m.PieceLen + 1
+}
 
-// Check reads up to limit pieces, spread from the first to the last, and tells how
-// many it read and how many match; no more than budget bytes once it has read two.
-// A piece past the end of the file does not match.
-func (s PieceSample) Check(ctx context.Context, file io.ReaderAt, limit int, budget int64) (checked, matched int, read int64, err error) {
-	first, count := s.inside()
-	n := min(count, int64(limit))
-	if s.PieceLen > 0 {
-		n = min(n, max(2, budget/s.PieceLen))
-	}
-	for i := range n {
+// Check reads a piece from the files that make it up. open returns a file that has
+// at least size bytes; its error is returned as it is.
+func (m PieceMap) Check(ctx context.Context, piece int64, open func(file int, size int64) (io.ReaderAt, error)) (matched bool, read int64, err error) {
+	at, end := piece*m.PieceLen, min((piece+1)*m.PieceLen, m.Total)
+	// #nosec G401 -- sha1 is the BitTorrent v1 piece hash (protocol), not a security-crypto use
+	sum := sha1.New()
+	for i := sort.Search(len(m.Files), func(i int) bool { return m.Files[i].Start+m.Files[i].Len > at }); at < end; i++ {
 		if err := ctx.Err(); err != nil {
-			return checked, matched, read, err
+			return false, read, err
 		}
-		piece := first
-		if n > 1 {
-			piece += i * (count - 1) / (n - 1)
+		f := m.Files[i]
+		size := min(end, f.Start+f.Len) - at
+		if size <= 0 {
+			continue
 		}
-		size := min(s.PieceLen, s.Total-piece*s.PieceLen)
-		// #nosec G401 -- sha1 is the BitTorrent v1 piece hash (protocol), not a security-crypto use
-		sum := sha1.New()
-		got, err := io.Copy(sum, io.NewSectionReader(file, piece*s.PieceLen-s.FileStart, size))
-		if err != nil && !errors.Is(err, io.EOF) {
-			return checked, matched, read, err
+		var from io.ReaderAt = zeros{}
+		if !f.Pad {
+			if from, err = open(i, at-f.Start+size); err != nil {
+				return false, read, err
+			}
 		}
-		checked++
-		read += got
-		if got == size && bytes.Equal(sum.Sum(nil), s.Hashes[piece*sha1.Size:(piece+1)*sha1.Size]) {
-			matched++
+		n, err := io.Copy(sum, io.NewSectionReader(from, at-f.Start, size))
+		read += n
+		if err != nil {
+			return false, read, err
 		}
+		if n < size {
+			return false, read, ErrShort
+		}
+		at += size
 	}
-	return checked, matched, read, nil
+	return bytes.Equal(sum.Sum(nil), m.Hashes[piece*sha1.Size:(piece+1)*sha1.Size]), read, nil
+}
+
+type zeros struct{}
+
+func (zeros) ReadAt(p []byte, _ int64) (int, error) { clear(p); return len(p), nil }
+
+// Spread picks at most limit of the items, evenly, always with the first and the
+// last (limit is at least two then).
+func Spread(items []int64, limit int) []int64 {
+	if len(items) <= limit {
+		return items
+	}
+	out := make([]int64, limit)
+	for i := range out {
+		out[i] = items[i*(len(items)-1)/max(1, limit-1)]
+	}
+	return out
 }

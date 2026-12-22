@@ -13,6 +13,7 @@ import (
 type MetainfoFile struct {
 	Path           string
 	Length, Offset int64
+	Pad            bool // zeros that only align the next file: never written to disk
 }
 
 // MetainfoLayout is what a torrent's metainfo says about its data.
@@ -38,13 +39,39 @@ func (s *Streamer) MetainfoLayout(hash metainfo.Hash) (MetainfoLayout, bool) {
 	files := info.UpvertedFiles()
 	out := MetainfoLayout{Name: info.BestName(), Files: make([]MetainfoFile, len(files)), PieceLength: info.PieceLength}
 	for i, rel := range infoRelPaths(&info, files) {
-		out.Files[i] = MetainfoFile{Path: rel, Length: files[i].Length, Offset: out.Length}
+		out.Files[i] = MetainfoFile{Path: rel, Length: files[i].Length, Offset: out.Length, Pad: strings.Contains(files[i].Attr, "p")}
 		out.Length += files[i].Length
 	}
 	if info.HasV1() {
 		out.Pieces = info.Pieces
 	}
 	return out, true
+}
+
+// CompletedPieces returns the pieces of the torrent the engine recorded as
+// verified: in the client while it is there, and in the record of the downloads
+// written to their destination. nil when there is no record of any.
+func (s *Streamer) CompletedPieces(hash metainfo.Hash, pieces int) []bool {
+	out, any := make([]bool, pieces), false
+	if s.client != nil {
+		if t, ok := s.client.Torrent(hash); ok && t.Info() != nil && t.NumPieces() == pieces {
+			for i := range out {
+				out[i] = t.PieceState(i).Complete
+				any = any || out[i]
+			}
+		}
+	}
+	if s.dlPieceCompletion != nil {
+		for i := range out {
+			c, err := s.dlPieceCompletion.Get(metainfo.PieceKey{InfoHash: hash, Index: i})
+			out[i] = out[i] || (err == nil && c.Ok && c.Complete)
+			any = any || out[i]
+		}
+	}
+	if !any {
+		return nil
+	}
+	return out
 }
 
 // HoldAdds keeps torrents from being opened until release is called, so that what

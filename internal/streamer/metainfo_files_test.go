@@ -1,11 +1,16 @@
 package streamer
 
 import (
+	"bytes"
+	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 )
 
@@ -81,5 +86,51 @@ func TestHoldAdds(t *testing.T) {
 	}
 	if active, _ := s.LiveFiles(hash); !active {
 		t.Error("in the client, and not seen")
+	}
+}
+
+// The engine's word on a torrent's pieces: while it is in the client, and from the
+// record of downloads written to their destination.
+func TestCompletedPieces(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewOfflineForTesting(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	const piece = 1 << 14
+	data := append(bytes.Repeat([]byte("a"), piece), bytes.Repeat([]byte("b"), piece)...)
+	info := metainfo.Info{Name: "f", Length: 2 * piece, PieceLength: piece}
+	if err := info.GeneratePieces(func(metainfo.FileInfo) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := metainfo.HashBytes(raw)
+	if got := s.CompletedPieces(hash, 2); got != nil {
+		t.Errorf("no record: %v", got)
+	}
+	data[piece] = 'x' // the second piece is not there yet
+	if err := os.WriteFile(filepath.Join(dir, "f"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tor, _, err := s.addSpec(&torrent.TorrentSpec{AddTorrentOpts: torrent.AddTorrentOpts{InfoHash: hash, InfoBytes: raw}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tor.VerifyDataContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.CompletedPieces(hash, 2); !slices.Equal(got, []bool{true, false}) {
+		t.Errorf("in the client: %v", got)
+	}
+	tor.Drop()
+	if err := s.MarkCompleteForTesting(hash, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.CompletedPieces(hash, 2); !slices.Equal(got, []bool{false, true}) {
+		t.Errorf("recorded: %v", got)
 	}
 }

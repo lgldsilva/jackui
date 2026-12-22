@@ -113,7 +113,7 @@ func TestRemoveFiles_OnlyWhenAsked(t *testing.T) {
 		t.Errorf("without the flag: %d %v, file there = %v", code, out, there(a))
 	}
 	// Not even an admin deletes the files of another user's download.
-	code, out = send(t, r, "POST", deletePath, `{"ids":[`+idB+`,`+idC+`],"deleteFiles":true}`)
+	code, out = send(t, r, "POST", deletePath, `{"ids":[`+idB+`,`+idC+`],"deleteFiles":true,"selection":"`+selectionOf(t, r, idB, idC)+`"}`)
 	if code != http.StatusOK || there(b) || !there(c) || out["done"] != true || out["deleted"] != 1.0 || len(out["skipped"].([]any)) != 1 {
 		t.Errorf("with the flag: %d %v", code, out)
 	}
@@ -124,7 +124,7 @@ func TestRemoveFiles_OnlyWhenAsked(t *testing.T) {
 
 func TestRemoveFiles_GuestsAreRefused(t *testing.T) {
 	p := &fakePurger{calls: make(chan []int, 1)}
-	code, _ := send(t, removalRouter(nil, NewRemovals(p, RemovalMounts{}), &auth.Claims{UserID: 5, Role: auth.RoleGuest}), "POST", deletePath, `{"ids":[1],"deleteFiles":true}`)
+	code, _ := send(t, removalRouter(nil, NewRemovals(p, RemovalMounts{}), &auth.Claims{UserID: 5, Role: auth.RoleGuest}), "POST", deletePath, `{"ids":[1],"deleteFiles":true,"selection":"sel"}`)
 	if code != http.StatusForbidden || len(p.calls) != 0 {
 		t.Errorf("guest: %d, calls %d", code, len(p.calls))
 	}
@@ -135,7 +135,7 @@ func TestRemoveFiles_LongRemovalIsPolledByItsOwner(t *testing.T) {
 	p := &fakePurger{release: make(chan struct{}), calls: make(chan []int, 1)}
 	rm := NewRemovals(p, RemovalMounts{})
 	mine, theirs := removalRouter(nil, rm, removalUser(5)), removalRouter(nil, rm, removalUser(6))
-	code, out := send(t, mine, "POST", deletePath, `{"ids":[1,2],"deleteFiles":true}`)
+	code, out := send(t, mine, "POST", deletePath, `{"ids":[1,2],"deleteFiles":true,"selection":"sel"}`)
 	if code != http.StatusAccepted || out["done"] != false {
 		t.Fatalf("start: %d %v", code, out)
 	}
@@ -163,11 +163,12 @@ func TestRemoveFiles_FailuresAreNotReportedAsDeleted(t *testing.T) {
 		code   int
 		text   string
 	}{
-		"nothing could be read": {&fakePurger{err: errors.New("pq: /secret")}, `{"ids":[1],"deleteFiles":true}`, http.StatusInternalServerError, "no file was deleted"},
-		"changed since":         {&fakePurger{err: downloadpurge.ErrSelectionChanged}, `{"ids":[1],"deleteFiles":true}`, http.StatusConflict, "nothing was removed"},
-		"stopped midway":        {&fakePurger{panics: true}, `{"ids":[1],"deleteFiles":true}`, http.StatusInternalServerError, "stopped before the end"},
-		"no ids":                {&fakePurger{}, `{"ids":[],"deleteFiles":true}`, http.StatusBadRequest, "ids is required"},
-		"not available here":    {nil, `{"ids":[1],"deleteFiles":true}`, http.StatusServiceUnavailable, "not available"},
+		"nothing could be read": {&fakePurger{err: errors.New("pq: /secret")}, `{"ids":[1],"deleteFiles":true,"selection":"sel"}`, http.StatusInternalServerError, "no file was deleted"},
+		"changed since":         {&fakePurger{err: downloadpurge.ErrSelectionChanged}, `{"ids":[1],"deleteFiles":true,"selection":"sel"}`, http.StatusConflict, "nothing was removed"},
+		"stopped midway":        {&fakePurger{panics: true}, `{"ids":[1],"deleteFiles":true,"selection":"sel"}`, http.StatusInternalServerError, "stopped before the end"},
+		"no ids":                {&fakePurger{}, `{"ids":[],"deleteFiles":true,"selection":"sel"}`, http.StatusBadRequest, "ids is required"},
+		"not confirmed":         {&fakePurger{}, `{"ids":[1],"deleteFiles":true}`, http.StatusBadRequest, "selection is required"},
+		"not available here":    {nil, `{"ids":[1],"deleteFiles":true,"selection":"sel"}`, http.StatusServiceUnavailable, "not available"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, out := send(t, removalRouter(nil, NewRemovals(tc.purger, RemovalMounts{}), removalUser(5)), "POST", deletePath, tc.body)
@@ -186,7 +187,7 @@ func TestRemoveFiles_BoundsAndForgets(t *testing.T) {
 	var later atomic.Int64
 	rm.now = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
 	r := removalRouter(nil, rm, removalUser(5))
-	body := `{"ids":[1],"deleteFiles":true}`
+	body := `{"ids":[1],"deleteFiles":true,"selection":"sel"}`
 	_, first := send(t, r, "POST", deletePath, body)
 	for range maxRemovals - 1 {
 		send(t, r, "POST", deletePath, body)
@@ -207,6 +208,13 @@ func TestRemoveFiles_BoundsAndForgets(t *testing.T) {
 	if code, _ := send(t, r, "POST", deletePath, body); code != http.StatusOK {
 		t.Errorf("after the others finished: %d", code)
 	}
+}
+
+// selectionOf is the server's word on what removing these rows takes.
+func selectionOf(t *testing.T, r http.Handler, ids ...string) string {
+	t.Helper()
+	_, out := send(t, r, "POST", "/api/downloads/removals/preview", `{"ids":[`+strings.Join(ids, ",")+`]}`)
+	return out["selection"].(string)
 }
 
 func metainfoServer(t *testing.T) *streamer.Streamer {
@@ -247,12 +255,12 @@ func TestRemoveFiles_SlowOnesAndStop(t *testing.T) {
 	r := removalRouter(nil, rm, removalUser(5))
 	var last map[string]any
 	for range removalsAtOnce {
-		_, last = send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true}`)
+		_, last = send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true,"selection":"sel"}`)
 		<-p.calls
 	}
-	_, waiting := send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true}`)
+	_, waiting := send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true,"selection":"sel"}`)
 	rm.Stop(10 * time.Millisecond) // some still run
-	if code, _ := send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true}`); code != http.StatusServiceUnavailable {
+	if code, _ := send(t, r, "POST", deletePath, `{"ids":[1],"deleteFiles":true,"selection":"sel"}`); code != http.StatusServiceUnavailable {
 		t.Errorf("started while stopping: %d", code)
 	}
 	close(p.release)
@@ -291,8 +299,10 @@ func TestRemovalPreview(t *testing.T) {
 	}
 	add(5, "a", 2)
 	confirmed := fmt.Sprintf(`{%s,"deleteFiles":true,"selection":%q}`, ids, out["selection"])
-	if code, out := send(t, r, "POST", deletePath, confirmed); code != http.StatusConflict {
-		t.Errorf("another file was added meanwhile: %d %v", code, out)
+	for range 2 { // the same confirmation is of no use again either
+		if code, out := send(t, r, "POST", deletePath, confirmed); code != http.StatusConflict {
+			t.Errorf("another file was added meanwhile: %d %v", code, out)
+		}
 	}
 	_, out = send(t, r, "POST", path, "{"+ids+"}")
 	if code, res := send(t, r, "POST", deletePath, fmt.Sprintf(`{%s,"deleteFiles":true,"selection":%q}`, ids, out["selection"])); code != http.StatusOK || res["deleted"] != 3.0 {
@@ -313,7 +323,7 @@ func TestRemovalPreview(t *testing.T) {
 func TestRemoveFiles_ClientGone(t *testing.T) {
 	p := &fakePurger{release: make(chan struct{})}
 	defer close(p.release)
-	w := serveGone(DownloadsBatchDelete(nil, nil, NewRemovals(p, RemovalMounts{})), "POST", "/b", "/b", `{"ids":[1],"deleteFiles":true}`)
+	w := serveGone(DownloadsBatchDelete(nil, nil, NewRemovals(p, RemovalMounts{})), "POST", "/b", "/b", `{"ids":[1],"deleteFiles":true,"selection":"sel"}`)
 	if w.Body.Len() != 0 {
 		t.Errorf("answered a client that left: %s", w.Body.String())
 	}
@@ -384,7 +394,7 @@ func TestRemoveFiles_InAMountOfTheCaller(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := changed
-		code, out := send(t, r, "POST", deletePath, fmt.Sprintf(`{"ids":[%d],"deleteFiles":true}`, d.ID))
+		code, out := send(t, r, "POST", deletePath, fmt.Sprintf(`{"ids":[%d],"deleteFiles":true,"selection":%q}`, d.ID, selectionOf(t, r, strconv.Itoa(d.ID))))
 		_, err = os.Stat(path)
 		if code != http.StatusOK || os.IsNotExist(err) != tc.gone || (changed > before) != tc.gone {
 			t.Errorf("%s: %d %v, on disk: %v, told %d times", tc.folder, code, out, err == nil, changed-before)

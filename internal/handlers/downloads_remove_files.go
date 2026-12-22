@@ -73,7 +73,7 @@ func NewRemovals(p filePurger, m RemovalMounts) *Removals {
 }
 
 // start answers the request to remove the torrents of ids, its user's, with their
-// files. selection is what the user confirmed (see Preview); "" when unknown.
+// files. selection is what the user confirmed: see DownloadsRemovalPreview.
 func (r *Removals) start(c *gin.Context, ids []int, selection string) {
 	switch {
 	case r == nil || r.purger == nil:
@@ -81,6 +81,9 @@ func (r *Removals) start(c *gin.Context, ids []int, selection string) {
 		return
 	case len(ids) == 0:
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "ids is required")
+		return
+	case selection == "":
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "selection is required: ask for a preview first")
 		return
 	}
 	owner, _, _ := auth.UserIDFromCtx(c)

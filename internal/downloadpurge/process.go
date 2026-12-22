@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
@@ -15,11 +16,12 @@ const (
 	// batch is how many files are examined, and then deleted, at a time: nothing may
 	// start to use a downloaded file while a batch is being deleted.
 	batch = 32
-	// claimLimit is how long one claim may last: past it, the uses are read again.
-	claimLimit = 5 * time.Second
 	// removeWait bounds the last steps of one file on a mount.
 	removeWait = 10 * time.Second
 )
+
+// claimLimit is how long one claim may last: past it, the uses are read again.
+var claimLimit = 5 * time.Second
 
 // item is one file to delete: res is what becomes of its row's files.
 type item struct {
@@ -31,13 +33,16 @@ type item struct {
 
 func (it item) row() downloads.Download { return it.res.Row }
 
-// process deletes what may be deleted of items. Reading content takes long, so each
-// file is examined first and looked at again, under a claim, when it goes.
+// process deletes what may be deleted of items. Reading content takes long, so the
+// files are examined first, all of them because they prove one another, and looked
+// at again, under a claim, when they go.
 func (p *Purger) process(items []item, refs *dataRefs) {
-	for len(items) > 0 {
-		n := min(batch, len(items))
-		p.take(p.examined(items[:n], refs), refs)
-		items = items[n:]
+	var ready []item
+	for some := range slices.Chunk(items, batch) {
+		ready = append(ready, p.examined(some, refs)...)
+	}
+	for some := range slices.Chunk(ready, batch) {
+		p.take(some, refs)
 	}
 }
 
@@ -86,8 +91,13 @@ func (p *Purger) take(items []item, refs *dataRefs) {
 	release, claimed := func() { /* nothing held yet */ }, time.Time{}
 	defer func() { release() }()
 	for i, it := range items {
+		if refs.interrupted() {
+			it.settle(errInterrupted, refs)
+			continue
+		}
 		if time.Since(claimed) > claimLimit {
 			release()
+			release = func() { /* let go already, should the claim panic */ }
 			var err error
 			if release, err = p.claim(items[i:], refs); err != nil {
 				release = func() { /* nothing held */ }
@@ -111,27 +121,33 @@ func (p *Purger) take(items []item, refs *dataRefs) {
 // wait in the database, moves of this process in the tracker, torrents in the
 // client; always claimed in this order.
 func (p *Purger) claim(items []item, refs *dataRefs) (release func(), err error) {
+	var releases []func()
+	letGo, claimed := func() {
+		for _, r := range slices.Backward(releases) {
+			r()
+		}
+	}, false
+	defer func() {
+		if !claimed { // also when something panics
+			letGo()
+		}
+	}()
 	inTables, err := p.store.ClaimFiles(callCtx())
 	if err != nil {
 		return nil, err
 	}
-	releases := []func(){inTables}
+	releases = append(releases, inTables)
 	if p.moves != nil {
 		releases = append(releases, p.moves.Freeze())
 	}
 	if p.streamer != nil {
 		releases = append(releases, p.streamer.HoldAdds())
 	}
-	release = func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
-		}
-	}
 	if err := refs.refresh(items); err != nil {
-		release()
 		return nil, err
 	}
-	return release, nil
+	claimed = true
+	return letGo, nil
 }
 
 // removeFile deletes an examined file if it is still the one examined and nothing
@@ -154,7 +170,7 @@ func (p *Purger) removeFile(it item, refs *dataRefs) error {
 			return struct{}{}, err
 		}
 		for up := filepath.Dir(it.f.path); it.own != "" && within(up, it.own) && !refs.container(up); up = filepath.Dir(up) {
-			if rel, _ := filepath.Rel(root.path, up); dir.Remove(rel) != nil {
+			if rel, _ := filepath.Rel(root.path, up); removeFolder(dir, rel) != nil {
 				break // not empty
 			}
 		}

@@ -2,6 +2,7 @@ package downloadpurge
 
 import (
 	"context"
+	"crypto/sha1" //nolint:gosec // BitTorrent v1
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,8 @@ import (
 // mixed is a pack of a film of two pieces and, after it, two small files that share
 // the third.
 func (f *fixture) mixed() string {
-	info := metainfo.Info{Name: "Pack", PieceLength: int64(len(payload)), Pieces: append(pieces(2), make([]byte, 20)...)}
+	last := sha1.Sum([]byte("nfosr")) //nolint:gosec // BitTorrent v1
+	info := metainfo.Info{Name: "Pack", PieceLength: int64(len(payload)), Pieces: append(pieces(2), last[:]...)}
 	for _, x := range []struct {
 		name string
 		size int64
@@ -32,74 +34,37 @@ func (f *fixture) write(rel, content string) string {
 	return p
 }
 
-// A file too small to check goes with a sibling that was, and only from the
-// torrent's own folder.
-func TestContent_SmallFiles(t *testing.T) {
-	film := payload + payload
-	for name, tc := range map[string]struct {
-		film  string
-		index []int // rows; nil: one for all
-		want  Torrent
-		left  bool // the small file
-	}{
-		"beside the film":            {film: film, want: Torrent{DeletedFiles: 2, Kept: []Kept{}}},
-		"rows of their own":          {film: film, index: []int{1, 0}, want: Torrent{DeletedFiles: 2, Kept: []Kept{}}},
-		"beside another film":        {film: strings.Repeat("x", len(film)), want: Torrent{Kept: append(kept(ReasonDiffers, 1), kept(ReasonUnverified, 1)...)}, left: true},
-		"alone":                      {want: Torrent{Kept: kept(ReasonUnverified, 1)}, left: true},
-		"beside a film half changed": {film: payload + "changed", want: Torrent{Kept: append(kept(ReasonDiffers, 1), kept(ReasonUnverified, 1)...)}, left: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, ctx := newFixture(t), context.Background()
-			h := f.mixed()
-			nfo := f.write("a/Pack/a.nfo", "nfo")
-			dir := filepath.Dir(nfo)
-			if tc.film != "" {
-				f.write("a/Pack/film.mkv", tc.film)
-			}
-			var rows []*downloads.Download
-			if tc.index == nil {
-				rows = append(rows, f.done(me, h, whole, dir))
-			}
-			for _, i := range tc.index {
-				d := f.done(me, h, i, filepath.Join(dir, []string{"film.mkv", "a.nfo"}[i]))
-				f.must(f.st.SetCompletionDest(ctx, me, d.ID, dir))
-				rows = append(rows, d)
-			}
-			tc.want.InfoHash = h
-			f.wantTorrents(f.remove(rows...), tc.want)
-			f.want(tc.left, nfo)
-		})
+// Each row's files prove one another, also when one of them goes with its own row.
+func TestContent_RowsOfTheirOwn(t *testing.T) {
+	f, ctx := newFixture(t), context.Background()
+	h, film := f.mixed(), f.write("a/Pack/film.mkv", strings.Repeat("x", 14))
+	dir := filepath.Dir(film)
+	nfo, srt := f.write("a/Pack/a.nfo", "nfo"), f.write("a/Pack/b.srt", "sr")
+	var rows []*downloads.Download
+	for i, p := range []string{film, nfo, srt} {
+		d := f.done(me, h, i, p)
+		f.must(f.st.SetCompletionDest(ctx, me, d.ID, dir))
+		rows = append(rows, d)
 	}
+	f.wantTorrents(f.remove(rows...), Torrent{InfoHash: h, DeletedFiles: 2, Kept: kept(ReasonDiffers, 1)})
+	f.want(true, film)
+	f.want(false, nfo, srt)
 }
 
-func TestContent_PartFiles(t *testing.T) {
-	film := payload + payload
+// A stub nobody recorded: beside a finished file, or named after one.
+func TestContent_GuessedPartFiles(t *testing.T) {
 	for name, tc := range map[string]struct {
-		part     string
-		recorded bool // the worker put the torrent in that folder
-		want     []Kept
-		gone     bool
-	}{
-		"half of it, where the worker writes": {part: payload + "\x00\x00", recorded: true, want: []Kept{}, gone: true},
-		"nothing of it yet, there too":        {part: "\x00", recorded: true, want: []Kept{}, gone: true},
-		"larger than the file":                {part: film + "more", recorded: true, want: kept(ReasonOtherFile, 1)},
-		"all of it, by a guessed name":        {part: film, want: []Kept{}, gone: true},
-		"half of it, by a guessed name":       {part: payload, want: []Kept{}},
-	} {
+		part string
+		gone bool
+	}{"all of it": {payload + payload, true}, "half of it": {payload, false}, "notes": {"notes", false}} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			h, part := f.mixed(), f.write("a/Pack/film.mkv.part", tc.part)
-			var d *downloads.Download
-			if tc.recorded {
-				d = f.unfinished(me, h, 0, filepath.Dir(part))
-			} else {
-				d = f.done(me, h, 0, strings.TrimSuffix(part, partSuffix))
-			}
-			want := Torrent{InfoHash: h, Kept: tc.want}
+			want := Torrent{InfoHash: h, Kept: []Kept{}}
 			if tc.gone {
 				want.DeletedFiles = 1
 			}
-			f.wantTorrents(f.remove(d), want)
+			f.wantTorrents(f.remove(f.done(me, h, 0, strings.TrimSuffix(part, partSuffix))), want)
 			f.want(!tc.gone, part)
 		})
 	}
@@ -113,23 +78,4 @@ func TestContent_NothingToCheckWith(t *testing.T) {
 	f.wantTorrents(f.remove(f.done(me, hash("a"), 0, p), f.done(me, h, 7, q)),
 		Torrent{InfoHash: hash("a"), Kept: kept(ReasonNoMetainfo, 1)}, Torrent{InfoHash: h, Kept: kept(ReasonUnverified, 1)})
 	f.want(true, p, q)
-}
-
-// Past its budget a removal reads less of each file, never nothing.
-func TestVerify_BudgetSpent(t *testing.T) {
-	f := newFixture(t)
-	h, p := f.mixed(), f.write("a/film.mkv", payload+"changed")
-	refs := New(f.cfg).newDataRefs(nil)
-	file, root := dataFile{path: p, hash: h, index: 0, size: 14}, newDataRoot(f.dl)
-	if _, err := refs.verify(file, root, "a/film.mkv"); reasonOf(downloads.Download{}, err) != ReasonDiffers {
-		t.Errorf("err = %v", err)
-	}
-	refs.readBytes = totalBytes
-	if _, err := refs.verify(file, root, "a/film.mkv"); err != nil {
-		t.Errorf("the first piece alone: %v", err)
-	}
-	f.must(os.WriteFile(p, []byte("changed"+payload), 0o600))
-	if _, err := refs.verify(file, root, "a/film.mkv"); err == nil {
-		t.Error("nothing was read")
-	}
 }

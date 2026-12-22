@@ -47,7 +47,9 @@ type dataRefs struct {
 	archived   bool            // archived rows may lose their files
 	down       map[string]bool // destinations that do not answer
 	cacheUse   cacheUse
-	proven     map[string]bool // torrent folders with a file known to be the torrent's
+	proven     map[string]bool   // torrent folders with a file known to be the torrent's
+	records    map[string][]bool // pieces the engine verified, by torrent
+	shared     map[sharedKey]sharedPiece
 	readBytes  int64
 
 	ofUser bool            // a user asked, and folder and rule tell what they may delete
@@ -72,6 +74,7 @@ func (p *Purger) newDataRefs(remaining []downloads.Download) *dataRefs {
 		p: p, roots: p.newDataRoots(), hashes: map[string]bool{}, unfinished: map[string][]downloads.Download{},
 		at: map[fileID][]downloads.Download{}, byPath: map[string][]downloads.Download{}, seen: map[string]bool{}, dirs: map[string]fileID{},
 		metas: map[string]*torrentMeta{}, swept: map[string]bool{}, down: map[string]bool{}, proven: map[string]bool{},
+		records: map[string][]bool{}, shared: map[sharedKey]sharedPiece{},
 	}
 	for _, d := range remaining {
 		r.add(d)
@@ -159,8 +162,8 @@ func (r *dataRefs) usedBy(f dataFile, real string, info os.FileInfo) error {
 			return inUseBy(rows[0].ID)
 		}
 	}
-	if f.cached {
-		if id := r.cacheUse.of(f.path, r); id != 0 {
+	for _, path := range []string{f.path, real} {
+		if id := r.cacheUse.of(r.roots.cacheName(path), r); id != 0 {
 			return inUseBy(id)
 		}
 	}

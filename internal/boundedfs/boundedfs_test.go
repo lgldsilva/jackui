@@ -134,6 +134,9 @@ func TestDo(t *testing.T) {
 	if v, err := Do(time.Minute, func(context.Context) (int, error) { return 7, os.ErrNotExist }); v != 7 || !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("in time: %d, %v", v, err)
 	}
+	if v, err := Do(time.Minute, func(context.Context) (int, error) { panic("boom") }); v != 0 || err == nil {
+		t.Errorf("a panic: %d, %v", v, err)
+	}
 	release, stopped := make(chan struct{}), make(chan bool, 1)
 	v, err := Do(10*time.Millisecond, func(ctx context.Context) (int, error) {
 		<-release

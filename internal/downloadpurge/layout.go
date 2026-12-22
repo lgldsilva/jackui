@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lgldsilva/jackui/internal/contentid"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
@@ -35,6 +36,7 @@ type torrentMeta struct {
 	files      []streamer.MetainfoFile
 	layout     streamer.MetainfoLayout
 	names      map[int]map[string]bool // namesOf, by index
+	spans      []contentid.Span
 }
 
 // metainfo returns d's torrent, nil when its metainfo is not cached.

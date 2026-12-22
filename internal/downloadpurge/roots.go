@@ -107,6 +107,18 @@ func (r dataRoots) inCache(path string) bool {
 	return r.cache.contains(path) && !inside
 }
 
+// cacheName returns path as the cache's layout names it, "" when it is not below
+// the cache folder. A folder that is also the download folder is still the cache.
+func (r dataRoots) cacheName(path string) string {
+	for _, dir := range []string{r.cache.path, r.cache.real} {
+		if dir != "" && within(path, dir) {
+			rel, _ := filepath.Rel(dir, path)
+			return filepath.Join(r.cache.path, rel)
+		}
+	}
+	return ""
+}
+
 // inDownloads is the same for the download folder.
 func (r dataRoots) inDownloads(path string) bool {
 	return r.downloads.contains(path) && !r.inCache(path)

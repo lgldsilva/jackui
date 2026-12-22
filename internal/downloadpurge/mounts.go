@@ -87,6 +87,9 @@ func (r *dataRefs) ruled(path string, mine bool) (dataRoot, error) {
 			dir, where := r.rule.RootOf(path)
 			return answer{dir, where}, nil
 		})
+		if err != nil && !errors.Is(err, boundedfs.ErrTimeout) {
+			return dataRoot{}, err
+		}
 		if err != nil {
 			r.stuck = true // it is still answering, and answers one at a time
 			return dataRoot{}, errOffline

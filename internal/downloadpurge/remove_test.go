@@ -92,6 +92,11 @@ func pieces(n int) []byte {
 	return bytes.Repeat(sum[:], n)
 }
 
+func sha1Of(s string) []byte {
+	sum := sha1.Sum([]byte(s)) //nolint:gosec // BitTorrent v1
+	return sum[:]
+}
+
 func (f *fixture) cache(info metainfo.Info) string {
 	f.t.Helper()
 	raw, err := bencode.Marshal(info)

@@ -59,7 +59,7 @@ func (p *Purger) finishedFiles(d downloads.Download, own string, meta *torrentMe
 		return nil, "", err
 	case err != nil || !info.IsDir():
 		if refs.roots.inCache(path) {
-			return finishedInCache(meta.cachedFiles(p.dataDir, index), path)
+			return p.finishedInCache(meta, index, path)
 		}
 		if !recorded {
 			own = renamedFolder(path)
@@ -71,24 +71,33 @@ func (p *Purger) finishedFiles(d downloads.Download, own string, meta *torrentMe
 	case meta == nil:
 		return nil, "", errNoMetainfo
 	}
+	if refs.roots.inCache(path) {
+		return p.finishedInCache(meta, index, path)
+	}
 	if own == "" && filepath.Base(path) == downloads.TorrentFolder(meta.name) {
 		own = path
 	}
 	return meta.filesIn(folder{path, recorded}, d.FileIndex), own, nil
 }
 
-// finishedInCache is the finished file a row names in the piece cache, which must
-// be where the torrent's layout has it.
-func finishedInCache(layout []dataFile, path string) (files []dataFile, own string, err error) {
-	for _, f := range layout {
-		if strings.TrimSuffix(f.path, partSuffix) == path {
+// finishedInCache lists what a finished row has at path, a file or a folder of the
+// piece cache, which must be where the torrent's layout has it.
+func (p *Purger) finishedInCache(meta *torrentMeta, index int, path string) (files []dataFile, own string, err error) {
+	if meta == nil {
+		return nil, "", errNoMetainfo
+	}
+	for _, f := range meta.cachedFiles(p.dataDir, index) {
+		if whole := strings.TrimSuffix(f.path, partSuffix); whole == path || within(whole, path) {
 			files = append(files, f)
 		}
 	}
 	if len(files) == 0 {
 		return nil, "", errNotPlaced
 	}
-	return files, "", nil
+	if path == filepath.Join(filepath.Clean(p.dataDir), meta.name) {
+		own = path
+	}
+	return files, own, nil
 }
 
 // renamedFolder is the folder the AI renamer made for path alone, "Title
@@ -129,17 +138,18 @@ func (p *Purger) checkFile(d downloads.Download, f dataFile, real string, refs *
 	if err := refs.usedBy(f, real, info); err != nil {
 		return nil, err
 	}
-	if p.isLive(d, f) {
+	if p.isLive(d, f, refs.roots.cacheName(real)) {
 		return nil, errLive
 	}
 	return info, nil
 }
 
-func (p *Purger) isLive(d downloads.Download, f dataFile) bool {
+// isLive also asks about inCache, the name f has in the cache, if any.
+func (p *Purger) isLive(d downloads.Download, f dataFile, inCache string) bool {
 	if p.streamer == nil {
 		return false
 	}
-	if p.streamer.ActiveUses(f.path) {
+	if p.streamer.ActiveUses(f.path) || (inCache != "" && p.streamer.ActiveUses(inCache)) {
 		return true // maybe another torrent of the same name
 	}
 	hash, err := hashOf(d)
