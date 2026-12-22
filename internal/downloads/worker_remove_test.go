@@ -82,14 +82,14 @@ func TestWorkerRemove_TrackedDropsTorrentAndUntracks(t *testing.T) {
 	w.streamer.RegisterDownload("Movie")
 	w.mu.Lock()
 	w.tracked[d.ID] = &trackedDL{id: d.ID, name: "Movie", hash: h}
-	w.retries[d.ID] = 2
+	setInitFailures(w, d.ID, 2)
 	w.mu.Unlock()
 
 	w.Remove(d.ID, testHashHex)
 
 	w.mu.Lock()
 	_, stillTracked := w.tracked[d.ID]
-	_, stillRetries := w.retries[d.ID]
+	_, stillRetries := w.retries.rows[d.ID]
 	w.mu.Unlock()
 	if stillTracked {
 		t.Error("tracked entry must be gone after Remove")

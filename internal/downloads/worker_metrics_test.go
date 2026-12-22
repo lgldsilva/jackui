@@ -38,15 +38,16 @@ func TestDownloadMetrics_InitFailures(t *testing.T) {
 	w.mu.Lock()
 	w.pending[d.ID] = func() {}
 	w.mu.Unlock()
-	w.failOrRetry(context.Background(), *d, "transient")
+	w.failOrRetry(context.Background(), *d, initFailure{msg: "transient"})
 	if got := initFailures("retry") - retry; got != 1 {
 		t.Errorf("retry delta = %v, want 1", got)
 	}
 
 	w.mu.Lock()
-	w.retries[d.ID] = maxInitRetries - 1
+	w.pending[d.ID] = func() {}
+	setInitFailures(w, d.ID, maxInitRetries-1)
 	w.mu.Unlock()
-	w.failOrRetry(context.Background(), *d, "final")
+	w.failOrRetry(context.Background(), *d, initFailure{msg: "final"})
 	if got := initFailures("failed") - failed; got != 1 {
 		t.Errorf("failed delta = %v, want 1", got)
 	}
@@ -166,17 +167,18 @@ func TestDownloadMetrics_GroupInitFailureCountsOncePerTorrent(t *testing.T) {
 	w.mu.Unlock()
 
 	retry, failed := initFailures("retry"), initFailures("failed")
-	w.failOrRetryGroup(context.Background(), g, "transient")
+	w.failOrRetryGroup(context.Background(), g, initFailure{msg: "transient"})
 	if got := initFailures("retry") - retry; got != 1 {
 		t.Errorf("group retry delta = %v, want 1 (one torrent)", got)
 	}
 
 	w.mu.Lock()
 	for _, m := range members {
-		w.retries[m.ID] = maxInitRetries - 1
+		w.pending[m.ID] = func() {}
+		setInitFailures(w, m.ID, maxInitRetries-1)
 	}
 	w.mu.Unlock()
-	w.failOrRetryGroup(context.Background(), g, "final")
+	w.failOrRetryGroup(context.Background(), g, initFailure{msg: "final"})
 	if got := initFailures("failed") - failed; got != 1 {
 		t.Errorf("group failed delta = %v, want 1 (one torrent)", got)
 	}
@@ -196,9 +198,9 @@ func TestDownloadMetrics_CancelledInitNotCounted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	total := initFailures("retry") + initFailures("failed")
-	w.failOrRetry(ctx, *d, "context canceled")
+	w.failOrRetry(ctx, *d, initFailure{msg: "context canceled"})
 	g := Group{Key: "1|cancelinit", UserID: 1, Members: []Download{*d}}
-	w.failOrRetryGroup(ctx, g, "context canceled")
+	w.failOrRetryGroup(ctx, g, initFailure{msg: "context canceled"})
 	if after := initFailures("retry") + initFailures("failed"); after != total {
 		t.Errorf("cancelled init counted: delta = %v, want 0", after-total)
 	}

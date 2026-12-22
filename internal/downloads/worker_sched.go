@@ -18,6 +18,7 @@ func (w *Worker) applySchedule(qs QueueSettings) {
 		log.Printf("downloads: list schedulable failed: %v", err)
 		return
 	}
+	schedulable = w.dueRows(schedulable)
 	plan := schedulePlan(schedulable, qs.sched(), time.Now())
 	for _, g := range GroupRows(schedulable) {
 		w.applyGroupSchedule(g, plan)
@@ -103,7 +104,7 @@ func (w *Worker) preemptTeardown(d Download) {
 		cancel()
 		w.clearPendingLocked(d.ID)
 	}
-	delete(w.retries, d.ID)
+	w.retries.forget(d.ID)
 	w.mu.Unlock()
 	log.Printf("downloads: preempted #%d %q → queued (over limit / lower priority)", d.ID, d.Name)
 }

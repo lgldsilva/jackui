@@ -169,7 +169,7 @@ func TestPreemptActive_TearsDownTracking(t *testing.T) {
 	w.mu.Lock()
 	w.tracked[d.ID] = &trackedDL{id: d.ID, userID: 1, name: "A"}
 	w.pending[d.ID] = func() { cancelled = true }
-	w.retries[d.ID] = 2
+	setInitFailures(w, d.ID, 2)
 	w.mu.Unlock()
 
 	got, _ := store.Get(context.Background(), 1, d.ID)
@@ -185,7 +185,7 @@ func TestPreemptActive_TearsDownTracking(t *testing.T) {
 	w.mu.Lock()
 	_, tracked := w.tracked[d.ID]
 	_, pending := w.pending[d.ID]
-	_, retried := w.retries[d.ID]
+	_, retried := w.retries.rows[d.ID]
 	w.mu.Unlock()
 	if tracked || pending || retried {
 		t.Errorf("tracking not torn down: tracked=%v pending=%v retried=%v", tracked, pending, retried)

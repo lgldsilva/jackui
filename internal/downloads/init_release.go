@@ -15,10 +15,10 @@ import (
 func (w *Worker) startInit(d Download) {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.mu.Lock()
-	if _, gone := w.removed[d.ID]; gone {
+	if !w.startableLocked(d.ID) {
 		w.mu.Unlock()
 		cancel()
-		return // removed after the tick listed it
+		return
 	}
 	gen := w.setPendingLocked(d.ID, d.InfoHash, cancel)
 	w.mu.Unlock()
@@ -27,13 +27,21 @@ func (w *Worker) startInit(d Download) {
 	go w.initDownload(ctx, d)
 }
 
-// startable filters out the rows removed since the tick listed them.
+// startableLocked reports whether id may still start: since the tick listed it,
+// it may have been removed, or sent back to the queue to wait (worker_retry.go).
+// Caller holds w.mu.
+func (w *Worker) startableLocked(id int) bool {
+	_, gone := w.removed[id]
+	return !gone && !w.retries.waiting(id)
+}
+
+// startable filters out the rows that may no longer start.
 func (w *Worker) startable(rows []Download) []Download {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := make([]Download, 0, len(rows))
 	for _, d := range rows {
-		if _, gone := w.removed[d.ID]; !gone {
+		if w.startableLocked(d.ID) {
 			out = append(out, d)
 		}
 	}

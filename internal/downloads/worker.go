@@ -23,11 +23,6 @@ type sourceSearcher interface {
 	Search(query, category string, indexers []string) ([]jackett.Result, error)
 }
 
-// maxInitRetries caps how many times a slow/dead magnet is retried (in memory)
-// before the download is marked failed. Each retry happens on a later tick, so
-// transient swarm hiccups self-heal without the user re-queueing manually.
-const maxInitRetries = 3
-
 // logFmtSetFilePathFailed is the shared log format for a failed SetFilePath
 // (used in the 3 completion-move paths), kept as a const to avoid duplication.
 const logFmtSetFilePathFailed = "downloads: failed to set file path for download %d: %v"
@@ -118,7 +113,7 @@ type Worker struct {
 	// prioMu serializes file-priority changes derived from tracked/pendingWant.
 	// Lock order: prioMu before mu; never take prioMu while holding mu.
 	prioMu  sync.Mutex
-	retries map[int]int // transient init failures per download.ID
+	retries initRetries // failed inits, by download.ID (worker_retry.go)
 	// removed is a tombstone set of download IDs deleted via Remove(). An init
 	// goroutine that was already resolving metadata when the delete landed must
 	// NOT promote the row back into `tracked` (or re-register streamer
@@ -293,7 +288,6 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		pendingHash:     make(map[int]metainfo.Hash),
 		pendingGen:      make(map[int]uint64),
 		pendingWant:     make(map[int]*torrent.File),
-		retries:         make(map[int]int),
 		removed:         make(map[int]struct{}),
 		arch:            newArchiveState(),
 		stop:            make(chan struct{}),
