@@ -221,6 +221,9 @@ type Worker struct {
 	moves map[int]*completionMove
 	// ticks counts tick() invocations for the bounded stuck-moving sweep cadence.
 	ticks int
+
+	// space checks the destination's free space (diskspace.go).
+	space spaceGuard
 }
 
 // wholeTarget is the slice of *torrent.Torrent the worker needs for
@@ -318,6 +321,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		w.verifyFile = cfg.Streamer.VerifyFile
 		w.hashLoaded = cfg.Streamer.IsActive
 		w.matchesSeed = cfg.Streamer.MatchesSeedTrackerCached
+		cfg.Streamer.SetWriteErrorHandler(w.onWriteFault)
 		w.activateSeed = func(ctx context.Context, magnet string) error {
 			_, err := cfg.Streamer.EnsureActive(ctx, magnet)
 			return err

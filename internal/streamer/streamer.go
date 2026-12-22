@@ -244,6 +244,8 @@ type Streamer struct {
 	// resumes across restarts.
 	seedTrackers []string
 	seeds        *SeedsStore
+	// faults tracks the torrents stopped by a failed write (write_errors.go).
+	faults writeFaults
 }
 
 // streamReadaheadDefault is the streaming readahead when not configured: 32
