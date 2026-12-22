@@ -37,6 +37,8 @@ func TestOriginCheckComparesWithHost(t *testing.T) {
 		{"file", "file://", "app.test", 403},
 		{"custom scheme is not the web host", "app://app.test", "app.test", 403},
 		{"garbage", "https://%zz", "app.test", 403},
+		{"empty name", "http://.", "app.test", 403},
+		{"empty name with port", "http://.:9", "app.test", 403},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,6 +60,7 @@ func TestOriginCheckBrowserVerdict(t *testing.T) {
 		{"same-origin with an opaque origin", "same-origin", "null", 200},
 		{"started by the user", "none", "chrome-extension://abc", 200},
 		{"cross-site wins over a matching host", "cross-site", "http://backend:8989", 403},
+		{"unknown verdict wins over a matching host", "future-value", "http://backend:8989", 403},
 		{"same-site sibling", "same-site", "https://other.app.test", 403},
 		{"listed origin", "cross-site", "https://app.test", 200},
 	}
@@ -166,7 +169,7 @@ func TestForwardedHostNamesTheSite(t *testing.T) {
 func TestMissingOriginStillHonoursTheBrowserVerdict(t *testing.T) {
 	captured := captureLog(t)
 	p := WebProtection{RelayHeader: relayHeader}
-	for site, want := range map[string]int{"": 200, "same-origin": 200, "none": 200, "same-site": 403, "cross-site": 403} {
+	for site, want := range map[string]int{"": 200, "same-origin": 200, "none": 200, "same-site": 403, "cross-site": 403, "unknown": 403} {
 		if w := serveWeb(t, p, webReq{headers: map[string]string{"Sec-Fetch-Site": site}}); w.Code != want {
 			t.Errorf("Sec-Fetch-Site %q without Origin = %d, want %d", site, w.Code, want)
 		}

@@ -66,7 +66,7 @@ func joinHost(host, port string) string {
 func sameHost(origin, received string) bool {
 	originName, originPort := splitHost(origin)
 	name, port := splitHost(received)
-	return originName == name && (port == "" || effectivePort(originPort) == effectivePort(port))
+	return name != "" && originName == name && (port == "" || effectivePort(originPort) == effectivePort(port))
 }
 
 // effectivePort folds the two default ports, for the same TLS reason.

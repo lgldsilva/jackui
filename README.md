@@ -218,7 +218,7 @@ The canonical implementation map is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.
 - Authentication is enabled by default.
 - Explicit opt-out requires both `JACKUI_AUTH_ENABLED=0` and `JACKUI_ALLOW_INSECURE_AUTH=1`.
 - Torrent and tracker network fetches use SSRF protections.
-- Pages of other origins cannot frame the app, read its API or change its state unless listed (see [SECURITY.md](SECURITY.md#browser-protections)). A dashboard that embeds JackUI needs `JACKUI_FRAME_ANCESTORS`.
+- Pages of other origins cannot frame the app, read its API or send it state-changing requests unless listed (see [SECURITY.md](SECURITY.md#browser-protections)). A dashboard that embeds JackUI needs `JACKUI_FRAME_ANCESTORS`.
 - Configured mount paths are restricted to approved directories.
 - The Transmission-RPC provider is opt-in.
 - `/debug/pprof` is opt-in and protected.
