@@ -7,6 +7,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
 // together runs fns at the same time, rounds times, and stops at the first
@@ -214,5 +217,49 @@ func TestAddFindsTheTorrentWhateverTheCaseOfItsHash(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantPrefs(t, s, 1, "")
+	}
+}
+
+// The add has the torrent's rows and still needs the user's own row for a new
+// file; deleting the user takes that one first and then their downloads.
+func TestDeletingAUserWaitsForTheirAdd(t *testing.T) {
+	pool := dbtest.NewIsolatedDB(t)
+	dbtest.SeedUsers(t, pool, 1)
+	s, err := New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, err := auth.New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustAddParams(t, s, addReq(0))
+	tx, err := s.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	p := addReq(0, 1)
+	if _, err := s.lockForAdd(t.Context(), tx, p); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- users.DeleteUser(t.Context(), 1) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the delete did not wait: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := s.addIn(t.Context(), tx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.ListAll(t.Context()); err != nil || len(all) != 0 {
+		t.Fatalf("%d rows outlive their user, %v", len(all), err)
 	}
 }

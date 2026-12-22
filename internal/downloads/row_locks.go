@@ -17,7 +17,7 @@ import (
 // torrent, and which places the queue has to give, is only right while nobody
 // else changes them. Always taken before any row.
 func lockQueue(ctx context.Context, x execer, userID int) error {
-	_, err := x.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('downloads.queue', ?))`, userID)
+	_, err := x.ExecContext(ctx, dbutil.DownloadsQueueLockSQL, userID)
 	return err
 }
 

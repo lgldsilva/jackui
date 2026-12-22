@@ -248,11 +248,12 @@ func (s *Store) GetByKey(ctx context.Context, userID int, infoHash string, fileI
 	return s.getByKeyWith(ctx, s.db, userID, infoHash, fileIndex)
 }
 
+// Rows of older releases have the hash as it was sent (idx_dl_lower_hash).
+const sqlByKey = dlSelect + "WHERE user_id=? AND lower(info_hash)=? AND file_index=? ORDER BY id LIMIT 1"
+
 // getByKeyWith is GetByKey through an explicit execer (see getWith for why).
 func (s *Store) getByKeyWith(ctx context.Context, x execer, userID int, infoHash string, fileIndex int) (*Download, error) {
-	// Rows of older releases have the hash as it was sent.
-	row := x.QueryRowContext(ctx, dlSelect+"WHERE user_id=? AND lower(info_hash)=? AND file_index=? ORDER BY id LIMIT 1",
-		userID, strings.ToLower(infoHash), fileIndex)
+	row := x.QueryRowContext(ctx, sqlByKey, userID, strings.ToLower(infoHash), fileIndex)
 	return scanRow(row)
 }
 
