@@ -95,10 +95,10 @@ func TestListDue(t *testing.T) {
 	s := newTestStore(t)
 	due, _ := s.Create(context.Background(), 1, Params{Query: "due", MinSeeders: 1})
 	notDue, _ := s.Create(context.Background(), 1, Params{Query: "not-due", MinSeeders: 1})
-	if err := s.MarkChecked(context.Background(), due.ID, time.Now().Add(-time.Minute)); err != nil {
+	if err := markChecked(s, due.ID, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatalf("MarkChecked: %v", err)
 	}
-	if err := s.MarkChecked(context.Background(), notDue.ID, time.Now().Add(time.Hour)); err != nil {
+	if err := markChecked(s, notDue.ID, time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("MarkChecked: %v", err)
 	}
 	lists, err := s.ListDue(context.Background(), time.Now())
@@ -129,8 +129,8 @@ func TestWorker_RunDueOnlyProcessesDueItems(t *testing.T) {
 	s := newTestStore(t)
 	due, _ := s.Create(context.Background(), 1, Params{Query: "due-query", MinSeeders: 1, Schedule: Schedule{Kind: SchedInterval, Minutes: 5}})
 	notDue, _ := s.Create(context.Background(), 1, Params{Query: "future-query", MinSeeders: 1, Schedule: Schedule{Kind: SchedDaily, Hour: 23, Minute: 59}})
-	_ = s.MarkChecked(context.Background(), due.ID, time.Now().Add(-time.Minute))
-	_ = s.MarkChecked(context.Background(), notDue.ID, time.Now().Add(time.Hour))
+	_ = markChecked(s, due.ID, time.Now().Add(-time.Minute))
+	_ = markChecked(s, notDue.ID, time.Now().Add(time.Hour))
 
 	searcher := &countingSearcher{results: []jackett.Result{{InfoHash: "abc", Title: "Hit", MagnetURI: "m:1", Seeders: 9}}}
 	notifier := &safeNotifier{}
@@ -151,7 +151,7 @@ func TestWorker_KickChecksOneItemImmediately(t *testing.T) {
 	s := newTestStore(t)
 	// schedule far in the future — only the kick can trigger the check
 	w, _ := s.Create(context.Background(), 1, Params{Query: "kicked", MinSeeders: 1, Schedule: Schedule{Kind: SchedDaily, Hour: 23, Minute: 59}})
-	_ = s.MarkChecked(context.Background(), w.ID, time.Now().Add(time.Hour))
+	_ = markChecked(s, w.ID, time.Now().Add(time.Hour))
 
 	searcher := &countingSearcher{results: []jackett.Result{{InfoHash: "abc", Title: "Hit", MagnetURI: "m:1", Seeders: 9}}}
 	notifier := &safeNotifier{notified: make(chan struct{}, 1)}
@@ -202,7 +202,7 @@ func TestMarkCheckedRoundTripsNextCheckAt(t *testing.T) {
 	s := newTestStore(t)
 	w, _ := s.Create(context.Background(), 1, Params{Query: "q", MinSeeders: 1})
 	next := time.Now().Add(30 * time.Minute)
-	if err := s.MarkChecked(context.Background(), w.ID, next); err != nil {
+	if err := markChecked(s, w.ID, next); err != nil {
 		t.Fatalf("MarkChecked: %v", err)
 	}
 	got, err := s.Get(context.Background(), 1, w.ID)

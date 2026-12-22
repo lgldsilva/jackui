@@ -7,13 +7,12 @@ import (
 	"github.com/lgldsilva/jackui/internal/metrics/events"
 )
 
-// initOutcome is what an init failure did to a row, ordered by severity so a
-// group can keep the worst member outcome with max().
+// initOutcome is what a failed init did to its torrent's rows.
 type initOutcome int
 
 const (
 	initOutcomeNone   initOutcome = iota // row no longer pending (cancelled/removed)
-	initOutcomeRetry                     // transient: next tick retries
+	initOutcomeRetry                     // back in the queue, tried again after a wait
 	initOutcomeFailed                    // retries exhausted: row marked failed
 )
 

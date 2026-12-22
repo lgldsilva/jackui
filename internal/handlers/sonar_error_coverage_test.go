@@ -111,7 +111,7 @@ func TestAdditionalValidationErrorResponses(t *testing.T) {
 		"push subscribe":       PushSubscribe(&push.Store{}),
 		"push unsubscribe":     PushUnsubscribe(&push.Store{}),
 		"watchlist create":     WatchlistCreate(&watchlist.Store{}, nil),
-		"watchlist update":     WatchlistUpdate(&watchlist.Store{}),
+		"watchlist update":     WatchlistUpdate(&watchlist.Store{}, nil),
 		"stream set limits":    StreamSetLimits(&config.Config{}, "", streamer.NewForTesting()),
 		"stream set priority":  StreamSetPriority(streamer.NewForTesting()),
 		"stream file priority": StreamSetFilePriority(streamer.NewForTesting()),

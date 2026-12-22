@@ -205,18 +205,25 @@ func (w *Worker) abandonMove(d Download, name string, job *transfer.Job) {
 // one there too, and deferring to another move could leave the drop to one that
 // is being abandoned as well.
 func (w *Worker) dropDeletedTorrent(d Download) {
+	if w.torrentUnneeded(d) {
+		w.dropTorrentSeed(parseHash(d.InfoHash))
+	}
+}
+
+// torrentUnneeded reports that no row other than d needs d's torrent. A failed
+// read answers false: stopping someone else's transfer is worse than an idle
+// handle.
+func (w *Worker) torrentUnneeded(d Download) bool {
 	h := parseHash(d.InfoHash)
 	if h == (metainfo.Hash{}) {
-		return
+		return false
 	}
 	needed, err := w.store.TorrentNeeded(w.writeCtx(), d.InfoHash, d.ID, w.seedsWhenDone(h))
 	if err != nil {
 		log.Printf("downloads: deleted #%d: check other rows: %v", d.ID, err)
-		return // stopping someone else's transfer is worse than an idle handle
+		return false
 	}
-	if !needed {
-		w.dropTorrentSeed(h)
-	}
+	return !needed
 }
 
 // seedsWhenDone reports whether a completed row keeps torrent h loaded.

@@ -182,7 +182,7 @@ describe('context menu', () => {
 describe('sidebar', () => {
   const filterButton = (label: string) => all('aside button').find(b => b.textContent?.startsWith(label))!
   const section = (title: string) => all('aside section').find(s => at('h4', s).textContent === title)!
-  const entries = (title: string) => [...section(title).querySelectorAll('li button')].map(b => b.textContent)
+  const entries = (title: string) => [...section(title).querySelectorAll('li button[aria-pressed]')].map(b => b.textContent)
   const expected: [string, string[]][] = [
     ['All', queueOrder], ['Downloading', ['Track 10', 'Stream', 'Pack']], ['Seeding', ['Pack']],
     ['Completed', ['Done', 'Published']], ['Running', ['Track 10', 'Track 9', 'Stream', 'Pack']], ['Paused', ['Duo']],

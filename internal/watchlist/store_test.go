@@ -2,6 +2,7 @@ package watchlist
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -26,12 +27,25 @@ func newTestStore(t *testing.T) *Store {
 	return s
 }
 
+// markChecked checks a watch in as a pass with its baseline behind it does.
+func markChecked(s *Store, id int, next time.Time) error {
+	wl, err := s.getByID(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	wl.LastChecked = time.Now()
+	if ok, err := s.checkIn(context.Background(), wl, next); err != nil || !ok {
+		return fmt.Errorf("checkIn = %v, %w", ok, err)
+	}
+	return nil
+}
+
 // primeChecked marks a watchlist as already checked so the NEXT worker pass is a
 // real (notifying) pass rather than the silent baseline seed — the create-time
 // first pass only records "seen" and never notifies.
 func primeChecked(t *testing.T, s *Store, id int) {
 	t.Helper()
-	if err := s.MarkChecked(context.Background(), id, time.Now()); err != nil {
+	if err := markChecked(s, id, time.Now()); err != nil {
 		t.Fatalf("primeChecked: %v", err)
 	}
 }
@@ -176,7 +190,7 @@ func TestMarkSeen_NewHit(t *testing.T) {
 func TestMarkChecked(t *testing.T) {
 	s := newTestStore(t)
 	w, _ := s.Create(context.Background(), 1, params("q", "", 1, ""))
-	if err := s.MarkChecked(context.Background(), w.ID, time.Now().Add(time.Minute)); err != nil {
+	if err := markChecked(s, w.ID, time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("MarkChecked: %v", err)
 	}
 	got, _ := s.Get(context.Background(), 1, w.ID)

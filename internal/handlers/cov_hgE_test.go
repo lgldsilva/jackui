@@ -620,7 +620,7 @@ func TestHgEWatchlistUpdate_Success(t *testing.T) {
 	id := hgESeedWatchlist(t, s, 1)
 
 	router := gin.New()
-	router.PUT("/api/watchlists/:id", func(c *gin.Context) { setAuth(c, 1, false) }, WatchlistUpdate(s))
+	router.PUT("/api/watchlists/:id", func(c *gin.Context) { setAuth(c, 1, false) }, WatchlistUpdate(s, nil))
 
 	body, _ := json.Marshal(watchlistInput{Query: "new query", Category: "2000", MinSeeders: 5, NtfyTopic: "t"})
 	w := hgEDo(router, "PUT", "/api/watchlists/"+strconv.Itoa(id), body)
@@ -633,7 +633,7 @@ func TestHgEWatchlistUpdate_NotFound(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	s := hgEWatchlist(t)
 	router := gin.New()
-	router.PUT("/api/watchlists/:id", func(c *gin.Context) { setAuth(c, 1, false) }, WatchlistUpdate(s))
+	router.PUT("/api/watchlists/:id", func(c *gin.Context) { setAuth(c, 1, false) }, WatchlistUpdate(s, nil))
 
 	body, _ := json.Marshal(watchlistInput{Query: "x"})
 	w := hgEDo(router, "PUT", "/api/watchlists/9999", body)
@@ -646,7 +646,7 @@ func TestHgEWatchlistUpdate_BadBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	s := hgEWatchlist(t)
 	router := gin.New()
-	router.PUT("/api/watchlists/:id", func(c *gin.Context) { setAuth(c, 1, false) }, WatchlistUpdate(s))
+	router.PUT("/api/watchlists/:id", func(c *gin.Context) { setAuth(c, 1, false) }, WatchlistUpdate(s, nil))
 
 	w := hgEDo(router, "PUT", "/api/watchlists/1", []byte(`{bad`))
 	if w.Code != http.StatusBadRequest {

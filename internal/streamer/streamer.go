@@ -133,6 +133,7 @@ type Streamer struct {
 	// while Add requests read them.
 	jackettMu sync.RWMutex
 	client    *torrent.Client
+	inbound   *inboundPeers // nil in tests built without New
 	mu        sync.Mutex
 	active    map[metainfo.Hash]*entry
 	// prioMu serializes torrent-wide priority changes, which run outside mu.
@@ -447,6 +448,8 @@ func New(cfg Config) (*Streamer, error) {
 	tcfg.Seed = true
 	tcfg.NoUpload = false
 	tcfg.ListenPort = cfg.ListenPort
+	inbound := &inboundPeers{}
+	tcfg.Callbacks.CompletedHandshake = inbound.note
 	// Reduce log noise
 	tcfg.Logger = tcfg.Logger.WithFilterLevel(alog.Critical)
 
@@ -503,6 +506,7 @@ func New(cfg Config) (*Streamer, error) {
 	s := &Streamer{
 		cfg:               cfg,
 		client:            client,
+		inbound:           inbound,
 		active:            make(map[metainfo.Hash]*entry),
 		stop:              make(chan struct{}),
 		lifetimeCtx:       lifetimeCtx,

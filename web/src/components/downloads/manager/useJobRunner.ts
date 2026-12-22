@@ -4,7 +4,13 @@ import { errMessage } from '../../../lib/errMessage'
 import { useConfirm } from '../../ConfirmDialog'
 import { rowActions, type ActionId } from './rowActions'
 import type { Job } from './rowJobs'
+import { countRows } from './filters'
 import type { Row } from './queue'
+
+/** toolbar: the rows may be scrolled out of sight, so it always asks first,
+ * and the selection is cleared once done. filter: the sidebar entry the rows
+ * come from, when they are not the selection. */
+export type Bulk = { toolbar?: boolean; filter?: string }
 
 /** Runs the jobs of one action: at most ONE confirmation before them and ONE
  * summary after, whatever the number of rows. */
@@ -14,9 +20,9 @@ export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
   const [running, setRunning] = useState(0)
   const [result, setResult] = useState('')
 
-  function question(id: ActionId, rows: Row[], count: number, stops: boolean) {
+  function question(id: ActionId, rows: Row[], jobs: number, stops: boolean, filter?: string) {
     return [
-      t('manager.jobs', { total: rows.length, jobs: count }),
+      filter ? t('manager.filterMenu.question', { filter, total: countRows(rows) }) : t('manager.jobs', { total: rows.length, jobs }),
       id === 'verify' && t('manager.menu.verifyNote'),
       id === 'pause' && rows.some(r => r.nodes) && t('manager.pauseDrive'),
       stops && rows.some(r => r.risk) && t('downloads.page.hrSummary') + '. ' + t('downloads.page.hrWarning'),
@@ -33,14 +39,12 @@ export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
     setResult(failures.length ? `${summary} · ${errMessage(failures[0])}` : summary)
   }
 
-  /** toolbar: the selection may be scrolled out of sight, so it always asks
-   * first, and the selection is cleared once done. */
-  async function execute(id: ActionId, rows: Row[], jobs: Job[], toolbar = false) {
+  async function execute(id: ActionId, rows: Row[], jobs: Job[], { toolbar, filter }: Bulk = {}) {
     const action = rowActions.find(a => a.id === id)
     const stops = action?.stops === true
     const title = t(action?.label ?? '')
     const ask = toolbar || id === 'verify' || (stops && (rows.length > 1 || rows.some(r => r.risk)))
-    if (ask && !await confirm({ title, message: question(id, rows, jobs.length, stops), destructive: stops, confirmLabel: title })) return
+    if (ask && !await confirm({ title, message: question(id, rows, jobs.length, stops, filter), destructive: stops, confirmLabel: title })) return
     setRunning(n => n + 1)
     try {
       await runAll(jobs, title)

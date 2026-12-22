@@ -16,9 +16,9 @@ import (
 
 type recordingEnqueuer struct{ calls int }
 
-func (r *recordingEnqueuer) EnqueueMagnet(context.Context, int, string, string, string, string) error {
+func (r *recordingEnqueuer) EnqueueMagnet(context.Context, int, string, string, string, string) (bool, error) {
 	r.calls++
-	return nil
+	return true, nil
 }
 
 func TestPolicyEnqueuerAsksBeforeQueueing(t *testing.T) {
@@ -40,8 +40,8 @@ func TestPolicyEnqueuerAsksBeforeQueueing(t *testing.T) {
 				}
 				return tc.ok, tc.err
 			}}
-			err := q.EnqueueMagnet(t.Context(), 7, "hash", "name", "magnet:?xt=urn:btih:hash", "")
-			if next.calls != tc.calls || (err == nil) != (tc.calls == 1) {
+			added, err := q.EnqueueMagnet(t.Context(), 7, "hash", "name", "magnet:?xt=urn:btih:hash", "")
+			if next.calls != tc.calls || added != (tc.calls == 1) || (err == nil) != added {
 				t.Fatalf("queued %d time(s), err %v", next.calls, err)
 			}
 			if tc.err != nil && (!errors.Is(err, away) || errors.Is(err, errAutoDownloadRefused)) {

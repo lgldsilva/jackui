@@ -197,7 +197,7 @@ func TestWorkerPendingMap_InitAndCleanup(t *testing.T) {
 
 	w.mu.Lock()
 	w.pending[1] = func() {}
-	w.retries[1] = 0
+	setInitFailures(w, 1, 0)
 	w.mu.Unlock()
 
 	// Cancel it — should be cleaned up
@@ -211,7 +211,7 @@ func TestWorkerPendingMap_InitAndCleanup(t *testing.T) {
 
 	w.mu.Lock()
 	delete(w.pending, 1)
-	delete(w.retries, 1)
+	w.retries.forget(1)
 	w.mu.Unlock()
 }
 
@@ -260,20 +260,20 @@ func TestWorker_FailOrRetryBelowMax(t *testing.T) {
 	w.pending[d.ID] = func() {}
 	w.mu.Unlock()
 
-	w.failOrRetry(context.Background(), *d, "transient error")
+	w.failOrRetry(context.Background(), *d, initFailure{msg: "transient error"})
 
 	w.mu.Lock()
-	n := w.retries[d.ID]
+	n := failuresOf(w, d.ID)
 	w.mu.Unlock()
 
 	if n != 1 {
 		t.Errorf("expected retry count 1, got %d", n)
 	}
 
-	// Status should still be downloading (not failed)
+	// It waits in the queue (not failed)
 	got, _ := store.Get(context.Background(), 1, d.ID)
-	if got.Status != StatusDownloading {
-		t.Errorf("expected downloading after retry, got %q", got.Status)
+	if got.Status != StatusQueued {
+		t.Errorf("expected queued after the failure, got %q", got.Status)
 	}
 }
 
@@ -293,10 +293,10 @@ func TestWorker_FailOrRetryAtMax(t *testing.T) {
 
 	w.mu.Lock()
 	w.pending[d.ID] = func() {}
-	w.retries[d.ID] = maxInitRetries - 1
+	setInitFailures(w, d.ID, maxInitRetries-1)
 	w.mu.Unlock()
 
-	w.failOrRetry(context.Background(), *d, "final error")
+	w.failOrRetry(context.Background(), *d, initFailure{msg: "final error"})
 
 	got, _ := store.Get(context.Background(), 1, d.ID)
 	if got.Status != StatusFailed {
@@ -304,7 +304,7 @@ func TestWorker_FailOrRetryAtMax(t *testing.T) {
 	}
 
 	w.mu.Lock()
-	_, hasRetry := w.retries[d.ID]
+	_, hasRetry := w.retries.rows[d.ID]
 	w.mu.Unlock()
 	if hasRetry {
 		t.Error("expected retries to be cleared after max retry")
@@ -329,7 +329,7 @@ func TestWorker_FailOrRetryCancelled(t *testing.T) {
 	})
 
 	// No pending entry => cancelled
-	w.failOrRetry(context.Background(), *d, "cancelled error")
+	w.failOrRetry(context.Background(), *d, initFailure{msg: "cancelled error"})
 
 	got, _ := store.Get(context.Background(), 1, d.ID)
 	if got.Status != StatusDownloading {
@@ -383,7 +383,7 @@ func TestWorkerReconcile_StartsInitForNewDownload(t *testing.T) {
 
 	w.mu.Lock()
 	_, isPending = w.pending[d.ID]
-	retries := w.retries[d.ID]
+	retries := failuresOf(w, d.ID)
 	w.mu.Unlock()
 	if !isPending && retries == 0 {
 		t.Error("expected pending entry or retries incremented after reconcile for new download")
@@ -478,7 +478,7 @@ func TestWorkerStartInit_CreatesPending(t *testing.T) {
 
 	w.mu.Lock()
 	cancel, ok := w.pending[d.ID]
-	retries := w.retries[d.ID]
+	retries := failuresOf(w, d.ID)
 	w.mu.Unlock()
 	if !ok && retries == 0 {
 		t.Fatal("expected pending entry or retries after startInit")

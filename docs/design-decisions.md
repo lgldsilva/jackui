@@ -155,7 +155,9 @@ query flexibility.
 ## The downloads worker is async and per-item
 
 **Decision.** Background downloads initialise (`EnsureActive`+`GotInfo`, up to 90s) in
-a separate goroutine, per item, with bounded in-memory retries (`maxInitRetries=3`).
+a separate goroutine, per item. A failed init sends the torrent back to the queue to wait
+(5 s, 30 s, 2 min, then every 10 min), without holding a slot. Failures time cannot fix (a
+malformed source, a refused destination) end as `failed` after `maxInitRetries=3`.
 
 **Why (the receipt).** A single dead magnet used to block the whole queue while it
 waited for metadata. One bad magnet must not freeze the others.

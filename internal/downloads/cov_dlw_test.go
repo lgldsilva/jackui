@@ -189,13 +189,13 @@ func Test_dlw_StartInit_InvalidMagnetRetries(t *testing.T) {
 	// initDownload runs in a goroutine tracked by doneWG; wait for it to finish.
 	w.doneWG.Wait()
 
-	// First failure is transient: status stays downloading, retry count incremented.
+	// First failure: back in the queue to wait, retry count incremented.
 	got, _ := store.Get(context.Background(), 1, d.ID)
-	if got.Status != StatusDownloading {
-		t.Fatalf("expected downloading after first transient failure, got %q", got.Status)
+	if got.Status != StatusQueued {
+		t.Fatalf("expected queued after the first failure, got %q", got.Status)
 	}
 	w.mu.Lock()
-	n := w.retries[d.ID]
+	n := failuresOf(w, d.ID)
 	_, stillPending := w.pending[d.ID]
 	w.mu.Unlock()
 	if n != 1 {
@@ -215,9 +215,12 @@ func Test_dlw_StartInit_InvalidMagnetReachesFailed(t *testing.T) {
 	w := dlwNewWorker(t, store, t.TempDir(), "")
 
 	// Run init enough times to exceed maxInitRetries → row flips to failed.
+	clock := useFakeClock(w)
 	for i := 0; i < maxInitRetries; i++ {
+		_, _ = store.PromoteToDownloading(context.Background(), d.ID)
 		w.startInit(*d)
 		w.doneWG.Wait()
+		clock.advance(time.Hour)
 	}
 
 	got, _ := store.Get(context.Background(), 1, d.ID)

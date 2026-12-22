@@ -1,5 +1,27 @@
 {
   "manager": {
+    "status": {
+      "free": "Espaço livre",
+      "nodes": "{{total}} nós",
+      "connection": "Conexão",
+      "unknown": "desconhecido",
+      "port": {
+        "reachable": "porta acessível",
+        "unreachable": "porta inacessível",
+        "unknown": "desconhecida"
+      },
+      "portHint": {
+        "reachable": "Um par de fora se conectou a este servidor na última hora.",
+        "unreachable": "Pares de fora não conseguem abrir conexão com este servidor.",
+        "unknown": "Ainda não há como saber: nenhum par de fora se conectou na última hora."
+      },
+      "down": "Download",
+      "up": "Upload",
+      "unlimited": "sem limite",
+      "totals": "Limite: {{limit}}. Desde o início do servidor: {{session}}",
+      "openLimits": "Alterar limites",
+      "details": "Detalhes da conexão"
+    },
     "missingFiles": "Arquivos ausentes",
     "checking": "Verificando",
     "stalledDownloading": "Estagnado (baixando)",
@@ -11,6 +33,12 @@
     "noCategory": "Sem categoria",
     "noTracker": "Sem tracker",
     "hideEmpty": "Ocultar vazios",
+    "filterMenu": {
+      "title": "Filtro: {{filter}}",
+      "open": "Ações de {{filter}}",
+      "question": "Filtro: {{filter}}. Torrents em que a ação se aplica: {{total}}. Deseja continuar?",
+      "nothing": "Nenhuma ação disponível"
+    },
     "find": {
       "field": "Onde procurar",
       "any": "Tudo",
@@ -391,7 +419,7 @@
     "min_seeders": "Mín. seeders",
     "ntfy_placeholder": "Tópico ntfy.sh (em branco = usa o padrão do servidor)",
     "auto_download": "Baixar automaticamente novos resultados",
-    "auto_download_help": "Novos torrents que passarem nos filtros entram direto na fila de downloads (máx. 3 por verificação). A primeira verificação só registra os resultados atuais — nada é baixado retroativamente.",
+    "auto_download_help": "Novos torrents que passarem nos filtros entram direto na fila de downloads (máx. 3 por verificação; até 30 outros esperam as próximas, por no máximo 30 dias, e os que passarem disso são apenas avisados). O torrent é baixado inteiro. A primeira verificação só registra os resultados atuais — nada é baixado retroativamente.",
     "min_resolution": "Resolução mínima",
     "codec": "Codec",
     "max_size_gb": "Tamanho máx. (GB)",

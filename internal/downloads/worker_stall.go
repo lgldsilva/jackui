@@ -65,7 +65,7 @@ func (w *Worker) demoteStalledGroup(victims []*trackedDL, qs QueueSettings) {
 	w.mu.Lock()
 	for _, td := range victims {
 		delete(w.tracked, td.id)
-		delete(w.retries, td.id)
+		w.retries.forget(td.id)
 		w.unregisterLocked(td)
 	}
 	w.mu.Unlock()
