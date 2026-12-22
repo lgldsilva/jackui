@@ -1,5 +1,24 @@
 {
   "manager": {
+    "menu": {
+      "more": "More actions",
+      "counted": "{{action}} ({{count}})",
+      "priority": "Priority",
+      "verify": "Verify data",
+      "verifyNote": "Verifying hashes the data on disk and puts the download back in the queue, even if it was paused.",
+      "uploadResume": "Resume cancelled uploads",
+      "uploadCancel": "Cancel Drive upload",
+      "copy": "Copy",
+      "copy_name": "Name",
+      "copy_hash": "Info hash",
+      "copy_magnet": "Magnet link",
+      "copy_path": "Path",
+      "export": "Export .torrent",
+      "running": "{{action}} · {{done}}/{{total}}",
+      "removeMessage": "Stop and remove {{count}} items from the list? Files on disk are NOT deleted.",
+      "removeFailed": "Failed to remove {{count}} item(s).",
+      "stopRemoveMessage": "Stop seeding {{count}} torrents and remove them from the downloads list? The files stay on disk."
+    },
     "eta": "ETA",
     "fetching-metadata": "Fetching metadata",
     "all": "All",

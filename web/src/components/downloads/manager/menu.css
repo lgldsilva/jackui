@@ -1,0 +1,18 @@
+.dm-context {position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;background:transparent;color:inherit}
+.dm-context::backdrop {background:transparent}
+.dm-overlay {position:absolute;inset:0;width:100%;height:100%}
+.dm-menu {position:absolute;padding:6px;width:max-content;min-width:200px;max-width:min(320px,100vw);max-height:100dvh;overflow:auto;background:var(--bg-elevated);border-radius:7px;border:1px solid var(--line);box-shadow:var(--shadow-elevated)}
+.dm-menu button {display:flex;align-items:center;justify-content:space-between;gap:9px;padding:6px 8px;width:100%;border-radius:5px;text-align:left}
+.dm-menu button:hover {background:var(--hover-overlay)}
+.dm-menu button:focus-visible {outline:2px solid var(--blue);outline-offset:-2px;background:var(--hover-overlay)}
+.dm-menu hr {margin:5px 0;border:0;border-top:1px solid var(--line)}
+.dm-menu>p {padding:4px 8px 6px;color:var(--text-secondary);font-size:12px}
+.dm-submenu {padding-left:12px}
+.dm-btn {justify-content:center}
+@container (max-width:930px) {
+  .dm-btn.dm-collapses {display:none}
+}
+@media (max-width:767.98px),(pointer:coarse) {
+  .dm-menu button,.dm-bar .dm-btn {min-height:44px}
+  .dm-bar .dm-btn {min-width:44px}
+}

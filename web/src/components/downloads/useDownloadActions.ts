@@ -8,9 +8,10 @@ import {
   downloadPauseAll, downloadResumeAll, downloadBatchPause, downloadBatchResume, downloadBatchDelete,
   downloadBatchStopSeed,
   streamPause, streamResume, streamSetPriority, streamPauseAll, streamResumeAll,
-  streamDrop, streamDropBatch,
+  streamDrop,
 } from '../../api/client'
 import { markDeleted, clearDeleted, type PendingDeletes } from '../../lib/downloadsReconcile'
+import { dropStreams, dropStreamsForEntries } from './streamDrops'
 import { countTorrents } from '../../lib/downloadGroups'
 import { mayOweSeed } from '../../lib/trackerScope'
 import { promotable } from '../../lib/drivePublications'
@@ -20,13 +21,6 @@ type StatusGroups = {
   paused: DownloadEntry[]
   completed: DownloadEntry[]
   failed: DownloadEntry[]
-}
-
-/** Unique non-empty infoHashes → one streamDropBatch (Perf #7). */
-async function dropStreamsForEntries(entries: readonly DownloadEntry[]): Promise<void> {
-  const hashes = [...new Set(entries.map(d => d.infoHash).filter((h): h is string => Boolean(h)))]
-  if (hashes.length === 0) return
-  await streamDropBatch(hashes).catch(() => {})
 }
 
 // useDownloadActions — every download/torrent mutation handler the page wires to
@@ -152,8 +146,9 @@ export function useDownloadActions(deps: {
   // runBatchDelete is the shared optimistic-delete flow for batch + per-torrent
   // removal: hide the rows, pause + drop stream sessions, fire the batch DELETE,
   // then surface any IDs the backend reported as failed (instead of letting the
-  // poll silently re-show them).
-  const runBatchDelete = async (ids: number[], targets: DownloadEntry[]) => {
+  // poll silently re-show them). refused: live torrents the caller failed to
+  // drop just before, so a mixed removal still reports once.
+  const runBatchDelete = async (ids: number[], targets: DownloadEntry[], refused = 0) => {
     markDeleted(pendingDeletesRef.current, ids)
     setItems(prev => prev.filter(x => !ids.includes(x.id)))
     try {
@@ -162,11 +157,10 @@ export function useDownloadActions(deps: {
       await dropStreamsForEntries(targets)
       const res = await downloadBatchDelete(ids)
       const failed = res.failed ?? []
-      if (failed.length > 0) {
-        clearDeleted(pendingDeletesRef.current, failed) // let the survivors come back into view
-        const failedTargets = targets.filter(d => failed.includes(d.id))
-        notify(t('downloads.page.removeFailed', { count: countTorrents(failedTargets), ids: failed.join(', #') }), 'error')
-      }
+      clearDeleted(pendingDeletesRef.current, failed) // let the survivors come back into view
+      const count = refused + countTorrents(targets.filter(d => failed.includes(d.id)))
+      if (refused > 0) notify(t('manager.menu.removeFailed', { count }), 'error')
+      else if (count > 0) notify(t('downloads.page.removeFailed', { count, ids: failed.join(', #') }), 'error')
       await reloadDownloadsRef.current(); await loadTorrents()
       setSelected(new Set())
     } catch (err) {
@@ -226,16 +220,34 @@ export function useDownloadActions(deps: {
     const targets = promotable(ds)
     if (targets.length > 0) setPromoteTargets(targets)
   }
-  const onDeleteMany = async (ds: DownloadEntry[]) => {
-    const ids = ds.map(d => d.id)
-    if (ids.length === 0) return
-    if (!await confirm({ title: t('downloads.page.removeTorrentTitle'), message: t('downloads.page.removeTorrentFilesMessage', { count: ids.length }) + warning(ds), confirmLabel: t('downloads.page.remove'), destructive: true })) return
-    setBulkBusy(true)
-    try { await runBatchDelete(ids, ds) } finally { setBulkBusy(false) }
+  const removal = (ds: DownloadEntry[], hashes: readonly string[]) => {
+    const count = countTorrents(ds) + hashes.length
+    if (count === 1) return { title: t('downloads.page.removeTorrentTitle'), message: t('downloads.page.removeTorrentFilesMessage', { count: ds.length }) }
+    const message = hashes.length > 0
+      ? t('manager.menu.removeMessage', { count })
+      : t('downloads.page.removeDownloadsMessage', { count, fileCount: ds.length })
+    return { title: t('downloads.page.removeDownloadsTitle'), message }
   }
+  const onDeleteMany = async (ds: DownloadEntry[], hashes: readonly string[] = []) => {
+    const ids = ds.map(d => d.id)
+    if (ids.length + hashes.length === 0) return
+    const owed = ds.some(risk) || hashes.some(h => deps.riskHash?.(h))
+    const { title, message } = removal(ds, hashes)
+    if (!await confirm({ title, message: message + (owed ? t('downloads.page.hrWarning') : ''), confirmLabel: t('downloads.page.remove'), destructive: true })) return
+    setBulkBusy(true)
+    try {
+      const refused = await dropStreams(hashes)
+      if (ids.length > 0) { await runBatchDelete(ids, ds, refused); return }
+      if (refused > 0) notify(t('manager.menu.removeFailed', { count: refused }), 'error')
+      await loadTorrents()
+    } finally { setBulkBusy(false) }
+  }
+  const stopSeedText = (ds: DownloadEntry[]) => countTorrents(ds) > 1
+    ? t('manager.menu.stopRemoveMessage', { count: countTorrents(ds) })
+    : t('downloads.page.stopSeedManyMessage', { count: ds.length })
   const onStopSeedMany = async (ds: DownloadEntry[]) => {
     if (ds.length === 0) return
-    if (!await confirm({ title: t('downloads.page.stopSeedTitle'), message: t('downloads.page.stopSeedManyMessage', { count: ds.length }) + (ds.some(risk) ? t('downloads.page.hrWarning') : ''), confirmLabel: t('downloads.page.stop'), destructive: true })) return
+    if (!await confirm({ title: t('downloads.page.stopSeedTitle'), message: stopSeedText(ds) + (ds.some(risk) ? t('downloads.page.hrWarning') : ''), confirmLabel: t('downloads.page.stop'), destructive: true })) return
     setBulkBusy(true)
     const ids = ds.map(d => d.id)
     // OPTIMISTIC: the batch removes the rows on the backend; hide right away and undo only

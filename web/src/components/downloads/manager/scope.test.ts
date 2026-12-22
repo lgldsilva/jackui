@@ -3,7 +3,7 @@ import type { DownloadEntry, TorrentInfo } from '../../../api/client'
 import type { Publication, PublicationPack } from '../../../api/publication'
 import { trackerScope } from '../../../lib/trackerScope'
 import { queue, subset, type Content } from './queue'
-import { planJobs } from './Actions'
+import { planJobs } from './rowJobs'
 
 const infoHash = 'b'.repeat(40)
 const dest = { accountId:'1', logicalId:'movies', seedNode:'seed', seedable:true }

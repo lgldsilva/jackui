@@ -21,11 +21,11 @@ P0 is the current implementation target under review. Keep means preserve the ex
 | Add, edit, remove trackers, force announce | No equivalent manager editor established | P1. Require ownership and network policy checks before enabling mutations. |
 | Search, state, tracker and category filters | Queue filters, servers and paginated file search | P0. Match torrent names, hashes and known child file names before paging. P1 for global filter counts across pages. |
 | Sorting, column picker and saved widths | Existing grouped table preferences | P1. Persist separate file and group preferences, with reset and mobile defaults. |
-| Multiple selection, context menu, keyboard | Batch actions and inline controls | P0. Deduplicate by target, confirm package effects, suppress unsupported commands and report partial failures. |
-| Start, stop, remove, delete data | Pause, resume, stop seed, archive and delete are distinct | Keep. Today stop seed removes the row and retains disk data. Planned, not implemented (owner decision, 2026-12-21): stop seed keeps the row, and Remove becomes a separate action. Never equate stopping a seed with pause. |
+| Multiple selection, context menu, keyboard | Row menu (right click, Menu key, Shift+F10) and toolbar with an overflow button. Both offer the actions the cards have, only where they apply. A right click on a selected row acts on the whole selection and each item states how many rows it reaches | P0. Deduplicate by target, confirm package effects, suppress unsupported commands and report partial failures in one message. P1 for range selection and per-action shortcuts. |
+| Start, stop, remove, delete data | Pause, resume, stop seed, archive and delete are distinct items of the row menu. On a Drive row, stop seeding and cancel upload are separate too | Keep. Today stop seed removes the row and retains disk data. Planned, not implemented (owner decision, 2026-12-21): stop seed keeps the row, and Remove becomes a separate action. Never equate stopping a seed with pause. |
 | File selection, priority, sequential and first or last pieces | File priorities and on-demand playback | Keep playback. P1 for explicit per-file queue controls and streaming priority explanations. |
 | Queue position, forced start and concurrency | Worker schedules per torrent | P1. Show effective position and capacity. Preserve fairness between owners. |
-| Force recheck and missing files | Download recheck and boot recovery | Keep. P1 for verification progress, missing paths and retry history. |
+| Force recheck and missing files | Download recheck ("Verify data" in the row menu; it queues the download again, even a paused one) and boot recovery | Keep. P1 for verification progress, missing paths and retry history. |
 | Piece map, availability and web seeds | Engine-specific diagnostics | P2. Add read-only diagnostics only if affordable for large torrents. |
 | Set location, rename, relocate, allocate | Destination picker, mounts and promotion | Keep scoped paths. P1 for safe relocation preview and conflicts. P2 for rename and allocation policy. |
 | Categories, tags and automatic management | Category directories and library organization | P1. Separate personal tags from disk paths and preview automatic moves. |
@@ -38,7 +38,7 @@ P0 is the current implementation target under review. Keep means preserve the ex
 | qBittorrent workflow | JackUI equivalent or gap | Recommendation and acceptance |
 | --- | --- | --- |
 | Add magnet, URL or torrent, choose files and destination | Search, native add flow and send to external client | Keep external routing. P1 for missing import formats, duplicate preview and per-file choices. |
-| Copy magnet, hash, export torrent or session | Download metadata and cached metainfo | P1. Exclude tracker secrets by default. P2 for portable export and restore. |
+| Copy magnet, hash, export torrent or session | Row menu: copy name, info hash, magnet and path (never an indexer link or the live swarm's trackers); export .torrent for one torrent loaded on the serving node | P1. The copied magnet is the user's own and the exported file is the cached metainfo, so both may carry a passkey: exclude tracker secrets by default. P2 for portable export and restore. |
 | Federated search, categories, plugins | Jackett search, Discover and favourites | Keep provider integration. External for arbitrary plugin installation. |
 | RSS feeds, rules, regular expressions and automation | Discovery feeds and watch workflows have different semantics | P2. Preview matches and duplicates before enabling automatic downloads. |
 | Watched folders and completion hooks | Library promotion and publication workflows | P2 for scoped import folders and notifications. External for shell execution. |
