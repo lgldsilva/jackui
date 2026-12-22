@@ -63,6 +63,28 @@ internal/downloads/     internal/streamer/
 
 ## Implemented RPC methods
 
+### Selecting torrents (`ids`)
+
+| `ids` | Selects |
+|-------|---------|
+| absent (or `null`) | every torrent in the caller's scope; `torrent-remove` and `torrent-set-location` refuse it |
+| number | the download row with the `id` torrent-get reports |
+| info-hash string (40 hex digits, any case) | every row of that torrent the caller owns (what Sonarr/Radarr send) |
+| list | the union of its numbers and hashes; an empty list selects nothing |
+| `"recently-active"` | rows transferring now, or added, queued again, started, finished, archived or whose seed was stopped in the last 60 s. A pause or a failure is not recorded with a time, so such a row is missed until the next full poll; refused by `torrent-remove` and `torrent-set-location`. torrent-get does not return the `removed` array |
+
+Anything else (an unknown id, another type) selects nothing — never everything.
+
+Each download row is reported as a torrent with its own numeric `id`, so a torrent
+downloaded as separate files shows several entries sharing one `hashString`. Scope is the
+caller's own rows; an admin also sees other users' rows and acts on them by number, but
+a hash still means the admin's own rows. With auth off, a hash means every row.
+
+`torrent-remove` narrows a hash further: it takes only rows added through this RPC, never
+an archived one or one kept seeding (now or once completed). A download the user added by
+hand stays even when `torrent-add` answered with it as a duplicate, and repeating a removal
+succeeds and does nothing. A number removes the row it names, whatever it is.
+
 ### session-get
 Returns session configuration. Used by the `*arr` apps to test connectivity.
 
@@ -101,7 +123,7 @@ Lists torrents with selectable fields. Used by the `*arr` apps to poll progress.
 `bandwidthPriority`, `recheckProgress`, `secondsDownloading`, `secondsSeeding`,
 `files`, `fileStats`, etc.
 
-**Filter:** `ids` (optional) — array of IDs or a single ID.
+**Filter:** `ids` (optional) — see [Selecting torrents](#selecting-torrents-ids).
 
 ### torrent-set
 Modifies properties of existing torrents.
@@ -112,7 +134,7 @@ Modifies properties of existing torrents.
 ### torrent-remove
 Removes torrents from the download queue.
 
-**Params:** `ids` (required), `delete-local-data` (optional, default `false`: the
+**Params:** `ids` (required, numbers or hashes), `delete-local-data` (optional, default `false`: the
 torrent keeps running and its files stay).
 
 With `delete-local-data: true` every other download row is read first (an unreadable
