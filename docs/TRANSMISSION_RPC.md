@@ -122,7 +122,7 @@ data stays until the streamer's LRU evicts it).
 | `port-test` | Returns `{ "port-is-open": true }` |
 | `blocklist-update` | No-op, returns `{ "blocklist-size": 0 }` |
 | `free-space` | Returns free space in `download-dir` |
-| `torrent-set-location` | No-op (accepted without error) |
+| `torrent-set-location` | Succeeds only for the location the torrent already has (its folder or the reported `downloadDir`); any other one, with or without `move`, is refused with an error: JackUI does not move the data yet and never records a path the data is not at |
 | `torrent-rename-path` | No-op (accepted without error) |
 
 ## Authentication
