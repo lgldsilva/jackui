@@ -222,7 +222,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
 
   useEffect(() => {
     mountedRef.current = true
-    reloadDownloadsRef.current().catch(() => {}); loadTorrents(); loadFilterOptions()
+    reloadDownloadsRef.current().catch(() => {}); void loadTorrents(); void loadFilterOptions()
     localMounts().then(setMounts).catch(() => {})
     getDownloadsQueueSettings().then(s => setMaxActive(s.maxActive)).catch(() => {})
     return () => { mountedRef.current = false }
