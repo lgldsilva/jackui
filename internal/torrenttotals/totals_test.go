@@ -84,14 +84,16 @@ func TestTotalsHideWhatBeganBeforeTheUsersRow(t *testing.T) {
 	s, db := newStore(t)
 	exec(t, db, `INSERT INTO users (id, username, password_hash, role) OVERRIDING SYSTEM VALUE VALUES (71, 'second', 'x', 'user')`)
 	addRow(t, db, hashA, 0, "completed")
+	// Hours apart, as a slow answer of the database blurs what is only just later.
+	exec(t, db, `UPDATE downloads SET created_at = now() - interval '2 hours'`)
 	b := newBench()
 	b.r.store = s
-	b.r.now, b.r.lookedAt = time.Now, time.Now()
+	b.r.now, b.r.lookedAt = time.Now, time.Now().Add(-time.Hour)
 	h := &fakeHandle{streamer.TransferCounters{Uploaded: 10}}
 	b.loaded[hashA] = Loaded{Handle: h}
 	b.step(0)
-	exec(t, db, `INSERT INTO downloads (user_id, info_hash, file_index, file_path, file_size, name, magnet, status)
-	 VALUES (71, $1, 0, '', 1, 'n', 'm', 'queued')`, hashA)
+	exec(t, db, `INSERT INTO downloads (user_id, info_hash, file_index, file_path, file_size, name, magnet, status, created_at)
+	 VALUES (71, $1, 0, '', 1, 'n', 'm', 'queued', now() - interval '30 minutes')`, hashA)
 	second, stranger := Asked{71, hashA}, Asked{72, hashA}
 	check := func(when string, uploaded int64, to Asked) {
 		t.Helper()
