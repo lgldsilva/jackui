@@ -25,6 +25,7 @@ func TestTorrentTotalsWrittenOnCleanup(t *testing.T) {
 	}
 	deps := &appDeps{db: db, streamSrv: s}
 	startTorrentTotals(deps)
+	time.Sleep(1100 * time.Millisecond) // only whole seconds are written
 	deps.runCleanup()
 
 	totals, err := torrenttotals.New(db)
