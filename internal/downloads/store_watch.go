@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // WatchOptions are a watched row's start flags: Paused adds it paused;
@@ -34,7 +35,7 @@ func (s *Store) EnqueueWatched(ctx context.Context, d Download, opt WatchOptions
 
 // anyRowOf returns the owner's oldest row of the torrent, or nil.
 func (s *Store) anyRowOf(ctx context.Context, x execer, userID int, infoHash string) (*Download, error) {
-	row, err := scanRow(x.QueryRowContext(ctx, dlSelect+"WHERE user_id=? AND info_hash=? ORDER BY id LIMIT 1", userID, infoHash))
+	row, err := scanRow(x.QueryRowContext(ctx, dlSelect+"WHERE user_id=? AND lower(info_hash)=? ORDER BY id LIMIT 1", userID, strings.ToLower(infoHash)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
