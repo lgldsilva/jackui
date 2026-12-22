@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Loader2, Pause, Play, Trash2, CheckCircle2, AlertCircle,
+  Loader2, Pause, Play, Trash2, CheckCircle2,
   ArrowUpCircle, Info, HardDrive, AlertTriangle, Folder,
 } from 'lucide-react'
 import type { DownloadEntry, TorrentInfo, DownloadPriority } from '../../api/client'
@@ -12,6 +12,7 @@ import { formatDurationShort, formatBytes } from '../../lib/format'
 import { useAuth } from '../../auth/AuthContext'
 import { KindBadge } from './KindBadge'
 import { DownloadStatusBadge } from './DownloadStatusBadge'
+import { DownloadErrorBanner } from './DownloadErrorBanner'
 import { PriorityBadge } from './PriorityBadge'
 import { ActionButton } from './ActionButton'
 import { PublishToDriveButton } from '../publication/PublishToDriveButton'
@@ -195,13 +196,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
         status={<CompletionNote moving={isMoving} completed={isCompleted} />}
       />
 
-      {/* Error banner */}
-      {isFailed && d.error && (
-        <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
-          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-          <span className="break-all">{d.error}</span>
-        </div>
-      )}
+      <DownloadErrorBanner files={[d]} />
 
       {/* Action bar */}
       <div className="flex items-center gap-2 file-actions pt-1 flex-wrap">

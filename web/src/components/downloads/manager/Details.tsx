@@ -8,6 +8,7 @@ import { formatBytes } from '../../../lib/format'
 import { usePersistedState } from '../../../lib/storage'
 import PeersTab from '../../downloadInspect/PeersTab'
 import { TorrentConnections } from '../../TorrentConnections'
+import { DownloadErrorBanner } from '../DownloadErrorBanner'
 import { DownloadsTabContent } from '../DownloadsTabContent'
 import { TrackerTab } from './TrackerTab'
 import { FilesActions } from './FilesActions'
@@ -38,6 +39,7 @@ function Summary({row:r}: Readonly<{row:Row}>) {
     </> : <span>{r.files.length ? t('manager.primary') : 'Streaming'}</span>}
     {r.live?.activePeers !== undefined && <span>{r.live.seeders} seeds · {Math.max(0,r.live.activePeers-r.live.seeders)} leechers</span>}
     </div>
+    <DownloadErrorBanner files={r.files}/>
     {r.risk && <div className="dm-risk"><b>{t('downloads.page.hrSummary')}</b>
       <details><summary className="cursor-pointer">{t('downloads.page.hrUnknown')}</summary>{t('downloads.page.hrDetails')}</details></div>}
   </div>

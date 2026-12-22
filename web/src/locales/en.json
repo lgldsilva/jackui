@@ -770,6 +770,7 @@
       "queuePositionTitle": "Queue position",
       "stalledTitle": "No progress — no peers/seeds. After the limit it goes to the end of the queue.",
       "noSeed": "No seed",
+      "autoPaused": "Paused automatically — {{reason}}",
       "noSeedCount": "No seed ({{count}}×)",
       "onDiskBadge": "on disk",
       "torrentDownload": "This torrent's download",
