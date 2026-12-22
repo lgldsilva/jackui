@@ -163,6 +163,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 		AIClient:        deps.aiClient,
 		TMDBClient:      deps.tmdbClient,
 		Tracker:         deps.transferTracker,
+		StorageRoots:    downloadStorageRoots(deps),
 	})
 	deps.downloadsWkr = worker
 	worker.Start()

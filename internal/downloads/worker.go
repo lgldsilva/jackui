@@ -73,6 +73,7 @@ type WorkerConfig struct {
 	AIClient        *ai.Client           // nil → no AI auto-rename on completion
 	TMDBClient      *tmdb.Client         // enriches the AI rename; may be nil
 	Tracker         *transfer.Tracker    // global move/copy progress; nil disables progress reporting
+	StorageRoots    func() []string      // extra roots completed files may live under (mounts, promote dirs), for the missing-files sweep
 }
 
 // Worker reconciles download rows in the store with the running anacrolix
@@ -91,9 +92,10 @@ type Worker struct {
 	downloadAllowed DestinationCheck
 	store           *Store
 	streamer        *streamer.Streamer
-	dataDir         string // streamer DataDir — where anacrolix stores pieces
-	downloadDir     string // destination for completed files (empty = keep in DataDir)
-	sharedDir       string // shared "completed downloads" tree for *arr auto-promote (empty = disabled)
+	dataDir         string          // streamer DataDir — where anacrolix stores pieces
+	downloadDir     string          // destination for completed files (empty = keep in DataDir)
+	sharedDir       string          // shared "completed downloads" tree for *arr auto-promote (empty = disabled)
+	extraRoots      func() []string // WorkerConfig.StorageRoots
 	interval        time.Duration
 
 	mu      sync.Mutex
@@ -278,6 +280,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		dataDir:         cfg.DataDir,
 		downloadDir:     cfg.DownloadDir,
 		sharedDir:       cfg.SharedDir,
+		extraRoots:      cfg.StorageRoots,
 		interval:        cfg.Interval,
 		tracked:         make(map[int]*trackedDL),
 		pending:         make(map[int]context.CancelFunc),
@@ -389,6 +392,7 @@ func (w *Worker) Start() {
 	// Boot order: free non-seed completed handles first (RSS/mmap), then reseed
 	// only seed-tracker completed rows.
 	go w.reconcileCompletedSeeding()
+	w.startMissingSweep()
 }
 
 // reconcileCompletedSeeding runs once at boot: drop completed public torrents that
