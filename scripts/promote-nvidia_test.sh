@@ -22,6 +22,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 mkdir -p "${work}/bin"
 export CALLS="${work}/calls"
+# Never the real job summary: fake digests there would mislead a rollback.
+export GITHUB_STEP_SUMMARY="${work}/summary"
 
 # Stub registry: v1.2.3 is the default image, v1.2.3-nvidia the NVIDIA one.
 cat >"${work}/bin/docker" <<'STUB'
