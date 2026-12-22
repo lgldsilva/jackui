@@ -20,17 +20,23 @@ type fakeStore struct {
 	mu       sync.Mutex // guards writes
 	writes   [][]Delta
 	err      error
-	finished map[string]bool
+	rowsErr  error
 	stored   map[string]Totals
+	finished map[string]bool
+	born     map[string]time.Time // default: long ago
+	rowless  map[string]bool
+	now      func() time.Time
+	adding   chan struct{} // when set, Add announces itself and waits
 }
 
-func (f *fakeStore) Get(context.Context, []string) (map[string]Totals, error) {
-	out := map[string]Totals{}
-	maps.Copy(out, f.stored)
-	return out, f.err
-}
-
-func (f *fakeStore) Add(_ context.Context, d []Delta) error {
+func (f *fakeStore) Add(ctx context.Context, d []Delta) error {
+	if f.adding != nil {
+		f.adding <- struct{}{}
+		<-f.adding
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
 	if f.err != nil {
 		return f.err
 	}
@@ -40,8 +46,27 @@ func (f *fakeStore) Add(_ context.Context, d []Delta) error {
 	return nil
 }
 
-func (f *fakeStore) Finished(context.Context, []string) (map[string]bool, error) {
-	return f.finished, f.err
+func (f *fakeStore) Get(context.Context, []string) (map[string]Totals, error) {
+	out := maps.Clone(f.stored)
+	if out == nil {
+		out = map[string]Totals{}
+	}
+	return out, f.err
+}
+
+func (f *fakeStore) Rows(_ context.Context, hashes []string) (map[string]Row, error) {
+	out := map[string]Row{}
+	for _, h := range hashes {
+		if f.rowless[h] {
+			continue
+		}
+		born, ok := f.born[h]
+		if !ok {
+			born = time.Unix(0, 0)
+		}
+		out[h] = Row{Since: born, Age: f.now().Sub(born), Finished: f.finished[h]}
+	}
+	return out, f.rowsErr
 }
 
 func (f *fakeStore) count() int {
@@ -78,12 +103,20 @@ func newBench() *bench {
 	b := &bench{store: &fakeStore{}, loaded: map[string]Loaded{}, clock: time.Unix(1000, 0)}
 	b.r = NewRecorder(func() map[string]Loaded { return maps.Clone(b.loaded) }, b.store)
 	b.r.now = func() time.Time { return b.clock }
+	b.r.lookedAt = b.clock
+	b.store.now = b.r.now
 	return b
 }
 
 func (b *bench) step(d time.Duration) {
 	b.clock = b.clock.Add(d)
 	b.r.sample(context.Background())
+}
+
+// look moves the clock and reads the counters without sampling.
+func (b *bench) look(d time.Duration) {
+	b.clock = b.clock.Add(d)
+	b.r.look(false)
 }
 
 func (b *bench) flush(all bool) { b.r.flush(context.Background(), all) }
@@ -98,7 +131,8 @@ func TestRecorderWritesDeltas(t *testing.T) {
 	active := b.clock
 	b.step(30 * time.Second)
 	b.flush(true)
-	want := Delta{InfoHash: hashA, Downloaded: 150, Uploaded: 7, ActiveSeconds: 120, LastActivityAt: active}
+	want := Delta{InfoHash: hashA, Downloaded: 150, Uploaded: 7, ActiveSeconds: 120, LastActivityAt: active,
+		Since: time.Unix(1000, 0), RowSince: time.Unix(0, 0)}
 	if got := b.store.writes[0][0]; got != want {
 		t.Fatalf("first write = %+v, want %+v", got, want)
 	}
@@ -147,6 +181,160 @@ func TestRecorderReopenedTorrent(t *testing.T) {
 	b.flush(true)
 	if got := b.store.sum(hashA).Uploaded; got != 110 {
 		t.Errorf("uploaded = %d, want 50 + 60", got)
+	}
+}
+
+// The torrent was streamed, maybe by somebody else, before it was downloaded.
+func TestRecorderIgnoresWhatPrecedesTheRow(t *testing.T) {
+	b := newBench()
+	h := &fakeHandle{streamer.TransferCounters{Downloaded: 100, Uploaded: 9, ConnectedSeeds: 1}}
+	b.loaded[hashA] = Loaded{Handle: h}
+	b.store.rowless = map[string]bool{hashA: true}
+	b.step(time.Minute)
+	b.flush(true)
+	if got := b.store.sum(hashA); got != (Delta{}) {
+		t.Fatalf("written without a row: %+v", got)
+	}
+	b.loaded[hashB] = Loaded{Handle: &fakeHandle{}}
+	b.store.rowless[hashB] = true
+	b.look(time.Second)
+	delete(b.loaded, hashB)
+	b.step(time.Second)
+	if _, ok := b.r.torrents[hashB]; ok {
+		t.Error("dropped without a row, so there is nothing to remember")
+	}
+	h.c = streamer.TransferCounters{Downloaded: 200, Uploaded: 9}
+	b.look(5 * time.Second)
+	born := b.clock.Add(time.Second)
+	b.store.rowless, b.store.born = nil, map[string]time.Time{hashA: born}
+	h.c.Downloaded = 230 // from around the row's creation
+	b.look(5 * time.Second)
+	counting := b.clock
+	h.c.Downloaded = 300
+	b.step(50 * time.Second)
+	b.flush(true)
+	want := Delta{InfoHash: hashA, Downloaded: 70, ActiveSeconds: 50, LastActivityAt: b.clock, Since: counting, RowSince: born}
+	if got := b.store.writes[1][0]; got != want {
+		t.Errorf("first write = %+v\nwant %+v", got, want)
+	}
+}
+
+// Opened after the row: the opening's bytes count from the first.
+func TestRecorderCountsAnOpeningAfterTheRowWhole(t *testing.T) {
+	b := newBench()
+	b.store.born = map[string]time.Time{hashA: b.clock.Add(time.Second)}
+	b.look(2 * time.Second)
+	absent := b.clock
+	b.loaded[hashA] = Loaded{Handle: &fakeHandle{streamer.TransferCounters{Downloaded: 40}}}
+	b.step(3 * time.Second)
+	b.flush(true)
+	if got := b.store.sum(hashA); got.Downloaded != 40 || !b.store.writes[0][0].Since.Equal(absent) {
+		t.Errorf("got %+v, want 40 bytes since %v", b.store.writes[0], absent)
+	}
+}
+
+// Opened between two looks and the row created after it: which bytes came first
+// is unknown, so none of them counts.
+func TestRecorderIgnoresAnOpeningOlderThanTheRow(t *testing.T) {
+	b := newBench()
+	b.look(time.Second)
+	b.store.born = map[string]time.Time{hashA: b.clock.Add(2 * time.Second)}
+	b.loaded[hashA] = Loaded{Handle: &fakeHandle{streamer.TransferCounters{Downloaded: 40}}}
+	b.step(5 * time.Second)
+	b.flush(true)
+	if got := b.store.sum(hashA); got != (Delta{}) {
+		t.Errorf("got %+v, want nothing", got)
+	}
+}
+
+// Every row deleted, and one added again before anything was written.
+func TestRecorderStartsOverWithNewRows(t *testing.T) {
+	b := newBench()
+	h := &fakeHandle{streamer.TransferCounters{Uploaded: 100}}
+	b.loaded[hashA] = Loaded{Handle: h}
+	b.step(0)
+	b.step(time.Minute)
+	b.store.born = map[string]time.Time{hashA: b.clock.Add(time.Second)}
+	h.c.Uploaded = 150
+	b.step(time.Minute)
+	h.c.Uploaded = 157
+	b.step(time.Minute)
+	b.flush(true)
+	if got := b.store.sum(hashA); got.Uploaded != 7 || got.ActiveSeconds != 60 {
+		t.Errorf("got %+v, want only the 7 bytes and 60 s after the new row was seen", got)
+	}
+}
+
+// Each write says only what is new, and a torrent with nothing new is left out:
+// its time would hide another node's.
+func TestRecorderLeavesOutWhatHasNothingNew(t *testing.T) {
+	b := newBench()
+	h := &fakeHandle{streamer.TransferCounters{Uploaded: 3, ConnectedSeeds: 1}}
+	b.loaded[hashA] = Loaded{Handle: h, Paused: true}
+	b.step(0)
+	b.step(time.Minute)
+	b.flush(true)
+	written := b.clock
+	h.c.ConnectedSeeds = 0
+	b.step(5 * time.Minute)
+	b.flush(true)
+	if len(b.store.writes) != 2 || len(b.store.writes[0]) != 1 || len(b.store.writes[1]) != 0 {
+		t.Fatalf("writes = %+v, want one delta and then none", b.store.writes)
+	}
+	h.c.Uploaded = 4
+	b.step(time.Minute)
+	b.flush(true)
+	want := Delta{InfoHash: hashA, Uploaded: 1, LastActivityAt: b.clock, Since: written, RowSince: time.Unix(0, 0)}
+	if got := b.store.writes[2][0]; got != want {
+		t.Errorf("third write = %+v, want %+v", got, want)
+	}
+}
+
+// The database's clock dates what is written, whatever this node's says.
+func TestRecorderWritesDatabaseTimes(t *testing.T) {
+	b := newBench()
+	b.store.now = func() time.Time { return b.clock.Add(-time.Hour) }
+	b.store.born = map[string]time.Time{hashA: b.clock.Add(-time.Hour - time.Second)}
+	b.loaded[hashA] = Loaded{Handle: &fakeHandle{streamer.TransferCounters{Uploaded: 3}}}
+	b.step(time.Second)
+	b.flush(true)
+	for _, l := range b.r.torrents {
+		if at := l.dbTime(time.Unix(0, 0)); !at.Equal(l.row.Since) {
+			t.Errorf("a time before the row = %v, want the row's", at)
+		}
+	}
+	want := time.Unix(1001, 0).Add(-time.Hour)
+	if got := b.store.sum(hashA).LastActivityAt; !got.Equal(want) {
+		t.Errorf("last activity = %v, want %v", got, want)
+	}
+}
+
+// Without the database nothing is known about rows: what was being measured
+// goes on, a new torrent waits.
+func TestRecorderWithoutRows(t *testing.T) {
+	b := newBench()
+	a, c := &fakeHandle{}, &fakeHandle{streamer.TransferCounters{Downloaded: 8}}
+	b.loaded[hashA] = Loaded{Handle: a}
+	b.step(0)
+	b.store.rowsErr = errors.New("down")
+	b.loaded[hashB] = Loaded{Handle: c}
+	a.c.Downloaded = 6
+	for range 2 * maxTrail {
+		b.step(time.Second)
+	}
+	b.flush(true)
+	if got := b.store.sum(hashA).Downloaded; got != 6 {
+		t.Errorf("measured torrent = %d, want 6", got)
+	}
+	if b.store.sum(hashB) != (Delta{}) || len(b.r.torrents[hashB].trail) != maxTrail {
+		t.Error("a torrent whose row is unknown must wait, within bounds")
+	}
+	b.store.rowsErr = nil
+	c.c.Downloaded = 10
+	b.step(time.Second)
+	b.flush(true)
+	if got := b.store.sum(hashB).Downloaded; got != 2 {
+		t.Errorf("new torrent = %d, want the 2 bytes since the oldest look kept", got)
 	}
 }
 
@@ -210,9 +398,10 @@ func TestRecorderTimes(t *testing.T) {
 // Run writes every FlushEvery, and the rest when it stops.
 func TestRunCadenceAndFinalFlush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := &fakeStore{}
+		store := &fakeStore{now: time.Now}
 		h := &fakeHandle{streamer.TransferCounters{Downloaded: 1}}
 		r := NewRecorder(func() map[string]Loaded { return map[string]Loaded{hashA: {Handle: h}} }, store)
+		r.lookedAt = time.Now()
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { r.Run(ctx); close(done) }()
@@ -233,4 +422,33 @@ func TestRunCadenceAndFinalFlush(t *testing.T) {
 			t.Errorf("after stop = %+v, want every byte and second written", got)
 		}
 	})
+}
+
+// The stop comes while a write is under way: that write ends normally, or what
+// it committed would be written again.
+func TestRunStopDoesNotCutAWriteShort(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &fakeStore{now: time.Now, adding: make(chan struct{})}
+		h := &fakeHandle{streamer.TransferCounters{Downloaded: 5}}
+		r := NewRecorder(func() map[string]Loaded { return map[string]Loaded{hashA: {Handle: h}} }, store)
+		r.lookedAt = time.Now()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { r.Run(ctx); close(done) }()
+		<-store.adding
+		cancel()
+		store.adding <- struct{}{}
+		<-store.adding // the last one
+		store.adding <- struct{}{}
+		<-done
+		if n, got := store.count(), store.sum(hashA).Downloaded; n != 2 || got != 5 {
+			t.Errorf("%d writes, %d bytes; want 2 and 5", n, got)
+		}
+	})
+}
+
+func TestStopFitsTheShutdownBudget(t *testing.T) {
+	if worst := 2*writeTimeout + rowsTimeout; worst >= 7*time.Second {
+		t.Errorf("a stop may take %v", worst)
+	}
 }

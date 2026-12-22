@@ -251,8 +251,17 @@ func (s *Store) GetByKey(ctx context.Context, userID int, infoHash string, fileI
 
 // getByKeyWith is GetByKey through an explicit execer (see getWith for why).
 func (s *Store) getByKeyWith(ctx context.Context, x execer, userID int, infoHash string, fileIndex int) (*Download, error) {
-	row := x.QueryRowContext(ctx, dlSelect+"WHERE user_id=? AND info_hash=? AND file_index=?", userID, infoHash, fileIndex)
+	lower, upper := hashSpellings(infoHash)
+	row := x.QueryRowContext(ctx, dlSelect+"WHERE user_id=? AND info_hash IN (?, ?) AND file_index=? ORDER BY id LIMIT 1",
+		userID, lower, upper, fileIndex)
 	return scanRow(row)
+}
+
+// hashSpellings returns the two spellings an info hash may be stored under:
+// inserts write the first, rows from before that rule may have the second. A
+// condition naming both, unlike lower(info_hash), can use the indexes.
+func hashSpellings(infoHash string) (lower, upper string) {
+	return strings.ToLower(infoHash), strings.ToUpper(infoHash)
 }
 
 // completedPathSQL is a static query (no concatenation) so Sonar/security

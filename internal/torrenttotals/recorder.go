@@ -3,6 +3,8 @@ package torrenttotals
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -10,6 +12,10 @@ import (
 )
 
 const (
+	// LookEvery is how often the counters of a torrent without a known download
+	// row are read. Only what follows the row counts, so this is how much of a
+	// download's beginning is missed when the torrent was already open.
+	LookEvery = 5 * time.Second
 	// SampleEvery is how often the loaded torrents are measured: the precision
 	// of the times and how long a dropped torrent's handle is kept.
 	SampleEvery = time.Minute
@@ -18,9 +24,10 @@ const (
 	// writes everything.
 	FlushEvery = 5 * time.Minute
 
-	// dbTimeout bounds each statement: a clean stop runs two of them inside
-	// the shutdown budget.
-	dbTimeout = 3 * time.Second
+	// A clean stop may find a write under way, then reads the rows and writes
+	// once more: 2*writeTimeout + rowsTimeout must fit the shutdown budget.
+	writeTimeout = 2500 * time.Millisecond
+	rowsTimeout  = 1500 * time.Millisecond
 )
 
 // Handle is one opening of a torrent (streamer.TorrentHandle). Comparable.
@@ -52,176 +59,160 @@ func FromStreamer(s *streamer.Streamer) Source {
 type totalsStore interface {
 	Add(ctx context.Context, deltas []Delta) error
 	Get(ctx context.Context, hashes []string) (map[string]Totals, error)
-	Finished(ctx context.Context, hashes []string) (map[string]bool, error)
-}
-
-// tracked is what is known of one torrent and not written yet.
-type tracked struct {
-	handle     Handle    // nil once dropped
-	since      time.Time // first seen
-	sampledAt  time.Time
-	last       streamer.TransferCounters // at sampledAt
-	down, up   int64
-	active     time.Duration
-	seeding    time.Duration
-	activityAt time.Time
-	completeAt time.Time
+	Rows(ctx context.Context, hashes []string) (map[string]Row, error)
 }
 
 // Recorder measures the loaded torrents and adds what they did to the store.
 // It keeps each torrent's handle rather than hooking the places that drop one:
 // the counters stay readable after the drop, so the next sample still gets the
-// final values, whoever dropped it.
+// final values, whoever dropped it. A torrent opened and dropped between two
+// looks is never seen: what it moved is not counted.
 type Recorder struct {
 	source Source
 	store  totalsStore
 	now    func() time.Time
 
 	// mu guards torrents. Never held while reading counters (client lock) or
-	// writing to the database.
+	// using the database.
 	mu       sync.Mutex
 	torrents map[string]*tracked
+	lookedAt time.Time // when the source was last listed
 	failing  bool
 }
 
+// processStart: no torrent of this process was open before it.
+var processStart = time.Now()
+
 // NewRecorder returns a Recorder; Run drives it.
 func NewRecorder(source Source, store totalsStore) *Recorder {
-	return &Recorder{source: source, store: store, now: time.Now, torrents: map[string]*tracked{}}
+	return &Recorder{source: source, store: store, now: time.Now, torrents: map[string]*tracked{}, lookedAt: processStart}
 }
 
 // Run samples every SampleEvery and writes every FlushEvery until ctx ends,
 // then writes what is left. Stop it before the streamer closes.
 func (r *Recorder) Run(ctx context.Context) {
-	tick := time.NewTicker(SampleEvery)
+	tick := time.NewTicker(LookEvery)
 	defer tick.Stop()
+	// A write cut short may still have been committed, and would be repeated.
+	whole := context.WithoutCancel(ctx)
 	r.sample(ctx)
 	for n := 1; ; n++ {
 		select {
 		case <-ctx.Done():
-			last := context.WithoutCancel(ctx)
-			r.sample(last)
-			r.flush(last, true)
+			r.sample(whole)
+			r.flush(whole, true)
 			return
 		case <-tick.C:
+			if n%int(SampleEvery/LookEvery) != 0 {
+				r.look(false)
+				continue
+			}
 			r.sample(ctx)
-			r.flush(ctx, n%int(FlushEvery/SampleEvery) == 0)
+			r.flush(whole, n%int(FlushEvery/LookEvery) == 0)
 		}
 	}
 }
 
 // reading is one handle's counters, taken outside r.mu.
 type reading struct {
-	hash     string
-	handle   Handle
-	counters streamer.TransferCounters
+	hash   string
+	handle Handle
+	look   look
 }
 
-// sample measures every loaded torrent, and one last time those dropped or
-// opened anew since the previous sample.
-func (r *Recorder) sample(ctx context.Context) {
+// look reads the counters of the loaded torrents, and one last time of those
+// dropped or opened anew since the previous look. Unless all, it leaves out
+// those that a sample is enough for.
+func (r *Recorder) look(all bool) {
+	at := r.now()
 	loaded := r.source()
-	var gone, live []reading
-	for h, handle := range r.handles() {
+	known, measuring := r.handles()
+	var seen []reading
+	for h, handle := range known {
 		if now, ok := loaded[h]; !ok || now.Handle != handle {
-			gone = append(gone, reading{h, handle, handle.Counters()})
+			seen = append(seen, reading{h, nil, look{counters: handle.Counters(), closed: true}})
 		}
 	}
-	hashes := make([]string, 0, len(loaded))
 	for h, l := range loaded {
-		live = append(live, reading{h, l.Handle, l.Handle.Counters()})
-		hashes = append(hashes, h)
+		opened := known[h] != l.Handle
+		if all || opened || !measuring[h] {
+			seen = append(seen, reading{h, l.Handle, look{counters: l.Handle.Counters(), running: !l.Paused, opened: opened}})
+		}
 	}
-	finished := r.finished(ctx, hashes)
-
 	now := r.now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, g := range gone {
-		t := r.torrents[g.hash]
-		t.addBytes(g.counters, now)
-		t.handle = nil
-	}
-	for _, l := range live {
-		t := r.torrents[l.hash]
+	for _, s := range seen {
+		t := r.torrents[s.hash]
 		if t == nil {
-			t = &tracked{since: now}
-			r.torrents[l.hash] = t
+			t = &tracked{}
+			r.torrents[s.hash] = t
 		}
-		running := !loaded[l.hash].Paused
-		t.observe(l, now, running, running && (l.counters.Complete() || finished[l.hash]))
+		s.look.at, s.look.absentAt = now, r.lookedAt
+		t.handle = s.handle
+		t.see(s.look)
 	}
+	r.lookedAt = at
 }
 
-func (r *Recorder) handles() map[string]Handle {
+// handles returns the open handles, and which torrents are being measured.
+func (r *Recorder) handles() (open map[string]Handle, measuring map[string]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make(map[string]Handle, len(r.torrents))
+	open, measuring = make(map[string]Handle, len(r.torrents)), make(map[string]bool, len(r.torrents))
 	for h, t := range r.torrents {
 		if t.handle != nil {
-			out[h] = t.handle
+			open[h] = t.handle
+		}
+		measuring[h] = !t.since.IsZero()
+	}
+	return open, measuring
+}
+
+// sample measures every torrent some download row refers to.
+func (r *Recorder) sample(ctx context.Context) {
+	r.look(true)
+	rows, err := r.rows(ctx)
+	now := r.now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for h, t := range r.torrents {
+		if err != nil {
+			// Torrents without a known row wait; Add checks the others again.
+			if !t.since.IsZero() {
+				t.measureTrail()
+			}
+			continue
+		}
+		row, found := rows[h]
+		t.settle(row, found, now)
+		if t.handle == nil && !found {
+			delete(r.torrents, h)
 		}
 	}
-	return out
 }
 
-// finished is best effort: without the answer (nil), only whole torrents count
-// as seeding.
-func (r *Recorder) finished(ctx context.Context, hashes []string) map[string]bool {
+func (r *Recorder) rows(ctx context.Context) (map[string]Row, error) {
+	r.mu.Lock()
+	hashes := slices.Collect(maps.Keys(r.torrents))
+	r.mu.Unlock()
 	if len(hashes) == 0 {
-		return nil
+		return nil, nil
 	}
-	qctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	qctx, cancel := context.WithTimeout(ctx, rowsTimeout)
 	defer cancel()
-	out, _ := r.store.Finished(qctx, hashes)
-	return out
-}
-
-func (t *tracked) observe(l reading, now time.Time, running, seeding bool) {
-	if t.handle != l.handle {
-		// Opened since the last sample: its counters started at 0. The time
-		// before this sample is unknown and not counted.
-		t.handle, t.last, t.sampledAt = l.handle, streamer.TransferCounters{}, now
-	}
-	elapsed := now.Sub(t.sampledAt)
-	t.addBytes(l.counters, now)
-	t.sampledAt = now
-	if running {
-		t.active += elapsed
-	}
-	if seeding {
-		t.seeding += elapsed
-	}
-	if l.counters.Complete() || l.counters.ConnectedSeeds > 0 {
-		t.completeAt = now
-	}
-}
-
-func (t *tracked) addBytes(c streamer.TransferCounters, now time.Time) {
-	down, up := max(c.Downloaded-t.last.Downloaded, 0), max(c.Uploaded-t.last.Uploaded, 0)
-	t.last = c
-	if down == 0 && up == 0 {
-		return
-	}
-	t.down += down
-	t.up += up
-	t.activityAt = now
-}
-
-func (t *tracked) delta(hash string) Delta {
-	return Delta{InfoHash: hash, Downloaded: t.down, Uploaded: t.up,
-		ActiveSeconds: int64(t.active / time.Second), SeedingSeconds: int64(t.seeding / time.Second),
-		LastActivityAt: t.activityAt, SeenCompleteAt: t.completeAt}
+	return r.store.Rows(qctx, hashes)
 }
 
 // flush writes the measurements of every torrent, or only of the dropped ones,
 // and forgets what was written. A failed write keeps everything for the next.
 func (r *Recorder) flush(ctx context.Context, all bool) {
 	deltas := r.pending(all)
-	if len(deltas) > 0 {
-		wctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	if all || len(deltas) > 0 {
+		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 		err := r.store.Add(wctx, deltas)
 		cancel()
-		r.logFailure(ctx, err)
+		r.logFailure(err)
 		if err != nil {
 			return
 		}
@@ -230,12 +221,11 @@ func (r *Recorder) flush(ctx context.Context, all bool) {
 	defer r.mu.Unlock()
 	for _, d := range deltas {
 		// Only this goroutine measures, so nothing was added meanwhile.
-		t := r.torrents[d.InfoHash]
-		t.down, t.up = 0, 0
-		t.active -= time.Duration(d.ActiveSeconds) * time.Second
-		t.seeding -= time.Duration(d.SeedingSeconds) * time.Second
-		if t.handle == nil {
-			delete(r.torrents, d.InfoHash)
+		r.torrents[d.InfoHash].written(d)
+	}
+	for h, t := range r.torrents {
+		if t.handle == nil && len(t.trail) == 0 {
+			delete(r.torrents, h)
 		}
 	}
 }
@@ -245,8 +235,11 @@ func (r *Recorder) pending(all bool) []Delta {
 	defer r.mu.Unlock()
 	var out []Delta
 	for h, t := range r.torrents {
-		if all || t.handle == nil {
-			out = append(out, t.delta(h))
+		if !all && t.handle != nil {
+			continue
+		}
+		if d, some := t.delta(h); some {
+			out = append(out, d)
 		}
 	}
 	return out
@@ -254,8 +247,8 @@ func (r *Recorder) pending(all bool) []Delta {
 
 // logFailure reports the first of a run of failed writes (an edge on a
 // read-only standby fails them all until the primary is back).
-func (r *Recorder) logFailure(ctx context.Context, err error) {
-	if err != nil && !r.failing && ctx.Err() == nil {
+func (r *Recorder) logFailure(err error) {
+	if err != nil && !r.failing {
 		slog.Warn("torrent totals: write failed, keeping the measurements in memory", "err", err)
 	}
 	r.failing = err != nil

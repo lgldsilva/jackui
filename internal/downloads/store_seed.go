@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 )
@@ -24,6 +25,9 @@ func (s *Store) CreateSeedingFromFile(ctx context.Context, d Download) (*Downloa
 		return nil, errInvalidSeedRow
 	}
 	hash := strings.ToLower(d.InfoHash)
+	if existing, err := s.GetByKey(ctx, d.UserID, hash, d.FileIndex); err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return existing, err
+	}
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet, tracker, category,
 			status, bytes_downloaded, completed_at, keep_seeding, priority)

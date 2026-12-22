@@ -34,14 +34,15 @@ func (r *Recorder) Totals(ctx context.Context, live map[string]Live) (map[string
 	defer r.mu.Unlock()
 	for h, l := range live {
 		t := r.torrents[h]
-		if t == nil {
+		if t == nil || t.since.IsZero() {
 			continue
 		}
+		d, _ := t.delta(h)
 		tot, stored := out[h]
 		if !stored {
-			tot.CountedSince = t.since
+			tot.CountedSince = d.Since
 		}
-		tot.add(t.delta(h))
+		tot.add(d)
 		if l.Handle != nil && l.Handle == t.handle {
 			tot.addLive(l.Counters, t.last, now)
 		}
