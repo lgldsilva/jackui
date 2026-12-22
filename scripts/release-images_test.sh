@@ -210,9 +210,9 @@ arch_arm64="$(lines -E 'release-images\.sh arch "\$\{IMAGE\}@\$\{DIGEST\}" linux
 
 # Tags move only after the last scan.
 promote_default="$(lines -F 'release-images.sh promote "${IMAGE}@${DEFAULT_DIGEST}" "${VERSION}" latest')"
-promote_nvidia="$(lines -F 'release-images.sh promote "${IMAGE}@${NVIDIA_DIGEST}" nvidia')"
+promote_nvidia="$(lines -F 'release-images.sh promote "${IMAGE}@${NVIDIA_DIGEST}" "${VERSION}-nvidia" nvidia')"
 [[ -n "${promote_default}" ]] || fail 'release.yml: default image is not promoted to <version> and latest'
-[[ -n "${promote_nvidia}" ]] || fail 'release.yml: nvidia image is not promoted to :nvidia'
+[[ -n "${promote_nvidia}" ]] || fail 'release.yml: nvidia image is not promoted to <version>-nvidia and :nvidia'
 [[ "$(count -F 'release-images.sh promote')" -eq 2 ]] ||
 	fail 'release.yml: unexpected extra promotion'
 for scan_line in "${scan_default_amd64}" "${scan_default_arm64}" "${scan_nvidia}" "${arch_amd64}" "${arch_arm64}"; do

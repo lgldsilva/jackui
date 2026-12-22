@@ -42,7 +42,8 @@ GitHub (PR / push main / tag v*)
         ├─ Trivy gate      CRITICAL, on that digest: linux/amd64 and linux/arm64
         ├─ build nvidia    amd64 (Dockerfile.nvidia), pushed BY DIGEST only
         ├─ Trivy gate      CRITICAL, on the nvidia digest
-        ├─ promote         scanned digests → :{version,latest} and :nvidia
+        ├─ promote         scanned digests → :{version,latest} and
+        │                  :{version-nvidia,nvidia} — moving :nvidia DEPLOYS (see Deploy)
         ├─ SBOM            CycloneDX via Trivy, one per scanned image/platform
         └─ GitHub Release  changelog + bom-*.json
 ```
@@ -61,7 +62,7 @@ The gate scans the artifact that is published, not a look-alike build
    writes that platform's CycloneDX SBOM. It refuses a reference that is not
    digest-pinned.
 3. Only after **every** scan passed, `release-images.sh promote` points
-   `:<semver>`, `:latest` and `:nvidia` at the scanned digests
+   `:<semver>`, `:latest`, `:<semver>-nvidia` and `:nvidia` at the scanned digests
    (`docker buildx imagetools create`) and reads each tag back to confirm the
    registry serves exactly the scanned digest.
 
@@ -84,7 +85,8 @@ SBOMs attached to the GitHub Release: `bom-linux-amd64.json`,
 |-----|----------|-------|
 | `ghcr.io/lgldsilva/jackui:latest` | amd64, arm64 | rolling mainline |
 | `ghcr.io/lgldsilva/jackui:<semver>` | amd64, arm64 | immutable release |
-| `ghcr.io/lgldsilva/jackui:nvidia` | amd64 | NVENC image (`Dockerfile.nvidia`) |
+| `ghcr.io/lgldsilva/jackui:<semver>-nvidia` | amd64 | immutable NVENC image (`Dockerfile.nvidia`), releases after v0.128.1 |
+| `ghcr.io/lgldsilva/jackui:nvidia` | amd64 | the NVENC image production runs |
 
 Pull (after `gh auth login` / PAT with `read:packages` if private):
 
@@ -96,17 +98,27 @@ docker pull ghcr.io/lgldsilva/jackui:nvidia
 
 ## Deploy (homelab)
 
-Release **does not auto-deploy** to the production host yet (that step lived on the
-Gitea self-hosted runner). Production remains a **hand-maintained** compose file:
+**Publishing a release deploys it.** The release moves `:nvidia`, and
+`watchtower-jackui` on the production host (scope `jackui`, 120 s interval) pulls
+the new digest and recreates only the `jackui` container. The primary applies
+pending migrations at that boot, so before a release that carries a migration
+make sure a recent database dump exists.
+
+**Rollback:** run the *Promote image* workflow (`promote.yml`) with the previous
+version. `vX.Y.Z` means `:vX.Y.Z-nvidia`; releases up to v0.128.1 have no such
+tag and need the `sha256:` digest, which each promotion prints as `old_digest`.
+The workflow refuses an image without NVENC. It never reverts the schema: see
+the runbook below.
+
+Without watchtower, the same swap by hand on the host:
 
 ```bash
-docker pull  ghcr.io/lgldsilva/jackui:nvidia
-docker tag   ghcr.io/lgldsilva/jackui:nvidia jackui:nvidia
-docker compose -f <prod-config-dir>/docker-compose.yml \
-  up -d --no-deps --force-recreate jackui
+docker pull ghcr.io/lgldsilva/jackui:nvidia
+docker compose -f <prod-config-dir>/docker-compose.yml up -d --no-deps jackui
 ```
 
-Or use the Makefile targets from a machine with the right Docker context:
+The Makefile targets build from the working tree and bypass the release gates;
+they are for development hosts, from a machine with the right Docker context:
 
 ```bash
 make deploy-auto        # GPU auto-detect, no VPN
