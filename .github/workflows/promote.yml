@@ -37,11 +37,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Record current :nvidia digest (rollback reference)
-        run: |
-          old="$(docker buildx imagetools inspect ghcr.io/lgldsilva/jackui:nvidia --format '{{.Manifest.Digest}}' 2>/dev/null || echo none)"
-          echo "old_digest=$old" | tee -a "$GITHUB_STEP_SUMMARY"
-
       # vX.Y.Z → :vX.Y.Z-nvidia; recusa imagem sem CUDA/NVENC e confere o digest.
       - name: Promote (re-point :nvidia by digest)
         env:
@@ -56,5 +51,5 @@ jobs:
           {
             echo "Promovido: \`${VERSION}\` → \`:nvidia\`"
             echo ""
-            echo "O watchtower-jackui no host puxa em até ~120s; rollback = novo dispatch com a versão ou o old_digest acima."
+            echo "O watchtower-jackui no host puxa em até ~120s; rollback = novo dispatch com a versão ou o digest anterior (linha nvidia was)."
           } | tee -a "$GITHUB_STEP_SUMMARY"

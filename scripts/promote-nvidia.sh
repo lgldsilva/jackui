@@ -29,8 +29,8 @@ elif [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 	digest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "${repo}:${version}-nvidia" |
 		jq -r '.digest // empty')" || digest=''
 	[[ -n "${digest}" ]] ||
-		die "cannot read ${repo}:${version}-nvidia. Releases up to v0.128.1 have no" \
-			"versioned NVIDIA tag: promote their sha256 digest instead"
+		die "${repo}:${version}-nvidia is missing or unreadable. Releases up to v0.128.1" \
+			"have no such tag: promote their sha256 digest instead"
 else
 	die "version must be vMAJOR.MINOR.PATCH or sha256:<64 hex>, got '${version}'"
 fi

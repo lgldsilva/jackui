@@ -75,13 +75,19 @@ promote() {
 	local ref="$1"
 	shift
 	require_digest_ref "${ref}"
-	local repo="${ref%@*}" digest="${ref#*@}" tag args=() served
+	local repo="${ref%@*}" digest="${ref#*@}" tag args=() served before=()
 
 	for tag in "$@"; do
 		[[ "${tag}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] ||
 			die "invalid tag: '${tag}'"
 		args+=(--tag "${repo}:${tag}")
 	done
+	# The digest a tag leaves behind is the exact way back, so record it first.
+	for tag in "$@"; do
+		served="$(tag_digest "${repo}:${tag}" 2>/dev/null)" || served=''
+		before+=("${tag} was ${served:-not published}")
+	done
+	printf '%s\n' "${before[@]}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 	docker buildx imagetools create "${args[@]}" "${ref}" ||
 		die "could not promote ${ref} to: $*"

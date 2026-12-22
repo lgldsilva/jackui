@@ -27,7 +27,7 @@ export CALLS="${work}/calls"
 cat >"${work}/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "docker $*" >>"${CALLS:?}"
-[[ "$3" == create ]] && exit 0
+[[ "$3" == create ]] && exit "${STUB_CREATE:-0}"
 ref="${*: -1}"
 case "${ref}" in
 *:v1.2.3-nvidia | *:nvidia | *@"${NVIDIA}") digest="${NVIDIA}" env='NVIDIA_VISIBLE_DEVICES=all' ;;
@@ -57,6 +57,7 @@ expect_refused() {
 
 expect_moved 'version resolves to its NVIDIA image' v1.2.3
 expect_moved 'digest of an NVIDIA image' "${NVIDIA}"
+if STUB_CREATE=1 run "${REPO}" v1.2.3; then fail 'a refused tag move must fail the job'; fi
 expect_refused 'digest of the default image' "${DEFAULT}"
 grep -Fq 'is not an NVIDIA image' "${work}/out" || fail 'the wrong image must be explained'
 expect_refused 'release without a versioned NVIDIA tag' v0.1.0

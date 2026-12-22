@@ -84,9 +84,13 @@ SBOMs attached to the GitHub Release: `bom-linux-amd64.json`,
 | Tag | Platform | Notes |
 |-----|----------|-------|
 | `ghcr.io/lgldsilva/jackui:latest` | amd64, arm64 | rolling mainline |
-| `ghcr.io/lgldsilva/jackui:<semver>` | amd64, arm64 | immutable release |
-| `ghcr.io/lgldsilva/jackui:<semver>-nvidia` | amd64 | immutable NVENC image (`Dockerfile.nvidia`), releases after v0.128.1 |
+| `ghcr.io/lgldsilva/jackui:<semver>` | amd64, arm64 | release |
+| `ghcr.io/lgldsilva/jackui:<semver>-nvidia` | amd64 | NVENC image of a release (`Dockerfile.nvidia`), after v0.128.1 |
 | `ghcr.io/lgldsilva/jackui:nvidia` | amd64 | the NVENC image production runs |
+
+A version is never overwritten from another commit, but re-running a release on
+the tagged commit rebuilds it, so only a digest is an exact reference. Such a
+re-run also moves `:nvidia`, that is, it deploys that old version.
 
 Pull (after `gh auth login` / PAT with `read:packages` if private):
 
@@ -106,9 +110,16 @@ make sure a recent database dump exists.
 
 **Rollback:** run the *Promote image* workflow (`promote.yml`) with the previous
 version. `vX.Y.Z` means `:vX.Y.Z-nvidia`; releases up to v0.128.1 have no such
-tag and need the `sha256:` digest, which each promotion prints as `old_digest`.
-The workflow refuses an image without NVENC. It never reverts the schema: see
-the runbook below.
+tag and need a `sha256:` digest. Every promotion writes the digest it replaces to
+the job summary (`nvidia was sha256:…`); older ones are in the Release run log,
+step "Promote scanned digests to tags". v0.128.1 is
+`sha256:5ac854211662f0d37696e0286a7281f4aae73987052e778221ee2be05d5a73ee`.
+
+- The workflow refuses an image without NVENC, but a digest skips the Trivy gate:
+  use only one that was released.
+- Cancel any running Release first, and publish nothing until the fix is in: the
+  next release moves `:nvidia` forward again.
+- It never reverts the schema: see the runbook below.
 
 Without watchtower, the same swap by hand on the host:
 

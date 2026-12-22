@@ -126,6 +126,8 @@ for tag in v1.2.3 latest; do
 		fail "promotion must read ${tag} back: $(cat "${CALLS}")"
 done
 
+grep -Fxq "latest was ${DIGEST}" "${work}/out" || fail 'promotion must record the digest it replaces'
+
 STUB_SERVED="${OTHER}" expect_fail 'tag serving another digest' promote "${REF}" latest
 grep -Fq "not the scanned ${DIGEST}" "${work}/out" ||
 	fail "digest mismatch must be explained: $(cat "${work}/out")"

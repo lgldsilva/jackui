@@ -31,8 +31,8 @@ tokens) são preservados na virada; o resto nasce vazio.
 
 ⚠ Em prod o compose é **hand-maintained** em `<prod-config-dir>/docker-compose.yml`
 e o deploy **só troca a imagem** — mudanças de compose/env NÃO chegam por CI.
-(O release do GitHub Actions publica a imagem em `ghcr.io/lgldsilva/jackui`; o
-deploy em si é manual, via `make deploy-auto`. Jenkins foi descomissionado.)
+(Publicar um release já faz o deploy: ele move `:nvidia` e o watchtower do host
+recria o container. Ver [CICD.md](CICD.md#deploy-homelab).)
 Edite à mão:
 
 1. Faça backup do auth.db: `cp .../jackui/auth.db auth.db.bak-$(date +%F)`.
