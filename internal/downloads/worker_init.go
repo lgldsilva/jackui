@@ -69,6 +69,15 @@ func (w *Worker) resolveAndTrackDownload(ctx context.Context, d Download) (*trac
 		w.failOrRetry(ctx, d, loadTorrentFailure(err))
 		return nil, "", false
 	}
+	td, name, ok := w.trackActivated(ctx, d, hash)
+	if !ok {
+		w.releaseDeletedInit(hash, d)
+	}
+	return td, name, ok
+}
+
+// trackActivated finishes the init of a row whose torrent is loaded.
+func (w *Worker) trackActivated(ctx context.Context, d Download, hash metainfo.Hash) (*trackedDL, string, bool) {
 	w.attributePending(ctx, hash, d)
 	t, ok := w.streamer.Client().Torrent(hash)
 	if !ok {

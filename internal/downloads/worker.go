@@ -577,16 +577,6 @@ func (w *Worker) torrentStillActive(td *trackedDL) bool {
 	return ok
 }
 
-func (w *Worker) startInit(d Download) {
-	ctx, cancel := context.WithCancel(context.Background())
-	w.mu.Lock()
-	gen := w.setPendingLocked(d.ID, d.InfoHash, cancel)
-	w.mu.Unlock()
-	ctx = withInitGen(ctx, gen)
-	w.doneWG.Add(1)
-	go w.initDownload(ctx, d)
-}
-
 // setPendingLocked records an in-flight init under id: its cancel func and the
 // torrent hash (parsed from the row's infoHash; zero when unknown). Caller holds
 // w.mu. Keeps `pending` and `pendingHash` in lockstep so Remove can find a

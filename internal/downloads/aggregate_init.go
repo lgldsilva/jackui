@@ -15,6 +15,10 @@ import (
 // member (single-file or whole-torrent) reuses the existing per-row init so those
 // paths — and their tests — are byte-for-byte unchanged.
 func (w *Worker) startGroupInit(g Group) {
+	g.Members = w.startable(g.Members)
+	if len(g.Members) == 0 {
+		return
+	}
 	if len(g.Members) == 1 {
 		w.startInit(g.Members[0]) // single-file or whole-torrent: unchanged path
 		return
@@ -68,6 +72,7 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 		w.failOrRetryGroup(ctx, g, loadTorrentFailure(err))
 		return
 	}
+	defer w.releaseDeletedInit(hash, g.Members...)
 	w.attributePending(ctx, hash, g.Members...)
 	t, ok := w.streamer.Client().Torrent(hash)
 	if !ok {
