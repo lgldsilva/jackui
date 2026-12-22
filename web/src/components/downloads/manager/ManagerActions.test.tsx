@@ -27,7 +27,7 @@ vi.mock('../../Toast', () => ({ useToast: () => ui }))
 vi.mock('../../publication/PublicationContext', () => ({
   usePublication: () => ({ destinations: [{ accountId: 'a', logicalId: 'b', seedable: true }], open: ui.open }),
 }))
-vi.mock('../DownloadsTabContent', () => ({ DownloadsTabContent: () => null }))
+vi.mock('../../publication/DrivePublicationList', () => ({ DrivePublicationList: () => null }))
 vi.mock('../NetworkTab', () => ({ NetworkTab: () => null }))
 
 const local = (id: number, name: string, extra: Partial<DownloadEntry>) => ({

@@ -99,7 +99,7 @@ test('an archived pack lists every file page without write actions', async ({ pa
   await panel.getByRole('button', { name: /Próxim/ }).click()
   await expect(panel).toContainText('Archive-60.mkv')
   await expect(panel).not.toContainText('Archive-1.mkv')
-  await expect(panel.locator('.dm-file-actions, .dm-legacy-files, .file-actions')).toHaveCount(0)
+  await expect(panel.locator('.dm-file-actions, .file-actions, [data-part=menu]')).toHaveCount(0)
   expect(writes).toEqual([])
 })
 

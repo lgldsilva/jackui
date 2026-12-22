@@ -1,0 +1,93 @@
+/* The file tree of the details panel. It borrows the grid, header and progress
+   bar of the queue (manager.css); .ft-* is only its own. Every row has ONE
+   height: the list renders just the rows on screen and counts the others. */
+.ft { --ft-row: 32px; outline: none }
+.ft-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  height: var(--ft-row);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ft-gap { grid-column: 1 / -1 }
+.ft-row:hover { background: var(--hover-overlay) }
+.ft-row[data-checked=true] { background: var(--accent-wash) }
+.ft-row[data-kind=dir] .ft-name { font-weight: 600 }
+.ft:focus-visible .ft-row[data-active=true] { outline: 2px solid var(--blue); outline-offset: -2px }
+
+.ft-row > div { display: flex; align-items: center; gap: 6px; padding: 0 6px; min-width: 0; overflow: hidden; white-space: nowrap }
+.ft-row > .ft-check { justify-content: center; align-self: stretch; padding: 0 }
+.ft-head .ft-check { display: grid; place-items: center; align-self: stretch }
+.ft-row > .ft-name { font-size: 13px; padding-left: calc(2px + var(--ft-depth) * 18px) }
+.ft[data-flat=true] .ft-twist { display: none }
+.ft-twist { flex: none; width: 15px; color: var(--text-secondary) }
+.ft-twist svg { transition: transform .12s }
+.ft-twist svg[data-open=true] { transform: rotate(90deg) }
+.ft-name > svg { flex: none; width: 16px; height: 16px; color: var(--text-secondary) }
+.ft-name > .ft-folder { color: var(--blue) }
+.ft-count { flex: none; font-size: 11px; font-weight: 400; color: var(--text-secondary) }
+.ft-progress progress { flex: 1 1 auto; min-width: 0 }
+.ft-progress span { flex: none; width: 34px; text-align: right }
+.ft-row > .ft-sub { display: none }
+.ft-row > .ft-more { justify-content: center; padding: 0 }
+.ft-head .ft-more { display: grid; place-items: center }
+.ft-more button { display: grid; place-items: center; width: 30px; height: 28px; border-radius: 6px; color: var(--text-secondary) }
+.ft-more button:hover { background: var(--bg-tertiary); color: var(--text-primary) }
+
+.dm-file-head { flex-wrap: wrap }
+.dm-file-head h3 { flex: 1 1 160px }
+.ft-bar { display: flex; align-items: center; gap: 4px; min-width: 0 }
+.ft-total { color: var(--text-secondary); font-size: 12px; white-space: nowrap; margin-right: 6px }
+.ft-total b { color: var(--text-primary); font-weight: 600 }
+.ft-filter { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--text-secondary) }
+.ft-filter:focus-within { border-color: var(--blue) }
+.ft-filter input { width: 150px; min-width: 0; background: none; outline: none; color: var(--text-primary); font-size: 12px }
+.ft-tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--text-secondary) }
+.ft-tool:hover { background: var(--hover-overlay); color: var(--text-primary) }
+.ft-tool:focus-visible, .ft-filter button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px }
+
+.dm-menu [role=group] > p { padding: 4px 8px; color: var(--text-secondary); font-size: 12px }
+.dm-menu > .ft-menu-name { color: var(--text-primary); font-weight: 600; overflow-wrap: anywhere }
+.dm-menu > .ft-menu-note { padding-top: 0; overflow-wrap: anywhere }
+.dm-menu small { display: block; color: var(--text-secondary); font-size: 11px; white-space: normal }
+.dm-menu .ft-danger { color: #b42318 }
+.dark .dm-menu .ft-danger { color: #ff9b91 }
+
+/* A finger needs 44px. */
+@media (pointer: coarse) {
+  .ft { --ft-row: 44px }
+  .ft-more button { width: 44px; height: 44px }
+  .ft-tool, .ft-filter, .ft-filter button { min-height: 44px; min-width: 44px }
+}
+
+/* Phone and narrow panel: no columns, the facts go on a second line. */
+@container (max-width: 930px) {
+  .ft { --ft-row: 56px }
+  .ft-row, .ft .ft-head { grid-template-columns: 44px minmax(0, 1fr) 44px }
+  .ft-row { grid-template-rows: 30px 20px; align-content: center }
+  .ft-row > .ft-cell, .ft-count { display: none }
+  .ft-row > .ft-check, .ft-row > .ft-more { grid-row: 1 / 3 }
+  .ft-row > .ft-more { grid-column: 3 }
+  .ft-row > .ft-name { padding-left: calc(var(--ft-depth) * 14px) }
+  .ft-row > .ft-sub { display: block; grid-area: 2 / 2; padding-left: calc(43px + var(--ft-depth) * 14px); color: var(--text-secondary); text-overflow: ellipsis }
+  .ft[data-flat=true] .ft-sub { padding-left: 22px }
+  .ft-more button { width: 44px; height: 44px }
+  .ft-head { min-height: 46px }
+  .ft-head .ft-columns { display: none }
+  .ft-head .dm-name button { min-height: 44px; width: 100% }
+  .dm-file-head h3 { flex-basis: 100% }
+  .ft-bar { flex: 1 1 100%; flex-wrap: wrap }
+  .ft-total { flex: 1 1 auto }
+  .ft-filter { order: 1; flex: 1 1 100%; height: 44px }
+  .ft-filter input { width: 100%; font-size: 16px }
+  .ft-filter button { display: grid; place-items: center; min-width: 44px; min-height: 44px }
+  .ft-tool { width: 44px; height: 44px }
+  .dm-file-actions { flex: 1 1 100% }
+  /* The words stay: only they tell a file action from a torrent one. */
+  .dm-file-actions .dm-btn { flex: 1 1 auto; min-height: 44px }
+  .dm-file-actions .dm-btn span { display: inline }
+  .dm-file-actions .dm-btn svg { display: none }
+}

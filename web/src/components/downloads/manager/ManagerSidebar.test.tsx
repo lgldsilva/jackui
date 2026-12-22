@@ -13,7 +13,7 @@ vi.mock('../../../api/client', () => ({}))
 vi.mock('../../../api/publication', () => ({}))
 vi.mock('../../ConfirmDialog', () => ({ useConfirm: () => vi.fn() }))
 vi.mock('../../publication/PublicationContext', () => ({ usePublication: () => null }))
-vi.mock('../DownloadsTabContent', () => ({ DownloadsTabContent: () => null }))
+vi.mock('../../publication/DrivePublicationList', () => ({ DrivePublicationList: () => null }))
 vi.mock('../NetworkTab', () => ({ NetworkTab: () => null }))
 
 const local = (id: number, name: string, displayState: string, category = '', tracker = '') => ({
