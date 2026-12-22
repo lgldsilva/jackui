@@ -30,9 +30,14 @@ image_state() {
 [[ $# -eq 2 ]] || die 'usage: release-guard.sh <image-repository> <version>'
 image="$1:$2"
 version="$2"
+# A tag such as v1.2.3-nvidia would publish the default image under the name of
+# the NVIDIA one, and any suffixed tag would reach production through :nvidia.
+[[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+	die "release version must be vMAJOR.MINOR.PATCH, got '${version}'"
 
 state="$(image_state "${image}")"
-if [[ "${state}" == absent ]]; then
+nvidia_state="$(image_state "${image}-nvidia")"
+if [[ "${state}" == absent && "${nvidia_state}" == absent ]]; then
 	echo "${image} is not published yet"
 	exit 0
 fi

@@ -49,9 +49,9 @@ Não é dívida escondida — é escopo que foi avaliado e adiado com motivo:
   o job publica o delta e nunca reprova por número.
 - **N+1 #11 e #12** (cache status e audio meta batch) seguem latentes no
   [PERFORMANCE.md](PERFORMANCE.md) — são melhorias, não riscos.
-- **Deploy automático.** O release publica a imagem em `ghcr.io`; o deploy
-  continua manual (`make deploy-auto`) porque o compose de prod é
-  hand-maintained e costuma estar atrás do gluetun. Consequência conhecida:
+- **Deploy automático.** Desde o watchtower do host, publicar um release troca a
+  imagem em produção ([CICD.md](CICD.md#deploy-homelab)), mas o compose de prod
+  continua hand-maintained. Consequência conhecida:
   **env var nova no compose do repo não chega em prod sozinha.**
 
 ## Como verificar que o programa continua de pé

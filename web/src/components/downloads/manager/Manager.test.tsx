@@ -42,6 +42,7 @@ const scope = trackerScope([file],[torrent],{items:[],packs:[pack],reload:vi.fn(
 const content = {
   tabDownloads:{all:[file]},tabTorrents:{all:[{...torrent,infoHash:'other'}]},
   drive:scope.drive,totalDown:10,totalUp:4,activeTab:'all',onSetPriority:mocks.priority,onTorrentPriority:mocks.priority,
+  openLocalFor:()=>undefined,
 } as unknown as Content
 function props(){
   return {content,scope,add:vi.fn(),classic:vi.fn(),change:vi.fn(),tab:vi.fn(),refresh:vi.fn(),
@@ -166,14 +167,16 @@ it('allows priority changes from the context menu only on active transfers',asyn
     render(<Manager {...props()}/>)
     await screen.findByText(/VPN divergente/)
     fireEvent.contextMenu(at('.dm-row .dm-hit'))
-    click('.dm-menu div button')
+    click('[data-submenu=priority]')
+    click('.dm-submenu button')
     expect(mocks.priority).toHaveBeenCalledWith(4,'low')
     fireEvent.contextMenu(at('.dm-row:nth-child(3) .dm-hit'))
-    click('.dm-menu div button')
+    click('[data-submenu=priority]')
+    click('.dm-submenu button')
     expect(mocks.priority).toHaveBeenCalledWith('other','low')
     fireEvent.contextMenu(at('.dm-row:last-child .dm-hit'))
-    expect(document.querySelector('.dm-menu div')).toBeNull()
-    click('.dm-menu button')
+    expect(document.querySelector('[data-submenu=priority]')).toBeNull()
+    click('.dm-menu > button')
     expect(at('.dm-summary')).toHaveTextContent('Drive1')
   } finally { HTMLDialogElement.prototype.showModal=original }
 })

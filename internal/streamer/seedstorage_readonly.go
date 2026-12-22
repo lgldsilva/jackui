@@ -27,6 +27,13 @@ var errRelocatedReadOnly = errors.New("relocated storage is read-only")
 type readOnlyClient struct {
 	inner     storage.ClientImpl
 	relocated *fileIndexSet
+	layout    map[int]string
+}
+
+// layoutOf is the real path of each file st reads, nil unless st is relocated.
+func layoutOf(st storage.ClientImpl) map[int]string {
+	c, _ := st.(readOnlyClient)
+	return c.layout
 }
 
 func (c readOnlyClient) OpenTorrent(ctx context.Context, info *metainfo.Info, h metainfo.Hash) (storage.TorrentImpl, error) {

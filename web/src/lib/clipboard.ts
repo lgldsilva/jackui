@@ -5,6 +5,7 @@ export async function copyToClipboard(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text)
   } catch {
+    const focused = document.activeElement
     const el = document.createElement('textarea')
     el.value = text
     document.body.appendChild(el)
@@ -13,5 +14,7 @@ export async function copyToClipboard(text: string): Promise<void> {
     // navigator.clipboard fails (non-HTTPS context / old browser).
     document.execCommand('copy') // NOSONAR
     el.remove()
+    // select() took the focus; hand it back instead of leaving it on <body>.
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
   }
 }

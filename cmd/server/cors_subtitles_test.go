@@ -22,7 +22,7 @@ func subtitlesRouter(t *testing.T) *gin.Engine {
 		t.Fatal(err)
 	}
 	r := gin.New()
-	r.Use(corsMiddleware())
+	r.Use(webProtection(&appDeps{cfg: listedOriginConfig()})...)
 	r.GET("/api/subtitles/download/:fileId", handlers.SubtitlesDownload(subtitles.New("key", "", "", dir)))
 	return r
 }
@@ -45,12 +45,12 @@ func subtitlesReq(r *gin.Engine, method, origin string) *httptest.ResponseRecord
 func TestSubtitlesDownload_CORSViaGlobalMiddlewareWithVary(t *testing.T) {
 	r := subtitlesRouter(t)
 
-	w := subtitlesReq(r, http.MethodGet, "https://other.example")
+	w := subtitlesReq(r, http.MethodGet, listedOrigin)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d", w.Code)
 	}
-	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Errorf("ACAO = %q, want *", got)
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != listedOrigin {
+		t.Errorf("ACAO = %q, want %q", got, listedOrigin)
 	}
 	if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "" {
 		t.Errorf("ACAC = %q, want empty", got)
@@ -65,8 +65,8 @@ func TestSubtitlesDownload_CORSViaGlobalMiddlewareWithVary(t *testing.T) {
 		t.Errorf("no-Origin headers = %v", s.Header())
 	}
 
-	p := subtitlesReq(r, http.MethodOptions, "https://other.example")
-	if p.Code != http.StatusNoContent || p.Header().Get("Access-Control-Allow-Origin") != "*" {
+	p := subtitlesReq(r, http.MethodOptions, listedOrigin)
+	if p.Code != http.StatusNoContent || p.Header().Get("Access-Control-Allow-Origin") != listedOrigin {
 		t.Errorf("preflight = %d %v", p.Code, p.Header())
 	}
 }

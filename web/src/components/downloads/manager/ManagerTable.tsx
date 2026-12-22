@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { usePersistedState } from '../../../lib/storage'
 import { columns, compareRows, defaultWidths, type Column, type ColumnDef } from './columns'
-import { ManagerRow } from './ManagerRow'
+import { ManagerRow, type OpenMenu } from './ManagerRow'
 import type { Row } from './queue'
 
 type Props = {
@@ -12,7 +12,7 @@ type Props = {
   selected: Set<string>
   select: (ids: Set<string>) => void
   inspect: (r: Row) => void
-  menu: (r: Row, x: number, y: number) => void
+  menu: OpenMenu
   disabled: boolean
 }
 

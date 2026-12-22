@@ -3,6 +3,7 @@ package streamer
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -40,7 +41,7 @@ func (s *Streamer) SeedActiveForTesting(name string, lastAccess time.Time) (meta
 	cfg.DisableTrackers = true
 	cfg.DisableTCP = true
 	cfg.DisableUTP = true
-	cfg.ListenPort = 0
+	cfg.ListenPort, cfg.NoDefaultPortForwarding = 0, true
 	cl, err := torrent.NewClient(cfg)
 	mustFixture("torrent.NewClient", err)
 	tor, _, err := cl.AddTorrentSpec(spec)
@@ -87,6 +88,10 @@ func newWithClientForTesting(dir string, cfg *torrent.ClientConfig) (*Streamer, 
 	}
 	s := NewForTesting()
 	s.client, s.cfg.DataDir, s.cfg.MetadataWait = cl, dir, 5*time.Second
+	s.metainfoDir = filepath.Join(dir, ".metainfo")
+	if err := os.MkdirAll(s.metainfoDir, 0o700); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 

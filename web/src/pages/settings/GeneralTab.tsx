@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Loader2, Wifi, CheckCircle, XCircle } from 'lucide-react'
 import { AppConfig, getStatus } from '../../api/client'
 import TvModeSection from './TvModeSection'
+import MagnetHandlerSection from './MagnetHandlerSection'
 
 function EnvBadge({ envVar }: { readonly envVar: string }) {
   const { t } = useTranslation()
@@ -87,6 +88,7 @@ export default function GeneralTab({ config, setConfig, isAdmin, testing, testRe
       </section>
 
       <TvModeSection />
+      <MagnetHandlerSection />
 
       {isAdmin && config && (
         <>

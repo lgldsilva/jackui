@@ -1,6 +1,8 @@
 package streamer
 
 import (
+	"path/filepath"
+
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -34,24 +36,31 @@ func (s *Streamer) IsSeedPinned(hash metainfo.Hash) bool {
 	return ok
 }
 
-// markRelocated records whether t (hash's handle) was opened on the relocated
+// markRelocated records where t (hash's handle) was opened on the relocated
 // seed storage (addCachedMetainfo).
-func (s *Streamer) markRelocated(hash metainfo.Hash, t *torrent.Torrent, relocated bool) {
+func (s *Streamer) markRelocated(hash metainfo.Hash, t *torrent.Torrent, layout map[int]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !relocated {
-		delete(s.relocatedTorrents, hash)
+	if layout == nil {
+		s.forgetRelocatedLocked(hash)
 		return
 	}
 	if s.relocatedTorrents == nil {
 		s.relocatedTorrents = make(map[metainfo.Hash]*torrent.Torrent)
+		s.relocatedFiles = make(map[metainfo.Hash]map[string]bool)
 	}
 	s.relocatedTorrents[hash] = t
+	files := make(map[string]bool, len(layout))
+	for _, p := range layout {
+		files[filepath.Clean(p)] = true
+	}
+	s.relocatedFiles[hash] = files
 }
 
 // forgetRelocatedLocked releases a dropped handle (caller holds s.mu).
 func (s *Streamer) forgetRelocatedLocked(hash metainfo.Hash) {
 	delete(s.relocatedTorrents, hash)
+	delete(s.relocatedFiles, hash)
 }
 
 // IsRelocated reports whether the torrent is active AND its current handle

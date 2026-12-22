@@ -242,45 +242,6 @@ func (h *Handler) removeLocalData(d downloads.Download) {
 	log.Printf("transmission-rpc: delete-local-data: removed %q (download %d)", resolved, d.ID)
 }
 
-// ─── torrent-set-location ──────────────────────────────────────────────────
-
-func (h *Handler) methodTorrentSetLocation(args map[string]interface{}, ident rpcIdentity) rpcResponse {
-	ids := parseIDs(args["ids"])
-	if ids == nil {
-		return failResp("missing 'ids' argument")
-	}
-	location, _ := args["location"].(string)
-	if location == "" {
-		return successResp(nil)
-	}
-	cleanLoc, okLoc := h.confinePath(location)
-	if !okLoc {
-		return failResp("location outside allowed download directory")
-	}
-	move, _ := args["move"].(bool)
-
-	if h.store == nil {
-		return successResp(nil)
-	}
-
-	all, err := h.store.ListAll(rpcCtx())
-	if err != nil {
-		return failResp(fmt.Sprintf(errListDownloads, err))
-	}
-	for _, d := range all {
-		if !ids[d.ID] || !ident.owns(d) {
-			continue
-		}
-		_ = h.store.SetFilePath(rpcCtx(), d.UserID, d.ID, cleanLoc)
-		if move && h.streamer != nil {
-			if hh, herr := hashFromDownload(d); herr == nil {
-				h.streamer.Drop(hh)
-			}
-		}
-	}
-	return successResp(nil)
-}
-
 // ─── free-space ────────────────────────────────────────────────────────────
 
 func (h *Handler) methodFreeSpace(args map[string]interface{}) rpcResponse {

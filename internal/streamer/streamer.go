@@ -142,12 +142,16 @@ type Streamer struct {
 	// mu): concurrent Adds of one magnet share a single anacrolix handle, so a
 	// giving-up Add may only Drop it when nobody else is waiting on it.
 	addWaiters map[metainfo.Hash]int
+	// verifying is the torrents JackUI is hashing right now (own lock).
+	verifying verifyingSet
 	// pinnedSeeds are torrents kept seeding regardless of their trackers
 	// (PinSeed); guarded by mu.
 	pinnedSeeds map[metainfo.Hash]struct{}
 	// relocatedTorrents is the handle each hash was last opened with on the
 	// relocated seed storage (IsRelocated); guarded by mu.
 	relocatedTorrents map[metainfo.Hash]*torrent.Torrent
+	// relocatedFiles is the set of real paths each of those handles reads.
+	relocatedFiles map[metainfo.Hash]map[string]bool
 	// peerSnapshotsOverride replaces the PeerSnapshots read when set (nil in
 	// production). Test seam for packages that can't build live peer
 	// connections; guarded by mu.

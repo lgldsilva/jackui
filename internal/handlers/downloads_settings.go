@@ -1,11 +1,11 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/config"
-	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 )
 
 // downloadsQueueBody is the wire shape for GET/PUT /api/downloads/settings.
@@ -117,34 +117,56 @@ func applyDownloadsQueue(cfg *config.Config, b *downloadsQueueBody) {
 	}
 }
 
-// DownloadsUpdateSettings handles PUT /api/downloads/settings (AdminOnly). The
-// worker reads these live each tick, so everything applies without a restart.
-// setVerifyConcurrency applies maxConcurrentVerify to the streamer (may be nil).
+// DownloadsUpdateSettings handles PUT /api/downloads/settings (AdminOnly). An
+// omitted (or null) field keeps its value. The worker reads these live each tick,
+// so everything applies without a restart. setVerifyConcurrency applies
+// maxConcurrentVerify to the streamer (may be nil).
 func DownloadsUpdateSettings(cfg *config.Config, configPath string, setVerifyConcurrency func(int)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var b downloadsQueueBody
-		if err := c.ShouldBindJSON(&b); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid request body")
+		raw, err := c.GetRawData()
+		if err != nil {
+			respondSettingsError(c, errInvalidSettingsBody)
 			return
 		}
-		// Omitted field (0) → disk-safe default; keeps older clients working.
-		if b.MaxConcurrentVerify == 0 {
-			b.MaxConcurrentVerify = 1
+		defer config.LockSettings()()
+		b, err := decodeDownloadsQueue(cfg, raw)
+		if err == nil {
+			err = saveDownloadsQueue(cfg, configPath, &b)
 		}
-		if msg := validateDownloadsQueueAgainst(cfg, &b); msg != "" {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, msg)
+		if err != nil {
+			respondSettingsError(c, err)
 			return
 		}
-		cfg.Update(func(c *config.Config) { applyDownloadsQueue(c, &b) })
 		if setVerifyConcurrency != nil {
 			setVerifyConcurrency(b.MaxConcurrentVerify)
-		}
-
-		if err := cfg.Save(configPath); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save config: "+err.Error())
-			return
 		}
 		// All queue settings are read live by the worker → no restart needed.
 		c.JSON(http.StatusOK, gin.H{"message": "settings saved", "restartRequired": false})
 	}
+}
+
+// decodeDownloadsQueue reads a PUT body over the current values and validates it.
+func decodeDownloadsQueue(cfg *config.Config, raw []byte) (downloadsQueueBody, error) {
+	b := currentDownloadsQueue(cfg)
+	if json.Unmarshal(raw, &b) != nil {
+		return b, errInvalidSettingsBody
+	}
+	// Older clients send 0 for "not set" → disk-safe default.
+	if b.MaxConcurrentVerify == 0 {
+		b.MaxConcurrentVerify = 1
+	}
+	if msg := validateDownloadsQueueAgainst(cfg, &b); msg != "" {
+		return b, &settingsError{msg: msg}
+	}
+	return b, nil
+}
+
+func saveDownloadsQueue(cfg *config.Config, configPath string, b *downloadsQueueBody) error {
+	return cfg.UpdateAndSave(configPath, func(c *config.Config) func(*config.Config) {
+		oldQueue, oldMode := c.DownloadsQueue, c.Stream.TransferConcurrencyMode
+		applyDownloadsQueue(c, b)
+		return func(c *config.Config) {
+			c.DownloadsQueue, c.Stream.TransferConcurrencyMode = oldQueue, oldMode
+		}
+	})
 }

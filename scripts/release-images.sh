@@ -70,18 +70,36 @@ tag_digest() {
 		jq -r '.digest // empty'
 }
 
+# replaced_digest <repository:tag> → what the tag serves now, for the rollback
+# record. A registry error must not read as "not published".
+replaced_digest() {
+	local out
+	if out="$(tag_digest "$1" 2>&1)" && [[ "${out}" == sha256:* ]]; then
+		echo "${out}"
+	elif grep -qiE 'not found|manifest unknown' <<<"${out}"; then
+		echo 'not published'
+	else
+		echo 'unknown (registry read failed)'
+	fi
+}
+
 promote() {
 	[[ $# -ge 2 ]] || usage
 	local ref="$1"
 	shift
 	require_digest_ref "${ref}"
-	local repo="${ref%@*}" digest="${ref#*@}" tag args=() served
+	local repo="${ref%@*}" digest="${ref#*@}" tag args=() served before=()
 
 	for tag in "$@"; do
 		[[ "${tag}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] ||
 			die "invalid tag: '${tag}'"
 		args+=(--tag "${repo}:${tag}")
 	done
+	# The digest a tag leaves behind is the exact way back, so record it first.
+	for tag in "$@"; do
+		before+=("${tag} was $(replaced_digest "${repo}:${tag}")")
+	done
+	printf '%s\n' "${before[@]}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 	docker buildx imagetools create "${args[@]}" "${ref}" ||
 		die "could not promote ${ref} to: $*"

@@ -28,6 +28,7 @@ func (e *entry) sampleRate(now time.Time, counters func() (read, written int64))
 		// A negative delta is a counter reset (torrent dropped + re-added).
 		e.downRate = int64(float64(max(br-e.lastBytesRead, 0)) / elapsed.Seconds())
 		e.upRate = int64(float64(max(bw-e.lastBytesWritten, 0)) / elapsed.Seconds())
+		e.idle.observe(e.lastSampleAt, now, e.downRate, e.upRate, e.paused)
 	}
 	e.lastBytesRead = br
 	e.lastBytesWritten = bw

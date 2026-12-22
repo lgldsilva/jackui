@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
@@ -146,7 +145,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	// Request count/latency per route template (FullPath, never the raw URL).
 	router.Use(metrics.HTTPMiddleware())
 
-	router.Use(corsMiddleware())
+	router.Use(webProtection(deps)...)
 	router.Use(middleware.Gzip())
 	if deps.cfg.IsEdge() {
 		deps.edgeRelay = mustEdgeRelay(deps.cfg.Node.PrimaryURL)
@@ -300,6 +299,11 @@ func registerAdminRoutes(api *gin.RouterGroup, deps *appDeps) *gin.RouterGroup {
 	}
 	adminAPI.GET("/config", handlers.GetConfig(deps.cfg, deps.configPath))
 	adminAPI.PUT("/config", handlers.UpdateConfig(deps.cfg, deps.configPath, deps.jackettClient, deps.streamSrv))
+	// Node-local, like /stream/settings: an edge serves its own streaming keys
+	// and refuses the ones the primary owns (its /downloads/settings is relayed).
+	prefs := handlers.NewPreferences(deps.cfg, deps.configPath, deps.streamSrv)
+	adminAPI.GET("/preferences", prefs.Get)
+	adminAPI.PATCH("/preferences", prefs.Patch)
 	adminAPI.GET("/stream/settings", handlers.StreamGetSettings(deps.cfg))
 	adminAPI.PUT("/stream/settings", handlers.StreamUpdateSettings(deps.cfg, deps.configPath, deps.streamSrv))
 	if !deps.cfg.IsEdge() { // edge: /downloads/* is relayed to the primary
@@ -936,21 +940,6 @@ func torrentControlGuard(deps *appDeps) gin.HandlerFunc {
 		a.Library = deps.libraryStore
 	}
 	return handlers.TorrentControlGuard(a)
-}
-
-// corsMiddleware is the router-wide CORS policy (any origin, no credentials).
-// Handlers must not set Access-Control-* themselves.
-// PATCH and the X-JackUI-* family exist for native clients (issue #201); the
-// two concrete headers are the ones already sent today (incognito tagging in
-// web/src/api/http.ts, reveal-hidden gate) — browsers don't suffix-expand
-// Access-Control-Allow-Headers, so the pattern alone wouldn't cover them.
-func corsMiddleware() gin.HandlerFunc {
-	corsConfig := cors.DefaultConfig()
-	corsConfig.AllowAllOrigins = true
-	corsConfig.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
-	corsConfig.AllowHeaders = []string{"Origin", "Content-Type", "Accept", "Authorization", "Range", middleware.HeaderRequestID, "X-JackUI-*", "X-JackUI-Incognito", "X-JackUI-Reveal-Hidden"}
-	corsConfig.ExposeHeaders = []string{"Content-Length", "Content-Range", "Accept-Ranges", middleware.HeaderRequestID}
-	return cors.New(corsConfig)
 }
 
 // bodyLimitExempt lists the upload routes that opt out of the global JSON
