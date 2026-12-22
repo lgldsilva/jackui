@@ -42,6 +42,11 @@ func TestTotalsAddWhatIsNotWrittenYet(t *testing.T) {
 	if err != nil || !again[mine(hashA)].LastActivityAt.Equal(newer) {
 		t.Errorf("last activity = %v (%v), want %v", again[mine(hashA)].LastActivityAt, err, newer)
 	}
+	b.store.stored = map[string]Totals{hashA: {CountedSince: b.clock}}
+	again, _ = b.r.Totals(t.Context(), map[Asked]Live{mine(hashA): {}})
+	if got := again[mine(hashA)].CountedSince; !got.Equal(time.Unix(1000, 0)) {
+		t.Errorf("counted since %v, want the earlier beginning, this node's", got)
+	}
 	if a.LastActivityAt == nil || !a.LastActivityAt.Equal(b.clock) {
 		t.Errorf("bytes moved since the sample: last activity = %v, want now", a.LastActivityAt)
 	}
@@ -110,13 +115,15 @@ func TestTotalsHideWhatBeganBeforeTheUsersRow(t *testing.T) {
 	if got, err := b.r.Totals(t.Context(), map[Asked]Live{second: {h, h.c}}); err != nil || len(got) != 0 {
 		t.Errorf("before the next sample: %+v, %v; want nothing", got, err)
 	}
+	add(t, s, Delta{InfoHash: hashA, Uploaded: 5}) // another node, for the second user
+	check("without what this node still remembers", 5, second)
 	b.step(0)
 	h.c.Uploaded = 15
-	check("the second user's own", 3, second)
+	check("the second user's own", 8, second)
 	b.flush(true)
 	b.step(0)
 	b.flush(true)
-	check("and written", 3, second)
+	check("and written", 8, second)
 }
 
 // Between two samples the looks at a torrent count too.
