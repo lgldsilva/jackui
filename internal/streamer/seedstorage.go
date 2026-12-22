@@ -38,7 +38,7 @@ func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) sto
 
 func (s *Streamer) storageFromLayout(info *metainfo.Info, layout map[int]string) storage.ClientImpl {
 	relocated := newFileIndexSet()
-	return readOnlyClient{relocated: relocated, inner: storage.NewFileOpts(storage.NewFileClientOpts{
+	return readOnlyClient{relocated: relocated, layout: layout, inner: storage.NewFileOpts(storage.NewFileClientOpts{
 		// ClientBaseDir only roots the FilePathMaker fallback below.
 		ClientBaseDir: s.cfg.DataDir,
 		// Completion must come from a real hash check ("verify passes"), never
