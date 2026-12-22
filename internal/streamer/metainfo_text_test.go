@@ -49,6 +49,7 @@ func TestMetainfoTextStaysSmall(t *testing.T) {
 		"schemes":     strings.Repeat("a://", 1<<18),
 		"keys":        strings.Repeat("passkey=", 1<<17),
 		"key names":   strings.Repeat("passkey ", 1<<17),
+		"key paths":   strings.Repeat("token/%2f", 1<<17),
 		"percents":    strings.Repeat("%25", 1<<18),
 		"numbers":     strings.Repeat("1.1.1/", 1<<18),
 		"slashes":     strings.Repeat("/", 1<<20),
@@ -175,38 +176,55 @@ func TestMetainfoTextBlanksKeys(t *testing.T) {
 	for text, want := range map[string]string{
 		"passkey=SECRET":                   "passkey=*",
 		"passkey=SECRET next":              "passkey=* next",
-		"my passkey: SECRET, ok":           "my passkey: *, ok",
-		"passkey SECRET":                   "passkey *",
+		"my passkey: SECRET12, ok":         "my passkey: *, ok",
+		"passkey SECRET12":                 "passkey *",
 		"PassKey = SECRET":                 "PassKey = *",
 		"passkey\n=\nSECRET":               "passkey\n=\n*",
-		"passkey-SECRET":                   "passkey-*",
-		"passkey|SECRET":                   "passkey|*",
-		"passkey->SECRET":                  "passkey->*",
+		"passkey-SECRET12":                 "passkey-*",
+		"passkey|SECRET12":                 "passkey|*",
+		"passkey->SECRET12":                "passkey->*",
 		`passkey="SECRET"`:                 `passkey="*"`,
 		"passkey%3DSECRET":                 "passkey%3D*",
 		"a%26auth%3dSECRET":                "a%26auth%3d*",
 		"passkey%253DSECRET":               "passkey%253D*",
 		"x&torrent_pass=SECRET&y=SECRET":   "x&torrent_pass=*",
-		"torrent-pass:SECRET":              "torrent-pass:*",
+		"torrent-pass:SECRET12":            "torrent-pass:*",
 		"authkey=SECRET":                   "authkey=*",
 		"auth=SECRET":                      "auth=*",
-		"auth : SECRET":                    "auth : *",
-		"X-Auth: SECRET":                   "X-Auth: *",
+		"auth : SECRET12":                  "auth : *",
+		"X-Auth: SECRET12":                 "X-Auth: *",
 		"token=SECRET":                     "token=*",
-		"access_token:SECRET":              "access_token:*",
-		"accessToken: SECRET":              "accessToken: *",
+		"access_token:SECRET12":            "access_token:*",
+		"accessToken: SECRET12":            "accessToken: *",
 		"api_key=SECRET":                   "api_key=*",
 		"rsskey=SECRET":                    "rsskey=*",
-		"password: SECRET":                 "password: *",
 		"key=SECRET":                       "key=*",
 		"auth=SECRET,https://t.org/SECRET": "auth=*",
 		"(passkey=SECRET)":                 "(passkey=*)",
 		"https://t.org/x?passkey= SECRET":  "https://t.org *",
 		"Author: Bob":                      "Author: Bob",
 		"token ring, key of C, auth by me, pass-through": "token ring, key of C, auth by me, pass-through",
-		"torrent_pass SECRET":                            "torrent_pass *",
+		"torrent_pass SECRET12":                          "torrent_pass *",
 		"passkey2=SECRET":                                "passkey2=*",
 		"passkeys":                                       "passkeys",
+		"AUTH: SECRET12":                                 "AUTH: *",
+		"PASSWORD=SECRET":                                "PASSWORD=*",
+		"torrentPass=SECRET":                             "torrentPass=*",
+		"token: %53ECRET12":                              "token: *",
+		"passkey: abcdefabcdefabcd":                      "passkey: *",
+		"passkey: MFRGGZDFMZTWQYLT":                      "passkey: *",
+		"password: www.site.com":                         "password: www.site.com",
+		"Archive pass: 1234":                             "Archive pass: 1234",
+		"password: SECRET12":                             "password: SECRET12",
+		"pwd|SECRET12":                                   "pwd|SECRET12",
+		"passwd/SECRET12":                                "passwd/SECRET12",
+		"The secret: a love story":                       "The secret: a love story",
+		"API key support added":                          "API key support added",
+		"My Passkey guide":                               "My Passkey guide",
+		"Token/coin":                                     "Token/coin",
+		"monkey=banana":                                  "monkey=banana",
+		"passkey: 1234567":                               "passkey: 1234567",
+		"token: something":                               "token: something",
 	} {
 		if got := factsWith(t, text).Comment; got != want {
 			t.Errorf("%q → %q, want %q", text, got, want)
@@ -246,9 +264,9 @@ func FuzzBlankKeys(f *testing.F) {
 		f.Add("a ", sep)
 	}
 	f.Fuzz(func(t *testing.T, before, sep string) {
-		text := before + " passkey" + sep + "SECRET"
+		text := before + " passkey" + sep + "SECRET12"
 		plain := unescape(strings.ToValidUTF8(sep, "")).s
-		if plain == "" || strings.Contains(plain, "*") || strings.ContainsFunc(plain, isAlnum) || len(text) > maxMetainfoText {
+		if plain == "" || strings.Contains(plain, "*") || strings.ContainsFunc(plain, isAlnum) || strings.Contains(before, "=") || len(text) > maxMetainfoText {
 			t.Skip()
 		}
 		if got := cleanText(text); strings.Contains(got, "SECRET") && !strings.Contains(before, "SECRET") {

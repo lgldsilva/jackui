@@ -61,16 +61,25 @@ func unhex(c byte) byte {
 	return c&0x0f + 9
 }
 
-// Names that announce a key. The first need no more than a space after them;
-// the others are common words, or their endings, and need a clearer sign.
+// Names that announce a key. The first need no more than a space after them, the
+// common words a clearer sign. Those of passwords count only in name=value: a
+// text may tell the password of the archives, which is not the downloader's.
 var (
-	keyNames     = []string{"passkey", "authkey", "torrentpass", "apikey", "rsskey", "authtoken", "accesstoken"}
-	secretNames  = []string{"auth", "token", "pass", "password", "passwd", "pwd", "secret"}
-	secretEnding = append([]string{"key"}, secretNames...)
+	keyNames    = []string{"passkey", "authkey", "torrentpass", "apikey", "rsskey", "feedkey", "userkey", "secretkey", "authtoken", "accesstoken"}
+	secretNames = []string{"auth", "token", "secret"}
+	paramNames  = []string{"key", "pass", "password", "passwd", "pwd"}
+)
+
+// minKey is the least a key measures, and longKey what is one even without a
+// digit (hex, base32); no word reaches maxKey.
+const (
+	minKey  = 8
+	longKey = 16
+	maxKey  = 256
 )
 
 // blankKeys puts a * in the place of each value that follows the name of a key,
-// up to the next space or quote.
+// up to the next space or quote. Except in name=value it must look like one.
 func blankKeys(text string) string {
 	u := unescape(text)
 	var out strings.Builder
@@ -85,7 +94,7 @@ func blankKeys(text string) string {
 		i += len(word)
 		sep := leading(u.s[i:], func(r rune) bool { return r != '*' && !isAlnum(r) })
 		value := i + len(sep)
-		if value == len(u.s) || !namesKey(before, word, sep) {
+		if !namesKey(before, word, sep) || (!strings.Contains(sep, "=") && !looksLikeKey(text[u.raw(value):])) || value == len(u.s) {
 			before = ""
 			if sep == "_" || sep == "-" || sep == " " {
 				before = word
@@ -106,17 +115,30 @@ func blankKeys(text string) string {
 // namesKey tells whether word, or the word before joined to it (torrent_pass),
 // names a key, given what separates it from what may be its value.
 func namesKey(before, word, sep string) bool {
-	name := strings.ToLower(strings.TrimRight(word, "0123456789"))
+	word = strings.TrimRight(word, "0123456789")
+	name := strings.ToLower(word)
 	if sep != "" && (slices.Contains(keyNames, name) || slices.Contains(keyNames, strings.ToLower(before)+name)) {
 		return true
 	}
-	if strings.Contains(sep, "=") {
-		return slices.ContainsFunc(secretEnding, func(end string) bool { return strings.HasSuffix(name, end) })
+	isSecret := func(name string) bool {
+		return (slices.Contains(secretNames, name) && strings.ContainsAny(sep, "=:|>/")) ||
+			(slices.Contains(paramNames, name) && strings.Contains(sep, "="))
 	}
-	if last := strings.LastIndexFunc(word, unicode.IsUpper); last > 0 {
-		name = strings.ToLower(word[last:]) // accessToken
+	last := max(0, strings.LastIndexFunc(word, unicode.IsUpper)) // accessToken
+	return isSecret(name) || isSecret(name[min(last, len(name)):])
+}
+
+// looksLikeKey tells whether text begins with a key rather than with a word. It
+// looks no further than a key is long, as it may be asked at every word.
+func looksLikeKey(text string) bool {
+	value := leading(text[:min(maxKey, len(text))], func(r rune) bool { return !endsURL(r) })
+	if len(value) == maxKey {
+		return true
 	}
-	return strings.ContainsAny(sep, ":|>/") && slices.Contains(secretNames, name)
+	value = unescape(value).s
+	value = strings.TrimSuffix(value, closing(value))
+	return len(value) >= minKey && strings.ContainsAny(value, "0123456789") ||
+		len(value) >= longKey && !strings.ContainsFunc(value, func(r rune) bool { return !isAlnum(r) })
 }
 
 func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
