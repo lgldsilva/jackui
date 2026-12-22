@@ -138,6 +138,9 @@ func (s *Scoped) Stat(p string) (os.FileInfo, error) {
 	return s.plain(p)
 }
 
+// Holds reports whether p is a root or under one.
+func (s *Scoped) Holds(p string) bool { return s.bounded(p) }
+
 func (s *Scoped) bounded(p string) bool {
 	p = filepath.Clean(p)
 	s.mu.RLock()

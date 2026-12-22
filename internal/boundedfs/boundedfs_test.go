@@ -116,3 +116,15 @@ func TestStatPassesResultsThrough(t *testing.T) {
 		t.Fatal("a zero timeout must mean the default")
 	}
 }
+
+func TestScopedHolds(t *testing.T) {
+	sc := NewScoped(Default, os.Stat)
+	sc.SetRoots([]string{"/mnt/gdrive/jackui"})
+	for p, want := range map[string]bool{
+		"/mnt/gdrive/jackui": true, "/mnt/gdrive/jackui/a.mkv": true, "/mnt/gdrive": false, "/mnt/gdrive/jackui-other": false,
+	} {
+		if got := sc.Holds(p); got != want {
+			t.Errorf("Holds(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
