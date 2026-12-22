@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -22,6 +24,21 @@ var errPromoteNotRecorded = errors.New("the move could not be recorded, so nothi
 
 // errPromoteCanceled: the user canceled a move that had moved nothing.
 var errPromoteCanceled = errors.New("promotion canceled")
+
+// errPromoteStale: the download of an entry is gone, or its files are elsewhere.
+var errPromoteStale = errors.New("the download is no longer at the source of this move")
+
+// promoteOwner returns the download an entry is moving. The source path alone
+// proves nothing: another download may have taken it since. A row changes only
+// after the whole move, so one that still has files to move is at the source.
+func promoteOwner(store *downloads.Store, pt transfer.Pending) (*downloads.Download, error) {
+	pl := decodePromote(pt)
+	d, err := store.Get(pendingCtx(), pl.UserID, pl.DownloadID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (d == nil || filepath.Clean(d.FilePath) != filepath.Clean(pt.Src)) {
+		return nil, errPromoteStale
+	}
+	return d, err
+}
 
 // canceledWhileQueued: this job touched nothing, but a resumed move may already
 // be split between both sides. Its entry only goes when the destination is
@@ -112,11 +129,11 @@ func (o *promoteOpts) releaseDestination(p *promotePlan) {
 }
 
 // settleResumed is dropSettled for an entry resumed after a restart. Refused its
-// destination, it may still be split between both sides: it stays, so that what
+// destination, a folder may still be split between both sides: it stays, so that what
 // is left at the source is not taken for unused, marked as not owning what is
 // at the destination.
 func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
-	if !p.resume || !errors.Is(err, errPromoteDestTaken) {
+	if !p.resume || !p.srcInfo.IsDir() || !errors.Is(err, errPromoteDestTaken) {
 		o.dropSettled(p.pid, err)
 		return
 	}
@@ -127,7 +144,7 @@ func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
 // dropSettled removes the pending entry of a move that finished, or that can
 // no longer happen.
 func (o *promoteOpts) dropSettled(pid int64, err error) {
-	if err == nil || errors.Is(err, errPromoteDestTaken) || errors.Is(err, errPromoteCanceled) {
+	if err == nil || errors.Is(err, errPromoteDestTaken) || errors.Is(err, errPromoteCanceled) || errors.Is(err, errPromoteStale) {
 		_ = o.pending.Remove(pendingCtx(), pid)
 	}
 }

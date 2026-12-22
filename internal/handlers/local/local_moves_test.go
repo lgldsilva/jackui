@@ -1,6 +1,7 @@
 package local
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/downloads"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
@@ -75,5 +77,27 @@ func TestLocalPromote_RecordsItsPaths(t *testing.T) {
 	}
 	if got := tr.MovingPaths(); len(got) != 0 {
 		t.Errorf("paths left = %v", got)
+	}
+}
+
+// A panic (gin recovers it) must not leave the paths recorded until a restart.
+func TestLocalPromote_PanicHoldsNothing(t *testing.T) {
+	src, shared := t.TempDir(), t.TempDir()
+	mkSrcFile(t, src, "a.mkv")
+	tr := transfer.New()
+	r := gin.New()
+	r.Use(gin.RecoveryWithWriter(io.Discard))
+	r.POST("/api/local/promote", LocalPromote(LocalPromoteDeps{
+		Browser: lb.NewBrowser([]config.ExternalMount{{Name: "Meus downloads", Path: src}}), SharedDir: shared, Tracker: tr,
+		Downloads: &downloads.Store{}, // panics when the moved row is looked up
+	}))
+	if w, _ := postPromote(t, r, localPromoteReq{Mount: "Meus downloads", Paths: []string{"a.mkv"}}); w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d: the test proves nothing", w.Code)
+	}
+	if got := tr.MovingPaths(); len(got) != 0 {
+		t.Errorf("paths left = %v", got)
+	}
+	if jobs := tr.List(0, true); len(jobs) != 1 || jobs[0].Status != transfer.StatusFailed {
+		t.Errorf("jobs = %+v, want one that failed", jobs)
 	}
 }

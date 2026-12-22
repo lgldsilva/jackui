@@ -141,8 +141,8 @@ func diskAway(store *downloads.Store, pt transfer.Pending) bool {
 }
 
 // recordPromote points the download row at the destination of a move that had
-// already finished. A move that never started or was refused its destination, or a destination that does not
-// exist, records nothing.
+// already finished. A move that never started or was refused its destination, or
+// a destination that does not exist, records nothing.
 func recordPromote(store *downloads.Store, pt transfer.Pending) error {
 	pl := decodePromote(pt)
 	if pl.DownloadID <= 0 || pl.Queued || pl.Refused {
@@ -157,8 +157,14 @@ func recordPromote(store *downloads.Store, pt transfer.Pending) error {
 
 // resumePromote resumes the entry if its account still may. It owns what is at
 // the destination only if a copy had started; a destination that cannot be read
-// waits for the next start.
+// waits for the next start. Files of another download are never touched: the
+// entry is dropped, as nothing could ever finish it.
 func (r TransferResume) resumePromote(pt transfer.Pending) {
+	if _, err := promoteOwner(r.Downloads, pt); errors.Is(err, errPromoteStale) {
+		log.Printf("transfer reconcile: pending entry #%d dropped: %v", pt.ID, err)
+		_ = r.Pending.Remove(pendingCtx(), pt.ID)
+		return
+	}
 	free, err := vacant(pt.Dst)
 	if err != nil {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
@@ -180,11 +186,10 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 		return // changed since settlePromote looked: the next start decides
 	}
 
-	// Rebuild the download (for InfoHash → re-seed) when still present; fall back
-	// to a bare row so the copy + SetFilePath still run without re-seeding.
-	d, _ := store.Get(pendingCtx(), pl.UserID, pl.DownloadID)
-	if d == nil {
-		d = &downloads.Download{ID: pl.DownloadID}
+	d, err := promoteOwner(store, pt)
+	if err != nil {
+		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+		return
 	}
 	// Guarantees the destination directory (in the normal flow ensureTargetDir
 	// handles this in the preparation phase; here we re-submit the copy directly).
@@ -198,7 +203,11 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 	p := &promotePlan{d: d, src: pt.Src, dst: pt.Dst, srcInfo: info, files: files, bytes: bytes, pid: pt.ID, resume: resume}
 	label := safeBaseName(pt.Src, d.Name)
 	tr.SubmitFor(pl.UserID, label, "promote", files, bytes, func(job *transfer.Job) {
-		err := runPromotePlan(o, p, job)
+		// The queue may have been long.
+		_, err := promoteOwner(store, pt)
+		if err == nil {
+			err = runPromotePlan(o, p, job)
+		}
 		o.settleResumed(p, err)
 		if err != nil {
 			job.Fail(err)

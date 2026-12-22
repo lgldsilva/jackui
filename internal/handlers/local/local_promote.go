@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -33,6 +34,8 @@ type LocalPromoteDeps struct {
 	Streamer   *streamer.Streamer
 	Tracker    *transfer.Tracker
 }
+
+var errPromoteInterrupted = errors.New("the promotion was interrupted by an internal error")
 
 func LocalPromote(d LocalPromoteDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -68,8 +71,15 @@ func LocalPromote(d LocalPromoteDeps) gin.HandlerFunc {
 		// dock shows live progress while this (possibly large/cross-fs) move runs.
 		userID, _, _ := auth.UserIDFromCtx(c)
 		deps.job = startPromoteJob(d.Tracker, d.Browser, req, paths, userID)
+		finished := false
+		defer func() { // a panic is recovered by the server: the job must still end
+			if !finished {
+				deps.job.Fail(errPromoteInterrupted)
+			}
+		}()
 		moved, errs, results := execPromoteMoves(d.Browser, deps, req.Mount, paths, orig, targetDir)
 		deps.job.Done()
+		finished = true
 		// `errors` keeps the legacy {path,error} list (single-item callers);
 		// `results` is the per-item batch feedback (success/error keyed by the
 		// ORIGINAL un-scoped path the UI sent, so the reclassify table can mark
