@@ -18,6 +18,7 @@ E2E suite for the sweep's route inventory, three layers:
 | `gated_off_test.go` | feature-gated routes (pprof/transmission-rpc/oauth) are NOT registered |
 | `authz_test.go` | 401 for anonymous on every `/api` route, 403 for plain users on admin routes |
 | `flows_test.go` | user journeys: register→delete, playlist lifecycle, login/refresh/logout, favorites folders |
+| `web_protection_test.go` | browser protections: 403 for a foreign `Origin`, framing header |
 
 Run with `-tags e2e` so the suite stays out of `go test ./...`. CI vets it in
 the ARM Go gates and runs it in the `e2e-smoke` job (see below).

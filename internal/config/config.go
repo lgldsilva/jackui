@@ -43,6 +43,9 @@ type Config struct {
 	// keep a node on edge after the operator drops JACKUI_NODE_ROLE.
 	Node NodeConfig `yaml:"-"`
 
+	// Web tunes the browser-facing protections. Env-only (see WebConfig).
+	Web WebConfig `yaml:"-"`
+
 	// Publication is the experimental Drive publication pipeline. Env-only and
 	// off by default.
 	Publication PublicationConfig `yaml:"-"`
