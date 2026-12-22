@@ -168,6 +168,7 @@ func TestMissingSweep_HungMountIsBounded(t *testing.T) {
 			t.Fatal("a recovered mount is never checked again")
 		}
 		s.sweep(context.Background())
+		time.Sleep(time.Millisecond) // a tight loop can starve the stat it waits for
 	}
 }
 
