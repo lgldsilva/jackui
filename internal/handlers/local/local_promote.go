@@ -138,15 +138,17 @@ func execPromoteMoves(b *lb.Browser, deps *promoteDstDeps, mount string, paths, 
 // → nil job (all reporting becomes a no-op).
 func startPromoteJob(tr *transfer.Tracker, b *lb.Browser, req *localPromoteReq, paths []string, userID int) *transfer.Job {
 	files, total := 0, int64(0)
+	var srcs []string
 	for _, rel := range paths {
 		if abs, err := b.ResolvePath(req.Mount, rel); err == nil {
 			f, by := CountTree(abs)
 			files += f
 			total += by
+			srcs = append(srcs, abs)
 		}
 	}
 	label := promoteJobLabel(req, paths)
-	return tr.StartFor(userID, label, "promote", files, total)
+	return tr.StartFor(userID, label, "promote", files, total, srcs...)
 }
 
 // promoteJobLabel names the dock entry: the single file's name, or "N items".
@@ -185,6 +187,7 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	if src == dst {
 		return nil
 	}
+	deps.job.Moves(dst)
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return gin.H{"path": scopedRel, httpshared.ErrorField: "create destination: " + err.Error()}

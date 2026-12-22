@@ -16,6 +16,15 @@ type DownloadRemover interface {
 // no worker runs on this node.
 func (h *Handler) SetRemover(r DownloadRemover) { h.remover = r }
 
+// MoveLister tells what the running and queued file moves of this process touch,
+// whoever asked for them: most kinds leave no trace in the database.
+type MoveLister interface {
+	MovingPaths() []string
+}
+
+// SetMoves wires the file transfers. Call right after NewHandler; nil means none run.
+func (h *Handler) SetMoves(m MoveLister) { h.moves = m }
+
 // ─── torrent-remove ────────────────────────────────────────────────────────
 
 func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIdentity) rpcResponse {

@@ -141,11 +141,11 @@ func diskAway(store *downloads.Store, pt transfer.Pending) bool {
 }
 
 // recordPromote points the download row at the destination of a move that had
-// already finished. A move that never started, or a destination that does not
+// already finished. A move that never started or was refused its destination, or a destination that does not
 // exist, records nothing.
 func recordPromote(store *downloads.Store, pt transfer.Pending) error {
 	pl := decodePromote(pt)
-	if pl.DownloadID <= 0 || pl.Queued {
+	if pl.DownloadID <= 0 || pl.Queued || pl.Refused {
 		return nil
 	}
 	gone, err := missing(pt.Dst)
@@ -199,12 +199,12 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 	label := safeBaseName(pt.Src, d.Name)
 	tr.SubmitFor(pl.UserID, label, "promote", files, bytes, func(job *transfer.Job) {
 		err := runPromotePlan(o, p, job)
-		o.dropSettled(pt.ID, err)
+		o.settleResumed(p, err)
 		if err != nil {
 			job.Fail(err)
 			log.Printf("transfer reconcile: resume promote #%d failed: %v", pl.DownloadID, err)
 			return
 		}
 		job.Done()
-	})
+	}, pt.Src, pt.Dst)
 }

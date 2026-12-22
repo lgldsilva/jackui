@@ -16,6 +16,10 @@ import (
 // already been copied.
 var errPromoteDestTaken = errors.New("destination already exists")
 
+// errPromoteNotRecorded: without its entry a move cut short could not be resumed,
+// and nothing would tell that its files are needed.
+var errPromoteNotRecorded = errors.New("the move could not be recorded, so nothing was moved; try again")
+
 // errPromoteCanceled: the user canceled a move that had moved nothing.
 var errPromoteCanceled = errors.New("promotion canceled")
 
@@ -105,6 +109,19 @@ func (o *promoteOpts) releaseDestination(p *promotePlan) {
 	if free, err := vacant(p.dst); err == nil && free {
 		_ = o.pending.SetPayload(pendingCtx(), p.pid, o.payload(p, true))
 	}
+}
+
+// settleResumed is dropSettled for an entry resumed after a restart. Refused its
+// destination, it may still be split between both sides: it stays, so that what
+// is left at the source is not taken for unused, marked as not owning what is
+// at the destination.
+func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
+	if !p.resume || !errors.Is(err, errPromoteDestTaken) {
+		o.dropSettled(p.pid, err)
+		return
+	}
+	raw, _ := json.Marshal(promotePayload{DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true})
+	_ = o.pending.SetPayload(pendingCtx(), p.pid, string(raw))
 }
 
 // dropSettled removes the pending entry of a move that finished, or that can
