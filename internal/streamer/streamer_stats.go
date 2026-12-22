@@ -72,40 +72,32 @@ func (s *Streamer) LiveStats(hash metainfo.Hash) (down, up, uploaded int64, seed
 
 // Peers returns a snapshot of the currently-connected peers of an active
 // torrent for the downloads inspector. Errors when the torrent isn't active
-// (dropped or never opened). The peer set is read live from anacrolix.
+// (dropped or never opened). The peer set is read live from anacrolix via
+// PeerSnapshots; this is the masked-only legacy view (no raw ip/port/connId,
+// no encryption claim — direction is not derived here).
 func (s *Streamer) Peers(hash metainfo.Hash) ([]PeerInfo, error) {
-	s.mu.Lock()
-	e, ok := s.active[hash]
-	s.mu.Unlock()
-	if !ok {
-		return nil, errors.New("torrent not found (expired or never added)")
+	snaps, err := s.PeerSnapshots(hash)
+	if err != nil {
+		return nil, err
 	}
-	t := e.t
-	numPieces := t.NumPieces()
-	conns := t.PeerConns()
-	out := make([]PeerInfo, 0, len(conns))
-	for _, pc := range conns {
-		st := pc.Stats()
+	out := make([]PeerInfo, 0, len(snaps))
+	for _, snap := range snaps {
 		pi := PeerInfo{
-			Network:    pc.Network,
-			DownRate:   int64(pc.DownloadRate()),
-			UpRate:     int64(st.LastWriteUploadRate),
-			Downloaded: st.BytesReadData.Int64(),
-			Uploaded:   st.BytesWrittenData.Int64(),
-			Encrypted:  pc.PeerPrefersEncryption,
+			Addr:         snap.Addr,
+			Client:       snap.Client,
+			Network:      snap.Network,
+			Availability: snap.Availability,
+			DownRate:     snap.DownRate,
+			UpRate:       snap.UpRate,
+			Downloaded:   snap.Downloaded,
+			Uploaded:     snap.Uploaded,
+			IsSeeder:     snap.IsSeeder,
 		}
-		if pc.RemoteAddr != nil {
-			pi.Addr = peerNetwork(pc.RemoteAddr.String())
-		}
-		if name, _ := pc.PeerClientName.Load().(string); name != "" {
-			pi.Client = name
-		}
-		if numPieces > 0 {
-			pi.Availability = float64(st.RemotePieceCount) / float64(numPieces)
-			pi.IsSeeder = st.RemotePieceCount >= numPieces
-		}
-		pi.Receiving = pi.DownRate > 0
-		pi.Sending = pi.UpRate > 0
+		// Legacy rate-inferred booleans (documented as inferred). The inspector
+		// UI ignores them — it derives direction from total-byte deltas between
+		// polls, which doesn't misreport idle connections.
+		pi.Receiving = snap.DownRate > 0
+		pi.Sending = snap.UpRate > 0
 		out = append(out, pi)
 	}
 	return out, nil

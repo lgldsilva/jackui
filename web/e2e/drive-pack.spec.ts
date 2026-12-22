@@ -35,9 +35,10 @@ for (const width of [390, 1440]) {
     await page.goto('/downloads')
     await expect(page.locator('.dm-row')).toHaveCount(1)
     await page.getByRole('button', { name: 'Detalhes ' + pack.folder }).click()
+    await page.getByRole('button', { name: 'Resumo', exact: true }).click()
     await expect(page.locator('.dm-summary')).toContainText('primary')
     await expect(page.locator('.dm-summary')).toContainText('upload')
-    await page.getByRole('button', { name: 'Arquivos e ações' }).click()
+    await page.getByRole('button', { name: 'Arquivos', exact: true }).click()
     await expect(page.getByRole('heading', { name: pack.folder })).toBeVisible()
     await expect(page.getByText('Nada semeando ou completo')).toHaveCount(0)
     const files = page.locator('.dm-file-row')
@@ -67,3 +68,74 @@ for (const width of [390, 1440]) {
     expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(width)
   })
 }
+
+test('an archived pack lists every file page without write actions', async ({ page }) => {
+  const archived = { ...pack, running: 0, waiting: 0, archived: 60, verified: 60 }
+  const entries = Array.from({ length: 60 }, (_, i) => ({
+    ...destination, id: i + 1, name: 'Archive-' + (i + 1) + '.mkv', assetId: 'swarm:' + pack.infoHash + ':' + i,
+    sourceMode: 'swarm', contentSize: 100, state: 'remote_verified', archivedAt: '2026-12-15',
+  }))
+  const writes: string[] = []
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => {
+    const req = route.request()
+    const { pathname, searchParams } = new URL(req.url())
+    if (req.method() !== 'GET') writes.push(pathname)
+    if (pathname === '/api/publication/packs') return route.fulfill({ json: [archived] })
+    if (pathname === '/api/publication/packs/' + pack.infoHash + '/intents') {
+      const offset = Number(searchParams.get('offset'))
+      const limit = Number(searchParams.get('limit'))
+      expect(searchParams.get('accountId')).toBe(destination.accountId)
+      expect(searchParams.get('logicalId')).toBe(destination.logicalId)
+      return route.fulfill({ json: entries.slice(offset, offset + limit) })
+    }
+    return route.fulfill({ json: fixtures[pathname] ?? [] })
+  })
+  await page.goto('/downloads')
+  await page.locator('.dm aside').getByText('Arquivados').click()
+  await page.locator('.dm-main > .dm-scroll .dm-hit').click()
+  const panel = page.locator('.dm-files')
+  await expect(panel).toContainText('Archive-1.mkv')
+  await expect(panel).not.toContainText('Archive-51.mkv')
+  await panel.getByRole('button', { name: /Próxim/ }).click()
+  await expect(panel).toContainText('Archive-60.mkv')
+  await expect(panel).not.toContainText('Archive-1.mkv')
+  await expect(panel.locator('.dm-file-actions, .dm-legacy-files, .file-actions')).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test('active Drive pack jumps to the last server page on a small screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const active = { ...pack, total: 307, verified: 306, waiting: 0 }
+  const offsets: number[] = []
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (pathname === '/api/publication/packs') return route.fulfill({ json: [active] })
+    if (pathname === '/api/publication/packs/' + pack.infoHash + '/intents') {
+      const offset = Number(searchParams.get('offset'))
+      offsets.push(offset)
+      expect(Number(searchParams.get('limit'))).toBe(50)
+      const json = Array.from({ length: Math.min(50, 307 - offset) }, (_, i) => ({
+        ...destination, id: offset + i + 1, name: 'Parte-' + (offset + i + 1) + '.mkv',
+        assetId: 'swarm:' + pack.infoHash + ':' + (offset + i), sourceMode: 'swarm',
+        contentSize: 100, state: 'remote_verified',
+      }))
+      return route.fulfill({ json })
+    }
+    return route.fulfill({ json: fixtures[pathname] ?? [] })
+  })
+  await page.goto('/downloads')
+  await page.locator('.dm-main > .dm-scroll .dm-hit').click()
+  const panel = page.locator('.dm-files')
+  const rows = panel.locator('.dm-file-row')
+  const last = panel.getByRole('button', { name: 'Última página' })
+  await expect(rows).toHaveCount(50)
+  await expect(last).toBeInViewport({ ratio: 0.95 })
+  await last.click()
+  await expect(rows).toHaveCount(7)
+  await expect(rows.first()).toContainText('Parte-301.mkv')
+  await expect(rows.first()).toBeInViewport()
+  await expect(last).toBeDisabled()
+  await panel.getByRole('button', { name: 'Primeira página' }).click()
+  await expect(rows.first()).toContainText('Parte-1.mkv')
+  expect([...new Set(offsets)]).toEqual([0, 300])
+})

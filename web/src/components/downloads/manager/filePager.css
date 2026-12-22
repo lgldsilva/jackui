@@ -1,0 +1,59 @@
+/* Keep navigation separate from the scrolling table. The available width
+   depends on the detail panel and sidebar, not just the viewport. */
+.dm-file-pager {
+  container-type: inline-size;
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 0;
+  border-top: 1px solid var(--border-color);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.dm-fp-range { margin-right: auto; white-space: nowrap }
+.dm-fp-group, .dm-fp-end, .dm-fp-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.dm-fp-end { gap: 10px }
+.dm-fp-btn, .dm-fp-jump, .dm-fp-size {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: inherit;
+}
+.dm-fp-btn { display: inline-grid; place-items: center; cursor: pointer }
+.dm-fp-btn:hover:not(:disabled):not(.dm-fp-cur) { background: var(--bg-tertiary) }
+.dm-fp-btn:disabled { opacity: .4; cursor: default }
+.dm-file-pager :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.dm-fp-cur { background: #3157ce; border-color: #3157ce; color: white; font-weight: 600; cursor: default }
+.dm-fp-jump { width: 4.2em; text-align: center; appearance: textfield }
+.dm-fp-jump::-webkit-outer-spin-button,
+.dm-fp-jump::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0 }
+
+@container (max-width: 720px) {
+  .dm-file-pager .dm-fp-label { display: none }
+}
+@container (max-width: 600px) {
+  .dm-file-pager .dm-fp-group { order: 3; flex: 1 1 100%; justify-content: center }
+  .dm-file-pager :is(.dm-fp-btn, .dm-fp-jump, .dm-fp-size) { height: 32px; min-width: 32px }
+}
+@container (max-width: 350px) {
+  .dm-file-pager .dm-fp-status { display: none }
+  .dm-file-pager .dm-fp-goto .dm-fp-label { display: inline }
+}
+@container (max-width: 280px) {
+  .dm-file-pager .dm-fp-num:not(.dm-fp-cur),
+  .dm-file-pager .dm-fp-goto .dm-fp-label { display: none }
+}

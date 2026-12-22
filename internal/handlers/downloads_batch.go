@@ -2,6 +2,9 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"os"
@@ -320,9 +323,74 @@ func getDownloadTorrentInfo(s *streamer.Streamer, infoHash, magnet string) *stre
 	return &streamer.TorrentInfo{Trackers: magnetTrackers}
 }
 
+// peerWire is the per-requester JSON view of one connected peer. The
+// always-safe fields (masked addr + OWNER-SCOPED ephemeral connId, see
+// wirePeerConnID) are set for everyone; IP/Port are set ONLY for interactive
+// admins (see interactiveAdminPeerViewer) and stay omitted otherwise. This is
+// the single place a raw peer address can reach JSON: streamer.PeerSnapshot
+// and streamer.PeerInfo never carry serializable raw fields, and the
+// streamer's internal connId NEVER serializes as-is. No direction and no
+// encryption claim ship on the wire: the UI derives direction from
+// downloaded/uploaded deltas between polls, and anacrolix exposes only an
+// encryption PREFERENCE, never negotiated state.
+type peerWire struct {
+	Addr         string  `json:"addr"`   // masked prefix — safe for everyone
+	ConnID       string  `json:"connId"` // owner-scoped ephemeral connection id (wirePeerConnID)
+	Client       string  `json:"client,omitempty"`
+	Network      string  `json:"network,omitempty"` // "tcp" | "utp" | ...
+	Availability float64 `json:"availability"`      // 0..1 fraction of pieces the peer has
+	DownRate     int64   `json:"downRate"`          // bytes/s we receive from this peer
+	UpRate       int64   `json:"upRate"`            // bytes/s we send to this peer
+	Downloaded   int64   `json:"downloaded"`        // data bytes read from this peer
+	Uploaded     int64   `json:"uploaded"`          // data bytes written to this peer
+	IsSeeder     bool    `json:"isSeeder"`          // peer reports all pieces
+	IP           string  `json:"ip,omitempty"`      // raw validated IPv4/IPv6 — interactive admin only
+	Port         int     `json:"port,omitempty"`    // raw remote port — interactive admin only
+}
+
+// wirePeerConnIDSalt is the process-private random salt for the wire connId
+// derivation (see wirePeerConnID): ids are stable within a process, ephemeral
+// across restarts and not comparable between instances. Fixed fallback only if
+// the system entropy source is broken.
+var wirePeerConnIDSalt = func() []byte {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return []byte("jackui-peer-wire-id-fallback")
+	}
+	return b
+}()
+
+// wirePeerConnID scopes the streamer's internal connection id to the download
+// OWNER before serialization: sha256(process-private salt ‖ owner id ‖ internal
+// id). Two owners looking at the SAME torrent (same hash, same swarm
+// connections) get different ids, so the value cannot correlate one user's
+// swarm view with another's; the same owner sees stable ids per connection
+// across polls (UI row keys). Stable within the process, ephemeral across
+// restarts, irreversible without the salt, and the internal id never leaks.
+func wirePeerConnID(ownerID int, connID string) string {
+	h := sha256.New()
+	_, _ = h.Write(wirePeerConnIDSalt)
+	_, _ = h.Write([]byte(strconv.Itoa(ownerID)))
+	_, _ = h.Write([]byte(connID))
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// interactiveAdminPeerViewer applies auth.AdminOnly's policy (admin role,
+// interactive login — a paired-device token never qualifies) as an OPTIONAL
+// field gate instead of a hard 403: non-admins still get the masked peer list.
+// Auth-disabled deployments attach no claims at all, so they never see raw
+// addresses either. Nothing here is logged: raw peer addresses never reach logs.
+func interactiveAdminPeerViewer(c *gin.Context) bool {
+	claims, ok := auth.ClaimsFromCtx(c)
+	return ok && claims.Role == auth.RoleAdmin && claims.AMR != auth.AMRDevice
+}
+
 // DownloadsPeers returns the live connected-peer list for a download's torrent.
 // When the torrent isn't active (dropped/never opened) it returns an empty list
 // with active=false instead of an error, so the polling UI can show "inactive".
+// Addr is masked for every requester; ip/port are added only for authenticated
+// interactive admins. The response is private and never stored (per-requester
+// field exposure makes any intermediary caching a leak vector).
 func DownloadsPeers(store *downloads.Store, s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := strconv.Atoi(c.Param("id"))
@@ -336,13 +404,33 @@ func DownloadsPeers(store *downloads.Store, s *streamer.Streamer) gin.HandlerFun
 			httpshared.RespondErrorMessage(c, http.StatusNotFound, errDownloadNotFound)
 			return
 		}
-		peers := []streamer.PeerInfo{}
+		c.Header(httpshared.CacheControl, "private, "+httpshared.CacheNoStore)
+		exposeRaw := interactiveAdminPeerViewer(c)
+		peers := []peerWire{}
 		active := false
 		var h metainfo.Hash
 		if herr := h.FromHexString(d.InfoHash); herr == nil && s != nil {
-			if got, perr := s.Peers(h); perr == nil {
-				peers = got
+			if snaps, perr := s.PeerSnapshots(h); perr == nil {
 				active = true
+				for _, snap := range snaps {
+					w := peerWire{
+						Addr:         snap.Addr,
+						ConnID:       wirePeerConnID(d.UserID, snap.ConnID),
+						Client:       snap.Client,
+						Network:      snap.Network,
+						Availability: snap.Availability,
+						DownRate:     snap.DownRate,
+						UpRate:       snap.UpRate,
+						Downloaded:   snap.Downloaded,
+						Uploaded:     snap.Uploaded,
+						IsSeeder:     snap.IsSeeder,
+					}
+					if exposeRaw {
+						// Empty when the raw address failed validation — omitted via omitempty.
+						w.IP, w.Port = snap.IP, snap.Port
+					}
+					peers = append(peers, w)
+				}
 			}
 		}
 		c.JSON(http.StatusOK, gin.H{"peers": peers, "active": active})

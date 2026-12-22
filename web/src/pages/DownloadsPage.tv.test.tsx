@@ -70,13 +70,13 @@ afterEach(() => {
   historyBack.mockRestore()
 })
 
-async function renderDownloads(path = '/downloads') {
+async function renderDownloads(path = '/downloads', expectedName = 'Moving Pictures') {
   render(
     <MemoryRouter initialEntries={[path]}>
       <ToastProvider><ConfirmProvider><TvNavigation /><DownloadsPage /></ConfirmProvider></ToastProvider>
     </MemoryRouter>,
   )
-  await screen.findByText('Moving Pictures')
+  await screen.findByText(expectedName)
 }
 
 const itemCard = (name: string) => screen.getByText(name).closest('.rounded-xl') as HTMLElement
@@ -124,7 +124,9 @@ describe('DownloadsPage in TV mode', () => {
 
   it('does not move focus with the arrows when TV mode is off', async () => {
     resetTvMode()
-    await renderDownloads()
+    // Fila agrupada: a linha mostra o nome do torrent ('Moving Pictures'),
+    // não o basename do arquivo.
+    await renderDownloads('/downloads', 'Moving Pictures')
     expect(fireEvent.keyDown(document.body, { key: 'ArrowDown' })).toBe(true)
     expect(document.body).toHaveFocus()
   })

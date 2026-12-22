@@ -348,6 +348,14 @@ export function useAuth() {
   return ctx
 }
 
+// useAuthOptional is useAuth without the missing-provider throw: returns null
+// when the component renders outside <AuthProvider> (isolated render contexts
+// such as bare tests). Hook order stays stable — the only conditional part is
+// the return value, so eslint's rules-of-hooks stays satisfied.
+export function useAuthOptional() {
+  return useContext(Ctx)
+}
+
 // ─── helpers (also usable outside React) ───────────────────────────────────
 
 export function getAccessToken(): string {

@@ -395,7 +395,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
       <NavHeader />
       <main id="main-content" tabIndex={-1} className={manager ? "dm-root" : "max-w-5xl mx-auto px-4 py-3 flex flex-col gap-3"}>
         <DownloadsLoadErrorBanner message={loadError} />
-        <WatchHeldSection isGuest={isGuest} />
+        {manager ? <div className="dm-held"><WatchHeldSection isGuest={isGuest} /></div> : <WatchHeldSection isGuest={isGuest} />}
         {manager ? <DriveSwarms.Provider value={swarms}>
           <Manager content={content} scope={primaryScope} admin={isAdmin} guest={isGuest}
             add={() => { setPreloadFiles(null); setShowAddModal(true) }}

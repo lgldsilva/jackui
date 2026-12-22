@@ -18,7 +18,10 @@ vi.mock('../../publication/PublicationContext',()=>({
   usePublication:()=>({destinations:[{accountId:'a',logicalId:'b',seedable:true,seedNode:'Seed1'}]}),
 }))
 vi.mock('../DownloadsTabContent',()=>({DownloadsTabContent:()=> <p>File actions</p>}))
+vi.mock('./FilesTable',()=>({FilesTable:({rows}:{rows?:readonly unknown[]}) => <p>{rows?.length ?? 0} file rows</p>}))
+vi.mock('./FilesActions',()=>({FilesActions:({rows}:{rows?:readonly unknown[]}) => rows?.length ? <p>{rows.length} chosen</p> : null}))
 vi.mock('../../downloadInspect/PeersTab',()=>({default:()=> <p>Peer list</p>}))
+vi.mock('../../../api/stream-health',()=>({streamTrackers:vi.fn(async()=>[])}))
 vi.mock('../NetworkTab',()=>({NetworkTab:()=> <p>Limits</p>}))
 
 const infoHash = 'f'.repeat(40)
@@ -48,6 +51,9 @@ function props(){
 beforeEach(async()=>{
   await i18n.changeLanguage('pt')
   localStorage.clear()
+  // Preferência antiga da lista de arquivos deve ser IGNORADA: a tabela é
+  // sempre a fila agrupada.
+  localStorage.setItem('jackui:downloads.filesView', 'true')
   mocks.port.mockResolvedValue({data:{listen:321,vpn:'mismatch',forwarded:654}})
   mocks.confirm.mockResolvedValue(true)
 })
@@ -60,29 +66,39 @@ function at(selector:string) {
 }
 const click = (selector:string) => fireEvent.click(at(selector))
 
-it('shows swarm, seed and upload nodes separately and drills into the selected files',async()=>{
+it('always shows the grouped queue, opens files by default and keeps the last tab across parents',async()=>{
   render(<Manager {...props()}/>)
   await screen.findByText(/VPN divergente/)
+  // Tabela agrupada mesmo com filesView=true persistido; live.name vence o nome do arquivo.
+  expect(document.querySelector('.dm-head')).not.toBeNull()
+  expect(document.querySelector('.dm-pager')).toBeNull()
+  expect(at('.dm-row .dm-name')).toHaveTextContent('Stream') // live.name, não 'Movie'
   click('.dm-row .dm-hit')
-  expect(at('.dm-summary')).toHaveTextContent('2 leechers')
+  expect(at('.dm-tabs button:nth-child(4)')).toHaveAttribute('aria-pressed','true') // aba files por padrão
+  expect(at('.dm-detail-body')).toHaveTextContent('1 file rows') // lista compacta do PAI
   click('.dm-tabs button:nth-child(2)')
   expect(screen.getByText('Peer list')).toBeVisible()
   click('.dm-tabs button:nth-child(3)')
+  await screen.findByText('test.test') // TrackerTab scrapes async, then falls back to the masked announce hosts
   expect(at('.dm-detail')).toHaveTextContent('test.test')
   expect(at('.dm-detail')).not.toHaveTextContent('secret')
-  click('.dm-tabs button:nth-child(4)')
+  click('.dm-tabs button:nth-child(2)')
+  click('.dm-row:last-child .dm-hit') // troca de pai mantém a última aba selecionada
+  expect(screen.queryByText('Peer list')).toBeNull() // pack sem enxame conhecido
+  expect(at('.dm-tabs button:nth-child(2)')).toHaveAttribute('aria-pressed','true')
+  click('.dm-tabs button:nth-child(1)')
+  expect(at('.dm-summary')).toHaveTextContent('Drive1')
+  expect(at('.dm-summary')).toHaveTextContent('Seed1')
+  click('.dm-tabs button:nth-child(4)') // pack: ações legadas do painel
   expect(screen.getByText('File actions')).toBeVisible()
   click('.dm-tabs button:last-child')
   expect(document.querySelector('.dm-detail')).toBeNull()
-  click('.dm-row:last-child .dm-hit')
-  expect(at('.dm-summary')).toHaveTextContent('Drive1')
-  expect(at('.dm-summary')).toHaveTextContent('Seed1')
 })
 
 it('scopes batch operations to the visible selection, warns before pause, and reports failures',async()=>{
   const p=props()
   render(<Manager {...p}/>)
-  fireEvent.change(at('input[type=search]'),{target:{value:'Mov'}})
+  fireEvent.change(at('input[type=search]'),{target:{value:'Mov'}}) // nome do FILHO, não da linha ('Stream')
   click('.dm-head input')
   mocks.confirm.mockResolvedValueOnce(false)
   click('[aria-label="Pausar"]')
@@ -128,7 +144,7 @@ it('sorts, hides and restores columns, filters server and tracker, toggles rows 
   ui.rerender(<Manager {...p} content={{...content,tabDownloads:{...content.tabDownloads,all:[]}}}/>)
   expect(at('.dm-head input')).not.toBeChecked()
   click('.dm-new')
-  click('.dm-classic')
+  fireEvent.click(document.querySelector('.dm-classic')!) // header button switches to the card view
   expect(p.add).toHaveBeenCalled()
   expect(p.classic).toHaveBeenCalled()
   click('.dm aside button:last-child')
@@ -169,6 +185,7 @@ it('keeps details available when telemetry, metadata and node information are mi
   render(<Manager {...props()} scope={partial}/>)
   await screen.findByText(/VPN desconhecida/)
   click('.dm-row:last-child .dm-hit')
+  click('.dm-tabs button:nth-child(1)') // clique abre files; resumo vem da aba
   expect(at('.dm-summary')).toHaveTextContent('Drive · —')
   click('.dm-tabs button:nth-child(2)')
   expect(at('.dm-detail-body')).toHaveTextContent(i18n.t('downloads.page.swarmUnknown'))
@@ -176,10 +193,14 @@ it('keeps details available when telemetry, metadata and node information are mi
   expect(at('.dm-detail-body')).toHaveTextContent('—')
   click('.dm-tabs button:nth-child(4)')
   expect(screen.getByText('File actions')).toBeVisible()
-  click('.dm-row:nth-child(3) .dm-hit')
+  click('.dm-row:nth-child(3) .dm-hit') // troca de pai mantém a última aba (files)
+  expect(at('.dm-tabs button:nth-child(4)')).toHaveAttribute('aria-pressed','true')
+  // O hook do painel expande o pai de stream pelo enxame conhecido do fixture
+  // (tabTorrents): a garantia do Manager é pai + lista compacta, sem erro.
+  expect(at('.dm-detail-body')).toHaveTextContent('Stream')
+  expect(at('.dm-detail-body')).toHaveTextContent('1 file rows')
+  click('.dm-tabs button:nth-child(1)')
   expect(at('.dm-summary')).toHaveTextContent('Streaming')
-  click('.dm-tabs button:nth-child(4)')
-  expect(screen.getByText('File actions')).toBeVisible()
   click('.dm-head .dm-ratio button')
 })
 
@@ -202,4 +223,51 @@ it('constrains column drags and persists their width',async()=>{
   handle.onpointermove?.(new PointerEvent('pointermove',{clientX:1000}))
   handle.onlostpointercapture?.(new PointerEvent('lostpointercapture'))
   await waitFor(()=>expect(at('.dm-grid').style.gridTemplateColumns).toContain('580px'))
+})
+
+const searchQueue = (value: string) => fireEvent.change(at('input[type=search]'), { target: { value } })
+const episodes = [{ index: 0, path: 'Season/Space.mkv', size: 100, downloaded: 10, progress: 0.1 }] as TorrentInfo['files']
+
+it('finds a stream by known files and keeps its panel only while the stream matches', async () => {
+  const streams = [{ ...torrent, infoHash: 'other', files: episodes }]
+  render(<Manager {...props()} content={{ ...content, tabTorrents: { ...content.tabTorrents, all: streams } }}/>)
+  await screen.findByText(/VPN divergente/)
+  searchQueue('Space.mkv')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
+  click('.dm-row .dm-hit')
+  searchQueue('Season')
+  expect(at('.dm-detail')).toHaveTextContent('1 file rows')
+  searchQueue('unrelated')
+  expect(document.querySelector('.dm-detail')).toBeNull()
+  searchQueue('')
+  expect(document.querySelector('.dm-detail')).toBeNull()
+})
+
+it('remembers files loaded by the panel until the whole torrent leaves the queue', async () => {
+  const whole = { ...file, fileIndex: -2 }
+  mocks.port.mockImplementation(async (path: string) => ({
+    data: path.endsWith('/details') ? { download: whole, torrent: { ...torrent, files: [...episodes!, { ...episodes![0], index: 1, path: 'Extra.mkv' }] } }
+      : { listen: 321, vpn: 'mismatch', forwarded: 654 },
+  }))
+  const queueWith = (all: DownloadEntry[]) => ({ ...content, tabDownloads: { ...content.tabDownloads, all } })
+  const view = render(<Manager {...props()} content={queueWith([whole])}/>)
+  await screen.findByText(/VPN divergente/)
+  click('.dm-row .dm-hit')
+  await screen.findByText('2 file rows')
+  searchQueue('Space.mkv')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
+  click('.dm-tabs button:last-child')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(1)
+  view.rerender(<Manager {...props()} content={queueWith([])}/>)
+  view.rerender(<Manager {...props()} content={queueWith([whole])}/>)
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(0)
+})
+
+it('does not match unselected siblings in live metadata', async () => {
+  const liveScope = trackerScope([file], [{ ...torrent, files: episodes }], scope.drive, '')
+  render(<Manager {...props()} scope={liveScope}/>)
+  await screen.findByText(/VPN divergente/)
+  click('.dm-row .dm-hit')
+  searchQueue('Space.mkv')
+  expect(document.querySelectorAll('.dm-row')).toHaveLength(0)
 })
