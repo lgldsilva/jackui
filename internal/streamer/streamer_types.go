@@ -23,8 +23,11 @@ type entry struct {
 	// model it by setting MaxEstablishedConns to 0 so no new peers connect.
 	paused bool
 	// priority is the user-facing label ("low" | "normal" | "high"). Applied to
-	// every file via File.SetPriority on transitions.
+	// every wanted file via File.SetPriority on transitions.
 	priority string
+	// wholeWanted is the handle DownloadAll was applied to (SetWholeWanted). A
+	// handle, not a flag: a re-add under a new one starts with nothing wanted.
+	wholeWanted *torrent.Torrent
 	// viewers counts open player sessions watching this torrent (a "lease"). A
 	// stream-only torrent with no viewers is ephemeral and should stop seeding
 	// instead of lingering until the idle reaper. While viewers > 0 the torrent

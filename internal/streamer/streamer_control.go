@@ -40,31 +40,60 @@ func (s *Streamer) Resume(hash metainfo.Hash) error {
 	if !e.paused {
 		return nil
 	}
-	e.t.SetMaxEstablishedConns(defaultMaxEstablishedConns)
+	e.t.SetMaxEstablishedConns(s.cfg.establishedConns())
 	e.paused = false
 	return nil
 }
 
-// SetPriority changes the requested piece priority for every file in the
-// torrent. anacrolix uses this to bias the request scheduler — "high" pieces
+// SetPriority changes the requested piece priority of every WANTED file in the
+// torrent; files nobody selected stay unselected, so the label never starts a
+// download. anacrolix uses this to bias the request scheduler — "high" pieces
 // will be fetched before "normal", which precede "low". Accepted labels:
-// "low" | "normal" | "high".
+// "low" | "normal" | "high" ("none" would deselect every file for good: only
+// SetFilePriority takes it).
 func (s *Streamer) SetPriority(hash metainfo.Hash, label string) error {
 	prio, ok := priorityFromLabel(label)
-	if !ok {
+	if !ok || prio == types.PiecePriorityNone {
 		return fmt.Errorf("invalid priority %q (want low|normal|high)", label)
 	}
+	s.prioMu.Lock()
+	defer s.prioMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	e, found := s.active[hash]
 	if !found {
+		s.mu.Unlock()
 		return ErrTorrentNotActive
 	}
-	for _, f := range e.t.Files() {
-		f.SetPriority(prio)
-	}
+	t, whole := e.t, e.wholeWanted == e.t
 	e.priority = strings.ToLower(label)
+	s.mu.Unlock()
+	// Two client-lock round trips per file: a 14k-file pack must not hold s.mu
+	// for that long.
+	for _, f := range t.Files() {
+		if whole || f.Priority() != types.PiecePriorityNone {
+			f.SetPriority(prio)
+		}
+	}
 	return nil
+}
+
+// SetWholeWanted records whether the torrent is wanted as a whole. DownloadAll
+// raises PIECE priorities only, so every file still reads as unselected and
+// SetPriority could not tell such a torrent from a stream-only one. Callers
+// pair true with DownloadAll and false with CancelPieces.
+func (s *Streamer) SetWholeWanted(hash metainfo.Hash, wanted bool) {
+	s.prioMu.Lock()
+	defer s.prioMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.active[hash]
+	if !ok {
+		return
+	}
+	e.wholeWanted = nil
+	if wanted {
+		e.wholeWanted = e.t
+	}
 }
 
 // ActiveList returns a snapshot of every torrent currently loaded by the
@@ -119,7 +148,7 @@ func (s *Streamer) ResumeAll() int {
 		if !e.paused {
 			continue
 		}
-		e.t.SetMaxEstablishedConns(defaultMaxEstablishedConns)
+		e.t.SetMaxEstablishedConns(s.cfg.establishedConns())
 		e.paused = false
 		n++
 	}
