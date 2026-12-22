@@ -232,13 +232,13 @@ it('stops several seeds at once through the batch handler', () => {
 describe('toolbar', () => {
   it('leads to the files that stayed until the message is dismissed', async () => {
     ui.confirm.mockImplementation(async ({ message }) => { message.props.onFiles(true); return true })
-    const post = vi.fn(async () => ({ data: { done: true, deleted: 1, total: 1, failed: [], skipped: [], torrents: [{ infoHash: '3'.repeat(40), deletedFiles: 0, kept: [{ reason: 'in_use', files: 1 }] }] } }))
+    const post = vi.fn(async (url: string) => ({ data: url.endsWith('preview') ? { rows: 1, torrents: 1, size: 1, selection: 'sel' } : { done: true, deleted: 1, total: 1, skipped: [], torrents: [{ infoHash: '3'.repeat(40), deletedFiles: 0, kept: [{ reason: 'in_use', files: 1 }] }] } }))
     Object.assign((await import('../../../api/http')).api, { post })
     show()
     menu('Done', 'Remove')
     fireEvent.click(await screen.findByRole('button', { name: 'Open in Local' }))
     expect(openLocal).toHaveBeenCalledTimes(1)
-    expect(post).toHaveBeenCalledWith('/downloads/batch/delete', { ids: [3], deleteFiles: true })
+    expect(post).toHaveBeenCalledWith('/downloads/batch/delete', { ids: [3], deleteFiles: true, selection: 'sel' })
     fireEvent.click(screen.getByRole('status').querySelector('button')!)
     expect(screen.queryByRole('button', { name: 'Open in Local' })).toBeNull()
   })

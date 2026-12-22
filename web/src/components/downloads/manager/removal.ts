@@ -34,7 +34,6 @@ export function removalSummary(report: RemovalReport, rows: readonly Row[], refu
     deletedText(report, t),
     ...reasons,
     kept.length > NAMED && t('manager.remove.keptMore', { count: kept.length - NAMED }),
-    report.failed.length > 0 && t('manager.remove.failed', { count: report.failed.length }),
     report.skipped.length > 0 && t('manager.remove.skipped', { count: report.skipped.length }),
     refused > 0 && t('manager.menu.removeFailed', { count: refused }),
   ].filter(Boolean).join(' · ')

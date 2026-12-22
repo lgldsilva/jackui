@@ -72,11 +72,11 @@
       "keptUncounted": "Arquivos mantidos: {{reason}}",
       "keptMore": "Arquivos mantidos em mais {{count}} torrent",
       "keptMore_other": "Arquivos mantidos em mais {{count}} torrents",
-      "failed": "{{count}} item não foi removido, e seus arquivos não foram tocados",
-      "failed_other": "{{count}} itens não foram removidos, e seus arquivos não foram tocados",
       "skipped": "{{count}} item ignorado: já não existia ou não é seu",
       "skipped_other": "{{count}} itens ignorados: já não existiam ou não são seus",
       "unconfirmed": "Não foi possível confirmar quais arquivos foram apagados. Confira a lista e o disco.",
+      "changed": "Os downloads mudaram desde a confirmação. Nada foi removido; confira a lista e tente de novo.",
+      "noPreview": "Não foi possível verificar no servidor o que seria apagado. Os arquivos ficam no disco.",
       "reason": {
         "archived": "o download estava arquivado",
         "linked": "o download só apontava para um arquivo que já existia",
@@ -95,6 +95,11 @@
         "offline": "a pasta de destino não responde ou está vazia; o disco pode estar desconectado",
         "read_only": "não há permissão de escrita nessa pasta",
         "failed": "houve um erro no disco ou no banco de dados",
+        "content_differs": "o conteúdo não confere com o do torrent",
+        "unverified": "não há como provar que são do torrent",
+        "unresolved": "não se sabe qual arquivo do torrent este download é",
+        "drive_unknown": "não foi possível verificar se fazem parte de uma cópia no Google Drive",
+        "interrupted": "o servidor estava sendo desligado",
         "other": "por um motivo que esta página não conhece"
       }
     },

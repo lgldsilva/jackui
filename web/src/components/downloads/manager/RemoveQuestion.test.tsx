@@ -9,8 +9,10 @@ import { useJobRunner } from './useJobRunner'
 import { useRemoveRows } from './useRemoveRows'
 
 // The question in the real confirmation dialog.
-const { remove, dropStreams } = vi.hoisted(() => ({ remove: vi.fn(), dropStreams: vi.fn() }))
-vi.mock('../../../api/downloadRemoval', () => ({ downloadRemoveWithFiles: remove, RemovalUnconfirmed: class extends Error {} }))
+const { remove, preview, dropStreams } = vi.hoisted(() => ({ remove: vi.fn(), preview: vi.fn(), dropStreams: vi.fn() }))
+vi.mock('../../../api/downloadRemoval', () => ({
+  downloadRemoveWithFiles: remove, downloadRemovalPreview: preview, RemovalUnconfirmed: class extends Error {}, removalChanged: (e: Error) => e.message === '409',
+}))
 vi.mock('../streamDrops', () => ({ dropStreams }))
 
 const { RemovalUnconfirmed } = await import('../../../api/downloadRemoval')
@@ -38,6 +40,7 @@ async function open(...rows: Row[]) {
   const user = userEvent.setup()
   render(<ConfirmProvider><Harness rows={rows}/></ConfirmProvider>)
   await user.click(screen.getByRole('button', { name: 'go' }))
+  if (rows.some(r => r.files.length)) await screen.findByRole('dialog')
   return user
 }
 const box = () => screen.getByRole('checkbox', { name: 'Also delete the files from disk' })
@@ -49,7 +52,8 @@ beforeEach(async () => {
   Object.assign(page, { activeTab: 'completed', tabDownloads: { all: [], archived: [] } })
   await i18n.changeLanguage('en')
   dropStreams.mockResolvedValue(0)
-  remove.mockResolvedValue({ done: true, deleted: 2, total: 2, failed: [], skipped: [], torrents: [{ infoHash: 'a', deletedFiles: 2, kept: [] }] })
+  preview.mockImplementation(async (ids: number[]) => ({ rows: ids.length, torrents: 1, size: 1024 * ids.length, selection: 'sel' }))
+  remove.mockResolvedValue({ done: true, deleted: 2, total: 2, skipped: [], torrents: [{ infoHash: 'a', deletedFiles: 2, kept: [] }] })
 })
 afterEach(cleanup)
 
@@ -65,15 +69,16 @@ it('names the torrent and its size, and leaves the files alone unless asked', as
 
 it('deletes the files in one request when ticked, and forgets the tick', async () => {
   const user = await open(row('a', [1, 2]), row('b', [3]))
-  expect(screen.getByRole('dialog')).toHaveTextContent('Stop and remove 2 torrents (2 KB)')
+  expect(screen.getByRole('dialog')).toHaveTextContent('Stop and remove 2 torrents (3 KB)')
   await user.click(screen.getByText('Also delete the files from disk'))
   await user.click(accept())
   await waitFor(() => expect(refresh).toHaveBeenCalled())
-  expect(remove.mock.calls).toEqual([[[1, 2, 3]]])
+  expect(remove.mock.calls).toEqual([[[1, 2, 3], 'sel']])
   expect(page.onDeleteMany).not.toHaveBeenCalled()
   expect(said()).toBe('2 files deleted')
   expect(clear).toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: 'go' }))
+  await screen.findByRole('dialog')
   expect(box()).not.toBeChecked()
 })
 
@@ -90,7 +95,7 @@ it('closes on Escape without doing anything, and gives the focus back', async ()
 it('says what the tick covers in a mixed selection, and drops the streams too', async () => {
   dropStreams.mockResolvedValue(1)
   const user = await open(row('a', [1, 2]), stream)
-  expect(box()).toHaveAccessibleDescription(/1 local download \(1 KB\).*Streams and Google Drive copies are not included/)
+  expect(box()).toHaveAccessibleDescription(/1 local download \(2 KB\).*Streams and Google Drive copies are not included/)
   await user.click(box())
   await user.click(accept())
   await waitFor(() => expect(said()).toBe('2 files deleted · Failed to remove 1 item(s).'))
@@ -125,7 +130,7 @@ it.each([true, false])('takes the whole torrent, whatever the tab shows (files: 
   expect(dialog).toHaveTextContent('Archived items of these torrents are left out')
   if (files) await user.click(box())
   await user.click(accept())
-  if (files) await waitFor(() => expect(remove.mock.calls).toEqual([[[1, 2]]]))
+  if (files) await waitFor(() => expect(remove.mock.calls).toEqual([[[1, 2], 'sel']]))
   else await waitFor(() => expect(page.onDeleteMany.mock.calls).toEqual([[[1, 2].map(id => expect.objectContaining({ id })), [], true]]))
 })
 
@@ -137,12 +142,12 @@ it('takes the archived items too from the archive, and says their files go', asy
   expect(screen.getByRole('dialog')).toHaveTextContent('Archived downloads are included: if ticked, their files are deleted too.')
   await user.click(box())
   await user.click(accept())
-  await waitFor(() => expect(remove.mock.calls).toEqual([[[4, 1]]]))
+  await waitFor(() => expect(remove.mock.calls).toEqual([[[4, 1], 'sel']]))
 })
 
 it('offers the Local page for files that stayed where it can show them', async () => {
   const kept = (infoHash: string, reason: string) => ({ infoHash, deletedFiles: 0, kept: [{ reason, files: 1 }] })
-  remove.mockResolvedValue({ done: true, deleted: 4, total: 4, failed: [], skipped: [], torrents: [
+  remove.mockResolvedValue({ done: true, deleted: 4, total: 4, skipped: [], torrents: [
     kept('a', 'in_use'), kept('b', 'in_use'), kept('c', 'offline'), { infoHash: 'd', deletedFiles: 1, kept: [] },
   ] })
   const at = (id: number, hash: string, filePath = '/m/x') => row(hash, [], { files: [entry(id, hash, { filePath })] })
@@ -156,7 +161,7 @@ it('offers the Local page for files that stayed where it can show them', async (
 })
 
 it('names no torrent on the link when there is only one', async () => {
-  remove.mockResolvedValue({ done: true, deleted: 1, total: 1, failed: [], skipped: [], torrents: [{ infoHash: 'a', deletedFiles: 0, kept: [{ reason: 'linked', files: 0 }] }] })
+  remove.mockResolvedValue({ done: true, deleted: 1, total: 1, skipped: [], torrents: [{ infoHash: 'a', deletedFiles: 0, kept: [{ reason: 'linked', files: 0 }] }] })
   const user = await open(row('a', [], { files: [entry(1, 'a', { filePath: '/m/x' })] }))
   await user.click(box())
   await user.click(accept())
@@ -166,6 +171,7 @@ it('names no torrent on the link when there is only one', async () => {
 it.each([
   [new RemovalUnconfirmed(), 'Could not confirm which files were deleted. Check the list and the disk.'],
   [Error('nothing was removed'), 'nothing was removed'],
+  [Error('409'), 'The downloads changed since you confirmed. Nothing was removed; check the list and try again.'],
 ])('reports a failed removal: %s', async (error, text) => {
   remove.mockRejectedValue(error)
   const user = await open(row('a', [1]))
@@ -173,4 +179,34 @@ it.each([
   await user.click(accept())
   await waitFor(() => expect(said()).toBe(text))
   expect(refresh).toHaveBeenCalled()
+})
+
+it('asks with the numbers of the server, which knows rows the page does not', async () => {
+  preview.mockResolvedValue({ rows: 6000, torrents: 2, size: 5 * 1024 ** 2, selection: 'sel' })
+  await open(row('a', [1]))
+  expect(screen.getByRole('dialog')).toHaveTextContent('Stop and remove “Torrent a” (5 MB)')
+  expect(box()).toHaveAccessibleDescription(/2 local downloads \(5 MB\)/)
+})
+
+it('offers no file removal without them, and counts once for a double click', async () => {
+  let answer: (v: undefined) => void = () => {}
+  preview.mockReturnValue(new Promise(resolve => { answer = resolve }))
+  const user = userEvent.setup()
+  render(<ConfirmProvider><Harness rows={[row('a', [1])]}/></ConfirmProvider>)
+  await user.dblClick(screen.getByRole('button', { name: 'go' }))
+  expect(preview).toHaveBeenCalledTimes(1)
+  answer(undefined)
+  expect(await screen.findByRole('dialog')).toHaveTextContent('The files stay on disk')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  await user.click(accept())
+  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 1 })], [], true))
+})
+
+it('leaves the streams alone when the removal was refused', async () => {
+  remove.mockRejectedValue(Error('409'))
+  const user = await open(row('a', [1]), stream)
+  await user.click(box())
+  await user.click(accept())
+  await waitFor(() => expect(said()).toContain('Nothing was removed'))
+  expect(dropStreams).not.toHaveBeenCalled()
 })

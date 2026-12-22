@@ -9,7 +9,7 @@ import { removalSummary } from './removal'
 beforeEach(() => i18n.changeLanguage('en'))
 const row = (hash: string) => ({ hash, name: 'Pack ' + hash }) as Row
 const report = (torrents: RemovalReport['torrents'], extra: Partial<RemovalReport> = {}): RemovalReport =>
-  ({ done: true, deleted: 1, total: 1, failed: [], skipped: [], torrents, ...extra })
+  ({ done: true, deleted: 1, total: 1, skipped: [], torrents, ...extra })
 const say = (r: RemovalReport, rows: Row[], refused = 0) => removalSummary(r, rows, refused, i18n.t)
 
 it('counts what went and says why the rest stayed', () => {
@@ -37,11 +37,11 @@ it('names the torrents of a bulk removal, up to three', () => {
 })
 
 it('tells the rows that did not leave the list', () => {
-  const r = report([], { deleted: 0, failed: [1], skipped: [2, 3] })
-  expect(say(r, [row('a')], 1)).toBe('No files deleted · 1 item not removed, its files were not touched · 2 items skipped: already gone or not yours · Failed to remove 1 item(s).')
+  const r = report([], { deleted: 0, skipped: [2, 3] })
+  expect(say(r, [row('a')], 1)).toBe('No files deleted · 2 items skipped: already gone or not yours · Failed to remove 1 item(s).')
 })
 
 it('has every reason of the server in both languages', () => {
-  const codes = ['archived', 'linked', 'drive_copy', 'not_placed', 'no_metainfo', 'outside_roots', 'symlink', 'other_file', 'promoted', 'active', 'in_use', 'publishing', 'moving', 'unknown_use', 'offline', 'read_only', 'failed']
+  const codes = ['archived', 'linked', 'drive_copy', 'not_placed', 'no_metainfo', 'outside_roots', 'symlink', 'other_file', 'promoted', 'active', 'in_use', 'publishing', 'moving', 'unknown_use', 'offline', 'read_only', 'failed', 'content_differs', 'unverified', 'unresolved', 'drive_unknown', 'interrupted']
   for (const { manager } of [pt, en]) expect(Object.keys(manager.remove.reason).sort()).toEqual([...codes, 'other'].sort())
 })
