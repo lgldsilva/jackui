@@ -40,7 +40,7 @@ You should get an initial response within a week. Please allow a reasonable wind
 
 ### Browser protections
 
-Implemented in `internal/middleware` and applied to every route. They act on what browsers send; native clients (Sonarr/Radarr, the Android/TV app, VLC, curl) send no `Origin` header and are not affected.
+Implemented in `internal/middleware` and applied to every route. They act on what browsers send; native clients (Sonarr/Radarr, the Android/TV app, VLC, curl) send neither `Origin` nor `Sec-Fetch-Site` and are not affected.
 
 **Credentials.** API calls carry a Bearer JWT that the page adds itself, so a browser never attaches it for another site. Two credentials are attached automatically: the refresh cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, sent only to `/api/auth`) and Basic Auth on the opt-in Transmission RPC. With `JACKUI_AUTH_ENABLED=0` there is no credential at all and the network position is what grants access.
 
@@ -51,13 +51,24 @@ Implemented in `internal/middleware` and applied to every route. They act on wha
 | `frame-ancestors` + `X-Frame-Options` | `JACKUI_FRAME_ANCESTORS` | Clickjacking: a logged-in JackUI placed inside another page |
 | `X-Content-Type-Options: nosniff` | — | A response being run as a script or stylesheet it was not declared as |
 | `Referrer-Policy: strict-origin-when-cross-origin` | — | URL paths and `?token=` reaching other sites through `Referer` |
-| Expected hosts, reported in the log | `JACKUI_ALLOWED_HOSTS` | Nothing is blocked: it shows which host names the server is reached by |
 
-**How your own address is recognized**, in order: no `Origin` header; a request relayed by an edge node, which has already checked it; `Sec-Fetch-Site: same-origin` (set by the browser, so it holds behind a proxy that rewrites `Host`); the origin of `JACKUI_BASE_URL` or an entry of `JACKUI_ALLOWED_ORIGINS`; and, when the browser sent no `Sec-Fetch-Site` (plain-http addresses), an `Origin` that matches `Host`, or `X-Forwarded-Host` when the peer is in `JACKUI_TRUSTED_PROXIES`. The scheme is not compared, because TLS usually ends at the proxy. `Origin: null` and `*` cannot be listed.
+`JACKUI_ALLOWED_HOSTS` is **not a protection**: it is a log report of the `Host` headers the server receives that are not on the list, and every request is served. Use it to learn which names your deployment is reached by.
 
-**If the UI answers `cross-origin request refused`**, the proxy rewrites `Host` and the page is on plain http: set `JACKUI_BASE_URL` to the address in the browser, or make the proxy preserve `Host`. `JACKUI_ORIGIN_CHECK=off` disables the check.
+**What the origin check accepts**, in order:
 
-**CORS details.** `Access-Control-Allow-Credentials` is never sent. Media routes (`isMediaPath`, GET/HEAD only) also answer any origin that presents a `?token=` while auth is on, and Google's Cast receiver (`https://www.gstatic.com`), because a receiver loads playlists, segments and subtitles from an origin of its own.
+1. a request relayed by an edge node, because the edge is the one that talks to the browser and checks it. **When upgrading, upgrade the edge before the primary**: a primary accepts relayed requests from any edge, and an edge on an older release does not check them;
+2. `Sec-Fetch-Site: same-origin` or `none`. The browser sets it, so it holds behind a proxy that rewrites `Host`; with `same-site` or `cross-site` only step 4 can accept the request;
+3. neither `Origin` nor `Sec-Fetch-Site`, which is a native client;
+4. the origin of `JACKUI_BASE_URL` or an entry of `JACKUI_ALLOWED_ORIGINS`;
+5. without `Sec-Fetch-Site` (browsers omit it on plain-http addresses), an `Origin` that names the received `Host` or the first `X-Forwarded-Host`. When that host carries a port, the port must match too; when the proxy stripped it, the name decides. The scheme is not compared, because TLS usually ends at the proxy.
+
+`Origin: null`, `*` and wildcard entries are not accepted in `JACKUI_ALLOWED_ORIGINS`; an unusable entry is reported in the log at startup.
+
+**If the UI answers `cross-origin request refused`**, set `JACKUI_BASE_URL` to the address in the browser, or make the proxy preserve `Host` or send `X-Forwarded-Host`. `JACKUI_ORIGIN_CHECK=off` disables the check.
+
+**Embedding.** A dashboard that shows JackUI in an iframe (Homarr, Organizr, Home Assistant...) needs its origin in `JACKUI_FRAME_ANCESTORS`. `https://*.example.com` is accepted; a bare `*` host is not. With an edge node, the setting of the node the browser talks to is the one that applies.
+
+**CORS details.** `Access-Control-Allow-Credentials` is never sent. Media routes (`isMediaPath`, GET/HEAD only) also answer any origin that presents a `?token=` while auth is on, because a media receiver loads playlists, segments and subtitles from an origin of its own.
 
 **Also in place:** the Transmission RPC keeps its session-id handshake, and the `?token=` fallback is restricted to media paths.
 
