@@ -88,10 +88,11 @@ function hasPriority(r: Row) {
 export type Planned = { action: RowAction; rows: Row[] }
 
 /** The actions valid for at least one row, each with the rows it is valid for. */
-export function planActions(rows: readonly Row[], c: ActionContext): Planned[] {
+export function planActions(rows: readonly Row[], c: ActionContext, only?: readonly ActionId[]): Planned[] {
   const archived = c.content.activeTab === 'archived' ? 'archived' : 'live'
   const view: View = c.guest ? 'guest' : archived
   return rowActions
+    .filter(a => !only || only.includes(a.id))
     .filter(a => a.views.includes(view) && (!a.single || rows.length === 1))
     .map(action => ({ action, rows: rows.filter(r => action.applies(r, c)) }))
     .filter(p => p.rows.length > 0)

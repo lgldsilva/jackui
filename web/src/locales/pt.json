@@ -11,6 +11,12 @@
     "noCategory": "Sem categoria",
     "noTracker": "Sem tracker",
     "hideEmpty": "Ocultar vazios",
+    "filterMenu": {
+      "title": "Filtro: {{filter}}",
+      "open": "Ações de {{filter}}",
+      "question": "Filtro: {{filter}}. Torrents em que a ação se aplica: {{total}}. Deseja continuar?",
+      "nothing": "Nenhuma ação disponível"
+    },
     "find": {
       "field": "Onde procurar",
       "any": "Tudo",

@@ -22,3 +22,12 @@
   .dm aside :is(button,select),.dm-hide-empty,.dm-search-option,.dm-clear {min-height:44px}
   .dm-search-option {min-width:44px}
 }
+.dm-filter {position:relative;display:flex}
+.dm aside .dm-filter-menu {width:24px;flex:none;padding:0;justify-content:center;opacity:0}
+.dm-filter:is(:hover,:focus-within) .dm-filter-menu {opacity:1}
+@media (max-width:767.98px),(pointer:coarse) {
+  .dm aside .dm-filter-menu {width:44px;opacity:1}
+}
+@container (max-width:1030px) {
+  .dm aside[data-show=true] {width:min(280px,85cqw)}
+}
