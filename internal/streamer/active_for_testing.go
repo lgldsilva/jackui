@@ -119,5 +119,5 @@ func (s *Streamer) TorrentLimitsForTesting(hash metainfo.Hash) (down, up int64) 
 	if e == nil {
 		return 0, 0
 	}
-	return e.downLimit, e.upLimit
+	return e.limits.downNow, e.limits.up
 }

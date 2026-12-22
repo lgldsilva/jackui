@@ -439,7 +439,7 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.userProgress(),
-		Seeds: deps.publication.seeds, Archive: deps.publication.intents, UserOf: publicationUser,
+		Seeds: deps.publication.seeds, Archive: limitsArchive{deps.publication.intents, deps.downloadsStore}, UserOf: publicationUser,
 		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID,
 		Packs: deps.publication.intents, Throttles: publicationThrottlesOf(deps.publication.nodes),
 		Batches: publicationBatches(deps.publication.requests, deps.publication.batches)})

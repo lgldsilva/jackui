@@ -63,6 +63,7 @@ func (s *Streamer) AcquireViewerFor(hash metainfo.Hash, owner string) {
 	e.viewers++
 	e.leaseAt = time.Now()
 	e.lastAccess = time.Now()
+	s.enforceLimitsLocked(e, e.leaseAt)
 	if e.dropTimer != nil {
 		e.dropTimer.Stop()
 		e.dropTimer = nil
@@ -94,6 +95,9 @@ func (s *Streamer) ReleaseViewerFor(hash metainfo.Hash, owner string) (scheduled
 	if !ok || !e.takeLease(owner) {
 		return false, false
 	}
+	// Whoever still reads without a lease says so with the next read.
+	e.limits.lastStreamed = time.Time{}
+	s.enforceLimitsLocked(e, time.Now())
 	if e.viewers > 0 {
 		return false, false // another viewer still watching
 	}

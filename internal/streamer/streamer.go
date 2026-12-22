@@ -129,10 +129,10 @@ type Streamer struct {
 	bandwidthMu sync.Mutex
 	// seedHasDownload tells tickSeeds a hash has a download row (nil: unknown).
 	seedHasDownload SeedHasDownload
-	// limitsMu guards torrentLimits and orders its reads (torrent_limits.go);
-	// taken before mu.
-	limitsMu      sync.Mutex
+	// torrentLimits is where per-torrent limits are stored and limitsRead
+	// numbers its reads (torrent_limits.go).
 	torrentLimits TorrentLimits
+	limitsRead    uint64
 	// jackettMu guards cfg.JackettAddr/JackettAPIKey, which PUT /config rewrites
 	// while Add requests read them.
 	jackettMu sync.RWMutex

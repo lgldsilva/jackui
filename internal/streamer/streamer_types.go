@@ -32,8 +32,7 @@ type entry struct {
 	// wholeWanted is the handle DownloadAll was applied to (SetWholeWanted). A
 	// handle, not a flag: a re-add under a new one starts with nothing wanted.
 	wholeWanted *torrent.Torrent
-	// downLimit and upLimit are the torrent's own rate limits (torrent_limits.go).
-	downLimit, upLimit int64
+	limits      entryLimits // the torrent's own rate limits (torrent_limits.go)
 	// viewers counts open player sessions watching this torrent (a "lease"). A
 	// stream-only torrent with no viewers is ephemeral and should stop seeding
 	// instead of lingering until the idle reaper. While viewers > 0 the torrent

@@ -24,14 +24,18 @@ func (s *Store) CreateSeedingFromFile(ctx context.Context, d Download) (*Downloa
 		return nil, errInvalidSeedRow
 	}
 	hash := strings.ToLower(d.InfoHash)
-	if _, err := s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet, tracker, category,
 			status, bytes_downloaded, completed_at, keep_seeding, priority)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, true, ?)
 		ON CONFLICT (user_id, info_hash, file_index) DO NOTHING`,
 		d.UserID, hash, d.FileIndex, d.FilePath, d.FileSize, d.Name, d.Magnet, d.Tracker, d.Category,
-		StatusCompleted, d.FileSize, PriorityNormal); err != nil {
+		StatusCompleted, d.FileSize, PriorityNormal)
+	if err != nil {
 		return nil, err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		s.limitsChanged(hash)
 	}
 	return s.GetByKey(ctx, d.UserID, hash, d.FileIndex)
 }

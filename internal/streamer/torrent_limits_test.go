@@ -123,12 +123,108 @@ func TestLimitsWiredOrChangedWhileRunning(t *testing.T) {
 	}
 }
 
+// limitedTorrent is a running torrent limited to 100 down and 50 up.
+func limitedTorrent(t *testing.T) (*Streamer, metainfo.Hash) {
+	t.Helper()
+	s := ctlStreamer(t, Config{})
+	hash := ctlAdd(t, s, "watched").InfoHash()
+	s.SetTorrentLimits(func(context.Context, string) (int64, int64, error) { return 100, 50, nil })
+	return s, hash
+}
+
+func wantInForce(t *testing.T, s *Streamer, hash metainfo.Hash, when string, down, up int64) {
+	t.Helper()
+	if d, u := s.TorrentLimitsForTesting(hash); d != down || u != up {
+		t.Errorf("%s: limits = %d %d, want %d %d", when, d, u, down, up)
+	}
+}
+
+func TestDownloadLimitWaitsWhileSomebodyWatches(t *testing.T) {
+	s, hash := limitedTorrent(t)
+	wantInForce(t, s, hash, "nobody", 100, 50)
+	s.AcquireViewerFor(hash, BackgroundViewer)
+	wantInForce(t, s, hash, "a publication", 100, 50)
+	s.AcquireViewerFor(hash, "u1:a")
+	wantInForce(t, s, hash, "one viewer", 0, 50)
+	s.AcquireViewerFor(hash, "u2:b")
+	(&trackingReader{streamer: s, hash: hash}).bumpAccess()
+	s.ReleaseViewerFor(hash, "u1:a")
+	wantInForce(t, s, hash, "one of two left", 0, 50)
+	s.ApplyTorrentLimits(hash)
+	wantInForce(t, s, hash, "changed meanwhile", 0, 50)
+	s.ReleaseViewerFor(hash, "u2:b")
+	wantInForce(t, s, hash, "the last one left", 100, 50)
+}
+
+func TestDownloadLimitReturnsAfterASilentViewer(t *testing.T) {
+	s, hash := limitedTorrent(t)
+	// An external player takes no lease.
+	(&trackingReader{streamer: s, hash: hash}).bumpAccess()
+	wantInForce(t, s, hash, "a read", 0, 50)
+	s.restoreLimits(time.Now())
+	wantInForce(t, s, hash, "right after the read", 0, 50)
+	s.restoreLimits(time.Now().Add(activeReadGuard))
+	wantInForce(t, s, hash, "a while after the read", 100, 50)
+
+	s.AcquireViewerFor(hash, "u1:closed-tab")
+	s.restoreLimits(time.Now().Add(s.leaseTTL() - time.Minute))
+	wantInForce(t, s, hash, "a paused player", 0, 50)
+	s.restoreLimits(time.Now().Add(s.leaseTTL()))
+	wantInForce(t, s, hash, "a lease that expired", 100, 50)
+}
+
+// A new limiter starts with a full bucket: applying again must not hand one out.
+func TestLimiterSurvivesApplyingAgain(t *testing.T) {
+	s := ctlStreamer(t, Config{})
+	hash := ctlAdd(t, s, "again").InfoHash()
+	limit := int64(1000)
+	s.SetTorrentLimits(func(context.Context, string) (int64, int64, error) { return limit, limit, nil })
+	before := s.activeEntry(hash).limits
+	before.upTo.AllowN(time.Now(), before.upTo.Burst())
+	s.ApplyTorrentLimits(hash)
+	limit = 2000
+	s.ApplyTorrentLimits(hash)
+	after := s.activeEntry(hash).limits
+	if after.downTo != before.downTo || after.upTo != before.upTo || after.upTo.Tokens() > 1<<16 {
+		t.Errorf("the limiter was replaced, %f tokens", after.upTo.Tokens())
+	}
+	wantInForce(t, s, hash, "after the change", 2000, 2000)
+}
+
+// A slow read must neither hold back other torrents nor undo a newer one.
+func TestStaleLimitReadIsDiscarded(t *testing.T) {
+	s := ctlStreamer(t, Config{})
+	hash, other := ctlAdd(t, s, "slow").InfoHash(), ctlAdd(t, s, "other").InfoHash()
+	entered, finish := make(chan struct{}), make(chan struct{})
+	var reads atomic.Int64
+	s.SetTorrentLimits(func(_ context.Context, h string) (int64, int64, error) {
+		if h != hash.HexString() {
+			return 7, 7, nil
+		}
+		if reads.Add(1) == 2 {
+			close(entered)
+			<-finish
+			return 1, 1, nil
+		}
+		return 2, 2, nil
+	})
+	done := make(chan struct{})
+	go func() { s.ApplyTorrentLimits(hash); close(done) }()
+	<-entered
+	s.ApplyTorrentLimits(other)
+	s.ApplyTorrentLimits(hash)
+	close(finish)
+	<-done
+	wantInForce(t, s, hash, "after the stale read", 2, 2)
+	wantInForce(t, s, other, "the other torrent", 7, 7)
+}
+
 func TestTorrentLimiter(t *testing.T) {
-	if torrentLimiter(0) != nil {
+	if torrentLimiter(nil, 0) != nil {
 		t.Error("0 is no limit")
 	}
-	// anacrolix needs the burst to hold a whole 16 KiB chunk.
-	if l := torrentLimiter(1000); l.Limit() != 1000 || l.Burst() < 16<<10 {
+	if l := torrentLimiter(nil, 1000); l.Limit() != 1000 || l.Burst() != rateBurst(1000) {
 		t.Errorf("limit %v burst %d", l.Limit(), l.Burst())
 	}
+	(*Streamer)(nil).ApplyAllTorrentLimits()
 }

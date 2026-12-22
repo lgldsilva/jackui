@@ -17,9 +17,9 @@ func (s *Store) EffectiveLimits(ctx context.Context, infoHash string) (down, up 
 	err = s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(CASE WHEN bool_and(COALESCE(p.down_limit, 0) > 0) THEN MAX(p.down_limit) END, 0),
 		       COALESCE(CASE WHEN bool_and(COALESCE(p.up_limit, 0) > 0) THEN MAX(p.up_limit) END, 0)
-		FROM (SELECT DISTINCT user_id FROM downloads WHERE info_hash IN (?, ?) AND archived_at IS NULL) o
+		FROM (SELECT DISTINCT user_id FROM downloads WHERE lower(info_hash) = ? AND archived_at IS NULL) o
 		LEFT JOIN torrent_prefs p ON p.user_id = o.user_id AND p.info_hash = ?`,
-		hash, strings.ToUpper(hash), hash).Scan(&down, &up)
+		hash, hash).Scan(&down, &up)
 	return down, up, err
 }
 
@@ -30,5 +30,13 @@ func (s *Store) OnLimitsChange(hook func(infoHash string)) { s.limitsHook = hook
 func (s *Store) limitsChanged(infoHash string) {
 	if s.limitsHook != nil {
 		s.limitsHook(infoHash)
+	}
+}
+
+// RowLimitsChanged reports that someone else changed a row of the store (a
+// publication archives the one it seeds through).
+func (s *Store) RowLimitsChanged(ctx context.Context, userID, id int) {
+	if d, err := s.Get(ctx, userID, id); err == nil {
+		s.limitsChanged(d.InfoHash)
 	}
 }

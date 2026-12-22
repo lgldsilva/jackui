@@ -64,3 +64,30 @@ func TestLimitsHookSeesEveryChangeOfOwners(t *testing.T) {
 		t.Fatalf("hook saw %v, want %v", seen, want)
 	}
 }
+
+func TestLimitsHookSeesRowsWrittenByOthers(t *testing.T) {
+	s := newTestStore(t)
+	var seen []string
+	s.OnLimitsChange(func(hash string) { seen = append(seen, hash) })
+	linked := Download{UserID: 1, InfoHash: strings.ToUpper(readdHash), Magnet: "m", FilePath: "/x"}
+	for range 2 { // new, then converted
+		if _, err := s.CreateLinked(t.Context(), linked, "/x", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linked.FileIndex = 1
+	for range 2 { // new, then found
+		if _, err := s.CreateSeedingFromFile(t.Context(), linked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row, err := s.GetByKey(t.Context(), 1, readdHash, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RowLimitsChanged(t.Context(), 1, row.ID)
+	s.RowLimitsChanged(t.Context(), 2, row.ID) // not theirs
+	if want := []string{readdHash, readdHash, readdHash, readdHash}; !slices.Equal(seen, want) {
+		t.Fatalf("hook saw %v", seen)
+	}
+}
