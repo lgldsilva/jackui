@@ -3,6 +3,7 @@ package streamer
 import (
 	"bytes"
 	"errors"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -59,16 +60,23 @@ func TestMetainfoTextStaysSmall(t *testing.T) {
 		if len(comment) > 1000 {
 			tiers = nil
 		}
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		start := time.Now()
-		f := factsWith(t, comment, tiers...)
-		took := time.Since(start)
-		runtime.ReadMemStats(&after)
+		// The counter is the whole process's, where earlier tests may still have
+		// work under way: the least of a few readings is ours.
+		var f MetainfoFacts
+		spent, took := uint64(math.MaxUint64), time.Hour
+		for range 5 {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			start := time.Now()
+			f = factsWith(t, comment, tiers...)
+			took = min(took, time.Since(start))
+			runtime.ReadMemStats(&after)
+			spent = min(spent, after.TotalAlloc-before.TotalAlloc)
+		}
 		if len(f.Comment) > 4096 {
 			t.Errorf("%s: %d bytes shown", name, len(f.Comment))
 		}
-		if spent := after.TotalAlloc - before.TotalAlloc; spent > 256<<10 {
+		if spent > 256<<10 {
 			t.Errorf("%s: %d bytes allocated", name, spent)
 		}
 		if took > time.Second {
