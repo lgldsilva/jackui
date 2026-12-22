@@ -50,10 +50,7 @@ export function useNodeStatus(admin: boolean, view: string): NodeState {
     if (mine !== run.current) return
     setState({ node: node?.session && node.limits ? node : undefined, peer, primary: role.current === 'primary' })
   }, [admin])
-  useEffect(() => {
-    void load()
-    return () => { run.current++ }
-  }, [load, view])
+  useEffect(() => { void load() }, [load, view])
   useVisiblePolling(load, POLL_MS)
   return state
 }

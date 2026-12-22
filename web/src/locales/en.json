@@ -19,7 +19,7 @@
       "up": "Upload",
       "unlimited": "unlimited",
       "totals": "Limit: {{limit}}. Since the server started: {{session}}",
-      "openLimits": "Open network and limits",
+      "openLimits": "Change limits",
       "details": "Connection details"
     },
     "missingFiles": "Missing files",

@@ -2,7 +2,7 @@
 .dm-facts {display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;min-width:0}
 .dm-facts>span {display:flex;align-items:center;gap:4px}
 .dm-rates {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-left:auto;font-weight:600}
-.dm-rate {display:flex;align-items:center;gap:6px;padding:2px 6px;border-radius:6px;white-space:nowrap}
+.dm-rate {display:flex;min-height:28px;align-items:center;gap:6px;padding:2px 6px;border-radius:6px;white-space:nowrap}
 .dm-totals {color:var(--text-secondary);font-weight:400}
 button.dm-rate:hover,.dm-unfold:hover {background:var(--hover-overlay)}
 .dm footer button:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}

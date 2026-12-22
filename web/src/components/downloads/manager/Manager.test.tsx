@@ -151,6 +151,9 @@ it('sorts, hides and restores columns, filters server and tracker, toggles rows 
   expect(p.classic).toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:i18n.t('manager.limits')}))
   expect(p.tab).toHaveBeenCalledWith('network')
+  click('button.dm-down')
+  expect(p.tab).toHaveBeenCalledTimes(2)
+  expect(p.tab).toHaveBeenLastCalledWith('network')
 })
 
 it('does not expose admin probes or selection commands to guests',()=>{

@@ -51,7 +51,7 @@ it('shows disk, DHT, connection, rates, limits and session totals', async () => 
 
 it('opens the limits from a rate, with a spoken name', async () => {
   render(show())
-  const name = 'Download 1 KB/s. Limite: 2 KB/s. Desde o início do servidor: 3 GB. Abrir rede e limites'
+  const name = 'Download 1 KB/s. Limite: 2 KB/s. Desde o início do servidor: 3 GB. Alterar limites'
   fireEvent.click(await screen.findByRole('button', { name }))
   expect(limits).toHaveBeenCalledTimes(1)
   expect(screen.getByRole('button', { name: /^Upload 0 KB\/s\. Limite: sem limite/ })).toBeVisible()
@@ -61,7 +61,7 @@ it('gives plain rates and no port details to whoever cannot change the limits', 
   render(show(false))
   await waitFor(() => expect(rates()).toHaveTextContent('(3 GB)'))
   expect(screen.getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual(['Detalhes da conexão'])
-  expect(facts()).not.toHaveTextContent('321')
+  expect(facts()).not.toHaveTextContent('Porta principal')
   expect(mocks.get.mock.calls.map(c => c[0])).toEqual(['/downloads/node-status'])
 })
 
