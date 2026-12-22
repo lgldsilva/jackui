@@ -6,8 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const unknownHostLog = "WARNING: request for host %q, which is not in JACKUI_ALLOWED_HOSTS " +
-	"(served anyway; reported once per host)"
+const unknownHostNote = "not in JACKUI_ALLOWED_HOSTS; served anyway; reported once per host"
 
 // warnUnknownHosts is an inventory aid, not a protection: it logs the Host
 // headers this node does not expect and serves the request all the same.
@@ -18,7 +17,7 @@ func warnUnknownHosts(p WebProtection) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		host, _ := splitHost(c.Request.Host)
 		if !expected[host] && !isLoopback(host) {
-			unknown.printf(unknownHostLog, host)
+			unknown.warn("request for host", host, unknownHostNote)
 		}
 	}
 }

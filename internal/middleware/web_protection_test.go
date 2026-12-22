@@ -152,7 +152,7 @@ func TestOnceLogIsBoundedAndRecovers(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	o := onceLog{now: func() time.Time { return now }}
 	for i := range 10 * maxLoggedValues {
-		o.printf("report %q", fmt.Sprintf("v%d", i))
+		o.warn("report", fmt.Sprintf("v%d", i), "note")
 	}
 	if len(o.seen) != maxLoggedValues || strings.Count(captured.String(), "report") != maxLoggedValues {
 		t.Fatalf("holds %d values, logged %s", len(o.seen), captured)
@@ -163,12 +163,12 @@ func TestOnceLogIsBoundedAndRecovers(t *testing.T) {
 
 	captured.Reset()
 	now = now.Add(onceLogReset - time.Second)
-	o.printf("report %q", "https://owner.test")
+	o.warn("report", "https://owner.test", "note")
 	if captured.Len() != 0 {
 		t.Fatalf("reset too early: %s", captured)
 	}
 	now = now.Add(time.Second)
-	o.printf("report %q", "https://owner.test")
+	o.warn("report", "https://owner.test", "note")
 	if !strings.Contains(captured.String(), "owner.test") || len(o.seen) != 1 {
 		t.Fatalf("a flood must not hide later values: %q (%d held)", captured, len(o.seen))
 	}
@@ -176,7 +176,7 @@ func TestOnceLogIsBoundedAndRecovers(t *testing.T) {
 	// A set that never filled keeps its promise of one line per value.
 	captured.Reset()
 	now = now.Add(10 * onceLogReset)
-	o.printf("report %q", "https://owner.test")
+	o.warn("report", "https://owner.test", "note")
 	if captured.Len() != 0 {
 		t.Fatalf("value repeated: %s", captured)
 	}
@@ -189,7 +189,7 @@ func TestOnceLogConcurrentUse(t *testing.T) {
 	for g := range 8 {
 		wg.Go(func() {
 			for i := range 200 {
-				o.printf("%q", fmt.Sprint(g, i%50))
+				o.warn("report", fmt.Sprint(g, i%50), "note")
 			}
 		})
 	}
@@ -221,5 +221,13 @@ func TestFramePolicy(t *testing.T) {
 				t.Fatalf("missing headers: %v", h)
 			}
 		})
+	}
+}
+
+func TestOnceLogQuotesTheValue(t *testing.T) {
+	captured := captureLog(t)
+	(&onceLog{}).warn("report", "evil\nWARNING: forged\r", "note")
+	if got := captured.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, `"evil\nWARNING: forged\r"`) {
+		t.Errorf("log = %q, want one line with the value quoted", got)
 	}
 }

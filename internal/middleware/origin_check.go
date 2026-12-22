@@ -12,8 +12,8 @@ const ErrOriginRefused = "cross-origin request refused"
 
 const headerFetchSite = "Sec-Fetch-Site"
 
-const refusedOriginLog = "WARNING: refused a state-changing request from origin %q: " +
-	"if this is your own address, set JACKUI_BASE_URL or JACKUI_ALLOWED_ORIGINS (see SECURITY.md; reported once per origin)"
+const refusedOriginNote = "if this is your own address, set JACKUI_BASE_URL or JACKUI_ALLOWED_ORIGINS, " +
+	"see SECURITY.md; reported once per origin"
 
 // originCheck answers 403 to state-changing requests a browser sent on behalf
 // of another site. Native clients send neither Origin nor Sec-Fetch-Site.
@@ -23,7 +23,7 @@ func originCheck(p WebProtection, s *site) gin.HandlerFunc {
 		if isReadMethod(c.Request.Method) || s.acceptsMutation(c.Request, p.RelayHeader) {
 			return
 		}
-		refused.printf(refusedOriginLog, describeOrigin(c.Request))
+		refused.warn("refused a state-changing request from origin", describeOrigin(c.Request), refusedOriginNote)
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": ErrOriginRefused})
 	}
 }

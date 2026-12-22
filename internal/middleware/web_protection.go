@@ -63,13 +63,15 @@ type onceLog struct {
 	now    func() time.Time // nil = time.Now
 }
 
-func (o *onceLog) printf(format, value string) {
+// warn logs what happened with value and a note. The value is always quoted, so
+// a client cannot forge log lines with it.
+func (o *onceLog) warn(what, value, note string) {
 	if len(value) > maxLoggedValueLen {
 		value = value[:maxLoggedValueLen]
 	}
 	first, full := o.admit(value)
 	if first {
-		log.Printf(format, value)
+		log.Printf("WARNING: %s %q (%s)", what, value, note)
 	}
 	if full {
 		log.Printf("WARNING: further values suppressed for %s after %d of the warnings above", onceLogReset, maxLoggedValues)
