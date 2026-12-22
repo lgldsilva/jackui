@@ -112,8 +112,33 @@ Modifies properties of existing torrents.
 ### torrent-remove
 Removes torrents from the download queue.
 
-**Params:** `ids` (required), `delete-local-data` (optional, not implemented — on-disk
-data stays until the streamer's LRU evicts it).
+**Params:** `ids` (required), `delete-local-data` (optional, default `false`: the
+torrent keeps running and its files stay).
+
+With `delete-local-data: true` every other download row is read first (an unreadable
+one fails the call before anything is deleted). Then the rows are removed, the torrents
+no row uses any more are dropped with their persisted seed, and the files are deleted:
+
+- **Only the torrent's own files** go: the file a finished row names, otherwise the
+  files listed in the torrent's cached metainfo (with their `.part` names). Folders are
+  removed only once empty. Without the metainfo a folder is kept.
+- **A file something uses stays**: another row (any user, any status, also through a
+  symlink, bind mount or hard link), an active torrent, or a publication or promotion not
+  finished yet (queued, running, or waiting for a retry or a restart).
+- **The files are looked at once, during the request.** What is in use at that moment, or
+  written afterwards by a download that was just stopping, stays on disk; removing the
+  last user later does not delete it. The tables are read again at least every 100 ms
+  while files are deleted, so a use that begins within that window can still lose a file.
+
+Row removal succeeds in any case; files are left in place, with the reason in the log,
+when they are outside the download and cache roots, reached through a symlink, part of a
+published Drive copy, of another size than the torrent or the row says, or when the row is
+archived, linked (dedup), a kept seed, or was never placed by the download worker.
+
+In the shared library only what auto-promote put there is deleted (an `*arr` download in
+the folder frozen for it, even if its label changed since). What a user promoted by hand
+never is. A torrent an `*arr` added stays its own even if a user later asks for the same
+one: they share the row, and the `*arr` removing it removes it for both.
 
 ### Other methods
 
@@ -254,7 +279,6 @@ curl -s -X POST http://localhost:8989/transmission/rpc \
 - [ ] `uploadRatio` / `uploadedEver` return 0 (we don't track per-torrent upload).
 - [ ] `torrentFile` returns empty (we don't store `.torrent` files on disk).
 - [ ] `torrent-set` doesn't persist per-download `seedRatioLimit` (accepted without error).
-- [ ] `torrent-remove` with `delete-local-data=true` doesn't delete on-disk data.
 - [ ] `files` `begin_piece`/`end_piece` are generic (don't reflect the real torrent layout).
 - [ ] Frequent `*arr` polling (~every 10s) over `ListAll()` + `streamer.Get()` can be
       costly with many torrents — consider caching the response.
