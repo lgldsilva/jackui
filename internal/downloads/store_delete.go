@@ -56,7 +56,7 @@ func (s *Store) deleteRow(ctx context.Context, row *Download) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := lockTorrent(ctx, tx, row.UserID, row.InfoHash); err != nil {
+	if err := lockQueue(ctx, tx, row.UserID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM downloads WHERE id=? AND user_id=?`, row.ID, row.UserID); err != nil {

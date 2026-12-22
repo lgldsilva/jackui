@@ -12,7 +12,8 @@ import (
 // queued_since of each.
 func (s *Store) RequeueWaiting(ctx context.Context, ids []int) (map[int]time.Time, error) {
 	rows, err := s.db.QueryContext(ctx, `UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP
-		WHERE id = ANY(?) AND status=? RETURNING id, queued_since`, StatusQueued, int64s(ids), StatusDownloading)
+		WHERE id IN (SELECT id FROM downloads WHERE id = ANY(?) AND status=? ORDER BY id FOR UPDATE)
+		RETURNING id, queued_since`, StatusQueued, int64s(ids), StatusDownloading)
 	if err != nil {
 		return nil, err
 	}

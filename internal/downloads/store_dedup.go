@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // CreateLinked records a COMPLETED download that points at a PRE-EXISTING file
@@ -19,6 +20,7 @@ func (s *Store) CreateLinked(ctx context.Context, d Download, externalPath strin
 	if d.FileIndex < 0 {
 		return nil, fmt.Errorf("linked download requires a concrete file_index (>=0), got %d", d.FileIndex)
 	}
+	d.InfoHash = strings.ToLower(d.InfoHash)
 	if existing, _ := s.GetByKey(ctx, d.UserID, d.InfoHash, d.FileIndex); existing != nil {
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE downloads SET status=?, file_path=?, file_size=?, bytes_downloaded=?,

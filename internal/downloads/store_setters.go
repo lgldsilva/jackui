@@ -3,6 +3,7 @@ package downloads
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // Field setters/updates of the store — extracted from store.go.
@@ -49,7 +50,8 @@ func (s *Store) SetStatusForUser(ctx context.Context, userID int, status string)
 	if !validStatus(status) {
 		return 0, fmt.Errorf(errInvalidStatus, status)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE downloads SET status=? WHERE user_id=? AND status NOT IN (?, ?) AND archived_at IS NULL`,
+	res, err := s.db.ExecContext(ctx, `UPDATE downloads SET status=? WHERE id IN (SELECT id FROM downloads
+		WHERE user_id=? AND status NOT IN (?, ?) AND archived_at IS NULL ORDER BY id FOR UPDATE)`,
 		status, userID, StatusCompleted, StatusFailed)
 	if err != nil {
 		return 0, err
@@ -65,24 +67,12 @@ func (s *Store) SetStatusByIDs(ctx context.Context, userID int, ids []int, statu
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	q := "UPDATE downloads SET status=? WHERE user_id=? AND id IN ("
-	args := []any{status, userID}
-	for i, id := range ids {
-		if i > 0 {
-			q += ","
-		}
-		q += "?"
-		args = append(args, id)
-	}
-	q += ")"
 	// Same terminal guard as SetStatus: a batch pause over a mixed selection
 	// skips the finished rows instead of stranding them, and the returned count
 	// reflects only the rows actually paused (the UI reports it back).
-	if status == StatusPaused {
-		q += " AND status NOT IN (?, ?)"
-		args = append(args, StatusCompleted, StatusFailed)
-	}
-	res, err := s.db.ExecContext(ctx, q, args...)
+	res, err := s.db.ExecContext(ctx, `UPDATE downloads SET status=? WHERE id IN (SELECT id FROM downloads
+		WHERE user_id=? AND id = ANY(?) AND NOT (?::boolean AND status IN (?, ?)) ORDER BY id FOR UPDATE)`,
+		status, userID, int64s(ids), status == StatusPaused, StatusCompleted, StatusFailed)
 	if err != nil {
 		return 0, err
 	}
@@ -194,7 +184,7 @@ func (s *Store) StopSeedByInfoHash(ctx context.Context, userID int, infoHash str
 	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE downloads SET seed_stopped_at=CURRENT_TIMESTAMP
-		WHERE user_id=? AND info_hash=?`,
+		WHERE id IN (SELECT id FROM downloads WHERE user_id=? AND info_hash=? ORDER BY id FOR UPDATE)`,
 		userID, infoHash)
 	return err
 }
@@ -219,6 +209,7 @@ func (s *Store) UpdateProgressBatch(ctx context.Context, items []ProgressUpdate)
 		return err
 	}
 	defer stmt.Close()
+	items = slices.SortedFunc(slices.Values(items), func(a, b ProgressUpdate) int { return a.ID - b.ID }) // see row_locks.go
 	for _, it := range items {
 		if _, err := stmt.ExecContext(ctx, it.Bytes, it.ID, it.UserID); err != nil {
 			_ = tx.Rollback()

@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"errors"
+	"slices"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
@@ -25,9 +25,7 @@ type execer interface {
 // A file the owner already has keeps its row: a paused or failed one goes back
 // to the queue and what p names replaces what was stored.
 func (s *Store) Add(ctx context.Context, p AddParams) (*AddResult, error) {
-	if p.OnlyNew {
-		p.InfoHash = strings.ToLower(p.InfoHash)
-	}
+	p.InfoHash = strings.ToLower(p.InfoHash)
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -62,25 +60,22 @@ func foundRow(row *Download) *AddResult {
 }
 
 func (s *Store) addIn(ctx context.Context, tx *dbutil.Tx, p AddParams) (*AddResult, error) {
-	if err := lockTorrent(ctx, tx, p.UserID, p.InfoHash); err != nil {
-		return nil, err
-	}
-	have, err := s.anyRowOf(ctx, tx, p.UserID, p.InfoHash)
+	have, err := s.lockForAdd(ctx, tx, p)
 	if err != nil {
 		return nil, err
 	}
-	if have != nil && p.OnlyNew {
-		return foundRow(have), nil
+	if len(have.torrent) > 0 && p.OnlyNew {
+		return foundRow(have.torrent[0]), nil
 	}
-	if err := savePrefs(ctx, tx, p, have == nil); err != nil {
+	if err := savePrefs(ctx, tx, p, len(have.torrent) == 0); err != nil {
 		return nil, err
 	}
-	res, err := s.addRows(ctx, tx, p)
+	res, err := s.addRows(ctx, tx, p, have)
 	if err != nil {
 		return nil, err
 	}
 	if p.QueueTop {
-		if err := s.moveToTop(ctx, tx, res.Rows); err != nil {
+		if err := s.moveToTop(ctx, tx, have, res.Rows); err != nil {
 			return nil, err
 		}
 	}
@@ -92,25 +87,28 @@ func (s *Store) addIn(ctx context.Context, tx *dbutil.Tx, p AddParams) (*AddResu
 	return res, nil
 }
 
-// addRows writes one row per file. Every read goes through x: it must see the
-// rows this same transaction already wrote.
-func (s *Store) addRows(ctx context.Context, x execer, p AddParams) (*AddResult, error) {
-	kept, err := keptCategory(ctx, x, p)
-	if err != nil {
+// addRows writes one row per file. What the owner's other rows of the torrent
+// hold in common (category, priority) reaches the new ones too.
+func (s *Store) addRows(ctx context.Context, x execer, p AddParams, have *lockedRows) (*AddResult, error) {
+	category := cmp.Or(p.Category, keptCategory(have.torrent, p.Source == SourceArr))
+	if err := setPriority(ctx, x, have.torrent, p.Priority); err != nil {
 		return nil, err
 	}
+	p.Priority = cmp.Or(p.Priority, topPriority(have.torrent))
 	res := &AddResult{Rows: make([]*Download, 0, len(p.Files))}
 	for _, f := range p.Files {
-		d := p.row(f)
-		row, err := s.getByKeyWith(ctx, x, d.UserID, d.InfoHash, d.FileIndex)
-		switch {
-		case err == nil:
+		row := have.file(f.Index)
+		var err error
+		if row != nil {
 			res.Requeued++
 			err = readd(ctx, x, row, p)
-		case errors.Is(err, sql.ErrNoRows):
+		} else {
 			res.Created++
-			d.Category = cmp.Or(d.Category, kept)
-			row, err = s.insertRow(ctx, x, d)
+			d := p.row(f)
+			d.Category = category
+			if row, err = s.insertRow(ctx, x, d); err == nil {
+				have.torrent = append(have.torrent, row)
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -137,18 +135,13 @@ func (s *Store) insertRow(ctx context.Context, x execer, d Download) (*Download,
 // filed away from it just because the request named no category. Never across
 // the *arr boundary: there the category is the *arr's label and names a shared
 // folder.
-func keptCategory(ctx context.Context, x execer, p AddParams) (string, error) {
-	if p.Category != "" {
-		return "", nil
+func keptCategory(torrent []*Download, arr bool) string {
+	for _, d := range slices.Backward(torrent) {
+		if d.Category != "" && (d.Source == SourceArr) == arr {
+			return d.Category
+		}
 	}
-	var category string
-	err := x.QueryRowContext(ctx, `SELECT category FROM downloads
-		WHERE user_id=? AND info_hash=? AND category<>'' AND (source=?)=? ORDER BY id DESC LIMIT 1`,
-		p.UserID, p.InfoHash, SourceArr, p.Source == SourceArr).Scan(&category)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return category, err
+	return ""
 }
 
 // Create adds one row with the default options, or returns the one the user

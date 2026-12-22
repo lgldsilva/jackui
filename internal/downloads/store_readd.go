@@ -18,15 +18,14 @@ func readd(ctx context.Context, x execer, row *Download, p AddParams) error {
 	}
 	next := *row
 	next.Tracker, next.Category = cmp.Or(p.Tracker, row.Tracker), cmp.Or(p.Category, row.Category)
-	next.Priority = cmp.Or(p.Priority, row.Priority)
 	if p.SeedAfter != nil && row.Status != StatusCompleted {
 		next.SeedAfter = *p.SeedAfter
 	}
 	if next == *row {
 		return nil
 	}
-	_, err := x.ExecContext(ctx, `UPDATE downloads SET tracker=?, category=?, priority=?, seed_after=? WHERE id=?`,
-		next.Tracker, next.Category, next.Priority, next.SeedAfter, row.ID)
+	_, err := x.ExecContext(ctx, `UPDATE downloads SET tracker=?, category=?, seed_after=? WHERE id=?`,
+		next.Tracker, next.Category, next.SeedAfter, row.ID)
 	if err == nil {
 		*row = next
 	}
