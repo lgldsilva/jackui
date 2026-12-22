@@ -562,17 +562,27 @@
   },
   "stats": {
     "title": "Estatísticas",
+    "loading": "Carregando estatísticas…",
+    "refresh": "Atualizar",
+    "error_network": "Sem resposta do servidor. Verifique a conexão e tente novamente.",
+    "error_server": "O servidor não conseguiu calcular as estatísticas. Tente novamente em instantes.",
+    "outdated": "Estatísticas desatualizadas: a última atualização foi em {{time}}",
     "watch_time": "Tempo assistido",
     "titles": "Títulos na biblioteca",
-    "titles_hint": "{{completed}} concluídos · {{inProgress}} em andamento",
+    "titles_completed_one": "{{count, number}} concluído",
+    "titles_completed_other": "{{count, number}} concluídos",
+    "titles_in_progress": "{{count, number}} em andamento",
     "downloaded": "Baixado",
-    "downloads_hint": "{{completed}} de {{total}} downloads concluídos",
+    "downloads_hint_one": "{{completed}} de {{count, number}} download concluído",
+    "downloads_hint_other": "{{completed}} de {{count, number}} downloads concluídos",
     "searches": "Buscas feitas",
     "watchlists": "Watchlists",
-    "watchlists_hint": "{{hits}} detecções",
+    "watchlists_hint_one": "{{count, number}} detecção",
+    "watchlists_hint_other": "{{count, number}} detecções",
     "added_by_month": "Adições à biblioteca (6 meses)",
     "plays_by_weekday": "Reproduções por dia da semana",
     "plays_by_hour": "Reproduções por hora do dia",
+    "hour": "{{hour}}h",
     "by_kind": "Por tipo",
     "kind": {
       "video": "Vídeo",
@@ -588,7 +598,7 @@
       "fri": "sex",
       "sat": "sáb"
     },
-    "disclaimer": "Tempo assistido é aproximado (posição acumulada por título; reassistir não soma). Dias/horas usam o último play de cada título."
+    "disclaimer": "Tempo assistido é aproximado (posição acumulada por título; reassistir não soma). Dias/horas usam a última reprodução de cada título."
   },
   "downloads": {
     "dest": {

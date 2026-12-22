@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatWatchTime, barHeights, monthLabel } from './stats'
+import { formatWatchTime, barHeights, localizedBytes, monthLabel } from './stats'
 
 describe('formatWatchTime', () => {
   it('renders dashes for zero/negative', () => {
@@ -14,6 +14,23 @@ describe('formatWatchTime', () => {
   })
   it('renders hours and minutes', () => {
     expect(formatWatchTime(2 * 3600 + 30 * 60 + 59)).toBe('2h 30min')
+  })
+  it('does not round a short play down to zero', () => {
+    expect(formatWatchTime(20)).toBe('<1min')
+  })
+  it('groups large hour counts in the given locale', () => {
+    expect(formatWatchTime(1500 * 3600, 'pt-BR')).toBe('1.500h')
+    expect(formatWatchTime(1500 * 3600 + 60, 'en-US')).toBe('1,500h 1min')
+  })
+})
+
+describe('localizedBytes', () => {
+  it('uses the decimal separator of the locale', () => {
+    expect(localizedBytes(1.5 * 1024 ** 3, 'pt-BR')).toBe('1,5 GB')
+    expect(localizedBytes(1.5 * 1024 ** 3, 'en-US')).toBe('1.5 GB')
+  })
+  it('keeps a real zero', () => {
+    expect(localizedBytes(0, 'pt-BR')).toBe('0 B')
   })
 })
 
