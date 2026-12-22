@@ -99,7 +99,7 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 		b.InvalidatePath(srcAbs)
 		b.InvalidatePath(dstAbs)
 		job.Done()
-	})
+	}, srcAbs, dstAbs)
 	c.JSON(http.StatusAccepted, gin.H{"moved": moved, "jobId": job.ID(), "async": true})
 }
 

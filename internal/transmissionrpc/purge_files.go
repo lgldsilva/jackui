@@ -24,7 +24,7 @@ var (
 	errDataInUse      = errors.New("another download uses these files")
 	errReplaced       = errors.New("the file was replaced meanwhile")
 	errPublishing     = errors.New("a publication still reads this file")
-	errMoving         = errors.New("a promotion not finished yet needs this file")
+	errMoving         = errors.New("a move not finished yet needs this file")
 	errUnknownUse     = errors.New("cannot tell whether another download uses these files")
 )
 

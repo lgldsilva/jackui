@@ -125,6 +125,11 @@ no row uses any more are dropped with their persisted seed, and the files are de
 - **A file something uses stays**: another row (any user, any status, also through a
   symlink, bind mount or hard link), an active torrent, or a publication or promotion not
   finished yet (queued, running, or waiting for a retry or a restart).
+- **A move in progress keeps both its ends**: while files are being moved or promoted in
+  JackUI (queued or running, by any user), neither the source nor the destination is deleted.
+  A promoted folder that a restart cut short and that then found other content at its
+  destination blocks both too, until that conflict is resolved and JackUI, restarted,
+  finishes the move.
 - **The files are looked at once, during the request.** What is in use at that moment, or
   written afterwards by a download that was just stopping, stays on disk; removing the
   last user later does not delete it. The tables are read again at least every 100 ms
