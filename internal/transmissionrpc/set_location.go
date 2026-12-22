@@ -7,7 +7,10 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 )
 
-const errSetLocationUnsupported = "torrent-set-location is not supported: the data was not moved"
+const (
+	errSetLocationUnsupported = "torrent-set-location is not supported: the data was not moved"
+	errLocationOutside        = "location outside allowed download directory"
+)
 
 // ─── torrent-set-location ──────────────────────────────────────────────────
 
@@ -25,9 +28,11 @@ func (h *Handler) methodTorrentSetLocation(args map[string]interface{}, ident rp
 	if location == "" {
 		return successResp(nil)
 	}
-	cleanLoc, okLoc := h.confinePath(location)
-	if !okLoc {
-		return failResp("location outside allowed download directory")
+	loc, allowed := h.confinePath(location)
+	if !allowed {
+		// Under auto-promote the location reported for an *arr download is in the
+		// shared library: naming it back is fine, for that download.
+		loc = filepath.Clean(location)
 	}
 	if h.store == nil {
 		return successResp(nil)
@@ -37,9 +42,19 @@ func (h *Handler) methodTorrentSetLocation(args map[string]interface{}, ident rp
 		return failResp(fmt.Sprintf(errListDownloads, err))
 	}
 	for _, d := range all {
-		if ids[d.ID] && ident.owns(d) && !h.isAt(d, cleanLoc) {
-			return failResp(errSetLocationUnsupported)
+		if !ids[d.ID] || !ident.owns(d) {
+			continue
 		}
+		if !h.isAt(d, loc) {
+			if allowed {
+				return failResp(errSetLocationUnsupported)
+			}
+			return failResp(errLocationOutside)
+		}
+		allowed = true
+	}
+	if !allowed {
+		return failResp(errLocationOutside)
 	}
 	return successResp(nil)
 }

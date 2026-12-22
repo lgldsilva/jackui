@@ -52,3 +52,28 @@ func TestSetLocation_CurrentLocationSucceeds(t *testing.T) {
 		}
 	}
 }
+
+// Under auto-promote torrent-get reports a folder of the shared library for an
+// *arr download, so that one can be named back; nothing else there can.
+func TestSetLocation_ReportedAutoPromoteDir(t *testing.T) {
+	f := newRemoveFixture(t)
+	f.h.autoPromote = func() bool { return true }
+	arr := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FilePath: f.file("a.mkv"), Category: "tv", Source: downloads.SourceArr})
+	own := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('b'), FilePath: f.file("b.mkv"), Category: "tv"})
+	tv := filepath.Join(f.shared, "tv")
+	for _, c := range []struct {
+		id   int
+		loc  string
+		want string
+	}{
+		{arr.ID, tv, "success"},
+		{arr.ID, f.shared, errLocationOutside},
+		{own.ID, tv, errLocationOutside},
+		{own.ID + 1, tv, errLocationOutside},
+	} {
+		resp := f.h.methodTorrentSetLocation(map[string]interface{}{"ids": []interface{}{float64(c.id)}, "location": c.loc}, sysIdent)
+		if resp.Result != c.want {
+			t.Errorf("row %d, location %q: %q, want %q", c.id, c.loc, resp.Result, c.want)
+		}
+	}
+}
