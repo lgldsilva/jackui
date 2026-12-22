@@ -9,10 +9,11 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 // publicationViewer owns the viewer lease the publication holds on a torrent.
-const publicationViewer = "publication"
+const publicationViewer = streamer.BackgroundViewer
 
 const publicationActivateTimeout = 90 * time.Second
 

@@ -2,11 +2,13 @@ package streamer
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,6 +83,7 @@ func leech(t *testing.T, up int64) (*Streamer, *torrent.Torrent, func() int64) {
 	if err := seed.VerifyDataContext(t.Context()); err != nil || seed.BytesMissing() != 0 {
 		t.Fatalf("the seeder misses %d bytes, %v", seed.BytesMissing(), err)
 	}
+	s.active[seed.InfoHash()] = &entry{t: seed, lastAccess: time.Now()}
 	cfg := loopbackConfig(leechDir)
 	cfg.DefaultStorage = storage.NewMMap(leechDir)
 	tor, _ := loopbackClient(t, cfg).AddTorrentOpt(torrent.AddTorrentOpts{
@@ -99,25 +102,56 @@ func leech(t *testing.T, up int64) (*Streamer, *torrent.Torrent, func() int64) {
 	return s, tor, sent
 }
 
-// Requests accepted under the old limit are answered under a lower one, and the
-// new limit holds: at most the bucket goes out on top of it.
+// wantUploadLimited checks that the limit, just set, holds (at most the bucket
+// goes out on top of it) and that lifting it lets the rest through.
+func wantUploadLimited(t *testing.T, tor *torrent.Torrent, sent func() int64, lift func()) {
+	t.Helper()
+	const window = 4 * time.Second
+	at := sent()
+	time.Sleep(window)
+	if got, most := sent()-at, int64(uploadLimit*4+minRateBurst+(512<<10)); got < uploadLimit || got > most {
+		t.Errorf("sent %d KiB in %s, want %d to %d", got>>10, window, uploadLimit>>10, most>>10)
+	}
+	lift()
+	select {
+	case <-tor.Complete().On():
+	case <-time.After(30 * time.Second):
+		t.Fatalf("stuck with %d bytes missing", tor.BytesMissing())
+	}
+}
+
+const uploadLimit = 512 << 10
+
+// Requests accepted under the old limit are answered under a lower one.
 func TestLoweringTheUploadLimitKeepsQueuedRequests(t *testing.T) {
-	const limit, window = 512 << 10, 4 * time.Second
 	for name, before := range map[string]int64{"unlimited": 0, "higher limit": 4 << 20} {
 		t.Run(name, func(t *testing.T) {
 			s, tor, sent := leech(t, before)
-			s.SetRateLimits(0, limit)
-			at := sent()
-			time.Sleep(window)
-			if got, most := sent()-at, int64(limit*4+minRateBurst+(512<<10)); got < limit || got > most {
-				t.Errorf("sent %d KiB in %s, want %d to %d", got>>10, window, limit>>10, most>>10)
+			s.SetRateLimits(0, uploadLimit)
+			wantUploadLimited(t, tor, sent, func() { s.SetRateLimits(0, 0) })
+		})
+	}
+}
+
+// The same for the torrent's own limit, however it arrives. A torrent resumed at
+// boot serves requests before the limits are wired.
+func TestTorrentUploadLimitKeepsQueuedRequests(t *testing.T) {
+	for name, before := range map[string][]int64{"wired later": nil, "set": {0}, "lowered": {4 << 20}} {
+		t.Run(name, func(t *testing.T) {
+			s, tor, sent := leech(t, 0)
+			var limit atomic.Int64
+			source := func(context.Context, string) (int64, int64, error) { return 0, limit.Load(), nil }
+			for _, l := range before {
+				limit.Store(l)
+				s.SetTorrentLimits(source)
 			}
-			s.SetRateLimits(0, 0)
-			select {
-			case <-tor.Complete().On():
-			case <-time.After(30 * time.Second):
-				t.Fatalf("stuck with %d bytes missing", tor.BytesMissing())
+			limit.Store(uploadLimit)
+			if before == nil {
+				s.SetTorrentLimits(source)
+			} else {
+				s.ApplyAllTorrentLimits()
 			}
+			wantUploadLimited(t, tor, sent, func() { limit.Store(0); s.ApplyAllTorrentLimits() })
 		})
 	}
 }
@@ -175,4 +209,18 @@ func TestLoweringTheDownloadLimitDuringARead(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatalf("stuck with %d bytes missing", tor.BytesMissing())
 	}
+}
+
+// seeder returns a client that has the 4 MiB of a torrent.
+func seeder(t *testing.T) (*torrent.Client, *metainfo.MetaInfo) {
+	t.Helper()
+	dir := t.TempDir()
+	mi := loopbackPayload(t, dir, 4<<20)
+	seed := loopbackClient(t, loopbackConfig(dir))
+	if tor, err := seed.AddTorrent(mi); err != nil {
+		t.Fatal(err)
+	} else if err := tor.VerifyDataContext(t.Context()); err != nil || tor.BytesMissing() != 0 {
+		t.Fatalf("the seeder misses %d bytes, %v", tor.BytesMissing(), err)
+	}
+	return seed, mi
 }

@@ -29,6 +29,7 @@ func (s *Store) CreateLinked(ctx context.Context, d Download, externalPath strin
 		if err != nil {
 			return nil, err
 		}
+		s.limitsChanged(d.InfoHash)
 		return s.Get(ctx, d.UserID, existing.ID)
 	}
 	// PG driver has no LastInsertId → RETURNING id (mirrors insertRow).
@@ -42,6 +43,7 @@ func (s *Store) CreateLinked(ctx context.Context, d Download, externalPath strin
 	if err != nil {
 		return nil, err
 	}
+	s.limitsChanged(d.InfoHash)
 	return s.Get(ctx, d.UserID, int(id))
 }
 

@@ -26,7 +26,7 @@ type execer interface {
 // to the queue and what p names replaces what was stored.
 func (s *Store) Add(ctx context.Context, p AddParams) (*AddResult, error) {
 	p.InfoHash = strings.ToLower(p.InfoHash)
-	if err := p.validate(); err != nil {
+	if err := p.Validate(); err != nil {
 		return nil, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -48,6 +48,7 @@ func (s *Store) Add(ctx context.Context, p AddParams) (*AddResult, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.limitsChanged(p.InfoHash)
 	return res, nil
 }
 

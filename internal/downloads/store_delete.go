@@ -45,6 +45,7 @@ func (s *Store) deleteScoped(ctx context.Context, id, userID int, isAdmin bool) 
 	if err := s.deleteRow(ctx, row); err != nil {
 		return nil, err
 	}
+	s.limitsChanged(row.InfoHash)
 	return row, nil
 }
 

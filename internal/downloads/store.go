@@ -208,6 +208,8 @@ func (d Download) SeedSource() string {
 type Store struct {
 	db      *dbutil.DB
 	missing missingFiles // written by the worker's missing-files sweep
+	// limitsHook is set once at start (OnLimitsChange).
+	limitsHook func(infoHash string)
 }
 
 // New wires the downloads store onto the shared Postgres pool. Schema is applied

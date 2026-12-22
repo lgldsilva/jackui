@@ -288,11 +288,13 @@ func (s *Streamer) registerTorrent(t *torrent.Torrent) *TorrentInfo {
 		// ReleaseViewer scheduled a drop while playback was still going.
 		e.t = t
 		e.lastAccess = now
+		s.enforceLimitsLocked(e, now)
 	} else {
 		e = &entry{t: t, lastAccess: now, lastSampleAt: now}
 		s.active[t.InfoHash()] = e
 	}
 	s.mu.Unlock()
+	s.ApplyTorrentLimits(t.InfoHash())
 	if !s.IsRelocated(t.InfoHash()) || s.loadCachedMetainfo(t.InfoHash()) == nil {
 		s.persistMetainfo(t)
 	}

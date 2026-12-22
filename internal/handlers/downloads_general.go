@@ -38,8 +38,8 @@ type torrentConnections struct {
 	Max         int `json:"max"`
 }
 
-// nodeRateLimits are the caps in force, shared by every torrent of the node
-// (there is none per torrent); 0 = unlimited.
+// nodeRateLimits are the caps shared by every torrent of the node, besides each
+// torrent's own; 0 = unlimited.
 type nodeRateLimits struct {
 	Down int64 `json:"down"`
 	Up   int64 `json:"up"`

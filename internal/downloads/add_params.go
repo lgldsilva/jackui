@@ -73,13 +73,14 @@ type InvalidAddError string
 
 func (e InvalidAddError) Error() string { return string(e) }
 
-// validate is the only place that judges the options of an add.
-func (p AddParams) validate() error {
+// Validate is the only place that judges the options of an add. Add calls it;
+// a caller with work to do first (resolving the destination) may do so earlier.
+func (p AddParams) Validate() error {
 	switch {
 	case p.InfoHash == "" || p.Magnet == "":
 		return InvalidAddError("infoHash and magnet are required")
 	case len(p.Files) == 0:
-		return InvalidAddError("no files to add")
+		return InvalidAddError("files must not be empty")
 	case p.Priority != "" && !validPriority(p.Priority):
 		return InvalidAddError(fmt.Sprintf(errInvalidPriority, p.Priority))
 	case p.Paused && p.QueueTop:

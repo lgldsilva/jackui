@@ -189,8 +189,9 @@ func respondAdminChangeError(c *gin.Context, err error) {
 	httpshared.RespondError(c, http.StatusInternalServerError, err)
 }
 
-// DeleteUser handles DELETE /api/auth/users/:id (admin only).
-func DeleteUser(store *auth.Store) gin.HandlerFunc {
+// DeleteUser handles DELETE /api/auth/users/:id (admin only). after runs once
+// the user and everything they own is gone.
+func DeleteUser(store *auth.Store, after ...func()) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := strconv.Atoi(c.Param("id"))
 		if err != nil {
@@ -205,6 +206,9 @@ func DeleteUser(store *auth.Store) gin.HandlerFunc {
 		if err := store.DeleteUser(c.Request.Context(), id); err != nil {
 			respondAdminChangeError(c, err)
 			return
+		}
+		for _, f := range after {
+			f()
 		}
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 	}

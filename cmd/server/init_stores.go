@@ -120,6 +120,7 @@ func initDownloadsStore(deps *appDeps) {
 	}
 	deps.downloadsStore = d
 	log.Printf("Downloads: PostgreSQL")
+	wireTorrentLimits(deps.streamSrv, d)
 	if deps.cfg.IsEdge() {
 		// The queue lives in the shared DB but only the primary runs the worker:
 		// a second worker would leech every active row, steal in-flight moves at
@@ -128,6 +129,18 @@ func initDownloadsStore(deps *appDeps) {
 		return
 	}
 	startDownloadsWorker(deps, d)
+}
+
+// wireTorrentLimits applies the per-torrent rate limits users asked for to every
+// torrent this node runs, now and whenever one starts or its owners change.
+func wireTorrentLimits(s *streamer.Streamer, d *downloads.Store) {
+	s.SetTorrentLimits(d.EffectiveLimits)
+	d.OnLimitsChange(func(infoHash string) {
+		var h metainfo.Hash
+		if h.FromHexString(infoHash) == nil {
+			s.ApplyTorrentLimits(h)
+		}
+	})
 }
 
 // startDownloadsWorker wires the primary-only side of downloads: pending-transfer

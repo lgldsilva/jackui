@@ -259,6 +259,7 @@ func TestHashSpellingsUseTheIndex(t *testing.T) {
 		sqlOtherCompletedRow: {lower, upper, []int64{1}, StatusCompleted},
 		sqlHashOwners:        {lower, upper},
 		sqlByKey:             {1, lower, upper, 0},
+		sqlEffectiveLimits:   {lower, upper, lower},
 		sqlAnyRow:            {1, lower, upper},
 		sqlLockForAdd:        {1, lower, upper, false, "a"},
 		sqlCompletedPathAny:  {lower, upper, 0},

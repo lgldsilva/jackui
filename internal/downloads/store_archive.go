@@ -53,6 +53,9 @@ func (s *Store) SetArchivedScoped(ctx context.Context, userID, id int, isAdmin, 
 	if lerr == nil && row != nil && errors.Is(err, sql.ErrNoRows) {
 		return row, ErrSeedsPublication
 	}
+	if row != nil {
+		s.limitsChanged(row.InfoHash)
+	}
 	return row, lerr
 }
 

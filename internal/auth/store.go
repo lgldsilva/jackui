@@ -343,6 +343,10 @@ func (s *Store) DeleteUser(ctx context.Context, id int) error {
 		if _, err := q.ExecContext(ctx, dbutil.DownloadsQueueLockSQL, id); err != nil {
 			return err
 		}
+		// Whoever writes several downloads locks them by id; the cascade does not.
+		if _, err := q.ExecContext(ctx, "SELECT id FROM downloads WHERE user_id = ? ORDER BY id FOR UPDATE", id); err != nil {
+			return err
+		}
 		_, err := q.ExecContext(ctx, "DELETE FROM users WHERE id = ?", id)
 		return err
 	})

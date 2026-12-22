@@ -849,6 +849,72 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ApiError' }
 
+    post:
+      operationId: downloadsCreate
+      tags: [downloads]
+      summary: Queue one file of a torrent, or the whole torrent.
+      description: >
+        Adding a file the caller already has returns its row: a paused or failed
+        one goes back to the queue, what the request names replaces what was
+        stored and what it leaves out stays.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/DownloadAddOptions' }
+                - { $ref: '#/components/schemas/DownloadAddFile' }
+      responses:
+        '200':
+          description: The row, in its final state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Download' }
+        '400': { $ref: '#/components/responses/DownloadAddRefused' }
+        '401': { $ref: '#/components/responses/DownloadAddRefused' }
+        '403': { $ref: '#/components/responses/DownloadAddRefused' }
+
+  /api/downloads/batch:
+    post:
+      operationId: downloadsBatchCreate
+      tags: [downloads]
+      summary: Queue several files of one torrent, all or none.
+      description: Same rules as POST /api/downloads; the options apply to every file.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/DownloadAddOptions' }
+                - type: object
+                  required: [files]
+                  properties:
+                    files:
+                      type: array
+                      minItems: 1
+                      items: { $ref: '#/components/schemas/DownloadAddFile' }
+      responses:
+        '200':
+          description: One row per file, in the order of the request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created, requeued]
+                properties:
+                  created:
+                    type: array
+                    description: Every resulting row, the ones that already existed included.
+                    items: { $ref: '#/components/schemas/Download' }
+                  requeued: { type: integer, description: How many of them already existed. }
+        '400': { $ref: '#/components/responses/DownloadAddRefused' }
+        '401': { $ref: '#/components/responses/DownloadAddRefused' }
+        '403': { $ref: '#/components/responses/DownloadAddRefused' }
+
   /api/downloads/{id}/details:
     get:
       operationId: downloadsDetails
@@ -1023,6 +1089,11 @@ components:
     mediaTokenAuth: { type: http, scheme: bearer, bearerFormat: JWT, description: Short-lived media token (POST /api/auth/media-token) }
     deviceKeyAuth: { type: apiKey, in: header, name: Authorization, description: 'Paired device key: "Device jkd_…"' }
   responses:
+    DownloadAddRefused:
+      description: Nothing was added. 400 = invalid or unsupported option, 401 = not authenticated, 403 = destination not allowed.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
     AuthError:
       description: Stable error shape {"error","code"} (issue #201 item 2)
       content:
@@ -1302,13 +1373,42 @@ components:
             max: { type: integer }
         rateLimits:
           type: object
-          description: 'Caps in bytes/s shared by every torrent of the node (there is none per torrent); 0 = unlimited.'
+          description: 'Caps in bytes/s shared by every torrent of the node, besides each torrent''s own; 0 = unlimited.'
           required: [down, up]
           properties:
             down: { type: integer, format: int64 }
             up: { type: integer, format: int64 }
         avgDownRate: { type: integer, format: int64, description: 'Bytes/s: totalDownloaded over the active time before seeding' }
         avgUpRate: { type: integer, format: int64, description: 'Bytes/s: totalUploaded over activeSeconds' }
+    DownloadAddFile:
+      type: object
+      properties:
+        fileIndex: { type: integer, minimum: -2, default: 0, description: 'File in the torrent; -1 = pick the best file, -2 = the whole torrent' }
+        filePath: { type: string }
+        fileSize: { type: integer, format: int64 }
+    DownloadAddOptions:
+      type: object
+      description: >
+        What POST /api/downloads and /api/downloads/batch share. An option left
+        out means the default for a new torrent, and no change for one the
+        caller already has. These are planned and answer 400 until they have an
+        effect: sequential, firstLastPiece, stopCondition, contentLayout,
+        skipChecking, tags, and priority inside files.
+      required: [infoHash, magnet]
+      properties:
+        infoHash: { type: string }
+        magnet: { type: string, description: Magnet or .torrent URL }
+        name: { type: string, description: Label until the metadata gives the real name }
+        tracker: { type: string }
+        category: { type: string }
+        destBase: { type: string, description: 'One of GET /api/downloads/destinations; empty = the default folder' }
+        destSubdir: { type: string }
+        paused: { type: boolean, default: false, description: Add it without starting; a finished row stays finished }
+        queueTop: { type: boolean, default: false, description: 'Put it before the caller''s other waiting torrents of the same priority, never before another user''s. Not with paused.' }
+        priority: { type: string, enum: [high, normal, low], description: Queue priority of the torrent }
+        seedAfter: { type: boolean, description: Keep seeding once completed if the seeding rules accept its tracker; no effect on a finished row }
+        downLimit: { type: integer, format: int64, minimum: 0, maximum: 2048000000, description: 'Bytes per second for the whole torrent, 0 = no limit. When several users have the torrent the highest limit applies, and none if one of them set none. Raising or removing a very low limit may take some seconds to be felt.' }
+        upLimit: { type: integer, format: int64, minimum: 0, maximum: 2048000000, description: As downLimit }
     DownloadDisplayState:
       type: string
       description: >
