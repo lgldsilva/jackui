@@ -25,7 +25,7 @@ func startTorrentTotals(deps *appDeps) {
 		return
 	}
 	rec := torrenttotals.NewRecorder(torrenttotals.FromStreamer(deps.streamSrv), store)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background()) // NOSONAR: go:S8188 — cancelled by the cleanup below, as the recorder outlives this function
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

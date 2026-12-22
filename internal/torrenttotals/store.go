@@ -113,7 +113,7 @@ func (s *Store) Add(ctx context.Context, deltas []Delta) error {
 	if s == nil {
 		return ErrInvalid
 	}
-	if _, err := s.db.ExecContext(ctx, qPurge); err != nil || len(deltas) == 0 {
+	if _, err := s.db.ExecContext(ctx, qPurge); err != nil || len(deltas) == 0 { // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 		return err
 	}
 	n := len(deltas)
@@ -127,7 +127,7 @@ func (s *Store) Add(ctx context.Context, deltas []Delta) error {
 		activity[i], complete[i] = timePtr(d.LastActivityAt), timePtr(d.SeenCompleteAt)
 		since[i], rowSince[i] = d.Since, d.RowSince
 	}
-	_, err := s.db.ExecContext(ctx, qAdd, hashes, down, up, active, seeding, activity, complete, since, rowSince)
+	_, err := s.db.ExecContext(ctx, qAdd, hashes, down, up, active, seeding, activity, complete, since, rowSince) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	return err
 }
 
@@ -152,7 +152,7 @@ func (s *Store) Get(ctx context.Context, hashes []string) (map[string]Totals, er
 	if len(hashes) == 0 {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, qGet, hashes)
+	rows, err := s.db.QueryContext(ctx, qGet, hashes) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func (s *Store) Rows(ctx context.Context, hashes []string) (map[string]Row, erro
 	if s == nil {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qRows, hashes)
+	rows, err := s.db.QueryContext(ctx, qRows, hashes) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
