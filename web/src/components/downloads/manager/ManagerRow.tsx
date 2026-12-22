@@ -1,8 +1,10 @@
 import { Info } from 'lucide-react'
+import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { speed, type ColumnDef } from './columns'
 import type { Row } from './queue'
 
+export type OpenMenu = (r: Row, x: number, y: number, opener: HTMLElement) => void
 type Props = {
   row: Row
   columns: readonly ColumnDef[]
@@ -11,17 +13,24 @@ type Props = {
   disabled: boolean
   toggle: (r: Row) => void
   inspect: (r: Row) => void
-  menu: (r: Row, x: number, y: number) => void
+  menu: OpenMenu
 }
 
 export function ManagerRow({ row, columns, active, checked, disabled, toggle, inspect, menu }: Readonly<Props>) {
   const { t } = useTranslation()
+  // Not every browser turns these keys into a contextmenu event.
+  function menuKeys(e: KeyboardEvent<HTMLElement>) {
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+    e.preventDefault()
+    const box = e.currentTarget.parentElement!.getBoundingClientRect()
+    menu(row, box.left + 30, box.bottom, e.currentTarget)
+  }
   return <div className="dm-row" data-active={active} data-checked={checked}>
-    <input type="checkbox" aria-label={row.name} disabled={disabled} checked={checked} onChange={() => toggle(row)}/>
+    <input type="checkbox" aria-label={row.name} disabled={disabled} checked={checked} onChange={() => toggle(row)} onKeyDown={menuKeys}/>
     {columns.map(c => <div key={c.id} className={'dm-'+c.id} title={c.title?.(row)}>{c.render(row, t)}</div>)}
     <span className="dm-mobile">{Math.floor(row.progress)}% · {t(`manager.${row.state}`)} · {speed(row.down || row.up)}</span>
-    <button className="dm-hit" onClick={() => inspect(row)}
-      onContextMenu={e => { e.preventDefault(); menu(row,e.clientX,e.clientY) }}
+    <button className="dm-hit" onClick={() => inspect(row)} onKeyDown={menuKeys}
+      onContextMenu={e => { e.preventDefault(); menu(row,e.clientX,e.clientY,e.currentTarget) }}
       aria-label={t('manager.details')+' '+row.name}><Info size={16}/></button>
   </div>
 }

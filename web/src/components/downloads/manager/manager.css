@@ -18,7 +18,7 @@
 .dark .dm-risk,.dark .dm [data-state=failed] {color:#ffbe6b}
 .dm-btn,.dm-bar label,.dm-classic,.dm aside select {border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--bg-secondary);font-weight:500}
 .dm-classic {margin-left:10px}
-.dm-btn:hover,.dm-classic:hover,.dm-row:hover,.dm-menu button:hover {background:var(--hover-overlay)}
+.dm-btn:hover,.dm-classic:hover,.dm-row:hover {background:var(--hover-overlay)}
 .dm-btn:disabled {opacity:.5;cursor:default}
 .dm-btn.dm-new {background:#3157ce;color:white;border-color:transparent}
 .dm-layout {align-items:stretch;gap:0;position:relative;flex:1 1 0;min-height:0}
@@ -57,12 +57,8 @@
 .dm-row>button {padding:7px;color:var(--text-secondary)}
 .dm-columns {position:relative}
 .dm-columns summary {cursor:pointer;list-style:none;text-align:center;padding:5px}
-.dm-columns>div,.dm-menu {position:absolute;right:4px;padding:12px;background:var(--bg-elevated);border-radius:7px;border:1px solid var(--line);box-shadow:var(--shadow-elevated);width:182px}
-.dm-columns label,.dm-menu button {display:flex;align-items:center;gap:9px;padding:7px;width:100%}
-.dm-context {position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;background:transparent;color:inherit}
-.dm-context::backdrop {background:transparent}
-.dm-overlay {position:absolute;inset:0;width:100%;height:100%}
-.dm-menu {right:auto}
+.dm-columns>div {position:absolute;right:4px;padding:12px;background:var(--bg-elevated);border-radius:7px;border:1px solid var(--line);box-shadow:var(--shadow-elevated);width:182px}
+.dm-columns label {display:flex;align-items:center;gap:9px;padding:7px;width:100%}
 /* The panel keeps its height when there is room but SHRINKS (flex-shrink,
    min-height:0) when the parent is smaller — banners above or a window
    resize with a persisted tall height — so the queue minimum and the footer

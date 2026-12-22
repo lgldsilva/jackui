@@ -38,22 +38,19 @@ export function visibleSelection(rows: Row[], selected: Set<string>) {
 const EPISODE_NAME = /(^|[\s.\-_])(?:S\d{1,3}E\d{1,3}|\d{1,3}x\d{1,3})([\s.\-_]|$)/i
 const FILE_NAME = /\.[a-z0-9]{1,4}$/i
 
-/** Deepest folder segment shared by EVERY file path of the group ('' when the
- * paths share no folder or any path is missing). Absolute paths yield a
- * leading empty segment from split('/'); it is ignored, not a mismatch. */
-function commonFolder(files: readonly DownloadEntry[]): string {
+/** Deepest folder shared by EVERY file path of the group ('' when the paths
+ * share no folder or any path is missing). */
+export function sharedDir(files: readonly DownloadEntry[]): string {
   const dirs = files.map(f => (f.filePath ?? '').replaceAll('\\', '/'))
-  if (dirs.some(d => !d.includes('/'))) return ''
+  if (!dirs.length || dirs.some(d => !d.includes('/'))) return ''
   const parts = dirs.map(d => d.slice(0, d.lastIndexOf('/')).split('/'))
-  let shared: string[] = []
-  for (let i = 0; i < parts[0].length; i++) {
-    const seg = parts[0][i]
-    if (!parts.every(p => p[i] === seg)) break
-    shared.push(seg)
-  }
-  const named = shared.filter(Boolean)
-  return named.length ? named[named.length - 1] : ''
+  let depth = 0
+  while (depth < parts[0].length && parts.every(p => p[depth] === parts[0][depth])) depth++
+  return parts[0].slice(0, depth).join('/')
 }
+
+/** Last segment of that folder: the name standing for the whole torrent. */
+const commonFolder = (files: readonly DownloadEntry[]) => sharedDir(files).split('/').filter(Boolean).pop() ?? ''
 
 /** Display name of a torrent row: the live swarm's name wins; when the stored
  * name is an episode file name, the common folder represents the torrent;
