@@ -1,63 +1,20 @@
 package streamer
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/anacrolix/torrent"
-	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 )
 
-const limitedSize = 384 << 10
-
-// limitedSwarm is a loopback seeder of one 384 KiB file and the metainfo of it.
-func limitedSwarm(t *testing.T) (*torrent.Client, *metainfo.MetaInfo) {
-	t.Helper()
-	dir, data := t.TempDir(), bytes.Repeat([]byte("jackui!!"), limitedSize/8)
-	if err := os.WriteFile(filepath.Join(dir, "limited.bin"), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	private := true
-	info := metainfo.Info{Name: "limited.bin", Length: limitedSize, PieceLength: ctlPiece, Private: &private}
-	for off := 0; off < len(data); off += ctlPiece {
-		h := metainfo.HashBytes(data[off : off+ctlPiece])
-		info.Pieces = append(info.Pieces, h[:]...)
-	}
-	raw, err := bencode.Marshal(info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := torrent.NewDefaultClientConfig()
-	cfg.DataDir, cfg.Seed = dir, true
-	cfg.NoDHT, cfg.DisableTrackers, cfg.DisableUTP, cfg.NoDefaultPortForwarding = true, true, true, true
-	cfg.ListenHost, cfg.ListenPort = torrent.LoopbackListenHost, 0
-	cl, err := torrent.NewClient(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cl.Close() })
-	mi := &metainfo.MetaInfo{InfoBytes: raw}
-	tor, err := cl.AddTorrent(mi)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tor.VerifyDataContext(t.Context()); err != nil || tor.BytesCompleted() != limitedSize {
-		t.Fatalf("the seeder has %d bytes, %v", tor.BytesCompleted(), err)
-	}
-	return cl, mi
-}
-
-// fetch downloads the file through a new streamer, the way a restart would
-// start it, and returns how long it took. wire runs before the add.
-func fetch(t *testing.T, seed *torrent.Client, mi *metainfo.MetaInfo, wire func(*Streamer)) time.Duration {
+// fetch downloads mi through a new streamer, the way a restart would start it,
+// and returns how long it took. wire runs before the add, start after it.
+func fetch(t *testing.T, seed *torrent.Client, mi *metainfo.MetaInfo, wire func(*Streamer), start func(*Streamer)) time.Duration {
 	t.Helper()
 	s, err := NewLoopbackForTesting(t.TempDir(), storage.NewMMap(t.TempDir()))
 	if err != nil {
@@ -68,8 +25,9 @@ func fetch(t *testing.T, seed *torrent.Client, mi *metainfo.MetaInfo, wire func(
 	if _, err := s.AddMetainfo(t.Context(), mi); err != nil {
 		t.Fatal(err)
 	}
+	start(s)
 	tor, _ := s.client.Torrent(mi.HashInfoBytes())
-	start := time.Now()
+	began := time.Now()
 	tor.DownloadAll()
 	tor.AddClientPeer(seed)
 	select {
@@ -77,22 +35,34 @@ func fetch(t *testing.T, seed *torrent.Client, mi *metainfo.MetaInfo, wire func(
 	case <-time.After(60 * time.Second):
 		t.Fatalf("stuck at %d bytes", tor.BytesCompleted())
 	}
-	return time.Since(start)
+	return time.Since(began)
 }
 
-// 384 KiB at 128 KiB/s with a 64 KiB burst take 2.5 s.
+// 4 MiB at 1 MiB/s take 3 s: the first one is the bucket. A viewer gets them at
+// full speed.
 func TestStoredLimitSlowsTheTorrentFromItsStart(t *testing.T) {
-	seed, mi := limitedSwarm(t)
-	limited := fetch(t, seed, mi, func(s *Streamer) {
-		s.SetTorrentLimits(func(_ context.Context, hash string) (int64, int64, error) {
-			if hash != mi.HashInfoBytes().HexString() {
-				t.Errorf("asked for %s", hash)
+	dir := t.TempDir()
+	mi := loopbackPayload(t, dir, 4<<20)
+	seed := loopbackClient(t, loopbackConfig(dir))
+	if tor, err := seed.AddTorrent(mi); err != nil {
+		t.Fatal(err)
+	} else if err := tor.VerifyDataContext(t.Context()); err != nil || tor.BytesMissing() != 0 {
+		t.Fatalf("the seeder misses %d bytes, %v", tor.BytesMissing(), err)
+	}
+	hash := mi.HashInfoBytes()
+	wire := func(s *Streamer) {
+		s.SetTorrentLimits(func(_ context.Context, asked string) (int64, int64, error) {
+			if asked != hash.HexString() {
+				t.Errorf("asked for %s", asked)
 			}
-			return 128 << 10, 0, nil
+			return 1 << 20, 0, nil
 		})
-	})
-	if limited < 2*time.Second {
-		t.Errorf("a limited torrent took %s", limited)
+	}
+	if took := fetch(t, seed, mi, wire, func(*Streamer) {}); took < 2500*time.Millisecond {
+		t.Errorf("a limited torrent took %s", took)
+	}
+	if took := fetch(t, seed, mi, wire, func(s *Streamer) { s.AcquireViewerFor(hash, "u1:x") }); took > 2*time.Second {
+		t.Errorf("a watched torrent took %s", took)
 	}
 }
 
@@ -126,7 +96,7 @@ func TestLimitsWiredOrChangedWhileRunning(t *testing.T) {
 // limitedTorrent is a running torrent limited to 100 down and 50 up.
 func limitedTorrent(t *testing.T) (*Streamer, metainfo.Hash) {
 	t.Helper()
-	s := ctlStreamer(t, Config{})
+	s := ctlStreamer(t, Config{IdleTimeout: 24 * time.Hour})
 	hash := ctlAdd(t, s, "watched").InfoHash()
 	s.SetTorrentLimits(func(context.Context, string) (int64, int64, error) { return 100, 50, nil })
 	return s, hash
@@ -161,15 +131,15 @@ func TestDownloadLimitReturnsAfterASilentViewer(t *testing.T) {
 	// An external player takes no lease.
 	(&trackingReader{streamer: s, hash: hash}).bumpAccess()
 	wantInForce(t, s, hash, "a read", 0, 50)
-	s.restoreLimits(time.Now())
+	s.gcTick(time.Now())
 	wantInForce(t, s, hash, "right after the read", 0, 50)
-	s.restoreLimits(time.Now().Add(activeReadGuard))
+	s.gcTick(time.Now().Add(activeReadGuard))
 	wantInForce(t, s, hash, "a while after the read", 100, 50)
 
 	s.AcquireViewerFor(hash, "u1:closed-tab")
-	s.restoreLimits(time.Now().Add(s.leaseTTL() - time.Minute))
+	s.gcTick(time.Now().Add(s.leaseTTL() - time.Minute))
 	wantInForce(t, s, hash, "a paused player", 0, 50)
-	s.restoreLimits(time.Now().Add(s.leaseTTL()))
+	s.gcTick(time.Now().Add(s.leaseTTL()))
 	wantInForce(t, s, hash, "a lease that expired", 100, 50)
 }
 
