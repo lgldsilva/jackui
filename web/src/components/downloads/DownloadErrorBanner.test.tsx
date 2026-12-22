@@ -24,6 +24,11 @@ describe('DownloadErrorBanner', () => {
     expect(container.firstChild).toBeNull()
   })
 
+  it('does not blame a pause on an older failure', () => {
+    expect(stoppedByError([{ status: 'paused', error: 'timeout waiting for metadata' }])).toBeUndefined()
+    expect(stoppedByError([{ status: 'paused', error: 'write error: input/output error' }])).toBeDefined()
+  })
+
   it('finds the stopped file of a pack', () => {
     const files = [{ status: 'completed', error: '' }, { status: 'paused', error: reason }] as const
     expect(stoppedByError(files)).toBe(files[1])

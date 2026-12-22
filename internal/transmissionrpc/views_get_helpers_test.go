@@ -55,6 +55,8 @@ func TestTorrentFields_ErrorFollowsStatus(t *testing.T) {
 	}{
 		{downloads.StatusFailed, "no files", 1},
 		{downloads.StatusPaused, "disk full: /dl", 1},
+		{downloads.StatusPaused, "write error: input/output error", 1},
+		{downloads.StatusPaused, "timeout waiting for metadata", 0}, // left by an older failure
 		{downloads.StatusPaused, "", 0},
 		{downloads.StatusDownloading, "", 0},
 	} {

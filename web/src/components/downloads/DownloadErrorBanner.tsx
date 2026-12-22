@@ -4,10 +4,15 @@ import type { DownloadEntry } from '../../api/client'
 
 type ErrorSource = Pick<DownloadEntry, 'status' | 'error'>
 
+// Prefixes of the reasons the server writes when the disk pauses a download
+// (internal/downloads/diskspace_reason.go). Any other error on a paused row was
+// left there by an older failure and does not explain the pause.
+const DISK_PAUSE = /^(disk full: |write error)/
+
 // stoppedByError picks the entry whose error explains why it is not running: a
 // failed row, or one the server paused by itself (full disk, write error).
 export function stoppedByError<T extends ErrorSource>(files: readonly T[]): T | undefined {
-  return files.find(f => !!f.error && (f.status === 'failed' || f.status === 'paused'))
+  return files.find(f => !!f.error && (f.status === 'failed' || (f.status === 'paused' && DISK_PAUSE.test(f.error))))
 }
 
 // DownloadErrorBanner — the backend's reason for a failed or auto-paused row.
