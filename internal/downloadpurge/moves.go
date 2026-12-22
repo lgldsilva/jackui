@@ -1,4 +1,4 @@
-package transmissionrpc
+package downloadpurge
 
 import "slices"
 
@@ -15,12 +15,12 @@ type pendingMoves struct {
 func (r *dataRefs) readMoves() (pendingMoves, error) {
 	// Jobs are listed on both sides of the table: a promotion that starts and fails
 	// in between leaves its entry, one that starts later is a job by then.
-	paths := r.h.movingPaths()
-	stored, err := r.h.store.PendingMovePaths(rpcCtx())
+	paths := r.p.movingPaths()
+	stored, err := r.p.store.PendingMovePaths(callCtx())
 	if err != nil {
 		return pendingMoves{}, err
 	}
-	paths = append(append(paths, stored...), r.h.movingPaths()...)
+	paths = append(append(paths, stored...), r.p.movingPaths()...)
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
 	m := pendingMoves{paths: paths, at: make(map[fileID]bool, len(paths))}
@@ -36,11 +36,11 @@ func (r *dataRefs) readMoves() (pendingMoves, error) {
 	return m, nil
 }
 
-func (h *Handler) movingPaths() []string {
-	if h.moves == nil {
+func (p *Purger) movingPaths() []string {
+	if p.moves == nil {
 		return nil
 	}
-	return h.moves.MovingPaths()
+	return p.moves.MovingPaths()
 }
 
 // touches compares names only, for what was not there when the entries were read.

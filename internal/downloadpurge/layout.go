@@ -1,4 +1,4 @@
-package transmissionrpc
+package downloadpurge
 
 import (
 	"path/filepath"
@@ -17,6 +17,7 @@ type dataFile struct {
 	index  int    // in the torrent
 	size   int64  // expected; negative when not known
 	cached bool   // in the piece cache
+	part   bool   // the name it has until verified
 }
 
 // torrentMeta is what the cached metainfo says about a torrent's files.
@@ -33,11 +34,11 @@ func (r *dataRefs) metainfo(d downloads.Download) *torrentMeta {
 		return m
 	}
 	r.metas[key] = nil
-	hash, err := hashFromDownload(d)
-	if err != nil || r.h.streamer == nil {
+	hash, err := hashOf(d)
+	if err != nil || r.p.streamer == nil {
 		return nil
 	}
-	name, files, ok := r.h.streamer.MetainfoFiles(hash)
+	name, files, ok := r.p.streamer.MetainfoFiles(hash)
 	if !ok {
 		return nil
 	}
@@ -129,7 +130,7 @@ func (m *torrentMeta) cachedFiles(dataDir string, index int) (out []dataFile) {
 // withPart appends f and the name it has until all its pieces are verified.
 func withPart(out []dataFile, f dataFile) []dataFile {
 	part := f
-	part.path, part.size = f.path+partSuffix, -1
+	part.path, part.size, part.part = f.path+partSuffix, -1, true
 	return append(out, f, part)
 }
 
@@ -142,7 +143,7 @@ func (r *dataRefs) neighbourParts(d downloads.Download, meta *torrentMeta) (out 
 	}
 	r.swept[d.CompletionDest] = true
 	for _, f := range meta.filesIn(filepath.Clean(d.CompletionDest), downloads.FileIndexWholeTorrent) {
-		if f.size < 0 {
+		if f.part {
 			out = append(out, f)
 		}
 	}

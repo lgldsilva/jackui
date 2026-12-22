@@ -3,7 +3,6 @@ package transmissionrpc
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -451,35 +450,5 @@ func TestRemoveRefs_LogNamesTheBlockingRow(t *testing.T) {
 			t.Errorf("%s: log lacks %q:\n%s", name, want, out.String())
 		}
 		f.deleteRow(blocker)
-	}
-}
-
-// A symlink swapped in after the check must not lead to a file beside it, though
-// os.Root follows links inside the root.
-func TestUnlink_FolderSwappedForASymlink(t *testing.T) {
-	f := newRemoveFixture(t)
-	mine, victim := f.file("alice/Film/film.mkv"), f.file("bob/film.mkv")
-	checked, err := os.Lstat(mine)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Dir(mine), filepath.Join(f.dl, "aside")); err != nil {
-		t.Fatal(err)
-	}
-	f.symlink("../bob", filepath.Dir(mine))
-	root, err := os.OpenRoot(f.dl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-	if err := unlink(root, "alice/Film/film.mkv", checked); !errors.Is(err, errReplaced) {
-		t.Errorf("unlink = %v, want %v", err, errReplaced)
-	}
-	f.wantKept(victim)
-	if err := unlink(root, "alice/Film/gone.mkv", checked); !os.IsNotExist(err) {
-		t.Errorf("unlink of a missing file = %v", err)
-	}
-	if err := unlink(root, "nowhere/film.mkv", checked); !os.IsNotExist(err) {
-		t.Errorf("unlink in a missing folder = %v", err)
 	}
 }

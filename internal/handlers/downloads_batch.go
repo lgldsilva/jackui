@@ -66,20 +66,28 @@ func DownloadsBatchResume(store *downloads.Store) gin.HandlerFunc {
 }
 
 // DownloadsBatchDelete handles POST /api/downloads/batch/delete — delete
-// specific downloads by IDs. Body: { ids: [1, 2, 3] }
+// specific downloads by IDs. Body: { ids: [1, 2, 3], deleteFiles?: true }
+//
+// With deleteFiles the caller's own rows go together with their files (see
+// Removals). Without it no file is touched, and it is as follows.
 //
 // Admin-aware (DeleteScoped honors isAdmin so the "all users" view can remove
 // any row) and authoritative: each successful delete tears down the worker's
 // in-memory state + drops the torrent. `failed` surfaces IDs the store errored
 // on (vs. already-gone rows, which count as deleted) so the frontend can warn
 // instead of silently leaving them to reappear on the next poll.
-func DownloadsBatchDelete(store *downloads.Store, worker DownloadRemover) gin.HandlerFunc {
+func DownloadsBatchDelete(store *downloads.Store, worker DownloadRemover, removals *Removals) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			IDs []int `json:"ids"`
+			IDs         []int `json:"ids"`
+			DeleteFiles bool  `json:"deleteFiles"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
+			return
+		}
+		if req.DeleteFiles {
+			removals.start(c, req.IDs)
 			return
 		}
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)

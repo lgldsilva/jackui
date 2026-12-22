@@ -180,7 +180,7 @@ func TestDownloadsBatchDelete_AdminMixed(t *testing.T) {
 
 	router := gin.New()
 	router.Use(claimsMW(&auth.Claims{UserID: 1, Role: auth.RoleAdmin}))
-	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, rm))
+	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, rm, nil))
 
 	body, _ := json.Marshal(map[string][]int{"ids": {a.ID, b.ID, 999999}})
 	req := httptest.NewRequest("POST", "/api/downloads/batch/delete", bytes.NewReader(body))
@@ -258,7 +258,7 @@ func TestDownloadsBatchDelete_AllFailed(t *testing.T) {
 
 	router := gin.New()
 	router.Use(claimsMW(&auth.Claims{UserID: 5, Role: auth.RoleUser}))
-	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, rm))
+	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, rm, nil))
 
 	body, _ := json.Marshal(map[string][]int{"ids": {a.ID, b.ID}})
 	req := httptest.NewRequest("POST", "/api/downloads/batch/delete", bytes.NewReader(body))
@@ -288,7 +288,7 @@ func TestDownloadsBatchDelete_BadBody(t *testing.T) {
 	store := newDownloadsStore(t)
 	router := gin.New()
 	router.Use(claimsMW(&auth.Claims{UserID: 5, Role: auth.RoleUser}))
-	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, &fakeRemover{}))
+	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, &fakeRemover{}, nil))
 
 	req := httptest.NewRequest("POST", "/api/downloads/batch/delete", bytes.NewReader([]byte("{not json")))
 	req.Header.Set("Content-Type", "application/json")

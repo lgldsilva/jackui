@@ -281,7 +281,7 @@ func TestDownloadsBatchDelete_EmptyIDs(t *testing.T) {
 	store := newDownloadsStore(t)
 
 	router := gin.New()
-	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, nil))
+	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, nil, nil))
 
 	body := map[string][]int{"ids": {}}
 	b, _ := json.Marshal(body)

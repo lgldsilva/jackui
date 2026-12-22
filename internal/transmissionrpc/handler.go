@@ -137,7 +137,7 @@ type Handler struct {
 	limitMu        sync.Mutex
 	offDown, offUp int64
 
-	// torrent-remove (remove.go, purge.go). now is a seam for tests.
+	// torrent-remove (remove.go). now is a seam for tests.
 	remover DownloadRemover
 	moves   MoveLister
 	now     func() time.Time

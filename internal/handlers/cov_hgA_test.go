@@ -977,7 +977,7 @@ func Test_hgA_DownloadsBatchDelete_Success(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, nil))
+	router.POST("/api/downloads/batch/delete", DownloadsBatchDelete(store, nil, nil))
 	body, _ := json.Marshal(map[string][]int{"ids": {d.ID, 99999}})
 	w := hgADo(router, "POST", "/api/downloads/batch/delete", body)
 	if w.Code != http.StatusOK {

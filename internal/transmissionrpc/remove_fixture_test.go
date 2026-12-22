@@ -13,8 +13,15 @@ import (
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/dbtest"
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
+)
+
+const (
+	partSuffix   = ".part"
+	dropWait     = downloadpurge.DropWait
+	recheckEvery = downloadpurge.RecheckEvery
 )
 
 func hashOf(c byte) string { return strings.Repeat(string(c), 40) }

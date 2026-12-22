@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/edgeproxy"
 	"github.com/lgldsilva/jackui/internal/gluetun"
 	"github.com/lgldsilva/jackui/internal/handlers"
@@ -647,6 +648,19 @@ func downloadRemoverDep(deps *appDeps) handlers.DownloadRemover {
 	return deps.downloadsWkr
 }
 
+// downloadRemovals runs the removals that also delete the files.
+func downloadRemovals(deps *appDeps) *handlers.Removals {
+	cfg := downloadpurge.Config{
+		Store: deps.downloadsStore, Streamer: deps.streamSrv, DataDir: deps.streamCfg.DataDir,
+		DownloadDir: deps.cfg.Stream.DownloadDir, SharedDir: deps.cfg.Stream.SharedDir,
+		PerUser: deps.authStore != nil, Moves: deps.transferTracker, // nil-safe
+	}
+	if worker := downloadRemoverDep(deps); worker != nil {
+		cfg.Remover = worker
+	}
+	return handlers.NewRemovals(downloadpurge.New(cfg))
+}
+
 // downloadArchiverDep is downloadRemoverDep for the archive handlers (same
 // typed-nil trap).
 func downloadArchiverDep(deps *appDeps) handlers.DownloadArchiver {
@@ -720,7 +734,9 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.PATCH("/downloads/resume-all", handlers.DownloadsResumeAll(deps.downloadsStore))
 	api.PATCH("/downloads/batch/pause", handlers.DownloadsBatchPause(deps.downloadsStore))
 	api.PATCH("/downloads/batch/resume", handlers.DownloadsBatchResume(deps.downloadsStore))
-	api.POST("/downloads/batch/delete", handlers.DownloadsBatchDelete(deps.downloadsStore, downloadRemoverDep(deps)))
+	removals := downloadRemovals(deps)
+	api.POST("/downloads/batch/delete", handlers.DownloadsBatchDelete(deps.downloadsStore, downloadRemoverDep(deps), removals))
+	api.GET("/downloads/removals/:id", removals.Status())
 	api.POST("/downloads/batch/stop-seed", handlers.DownloadsBatchStopSeed(deps.downloadsStore, deps.streamSrv, downloadRemoverDep(deps)))
 	api.POST("/downloads/batch/archive", handlers.DownloadsBatchArchive(deps.downloadsStore, downloadArchiverDep(deps)))
 	api.PUT("/downloads/:id/archive", handlers.DownloadsArchive(deps.downloadsStore, downloadArchiverDep(deps), true))

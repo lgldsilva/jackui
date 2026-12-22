@@ -1,0 +1,111 @@
+package downloadpurge
+
+import (
+	"errors"
+
+	"github.com/lgldsilva/jackui/internal/downloads"
+)
+
+// Why files of a removed row were left in place.
+var (
+	errNotOwnCopy     = errors.New("archived, linked or seeded from a published copy")
+	errNotPlaced      = errors.New("the download worker did not put data there")
+	errNoMetainfo     = errors.New("no metainfo tells which files are the torrent's")
+	errOutsideRoots   = errors.New("outside the download roots")
+	errDrivePath      = errors.New("part of a published Drive copy")
+	errThroughSymlink = errors.New("reached through a symlink")
+	errOtherFile      = errors.New("not the torrent's file: the size differs")
+	errPromoted       = errors.New("part of the shared library")
+	errLive           = errors.New("the torrent is still active")
+	errDataInUse      = errors.New("another download uses these files")
+	errReplaced       = errors.New("the file was replaced meanwhile")
+	errPublishing     = errors.New("a publication still reads this file")
+	errMoving         = errors.New("a move not finished yet needs this file")
+	errUnknownUse     = errors.New("cannot tell whether another download uses these files")
+)
+
+// Reason is a stable code for why files stayed; it carries no path.
+type Reason string
+
+const (
+	ReasonArchived   Reason = "archived"
+	ReasonLinked     Reason = "linked"
+	ReasonDriveCopy  Reason = "drive_copy"
+	ReasonNotPlaced  Reason = "not_placed"
+	ReasonNoMetainfo Reason = "no_metainfo"
+	ReasonOutside    Reason = "outside_roots"
+	ReasonSymlink    Reason = "symlink"
+	ReasonOtherFile  Reason = "other_file"
+	ReasonPromoted   Reason = "promoted"
+	ReasonActive     Reason = "active"
+	ReasonInUse      Reason = "in_use"
+	ReasonPublishing Reason = "publishing"
+	ReasonMoving     Reason = "moving"
+	ReasonUnknownUse Reason = "unknown_use"
+	ReasonFailed     Reason = "failed" // the disk or the database refused; the log says how
+)
+
+var reasons = []struct {
+	err  error
+	code Reason
+}{
+	{errNotPlaced, ReasonNotPlaced}, {errNoMetainfo, ReasonNoMetainfo}, {errOutsideRoots, ReasonOutside},
+	{errDrivePath, ReasonDriveCopy}, {errThroughSymlink, ReasonSymlink}, {errOtherFile, ReasonOtherFile},
+	{errReplaced, ReasonOtherFile}, {errPromoted, ReasonPromoted}, {errLive, ReasonActive}, {errDataInUse, ReasonInUse},
+	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse},
+}
+
+func reasonOf(d downloads.Download, err error) Reason {
+	if errors.Is(err, errNotOwnCopy) {
+		switch {
+		case d.KeepSeeding:
+			return ReasonDriveCopy
+		case d.Linked:
+			return ReasonLinked
+		}
+		return ReasonArchived
+	}
+	for _, r := range reasons {
+		if errors.Is(err, r.err) {
+			return r.code
+		}
+	}
+	return ReasonFailed
+}
+
+// Kept counts the files that stayed for one reason; zero means the row was
+// refused as a whole, without counting its files.
+type Kept struct {
+	Reason Reason `json:"reason"`
+	Files  int    `json:"files"`
+}
+
+// Result is what became of the files of one removed row.
+type Result struct {
+	Row     downloads.Download
+	Deleted int
+	Kept    []Kept
+	Err     error // the first reason, in full: for the log only
+}
+
+func (r *Result) note(err error) {
+	if r.Err == nil {
+		r.Err = err
+	}
+}
+
+func (r *Result) keep(files int, err error) {
+	r.note(err)
+	r.Kept = addKept(r.Kept, Kept{reasonOf(r.Row, err), files})
+}
+
+// addKept adds k to the entry of the same reason, or a new one.
+func addKept(all []Kept, k Kept) []Kept {
+	for i := range all {
+		if all[i].Reason == k.Reason {
+			all[i].Files += k.Files
+			return all
+		}
+	}
+	return append(all, k)
+}

@@ -1,4 +1,4 @@
-package transmissionrpc
+package downloadpurge
 
 import (
 	"errors"
@@ -27,7 +27,7 @@ func idOf(info os.FileInfo) fileID {
 
 // dataRefs indexes where the remaining rows have their data.
 type dataRefs struct {
-	h      *Handler
+	p      *Purger
 	roots  dataRoots
 	hashes map[string]bool // lower-case info hashes
 	// unfinished rows by hash: the cache, and a destination not frozen yet, are
@@ -44,11 +44,12 @@ type dataRefs struct {
 	dirs       map[string]fileID
 	metas      map[string]*torrentMeta
 	swept      map[string]bool // destinations neighbourParts already listed
+	blind      bool            // absent stopped looking
 }
 
-func (h *Handler) newDataRefs(remaining []downloads.Download) *dataRefs {
+func (p *Purger) newDataRefs(remaining []downloads.Download) *dataRefs {
 	r := &dataRefs{
-		h: h, roots: h.newDataRoots(), hashes: map[string]bool{}, unfinished: map[string][]downloads.Download{},
+		p: p, roots: p.newDataRoots(), hashes: map[string]bool{}, unfinished: map[string][]downloads.Download{},
 		at: map[fileID][]downloads.Download{}, byPath: map[string][]downloads.Download{}, seen: map[string]bool{}, dirs: map[string]fileID{},
 		metas: map[string]*torrentMeta{}, swept: map[string]bool{},
 	}
@@ -104,6 +105,21 @@ func (r *dataRefs) addPath(d downloads.Download, path string, placed bool) {
 // missing also covers a path below a plain file.
 func missing(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// absent reports whether f, refused by its place alone, is not there at all: a
+// file that does not exist was not kept. A Drive path is never looked at, and
+// after one look fails (a mount that hangs) neither is any other.
+func (r *dataRefs) absent(f dataFile, refused error) bool {
+	if errors.Is(refused, errDrivePath) {
+		return f.part // counted under its own name
+	}
+	if r.blind || (!errors.Is(refused, errOutsideRoots) && !errors.Is(refused, errPromoted)) {
+		return false
+	}
+	_, err := r.roots.lstat(f.path)
+	r.blind = err != nil && !missing(err)
+	return missing(err)
 }
 
 // usedBy tells why f, at the real path real, must stay; nil when nothing uses it.
@@ -195,26 +211,26 @@ func (r *dataRefs) claimed(d downloads.Download, f dataFile) int {
 	return 0
 }
 
-// recheckEvery is how stale the picture of who uses what may get while files are
+// RecheckEvery is how stale the picture of who uses what may get while files are
 // deleted; a use that starts within it can still lose its file.
-const recheckEvery = 100 * time.Millisecond
+const RecheckEvery = 100 * time.Millisecond
 
 // refresh adds what changed in the tables since the snapshot: a long request must
 // not delete the files of a row, publication or move created meanwhile.
 func (r *dataRefs) refresh(d downloads.Download) error {
-	rows, err := r.h.store.ListTouching(rpcCtx(), r.lastID, d)
+	rows, err := r.p.store.ListTouching(callCtx(), r.lastID, d)
 	if err != nil {
 		return err
 	}
 	for _, o := range rows {
 		r.add(o)
 	}
-	if r.publishing, err = r.h.store.PublishingFiles(rpcCtx(), d.InfoHash); err != nil {
+	if r.publishing, err = r.p.store.PublishingFiles(callCtx(), d.InfoHash); err != nil {
 		return err
 	}
 	r.moves, err = r.readMoves()
-	r.checked = r.h.now()
+	r.checked = r.p.now()
 	return err
 }
 
-func (r *dataRefs) stale() bool { return r.h.now().Sub(r.checked) >= recheckEvery }
+func (r *dataRefs) stale() bool { return r.p.now().Sub(r.checked) >= RecheckEvery }

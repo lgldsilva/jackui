@@ -1,7 +1,6 @@
-package transmissionrpc
+package downloadpurge
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,76 +9,64 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 )
 
-// Why delete-local-data left files of a removed row in place.
-var (
-	errNotOwnCopy     = errors.New("archived, linked or seeded from a published copy")
-	errNotPlaced      = errors.New("the download worker did not put data there")
-	errNoMetainfo     = errors.New("no metainfo tells which files are the torrent's")
-	errOutsideRoots   = errors.New("outside the download roots")
-	errDrivePath      = errors.New("part of a published Drive copy")
-	errThroughSymlink = errors.New("reached through a symlink")
-	errOtherFile      = errors.New("not the torrent's file: the size differs")
-	errPromoted       = errors.New("part of the shared library")
-	errLive           = errors.New("the torrent is still active")
-	errDataInUse      = errors.New("another download uses these files")
-	errReplaced       = errors.New("the file was replaced meanwhile")
-	errPublishing     = errors.New("a publication still reads this file")
-	errMoving         = errors.New("a move not finished yet needs this file")
-	errUnknownUse     = errors.New("cannot tell whether another download uses these files")
-)
-
-// removeData deletes the files of a removed row and returns how many went, with
-// the first reason any of them stayed.
-func (h *Handler) removeData(d downloads.Download, refs *dataRefs) (n int, first error) {
+// removeData deletes the files of a removed row and tells what stayed.
+func (p *Purger) removeData(d downloads.Download, refs *dataRefs) Result {
+	res := Result{Row: d}
 	if d.KeepSeeding || d.Linked || d.Archived() {
-		return 0, errNotOwnCopy
+		res.keep(0, errNotOwnCopy)
+		return res
 	}
-	files, own, err := h.dataFiles(d, refs)
+	files, own, err := p.dataFiles(d, refs)
 	if err == nil {
 		err = refs.refresh(d)
 	}
 	if err != nil {
-		return 0, err
+		res.keep(0, err)
+		return res
 	}
 	for _, f := range files {
 		if refs.stale() {
 			if err := refs.refresh(d); err != nil {
-				return n, err
+				res.keep(0, err)
+				return res
 			}
 		}
-		switch err := h.removeFile(d, f, own, refs); {
+		switch err := p.removeFile(d, f, own, refs); {
 		case err == nil:
-			n++
-		case first == nil && !missing(err):
-			first = err
+			res.Deleted++
+		case missing(err):
+		case refs.absent(f, err):
+			res.note(err)
+		default:
+			res.keep(1, err)
 		}
 	}
-	return n, first
+	return res
 }
 
 // dataFiles lists where d's files can be, and the folder that is the torrent's
 // own ("" when none is provably so) and goes once empty. A finished row at a file
 // names it; everything else is spelled out by the metainfo, so what is not the
 // torrent's is never listed.
-func (h *Handler) dataFiles(d downloads.Download, refs *dataRefs) (files []dataFile, own string, err error) {
+func (p *Purger) dataFiles(d downloads.Download, refs *dataRefs) (files []dataFile, own string, err error) {
 	meta := refs.metainfo(d)
 	if d.CompletionDest != "" {
 		own = filepath.Clean(d.CompletionDest)
 	}
 	if d.Status == downloads.StatusCompleted {
-		return h.finishedFiles(d, own, meta, refs)
+		return p.finishedFiles(d, own, meta, refs)
 	}
 	switch {
-	case own == "" && !within(filepath.Clean(d.FilePath), filepath.Clean(h.dataDir)):
+	case own == "" && !within(filepath.Clean(d.FilePath), filepath.Clean(p.dataDir)):
 		return nil, "", errNotPlaced // still the path its API client sent
 	case meta == nil:
 		return nil, "", errNoMetainfo
 	}
-	files = append(meta.filesIn(own, d.FileIndex), meta.cachedFiles(h.dataDir, d.FileIndex)...)
+	files = append(meta.filesIn(own, d.FileIndex), meta.cachedFiles(p.dataDir, d.FileIndex)...)
 	return append(files, refs.neighbourParts(d, meta)...), own, nil
 }
 
-func (h *Handler) finishedFiles(d downloads.Download, own string, meta *torrentMeta, refs *dataRefs) ([]dataFile, string, error) {
+func (p *Purger) finishedFiles(d downloads.Download, own string, meta *torrentMeta, refs *dataRefs) ([]dataFile, string, error) {
 	path := filepath.Clean(d.FilePath)
 	if !filepath.IsAbs(path) {
 		return nil, "", errNotPlaced
@@ -96,7 +83,7 @@ func (h *Handler) finishedFiles(d downloads.Download, own string, meta *torrentM
 			own = renamedFolder(path)
 		}
 		f := dataFile{path: path, hash: strings.ToLower(d.InfoHash), index: d.FileIndex, size: meta.sizeOf(d),
-			cached: within(path, filepath.Clean(h.dataDir))}
+			cached: within(path, filepath.Clean(p.dataDir))}
 		return append(withPart(nil, f), refs.neighbourParts(d, meta)...), own, nil
 	case !d.IsWholeTorrent():
 		return nil, "", errNotPlaced
@@ -121,13 +108,13 @@ func renamedFolder(path string) string {
 
 // removeFile deletes f, then the folders it leaves empty, up to own. It goes
 // through os.Root, so nothing outside the root is ever reached.
-func (h *Handler) removeFile(d downloads.Download, f dataFile, own string, refs *dataRefs) error {
+func (p *Purger) removeFile(d downloads.Download, f dataFile, own string, refs *dataRefs) error {
 	root, err := refs.roots.rootFor(d, f.path)
 	if err != nil {
 		return err
 	}
 	rel, _ := filepath.Rel(root.path, f.path)
-	info, err := h.checkFile(d, f, filepath.Join(root.real, rel), refs)
+	info, err := p.checkFile(d, f, filepath.Join(root.real, rel), refs)
 	if err != nil {
 		return err
 	}
@@ -167,7 +154,7 @@ func unlink(root *os.Root, rel string, checked os.FileInfo) error {
 }
 
 // checkFile returns f's file, whose real path is real, or why it must stay.
-func (h *Handler) checkFile(d downloads.Download, f dataFile, real string, refs *dataRefs) (os.FileInfo, error) {
+func (p *Purger) checkFile(d downloads.Download, f dataFile, real string, refs *dataRefs) (os.FileInfo, error) {
 	if boundedfs.DriveMounts.Holds(f.path) || boundedfs.DriveMounts.Holds(real) {
 		return nil, errDrivePath
 	}
@@ -189,23 +176,23 @@ func (h *Handler) checkFile(d downloads.Download, f dataFile, real string, refs 
 	if err := refs.usedBy(f, real, info); err != nil {
 		return nil, err
 	}
-	if h.isLive(d, f) {
+	if p.isLive(d, f) {
 		return nil, errLive
 	}
 	return info, nil
 }
 
-func (h *Handler) isLive(d downloads.Download, f dataFile) bool {
-	if h.streamer == nil {
+func (p *Purger) isLive(d downloads.Download, f dataFile) bool {
+	if p.streamer == nil {
 		return false
 	}
-	if h.streamer.ActiveUses(f.path) {
+	if p.streamer.ActiveUses(f.path) {
 		return true // maybe another torrent of the same name
 	}
-	hash, err := hashFromDownload(d)
+	hash, err := hashOf(d)
 	if err != nil {
 		return false
 	}
-	active, outside := h.streamer.LiveFiles(hash)
+	active, outside := p.streamer.LiveFiles(hash)
 	return active && (f.cached || outside == nil || outside[f.path])
 }

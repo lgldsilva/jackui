@@ -1,4 +1,4 @@
-package transmissionrpc
+package downloadpurge
 
 import (
 	"os"
@@ -19,18 +19,18 @@ type dataRoots struct {
 	perUser string     // real download root when its children are users' folders
 }
 
-func (h *Handler) newDataRoots() dataRoots {
+func (p *Purger) newDataRoots() dataRoots {
 	var r dataRoots
-	for _, dir := range []string{h.downloadDir, h.dataDir} {
+	for _, dir := range []string{p.downloadDir, p.dataDir} {
 		if dir != "" {
 			r.local = append(r.local, newDataRoot(dir))
 		}
 	}
-	if h.sharedDir != "" {
-		r.shared = newDataRoot(h.sharedDir)
+	if p.sharedDir != "" {
+		r.shared = newDataRoot(p.sharedDir)
 	}
-	if h.authStore != nil && h.downloadDir != "" {
-		r.perUser = newDataRoot(h.downloadDir).real
+	if p.perUser && p.downloadDir != "" {
+		r.perUser = newDataRoot(p.downloadDir).real
 	}
 	return r
 }
