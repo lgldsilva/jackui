@@ -888,6 +888,28 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ApiError' }
 
+  /api/downloads/node-status:
+    get:
+      operationId: downloadsNodeStatus
+      tags: [downloads]
+      summary: State of the node that runs the downloads, for the transfers status bar.
+      description: >
+        Answers from memory; a source that does not answer in time is reported
+        as unknown (null, or port "unknown"), never as zero. Contains no path,
+        address or port number.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Current figures.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NodeStatus' }
+        '401':
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
   /api/preferences:
     get:
       operationId: getPreferences
@@ -1160,6 +1182,7 @@ components:
         fileSize: { type: integer, format: int64 }
         name: { type: string }
         category: { type: string }
+        source: { type: string, description: 'What added the row: arr = Transmission RPC, watchlist = watchlist auto-download; absent otherwise. Clients must accept values they do not know.' }
         status: { type: string, enum: [queued, downloading, moving, completed, failed, paused], description: Queue status of this row (file) }
         displayState: { $ref: '#/components/schemas/DownloadDisplayState' }
         bytesDownloaded: { type: integer, format: int64 }
@@ -1182,6 +1205,27 @@ components:
         a background sweep (two sweeps 5 minutes apart), so it lags. forced is
         reserved and not sent yet. Clients must accept values they do not know.
       enum: [error, missingFiles, checking, moving, fetchingMetadata, stopped, queued, forced, downloading, stalledDownloading, seeding, stalledUploading, completed]
+    NodeStatus:
+      type: object
+      required: [freeBytes, dhtNodes, port, session, limits]
+      properties:
+        freeBytes: { type: [integer, 'null'], format: int64, description: Free space of the disk completed downloads go to. }
+        dhtNodes: { type: [integer, 'null'], description: Responsive DHT nodes. }
+        port:
+          type: string
+          enum: [reachable, unreachable, unknown]
+          description: >
+            reachable when a peer connected from outside in the last hour;
+            unreachable when the VPN forwards another port.
+        session: { $ref: '#/components/schemas/ByteCounts' }
+        limits: { $ref: '#/components/schemas/ByteCounts' }
+    ByteCounts:
+      type: object
+      description: 'session: payload bytes since the server started; limits: caps in force in bytes/s, 0 = unlimited.'
+      required: [down, up]
+      properties:
+        down: { type: integer, format: int64 }
+        up: { type: integer, format: int64 }
     ManagerFilesPage:
       type: object
       required: [items, total]

@@ -15,6 +15,10 @@ import (
 // member (single-file or whole-torrent) reuses the existing per-row init so those
 // paths — and their tests — are byte-for-byte unchanged.
 func (w *Worker) startGroupInit(g Group) {
+	g.Members = w.startable(g.Members)
+	if len(g.Members) == 0 {
+		return
+	}
 	if len(g.Members) == 1 {
 		w.startInit(g.Members[0]) // single-file or whole-torrent: unchanged path
 		return
@@ -58,30 +62,31 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 	defer cancel()
 
 	if !w.groupDestinationAllowed(ctx, g) {
-		w.failOrRetryGroup(ctx, g, errDestinationDenied.Error())
+		w.failOrRetryGroup(ctx, g, loadFailure(errDestinationDenied))
 		return
 	}
 	rep := g.Members[0]
 	hash, err := w.ensureActiveWithFallback(ctx, &rep)
 	if err != nil {
 		log.Printf("downloads: group #%d (%q) load torrent: %q", rep.ID, rep.InfoHash, err.Error())
-		w.failOrRetryGroup(ctx, g, loadTorrentFailure(err))
+		w.failOrRetryGroup(ctx, g, loadFailure(err))
 		return
 	}
+	defer w.releaseDeletedInit(hash, g.Members...)
 	w.attributePending(ctx, hash, g.Members...)
 	t, ok := w.streamer.Client().Torrent(hash)
 	if !ok {
-		w.failOrRetryGroup(ctx, g, "torrent gone after EnsureActive")
+		w.failOrRetryGroup(ctx, g, unreachable("torrent gone after EnsureActive"))
 		return
 	}
 	select {
 	case <-t.GotInfo():
 	case <-ctx.Done():
-		w.failOrRetryGroup(ctx, g, "timeout waiting for metadata")
+		w.failOrRetryGroup(ctx, g, unreachable("timeout waiting for metadata"))
 		return
 	}
 	if !w.rowsAllowed(ctx, g.Members, t.Name()) {
-		w.failOrRetryGroup(ctx, g, errDestinationDenied.Error())
+		w.failOrRetryGroup(ctx, g, loadFailure(errDestinationDenied))
 		return
 	}
 	w.applyFilePriorities(ctx, g, hash, t)
@@ -152,18 +157,6 @@ func (w *Worker) clearGroupPending(ctx context.Context, g Group) {
 	w.mu.Unlock()
 }
 
-// failOrRetryGroup applies the init-failure handling to every member so a
-// transient group-init failure retries on the next tick (or fails the whole
-// group at the cap). The metric is recorded ONCE for the torrent (aggregate
-// model: a multi-file torrent is one queue unit), not once per member row.
-func (w *Worker) failOrRetryGroup(ctx context.Context, g Group, msg string) {
-	outcome := initOutcomeNone
-	for _, m := range g.Members {
-		outcome = max(outcome, w.applyInitFailure(ctx, m, msg))
-	}
-	recordInitOutcome(ctx, outcome)
-}
-
 // isRemoved reports whether a download ID carries a deletion tombstone (Remove()
 // landed while a shared init was in flight). Takes w.mu briefly.
 func (w *Worker) isRemoved(id int) bool {
@@ -193,7 +186,7 @@ func (w *Worker) trackMember(ctx context.Context, d Download, t *torrent.Torrent
 		return
 	}
 	w.tracked[d.ID] = td
-	delete(w.retries, d.ID)
+	w.retries.forget(d.ID)
 	w.mu.Unlock()
 	if b, _, _ := td.progress(); b > 0 {
 		if err := w.store.UpdateProgress(w.writeCtx(), d.UserID, d.ID, b); err != nil {

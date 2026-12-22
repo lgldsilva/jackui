@@ -93,7 +93,7 @@ func (w *Worker) removeState(id int, infoHash string, tombstone bool) removal {
 		delete(w.tracked, id)
 		w.unregisterLocked(removed) // drops streamer protection unless a sibling shares the name
 	}
-	delete(w.retries, id)
+	w.retries.forget(id)
 	// Aggregate-by-torrent: keep the torrent alive if ANY sibling file of the SAME
 	// torrent still needs it — one already tracked OR one still resolving in a
 	// shared init (pendingHash). Both checks run AFTER deleting our own entries so

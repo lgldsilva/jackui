@@ -34,7 +34,7 @@ func TestStaleInitExitKeepsNewerPending(t *testing.T) {
 	ctxB := registerInit(w, id)
 
 	// A fails late: must not touch B's retry budget.
-	w.failOrRetry(ctxA, Download{ID: id}, "stale failure")
+	w.failOrRetry(ctxA, Download{ID: id}, initFailure{msg: "stale failure"})
 	// A's promotion guard must refuse (B owns the slot).
 	if w.promoteOrAbort(ctxA, Download{ID: id}, &trackedDL{id: id}, "n") {
 		t.Fatal("stale init must not promote over the newer init")
@@ -43,7 +43,7 @@ func TestStaleInitExitKeepsNewerPending(t *testing.T) {
 	w.mu.Lock()
 	w.releasePendingLocked(id, initGen(ctxA))
 	_, stillPending := w.pending[id]
-	retries := w.retries[id]
+	retries := failuresOf(w, id)
 	_, tracked := w.tracked[id]
 	w.mu.Unlock()
 	if !stillPending {

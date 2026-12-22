@@ -10,7 +10,7 @@ import {
   type ActionContext, type ActionId, type CopyKind,
 } from './rowActions'
 import { archiveJobs, planJobs, priorityJobs, uploadCancelJobs, uploadResumeJobs, verifyJobs, type Job } from './rowJobs'
-import { useJobRunner } from './useJobRunner'
+import { useJobRunner, type Bulk } from './useJobRunner'
 import type { Content, Row, Scope } from './queue'
 
 type Deps = {
@@ -93,13 +93,13 @@ export function useRowActions({ content: c, scope, guest, admin, refresh, clear 
   }
 
   /** value: the submenu choice (a priority, or what to copy). */
-  function run(id: ActionId, rows: Row[], options: { value?: string; toolbar?: boolean } = {}) {
-    if (!direct(id, rows, options.value)) void execute(id, rows, jobsOf(id, rows, options.value), options.toolbar)
+  function run(id: ActionId, rows: Row[], options: { value?: string } & Bulk = {}) {
+    if (!direct(id, rows, options.value)) void execute(id, rows, jobsOf(id, rows, options.value), options)
   }
 
   return {
     ...status, run,
-    plan: (rows: readonly Row[]) => planActions(rows, context),
+    plan: (rows: readonly Row[], only?: readonly ActionId[]) => planActions(rows, context, only),
     /** Whether pause/resume/seed would do anything on the selection. */
     available: (id: 'pause' | 'resume' | 'seed', rows: Row[]) => planJobs(rows, scope, destinations, id).length > 0,
   }

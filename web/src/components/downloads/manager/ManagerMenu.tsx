@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { panels, type Panel } from './Details'
 import { commonPriority, copyKinds, copyValues, type ActionId, type Planned } from './rowActions'
+import { countRows } from './filters'
 import type { Row } from './queue'
 import './menu.css'
 
@@ -52,7 +53,7 @@ function ActionItem({ planned, multiple, expanded, toggle, pick }: Readonly<{
   const { t } = useTranslation()
   const { action, rows } = planned
   const name = t(action.label)
-  const label = multiple ? t('manager.menu.counted', { action: name, count: rows.length }) : name
+  const label = multiple ? t('manager.menu.counted', { action: name, count: countRows(rows) }) : name
   const choices = choicesOf(planned)
   if (!choices) return <button role="menuitem" tabIndex={-1} title={action.hint && t(action.hint)} onClick={() => pick()}>{label}</button>
   const Icon = expanded ? ChevronDown : ChevronRight
@@ -90,10 +91,11 @@ function useMenuKeys(box: RefObject<HTMLDivElement>, leave: () => void) {
   return { expanded, onKeyDown, toggle: (id: string) => expanded === id ? collapse() : setExpanded(id) }
 }
 
-export function ManagerMenu({ menu, rows, planned, run, open, close }: Readonly<{
-  menu: Menu; rows: readonly Row[]; planned: readonly Planned[]
+/** title: the menu acts on what a filter lists, not on the selection. */
+export function ManagerMenu({ menu, rows, planned, title, run, open, close }: Readonly<{
+  menu: Menu; rows: readonly Row[]; planned: readonly Planned[]; title?: string
   run: (id: ActionId, rows: Row[], value?: string) => void
-  open: (id: string, p: Panel) => void; close: () => void
+  open?: (id: string, p: Panel) => void; close: () => void
 }>) {
   const { t } = useTranslation()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -112,8 +114,8 @@ export function ManagerMenu({ menu, rows, planned, run, open, close }: Readonly<
   }, [])
   const keys = useMenuKeys(box, leave)
   const place = usePlacement(menu, box, keys.expanded)
-  const multiple = rows.length > 1
-  const label = multiple ? t('manager.selected', { total: rows.length }) : rows[0].name
+  const multiple = !!title || rows.length > 1
+  const label = title ?? (multiple ? t('manager.selected', { total: rows.length }) : rows[0].name)
   return <dialog ref={dialog} onCancel={leave} onContextMenu={e => e.preventDefault()} className="dm-context">
     <button className="dm-overlay" tabIndex={-1} aria-label={t('manager.close')} onClick={leave}/>
     <div ref={box} role="menu" tabIndex={-1} aria-label={label} className="dm-menu" style={place} onKeyDown={keys.onKeyDown}>
@@ -123,9 +125,10 @@ export function ManagerMenu({ menu, rows, planned, run, open, close }: Readonly<
         <ActionItem planned={p} multiple={multiple} expanded={keys.expanded === p.action.id}
           toggle={() => keys.toggle(p.action.id)} pick={value => { leave(); run(p.action.id, p.rows, value) }}/>
       </div>)}
+      {!planned.length && title && <button role="menuitem" tabIndex={-1} aria-disabled onClick={leave}>{t('manager.filterMenu.nothing')}</button>}
       {!multiple && <>
         <hr/>
-        {panels.map(p => <button key={p} role="menuitem" tabIndex={-1} onClick={() => { leave(); open(rows[0].id, p) }}>{t(`manager.${p}`)}</button>)}
+        {panels.map(p => <button key={p} role="menuitem" tabIndex={-1} onClick={() => { leave(); open?.(rows[0].id, p) }}>{t(`manager.${p}`)}</button>)}
       </>}
     </div>
   </dialog>

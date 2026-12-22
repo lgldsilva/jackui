@@ -238,6 +238,9 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 	return t, nil
 }
 
+// ErrMetadataTimeout: no peer sent the metadata in time. Trying later may work.
+var ErrMetadataTimeout = errors.New("timeout waiting for torrent metadata")
+
 func waitForMetadata(ctx context.Context, t *torrent.Torrent, timeout time.Duration) error {
 	// Non-blocking first: a torrent that already has info answers immediately,
 	// WITHOUT entering the select below. If GotInfo closed at the exact instant
@@ -264,7 +267,7 @@ func waitForMetadata(ctx context.Context, t *torrent.Torrent, timeout time.Durat
 		if t.Info() != nil {
 			return nil
 		}
-		return fmt.Errorf("timeout waiting for torrent metadata (%s)", timeout)
+		return fmt.Errorf("%w (%s)", ErrMetadataTimeout, timeout)
 	}
 }
 

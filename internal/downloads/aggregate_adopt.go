@@ -57,7 +57,7 @@ func (w *Worker) runAdoption(ctx context.Context, g Group, all []Download, t *to
 	ctx, cancel := context.WithTimeout(ctx, adoptTimeout)
 	defer cancel()
 	if !w.rowsAllowed(ctx, all, t.Name()) {
-		w.failOrRetryGroup(ctx, g, errDestinationDenied.Error())
+		w.failOrRetryGroup(ctx, g, loadFailure(errDestinationDenied))
 		return
 	}
 	w.adoptSiblings(ctx, g, t)

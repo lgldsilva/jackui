@@ -17,7 +17,7 @@ import (
 // initDownload resolves the magnet, waits for metadata, marks the target file
 // for full download, and (on success) promotes the row into `tracked`. Runs in
 // its own goroutine so a slow swarm never blocks the tick loop. Transient
-// failures are retried on later ticks up to maxInitRetries; a context cancel
+// failures are retried after a wait (worker_retry.go); a context cancel
 // (download paused/cancelled, or worker stopping) silently aborts without
 // touching the row's status.
 func (w *Worker) initDownload(ctx context.Context, d Download) {
@@ -66,13 +66,22 @@ func (w *Worker) resolveAndTrackDownload(ctx context.Context, d Download) (*trac
 	hash, err := w.ensureActiveWithFallback(ctx, &d)
 	if err != nil {
 		log.Printf("downloads: #%d load torrent: %q", d.ID, err.Error())
-		w.failOrRetry(ctx, d, loadTorrentFailure(err))
+		w.failOrRetry(ctx, d, loadFailure(err))
 		return nil, "", false
 	}
+	td, name, ok := w.trackActivated(ctx, d, hash)
+	if !ok {
+		w.releaseDeletedInit(hash, d)
+	}
+	return td, name, ok
+}
+
+// trackActivated finishes the init of a row whose torrent is loaded.
+func (w *Worker) trackActivated(ctx context.Context, d Download, hash metainfo.Hash) (*trackedDL, string, bool) {
 	w.attributePending(ctx, hash, d)
 	t, ok := w.streamer.Client().Torrent(hash)
 	if !ok {
-		w.failOrRetry(ctx, d, "torrent gone after EnsureActive")
+		w.failOrRetry(ctx, d, unreachable("torrent gone after EnsureActive"))
 		return nil, "", false
 	}
 	// Block waiting for metadata so the file slice is populated. ctx already
@@ -80,13 +89,14 @@ func (w *Worker) resolveAndTrackDownload(ctx context.Context, d Download) (*trac
 	select {
 	case <-t.GotInfo():
 	case <-ctx.Done():
-		w.failOrRetry(ctx, d, "timeout waiting for metadata")
+		w.failOrRetry(ctx, d, unreachable("timeout waiting for metadata"))
 		return nil, "", false
 	}
 
 	if !w.checkResolvedTarget(ctx, d, t.Name()) {
 		return nil, "", false
 	}
+	w.collapseSingleFile(&d, t)
 	f, whole, ok := w.initTarget(ctx, &d, hash, t)
 	if !ok {
 		return nil, "", false
@@ -159,7 +169,7 @@ func (w *Worker) promoteOrAbort(ctx context.Context, d Download, td *trackedDL, 
 		return false
 	}
 	w.tracked[d.ID] = td
-	delete(w.retries, d.ID)
+	w.retries.forget(d.ID)
 	w.mu.Unlock()
 	return true
 }

@@ -95,8 +95,10 @@ func WatchlistCreate(s *watchlist.Store, k WatchlistKicker) gin.HandlerFunc {
 	}
 }
 
-// WatchlistUpdate — PUT /api/watchlists/:id
-func WatchlistUpdate(s *watchlist.Store) gin.HandlerFunc {
+// WatchlistUpdate — PUT /api/watchlists/:id. An edit that needs a new baseline
+// kicks the worker: until it is taken nothing new is found, which on a weekly
+// schedule would be a week of silence.
+func WatchlistUpdate(s *watchlist.Store, k WatchlistKicker) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, _, _ := auth.UserIDFromCtx(c)
 		id, err := strconv.Atoi(c.Param("id"))
@@ -112,6 +114,11 @@ func WatchlistUpdate(s *watchlist.Store) gin.HandlerFunc {
 		if err := s.Update(c.Request.Context(), userID, id, in.params()); err != nil {
 			httpshared.RespondError(c, http.StatusNotFound, err)
 			return
+		}
+		if k != nil {
+			if w, err := s.Get(c.Request.Context(), userID, id); err == nil && w.LastChecked.IsZero() {
+				k.Kick(id)
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	}

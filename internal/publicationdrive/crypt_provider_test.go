@@ -110,7 +110,7 @@ func TestCryptProviderEncryptsAndVerifiesPlaintext(t *testing.T) {
 	if err := verify(t, cp, remote, plain); err != nil {
 		t.Fatalf("readback of the plaintext must verify: %v", err)
 	}
-	if err := verify(t, cp, remote, append([]byte{1}, plain[1:]...)); err == nil {
+	if err := verify(t, cp, remote, append([]byte{plain[0] ^ 1}, plain[1:]...)); err == nil {
 		t.Fatal("a different plaintext must not verify")
 	}
 }
