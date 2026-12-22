@@ -246,7 +246,7 @@ func TestQueueTopLeavesTheQueueAloneForARunningTorrent(t *testing.T) {
 	waiting := addReq(0)
 	waiting.InfoHash = "a1"
 	before := mustAddParams(t, s, waiting).Rows[0]
-	row := mustAddParams(t, s, addReq(0)).Rows[0]
+	row := mustAddParams(t, s, addReq(0, 1)).Rows[0] // the other file still waits
 	if err := s.SetStatus(t.Context(), 1, row.ID, StatusDownloading); err != nil {
 		t.Fatal(err)
 	}
