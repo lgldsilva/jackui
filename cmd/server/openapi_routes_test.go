@@ -141,6 +141,8 @@ func leanbackRoutes() []string {
 		"PATCH  /api/stream/favorites/folders/:id",
 		"DELETE /api/stream/favorites/folders/:id",
 		"GET    /api/downloads",
+		"POST   /api/downloads",
+		"POST   /api/downloads/batch",
 		"GET    /api/downloads/manager/files",
 		"GET    /api/downloads/node-status",
 		"GET    /api/preferences",

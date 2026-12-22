@@ -99,7 +99,19 @@ export const AUTO_FILE_INDEX = -1
 // (AUTO_FILE_INDEX), hence -2.
 export const WHOLE_TORRENT_FILE_INDEX = -2
 
-export type DownloadCreateParams = {
+// Options of an add. One left out means the default for a new torrent and no
+// change for one the user already has. The backend answers 400 to an option it
+// cannot honour yet (see DownloadAddOptions in docs/api/openapi.yaml).
+export type DownloadAddOptions = {
+  paused?: boolean
+  queueTop?: boolean // before the user's other waiting torrents; not with paused
+  priority?: DownloadPriority
+  seedAfter?: boolean
+  downLimit?: number // bytes per second, 0 = no limit
+  upLimit?: number
+}
+
+export type DownloadCreateParams = DownloadAddOptions & {
   infoHash: string
   fileIndex: number
   magnet: string
@@ -215,7 +227,7 @@ export type BatchFile = {
   fileSize: number
 }
 
-export type DownloadBatchCreateParams = {
+export type DownloadBatchCreateParams = DownloadAddOptions & {
   infoHash: string
   magnet: string
   name: string

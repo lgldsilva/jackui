@@ -288,6 +288,7 @@ func (s *Streamer) registerTorrent(t *torrent.Torrent) *TorrentInfo {
 		s.active[t.InfoHash()] = e
 	}
 	s.mu.Unlock()
+	s.ApplyTorrentLimits(t.InfoHash())
 	if !s.IsRelocated(t.InfoHash()) || s.loadCachedMetainfo(t.InfoHash()) == nil {
 		s.persistMetainfo(t)
 	}
