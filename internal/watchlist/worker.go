@@ -253,36 +253,6 @@ func (w *Worker) processOne(ctx context.Context, wl *Watchlist) {
 	}
 }
 
-// arm schedules the next check BEFORE searching: a failing Jackett must not
-// leave the item "due" forever, or every scheduler tick would retry it.
-// last_checked therefore records the last ATTEMPT, except for a baseline: it
-// stays unset until the baseline is taken, or everything the next pass found
-// would look new and be downloaded.
-func (w *Worker) arm(ctx context.Context, wl *Watchlist, baseline bool) {
-	mark := w.store.MarkChecked
-	if baseline {
-		mark = w.store.rearm
-	}
-	if err := mark(ctx, wl.ID, nextCheckTime(wl.Schedule, time.Now(), w.interval)); err != nil {
-		log.Printf("watchlist[%d]: scheduling the next check failed: %v", wl.ID, err)
-	}
-}
-
-// seedBaseline records the current results as seen, silently.
-func (w *Worker) seedBaseline(ctx context.Context, wl *Watchlist, results []jackett.Result) {
-	for _, r := range results {
-		if r.Seeders < wl.MinSeeders || r.InfoHash == "" {
-			continue
-		}
-		if _, err := markSeen(ctx, w.store.db, wl.ID, r); err != nil {
-			log.Printf("watchlist[%d]: MarkSeen failed: %v", wl.ID, err)
-		}
-	}
-	if err := w.store.finishBaseline(ctx, wl); err != nil {
-		log.Printf("watchlist[%d]: finishing the baseline failed: %v", wl.ID, err)
-	}
-}
-
 func (w *Worker) resolveTopic(wl *Watchlist) string {
 	if wl.NtfyTopic != "" {
 		return wl.NtfyTopic

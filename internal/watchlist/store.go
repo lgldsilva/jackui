@@ -329,23 +329,6 @@ func (s *Store) MarkChecked(ctx context.Context, watchlistID int, next time.Time
 	return err
 }
 
-// rearm is MarkChecked for a pass that has yet to take its baseline.
-func (s *Store) rearm(ctx context.Context, watchlistID int, next time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE watchlists SET next_check_at=? WHERE id=?`, next.UTC(), watchlistID)
-	return err
-}
-
-// finishBaseline records that wl's current results are known. A query edited
-// during the search still needs its own baseline. Whatever an older release
-// left waiting belongs to a search the user has since replaced.
-func (s *Store) finishBaseline(ctx context.Context, wl *Watchlist) error {
-	_, err := s.db.ExecContext(ctx, `
-		WITH stale AS (DELETE FROM watchlist_backlog WHERE watchlist_id=?)
-		UPDATE watchlists SET last_checked=CURRENT_TIMESTAMP WHERE id=? AND query=?
-	`, wl.ID, wl.ID, wl.Query)
-	return err
-}
-
 // Hits returns the most recent hits for a watchlist owned by userID.
 func (s *Store) Hits(ctx context.Context, userID, watchlistID, limit int) ([]Hit, error) {
 	// Ownership check first
