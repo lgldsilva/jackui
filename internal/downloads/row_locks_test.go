@@ -83,53 +83,66 @@ func TestQueueTopWaitsForAnAddInProgress(t *testing.T) {
 	}
 }
 
-// Whatever writes several rows of a torrent may meet any other writer of them.
-func TestConcurrentWritersOfTheSameRows(t *testing.T) {
+// Everybody takes the rows in the same order: a writer that waits for the first
+// one must not hold the last one yet.
+func TestWritersTakeTheRowsInOrder(t *testing.T) {
 	s := newTestStore(t)
-	files := make([]int, 40)
-	for i := range files {
-		files[i] = i
-	}
-	first := mustAddParams(t, s, addReq(files...)).Rows
-	ids, progress := make([]int, 0, len(first)), []ProgressUpdate{}
-	for _, d := range slices.Backward(first) {
+	rows := mustAddParams(t, s, addReq(0, 1, 2, 3)).Rows
+	var ids []int
+	var progress []ProgressUpdate
+	for _, d := range slices.Backward(rows) {
 		ids = append(ids, d.ID)
 		progress = append(progress, ProgressUpdate{ID: d.ID, UserID: 1, Bytes: 1})
 	}
-	other := addReq(0)
-	other.InfoHash = "bb"
-	mustAddParams(t, s, other)
-	reversed := slices.Clone(files)
-	slices.Reverse(reversed)
-	add := func(change func(*AddParams), files ...int) func() error {
-		return func() error {
-			p := addReq(files...)
-			change(&p)
-			_, err := s.Add(t.Context(), p)
-			return err
-		}
-	}
-	n := func(_ any, err error) error { return err }
 	ctx := t.Context()
-	for name, write := range map[string]func() error{
-		"paused batch":  add(func(p *AddParams) { p.Paused = true }, reversed...),
-		"progress":      func() error { return s.UpdateProgressBatch(ctx, progress) },
-		"pause all":     func() error { return n(s.SetStatusForUser(ctx, 1, StatusPaused)) },
-		"resume all":    func() error { return n(s.RequeueForUser(ctx, 1)) },
-		"pause some":    func() error { return n(s.SetStatusByIDs(ctx, 1, ids, StatusPaused)) },
-		"resume some":   func() error { return n(s.RequeueByIDs(ctx, 1, ids)) },
-		"stop seeding":  func() error { return s.StopSeedByInfoHash(ctx, 1, readdHash) },
-		"wait":          func() error { return n(s.RequeueWaiting(ctx, ids)) },
-		"disk full":     func() error { return n(s.PauseDownloading(ctx, ids, "full")) },
-		"promote group": func() error { return n(s.PromoteGroup(ctx, ids)) },
+	n := func(_ any, err error) error { return err }
+	paused := addReq(3, 2, 1, 0)
+	paused.Paused = true
+	for name, w := range map[string]struct {
+		from  string
+		write func() error
+	}{
+		"paused batch":  {StatusDownloading, func() error { return n(s.Add(ctx, paused)) }},
+		"progress":      {StatusDownloading, func() error { return s.UpdateProgressBatch(ctx, progress) }},
+		"pause all":     {StatusDownloading, func() error { return n(s.SetStatusForUser(ctx, 1, StatusPaused)) }},
+		"resume all":    {StatusPaused, func() error { return n(s.RequeueForUser(ctx, 1)) }},
+		"pause some":    {StatusQueued, func() error { return n(s.SetStatusByIDs(ctx, 1, ids, StatusPaused)) }},
+		"resume some":   {StatusPaused, func() error { return n(s.RequeueByIDs(ctx, 1, ids)) }},
+		"stop seeding":  {StatusCompleted, func() error { return s.StopSeedByInfoHash(ctx, 1, readdHash) }},
+		"wait":          {StatusDownloading, func() error { return n(s.RequeueWaiting(ctx, ids)) }},
+		"disk full":     {StatusDownloading, func() error { return n(s.PauseDownloading(ctx, ids, "full")) }},
+		"promote group": {StatusQueued, func() error { return n(s.PromoteGroup(ctx, ids)) }},
 	} {
 		t.Run(name, func(t *testing.T) {
-			together(t, 12, write,
-				add(func(*AddParams) {}, reversed...),
-				add(func(p *AddParams) { p.InfoHash, p.QueueTop = "bb", true }, 0),
-				func() error { return s.UpdateProgressBatch(ctx, progress) },
-				func() error { return n(s.PromoteGroup(ctx, ids)) },
-				func() error { return n(s.RequeueForUser(ctx, 1)) })
+			if _, err := s.db.ExecContext(ctx, `UPDATE downloads SET status=?`, w.from); err != nil {
+				t.Fatal(err)
+			}
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			touch := func(d *Download) {
+				t.Helper()
+				if _, err := tx.ExecContext(ctx, `UPDATE downloads SET stalls=stalls WHERE id=?`, d.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			touch(rows[0])
+			done := make(chan error, 1)
+			go func() { done <- w.write() }()
+			select {
+			case err := <-done:
+				t.Fatalf("it did not wait for the first row: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			touch(rows[3])
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
