@@ -6,7 +6,8 @@
 -- show as "unknown", not 0.
 -- (ADDITIVE: older binaries neither read nor write it.) No FK, as downloads has
 -- one row per file and user, but the totals do not outlive those rows: totals
--- that began before the oldest one are void and get deleted.
+-- that began before the oldest one are void and get deleted, so removing the
+-- oldest download of a torrent starts them over even when others remain.
 CREATE TABLE IF NOT EXISTS torrent_totals (
     info_hash        TEXT        NOT NULL PRIMARY KEY CHECK (info_hash ~ '^[0-9a-f]{40}$'),
     downloaded       BIGINT      NOT NULL DEFAULT 0 CHECK (downloaded >= 0),
