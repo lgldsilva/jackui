@@ -171,6 +171,14 @@ describe('useDownloadActions', () => {
     expect(confirmMock).toHaveBeenCalledTimes(2)
   })
 
+  it('does not ask again when the caller already did', async () => {
+    const { result } = setup()
+    await act(async () => { await result.current.onDelete(1, true); await result.current.onDeleteMany([dl({ id: 2 })], [], true) })
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(mocks.downloadDelete).toHaveBeenCalledWith(1)
+    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([2])
+  })
+
   it('names torrents, not "this torrent", when a removal spans several', async () => {
     confirmMock.mockResolvedValue(false)
     const { result } = setup()

@@ -11,19 +11,12 @@ import {
 } from './rowActions'
 import { archiveJobs, planJobs, priorityJobs, uploadCancelJobs, uploadResumeJobs, verifyJobs, type Job } from './rowJobs'
 import { useJobRunner, type Bulk } from './useJobRunner'
+import { useRemoveRows } from './useRemoveRows'
 import type { Content, Row, Scope } from './queue'
 
 type Deps = {
   content: Content; scope: Scope; guest: boolean; admin: boolean
   refresh: () => Promise<void>; clear: () => void
-}
-
-function removeRows(c: Content, rows: Row[]) {
-  const files = rows.flatMap(r => r.files)
-  const hashes = rows.filter(r => !r.files.length).map(r => r.hash)
-  if (files.length === 1 && !hashes.length) return c.onDelete(files[0].id)
-  if (!files.length && hashes.length === 1) return c.onTorrentDelete(hashes[0])
-  c.onDeleteMany(files, hashes)
 }
 
 function stopAndRemove(c: Content, rows: Row[]) {
@@ -46,7 +39,8 @@ export function useRowActions({ content: c, scope, guest, admin, refresh, clear 
   const { notify, notifyError } = useToast()
   const publication = usePublication()
   const userId = useAuthOptional()?.user?.id
-  const { execute, ...status } = useJobRunner(refresh, clear)
+  const { execute, track, ...status } = useJobRunner(refresh, clear)
+  const remove = useRemoveRows(c, track)
   const destinations = publication?.destinations ?? []
   const context: ActionContext = {
     content: c, scope, destinations, guest, admin,
@@ -71,10 +65,10 @@ export function useRowActions({ content: c, scope, guest, admin, refresh, clear 
   }
 
   /** Actions handled by the page (or the browser) instead of the job runner. */
-  function direct(id: ActionId, rows: Row[], value?: string): boolean {
+  function direct(id: ActionId, rows: Row[], { value, toolbar }: { value?: string } & Bulk): boolean {
     const [r] = rows
     switch (id) {
-      case 'remove': removeRows(c, rows); return true
+      case 'remove': void remove(rows, toolbar); return true
       case 'stopRemove': stopAndRemove(c, rows); return true
       case 'promote': c.onPromoteMany(rows.flatMap(promotableFiles)); return true
       case 'publish': publication?.open(r.files[0]); return true
@@ -94,7 +88,7 @@ export function useRowActions({ content: c, scope, guest, admin, refresh, clear 
 
   /** value: the submenu choice (a priority, or what to copy). */
   function run(id: ActionId, rows: Row[], options: { value?: string } & Bulk = {}) {
-    if (!direct(id, rows, options.value)) void execute(id, rows, jobsOf(id, rows, options.value), options)
+    if (!direct(id, rows, options)) void execute(id, rows, jobsOf(id, rows, options.value), options)
   }
 
   return {

@@ -53,5 +53,17 @@ export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
     } finally { setRunning(n => n - 1) }
   }
 
-  return { execute, result, dismiss: () => setResult(''), busy: running > 0 }
+  /** One operation that words its own outcome instead of the usual summary. */
+  async function track(started: string, work: () => Promise<string>, toolbar?: boolean) {
+    setRunning(n => n + 1)
+    setResult(started)
+    try {
+      setResult(await work())
+      if (toolbar) clear()
+      await refresh()
+    } finally { setRunning(n => n - 1) }
+  }
+
+  return { execute, track, result, dismiss: () => setResult(''), busy: running > 0 }
 }
+export type JobRunner = ReturnType<typeof useJobRunner>

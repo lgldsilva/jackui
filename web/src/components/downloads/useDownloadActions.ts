@@ -76,8 +76,8 @@ export function useDownloadActions(deps: {
     setBusyID(id)
     try { await downloadSetPriority(id, priority); await reloadDownloadsRef.current() } finally { setBusyID(null) }
   }
-  const onDelete = async (id: number) => {
-    if (!await confirm({ title: t('downloads.page.removeDownloadTitle'), message: t('downloads.page.removeDownloadMessage') + warning(items.filter(d => d.id === id)), confirmLabel: t('downloads.page.remove'), destructive: true })) return
+  const onDelete = async (id: number, confirmed = false) => {
+    if (!confirmed && !await confirm({ title: t('downloads.page.removeDownloadTitle'), message: t('downloads.page.removeDownloadMessage') + warning(items.filter(d => d.id === id)), confirmLabel: t('downloads.page.remove'), destructive: true })) return
     const target = items.find(x => x.id === id)
     setBusyID(id)
     // OPTIMISTIC: hide the row immediately and shield it from in-flight polls.
@@ -228,12 +228,12 @@ export function useDownloadActions(deps: {
       : t('downloads.page.removeDownloadsMessage', { count, fileCount: ds.length })
     return { title: t('downloads.page.removeDownloadsTitle'), message }
   }
-  const onDeleteMany = async (ds: DownloadEntry[], hashes: readonly string[] = []) => {
+  const onDeleteMany = async (ds: DownloadEntry[], hashes: readonly string[] = [], confirmed = false) => {
     const ids = ds.map(d => d.id)
     if (ids.length + hashes.length === 0) return
     const owed = ds.some(risk) || hashes.some(h => deps.riskHash?.(h))
     const { title, message } = removal(ds, hashes)
-    if (!await confirm({ title, message: message + (owed ? t('downloads.page.hrWarning') : ''), confirmLabel: t('downloads.page.remove'), destructive: true })) return
+    if (!confirmed && !await confirm({ title, message: message + (owed ? t('downloads.page.hrWarning') : ''), confirmLabel: t('downloads.page.remove'), destructive: true })) return
     setBulkBusy(true)
     try {
       const refused = await dropStreams(hashes)
