@@ -165,17 +165,10 @@ func TestRateFromBytes(t *testing.T) {
 }
 
 func TestRateBurst(t *testing.T) {
-	if got := rateBurst(0); got != 1<<16 {
-		t.Errorf("rateBurst(0) = %d, want %d", got, 1<<16)
-	}
-	if got := rateBurst(-1); got != 1<<16 {
-		t.Errorf("rateBurst(-1) = %d, want %d", got, 1<<16)
-	}
-	if got := rateBurst(100); got != 64*1024 {
-		t.Errorf("rateBurst(100) = %d, want %d (minBurst)", got, 64*1024)
-	}
-	if got := rateBurst(1_000_000); got != 250_000 {
-		t.Errorf("rateBurst(1000000) = %d, want %d", got, 250_000)
+	for bps, want := range map[int64]int{-1: 1 << 20, 0: 1 << 20, 100: 1 << 20, 4 << 20: 1 << 20, 40 << 20: 10 << 20} {
+		if got := rateBurst(bps); got != want {
+			t.Errorf("rateBurst(%d) = %d, want %d", bps, got, want)
+		}
 	}
 }
 

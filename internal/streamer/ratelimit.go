@@ -1,6 +1,9 @@
 package streamer
 
-import "golang.org/x/time/rate"
+import (
+	"github.com/anacrolix/torrent"
+	"golang.org/x/time/rate"
+)
 
 // RateLimits exposes the configured global bandwidth caps in bytes/sec.
 // A value of 0 means unlimited.
@@ -31,20 +34,29 @@ func rateFromBytes(bps int64) rate.Limit {
 	return rate.Limit(bps)
 }
 
-// rateBurst picks a burst (token bucket size) appropriate for the given limit.
-// anacrolix's docstring asks for "bigger than the largest Read" — chunks are
-// at most 16 KiB plus the internal buffer of ~4 KiB, so a 64 KiB burst is
-// safe and lets short spikes through without stalling the scheduler.
+// minRateBurst is what a limiter's bucket always holds, whatever the limit.
+// anacrolix sizes a request or a read by the burst it finds and charges it
+// later, when SetRateLimits may have changed the limiter: the burst must never
+// fall below the largest one in progress. For uploads that is what a connection
+// may have queued (MaxAllocPeerRequestDataPerConn, set from this constant);
+// reads are of 128 KiB at most.
+const minRateBurst = 1 << 20
+
+// rateBurst picks a burst (token bucket size) for the given limit: ~250 ms
+// worth of bytes, at least minRateBurst. The average rate stays the limit.
 func rateBurst(bps int64) int {
-	if bps <= 0 {
-		return 1 << 16 // any non-zero burst works when limit is Inf
-	}
-	burst := int(bps / 4) // ~250ms worth of bytes
-	const minBurst = 64 * 1024
-	if burst < minBurst {
-		burst = minBurst
-	}
-	return burst
+	return max(minRateBurst, int(bps/4))
+}
+
+// newRateLimiters gives the client always-on limiters, so the caps can change
+// at runtime. anacrolix only reads the pointers at client construction, so
+// updating the same instances is the only way to change them without a restart.
+func newRateLimiters(tcfg *torrent.ClientConfig, down, up int64) (dl, ul *rate.Limiter) {
+	dl = rate.NewLimiter(rateFromBytes(down), rateBurst(down))
+	ul = rate.NewLimiter(rateFromBytes(up), rateBurst(up))
+	tcfg.DownloadRateLimiter, tcfg.UploadRateLimiter = dl, ul
+	tcfg.MaxAllocPeerRequestDataPerConn = minRateBurst
+	return dl, ul
 }
 
 // applyLimiter updates an existing limiter in place — anacrolix reads it on
@@ -56,7 +68,7 @@ func applyLimiter(l *rate.Limiter, bps int64) {
 	}
 	if bps <= 0 {
 		l.SetLimit(rate.Inf)
-		l.SetBurst(1 << 16)
+		l.SetBurst(rateBurst(0))
 		return
 	}
 	l.SetLimit(rate.Limit(bps))

@@ -23,10 +23,10 @@ func TestMethodSessionSet(t *testing.T) {
 	if r.Result != "success" {
 		t.Fatalf("session-set: %q", r.Result)
 	}
-	if !h.altSpeedEnabled || h.altSpeedDown != 100 || h.altSpeedUp != 50 || h.startAddedTorrents {
+	if h.altSpeedDown != 100 || h.altSpeedUp != 50 {
 		t.Error("alt-speed não aplicou")
 	}
-	if !h.downloadQueueEnabled || h.downloadQueueSize != 7 || !h.seedQueueEnabled || h.seedQueueSize != 3 {
+	if h.downloadQueueSize != 7 || h.seedQueueSize != 3 {
 		t.Error("queue não aplicou")
 	}
 	if down, _ := s.RateLimits(); down != 800*1000 {

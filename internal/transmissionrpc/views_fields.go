@@ -183,12 +183,12 @@ func extraTorrentFieldSettings(t map[string]interface{}, field string, v torrent
 		t["honorsSessionLimits"] = true
 	case "isPrivate":
 		t["isPrivate"] = v.isPrivate
-	case "peerLimit":
-		t["peerLimit"] = v.peerLimit
+	case "peerLimit", "peer-limit":
+		t[field] = v.peerLimit
 	case "primaryMimeType":
 		t["primaryMimeType"] = v.primaryMimeType
 	case "sequentialDownload":
-		t["sequentialDownload"] = v.sequentialDownload
+		t["sequentialDownload"] = false
 	case "downloadLimit":
 		t["downloadLimit"] = 0
 	case "downloadLimited":

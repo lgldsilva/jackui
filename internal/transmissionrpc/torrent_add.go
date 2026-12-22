@@ -131,7 +131,7 @@ func (h *Handler) finalizeTorrentAdd(userID int, infoHash, name, magnet string, 
 	if ta.paused {
 		_ = h.store.SetStatus(rpcCtx(), d.UserID, d.ID, downloads.StatusPaused)
 	}
-	h.applyAddPeerLimit(*d, ta.peerLimit)
+	h.applyPeerLimit(*d, ta.peerLimit)
 	h.applyAddPriority(*d, ta.bandwidthPriority)
 	return successResp(map[string]interface{}{
 		"torrent-added": map[string]interface{}{
@@ -191,18 +191,6 @@ func (h *Handler) addTorrentFilename(filename string) (infoHash, magnet string, 
 		magnet = magnetPrefix + infoHash
 	}
 	return infoHash, magnet, nil
-}
-
-// applyAddPeerLimit aplica peer-limit ao torrent se o streamer estiver ativo.
-func (h *Handler) applyAddPeerLimit(d downloads.Download, limit float64) {
-	if limit <= 0 || h.streamer == nil {
-		return
-	}
-	if hh, err := hashFromDownload(d); err == nil {
-		if t, ok := h.streamer.Client().Torrent(hh); ok {
-			t.SetMaxEstablishedConns(int(limit))
-		}
-	}
 }
 
 // applyAddPriority maps Transmission's bandwidth-priority to both the streamer's

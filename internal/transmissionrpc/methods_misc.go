@@ -2,6 +2,7 @@ package transmissionrpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -9,7 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 // portCheckURLs is the list of external services used to verify if the
@@ -76,13 +79,23 @@ func (h *Handler) methodTorrentVerify(args map[string]interface{}, ident rpcIden
 			return nil
 		}
 		// Transmission-style verify is fire-and-forget; don't block the RPC.
-		fileIdx := d.FileIndex
-		hash := hh
-		go func() {
-			_ = h.streamer.RecheckFile(context.Background(), hash, fileIdx)
-		}()
+		go h.recheck(d, hh)
 		return nil
 	})
+}
+
+// recheck re-hashes what the row downloads: one file, or all of them for a
+// whole-torrent row, whose file index (-2) names no file.
+func (h *Handler) recheck(d downloads.Download, hash metainfo.Hash) {
+	var err error
+	if d.IsWholeTorrent() {
+		err = h.streamer.RecheckAllFiles(context.Background(), hash)
+	} else {
+		err = h.streamer.RecheckFile(context.Background(), hash, d.FileIndex)
+	}
+	if err != nil && !errors.Is(err, streamer.ErrTorrentNotActive) {
+		log.Printf("transmission-rpc: verify of download %d: %v", d.ID, err)
+	}
 }
 
 // ─── torrent-reannounce ────────────────────────────────────────────────────
@@ -141,12 +154,9 @@ func (h *Handler) methodGroupGet(args map[string]interface{}) rpcResponse {
 
 	defaultGroup := map[string]interface{}{
 		"name":                  "Default",
-		keySpeedLimitDown:       0,
-		keySpeedLimitDownEn:     false,
-		keySpeedLimitUp:         0,
-		keySpeedLimitUpEn:       false,
 		"honors-session-limits": true,
 	}
+	h.putSpeedLimits(defaultGroup)
 
 	groups := []interface{}{defaultGroup}
 	if nameFilter != "" && nameFilter != "Default" {
@@ -168,7 +178,7 @@ func (h *Handler) methodGroupSet(args map[string]interface{}) rpcResponse {
 	}
 	// Apply speed limits if set on the Default group.
 	if name == "Default" || name == "default" {
-		if err := h.setRateLimits(positiveKbps(args, keySpeedLimitDown), positiveKbps(args, keySpeedLimitUp)); err != nil {
+		if err := h.applySessionSpeedLimits(args); err != nil {
 			return failResp(err.Error())
 		}
 	}

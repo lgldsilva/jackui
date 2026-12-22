@@ -40,7 +40,7 @@ func (s *Streamer) Resume(hash metainfo.Hash) error {
 	if !e.paused {
 		return nil
 	}
-	e.t.SetMaxEstablishedConns(s.cfg.establishedConns())
+	e.t.SetMaxEstablishedConns(s.connsForLocked(e))
 	e.paused = false
 	return nil
 }
@@ -148,7 +148,7 @@ func (s *Streamer) ResumeAll() int {
 		if !e.paused {
 			continue
 		}
-		e.t.SetMaxEstablishedConns(s.cfg.establishedConns())
+		e.t.SetMaxEstablishedConns(s.connsForLocked(e))
 		e.paused = false
 		n++
 	}

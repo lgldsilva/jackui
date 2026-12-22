@@ -151,14 +151,12 @@ func buildPieces(v torrentView) string {
 	return base64.StdEncoding.EncodeToString(bits)
 }
 
-// buildLabels constrói a lista de labels a partir da categoria e tracker.
+// buildLabels reports the category alone. A client writes back the labels it read
+// (Sonarr/Radarr do after an import), so a tracker listed here became the category.
 func buildLabels(d downloads.Download) []string {
 	labels := make([]string, 0)
 	if d.Category != "" {
 		labels = append(labels, d.Category)
-	}
-	if d.Tracker != "" && d.Tracker != d.Category {
-		labels = append(labels, d.Tracker)
 	}
 	return labels
 }
@@ -170,10 +168,12 @@ func buildTrackers(d downloads.Download, si *streamer.TorrentInfo) (trackers, tr
 	if d.Tracker == "" {
 		return
 	}
-	_ = d.Tracker
-	trackerURLs := []string{d.Tracker}
+	// The row's tracker is usually an indexer NAME, which is no announce URL.
+	var trackerURLs []string
 	if si != nil && len(si.Trackers) > 0 {
 		trackerURLs = si.Trackers
+	} else if strings.Contains(d.Tracker, "://") {
+		trackerURLs = []string{d.Tracker}
 	}
 	trackerList = strings.Join(trackerURLs, "\n\n")
 	for i, tr := range trackerURLs {

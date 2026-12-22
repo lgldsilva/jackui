@@ -184,3 +184,15 @@ func TestRateLimitSaver_ConcurrentDirections(t *testing.T) {
 	}
 	f.wantLimits(t, rateLimitsView{Down: 5, Up: 77, EffectiveDown: 5, EffectiveUp: 77})
 }
+
+func TestRateLimitBase_IgnoresTheActiveWindow(t *testing.T) {
+	f := newLimitsFixture(t)
+	down, up := int64(5000), int64(6000)
+	if err := RateLimitSaver(f.cfg, f.path, f.s)(&down, &up); err != nil {
+		t.Fatal(err)
+	}
+	f.openWindow(11, 22)
+	if d, u := RateLimitBase(f.cfg)(); d != down || u != up {
+		t.Errorf("base = %d/%d, want %d/%d", d, u, down, up)
+	}
+}
