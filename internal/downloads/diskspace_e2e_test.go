@@ -100,7 +100,7 @@ func TestDiskFull_ResumeOnFullDiskPausesAgain(t *testing.T) {
 	for range 2 {
 		waitForStatus(t, f.store, 1, d.ID, StatusPaused, 15*time.Second)
 		got, _ := f.store.Get(context.Background(), 1, d.ID)
-		if !strings.HasPrefix(got.Error, "disk full: 488.3 KB free on ") {
+		if !strings.HasPrefix(got.Error, "disk full: 488.3 KB free on ") || !strings.HasSuffix(got.Error, ", 976.6 KB needed") {
 			t.Fatalf("error = %q", got.Error)
 		}
 		if n, err := f.store.RequeueByIDs(context.Background(), 1, []int{d.ID}); err != nil || n != 1 {
@@ -167,13 +167,16 @@ func TestDiskFull_WholeRowReleasesLabelledFiles(t *testing.T) {
 	}
 	h := f.seed.Hash
 	tor, _ := f.worker.streamer.Client().Torrent(h)
-	if _, _, ok := f.worker.initTarget(ctx, d, h, tor); !ok {
+	gen := f.worker.registerGroupPending(Group{Members: []Download{*d}}, func() {})
+	if _, _, ok := f.worker.initTarget(withInitGen(ctx, gen), d, h, tor); !ok {
 		t.Fatal("init refused")
 	}
 	if err := f.worker.streamer.SetPriority(h, "high"); err != nil {
 		t.Fatal(err)
 	}
-	f.worker.onWriteFault(streamer.WriteFault{Hash: h, Name: "Pack", Dir: "/dl", Err: syscall.EROFS})
+	f.worker.onWriteFault(streamer.WriteFault{Torrent: tor, Hash: h, Name: "Pack", Dir: "/dl", Err: syscall.EROFS})
+	// With the engine stopped nothing reads as wanted, whatever its priority.
+	f.worker.streamer.RetryWrites(h)
 	for i := range tor.Files() {
 		wantPrio(t, tor.Files(), i, torrent.PiecePriorityNone, "the only row is paused")
 		if st := tor.Files()[i].State(); len(st) > 0 && st[0].Priority != torrent.PiecePriorityNone {

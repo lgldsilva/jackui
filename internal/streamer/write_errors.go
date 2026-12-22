@@ -30,12 +30,17 @@ const (
 )
 
 // WriteFault is a torrent whose chunk could not be written to Dir (empty when
-// its files live in several places).
+// its files live in several places). Torrent is the handle that failed: by the
+// time the handler runs, Hash may be served by a newer one.
 type WriteFault struct {
-	Hash metainfo.Hash
-	Name string
-	Dir  string
-	Err  error
+	Torrent *torrent.Torrent
+	Hash    metainfo.Hash
+	Name    string
+	Dir     string
+	Err     error
+	// ReadOnly: refused by design, the piece overlaps a completed file that is
+	// only read where it was moved to.
+	ReadOnly bool
 }
 
 // writeFaultState is one handle's fault. stopped=false means a retry is under
@@ -93,11 +98,17 @@ func writeDirOf(st storage.ClientImpl, dataDir string) string {
 // onWriteError stops t and reports the fault. Chunks already in flight fail
 // too, each with its own call: only the first one does anything. One that
 // arrives after a retry stops the torrent again: the error does not say when
-// its write began, and a needless stop is recoverable, a missed one is not.
+// its write began, and a needless stop is recoverable, a missed one is not. A
+// write that outlived its handle (Drop closes the storage under it) says nothing
+// about the handle that replaced it, and is ignored.
 func (s *Streamer) onWriteError(t *torrent.Torrent, dir string, err error) {
 	h := t.InfoHash()
 	f := &s.faults
 	f.mu.Lock()
+	if live, ok := s.client.Torrent(h); !ok || live != t {
+		f.mu.Unlock()
+		return
+	}
 	cur := f.byHash[h]
 	if cur != nil && cur.t == t && cur.stopped {
 		f.mu.Unlock()
@@ -117,7 +128,7 @@ func (s *Streamer) onWriteError(t *torrent.Torrent, dir string, err error) {
 
 	log.Printf("streamer: writing %s (%s) to %q failed, download stopped: %v", t.Name(), h.HexString()[:8], dir, err)
 	if handler != nil {
-		handler(WriteFault{Hash: h, Name: t.Name(), Dir: dir, Err: err})
+		handler(WriteFault{Torrent: t, Hash: h, Name: t.Name(), Dir: dir, Err: err, ReadOnly: errors.Is(err, errRelocatedReadOnly)})
 	}
 }
 
@@ -140,6 +151,24 @@ func (s *Streamer) allowWrites(h metainfo.Hash, t *torrent.Torrent) {
 		cur.stopped, cur.since = false, time.Now()
 	}
 	t.AllowDataDownload()
+}
+
+// reopenWrites retries a stopped torrent the moment someone opens it again,
+// instead of leaving the player waiting for the next automatic retry. Skipped
+// when it could only fail again.
+func (s *Streamer) reopenWrites(h metainfo.Hash) {
+	s.faults.mu.Lock()
+	cur := s.faults.byHash[h]
+	if cur == nil || !cur.stopped || errors.Is(cur.err, errRelocatedReadOnly) {
+		s.faults.mu.Unlock()
+		return
+	}
+	f := *cur
+	s.faults.mu.Unlock()
+	if errors.Is(f.err, syscall.ENOSPC) && s.stillFull(f.dir) {
+		return
+	}
+	s.allowWrites(h, f.t)
 }
 
 // retryFaultedWrites is the gc tick's pass: it retries the stopped torrents

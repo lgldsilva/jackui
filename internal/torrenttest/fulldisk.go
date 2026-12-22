@@ -22,8 +22,39 @@ type FailingStorage struct {
 	storage.ClientImpl
 	mu     sync.Mutex
 	err    error
+	hold   *heldWrites // nil = writes do not block
+	held   atomic.Int64
 	failed atomic.Int64
 }
+
+// heldWrites is one Hold: its writes end together, with err.
+type heldWrites struct {
+	done chan struct{}
+	err  error
+}
+
+// Hold makes the writes started from now on block, until Unhold or the next
+// Hold. release ends the ones this Hold blocked, all with err (nil = written).
+func (f *FailingStorage) Hold() (release func(err error)) {
+	h := &heldWrites{done: make(chan struct{})}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hold = h
+	return func(err error) {
+		h.err = err
+		close(h.done)
+	}
+}
+
+// Unhold lets writes started from now on through; the blocked ones stay so.
+func (f *FailingStorage) Unhold() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hold = nil
+}
+
+// Held counts the writes that blocked.
+func (f *FailingStorage) Held() int64 { return f.held.Load() }
 
 // NewFailingStorage returns a healthy storage rooted at dir.
 func NewFailingStorage(dir string) *FailingStorage {
@@ -45,8 +76,14 @@ func (f *FailingStorage) Failed() int64 { return f.failed.Load() }
 
 func (f *FailingStorage) current() error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.err
+	hold, err := f.hold, f.err
+	f.mu.Unlock()
+	if hold == nil {
+		return err
+	}
+	f.held.Add(1)
+	<-hold.done
+	return hold.err
 }
 
 // OpenTorrent wraps the pieces of the underlying storage.

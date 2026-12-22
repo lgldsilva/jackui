@@ -2,19 +2,15 @@ package downloads
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/lgldsilva/jackui/internal/diskutil"
-	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 // A download the disk cannot hold is PAUSED with the reason on its row: before
@@ -26,8 +22,9 @@ const (
 	// spaceMarginMax caps the free space kept on top of the missing bytes,
 	// which is otherwise 2% of them.
 	spaceMarginMax = 256 << 20
-	// spaceNotifyEvery spaces the notifications of one owner and destination:
-	// a full disk pauses the whole queue, one torrent after the other.
+	// spaceNotifyEvery spaces the notifications of one filesystem: a full disk
+	// pauses the whole queue, one torrent after the other, and every
+	// notification goes to the same topic.
 	spaceNotifyEvery = 15 * time.Minute
 )
 
@@ -35,7 +32,7 @@ const (
 type spaceGuard struct {
 	free     func(string) (int64, bool) // test seam; nil = diskutil.BoundedUsage
 	mu       sync.Mutex
-	notified map[string]time.Time // "<user>:<dir>" → last notification
+	notified map[string]time.Time // filesystem → last notification
 }
 
 func (g *spaceGuard) freeAt(dir string) (int64, bool) {
@@ -45,8 +42,11 @@ func (g *spaceGuard) freeAt(dir string) (int64, bool) {
 	return diskutil.BoundedUsage(dir)
 }
 
-func (g *spaceGuard) shouldNotify(userID int, dir string, now time.Time) bool {
-	key := fmt.Sprintf("%d:%s", userID, dir)
+func (g *spaceGuard) shouldNotify(dir string, now time.Time) bool {
+	key := "unknown"
+	if dev, ok := diskutil.BoundedDevice(dir); ok && dir != "" {
+		key = fmt.Sprintf("dev:%d", dev)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if last, ok := g.notified[key]; ok && now.Sub(last) < spaceNotifyEvery {
@@ -93,15 +93,47 @@ func memberFiles(rows []Download, files []*torrent.File) []*torrent.File {
 	return out
 }
 
-// admitTarget runs right before a target is marked wanted. It pauses the rows
-// and returns false when the destination cannot hold them; otherwise it makes
-// sure the engine may write (a handle that outlived a write fault is stopped).
+// admitFiles is admitTarget for the files rows selected.
+func (w *Worker) admitFiles(ctx context.Context, hash metainfo.Hash, rows []Download, files []*torrent.File) bool {
+	rows = w.liveRows(ctx, rows)
+	return w.admitTarget(ctx, fileTarget(hash, rows, memberFiles(rows, files)))
+}
+
+// startWhole admits a whole-torrent row and marks every PIECE wanted: anacrolix
+// then schedules all files. ONE row, ONE slot. Like claimAndWant, the last look
+// at the row and the marking are one step under prioMu, so a disk pause cannot
+// lower the pieces in between.
+func (w *Worker) startWhole(ctx context.Context, d Download, hash metainfo.Hash, t wholeTarget) bool {
+	rows := []Download{d}
+	if !w.admitTarget(ctx, spaceTarget{hash, rows, t.Length() - t.BytesCompleted(), t.Files}) {
+		return false
+	}
+	w.prioMu.Lock()
+	defer w.prioMu.Unlock()
+	if len(w.liveRows(ctx, rows)) == 0 {
+		return false
+	}
+	t.DownloadAll()
+	w.streamer.SetWholeWanted(hash, true)
+	return true
+}
+
+// admitTarget runs right before a target is marked wanted. It returns false when
+// no row's init is alive any more, or when the destination cannot hold them (the
+// rows are then paused). Otherwise it makes sure the engine may write: a handle
+// that outlived a write fault is stopped.
 func (w *Worker) admitTarget(ctx context.Context, t spaceTarget) bool {
-	if dir := w.writeDir(t.rows[0]); dir != "" {
-		if free, short := w.spaceShort(ctx, dir, t); short {
-			w.pauseForDisk(t.hash, t.rows, diskPause{dir: dir, reason: diskFullReason(dir, free, true)})
-			return false
-		}
+	if len(w.liveRows(ctx, t.rows)) == 0 {
+		return false
+	}
+	dir := w.writeDir(t.rows[0])
+	if free, need, short := w.spaceShort(ctx, dir, t); short {
+		// Nothing was requested for these rows yet, so only their own state
+		// goes: the handle may be streaming, or seeding for someone else. One
+		// this init loaded is left to the idle reaper, like any unused torrent.
+		p := diskPause{dir: dir, full: true, free: free, known: true}
+		w.forgetRows(w.pauseForDisk(w.liveRows(ctx, t.rows), p, func([]Download) int64 { return need }))
+		return false
 	}
 	w.streamer.RetryWrites(t.hash)
 	return true
@@ -119,16 +151,16 @@ func (w *Worker) writeDir(d Download) string {
 // unknown free space never blocks. The files are only looked at when the cheap
 // count says no: blocks already allocated to them (an unverified or partial
 // file) are written over, so they need no new space.
-func (w *Worker) spaceShort(ctx context.Context, dir string, t spaceTarget) (free int64, short bool) {
-	if t.missing <= 0 {
-		return 0, false
+func (w *Worker) spaceShort(ctx context.Context, dir string, t spaceTarget) (free, need int64, short bool) {
+	if t.missing <= 0 || dir == "" {
+		return 0, 0, false
 	}
 	free, known := w.space.freeAt(dir)
 	if !known || fits(free, t.missing) {
-		return free, false
+		return free, t.missing, false
 	}
-	missing, known := w.missingOnDisk(ctx, t)
-	return free, known && !fits(free, missing)
+	need, known = w.missingOnDisk(ctx, t)
+	return free, need, known && !fits(free, need)
 }
 
 func fits(free, missing int64) bool {
@@ -162,62 +194,4 @@ func (w *Worker) missingOnDisk(ctx context.Context, t spaceTarget) (missing int6
 		missing += max(size-have, 0)
 	}
 	return missing, true
-}
-
-// onWriteFault pauses every download the failed torrent serves, whoever owns
-// it: they share one handle, which can no longer write.
-func (w *Worker) onWriteFault(f streamer.WriteFault) {
-	select {
-	case <-w.stop:
-		return
-	default:
-	}
-	active, err := w.store.ListActive(w.readCtx())
-	if err != nil {
-		log.Printf("downloads: write fault on %q: list active: %v", f.Name, err)
-		return // the streamer retries later, and a new failure reports again
-	}
-	var rows []Download
-	for _, d := range active {
-		if parseHash(d.InfoHash) == f.Hash {
-			rows = append(rows, d)
-		}
-	}
-	w.pauseForDisk(f.Hash, rows, diskPause{dir: f.Dir, reason: w.writeFaultReason(f)})
-}
-
-func (w *Worker) writeFaultReason(f streamer.WriteFault) string {
-	if errors.Is(f.Err, syscall.ENOSPC) {
-		free, known := w.space.freeAt(f.Dir)
-		return diskFullReason(f.Dir, free, known)
-	}
-	// The errno alone: the full error names internal paths of the piece store.
-	msg := "storage refused the data"
-	var errno syscall.Errno
-	if errors.As(f.Err, &errno) {
-		msg = errno.Error()
-	}
-	if f.Dir == "" {
-		return "write error: " + msg
-	}
-	return fmt.Sprintf("write error on %s: %s", f.Dir, msg)
-}
-
-func diskFullReason(dir string, free int64, known bool) string {
-	if !known {
-		return "disk full: " + dir
-	}
-	return fmt.Sprintf("disk full: %s free on %s", humanBytes(free), dir)
-}
-
-func humanBytes(n int64) string {
-	units := []string{"B", "KB", "MB", "GB", "TB"}
-	v, i := float64(n), 0
-	for v >= 1024 && i < len(units)-1 {
-		v, i = v/1024, i+1
-	}
-	if i == 0 {
-		return fmt.Sprintf("%d B", n)
-	}
-	return fmt.Sprintf("%.1f %s", v, units[i])
 }

@@ -68,6 +68,7 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 		w.failOrRetryGroup(ctx, g, loadTorrentFailure(err))
 		return
 	}
+	w.attributePending(ctx, hash, g.Members...)
 	t, ok := w.streamer.Client().Torrent(hash)
 	if !ok {
 		w.failOrRetryGroup(ctx, g, "torrent gone after EnsureActive")
@@ -94,7 +95,7 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 func (w *Worker) applyFilePriorities(ctx context.Context, g Group, hash metainfo.Hash, t *torrent.Torrent) {
 	files := t.Files()
 	name := t.Name()
-	if !w.admitTarget(ctx, fileTarget(hash, g.Members, memberFiles(g.Members, files))) {
+	if !w.admitFiles(ctx, hash, g.Members, files) {
 		return
 	}
 	for _, m := range g.Members {

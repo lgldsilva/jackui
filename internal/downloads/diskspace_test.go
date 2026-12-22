@@ -60,12 +60,12 @@ func TestSpaceShort(t *testing.T) {
 		"unknown (hung or unlimited mount)": {0, false, false},
 	} {
 		w.space.free = func(string) (int64, bool) { return c.free, c.known }
-		if _, short := w.spaceShort(context.Background(), "/x", target); short != c.want {
+		if _, _, short := w.spaceShort(context.Background(), "/x", target); short != c.want {
 			t.Errorf("%s: short = %v, want %v", name, short, c.want)
 		}
 	}
 	w.space.free = func(string) (int64, bool) { t.Fatal("asked with nothing missing"); return 0, true }
-	if _, short := w.spaceShort(context.Background(), "/x", spaceTarget{}); short {
+	if _, _, short := w.spaceShort(context.Background(), "/x", spaceTarget{}); short {
 		t.Error("a complete target never lacks space")
 	}
 }
@@ -128,43 +128,58 @@ func TestMemberFiles_ResolvesAutoAndDedupes(t *testing.T) {
 	}
 }
 
-func TestWriteFaultReason(t *testing.T) {
+func TestDiskPauseReason(t *testing.T) {
 	w := &Worker{}
 	known := true
 	w.space.free = func(string) (int64, bool) { return 3 << 29, known }
-	fault := func(dir string, err error) streamer.WriteFault { return streamer.WriteFault{Dir: dir, Err: err} }
+	reason := func(dir string, need int64, err error) string {
+		return w.faultPause(streamer.WriteFault{Dir: "/dl", Err: err}).reason(dir, need)
+	}
 	pathErr := &os.PathError{Op: "write", Path: "/secret/a.part", Err: syscall.EIO}
-	for _, c := range []struct{ got, want string }{
-		{w.writeFaultReason(fault("/dl", syscall.ENOSPC)), "disk full: 1.5 GB free on /dl"},
-		{w.writeFaultReason(fault("/dl", pathErr)), "write error on /dl: input/output error"},
-		{w.writeFaultReason(fault("", errors.New("x"))), "write error: storage refused the data"},
-	} {
+	cases := []struct{ got, want string }{
+		{reason("/dl", 3<<30, syscall.ENOSPC), "disk full: 1.5 GB free on /dl, 3.0 GB needed"},
+		{reason("", 0, syscall.ENOSPC), "disk full: 1.5 GB free"},
+		{reason("/dl", 9, pathErr), "write error on /dl: input/output error"},
+		{reason("", 9, pathErr), "write error: input/output error"},
+		{reason("", 0, errors.New("x")), "write error: storage refused the data"},
+	}
+	known = false
+	cases = append(cases, struct{ got, want string }{reason("/dl", 12, syscall.ENOSPC), "disk full: no space left on /dl, 12 B needed"})
+	shared := w.faultPause(streamer.WriteFault{Err: errors.New("x"), ReadOnly: true}).reason("", 0)
+	cases = append(cases, struct{ got, want string }{shared, "write error: the missing data overlaps a completed file, which is read-only"})
+	for _, c := range cases {
 		if c.got != c.want {
 			t.Errorf("reason = %q, want %q", c.got, c.want)
 		}
+		if !(Download{Status: StatusPaused, Error: c.got}).PausedByDisk() {
+			t.Errorf("%q is not recognised as a disk pause", c.got)
+		}
 	}
-	known = false
-	if got := w.writeFaultReason(fault("/dl", syscall.ENOSPC)); got != "disk full: /dl" {
-		t.Errorf("unknown free space: %q", got)
-	}
-	if got := humanBytes(12); got != "12 B" {
-		t.Errorf("humanBytes = %q", got)
+	for _, d := range []Download{
+		{Status: StatusPaused}, {Status: StatusPaused, Error: "timeout waiting for metadata"},
+		{Status: StatusFailed, Error: "write error: x"},
+	} {
+		if d.PausedByDisk() {
+			t.Errorf("%+v is not a disk pause", d)
+		}
 	}
 }
 
-func TestShouldNotify_OncePerOwnerAndDestination(t *testing.T) {
+// Every account shares one notification topic: a full filesystem says so once,
+// whatever the folder.
+func TestShouldNotify_OncePerFilesystem(t *testing.T) {
 	var g spaceGuard
-	now := time.Now()
+	now, dir := time.Now(), t.TempDir()
 	for i, c := range []struct {
-		user int
 		dir  string
 		at   time.Duration
 		want bool
 	}{
-		{1, "/a", 0, true}, {1, "/a", time.Minute, false}, {2, "/a", time.Minute, true},
-		{1, "/b", time.Minute, true}, {1, "/a", spaceNotifyEvery, true},
+		{filepath.Join(dir, "alice"), 0, true}, {filepath.Join(dir, "bob", "Movies"), time.Minute, false},
+		{"/proc", time.Minute, true}, {"", time.Minute, true}, {"", time.Minute, false},
+		{dir, spaceNotifyEvery, true},
 	} {
-		if got := g.shouldNotify(c.user, c.dir, now.Add(c.at)); got != c.want {
+		if got := g.shouldNotify(c.dir, now.Add(c.at)); got != c.want {
 			t.Errorf("case %d = %v, want %v", i, got, c.want)
 		}
 	}
@@ -199,13 +214,15 @@ func TestPauseDownloading_OnlyDownloadingRows(t *testing.T) {
 	}
 }
 
-// A fault pauses the rows of every owner of that torrent, notifies each owner
-// once, and leaves other torrents alone.
+// A fault pauses the rows of every owner of that torrent, notifies once, drops
+// the torrent, and leaves other torrents alone.
 func TestOnWriteFault_PausesAllOwnersOfTheTorrent(t *testing.T) {
 	store := dlwNewStore(t)
 	ctx := context.Background()
 	w := dlwNewWorker(t, store, t.TempDir(), "")
 	posts := captureNtfy(t, w)
+	rec := &dropRecorder{}
+	w.drop = rec.drop
 	tor, files, hashHex := prioPack(t)
 	mine, theirs := prioRow(t, store, 1, hashHex, 0), prioRow(t, store, 2, hashHex, 1)
 	second, other := prioRow(t, store, 1, hashHex, 2), prioRow(t, store, 1, "aa"+hashHex[2:], 0)
@@ -220,7 +237,8 @@ func TestOnWriteFault_PausesAllOwnersOfTheTorrent(t *testing.T) {
 	w.registerGroupPending(Group{Members: []Download{theirs}}, func() { cancelled = true })
 	w.pendingWant[theirs.ID] = files[1]
 
-	w.onWriteFault(streamer.WriteFault{Hash: tor.InfoHash(), Name: "Pack", Dir: "/dl", Err: syscall.EIO})
+	fault := streamer.WriteFault{Torrent: tor, Hash: tor.InfoHash(), Name: "Pack", Dir: "/dl", Err: syscall.EIO}
+	w.onWriteFault(fault)
 
 	for _, d := range []Download{mine, theirs, second} {
 		if got, _ := store.Get(ctx, d.UserID, d.ID); got.Status != StatusPaused || got.Error == "" {
@@ -236,9 +254,13 @@ func TestOnWriteFault_PausesAllOwnersOfTheTorrent(t *testing.T) {
 	for i := range 3 {
 		wantPrio(t, files, i, torrent.PiecePriorityNone, "its row is paused")
 	}
-	waitFor(t, "both owners' notifications", func() bool { return posts.Load() == 2 })
+	if calls := rec.calls(); len(calls) != 1 || calls[0] != tor.InfoHash() {
+		t.Errorf("dropped %v, want the torrent nobody downloads any more", calls)
+	}
+	waitFor(t, "the notification", func() bool { return posts.Load() == 1 })
 
-	w.onWriteFault(streamer.WriteFault{Hash: tor.InfoHash(), Err: syscall.EIO}) // no row left: no-op
+	w.onWriteFault(fault) // no row left: no-op
+	w.registerGroupPending(Group{Members: []Download{other}}, func() {})
 	close(w.stop)
 	w.onWriteFault(streamer.WriteFault{Hash: parseHash(other.InfoHash), Err: syscall.EIO})
 	if got, _ := store.Get(ctx, 1, other.ID); got.Status != StatusDownloading {

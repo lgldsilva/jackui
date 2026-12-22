@@ -72,7 +72,7 @@ func (w *Worker) adoptSiblings(ctx context.Context, g Group, t *torrent.Torrent)
 	files := t.Files()
 	hash := t.InfoHash()
 	name := t.Name()
-	if !w.admitTarget(ctx, fileTarget(hash, g.Members, memberFiles(g.Members, files))) {
+	if !w.admitFiles(ctx, hash, g.Members, files) {
 		return
 	}
 	for _, m := range g.Members {

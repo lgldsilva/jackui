@@ -60,3 +60,15 @@ func TestBoundedAllocated_CountsBlocksNotSize(t *testing.T) {
 		t.Fatal("a failing stat is not an answer")
 	}
 }
+
+func TestBoundedDevice_IdentifiesTheFilesystem(t *testing.T) {
+	dir := t.TempDir()
+	a, okA := BoundedDevice(dir)
+	b, okB := BoundedDevice(filepath.Join(dir, "user", "not-yet"))
+	if !okA || !okB || a != b {
+		t.Fatalf("device = %d %v and %d %v, want the same one", a, okA, b, okB)
+	}
+	if other, ok := BoundedDevice("/proc"); ok && other == a {
+		t.Fatal("two filesystems share one identity")
+	}
+}

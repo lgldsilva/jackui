@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -23,9 +25,29 @@ type faultFixture struct {
 	tor     *torrent.Torrent
 	reports atomic.Int64
 	last    atomic.Value // WriteFault
+	magnet  string
+	release func(error) // newHeldFixture only
 }
 
 func newFaultFixture(t *testing.T, diskErr error) *faultFixture {
+	t.Helper()
+	return newFixture(t, func(f *faultFixture) { f.disk.Fail(diskErr) })
+}
+
+// newHeldFixture returns once a chunk write is in flight, blocked in the storage.
+func newHeldFixture(t *testing.T) *faultFixture {
+	t.Helper()
+	f := newFixture(t, func(f *faultFixture) {
+		var once sync.Once
+		release := f.disk.Hold()
+		f.release = func(err error) { once.Do(func() { release(err) }) }
+	})
+	t.Cleanup(func() { f.release(nil) })
+	f.wait(t, "a write in flight", func() bool { return f.disk.Held() > 0 })
+	return f
+}
+
+func newFixture(t *testing.T, setup func(*faultFixture)) *faultFixture {
 	t.Helper()
 	src, dir := t.TempDir(), t.TempDir()
 	file := filepath.Join(src, "movie.mkv")
@@ -33,8 +55,8 @@ func newFaultFixture(t *testing.T, diskErr error) *faultFixture {
 		t.Fatal(err)
 	}
 	seed := torrenttest.NewSeeder(t, src, file)
-	f := &faultFixture{disk: torrenttest.NewFailingStorage(dir)}
-	f.disk.Fail(diskErr)
+	f := &faultFixture{disk: torrenttest.NewFailingStorage(dir), magnet: seed.Magnet}
+	setup(f)
 	s, err := NewLoopbackForTesting(dir, f.disk)
 	if err != nil {
 		t.Fatal(err)
@@ -152,6 +174,9 @@ func TestWriteFault_RetryWritesResumesAtOnce(t *testing.T) {
 func TestWriteFault_ReadOnlyIsPermanentAndDropForgets(t *testing.T) {
 	f := newFaultFixture(t, errRelocatedReadOnly)
 	f.wait(t, "the fault report", func() bool { return f.reports.Load() == 1 })
+	if !f.last.Load().(WriteFault).ReadOnly {
+		t.Error("the report does not say the refusal is by design")
+	}
 	if due := f.s.dueFaults(time.Now().Add(24 * time.Hour)); len(due) != 0 {
 		t.Fatalf("a read-only refusal is due for a retry: %v", due)
 	}
@@ -176,4 +201,80 @@ func TestWriteDirOf(t *testing.T) {
 			t.Errorf("dir = %q, want %q", got, want)
 		}
 	}
+}
+
+// A write still in flight when its handle is dropped fails afterwards. That says
+// nothing about the handle the torrent was added again on: it is neither
+// stopped, nor reported, nor is its own fault forgotten.
+func TestWriteFault_IgnoresADroppedHandle(t *testing.T) {
+	f := newHeldFixture(t)
+	if err := f.s.drop(f.tor.InfoHash(), true); err != nil {
+		t.Fatal(err)
+	}
+	f.disk.Unhold()
+	f.disk.Fail(syscall.EIO)
+	old := f.tor
+	if _, err := f.s.Add(context.Background(), f.magnet); err != nil {
+		t.Fatal(err)
+	}
+	f.tor, _ = f.s.client.Torrent(old.InfoHash())
+	if f.tor == old {
+		t.Fatal("the handle was not replaced")
+	}
+	f.tor.DownloadAll()
+	f.wait(t, "the new handle's own fault", func() bool { return f.reports.Load() == 1 })
+	f.settle()
+
+	f.release(fs.ErrClosed)
+	time.Sleep(300 * time.Millisecond)
+
+	if n := f.reports.Load(); n != 1 {
+		t.Fatalf("%d reports, want only the new handle's", n)
+	}
+	if wf := f.last.Load().(WriteFault); wf.Torrent != f.tor {
+		t.Fatal("the report names another handle")
+	}
+	f.s.faults.mu.Lock()
+	cur := f.s.faults.byHash[old.InfoHash()]
+	f.s.faults.mu.Unlock()
+	if cur == nil || cur.t != f.tor || !cur.stopped {
+		t.Fatalf("the new handle's fault was overwritten: %+v", cur)
+	}
+	f.disk.Fail(nil)
+	f.s.retryFaultedWrites(time.Now().Add(time.Hour))
+	f.wait(t, "the new handle to finish", f.complete)
+}
+
+// Opening a stopped stream again retries at once, unless it could only fail.
+func TestWriteFault_ReopeningTheStreamRetries(t *testing.T) {
+	f := newFaultFixture(t, syscall.ENOSPC)
+	free := int64(0)
+	f.s.faults.free = func(string) (int64, bool) { return free, true }
+	f.wait(t, "the fault report", func() bool { return f.reports.Load() == 1 })
+	f.settle()
+	f.disk.Fail(nil)
+	open := func() {
+		t.Helper()
+		if _, err := f.s.Add(context.Background(), f.magnet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open()
+	if !f.s.faults.byHash[f.tor.InfoHash()].stopped {
+		t.Fatal("retried on a disk that is still full")
+	}
+	free = writeRetryFree
+	open()
+	f.wait(t, "the stream to finish", f.complete)
+}
+
+// The minute tick is what brings a stopped stream back when nobody opens it.
+func TestGCTick_RetriesFaultedWrites(t *testing.T) {
+	f := newFaultFixture(t, syscall.EIO)
+	f.s.cfg.IdleTimeout = 24 * time.Hour
+	f.wait(t, "the fault report", func() bool { return f.reports.Load() == 1 })
+	f.settle()
+	f.disk.Fail(nil)
+	f.s.gcTick(time.Now().Add(2 * writeRetryMin))
+	f.wait(t, "the stream to finish", f.complete)
 }

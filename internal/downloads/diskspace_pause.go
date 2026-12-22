@@ -7,13 +7,9 @@ import (
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
-)
 
-// diskPause is why the disk stopped a download.
-type diskPause struct {
-	dir    string
-	reason string
-}
+	"github.com/lgldsilva/jackui/internal/streamer"
+)
 
 // PauseDownloading pauses the given rows with reason in their error field. Only
 // rows still `downloading` change, so a concurrent pause, removal or completion
@@ -44,32 +40,113 @@ func int64s(ids []int) []int64 {
 	return out
 }
 
-// pauseForDisk pauses rows of one torrent and stops fetching for them. The
-// in-memory state goes now, not on the next tick: a row resumed in between
-// would otherwise keep its old target on a stopped handle.
-func (w *Worker) pauseForDisk(hash metainfo.Hash, rows []Download, p diskPause) {
-	if len(rows) == 0 {
+// onWriteFault pauses every download the failed handle serves, whoever owns it:
+// they share it, and it can no longer write.
+func (w *Worker) onWriteFault(f streamer.WriteFault) {
+	select {
+	case <-w.stop:
 		return
+	default:
 	}
-	ids, err := w.store.PauseDownloading(w.writeCtx(), downloadIDs(rows), p.reason)
+	active, err := w.store.ListActive(w.readCtx())
 	if err != nil {
-		log.Printf("downloads: pause %q (%s): %v", rows[0].Name, p.reason, err)
-		return
+		log.Printf("downloads: write fault on %q: list active: %v", f.Name, err)
+		return // the streamer retries later, and a new failure reports again
 	}
-	if len(ids) == 0 {
-		return
+	served := w.rowsServedBy(f)
+	var rows []Download
+	for _, d := range active {
+		if served[d.ID] {
+			rows = append(rows, d)
+		}
 	}
-	log.Printf("downloads: torrent %q paused, %d row(s): %s", rows[0].Name, len(ids), p.reason)
-	w.releaseRows(hash, ids)
-	w.notifyDiskPause(rows, ids, p)
+	need := func(rows []Download) int64 { return handleMissing(f.Torrent, rows) }
+	if ids := w.pauseForDisk(rows, w.faultPause(f), need); len(ids) > 0 {
+		w.releaseRows(f.Hash, ids)
+	}
 }
 
-// releaseRows forgets the rows, drops the torrent when no other row needs it
-// and lowers what they alone wanted. The drop can be refused (someone watches
-// it), and a surviving handle must not keep fetching for paused rows.
-func (w *Worker) releaseRows(hash metainfo.Hash, ids []int) {
+// rowsServedBy returns the ids being downloaded through the failed handle. The
+// row's own info hash cannot tell: an alternative source has another one, and a
+// torrent dropped and added again keeps the hash on a healthy new handle.
+func (w *Worker) rowsServedBy(f streamer.WriteFault) map[int]bool {
+	out := map[int]bool{}
+	if c := w.streamer.Client(); c != nil { // nil in unit tests only
+		if t, ok := c.Torrent(f.Hash); !ok || t != f.Torrent {
+			return out // dropped meanwhile: the rows start over on a new handle
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, td := range w.tracked {
+		if td.torrent == f.Torrent && td.hash == f.Hash {
+			out[id] = true
+		}
+	}
+	for id, h := range w.pendingHash {
+		if h == f.Hash {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// handleMissing is what t still lacks for rows.
+func handleMissing(t *torrent.Torrent, rows []Download) int64 {
+	if t == nil || t.Info() == nil {
+		return 0
+	}
+	for _, d := range rows {
+		if d.IsWholeTorrent() {
+			return t.Length() - t.BytesCompleted()
+		}
+	}
+	return fileTarget(t.InfoHash(), rows, memberFiles(rows, t.Files())).missing
+}
+
+// pauseForDisk pauses rows, each with a reason its owner may read, sends one
+// notification and returns the ids it paused.
+func (w *Worker) pauseForDisk(rows []Download, p diskPause, need func([]Download) int64) []int {
+	type account struct {
+		user int
+		dir  string
+	}
+	groups := map[account][]Download{}
+	for _, d := range rows {
+		k := account{d.UserID, w.writeDir(d)}
+		groups[k] = append(groups[k], d)
+	}
+	var paused []int
+	for k, g := range groups {
+		dir := ""
+		if k.dir == p.dir {
+			dir = p.dir
+		}
+		reason := p.reason(dir, need(g))
+		ids, err := w.store.PauseDownloading(w.writeCtx(), downloadIDs(g), reason)
+		if err != nil {
+			log.Printf("downloads: pause %q (%s): %v", g[0].Name, reason, err)
+			continue
+		}
+		if len(ids) > 0 {
+			log.Printf("downloads: torrent %q paused, %d row(s): %s", g[0].Name, len(ids), reason)
+			paused = append(paused, ids...)
+		}
+	}
+	// One topic serves every account, so the text names no folder.
+	if len(paused) > 0 && w.space.shouldNotify(p.dir, time.Now()) {
+		go w.sendNtfy(context.Background(), "Download paused: "+rows[0].Name, p.reason("", 0), "warning,torrent")
+	}
+	return paused
+}
+
+// forgetRows clears the rows' in-memory state now, not on the next tick: a row
+// resumed in between would otherwise keep its old target. It returns the files
+// they had marked wanted.
+func (w *Worker) forgetRows(ids []int) []*torrent.File {
 	var files []*torrent.File
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	for _, id := range ids {
 		if cancel := w.pending[id]; cancel != nil {
 			cancel()
@@ -87,13 +164,22 @@ func (w *Worker) releaseRows(hash metainfo.Hash, ids []int) {
 		}
 		delete(w.retries, id)
 	}
-	w.mu.Unlock()
+	return files
+}
+
+// releaseRows forgets the rows, drops the torrent when no other row needs it
+// and lowers what they alone wanted. The drop can be refused (someone watches
+// it), and a surviving handle must not keep fetching for paused rows.
+func (w *Worker) releaseRows(hash metainfo.Hash, ids []int) {
+	files := w.forgetRows(ids)
 	inUse := w.hashInUse(hash, -1)
 	if t := w.loadedTorrent(hash); t != nil && !inUse {
 		// A whole-torrent row raises PIECE priorities, and a priority label
-		// then raises every file: undo both.
+		// then raises every file: undo both. prioMu: see startWhole.
+		w.prioMu.Lock()
 		t.CancelPieces(0, t.NumPieces())
 		w.streamer.SetWholeWanted(hash, false)
+		w.prioMu.Unlock()
 		files = t.Files()
 	}
 	w.reconcileFilePriorities(hash, files)
@@ -113,17 +199,4 @@ func (w *Worker) loadedTorrent(hash metainfo.Hash) *torrent.Torrent {
 		return nil
 	}
 	return t
-}
-
-// notifyDiskPause tells each owner of a paused row, once.
-func (w *Worker) notifyDiskPause(rows []Download, ids []int, p diskPause) {
-	paused := make(map[int]bool, len(ids))
-	for _, id := range ids {
-		paused[id] = true
-	}
-	for _, d := range rows {
-		if paused[d.ID] && w.space.shouldNotify(d.UserID, p.dir, time.Now()) {
-			go w.sendNtfy(context.Background(), "Download paused: "+d.Name, p.reason, "warning,torrent")
-		}
-	}
 }

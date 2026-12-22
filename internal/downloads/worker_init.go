@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -70,6 +69,7 @@ func (w *Worker) resolveAndTrackDownload(ctx context.Context, d Download) (*trac
 		w.failOrRetry(ctx, d, loadTorrentFailure(err))
 		return nil, "", false
 	}
+	w.attributePending(ctx, hash, d)
 	t, ok := w.streamer.Client().Torrent(hash)
 	if !ok {
 		w.failOrRetry(ctx, d, "torrent gone after EnsureActive")
@@ -180,12 +180,9 @@ func (w *Worker) initTarget(ctx context.Context, d *Download, hash metainfo.Hash
 		if err := w.streamer.VerifyTorrent(ctx, hash); err != nil {
 			log.Printf("downloads: verify torrent (structural error) for download %d: %v", d.ID, err)
 		}
-		if !w.admitTarget(ctx, spaceTarget{hash, []Download{*d}, t.Length() - t.BytesCompleted(), t.Files}) {
+		if !w.startWhole(ctx, *d, hash, t) {
 			return nil, nil, false
 		}
-		// Every PIECE to Normal: anacrolix schedules all files. ONE row, ONE slot.
-		t.DownloadAll()
-		w.streamer.SetWholeWanted(hash, true)
 		return nil, t, true
 	}
 	files := t.Files()
@@ -204,7 +201,7 @@ func (w *Worker) initTarget(ctx context.Context, d *Download, hash metainfo.Hash
 	if err := w.streamer.VerifyFile(ctx, hash, fileIdx); err != nil {
 		log.Printf("downloads: verify file (structural error) for download %d: %v", d.ID, err)
 	}
-	if !w.admitTarget(ctx, fileTarget(hash, []Download{*d}, []*torrent.File{f})) {
+	if !w.admitFiles(ctx, hash, []Download{*d}, files) {
 		return nil, nil, false
 	}
 	// File.Download() sets piece priority to Normal across the file's piece
@@ -289,18 +286,4 @@ func (w *Worker) ensureActive(ctx context.Context, d Download, src string) (meta
 		BaseDir:  base,
 		Sanitize: sanitizeFolderName,
 	})
-}
-
-// fallbackMagnet returns a bare info_hash magnet when src is an http(s) URL (an
-// ephemeral indexer .torrent link) and a 40-hex info_hash is known. ok is false
-// when no fallback applies — src is already a magnet, or the hash is missing.
-func fallbackMagnet(src, infoHash string) (magnet string, ok bool) {
-	if infoHash == "" {
-		return "", false
-	}
-	low := strings.ToLower(strings.TrimSpace(src))
-	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
-		return "", false
-	}
-	return "magnet:?xt=urn:btih:" + infoHash, true
 }
