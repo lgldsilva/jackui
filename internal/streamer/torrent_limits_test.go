@@ -66,6 +66,113 @@ func TestStoredLimitSlowsTheTorrentFromItsStart(t *testing.T) {
 	}
 }
 
+// The entry of a torrent may outlive its handle.
+func TestTheLimitFollowsTheTorrentToANewHandle(t *testing.T) {
+	dir := t.TempDir()
+	mi := loopbackPayload(t, dir, 4<<20)
+	seed := loopbackClient(t, loopbackConfig(dir))
+	if tor, err := seed.AddTorrent(mi); err != nil {
+		t.Fatal(err)
+	} else if err := tor.VerifyDataContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	down := false // the database, once the first handle has its limits
+	took := fetch(t, seed, mi, func(s *Streamer) {
+		s.SetTorrentLimits(func(context.Context, string) (int64, int64, error) {
+			if down {
+				return 0, 0, errors.New("database down")
+			}
+			return 1 << 20, 0, nil
+		})
+	}, func(s *Streamer) {
+		old, _ := s.client.Torrent(mi.HashInfoBytes())
+		old.Drop()
+		down = true
+		if _, err := s.AddMetainfo(t.Context(), mi); err != nil {
+			t.Fatal(err)
+		}
+		if now := s.activeEntry(mi.HashInfoBytes()).t; now == old {
+			t.Fatal("the handle is still the old one")
+		}
+	})
+	if took < 2500*time.Millisecond {
+		t.Errorf("a limited torrent took %s", took)
+	}
+}
+
+func TestAFailedLimitReadIsTriedAgain(t *testing.T) {
+	s := ctlStreamer(t, Config{IdleTimeout: 24 * time.Hour})
+	hash, other := ctlAdd(t, s, "one").InfoHash(), ctlAdd(t, s, "two").InfoHash()
+	limit, down, asked := int64(1), false, 0
+	s.SetTorrentLimits(func(context.Context, string) (int64, int64, error) {
+		asked++
+		if down {
+			return 0, 0, errors.New("database down")
+		}
+		return limit, limit, nil
+	})
+	limit, down = 2, true
+	s.ApplyAllTorrentLimits()
+	asked = 0
+	s.gcTick(time.Now())
+	if asked != 1 {
+		t.Errorf("asked a database that is down %d times", asked)
+	}
+	wantInForce(t, s, hash, "while down", 1, 1)
+	down, asked = false, 0
+	s.gcTick(time.Now())
+	s.gcTick(time.Now())
+	if asked != 2 {
+		t.Errorf("asked %d times, want once for each torrent", asked)
+	}
+	wantInForce(t, s, hash, "back up", 2, 2)
+	wantInForce(t, s, other, "back up", 2, 2)
+}
+
+// An older read that ends after the newest one failed does not settle it.
+func TestAnOlderReadDoesNotHideAFailedOne(t *testing.T) {
+	s := ctlStreamer(t, Config{IdleTimeout: 24 * time.Hour})
+	hash := ctlAdd(t, s, "one").InfoHash()
+	entered, finish := make(chan struct{}), make(chan struct{})
+	var reads atomic.Int64
+	s.SetTorrentLimits(func(context.Context, string) (int64, int64, error) {
+		n := reads.Add(1)
+		switch n {
+		case 2:
+			close(entered)
+			<-finish
+		case 3:
+			return 0, 0, errors.New("database down")
+		}
+		return n, n, nil
+	})
+	done := make(chan struct{})
+	go func() { s.ApplyTorrentLimits(hash); close(done) }()
+	<-entered
+	s.ApplyTorrentLimits(hash)
+	close(finish)
+	<-done
+	s.gcTick(time.Now())
+	wantInForce(t, s, hash, "after the tick", 4, 4)
+}
+
+// A publication renews its lease for as long as it runs.
+func TestAPublicationDoesNotKeepAClosedTabWatching(t *testing.T) {
+	s, hash := limitedTorrent(t)
+	s.AcquireViewerFor(hash, "u1:closed-tab")
+	s.AcquireViewerFor(hash, BackgroundViewer)
+	s.activeEntry(hash).limits.viewedAt = time.Now().Add(-s.leaseTTL())
+	s.AcquireViewerFor(hash, BackgroundViewer)
+	s.ReleaseViewerFor(hash, BackgroundViewer)
+	wantInForce(t, s, hash, "the tab went silent", 100, 50)
+	r := &trackingReader{streamer: s, hash: hash}
+	r.bumpAccess()
+	s.ReleaseViewerFor(hash, BackgroundViewer)
+	wantInForce(t, s, hash, "it reads again", 0, 50)
+	s.gcTick(time.Now().Add(activeReadGuard))
+	wantInForce(t, s, hash, "a pause", 0, 50)
+}
+
 func TestLimitsWiredOrChangedWhileRunning(t *testing.T) {
 	s := ctlStreamer(t, Config{})
 	tor := ctlAdd(t, s, "early")

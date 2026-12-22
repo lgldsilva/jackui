@@ -1290,7 +1290,7 @@ components:
         queueTop: { type: boolean, default: false, description: 'Put it before the caller''s other waiting torrents of the same priority, never before another user''s. Not with paused.' }
         priority: { type: string, enum: [high, normal, low], description: Queue priority of the torrent }
         seedAfter: { type: boolean, description: Keep seeding once completed if the seeding rules accept its tracker; no effect on a finished row }
-        downLimit: { type: integer, format: int64, minimum: 0, maximum: 2048000000, description: 'Bytes per second for the whole torrent, 0 = no limit. When several users have the torrent the highest limit applies, and none if one of them set none.' }
+        downLimit: { type: integer, format: int64, minimum: 0, maximum: 2048000000, description: 'Bytes per second for the whole torrent, 0 = no limit. When several users have the torrent the highest limit applies, and none if one of them set none. Raising or removing a very low limit may take some seconds to be felt.' }
         upLimit: { type: integer, format: int64, minimum: 0, maximum: 2048000000, description: As downLimit }
     DownloadDisplayState:
       type: string

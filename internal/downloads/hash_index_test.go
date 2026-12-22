@@ -58,3 +58,7 @@ func wantHashIndex(t *testing.T, query string, args ...any) {
 func TestLookupByKeyUsesTheHashIndex(t *testing.T) {
 	wantHashIndex(t, sqlByKey, 1, hashOfPack7, 5)
 }
+
+func TestEffectiveLimitsUseTheHashIndex(t *testing.T) {
+	wantHashIndex(t, sqlEffectiveLimits, hashOfPack7, hashOfPack7)
+}

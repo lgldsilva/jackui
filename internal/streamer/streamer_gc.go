@@ -93,6 +93,7 @@ func (s *Streamer) gcTick(now time.Time) {
 		s.purgeVerifiedFiles(h)
 	}
 	s.restoreLimits(now)
+	s.retryLimits()
 	// Then enforce cache size cap (LRU over inactive entries)
 	s.enforceCacheLimit()
 	// After the eviction, which may have made room for a stream that
