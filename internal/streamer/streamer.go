@@ -437,16 +437,7 @@ func New(cfg Config) (*Streamer, error) {
 		tcfg.DefaultStorage = storageImpl
 	}
 
-	// Build always-on rate limiters so callers can dynamically adjust the cap at
-	// runtime. anacrolix only reads the limiter pointer once (at client
-	// construction), so SetLimit/SetBurst on the same instance is the only way
-	// to change limits without restarting the client. Inf means unlimited.
-	dlLimit := rateFromBytes(cfg.MaxDownloadRate)
-	upLimit := rateFromBytes(cfg.MaxUploadRate)
-	dlLimiter := rate.NewLimiter(dlLimit, rateBurst(cfg.MaxDownloadRate))
-	upLimiter := rate.NewLimiter(upLimit, rateBurst(cfg.MaxUploadRate))
-	tcfg.DownloadRateLimiter = dlLimiter
-	tcfg.UploadRateLimiter = upLimiter
+	dlLimiter, upLimiter := newRateLimiters(tcfg, cfg.MaxDownloadRate, cfg.MaxUploadRate)
 
 	client, err := torrent.NewClient(tcfg)
 	if err != nil {
