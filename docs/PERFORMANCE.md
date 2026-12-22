@@ -153,6 +153,9 @@ incident happens. Every label value comes from a fixed set (unknown values fold 
 | `jackui_downloads_stall_pauses_total` | counter | — | Torrents paused after `max_stalls` |
 | `jackui_downloads_completions_total` | counter | `kind` (`single`, `group`) | Completion throughput; a flat line with active downloads = stuck moves |
 | `jackui_downloads_move_failures_total` | counter | `kind` (`single`, `group`) | Completion moves that gave up after retries (bulk full, permissions, missing file) |
+| `jackui_dht_nodes` | gauge | — | DHT cut off (VPN or network down); no sample while unknown or with the DHT off |
+| `jackui_peer_port_state` | gauge | `state` (`reachable`, `unreachable`, `unknown`) | `unreachable` = the VPN forwards another port; `reachable` = a public peer connected over TCP in the last hour |
+| `jackui_download_disk_free_bytes` | gauge | — | Download disk filling up; no sample while the disk does not answer |
 | `go_sql_*{db_name="jackui"}` | gauges/counters | `db_name` | Pool exhaustion: `go_sql_in_use_connections` at `go_sql_max_open_connections` with rising `go_sql_wait_count_total` / `go_sql_wait_duration_seconds_total` |
 
 Caveats when querying:
