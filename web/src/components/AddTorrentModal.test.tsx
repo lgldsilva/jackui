@@ -355,3 +355,26 @@ describe('AddTorrentModal destination', () => {
     await waitFor(() => expect(button).not.toBeDisabled())
   })
 })
+
+describe('AddTorrentModal prefilled text', () => {
+  const magnet = `magnet:?xt=urn:btih:${hash}&dn=100%`
+
+  it('only fills the box: the server is asked when the user continues', async () => {
+    apiMocks.streamAdd.mockResolvedValue(info())
+    render(<AddTorrentModal isOpen onClose={vi.fn()} preloadText={`${magnet}\n${'c'.repeat(40)}\nnonsense`} />)
+    expect(screen.getByRole('textbox')).toHaveValue(`${magnet}\n${'c'.repeat(40)}\nnonsense`)
+    expect(apiMocks.streamAdd).not.toHaveBeenCalled()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: i18n.t('downloads.addTorrent.configureMagnet') }))
+    await waitFor(() => expect(apiMocks.streamAdd).toHaveBeenCalledTimes(3))
+    expect(apiMocks.streamAdd.mock.calls.map(c => c[0])).toEqual([magnet, `magnet:?xt=urn:btih:${'c'.repeat(40)}`, 'nonsense'])
+    expect(apiMocks.downloadCreate).not.toHaveBeenCalled()
+  })
+
+  it('lists files and links dropped together', async () => {
+    apiMocks.streamAdd.mockResolvedValue(info())
+    render(<AddTorrentModal isOpen onClose={vi.fn()} preloadFiles={oneFile} preloadText={magnet} />)
+    await waitFor(() => expect(apiMocks.streamAdd).toHaveBeenCalledWith(magnet))
+    expect(apiMocks.streamAddTorrentFile).toHaveBeenCalledTimes(1)
+  })
+})

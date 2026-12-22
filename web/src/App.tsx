@@ -27,6 +27,8 @@ const ForgotPasswordPage = lazy(() => import('./pages/AuthFlows').then(m => ({ d
 const ResetPasswordPage = lazy(() => import('./pages/AuthFlows').then(m => ({ default: m.ResetPasswordPage })))
 const OAuthCallbackPage = lazy(() => import('./pages/OAuthCallback'))
 const LinkPage = lazy(() => import('./pages/LinkPage'))
+import IncomingPage from './pages/IncomingPage'
+import IncomingTorrentBridge from './components/IncomingTorrentBridge'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { PermissionsProvider, usePermissions } from './auth/permissions'
 import PermissionScreen from './components/access/PermissionScreen'
@@ -125,6 +127,7 @@ function AppRoutes() {
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/auth/google/callback" element={<OAuthCallbackPage />} />
+      <Route path="/incoming" element={<IncomingPage />} />
       <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
       <Route path="/search" element={<ProtectedRoute><SearchPage /></ProtectedRoute>} />
       <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
@@ -157,6 +160,7 @@ function App() {
             <div className="min-h-screen bg-surface">
               <RouteRestorer />
               <TvNavigation />
+              <IncomingTorrentBridge />
               <DegradedBanner />
               {/* Global crash net: a render error in any page would otherwise blank
                   the whole app (white screen). Show a recoverable message; reset

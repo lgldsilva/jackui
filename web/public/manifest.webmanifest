@@ -29,6 +29,12 @@
       "purpose": "any"
     }
   ],
+  "protocol_handlers": [
+    {
+      "protocol": "magnet",
+      "url": "/incoming?magnet=%s"
+    }
+  ],
   "shortcuts": [
     {
       "name": "Histórico",

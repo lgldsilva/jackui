@@ -77,6 +77,8 @@ const api: ElectronAPI = {
   },
   onDeepLink: (callback) => {
     ipcRenderer.on('deep-link', (_e, magnet) => callback(magnet))
+    // The main process holds links back until someone listens.
+    ipcRenderer.send('deep-link-ready')
   },
   getAutoLaunch: () => ipcRenderer.invoke('get-auto-launch'),
   setAutoLaunch: (enable) => ipcRenderer.invoke('set-auto-launch', enable),

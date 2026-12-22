@@ -5,6 +5,7 @@ import App from './App'
 import { bootstrapTheme } from './lib/theme'
 import { bootstrapTvMode } from './lib/tv/tvMode'
 import { bootRouteRestore } from './lib/bootRoute'
+import { listenDeepLinks } from './lib/incomingQueue'
 import { registerServiceWorker } from './lib/push'
 import { installUnhandledRejectionToast } from './lib/unhandledRejection'
 import { notify } from './components/Toast'
@@ -35,6 +36,7 @@ registerServiceWorker()
 installUnhandledRejectionToast((msg) => notify(msg, 'error'))
 
 void i18nReady.finally(() => {
+  listenDeepLinks()
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <BrowserRouter>

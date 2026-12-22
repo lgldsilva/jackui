@@ -432,6 +432,12 @@
       "burnDefault": "Burn subtitle when transcoding",
       "burnDefaultHelp": "Burns the active subtitle into the picture when the session transcodes (uses more CPU)"
     },
+    "magnetHandler": {
+      "title": "Magnet links",
+      "description": "Open the magnet links you click in this browser with JackUI. Nothing is downloaded without your confirmation.",
+      "button": "Open magnet links in JackUI",
+      "asked": "Confirm the browser's request if it appears."
+    },
     "tvMode": {
       "title": "TV mode",
       "description": "Navigate with a TV remote, the arrow keys or a gamepad: arrows move between controls, OK/Enter opens, Back/Backspace closes the open window or goes back.",
@@ -638,8 +644,8 @@
     "page": {
       "sectionAriaLabel": "Downloads manager — drag .torrent files or magnet links",
       "dropOverlayTitle": "Drop your .torrent files here!",
-      "dropOverlaySubtitle": "or dragged magnet links to start loading",
-      "dropOnlyTorrentOrMagnet": "Please drag only .torrent files or magnet links",
+      "dropOverlaySubtitle": "or magnet links and links to .torrent files",
+      "dropOnlyTorrentOrMagnet": "Drop only .torrent files, magnet links or http(s) torrent links",
       "loadErrorTitle": "Could not refresh downloads. Retrying automatically…",
       "statDownload": "Download",
       "statUpload": "Upload",
@@ -2503,5 +2509,12 @@
     "not_found": "This address does not exist.",
     "go_home": "Go to Home",
     "loading": "Loading permissions…"
+  },
+  "incoming": {
+    "invalidMagnet": "The link received is not a valid magnet.",
+    "held": "Magnet link received. Close the open window to continue.",
+    "readOnly": "Your account cannot add torrents.",
+    "truncated": "Only the first {{max}} items were taken.",
+    "skippedFiles": "Files ignored because they are not .torrent: {{count}}"
   }
 }

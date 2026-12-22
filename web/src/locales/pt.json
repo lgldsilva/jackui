@@ -432,6 +432,12 @@
       "burnDefault": "Gravar legenda ao transcodificar",
       "burnDefaultHelp": "Grava a legenda ativa na imagem quando a sessão transcodifica (consome mais CPU)"
     },
+    "magnetHandler": {
+      "title": "Links magnet",
+      "description": "Abra no JackUI os links magnet em que você clicar neste navegador. Nada é baixado sem a sua confirmação.",
+      "button": "Abrir links magnet no JackUI",
+      "asked": "Confirme o pedido do navegador, se ele aparecer."
+    },
     "tvMode": {
       "title": "Modo TV",
       "description": "Navegue com o controle remoto da TV, as setas do teclado ou um gamepad: as setas movem entre os controles, OK/Enter abre, Voltar/Backspace fecha a janela aberta ou volta.",
@@ -638,8 +644,8 @@
     "page": {
       "sectionAriaLabel": "Gerenciador de downloads — arraste arquivos .torrent ou links magnet",
       "dropOverlayTitle": "Solte seus arquivos .torrent aqui!",
-      "dropOverlaySubtitle": "ou links magnet arrastados para iniciar o carregamento",
-      "dropOnlyTorrentOrMagnet": "Por favor, arraste apenas arquivos com a extensão .torrent ou links magnet",
+      "dropOverlaySubtitle": "ou links magnet e links de arquivos .torrent",
+      "dropOnlyTorrentOrMagnet": "Solte apenas arquivos .torrent, links magnet ou links http(s) de torrents",
       "loadErrorTitle": "Não foi possível atualizar os downloads. Tentando novamente automaticamente…",
       "statDownload": "Download",
       "statUpload": "Upload",
@@ -2503,5 +2509,12 @@
     "not_found": "Este endereço não existe.",
     "go_home": "Ir para o Início",
     "loading": "Carregando permissões…"
+  },
+  "incoming": {
+    "invalidMagnet": "O link recebido não é um magnet válido.",
+    "held": "Link magnet recebido. Feche a janela aberta para continuar.",
+    "readOnly": "Sua conta não pode adicionar torrents.",
+    "truncated": "Só os primeiros {{max}} itens foram considerados.",
+    "skippedFiles": "Arquivos ignorados por não serem .torrent: {{count}}"
   }
 }
