@@ -98,7 +98,11 @@ func (p *Purger) take(items []item, refs *dataRefs) {
 			}
 			claimed = time.Now()
 		}
-		it.settle(p.removeFile(it, refs), refs)
+		err := p.removeFile(it, refs)
+		if missing(err) && !refs.roots.isLocal(it.f.path) {
+			err = errOffline // it was there a moment ago: more likely the disk went than the file
+		}
+		it.settle(err, refs)
 	}
 }
 

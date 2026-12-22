@@ -416,3 +416,18 @@ func TestClaim_Refused(t *testing.T) {
 	}
 	f.want(true, p)
 }
+
+// A disk that goes away between the check and the deletion, leaving its empty
+// mount point: the files are on it still, and the answer must say they stayed.
+func TestOffline_AfterItWasExamined(t *testing.T) {
+	f := newFixture(t)
+	p := f.file("../nas/Pack/e1.mkv")
+	nas := filepath.Dir(filepath.Dir(p))
+	d := f.picked(me, f.torrent("Pack", "e1.mkv"), whole, filepath.Dir(p), downloads.StatusCompleted)
+	rep := f.removeWith(&later{mounts: mounts{nas}, do: func() {
+		f.must(os.Rename(nas, nas+"-away"))
+		f.must(os.Mkdir(nas, 0o700))
+	}}, d)
+	f.wantTorrents(rep, Torrent{InfoHash: d.InfoHash, Kept: kept(ReasonOffline, 1)})
+	f.want(true, filepath.Join(nas+"-away", "Pack", "e1.mkv"))
+}
