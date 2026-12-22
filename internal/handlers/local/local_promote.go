@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -33,6 +34,8 @@ type LocalPromoteDeps struct {
 	Streamer   *streamer.Streamer
 	Tracker    *transfer.Tracker
 }
+
+var errPromoteInterrupted = errors.New("the promotion was interrupted by an internal error")
 
 func LocalPromote(d LocalPromoteDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -68,8 +71,15 @@ func LocalPromote(d LocalPromoteDeps) gin.HandlerFunc {
 		// dock shows live progress while this (possibly large/cross-fs) move runs.
 		userID, _, _ := auth.UserIDFromCtx(c)
 		deps.job = startPromoteJob(d.Tracker, d.Browser, req, paths, userID)
+		finished := false
+		defer func() { // a panic is recovered by the server: the job must still end
+			if !finished {
+				deps.job.Fail(errPromoteInterrupted)
+			}
+		}()
 		moved, errs, results := execPromoteMoves(d.Browser, deps, req.Mount, paths, orig, targetDir)
 		deps.job.Done()
+		finished = true
 		// `errors` keeps the legacy {path,error} list (single-item callers);
 		// `results` is the per-item batch feedback (success/error keyed by the
 		// ORIGINAL un-scoped path the UI sent, so the reclassify table can mark
@@ -138,15 +148,17 @@ func execPromoteMoves(b *lb.Browser, deps *promoteDstDeps, mount string, paths, 
 // → nil job (all reporting becomes a no-op).
 func startPromoteJob(tr *transfer.Tracker, b *lb.Browser, req *localPromoteReq, paths []string, userID int) *transfer.Job {
 	files, total := 0, int64(0)
+	var srcs []string
 	for _, rel := range paths {
 		if abs, err := b.ResolvePath(req.Mount, rel); err == nil {
 			f, by := CountTree(abs)
 			files += f
 			total += by
+			srcs = append(srcs, abs)
 		}
 	}
 	label := promoteJobLabel(req, paths)
-	return tr.StartFor(userID, label, "promote", files, total)
+	return tr.StartFor(userID, label, "promote", files, total, srcs...)
 }
 
 // promoteJobLabel names the dock entry: the single file's name, or "N items".
@@ -185,6 +197,7 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	if src == dst {
 		return nil
 	}
+	deps.job.Moves(dst)
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return gin.H{"path": scopedRel, httpshared.ErrorField: "create destination: " + err.Error()}

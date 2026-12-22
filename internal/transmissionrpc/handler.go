@@ -133,6 +133,7 @@ type Handler struct {
 
 	// torrent-remove (remove.go, purge.go). now is a seam for tests.
 	remover DownloadRemover
+	moves   MoveLister
 	now     func() time.Time
 
 	mu sync.RWMutex
