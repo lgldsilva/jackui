@@ -199,6 +199,10 @@ type Streamer struct {
 	// miNames memoizes name→infohash per .torrent in metainfoDir (see
 	// metainfo_names.go) so Stats() does not re-parse every file per tick.
 	miNames metainfoNameCache
+	// authors holds the authorship of .torrents being added; factsMemo what
+	// the cached ones say (see metainfo_facts.go).
+	authors   sync.Map // *addingAuthor → nil
+	factsMemo metainfoFactsMemo
 	// verifiedFiles tracks "hash-fileIdx" keys we've already hash-checked
 	// against the disk this process lifetime, so we reconcile the cache for a
 	// given file exactly once (not on every FileReader call).

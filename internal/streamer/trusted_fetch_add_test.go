@@ -26,7 +26,7 @@ func TestAddFromTorrentURL_HonoursExtraTrustedAddrs(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	defer untrusted.Close()
-	if _, err := untrusted.addFromTorrentURL(context.Background(), srv.URL+"/dl", nil); err == nil ||
+	if _, _, err := untrusted.addFromTorrentURL(context.Background(), srv.URL+"/dl", nil); err == nil ||
 		!strings.Contains(err.Error(), "refusing to fetch") {
 		t.Fatalf("untrusted loopback source: err = %v, want the SSRF refusal", err)
 	}
@@ -36,7 +36,7 @@ func TestAddFromTorrentURL_HonoursExtraTrustedAddrs(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	defer trusted.Close()
-	tor, err := trusted.addFromTorrentURL(context.Background(), srv.URL+"/dl", nil)
+	tor, _, err := trusted.addFromTorrentURL(context.Background(), srv.URL+"/dl", nil)
 	if err != nil {
 		t.Fatalf("trusted extra source should add: %v", err)
 	}
