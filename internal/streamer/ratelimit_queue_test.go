@@ -210,3 +210,17 @@ func TestLoweringTheDownloadLimitDuringARead(t *testing.T) {
 		t.Fatalf("stuck with %d bytes missing", tor.BytesMissing())
 	}
 }
+
+// seeder returns a client that has the 4 MiB of a torrent.
+func seeder(t *testing.T) (*torrent.Client, *metainfo.MetaInfo) {
+	t.Helper()
+	dir := t.TempDir()
+	mi := loopbackPayload(t, dir, 4<<20)
+	seed := loopbackClient(t, loopbackConfig(dir))
+	if tor, err := seed.AddTorrent(mi); err != nil {
+		t.Fatal(err)
+	} else if err := tor.VerifyDataContext(t.Context()); err != nil || tor.BytesMissing() != 0 {
+		t.Fatalf("the seeder misses %d bytes, %v", tor.BytesMissing(), err)
+	}
+	return seed, mi
+}

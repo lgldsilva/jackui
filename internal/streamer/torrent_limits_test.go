@@ -41,14 +41,7 @@ func fetch(t *testing.T, seed *torrent.Client, mi *metainfo.MetaInfo, wire func(
 // 4 MiB at 1 MiB/s take 3 s: the first one is the bucket. A viewer gets them at
 // full speed.
 func TestStoredLimitSlowsTheTorrentFromItsStart(t *testing.T) {
-	dir := t.TempDir()
-	mi := loopbackPayload(t, dir, 4<<20)
-	seed := loopbackClient(t, loopbackConfig(dir))
-	if tor, err := seed.AddTorrent(mi); err != nil {
-		t.Fatal(err)
-	} else if err := tor.VerifyDataContext(t.Context()); err != nil || tor.BytesMissing() != 0 {
-		t.Fatalf("the seeder misses %d bytes, %v", tor.BytesMissing(), err)
-	}
+	seed, mi := seeder(t)
 	hash := mi.HashInfoBytes()
 	wire := func(s *Streamer) {
 		s.SetTorrentLimits(func(_ context.Context, asked string) (int64, int64, error) {
@@ -68,14 +61,7 @@ func TestStoredLimitSlowsTheTorrentFromItsStart(t *testing.T) {
 
 // The entry of a torrent may outlive its handle.
 func TestTheLimitFollowsTheTorrentToANewHandle(t *testing.T) {
-	dir := t.TempDir()
-	mi := loopbackPayload(t, dir, 4<<20)
-	seed := loopbackClient(t, loopbackConfig(dir))
-	if tor, err := seed.AddTorrent(mi); err != nil {
-		t.Fatal(err)
-	} else if err := tor.VerifyDataContext(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	seed, mi := seeder(t)
 	down := false // the database, once the first handle has its limits
 	took := fetch(t, seed, mi, func(s *Streamer) {
 		s.SetTorrentLimits(func(context.Context, string) (int64, int64, error) {
