@@ -128,6 +128,9 @@ type Handler struct {
 	// wire it; production calls SetLockout right after NewHandler.
 	lockout *auth.Lockout
 
+	// saveRateLimits persists the global caps (SetRateLimitSaver).
+	saveRateLimits func(down, up *int64) error
+
 	mu sync.RWMutex
 	// sessionID → authenticated client (see rpc_sessions.go). Empty when auth
 	// is disabled: every request is then the system identity.

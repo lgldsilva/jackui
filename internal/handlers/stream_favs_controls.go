@@ -475,35 +475,6 @@ func StreamResumeAll(s *streamer.Streamer) gin.HandlerFunc {
 	}
 }
 
-// StreamGetLimits handles GET /api/stream/limits — current global bandwidth caps.
-func StreamGetLimits(s *streamer.Streamer) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		down, up := s.RateLimits()
-		c.JSON(http.StatusOK, gin.H{"down": down, "up": up})
-	}
-}
-
-// StreamSetLimits handles POST /api/stream/limits — body {down, up} in bytes/sec.
-// 0 = unlimited; negative values rejected.
-func StreamSetLimits(s *streamer.Streamer) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req struct {
-			Down int64 `json:"down"`
-			Up   int64 `json:"up"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
-			return
-		}
-		if req.Down < 0 || req.Up < 0 {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "limits must be >= 0 (0 = unlimited)")
-			return
-		}
-		s.SetRateLimits(req.Down, req.Up)
-		c.JSON(http.StatusOK, gin.H{"down": req.Down, "up": req.Up})
-	}
-}
-
 // stopSeedDetached marks the completed rows of a hash seed-stopped AFTER the
 // torrent was dropped (irreversible), so a request that ended meanwhile must not
 // leave the row to be re-seeded on the next boot.

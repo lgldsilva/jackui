@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/config"
@@ -51,20 +52,16 @@ type streamSettingsBody struct {
 
 type streamSettingsResponse struct {
 	streamSettingsBody
-	Defaults streamSettingsDefaults `json:"defaults"`
+	RateLimits rateLimitsView         `json:"rateLimits"`
+	Defaults   streamSettingsDefaults `json:"defaults"`
 }
 
-func currentStreamSettings(cfg *config.Config, s *streamer.Streamer) streamSettingsBody {
-	st := cfg.StreamSnapshot()
-	down, up := st.MaxDownloadRate, st.MaxUploadRate
-	// Live rate limits are the source of truth (they may have been changed via the
-	// legacy /stream/limits endpoint without going through the config).
-	if s != nil {
-		down, up = s.RateLimits()
-	}
+// streamSettingsOf copies the persisted settings verbatim — never the live rate
+// limits, which carry a scheduled window's cap while one is active.
+func streamSettingsOf(st *config.StreamConfig) streamSettingsBody {
 	return streamSettingsBody{
-		MaxDownloadRate:    down,
-		MaxUploadRate:      up,
+		MaxDownloadRate:    st.MaxDownloadRate,
+		MaxUploadRate:      st.MaxUploadRate,
 		ReadaheadMB:        st.ReadaheadMB,
 		StorageBackend:     st.StorageBackend,
 		MaxConnsPerTorrent: st.MaxConnsPerTorrent,
@@ -87,11 +84,18 @@ func defaultStreamSettings() streamSettingsDefaults {
 	}
 }
 
-// StreamGetSettings handles GET /api/stream/settings — current values + defaults.
-func StreamGetSettings(cfg *config.Config, s *streamer.Streamer) gin.HandlerFunc {
+// StreamGetSettings handles GET /api/stream/settings — the persisted values +
+// defaults. maxDownloadRate/maxUploadRate are the BASE caps; rateLimits adds the
+// ones in force.
+func StreamGetSettings(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		st := cfg.StreamSnapshot()
+		body := streamSettingsOf(&st)
+		limits := newRateLimitsView(streamer.ResolveBandwidth(st, time.Now()))
+		body.MaxDownloadRate, body.MaxUploadRate = limits.Down, limits.Up
 		c.JSON(http.StatusOK, streamSettingsResponse{
-			streamSettingsBody: currentStreamSettings(cfg, s),
+			streamSettingsBody: body,
+			RateLimits:         limits,
 			Defaults:           defaultStreamSettings(),
 		})
 	}
@@ -100,8 +104,8 @@ func StreamGetSettings(cfg *config.Config, s *streamer.Streamer) gin.HandlerFunc
 // validateStreamSettings returns an error message (empty = ok). Rejects
 // negatives and a backend outside {file,mmap}.
 func validateStreamSettings(b *streamSettingsBody) string {
-	if b.MaxDownloadRate < 0 || b.MaxUploadRate < 0 {
-		return "rate limits must be >= 0 (0 = unlimited)"
+	if !validRate(b.MaxDownloadRate) || !validRate(b.MaxUploadRate) {
+		return errRateLimitRange.Error()
 	}
 	negInt := b.ReadaheadMB < 0 || b.MaxConnsPerTorrent < 0 || b.HalfOpenConns < 0 ||
 		b.PeersHighWater < 0 || b.PieceHashers < 0 || b.MaxCacheGB < 0
@@ -156,6 +160,7 @@ func applyStreamSettings(st *config.StreamConfig, b *streamSettingsBody) {
 // persists to config.yaml, applies live whatever it can (rate limits + readahead) and
 // returns {restartRequired} for what only takes effect after a restart.
 func StreamUpdateSettings(cfg *config.Config, configPath string, s *streamer.Streamer) gin.HandlerFunc {
+	saver := streamSettingsSaver{cfg: cfg, path: configPath, s: s}
 	return func(c *gin.Context) {
 		var b streamSettingsBody
 		if err := c.ShouldBindJSON(&b); err != nil {
@@ -169,23 +174,23 @@ func StreamUpdateSettings(cfg *config.Config, configPath string, s *streamer.Str
 
 		b.SeedTrackers = cleanSeedTrackers(b.SeedTrackers)
 		var restart bool
-		cfg.Update(func(c *config.Config) {
-			restart = streamRestartRequired(c.Stream, &b)
-			applyStreamSettings(&c.Stream, &b)
+		limits, err := saver.save(func(st *config.StreamConfig) func(*config.StreamConfig) {
+			restart = streamRestartRequired(*st, &b)
+			old := streamSettingsOf(st)
+			applyStreamSettings(st, &b)
+			return func(st *config.StreamConfig) { applyStreamSettings(st, &old) }
 		})
-
-		if err := cfg.Save(configPath); err != nil {
+		if err != nil {
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save config: "+err.Error())
 			return
 		}
 
 		// Applies live whatever does not require a restart.
 		if s != nil {
-			s.SetRateLimits(b.MaxDownloadRate, b.MaxUploadRate)
 			s.SetStreamReadahead(b.ReadaheadMB)
 			s.SetSeedTrackers(b.SeedTrackers)
 		}
 
-		c.JSON(http.StatusOK, gin.H{"message": "settings saved", "restartRequired": restart})
+		c.JSON(http.StatusOK, gin.H{"message": "settings saved", "restartRequired": restart, "rateLimits": limits})
 	}
 }

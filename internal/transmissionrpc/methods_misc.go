@@ -169,17 +169,8 @@ func (h *Handler) methodGroupSet(args map[string]interface{}) rpcResponse {
 	}
 	// Apply speed limits if set on the Default group.
 	if name == "Default" || name == "default" {
-		if v, ok := args[keySpeedLimitDown].(float64); ok && v > 0 {
-			if h.streamer != nil {
-				_, up := h.streamer.RateLimits()
-				h.streamer.SetRateLimits(int64(v)*1024/8, up)
-			}
-		}
-		if v, ok := args[keySpeedLimitUp].(float64); ok && v > 0 {
-			if h.streamer != nil {
-				down, _ := h.streamer.RateLimits()
-				h.streamer.SetRateLimits(down, int64(v)*1024/8)
-			}
+		if err := h.setRateLimits(positiveKbps(args, keySpeedLimitDown), positiveKbps(args, keySpeedLimitUp)); err != nil {
+			return failResp(err.Error())
 		}
 	}
 	return successResp(nil)

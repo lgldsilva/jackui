@@ -28,7 +28,7 @@ func TestStreamGetSettings_ReturnsDefaults(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cfg, _ := newTestConfig(t)
 	r := gin.New()
-	r.GET("/s", StreamGetSettings(cfg, nil))
+	r.GET("/s", StreamGetSettings(cfg))
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/s", nil))
@@ -44,25 +44,6 @@ func TestStreamGetSettings_ReturnsDefaults(t *testing.T) {
 	}
 	if resp.StorageBackend != config.StorageBackendFile {
 		t.Errorf("backend = %q, want file", resp.StorageBackend)
-	}
-}
-
-// GET with a streamer present reflects the LIVE rate limits (source of truth).
-func TestStreamGetSettings_LiveRateLimitsFromStreamer(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	cfg, _ := newTestConfig(t)
-	s := streamer.NewForTesting()
-	s.SetRateLimits(7<<20, 3<<20)
-
-	r := gin.New()
-	r.GET("/s", StreamGetSettings(cfg, s))
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest("GET", "/s", nil))
-
-	var resp streamSettingsResponse
-	json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp.MaxDownloadRate != 7<<20 || resp.MaxUploadRate != 3<<20 {
-		t.Errorf("live rate limits = down %d up %d, want %d/%d", resp.MaxDownloadRate, resp.MaxUploadRate, 7<<20, 3<<20)
 	}
 }
 
@@ -155,7 +136,7 @@ func TestStreamUpdateSettings_HLSMediaRenditions(t *testing.T) {
 	}
 	// GET reflects the value.
 	gr := gin.New()
-	gr.GET("/s", StreamGetSettings(cfg, s))
+	gr.GET("/s", StreamGetSettings(cfg))
 	gw := httptest.NewRecorder()
 	gr.ServeHTTP(gw, httptest.NewRequest("GET", "/s", nil))
 	var got map[string]any

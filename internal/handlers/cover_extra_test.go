@@ -384,7 +384,7 @@ func TestStreamSetLimits_Negative_Extra(t *testing.T) {
 	s := streamer.NewForTesting()
 
 	router := gin.New()
-	router.POST("/api/stream/limits", StreamSetLimits(s))
+	router.POST("/api/stream/limits", StreamSetLimits(&config.Config{}, "", s))
 
 	body := []byte(`{"down":-1,"up":0}`)
 	req := httptest.NewRequest("POST", "/api/stream/limits", bytes.NewReader(body))

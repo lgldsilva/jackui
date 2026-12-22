@@ -10,7 +10,8 @@ import (
 
 // Run under -race: the scheduler goroutine resolves its targets from cfg.Stream
 // while PUT /api/stream/settings rewrites that section.
-func TestResolveBandwidthTargets_ConcurrentWithSettingsUpdate(t *testing.T) {
+func TestApplyBandwidth_ConcurrentWithSettingsUpdate(t *testing.T) {
+	s := NewForTesting()
 	cfg := &config.Config{}
 	cfg.Stream.BandwidthSchedules = []config.BandwidthSchedule{{TimeRange: "not-a-range"}}
 
@@ -28,15 +29,15 @@ func TestResolveBandwidthTargets_ConcurrentWithSettingsUpdate(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 500; i++ {
-			if down, up := resolveBandwidthTargets(cfg, time.Now()); down != up {
-				t.Errorf("torn read: down=%d up=%d", down, up)
+			if b := s.ApplyBandwidth(cfg, time.Now()); b.Down != b.Up {
+				t.Errorf("torn read: down=%d up=%d", b.Down, b.Up)
 				return
 			}
 		}
 	}()
 	wg.Wait()
 
-	if down, up := resolveBandwidthTargets(cfg, time.Now()); down != 500 || up != 500 {
-		t.Errorf("targets = %d/%d, want 500/500", down, up)
+	if b := s.ApplyBandwidth(cfg, time.Now()); b.Down != 500 || b.Up != 500 {
+		t.Errorf("targets = %d/%d, want 500/500", b.Down, b.Up)
 	}
 }

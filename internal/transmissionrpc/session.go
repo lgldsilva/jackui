@@ -97,9 +97,12 @@ func (h *Handler) establishSession(c *gin.Context, sid, user, pass string) bool 
 // ─── session-set ───────────────────────────────────────────────────────────
 
 func (h *Handler) methodSessionSet(args map[string]interface{}) rpcResponse {
+	// First: it is the only part that can fail, and must not leave a half-applied set.
+	if err := h.applySessionSpeedLimits(args); err != nil {
+		return failResp(err.Error())
+	}
 	h.applySessionAltSpeed(args)
 	h.applySessionQueue(args)
-	h.applySessionSpeedLimits(args)
 	return successResp(nil)
 }
 
@@ -137,35 +140,6 @@ func (h *Handler) applySessionQueue(args map[string]interface{}) {
 	if v, ok := args[keySeedQueueSize].(float64); ok {
 		h.seedQueueSize = int(v)
 	}
-}
-
-func (h *Handler) applySessionSpeedLimits(args map[string]interface{}) {
-	if h.streamer == nil {
-		return
-	}
-	down := parseKbps(args, keySpeedLimitDown)
-	up := parseKbps(args, keySpeedLimitUp)
-	if v, ok := args[keySpeedLimitDownEn].(bool); ok && down > 0 && !v {
-		down = 0
-	}
-	if v, ok := args[keySpeedLimitUpEn].(bool); ok && up > 0 && !v {
-		up = 0
-	}
-	if down > 0 || up > 0 {
-		h.streamer.SetRateLimits(down, up)
-	} else if v, ok := args[keySpeedLimitDownEn].(bool); ok && !v {
-		h.streamer.SetRateLimits(0, up)
-	} else if v, ok := args[keySpeedLimitUpEn].(bool); ok && !v {
-		h.streamer.SetRateLimits(down, 0)
-	}
-}
-
-func parseKbps(args map[string]interface{}, key string) int64 {
-	v, ok := args[key].(float64)
-	if !ok {
-		return 0
-	}
-	return int64(v) * 1024 / 8
 }
 
 // ─── session-close ─────────────────────────────────────────────────────────

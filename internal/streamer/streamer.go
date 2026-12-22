@@ -115,6 +115,8 @@ type FilePathResolver func(hash metainfo.Hash, fileIdx int) (string, bool)
 
 type Streamer struct {
 	cfg Config
+	// bandwidthMu orders ApplyBandwidth calls; taken before mu.
+	bandwidthMu sync.Mutex
 	// seedHasDownload tells tickSeeds a hash has a download row (nil: unknown).
 	seedHasDownload SeedHasDownload
 	// jackettMu guards cfg.JackettAddr/JackettAPIKey, which PUT /config rewrites

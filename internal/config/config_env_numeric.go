@@ -38,7 +38,12 @@ func applyEnvPositiveInt(target *int, name string) {
 	}
 }
 
-const mib = 1024 * 1024
+const (
+	mib = 1024 * 1024
+
+	envStreamDownMBps = "JACKUI_STREAM_DOWN_MBPS"
+	envStreamUpMBps   = "JACKUI_STREAM_UP_MBPS"
+)
 
 // applyEnvInt64MB sets *target (bytes) from a non-negative env int in MB.
 func applyEnvInt64MB(target *int64, name string) {
@@ -52,6 +57,17 @@ func applyEnvInt64MB(target *int64, name string) {
 	default:
 		*target = int64(n) * mib
 	}
+}
+
+// StreamRateEnvManaged reports which bandwidth caps the environment sets. Load
+// overlays those on config.yaml, so a change saved at runtime only lasts until
+// the next restart. An invalid value is ignored by Load and manages nothing.
+func StreamRateEnvManaged() (down, up bool) {
+	managed := func(name string) bool {
+		n, err := strconv.ParseInt(os.Getenv(name), 10, 64)
+		return err == nil && n >= 0 && n <= math.MaxInt64/mib
+	}
+	return managed(envStreamDownMBps), managed(envStreamUpMBps)
 }
 
 // envInt reads an integer env var. Returns (0,false) when absent or invalid;
