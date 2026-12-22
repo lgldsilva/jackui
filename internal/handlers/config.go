@@ -37,10 +37,15 @@ type downloadClientResponse struct {
 	Default  bool   `json:"default"`
 }
 
+// configUpdateRequest has pointers so an omitted (or null) field keeps its value.
+// A client list that is sent replaces the whole list.
 type configUpdateRequest struct {
-	Port    int                      `json:"port"`
-	Jackett jackettConfigResponse    `json:"jackett"`
-	Clients []downloadClientResponse `json:"downloadClients"`
+	Port    *int `json:"port"`
+	Jackett struct {
+		URL    *string `json:"url"`
+		APIKey string  `json:"apiKey"`
+	} `json:"jackett"`
+	Clients *[]downloadClientResponse `json:"downloadClients"`
 }
 
 // GetConfig handles GET /api/config
@@ -83,13 +88,14 @@ func UpdateConfig(cfg *config.Config, configPath string, jackettClient *jackett.
 			return
 		}
 
-		cfg.Update(func(c *config.Config) {
+		defer config.LockSettings()()
+		err := cfg.UpdateAndSave(configPath, func(c *config.Config) func(*config.Config) {
+			port, saved, clients := c.Port, c.Jackett, c.DownloadClients
 			applyConfigUpdates(c, &req)
-			c.DownloadClients = mergeDownloadClients(c.DownloadClients, req.Clients)
+			return func(c *config.Config) { c.Port, c.Jackett, c.DownloadClients = port, saved, clients }
 		})
-
-		if err := cfg.Save(configPath); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save config: "+err.Error())
+		if err != nil {
+			respondSettingsError(c, err)
 			return
 		}
 
@@ -110,10 +116,17 @@ func UpdateConfig(cfg *config.Config, configPath string, jackettClient *jackett.
 }
 
 func applyConfigUpdates(cfg *config.Config, req *configUpdateRequest) {
-	cfg.Port = req.Port
-	cfg.Jackett.URL = req.Jackett.URL
+	if req.Port != nil {
+		cfg.Port = *req.Port
+	}
+	if req.Jackett.URL != nil {
+		cfg.Jackett.URL = *req.Jackett.URL
+	}
 	if req.Jackett.APIKey != "" {
 		cfg.Jackett.APIKey = req.Jackett.APIKey
+	}
+	if req.Clients != nil {
+		cfg.DownloadClients = mergeDownloadClients(cfg.DownloadClients, *req.Clients)
 	}
 }
 

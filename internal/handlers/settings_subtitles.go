@@ -120,6 +120,7 @@ func SubtitlesUpdateSettings(cfg *config.Config, configPath string) gin.HandlerF
 		// Snapshot → swap → Save (MountsUpdate pattern): on a Save failure the
 		// in-memory config is ROLLED BACK so GET /api/settings/subtitles and
 		// the subtitle searches keep answering what is actually persisted.
+		defer config.LockSettings()()
 		old := cfg.SubtitlesSnapshot()
 		next := old
 		next.DefaultLanguages = normalized

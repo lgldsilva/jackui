@@ -63,11 +63,7 @@ func applyEnvInt64MB(target *int64, name string) {
 // overlays those on config.yaml, so a change saved at runtime only lasts until
 // the next restart. An invalid value is ignored by Load and manages nothing.
 func StreamRateEnvManaged() (down, up bool) {
-	managed := func(name string) bool {
-		n, err := strconv.ParseInt(os.Getenv(name), 10, 64)
-		return err == nil && n >= 0 && n <= math.MaxInt64/mib
-	}
-	return managed(envStreamDownMBps), managed(envStreamUpMBps)
+	return EnvRateManaged(envStreamDownMBps), EnvRateManaged(envStreamUpMBps)
 }
 
 // envInt reads an integer env var. Returns (0,false) when absent or invalid;

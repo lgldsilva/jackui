@@ -214,6 +214,9 @@ type Worker struct {
 	// dispatch never happened or was lost) — the periodic sweep re-dispatches it.
 	movingActive map[int]struct{}
 	movingSince  map[int]time.Time
+	// moves links each live `moving` row to its dispatched move
+	// (completion_move.go), so a delete can cancel it. Guarded by mu.
+	moves map[int]*completionMove
 	// ticks counts tick() invocations for the bounded stuck-moving sweep cadence.
 	ticks int
 }
