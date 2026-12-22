@@ -263,3 +263,49 @@ func TestDeletingAUserWaitsForTheirAdd(t *testing.T) {
 		t.Fatalf("%d rows outlive their user, %v", len(all), err)
 	}
 }
+
+// Deleting the user reaches the downloads by its own route, not by id.
+func TestDeletingAUserTakesTheRowsInOrder(t *testing.T) {
+	pool := dbtest.NewIsolatedDB(t)
+	dbtest.SeedUsers(t, pool, 1)
+	s, err := New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, err := auth.New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := mustAddParams(t, s, addReq(0, 1, 2, 3)).Rows
+	ctx := t.Context()
+	// The first row by id becomes the last one in the table and in its indexes.
+	if _, err := s.db.ExecContext(ctx, `UPDATE downloads SET file_index=9 WHERE id=?`, rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	touch := func(d *Download) {
+		t.Helper()
+		if _, err := tx.ExecContext(ctx, `UPDATE downloads SET stalls=2 WHERE id=?`, d.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch(rows[0])
+	done := make(chan error, 1)
+	go func() { done <- users.DeleteUser(ctx, 1) }()
+	select {
+	case err := <-done:
+		t.Fatalf("it did not wait for the first row: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	touch(rows[3])
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
