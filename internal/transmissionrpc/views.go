@@ -162,7 +162,6 @@ type torrentView struct {
 	metadataComplete   float64
 	primaryMimeType    string
 	peerLimit          int
-	sequentialDownload bool
 	uploadedBytes      int64
 	downloadedBytes    int64
 
@@ -178,7 +177,6 @@ func (h *Handler) newTorrentView(d downloads.Download, si *streamer.TorrentInfo,
 		addTime:     d.CreatedAt.Unix(),
 		downloadDir: h.reportDir(d),
 		isPrivate:   false,
-		peerLimit:   50,
 		torrentObj:  to,
 	}
 	if si != nil {
@@ -189,15 +187,15 @@ func (h *Handler) newTorrentView(d downloads.Download, si *streamer.TorrentInfo,
 		v.totalSize = si.TotalSize
 		v.files = si.Files
 		v.metadataComplete = 1.0
-		if si.Status == "paused" {
-			v.sequentialDownload = true
-		}
 	}
 	if v.totalSize <= 0 {
 		v.totalSize = d.FileSize
 	}
 	if v.downloadDir == "" {
 		v.downloadDir = h.dataDir
+	}
+	if hh, err := hashFromDownload(d); err == nil {
+		v.peerLimit = h.peerLimit(hh)
 	}
 	if v.files == nil {
 		v.files = make([]streamer.FileInfo, 0)
