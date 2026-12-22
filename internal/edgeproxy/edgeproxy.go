@@ -36,6 +36,9 @@ func New(primaryURL string) (gin.HandlerFunc, error) {
 			r.SetXForwarded()
 			r.Out.Host = target.Host
 			r.Out.Header.Set(HeaderForwardedBy, "1")
+			// The edge answers for the browser: it already checked the origin, and
+			// a second set of CORS headers from the primary would void its own.
+			r.Out.Header.Del("Origin")
 		},
 		// -1 flushes every write: media bodies and long JSON lists stream through
 		// instead of being buffered on the edge.

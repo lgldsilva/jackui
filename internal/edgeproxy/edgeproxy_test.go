@@ -38,13 +38,14 @@ func TestNewRejectsBadURL(t *testing.T) {
 
 func TestForwardsMethodPathQueryBodyAndAuth(t *testing.T) {
 	var got struct {
-		method, path, query, body, auth, cookie, incognito, marker string
+		method, path, query, body, auth, cookie, incognito, marker, origin string
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		got.method, got.path, got.query, got.body = r.Method, r.URL.Path, r.URL.RawQuery, string(b)
 		got.auth, got.cookie = r.Header.Get("Authorization"), r.Header.Get("Cookie")
 		got.incognito, got.marker = r.Header.Get("X-JackUI-Incognito"), r.Header.Get(HeaderForwardedBy)
+		got.origin = r.Header.Get("Origin")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":7}`))
@@ -55,6 +56,7 @@ func TestForwardsMethodPathQueryBodyAndAuth(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer jwt")
 	req.Header.Set("Cookie", "a=b")
 	req.Header.Set("X-JackUI-Incognito", "1")
+	req.Header.Set("Origin", "https://edge.example")
 	w := httptest.NewRecorder()
 	newRouter(t, upstream.URL).ServeHTTP(w, req)
 
@@ -69,6 +71,9 @@ func TestForwardsMethodPathQueryBodyAndAuth(t *testing.T) {
 	}
 	if got.marker != "1" {
 		t.Fatal("forwarded marker header missing")
+	}
+	if got.origin != "" {
+		t.Fatalf("Origin %q reached the primary; the edge answers for the browser", got.origin)
 	}
 }
 
