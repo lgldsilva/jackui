@@ -1,7 +1,6 @@
 package transmissionrpc
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -13,24 +12,15 @@ func (h *Handler) methodTorrentSet(args map[string]interface{}, ident rpcIdentit
 	if h.store == nil {
 		return successResp(nil)
 	}
-	ids := parseIDs(args["ids"])
-
-	all, err := h.store.ListAll(rpcCtx())
+	rows, err := h.selectRows(parseIDs(args["ids"]), ident)
 	if err != nil {
-		return failResp(fmt.Sprintf(errListDownloads, err))
+		return failResp(err.Error())
 	}
-
-	// Transmission RPC: omitted/empty "ids" means apply to ALL torrents
-	// (nil → match every row), like forEachDownload and the other methods.
-	// Non-admin callers only ever reach their own rows.
-	for _, d := range all {
-		if (ids == nil || ids[d.ID]) && ident.owns(d) {
-			if err := h.applyAllTorrentSetArgs(d, args); err != nil {
-				return failResp(err.Error())
-			}
+	for _, d := range rows {
+		if err := h.applyAllTorrentSetArgs(d, args); err != nil {
+			return failResp(err.Error())
 		}
 	}
-
 	return successResp(nil)
 }
 

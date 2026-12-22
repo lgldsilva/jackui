@@ -1,7 +1,6 @@
 package transmissionrpc
 
 import (
-	"fmt"
 	"path/filepath"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -21,7 +20,7 @@ const (
 // torrent already has succeeds; any other one is refused instead of faked.
 func (h *Handler) methodTorrentSetLocation(args map[string]interface{}, ident rpcIdentity) rpcResponse {
 	ids := parseIDs(args["ids"])
-	if ids == nil {
+	if !ids.explicit() {
 		return failResp("missing 'ids' argument")
 	}
 	location, _ := args["location"].(string)
@@ -37,14 +36,11 @@ func (h *Handler) methodTorrentSetLocation(args map[string]interface{}, ident rp
 	if h.store == nil {
 		return successResp(nil)
 	}
-	all, err := h.store.ListAll(rpcCtx())
+	rows, err := h.selectRows(ids, ident)
 	if err != nil {
-		return failResp(fmt.Sprintf(errListDownloads, err))
+		return failResp(err.Error())
 	}
-	for _, d := range all {
-		if !ids[d.ID] || !ident.owns(d) {
-			continue
-		}
+	for _, d := range rows {
 		if !h.isAt(d, loc) {
 			if allowed {
 				return failResp(errSetLocationUnsupported)
