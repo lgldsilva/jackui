@@ -7,6 +7,13 @@ import type { TorrentInfo, PromotePreviewEntry, StreamFile } from './client'
 // Full-file (not streaming) download queue. Backed by anacrolix file.Download
 // which prioritises all pieces; protected from cache eviction until removed.
 
+// State of the whole torrent, highest priority first. 'forced' is reserved:
+// the backend does not send it yet.
+export type DownloadDisplayState =
+  | 'error' | 'missingFiles' | 'checking' | 'moving' | 'fetchingMetadata'
+  | 'stopped' | 'queued' | 'forced' | 'downloading' | 'stalledDownloading'
+  | 'seeding' | 'stalledUploading' | 'completed'
+
 export type DownloadEntry = {
   id: number
   userId: number
@@ -20,6 +27,7 @@ export type DownloadEntry = {
   tracker?: string
   category?: string
   status: 'queued' | 'downloading' | 'moving' | 'completed' | 'failed' | 'paused'
+  displayState?: DownloadDisplayState // only in GET /downloads, same on every row of a torrent
   bytesDownloaded: number
   progress: number
   downRate?: number

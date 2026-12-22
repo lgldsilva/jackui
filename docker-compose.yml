@@ -170,6 +170,11 @@ services:
       # IP via X-Forwarded-For. Empty = trust none (client IP = direct peer);
       # behind NPM/nginx/Caddy set it to the proxy's address or subnet.
       - JACKUI_TRUSTED_PROXIES=${JACKUI_TRUSTED_PROXIES:-}
+      # Browser protections (see .env.example and SECURITY.md); empty = defaults.
+      - JACKUI_ORIGIN_CHECK=${JACKUI_ORIGIN_CHECK:-}
+      - JACKUI_ALLOWED_ORIGINS=${JACKUI_ALLOWED_ORIGINS:-}
+      - JACKUI_FRAME_ANCESTORS=${JACKUI_FRAME_ANCESTORS:-}
+      - JACKUI_ALLOWED_HOSTS=${JACKUI_ALLOWED_HOSTS:-}
     networks:
       - vpn-gateway_vpn-net
       - npm-network

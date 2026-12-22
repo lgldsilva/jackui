@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+const backend = 'http://localhost:8989'
+
 export default defineConfig({
   plugins: [react()],
   build: {
@@ -20,13 +22,15 @@ export default defineConfig({
     },
   },
   server: {
+    // changeOrigin stays off (the string shorthand turns it on): the backend
+    // must see the dev server's own Host to recognize the page's origin.
     proxy: {
-      '/api': 'http://localhost:8989',
+      '/api': { target: backend, changeOrigin: false },
       // /status is a root endpoint (build metadata), not under /api.
-      '/status': 'http://localhost:8989',
+      '/status': { target: backend, changeOrigin: false },
       // Readiness probe fetched by client.ts getHealth() — without the proxy
       // the dev-server SPA fallback answers with HTML and the JSON parse throws.
-      '/healthz': 'http://localhost:8989'
+      '/healthz': { target: backend, changeOrigin: false }
     }
   }
 })

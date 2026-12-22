@@ -829,6 +829,26 @@ paths:
       responses:
         '200': { description: OK }
 
+  /api/downloads:
+    get:
+      operationId: downloadsList
+      tags: [downloads]
+      summary: The caller's download queue, newest first, one row per selected file or whole torrent.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: The caller's rows (at most 5000).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Download' }
+        '401':
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
   /api/downloads/manager/files:
     get:
       operationId: downloadsManagerFiles
@@ -1127,6 +1147,41 @@ components:
       properties:
         playMethod: { type: string, enum: [direct, transcode] }
         reason: { type: string }
+    Download:
+      type: object
+      description: Main fields of a download row; the server may send more.
+      required: [id, userId, infoHash, fileIndex, name, status, bytesDownloaded, progress, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        infoHash: { type: string }
+        fileIndex: { type: integer, description: 'File in the torrent; -1 = pick the best file, -2 = the whole torrent' }
+        filePath: { type: string }
+        fileSize: { type: integer, format: int64 }
+        name: { type: string }
+        category: { type: string }
+        status: { type: string, enum: [queued, downloading, moving, completed, failed, paused], description: Queue status of this row (file) }
+        displayState: { $ref: '#/components/schemas/DownloadDisplayState' }
+        bytesDownloaded: { type: integer, format: int64 }
+        progress: { type: number }
+        downRate: { type: integer, format: int64, description: 'Bytes/s of the whole torrent; absent when 0' }
+        upRate: { type: integer, format: int64, description: 'Bytes/s of the whole torrent; absent when 0' }
+        error: { type: string }
+        createdAt: { type: string, format: date-time }
+        archivedAt: { type: [string, 'null'], format: date-time }
+    DownloadDisplayState:
+      type: string
+      description: >
+        State of the whole TORRENT, the same on every row of it (archived rows
+        are judged apart from the others). Computed on each GET /api/downloads
+        and absent from other responses. Highest priority first: a problem or
+        torrent-wide work wins over activity, and while any file downloads, or
+        else is queued, paused and finished files do not count. stalled* = no
+        bytes in that direction for 60 s. checking covers the hashing JackUI
+        starts itself (download start, forced recheck). missingFiles comes from
+        a background sweep (two sweeps 5 minutes apart), so it lags. forced is
+        reserved and not sent yet. Clients must accept values they do not know.
+      enum: [error, missingFiles, checking, moving, fetchingMetadata, stopped, queued, forced, downloading, stalledDownloading, seeding, stalledUploading, completed]
     ManagerFilesPage:
       type: object
       required: [items, total]
