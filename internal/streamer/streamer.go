@@ -142,6 +142,8 @@ type Streamer struct {
 	// mu): concurrent Adds of one magnet share a single anacrolix handle, so a
 	// giving-up Add may only Drop it when nobody else is waiting on it.
 	addWaiters map[metainfo.Hash]int
+	// verifying is the torrents JackUI is hashing right now (own lock).
+	verifying verifyingSet
 	// pinnedSeeds are torrents kept seeding regardless of their trackers
 	// (PinSeed); guarded by mu.
 	pinnedSeeds map[metainfo.Hash]struct{}
