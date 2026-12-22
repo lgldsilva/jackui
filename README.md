@@ -174,6 +174,11 @@ Runtime configuration is read from `config.yaml`, with environment variables tak
 | `OMDB_API_KEY` | — | IMDb ratings |
 | `JACKUI_MAX_GPU_TRANSCODES` | `3` | Concurrent GPU decoder limit |
 | `JACKUI_EXTERNAL_MOUNTS` | — | Comma-separated browsable mounts |
+| `JACKUI_BASE_URL` | — | Public URL; always an allowed origin, and required for passkeys |
+| `JACKUI_ORIGIN_CHECK` | `on` | Refuse state-changing requests sent by pages of other origins |
+| `JACKUI_ALLOWED_ORIGINS` | — | Extra origins that may call the API from a browser |
+| `JACKUI_FRAME_ANCESTORS` | — | Extra origins that may embed JackUI in an iframe; `off` disables the framing headers |
+| `JACKUI_ALLOWED_HOSTS` | — | Expected host names; others are served and logged once |
 
 Start from [.env.example](.env.example) and [config.yaml.example](config.yaml.example). See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for resource tuning and [docs/RCLONE.md](docs/RCLONE.md) for remote-mount streaming.
 
@@ -213,6 +218,7 @@ The canonical implementation map is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.
 - Authentication is enabled by default.
 - Explicit opt-out requires both `JACKUI_AUTH_ENABLED=0` and `JACKUI_ALLOW_INSECURE_AUTH=1`.
 - Torrent and tracker network fetches use SSRF protections.
+- Pages of other origins cannot frame the app, read its API or change its state unless listed (see [SECURITY.md](SECURITY.md#browser-protections)).
 - Configured mount paths are restricted to approved directories.
 - The Transmission-RPC provider is opt-in.
 - `/debug/pprof` is opt-in and protected.

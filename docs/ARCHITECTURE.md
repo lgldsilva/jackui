@@ -73,7 +73,7 @@ web/src/             React 18 + TS + Vite + Tailwind. PlayerProvider sits ABOVE 
 | `internal/auth` | JWT (rotated refresh tokens), users, sessions, `AdminOnly`. |
 | `internal/db` | Shared PostgreSQL pool + golang-migrate schema (all durable stores). |
 | `internal/history` / `library` / `playlists` / `watchlist` / `downloads` | PostgreSQL stores on the unified pool. |
-| `internal/middleware` | Cross-cutting Gin middleware (incognito flag, media-token `?token=` auth). |
+| `internal/middleware` | Cross-cutting Gin middleware (incognito flag, gzip, browser protections: CORS, origin check, framing headers). |
 | `internal/parser` / `renamer` / `dbutil` | Release-name parsing, library renaming, SQL helpers (`Rebind`, `ParseTime`). |
 | `electron/` | Optional desktop wrapper (Electron main + preload) bundling the Go server. |
 
@@ -130,6 +130,9 @@ Stores write SQL with `?` placeholders; `dbutil.Rebind` adapts for PostgreSQL.
   so **media routes accept a scoped `?token=`** — the middleware only honours
   `?token=` on `/api/stream/*`, `/api/subtitles/download/*`, `/api/local/file`,
   `/api/local/hls/*`.
+- Every route passes the browser protections first (`cmd/server/web_protection.go`,
+  [SECURITY.md](../SECURITY.md#browser-protections)): framing headers, CORS from a list,
+  and a 403 for mutations sent by another origin. Handlers must not set `Access-Control-*`.
 - `AdminOnly` guards config writes, user admin, benchmarks, all-users download views.
 - The Transmission-RPC endpoint (`/transmission/rpc`) lives **outside** `/api` and is
   opt-in; it does its own session-id/Basic-Auth handshake.

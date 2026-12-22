@@ -154,6 +154,10 @@ When JackUI auth is **enabled** (`JACKUI_AUTH_ENABLED=1`):
 > that matters, give the `*arr` a dedicated non-admin account without MFA and
 > a long random password, and keep the endpoint off the public internet.
 
+A web page of another origin is refused with **HTTP 403** before the handshake;
+`*arr` clients send no `Origin` header. To use a browser-based Transmission
+frontend, add its origin to `JACKUI_ALLOWED_ORIGINS`.
+
 When auth is **disabled**:
 - Any request is accepted (there's no auth store to validate against).
 - All downloads are associated with **userID 0** (system).

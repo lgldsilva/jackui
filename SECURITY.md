@@ -38,16 +38,28 @@ You should get an initial response within a week. Please allow a reasonable wind
 
 **Conclusion: zero sensitive routes without authentication** when `JACKUI_AUTH_ENABLED=1`. The protection is structural — the whole `/api` group gets `auth.Required` + `auth.GuestRestrict` as global middleware (`cmd/server/routes.go:209-212`). Administrative routes additionally carry `auth.AdminOnly()`.
 
-### CORS
+### Browser protections
 
-- `AllowAllOrigins = true` — acceptable for a server-less SPA that can be reached from any reverse proxy.
-- Methods limited to GET/POST/PUT/DELETE/OPTIONS; headers are controlled.
+Implemented in `internal/middleware` and applied to every route. They act on what browsers send; native clients (Sonarr/Radarr, the Android/TV app, VLC, curl) send no `Origin` header and are not affected.
 
-### CSRF
+**Credentials.** API calls carry a Bearer JWT that the page adds itself, so a browser never attaches it for another site. Two credentials are attached automatically: the refresh cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, sent only to `/api/auth`) and Basic Auth on the opt-in Transmission RPC. With `JACKUI_AUTH_ENABLED=0` there is no credential at all and the network position is what grants access.
 
-- **There is no generic CSRF surface** — the app is an SPA (not server-rendered) and uses Bearer JWT authentication (not cookies), so it is not vulnerable to classic CSRF.
-- The `?token=` fallback on media routes is strictly restricted to media paths (`isMediaPath`).
-- The only CSRF in place is the Transmission RPC session-id, for *arr stack compatibility.
+| Protection | Variable | What it prevents |
+|---|---|---|
+| Origin check on POST/PUT/PATCH/DELETE (403) | `JACKUI_ORIGIN_CHECK` | A page of another origin changing state: any mutation when auth is off, the RPC, and refresh/logout requests from a sibling subdomain, which `SameSite` treats as the same site |
+| CORS from an explicit list | `JACKUI_ALLOWED_ORIGINS` | A page of another origin reading API responses |
+| `frame-ancestors` + `X-Frame-Options` | `JACKUI_FRAME_ANCESTORS` | Clickjacking: a logged-in JackUI placed inside another page |
+| `X-Content-Type-Options: nosniff` | — | A response being run as a script or stylesheet it was not declared as |
+| `Referrer-Policy: strict-origin-when-cross-origin` | — | URL paths and `?token=` reaching other sites through `Referer` |
+| Expected hosts, reported in the log | `JACKUI_ALLOWED_HOSTS` | Nothing is blocked: it shows which host names the server is reached by |
+
+**How your own address is recognized**, in order: no `Origin` header; a request relayed by an edge node, which has already checked it; `Sec-Fetch-Site: same-origin` (set by the browser, so it holds behind a proxy that rewrites `Host`); the origin of `JACKUI_BASE_URL` or an entry of `JACKUI_ALLOWED_ORIGINS`; and, when the browser sent no `Sec-Fetch-Site` (plain-http addresses), an `Origin` that matches `Host`, or `X-Forwarded-Host` when the peer is in `JACKUI_TRUSTED_PROXIES`. The scheme is not compared, because TLS usually ends at the proxy. `Origin: null` and `*` cannot be listed.
+
+**If the UI answers `cross-origin request refused`**, the proxy rewrites `Host` and the page is on plain http: set `JACKUI_BASE_URL` to the address in the browser, or make the proxy preserve `Host`. `JACKUI_ORIGIN_CHECK=off` disables the check.
+
+**CORS details.** `Access-Control-Allow-Credentials` is never sent. Media routes (`isMediaPath`, GET/HEAD only) also answer any origin that presents a `?token=` while auth is on, and Google's Cast receiver (`https://www.gstatic.com`), because a receiver loads playlists, segments and subtitles from an origin of its own.
+
+**Also in place:** the Transmission RPC keeps its session-id handshake, and the `?token=` fallback is restricted to media paths.
 
 ### Rate-limiting
 
