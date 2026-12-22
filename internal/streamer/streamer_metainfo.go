@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -59,16 +58,7 @@ func (s *Streamer) ImportTorrentBytes(data []byte) (hash, name string, err error
 	h := mi.HashInfoBytes()
 	// Persist so playback is instant (no DHT). Best-effort.
 	if s.metainfoDir != "" {
-		path := s.metainfoPath(h)
-		if f, ferr := os.CreateTemp(s.metainfoDir, ".tmp-*.torrent"); ferr == nil {
-			if werr := mi.Write(f); werr == nil {
-				_ = f.Close()
-				_ = os.Rename(f.Name(), path)
-			} else {
-				_ = f.Close()
-				_ = os.Remove(f.Name())
-			}
-		}
+		_ = s.writeCachedMetainfo(h, mi)
 	}
 	name = info.Name
 	if name == "" {
@@ -98,31 +88,11 @@ func (s *Streamer) persistMetainfo(t *torrent.Torrent) {
 	}
 	mi := t.Metainfo()
 	s.restoreAuthorship(t.InfoHash(), &mi)
-	path := s.metainfoPath(t.InfoHash())
-	// Write to tmp + rename for atomicity (avoid leaving a half-written
-	// file that loadCachedMetainfo would treat as garbage). Disk-full / perms
-	// failures were silently swallowed — the .torrent cache never built and
-	// future plays fell back to slow DHT with no log to explain why; surface it.
-	short := t.InfoHash().HexString()[:8]
-	f, err := os.CreateTemp(s.metainfoDir, ".tmp-*.torrent")
-	if err != nil {
-		log.Printf("streamer: persist metainfo (create temp) failed for %s: %v", short, err)
-		return
-	}
-	if err := mi.Write(f); err != nil {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-		log.Printf("streamer: persist metainfo (write) failed for %s: %v", short, err)
-		return
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(f.Name())
-		log.Printf("streamer: persist metainfo (close) failed for %s: %v", short, err)
-		return
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		_ = os.Remove(f.Name())
-		log.Printf("streamer: persist metainfo (rename) failed for %s: %v", short, err)
+	// Disk-full / perms failures were silently swallowed — the .torrent cache
+	// never built and future plays fell back to slow DHT with no log to explain
+	// why; surface it.
+	if err := s.writeCachedMetainfo(t.InfoHash(), &mi); err != nil {
+		log.Printf("streamer: persist metainfo failed for %s: %v", t.InfoHash().HexString()[:8], err)
 	}
 }
 

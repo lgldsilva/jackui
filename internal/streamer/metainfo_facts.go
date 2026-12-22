@@ -1,13 +1,17 @@
 package streamer
 
 import (
+	"bufio"
+	"context"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 	infohash_v2 "github.com/anacrolix/torrent/types/infohash-v2"
+	"golang.org/x/sync/singleflight"
+
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
 // What the engine writes in the metainfo it rebuilds from a live torrent
@@ -16,9 +20,6 @@ const (
 	engineComment   = "dynamic metainfo from client"
 	engineCreatedBy = "https://github.com/anacrolix/torrent"
 )
-
-// maxMetainfoText bounds the free text of a .torrent shown to the user.
-const maxMetainfoText = 4096
 
 // metainfoFactsMax bounds the memo: past it, it starts over.
 const metainfoFactsMax = 256
@@ -34,6 +35,7 @@ type MetainfoFacts struct {
 	HashV1, HashV2     string // hex; empty when the torrent has no such version
 }
 
+// authorship is what a .torrent says about its origin, its texts cleaned.
 type authorship struct {
 	comment, createdBy string
 	createdAt          int64
@@ -43,11 +45,12 @@ func authorshipOf(mi *metainfo.MetaInfo) authorship {
 	if mi == nil || (mi.Comment == engineComment && mi.CreatedBy == engineCreatedBy) {
 		return authorship{}
 	}
-	return authorship{mi.Comment, mi.CreatedBy, mi.CreationDate}
+	return authorship{cleanText(mi.Comment), cleanText(mi.CreatedBy), mi.CreationDate}
 }
 
 // rememberAuthorship keeps what a .torrent says about its author until
-// persistMetainfo writes the cached copy: the engine drops it.
+// persistMetainfo writes the cached copy, as the engine drops it. finishAdd
+// forgets it.
 func (s *Streamer) rememberAuthorship(h metainfo.Hash, mi *metainfo.MetaInfo) {
 	if a := authorshipOf(mi); a != (authorship{}) {
 		s.authors.Store(h, a)
@@ -58,7 +61,7 @@ func (s *Streamer) rememberAuthorship(h metainfo.Hash, mi *metainfo.MetaInfo) {
 // live torrent, with what its .torrent said, or with nothing.
 func (s *Streamer) restoreAuthorship(h metainfo.Hash, mi *metainfo.MetaInfo) {
 	var a authorship
-	if v, ok := s.authors.LoadAndDelete(h); ok {
+	if v, ok := s.authors.Load(h); ok {
 		a, _ = v.(authorship)
 	} else {
 		a = authorshipOf(s.loadCachedMetainfo(h))
@@ -66,9 +69,17 @@ func (s *Streamer) restoreAuthorship(h metainfo.Hash, mi *metainfo.MetaInfo) {
 	mi.Comment, mi.CreatedBy, mi.CreationDate = a.comment, a.createdBy, a.createdAt
 }
 
-// metainfoFactsMemo spares a details panel that polls from parsing the .torrent
-// each time. The zero value is ready.
+// A details panel polls: what its torrent's file says is remembered, and so is
+// for factsRetryAfter that the file could not be read. One caller reads for all
+// who ask meanwhile, waiting at most factsWait for a slot for large files.
+var (
+	factsRetryAfter = 30 * time.Second
+	factsWait       = 5 * time.Second
+)
+
+// metainfoFactsMemo is keyed by torrent; the zero value is ready.
 type metainfoFactsMemo struct {
+	loads   singleflight.Group
 	mu      sync.Mutex
 	entries map[metainfo.Hash]metainfoFactsEntry
 }
@@ -77,26 +88,31 @@ type metainfoFactsEntry struct {
 	size    int64
 	modTime time.Time
 	facts   MetainfoFacts
+	ok      bool
+	until   time.Time // when a failure is tried again
 }
 
-func (m *metainfoFactsMemo) get(h metainfo.Hash, fi os.FileInfo) (MetainfoFacts, bool) {
+// get returns the entry for that very file, unless it is a failure gone stale.
+func (m *metainfoFactsMemo) get(h metainfo.Hash, fi os.FileInfo) (e metainfoFactsEntry, known bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e, ok := m.entries[h]
-	return e.facts, ok && e.size == fi.Size() && e.modTime.Equal(fi.ModTime())
+	e, known = m.entries[h]
+	return e, known && e.size == fi.Size() && e.modTime.Equal(fi.ModTime()) && (e.ok || time.Now().Before(e.until))
 }
 
-func (m *metainfoFactsMemo) put(h metainfo.Hash, fi os.FileInfo, f MetainfoFacts) {
+func (m *metainfoFactsMemo) put(h metainfo.Hash, fi os.FileInfo, f MetainfoFacts, ok bool) metainfoFactsEntry {
+	e := metainfoFactsEntry{fi.Size(), fi.ModTime(), f, ok, time.Now().Add(factsRetryAfter)}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.entries == nil || len(m.entries) >= metainfoFactsMax {
 		m.entries = make(map[metainfo.Hash]metainfoFactsEntry)
 	}
-	m.entries[h] = metainfoFactsEntry{fi.Size(), fi.ModTime(), f}
+	m.entries[h] = e
+	return e
 }
 
 // MetainfoFacts reads h's facts from this node's metainfo cache, whether or not
-// the torrent is loaded; false when it is not cached.
+// the torrent is loaded; false when it is not cached or cannot be read now.
 func (s *Streamer) MetainfoFacts(h metainfo.Hash) (MetainfoFacts, bool) {
 	if s.metainfoDir == "" {
 		return MetainfoFacts{}, false
@@ -105,18 +121,49 @@ func (s *Streamer) MetainfoFacts(h metainfo.Hash) (MetainfoFacts, bool) {
 	if err != nil {
 		return MetainfoFacts{}, false
 	}
-	if f, ok := s.factsMemo.get(h, fi); ok {
-		return f, true
+	if e, known := s.factsMemo.get(h, fi); known {
+		return e.facts, e.ok
 	}
-	mi := s.loadCachedMetainfo(h)
-	if mi == nil {
+	v, _, _ := s.factsMemo.loads.Do(h.HexString(), func() (any, error) {
+		if e, known := s.factsMemo.get(h, fi); known {
+			return e, nil // read between the look above and this call
+		}
+		f, ok := s.readFacts(h)
+		return s.factsMemo.put(h, fi, f, ok), nil
+	})
+	e, _ := v.(metainfoFactsEntry)
+	return e.facts, e.ok
+}
+
+// readFacts parses the cached file, a large one in its turn among all large
+// .torrents. No caller's context: the answer is for all of them.
+func (s *Streamer) readFacts(h metainfo.Hash) (MetainfoFacts, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), factsWait)
+	defer cancel()
+	mi, err := s.loadCachedInTurn(ctx, h)
+	if err != nil {
 		return MetainfoFacts{}, false
 	}
-	f, ok := factsOf(h, mi)
-	if ok {
-		s.factsMemo.put(h, fi, f)
+	return factsOf(h, mi)
+}
+
+// loadCachedInTurn is loadCachedMetainfo through the gate for large files.
+func (s *Streamer) loadCachedInTurn(ctx context.Context, h metainfo.Hash) (*metainfo.MetaInfo, error) {
+	f, err := os.Open(s.metainfoPath(h))
+	if err != nil {
+		return nil, err
 	}
-	return f, ok
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	release, err := torrentcap.AcquireLarge(ctx, fi.Size())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return metainfo.Load(bufio.NewReader(f))
 }
 
 func factsOf(h metainfo.Hash, mi *metainfo.MetaInfo) (MetainfoFacts, bool) {
@@ -126,8 +173,8 @@ func factsOf(h metainfo.Hash, mi *metainfo.MetaInfo) (MetainfoFacts, bool) {
 	}
 	a := authorshipOf(mi)
 	f := MetainfoFacts{
-		Comment:   displayText(a.comment, mi),
-		CreatedBy: displayText(a.createdBy, mi),
+		Comment:   a.comment,
+		CreatedBy: a.createdBy,
 		Pieces:    info.NumPieces(),
 		PieceSize: info.PieceLength,
 		Private:   info.Private != nil && *info.Private,
@@ -143,20 +190,6 @@ func factsOf(h metainfo.Hash, mi *metainfo.MetaInfo) (MetainfoFacts, bool) {
 		f.HashV2 = v2.HexString()
 	}
 	return f, true
-}
-
-// displayText bounds a .torrent's free text and masks the announce URLs some
-// trackers copy into it.
-func displayText(text string, mi *metainfo.MetaInfo) string {
-	for _, tr := range append(trackersFromMetainfo(mi), mi.Announce) {
-		if tr != "" {
-			text = strings.ReplaceAll(text, tr, trackerDisplayName(tr))
-		}
-	}
-	if len(text) > maxMetainfoText {
-		text = text[:maxMetainfoText]
-	}
-	return strings.ToValidUTF8(text, "")
 }
 
 // ConnectionLimit is the most peers a torrent connects to at once.

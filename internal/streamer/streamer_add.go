@@ -70,6 +70,7 @@ func (s *Streamer) AddMetainfo(ctx context.Context, mi *metainfo.MetaInfo) (*Tor
 // finishAdd waits for t's metadata and registers it, or cleans the handle up.
 func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent) (*TorrentInfo, error) {
 	h := t.InfoHash()
+	defer s.authors.Delete(h) // whether the cached copy was written or not
 	s.beginAddWait(h)
 	if err := waitForMetadata(ctx, t, s.cfg.MetadataWait); err != nil {
 		// The handle the client created must not outlive the failed Add: it was

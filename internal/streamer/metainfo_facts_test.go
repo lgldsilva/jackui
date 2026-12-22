@@ -42,7 +42,7 @@ func TestMetainfoFactsKeepTheAuthor(t *testing.T) {
 	s.registerTorrent(s.active[h].t)
 
 	f, ok := s.MetainfoFacts(h)
-	want := MetainfoFacts{Comment: "from tracker.example", CreatedBy: "mktorrent 1.1",
+	want := MetainfoFacts{Comment: "from https://tracker.example", CreatedBy: "mktorrent 1.1",
 		CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Pieces: 1, PieceSize: 16384, Private: true, HashV1: h.HexString()}
 	if !ok || f != want {
 		t.Errorf("facts = %+v, want %+v", f, want)
@@ -106,7 +106,7 @@ func TestMetainfoFactsMemo(t *testing.T) {
 		t.Error("a changed file must be read again (here it is garbage)")
 	}
 	for i := range metainfoFactsMax + 1 {
-		s.factsMemo.put(metainfo.Hash{byte(i), byte(i >> 8), 1}, mustStat(t, path), first)
+		s.factsMemo.put(metainfo.Hash{byte(i), byte(i >> 8), 1}, mustStat(t, path), first, true)
 	}
 	if n := len(s.factsMemo.entries); n > metainfoFactsMax {
 		t.Errorf("memo holds %d entries", n)

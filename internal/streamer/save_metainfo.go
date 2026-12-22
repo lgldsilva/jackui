@@ -1,6 +1,7 @@
 package streamer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -31,23 +32,45 @@ func (s *Streamer) SaveMetainfo(mi *metainfo.MetaInfo) error {
 	if got := s.loadCachedMetainfo(h); got != nil && got.HashInfoBytes() == h && hasTrackers(got) {
 		return nil // keep it: an entry without trackers (a bare magnet add) is replaced
 	}
-	f, err := os.CreateTemp(s.metainfoDir, ".tmp-*.torrent")
-	if err != nil {
+	if err := s.writeCachedMetainfo(h, mi); err != nil {
 		return fmt.Errorf("streamer: save metainfo: %w", err)
-	}
-	werr := mi.Write(f)
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(f.Name(), s.metainfoPath(h))
-	}
-	if werr != nil {
-		_ = os.Remove(f.Name())
-		return fmt.Errorf("streamer: save metainfo: %w", werr)
 	}
 	if got := s.loadCachedMetainfo(h); got == nil || got.HashInfoBytes() != h {
 		return errors.New("streamer: saved metainfo does not read back")
 	}
 	return nil
+}
+
+// writeCachedMetainfo writes h's cached .torrent (tmp + rename, so no reader
+// sees half a file). Its free texts are cleaned: the file is served to every
+// user, not only to the one it came from.
+func (s *Streamer) writeCachedMetainfo(h metainfo.Hash, mi *metainfo.MetaInfo) error {
+	f, err := os.CreateTemp(s.metainfoDir, ".tmp-*.torrent")
+	if err != nil {
+		return err
+	}
+	err = cleanMetainfo(mi).Write(f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), s.metainfoPath(h))
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
+}
+
+// CleanCachedMetainfo makes sure h's cached .torrent holds only cleaned texts,
+// rewriting one from before they were. Call it before serving the file.
+func (s *Streamer) CleanCachedMetainfo(ctx context.Context, h metainfo.Hash) error {
+	mi, err := s.loadCachedInTurn(ctx, h)
+	if err != nil {
+		return err
+	}
+	if c := cleanMetainfo(mi); c.Comment == mi.Comment && c.CreatedBy == mi.CreatedBy {
+		return nil
+	}
+	return s.writeCachedMetainfo(h, mi)
 }
