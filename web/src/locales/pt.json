@@ -1,5 +1,27 @@
 {
   "manager": {
+    "status": {
+      "free": "Espaço livre",
+      "nodes": "{{total}} nós",
+      "connection": "Conexão",
+      "unknown": "desconhecido",
+      "port": {
+        "reachable": "porta acessível",
+        "unreachable": "porta inacessível",
+        "unknown": "desconhecida"
+      },
+      "portHint": {
+        "reachable": "Um par de fora se conectou a este servidor na última hora.",
+        "unreachable": "Pares de fora não conseguem abrir conexão com este servidor.",
+        "unknown": "Ainda não há como saber: nenhum par de fora se conectou na última hora."
+      },
+      "down": "Download",
+      "up": "Upload",
+      "unlimited": "sem limite",
+      "totals": "Limite: {{limit}}. Desde o início do servidor: {{session}}",
+      "openLimits": "Alterar limites",
+      "details": "Detalhes da conexão"
+    },
     "missingFiles": "Arquivos ausentes",
     "checking": "Verificando",
     "stalledDownloading": "Estagnado (baixando)",

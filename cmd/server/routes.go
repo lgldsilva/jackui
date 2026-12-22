@@ -356,6 +356,7 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	if !deps.cfg.IsEdge() {
 		adminAPI.GET("/downloads/peer-port", peerStatus(os.Getenv("JACKUI_GLUETUN_CONTROL_URL"), deps.streamSrv.ListenPort))
 	}
+	registerNodeStatus(api, deps)
 	adminAPI.GET("/stream/cache", handlers.StreamCacheStats(deps.streamSrv))
 	adminAPI.DELETE("/stream/cache", handlers.StreamCacheClear(deps.streamSrv))
 	api.GET("/stream/rate", handlers.StreamRateStats(deps.streamSrv))

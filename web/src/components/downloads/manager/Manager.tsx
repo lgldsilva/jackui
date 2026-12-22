@@ -16,7 +16,7 @@ import { SearchBar } from './SearchBar'
 import { Actions } from './Actions'
 import { menuRows } from './rowActions'
 import { useRowActions } from './useRowActions'
-import { Monitor, PortStatus } from './Monitor'
+import { Footer } from './Footer'
 import { Details } from './Details'
 import { NetworkTab } from '../NetworkTab'
 import type { Tab } from '../tabs'
@@ -35,16 +35,14 @@ type Props = {
   tab: (tab:Tab) => void
   refresh: () => Promise<void>
 }
-/** Title bar: filters toggle, count, rate monitor, cards switch. */
-function Heading({ show, setShow, count, down, up, sample, classic }: Readonly<{
-  show: boolean; setShow: (v: boolean) => void; count: number; down: number; up: number
-  sample: unknown; classic: () => void
+/** Title bar: filters toggle, count, cards switch. */
+function Heading({ show, setShow, count, classic }: Readonly<{
+  show: boolean; setShow: (v: boolean) => void; count: number; classic: () => void
 }>) {
   const { t } = useTranslation()
   return <div className="dm-heading">
     <button className="dm-toggle" onClick={() => setShow(!show)} aria-expanded={show} aria-label={t('manager.filters')}><ListFilter size={19}/></button>
     <h1>Downloads</h1><span>{count}</span>
-    <Monitor down={down} up={up} sample={sample}/>
     <button className="dm-classic" onClick={classic} aria-label={t('manager.cards')} title={t('manager.cards')}><LayoutGrid size={16}/></button>
   </div>
 }
@@ -87,7 +85,6 @@ export function Manager(p: Readonly<Props>) {
   const targets = menuRows(menu, visible, chosen)
   return <div className="dm">
     <Heading show={show} setShow={setShow} count={countRows(visible)}
-      down={c.totalDown} up={c.totalUp} sample={c.tabTorrents.all}
       classic={() => { reset(); ui.release(); p.classic() }}/>
     <div className="dm-layout">
       <ManagerSidebar show={show} activeTab={c.activeTab} filters={filters} {...counts}
@@ -110,8 +107,7 @@ export function Manager(p: Readonly<Props>) {
           {menu && targets.length > 0 && <ManagerMenu menu={menu} rows={targets} planned={actions.plan(targets)}
             run={(id,rows,value) => actions.run(id,rows,{ value })} open={inspect} close={() => setMenu(undefined)}/>}
         </>}
-        <footer><span>{t('manager.selected',{total:chosen.length})} · {c.totalPeers} peers</span>
-          {p.admin && <PortStatus/>}</footer>
+        <Footer content={c} selected={chosen.length} admin={p.admin} limits={() => ui.open('network')}/>
       </div>
     </div>
   </div>

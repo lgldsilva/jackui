@@ -42,6 +42,7 @@ var apiGroupProbePaths = []string{
 	"/api/downloads/categories",
 	"/api/downloads/settings",
 	"/api/downloads/destinations",
+	"/api/downloads/node-status",
 	"/api/downloads/promote/browse",
 	"/api/promote/destinations",
 	"/api/downloads/all",
