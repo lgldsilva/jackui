@@ -141,6 +141,50 @@ describe('useDownloadActions', () => {
       expect(command).not.toHaveBeenCalled()
     }
   })
+  it('removes several torrents and streams with one question and one failure message', async () => {
+    const rows = [dl({ id: 1, infoHash: 'a' }), dl({ id: 2, infoHash: 'b' })]
+    const { result, state } = setup()
+    mocks.streamDrop.mockRejectedValueOnce(new Error('watched'))
+    mocks.downloadBatchDelete.mockResolvedValueOnce({ failed: [2] })
+    await act(async () => { await result.current.onDeleteMany(rows, ['s1', 's2']) })
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(confirmMock.mock.calls[0][0].message).toContain('4')
+    expect(mocks.streamDrop.mock.calls).toEqual([['s1'], ['s2']])
+    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1, 2])
+    expect(notifyMock).toHaveBeenCalledTimes(1)
+    expect(notifyMock.mock.calls[0][0]).toContain('2')
+    expect([...state.pendingDeletesRef.current.ids]).toEqual([1])
+  })
+
+  it('removes streams only, without touching the download queue', async () => {
+    const { result, state } = setup({ riskHash: h => h === 's2' })
+    await act(async () => { await result.current.onDeleteMany([], ['s1', 's2']) })
+    expect(confirmMock.mock.calls[0][0].message).toContain('72')
+    expect(notifyMock).not.toHaveBeenCalled()
+    mocks.streamDrop.mockRejectedValueOnce(new Error('watched'))
+    await act(async () => { await result.current.onDeleteMany([], ['s1', 's2']) })
+    expect(notifyMock).toHaveBeenCalledTimes(1)
+    expect(mocks.downloadBatchPause).not.toHaveBeenCalled()
+    expect(mocks.downloadBatchDelete).not.toHaveBeenCalled()
+    expect(state.loadTorrents).toHaveBeenCalledTimes(2)
+    await act(async () => { await result.current.onDeleteMany([]) })
+    expect(confirmMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('names torrents, not "this torrent", when a removal spans several', async () => {
+    confirmMock.mockResolvedValue(false)
+    const { result } = setup()
+    const one = [dl({ id: 1, infoHash: 'a' }), dl({ id: 2, infoHash: 'a' })]
+    const two = [...one, dl({ id: 3, infoHash: 'b' })]
+    await act(async () => {
+      for (const rows of [one, two]) { await result.current.onDeleteMany(rows); await result.current.onStopSeedMany(rows) }
+    })
+    const messages = confirmMock.mock.calls.map(c => c[0].message)
+    expect(new Set(messages).size).toBe(4)
+    expect(messages[2]).toMatch(/2 torrents \(3/)
+    expect(messages[3]).toContain('2 torrents')
+  })
+
   it('never promotes a Drive seed row', () => {
     const seed = dl({ id: 3, infoHash: 'c', status: 'completed', keepSeeding: true })
     const done = dl({ id: 4, infoHash: 'e', status: 'completed' })

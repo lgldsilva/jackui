@@ -20,4 +20,14 @@ describe('copyToClipboard', () => {
     // The temporary textarea is removed afterwards.
     expect(document.querySelector('textarea')).toBeNull()
   })
+
+  it('gives the focus back after the fallback', async () => {
+    vi.stubGlobal('navigator', {})
+    Object.defineProperty(document, 'execCommand', { value: vi.fn(), configurable: true })
+    const button = document.body.appendChild(document.createElement('button'))
+    button.focus()
+    await copyToClipboard('x')
+    expect(document.activeElement).toBe(button)
+    button.remove()
+  })
 })

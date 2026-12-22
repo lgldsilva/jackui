@@ -1,5 +1,24 @@
 {
   "manager": {
+    "menu": {
+      "more": "Mais ações",
+      "counted": "{{action}} ({{count}})",
+      "priority": "Prioridade",
+      "verify": "Verificar dados",
+      "verifyNote": "A verificação confere os dados no disco e devolve o download à fila, mesmo se estava pausado.",
+      "uploadResume": "Retomar envios cancelados",
+      "uploadCancel": "Cancelar envio ao Drive",
+      "copy": "Copiar",
+      "copy_name": "Nome",
+      "copy_hash": "Info hash",
+      "copy_magnet": "Link magnet",
+      "copy_path": "Caminho",
+      "export": "Exportar .torrent",
+      "running": "{{action}} · {{done}}/{{total}}",
+      "removeMessage": "Parar e remover {{count}} itens da lista? Os arquivos no disco NÃO são apagados.",
+      "removeFailed": "Falha ao remover {{count}} item(ns).",
+      "stopRemoveMessage": "Parar de semear {{count}} torrents e removê-los da lista de downloads? Os arquivos permanecem no disco."
+    },
     "eta": "Tempo",
     "fetching-metadata": "Obtendo metadados",
     "all": "Todos",
