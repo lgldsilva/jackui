@@ -24,7 +24,7 @@ import { driveProgressLabel, type DriveProgress } from '../lib/driveDirect'
 import {
   TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID,
   renderItemStatus, confirmDownloads, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive,
-  batchFailureMessage,
+  batchFailureMessage, itemsFromText,
 } from './AddTorrentModal.helpers'
 
 // No destination chosen yet: the server's default download dir, no Drive.
@@ -34,9 +34,12 @@ type Props = {
   readonly isOpen: boolean
   readonly onClose: () => void
   readonly preloadFiles?: File[] | null
+  // Magnets/links, one per line. Alone they only fill the text box, so a link
+  // that came from outside reaches the server after the user asks for it.
+  readonly preloadText?: string
 }
 
-export default function AddTorrentModal({ isOpen, onClose, preloadFiles }: Props) {
+export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preloadText = '' }: Props) {
   const { t } = useTranslation()
   const [view, setView] = useState<'drop_paste' | 'configure'>('drop_paste')
   const [magnets, setMagnets] = useState('')
@@ -93,7 +96,7 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles }: Props
     if (!isOpen) return
 
     setView('drop_paste')
-    setMagnets('')
+    setMagnets(preloadText)
     setItems([])
     setError('')
     setSuccess(false)
@@ -119,8 +122,9 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles }: Props
     // Preload files if provided!
     if (preloadFiles && preloadFiles.length > 0) {
       addFilesToResolve(preloadFiles)
+      if (preloadText) resolveItems(itemsFromText(preloadText))
     }
-  }, [isOpen, preloadFiles])
+  }, [isOpen, preloadFiles, preloadText])
 
 
   if (!isOpen) return null
@@ -173,20 +177,22 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles }: Props
     }
   }
 
-  const addFilesToResolve = (files: File[]) => {
+  const resolveItems = (newItems: TorrentItem[]) => {
     setView('configure')
-    const newItems: TorrentItem[] = files.map(f => ({
+    setItems(prev => [...prev, ...newItems])
+    newItems.forEach(item => {
+      void resolveTorrentItem(item)
+    })
+  }
+
+  const addFilesToResolve = (files: File[]) => {
+    resolveItems(files.map(f => ({
       id: uid(),
       name: f.name,
       file: f,
       loading: true,
       selectedFiles: new Set()
-    }))
-
-    setItems(prev => [...prev, ...newItems])
-    newItems.forEach(item => {
-      void resolveTorrentItem(item)
-    })
+    })))
   }
 
   const handleDrop = async (e: DragEvent) => {
@@ -212,38 +218,12 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles }: Props
   }
 
   const handleAddMagnets = () => {
-    const lines = magnets
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => l.length > 0)
-
-    if (lines.length === 0) {
+    const newItems = itemsFromText(magnets)
+    if (newItems.length === 0) {
       setError(t('downloads.addTorrent.enterMagnet'))
       return
     }
-
-    setView('configure')
-    const newItems: TorrentItem[] = lines.map(line => {
-      // Tries to extract a hash or friendly name from the magnet
-      const btihMatch = /btih:([a-f0-9]{40})/i.exec(line)
-      const nameMatch = /dn=([^&]+)/i.exec(line)
-      const hash = btihMatch ? btihMatch[1].toLowerCase() : ''
-      const name = nameMatch ? decodeURIComponent(nameMatch[1].replaceAll('+', ' ')) : `Magnet (hash: ${hash || '?'})`
-
-      return {
-        id: uid(),
-        name,
-        magnet: line,
-        infoHash: hash || undefined,
-        loading: true,
-        selectedFiles: new Set()
-      }
-    })
-
-    setItems(prev => [...prev, ...newItems])
-    newItems.forEach(item => {
-      void resolveTorrentItem(item)
-    })
+    resolveItems(newItems)
   }
 
   const handleRemoveItem = (id: string) => {

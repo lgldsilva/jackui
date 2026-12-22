@@ -11,6 +11,8 @@ import { canonicalInfoHash } from '../lib/magnet'
 import type { DestinationRef } from '../lib/publication'
 import type { DriveSubmitInput, DriveSubmitOutcome } from './publication/useDriveDirectSubmit'
 import { formatBytes } from '../lib/format'
+import { parseSource, sourceHash, sourceLabel } from '../lib/incomingTorrent'
+import { uid } from '../lib/uid'
 
 export type TorrentItem = {
   readonly id: string
@@ -56,6 +58,15 @@ export function renderItemStatus(item: TorrentItem, t: TFn) {
       <span>{t('downloads.addTorrent.filesSelected', { count: item.files.length, selected: item.selectedFiles.size })}</span>
     </>}
   </span>
+}
+
+// itemsFromText reads the dialog's text box, one source per line. A line that is
+// not recognised is kept as typed: the server answers with the reason.
+export function itemsFromText(text: string): TorrentItem[] {
+  return text.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+    const magnet = parseSource(line) ?? line
+    return { id: uid(), name: sourceLabel(magnet), magnet, infoHash: sourceHash(magnet), loading: true, selectedFiles: new Set() }
+  })
 }
 
 // toSearchResult turns a queued item back into the result shape the download

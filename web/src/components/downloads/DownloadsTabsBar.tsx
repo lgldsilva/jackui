@@ -18,12 +18,11 @@ export function DownloadsTabsBar(props: {
   readonly setQuery: QuerySetter
   readonly setUsersParam: (v: string) => void
   readonly setAvailableUsers: (u: DownloadUserEntry[]) => void
-  readonly setPreloadFiles: (f: File[] | null) => void
-  readonly setShowAddModal: (v: boolean) => void
+  readonly onAdd: () => void
 }) {
   const {
     activeTab, setActiveTab, tabCounts, isAdmin, isGuest, showAllUsers,
-    setQuery, setUsersParam, setAvailableUsers, setPreloadFiles, setShowAddModal,
+    setQuery, setUsersParam, setAvailableUsers, onAdd,
   } = props
   const { t } = useTranslation()
   return (
@@ -78,10 +77,7 @@ export function DownloadsTabsBar(props: {
         )}
         {!isGuest && (
           <button
-            onClick={() => {
-              setPreloadFiles(null)
-              setShowAddModal(true)
-            }}
+            onClick={onAdd}
             className="flex items-center gap-1.5 text-xs bg-cyan-500 hover:bg-cyan-600 text-white px-4 py-2 rounded-xl font-semibold transition-all duration-200 shadow-lg shadow-cyan-500/10 mb-2 md:mb-0"
           >
             <Plus className="w-4 h-4" /> {t('downloads.page.addTorrentMagnet')}

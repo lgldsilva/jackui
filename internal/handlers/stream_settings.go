@@ -1,13 +1,14 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/config"
-	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -74,6 +75,22 @@ func streamSettingsOf(st *config.StreamConfig) streamSettingsBody {
 	}
 }
 
+// streamSettingsBase is what a request body is decoded over, so a field it omits
+// keeps its value. A hand-edited config.yaml may hold out-of-range numbers, which
+// the streamer treats as unset or clamps: they are normalized the same way, or
+// they would refuse every request that does not mention them. The tracker list is
+// cloned because decoding writes into the slice it is given.
+func streamSettingsBase(st *config.StreamConfig) streamSettingsBody {
+	b := streamSettingsOf(st)
+	limits := streamer.ResolveBandwidth(*st, time.Now())
+	b.MaxDownloadRate, b.MaxUploadRate = limits.BaseDown, limits.BaseUp
+	for _, n := range []*int{&b.ReadaheadMB, &b.MaxConnsPerTorrent, &b.HalfOpenConns, &b.PeersHighWater, &b.PieceHashers, &b.MaxCacheGB} {
+		*n = max(*n, 0)
+	}
+	b.SeedTrackers = slices.Clone(b.SeedTrackers)
+	return b
+}
+
 func defaultStreamSettings() streamSettingsDefaults {
 	return streamSettingsDefaults{
 		ReadaheadMB:        defReadaheadMB,
@@ -132,7 +149,9 @@ func cleanSeedTrackers(in []string) []string {
 
 // streamRestartRequired tells whether the change requires a process restart: fields
 // read only at anacrolix client construction (storage/conns/peers/hashers) or the cache
-// cap (s.cfg is copied at boot). Compares the request against the current config.
+// cap (s.cfg is copied at boot). Compares the request against the config the process
+// booted with: undoing an unapplied change needs no restart, and a later save of
+// something else does not make a pending one go away.
 func streamRestartRequired(old config.StreamConfig, b *streamSettingsBody) bool {
 	return b.StorageBackend != old.StorageBackend ||
 		b.MaxConnsPerTorrent != old.MaxConnsPerTorrent ||
@@ -156,41 +175,65 @@ func applyStreamSettings(st *config.StreamConfig, b *streamSettingsBody) {
 	st.HLSMediaRenditions = b.HLSMediaRenditions
 }
 
-// StreamUpdateSettings handles PUT /api/stream/settings (AdminOnly). Validates,
-// persists to config.yaml, applies live whatever it can (rate limits + readahead) and
-// returns {restartRequired} for what only takes effect after a restart.
+// StreamUpdateSettings handles PUT /api/stream/settings (AdminOnly). An omitted
+// (or null) field keeps its value. Validates, persists to config.yaml, applies
+// live whatever it can (rate limits + readahead + seed trackers) and returns
+// {restartRequired} for what only takes effect after a restart.
 func StreamUpdateSettings(cfg *config.Config, configPath string, s *streamer.Streamer) gin.HandlerFunc {
 	saver := streamSettingsSaver{cfg: cfg, path: configPath, s: s}
+	boot := cfg.StreamSnapshot()
 	return func(c *gin.Context) {
-		var b streamSettingsBody
-		if err := c.ShouldBindJSON(&b); err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		if msg := validateStreamSettings(&b); msg != "" {
-			httpshared.RespondErrorMessage(c, http.StatusBadRequest, msg)
-			return
-		}
-
-		b.SeedTrackers = cleanSeedTrackers(b.SeedTrackers)
-		var restart bool
-		limits, err := saver.save(func(st *config.StreamConfig) func(*config.StreamConfig) {
-			restart = streamRestartRequired(*st, &b)
-			old := streamSettingsOf(st)
-			applyStreamSettings(st, &b)
-			return func(st *config.StreamConfig) { applyStreamSettings(st, &old) }
-		})
+		raw, err := c.GetRawData()
 		if err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save config: "+err.Error())
+			respondSettingsError(c, errInvalidSettingsBody)
 			return
 		}
-
-		// Applies live whatever does not require a restart.
-		if s != nil {
-			s.SetStreamReadahead(b.ReadaheadMB)
-			s.SetSeedTrackers(b.SeedTrackers)
+		saved, limits, err := saver.saveSettings(raw)
+		if err != nil {
+			respondSettingsError(c, err)
+			return
 		}
+		c.JSON(http.StatusOK, gin.H{
+			"message":         "settings saved",
+			"restartRequired": streamRestartRequired(boot, &saved),
+			"rateLimits":      limits,
+		})
+	}
+}
 
-		c.JSON(http.StatusOK, gin.H{"message": "settings saved", "restartRequired": restart, "rateLimits": limits})
+// saveSettings applies a PUT body to the stream section and returns the values
+// it now holds.
+func (p streamSettingsSaver) saveSettings(raw []byte) (streamSettingsBody, rateLimitsView, error) {
+	defer config.LockSettings()()
+	st := p.cfg.StreamSnapshot()
+	b := streamSettingsBase(&st)
+	if json.Unmarshal(raw, &b) != nil {
+		return b, rateLimitsView{}, errInvalidSettingsBody
+	}
+	if msg := validateStreamSettings(&b); msg != "" {
+		return b, rateLimitsView{}, &settingsError{msg: msg}
+	}
+	b.SeedTrackers = cleanSeedTrackers(b.SeedTrackers)
+	limits, err := p.save(func(st *config.StreamConfig) func(*config.StreamConfig) {
+		old := streamSettingsOf(st)
+		applyStreamSettings(st, &b)
+		return func(st *config.StreamConfig) { applyStreamSettings(st, &old) }
+	})
+	if err != nil {
+		return b, limits, err
+	}
+	if p.s != nil {
+		p.s.SetStreamReadahead(b.ReadaheadMB)
+		applySeedTrackers(p.cfg, p.s)
+	}
+	return b, limits, nil
+}
+
+// applySeedTrackers puts the saved list in force, except on an edge: like at boot
+// (prepareStreamConfig), seeding there would announce the primary's passkey from
+// a second IP.
+func applySeedTrackers(cfg *config.Config, s *streamer.Streamer) {
+	if !cfg.IsEdge() {
+		s.SetSeedTrackers(cfg.StreamSnapshot().SeedTrackers)
 	}
 }

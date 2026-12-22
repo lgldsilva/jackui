@@ -11,6 +11,7 @@ const config: Configuration = {
     'electron/dist/main.js',
     'electron/dist/preload.js',
     'electron/dist/downloadName.js',
+    'electron/dist/deepLinks.js',
   ],
   asar: true,
   extraResources: [

@@ -1,64 +1,46 @@
-import { useState } from 'react'
-import { Pause, Play, Upload } from 'lucide-react'
+import { Archive, ArrowUpCircle, MoreHorizontal, Pause, Play, Trash2, Upload, type LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { streamPause, streamResume } from '../../../api/client'
-import type { PublicationDestination } from '../../../api/publication'
-import { useConfirm } from '../../ConfirmDialog'
-import { usePublication } from '../../publication/PublicationContext'
-import { commands } from '../TrackerBar'
-import { subset, type Row, type Scope } from './queue'
+import type { Row } from './queue'
+import type { RowActionsApi } from './useRowActions'
 
-const buttons = { resume: Play, pause: Pause, seed: Upload }
-type Action = keyof typeof buttons
-type Props = {
-  rows: Row[]
-  scope: Scope
-  refresh: () => Promise<void>
-  disabled: boolean
-}
+type Button = { id: 'resume' | 'pause' | 'seed' | 'remove' | 'promote' | 'archive'; label: string; icon: LucideIcon; collapses?: true }
+// `collapses`: hidden on narrow widths, where the overflow menu still has it.
+const buttons: readonly Button[] = [
+  { id: 'resume', label: 'manager.resume', icon: Play },
+  { id: 'pause', label: 'manager.pause', icon: Pause },
+  { id: 'remove', label: 'downloads.page.remove', icon: Trash2 },
+  { id: 'seed', label: 'manager.seed', icon: Upload, collapses: true },
+  { id: 'promote', label: 'downloads.page.promote', icon: ArrowUpCircle, collapses: true },
+  { id: 'archive', label: 'archive.archive', icon: Archive, collapses: true },
+]
 
-export function planJobs(rows: Row[], scope: Scope, dests: readonly PublicationDestination[], action: Action) {
-  const jobs = commands(subset(scope, rows), dests, action)
-  for (const r of rows) {
-    if (r.files.length || r.nodes || !r.live) continue
-    if (action === 'pause' && r.state !== 'paused') jobs.push(() => streamPause(r.hash))
-    if (action === 'resume' && r.state === 'paused') jobs.push(() => streamResume(r.hash))
-  }
-  return jobs
-}
-
-export function Actions({ rows, scope, refresh, disabled }: Readonly<Props>) {
+/** Toolbar of the selection: the common actions, and every other one under
+ * the overflow button (the same menu a right click opens). */
+export function Actions({ rows, actions, disabled, more }: Readonly<{
+  rows: Row[]; actions: RowActionsApi; disabled: boolean
+  more: (x: number, y: number, opener: HTMLElement) => void
+}>) {
   const { t } = useTranslation()
-  const confirm = useConfirm()
-  const dests = usePublication()?.destinations ?? []
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState('')
-  async function run(action: Action, jobs: ReturnType<typeof commands>) {
-    const title = t(`manager.${action}`)
-    const warning = action === 'pause' && rows.some(r => r.risk) ? t('downloads.page.hrSummary') + '. ' + t('downloads.page.hrWarning') : ''
-    const note = action === 'pause' && rows.some(r => r.nodes) ? t('manager.pauseDrive') : ''
-    const message = [t('manager.jobs',{ total: rows.length, jobs: jobs.length }), note, warning].filter(Boolean).join(' ')
-    if (!await confirm({title, message, destructive: action === 'pause', confirmLabel: title})) return
-    setBusy(true)
-    let failed = 0
-    try {
-      for (const job of jobs) {
-        try { await job() } catch { failed++ }
-      }
-      setResult(t('downloads.page.trackerResult', { count: jobs.length, failed }))
-      await refresh()
-    } finally { setBusy(false) }
-  }
-  if (disabled) return null
+  const { busy, result } = actions
+  const planned = disabled ? [] : actions.plan(rows)
+  // Pause, resume and seed keep acting on every selected row, Drive included.
+  const targets = (id: Button['id']) => id === 'pause' || id === 'resume' || id === 'seed'
+    ? (actions.available(id, rows) ? rows : [])
+    : planned.find(p => p.action.id === id)?.rows ?? []
   return <>
-    {(Object.keys(buttons) as Action[]).map(action => {
-      const Icon = buttons[action]
-      const jobs = planJobs(rows, scope, dests, action)
-      return <button className="dm-btn" key={action} disabled={busy || !jobs.length}
-        aria-label={t(`manager.${action}`)} title={t(`manager.${action}`)} onClick={() => void run(action,jobs)}>
-        <Icon size={15}/><span>{t(`manager.${action}`)}</span>
+    {!disabled && buttons.map(({ id, label, icon: Icon, collapses }) => {
+      const chosen = targets(id)
+      return <button className={collapses ? 'dm-btn dm-collapses' : 'dm-btn'} key={id} disabled={busy || !chosen.length}
+        aria-label={t(label)} title={t(label)} onClick={() => actions.run(id, chosen, { toolbar: true })}>
+        <Icon size={15}/><span>{t(label)}</span>
       </button>
     })}
-    {result && <span role="status"><button onClick={() => setResult('')}>{result} ×</button></span>}
+    {!disabled && <button className="dm-btn" disabled={!rows.length} aria-haspopup="menu"
+      aria-label={t('manager.menu.more')} title={t('manager.menu.more')}
+      onClick={e => {
+        const box = e.currentTarget.getBoundingClientRect()
+        more(box.left, box.bottom, e.currentTarget)
+      }}><MoreHorizontal size={15}/></button>}
+    {result && <span role="status"><button onClick={actions.dismiss}>{result} ×</button></span>}
   </>
 }

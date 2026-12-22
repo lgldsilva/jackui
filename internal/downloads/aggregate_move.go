@@ -1,12 +1,9 @@
 package downloads
 
 import (
-	"context"
 	"fmt"
 	"log"
-	"time"
 
-	"github.com/lgldsilva/jackui/internal/metrics/events"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -84,6 +81,7 @@ type groupMover struct {
 	row     Download
 	relPath string
 	length  int64
+	move    *completionMove // nil when the move was not dispatched by completeGroup
 }
 
 // completeGroup runs the post-download move ONCE for a multi-file selected
@@ -99,29 +97,20 @@ func (w *Worker) completeGroup(g Group, state groupState) {
 		w.checkCompletion(g.Members[0], state.tracked[g.Members[0].ID])
 		return
 	}
+	name := state.tracked[g.Members[0].ID].name
+	mv := w.beginMove(name, g.Members[0].InfoHash, g.memberIDs()...)
 	moved, err := w.store.MoveGroup(w.writeCtx(), g.memberIDs())
 	if err != nil {
 		log.Printf("downloads: set group %s moving: %v", g.Key, err)
-		return // stays downloading; next tick retries the hand-off
 	}
-	if len(moved) == 0 {
-		return // nothing transitioned (all paused/removed) — nothing to move
+	if err != nil || len(moved) == 0 {
+		w.endMove(mv)
+		return // the next tick retries, or nothing transitioned (all paused/removed)
 	}
-	movedSet := make(map[int]bool, len(moved))
-	for _, id := range moved {
-		movedSet[id] = true
-	}
-	rep := g.Members[0]
-	name := state.tracked[rep.ID].name
-	movers := make([]groupMover, 0, len(moved))
-	var total int64
-	for _, m := range g.Members {
-		mt := state.tracked[m.ID]
-		if !movedSet[m.ID] || mt == nil || mt.file == nil {
-			continue
-		}
-		movers = append(movers, groupMover{row: m, relPath: mt.file.Path(), length: mt.file.Length()})
-		total += mt.file.Length()
+	movers, total := planGroupMove(g, state, moved, mv)
+	w.releaseMoveRows(mv, rowsNotMoving(g, movers)...)
+	if len(movers) == 0 {
+		return // nothing resolvable to relocate: the stuck-moving sweep re-dispatches
 	}
 	w.mu.Lock()
 	for _, id := range moved {
@@ -129,73 +118,44 @@ func (w *Worker) completeGroup(g Group, state groupState) {
 	}
 	w.mu.Unlock()
 	// Group members share one owner; use the first member's userID for the dock.
-	owner := 0
-	if len(movers) > 0 {
-		owner = movers[0].row.UserID
-	}
-	w.tracker.SubmitFor(owner, name, "download-move", len(movers), total, func(job *transfer.Job) {
+	job := w.tracker.SubmitFor(g.Members[0].UserID, name, "download-move", len(movers), total, func(job *transfer.Job) {
+		defer w.endMove(mv)
 		w.runGroupCompletionMove(g, name, movers, total, job)
 	})
+	w.bindMoveJob(mv, job)
 }
 
-// runGroupCompletionMove relocates each selected file to its OWN destination
-// (preserving the torrent's internal tree) off the tick, sets EACH member's
-// file_path to its own moved file (item 6: never the bare torrent dir), then
-// finalizes the moved rows to `completed` (status-guarded). On a persistent move
-// error (after moveMaxAttempts retries) the moved rows go `failed`; an app
-// shutdown mid-retry leaves them `moving` for boot rescue. Multi-file groups
-// never AI-rename.
-func (w *Worker) runGroupCompletionMove(g Group, name string, movers []groupMover, total int64, job *transfer.Job) {
-	var err error
-	for attempt := 1; attempt <= moveMaxAttempts; attempt++ {
-		if job.Canceled() {
-			err = fmt.Errorf("transfer canceled")
-			break
-		}
-		err = w.moveGroupFiles(g, name, movers, job)
-		if err == nil {
-			break
-		}
-		log.Printf("downloads: group %s move attempt %d/%d: %v", g.Key, attempt, moveMaxAttempts, err)
-		if attempt == moveMaxAttempts {
-			break
-		}
-		select {
-		case <-w.stop:
-			return // shutting down: leave rows `moving` for boot rescue
-		case <-time.After(time.Duration(attempt) * w.moveBackoff):
-		}
+// planGroupMove captures the relocation of the members that did flip to
+// `moving` and have a resolved file.
+func planGroupMove(g Group, state groupState, moved []int, mv *completionMove) (movers []groupMover, total int64) {
+	movedSet := make(map[int]bool, len(moved))
+	for _, id := range moved {
+		movedSet[id] = true
 	}
-	if err != nil {
-		for _, mv := range movers {
-			if e := w.store.SetError(w.writeCtx(), mv.row.UserID, mv.row.ID, "move failed: "+err.Error()); e != nil {
-				log.Printf("downloads: mark group move-failed #%d: %v", mv.row.ID, e)
-			}
+	movers = make([]groupMover, 0, len(moved))
+	for _, m := range g.Members {
+		mt := state.tracked[m.ID]
+		if !movedSet[m.ID] || mt == nil || mt.file == nil {
+			continue
 		}
-		job.Fail(err)
-		log.Printf("downloads: group %s move failed: %v", g.Key, err)
-		events.DownloadMoveFailed(events.DownloadKindGroup)
-		// Mirror the single-row failure path: an errored group no longer needs
-		// eviction protection (it stayed pinned until restart).
-		w.releaseProtection(name, parseHash(g.Members[0].InfoHash), -1)
-		return
+		movers = append(movers, groupMover{row: m, relPath: mt.file.Path(), length: mt.file.Length(), move: mv})
+		total += mt.file.Length()
 	}
-	ids := make([]int, 0, len(movers))
+	return movers, total
+}
+
+func rowsNotMoving(g Group, movers []groupMover) []int {
+	moving := make(map[int]bool, len(movers))
 	for _, mv := range movers {
-		ids = append(ids, mv.row.ID)
+		moving[mv.row.ID] = true
 	}
-	if _, err := w.store.CompleteGroup(w.writeCtx(), ids); err != nil {
-		log.Printf("downloads: set group %s completed: %v", g.Key, err)
+	var ids []int
+	for _, m := range g.Members {
+		if !moving[m.ID] {
+			ids = append(ids, m.ID)
+		}
 	}
-	w.releaseProtection(name, parseHash(g.Members[0].InfoHash), -1)
-	job.Done()
-	log.Printf("downloads: completed group %s %q (%d files)", g.Key, name, len(movers))
-	events.DownloadCompleted(events.DownloadKindGroup)
-	// Whole-torrent groups skip AI-rename (renamed=false): the rename chain targets
-	// a single media file, not a tree — so there's no moved-file handle to release.
-	go w.reseedAfterCompletion(g.Members[0], false)
-	body := fmt.Sprintf("%s · %d files · %.2f MB", name, len(movers), float64(total)/1048576)
-	go w.sendNtfy(context.Background(), "Download completed: "+name, body, "white_check_mark,torrent")
+	return ids
 }
 
 // moveGroupFiles relocates each selected file from the cache into its per-torrent
@@ -224,21 +184,29 @@ func (w *Worker) moveGroupFiles(g Group, name string, movers []groupMover, job *
 		if job.Canceled() {
 			return fmt.Errorf("transfer canceled")
 		}
-		moved, err := moveTreeEntry(job.Context(), w.dataDir, destDir, name, mv.relPath, job.AddBytesFunc())
-		if err != nil {
+		if w.leftMove(mv.move, mv.row.ID) {
+			continue // row deleted: its file stays in the cache, no longer protected
+		}
+		if err := w.moveGroupFile(destDir, name, mv, job); err != nil {
 			return err
 		}
-		if !moved {
-			continue // BEP 47 pad entry — nothing to record
-		}
-		dst, err := wholeTorrentDest(destDir, name, mv.relPath)
-		if err != nil {
-			return err
-		}
-		if e := w.store.SetFilePath(w.writeCtx(), mv.row.UserID, mv.row.ID, dst); e != nil {
-			log.Printf("downloads: set file_path #%d: %v", mv.row.ID, e)
-		}
-		job.FileDone()
 	}
+	return nil
+}
+
+// moveGroupFile relocates one member's file and records its final path.
+func (w *Worker) moveGroupFile(destDir, name string, mv groupMover, job *transfer.Job) error {
+	moved, err := moveTreeEntry(job.Context(), w.dataDir, destDir, name, mv.relPath, job.AddBytesFunc())
+	if err != nil || !moved { // not moved: BEP 47 pad entry — nothing to record
+		return err
+	}
+	dst, err := wholeTorrentDest(destDir, name, mv.relPath)
+	if err != nil {
+		return err
+	}
+	if e := w.store.SetFilePath(w.writeCtx(), mv.row.UserID, mv.row.ID, dst); e != nil {
+		log.Printf("downloads: set file_path #%d: %v", mv.row.ID, e)
+	}
+	job.FileDone()
 	return nil
 }

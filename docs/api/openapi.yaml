@@ -23,6 +23,7 @@ tags:
   - name: subtitles
   - name: favorites
   - name: downloads
+  - name: settings
 
 paths:
   /api/auth/login:
@@ -828,6 +829,26 @@ paths:
       responses:
         '200': { description: OK }
 
+  /api/downloads:
+    get:
+      operationId: downloadsList
+      tags: [downloads]
+      summary: The caller's download queue, newest first, one row per selected file or whole torrent.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: The caller's rows (at most 5000).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Download' }
+        '401':
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
   /api/downloads/manager/files:
     get:
       operationId: downloadsManagerFiles
@@ -867,6 +888,83 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ApiError' }
 
+  /api/preferences:
+    get:
+      operationId: getPreferences
+      tags: [settings]
+      summary: Server settings, key by key (admin).
+      description: >
+        Each key with its saved value, the one in force, its default and what
+        manages it. Never contains a secret. On an edge node only the keys that
+        node owns are listed; the others belong to the primary.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Every key this node owns.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preferences' }
+        '401':
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '403':
+          description: Not an admin, or a paired device.
+          content:
+            application/json:
+              schema: { type: object, required: [error], properties: { error: { type: string } } }
+    patch:
+      operationId: patchPreferences
+      tags: [settings]
+      summary: Change only the keys sent (admin).
+      description: >
+        All or nothing: an unknown key, null, a wrong type or an out-of-range
+        value refuses the whole request and names the key. Saved once, then
+        applied live where the key allows it. Sending back the current value is
+        always accepted.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Preference key → new value.
+              additionalProperties: true
+              example: { maxActive: 5, maxDownloadRate: 1048576 }
+      responses:
+        '200':
+          description: The resulting values.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preferences' }
+        '400':
+          description: Refused; nothing changed.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiError'
+                  - type: object
+                    properties:
+                      key: { type: string, description: The offending key; absent when the body itself is invalid. }
+        '401':
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '403':
+          description: Not an admin, or a paired device.
+          content:
+            application/json:
+              schema: { type: object, required: [error], properties: { error: { type: string } } }
+        '500':
+          description: The config file could not be saved; nothing changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -896,6 +994,29 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
   schemas:
+    Preferences:
+      type: object
+      required: [restartPending, preferences]
+      properties:
+        restartPending: { type: boolean, description: Some saved value differs from the one the process booted with. }
+        preferences:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/Preference' }
+    Preference:
+      type: object
+      required: [group, type, saved, inForce, default, restartRequired, restartPending]
+      properties:
+        group: { type: string, enum: [speed, connection, bittorrent, downloads, advanced] }
+        type: { type: string, enum: [integer, boolean, enum, stringList] }
+        min: { type: integer, format: int64, description: Integers only. }
+        max: { type: integer, format: int64, description: Integers only. }
+        options: { type: array, items: { type: string }, description: Accepted values of an enum. }
+        saved: { description: Configured value. 0 may mean "use the default" (see inForce). }
+        inForce: { description: 'Value in use now (e.g. the rate of an active schedule, or the boot value of a key waiting for a restart).' }
+        default: { description: Value in force when nothing is configured. }
+        restartRequired: { type: boolean, description: Changes to this key only take effect after a restart. }
+        restartPending: { type: boolean, description: The saved value is waiting for a restart. }
+        envManaged: { type: string, description: Environment variable that sets this key again on the next restart. Absent when none does. }
     PermissionView:
       type: object
       required: [role, version, active, permissions, overrides]
@@ -1026,6 +1147,41 @@ components:
       properties:
         playMethod: { type: string, enum: [direct, transcode] }
         reason: { type: string }
+    Download:
+      type: object
+      description: Main fields of a download row; the server may send more.
+      required: [id, userId, infoHash, fileIndex, name, status, bytesDownloaded, progress, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        infoHash: { type: string }
+        fileIndex: { type: integer, description: 'File in the torrent; -1 = pick the best file, -2 = the whole torrent' }
+        filePath: { type: string }
+        fileSize: { type: integer, format: int64 }
+        name: { type: string }
+        category: { type: string }
+        status: { type: string, enum: [queued, downloading, moving, completed, failed, paused], description: Queue status of this row (file) }
+        displayState: { $ref: '#/components/schemas/DownloadDisplayState' }
+        bytesDownloaded: { type: integer, format: int64 }
+        progress: { type: number }
+        downRate: { type: integer, format: int64, description: 'Bytes/s of the whole torrent; absent when 0' }
+        upRate: { type: integer, format: int64, description: 'Bytes/s of the whole torrent; absent when 0' }
+        error: { type: string }
+        createdAt: { type: string, format: date-time }
+        archivedAt: { type: [string, 'null'], format: date-time }
+    DownloadDisplayState:
+      type: string
+      description: >
+        State of the whole TORRENT, the same on every row of it (archived rows
+        are judged apart from the others). Computed on each GET /api/downloads
+        and absent from other responses. Highest priority first: a problem or
+        torrent-wide work wins over activity, and while any file downloads, or
+        else is queued, paused and finished files do not count. stalled* = no
+        bytes in that direction for 60 s. checking covers the hashing JackUI
+        starts itself (download start, forced recheck). missingFiles comes from
+        a background sweep (two sweeps 5 minutes apart), so it lags. forced is
+        reserved and not sent yet. Clients must accept values they do not know.
+      enum: [error, missingFiles, checking, moving, fetchingMetadata, stopped, queued, forced, downloading, stalledDownloading, seeding, stalledUploading, completed]
     ManagerFilesPage:
       type: object
       required: [items, total]

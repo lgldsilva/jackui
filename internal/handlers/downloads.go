@@ -28,6 +28,7 @@ func DownloadsList(store *downloads.Store, streamer *streamer.Streamer, browser 
 		}
 		list = dropHiddenDownloads(list, buildHiddenDownloadFilter(c, streamer, browser, authStore, userID, false))
 		enrichETAList(list, streamer)
+		enrichDisplayState(list, store, streamer)
 		markPromoted(list, downloadDir)
 		downloads.AssignQueuePositions(list)
 		c.JSON(http.StatusOK, list)

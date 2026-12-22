@@ -69,9 +69,17 @@ func (w *Worker) checkCompletion(d Download, td *trackedDL) {
 	// the next ListActive excludes the row — no double-dispatch), then drop the
 	// tracked entry WITHOUT unregisterLocked (keep eviction protection alive for
 	// the copy; the move goroutine calls UnregisterDownload when it lands).
-	if err := w.store.SetStatus(w.writeCtx(), d.UserID, d.ID, StatusMoving); err != nil {
+	// The dispatch bookkeeping goes in before both: the stuck-moving sweep tells
+	// an owned row (healthy long copy or still queued) from a wedged one by it,
+	// and a delete landing right after the flip finds the move to cancel.
+	mv := w.beginMove(name, d.InfoHash, d.ID)
+	exists, err := w.store.StartMove(w.writeCtx(), d.UserID, d.ID)
+	if err != nil {
 		log.Printf("downloads: failed to set status moving #%d: %v", d.ID, err)
-		return // stays downloading; the next tick retries the hand-off
+	}
+	if err != nil || !exists {
+		w.endMove(mv)
+		return // still downloading (the next tick retries) or deleted meanwhile
 	}
 	w.mu.Lock()
 	delete(w.tracked, d.ID)
@@ -80,14 +88,12 @@ func (w *Worker) checkCompletion(d Download, td *trackedDL) {
 	// Submit to the bounded transfer pool: the move waits FIFO for a slot (status
 	// 'queued' in the dock) so many simultaneous completions don't thrash the disk
 	// all at once. The download row stays 'moving' meanwhile (boot rescue covers a
-	// restart while queued). The dispatch bookkeeping goes in BEFORE SubmitFor so
-	// the stuck-moving sweep can tell "owned by this process" (healthy long copy
-	// or still queued) from "wedged, dispatch lost" — never re-dispatching a live
-	// move.
-	w.markMovingDispatch(d.ID)
-	w.tracker.SubmitFor(d.UserID, name, "download-move", len(relPaths), total, func(job *transfer.Job) {
+	// restart while queued).
+	job := w.tracker.SubmitFor(d.UserID, name, "download-move", len(relPaths), total, func(job *transfer.Job) {
+		defer w.endMove(mv)
 		w.runCompletionMove(d, name, relPaths, whole, total, job)
 	})
+	w.bindMoveJob(mv, job)
 }
 
 // failOrRetry records a transient init failure. Below maxInitRetries it leaves

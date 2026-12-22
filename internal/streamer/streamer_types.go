@@ -19,6 +19,7 @@ type entry struct {
 	lastSampleAt     time.Time
 	downRate         int64
 	upRate           int64
+	idle             idleClock // since when each rate is 0 (swarm_state.go)
 	// paused tracks the soft-pause state. anacrolix has no native Pause; we
 	// model it by setting MaxEstablishedConns to 0 so no new peers connect.
 	paused bool

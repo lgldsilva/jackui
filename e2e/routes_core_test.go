@@ -29,8 +29,14 @@ func TestCoreRoutes(t *testing.T) {
 		// keep the reference stack's values sane (port + dead jackett URL).
 		{method: "PUT", path: "/api/config", body: `{"port":8989,"jackett":{"url":"http://127.0.0.1:9"}}`, want: 200},
 		{method: "GET", path: "/api/stream/settings", want: 200},
-		{method: "PUT", path: "/api/stream/settings", body: `{}`, want: 400},
-		{method: "PUT", path: "/api/downloads/settings", body: `{}`, want: 400},
+		// An omitted field keeps its value, so an empty body changes nothing.
+		{method: "PUT", path: "/api/stream/settings", body: `{}`, want: 200},
+		{method: "PUT", path: "/api/stream/settings", body: `{"storageBackend":"tape"}`, want: 400},
+		{method: "PUT", path: "/api/downloads/settings", body: `{}`, want: 200},
+		{method: "PUT", path: "/api/downloads/settings", body: `{"maxActive":0}`, want: 400},
+		{method: "GET", path: "/api/preferences", want: 200},
+		{method: "PATCH", path: "/api/preferences", body: `{}`, want: 200},
+		{method: "PATCH", path: "/api/preferences", body: `{"nope":1}`, want: 400},
 		{method: "POST", path: "/api/settings/subtitles", body: `{}`, want: 400},
 		{method: "GET", path: "/api/mounts", want: 200},
 		{method: "PUT", path: "/api/mounts", body: `{}`, want: 400},

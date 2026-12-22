@@ -38,13 +38,13 @@ func MountsUpdate(cfg *config.Config, configPath string, browser *local.Browser)
 		// Snapshot → mutate → Save. On a Save failure the in-memory config is
 		// ROLLED BACK so GET /api/mounts keeps reporting what is actually
 		// persisted (and the browser is never updated with unsaved state).
-		var old []config.ExternalMount
-		cfg.Update(func(c *config.Config) {
-			old = c.External.Mounts
+		defer config.LockSettings()()
+		err := cfg.UpdateAndSave(configPath, func(c *config.Config) func(*config.Config) {
+			old := c.External.Mounts
 			c.External.Mounts = mounts
+			return func(c *config.Config) { c.External.Mounts = old }
 		})
-		if err := cfg.Save(configPath); err != nil {
-			cfg.Update(func(c *config.Config) { c.External.Mounts = old })
+		if err != nil {
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save config: "+err.Error()+
 				" — nothing was changed; config.yaml must be writable by the container uid (fix owner/permissions on the host)")
 			return

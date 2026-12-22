@@ -24,6 +24,7 @@ mkdir -p "${work}/bin"
 cat >"${work}/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 case "${STUB_DOCKER:?}" in
+nvidia-only) [[ "$3" == *-nvidia ]] || { echo 'manifest unknown' >&2; exit 1; }; echo '{}' ;;
 present) echo '{"schemaVersion":2}' ;;
 absent) echo 'manifest unknown' >&2; exit 1 ;;
 *) echo 'unauthorized: authentication required' >&2; exit 1 ;;
@@ -76,6 +77,8 @@ grep -Fq 'v1.0.0 is already published' "${work}/out" ||
 expect_block 'published image without a git tag' present "${untagged}" v9.9.9
 grep -Fq 'has no git tag' "${work}/out" ||
 	fail "block message must explain the missing git tag: $(cat "${work}/out")"
+expect_block 'only the NVIDIA image is published' nvidia-only "${untagged}" v1.0.1
+expect_block 'suffixed version' absent "${untagged}" v1.0.1-nvidia
 expect_block 'registry error fails closed' error "${untagged}" v1.0.1
 
 # job_block <job> → the YAML lines of one job of release.yml.

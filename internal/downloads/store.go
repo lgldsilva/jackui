@@ -158,6 +158,9 @@ type Download struct {
 	// worker, scheduler and boot seeding simply treat an archived row as
 	// inactive (see store_archive.go).
 	ArchivedAt *time.Time `json:"archivedAt"`
+	// DisplayState is the torrent's state for the UI (state.go), the same on
+	// every row of the torrent. Computed by GET /api/downloads, not stored.
+	DisplayState State `json:"displayState,omitempty"`
 }
 
 // Archived reports whether the row is archived (inactive until unarchived).
@@ -194,7 +197,8 @@ func (d Download) SeedSource() string {
 }
 
 type Store struct {
-	db *dbutil.DB
+	db      *dbutil.DB
+	missing missingFiles // written by the worker's missing-files sweep
 }
 
 // New wires the downloads store onto the shared Postgres pool. Schema is applied

@@ -206,7 +206,7 @@ jobs:
           VERSION: ${{ needs.semver.outputs.version }}
         run: |
           bash scripts/release-images.sh promote "${IMAGE}@${DEFAULT_DIGEST}" "${VERSION}" latest
-          bash scripts/release-images.sh promote "${IMAGE}@${NVIDIA_DIGEST}" nvidia
+          bash scripts/release-images.sh promote "${IMAGE}@${NVIDIA_DIGEST}" "${VERSION}-nvidia" nvidia
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:

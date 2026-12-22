@@ -114,7 +114,7 @@ func (w *Worker) preemptTeardown(d Download) {
 // blindly would expose a sibling file of the same torrent to LRU eviction.
 // Caller must hold w.mu.
 func (w *Worker) unregisterLocked(td *trackedDL) {
-	if w.protectionInUseLocked(td.name, td.hash, td.id) {
+	if w.protectionInUseLocked(td.name, td.hash, td.id) || w.moveReadsLocked(td.name, td.hash, td.id) {
 		return // a sibling (any user) still needs the protection
 	}
 	w.streamer.UnregisterDownload(td.name)

@@ -124,8 +124,19 @@ it('opens a row or its menu from the details button without selecting it', () =>
   expect(inspect).toHaveBeenCalledWith(rows[2])
   const notPrevented = fireEvent.contextMenu(hit, { clientX: 7, clientY: 9 })
   expect(notPrevented).toBe(false)
-  expect(menu).toHaveBeenCalledWith(rows[2], 7, 9)
+  expect(menu).toHaveBeenCalledWith(rows[2], 7, 9, hit)
   expect(select).not.toHaveBeenCalled()
+})
+
+it.each([['the Menu key', { key: 'ContextMenu' }], ['Shift+F10', { key: 'F10', shiftKey: true }]])('opens the menu of the focused row with %s', (_, key) => {
+  render(<Table/>)
+  for (const target of [screen.getByRole('button', { name: 'Details Stream' }), screen.getByRole('checkbox', { name: 'Stream' })]) {
+    expect(fireEvent.keyDown(target, key)).toBe(false)
+    expect(menu).toHaveBeenLastCalledWith(rows[2], 30, 0, target)
+  }
+  menu.mockClear()
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Details Stream' }), { key: 'F10' })
+  expect(menu).not.toHaveBeenCalled()
 })
 
 it('blocks selection when read-only and when there is nothing to select', () => {
