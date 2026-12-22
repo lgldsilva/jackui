@@ -805,6 +805,7 @@
       "queuePositionTitle": "Posição na fila",
       "stalledTitle": "Sem progresso — sem peers/seeds. Após o limite vai pro fim da fila.",
       "noSeed": "Sem seed",
+      "autoPaused": "Pausado automaticamente — {{reason}}",
       "noSeedCount": "Sem seed ({{count}}×)",
       "onDiskBadge": "no disco",
       "torrentDownload": "Download deste torrent",

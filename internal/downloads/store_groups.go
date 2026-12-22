@@ -179,7 +179,7 @@ func (s *Store) Requeue(ctx context.Context, userID, id int) error {
 // stays paused until unarchived and resumed).
 func (s *Store) RequeueForUser(ctx context.Context, userID int) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP
+		UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP, error=''
 		WHERE user_id=? AND status NOT IN (?, ?, ?) AND archived_at IS NULL`,
 		StatusQueued, userID, StatusCompleted, StatusFailed, StatusDownloading)
 	if err != nil {
@@ -194,7 +194,7 @@ func (s *Store) RequeueByIDs(ctx context.Context, userID int, ids []int) (int64,
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	q := `UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP WHERE user_id=? AND status != ? AND id IN (`
+	q := `UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP, error='' WHERE user_id=? AND status != ? AND id IN (`
 	args := []any{StatusQueued, userID, StatusDownloading}
 	for i, id := range ids {
 		if i > 0 {

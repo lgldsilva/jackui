@@ -79,6 +79,9 @@ func (w *Worker) claimAndWant(ctx context.Context, id int, hash metainfo.Hash, f
 	w.prioMu.Lock()
 	defer w.prioMu.Unlock()
 	w.mu.Lock()
+	// Read under mu: whoever cancels an init clears its entry there, then lowers
+	// what the init had claimed, so a later claim would stay wanted by no row.
+	live := w.initLiveLocked(ctx, id)
 	if w.ownsPendingLocked(id, initGen(ctx)) {
 		w.pendingWant[id] = f
 		// A single-row init registers before the hash is known; fill it in so
@@ -86,7 +89,9 @@ func (w *Worker) claimAndWant(ctx context.Context, id int, hash metainfo.Hash, f
 		w.pendingHash[id] = hash
 	}
 	w.mu.Unlock()
-	f.Download()
+	if live {
+		f.Download()
+	}
 }
 
 // releasedFiles collects, per torrent, the files whose rows stopped wanting

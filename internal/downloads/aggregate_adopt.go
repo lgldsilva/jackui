@@ -72,6 +72,9 @@ func (w *Worker) adoptSiblings(ctx context.Context, g Group, t *torrent.Torrent)
 	files := t.Files()
 	hash := t.InfoHash()
 	name := t.Name()
+	if !w.admitFiles(ctx, hash, g.Members, files) {
+		return
+	}
 	for _, m := range g.Members {
 		if !w.adoptionLive(ctx, m.ID) {
 			continue
@@ -87,7 +90,7 @@ func (w *Worker) adoptSiblings(ctx context.Context, g Group, t *torrent.Torrent)
 			continue
 		}
 		w.claimAndWant(ctx, m.ID, hash, files[idx])
-		w.trackMember(m, t, files[idx], nil, name, hash)
+		w.trackMember(ctx, m, t, files[idx], name, hash)
 	}
 }
 

@@ -18,9 +18,9 @@ var errRelocatedReadOnly = errors.New("relocated storage is read-only")
 // paths come from the downloads DB (completed bulk files, possibly dedup-linked
 // or renamed); a piece that fails verification must not be "repaired" by peers
 // writing straight into a file we do not own. Verified pieces still seed; failed
-// ones stay incomplete. anacrolix's default chunk-write-error handler disables
-// data download for the torrent on the first refused write, so it stops
-// requesting instead of looping.
+// ones stay incomplete. The write-error callback (write_errors.go) disables data
+// download for the torrent on the first refused write and never retries this
+// error by itself, so it stops requesting instead of looping.
 //
 // Only pieces overlapping a relocated file are locked: files the resolver did
 // not map fall back to DataDir and remain writable.
