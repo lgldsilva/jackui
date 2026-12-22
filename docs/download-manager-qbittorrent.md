@@ -16,13 +16,13 @@ P0 is the current implementation target under review. Keep means preserve the ex
 | Speeds, ETA, finish time and completion date | Torrent rates and publication progress | P0. Sample positive file deltas, distinguish upload and download, leave estimates blank on verification or insufficient samples. |
 | Seeds, peers, availability, ratio, active time | Live torrent details and monitor | P0. Show shared metrics once per torrent. P1 for availability and historical activity where the engine provides samples. |
 | Peer client, address, direction, speed and traffic | Download inspection | P0. Show who sends and receives using connection counters. Only authenticated interactive administrators may see complete endpoints. Mask all other views. |
-| Add peer, ban peer, permanent IP filter | Shared engine with multiple owners | External. A personal command must never disconnect other users. |
+| Add peer, ban peer, permanent IP filter | Shared engine with multiple owners | Planned, not implemented (owner decision, 2026-12-21): offer adding and banning peers natively, with restrictions. Banning is admin-only, because the engine is shared and a personal command must never disconnect other users. The permanent IP filter stays external. |
 | Tracker status, seeds, leeches and errors | Tracker domains and stream scrape | P0. Keep domains when live data is unavailable. Exclude passkeys and private query strings. |
 | Add, edit, remove trackers, force announce | No equivalent manager editor established | P1. Require ownership and network policy checks before enabling mutations. |
 | Search, state, tracker and category filters | Queue filters, servers and paginated file search | P0. Match torrent names, hashes and known child file names before paging. P1 for global filter counts across pages. |
 | Sorting, column picker and saved widths | Existing grouped table preferences | P1. Persist separate file and group preferences, with reset and mobile defaults. |
 | Multiple selection, context menu, keyboard | Batch actions and inline controls | P0. Deduplicate by target, confirm package effects, suppress unsupported commands and report partial failures. |
-| Start, stop, remove, delete data | Pause, resume, stop seed, archive and delete are distinct | Keep. Stop seed removes the row and retains disk data. Never equate it with pause. |
+| Start, stop, remove, delete data | Pause, resume, stop seed, archive and delete are distinct | Keep. Today stop seed removes the row and retains disk data. Planned, not implemented (owner decision, 2026-12-21): stop seed keeps the row, and Remove becomes a separate action. Never equate stopping a seed with pause. |
 | File selection, priority, sequential and first or last pieces | File priorities and on-demand playback | Keep playback. P1 for explicit per-file queue controls and streaming priority explanations. |
 | Queue position, forced start and concurrency | Worker schedules per torrent | P1. Show effective position and capacity. Preserve fairness between owners. |
 | Force recheck and missing files | Download recheck and boot recovery | Keep. P1 for verification progress, missing paths and retry history. |

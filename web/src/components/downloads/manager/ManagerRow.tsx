@@ -1,0 +1,27 @@
+import { Info } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { speed, type ColumnDef } from './columns'
+import type { Row } from './queue'
+
+type Props = {
+  row: Row
+  columns: readonly ColumnDef[]
+  active: boolean
+  checked: boolean
+  disabled: boolean
+  toggle: (r: Row) => void
+  inspect: (r: Row) => void
+  menu: (r: Row, x: number, y: number) => void
+}
+
+export function ManagerRow({ row, columns, active, checked, disabled, toggle, inspect, menu }: Readonly<Props>) {
+  const { t } = useTranslation()
+  return <div className="dm-row" data-active={active} data-checked={checked}>
+    <input type="checkbox" aria-label={row.name} disabled={disabled} checked={checked} onChange={() => toggle(row)}/>
+    {columns.map(c => <div key={c.id} className={'dm-'+c.id} title={c.title?.(row)}>{c.render(row, t)}</div>)}
+    <span className="dm-mobile">{Math.floor(row.progress)}% · {t(`manager.${row.state}`)} · {speed(row.down || row.up)}</span>
+    <button className="dm-hit" onClick={() => inspect(row)}
+      onContextMenu={e => { e.preventDefault(); menu(row,e.clientX,e.clientY) }}
+      aria-label={t('manager.details')+' '+row.name}><Info size={16}/></button>
+  </div>
+}
