@@ -146,18 +146,21 @@ assert_index_snapshot_ready() {
 }
 
 create_index_snapshot() {
-	local root=$1 base_ref=origin/main
+	local root=$1 base_ref=origin/main base
 	[[ -d "${CI_TEMP_ROOT}" ]] || {
 		printf 'CI temporary directory is unavailable\n' >&2
 		return 73
 	}
-	git -C "${root}" rev-parse --verify "${base_ref}" >/dev/null
+	base="$(git -C "${root}" rev-parse --verify "${base_ref}")"
+	# Lint what this branch changed. Against the tip of main, a branch or release
+	# tag behind it would be blamed for the old side of every later change.
+	base="$(git -C "${root}" merge-base "${base}" HEAD 2>/dev/null)" || base="${base_ref}"
 	CI_SNAPSHOT_DIR="$(mktemp -d "${CI_TEMP_ROOT%/}/jackui-ci-snapshot.XXXXXX")"
 	# Mark it before any operation that can fail so the EXIT trap can prove it
 	# owns this exact temporary directory.
 	: >"${CI_SNAPSHOT_DIR}/.ci-golangci.patch"
 	git -C "${root}" checkout-index --all --prefix="${CI_SNAPSHOT_DIR}/"
-	git -C "${root}" diff --cached --binary "${base_ref}" >"${CI_SNAPSHOT_DIR}/.ci-golangci.patch"
+	git -C "${root}" diff --cached --binary "${base}" >"${CI_SNAPSHOT_DIR}/.ci-golangci.patch"
 	[[ -f "${CI_SNAPSHOT_DIR}/docker-compose.ci.yml" && -f "${CI_SNAPSHOT_DIR}/Dockerfile.ci" ]] || {
 		printf 'CI snapshot is missing its tracked stack files; stage the intended snapshot first\n' >&2
 		return 64
