@@ -56,18 +56,8 @@ var errTorrentGone = errors.New("torrent not found (expired or never added)")
 // reclaiming finished torrents (mmap of bulk 4K files pinned 1+ GiB RSS each).
 // Real use (stream readers, Get, EnsureActive, viewers) still bumps lastAccess.
 func (s *Streamer) LiveStats(hash metainfo.Hash) (down, up, uploaded int64, seeders int, ok bool) {
-	now := time.Now()
-	s.mu.Lock()
-	e, exists := s.active[hash]
-	if !exists {
-		s.mu.Unlock()
-		return 0, 0, 0, 0, false
-	}
-	down, up = sampleRateLocked(e, now)
-	t := e.t
-	s.mu.Unlock()
-	st := t.Stats()
-	return down, up, st.BytesWrittenData.Int64(), st.ConnectedSeeders, true
+	l, ok := s.Live(hash)
+	return l.DownRate, l.UpRate, l.Counters.Uploaded, l.Counters.ConnectedSeeds, ok
 }
 
 // Peers returns a snapshot of the currently-connected peers of an active

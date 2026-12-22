@@ -63,6 +63,7 @@ func (s *Streamer) AddMetainfo(ctx context.Context, mi *metainfo.MetaInfo) (*Tor
 	if err != nil {
 		return nil, err
 	}
+	s.rememberAuthorship(t.InfoHash(), mi)
 	return s.finishAdd(ctx, t)
 }
 
@@ -336,6 +337,9 @@ func (s *Streamer) addFromFetchedMetainfo(mi *metainfo.MetaInfo, host string, ds
 		spec.Storage = s.downloadStorage(*ds)
 	}
 	t, _, err := s.addSpec(spec)
+	if err == nil {
+		s.rememberAuthorship(t.InfoHash(), mi)
+	}
 	return t, err
 }
 

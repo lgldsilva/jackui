@@ -51,12 +51,14 @@ func FromStreamer(s *streamer.Streamer) Source {
 
 type totalsStore interface {
 	Add(ctx context.Context, deltas []Delta) error
+	Get(ctx context.Context, hashes []string) (map[string]Totals, error)
 	Finished(ctx context.Context, hashes []string) (map[string]bool, error)
 }
 
 // tracked is what is known of one torrent and not written yet.
 type tracked struct {
-	handle     Handle // nil once dropped
+	handle     Handle    // nil once dropped
+	since      time.Time // first seen
 	sampledAt  time.Time
 	last       streamer.TransferCounters // at sampledAt
 	down, up   int64
@@ -142,7 +144,7 @@ func (r *Recorder) sample(ctx context.Context) {
 	for _, l := range live {
 		t := r.torrents[l.hash]
 		if t == nil {
-			t = &tracked{}
+			t = &tracked{since: now}
 			r.torrents[l.hash] = t
 		}
 		running := !loaded[l.hash].Paused

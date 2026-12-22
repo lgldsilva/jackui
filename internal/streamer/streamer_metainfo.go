@@ -97,6 +97,7 @@ func (s *Streamer) persistMetainfo(t *torrent.Torrent) {
 		return
 	}
 	mi := t.Metainfo()
+	s.restoreAuthorship(t.InfoHash(), &mi)
 	path := s.metainfoPath(t.InfoHash())
 	// Write to tmp + rename for atomicity (avoid leaving a half-written
 	// file that loadCachedMetainfo would treat as garbage). Disk-full / perms

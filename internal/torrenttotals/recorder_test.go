@@ -21,6 +21,13 @@ type fakeStore struct {
 	writes   [][]Delta
 	err      error
 	finished map[string]bool
+	stored   map[string]Totals
+}
+
+func (f *fakeStore) Get(context.Context, []string) (map[string]Totals, error) {
+	out := map[string]Totals{}
+	maps.Copy(out, f.stored)
+	return out, f.err
 }
 
 func (f *fakeStore) Add(_ context.Context, d []Delta) error {

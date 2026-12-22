@@ -25,6 +25,7 @@ func startTorrentTotals(deps *appDeps) {
 		return
 	}
 	rec := torrenttotals.NewRecorder(torrenttotals.FromStreamer(deps.streamSrv), store)
+	deps.torrentTotals = rec
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

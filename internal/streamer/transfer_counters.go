@@ -1,6 +1,11 @@
 package streamer
 
-import "github.com/anacrolix/torrent"
+import (
+	"time"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
+)
 
 // TorrentHandle is one opening of a torrent in the client. Its counters start
 // at 0 with each opening and stay readable after the torrent is dropped, so
@@ -57,4 +62,30 @@ func (s *Streamer) LoadedTorrents() map[string]LoadedTorrent {
 		out[h.HexString()] = LoadedTorrent{Handle: TorrentHandle{e.t}, Paused: e.paused}
 	}
 	return out
+}
+
+// LiveTorrent is what the downloads list shows about a loaded torrent.
+type LiveTorrent struct {
+	Handle           TorrentHandle
+	Counters         TransferCounters
+	DownRate, UpRate int64
+	Private          bool
+}
+
+// Live reads h's LiveTorrent; false when it is not loaded. O(1) per torrent and
+// not a "use" of it: see LiveStats.
+func (s *Streamer) Live(h metainfo.Hash) (LiveTorrent, bool) {
+	s.mu.Lock()
+	e, ok := s.active[h]
+	if !ok {
+		s.mu.Unlock()
+		return LiveTorrent{}, false
+	}
+	l := LiveTorrent{Handle: TorrentHandle{e.t}}
+	l.DownRate, l.UpRate = sampleRateLocked(e, time.Now())
+	s.mu.Unlock()
+	l.Counters = l.Handle.Counters()
+	info := l.Handle.t.Info()
+	l.Private = info != nil && info.Private != nil && *info.Private
+	return l, true
 }

@@ -58,7 +58,7 @@ func TestDownloadHandlersValidationErrors(t *testing.T) {
 		"sources":  DownloadsSources(store),
 		"recheck":  DownloadsRecheck(store, nil),
 		"peers":    DownloadsPeers(store, nil),
-		"details":  DownloadsDetails(store, nil),
+		"details":  DownloadsDetails(store, nil, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := invokeCoverageHandler(t, handler, http.MethodGet, "/api/downloads/not-an-id", "")
