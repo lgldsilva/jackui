@@ -6,6 +6,7 @@ import type { Publication } from '../../../../api/publication'
 import { isArchived } from '../../../../lib/archive'
 import { isCancellable } from '../../../../lib/driveDirect'
 import { seedAction, seedStatus } from '../../../../lib/drivePublications'
+import { isAudioPath, isVideoPath } from '../../../../lib/mediaExtensions'
 import { stoppedByError } from '../../DownloadErrorBanner'
 import type { FileRow } from '../files'
 import type { Content } from '../queue'
@@ -49,7 +50,12 @@ const completed = entryIn('completed')
 const running = entryIn('downloading', 'queued')
 const streaming = (s: Subject) => !s.entry && !s.pub && !!s.row.live
 
+/** Unknown (no path yet) counts as playable: the server picks the file. */
+const opensInPlayer = ({ sourcePath, fileIndex }: FileRow) =>
+  fileIndex === undefined || !sourcePath || isVideoPath(sourcePath) || isAudioPath(sourcePath)
+
 function playable({ row, entry }: Subject) {
+  if (!opensInPlayer(row)) return false
   if (row.kind === 'drive' || (entry && (isArchived(entry) || entry.status === 'failed'))) return false
   return (!!playEntry(row) || !!row.live) && (row.progress > 0 || (row.downloaded ?? 0) > 0)
 }

@@ -42,6 +42,16 @@ describe('parity with the per-file cards this menu replaced', () => {
     const c = context({ content: { activeTab: 'all', openLocalFor: () => undefined }, publishable: () => false })
     expect(ids(row(entry({ status: 'completed', keepSeeding: true })), c)).toEqual(['play', 'inspect', 'copy', 'stopRemove', 'remove'])
   })
+  it.each([['a.mkv', true], ['a.FLAC', true], ['a.pt-BR.srt', false], ['capa.jpg', false], ['leia-me.txt', false]])('plays only what the player opens: %s', (name, plays) => {
+    const own = row(entry(), { name, sourcePath: 'Show/' + name })
+    const inWhole = { ...whole(), name, sourcePath: 'Show/' + name, fileIndex: 1 }
+    const inStream = { ...stream(), name, sourcePath: 'Show/' + name }
+    for (const r of [own, inWhole, inStream]) expect(ids(r).includes('play')).toBe(plays)
+  })
+  it('keeps play while the file behind the row is not known yet', () => {
+    expect(ids(row(entry({ fileIndex: -1 }), { name: 'Show', sourcePath: undefined, fileIndex: undefined }))).toContain('play')
+    expect(ids(row(entry(), { name: 'Show', sourcePath: undefined }))).toContain('play')
+  })
   it('has nothing to play before the first byte', () => {
     expect(ids(row(entry({ bytesDownloaded: 0 }), { downloaded: 0, progress: 0 }))).not.toContain('play')
   })
