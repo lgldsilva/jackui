@@ -3,6 +3,7 @@ package downloads
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // Group / scheduling / requeue operations of the store — extracted from store.go.
@@ -71,7 +72,7 @@ func (s *Store) txGuardedStatus(ctx context.Context, ids []int, fromStatus, quer
 	}
 	defer stmt.Close()
 	changed := make([]int, 0, len(ids))
-	for _, id := range ids {
+	for _, id := range slices.Sorted(slices.Values(ids)) { // see row_locks.go
 		res, err := stmt.ExecContext(ctx, newStatus, id, fromStatus)
 		if err != nil {
 			_ = tx.Rollback()
@@ -180,7 +181,8 @@ func (s *Store) Requeue(ctx context.Context, userID, id int) error {
 func (s *Store) RequeueForUser(ctx context.Context, userID int) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP, error=''
-		WHERE user_id=? AND status NOT IN (?, ?, ?) AND archived_at IS NULL`,
+		WHERE id IN (SELECT id FROM downloads WHERE user_id=? AND status NOT IN (?, ?, ?) AND archived_at IS NULL
+			ORDER BY id FOR UPDATE)`,
 		StatusQueued, userID, StatusCompleted, StatusFailed, StatusDownloading)
 	if err != nil {
 		return 0, err
@@ -194,17 +196,9 @@ func (s *Store) RequeueByIDs(ctx context.Context, userID int, ids []int) (int64,
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	q := `UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP, error='' WHERE user_id=? AND status != ? AND id IN (`
-	args := []any{StatusQueued, userID, StatusDownloading}
-	for i, id := range ids {
-		if i > 0 {
-			q += ","
-		}
-		q += "?"
-		args = append(args, id)
-	}
-	q += ")"
-	res, err := s.db.ExecContext(ctx, q, args...)
+	res, err := s.db.ExecContext(ctx, `UPDATE downloads SET status=?, queued_since=CURRENT_TIMESTAMP, error=''
+		WHERE id IN (SELECT id FROM downloads WHERE user_id=? AND status<>? AND id = ANY(?) ORDER BY id FOR UPDATE)`,
+		StatusQueued, userID, StatusDownloading, int64s(ids))
 	if err != nil {
 		return 0, err
 	}

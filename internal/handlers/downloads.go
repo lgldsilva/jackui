@@ -179,12 +179,10 @@ func DownloadsCreate(store *downloads.Store, dests *DestinationService) gin.Hand
 			respondDestinationError(c, err)
 			return
 		}
-		d, err := store.Create(wctx, downloads.Download{
+		res, err := store.Add(wctx, downloads.AddParams{
 			UserID:     userID,
 			InfoHash:   req.InfoHash,
-			FileIndex:  req.FileIndex,
-			FilePath:   req.FilePath,
-			FileSize:   req.FileSize,
+			Files:      []downloads.AddFile{{Index: req.FileIndex, Path: req.FilePath, Size: req.FileSize}},
 			Name:       req.Name,
 			Magnet:     req.Magnet,
 			Tracker:    req.Tracker,
@@ -196,6 +194,7 @@ func DownloadsCreate(store *downloads.Store, dests *DestinationService) gin.Hand
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
+		d := res.Rows[0]
 		log.Printf("downloads: create user=%d id=%d infoHash=%s fileIndex=%d name=%q", userID, d.ID, httpshared.SanitizeForLog(d.InfoHash), d.FileIndex, httpshared.SanitizeForLog(d.Name))
 		c.JSON(http.StatusOK, d)
 	}
@@ -248,23 +247,21 @@ func DownloadsBatchCreate(store *downloads.Store, dests *DestinationService) gin
 			respondDestinationError(c, err)
 			return
 		}
-		rows := make([]downloads.Download, 0, len(req.Files))
+		files := make([]downloads.AddFile, 0, len(req.Files))
 		for _, f := range req.Files {
-			rows = append(rows, downloads.Download{
-				UserID:     userID,
-				InfoHash:   req.InfoHash,
-				FileIndex:  f.FileIndex,
-				FilePath:   f.FilePath,
-				FileSize:   f.FileSize,
-				Name:       req.Name,
-				Magnet:     req.Magnet,
-				Tracker:    req.Tracker,
-				Category:   req.Category,
-				DestBase:   base,
-				DestSubdir: subdir,
-			})
+			files = append(files, downloads.AddFile{Index: f.FileIndex, Path: f.FilePath, Size: f.FileSize})
 		}
-		res, err := store.BatchCreate(wctx, rows)
+		res, err := store.Add(wctx, downloads.AddParams{
+			UserID:     userID,
+			InfoHash:   req.InfoHash,
+			Files:      files,
+			Name:       req.Name,
+			Magnet:     req.Magnet,
+			Tracker:    req.Tracker,
+			Category:   req.Category,
+			DestBase:   base,
+			DestSubdir: subdir,
+		})
 		if err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
