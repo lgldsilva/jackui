@@ -47,6 +47,10 @@ func (s *Store) ExistingIDs(ctx context.Context, ids []int) (map[int]bool, error
 	return present, rows.Err()
 }
 
+const sqlTorrentNeeded = `SELECT EXISTS (SELECT 1 FROM downloads
+		WHERE info_hash IN (?, ?) AND id <> ? AND archived_at IS NULL
+		  AND (status IN (?, ?, ?) OR ((? OR keep_seeding) AND status = ? AND seed_stopped_at IS NULL)))`
+
 // TorrentNeeded reports whether a row other than exceptID (any owner) still
 // needs torrent infoHash loaded: one wanting its data or, when completedSeeds,
 // a finished one that was not seed-stopped. A seed from Drive always counts: its
@@ -54,9 +58,7 @@ func (s *Store) ExistingIDs(ctx context.Context, ids []int) (map[int]bool, error
 // finished download of a torrent nobody seeds does not count.
 func (s *Store) TorrentNeeded(ctx context.Context, infoHash string, exceptID int, completedSeeds bool) (bool, error) {
 	var found bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
-		WHERE lower(info_hash) = lower(?) AND id <> ? AND archived_at IS NULL
-		  AND (status IN (?, ?, ?) OR ((? OR keep_seeding) AND status = ? AND seed_stopped_at IS NULL)))`,
-		infoHash, exceptID, StatusQueued, StatusDownloading, StatusMoving, completedSeeds, StatusCompleted).Scan(&found)
+	lower, upper := hashSpellings(infoHash)
+	err := s.db.QueryRowContext(ctx, sqlTorrentNeeded, lower, upper, exceptID, StatusQueued, StatusDownloading, StatusMoving, completedSeeds, StatusCompleted).Scan(&found)
 	return found, err
 }

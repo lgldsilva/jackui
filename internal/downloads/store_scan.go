@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"database/sql"
+	"strings"
 )
 
 // ─── scanning helpers ─────────────────────────────────────────────────────
@@ -43,6 +44,7 @@ func scanGenericInto(r rowScanner, d *Download) error {
 	if err != nil {
 		return err
 	}
+	d.InfoHash = strings.ToLower(d.InfoHash) // see hashSpellings
 	d.Linked = linkedInt != 0
 	if startedAt.Valid {
 		t := startedAt.Time

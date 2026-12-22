@@ -63,8 +63,11 @@ func New(db *sql.DB) (*Store, error) {
 const (
 	rowsOfDelta = `FROM downloads dl WHERE dl.info_hash IN (u.h, upper(u.h))`
 	rowsOfTotal = `FROM downloads dl WHERE dl.info_hash IN (t.info_hash, upper(t.info_hash))`
-	// current is false for totals that began before every download row there is
-	// now: they belong to downloads that are gone.
+	// current is false for totals that began before the oldest download row
+	// there is now: their first download is gone, and they start over. That is
+	// so also when other rows of the torrent remain: a user alone with a pack who
+	// removes its oldest file loses the pack's totals. Kept, they would tell the
+	// users who remain what others did before them.
 	current = `EXISTS (SELECT 1 ` + rowsOfTotal + ` AND dl.created_at <= t.counted_since)`
 
 	qPurge = `DELETE FROM torrent_totals t WHERE NOT ` + current
