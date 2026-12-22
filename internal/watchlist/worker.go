@@ -60,12 +60,15 @@ type Worker struct {
 	interval     time.Duration // server default for "interval" items with Minutes <= 0
 	tick         time.Duration // scheduler resolution (1 min; tests shrink it)
 	startDelay   time.Duration // boot grace before the first pass (tests shrink it)
-	kick         chan int      // watchlist IDs to check immediately
-	stop         chan struct{}
-	ctx          context.Context // cancelled by Stop: aborts an in-flight pass
-	cancel       context.CancelFunc
-	stopOnce     sync.Once      // guards close(stop) against a double Stop() panic
-	wg           sync.WaitGroup // Stop() waits for the goroutine to actually exit
+	// searchTimeout is shorter than the pass budget, so a Jackett that hangs
+	// leaves time to queue the backlog (tests shrink it).
+	searchTimeout time.Duration
+	kick          chan int // watchlist IDs to check immediately
+	stop          chan struct{}
+	ctx           context.Context // cancelled by Stop: aborts an in-flight pass
+	cancel        context.CancelFunc
+	stopOnce      sync.Once      // guards close(stop) against a double Stop() panic
+	wg            sync.WaitGroup // Stop() waits for the goroutine to actually exit
 }
 
 // SetEnqueuer enables auto-download by wiring the downloads queue. Call before
@@ -81,17 +84,18 @@ func NewWorker(store *Store, searcher Searcher, notifier Notifier, defaultTopic 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Worker{
-		ctx:          ctx,
-		cancel:       cancel,
-		store:        store,
-		searcher:     searcher,
-		notifier:     notifier,
-		defaultTopic: defaultTopic,
-		interval:     interval,
-		tick:         time.Minute,
-		startDelay:   30 * time.Second,
-		kick:         make(chan int, 16),
-		stop:         make(chan struct{}),
+		ctx:           ctx,
+		cancel:        cancel,
+		store:         store,
+		searcher:      searcher,
+		notifier:      notifier,
+		defaultTopic:  defaultTopic,
+		interval:      interval,
+		tick:          time.Minute,
+		startDelay:    30 * time.Second,
+		searchTimeout: 4 * time.Minute,
+		kick:          make(chan int, 16),
+		stop:          make(chan struct{}),
 	}
 }
 
@@ -222,7 +226,9 @@ func (w *Worker) processOne(ctx context.Context, wl *Watchlist) {
 	if !w.arm(ctx, wl) {
 		return // edited or deleted since it was read
 	}
-	results, err := search(ctx, w.searcher, wl.Query, wl.Category)
+	sctx, cancel := context.WithTimeout(ctx, w.searchTimeout)
+	results, err := search(sctx, w.searcher, wl.Query, wl.Category)
+	cancel()
 	if err != nil {
 		log.Printf("watchlist[%d]: jackett search failed: %v", wl.ID, err)
 	}

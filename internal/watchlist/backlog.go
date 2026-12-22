@@ -46,7 +46,7 @@ func (s *Store) markSeenForLater(ctx context.Context, wl *Watchlist, r jackett.R
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO watchlist_backlog(watchlist_id, info_hash, query, category, tracker) SELECT ?, ?, ?, ?, ?
 			WHERE (SELECT COUNT(*) FROM watchlist_backlog WHERE watchlist_id=?) < ?
-		`, wl.ID, r.InfoHash, wl.Query, wl.Category, r.Tracker, wl.ID, maxBacklog); err != nil {
+		`, wl.ID, r.InfoHash, wl.Query, wl.Category, storable(r.Tracker), wl.ID, maxBacklog); err != nil {
 			return false, err
 		}
 	}

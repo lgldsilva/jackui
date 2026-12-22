@@ -124,3 +124,46 @@ func TestCategoryIsNotInheritedAcrossTheArr(t *testing.T) {
 		})
 	}
 }
+
+// Sonarr/Radarr asking for a torrent a watchlist queued first must get an *arr
+// download: its folder and its untouched file names. Once the download has a
+// destination it stays its owner's, who would otherwise lose the files to the
+// *arr's cleanup.
+func TestArrTakesOverAWaitingWatchlistRow(t *testing.T) {
+	for name, tc := range map[string]struct {
+		have, dest, status, want string
+	}{
+		"waiting":           {SourceWatchlist, "", StatusQueued, SourceArr},
+		"failed":            {SourceWatchlist, "", StatusFailed, SourceArr},
+		"already started":   {SourceWatchlist, "/dl/Movies", StatusDownloading, SourceWatchlist},
+		"already completed": {SourceWatchlist, "", StatusCompleted, SourceWatchlist},
+		"added by the user": {"", "", StatusQueued, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newTestStore(t)
+			have := readdRow(FileIndexWholeTorrent, "Movies", "")
+			have.Source = tc.have
+			row := mustAdd(t, s, have)
+			if _, err := s.db.ExecContext(ctx, `UPDATE downloads SET completion_dest=?, status=? WHERE id=?`, tc.dest, tc.status, row.ID); err != nil {
+				t.Fatal(err)
+			}
+			add := readdRow(FileIndexWholeTorrent, "", "")
+			add.Source = SourceArr
+			again := mustAdd(t, s, add)
+			got, err := s.Get(ctx, 1, row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if again.ID != row.ID || again.Source != tc.want || got.Source != tc.want {
+				t.Fatalf("row %d source: returned %q, stored %q; want row %d with %q", again.ID, again.Source, got.Source, row.ID, tc.want)
+			}
+			// The watchlist's category is a folder of its owner, not an *arr label.
+			category := "Movies"
+			if tc.want == SourceArr {
+				category = ""
+			}
+			wantStored(t, s, again, category, "")
+		})
+	}
+}

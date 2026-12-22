@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/jackett"
 )
@@ -129,13 +130,14 @@ func TestBaselineWithAFailedRecordIsTakenAgain(t *testing.T) {
 	wantHashes(t, enq)
 }
 
-// A title PostgreSQL refuses to store must not keep the watch from ever having
+// A text PostgreSQL refuses to store must not keep the watch from ever having
 // a baseline.
-func TestUnstorableTitleDoesNotBlockTheBaseline(t *testing.T) {
+func TestUnstorableTextDoesNotBlockTheBaseline(t *testing.T) {
 	s := newTestStore(t)
 	mustCreate(t, s, 1, autoParams("q", Params{MinSeeders: 1}))
 	rs := releases(1)
 	rs[0].Title = "Q.\x00E00\xff.1080p"
+	rs[0].MagnetURI += "&dn=\x00\xff"
 	w, _, enq := autoWorker(t, s, &fakeSearcher{})
 	w.searcher = answers(rs)
 	w.RunOnce()
@@ -397,5 +399,44 @@ func TestLeftoversOfAnotherSearchArePurged(t *testing.T) {
 		if _, err := s.markSeenForLater(ctx, wl, release(20+len(col))); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// So must a tracker name not keep a release out of the backlog.
+func TestUnstorableTrackerDoesNotLoseTheRelease(t *testing.T) {
+	s := newTestStore(t)
+	mustCreate(t, s, 1, autoParams("q", Params{MinSeeders: 1}))
+	w, _, enq := autoWorker(t, s, &fakeSearcher{})
+	w.searcher = answers(nil)
+	w.RunOnce()
+	r := release(1)
+	r.Tracker = "trk\x00"
+	w.searcher = answers([]jackett.Result{r})
+	w.RunOnce()
+	wantHashes(t, enq, "h01")
+}
+
+// silentSearcher answers only when its context ends.
+type silentSearcher struct{ funcSearcher }
+
+func (silentSearcher) SearchContext(ctx context.Context, _, _ string, _ []string) ([]jackett.Result, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A Jackett that never answers must leave the pass time to queue what waits.
+func TestBacklogDrainsWhileTheSearchHangs(t *testing.T) {
+	s := newTestStore(t)
+	mustCreate(t, s, 1, autoParams("q", Params{MinSeeders: 1}))
+	w, _, enq := autoWorker(t, s, &fakeSearcher{})
+	w.searcher = answers(nil)
+	w.RunOnce()
+	w.searcher = answers(releases(maxAutoPerPass + 1))
+	w.RunOnce()
+	w.searcher = silentSearcher{}
+	w.searchTimeout = 50 * time.Millisecond
+	w.RunOnce()
+	if len(enq.calls) != maxAutoPerPass+1 {
+		t.Fatalf("queued %d releases, want %d", len(enq.calls), maxAutoPerPass+1)
 	}
 }

@@ -304,7 +304,7 @@ func markSeen(ctx context.Context, x execer, watchlistID int, r jackett.Result) 
 		INSERT INTO watchlist_seen(watchlist_id, info_hash, title, magnet, seeders, size)
 		VALUES(?, ?, ?, ?, ?, ?)
 		ON CONFLICT(watchlist_id, info_hash) DO NOTHING
-	`, watchlistID, r.InfoHash, storable(r.Title), pickMagnet(r), r.Seeders, r.Size)
+	`, watchlistID, r.InfoHash, storable(r.Title), storable(pickMagnet(r)), r.Seeders, r.Size)
 	if err != nil {
 		return false, err
 	}
@@ -312,10 +312,10 @@ func markSeen(ctx context.Context, x execer, watchlistID int, r jackett.Result) 
 	return n > 0, nil
 }
 
-// storable drops the bytes PostgreSQL refuses in a text: one such title would
+// storable drops the bytes PostgreSQL refuses in a text: one such release would
 // fail every baseline of its watch.
-func storable(title string) string {
-	return strings.ReplaceAll(strings.ToValidUTF8(title, ""), "\x00", "")
+func storable(text string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(text, ""), "\x00", "")
 }
 
 // MarkAutoDownloaded flags a seen hit as auto-enqueued, for display in the UI,

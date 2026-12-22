@@ -109,6 +109,9 @@ func (k keptCategories) of(ctx context.Context, x execer, d Download) (string, e
 // out keeps its stored value: the category names the folder a download
 // completes into, and the *arr promote folder with it. The scheduler honors the active limit, so a re-queue never jumps straight to downloading.
 func requeueExisting(ctx context.Context, x execer, existing *Download, d Download) error {
+	if err := handToArr(ctx, x, existing, d); err != nil {
+		return err
+	}
 	if existing.Status == StatusPaused || existing.Status == StatusFailed {
 		if _, err := x.ExecContext(ctx, `UPDATE downloads SET status=?, error='', queued_since=CURRENT_TIMESTAMP WHERE id=?`, StatusQueued, existing.ID); err != nil {
 			return err
@@ -125,6 +128,27 @@ func requeueExisting(ctx context.Context, x execer, existing *Download, d Downlo
 	}
 	existing.Tracker, existing.Category = tracker, category
 	return nil
+}
+
+// handToArr gives a waiting watchlist row to the *arr that now asks for the
+// torrent, with the *arr's category: both use the whole-torrent row, and only
+// an *arr one completes in its folder with its file names untouched. A row that
+// already has a destination stays its owner's: the *arr deletes what it imported.
+func handToArr(ctx context.Context, x execer, existing *Download, d Download) error {
+	if d.Source != SourceArr || existing.Source != SourceWatchlist {
+		return nil
+	}
+	res, err := x.ExecContext(ctx, `UPDATE downloads SET source=?, category=?
+		WHERE id=? AND source=? AND status<>? AND COALESCE(completion_dest, '')=''`,
+		SourceArr, d.Category, existing.ID, SourceWatchlist, StatusCompleted)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if n > 0 {
+		existing.Source, existing.Category = SourceArr, d.Category
+	}
+	return err
 }
 
 // Create inserts a new download row in `queued` state. The scheduler promotes it
