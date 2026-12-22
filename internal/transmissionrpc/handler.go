@@ -506,24 +506,17 @@ func rpcCtx() context.Context {
 const rpcCallTimeout = 30 * time.Second
 
 // forEachDownload applies fn to every download matching ids within the
-// caller's scope (non-admins only ever see their own rows). When ids is nil
-// (omitted), applies to ALL downloads in scope. Returns success when no
-// downloads match.
-func (h *Handler) forEachDownload(ids map[int]bool, ident rpcIdentity, fn func(d downloads.Download) error) rpcResponse {
+// caller's scope (non-admins only ever see their own rows): all of them when
+// ids is absent. Returns success when no downloads match.
+func (h *Handler) forEachDownload(ids idSet, ident rpcIdentity, fn func(d downloads.Download) error) rpcResponse {
 	if h.store == nil {
 		return successResp(nil)
 	}
-	all, err := h.store.ListAll(rpcCtx())
+	rows, err := h.selectRows(ids, ident)
 	if err != nil {
-		return failResp(fmt.Sprintf(errListDownloads, err))
+		return failResp(err.Error())
 	}
-	for _, d := range all {
-		if ids != nil && !ids[d.ID] {
-			continue
-		}
-		if !ident.owns(d) {
-			continue
-		}
+	for _, d := range rows {
 		if err := fn(d); err != nil {
 			log.Printf("transmission-rpc: %v", err)
 			return failResp(err.Error())
@@ -539,23 +532,4 @@ func hashFromDownload(d downloads.Download) (metainfo.Hash, error) {
 		return hh, fmt.Errorf("invalid infoHash %q: %w", d.InfoHash, err)
 	}
 	return hh, nil
-}
-
-func parseIDs(raw interface{}) map[int]bool {
-	if raw == nil {
-		return nil
-	}
-	switch v := raw.(type) {
-	case float64:
-		return map[int]bool{int(v): true}
-	case []interface{}:
-		set := make(map[int]bool, len(v))
-		for _, e := range v {
-			if n, ok := e.(float64); ok {
-				set[int(n)] = true
-			}
-		}
-		return set
-	}
-	return nil
 }

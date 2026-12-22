@@ -284,16 +284,6 @@ func TestAddTorrentFilename(t *testing.T) {
 	}
 }
 
-// Cobre o ramo default do parseIDs (tipo não-numérico, ex. "recently-active").
-func TestParseIDs_NonNumericDefault(t *testing.T) {
-	if parseIDs("recently-active") != nil {
-		t.Error("parseIDs(string) deveria cair no default (nil)")
-	}
-	if parseIDs([]interface{}{"x", true}) != nil && len(parseIDs([]interface{}{"x", true})) != 0 {
-		t.Error("parseIDs(lista sem float) deveria dar set vazio")
-	}
-}
-
 // mapJackUIStatusToTR: mapeia status JackUI → status do Transmission (int).
 func TestMapJackUIStatusToTR(t *testing.T) {
 	cases := []struct {

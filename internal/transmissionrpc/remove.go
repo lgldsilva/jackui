@@ -29,7 +29,7 @@ func (h *Handler) SetMoves(m MoveLister) { h.moves = m }
 
 func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIdentity) rpcResponse {
 	ids := parseIDs(args["ids"])
-	if ids == nil {
+	if !ids.explicit() {
 		return failResp("missing 'ids' argument")
 	}
 	if h.store == nil {
@@ -46,7 +46,8 @@ func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIden
 	if err != nil {
 		return failResp(fmt.Sprintf(errListDownloads, err))
 	}
-	removed, remaining, err := h.deleteRows(all, func(d downloads.Download) bool { return ids[d.ID] && ident.owns(d) })
+	chosen := ids.removable(h.pickRows(all, ids, ident))
+	removed, remaining, err := h.deleteRows(all, func(d downloads.Download) bool { return chosen[d.ID] })
 	if deleteLocal && len(removed) > 0 {
 		h.purge(removed, remaining)
 	}
