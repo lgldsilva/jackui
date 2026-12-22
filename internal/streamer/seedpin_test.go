@@ -71,7 +71,10 @@ func TestIsRelocated(t *testing.T) {
 	if s.IsRelocated(h) {
 		t.Fatal("inactive torrent reported relocated")
 	}
-	s.markRelocated(h, tor, true)
+	if active, _ := s.LiveFiles(h); active {
+		t.Fatal("inactive torrent reported live")
+	}
+	s.markRelocated(h, tor, map[int]string{0: "/bulk/a"})
 	if s.IsRelocated(h) {
 		t.Fatal("relocated but not active must be false")
 	}
@@ -81,9 +84,15 @@ func TestIsRelocated(t *testing.T) {
 	if !s.IsRelocated(h) {
 		t.Fatal("active relocated handle not reported")
 	}
-	s.markRelocated(h, tor, false)
+	if active, outside := s.LiveFiles(h); !active || len(outside) != 1 || !outside["/bulk/a"] {
+		t.Fatalf("LiveFiles = %v, %v; want the relocated file", active, outside)
+	}
+	s.markRelocated(h, tor, nil)
 	if s.IsRelocated(h) {
 		t.Fatal("a handle re-added on the cache storage is not relocated")
+	}
+	if active, outside := s.LiveFiles(h); !active || outside != nil {
+		t.Fatalf("LiveFiles = %v, %v; want an active torrent of unknown files", active, outside)
 	}
 }
 

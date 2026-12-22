@@ -132,6 +132,43 @@ func (s *Store) ListAll(ctx context.Context) ([]Download, error) {
 	return scanSlice(rows)
 }
 
+// ListAllStrict is ListAll for callers about to destroy data: a row it cannot
+// read is an error, not a gap in the list.
+func (s *Store) ListAllStrict(ctx context.Context) ([]Download, error) {
+	return s.listStrict(ctx, "ORDER BY id")
+}
+
+// ListTouching returns the rows that may concern the data of d since a snapshot
+// whose highest id was lastID: newer rows, rows of the same torrent, and rows
+// at, under or headed for d's paths.
+func (s *Store) ListTouching(ctx context.Context, lastID int, d Download) ([]Download, error) {
+	where, args := "WHERE id > ? OR info_hash IN (?, ?)", []any{lastID, d.InfoHash, strings.ToLower(d.InfoHash)}
+	for _, c := range []struct{ column, path string }{{"file_path", d.FilePath}, {"completion_dest", d.CompletionDest}} {
+		if c.path != "" {
+			where += " OR " + c.column + " = ? OR starts_with(" + c.column + ", ?)"
+			args = append(args, c.path, strings.TrimSuffix(c.path, "/")+"/")
+		}
+	}
+	return s.listStrict(ctx, where, args...)
+}
+
+func (s *Store) listStrict(ctx context.Context, where string, args ...any) ([]Download, error) {
+	rows, err := s.db.QueryContext(ctx, dlSelect+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Download
+	for rows.Next() {
+		d, err := scanRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
 // ListFilteredAll returns downloads across ALL users, filtered by optional
 // criteria. Used by admin listing. Empty filters are ignored.
 func (s *Store) ListFilteredAll(ctx context.Context, f ListFilter) ([]Download, error) {

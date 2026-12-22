@@ -148,6 +148,8 @@ type Streamer struct {
 	// relocatedTorrents is the handle each hash was last opened with on the
 	// relocated seed storage (IsRelocated); guarded by mu.
 	relocatedTorrents map[metainfo.Hash]*torrent.Torrent
+	// relocatedFiles is the set of real paths each of those handles reads.
+	relocatedFiles map[metainfo.Hash]map[string]bool
 	// peerSnapshotsOverride replaces the PeerSnapshots read when set (nil in
 	// production). Test seam for packages that can't build live peer
 	// connections; guarded by mu.

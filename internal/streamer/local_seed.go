@@ -43,7 +43,7 @@ func (s *Streamer) StartLocalSeed(hash metainfo.Hash, index int, save func() boo
 		}
 		return false
 	}
-	s.markRelocated(hash, handle, true)
+	s.markRelocated(hash, handle, layout)
 	s.PinSeed(hash)
 	s.registerTorrent(handle)
 	s.endAddWait(hash)

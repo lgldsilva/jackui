@@ -1554,6 +1554,7 @@ func TestTorrentRemove_DeleteLocalData_False(t *testing.T) {
 
 // ─── torrent-set-location with move ─────────────────────────────────────────
 
+// A move is not implemented: it is refused, and the path stays the real one.
 func TestTorrentSetLocation_WithPath(t *testing.T) {
 	st := newTestStore(t)
 	h := NewHandler(st, nil, nil, "/data", "/data", "", nil)
@@ -1572,15 +1573,15 @@ func TestTorrentSetLocation_WithPath(t *testing.T) {
 		"location": "/data/new/location",
 		"move":     true,
 	}, sysIdent)
-	if resp.Result != "success" {
-		t.Errorf("expected success, got %q", resp.Result)
+	if resp.Result != errSetLocationUnsupported {
+		t.Errorf("result = %q, want %q", resp.Result, errSetLocationUnsupported)
 	}
 	got, err := st.Get(context.Background(), 1, d.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.FilePath != "/data/new/location" {
-		t.Errorf("filePath=%q, want /data/new/location", got.FilePath)
+	if got.FilePath != "" {
+		t.Errorf("filePath=%q, want it untouched", got.FilePath)
 	}
 }
 

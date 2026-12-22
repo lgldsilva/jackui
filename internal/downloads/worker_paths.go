@@ -64,6 +64,15 @@ func completedDestDir(downloadDir, username, torrentName string) string {
 	return filepath.Join(dir, sanitizeFolderName(torrentName))
 }
 
+// TorrentFolder is the folder name a finished torrent called name gets.
+func TorrentFolder(name string) string { return sanitizeFolderName(name) }
+
+// TorrentFilePath is where the file at the torrent-relative path rel sits under
+// a finished torrent's folder. It fails on a path that would leave the folder.
+func TorrentFilePath(folder, torrentName, rel string) (string, error) {
+	return wholeTorrentDest(folder, torrentName, rel)
+}
+
 // PromoteDir returns the Transmission-style "completed downloads" directory for
 // an *arr download: sharedDir/<sanitized category> (or just sharedDir when the
 // category is empty). Shared by the worker (where the finished files land) and
