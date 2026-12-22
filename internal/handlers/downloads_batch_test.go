@@ -83,7 +83,7 @@ func TestDownloadsDetails_InvalidID_NewCode(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	s := streamer.NewForTesting()
 	params := gin.Params{{Key: "id", Value: "not-an-id"}}
-	w := invokeCoverageHandlerWithParams(t, DownloadsDetails(&downloads.Store{}, s), http.MethodGet, "/api/downloads/not-an-id/details", "", params)
+	w := invokeCoverageHandlerWithParams(t, DownloadsDetails(&downloads.Store{}, s, nil), http.MethodGet, "/api/downloads/not-an-id/details", "", params)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", w.Code)
 	}

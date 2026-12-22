@@ -1,8 +1,10 @@
 package streamer
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -31,23 +33,74 @@ func (s *Streamer) SaveMetainfo(mi *metainfo.MetaInfo) error {
 	if got := s.loadCachedMetainfo(h); got != nil && got.HashInfoBytes() == h && hasTrackers(got) {
 		return nil // keep it: an entry without trackers (a bare magnet add) is replaced
 	}
-	f, err := os.CreateTemp(s.metainfoDir, ".tmp-*.torrent")
-	if err != nil {
+	if err := s.writeCachedMetainfo(h, mi); err != nil {
 		return fmt.Errorf("streamer: save metainfo: %w", err)
-	}
-	werr := mi.Write(f)
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(f.Name(), s.metainfoPath(h))
-	}
-	if werr != nil {
-		_ = os.Remove(f.Name())
-		return fmt.Errorf("streamer: save metainfo: %w", werr)
 	}
 	if got := s.loadCachedMetainfo(h); got == nil || got.HashInfoBytes() != h {
 		return errors.New("streamer: saved metainfo does not read back")
 	}
 	return nil
+}
+
+// writeCachedMetainfo writes h's cached .torrent (tmp + rename, so no reader
+// sees half a file). Its free texts are cleaned: the file is served to every
+// user, not only to the one it came from.
+func (s *Streamer) writeCachedMetainfo(h metainfo.Hash, mi *metainfo.MetaInfo) error {
+	f, err := s.writeCleanTemp(mi)
+	if err != nil {
+		return err
+	}
+	if err = f.Close(); err == nil {
+		err = os.Rename(f.Name(), s.metainfoPath(h))
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
+}
+
+// writeCleanTemp writes mi, its texts cleaned, to a new file beside the cached
+// ones and leaves it open.
+func (s *Streamer) writeCleanTemp(mi *metainfo.MetaInfo) (*os.File, error) {
+	f, err := os.CreateTemp(s.metainfoDir, ".tmp-*.torrent")
+	if err != nil {
+		return nil, err
+	}
+	if err := cleanMetainfo(mi).Write(f); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return nil, err
+	}
+	return f, nil
+}
+
+// OpenCleanMetainfo opens h's cached .torrent for serving. One from before the
+// texts were cleaned is answered with a cleaned copy that nobody else sees: the
+// cached file, which an add may be replacing right now, is not touched.
+func (s *Streamer) OpenCleanMetainfo(ctx context.Context, h metainfo.Hash) (*os.File, error) {
+	cached, err := os.Open(s.metainfoPath(h))
+	if err != nil {
+		return nil, err
+	}
+	serve := cached
+	err = parseInTurn(ctx, cached, func(mi *metainfo.MetaInfo) error {
+		if c := cleanMetainfo(mi); c.Comment == mi.Comment && c.CreatedBy == mi.CreatedBy {
+			return nil
+		}
+		copied, err := s.writeCleanTemp(mi)
+		if err != nil {
+			return err
+		}
+		_ = cached.Close()
+		serve = copied
+		return os.Remove(copied.Name()) // it lives as long as it is open
+	})
+	if err == nil {
+		_, err = serve.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		_ = serve.Close()
+		return nil, err
+	}
+	return serve, nil
 }

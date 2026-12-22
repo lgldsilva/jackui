@@ -56,15 +56,31 @@ func add(t *testing.T, s *Store, d ...Delta) {
 
 func get(t *testing.T, s *Store, hash string) Totals {
 	t.Helper()
-	m, err := s.Get(t.Context(), []string{hash})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tot, ok := m[hash]
+	tot, ok := totalsOf(t, s, hash)[hash]
 	if !ok {
 		t.Fatalf("no totals for %s", hash)
 	}
 	return tot
+}
+
+// totalsOf returns the written totals of the anonymous user's torrents.
+func totalsOf(t *testing.T, s *Store, hashes ...string) map[string]Totals {
+	t.Helper()
+	asked := make([]Asked, len(hashes))
+	for i, h := range hashes {
+		asked[i].InfoHash = h
+	}
+	stored, err := s.Get(t.Context(), asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]Totals{}
+	for a, st := range stored {
+		if st.Written {
+			out[a.InfoHash] = st.Totals
+		}
+	}
+	return out
 }
 
 func TestAddAccumulatesDeltas(t *testing.T) {
@@ -184,10 +200,7 @@ func TestAddSkipsTorrentsWithoutDownload(t *testing.T) {
 	s, db := newStore(t)
 	addRow(t, db, hashA, 0, "queued")
 	add(t, s, Delta{InfoHash: hashA, Downloaded: 1}, Delta{InfoHash: hashB, Downloaded: 1})
-	m, err := s.Get(t.Context(), []string{hashA, hashB})
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := totalsOf(t, s, hashA, hashB)
 	if _, ok := m[hashB]; ok || len(m) != 1 {
 		t.Errorf("only the download's torrent may be stored, got %v", m)
 	}
@@ -224,8 +237,8 @@ func TestTotalsDoNotOutliveTheDownloads(t *testing.T) {
 	addRow(t, db, hashA, 0, "completed")
 	absent := func(when string) {
 		t.Helper()
-		if m, err := s.Get(t.Context(), []string{hashA}); err != nil || len(m) != 0 {
-			t.Errorf("%s: totals = %+v, %v; want none", when, m, err)
+		if m := totalsOf(t, s, hashA); len(m) != 0 {
+			t.Errorf("%s: totals = %+v; want none", when, m)
 		}
 	}
 	absent("added again")
@@ -297,8 +310,8 @@ func TestUpperCaseRowsUseTheIndex(t *testing.T) {
 		deltas[i] = Delta{InfoHash: h, Uploaded: 1}
 	}
 	add(t, s, deltas...)
-	if m, err := s.Get(t.Context(), hashes); err != nil || len(m) != 200 {
-		t.Fatalf("%d of 200 torrents counted, %v", len(m), err)
+	if m := totalsOf(t, s, hashes...); len(m) != 200 {
+		t.Fatalf("%d of 200 torrents counted", len(m))
 	}
 	exec(t, db, `ANALYZE torrent_totals`)
 	now := make([]time.Time, len(hashes))
@@ -306,7 +319,7 @@ func TestUpperCaseRowsUseTheIndex(t *testing.T) {
 	for name, q := range map[string][]any{
 		qRows:  {hashes},
 		qPurge: nil,
-		qGet:   {hashes},
+		qGet:   {ones, hashes},
 		qAdd:   {hashes, ones, ones, ones, ones, nulls, nulls, now, now},
 	} {
 		plan := explain(t, db, name, q...)
@@ -367,7 +380,7 @@ func TestStoreInvalidAndClosed(t *testing.T) {
 	if err := s.Add(t.Context(), []Delta{{InfoHash: hashA}}); err == nil {
 		t.Error("Add on a closed pool must fail")
 	}
-	if _, err := s.Get(t.Context(), []string{hashA}); err == nil {
+	if _, err := s.Get(t.Context(), []Asked{{InfoHash: hashA}}); err == nil {
 		t.Error("Get on a closed pool must fail")
 	}
 	if _, err := s.Rows(t.Context(), []string{hashA}); err == nil {

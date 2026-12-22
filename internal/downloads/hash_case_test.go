@@ -3,6 +3,7 @@ package downloads
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -175,10 +176,16 @@ func TestMixedSpellingsAreOneTorrent(t *testing.T) {
 	if got, _ := s.ListAll(ctx); len(got) != 3 || got[0].SeedStoppedAt == nil || got[2].SeedStoppedAt == nil {
 		t.Error("a stop reaches every row of the torrent")
 	}
+	// Another old torrent, which sorts between the two spellings byte by byte.
+	between := strings.Replace(upper, "A", "B", 1)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO downloads (user_id, info_hash, file_index, file_path, file_size, name, magnet, status)
+	 VALUES (1, ?, 0, '', 1, 'n', 'm', 'completed')`, between); err != nil {
+		t.Fatal(err)
+	}
 	setRows(t, s, "archived_at=now()")
 	brief, err := s.ListArchivedBrief(ctx)
-	if err != nil || len(groupArchivedByHash(brief)) != 1 {
-		t.Errorf("archived = %+v, %v; want one torrent", brief, err)
+	if err != nil || len(groupArchivedByHash(brief)) != 2 {
+		t.Errorf("archived = %+v, %v; want two torrents", brief, err)
 	}
 }
 
@@ -232,6 +239,9 @@ func TestUpperCaseWholeRowResolves(t *testing.T) {
 	}
 }
 
+// The hash is among what the index looks up, not filtered afterwards.
+var hashIndexed = regexp.MustCompile(`Index Cond: .*info_hash`)
+
 // Finding both spellings does not read the whole table.
 func TestHashSpellingsUseTheIndex(t *testing.T) {
 	s := newTestStore(t)
@@ -246,7 +256,7 @@ func TestHashSpellingsUseTheIndex(t *testing.T) {
 	for name, q := range map[string][]any{
 		sqlOtherLiveRow:      {lower, upper, 1, "a", "b", "c", "d"},
 		sqlTorrentNeeded:     {lower, upper, 1, "a", "b", "c", true, "d"},
-		sqlOtherCompletedRow: {lower, upper, []int64{1}, "a"},
+		sqlOtherCompletedRow: {lower, upper, []int64{1}, StatusCompleted},
 		sqlHashOwners:        {lower, upper},
 		sqlByKey:             {1, lower, upper, 0},
 		sqlAnyRow:            {1, lower, upper},
@@ -267,7 +277,7 @@ func TestHashSpellingsUseTheIndex(t *testing.T) {
 			plan += line + "\n"
 		}
 		_ = rows.Close()
-		if err := rows.Err(); err != nil || strings.Contains(plan, "Seq Scan") || strings.Contains(plan, "idx_dl_user ") {
+		if err := rows.Err(); err != nil || strings.Contains(plan, "Seq Scan") || !hashIndexed.MatchString(plan) {
 			t.Errorf("%s\n%s%v", name, plan, err)
 		}
 	}

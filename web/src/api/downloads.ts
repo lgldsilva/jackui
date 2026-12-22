@@ -14,6 +14,30 @@ export type DownloadDisplayState =
   | 'stopped' | 'queued' | 'forced' | 'downloading' | 'stalledDownloading'
   | 'seeding' | 'stalledUploading' | 'completed'
 
+// What is known about a whole torrent. An unknown field is absent; 0 is a
+// measured zero. total*, *Seconds, lastActivityAt and seenCompleteAt count since
+// totalsSince: an older torrent has moved more. They are unknown to who added a
+// torrent others already had here.
+export type TorrentStats = {
+  addedAt?: string
+  completedAt?: string        // absent until every row is completed
+  totalDownloaded?: number
+  totalUploaded?: number
+  activeSeconds?: number
+  seedingSeconds?: number
+  lastActivityAt?: string
+  seenCompleteAt?: string
+  totalsSince?: string
+  sessionDownloaded?: number  // session*/connected*: only while loaded
+  sessionUploaded?: number
+  connectedSeeds?: number
+  connectedPeers?: number     // seeds not included
+  private?: boolean           // in the list, only while loaded
+  swarmSeeds?: number         // last swarm probe, at swarmCheckedAt
+  swarmPeers?: number
+  swarmCheckedAt?: string
+}
+
 export type DownloadEntry = {
   id: number
   userId: number
@@ -28,6 +52,7 @@ export type DownloadEntry = {
   category?: string
   status: 'queued' | 'downloading' | 'moving' | 'completed' | 'failed' | 'paused'
   displayState?: DownloadDisplayState // only in GET /downloads, same on every row of a torrent
+  torrentStats?: TorrentStats // only in GET /downloads, on ONE row of each torrent
   bytesDownloaded: number
   progress: number
   downRate?: number
@@ -357,6 +382,22 @@ export const downloadRecheck = async (id: number): Promise<DownloadEntry> => {
   return data
 }
 
+// Unknown fields are absent, as in TorrentStats. comment/createdBy are free text
+// written by the author of the .torrent.
+export type TorrentGeneral = {
+  pieces?: { count: number; size: number; have?: number }
+  comment?: string
+  createdBy?: string
+  createdAt?: string
+  hashV1?: string
+  hashV2?: string
+  wasted?: number                                    // this session, estimated
+  connections?: { established: number; max: number }
+  rateLimits?: { down: number; up: number }          // of the whole node; 0 = unlimited
+  avgDownRate?: number
+  avgUpRate?: number
+}
+
 // DownloadDetails: the download row + the torrent's full file list
 // + real sizes (sparse vs apparent). The backend only fills torrent while the
 // info_hash is active in the streamer; null once dropped (post-completed
@@ -365,6 +406,8 @@ export type DownloadDetails = {
   download: DownloadEntry
   file: { apparent: number; onDisk: number; exists: boolean }
   torrent: TorrentInfo | null
+  stats: TorrentStats
+  general: TorrentGeneral
 }
 export const downloadDetails = async (id: number): Promise<DownloadDetails> => {
   const { data } = await api.get<DownloadDetails>(`/downloads/${id}/details`)
