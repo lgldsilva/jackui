@@ -11,6 +11,12 @@
     "noCategory": "No category",
     "noTracker": "No tracker",
     "hideEmpty": "Hide empty",
+    "filterMenu": {
+      "title": "Filter: {{filter}}",
+      "open": "Actions for {{filter}}",
+      "question": "Filter: {{filter}}. Torrents the action applies to: {{total}}. Continue?",
+      "nothing": "No action available"
+    },
     "find": {
       "field": "Search in",
       "any": "Everything",

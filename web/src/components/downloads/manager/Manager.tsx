@@ -11,6 +11,7 @@ import { useManagerUi, useVisibleRows } from './useManagerView'
 import { ManagerTable } from './ManagerTable'
 import { ManagerSidebar, filterLabel } from './ManagerSidebar'
 import { ManagerMenu } from './ManagerMenu'
+import { useFilterMenu } from './FilterMenu'
 import { SearchBar } from './SearchBar'
 import { Actions } from './Actions'
 import { menuRows } from './rowActions'
@@ -68,13 +69,13 @@ function useQueue(c: Content, scope: Scope) {
   const counts = useMemo(() => ({
     facets: facets(live, scope.hosts), archived: countArchived(c, scope), servers: serverNames(live),
   }), [c, live, scope])
-  return { rows, counts }
+  return { rows, live, counts }
 }
 
 export function Manager(p: Readonly<Props>) {
   const { t } = useTranslation()
   const c = p.content
-  const { rows, counts } = useQueue(c, p.scope)
+  const { rows, live, counts } = useQueue(c, p.scope)
   const { knownFiles, remember } = useKnownFiles(rows)
   const ui = useManagerUi({ activeTab: c.activeTab, tab: p.tab, domain: p.domain, changeDomain: p.change })
   const { filters, search, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, inspect } = ui
@@ -82,6 +83,7 @@ export function Manager(p: Readonly<Props>) {
   const active = visible.find(r => r.id === focus)
   const readonly = p.guest || c.activeTab === 'archived'
   const actions = useRowActions({ content: c, scope: p.scope, guest: p.guest, admin: p.admin, refresh: p.refresh, clear: () => setSelected(new Set()) })
+  const { openMenu, filterMenu } = useFilterMenu({ rows: live, hosts: p.scope.hosts, actions, enabled: !readonly && c.activeTab !== 'network' })
   const targets = menuRows(menu, visible, chosen)
   return <div className="dm">
     <Heading show={show} setShow={setShow} count={countRows(visible)}
@@ -89,7 +91,8 @@ export function Manager(p: Readonly<Props>) {
       classic={() => { reset(); ui.release(); p.classic() }}/>
     <div className="dm-layout">
       <ManagerSidebar show={show} activeTab={c.activeTab} filters={filters} {...counts}
-        admin={p.admin} pick={ui.filter} open={ui.open}/>
+        admin={p.admin} pick={ui.filter} open={ui.open} menu={openMenu}/>
+      {filterMenu}
       <div className="dm-main">
         {c.activeTab === 'network' ? <div className="dm-net p-4"><NetworkTab {...c}/></div> : <>
           <SearchBar guest={p.guest} add={() => { reset(); p.add() }} search={search} error={error} change={ui.changeSearch}
