@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -81,7 +83,7 @@ func TestWatchlistUpdate_InvalidID(t *testing.T) {
 	}
 
 	router := gin.New()
-	router.PUT("/api/watchlists/:id", WatchlistUpdate(s))
+	router.PUT("/api/watchlists/:id", WatchlistUpdate(s, nil))
 
 	req := httptest.NewRequest("PUT", "/api/watchlists/notanumber", bytes.NewReader([]byte(`{}`)))
 	req.Header.Set("Content-Type", "application/json")
@@ -179,7 +181,7 @@ func TestWatchlist_FullCRUD(t *testing.T) {
 	router := gin.New()
 	router.GET("/api/watchlists", WatchlistList(s))
 	router.POST("/api/watchlists", WatchlistCreate(s, nil))
-	router.PUT("/api/watchlists/:id", WatchlistUpdate(s))
+	router.PUT("/api/watchlists/:id", WatchlistUpdate(s, nil))
 	router.DELETE("/api/watchlists/:id", WatchlistDelete(s))
 
 	// Create
@@ -251,7 +253,7 @@ func TestWatchlistUpdate_PersistsSchedule(t *testing.T) {
 	}
 
 	router := gin.New()
-	router.PUT("/api/watchlists/:id", WatchlistUpdate(s))
+	router.PUT("/api/watchlists/:id", WatchlistUpdate(s, nil))
 
 	req := httptest.NewRequest("PUT", "/api/watchlists/1", bytes.NewReader([]byte(
 		`{"query":"q","schedKind":"weekly","schedWeekday":6,"schedHour":9}`)))
@@ -268,4 +270,40 @@ func TestWatchlistUpdate_PersistsSchedule(t *testing.T) {
 	if got.Kind != watchlist.SchedWeekly || got.Weekday != 6 || got.Hour != 9 {
 		t.Fatalf("schedule not updated: %+v", got.Schedule)
 	}
+}
+
+// An edit that needs a new baseline takes it at once: until then nothing new is
+// found, which on a weekly schedule means a week of silence.
+func TestWatchlistUpdate_KicksOnlyForANewBaseline(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	pool := seededPool(t)
+	s, err := watchlist.New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := &recordingKicker{}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { setAuth(c, 1, false) })
+	router.PUT("/api/watchlists/:id", WatchlistUpdate(s, k))
+	wl, err := s.Create(context.Background(), 1, watchlist.Params{Query: "show", MinSeeders: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(body string, want int) {
+		t.Helper()
+		if _, err := pool.ExecContext(context.Background(), `UPDATE watchlists SET last_checked=CURRENT_TIMESTAMP WHERE id=$1`, wl.ID); err != nil {
+			t.Fatal(err)
+		}
+		k.ids = nil
+		req := httptest.NewRequest("PUT", fmt.Sprintf("/api/watchlists/%d", wl.ID), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || len(k.ids) != want {
+			t.Errorf("%s: status %d, kicked %v; want 200 and %d kicks", body, w.Code, k.ids, want)
+		}
+	}
+	put(`{"query":"show","minSeeders":5,"ntfyTopic":"t"}`, 0)
+	put(`{"query":"show","minSeeders":1}`, 1)
+	put(`{"query":"other","minSeeders":1}`, 1)
 }

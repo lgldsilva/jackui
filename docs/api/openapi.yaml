@@ -1160,6 +1160,7 @@ components:
         fileSize: { type: integer, format: int64 }
         name: { type: string }
         category: { type: string }
+        source: { type: string, description: 'What added the row: arr = Transmission RPC, watchlist = watchlist auto-download; absent otherwise. Clients must accept values they do not know.' }
         status: { type: string, enum: [queued, downloading, moving, completed, failed, paused], description: Queue status of this row (file) }
         displayState: { $ref: '#/components/schemas/DownloadDisplayState' }
         bytesDownloaded: { type: integer, format: int64 }

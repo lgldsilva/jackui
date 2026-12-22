@@ -96,6 +96,7 @@ func (w *Worker) trackActivated(ctx context.Context, d Download, hash metainfo.H
 	if !w.checkResolvedTarget(ctx, d, t.Name()) {
 		return nil, "", false
 	}
+	w.collapseSingleFile(&d, t)
 	f, whole, ok := w.initTarget(ctx, &d, hash, t)
 	if !ok {
 		return nil, "", false

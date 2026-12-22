@@ -825,7 +825,7 @@ func registerWatchlistRoutes(api *gin.RouterGroup, deps *appDeps) {
 	}
 	api.GET("/watchlists", handlers.WatchlistList(deps.watchlistStore))
 	api.POST("/watchlists", handlers.WatchlistCreate(deps.watchlistStore, watchlistKickerDep(deps)))
-	api.PUT("/watchlists/:id", handlers.WatchlistUpdate(deps.watchlistStore))
+	api.PUT("/watchlists/:id", handlers.WatchlistUpdate(deps.watchlistStore, watchlistKickerDep(deps)))
 	api.DELETE("/watchlists/:id", handlers.WatchlistDelete(deps.watchlistStore))
 	api.GET("/watchlists/:id/hits", handlers.WatchlistHits(deps.watchlistStore))
 	// Free-text → schedule via the AI chain (nil aiClient → 503 inside).

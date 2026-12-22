@@ -27,10 +27,11 @@ type Notifier interface {
 }
 
 // Enqueuer pushes a hit straight into the downloads queue — implemented by
-// downloads.(*Store).EnqueueMagnet. Kept as an interface so tests can record
+// downloads.(*Store).EnqueueMagnet. It reports whether it added the torrent:
+// false when the owner already had it. Kept as an interface so tests can record
 // calls without a real store.
 type Enqueuer interface {
-	EnqueueMagnet(ctx context.Context, userID int, infoHash, name, magnet, tracker string) error
+	EnqueueMagnet(ctx context.Context, userID int, infoHash, name, magnet, tracker string) (added bool, err error)
 }
 
 // UserNotifier delivers a hit to the user's own channels (in-app feed + Web
@@ -42,7 +43,7 @@ type UserNotifier interface {
 
 // maxAutoPerPass caps auto-downloads per watchlist per worker pass so a sudden
 // burst of matching releases can't flood the queue in one sweep — the rest are
-// still recorded as seen and notified, never silently dropped.
+// still notified and wait in the backlog (up to maxBacklog) for the next passes.
 const maxAutoPerPass = 3
 
 // Worker is a per-item scheduler: every tick (1 min) it checks only the
@@ -59,12 +60,15 @@ type Worker struct {
 	interval     time.Duration // server default for "interval" items with Minutes <= 0
 	tick         time.Duration // scheduler resolution (1 min; tests shrink it)
 	startDelay   time.Duration // boot grace before the first pass (tests shrink it)
-	kick         chan int      // watchlist IDs to check immediately
-	stop         chan struct{}
-	ctx          context.Context // cancelled by Stop: aborts an in-flight pass
-	cancel       context.CancelFunc
-	stopOnce     sync.Once      // guards close(stop) against a double Stop() panic
-	wg           sync.WaitGroup // Stop() waits for the goroutine to actually exit
+	// searchTimeout is shorter than the pass budget, so a Jackett that hangs
+	// leaves time to queue the backlog (tests shrink it).
+	searchTimeout time.Duration
+	kick          chan int // watchlist IDs to check immediately
+	stop          chan struct{}
+	ctx           context.Context // cancelled by Stop: aborts an in-flight pass
+	cancel        context.CancelFunc
+	stopOnce      sync.Once      // guards close(stop) against a double Stop() panic
+	wg            sync.WaitGroup // Stop() waits for the goroutine to actually exit
 }
 
 // SetEnqueuer enables auto-download by wiring the downloads queue. Call before
@@ -80,17 +84,18 @@ func NewWorker(store *Store, searcher Searcher, notifier Notifier, defaultTopic 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Worker{
-		ctx:          ctx,
-		cancel:       cancel,
-		store:        store,
-		searcher:     searcher,
-		notifier:     notifier,
-		defaultTopic: defaultTopic,
-		interval:     interval,
-		tick:         time.Minute,
-		startDelay:   30 * time.Second,
-		kick:         make(chan int, 16),
-		stop:         make(chan struct{}),
+		ctx:           ctx,
+		cancel:        cancel,
+		store:         store,
+		searcher:      searcher,
+		notifier:      notifier,
+		defaultTopic:  defaultTopic,
+		interval:      interval,
+		tick:          time.Minute,
+		startDelay:    30 * time.Second,
+		searchTimeout: 4 * time.Minute,
+		kick:          make(chan int, 16),
+		stop:          make(chan struct{}),
 	}
 }
 
@@ -190,18 +195,26 @@ func (w *Worker) processLists(lists []Watchlist) {
 	ctx, cancel := context.WithTimeout(w.ctx, 5*time.Minute)
 	defer cancel()
 	for _, wl := range lists {
-		// Checked before MarkChecked re-arms the item, so a list skipped by a
+		// Checked before arm re-arms the item, so a list skipped by a
 		// shutdown (or the pass budget) stays due for the next pass.
 		if ctx.Err() != nil {
 			return
 		}
-		w.processOne(ctx, &wl)
+		// Read again: the searches before this one can take minutes, and a watch
+		// edited meanwhile must get its baseline, not a pass on its old query.
+		current, err := w.store.getByID(ctx, wl.ID)
+		if err != nil {
+			log.Printf("watchlist[%d]: skipped: %v", wl.ID, err)
+			continue
+		}
+		w.processOne(ctx, current)
 	}
 }
 
 // newHit is a previously-unseen result gathered during one worker pass. Hits
 // are buffered so the pass notifies ONCE (see notifyHits) instead of per result.
 type newHit struct {
+	hash    string
 	title   string
 	seeders int
 	size    int64
@@ -210,43 +223,57 @@ type newHit struct {
 }
 
 func (w *Worker) processOne(ctx context.Context, wl *Watchlist) {
-	// Re-arm BEFORE searching: a failing Jackett must not leave the item "due"
-	// forever, or every scheduler tick would retry it. last_checked therefore
-	// records the last ATTEMPT, matching the old fixed-interval behaviour.
-	next := nextCheckTime(wl.Schedule, time.Now(), w.interval)
-	if err := w.store.MarkChecked(ctx, wl.ID, next); err != nil {
-		log.Printf("watchlist[%d]: MarkChecked failed: %v", wl.ID, err)
+	if !w.arm(ctx, wl) {
+		return // edited or deleted since it was read
 	}
-	results, err := search(ctx, w.searcher, wl.Query, wl.Category)
+	sctx, cancel := context.WithTimeout(ctx, w.searchTimeout)
+	results, err := search(sctx, w.searcher, wl.Query, wl.Category)
+	cancel()
 	if err != nil {
 		log.Printf("watchlist[%d]: jackett search failed: %v", wl.ID, err)
-		return
 	}
-	// The first pass after create (or after a query edit) ONLY seeds the "seen"
-	// baseline — it neither auto-downloads nor notifies. Otherwise saving a
-	// watchlist would immediately dump its entire current result set (hundreds
-	// of releases) on the user, ignoring the schedule they picked; from here on
-	// only genuinely NEW releases are surfaced, on schedule.
+	// A search takes minutes: from here on the watch as it is now decides.
 	baseline := wl.LastChecked.IsZero()
-	autoBudget := maxAutoPerPass
-	if baseline {
-		autoBudget = 0
-	}
-	var hits []newHit
-	for _, r := range results {
-		h, isNew := w.recordResult(ctx, wl, r, autoBudget > 0)
-		if !isNew {
-			continue
-		}
-		if h.auto {
-			autoBudget--
-		}
-		hits = append(hits, h)
-	}
-	if baseline || len(hits) == 0 {
+	if wl = w.reread(ctx, wl); wl == nil {
 		return
+	}
+	// The first pass after create (or after an edit that widens the search)
+	// ONLY seeds the "seen" baseline — it neither auto-downloads nor notifies.
+	// Otherwise saving a watchlist would immediately dump its entire current
+	// result set (hundreds of releases) on the user, ignoring the schedule they
+	// picked; from here on only genuinely NEW releases are surfaced, on schedule.
+	if baseline {
+		if err == nil {
+			w.seedBaseline(ctx, wl, results)
+		}
+		return
+	}
+	// What waited goes first, which also makes room for the new hits.
+	pass := newAutoPass()
+	w.drainBacklog(ctx, wl, pass)
+	hits := w.recordResults(ctx, wl, results)
+	if len(hits) == 0 {
+		return
+	}
+	w.drainBacklog(ctx, wl, pass)
+	for i := range hits {
+		hits[i].auto = pass.queued[hits[i].hash]
 	}
 	w.notifyHits(ctx, wl, hits)
+}
+
+// reread returns the watch as it is now, or nil when the pass must stop: it is
+// gone, searches for something else, or needs a new baseline.
+func (w *Worker) reread(ctx context.Context, wl *Watchlist) *Watchlist {
+	now, err := w.store.getByID(ctx, wl.ID)
+	if err != nil {
+		log.Printf("watchlist[%d]: gone during its search: %v", wl.ID, err)
+		return nil
+	}
+	if now.Query != wl.Query || now.Category != wl.Category || now.LastChecked.IsZero() != wl.LastChecked.IsZero() {
+		return nil
+	}
+	return now
 }
 
 func (w *Worker) resolveTopic(wl *Watchlist) string {
@@ -256,24 +283,32 @@ func (w *Worker) resolveTopic(wl *Watchlist) string {
 	return w.defaultTopic
 }
 
-// recordResult marks one result as seen and, when the pass allows it, auto-
-// downloads it. It returns the buffered hit plus whether the result was
-// previously unseen; notification is deferred to notifyHits so an entire pass
+// recordResults marks the results as seen and returns the previously unseen
+// ones. Those the watch wants to download go to the backlog, where drainBacklog
+// takes them from. Notification is deferred to notifyHits so an entire pass
 // emits a single aggregated message instead of one alert per result.
-func (w *Worker) recordResult(ctx context.Context, wl *Watchlist, r jackett.Result, allowAuto bool) (newHit, bool) {
-	if r.Seeders < wl.MinSeeders || r.InfoHash == "" {
-		return newHit{}, false
+func (w *Worker) recordResults(ctx context.Context, wl *Watchlist, results []jackett.Result) []newHit {
+	var hits []newHit
+	for _, r := range results {
+		if r.Seeders < wl.MinSeeders || r.InfoHash == "" {
+			continue
+		}
+		var isNew bool
+		var err error
+		if w.wantsAuto(wl, r) {
+			isNew, err = w.store.markSeenForLater(ctx, wl, r)
+		} else {
+			isNew, err = markSeen(ctx, w.store.db, wl.ID, r)
+		}
+		if err != nil {
+			log.Printf("watchlist[%d]: MarkSeen failed: %v", wl.ID, err)
+			continue
+		}
+		if isNew {
+			hits = append(hits, newHit{hash: r.InfoHash, title: r.Title, seeders: r.Seeders, size: r.Size, magnet: pickMagnet(r)})
+		}
 	}
-	isNew, err := w.store.MarkSeen(ctx, wl.ID, r.InfoHash, r.Title, pickMagnet(r), r.Seeders, r.Size)
-	if err != nil {
-		log.Printf("watchlist[%d]: MarkSeen failed: %v", wl.ID, err)
-		return newHit{}, false
-	}
-	if !isNew {
-		return newHit{}, false
-	}
-	auto := w.maybeAutoDownload(ctx, wl, r, allowAuto)
-	return newHit{title: r.Title, seeders: r.Seeders, size: r.Size, magnet: pickMagnet(r), auto: auto}, true
+	return hits
 }
 
 // notifyHits emits ONE notification per pass covering every new hit. A single
@@ -337,30 +372,10 @@ func aggregateHits(wl *Watchlist, hits []newHit) (title, body, magnet string) {
 	return fmt.Sprintf("%s: %d new results", wl.Query, len(hits)), body, ""
 }
 
-// maybeAutoDownload enqueues the hit when the watchlist opted in and the
-// release passes the quality filters. Best-effort: an enqueue failure only
-// logs — the user still gets the regular notification with the magnet.
-func (w *Worker) maybeAutoDownload(ctx context.Context, wl *Watchlist, r jackett.Result, allowAuto bool) bool {
-	if !allowAuto || !wl.AutoDownload || w.enqueuer == nil {
-		return false
-	}
-	if !wl.MatchesFilters(r.Title, r.Size) {
-		return false
-	}
-	// The hit was already recorded as seen, so a cancelled enqueue would never be
-	// retried: enqueue and its queued-flag run on one ctx that survives a pass
-	// cancelled by shutdown.
-	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	if err := w.enqueuer.EnqueueMagnet(fctx, wl.UserID, r.InfoHash, r.Title, pickMagnet(r), r.Tracker); err != nil {
-		log.Printf("watchlist[%d]: auto-download enqueue failed: %v", wl.ID, err)
-		return false
-	}
-	if err := w.store.MarkAutoDownloaded(fctx, wl.ID, r.InfoHash); err != nil {
-		log.Printf("watchlist[%d]: MarkAutoDownloaded failed: %v", wl.ID, err)
-	}
-	log.Printf("watchlist[%d]: auto-download enqueued %q (user %d)", wl.ID, r.Title, wl.UserID)
-	return true
+// wantsAuto reports whether the watchlist opted in to downloading r and the
+// release passes its quality filters.
+func (w *Worker) wantsAuto(wl *Watchlist, r jackett.Result) bool {
+	return wl.AutoDownload && w.enqueuer != nil && pickMagnet(r) != "" && wl.MatchesFilters(r.Title, r.Size)
 }
 
 func pickMagnet(r jackett.Result) string {

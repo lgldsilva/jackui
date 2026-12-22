@@ -397,7 +397,7 @@
     "min_seeders": "Mín. seeders",
     "ntfy_placeholder": "Tópico ntfy.sh (em branco = usa o padrão do servidor)",
     "auto_download": "Baixar automaticamente novos resultados",
-    "auto_download_help": "Novos torrents que passarem nos filtros entram direto na fila de downloads (máx. 3 por verificação). A primeira verificação só registra os resultados atuais — nada é baixado retroativamente.",
+    "auto_download_help": "Novos torrents que passarem nos filtros entram direto na fila de downloads (máx. 3 por verificação; até 30 outros esperam as próximas, por no máximo 30 dias, e os que passarem disso são apenas avisados). O torrent é baixado inteiro. A primeira verificação só registra os resultados atuais — nada é baixado retroativamente.",
     "min_resolution": "Resolução mínima",
     "codec": "Codec",
     "max_size_gb": "Tamanho máx. (GB)",

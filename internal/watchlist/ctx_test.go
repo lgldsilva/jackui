@@ -30,7 +30,13 @@ func TestStoreCallsHonourCancelledContext(t *testing.T) {
 		"ListDue":            func() error { _, err := s.ListDue(ctx, time.Now()); return err },
 		"MarkSeen":           func() error { _, err := s.MarkSeen(ctx, w.ID, "h", "t", "m", 1, 1); return err },
 		"MarkAutoDownloaded": func() error { return s.MarkAutoDownloaded(ctx, w.ID, "h") },
-		"MarkChecked":        func() error { return s.MarkChecked(ctx, w.ID, time.Now()) },
+		"checkIn":            func() error { _, err := s.checkIn(ctx, w, time.Now()); return err },
+		"finishBaseline":     func() error { return s.finishBaseline(ctx, w) },
+		"markSeenForLater":   func() error { _, err := s.markSeenForLater(ctx, w, release(0)); return err },
+		"backlog":            func() error { _, err := s.backlog(ctx, w.ID); return err },
+		"purgeBacklog":       func() error { return s.purgeBacklog(ctx, w.ID) },
+		"dropFromBacklog":    func() error { return s.dropFromBacklog(ctx, w.ID, "h") },
+		"markTried":          func() error { return s.markTried(ctx, w.ID, "h") },
 		"Hits":               func() error { _, err := s.Hits(ctx, 1, w.ID, 10); return err },
 	}
 	for name, call := range calls {

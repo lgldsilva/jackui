@@ -218,7 +218,8 @@ func TestActivePolicyEndToEnd(t *testing.T) {
 		}
 		queue := watchlistEnqueuer(e.deps)
 		hit := func(who string) error {
-			return queue.EnqueueMagnet(ctx, e.ids[who], e2eThird, "hit", "magnet:?xt=urn:btih:"+e2eThird, "")
+			_, err := queue.EnqueueMagnet(ctx, e.ids[who], e2eThird, "hit", "magnet:?xt=urn:btih:"+e2eThird, "")
+			return err
 		}
 		if err := hit("bia"); !errors.Is(err, errAutoDownloadRefused) {
 			t.Fatalf("watchlist hit queued for bia: %v", err)

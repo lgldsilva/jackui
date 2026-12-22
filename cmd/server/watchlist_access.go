@@ -19,13 +19,13 @@ type policyEnqueuer struct {
 }
 
 // NOSONAR: the parameter list is the watchlist.Enqueuer contract.
-func (p policyEnqueuer) EnqueueMagnet(ctx context.Context, userID int, infoHash, name, magnet, tracker string) error {
+func (p policyEnqueuer) EnqueueMagnet(ctx context.Context, userID int, infoHash, name, magnet, tracker string) (bool, error) {
 	ok, err := p.allowed(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("access policy unavailable: %w", err)
+		return false, fmt.Errorf("access policy unavailable: %w", err)
 	}
 	if !ok {
-		return errAutoDownloadRefused
+		return false, errAutoDownloadRefused
 	}
 	return p.next.EnqueueMagnet(ctx, userID, infoHash, name, magnet, tracker)
 }

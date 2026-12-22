@@ -54,7 +54,8 @@ const (
 //   - FileIndexWholeTorrent (-2): download the ENTIRE torrent as ONE queue
 //     item (t.DownloadAll, aggregate progress, completion moves every file).
 //     Created by the Transmission RPC shim (Sonarr/Radarr expect the whole
-//     release on disk so they can import every file in a multi-file/season pack).
+//     release on disk so they can import every file in a multi-file/season pack), the watch folder and the
+//     watchlist auto-download.
 //
 // A sentinel (instead of a new whole_torrent column) keeps the
 // UNIQUE(user_id, info_hash, file_index) constraint doing the dedupe work for
@@ -70,6 +71,10 @@ const (
 // apps). Used to scope the auto-promote-to-Downloads behavior to *arr downloads,
 // leaving JackUI UI downloads untouched.
 const SourceArr = "arr"
+
+// SourceWatchlist marks a download a watchlist queued by itself. Everything
+// treats it like one its owner added, except collapseSingleFile.
+const SourceWatchlist = "watchlist"
 
 const errInvalidStatus = "invalid status: %s"
 const errInvalidPriority = "invalid priority: %s"
@@ -124,7 +129,8 @@ type Download struct {
 	// the original (an alternative source). Empty = downloading the original.
 	ActiveMagnet string `json:"activeMagnet,omitempty"`
 	// Origin of the download: SourceArr when created via the Transmission RPC shim
-	// (Sonarr/Radarr/Prowlarr), empty for the JackUI UI. Drives auto-promote.
+	// (Sonarr/Radarr/Prowlarr), SourceWatchlist for a watchlist auto-download,
+	// empty for the JackUI UI. SourceArr drives auto-promote.
 	Source string `json:"source,omitempty"`
 	// Chosen destination (download-to-bulk). DestBase is a writable destination the
 	// user picked (a mount or promote dir, validated at create against the user's
