@@ -42,16 +42,29 @@ func (s *Store) deleteScoped(ctx context.Context, id, userID int, isAdmin bool) 
 	if row == nil {
 		return nil, nil // already gone — idempotent no-op
 	}
-	q := `DELETE FROM downloads WHERE id=?`
-	args := []any{id}
-	if !isAdmin {
-		q += ` AND user_id=?`
-		args = append(args, userID)
-	}
-	if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+	if err := s.deleteRow(ctx, row); err != nil {
 		return nil, err
 	}
 	return row, nil
+}
+
+// deleteRow deletes row and, with the last one of the torrent, its preferences.
+func (s *Store) deleteRow(ctx context.Context, row *Download) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockTorrent(ctx, tx, row.UserID, row.InfoHash); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM downloads WHERE id=? AND user_id=?`, row.ID, row.UserID); err != nil {
+		return err
+	}
+	if err := dropUnusedPrefs(ctx, tx, row.UserID, row.InfoHash); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // lookupForDelete fetches the row a delete is about to remove, honoring the

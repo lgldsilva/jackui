@@ -29,7 +29,7 @@ func (s *Store) CreateLinked(ctx context.Context, d Download, externalPath strin
 		}
 		return s.Get(ctx, d.UserID, existing.ID)
 	}
-	// PG driver has no LastInsertId → RETURNING id (mirrors createOne).
+	// PG driver has no LastInsertId → RETURNING id (mirrors insertRow).
 	var id int64
 	err := s.db.QueryRowContext(ctx, `
 		INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet,

@@ -232,7 +232,7 @@ func (s *Store) Get(ctx context.Context, userID, id int) (*Download, error) {
 	return s.getWith(ctx, s.db, userID, id)
 }
 
-// getWith reads a row through `x`. createOne passes the open Tx so a batch's
+// getWith reads a row through `x`. Add passes the open Tx so a batch's
 // idempotency read sees rows inserted earlier in the SAME transaction — reading
 // off s.db (a separate connection) wouldn't see those uncommitted writes.
 func (s *Store) getWith(ctx context.Context, x execer, userID, id int) (*Download, error) {
