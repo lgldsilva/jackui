@@ -11,14 +11,14 @@ import (
 // does the order of the torrents overtaken. Only rows already locked move.
 const sqlMoveToTop = `
 	WITH waiting AS (
-		SELECT info_hash, MIN(COALESCE(queued_since, created_at)) AS place FROM downloads
+		SELECT lower(info_hash) AS hash, MIN(COALESCE(queued_since, created_at)) AS place FROM downloads
 		WHERE id = ANY(?) AND priority=?
-		GROUP BY info_hash
+		GROUP BY 1
 	), shifted AS (
-		SELECT info_hash, LEAD(place, 1, CURRENT_TIMESTAMP) OVER (ORDER BY place, info_hash) AS place FROM waiting
+		SELECT hash, LEAD(place, 1, CURRENT_TIMESTAMP) OVER (ORDER BY place, hash) AS place FROM waiting
 	), overtaken AS (
 		UPDATE downloads d SET queued_since=s.place FROM shifted s
-		WHERE d.id = ANY(?) AND d.priority=? AND d.info_hash=s.info_hash
+		WHERE d.id = ANY(?) AND d.priority=? AND lower(d.info_hash)=s.hash
 	)
 	UPDATE downloads SET stalls=0,
 		queued_since=COALESCE((SELECT MIN(place) FROM waiting) - interval '1 microsecond', CURRENT_TIMESTAMP)

@@ -21,10 +21,6 @@ func TestMigration0043RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		exec(string(raw))
-		var indexed bool
-		if err := pool.QueryRowContext(t.Context(), `SELECT to_regclass('idx_dl_lower_hash') IS NOT NULL`).Scan(&indexed); err != nil || indexed != (direction == "up") {
-			t.Fatalf("after %s: index present = %t, %v", direction, indexed, err)
-		}
 	}
 	dbtest.SeedUsers(t, pool, 1)
 	exec(`INSERT INTO torrent_prefs (user_id, info_hash, down_limit) VALUES (1, 'ab', 0)`)

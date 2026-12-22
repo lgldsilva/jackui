@@ -28,6 +28,13 @@ func TestPackSeedOrders(t *testing.T) {
 			t.Fatal(got, err)
 		}
 	}
+	if _, err := store.db.Exec(`INSERT INTO downloads(user_id,info_hash,file_index,file_path,file_size,name,magnet)
+		VALUES(5,upper($1),0,'',1,'n','magnet:?tr=udp://old.example:80')`, k.InfoHash); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.TrackerDomains(ctx, 5, []string{k.InfoHash}); err != nil || len(got) != 1 || len(got[k.InfoHash]) != 2 {
+		t.Fatalf("with an upper-case download row: %v %v", got, err)
+	}
 	batch, err := store.BeginSeedBatch(ctx, 5, k)
 	if err != nil {
 		t.Fatal(err)

@@ -125,6 +125,30 @@ test_index_snapshot_boundary() {
 	rm -rf -- "${repo}" "${temp_root}"
 }
 
+# A release branch starts at an older commit: what main changed since then is not
+# part of its patch.
+test_patch_starts_at_the_merge_base() {
+	local repo temp_root base tree main head
+	repo=$(mktemp -d)
+	temp_root=$(mktemp -d)
+	make_index_repo "${repo}"
+	base="$(git -C "${repo}" rev-parse refs/remotes/origin/main)"
+	printf '%s\n' hotfix >"${repo}/hotfix.txt"
+	git -C "${repo}" add hotfix.txt
+	head="$(printf 'hotfix\n' | git -C "${repo}" commit-tree "$(git -C "${repo}" write-tree)" -p "${base}")"
+	git -C "${repo}" update-ref HEAD "${head}"
+	tree="$(printf '100644 blob %s\tmain-only.txt\n' "$(git -C "${repo}" rev-parse HEAD:tracked.txt)" | git -C "${repo}" mktree)"
+	main="$(printf 'main moved\n' | git -C "${repo}" commit-tree "${tree}" -p "${base}")"
+	git -C "${repo}" update-ref refs/remotes/origin/main "${main}"
+	CI_TEMP_ROOT="${temp_root}"
+	CI_SNAPSHOT_DIR=""
+	create_index_snapshot "${repo}"
+	grep -Fq 'hotfix.txt' "${CI_SNAPSHOT_DIR}/.ci-golangci.patch" || fail 'patch missed the change of the branch'
+	! grep -Eq 'main-only.txt|tracked.txt' "${CI_SNAPSHOT_DIR}/.ci-golangci.patch" || fail 'patch blames the branch for what main changed'
+	remove_snapshot "${CI_SNAPSHOT_DIR}" "${temp_root}"
+	rm -rf -- "${repo}" "${temp_root}"
+}
+
 test_conflict_and_artifact_fail_closed() {
 	local artifact_dir
 	# shellcheck disable=SC2329 # Called indirectly by assert_project_unused.
@@ -403,6 +427,7 @@ test_allowlisted_env_and_redaction
 test_validation
 test_run_suffix_is_unique
 test_index_snapshot_boundary
+test_patch_starts_at_the_merge_base
 test_conflict_and_artifact_fail_closed
 test_artifact_directory_must_be_empty
 test_jackett_endpoint_is_scoped_to_smoke

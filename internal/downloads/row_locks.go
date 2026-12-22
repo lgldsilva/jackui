@@ -37,15 +37,16 @@ func (l *lockedRows) file(index int) *Download {
 	return nil
 }
 
-// lockForAdd takes every existing row the add may write, all at once. The hash
-// is compared in lower case: rows of older releases have it as it was sent.
+const sqlLockForAdd = dlSelect + `WHERE user_id=? AND (info_hash IN (?, ?)
+	OR (?::boolean AND status=? AND archived_at IS NULL)) ORDER BY id FOR UPDATE`
+
+// lockForAdd takes every existing row the add may write, all at once.
 func (s *Store) lockForAdd(ctx context.Context, tx *dbutil.Tx, p AddParams) (*lockedRows, error) {
 	if err := lockQueue(ctx, tx, p.UserID); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, dlSelect+`WHERE user_id=? AND (lower(info_hash)=?
-		OR (?::boolean AND status=? AND archived_at IS NULL)) ORDER BY id FOR UPDATE`,
-		p.UserID, p.InfoHash, p.QueueTop, StatusQueued)
+	lower, upper := hashSpellings(p.InfoHash)
+	rows, err := tx.QueryContext(ctx, sqlLockForAdd, p.UserID, lower, upper, p.QueueTop, StatusQueued) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}

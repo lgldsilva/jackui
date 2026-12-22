@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 )
@@ -24,6 +25,9 @@ func (s *Store) CreateSeedingFromFile(ctx context.Context, d Download) (*Downloa
 		return nil, errInvalidSeedRow
 	}
 	hash := strings.ToLower(d.InfoHash)
+	if existing, err := s.GetByKey(ctx, d.UserID, hash, d.FileIndex); err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return existing, err
+	}
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet, tracker, category,
 			status, bytes_downloaded, completed_at, keep_seeding, priority)
@@ -43,6 +47,9 @@ func (s *Store) OtherCompletedRow(ctx context.Context, infoHash string, exceptID
 	return s.OtherCompletedRowExcept(ctx, infoHash, []int64{int64(exceptID)})
 }
 
+const sqlOtherCompletedRow = `SELECT EXISTS (SELECT 1 FROM downloads
+		WHERE info_hash IN (?, ?) AND NOT (id = ANY(?)) AND status = ? AND archived_at IS NULL)`
+
 // OtherCompletedRowExcept is OtherCompletedRow excluding every row in
 // exceptIDs: the rows of a whole multi-file pack being stopped together.
 func (s *Store) OtherCompletedRowExcept(ctx context.Context, infoHash string, exceptIDs []int64) (bool, error) {
@@ -50,8 +57,7 @@ func (s *Store) OtherCompletedRowExcept(ctx context.Context, infoHash string, ex
 		exceptIDs = []int64{}
 	}
 	var found bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
-		WHERE info_hash = ? AND NOT (id = ANY(?)) AND status = ? AND archived_at IS NULL)`,
-		strings.ToLower(infoHash), exceptIDs, StatusCompleted).Scan(&found)
+	lower, upper := hashSpellings(infoHash)
+	err := s.db.QueryRowContext(ctx, sqlOtherCompletedRow, lower, upper, exceptIDs, StatusCompleted).Scan(&found)
 	return found, err
 }

@@ -182,10 +182,11 @@ func (s *Store) StopSeedByInfoHash(ctx context.Context, userID int, infoHash str
 	if infoHash == "" {
 		return nil
 	}
+	lower, upper := hashSpellings(infoHash)
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE downloads SET seed_stopped_at=CURRENT_TIMESTAMP
-		WHERE id IN (SELECT id FROM downloads WHERE user_id=? AND info_hash=? ORDER BY id FOR UPDATE)`,
-		userID, infoHash)
+		WHERE id IN (SELECT id FROM downloads WHERE user_id=? AND info_hash IN (?, ?) ORDER BY id FOR UPDATE)`,
+		userID, lower, upper)
 	return err
 }
 
@@ -221,9 +222,10 @@ func (s *Store) UpdateProgressBatch(ctx context.Context, items []ProgressUpdate)
 
 // RequestLocalSeed keeps a verified local row eligible for seed on reboot.
 func (s *Store) RequestLocalSeed(ctx context.Context, d *Download) (bool, error) {
+	lower, upper := hashSpellings(d.InfoHash)
 	result, err := s.db.ExecContext(ctx, `UPDATE downloads SET seed_after=true,seed_stopped_at=NULL
- WHERE user_id=? AND id=? AND info_hash=? AND status='completed' AND archived_at IS NULL AND NOT keep_seeding
- AND seed_stopped_at IS NOT DISTINCT FROM ?`, d.UserID, d.ID, d.InfoHash, d.SeedStoppedAt)
+ WHERE user_id=? AND id=? AND info_hash IN (?, ?) AND status='completed' AND archived_at IS NULL AND NOT keep_seeding
+ AND seed_stopped_at IS NOT DISTINCT FROM ?`, d.UserID, d.ID, lower, upper, d.SeedStoppedAt)
 	if err != nil {
 		return false, err
 	}
