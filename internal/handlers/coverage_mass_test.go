@@ -53,7 +53,7 @@ func TestMassValidationCoverage(t *testing.T) {
 		// lyrics.go — disabled client rejects before network access
 		{"lyrics no key", LyricsGet(lyrClient), http.MethodGet, "/api/lyrics", "", nil, http.StatusBadRequest, "title is required"},
 		// stream_playback.go — malformed JSON rejected before streamer access
-		{"stream set limits malformed", StreamSetLimits(s), http.MethodPost, "/api/stream/limits", "{", nil, http.StatusBadRequest, "unexpected EOF"},
+		{"stream set limits malformed", StreamSetLimits(&config.Config{}, "", s), http.MethodPost, "/api/stream/limits", "{", nil, http.StatusBadRequest, "unexpected EOF"},
 		{"stream set priority malformed", StreamSetPriority(s), http.MethodPost, "/api/stream/priority", "{", gin.Params{{Key: "hash", Value: hash}}, http.StatusBadRequest, "unexpected EOF"},
 		// stream_settings.go — malformed JSON rejected before streamer access
 		{"stream file priority malformed", StreamSetFilePriority(s), http.MethodPost, "/api/stream/file-priority", "{", gin.Params{{Key: "hash", Value: hash}, {Key: "idx", Value: "0"}}, http.StatusBadRequest, "unexpected EOF"},

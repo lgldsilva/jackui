@@ -3,7 +3,6 @@ package streamer
 import (
 	"context"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -67,36 +66,14 @@ func runBandwidthScheduler(ctx context.Context, s *Streamer, cfg *config.Config)
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 
-	lastDown, lastUp := int64(-2), int64(-2) // Initial dummy values
+	// A boot inside a window must not run on the base limits until the first tick.
+	s.ApplyBandwidth(cfg, time.Now())
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			lastDown, lastUp = applyBandwidthSchedule(s, cfg, time.Now(), lastDown, lastUp)
+			s.ApplyBandwidth(cfg, time.Now())
 		}
 	}
-}
-
-// applyBandwidthSchedule resolves the active schedule (or defaults) and pushes
-// rate limits only when they change. Returns the last-applied pair.
-func applyBandwidthSchedule(s *Streamer, cfg *config.Config, now time.Time, lastDown, lastUp int64) (int64, int64) {
-	targetDown, targetUp := resolveBandwidthTargets(cfg, now)
-	if targetDown == lastDown && targetUp == lastUp {
-		return lastDown, lastUp
-	}
-	s.SetRateLimits(targetDown, targetUp)
-	log.Printf("[BandwidthScheduler] Bandwidth limits updated to download=%d B/s, upload=%d B/s (current time: %02d:%02d)", targetDown, targetUp, now.Hour(), now.Minute())
-	return targetDown, targetUp
-}
-
-func resolveBandwidthTargets(cfg *config.Config, now time.Time) (down, up int64) {
-	// Snapshot: PUT /api/stream/settings rewrites cfg.Stream concurrently.
-	st := cfg.StreamSnapshot()
-	for _, sched := range st.BandwidthSchedules {
-		if InTimeRange(now, sched.TimeRange) {
-			return sched.MaxDownloadRate, sched.MaxUploadRate
-		}
-	}
-	return st.MaxDownloadRate, st.MaxUploadRate
 }

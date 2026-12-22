@@ -96,7 +96,7 @@ export type StreamSettingsDefaults = {
   pieceHashers: number
 }
 
-export type StreamSettingsResponse = StreamSettings & { defaults: StreamSettingsDefaults }
+export type StreamSettingsResponse = StreamSettings & { defaults: StreamSettingsDefaults; rateLimits: StreamLimits }
 
 export type StreamRate = {
   downRate: number
@@ -169,7 +169,13 @@ export type StreamProbe = {
 
 export type StreamPriority = 'low' | 'normal' | 'high'
 
+// Global caps in bytes/sec, 0 = unlimited. down/up are the saved base;
+// effective* are in force now (they differ while a scheduled window is active).
 export type StreamLimits = {
   down: number
   up: number
+  effectiveDown: number
+  effectiveUp: number
+  window?: string
+  envManaged?: ('down' | 'up')[]
 }

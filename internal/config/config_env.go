@@ -231,8 +231,8 @@ func applyStreamEnv(cfg *Config) {
 // the storage backend. Rates come in MB/s in the env (more readable) and are converted
 // to bytes/sec in the config.
 func applyStreamPerfEnv(cfg *Config) {
-	applyEnvInt64MB(&cfg.Stream.MaxDownloadRate, "JACKUI_STREAM_DOWN_MBPS")
-	applyEnvInt64MB(&cfg.Stream.MaxUploadRate, "JACKUI_STREAM_UP_MBPS")
+	applyEnvInt64MB(&cfg.Stream.MaxDownloadRate, envStreamDownMBps)
+	applyEnvInt64MB(&cfg.Stream.MaxUploadRate, envStreamUpMBps)
 	applyEnvInt(&cfg.Stream.ReadaheadMB, "JACKUI_READAHEAD_MB")
 	if v := os.Getenv("JACKUI_STORAGE_BACKEND"); v != "" {
 		cfg.Stream.StorageBackend = v

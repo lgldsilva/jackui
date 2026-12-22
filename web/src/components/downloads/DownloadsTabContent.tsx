@@ -47,13 +47,6 @@ export function DownloadsTabContent(props: {
   readonly onStopSeedMany: (ds: DownloadEntry[]) => void
   readonly onRetryMany: (ds: DownloadEntry[]) => void
   readonly onSetPriority: (id: number, p: DownloadPriority) => void
-  readonly limitDownKB: string
-  readonly limitUpKB: string
-  readonly setLimitDownKB: (v: string) => void
-  readonly setLimitUpKB: (v: string) => void
-  readonly limitsSaving: boolean
-  readonly limitsMsg: string
-  readonly onSaveLimits: () => void
   readonly totalDown: number
   readonly totalUp: number
   readonly totalPeers: number
@@ -67,7 +60,6 @@ export function DownloadsTabContent(props: {
     onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete, onTorrentPlay,
     onPause, onResume, onDelete, onPlay, onInspect, openLocalFor,
     onPromote, onStopSeed, onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany, onSetPriority,
-    limitDownKB, limitUpKB, setLimitDownKB, setLimitUpKB, limitsSaving, limitsMsg, onSaveLimits,
     totalDown, totalUp, totalPeers, drive, onArchiveMany,
   } = props
   return (
@@ -148,13 +140,6 @@ export function DownloadsTabContent(props: {
       )}
       {activeTab === 'network' && (
         <NetworkTab
-          limitDownKB={limitDownKB}
-          limitUpKB={limitUpKB}
-          setLimitDownKB={setLimitDownKB}
-          setLimitUpKB={setLimitUpKB}
-          limitsSaving={limitsSaving}
-          limitsMsg={limitsMsg}
-          onSaveLimits={onSaveLimits}
           totalDown={totalDown}
           totalUp={totalUp}
           totalPeers={totalPeers}

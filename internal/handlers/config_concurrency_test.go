@@ -22,7 +22,7 @@ func TestConfigHandlers_ConcurrentWritesAndReadsAreRaceFree(t *testing.T) {
 
 	r := gin.New()
 	r.PUT("/stream", StreamUpdateSettings(cfg, path, nil))
-	r.GET("/stream", StreamGetSettings(cfg, nil))
+	r.GET("/stream", StreamGetSettings(cfg))
 	r.PUT("/config", UpdateConfig(cfg, path, nil, nil))
 	r.GET("/config", GetConfig(cfg, path))
 	r.GET("/clients", GetClients(cfg))

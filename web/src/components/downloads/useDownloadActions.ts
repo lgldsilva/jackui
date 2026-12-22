@@ -7,7 +7,7 @@ import {
   downloadDelete, downloadPause, downloadResume, downloadStopSeed, downloadSetPriority,
   downloadPauseAll, downloadResumeAll, downloadBatchPause, downloadBatchResume, downloadBatchDelete,
   downloadBatchStopSeed,
-  streamPause, streamResume, streamSetPriority, streamPauseAll, streamResumeAll, streamSetLimits,
+  streamPause, streamResume, streamSetPriority, streamPauseAll, streamResumeAll,
   streamDrop, streamDropBatch,
 } from '../../api/client'
 import { markDeleted, clearDeleted, type PendingDeletes } from '../../lib/downloadsReconcile'
@@ -46,20 +46,13 @@ export function useDownloadActions(deps: {
   readonly pendingDeletesRef: MutableRefObject<PendingDeletes>
   readonly reloadDownloadsRef: MutableRefObject<() => Promise<void>>
   readonly loadTorrents: () => Promise<void>
-  readonly loadLimits: () => Promise<void>
-  readonly mountedRef: MutableRefObject<boolean>
-  readonly limitDownKB: string
-  readonly limitUpKB: string
-  readonly setLimitsSaving: (v: boolean) => void
-  readonly setLimitsMsg: (v: string) => void
   readonly completedDownloads: DownloadEntry[]
   readonly downloadsByStatus: StatusGroups
   readonly queuedDownloads: DownloadEntry[]
 }) {
   const {
     items, setItems, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
-    pendingDeletesRef, reloadDownloadsRef, loadTorrents, loadLimits, mountedRef,
-    limitDownKB, limitUpKB, setLimitsSaving, setLimitsMsg,
+    pendingDeletesRef, reloadDownloadsRef, loadTorrents,
     completedDownloads, downloadsByStatus, queuedDownloads,
   } = deps
   const confirm = useConfirm()
@@ -298,19 +291,6 @@ export function useDownloadActions(deps: {
       notifyError(err)
     } finally { setBusyHash(null) }
   }
-  const onSaveLimits = async () => {
-    setLimitsSaving(true); setLimitsMsg('')
-    try {
-      const down = limitDownKB.trim() === '' ? 0 : Math.max(0, Math.round(Number(limitDownKB) * 1024))
-      const up = limitUpKB.trim() === '' ? 0 : Math.max(0, Math.round(Number(limitUpKB) * 1024))
-      if (!Number.isFinite(down) || !Number.isFinite(up)) { setLimitsMsg(t('downloads.page.invalidValues')); return }
-      await streamSetLimits({ down, up })
-      setLimitsMsg(t('downloads.page.limitsApplied'))
-      await loadLimits()
-      globalThis.setTimeout(() => { if (mountedRef.current) setLimitsMsg('') }, 2500)
-    } catch { setLimitsMsg(t('downloads.page.saveFailed')) } finally { setLimitsSaving(false) }
-  }
-
   // Global batch actions (reused by the desktop's inline bar and the mobile
   // "Actions" Sheet).
   const doResumeAll = async () => {
@@ -374,7 +354,7 @@ export function useDownloadActions(deps: {
     onPause, onResume, onSetPriority, onDelete, onPromote, onPromoteSelected,
     onBatchPause, onBatchResume, onBatchDelete, handleToggleSelectAll, onPromoted,
     onStopSeed, onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany,
-    onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete, onSaveLimits,
+    onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete,
     doResumeAll, doPauseAll, doRemoveCompleted, doClearFailed, doClearQueued, onToggleSelected,
   }
 }

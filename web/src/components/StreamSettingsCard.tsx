@@ -6,16 +6,16 @@ import {
   updateStreamSettings,
   StreamSettings,
   StreamSettingsDefaults,
+  StreamLimits,
   StorageBackend,
 } from '../api/client'
 import { errMessage } from '../lib/errMessage'
+import { loadRate, rateBytes, type RateDraft } from '../lib/rateLimit'
+import { RateLimitField, RateLimitNotice } from './RateLimitFields'
 
-const MIB = 1024 * 1024
-
-// UI-friendly form: rates in MB/s (the API uses bytes/sec). Conversion on load/save.
 type Form = {
-  downMbps: number
-  upMbps: number
+  down: RateDraft
+  up: RateDraft
   readaheadMB: number
   storageBackend: StorageBackend
   maxConnsPerTorrent: number
@@ -30,8 +30,8 @@ type Form = {
 
 function toForm(s: StreamSettings): Form {
   return {
-    downMbps: Math.round(s.maxDownloadRate / MIB),
-    upMbps: Math.round(s.maxUploadRate / MIB),
+    down: loadRate(s.maxDownloadRate),
+    up: loadRate(s.maxUploadRate),
     readaheadMB: s.readaheadMB,
     storageBackend: s.storageBackend,
     maxConnsPerTorrent: s.maxConnsPerTorrent,
@@ -44,10 +44,14 @@ function toForm(s: StreamSettings): Form {
   }
 }
 
-function toPayload(f: Form): StreamSettings {
+// null: a rate field holds something that is not a limit.
+function toPayload(f: Form): StreamSettings | null {
+  const maxDownloadRate = rateBytes(f.down)
+  const maxUploadRate = rateBytes(f.up)
+  if (maxDownloadRate === null || maxUploadRate === null) return null
   return {
-    maxDownloadRate: f.downMbps * MIB,
-    maxUploadRate: f.upMbps * MIB,
+    maxDownloadRate,
+    maxUploadRate,
     readaheadMB: f.readaheadMB,
     storageBackend: f.storageBackend,
     maxConnsPerTorrent: f.maxConnsPerTorrent,
@@ -123,6 +127,7 @@ export default function StreamSettingsCard() {
   const { t } = useTranslation()
   const [form, setForm] = useState<Form | null>(null)
   const [defaults, setDefaults] = useState<StreamSettingsDefaults | null>(null)
+  const [limits, setLimits] = useState<StreamLimits | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -133,6 +138,7 @@ export default function StreamSettingsCard() {
       .then((s) => {
         setForm(toForm(s))
         setDefaults(s.defaults)
+        setLimits(s.rateLimits)
       })
       .catch((e: unknown) => setError(errMessage(e)))
       .finally(() => setLoading(false))
@@ -143,11 +149,17 @@ export default function StreamSettingsCard() {
 
   const handleSave = async () => {
     if (!form) return
-    setSaving(true)
     setError('')
     setNotice('')
+    const payload = toPayload(form)
+    if (!payload) {
+      setError(t('downloads.page.invalidValues'))
+      return
+    }
+    setSaving(true)
     try {
-      const { restartRequired } = await updateStreamSettings(toPayload(form))
+      const { restartRequired, rateLimits } = await updateStreamSettings(payload)
+      setLimits(rateLimits)
       setNotice(
         restartRequired
           ? t('stream.saved_restart')
@@ -183,11 +195,10 @@ export default function StreamSettingsCard() {
       {/* Banda — ao vivo */}
       <div className="flex flex-col gap-3">
         <SectionTitle title={t('stream.band')} badge="live" />
+        {limits && <RateLimitNotice limits={limits} />}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <NumberField label={t('stream.download')} value={form.downMbps} onChange={(n) => set('downMbps', n)}
-            placeholder={t('stream.unlimited_placeholder')} suffix="MB/s" />
-          <NumberField label={t('stream.upload')} value={form.upMbps} onChange={(n) => set('upMbps', n)}
-            placeholder={t('stream.unlimited_placeholder')} suffix="MB/s" />
+          <RateLimitField label={t('stream.download')} draft={form.down} onChange={(d) => set('down', d)} />
+          <RateLimitField label={t('stream.upload')} draft={form.up} onChange={(d) => set('up', d)} />
         </div>
       </div>
 

@@ -739,10 +739,9 @@
       "currentUpload": "Upload atual",
       "connectedPeers": "Peers conectados",
       "speedLimits": "Limites de Velocidade",
-      "speedLimitsHint": "Defina limites em KB/s. Deixe em branco ou 0 para ilimitado.",
-      "downloadLimit": "Limite de download (KB/s)",
-      "uploadLimit": "Limite de upload (KB/s)",
-      "unlimited": "Ilimitado",
+      "speedLimitsHint": "Defina limites em KiB/s. Deixe em branco ou 0 para ilimitado.",
+      "downloadLimit": "Limite de download",
+      "uploadLimit": "Limite de upload",
       "applyLimits": "Aplicar limites",
       "invalidValues": "Valores inválidos",
       "limitsApplied": "Limites aplicados",
@@ -1922,6 +1921,14 @@
     "status_incomplete": "incompleto",
     "status_unknown": "—",
     "missing": "faltante"
+  },
+  "rateLimit": {
+    "unlimited": "Ilimitado",
+    "down": "download",
+    "up": "upload",
+    "window": "Janela de banda {{window}} ativa agora: download {{down}}, upload {{up}}. Os limites salvos aqui passam a valer quando ela terminar.",
+    "savedForLater": "Limites salvos. Passam a valer quando a janela {{window}} terminar.",
+    "env": "Definido por variável de ambiente no servidor ({{directions}}): uma mudança feita aqui vale só até o próximo reinício."
   },
   "stream": {
     "badge_live": "ao vivo",

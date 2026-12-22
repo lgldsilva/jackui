@@ -21,7 +21,6 @@ const mocks = {
   streamDrop: vi.fn(),
   streamDropBatch: vi.fn(),
   streamSetPriority: vi.fn(),
-  streamSetLimits: vi.fn(),
   streamPauseAll: vi.fn(),
   streamResumeAll: vi.fn(),
 }
@@ -46,7 +45,6 @@ vi.mock('../../api/client', async () => {
     streamDrop: (...args: unknown[]) => mocks.streamDrop(...args),
     streamDropBatch: (...args: unknown[]) => mocks.streamDropBatch(...args),
     streamSetPriority: (...args: unknown[]) => mocks.streamSetPriority(...args),
-    streamSetLimits: (...args: unknown[]) => mocks.streamSetLimits(...args),
     streamPauseAll: (...args: unknown[]) => mocks.streamPauseAll(...args),
     streamResumeAll: (...args: unknown[]) => mocks.streamResumeAll(...args),
   }
@@ -97,12 +95,6 @@ describe('useDownloadActions', () => {
       pendingDeletesRef: { current: newPendingDeletes() },
       reloadDownloadsRef: { current: vi.fn().mockResolvedValue(undefined) },
       loadTorrents: vi.fn().mockResolvedValue(undefined),
-      loadLimits: vi.fn(),
-      mountedRef: { current: true },
-      limitDownKB: '',
-      limitUpKB: '',
-      setLimitsSaving: vi.fn(),
-      setLimitsMsg: vi.fn(),
       completedDownloads: items.filter(d => d.status === 'completed'),
       downloadsByStatus: {
         downloading: items.filter(d => d.status === 'downloading' || d.status === 'queued'),

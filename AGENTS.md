@@ -38,6 +38,10 @@ scenarios found while operating the project.
   against the container's local time.
 - Always set `TZ` in `.env` (compose default is `America/Sao_Paulo`). Without
   `TZ` the container runs in UTC and windows like "23:00-06:00" shift by 3h.
+- The global rate limit has one source of truth: the BASE in `config.yaml`
+  (`stream.max_download_rate`/`max_upload_rate`). `Streamer.ApplyBandwidth` is the
+  only path from config to the live limiters; never persist
+  `Streamer.RateLimits()`, which holds the window's cap while one is active.
 
 ### Per-user isolation and subfolders (UserSubpath)
 

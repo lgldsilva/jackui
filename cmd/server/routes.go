@@ -195,6 +195,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 			deps.cfg.Stream.SharedDir, func() bool { return deps.cfg.DownloadsQueueSnapshot().AutoPromoteArr },
 		)
 		trpc.SetLockout(deps.loginLockout)
+		trpc.SetRateLimitSaver(handlers.RateLimitSaver(deps.cfg, deps.configPath, deps.streamSrv))
 		if deps.access != nil {
 			trpc.SetAccessCheck(deps.access.RPCAllowed)
 		}
@@ -299,7 +300,7 @@ func registerAdminRoutes(api *gin.RouterGroup, deps *appDeps) *gin.RouterGroup {
 	}
 	adminAPI.GET("/config", handlers.GetConfig(deps.cfg, deps.configPath))
 	adminAPI.PUT("/config", handlers.UpdateConfig(deps.cfg, deps.configPath, deps.jackettClient, deps.streamSrv))
-	adminAPI.GET("/stream/settings", handlers.StreamGetSettings(deps.cfg, deps.streamSrv))
+	adminAPI.GET("/stream/settings", handlers.StreamGetSettings(deps.cfg))
 	adminAPI.PUT("/stream/settings", handlers.StreamUpdateSettings(deps.cfg, deps.configPath, deps.streamSrv))
 	if !deps.cfg.IsEdge() { // edge: /downloads/* is relayed to the primary
 		adminAPI.PUT("/downloads/settings", handlers.DownloadsUpdateSettings(deps.cfg, deps.configPath, func(n int) {
@@ -355,8 +356,8 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	api.GET("/stream/active", handlers.StreamActive(deps.streamSrv))
 	adminAPI.POST("/stream/active/pause", handlers.StreamPauseAll(deps.streamSrv))
 	adminAPI.POST("/stream/active/resume", handlers.StreamResumeAll(deps.streamSrv))
-	api.GET("/stream/limits", handlers.StreamGetLimits(deps.streamSrv))
-	adminAPI.POST("/stream/limits", handlers.StreamSetLimits(deps.streamSrv))
+	api.GET("/stream/limits", handlers.StreamGetLimits(deps.cfg))
+	adminAPI.POST("/stream/limits", handlers.StreamSetLimits(deps.cfg, deps.configPath, deps.streamSrv))
 	ctl := torrentControlGuard(deps)
 	api.POST("/stream/:hash/pause", ctl, handlers.StreamPause(deps.streamSrv))
 	api.POST("/stream/:hash/resume", ctl, handlers.StreamResume(deps.streamSrv))
