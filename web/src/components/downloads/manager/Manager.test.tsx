@@ -155,7 +155,7 @@ it('sorts, hides and restores columns, filters server and tracker, toggles rows 
 
 it('does not expose admin probes or selection commands to guests',()=>{
   render(<Manager {...props()} admin={false} guest/>)
-  expect(mocks.port).not.toHaveBeenCalled()
+  expect(mocks.port.mock.calls.map(c => c[0])).toEqual(['/downloads/node-status'])
   expect(at('.dm-row input')).toBeDisabled()
   expect(document.querySelector('.dm-new')).toBeNull()
   expect(document.querySelector('[aria-label=Pausar]')).toBeNull()

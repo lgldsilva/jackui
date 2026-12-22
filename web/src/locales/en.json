@@ -1,5 +1,27 @@
 {
   "manager": {
+    "status": {
+      "free": "Free space",
+      "nodes": "{{total}} nodes",
+      "connection": "Connection",
+      "unknown": "unknown",
+      "port": {
+        "reachable": "port reachable",
+        "unreachable": "port not reachable",
+        "unknown": "unknown"
+      },
+      "portHint": {
+        "reachable": "A peer from outside connected to this server in the last hour.",
+        "unreachable": "Peers from outside cannot open a connection to this server.",
+        "unknown": "No way to tell yet: no peer from outside connected in the last hour."
+      },
+      "down": "Download",
+      "up": "Upload",
+      "unlimited": "unlimited",
+      "totals": "Limit: {{limit}}. Since the server started: {{session}}",
+      "openLimits": "Open network and limits",
+      "details": "Connection details"
+    },
     "missingFiles": "Missing files",
     "checking": "Checking",
     "stalledDownloading": "Stalled (downloading)",

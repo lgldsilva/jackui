@@ -1,0 +1,23 @@
+.dm footer {display:flex;align-items:center;flex:none;flex-wrap:wrap;gap:6px 16px;padding:6px 13px;background:var(--bg-primary);font-size:12px;border-top:1px solid var(--line);color:var(--text-secondary)}
+.dm-facts {display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;min-width:0}
+.dm-facts>span {display:flex;align-items:center;gap:4px}
+.dm-rates {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-left:auto;font-weight:600}
+.dm-rate {display:flex;align-items:center;gap:6px;padding:2px 6px;border-radius:6px;white-space:nowrap}
+.dm-totals {color:var(--text-secondary);font-weight:400}
+button.dm-rate:hover,.dm-unfold:hover {background:var(--hover-overlay)}
+.dm footer button:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
+.dm-unfold {display:none}
+@container (max-width:1030px) {
+  .dm-rate svg[width="80"] {display:none}
+}
+/* Narrow: one row of rates, in the page flow so it never covers the list. */
+@container (max-width:930px) {
+  .dm footer {font-size:11px;padding:4px 8px;padding-bottom:max(4px,env(safe-area-inset-bottom))}
+  .dm-facts {flex-basis:100%;padding:4px 6px}
+  .dm-rates {margin-left:0;flex:1}
+  .dm-unfold {display:flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;border-radius:6px}
+  .dm footer[data-open=false] :is(.dm-facts,.dm-totals) {display:none}
+}
+@media (max-width:767.98px),(pointer:coarse) {
+  .dm footer button {min-width:44px;min-height:44px}
+}
