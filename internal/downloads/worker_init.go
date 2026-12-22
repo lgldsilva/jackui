@@ -87,6 +87,7 @@ func (w *Worker) resolveAndTrackDownload(ctx context.Context, d Download) (*trac
 	if !w.checkResolvedTarget(ctx, d, t.Name()) {
 		return nil, "", false
 	}
+	w.collapseSingleFile(&d, t)
 	f, whole, ok := w.initTarget(ctx, &d, hash, t)
 	if !ok {
 		return nil, "", false

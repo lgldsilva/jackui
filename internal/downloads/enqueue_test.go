@@ -21,7 +21,7 @@ func newEnqStore(t *testing.T) *Store {
 
 func TestEnqueueMagnet(t *testing.T) {
 	s := newEnqStore(t)
-	if err := s.EnqueueMagnet(context.Background(), 3, "ABCDEF1234", "Show.S01E02.1080p", "magnet:?xt=urn:btih:abcdef1234", "trk"); err != nil {
+	if _, err := s.EnqueueMagnet(context.Background(), 3, "ABCDEF1234", "Show.S01E02.1080p", "magnet:?xt=urn:btih:abcdef1234", "trk"); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.List(context.Background(), 3)
@@ -35,11 +35,14 @@ func TestEnqueueMagnet(t *testing.T) {
 	if d.FileIndex != FileIndexWholeTorrent {
 		t.Fatalf("FileIndex must be -2 (whole torrent), got %d", d.FileIndex)
 	}
+	if d.Source != SourceWatchlist {
+		t.Fatalf("source = %q", d.Source)
+	}
 	if d.Status != StatusQueued || d.Name != "Show.S01E02.1080p" || d.Tracker != "trk" {
 		t.Fatalf("row mismatch: %+v", d)
 	}
 	// Idempotent: a second enqueue of the same hash adds nothing.
-	if err := s.EnqueueMagnet(context.Background(), 3, "abcdef1234", "Show.S01E02.1080p", "magnet:?xt=urn:btih:abcdef1234", "trk"); err != nil {
+	if _, err := s.EnqueueMagnet(context.Background(), 3, "abcdef1234", "Show.S01E02.1080p", "magnet:?xt=urn:btih:abcdef1234", "trk"); err != nil {
 		t.Fatal(err)
 	}
 	list, _ = s.List(context.Background(), 3)
@@ -50,10 +53,10 @@ func TestEnqueueMagnet(t *testing.T) {
 
 func TestEnqueueMagnet_RequiresHashAndMagnet(t *testing.T) {
 	s := newEnqStore(t)
-	if err := s.EnqueueMagnet(context.Background(), 1, "", "name", "magnet:x", ""); err == nil {
+	if _, err := s.EnqueueMagnet(context.Background(), 1, "", "name", "magnet:x", ""); err == nil {
 		t.Fatal("expected error without infoHash")
 	}
-	if err := s.EnqueueMagnet(context.Background(), 1, "hash", "name", "", ""); err == nil {
+	if _, err := s.EnqueueMagnet(context.Background(), 1, "hash", "name", "", ""); err == nil {
 		t.Fatal("expected error without magnet")
 	}
 }
@@ -73,8 +76,9 @@ func TestEnqueueMagnetLeavesTheOwnersRowsAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, uid := range []int{3, 4} {
-				if err := s.EnqueueMagnet(ctx, uid, "ABCDEF1234", "Show", "magnet:y", "trk"); err != nil {
-					t.Fatal(err)
+				added, err := s.EnqueueMagnet(ctx, uid, "ABCDEF1234", "Show", "magnet:y", "trk")
+				if err != nil || added != (uid == 4) {
+					t.Fatalf("account %d: added = %t, %v", uid, added, err)
 				}
 			}
 			list, err := s.List(ctx, 3)

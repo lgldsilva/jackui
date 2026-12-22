@@ -102,3 +102,25 @@ func TestReaddedArrDownloadKeepsItsPromoteFolder(t *testing.T) {
 		t.Fatalf("completes into %q, want %q", got, want)
 	}
 }
+
+// The category of an *arr row is the *arr's own label and names a shared
+// folder; that of any other row is a folder of its owner.
+func TestCategoryIsNotInheritedAcrossTheArr(t *testing.T) {
+	for name, tc := range map[string]struct{ have, add, want string }{
+		"arr from web":             {"", SourceArr, ""},
+		"web from arr":             {SourceArr, "", ""},
+		"arr from arr":             {SourceArr, SourceArr, "Movies"},
+		"web from watchlist":       {SourceWatchlist, "", "Movies"},
+		"arr from watchlist":       {SourceWatchlist, SourceArr, ""},
+		"watchlist from watchlist": {SourceWatchlist, SourceWatchlist, "Movies"},
+		"watchlist from web":       {"", SourceWatchlist, "Movies"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			have, add := readdRow(0, "Movies", ""), readdRow(1, "", "")
+			have.Source, add.Source = tc.have, tc.add
+			mustAdd(t, s, have)
+			wantStored(t, s, mustAdd(t, s, add), tc.want, "")
+		})
+	}
+}

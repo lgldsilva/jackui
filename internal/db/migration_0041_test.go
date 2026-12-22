@@ -27,8 +27,8 @@ func TestMigration0041RoundTrip(t *testing.T) {
 	// What a release that does not know the table does: record a hit, delete
 	// the watchlist.
 	exec(`INSERT INTO watchlist_seen (watchlist_id, info_hash) SELECT id, 'h' FROM watchlists`)
-	exec(`INSERT INTO watchlist_backlog (watchlist_id, info_hash, query) SELECT id, 'h', 'q' FROM watchlists`)
-	if _, err := pool.ExecContext(t.Context(), `INSERT INTO watchlist_backlog (watchlist_id, info_hash, query) SELECT id, 'unseen', 'q' FROM watchlists`); err == nil {
+	exec(`INSERT INTO watchlist_backlog (watchlist_id, info_hash, query, category) SELECT id, 'h', 'q', '' FROM watchlists`)
+	if _, err := pool.ExecContext(t.Context(), `INSERT INTO watchlist_backlog (watchlist_id, info_hash, query, category) SELECT id, 'unseen', 'q', '' FROM watchlists`); err == nil {
 		t.Error("a release that was never recorded as a hit must be refused")
 	}
 	exec(`DELETE FROM watchlists`)

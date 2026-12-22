@@ -72,6 +72,10 @@ const (
 // leaving JackUI UI downloads untouched.
 const SourceArr = "arr"
 
+// SourceWatchlist marks a download a watchlist queued by itself. Everything
+// treats it like one its owner added, except collapseSingleFile.
+const SourceWatchlist = "watchlist"
+
 const errInvalidStatus = "invalid status: %s"
 const errInvalidPriority = "invalid priority: %s"
 
@@ -125,7 +129,8 @@ type Download struct {
 	// the original (an alternative source). Empty = downloading the original.
 	ActiveMagnet string `json:"activeMagnet,omitempty"`
 	// Origin of the download: SourceArr when created via the Transmission RPC shim
-	// (Sonarr/Radarr/Prowlarr), empty for the JackUI UI. Drives auto-promote.
+	// (Sonarr/Radarr/Prowlarr), SourceWatchlist for a watchlist auto-download,
+	// empty for the JackUI UI. SourceArr drives auto-promote.
 	Source string `json:"source,omitempty"`
 	// Chosen destination (download-to-bulk). DestBase is a writable destination the
 	// user picked (a mount or promote dir, validated at create against the user's

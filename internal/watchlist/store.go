@@ -129,10 +129,11 @@ func (s *Store) Create(ctx context.Context, userID int, p Params) (*Watchlist, e
 }
 
 // Update modifies an existing watchlist owned by userID. A schedule change
-// recomputes next_check_at immediately. Changing the query resets last_checked
-// so the next worker pass re-baselines (marks the current results as seen)
-// instead of auto-downloading the whole new result set. Releases still waiting
-// from the previous query, or for a watch that no longer auto-downloads, go too.
+// recomputes next_check_at immediately. An edit that lets the watch find more
+// (another query or category, fewer seeders) resets last_checked so the next
+// worker pass re-baselines (marks the current results as seen) instead of
+// auto-downloading the whole new result set. Releases still waiting from another
+// query or category, or for a watch that no longer auto-downloads, go too.
 func (s *Store) Update(ctx context.Context, userID, id int, p Params) error {
 	if err := p.normalize(); err != nil {
 		return err
@@ -147,12 +148,12 @@ func (s *Store) Update(ctx context.Context, userID, id int, p Params) error {
 		UPDATE watchlists SET query=?, category=?, min_seeders=?, ntfy_topic=?,
 		       sched_kind=?, sched_minutes=?, sched_weekday=?, sched_hour=?, sched_minute=?, next_check_at=?,
 		       auto_download=?, min_resolution=?, max_size_bytes=?, codec=?,
-		       last_checked=CASE WHEN query=? THEN last_checked ELSE NULL END
+		       last_checked=CASE WHEN query=? AND category=? AND min_seeders<=? THEN last_checked ELSE NULL END
 		WHERE id=? AND user_id=?
 	`, p.Query, p.Category, p.MinSeeders, p.NtfyTopic,
 		p.Kind, p.Minutes, p.Weekday, p.Hour, p.Minute, next.UTC(),
 		boolToInt(p.AutoDownload), p.MinResolution, p.MaxSizeBytes, p.Codec,
-		p.Query, id, userID)
+		p.Query, p.Category, p.MinSeeders, id, userID)
 	if err != nil {
 		return err
 	}
@@ -160,8 +161,8 @@ func (s *Store) Update(ctx context.Context, userID, id int, p Params) error {
 	if n == 0 {
 		return errors.New("watchlist not found")
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM watchlist_backlog WHERE watchlist_id=? AND (?=0 OR query<>?)`,
-		id, boolToInt(p.AutoDownload), p.Query); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM watchlist_backlog WHERE watchlist_id=? AND (?=0 OR query<>? OR category<>?)`,
+		id, boolToInt(p.AutoDownload), p.Query, p.Category); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -303,12 +304,18 @@ func markSeen(ctx context.Context, x execer, watchlistID int, r jackett.Result) 
 		INSERT INTO watchlist_seen(watchlist_id, info_hash, title, magnet, seeders, size)
 		VALUES(?, ?, ?, ?, ?, ?)
 		ON CONFLICT(watchlist_id, info_hash) DO NOTHING
-	`, watchlistID, r.InfoHash, r.Title, pickMagnet(r), r.Seeders, r.Size)
+	`, watchlistID, r.InfoHash, storable(r.Title), pickMagnet(r), r.Seeders, r.Size)
 	if err != nil {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// storable drops the bytes PostgreSQL refuses in a text: one such title would
+// fail every baseline of its watch.
+func storable(title string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(title, ""), "\x00", "")
 }
 
 // MarkAutoDownloaded flags a seen hit as auto-enqueued, for display in the UI,
@@ -318,14 +325,6 @@ func (s *Store) MarkAutoDownloaded(ctx context.Context, watchlistID int, infoHas
 		WITH queued AS (DELETE FROM watchlist_backlog WHERE watchlist_id=? AND info_hash=?)
 		UPDATE watchlist_seen SET auto_downloaded=1 WHERE watchlist_id=? AND info_hash=?
 	`, watchlistID, infoHash, watchlistID, infoHash)
-	return err
-}
-
-// MarkChecked refreshes last_checked to now and re-arms next_check_at — call
-// after a worker pass over the item.
-func (s *Store) MarkChecked(ctx context.Context, watchlistID int, next time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE watchlists SET last_checked=CURRENT_TIMESTAMP, next_check_at=? WHERE id=?`,
-		next.UTC(), watchlistID)
 	return err
 }
 

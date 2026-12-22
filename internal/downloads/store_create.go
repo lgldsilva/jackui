@@ -57,7 +57,7 @@ func (s *Store) createOne(ctx context.Context, x execer, d Download, kept keptCa
 func insertQueued(ctx context.Context, x execer, d Download, kept keptCategories) (int, error) {
 	var err error
 	if d.Category == "" {
-		if d.Category, err = kept.of(ctx, x, d.UserID, d.InfoHash); err != nil {
+		if d.Category, err = kept.of(ctx, x, d); err != nil {
 			return 0, err
 		}
 	}
@@ -72,7 +72,7 @@ func insertQueued(ctx context.Context, x execer, d Download, kept keptCategories
 	return int(id), err
 }
 
-// keptCategories remembers, per (user, info_hash), the category their torrent
+// keptCategories remembers, per (user, info_hash, *arr or not), the category their torrent
 // already had: a batch inserts thousands of files and must not re-read all the
 // torrent's rows for each.
 type keptCategories map[torrentOwner]string
@@ -80,19 +80,22 @@ type keptCategories map[torrentOwner]string
 type torrentOwner struct {
 	userID   int
 	infoHash string
+	arr      bool
 }
 
 // of is the category of the owner's newest categorized row of the torrent, or
 // "". A new selection of a torrent they already have must not be filed away
-// from it just because the request named no category.
-func (k keptCategories) of(ctx context.Context, x execer, userID int, infoHash string) (string, error) {
-	key := torrentOwner{userID, infoHash}
+// from it just because the request named no category. Never across the *arr
+// boundary: there the category is the *arr's label and names a shared folder.
+func (k keptCategories) of(ctx context.Context, x execer, d Download) (string, error) {
+	key := torrentOwner{d.UserID, d.InfoHash, d.Source == SourceArr}
 	if category, ok := k[key]; ok {
 		return category, nil
 	}
 	var category string
 	err := x.QueryRowContext(ctx, `SELECT category FROM downloads
-		WHERE user_id=? AND info_hash=? AND category<>'' ORDER BY id DESC LIMIT 1`, userID, infoHash).Scan(&category)
+		WHERE user_id=? AND info_hash=? AND category<>'' AND (source=?)=? ORDER BY id DESC LIMIT 1`,
+		d.UserID, d.InfoHash, SourceArr, key.arr).Scan(&category)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
@@ -181,19 +184,21 @@ func (s *Store) BatchCreate(ctx context.Context, rows []Download) (*BatchResult,
 //
 // An owner who already has any row of the torrent (any selection or status,
 // archived included) keeps it untouched and nothing is added: automation must
-// not resume what they paused nor overlap what they chose.
-func (s *Store) EnqueueMagnet(ctx context.Context, userID int, infoHash, name, magnet, tracker string) error {
+// not resume what they paused nor overlap what they chose. added tells the
+// caller which of the two happened.
+func (s *Store) EnqueueMagnet(ctx context.Context, userID int, infoHash, name, magnet, tracker string) (added bool, err error) {
 	hash := strings.ToLower(infoHash)
 	if existing, err := s.anyRowOf(ctx, s.db, userID, hash); err != nil || existing != nil {
-		return err
+		return false, err
 	}
-	_, err := s.Create(ctx, Download{
+	_, added, err = s.createOne(ctx, s.db, Download{
 		UserID:    userID,
 		InfoHash:  hash,
 		FileIndex: FileIndexWholeTorrent,
 		Name:      name,
 		Magnet:    magnet,
 		Tracker:   tracker,
-	})
-	return err
+		Source:    SourceWatchlist,
+	}, keptCategories{})
+	return added, err
 }

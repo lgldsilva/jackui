@@ -105,7 +105,7 @@ func TestStore_InvalidFilterValues(t *testing.T) {
 func TestStore_UpdateQueryChangeResetsBaseline(t *testing.T) {
 	s := newTestStore(t)
 	w, _ := s.Create(context.Background(), 1, params("old query", "", 1, ""))
-	if err := s.MarkChecked(context.Background(), w.ID, time.Now().Add(time.Hour)); err != nil {
+	if err := markChecked(s, w.ID, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	// Same query: last_checked survives.
@@ -149,8 +149,10 @@ func TestStore_MarkAutoDownloaded(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 type recorderEnqueuer struct {
-	calls []enqueueCall
-	err   error
+	calls  []enqueueCall
+	err    error
+	refuse map[string]bool // hashes it never takes
+	owned  map[string]bool // hashes the owner already has
 }
 
 type enqueueCall struct {
@@ -158,9 +160,12 @@ type enqueueCall struct {
 	infoHash, name, magnet, tracker string
 }
 
-func (e *recorderEnqueuer) EnqueueMagnet(_ context.Context, userID int, infoHash, name, magnet, tracker string) error {
+func (e *recorderEnqueuer) EnqueueMagnet(_ context.Context, userID int, infoHash, name, magnet, tracker string) (bool, error) {
 	e.calls = append(e.calls, enqueueCall{userID, infoHash, name, magnet, tracker})
-	return e.err
+	if e.refuse[infoHash] {
+		return false, errors.New("refused")
+	}
+	return e.err == nil && !e.owned[infoHash], e.err
 }
 
 func autoWorker(t *testing.T, s *Store, searcher *fakeSearcher) (*Worker, *recorderNotifier, *recorderEnqueuer) {
@@ -360,14 +365,13 @@ func TestAggregateHits_TruncatesLongList(t *testing.T) {
 // ctxEnqueuer records whether the ctx it was handed was already done.
 type ctxEnqueuer struct{ doneAtCall *bool }
 
-func (e ctxEnqueuer) EnqueueMagnet(ctx context.Context, _ int, _, _, _, _ string) error {
+func (e ctxEnqueuer) EnqueueMagnet(ctx context.Context, _ int, _, _, _, _ string) (bool, error) {
 	*e.doneAtCall = ctx.Err() != nil
-	return nil
+	return true, nil
 }
 
-// The hit is already recorded as seen when the enqueue runs, so an enqueue
-// cancelled with the pass would be lost for good: it must get a ctx that survives
-// the pass being cancelled (shutdown).
+// Enqueue and backlog must end up agreeing: neither may be cut short by the
+// pass being cancelled (shutdown).
 func TestAutoDownload_EnqueueSurvivesCancelledPass(t *testing.T) {
 	s := newTestStore(t)
 	done := true
@@ -376,7 +380,7 @@ func TestAutoDownload_EnqueueSurvivesCancelledPass(t *testing.T) {
 	pass, cancel := context.WithCancel(context.Background())
 	cancel()
 	wl := &Watchlist{ID: 1, UserID: 1, AutoDownload: true}
-	_ = w.autoDownload(pass, wl, jackett.Result{InfoHash: "aa", Title: "t"})
+	w.autoDownload(pass, wl, jackett.Result{InfoHash: "aa", Title: "t"}, newAutoPass())
 	if done {
 		t.Fatal("enqueue received a cancelled ctx: the auto-download would be dropped")
 	}

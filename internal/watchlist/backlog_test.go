@@ -167,13 +167,13 @@ func TestBacklogSurvivesOtherEdits(t *testing.T) {
 	wantHashes(t, enq, "h00", "h01", "h02", "h03")
 }
 
-// An older release edits a watch without knowing the backlog: neither the
-// changed query nor the fresh baseline may queue what waited under the old one.
+// An older release edits a watch without knowing the backlog: nothing
+// that waited under the old search may be queued.
 func TestBacklogIgnoresWhatAnOlderReleaseLeft(t *testing.T) {
 	for name, edit := range map[string]string{
 		"query":    `UPDATE watchlists SET query='other'`,
 		"disabled": `UPDATE watchlists SET auto_download=0`,
-		"baseline": `UPDATE watchlists SET last_checked=NULL`,
+		"category": `UPDATE watchlists SET category='5000'`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, w, enq, _ := burst(t, 5)
@@ -257,13 +257,13 @@ func TestBacklogWaitsWhileTheQueueRefuses(t *testing.T) {
 	s, w, enq, wl := burst(t, 5)
 	enq.err = errors.New("queue away")
 	w.RunOnce()
-	wantHashes(t, enq, "h00", "h01", "h02", "h03") // one try, not one per release
+	wantHashes(t, enq, "h00", "h01", "h02", "h03", "h04") // once each in a pass
 	if rows := waiting(t, s, wl.ID); len(rows) != 2 {
 		t.Fatalf("%d releases wait, want both", len(rows))
 	}
 	enq.err = nil
 	w.RunOnce()
-	wantHashes(t, enq, "h00", "h01", "h02", "h03", "h03", "h04")
+	wantHashes(t, enq, "h00", "h01", "h02", "h03", "h04", "h03", "h04")
 }
 
 func TestBacklogStoreErrors(t *testing.T) {
@@ -276,12 +276,12 @@ func TestBacklogStoreErrors(t *testing.T) {
 	if _, err := s.backlog(ctx, wl.ID); err == nil {
 		t.Error("backlog ignored a cancelled context")
 	}
-	if n := w.drainBacklog(ctx, wl); n != 0 {
-		t.Errorf("a cancelled pass drained %d", n)
-	}
+	w.drainBacklog(ctx, wl, newAutoPass())
 	wantHashes(t, enq, "h00", "h01", "h02")
 
-	w.arm(ctx, wl, true)
+	if w.arm(ctx, wl) {
+		t.Error("a watch that could not be checked in is searched all the same")
+	}
 	w.seedBaseline(ctx, wl, releases(9))
 	if hits, err := s.Hits(context.Background(), 1, wl.ID, 50); err != nil || len(hits) != 5 {
 		t.Errorf("a cancelled baseline recorded %d hits, %v", len(hits), err)
