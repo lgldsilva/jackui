@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -36,10 +37,11 @@ func New(primaryURL string) (gin.HandlerFunc, error) {
 			r.SetXForwarded()
 			r.Out.Host = target.Host
 			r.Out.Header.Set(HeaderForwardedBy, "1")
-			// The edge answers for the browser: it already checked the origin, and
-			// a second set of CORS headers from the primary would void its own.
+			// The edge answers for the browser: it checks the origin itself, and a
+			// second set of CORS headers from the primary would void its own.
 			r.Out.Header.Del("Origin")
 		},
+		ModifyResponse: dropFramingDefaults,
 		// -1 flushes every write: media bodies and long JSON lists stream through
 		// instead of being buffered on the edge.
 		FlushInterval: -1,
@@ -67,6 +69,22 @@ func New(primaryURL string) (gin.HandlerFunc, error) {
 		rp.ServeHTTP(unwrapWriter{c.Writer}, c.Request)
 		c.Abort()
 	}, nil
+}
+
+// dropFramingDefaults leaves the framing policy to the edge, whose settings may
+// differ from the primary's: two policies would combine into the strictest one.
+// Any other policy (the sandbox of a preview) belongs to the content and stays.
+func dropFramingDefaults(resp *http.Response) error {
+	const csp = "Content-Security-Policy"
+	policies := resp.Header.Values(csp)
+	resp.Header.Del("X-Frame-Options")
+	resp.Header.Del(csp)
+	for _, p := range policies {
+		if !strings.HasPrefix(p, "frame-ancestors ") || strings.Contains(p, ";") {
+			resp.Header.Add(csp, p)
+		}
+	}
+	return nil
 }
 
 // unwrapWriter hides gin's CloseNotify (which panics when the underlying writer

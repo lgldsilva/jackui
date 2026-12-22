@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +142,40 @@ func TestPrimaryDownLogIsSanitized(t *testing.T) {
 	newRouter(t, url).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/downloads/x%0Aforged-entry", nil))
 	if strings.Count(buf.String(), "\n") != 1 || !strings.Contains(buf.String(), "forged-entry") {
 		t.Fatalf("log line not sanitized: %q", buf.String())
+	}
+}
+
+// The edge serves the browser, so its framing policy is the one that counts;
+// a sandbox belongs to the content and must survive the relay.
+func TestRelayDropsThePrimarysFramingDefaults(t *testing.T) {
+	policies := map[string][]string{
+		"/api/downloads/default": {"frame-ancestors 'self'"},
+		"/api/downloads/sandbox": {"sandbox"},
+		"/api/downloads/both":    {"frame-ancestors 'self'", "sandbox"},
+		"/api/downloads/mixed":   {"frame-ancestors 'self'; sandbox"},
+	}
+	want := map[string][]string{
+		"/api/downloads/default": nil,
+		"/api/downloads/sandbox": {"sandbox"},
+		"/api/downloads/both":    {"sandbox"},
+		"/api/downloads/mixed":   {"frame-ancestors 'self'; sandbox"},
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		for _, p := range policies[r.URL.Path] {
+			w.Header().Add("Content-Security-Policy", p)
+		}
+	}))
+	defer upstream.Close()
+	for path, csp := range want {
+		w := httptest.NewRecorder()
+		newRouter(t, upstream.URL).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := w.Header().Values("Content-Security-Policy"); !slices.Equal(got, csp) {
+			t.Errorf("%s: CSP = %q, want %q", path, got, csp)
+		}
+		if w.Header().Get("X-Frame-Options") != "" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: headers = %v", path, w.Header())
+		}
 	}
 }

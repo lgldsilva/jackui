@@ -9,13 +9,14 @@ import (
 const unknownHostLog = "WARNING: request for host %q, which is not in JACKUI_ALLOWED_HOSTS " +
 	"(served anyway; reported once per host)"
 
-// warnUnknownHosts reports, and never blocks, requests for a host name this
-// node does not expect. Loopback is always expected (container health check).
-func warnUnknownHosts(p WebProtection, s *site) gin.HandlerFunc {
+// warnUnknownHosts is an inventory aid, not a protection: it logs the Host
+// headers this node does not expect and serves the request all the same.
+// Loopback is always expected (container health check).
+func warnUnknownHosts(p WebProtection) gin.HandlerFunc {
 	expected := expectedHosts(p)
 	unknown := &onceLog{}
 	return func(c *gin.Context) {
-		host, _ := splitHost(s.publicHost(c.Request))
+		host, _ := splitHost(c.Request.Host)
 		if !expected[host] && !isLoopback(host) {
 			unknown.printf(unknownHostLog, host)
 		}

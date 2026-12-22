@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,8 +28,7 @@ func TestCORSGrantsByOriginAndRoute(t *testing.T) {
 		{"media HEAD with token", http.MethodHead, "https://receiver.test", "/api/media/1?token=t", true, "*"},
 		{"media without token", http.MethodGet, "https://receiver.test", "/api/media/1", true, ""},
 		{"token means nothing without auth", http.MethodGet, "https://receiver.test", "/api/media/1?token=t", false, ""},
-		{"cast receiver without auth", http.MethodGet, castReceiverOrigin, "/api/media/1", false, "*"},
-		{"cast receiver outside media", http.MethodGet, castReceiverOrigin, "/api/x", true, ""},
+		{"cast receiver needs the token too", http.MethodGet, "https://www.gstatic.com", "/api/media/1", true, ""},
 		{"token outside media", http.MethodGet, "https://receiver.test", "/api/x?token=t", true, ""},
 	}
 	for _, tc := range cases {
@@ -70,11 +70,32 @@ func TestCORSPreflight(t *testing.T) {
 			}
 		})
 	}
-	// The media grant must not let a page add the headers other checks trust.
-	w := serveWeb(t, corsPolicy(true), webReq{method: http.MethodOptions, path: "/api/media/1?token=t",
-		headers: map[string]string{"Origin": "https://receiver.test", "Access-Control-Request-Method": "GET"}})
-	allowed := strings.ToLower(w.Header().Get("Access-Control-Allow-Headers"))
-	if !strings.Contains(allowed, "range") || strings.Contains(allowed, "x-jackui") || strings.Contains(allowed, "authorization") {
-		t.Fatalf("media Access-Control-Allow-Headers = %q", allowed)
+}
+
+// The origin check believes X-Forwarded-Host and the relay header because no
+// preflight ever lets a page add them, whichever grant the page gets.
+func TestPreflightNeverGrantsTheHeadersTheCheckTrusts(t *testing.T) {
+	for _, rq := range []struct{ name, origin, path, method, wantHeader string }{
+		{"listed", "https://listed.test", "/api/x", "POST", "x-transmission-session-id"},
+		{"media", "https://receiver.test", "/api/media/1?token=t", "GET", "range"},
+		{"unlisted", "https://evil.test", "/api/x", "POST", ""},
+	} {
+		t.Run(rq.name, func(t *testing.T) {
+			w := serveWeb(t, corsPolicy(true), webReq{method: http.MethodOptions, host: "backend:8989", path: rq.path, headers: map[string]string{
+				"Origin": rq.origin, "Access-Control-Request-Method": rq.method,
+				"Access-Control-Request-Headers": "x-forwarded-host,x-jackui-edge-forwarded"}})
+			allowed := strings.Split(strings.ToLower(w.Header().Get("Access-Control-Allow-Headers")), ",")
+			for _, h := range []string{"*", "x-forwarded-host", "x-jackui-edge-forwarded"} {
+				if slices.Contains(allowed, h) {
+					t.Errorf("preflight grants %q: %v", h, allowed)
+				}
+			}
+			if !slices.Contains(allowed, rq.wantHeader) {
+				t.Errorf("Access-Control-Allow-Headers = %v, want %q", allowed, rq.wantHeader)
+			}
+			if rq.name == "media" && (slices.Contains(allowed, "authorization") || slices.Contains(allowed, "x-jackui-*")) {
+				t.Errorf("media grant is too wide: %v", allowed)
+			}
+		})
 	}
 }

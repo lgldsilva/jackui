@@ -15,7 +15,6 @@ func webProtection(deps *appDeps) []gin.HandlerFunc {
 		AllowedOrigins: deps.cfg.Web.AllowedOrigins,
 		AllowedHosts:   deps.cfg.Web.AllowedHosts,
 		FrameAncestors: deps.cfg.Web.FrameAncestors,
-		TrustedProxies: deps.cfg.TrustedProxies,
 		OriginCheckOff: deps.cfg.Web.OriginCheckOff,
 		RelayHeader:    edgeproxy.HeaderForwardedBy,
 		IsMediaPath:    auth.IsMediaPath,

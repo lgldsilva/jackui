@@ -30,7 +30,10 @@ func framePolicy(ancestors []string) (csp, frameOptions string) {
 	if slices.ContainsFunc(ancestors, func(v string) bool { return strings.EqualFold(v, "off") }) {
 		return "", ""
 	}
-	extra := originList("JACKUI_FRAME_ANCESTORS", ancestors)
+	extra := originList("JACKUI_FRAME_ANCESTORS", ancestors, func(o webOrigin) bool {
+		name, _ := splitHost(o.host)
+		return name != "*" // "https://*.example.com" is fine, any host is not
+	})
 	if len(extra) == 0 {
 		return "frame-ancestors 'self'", "SAMEORIGIN"
 	}

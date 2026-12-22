@@ -3,6 +3,7 @@ package middleware
 import (
 	"log"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -15,14 +16,14 @@ type WebProtection struct {
 	BaseURL string
 	// AllowedOrigins may read the API cross-origin and send mutations.
 	AllowedOrigins []string
-	// AllowedHosts lists the Host names this node expects. Empty = no check.
+	// AllowedHosts lists the Host names this node expects; others are only
+	// logged. Empty = no report.
 	AllowedHosts []string
 	// FrameAncestors lists extra origins that may frame the app, or "off".
 	FrameAncestors []string
-	// TrustedProxies (IPs/CIDRs) are the peers whose X-Forwarded-Host counts.
-	TrustedProxies []string
 	OriginCheckOff bool
-	// RelayHeader marks a request an edge node already checked.
+	// RelayHeader marks a request relayed by an edge node, which is the one
+	// that answers for the browser.
 	RelayHeader string
 	// IsMediaPath reports the routes that accept a ?token= credential.
 	IsMediaPath func(path string) bool
@@ -35,7 +36,7 @@ func (p WebProtection) Handlers() []gin.HandlerFunc {
 	s := newSite(p)
 	chain := []gin.HandlerFunc{securityHeaders(p.FrameAncestors)}
 	if len(p.AllowedHosts) > 0 {
-		chain = append(chain, warnUnknownHosts(p, s))
+		chain = append(chain, warnUnknownHosts(p))
 	}
 	chain = append(chain, crossOriginReads(p, s))
 	if p.OriginCheckOff {
@@ -48,34 +49,54 @@ func (p WebProtection) Handlers() []gin.HandlerFunc {
 const (
 	maxLoggedValues   = 64
 	maxLoggedValueLen = 100
+	onceLogReset      = time.Hour
 )
 
 // onceLog logs each distinct client-supplied value once and holds a bounded
 // number of them, so a client cycling values fills neither memory nor the log.
+// A full set is emptied after onceLogReset: a flood must not hide for good the
+// refusal the operator is looking for.
 type onceLog struct {
-	mu   sync.Mutex
-	seen map[string]struct{}
+	mu     sync.Mutex
+	seen   map[string]struct{}
+	fullAt time.Time
+	now    func() time.Time // nil = time.Now
 }
 
 func (o *onceLog) printf(format, value string) {
 	if len(value) > maxLoggedValueLen {
 		value = value[:maxLoggedValueLen]
 	}
-	if !o.first(value) {
-		return
+	first, full := o.admit(value)
+	if first {
+		log.Printf(format, value)
 	}
-	log.Printf(format, value)
+	if full {
+		log.Printf("WARNING: further values suppressed for %s after %d of the warnings above", onceLogReset, maxLoggedValues)
+	}
 }
 
-func (o *onceLog) first(value string) bool {
+// admit reports whether value is new and whether it filled the set.
+func (o *onceLog) admit(value string) (first, full bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	now := time.Now
+	if o.now != nil {
+		now = o.now
+	}
+	if len(o.seen) >= maxLoggedValues && now().Sub(o.fullAt) >= onceLogReset {
+		clear(o.seen)
+	}
 	if _, known := o.seen[value]; known || len(o.seen) >= maxLoggedValues {
-		return false
+		return false, false
 	}
 	if o.seen == nil {
 		o.seen = make(map[string]struct{})
 	}
 	o.seen[value] = struct{}{}
-	return true
+	if len(o.seen) < maxLoggedValues {
+		return true, false
+	}
+	o.fullAt = now()
+	return true, true
 }

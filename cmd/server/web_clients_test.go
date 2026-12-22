@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"io"
 	"log"
 	"net/http"
@@ -62,6 +63,10 @@ func TestClientsKeepSendingMutations(t *testing.T) {
 			headers: map[string]string{"Origin": "http://localhost:41234", "Sec-Fetch-Site": "same-origin"}}, 401},
 		{"vite dev proxy", probe{method: "POST", host: "localhost:8989", path: "/api/auth/login", body: login,
 			headers: map[string]string{"Origin": "http://localhost:5173", "Sec-Fetch-Site": "same-origin"}}, 401},
+		{"plain-http proxy that strips the port", probe{method: "POST", host: "nas.lan", path: "/api/auth/login", body: login,
+			headers: map[string]string{"Origin": "http://nas.lan:8080"}}, 401},
+		{"vite dev server on the LAN", probe{method: "POST", host: "192.168.1.5:5173", path: "/api/auth/login", body: login,
+			headers: map[string]string{"Origin": "http://192.168.1.5:5173"}}, 401},
 		{"playwright", probe{method: "POST", host: "127.0.0.1:18989", path: "/api/auth/login", body: login,
 			headers: map[string]string{"Origin": "http://127.0.0.1:18989"}}, 401},
 		{"tv starts pairing", probe{method: "POST", host: publicHost, path: "/api/v1/auth/device/start",
@@ -97,6 +102,33 @@ func TestTransmissionRPCHandshakeSurvives(t *testing.T) {
 	}
 }
 
+// A listed web frontend completes the RPC handshake as a browser would: the
+// preflight must admit the session header and the 409 must let it be read.
+func TestListedFrontendCompletesTheRPCHandshake(t *testing.T) {
+	const session = "X-Transmission-Session-Id"
+	r, deps := clientRouter(t, func(d *appDeps) { d.cfg.Web.AllowedOrigins = []string{"https://rpc-ui.example"} })
+	if _, err := deps.authStore.CreateUser(t.Context(), "bob", "pw-123456789", auth.RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	pre := probe{method: http.MethodOptions, host: publicHost, path: "/transmission/rpc", headers: map[string]string{
+		"Origin": "https://rpc-ui.example", "Access-Control-Request-Method": "POST"}}.serve(r)
+	granted := strings.ToLower(pre.Header().Get("Access-Control-Allow-Headers"))
+	if pre.Code != http.StatusNoContent || !strings.Contains(granted, strings.ToLower(session)) || !strings.Contains(granted, "authorization") {
+		t.Fatalf("preflight = %d %q", pre.Code, granted)
+	}
+	call := func(id string) *httptest.ResponseRecorder {
+		return probe{method: http.MethodPost, host: publicHost, path: "/transmission/rpc", body: `{"method":"session-get"}`, headers: map[string]string{
+			"Origin": "https://rpc-ui.example", "Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("bob:pw-123456789")), session: id}}.serve(r)
+	}
+	first := call("")
+	if first.Code != http.StatusConflict || !strings.Contains(strings.ToLower(first.Header().Get("Access-Control-Expose-Headers")), strings.ToLower(session)) {
+		t.Fatalf("handshake = %d, exposed %q", first.Code, first.Header().Get("Access-Control-Expose-Headers"))
+	}
+	if w := call(first.Header().Get(session)); w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != "https://rpc-ui.example" {
+		t.Fatalf("second call = %d %v", w.Code, w.Header())
+	}
+}
+
 // A Cast receiver loads playlists, segments and subtitles through CORS from an
 // origin of its own; Safari and AirPlay send no Origin at all.
 func TestReceiversLoadMediaWithToken(t *testing.T) {
@@ -111,7 +143,7 @@ func TestReceiversLoadMediaWithToken(t *testing.T) {
 		"/api/local/subtrack", "/api/shares/1/media",
 	}
 	for _, path := range paths {
-		for _, origin := range []string{castOrigin, "https://custom-receiver.example"} {
+		for _, origin := range []string{"https://www.gstatic.com", "https://custom-receiver.example"} {
 			pre := probe{method: http.MethodOptions, host: publicHost, path: path + "?token=" + token, headers: map[string]string{
 				"Origin": origin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "range"}}.serve(r)
 			if pre.Code != http.StatusNoContent || pre.Header().Get("Access-Control-Allow-Origin") != "*" {
@@ -121,7 +153,7 @@ func TestReceiversLoadMediaWithToken(t *testing.T) {
 	}
 	// Past the middleware the request still authenticates by token alone.
 	const active = "/api/stream/active"
-	for origin, acao := range map[string]string{castOrigin: "*", "": ""} {
+	for origin, acao := range map[string]string{"https://www.gstatic.com": "*", "": ""} {
 		w := probe{method: http.MethodGet, host: publicHost, path: active + "?token=" + token, headers: map[string]string{"Origin": origin}}.serve(r)
 		if w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != acao {
 			t.Errorf("GET from %q = %d ACAO %q, want 200 %q", origin, w.Code, w.Header().Get("Access-Control-Allow-Origin"), acao)
@@ -148,7 +180,6 @@ func TestAppShellAndServiceWorker(t *testing.T) {
 
 func TestWebSettingsReachTheRouter(t *testing.T) {
 	r, _ := clientRouter(t, func(d *appDeps) {
-		d.cfg.TrustedProxies = []string{"192.0.2.1"} // httptest's peer
 		d.cfg.Web = config.WebConfig{AllowedOrigins: []string{"https://listed.example"}, FrameAncestors: []string{"https://dash.example"}}
 	})
 	post := func(headers map[string]string) *httptest.ResponseRecorder {
@@ -162,7 +193,7 @@ func TestWebSettingsReachTheRouter(t *testing.T) {
 		t.Errorf("CSP = %q", got)
 	}
 	if w := post(map[string]string{"Origin": "https://alias.example", "X-Forwarded-Host": "alias.example"}); w.Code == http.StatusForbidden {
-		t.Error("X-Forwarded-Host from a trusted proxy must count")
+		t.Error("the host a proxy forwards must count")
 	}
 	off, _ := clientRouter(t, func(d *appDeps) { d.cfg.Web.OriginCheckOff = true })
 	w := probe{method: http.MethodPost, path: "/api/auth/logout", headers: map[string]string{"Origin": foreignOrigin}}.serve(off)
@@ -223,7 +254,10 @@ func TestEdgeRelayToPrimary(t *testing.T) {
 	if resp := send(edge.URL, "https://listed.example", false); resp.StatusCode != http.StatusOK || len(resp.Header.Values("Access-Control-Allow-Origin")) != 1 {
 		t.Fatalf("listed origin through the edge = %d %v, want one ACAO", resp.StatusCode, resp.Header)
 	}
-	if resp := send(edge.URL, foreignOrigin, false); resp.StatusCode != http.StatusForbidden || hits != 2 {
+	if resp := send(edge.URL, edge.URL, false); len(resp.Header.Values("X-Frame-Options")) != 1 || len(resp.Header.Values("Content-Security-Policy")) != 1 {
+		t.Fatalf("framing headers of both nodes: %v", resp.Header)
+	}
+	if resp := send(edge.URL, foreignOrigin, false); resp.StatusCode != http.StatusForbidden || hits != 3 {
 		t.Fatalf("foreign origin through the edge = %d (hits %d)", resp.StatusCode, hits)
 	}
 	// An edge still on a release that forwards Origin keeps working.

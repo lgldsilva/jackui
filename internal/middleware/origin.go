@@ -3,7 +3,6 @@ package middleware
 import (
 	"log"
 	"net"
-	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -60,92 +59,55 @@ func joinHost(host, port string) string {
 	return host + ":" + port
 }
 
-// sameHost compares hosts and ignores the scheme: behind a TLS-terminating
-// proxy the server sees http while the browser says https, and requiring them
-// to agree would lock out every proxy that does not announce its scheme.
-func sameHost(a, b string) bool {
-	return withoutDefaultPort(a) == withoutDefaultPort(b)
+// sameHost reports whether an origin's host is the one the request was sent
+// to. The scheme is ignored: behind a TLS-terminating proxy the server sees
+// http while the browser says https. A received host without a port is compared
+// by name, because common proxy settings (nginx $host) strip the port.
+func sameHost(origin, received string) bool {
+	originName, originPort := splitHost(origin)
+	name, port := splitHost(received)
+	return originName == name && (port == "" || effectivePort(originPort) == effectivePort(port))
 }
 
-func withoutDefaultPort(hostport string) string {
-	host, port := splitHost(hostport)
+// effectivePort folds the two default ports, for the same TLS reason.
+func effectivePort(port string) string {
 	if port == "80" || port == "443" {
-		port = ""
+		return ""
 	}
-	return joinHost(host, port)
+	return port
 }
 
-// site is what this node answers for: its allowed origins and the proxies it
-// lets rename it.
+// site is what this node answers for.
 type site struct {
-	allowed map[string]bool
-	proxies []netip.Prefix
+	allowed map[string]bool // origin ids
 }
 
 func newSite(p WebProtection) *site {
-	s := &site{allowed: map[string]bool{}, proxies: parseProxies(p.TrustedProxies)}
+	s := &site{allowed: map[string]bool{}}
 	if o, ok := parseOrigin(p.BaseURL); ok {
 		s.allowed[o.id] = true
+	} else if p.BaseURL != "" {
+		log.Printf("WARNING: JACKUI_BASE_URL %q is not usable as an origin (want scheme://host[:port])", p.BaseURL)
 	}
-	for _, id := range originList("JACKUI_ALLOWED_ORIGINS", p.AllowedOrigins) {
-		s.allowed[id] = true
+	for _, o := range originList("JACKUI_ALLOWED_ORIGINS", p.AllowedOrigins, func(o webOrigin) bool {
+		return !strings.Contains(o.host, "*")
+	}) {
+		s.allowed[o] = true
 	}
 	return s
 }
 
-// originList canonicalizes a configured list, dropping what is not an origin.
-func originList(name string, raw []string) []string {
+// originList canonicalizes a configured list, dropping and reporting what is
+// not an origin or not usable for that setting.
+func originList(name string, raw []string, usable func(webOrigin) bool) []string {
 	var out []string
 	for _, v := range raw {
 		o, ok := parseOrigin(v)
-		if !ok {
-			log.Printf("WARNING: %s: ignoring %q, which is not an origin (want scheme://host[:port])", name, v)
+		if !ok || !usable(o) {
+			log.Printf("WARNING: %s: ignoring %q, which is not a usable origin (want scheme://host[:port])", name, v)
 			continue
 		}
 		out = append(out, o.id)
 	}
 	return out
-}
-
-// parseProxies follows gin's rule for the same setting (applyTrustedProxies):
-// one invalid entry means no proxy is trusted.
-func parseProxies(raw []string) []netip.Prefix {
-	var out []netip.Prefix
-	for _, v := range raw {
-		if ip, err := netip.ParseAddr(v); err == nil {
-			out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
-			continue
-		}
-		prefix, err := netip.ParsePrefix(v)
-		if err != nil {
-			return nil
-		}
-		out = append(out, prefix)
-	}
-	return out
-}
-
-func (s *site) trustsPeer(r *http.Request) bool {
-	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil {
-		return false
-	}
-	for _, p := range s.proxies {
-		if p.Contains(peer.Addr().Unmap()) {
-			return true
-		}
-	}
-	return false
-}
-
-// publicHost is the host the client asked for: the first X-Forwarded-Host
-// value when a trusted proxy sent it, the Host header otherwise.
-func (s *site) publicHost(r *http.Request) string {
-	if s.trustsPeer(r) {
-		first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Host"), ",")
-		if first = strings.TrimSpace(first); first != "" {
-			return first
-		}
-	}
-	return r.Host
 }

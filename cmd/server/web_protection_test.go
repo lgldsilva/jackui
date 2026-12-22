@@ -14,7 +14,6 @@ import (
 const (
 	foreignOrigin = "https://evil.example"
 	publicHost    = "jackui.example.test"
-	castOrigin    = "https://www.gstatic.com"
 )
 
 // probe is one browser/native request against the full production router.
