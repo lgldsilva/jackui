@@ -61,6 +61,7 @@ const content = {
   tabTorrents:{all:[streamTorrent],completed:[streamTorrent],network:[],paused:[],queued:[],failed:[]},
   drive:scope.drive,totalDown:10,totalUp:4,totalPeers:0,activeTab:'all',
   onSetPriority:mocks.priority,onTorrentPriority:mocks.priority,
+  openLocalFor:()=>undefined,
 } as unknown as Content
 function props(){
   return {content,scope,add:vi.fn(),classic:vi.fn(),change:vi.fn(),tab:vi.fn(),refresh:vi.fn(),
@@ -150,6 +151,6 @@ it('does not offer priority to guests',async()=>{
     await screen.findByText('Season')
     fireEvent.contextMenu(at('.dm-row .dm-hit'))
     expect(at('.dm-menu')).not.toBeNull()          // menu abre
-    expect(document.querySelector('.dm-menu div')).toBeNull() // sem prioridade
+    expect(document.querySelector('[data-submenu=priority]')).toBeNull() // sem prioridade
   } finally { HTMLDialogElement.prototype.showModal=original }
 })

@@ -42,7 +42,8 @@ GitHub (PR / push main / tag v*)
         ├─ Trivy gate      CRITICAL, on that digest: linux/amd64 and linux/arm64
         ├─ build nvidia    amd64 (Dockerfile.nvidia), pushed BY DIGEST only
         ├─ Trivy gate      CRITICAL, on the nvidia digest
-        ├─ promote         scanned digests → :{version,latest} and :nvidia
+        ├─ promote         scanned digests → :{version,latest} and
+        │                  :{version-nvidia,nvidia} — moving :nvidia DEPLOYS (see Deploy)
         ├─ SBOM            CycloneDX via Trivy, one per scanned image/platform
         └─ GitHub Release  changelog + bom-*.json
 ```
@@ -61,7 +62,7 @@ The gate scans the artifact that is published, not a look-alike build
    writes that platform's CycloneDX SBOM. It refuses a reference that is not
    digest-pinned.
 3. Only after **every** scan passed, `release-images.sh promote` points
-   `:<semver>`, `:latest` and `:nvidia` at the scanned digests
+   `:<semver>`, `:latest`, `:<semver>-nvidia` and `:nvidia` at the scanned digests
    (`docker buildx imagetools create`) and reads each tag back to confirm the
    registry serves exactly the scanned digest.
 
@@ -83,8 +84,13 @@ SBOMs attached to the GitHub Release: `bom-linux-amd64.json`,
 | Tag | Platform | Notes |
 |-----|----------|-------|
 | `ghcr.io/lgldsilva/jackui:latest` | amd64, arm64 | rolling mainline |
-| `ghcr.io/lgldsilva/jackui:<semver>` | amd64, arm64 | immutable release |
-| `ghcr.io/lgldsilva/jackui:nvidia` | amd64 | NVENC image (`Dockerfile.nvidia`) |
+| `ghcr.io/lgldsilva/jackui:<semver>` | amd64, arm64 | release |
+| `ghcr.io/lgldsilva/jackui:<semver>-nvidia` | amd64 | NVENC image of a release (`Dockerfile.nvidia`), after v0.128.1 |
+| `ghcr.io/lgldsilva/jackui:nvidia` | amd64 | the NVENC image production runs |
+
+A version is never overwritten from another commit, but re-running a release on
+the tagged commit rebuilds it, so only a digest is an exact reference. Such a
+re-run also moves `:nvidia`, that is, it deploys that old version.
 
 Pull (after `gh auth login` / PAT with `read:packages` if private):
 
@@ -96,17 +102,34 @@ docker pull ghcr.io/lgldsilva/jackui:nvidia
 
 ## Deploy (homelab)
 
-Release **does not auto-deploy** to the production host yet (that step lived on the
-Gitea self-hosted runner). Production remains a **hand-maintained** compose file:
+**Publishing a release deploys it.** The release moves `:nvidia`, and
+`watchtower-jackui` on the production host (scope `jackui`, 120 s interval) pulls
+the new digest and recreates only the `jackui` container. The primary applies
+pending migrations at that boot, so before a release that carries a migration
+make sure a recent database dump exists.
+
+**Rollback:** run the *Promote image* workflow (`promote.yml`) with the previous
+version. `vX.Y.Z` means `:vX.Y.Z-nvidia`; releases up to v0.128.1 have no such
+tag and need a `sha256:` digest. Every promotion writes the digest it replaces to
+the job summary (`nvidia was sha256:…`); older ones are in the Release run log,
+step "Promote scanned digests to tags". v0.128.1 is
+`sha256:5ac854211662f0d37696e0286a7281f4aae73987052e778221ee2be05d5a73ee`.
+
+- The workflow refuses an image without NVENC, but a digest skips the Trivy gate:
+  use only one that was released.
+- Cancel any running Release first, and publish nothing until the fix is in: the
+  next release moves `:nvidia` forward again.
+- It never reverts the schema: see the runbook below.
+
+Without watchtower, the same swap by hand on the host:
 
 ```bash
-docker pull  ghcr.io/lgldsilva/jackui:nvidia
-docker tag   ghcr.io/lgldsilva/jackui:nvidia jackui:nvidia
-docker compose -f <prod-config-dir>/docker-compose.yml \
-  up -d --no-deps --force-recreate jackui
+docker pull ghcr.io/lgldsilva/jackui:nvidia
+docker compose -f <prod-config-dir>/docker-compose.yml up -d --no-deps jackui
 ```
 
-Or use the Makefile targets from a machine with the right Docker context:
+The Makefile targets build from the working tree and bypass the release gates;
+they are for development hosts, from a machine with the right Docker context:
 
 ```bash
 make deploy-auto        # GPU auto-detect, no VPN

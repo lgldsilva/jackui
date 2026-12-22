@@ -7,8 +7,10 @@ import { matchesFilter, matchesSearch, matchesServer, serverNames, type Filter, 
 import { useKnownFiles } from './useKnownFiles'
 import { ManagerTable } from './ManagerTable'
 import { ManagerSidebar } from './ManagerSidebar'
-import { ManagerMenu, menuPriority, type Menu } from './ManagerMenu'
+import { ManagerMenu, type Menu } from './ManagerMenu'
 import { Actions } from './Actions'
+import { menuRows } from './rowActions'
+import { useRowActions } from './useRowActions'
 import { Monitor, PortStatus } from './Monitor'
 import { Details, type Panel } from './Details'
 import { NetworkTab } from '../NetworkTab'
@@ -114,6 +116,8 @@ export function Manager(p: Readonly<Props>) {
   const active = visible.find(r => r.id === focus)
   const servers = useMemo(() => serverNames(rows), [rows])
   const readonly = p.guest || c.activeTab === 'archived'
+  const actions = useRowActions({ content: c, scope: p.scope, guest: p.guest, admin: p.admin, refresh: p.refresh, clear: () => setSelected(new Set()) })
+  const targets = menuRows(menu, visible, chosen)
   return <div className="dm">
     <Heading show={show} setShow={setShow} count={visible.length}
       down={c.totalDown} up={c.totalUp} sample={c.tabTorrents.all}
@@ -132,8 +136,8 @@ export function Manager(p: Readonly<Props>) {
         {c.activeTab === 'network' ? <div className="dm-net p-4"><NetworkTab {...c}/></div> : <>
           <MainBar guest={p.guest} add={() => { reset(); p.add() }} search={search}
             onSearch={q => { setSelected(new Set()); setMenu(undefined); setShow(false); setSearch(q) }}
-            actions={<Actions rows={chosen} scope={p.scope} disabled={readonly}
-              refresh={async () => { setSelected(new Set()); await p.refresh() }}/>}
+            actions={<Actions rows={chosen} actions={actions} disabled={readonly}
+              more={(x,y,opener) => setMenu({ x,y,opener })}/>}
             chip={(p.domain || server || filter!=='all' || c.activeTab!=='all')
               ? [p.domain,server,t(`manager.${effective!=='all'?effective:c.activeTab}`)].filter(Boolean).join(' · ') : ''}
             clear={() => { changeFilter('all'); setServer(''); p.change('') }}/>
@@ -141,12 +145,12 @@ export function Manager(p: Readonly<Props>) {
             ? <p className="p-4">{t('manager.loading')}</p>
             : <ManagerTable rows={[...visible]} selected={selected} select={setSelected}
                 active={focus} inspect={r => inspect(r.id)} disabled={readonly}
-                menu={(r,x,y) => setMenu({ id:r.id,x,y })}/>}
+                menu={(r,x,y,opener) => setMenu({ id:r.id,x,y,opener })}/>}
           {active && <Details key={active.id} row={active} content={c} panel={panel} open={setPanel}
             close={() => setFocus('')} scope={p.scope} readonly={readonly} refresh={p.refresh}
             onKnownFiles={remember}/>}
-          {menu && <ManagerMenu menu={menu} priority={menuPriority(c, visible, menu, readonly)}
-            open={section => inspect(menu.id,section)} close={() => setMenu(undefined)}/>}
+          {menu && targets.length > 0 && <ManagerMenu menu={menu} rows={targets} planned={actions.plan(targets)}
+            run={(id,rows,value) => actions.run(id,rows,{ value })} open={inspect} close={() => setMenu(undefined)}/>}
         </>}
         <footer><span>{t('manager.selected',{total:chosen.length})} · {c.totalPeers} peers</span>
           {p.admin && <PortStatus/>}</footer>

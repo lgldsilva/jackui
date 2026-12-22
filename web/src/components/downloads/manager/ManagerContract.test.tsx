@@ -53,6 +53,7 @@ const content = {
   tabDownloads: { all: downloads, archived: downloads, completed: [] }, tabTorrents: { all: [stream], archived: [] },
   drive: scope.drive, totalDown: 10, totalUp: 4, totalPeers: 7, activeTab: 'all',
   onSetPriority: mocks.filePriority, onTorrentPriority: mocks.torrentPriority,
+  openLocalFor: () => undefined, onArchiveMany: vi.fn(),
 } as unknown as Content
 const queueOrder = ['Track 10', 'Track 9', 'Duo', 'Done', 'Broken', 'Stream', 'Pack', 'Published']
 const columnIds = ['name', 'state', 'size', 'progress', 'down', 'up', 'ratio', 'eta']
@@ -96,35 +97,52 @@ const cells = (name: string) => [...row(name).children].slice(1, -2).map(el => e
 
 describe('context menu', () => {
   const sections = ['Summary', 'Peers', 'Trackers', 'Files']
-  const priorities = ['Low', 'Normal', 'High']
   const openMenu = (name: string, x = 10, y = 20) =>
     fireEvent.contextMenu(at('.dm-hit', row(name)), { clientX: x, clientY: y })
+  const item = (label: string) => all('.dm-menu button').find(b => b.textContent === label)!
 
   it.each([
-    ['Track 10', true], ['Track 9', true], ['Stream', true],
-    ['Duo', false], ['Done', false], ['Broken', false], ['Pack', false], ['Published', false],
-  ])('lists the detail sections for %s and priority only where it applies (%s)', async (name, hasPriority) => {
+    ['Track 10', ['Pause', 'Remove', 'Priority', 'Verify data', 'Archive']],
+    ['Track 9', ['Pause', 'Remove', 'Priority', 'Verify data', 'Archive']],
+    ['Duo', ['Resume', 'Remove', 'Verify data', 'Archive']],
+    ['Done', ['Remove', 'Seed', 'Stop & remove', 'Verify data', 'Promote', 'Archive']],
+    ['Broken', ['Resume', 'Remove', 'Verify data', 'Archive']],
+    ['Pack', ['Cancel Drive upload', 'Seed', 'Stop seeding']],
+    ['Published', ['Archive']],
+  ])('lists the actions that apply to %s, then the detail sections', async (name, actions) => {
     await show()
     openMenu(name)
-    expect(texts('.dm-menu button')).toEqual(hasPriority ? [...sections, ...priorities] : sections)
+    expect(texts('.dm-menu button')).toEqual([...actions, 'Copy', ...sections])
     expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledTimes(1)
   })
 
-  it.each([['guest', { guest: true, admin: false }], ['archived', { content: { ...content, activeTab: 'archived' } as Content }]])(
-    'offers no priority on a read-only view (%s)', async (_, extra) => {
-      await show(extra)
-      openMenu('Track 10')
-      expect(texts('.dm-menu button')).toEqual(sections)
+  it.each([[true, ['Pause', 'Remove', 'Priority', 'Play']], [false, ['Pause', 'Priority', 'Play']]])(
+    'lets only an admin (%s) drop a live stream', async (admin, actions) => {
+      await show({ admin })
+      openMenu('Stream')
+      expect(texts('.dm-menu button')).toEqual([...actions, 'Copy', 'Export .torrent', ...sections])
     })
+
+  it.each([
+    ['guest', { guest: true, admin: false }, []],
+    ['archived', { content: { ...content, activeTab: 'archived' } as Content }, ['Remove', 'Unarchive']],
+  ])('offers no priority on a read-only view (%s)', async (_, extra, actions) => {
+    await show(extra)
+    openMenu('Track 10')
+    expect(texts('.dm-menu button')).toEqual([...actions, 'Copy', ...sections])
+  })
 
   it('sets the priority of the row it was opened on and closes', async () => {
     await show()
     openMenu('Track 9')
-    fireEvent.click(screen.getByRole('button', { name: 'High', hidden: true }))
+    fireEvent.click(item('Priority'))
+    expect(texts('.dm-submenu button')).toEqual(['Low', 'Normal', 'High'])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'High', hidden: true }))
     expect(mocks.filePriority).toHaveBeenCalledWith(2, 'high')
     expect(document.querySelector('.dm-context')).toBeNull()
     openMenu('Stream')
-    fireEvent.click(screen.getByRole('button', { name: 'Normal', hidden: true }))
+    fireEvent.click(item('Priority'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Normal', hidden: true }))
     expect(mocks.torrentPriority).toHaveBeenCalledWith(stream.infoHash, 'normal')
   })
 
@@ -138,22 +156,26 @@ describe('context menu', () => {
     expect(document.querySelector('.dm-context')).toBeNull()
     expect(document.querySelector('.dm-detail')).toBeNull()
     openMenu('Pack')
-    fireEvent.click(all('.dm-menu button')[0])
+    fireEvent.click(item('Summary'))
     expect(document.querySelector('.dm-context')).toBeNull()
     expect(at('.dm-summary')).toHaveTextContent('Drive1')
     expect(row('Pack').dataset.active).toBe('true')
   })
 
-  it('stays inside the viewport, reserving room for the priority block', async () => {
+  it('stays inside the viewport for its real size, also after a submenu makes it taller', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(204)
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(184)
     await show()
     openMenu('Track 10', 5000, 5000)
-    expect(at('.dm-menu').style).toMatchObject({ left: `${innerWidth - 204}px`, top: `${innerHeight - 330}px` })
-    fireEvent.click(at('.dm-overlay'))
-    openMenu('Done', 5000, 5000)
-    expect(at('.dm-menu').style.top).toBe(`${innerHeight - 184}px`)
+    expect(at('.dm-menu').style).toMatchObject({ left: `${innerWidth - 204}px`, top: `${innerHeight - 184}px` })
+    height.mockReturnValue(330)
+    fireEvent.click(item('Priority'))
+    expect(at('.dm-menu').style.top).toBe(`${innerHeight - 330}px`)
     fireEvent.click(at('.dm-overlay'))
     openMenu('Done', -5, -5)
     expect(at('.dm-menu').style).toMatchObject({ left: '0px', top: '0px' })
+    width.mockRestore()
+    height.mockRestore()
   })
 })
 

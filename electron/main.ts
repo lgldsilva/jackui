@@ -4,6 +4,7 @@ import { createWriteStream, existsSync, readFileSync, writeFileSync, mkdirSync }
 import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { resolveDownloadPath } from './downloadName.js'
+import { DeepLinkInbox, magnetFromArgv, toMagnet } from './deepLinks.js'
 import * as http from 'http'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -238,7 +239,11 @@ if (!app.isPackaged) {
   app.setAsDefaultProtocolClient('jackui')
 }
 
-// macOS sends open-url events, Windows/Linux use the second-instance protocol.
+const deepLinks = new DeepLinkInbox((magnet) => mainWindow?.webContents.send('deep-link', magnet))
+ipcMain.on('deep-link-ready', () => deepLinks.listening())
+
+// macOS sends open-url events; Windows/Linux pass the link as an argument, to
+// this process when it launches the app or through second-instance after that.
 app.on('open-url', (_e, url) => {
   handleDeepLink(url)
 })
@@ -247,10 +252,11 @@ const gotTheLock = app.requestSingleInstanceLock()
 if (!gotTheLock) {
   app.quit()
 } else {
+  const launchedBy = magnetFromArgv(process.argv)
+  if (launchedBy) deepLinks.deliver(launchedBy)
   app.on('second-instance', (_e, argv) => {
-    // Windows/Linux: the second instance receives the URL as a command-line arg
-    const url = argv.find((a) => a.startsWith('magnet:') || a.startsWith('jackui://'))
-    if (url) handleDeepLink(url)
+    const magnet = magnetFromArgv(argv)
+    if (magnet) handleDeepLink(magnet)
     // Show the existing window
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
@@ -260,14 +266,11 @@ if (!gotTheLock) {
 }
 
 function handleDeepLink(url: string): void {
-  if (url.startsWith('magnet:') || url.startsWith('jackui://')) {
-    const magnet = url.startsWith('jackui://')
-      ? url.replace(/^jackui:\/\//, 'magnet:')
-      : url
-    mainWindow?.show()
-    mainWindow?.webContents.send('deep-link', magnet)
-    mainWindow?.focus()
-  }
+  const magnet = toMagnet(url)
+  if (!magnet) return
+  deepLinks.deliver(magnet)
+  mainWindow?.show()
+  mainWindow?.focus()
 }
 
 // ─── App Menu ────────────────────────────────────────────────────────────────
@@ -383,6 +386,11 @@ function createWindow(): void {
       nodeIntegration: false,
     },
     show: false,
+  })
+
+  // A reload or a new server port drops the page's listener until it asks again.
+  mainWindow.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) deepLinks.pageLeft()
   })
 
   mainWindow.loadURL(url)

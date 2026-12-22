@@ -80,22 +80,29 @@ func (s *Streamer) gcLoop() {
 		case <-s.stop:
 			return
 		case now := <-tick.C:
-			dropped := s.dropIdleTorrents(now)
-			// Purge hash-check dedup keys outside s.mu (purgeVerifiedFiles takes
-			// verifiedMu — avoid nesting the two locks).
-			for _, h := range dropped {
-				s.purgeVerifiedFiles(h)
-			}
-			// Then enforce cache size cap (LRU over inactive entries)
-			s.enforceCacheLimit()
-			// Retention watchdog: log a client-vs-active gap that outlives any
-			// legitimate metadata wait (see watchOrphans).
-			s.watchOrphans()
-			// Persist seed-tracker torrents that got data; forget persisted
-			// seeds with none on this node.
-			s.tickSeeds()
+			s.gcTick(now)
 		}
 	}
+}
+
+func (s *Streamer) gcTick(now time.Time) {
+	dropped := s.dropIdleTorrents(now)
+	// Purge hash-check dedup keys outside s.mu (purgeVerifiedFiles takes
+	// verifiedMu — avoid nesting the two locks).
+	for _, h := range dropped {
+		s.purgeVerifiedFiles(h)
+	}
+	// Then enforce cache size cap (LRU over inactive entries)
+	s.enforceCacheLimit()
+	// After the eviction, which may have made room for a stream that
+	// stopped on a full disk.
+	s.retryFaultedWrites(now)
+	// Retention watchdog: log a client-vs-active gap that outlives any
+	// legitimate metadata wait (see watchOrphans).
+	s.watchOrphans()
+	// Persist seed-tracker torrents that got data; forget persisted
+	// seeds with none on this node.
+	s.tickSeeds()
 }
 
 // dropIdleTorrents drops torrents idle longer than IdleTimeout (skipping active

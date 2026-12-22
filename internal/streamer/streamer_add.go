@@ -24,7 +24,13 @@ import (
 // don't return a magnet), we fetch the file, parse the metainfo, and add via
 // AddTorrentSpec — same downstream behavior as magnet.
 func (s *Streamer) Add(ctx context.Context, magnetOrURL string) (*TorrentInfo, error) {
-	return s.addWithStorage(ctx, magnetOrURL, nil)
+	info, err := s.addWithStorage(ctx, magnetOrURL, nil)
+	if err == nil {
+		if h, ok := parseHex40(info.InfoHash); ok {
+			s.reopenWrites(h)
+		}
+	}
+	return info, err
 }
 
 // AddForDownload is Add but writes the torrent's data DIRECTLY to its final
@@ -192,7 +198,11 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	if protectedAnnounces(spec.Trackers) || privateInfoBytes(spec.InfoBytes) {
 		spec.Trackers = withoutFallbacks(spec.Trackers)
 	}
-	return s.client.AddTorrentSpec(spec)
+	t, isNew, err = s.client.AddTorrentSpec(spec)
+	if err == nil && isNew {
+		s.watchWrites(t, spec.Storage)
+	}
+	return t, isNew, err
 }
 
 // addCachedMetainfo adds a torrent from its cached .torrent file. When the

@@ -15,14 +15,14 @@
 make test                                  # go test ./cmd/... ./internal/... + vitest
 go test ./internal/streamer/ -run TestName # a single Go test
 cd web && npm test                         # vitest run (pure functions; append a path for one file)
-make deploy-auto       # ✅ DEFAULT DEPLOY: auto-detects GPU, no VPN
+make deploy-auto       # build + deploy from the working tree: auto-detects GPU, no VPN
 make deploy-auto-vpn   # with the gluetun overlay — only if you really want VPN egress
 make dev-frontend      # Vite :5173 proxying to :8989
 make dev-backend       # go run ./cmd/server on :8989
 make sonar-scan        # local SonarQube analysis with quality gate
 ```
 
-**The default deploy is `make deploy-auto`.** `-vpn` adds `docker-compose.gluetun.yml` (`network_mode: container:gluetun`) and routes everything through the VPN — it stopped being the default because on many torrents gluetun killed peer connectivity. Without VPN, NPM reaches jackui at `jackui:8989` on the `vpn-gateway_vpn-net` bridge.
+**Production is deployed by publishing a release** (see CI/CD); `make deploy-auto` builds from the working tree and skips the release gates. `-vpn` adds `docker-compose.gluetun.yml` (`network_mode: container:gluetun`) and routes everything through the VPN — it stopped being the default because on many torrents gluetun killed peer connectivity. Without VPN, NPM reaches jackui at `jackui:8989` on the `vpn-gateway_vpn-net` bridge.
 
 ## Features
 
@@ -101,9 +101,9 @@ internal/
 - **Source of truth: GitHub** (`github.com/lgldsilva/jackui`). Active workflows: `.github/workflows/{ci,codeql,dependabot-automerge,mutation,release}.yml`. Former Gitea pipelines live under `docs/archive/`.
 - **CI (GitHub Actions)**: `.github/workflows/ci.yml` on every PR **and** push to `main` — one ARM job runs `scripts/ci-arm.sh all`: backend (gofmt/vet/test + Postgres, then a `-race` gate on the concurrency-heavy packages), frontend (tsc/eslint/i18n/vitest/build), Electron typecheck, golangci-lint `--new-from-patch` (diff against the base) and a `/healthz` smoke; plus a Trivy fs dependency scan (HIGH/CRITICAL), SonarCloud (skipped without `SONAR_TOKEN`) and informational benchmarks. A separate, not-yet-required `E2E smoke (Playwright)` job runs `scripts/e2e-smoke.sh` (`make e2e-smoke` locally): real binary + Postgres, auth on, Chromium over every SPA route.
 - **CodeQL**: security-extended + security-and-quality on push/PR/weekly.
-- **Release**: tag `v*` or `workflow_dispatch` (only on `main` or a `v*` tag) → full CI (`ci.yml` via `workflow_call`) + `scripts/release-guard.sh` (a published `:vX.Y.Z` is never overwritten from another commit) → build multi-arch + nvidia, pushed to `ghcr.io/lgldsilva/jackui` **by digest only** → **Trivy CRITICAL gate on those digests** (amd64, arm64, nvidia; `scripts/release-images.sh`) → tags (`:vX.Y.Z`/`:latest`/`:nvidia`) move only after every scan passes → one SBOM per image → GitHub Release. See [docs/CICD.md](docs/CICD.md).
+- **Release**: tag `v*` or `workflow_dispatch` (only on `main` or a `v*` tag) → full CI (`ci.yml` via `workflow_call`) + `scripts/release-guard.sh` (a published `:vX.Y.Z` is never overwritten from another commit) → build multi-arch + nvidia, pushed to `ghcr.io/lgldsilva/jackui` **by digest only** → **Trivy CRITICAL gate on those digests** (amd64, arm64, nvidia; `scripts/release-images.sh`) → tags (`:vX.Y.Z`/`:latest`/`:vX.Y.Z-nvidia`/`:nvidia`) move only after every scan passes → one SBOM per image → GitHub Release. See [docs/CICD.md](docs/CICD.md).
 - **Optional Sonar (homelab)**: `new_coverage ≥ 80%` (`cmd/**` and `electron/**` are outside the coverage metric; `web/src` counts through the vitest lcov report), `new_violations = 0`, cognitive complexity ≤ 15 (S3776). Validate locally before pushing: `golangci-lint run --new-from-rev=origin/main` (gocognit min 16) + coverage of new functions + `eslint-plugin-sonarjs` on changed `.tsx`.
-- **Homelab deploy is manual / Makefile** — release does **not** auto-deploy. Prod is a HAND-MAINTAINED compose (often behind gluetun). Consequences: (1) only the image is swapped; (2) **new env vars in the repo compose do NOT reach prod** — edit the server compose too (resource profile: `JACKUI_MEM_LIMIT`/`JACKUI_GOMEMLIMIT`/`GOGC`/`GOMAXPROCS`/`JACKUI_MAX_CONNS`/`JACKUI_PEERS_HIGH`). `JACKUI_GOMEMLIMIT` is a soft Go GC target; the Docker cgroup memory limit is the hard boundary.
+- **Publishing a release DEPLOYS it**: `release.yml` moves `:nvidia` and `watchtower-jackui` on the host pulls it within ~2 min (rollback = `promote.yml` with the previous `vX.Y.Z` or digest). Prod is a HAND-MAINTAINED compose (often behind gluetun). Consequences: (1) only the image is swapped; (2) **new env vars in the repo compose do NOT reach prod** — edit the server compose too (resource profile: `JACKUI_MEM_LIMIT`/`JACKUI_GOMEMLIMIT`/`GOGC`/`GOMAXPROCS`/`JACKUI_MAX_CONNS`/`JACKUI_PEERS_HIGH`). `JACKUI_GOMEMLIMIT` is a soft Go GC target; the Docker cgroup memory limit is the hard boundary.
 - Never commit to `main` — always a PR. Worktrees branch from updated `origin/main`.
 
 ## Conventions
@@ -114,5 +114,5 @@ internal/
 - Test with `net/http/httptest` — no external deps. `make test` must stay green.
 - New UI strings use `t()` with keys added to BOTH `web/src/locales/pt.json` and `en.json`. Backend errors stay in English (other packages match on `err.Error()` substrings).
 - Don't fatten god-files (`PlayerModal`, `DownloadsPage`, `SettingsPage`, `AIBenchmarkCard`, `DownloadModal`, `LocalPage`) — new components/logic go in their own files.
-- Deploy: `make deploy-auto` (default, no VPN); `-vpn` is opt-in.
+- Deploy: publish a release; `make deploy-auto` (no VPN; `-vpn` opt-in) only for a working-tree build.
 - **RTK summarises `git diff`** by default. When you need the raw output for `git apply` / parsing, use `rtk proxy git diff ...` — otherwise `git apply` spits out "No valid patches in input". Same for `go test`/`curl` when output looks truncated (`rtk proxy go test`, `/usr/bin/curl`).

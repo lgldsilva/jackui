@@ -20,7 +20,8 @@ import "sync"
 // place, so a snapshot's slices stay valid after the lock is released.
 var cfgMu sync.RWMutex
 
-// Update runs fn on the live config under the write lock. fn must not call a
+// Update runs fn on the live config under the write lock. A change that is also
+// persisted goes through LockSettings + UpdateAndSave. fn must not call a
 // *Snapshot method or Save (the lock is not reentrant) and must not block.
 func (c *Config) Update(fn func(*Config)) {
 	cfgMu.Lock()

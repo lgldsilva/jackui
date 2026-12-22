@@ -1,6 +1,11 @@
 package downloads
 
-import "context"
+import (
+	"context"
+	"errors"
+
+	"github.com/anacrolix/torrent/metainfo"
+)
 
 // Init generations. The tick/preempt/pause paths cancel an in-flight init and
 // clear its pending entry; once the row is rescheduled a NEW init registers
@@ -60,4 +65,45 @@ func (w *Worker) stillInitOwner(ctx context.Context, id int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.ownsPendingLocked(id, initGen(ctx))
+}
+
+// initLiveLocked reports whether the init under ctx may still act for id: not
+// cancelled, superseded or removed. Ownership is what counts, not ctx: once the
+// init's deadline expired, ctx no longer tells a cancel. An expired deadline
+// alone is not a cancel. An init without a generation was never registered, so
+// only its ctx can stop it. Caller holds w.mu.
+func (w *Worker) initLiveLocked(ctx context.Context, id int) bool {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+	if _, tomb := w.removed[id]; tomb {
+		return false
+	}
+	gen := initGen(ctx)
+	return gen == 0 || w.ownsPendingLocked(id, gen)
+}
+
+// liveRows filters rows down to those the init under ctx may still act for.
+func (w *Worker) liveRows(ctx context.Context, rows []Download) []Download {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []Download
+	for _, d := range rows {
+		if w.initLiveLocked(ctx, d.ID) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// attributePending files the rows' in-flight init under the torrent it really
+// loaded: an alternative source has another hash than the row.
+func (w *Worker) attributePending(ctx context.Context, hash metainfo.Hash, rows ...Download) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, d := range rows {
+		if w.ownsPendingLocked(d.ID, initGen(ctx)) {
+			w.pendingHash[d.ID] = hash
+		}
+	}
 }

@@ -1,5 +1,24 @@
 {
   "manager": {
+    "menu": {
+      "more": "More actions",
+      "counted": "{{action}} ({{count}})",
+      "priority": "Priority",
+      "verify": "Verify data",
+      "verifyNote": "Verifying hashes the data on disk and puts the download back in the queue, even if it was paused.",
+      "uploadResume": "Resume cancelled uploads",
+      "uploadCancel": "Cancel Drive upload",
+      "copy": "Copy",
+      "copy_name": "Name",
+      "copy_hash": "Info hash",
+      "copy_magnet": "Magnet link",
+      "copy_path": "Path",
+      "export": "Export .torrent",
+      "running": "{{action}} · {{done}}/{{total}}",
+      "removeMessage": "Stop and remove {{count}} items from the list? Files on disk are NOT deleted.",
+      "removeFailed": "Failed to remove {{count}} item(s).",
+      "stopRemoveMessage": "Stop seeding {{count}} torrents and remove them from the downloads list? The files stay on disk."
+    },
     "eta": "ETA",
     "fetching-metadata": "Fetching metadata",
     "all": "All",
@@ -432,6 +451,12 @@
       "burnDefault": "Burn subtitle when transcoding",
       "burnDefaultHelp": "Burns the active subtitle into the picture when the session transcodes (uses more CPU)"
     },
+    "magnetHandler": {
+      "title": "Magnet links",
+      "description": "Open the magnet links you click in this browser with JackUI. Nothing is downloaded without your confirmation.",
+      "button": "Open magnet links in JackUI",
+      "asked": "Confirm the browser's request if it appears."
+    },
     "tvMode": {
       "title": "TV mode",
       "description": "Navigate with a TV remote, the arrow keys or a gamepad: arrows move between controls, OK/Enter opens, Back/Backspace closes the open window or goes back.",
@@ -562,17 +587,27 @@
   },
   "stats": {
     "title": "Statistics",
+    "loading": "Loading statistics…",
+    "refresh": "Refresh",
+    "error_network": "No answer from the server. Check the connection and try again.",
+    "error_server": "The server could not compute the statistics. Try again in a moment.",
+    "outdated": "Outdated statistics: last updated on {{time}}",
     "watch_time": "Watch time",
     "titles": "Library titles",
-    "titles_hint": "{{completed}} finished · {{inProgress}} in progress",
+    "titles_completed_one": "{{count, number}} finished",
+    "titles_completed_other": "{{count, number}} finished",
+    "titles_in_progress": "{{count, number}} in progress",
     "downloaded": "Downloaded",
-    "downloads_hint": "{{completed}} of {{total}} downloads finished",
+    "downloads_hint_one": "{{completed}} of {{count, number}} download finished",
+    "downloads_hint_other": "{{completed}} of {{count, number}} downloads finished",
     "searches": "Searches made",
     "watchlists": "Watchlists",
-    "watchlists_hint": "{{hits}} hits",
+    "watchlists_hint_one": "{{count, number}} hit",
+    "watchlists_hint_other": "{{count, number}} hits",
     "added_by_month": "Library additions (6 months)",
     "plays_by_weekday": "Plays by weekday",
     "plays_by_hour": "Plays by hour of day",
+    "hour": "{{hour}}:00",
     "by_kind": "By type",
     "kind": {
       "video": "Video",
@@ -638,8 +673,8 @@
     "page": {
       "sectionAriaLabel": "Downloads manager — drag .torrent files or magnet links",
       "dropOverlayTitle": "Drop your .torrent files here!",
-      "dropOverlaySubtitle": "or dragged magnet links to start loading",
-      "dropOnlyTorrentOrMagnet": "Please drag only .torrent files or magnet links",
+      "dropOverlaySubtitle": "or magnet links and links to .torrent files",
+      "dropOnlyTorrentOrMagnet": "Drop only .torrent files, magnet links or http(s) torrent links",
       "loadErrorTitle": "Could not refresh downloads. Retrying automatically…",
       "statDownload": "Download",
       "statUpload": "Upload",
@@ -770,6 +805,7 @@
       "queuePositionTitle": "Queue position",
       "stalledTitle": "No progress — no peers/seeds. After the limit it goes to the end of the queue.",
       "noSeed": "No seed",
+      "autoPaused": "Paused automatically — {{reason}}",
       "noSeedCount": "No seed ({{count}}×)",
       "onDiskBadge": "on disk",
       "torrentDownload": "This torrent's download",
@@ -2503,5 +2539,12 @@
     "not_found": "This address does not exist.",
     "go_home": "Go to Home",
     "loading": "Loading permissions…"
+  },
+  "incoming": {
+    "invalidMagnet": "The link received is not a valid magnet.",
+    "held": "Magnet link received. Close the open window to continue.",
+    "readOnly": "Your account cannot add torrents.",
+    "truncated": "Only the first {{max}} items were taken.",
+    "skippedFiles": "Files ignored because they are not .torrent: {{count}}"
   }
 }

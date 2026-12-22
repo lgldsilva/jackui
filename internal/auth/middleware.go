@@ -268,6 +268,9 @@ func extractToken(c *gin.Context) string {
 	return ""
 }
 
+// IsMediaPath reports whether path accepts a ?token= credential.
+func IsMediaPath(path string) bool { return isMediaPath(path) }
+
 // isMediaPath matches the routes loaded by browser primitives that CAN'T set an
 // Authorization header, so they genuinely need the ?token= fallback:
 //   - /api/stream/*            <video>/<track>/<img>: file, HLS, subtrack, thumb, art

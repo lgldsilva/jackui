@@ -1,5 +1,24 @@
 {
   "manager": {
+    "menu": {
+      "more": "Mais ações",
+      "counted": "{{action}} ({{count}})",
+      "priority": "Prioridade",
+      "verify": "Verificar dados",
+      "verifyNote": "A verificação confere os dados no disco e devolve o download à fila, mesmo se estava pausado.",
+      "uploadResume": "Retomar envios cancelados",
+      "uploadCancel": "Cancelar envio ao Drive",
+      "copy": "Copiar",
+      "copy_name": "Nome",
+      "copy_hash": "Info hash",
+      "copy_magnet": "Link magnet",
+      "copy_path": "Caminho",
+      "export": "Exportar .torrent",
+      "running": "{{action}} · {{done}}/{{total}}",
+      "removeMessage": "Parar e remover {{count}} itens da lista? Os arquivos no disco NÃO são apagados.",
+      "removeFailed": "Falha ao remover {{count}} item(ns).",
+      "stopRemoveMessage": "Parar de semear {{count}} torrents e removê-los da lista de downloads? Os arquivos permanecem no disco."
+    },
     "eta": "Tempo",
     "fetching-metadata": "Obtendo metadados",
     "all": "Todos",
@@ -432,6 +451,12 @@
       "burnDefault": "Gravar legenda ao transcodificar",
       "burnDefaultHelp": "Grava a legenda ativa na imagem quando a sessão transcodifica (consome mais CPU)"
     },
+    "magnetHandler": {
+      "title": "Links magnet",
+      "description": "Abra no JackUI os links magnet em que você clicar neste navegador. Nada é baixado sem a sua confirmação.",
+      "button": "Abrir links magnet no JackUI",
+      "asked": "Confirme o pedido do navegador, se ele aparecer."
+    },
     "tvMode": {
       "title": "Modo TV",
       "description": "Navegue com o controle remoto da TV, as setas do teclado ou um gamepad: as setas movem entre os controles, OK/Enter abre, Voltar/Backspace fecha a janela aberta ou volta.",
@@ -562,17 +587,27 @@
   },
   "stats": {
     "title": "Estatísticas",
+    "loading": "Carregando estatísticas…",
+    "refresh": "Atualizar",
+    "error_network": "Sem resposta do servidor. Verifique a conexão e tente novamente.",
+    "error_server": "O servidor não conseguiu calcular as estatísticas. Tente novamente em instantes.",
+    "outdated": "Estatísticas desatualizadas: a última atualização foi em {{time}}",
     "watch_time": "Tempo assistido",
     "titles": "Títulos na biblioteca",
-    "titles_hint": "{{completed}} concluídos · {{inProgress}} em andamento",
+    "titles_completed_one": "{{count, number}} concluído",
+    "titles_completed_other": "{{count, number}} concluídos",
+    "titles_in_progress": "{{count, number}} em andamento",
     "downloaded": "Baixado",
-    "downloads_hint": "{{completed}} de {{total}} downloads concluídos",
+    "downloads_hint_one": "{{completed}} de {{count, number}} download concluído",
+    "downloads_hint_other": "{{completed}} de {{count, number}} downloads concluídos",
     "searches": "Buscas feitas",
     "watchlists": "Watchlists",
-    "watchlists_hint": "{{hits}} detecções",
+    "watchlists_hint_one": "{{count, number}} detecção",
+    "watchlists_hint_other": "{{count, number}} detecções",
     "added_by_month": "Adições à biblioteca (6 meses)",
     "plays_by_weekday": "Reproduções por dia da semana",
     "plays_by_hour": "Reproduções por hora do dia",
+    "hour": "{{hour}}h",
     "by_kind": "Por tipo",
     "kind": {
       "video": "Vídeo",
@@ -588,7 +623,7 @@
       "fri": "sex",
       "sat": "sáb"
     },
-    "disclaimer": "Tempo assistido é aproximado (posição acumulada por título; reassistir não soma). Dias/horas usam o último play de cada título."
+    "disclaimer": "Tempo assistido é aproximado (posição acumulada por título; reassistir não soma). Dias/horas usam a última reprodução de cada título."
   },
   "downloads": {
     "dest": {
@@ -638,8 +673,8 @@
     "page": {
       "sectionAriaLabel": "Gerenciador de downloads — arraste arquivos .torrent ou links magnet",
       "dropOverlayTitle": "Solte seus arquivos .torrent aqui!",
-      "dropOverlaySubtitle": "ou links magnet arrastados para iniciar o carregamento",
-      "dropOnlyTorrentOrMagnet": "Por favor, arraste apenas arquivos com a extensão .torrent ou links magnet",
+      "dropOverlaySubtitle": "ou links magnet e links de arquivos .torrent",
+      "dropOnlyTorrentOrMagnet": "Solte apenas arquivos .torrent, links magnet ou links http(s) de torrents",
       "loadErrorTitle": "Não foi possível atualizar os downloads. Tentando novamente automaticamente…",
       "statDownload": "Download",
       "statUpload": "Upload",
@@ -770,6 +805,7 @@
       "queuePositionTitle": "Posição na fila",
       "stalledTitle": "Sem progresso — sem peers/seeds. Após o limite vai pro fim da fila.",
       "noSeed": "Sem seed",
+      "autoPaused": "Pausado automaticamente — {{reason}}",
       "noSeedCount": "Sem seed ({{count}}×)",
       "onDiskBadge": "no disco",
       "torrentDownload": "Download deste torrent",
@@ -2503,5 +2539,12 @@
     "not_found": "Este endereço não existe.",
     "go_home": "Ir para o Início",
     "loading": "Carregando permissões…"
+  },
+  "incoming": {
+    "invalidMagnet": "O link recebido não é um magnet válido.",
+    "held": "Link magnet recebido. Feche a janela aberta para continuar.",
+    "readOnly": "Sua conta não pode adicionar torrents.",
+    "truncated": "Só os primeiros {{max}} itens foram considerados.",
+    "skippedFiles": "Arquivos ignorados por não serem .torrent: {{count}}"
   }
 }

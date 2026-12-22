@@ -26,6 +26,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 mkdir -p "${work}/bin"
 export CALLS="${work}/calls"
+# Never the real job summary: fake digests there would mislead a rollback.
+export GITHUB_STEP_SUMMARY="${work}/summary"
 
 # Stub trivy: STUB_TRIVY_GATE is the exit status of the --exit-code run;
 # STUB_TRIVY_SBOM=fail breaks the SBOM run; otherwise --output gets a document.
@@ -61,7 +63,13 @@ rm) exit 0 ;;
 esac
 case "$3" in
 create) [[ "${STUB_CREATE:-ok}" == ok ]] || { echo 'denied' >&2; exit 1; } ;;
-inspect) printf '{"mediaType":"x","digest":"%s","manifests":[{"digest":"sha256:child"}]}\n' "${STUB_SERVED:?}" ;;
+inspect)
+	# Before the tag moves, STUB_BEFORE is what it serves: a digest or an error.
+	if [[ -n "${STUB_BEFORE:-}" ]] && ! grep -q 'imagetools create' "${CALLS}"; then
+		[[ "${STUB_BEFORE}" == sha256:* ]] || { echo "ERROR: ${STUB_BEFORE}" >&2; exit 1; }
+		STUB_SERVED="${STUB_BEFORE}"
+	fi
+	printf '{"mediaType":"x","digest":"%s","manifests":[{"digest":"sha256:child"}]}\n' "${STUB_SERVED:?}" ;;
 *) exit 64 ;;
 esac
 STUB
@@ -125,6 +133,18 @@ for tag in v1.2.3 latest; do
 	called "imagetools inspect --format {{json .Manifest}} ${REPO}:${tag}" ||
 		fail "promotion must read ${tag} back: $(cat "${CALLS}")"
 done
+
+
+# The replaced digest is the way back: it goes to the log and the job summary.
+expect_record() {
+	: >"${GITHUB_STEP_SUMMARY}"
+	STUB_BEFORE="$1" STUB_SERVED="${DIGEST}" expect_pass "record of $1" promote "${REF}" latest
+	grep -Fxq "latest was $2" "${work}/out" || fail "log must say 'latest was $2': $(cat "${work}/out")"
+	grep -Fxq "latest was $2" "${GITHUB_STEP_SUMMARY}" || fail "summary must say 'latest was $2'"
+}
+expect_record "${OTHER}" "${OTHER}"
+expect_record 'latest: not found' 'not published'
+expect_record '503 Service Unavailable' 'unknown (registry read failed)'
 
 STUB_SERVED="${OTHER}" expect_fail 'tag serving another digest' promote "${REF}" latest
 grep -Fq "not the scanned ${DIGEST}" "${work}/out" ||
@@ -210,9 +230,9 @@ arch_arm64="$(lines -E 'release-images\.sh arch "\$\{IMAGE\}@\$\{DIGEST\}" linux
 
 # Tags move only after the last scan.
 promote_default="$(lines -F 'release-images.sh promote "${IMAGE}@${DEFAULT_DIGEST}" "${VERSION}" latest')"
-promote_nvidia="$(lines -F 'release-images.sh promote "${IMAGE}@${NVIDIA_DIGEST}" nvidia')"
+promote_nvidia="$(lines -F 'release-images.sh promote "${IMAGE}@${NVIDIA_DIGEST}" "${VERSION}-nvidia" nvidia')"
 [[ -n "${promote_default}" ]] || fail 'release.yml: default image is not promoted to <version> and latest'
-[[ -n "${promote_nvidia}" ]] || fail 'release.yml: nvidia image is not promoted to :nvidia'
+[[ -n "${promote_nvidia}" ]] || fail 'release.yml: nvidia image is not promoted to <version>-nvidia and :nvidia'
 [[ "$(count -F 'release-images.sh promote')" -eq 2 ]] ||
 	fail 'release.yml: unexpected extra promotion'
 for scan_line in "${scan_default_amd64}" "${scan_default_arm64}" "${scan_nvidia}" "${arch_amd64}" "${arch_arm64}"; do
