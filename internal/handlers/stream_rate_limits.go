@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -51,11 +50,6 @@ func currentRateLimits(cfg *config.Config) rateLimitsView {
 	return newRateLimitsView(streamer.ResolveBandwidth(cfg.StreamSnapshot(), time.Now()))
 }
 
-// streamSaveMu serializes update → Save → rollback/apply of the stream section:
-// interleaved, one request's rollback could undo another's successful save, or
-// a value that is about to be rolled back could reach the live limiters.
-var streamSaveMu sync.Mutex
-
 // streamSettingsSaver persists changes to the stream section of config.yaml.
 type streamSettingsSaver struct {
 	cfg  *config.Config
@@ -64,16 +58,14 @@ type streamSettingsSaver struct {
 }
 
 // save runs mutate on the live stream section, persists it and applies the
-// resulting bandwidth. mutate returns how to undo its own changes, used when the
-// save fails: a value that is not on disk must not stay in memory, where the
-// scheduler or the next save would pick it up.
+// resulting bandwidth (see config.UpdateAndSave). The caller holds
+// config.LockSettings.
 func (p streamSettingsSaver) save(mutate func(*config.StreamConfig) (undo func(*config.StreamConfig))) (rateLimitsView, error) {
-	streamSaveMu.Lock()
-	defer streamSaveMu.Unlock()
-	var undo func(*config.StreamConfig)
-	p.cfg.Update(func(c *config.Config) { undo = mutate(&c.Stream) })
-	if err := p.cfg.Save(p.path); err != nil {
-		p.cfg.Update(func(c *config.Config) { undo(&c.Stream) })
+	err := p.cfg.UpdateAndSave(p.path, func(c *config.Config) func(*config.Config) {
+		undo := mutate(&c.Stream)
+		return func(c *config.Config) { undo(&c.Stream) }
+	})
+	if err != nil {
 		return rateLimitsView{}, err
 	}
 	if p.s != nil {
@@ -91,6 +83,7 @@ func (p streamSettingsSaver) saveRates(down, up *int64) (rateLimitsView, error) 
 	if down == nil && up == nil {
 		return currentRateLimits(p.cfg), nil
 	}
+	defer config.LockSettings()()
 	return p.save(func(st *config.StreamConfig) func(*config.StreamConfig) {
 		oldDown, oldUp := st.MaxDownloadRate, st.MaxUploadRate
 		if down != nil {

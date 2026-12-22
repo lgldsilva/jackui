@@ -16,7 +16,7 @@ import (
 
 func putConfig(t *testing.T, router *gin.Engine, jc jackettConfigResponse) {
 	t.Helper()
-	body, _ := json.Marshal(configUpdateRequest{Port: 8989, Jackett: jc})
+	body, _ := json.Marshal(configResponse{Port: 8989, Jackett: jc})
 	req := httptest.NewRequest(http.MethodPut, "/api/config", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

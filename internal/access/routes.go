@@ -39,6 +39,7 @@ var routeRules = []routeRule{
 	{anyMethod, "/api/admin/*", Admin},
 	{anyMethod, "/api/config", Admin},
 	{anyMethod, "/api/config/*", Admin},
+	{anyMethod, "/api/preferences", Admin},
 	{anyMethod, "/api/mounts", Admin},
 	{anyMethod, "/api/ai/*", Admin},
 	{anyMethod, "/api/stream/settings", Admin},

@@ -27,7 +27,7 @@ func TestUpdateConfig_RefreshesLiveClients(t *testing.T) {
 	router := gin.New()
 	router.PUT("/api/config", UpdateConfig(cfg, configPath, jc, srv))
 
-	body, _ := json.Marshal(configUpdateRequest{
+	body, _ := json.Marshal(configResponse{
 		Port:    9000,
 		Jackett: jackettConfigResponse{URL: "http://new.host:9117", APIKey: "new-key"},
 	})

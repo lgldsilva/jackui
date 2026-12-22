@@ -300,6 +300,11 @@ func registerAdminRoutes(api *gin.RouterGroup, deps *appDeps) *gin.RouterGroup {
 	}
 	adminAPI.GET("/config", handlers.GetConfig(deps.cfg, deps.configPath))
 	adminAPI.PUT("/config", handlers.UpdateConfig(deps.cfg, deps.configPath, deps.jackettClient, deps.streamSrv))
+	// Node-local, like /stream/settings: an edge serves its own streaming keys
+	// and refuses the ones the primary owns (its /downloads/settings is relayed).
+	prefs := handlers.NewPreferences(deps.cfg, deps.configPath, deps.streamSrv)
+	adminAPI.GET("/preferences", prefs.Get)
+	adminAPI.PATCH("/preferences", prefs.Patch)
 	adminAPI.GET("/stream/settings", handlers.StreamGetSettings(deps.cfg))
 	adminAPI.PUT("/stream/settings", handlers.StreamUpdateSettings(deps.cfg, deps.configPath, deps.streamSrv))
 	if !deps.cfg.IsEdge() { // edge: /downloads/* is relayed to the primary
