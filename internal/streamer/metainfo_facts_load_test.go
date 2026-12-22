@@ -2,6 +2,7 @@ package streamer
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"runtime"
 	"sync"
@@ -87,6 +88,42 @@ func TestMetainfoFactsRespectsTheParseGate(t *testing.T) {
 	defer holdGate(t)()
 	if _, ok := s.MetainfoFacts(h); ok {
 		t.Error("parsed past a full gate")
+	}
+}
+
+// Decoding the info is the costly part: the turn lasts until it is done.
+func TestParseKeepsItsTurnUntilUsed(t *testing.T) {
+	s := NewForTesting()
+	s.metainfoDir = t.TempDir()
+	f, err := os.Open(s.metainfoPath(largeCached(t, s)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	other, err := torrentcap.AcquireLarge(t.Context(), torrentcap.MaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other()
+	third := func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		release, err := torrentcap.AcquireLarge(ctx, torrentcap.MaxBytes)
+		if err == nil {
+			release()
+		}
+		return err
+	}
+	if err := parseInTurn(t.Context(), f, func(*metainfo.MetaInfo) error {
+		if third() == nil {
+			t.Error("the turn ended before the metainfo was used")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := third(); err != nil {
+		t.Errorf("the turn did not end: %v", err)
 	}
 }
 

@@ -48,22 +48,36 @@ func authorshipOf(mi *metainfo.MetaInfo) authorship {
 	return authorship{cleanText(mi.Comment), cleanText(mi.CreatedBy), mi.CreationDate}
 }
 
+// addingAuthor is what the .torrent of one add in progress says of its author.
+type addingAuthor struct {
+	hash metainfo.Hash
+	authorship
+}
+
 // rememberAuthorship keeps what a .torrent says about its author until
-// persistMetainfo writes the cached copy, as the engine drops it. finishAdd
-// forgets it.
-func (s *Streamer) rememberAuthorship(h metainfo.Hash, mi *metainfo.MetaInfo) {
-	if a := authorshipOf(mi); a != (authorship{}) {
-		s.authors.Store(h, a)
+// persistMetainfo writes the cached copy, as the engine drops it. It returns
+// what forgets it again. Each add has its own entry, and none ends another's.
+func (s *Streamer) rememberAuthorship(h metainfo.Hash, mi *metainfo.MetaInfo) (forget func()) {
+	a := authorshipOf(mi)
+	if a == (authorship{}) {
+		return func() {}
 	}
+	own := &addingAuthor{h, a}
+	s.authors.Store(own, nil)
+	return func() { s.authors.Delete(own) }
 }
 
 // restoreAuthorship replaces the engine's placeholders in mi, rebuilt from a
 // live torrent, with what its .torrent said, or with nothing.
 func (s *Streamer) restoreAuthorship(h metainfo.Hash, mi *metainfo.MetaInfo) {
 	var a authorship
-	if v, ok := s.authors.Load(h); ok {
-		a, _ = v.(authorship)
-	} else {
+	s.authors.Range(func(k, _ any) bool {
+		if adding, ok := k.(*addingAuthor); ok && adding.hash == h {
+			a = adding.authorship
+		}
+		return a == (authorship{})
+	})
+	if a == (authorship{}) {
 		a = authorshipOf(s.loadCachedMetainfo(h))
 	}
 	mi.Comment, mi.CreatedBy, mi.CreationDate = a.comment, a.createdBy, a.createdAt
@@ -137,33 +151,38 @@ func (s *Streamer) MetainfoFacts(h metainfo.Hash) (MetainfoFacts, bool) {
 
 // readFacts parses the cached file, a large one in its turn among all large
 // .torrents. No caller's context: the answer is for all of them.
-func (s *Streamer) readFacts(h metainfo.Hash) (MetainfoFacts, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), factsWait)
-	defer cancel()
-	mi, err := s.loadCachedInTurn(ctx, h)
+func (s *Streamer) readFacts(h metainfo.Hash) (facts MetainfoFacts, ok bool) {
+	file, err := os.Open(s.metainfoPath(h))
 	if err != nil {
 		return MetainfoFacts{}, false
 	}
-	return factsOf(h, mi)
+	defer func() { _ = file.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), factsWait)
+	defer cancel()
+	err = parseInTurn(ctx, file, func(mi *metainfo.MetaInfo) error {
+		facts, ok = factsOf(h, mi)
+		return nil
+	})
+	return facts, ok && err == nil
 }
 
-// loadCachedInTurn is loadCachedMetainfo through the gate for large files.
-func (s *Streamer) loadCachedInTurn(ctx context.Context, h metainfo.Hash) (*metainfo.MetaInfo, error) {
-	f, err := os.Open(s.metainfoPath(h))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
+// parseInTurn parses a .torrent through the gate for large files, which stays
+// taken until use returns: decoding the info costs more than reading the file.
+func parseInTurn(ctx context.Context, f *os.File, use func(*metainfo.MetaInfo) error) error {
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	release, err := torrentcap.AcquireLarge(ctx, fi.Size())
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer release()
-	return metainfo.Load(bufio.NewReader(f))
+	mi, err := metainfo.Load(bufio.NewReader(f))
+	if err != nil {
+		return err
+	}
+	return use(mi)
 }
 
 func factsOf(h metainfo.Hash, mi *metainfo.MetaInfo) (MetainfoFacts, bool) {

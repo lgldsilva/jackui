@@ -201,7 +201,7 @@ type Streamer struct {
 	miNames metainfoNameCache
 	// authors holds the authorship of .torrents being added; factsMemo what
 	// the cached ones say (see metainfo_facts.go).
-	authors   sync.Map // metainfo.Hash → authorship
+	authors   sync.Map // *addingAuthor → nil
 	factsMemo metainfoFactsMemo
 	// verifiedFiles tracks "hash-fileIdx" keys we've already hash-checked
 	// against the disk this process lifetime, so we reconcile the cache for a

@@ -44,11 +44,11 @@ func (s *Streamer) AddForDownload(ctx context.Context, magnetOrURL string, ds Do
 
 func (s *Streamer) addWithStorage(ctx context.Context, magnetOrURL string, ds *DownloadStorageSpec) (*TorrentInfo, error) {
 	src := cleanSource(magnetOrURL)
-	t, err := s.resolveSource(ctx, src, ds)
+	t, mi, err := s.resolveSource(ctx, src, ds)
 	if err != nil {
 		return nil, err
 	}
-	return s.finishAdd(ctx, t)
+	return s.finishAdd(ctx, t, mi)
 }
 
 // AddMetainfo adds a parsed .torrent (upload) and registers it. Same cleanup
@@ -63,14 +63,14 @@ func (s *Streamer) AddMetainfo(ctx context.Context, mi *metainfo.MetaInfo) (*Tor
 	if err != nil {
 		return nil, err
 	}
-	s.rememberAuthorship(t.InfoHash(), mi)
-	return s.finishAdd(ctx, t)
+	return s.finishAdd(ctx, t, mi)
 }
 
 // finishAdd waits for t's metadata and registers it, or cleans the handle up.
-func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent) (*TorrentInfo, error) {
+// mi is the .torrent t came from, or nil.
+func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent, mi *metainfo.MetaInfo) (*TorrentInfo, error) {
 	h := t.InfoHash()
-	defer s.authors.Delete(h) // whether the cached copy was written or not
+	defer s.rememberAuthorship(h, mi)()
 	s.beginAddWait(h)
 	if err := waitForMetadata(ctx, t, s.cfg.MetadataWait); err != nil {
 		// The handle the client created must not outlive the failed Add: it was
@@ -121,15 +121,18 @@ func cleanSource(magnetOrURL string) string {
 	return src
 }
 
-func (s *Streamer) resolveSource(ctx context.Context, src string, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
+// resolveSource adds src to the client. It also returns the .torrent src served,
+// if that is what it did.
+func (s *Streamer) resolveSource(ctx context.Context, src string, ds *DownloadStorageSpec) (*torrent.Torrent, *metainfo.MetaInfo, error) {
 	lower := strings.ToLower(src[:min(16, len(src))])
 	switch {
 	case isMagnet(lower, src):
-		return s.resolveMagnet(src, ds)
+		t, err := s.resolveMagnet(src, ds)
+		return t, nil, err
 	case strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://"):
 		return s.addFromTorrentURL(ctx, src, ds)
 	default:
-		return nil, fmt.Errorf("unsupported source — provide a magnet: or http(s):// URL (got %q)", firstChars(src, 30))
+		return nil, nil, fmt.Errorf("unsupported source — provide a magnet: or http(s):// URL (got %q)", firstChars(src, 30))
 	}
 }
 
@@ -332,19 +335,16 @@ func (s *Streamer) addFromCapturedMagnet(magnet string, ds *DownloadStorageSpec)
 	return t, nil
 }
 
-func (s *Streamer) addFromFetchedMetainfo(mi *metainfo.MetaInfo, host string, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
+func (s *Streamer) addFromFetchedMetainfo(mi *metainfo.MetaInfo, host string, ds *DownloadStorageSpec) (*torrent.Torrent, *metainfo.MetaInfo, error) {
 	spec, err := torrent.TorrentSpecFromMetaInfoErr(mi)
 	if err != nil {
-		return nil, fmt.Errorf("%w from %s: metainfo spec: %w", ErrTorrentFetch, host, err)
+		return nil, nil, fmt.Errorf("%w from %s: metainfo spec: %w", ErrTorrentFetch, host, err)
 	}
 	if ds != nil {
 		spec.Storage = s.downloadStorage(*ds)
 	}
 	t, _, err := s.addSpec(spec)
-	if err == nil {
-		s.rememberAuthorship(t.InfoHash(), mi)
-	}
-	return t, err
+	return t, mi, err
 }
 
 // addFromTorrentURL handles a HTTP(S) URL that may either:
@@ -357,13 +357,14 @@ func (s *Streamer) addFromFetchedMetainfo(mi *metainfo.MetaInfo, host string, ds
 //
 // We detect the magnet redirect via CheckRedirect, capture the magnet URL, and
 // add via AddMagnet instead of trying to fetch.
-func (s *Streamer) addFromTorrentURL(ctx context.Context, torrentURL string, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
+func (s *Streamer) addFromTorrentURL(ctx context.Context, torrentURL string, ds *DownloadStorageSpec) (*torrent.Torrent, *metainfo.MetaInfo, error) {
 	got, err := s.fetchTorrentURL(ctx, torrentURL)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if got.magnet != "" {
-		return s.addFromCapturedMagnet(got.magnet, ds)
+		t, err := s.addFromCapturedMagnet(got.magnet, ds)
+		return t, nil, err
 	}
 	return s.addFromFetchedMetainfo(got.mi, got.host, ds)
 }

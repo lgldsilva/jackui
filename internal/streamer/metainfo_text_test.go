@@ -46,6 +46,9 @@ func TestMetainfoTextStaysSmall(t *testing.T) {
 		"trackers":    strings.Repeat("r", 1000),
 		"huge":        strings.Repeat("x", 1<<20),
 		"schemes":     strings.Repeat("a://", 1<<18),
+		"keys":        strings.Repeat("passkey=", 1<<17),
+		"key names":   strings.Repeat("passkey ", 1<<17),
+		"percents":    strings.Repeat("%25", 1<<18),
 		"numbers":     strings.Repeat("1.1.1/", 1<<18),
 		"slashes":     strings.Repeat("/", 1<<20),
 		"no space":    strings.Repeat("https://t.org/x@", 1<<16),
@@ -126,10 +129,31 @@ func TestMetainfoTextKeepsOnlyOrigins(t *testing.T) {
 		"https://t.org.":                               "https://t.org.",
 		"a.org/SECRET,":                                "a.org,",
 		"t.org/x,magnet:?tr=SECRET":                    "t.org",
+		"t.org%2FSECRET":                               "t.org",
+		"t.org:80%2FSECRET":                            "t.org:80",
+		"t.org%252FSECRET":                             "t.org",
+		"t.org%3Fk%3DSECRET":                           "t.org",
+		"t.org./SECRET":                                "t.org.",
+		"t.i2p/SECRET":                                 "t.i2p",
+		"t.xn--p1ai/SECRET":                            "t.xn--p1ai",
+		"localhost:80/SECRET":                          "localhost:80",
+		"localhost/SECRET":                             "localhost",
+		"SECRET%40t.org/x":                             "t.org",
+		"go https%253A%252F%252Ft.org%252FSECRET now":  "go https now",
+		"https:%252F%252Ft.org%252FSECRET":             "https:",
+		"magnet%3A%3Fdn%3DSECRET":                      "magnet",
+		"magnet:%3Fdn%3DSECRET":                        "magnet:",
+		"100%25 and 50%/50%":                           "100%25 and 50%/50%",
+		"https://t.org:80./SECRET":                     "https://t.org:80",
+		"t.org.?":                                      "t.org.?",
+		"a%2F%2FSECRET":                                "a",
 		"mailto:me@t.org":                              "mailto:me@t.org",
 	} {
 		if got := factsWith(t, text).Comment; got != want {
 			t.Errorf("%q → %q, want %q", text, got, want)
+		}
+		if again := cleanText(want); again != want {
+			t.Errorf("%q → %q when cleaned again", want, again)
 		}
 	}
 	// A tracker contained in another one used to be cut out first.
@@ -139,12 +163,57 @@ func TestMetainfoTextKeepsOnlyOrigins(t *testing.T) {
 	}
 }
 
-// Whatever surrounds a link, its key goes, nothing grows, and what is clean
-// stays as it is.
+func TestMetainfoTextBlanksKeys(t *testing.T) {
+	for text, want := range map[string]string{
+		"passkey=SECRET":                   "passkey=*",
+		"passkey=SECRET next":              "passkey=* next",
+		"my passkey: SECRET, ok":           "my passkey: *, ok",
+		"passkey SECRET":                   "passkey *",
+		"PassKey = SECRET":                 "PassKey = *",
+		"passkey\n=\nSECRET":               "passkey\n=\n*",
+		"passkey-SECRET":                   "passkey-*",
+		"passkey|SECRET":                   "passkey|*",
+		"passkey->SECRET":                  "passkey->*",
+		`passkey="SECRET"`:                 `passkey="*"`,
+		"passkey%3DSECRET":                 "passkey%3D*",
+		"a%26auth%3dSECRET":                "a%26auth%3d*",
+		"passkey%253DSECRET":               "passkey%253D*",
+		"x&torrent_pass=SECRET&y=SECRET":   "x&torrent_pass=*",
+		"torrent-pass:SECRET":              "torrent-pass:*",
+		"authkey=SECRET":                   "authkey=*",
+		"auth=SECRET":                      "auth=*",
+		"auth : SECRET":                    "auth : *",
+		"X-Auth: SECRET":                   "X-Auth: *",
+		"token=SECRET":                     "token=*",
+		"access_token:SECRET":              "access_token:*",
+		"accessToken: SECRET":              "accessToken: *",
+		"api_key=SECRET":                   "api_key=*",
+		"rsskey=SECRET":                    "rsskey=*",
+		"password: SECRET":                 "password: *",
+		"key=SECRET":                       "key=*",
+		"auth=SECRET,https://t.org/SECRET": "auth=*",
+		"(passkey=SECRET)":                 "(passkey=*)",
+		"https://t.org/x?passkey= SECRET":  "https://t.org *",
+		"Author: Bob":                      "Author: Bob",
+		"token ring, key of C, auth by me, pass-through": "token ring, key of C, auth by me, pass-through",
+		"passkeys": "passkeys",
+	} {
+		if got := factsWith(t, text).Comment; got != want {
+			t.Errorf("%q → %q, want %q", text, got, want)
+		}
+		if again := cleanText(want); again != want {
+			t.Errorf("%q → %q when cleaned again", want, again)
+		}
+	}
+}
+
+// Whatever surrounds a link, its key goes and nothing grows.
 func FuzzCleanText(f *testing.F) {
 	for _, s := range []string{"", "(", "x,", "https://", "a.org/", "magnet:?", "%3A%2f", "\xff", "@", ":80", "[", "é.", "\\/"} {
 		f.Add(s, ")")
+		f.Add(s, " passkey: K, auth%3dK")
 	}
+	f.Add("a.b\xff\xffhttps://é:8080:.éa.b.", "")
 	f.Fuzz(func(t *testing.T, before, after string) {
 		text := before + "https://me:SECRET@t.org/SECRET?k=SECRET" + after
 		if strings.Contains(before+after, "SECRET") || len(text) > maxMetainfoText {
@@ -154,8 +223,26 @@ func FuzzCleanText(f *testing.F) {
 		if strings.Contains(got, "SECRET") || len(got) > len(text) {
 			t.Errorf("%q → %q", text, got)
 		}
-		if again := cleanText(got); again != got {
-			t.Errorf("%q → %q → %q", text, got, again)
+		alone := cleanText(before)
+		if again := cleanText(alone); len(again) > len(alone) || len(alone) > len(before) {
+			t.Errorf("%q → %q → %q", before, alone, again)
+		}
+	})
+}
+
+// Whatever separates a key from its name, it goes.
+func FuzzBlankKeys(f *testing.F) {
+	for _, sep := range []string{" ", "=", "%3D", "%253a", "_", " -> ", "\n", "://", "%C3%97", "\xa0", "?x@", "%", "'"} {
+		f.Add("a ", sep)
+	}
+	f.Fuzz(func(t *testing.T, before, sep string) {
+		text := before + " passkey" + sep + "SECRET"
+		plain := unescape(strings.ToValidUTF8(sep, "")).s
+		if plain == "" || strings.Contains(plain, "*") || strings.ContainsFunc(plain, isAlnum) || len(text) > maxMetainfoText {
+			t.Skip()
+		}
+		if got := cleanText(text); strings.Contains(got, "SECRET") && !strings.Contains(before, "SECRET") {
+			t.Errorf("%q → %q", text, got)
 		}
 	})
 }
@@ -240,8 +327,7 @@ func TestAuthorsAreForgotten(t *testing.T) {
 		s, mi := open(t)
 		s.cfg.MetadataWait = time.Millisecond
 		tor, _ := s.client.AddTorrentInfoHash(mi.HashInfoBytes())
-		s.rememberAuthorship(tor.InfoHash(), mi)
-		if _, err := s.finishAdd(t.Context(), tor); !errors.Is(err, ErrMetadataTimeout) {
+		if _, err := s.finishAdd(t.Context(), tor, mi); !errors.Is(err, ErrMetadataTimeout) {
 			t.Fatalf("err = %v", err)
 		}
 		if n := authorsKept(s); n != 0 {
@@ -252,9 +338,71 @@ func TestAuthorsAreForgotten(t *testing.T) {
 		s, mi := open(t)
 		mi.Comment = strings.Repeat("x", 1<<20)
 		s.rememberAuthorship(mi.HashInfoBytes(), mi)
-		v, _ := s.authors.Load(mi.HashInfoBytes())
-		if a, ok := v.(authorship); !ok || len(a.comment) > 4096 {
-			t.Errorf("%d bytes of comment kept", len(a.comment))
+		s.authors.Range(func(k, _ any) bool {
+			if a, ok := k.(*addingAuthor); !ok || len(a.comment) > 4096 {
+				t.Errorf("%d bytes of comment kept", len(a.comment))
+			}
+			return true
+		})
+	})
+	// A magnet's add, or a second upload, ends while the first is under way.
+	t.Run("by their own add only", func(t *testing.T) {
+		s, mi := open(t)
+		h := mi.HashInfoBytes()
+		first := s.rememberAuthorship(h, mi)
+		s.cfg.MetadataWait = time.Millisecond
+		tor, _ := s.client.AddTorrentInfoHash(h)
+		for _, theirs := range []*metainfo.MetaInfo{nil, mi} {
+			if _, err := s.finishAdd(t.Context(), tor, theirs); !errors.Is(err, ErrMetadataTimeout) {
+				t.Fatalf("err = %v", err)
+			}
+		}
+		var got metainfo.MetaInfo
+		s.restoreAuthorship(metainfo.Hash{1}, &got)
+		if got.Comment != "" {
+			t.Errorf("another torrent got the author: %q", got.Comment)
+		}
+		s.restoreAuthorship(h, &got)
+		if want := cleanText(mi.Comment); want == "" || got.Comment != want {
+			t.Errorf("comment = %q, want %q", got.Comment, want)
+		}
+		first()
+		if n := authorsKept(s); n != 0 {
+			t.Errorf("%d authors kept", n)
 		}
 	})
+}
+
+// Serving a .torrent from before texts were cleaned never writes to the cache:
+// an add may have put a newer one there meanwhile.
+func TestOpenCleanMetainfoLeavesTheCacheAlone(t *testing.T) {
+	s := NewForTesting()
+	s.metainfoDir = t.TempDir()
+	mi := authoredTorrent(t)
+	h := mi.HashInfoBytes()
+	for _, comment := range []string{keyedComment, "clean"} {
+		mi.Comment = comment
+		var doc bytes.Buffer
+		if err := mi.Write(&doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s.metainfoPath(h), doc.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := s.OpenCleanMetainfo(t.Context(), h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := metainfo.Load(f)
+		_ = f.Close()
+		if err != nil || got.Comment != cleanText(comment) || got.HashInfoBytes() != h {
+			t.Errorf("served %+v, %v", got, err)
+		}
+		if left, err := os.ReadFile(s.metainfoPath(h)); err != nil || !bytes.Equal(left, doc.Bytes()) {
+			t.Errorf("the cached file changed: %v", err)
+		}
+		if files, _ := os.ReadDir(s.metainfoDir); len(files) != 1 {
+			t.Errorf("%d files left, want the cached one", len(files))
+		}
+	}
 }

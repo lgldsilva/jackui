@@ -22,22 +22,20 @@ func cleanMetainfo(mi *metainfo.MetaInfo) *metainfo.MetaInfo {
 	return &out
 }
 
-// cleanText bounds a .torrent's free text and leaves only the origin of the
-// URLs in it: sites put the downloader's own links there. The cut comes first,
-// so that the work is bounded too, and it runs once over the text, never making
-// it longer. Cleaning again changes nothing.
+// cleanText bounds a .torrent's free text, blanks the keys in it and leaves only
+// the origin of its URLs: sites put the downloader's own links there. The cut
+// comes first, so that the work is bounded too; each step then goes over the
+// text once and never makes it longer. Cleaning again seldom changes anything,
+// and can only take more out.
 func cleanText(text string) string {
 	if len(text) > maxMetainfoText {
 		text = text[:maxMetainfoText]
 	}
-	text = strings.ToValidUTF8(text, "")
+	text = blankKeys(strings.ToValidUTF8(text, ""))
 	var out strings.Builder
 	out.Grow(len(text))
 	for text != "" {
-		word := text
-		if end := strings.IndexFunc(text, endsURL); end >= 0 {
-			word = text[:end]
-		}
+		word := leading(text, func(r rune) bool { return !endsURL(r) })
 		out.WriteString(cleanWord(word))
 		text = text[len(word):]
 		if text != "" {
@@ -55,44 +53,59 @@ func endsURL(r rune) bool {
 	return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`<>"`, r)
 }
 
-// cleanWord leaves out what follows the origin of word's first URL, a second
-// URL glued to it included, except for closing punctuation.
+// cleanWord leaves out what follows the origin of word's first link, a second
+// one glued to it included, except for closing punctuation. Of a link that is
+// itself percent-encoded only the scheme stays.
 func cleanWord(word string) string {
-	before, link := word, ""
-	if i := escapedLink(word); i >= 0 {
-		before, link = word[:i], word[i:]
+	u := unescape(word)
+	end, found := len(u.s), func() string { return word }
+	if i := strings.Index(asciiLower(u.s), "magnet:?"); i >= 0 {
+		// A magnet's every part can identify its owner.
+		end, found = i, func() string { return word[:u.raw(i)] + u.plain(word, i, i+len("magnet:")) }
 	}
-	if i := strings.Index(before, schemeEnd); i >= 0 {
-		start := schemeStart(before[:i])
-		before, link = word[:start], word[start:]
+	if i := u.escapedSlashes(end); i >= 0 {
+		end, found = i, func() string { return word[:u.raw(i)] }
 	}
-	if kept, cut := cleanBare(before); cut {
-		return kept + closing(word)
-	}
-	scheme, rest, ok := strings.Cut(link, schemeEnd)
-	switch {
-	case link == "":
-		return word
-	case ok && !strings.ContainsAny(scheme, ":%"):
-		host, left := splitHost(rest)
-		return before + strings.ToLower(scheme) + schemeEnd + host + closing(left)
-	case link[0] != '%': // magnet
-		return before + link[:strings.IndexByte(link, ':')+1]
-	}
-	return before
-}
-
-// escapedLink finds a magnet link, all of which can identify its owner, or the
-// "//" of a URL in percent-encoding; -1 when there is none.
-func escapedLink(word string) int {
-	low := asciiLower(word)
-	at := -1
-	for _, mark := range []string{"magnet:?", "%3a%2f", "%2f%2f"} {
-		if i := strings.Index(low, mark); i >= 0 && (at < 0 || i < at) {
-			at = i
+	if i := strings.Index(u.s[:end], schemeEnd); i >= 0 {
+		start, host := schemeStart(u.s[:i]), i+len(schemeEnd)
+		end, found = start, func() string {
+			from, to := splitHost(u.s[host:])
+			return word[:u.raw(start)] + strings.ToLower(word[u.raw(start):u.raw(host)]) +
+				word[u.raw(host+from):u.raw(host+to)] + closing(word[u.raw(host+to):])
 		}
 	}
-	return at
+	if user, host, to, ok := bareHost(u.s[:end]); ok {
+		return word[:u.raw(user)] + word[u.raw(host):u.raw(to)] + closing(word[u.raw(to):])
+	}
+	return found()
+}
+
+// plain is what of u.s[from:to] was written without encoding, up to the first
+// byte that was not.
+func (u unescaped) plain(word string, from, to int) string {
+	i := from
+	for i < to && u.raw(i+1)-u.raw(i) == 1 {
+		i++
+	}
+	return word[u.raw(from):u.raw(i)]
+}
+
+// escapedSlashes finds before end the "//" of a URL, or the "://" if all of it
+// is, in percent-encoding; -1 when there is none.
+func (u unescaped) escapedSlashes(end int) int {
+	if u.at == nil {
+		return -1
+	}
+	for i := 0; i+1 < end; i++ {
+		if u.s[i] != '/' || u.s[i+1] != '/' || u.raw(i+2)-u.raw(i) == 2 {
+			continue
+		}
+		if i > 0 && u.s[i-1] == ':' && u.raw(i)-u.raw(i-1) > 1 {
+			return i - 1
+		}
+		return i
+	}
+	return -1
 }
 
 // asciiLower keeps every byte where it is, which strings.ToLower does not.
@@ -112,23 +125,22 @@ func schemeStart(s string) int {
 	}))
 }
 
-// splitHost returns the host and port that begin s, without the user before
-// them, and what follows.
-func splitHost(s string) (host, left string) {
+// splitHost finds the host and port that begin s, without the user before them.
+func splitHost(s string) (from, to int) {
 	authority := s
 	if i := strings.IndexAny(s, `/\?#`); i >= 0 {
 		authority = s[:i]
 	}
-	s = s[strings.LastIndexByte(authority, '@')+1:]
-	n := len(s) - len(strings.TrimLeftFunc(s, inHost))
+	from = strings.LastIndexByte(authority, '@') + 1
+	s = s[from:]
+	n := len(leading(s, inHost))
 	if strings.HasPrefix(s, "[") {
 		n = strings.IndexByte(s, ']') + 1
 		if _, err := netip.ParseAddr(strings.Trim(s[:n], "[]")); err != nil || strings.Contains(s[:n], "%") {
-			return "", s
+			return from, from
 		}
 	}
-	n += portLen(s[n:])
-	return s[:n], s[n:]
+	return from, from + n + portLen(s[n:])
 }
 
 func inHost(r rune) bool {
@@ -144,46 +156,46 @@ func portLen(s string) int {
 	if digits == 0 || digits > 5 {
 		return 0
 	}
-	if next, _ := utf8.DecodeRuneInString(s[1+digits:]); inHost(next) {
+	if next, _ := utf8.DecodeRuneInString(s[1+digits:]); next != '.' && inHost(next) {
 		return 0
 	}
 	return 1 + digits
 }
 
-// cleanBare is cleanWord for links without a scheme (t.org/x, //t.org/x): cut
-// tells whether it found one.
-func cleanBare(word string) (kept string, cut bool) {
+// bareHost finds the first host of a link without a scheme (t.org/x, //t.org/x)
+// and where the user before it, if any, begins.
+func bareHost(s string) (user, host, to int, ok bool) {
 	from := 0
-	for i := 0; i < len(word); i++ {
-		if strings.IndexByte(`/\?#`, word[i]) < 0 {
+	for i := 0; i < len(s); i++ {
+		if strings.IndexByte(`/\?#`, s[i]) < 0 {
 			continue
 		}
-		part := word[from:i]
-		name := part
-		if j := strings.LastIndexByte(part, ':'); j >= 0 && portLen(part[j:]) == len(part)-j {
-			name = part[:j]
+		name := s[from:i]
+		if j := strings.LastIndexByte(name, ':'); j >= 0 && portLen(name[j:]) == len(name)-j {
+			name = name[:j]
 		}
-		start := len(strings.TrimRightFunc(name, inHost))
-		if isDomain(name[start:]) {
-			before := word[:from+start]
-			if strings.HasSuffix(before, "@") {
-				before = word[:from]
+		host = from + len(strings.TrimRightFunc(name, inHost))
+		if isDomain(s[host : from+len(name)]) {
+			if host > from && s[host-1] == '@' {
+				return from, host, i, true
 			}
-			return before + part[start:], true
+			return host, host, i, true
 		}
 		from = i + 1
 	}
-	return word, false
+	return 0, 0, 0, false
 }
 
 // isDomain tells t.org and 10.0.0.1 from v1.0 and and.
 func isDomain(s string) bool {
-	if strings.Count(s, ".") == 3 && strings.Trim(s, ".0123456789") == "" {
+	s = asciiLower(strings.TrimSuffix(s, "."))
+	if s == "localhost" || (strings.Count(s, ".") == 3 && strings.Trim(s, ".0123456789") == "") {
 		return true
 	}
 	dot := strings.LastIndexByte(s, '.')
 	top := s[dot+1:]
-	return dot > 0 && len(top) > 1 && strings.TrimFunc(top, unicode.IsLetter) == ""
+	return dot > 0 && len(top) > 1 &&
+		(top == "i2p" || strings.HasPrefix(top, "xn--") || strings.TrimFunc(top, unicode.IsLetter) == "")
 }
 
 func closing(s string) string {
