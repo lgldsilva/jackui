@@ -34,7 +34,7 @@ func TestDownloadsListHandlersStoreErrors(t *testing.T) {
 	claims := &auth.Claims{UserID: 1, Username: "admin", Role: auth.RoleAdmin}
 
 	for name, handler := range map[string]gin.HandlerFunc{
-		"list":       DownloadsList(store, nil, nil, nil, ""),
+		"list":       DownloadsList(store, nil, nil, nil, "", nil),
 		"filtered":   DownloadsListFiltered(store, nil, nil, nil),
 		"list all":   DownloadsListAll(store, nil, nil, nil),
 		"users":      DownloadsUsers(store, nil),

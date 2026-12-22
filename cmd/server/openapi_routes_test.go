@@ -143,6 +143,7 @@ func leanbackRoutes() []string {
 		"GET    /api/downloads",
 		"POST   /api/downloads",
 		"POST   /api/downloads/batch",
+		"GET    /api/downloads/:id/details",
 		"GET    /api/downloads/manager/files",
 		"GET    /api/downloads/node-status",
 		"GET    /api/preferences",

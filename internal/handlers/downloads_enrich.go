@@ -55,6 +55,7 @@ type liveStats struct {
 	down, up int64
 	uploaded int64 // cumulative bytes served this session (anacrolix BytesWrittenData)
 	seeders  int
+	torrent  *streamer.LiveTorrent // nil when not loaded
 }
 
 // enrichETA populates the live metrics + ETA for a download by looking up the
@@ -94,9 +95,12 @@ func applyLive(d *downloads.Download, st liveStats) {
 // (sharing the same InfoHash) report the same aggregated torrent downRate/upRate
 // and seeders. Caching stats by hash (byHash) ensures that even if list sorting
 // is unstable, the rate applied to any sibling row is identical and stable.
-func enrichETAList(list []downloads.Download, s *streamer.Streamer) {
+//
+// It returns the readings it took, by hash, so other enrichers of the same
+// answer agree with the rates and do not read the engine again.
+func enrichETAList(list []downloads.Download, s *streamer.Streamer) map[string]liveStats {
 	if s == nil {
-		return
+		return nil
 	}
 	byHash := make(map[string]liveStats)
 	for i := range list {
@@ -111,6 +115,7 @@ func enrichETAList(list []downloads.Download, s *streamer.Streamer) {
 		}
 		applyLive(d, st)
 	}
+	return byHash
 }
 
 // liveStatsOf returns a torrent's current down/up rate + seeders. ok is false
@@ -119,17 +124,17 @@ func enrichETAList(list []downloads.Download, s *streamer.Streamer) {
 // by hash.
 func liveStatsOf(s *streamer.Streamer, infoHash string) (liveStats, bool) {
 	var h metainfo.Hash
-	if err := h.FromHexString(infoHash); err != nil {
+	if err := h.FromHexString(infoHash); err != nil || s == nil {
 		return liveStats{}, false
 	}
-	// LiveStats (not Get) — Get→buildInfo is O(files) and a multi-file pack
+	// Live (not Get) — Get→buildInfo is O(files) and a multi-file pack
 	// (Morgpie: 778 files) made enriching the list take many seconds under load.
-	// LiveStats is O(1) per torrent: just the cached rate sample + Stats().
-	down, up, uploaded, seeders, ok := s.LiveStats(h)
+	// Live is O(1) per torrent: just the cached rate sample + Stats().
+	l, ok := s.Live(h)
 	if !ok {
 		return liveStats{}, false
 	}
-	return liveStats{down: down, up: up, uploaded: uploaded, seeders: seeders}, true
+	return liveStats{down: l.DownRate, up: l.UpRate, uploaded: l.Counters.Uploaded, seeders: l.Counters.ConnectedSeeds, torrent: &l}, true
 }
 
 // markPromoted sets Promoted=true for completed downloads whose FilePath is

@@ -915,6 +915,36 @@ paths:
         '401': { $ref: '#/components/responses/DownloadAddRefused' }
         '403': { $ref: '#/components/responses/DownloadAddRefused' }
 
+  /api/downloads/{id}/details:
+    get:
+      operationId: downloadsDetails
+      tags: [downloads]
+      summary: One of the caller's download rows, with its file on disk and everything known about its torrent.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: The row and its torrent.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DownloadDetails' }
+        '400':
+          description: Bad id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '401':
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '404':
+          description: No such row of the caller.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
   /api/downloads/manager/files:
     get:
       operationId: downloadsManagerFiles
@@ -1263,6 +1293,93 @@ components:
         error: { type: string }
         createdAt: { type: string, format: date-time }
         archivedAt: { type: [string, 'null'], format: date-time }
+        torrentStats: { $ref: '#/components/schemas/TorrentStats' }
+    TorrentStats:
+      type: object
+      description: >
+        What is known about the whole TORRENT. GET /api/downloads sends it on
+        ONE row of each torrent (its first in the answer; archived rows apart
+        from the others), so look for the row that has it. A field that is not
+        known is absent; 0 is a measured zero. total*, *Seconds, lastActivityAt
+        and seenCompleteAt cover every opening of the torrent on every node
+        since totalsSince (it may be older than that). They are absent until it
+        was first measured, and when totalsSince is before the row's owner
+        first added the torrent; they start over when the oldest download of
+        the torrent is removed. session*, connected* are absent while the torrent is
+        not loaded; so is private in the list. swarm* come from the last probe,
+        at swarmCheckedAt.
+      properties:
+        addedAt: { type: string, format: date-time, description: When its first row was added }
+        completedAt: { type: string, format: date-time, description: 'When its last row completed; absent until every row is' }
+        totalDownloaded: { type: integer, format: int64, description: Payload bytes received }
+        totalUploaded: { type: integer, format: int64, description: Payload bytes sent }
+        activeSeconds: { type: integer, format: int64, description: Time loaded and not paused }
+        seedingSeconds: { type: integer, format: int64, description: The part of activeSeconds after the wanted files completed }
+        lastActivityAt: { type: string, format: date-time, description: 'Last payload byte moved, to the minute' }
+        seenCompleteAt: { type: string, format: date-time, description: 'Last time a whole copy was seen, here or on a connected peer' }
+        totalsSince: { type: string, format: date-time }
+        sessionDownloaded: { type: integer, format: int64, description: Since the torrent was last loaded }
+        sessionUploaded: { type: integer, format: int64, description: Since the torrent was last loaded }
+        connectedSeeds: { type: integer }
+        connectedPeers: { type: integer, description: 'Connected peers, seeds not included' }
+        private: { type: boolean }
+        swarmSeeds: { type: integer }
+        swarmPeers: { type: integer }
+        swarmCheckedAt: { type: string, format: date-time }
+    DownloadDetails:
+      type: object
+      required: [download, file, torrent, stats, general]
+      properties:
+        download: { $ref: '#/components/schemas/Download' }
+        file:
+          type: object
+          required: [apparent, onDisk, exists]
+          properties:
+            apparent: { type: integer, format: int64 }
+            onDisk: { type: integer, format: int64 }
+            exists: { type: boolean }
+        torrent:
+          type: [object, 'null']
+          description: 'Live state and file list while loaded. trackers are scheme://host only.'
+        stats: { $ref: '#/components/schemas/TorrentStats' }
+        general: { $ref: '#/components/schemas/TorrentGeneral' }
+    TorrentGeneral:
+      type: object
+      description: >
+        Data too costly or too rarely needed for the list. An unknown field is
+        absent: comment, createdBy and createdAt when the torrent came from a
+        magnet; pieces, hashes when its metadata is not cached on this node;
+        wasted, connections and pieces.have while it is not loaded. The next
+        announce is not available from the engine.
+      properties:
+        pieces:
+          type: object
+          required: [count, size]
+          properties:
+            count: { type: integer }
+            size: { type: integer, format: int64 }
+            have: { type: integer }
+        comment: { type: string, description: 'Free text of the .torrent (untrusted), every URL reduced to its origin, at most 4 KiB' }
+        createdBy: { type: string, description: As comment }
+        createdAt: { type: string, format: date-time, description: When the .torrent was made }
+        hashV1: { type: string }
+        hashV2: { type: string }
+        wasted: { type: integer, format: int64, description: 'Estimate: payload received this session that was not needed' }
+        connections:
+          type: object
+          required: [established, max]
+          properties:
+            established: { type: integer }
+            max: { type: integer }
+        rateLimits:
+          type: object
+          description: 'Caps in bytes/s shared by every torrent of the node, besides each torrent''s own; 0 = unlimited.'
+          required: [down, up]
+          properties:
+            down: { type: integer, format: int64 }
+            up: { type: integer, format: int64 }
+        avgDownRate: { type: integer, format: int64, description: 'Bytes/s: totalDownloaded over the active time before seeding' }
+        avgUpRate: { type: integer, format: int64, description: 'Bytes/s: totalUploaded over activeSeconds' }
     DownloadAddFile:
       type: object
       properties:

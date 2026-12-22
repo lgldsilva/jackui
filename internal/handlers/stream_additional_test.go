@@ -801,7 +801,7 @@ func TestDownloadsList_WithPromoted(t *testing.T) {
 	s := streamer.NewForTesting()
 
 	router := gin.New()
-	router.GET("/api/downloads", DownloadsList(store, s, nil, nil, "/downloads"))
+	router.GET("/api/downloads", DownloadsList(store, s, nil, nil, "/downloads", nil))
 
 	req := httptest.NewRequest("GET", "/api/downloads", nil)
 	w := httptest.NewRecorder()

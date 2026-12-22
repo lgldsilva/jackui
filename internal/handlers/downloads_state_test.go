@@ -33,7 +33,7 @@ func TestDownloadsList_DisplayState(t *testing.T) {
 
 	for name, s := range map[string]*streamer.Streamer{"streaming off": nil, "nothing loaded": streamer.NewForTesting()} {
 		r := gin.New()
-		r.GET("/api/downloads", DownloadsList(store, s, nil, nil, ""))
+		r.GET("/api/downloads", DownloadsList(store, s, nil, nil, "", nil))
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/downloads", nil))
 		var rows []struct {
@@ -85,7 +85,7 @@ func TestDownloadsList_DisplayStateIsReadFromMemory(t *testing.T) {
 	add("not-loaded", 0, downloads.StatusCompleted)
 
 	r := gin.New()
-	r.GET("/api/downloads", DownloadsList(store, s, nil, nil, ""))
+	r.GET("/api/downloads", DownloadsList(store, s, nil, nil, "", nil))
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/downloads", nil))
 	var rows []downloads.Download

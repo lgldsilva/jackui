@@ -856,7 +856,7 @@ func Test_hgA_DownloadsDetails_NotFound(t *testing.T) {
 	store := hgAStore(t)
 	s := streamer.NewForTesting()
 	router := gin.New()
-	router.GET("/api/downloads/:id/details", DownloadsDetails(store, s))
+	router.GET("/api/downloads/:id/details", DownloadsDetails(store, s, nil))
 	w := hgADo(router, "GET", "/api/downloads/999/details", nil)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status=%d want 404", w.Code)
@@ -871,7 +871,7 @@ func Test_hgA_DownloadsDetails_Success(t *testing.T) {
 	d := hgACompletedDownload(t, store, srcDir, "details.mkv")
 
 	router := gin.New()
-	router.GET("/api/downloads/:id/details", DownloadsDetails(store, s))
+	router.GET("/api/downloads/:id/details", DownloadsDetails(store, s, nil))
 	w := hgADo(router, "GET", "/api/downloads/"+itoa(d.ID)+"/details", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status=%d want 200; body=%s", w.Code, w.Body.String())
@@ -1005,7 +1005,7 @@ func Test_hgA_DownloadsList_WithRow(t *testing.T) {
 	hgACompletedDownload(t, store, srcDir, "lib.mkv")
 
 	router := gin.New()
-	router.GET("/api/downloads", DownloadsList(store, nil, nil, nil, "/some/download/dir"))
+	router.GET("/api/downloads", DownloadsList(store, nil, nil, nil, "/some/download/dir", nil))
 	w := hgADo(router, "GET", "/api/downloads", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status=%d want 200", w.Code)

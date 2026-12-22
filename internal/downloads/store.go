@@ -167,6 +167,9 @@ type Download struct {
 	// DisplayState is the torrent's state for the UI (state.go), the same on
 	// every row of the torrent. Computed by GET /api/downloads, not stored.
 	DisplayState State `json:"displayState,omitempty"`
+	// TorrentStats is set on one row of each torrent (torrent_stats.go).
+	// Computed by GET /api/downloads, not stored.
+	TorrentStats *TorrentStats `json:"torrentStats,omitempty"`
 }
 
 // Archived reports whether the row is archived (inactive until unarchived).

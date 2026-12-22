@@ -236,10 +236,13 @@ func ensureMetainfo(c *gin.Context, s *streamer.Streamer, h metainfo.Hash, magne
 
 func serveTorrentFile(c *gin.Context, s *streamer.Streamer, h metainfo.Hash, mi *metainfo.Magnet) {
 	path := s.MetainfoPath(h)
-	// #nosec G304 -- path validado por Browser.ResolvePath (guarda traversal/symlink) ou derivado de hash/config interna
-	f, err := os.Open(path)
+	f, err := s.OpenCleanMetainfo(c.Request.Context(), h)
 	if err != nil {
-		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, fmt.Sprintf("failed to read generated .torrent file: %v", err))
+		status := http.StatusInternalServerError
+		if errors.Is(err, torrentcap.ErrBusy) {
+			status = http.StatusServiceUnavailable
+		}
+		httpshared.RespondErrorMessage(c, status, fmt.Sprintf("failed to read generated .torrent file: %v", err))
 		return
 	}
 	defer func() { _ = f.Close() }()

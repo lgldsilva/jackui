@@ -115,6 +115,7 @@ type appDeps struct {
 	playlistsStore *playlists.Store
 	downloadsStore *downloads.Store
 	downloadsWkr   *downloads.Worker
+	torrentTotals  handlers.TorrentTotals // nil without a streamer
 	tmdbClient     *tmdb.Client
 	aiClient       *ai.Client
 	aiBench        *ai.BenchmarkStore

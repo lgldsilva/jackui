@@ -44,7 +44,7 @@ func TestAddFromTorrentURL_FetchErrorsNameHostOnly(t *testing.T) {
 			s.UpdateJackett(tc.jackett, "SUPERSECRETKEY")
 			u, _ := url.Parse(tc.jackett)
 
-			_, err := s.addFromTorrentURL(context.Background(), tc.jackett+"/dl/x?path=PRIVATEPATH", nil)
+			_, _, err := s.addFromTorrentURL(context.Background(), tc.jackett+"/dl/x?path=PRIVATEPATH", nil)
 
 			if !errors.Is(err, ErrTorrentFetch) {
 				t.Fatalf("err = %v, want ErrTorrentFetch", err)
@@ -85,7 +85,7 @@ func TestFetchHostHelpers(t *testing.T) {
 // A source net/http can't even turn into a request is still a fetch failure,
 // without echoing the raw URL back.
 func TestAddFromTorrentURL_UnparseableURL(t *testing.T) {
-	_, err := NewForTesting().addFromTorrentURL(context.Background(), "http://%zz/x?apikey=K", nil)
+	_, _, err := NewForTesting().addFromTorrentURL(context.Background(), "http://%zz/x?apikey=K", nil)
 	if !errors.Is(err, ErrTorrentFetch) || !strings.Contains(err.Error(), "(unparseable URL)") {
 		t.Fatalf("err = %v, want ErrTorrentFetch naming an unparseable URL", err)
 	}
