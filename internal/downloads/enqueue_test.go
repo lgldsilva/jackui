@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
@@ -31,8 +32,8 @@ func TestEnqueueMagnet(t *testing.T) {
 	if d.InfoHash != "abcdef1234" {
 		t.Fatalf("hash must be lower-cased, got %q", d.InfoHash)
 	}
-	if d.FileIndex != -1 {
-		t.Fatalf("FileIndex must be -1 (best file), got %d", d.FileIndex)
+	if d.FileIndex != FileIndexWholeTorrent {
+		t.Fatalf("FileIndex must be -2 (whole torrent), got %d", d.FileIndex)
 	}
 	if d.Status != StatusQueued || d.Name != "Show.S01E02.1080p" || d.Tracker != "trk" {
 		t.Fatalf("row mismatch: %+v", d)
@@ -54,5 +55,35 @@ func TestEnqueueMagnet_RequiresHashAndMagnet(t *testing.T) {
 	}
 	if err := s.EnqueueMagnet(context.Background(), 1, "hash", "name", "", ""); err == nil {
 		t.Fatal("expected error without magnet")
+	}
+}
+
+// Automation must neither resume what its owner paused nor add a second,
+// overlapping selection of a torrent they already have: a best-file row left by
+// an older release, a hand-picked file or an archived download.
+func TestEnqueueMagnetLeavesTheOwnersRowsAlone(t *testing.T) {
+	for _, idx := range []int{FileIndexAuto, 4, FileIndexWholeTorrent} {
+		t.Run(strconv.Itoa(idx), func(t *testing.T) {
+			s, ctx := newEnqStore(t), context.Background()
+			row, err := s.Create(ctx, Download{UserID: 3, InfoHash: "abcdef1234", FileIndex: idx, Magnet: "magnet:x", Tracker: "mine"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetStatus(ctx, 3, row.ID, StatusPaused); err != nil {
+				t.Fatal(err)
+			}
+			for _, uid := range []int{3, 4} {
+				if err := s.EnqueueMagnet(ctx, uid, "ABCDEF1234", "Show", "magnet:y", "trk"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			list, err := s.List(ctx, 3)
+			if err != nil || len(list) != 1 || list[0].Status != StatusPaused || list[0].Tracker != "mine" {
+				t.Errorf("the owner's rows after the hit = %+v, %v", list, err)
+			}
+			if other, _ := s.List(ctx, 4); len(other) != 1 {
+				t.Errorf("another account's hit made %d rows, want 1", len(other))
+			}
+		})
 	}
 }

@@ -54,7 +54,8 @@ const (
 //   - FileIndexWholeTorrent (-2): download the ENTIRE torrent as ONE queue
 //     item (t.DownloadAll, aggregate progress, completion moves every file).
 //     Created by the Transmission RPC shim (Sonarr/Radarr expect the whole
-//     release on disk so they can import every file in a multi-file/season pack).
+//     release on disk so they can import every file in a multi-file/season pack), the watch folder and the
+//     watchlist auto-download.
 //
 // A sentinel (instead of a new whole_torrent column) keeps the
 // UNIQUE(user_id, info_hash, file_index) constraint doing the dedupe work for

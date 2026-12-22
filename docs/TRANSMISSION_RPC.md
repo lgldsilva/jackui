@@ -220,7 +220,8 @@ any multi-file release — Sonarr/Radarr import every file, so fetching only the
 > The JackUI **UI** download path is unchanged: a play/download started inside
 > JackUI still uses `FileIndexAuto` (-1) → `pickBestFile()` (single best media
 > file) for streaming, or an explicit `FileIndex` when the user picks one file.
-> Only the Transmission-RPC entry point downloads the whole torrent.
+> The Transmission-RPC entry point, the watch folder and the watchlist
+> auto-download take the whole torrent.
 
 ## Configuring Sonarr/Radarr
 

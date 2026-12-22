@@ -174,16 +174,23 @@ func (s *Store) BatchCreate(ctx context.Context, rows []Download) (*BatchResult,
 	return res, nil
 }
 
-// EnqueueMagnet creates a queued download from a bare magnet, before any
-// torrent metadata is known. FileIndex -1 means "pick the best file" — the
-// worker resolves it after GotInfo (same contract as the Transmission RPC
-// shim). Used by automation (watchlist auto-download); idempotent via Create.
+// EnqueueMagnet queues the ENTIRE torrent behind a bare magnet, before any of
+// its metadata is known. Used by automation (watchlist auto-download): with no
+// one there to pick files, choosing the single best one would leave a season
+// pack, an album or a sidecar subtitle behind.
+//
+// An owner who already has any row of the torrent (any selection or status,
+// archived included) keeps it untouched and nothing is added: automation must
+// not resume what they paused nor overlap what they chose.
 func (s *Store) EnqueueMagnet(ctx context.Context, userID int, infoHash, name, magnet, tracker string) error {
+	hash := strings.ToLower(infoHash)
+	if existing, err := s.anyRowOf(ctx, s.db, userID, hash); err != nil || existing != nil {
+		return err
+	}
 	_, err := s.Create(ctx, Download{
-		UserID:   userID,
-		InfoHash: strings.ToLower(infoHash),
-		// FileIndex -1: best-file sentinel (see resolveFileIndex in worker.go)
-		FileIndex: -1,
+		UserID:    userID,
+		InfoHash:  hash,
+		FileIndex: FileIndexWholeTorrent,
 		Name:      name,
 		Magnet:    magnet,
 		Tracker:   tracker,
