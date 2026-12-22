@@ -162,7 +162,7 @@ func (w *Worker) forgetRows(ids []int) []*torrent.File {
 			delete(w.tracked, id)
 			w.unregisterLocked(td)
 		}
-		delete(w.retries, id)
+		w.retries.forget(id)
 	}
 	return files
 }

@@ -103,7 +103,7 @@ func (w *Worker) untrackVanished(wantIDs map[int]bool, stillWanted map[metainfo.
 		}
 		w.unregisterLocked(td)
 		delete(w.tracked, id)
-		delete(w.retries, id)
+		w.retries.forget(id)
 		if stillWanted[td.hash] {
 			released.add(td.hash, td.file)
 		} else if td.hash != (metainfo.Hash{}) {
@@ -119,7 +119,6 @@ func (w *Worker) untrackVanished(wantIDs map[int]bool, stillWanted map[metainfo.
 			released.add(h, w.pendingWant[id])
 		}
 		w.clearPendingLocked(id)
-		delete(w.retries, id)
 	}
 	return toDrop, released
 }

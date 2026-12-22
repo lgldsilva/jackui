@@ -68,7 +68,7 @@ func (w *Worker) checkResolvedTarget(ctx context.Context, d Download, name strin
 	if w.resolvedAllowed(ctx, d, name) {
 		return true
 	}
-	w.failOrRetry(ctx, d, errDestinationDenied.Error())
+	w.failOrRetry(ctx, d, loadFailure(errDestinationDenied))
 	return false
 }
 

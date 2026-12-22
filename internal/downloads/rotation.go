@@ -96,7 +96,7 @@ func (w *Worker) activateSource(td *trackedDL, d Download, next Source) bool {
 	}
 	w.mu.Lock()
 	delete(w.tracked, td.id)
-	delete(w.retries, td.id)
+	w.retries.forget(td.id)
 	if cancel := w.pending[td.id]; cancel != nil {
 		cancel()
 	}
