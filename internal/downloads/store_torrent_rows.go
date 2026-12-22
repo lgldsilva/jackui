@@ -2,46 +2,139 @@ package downloads
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"slices"
 	"strings"
 )
 
-// sqlTorrentRowIDs: %s is the list of placeholders of the requested ids. A row
-// that seeds a Drive publication belongs to that publication, so it joins only
-// when it was asked for.
-const sqlTorrentRowIDs = `WITH asked AS (
-	SELECT id, lower(info_hash) AS hash, archived_at IS NOT NULL AS archived FROM downloads WHERE user_id = ? AND id IN (%s)
-), torrents AS (
-	SELECT hash, upper(hash) AS old_hash, bool_or(archived) AS archived FROM asked WHERE hash <> '' GROUP BY hash
-)
-SELECT id FROM asked UNION
-SELECT d.id FROM downloads d JOIN torrents t ON d.info_hash IN (t.hash, t.old_hash)
-WHERE d.user_id = ? AND NOT d.keep_seeding AND (d.archived_at IS NULL OR t.archived) ORDER BY id`
+// queryer is what a listing needs of *dbutil.DB or *dbutil.Tx.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
 
-// TorrentRowIDs widens ids to every row userID has of the same torrents, whatever
-// its status. Archived rows join only when the row asked for is archived too: from
-// the other lists nobody sees them. Ids that are not userID's are left out.
+const (
+	sqlTorrentsOf = `SELECT DISTINCT lower(info_hash) FROM downloads WHERE user_id = ? AND id = ANY(?) AND info_hash <> ''`
+	sqlTorrents   = `WHERE user_id = ? AND (id = ANY(?) OR info_hash = ANY(?)) ORDER BY id`
+	sqlDeleteRows = `DELETE FROM downloads WHERE user_id = ? AND id = ANY(?) RETURNING ` + dlColumns
+)
+
+// TorrentRows returns every row userID has of the torrents of the rows ids,
+// whatever its status. Archived rows join only when a row asked for is archived
+// too: from the other lists nobody sees them. A row that seeds a Drive publication
+// belongs to that publication, so it joins only when it was asked for. Ids that are
+// not userID's are left out.
+func (s *Store) TorrentRows(ctx context.Context, userID int, ids []int) ([]Download, error) {
+	return torrentRows(ctx, s.db, userID, ids, "")
+}
+
+// TorrentRowIDs is TorrentRows, ids only.
 func (s *Store) TorrentRowIDs(ctx context.Context, userID int, ids []int) ([]int, error) {
+	rows, err := s.TorrentRows(ctx, userID, ids)
+	return idsOf(rows), err
+}
+
+func idsOf(rows []Download) (ids []int) {
+	for _, d := range rows {
+		ids = append(ids, d.ID)
+	}
+	return ids
+}
+
+func torrentRows(ctx context.Context, x queryer, userID int, ids []int, lock string) ([]Download, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	args := []any{userID}
-	for _, id := range ids {
-		args = append(args, id)
+	hashes, err := hashesOf(ctx, x, userID, ids)
+	if err != nil {
+		return nil, err
 	}
-	args = append(args, userID)
-	list := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	rows, err := s.db.QueryContext(ctx, strings.Replace(sqlTorrentRowIDs, "%s", list, 1), args...)
+	all, err := listStrict(ctx, x, sqlTorrents+lock, userID, ids, hashes)
+	if err != nil {
+		return nil, err
+	}
+	asked, fromArchive := func(d Download) bool { return slices.Contains(ids, d.ID) }, map[string]bool{}
+	for _, d := range all {
+		if asked(d) && d.Archived() {
+			fromArchive[d.InfoHash] = true
+		}
+	}
+	return slices.DeleteFunc(all, func(d Download) bool {
+		return !asked(d) && (d.KeepSeeding || (d.Archived() && !fromArchive[d.InfoHash]))
+	}), nil
+}
+
+// hashesOf returns the torrents of the rows, in both spellings.
+func hashesOf(ctx context.Context, x queryer, userID int, ids []int) ([]string, error) {
+	rows, err := x.QueryContext(ctx, sqlTorrentsOf, userID, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []int
+	out := []string{}
 	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
 			return nil, err
 		}
-		out = append(out, id)
+		out = append(out, hash, strings.ToUpper(hash))
 	}
 	return out, rows.Err()
+}
+
+// SelectionOf identifies a set of rows, so that what a user confirmed can be told
+// from what would be removed now.
+func SelectionOf(rows []Download) string {
+	ids := idsOf(rows)
+	slices.Sort(ids)
+	sum := sha256.Sum256([]byte(fmt.Sprint(ids)))
+	return hex.EncodeToString(sum[:16])
+}
+
+// RemoveTorrents deletes the rows TorrentRows names and returns them as they were
+// when they went, with every other row left, of any user. All in one transaction
+// that nothing can join halfway: an error, agreed's included (it sees the rows
+// before they go), leaves every row in place.
+func (s *Store) RemoveTorrents(ctx context.Context, userID int, ids []int, agreed func([]Download) error) (removed, remaining []Download, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockQueue(ctx, tx, userID); err != nil {
+		return nil, nil, err
+	}
+	chosen, err := torrentRows(ctx, tx, userID, ids, " FOR UPDATE")
+	if err == nil {
+		err = agreed(chosen)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if removed, err = queryStrict(ctx, tx, sqlDeleteRows, userID, append([]int{}, idsOf(chosen)...)); err != nil {
+		return nil, nil, err
+	}
+	if remaining, err = listStrict(ctx, tx, "ORDER BY id"); err != nil {
+		return nil, nil, err
+	}
+	hashes := map[string]bool{}
+	for _, d := range removed {
+		if hashes[d.InfoHash] {
+			continue
+		}
+		hashes[d.InfoHash] = true
+		if err := dropUnusedPrefs(ctx, tx, userID, d.InfoHash); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	for hash := range hashes {
+		s.limitsChanged(hash)
+	}
+	slices.SortFunc(removed, func(a, b Download) int { return a.ID - b.ID })
+	return removed, remaining, nil
 }

@@ -6,6 +6,7 @@
 package boundedfs
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -151,4 +152,35 @@ func (s *Scoped) bounded(p string) bool {
 		}
 	}
 	return false
+}
+
+// Roots returns the bounded roots.
+func (s *Scoped) Roots() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]string(nil), s.roots...)
+}
+
+// Do runs fn, which may hang on a wedged mount, for at most limit; past it the
+// answer is ErrTimeout and the ctx given to fn is canceled, for it to stop at the
+// next step once the disk answers.
+func Do[T any](limit time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
+	type answer struct {
+		v   T
+		err error
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	done := make(chan answer, 1)
+	go func() {
+		v, err := fn(ctx)
+		done <- answer{v, err}
+	}()
+	select {
+	case a := <-done:
+		return a.v, a.err
+	case <-ctx.Done():
+		var none T
+		return none, ErrTimeout
+	}
 }

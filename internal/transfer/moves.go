@@ -37,10 +37,24 @@ func (j *Job) Moves(paths ...string) {
 	}
 }
 
+// Freeze keeps new paths out of MovingPaths until release is called: a move that
+// starts meanwhile waits, and then finds the disk as it was left. For whoever
+// deletes files, from the last look at MovingPaths until they are gone; it must
+// not start a move itself.
+func (t *Tracker) Freeze() (release func()) {
+	if t == nil {
+		return func() { /* nothing moves */ }
+	}
+	t.gate.Lock()
+	return t.gate.Unlock
+}
+
 func (t *Tracker) hold(h *hold, paths []string) {
 	if t == nil {
 		return
 	}
+	t.gate.RLock()
+	defer t.gate.RUnlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.holdLocked(h, paths)

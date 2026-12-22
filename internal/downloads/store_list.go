@@ -136,7 +136,7 @@ func (s *Store) ListAll(ctx context.Context) ([]Download, error) {
 // ListAllStrict is ListAll for callers about to destroy data: a row it cannot
 // read is an error, not a gap in the list.
 func (s *Store) ListAllStrict(ctx context.Context) ([]Download, error) {
-	return s.listStrict(ctx, "ORDER BY id")
+	return listStrict(ctx, s.db, "ORDER BY id")
 }
 
 // ListTouching returns the rows that may concern the data of d since a snapshot
@@ -151,11 +151,15 @@ func (s *Store) ListTouching(ctx context.Context, lastID int, d Download) ([]Dow
 			args = append(args, c.path, strings.TrimSuffix(c.path, "/")+"/")
 		}
 	}
-	return s.listStrict(ctx, where, args...)
+	return listStrict(ctx, s.db, where, args...)
 }
 
-func (s *Store) listStrict(ctx context.Context, where string, args ...any) ([]Download, error) {
-	rows, err := s.db.QueryContext(ctx, dlSelect+where, args...)
+func listStrict(ctx context.Context, x queryer, where string, args ...any) ([]Download, error) {
+	return queryStrict(ctx, x, dlSelect+where, args...)
+}
+
+func queryStrict(ctx context.Context, x queryer, query string, args ...any) ([]Download, error) {
+	rows, err := x.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
