@@ -367,7 +367,7 @@
     "min_seeders": "Min. seeders",
     "ntfy_placeholder": "ntfy.sh topic (blank = server default)",
     "auto_download": "Auto-download new results",
-    "auto_download_help": "New torrents that pass the filters are queued for download automatically (max. 3 per check). The first check only records the current results — nothing is downloaded retroactively.",
+    "auto_download_help": "New torrents that pass the filters are queued for download automatically (max. 3 per check; any others wait for the next checks). The whole torrent is downloaded. The first check only records the current results — nothing is downloaded retroactively.",
     "min_resolution": "Min. resolution",
     "codec": "Codec",
     "max_size_gb": "Max size (GB)",

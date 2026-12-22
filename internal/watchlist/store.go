@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
+	"github.com/lgldsilva/jackui/internal/jackett"
 )
 
 // Watchlist is one saved search the worker polls on its own schedule.
@@ -130,13 +131,19 @@ func (s *Store) Create(ctx context.Context, userID int, p Params) (*Watchlist, e
 // Update modifies an existing watchlist owned by userID. A schedule change
 // recomputes next_check_at immediately. Changing the query resets last_checked
 // so the next worker pass re-baselines (marks the current results as seen)
-// instead of auto-downloading the whole new result set.
+// instead of auto-downloading the whole new result set. Releases still waiting
+// from the previous query, or for a watch that no longer auto-downloads, go too.
 func (s *Store) Update(ctx context.Context, userID, id int, p Params) error {
 	if err := p.normalize(); err != nil {
 		return err
 	}
 	next := s.nextFor(p.Schedule, time.Now())
-	res, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `
 		UPDATE watchlists SET query=?, category=?, min_seeders=?, ntfy_topic=?,
 		       sched_kind=?, sched_minutes=?, sched_weekday=?, sched_hour=?, sched_minute=?, next_check_at=?,
 		       auto_download=?, min_resolution=?, max_size_bytes=?, codec=?,
@@ -153,7 +160,11 @@ func (s *Store) Update(ctx context.Context, userID, id int, p Params) error {
 	if n == 0 {
 		return errors.New("watchlist not found")
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `DELETE FROM watchlist_backlog WHERE watchlist_id=? AND (?=0 OR query<>?)`,
+		id, boolToInt(p.AutoDownload), p.Query); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func boolToInt(b bool) int {
@@ -279,11 +290,20 @@ func (s *Store) queryAll(ctx context.Context, query string, args ...any) ([]Watc
 // MarkSeen records an info_hash as already seen. Returns true if this was the
 // first time (i.e., a new hit), false if it was already known.
 func (s *Store) MarkSeen(ctx context.Context, watchlistID int, infoHash, title, magnet string, seeders int, size int64) (isNew bool, err error) {
-	res, err := s.db.ExecContext(ctx, `
+	return markSeen(ctx, s.db, watchlistID, jackett.Result{InfoHash: infoHash, Title: title, MagnetURI: magnet, Seeders: seeders, Size: size})
+}
+
+// execer is a DB or a Tx.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func markSeen(ctx context.Context, x execer, watchlistID int, r jackett.Result) (isNew bool, err error) {
+	res, err := x.ExecContext(ctx, `
 		INSERT INTO watchlist_seen(watchlist_id, info_hash, title, magnet, seeders, size)
 		VALUES(?, ?, ?, ?, ?, ?)
 		ON CONFLICT(watchlist_id, info_hash) DO NOTHING
-	`, watchlistID, infoHash, title, magnet, seeders, size)
+	`, watchlistID, r.InfoHash, r.Title, pickMagnet(r), r.Seeders, r.Size)
 	if err != nil {
 		return false, err
 	}
@@ -291,11 +311,13 @@ func (s *Store) MarkSeen(ctx context.Context, watchlistID int, infoHash, title, 
 	return n > 0, nil
 }
 
-// MarkAutoDownloaded flags a seen hit as auto-enqueued, for display in the UI.
+// MarkAutoDownloaded flags a seen hit as auto-enqueued, for display in the UI,
+// and takes it out of the backlog.
 func (s *Store) MarkAutoDownloaded(ctx context.Context, watchlistID int, infoHash string) error {
 	_, err := s.db.ExecContext(ctx, `
+		WITH queued AS (DELETE FROM watchlist_backlog WHERE watchlist_id=? AND info_hash=?)
 		UPDATE watchlist_seen SET auto_downloaded=1 WHERE watchlist_id=? AND info_hash=?
-	`, watchlistID, infoHash)
+	`, watchlistID, infoHash, watchlistID, infoHash)
 	return err
 }
 
@@ -304,6 +326,23 @@ func (s *Store) MarkAutoDownloaded(ctx context.Context, watchlistID int, infoHas
 func (s *Store) MarkChecked(ctx context.Context, watchlistID int, next time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE watchlists SET last_checked=CURRENT_TIMESTAMP, next_check_at=? WHERE id=?`,
 		next.UTC(), watchlistID)
+	return err
+}
+
+// rearm is MarkChecked for a pass that has yet to take its baseline.
+func (s *Store) rearm(ctx context.Context, watchlistID int, next time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE watchlists SET next_check_at=? WHERE id=?`, next.UTC(), watchlistID)
+	return err
+}
+
+// finishBaseline records that wl's current results are known. A query edited
+// during the search still needs its own baseline. Whatever an older release
+// left waiting belongs to a search the user has since replaced.
+func (s *Store) finishBaseline(ctx context.Context, wl *Watchlist) error {
+	_, err := s.db.ExecContext(ctx, `
+		WITH stale AS (DELETE FROM watchlist_backlog WHERE watchlist_id=?)
+		UPDATE watchlists SET last_checked=CURRENT_TIMESTAMP WHERE id=? AND query=?
+	`, wl.ID, wl.ID, wl.Query)
 	return err
 }
 

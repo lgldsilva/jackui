@@ -42,7 +42,7 @@ type UserNotifier interface {
 
 // maxAutoPerPass caps auto-downloads per watchlist per worker pass so a sudden
 // burst of matching releases can't flood the queue in one sweep — the rest are
-// still recorded as seen and notified, never silently dropped.
+// still notified and wait in the backlog for the next passes.
 const maxAutoPerPass = 3
 
 // Worker is a per-item scheduler: every tick (1 min) it checks only the
@@ -195,7 +195,14 @@ func (w *Worker) processLists(lists []Watchlist) {
 		if ctx.Err() != nil {
 			return
 		}
-		w.processOne(ctx, &wl)
+		// Read again: the searches before this one can take minutes, and a watch
+		// edited meanwhile must get its baseline, not a pass on its old query.
+		current, err := w.store.getByID(ctx, wl.ID)
+		if err != nil {
+			log.Printf("watchlist[%d]: skipped: %v", wl.ID, err)
+			continue
+		}
+		w.processOne(ctx, current)
 	}
 }
 
@@ -210,43 +217,70 @@ type newHit struct {
 }
 
 func (w *Worker) processOne(ctx context.Context, wl *Watchlist) {
-	// Re-arm BEFORE searching: a failing Jackett must not leave the item "due"
-	// forever, or every scheduler tick would retry it. last_checked therefore
-	// records the last ATTEMPT, matching the old fixed-interval behaviour.
-	next := nextCheckTime(wl.Schedule, time.Now(), w.interval)
-	if err := w.store.MarkChecked(ctx, wl.ID, next); err != nil {
-		log.Printf("watchlist[%d]: MarkChecked failed: %v", wl.ID, err)
-	}
-	results, err := search(ctx, w.searcher, wl.Query, wl.Category)
-	if err != nil {
-		log.Printf("watchlist[%d]: jackett search failed: %v", wl.ID, err)
-		return
-	}
 	// The first pass after create (or after a query edit) ONLY seeds the "seen"
 	// baseline — it neither auto-downloads nor notifies. Otherwise saving a
 	// watchlist would immediately dump its entire current result set (hundreds
 	// of releases) on the user, ignoring the schedule they picked; from here on
 	// only genuinely NEW releases are surfaced, on schedule.
 	baseline := wl.LastChecked.IsZero()
-	autoBudget := maxAutoPerPass
+	w.arm(ctx, wl, baseline)
+	budget := 0
+	if !baseline {
+		budget = maxAutoPerPass - w.drainBacklog(ctx, wl)
+	}
+	results, err := search(ctx, w.searcher, wl.Query, wl.Category)
+	if err != nil {
+		log.Printf("watchlist[%d]: jackett search failed: %v", wl.ID, err)
+		return
+	}
 	if baseline {
-		autoBudget = 0
+		w.seedBaseline(ctx, wl, results)
+		return
 	}
 	var hits []newHit
 	for _, r := range results {
-		h, isNew := w.recordResult(ctx, wl, r, autoBudget > 0)
+		h, isNew := w.recordResult(ctx, wl, r, budget > 0)
 		if !isNew {
 			continue
 		}
 		if h.auto {
-			autoBudget--
+			budget--
 		}
 		hits = append(hits, h)
 	}
-	if baseline || len(hits) == 0 {
-		return
+	if len(hits) > 0 {
+		w.notifyHits(ctx, wl, hits)
 	}
-	w.notifyHits(ctx, wl, hits)
+}
+
+// arm schedules the next check BEFORE searching: a failing Jackett must not
+// leave the item "due" forever, or every scheduler tick would retry it.
+// last_checked therefore records the last ATTEMPT, except for a baseline: it
+// stays unset until the baseline is taken, or everything the next pass found
+// would look new and be downloaded.
+func (w *Worker) arm(ctx context.Context, wl *Watchlist, baseline bool) {
+	mark := w.store.MarkChecked
+	if baseline {
+		mark = w.store.rearm
+	}
+	if err := mark(ctx, wl.ID, nextCheckTime(wl.Schedule, time.Now(), w.interval)); err != nil {
+		log.Printf("watchlist[%d]: scheduling the next check failed: %v", wl.ID, err)
+	}
+}
+
+// seedBaseline records the current results as seen, silently.
+func (w *Worker) seedBaseline(ctx context.Context, wl *Watchlist, results []jackett.Result) {
+	for _, r := range results {
+		if r.Seeders < wl.MinSeeders || r.InfoHash == "" {
+			continue
+		}
+		if _, err := markSeen(ctx, w.store.db, wl.ID, r); err != nil {
+			log.Printf("watchlist[%d]: MarkSeen failed: %v", wl.ID, err)
+		}
+	}
+	if err := w.store.finishBaseline(ctx, wl); err != nil {
+		log.Printf("watchlist[%d]: finishing the baseline failed: %v", wl.ID, err)
+	}
 }
 
 func (w *Worker) resolveTopic(wl *Watchlist) string {
@@ -264,7 +298,8 @@ func (w *Worker) recordResult(ctx context.Context, wl *Watchlist, r jackett.Resu
 	if r.Seeders < wl.MinSeeders || r.InfoHash == "" {
 		return newHit{}, false
 	}
-	isNew, err := w.store.MarkSeen(ctx, wl.ID, r.InfoHash, r.Title, pickMagnet(r), r.Seeders, r.Size)
+	later := !allowAuto && w.wantsAuto(wl, r)
+	isNew, err := w.store.recordSeen(ctx, wl, r, later)
 	if err != nil {
 		log.Printf("watchlist[%d]: MarkSeen failed: %v", wl.ID, err)
 		return newHit{}, false
@@ -272,7 +307,7 @@ func (w *Worker) recordResult(ctx context.Context, wl *Watchlist, r jackett.Resu
 	if !isNew {
 		return newHit{}, false
 	}
-	auto := w.maybeAutoDownload(ctx, wl, r, allowAuto)
+	auto := allowAuto && w.wantsAuto(wl, r) && w.autoDownload(ctx, wl, r)
 	return newHit{title: r.Title, seeders: r.Seeders, size: r.Size, magnet: pickMagnet(r), auto: auto}, true
 }
 
@@ -337,16 +372,15 @@ func aggregateHits(wl *Watchlist, hits []newHit) (title, body, magnet string) {
 	return fmt.Sprintf("%s: %d new results", wl.Query, len(hits)), body, ""
 }
 
-// maybeAutoDownload enqueues the hit when the watchlist opted in and the
-// release passes the quality filters. Best-effort: an enqueue failure only
-// logs — the user still gets the regular notification with the magnet.
-func (w *Worker) maybeAutoDownload(ctx context.Context, wl *Watchlist, r jackett.Result, allowAuto bool) bool {
-	if !allowAuto || !wl.AutoDownload || w.enqueuer == nil {
-		return false
-	}
-	if !wl.MatchesFilters(r.Title, r.Size) {
-		return false
-	}
+// wantsAuto reports whether the watchlist opted in to downloading r and the
+// release passes its quality filters.
+func (w *Worker) wantsAuto(wl *Watchlist, r jackett.Result) bool {
+	return wl.AutoDownload && w.enqueuer != nil && pickMagnet(r) != "" && wl.MatchesFilters(r.Title, r.Size)
+}
+
+// autoDownload enqueues the hit. Best-effort: an enqueue failure only logs —
+// the user still gets the regular notification with the magnet.
+func (w *Worker) autoDownload(ctx context.Context, wl *Watchlist, r jackett.Result) bool {
 	// The hit was already recorded as seen, so a cancelled enqueue would never be
 	// retried: enqueue and its queued-flag run on one ctx that survives a pass
 	// cancelled by shutdown.

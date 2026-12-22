@@ -368,15 +368,15 @@ func (e ctxEnqueuer) EnqueueMagnet(ctx context.Context, _ int, _, _, _, _ string
 // The hit is already recorded as seen when the enqueue runs, so an enqueue
 // cancelled with the pass would be lost for good: it must get a ctx that survives
 // the pass being cancelled (shutdown).
-func TestMaybeAutoDownload_EnqueueSurvivesCancelledPass(t *testing.T) {
+func TestAutoDownload_EnqueueSurvivesCancelledPass(t *testing.T) {
 	s := newTestStore(t)
-	var done bool
+	done := true
 	w := NewWorker(s, &fakeSearcher{}, &recorderNotifier{}, "topic", 15*time.Minute)
 	w.SetEnqueuer(ctxEnqueuer{&done})
 	pass, cancel := context.WithCancel(context.Background())
 	cancel()
 	wl := &Watchlist{ID: 1, UserID: 1, AutoDownload: true}
-	_ = w.maybeAutoDownload(pass, wl, jackett.Result{InfoHash: "aa", Title: "t"}, true)
+	_ = w.autoDownload(pass, wl, jackett.Result{InfoHash: "aa", Title: "t"})
 	if done {
 		t.Fatal("enqueue received a cancelled ctx: the auto-download would be dropped")
 	}
