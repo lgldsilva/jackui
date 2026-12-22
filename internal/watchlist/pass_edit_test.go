@@ -238,6 +238,7 @@ func TestEditDuringTheSearchDecidesWhatIsQueued(t *testing.T) {
 	}
 	for name, change := range map[string]func(*testing.T, *Store, int){
 		"disabled": edit(params("q", "", 1, "")),
+		"wider":    edit(autoParams("q", Params{MinSeeders: 0})),
 		"query":    edit(autoParams("other", Params{MinSeeders: 1})),
 		"category": edit(autoParams("q", Params{MinSeeders: 1, Category: "5000"})),
 		"quality":  edit(autoParams("q", Params{MinSeeders: 1, MinResolution: "2160p"})),
@@ -280,6 +281,38 @@ func TestRefusedReleasesDoNotHoldBackTheOthers(t *testing.T) {
 	}
 	if rows := waiting(t, s, mustFirstID(t, s, 1)); len(rows) != 4 {
 		t.Errorf("%d releases wait, want the 4 refused ones", len(rows))
+	}
+}
+
+// A pass gives up on a queue that keeps failing.
+func TestFailuresOfAPassAreBounded(t *testing.T) {
+	_, w, enq, _ := burst(t, 9)
+	enq.err = errors.New("queue away")
+	w.RunOnce()
+	wantHashes(t, enq, "h00", "h01", "h02", "h03", "h04", "h05")
+}
+
+func TestRefusedReleaseIsTriedOnceInAPass(t *testing.T) {
+	_, w, enq, _ := burst(t, 4)
+	enq.refuse = map[string]bool{"h03": true}
+	w.searcher = answers(releases(5))
+	w.RunOnce()
+	wantHashes(t, enq, "h00", "h01", "h02", "h03", "h04")
+}
+
+// What the old category showed was never shown by the new one.
+func TestCategoryEditedDuringABaselineRecordsNothing(t *testing.T) {
+	s := newTestStore(t)
+	mustCreate(t, s, 1, autoParams("q", Params{MinSeeders: 1}))
+	id := mustFirstID(t, s, 1)
+	w, _, _ := autoWorker(t, s, &fakeSearcher{})
+	w.searcher = funcSearcher(func(string, string) ([]jackett.Result, error) {
+		editTo(t, s, id, autoParams("q", Params{MinSeeders: 1, Category: "5000"}))
+		return releases(3), nil
+	})
+	w.RunOnce()
+	if hits, err := s.Hits(context.Background(), 1, id, 10); err != nil || len(hits) != 0 {
+		t.Errorf("%d hits, %v; want none", len(hits), err)
 	}
 }
 

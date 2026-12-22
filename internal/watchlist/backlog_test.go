@@ -136,9 +136,10 @@ func TestBacklogIsDroppedWithTheWatch(t *testing.T) {
 		return func(s *Store, id int) error { return s.Update(ctx, 1, id, p) }
 	}
 	for name, change := range map[string]func(*Store, int) error{
-		"query changed": update(autoParams("other", Params{MinSeeders: 1})),
-		"disabled":      update(params("q", "", 1, "")),
-		"deleted":       func(s *Store, id int) error { return s.Delete(ctx, 1, id) },
+		"query changed":    update(autoParams("other", Params{MinSeeders: 1})),
+		"category changed": update(autoParams("q", Params{MinSeeders: 1, Category: "5000"})),
+		"disabled":         update(params("q", "", 1, "")),
+		"deleted":          func(s *Store, id int) error { return s.Delete(ctx, 1, id) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, w, enq, wl := burst(t, 5)
@@ -193,6 +194,7 @@ func TestSurplusOfAnEditedWatchIsNotKept(t *testing.T) {
 	ctx := context.Background()
 	for name, now := range map[string]Params{
 		"query":    autoParams("other", Params{MinSeeders: 1}),
+		"category": autoParams("q", Params{MinSeeders: 1, Category: "5000"}),
 		"disabled": params("q", "", 1, ""),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -312,7 +314,7 @@ func (f *flakySearcher) Search(query, _ string, _ []string) ([]jackett.Result, e
 		f.onSearch = nil
 		hook()
 	}
-	if query != "new" {
+	if query != "new" || f.err != nil {
 		return nil, f.err
 	}
 	return f.results, f.err
