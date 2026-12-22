@@ -32,6 +32,7 @@ func (s *Store) createOne(ctx context.Context, x execer, d Download, kept keptCa
 	if d.FileIndex < FileIndexWholeTorrent {
 		return nil, false, fmt.Errorf("invalid fileIndex %d (min %d)", d.FileIndex, FileIndexWholeTorrent)
 	}
+	d.InfoHash = strings.ToLower(d.InfoHash)
 	// Try to fetch existing first — idempotent enqueue.
 	existing, err := s.getByKeyWith(ctx, x, d.UserID, d.InfoHash, d.FileIndex)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -93,9 +94,10 @@ func (k keptCategories) of(ctx context.Context, x execer, d Download) (string, e
 		return category, nil
 	}
 	var category string
+	lower, upper := hashSpellings(d.InfoHash)
 	err := x.QueryRowContext(ctx, `SELECT category FROM downloads
-		WHERE user_id=? AND info_hash=? AND category<>'' AND (source=?)=? ORDER BY id DESC LIMIT 1`,
-		d.UserID, d.InfoHash, SourceArr, key.arr).Scan(&category)
+		WHERE user_id=? AND info_hash IN (?, ?) AND category<>'' AND (source=?)=? ORDER BY id DESC LIMIT 1`,
+		d.UserID, lower, upper, SourceArr, key.arr).Scan(&category)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}

@@ -1,6 +1,7 @@
 package downloads
 
 import (
+	"strings"
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -16,7 +17,7 @@ type stateKey struct {
 }
 
 func stateKeyOf(d Download) stateKey {
-	k := stateKey{userID: d.UserID, infoHash: d.InfoHash, archived: d.Archived()}
+	k := stateKey{userID: d.UserID, infoHash: strings.ToLower(d.InfoHash), archived: d.Archived()}
 	if d.InfoHash == "" {
 		k.id = d.ID
 	}

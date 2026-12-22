@@ -68,7 +68,7 @@ const (
 	 WHERE id = $1 AND seed_download_id = $2`
 	// qOrphans: kept rows no intent links. The grace period skips a row
 	// another reconciler (an overlapping primary) is creating and linking.
-	qOrphans = `SELECT d.id, d.user_id, d.info_hash FROM downloads d
+	qOrphans = `SELECT d.id, d.user_id, lower(d.info_hash) FROM downloads d
 	 WHERE d.keep_seeding AND d.created_at < now() - interval '5 minutes'
 	   AND NOT EXISTS (SELECT 1 FROM publication_intents i WHERE i.seed_download_id = d.id)
 	 ORDER BY d.id`
