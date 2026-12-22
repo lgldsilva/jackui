@@ -17,6 +17,7 @@ func TestAdmitTarget_RefusalLeavesTheTorrentAlone(t *testing.T) {
 	st, h, ctx, rec := w.streamer, tor.InfoHash(), context.Background(), &dropRecorder{}
 	w.drop = rec.drop
 	w.space.free = func(string) (int64, bool) { return 0, true }
+	st.RegisterDownload(tor.Name())                       // as at boot, for a row paused half-way
 	tor.Files()[0].SetPriority(torrent.PiecePriorityHigh) // someone is watching it
 	tor.Piece(tor.NumPieces() - 1).SetPriority(torrent.PiecePriorityNow)
 	for _, idx := range []int{FileIndexWholeTorrent, 0} {

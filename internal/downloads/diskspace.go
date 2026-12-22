@@ -133,6 +133,11 @@ func (w *Worker) admitTarget(ctx context.Context, t spaceTarget) bool {
 		// this init loaded is left to the idle reaper, like any unused torrent.
 		p := diskPause{dir: dir, full: true, free: free, known: true}
 		w.forgetRows(w.pauseForDisk(w.liveRows(ctx, t.rows), p, func([]Download) int64 { return need }))
+		// The boot protects the name of paused rows too, and nothing else would
+		// release it: the reaper could never take the handle.
+		if tor := w.loadedTorrent(t.hash); tor != nil {
+			w.releaseProtection(tor.Name(), t.hash, -1)
+		}
 		return false
 	}
 	w.streamer.RetryWrites(t.hash)

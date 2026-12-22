@@ -172,16 +172,18 @@ func (w *Worker) forgetRows(ids []int) []*torrent.File {
 // it), and a surviving handle must not keep fetching for paused rows.
 func (w *Worker) releaseRows(hash metainfo.Hash, ids []int) {
 	files := w.forgetRows(ids)
+	// prioMu covers the check too: a whole-torrent init (startWhole) that began
+	// after it must not have its pieces cancelled.
+	w.prioMu.Lock()
 	inUse := w.hashInUse(hash, -1)
 	if t := w.loadedTorrent(hash); t != nil && !inUse {
 		// A whole-torrent row raises PIECE priorities, and a priority label
-		// then raises every file: undo both. prioMu: see startWhole.
-		w.prioMu.Lock()
+		// then raises every file: undo both.
 		t.CancelPieces(0, t.NumPieces())
 		w.streamer.SetWholeWanted(hash, false)
-		w.prioMu.Unlock()
 		files = t.Files()
 	}
+	w.prioMu.Unlock()
 	w.reconcileFilePriorities(hash, files)
 	if !inUse {
 		w.dropTorrent(hash)
