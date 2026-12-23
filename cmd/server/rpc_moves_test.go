@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha1" //nolint:gosec // BitTorrent v1
 	"fmt"
 	"io"
 	"net/http"
@@ -9,7 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
+
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 // rpc posts one Transmission request as an *arr does, handshake included.
@@ -38,11 +44,36 @@ func (e *activeEnv) rpc(t *testing.T, user, body string) string {
 	return ""
 }
 
+// cacheFilm caches the metainfo of a torrent of one file holding "payload".
+func (e *activeEnv) cacheFilm(t *testing.T, name string) string {
+	t.Helper()
+	sum := sha1.Sum([]byte("payload")) //nolint:gosec // BitTorrent v1
+	raw, err := bencode.Marshal(metainfo.Info{Name: name, Length: 7, PieceLength: 7, Pieces: sum[:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := (&metainfo.MetaInfo{InfoBytes: raw}).Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	hash, _, err := e.deps.streamSrv.ImportTorrentBytes(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hash
+}
+
 // The RPC of the real router knows the moves of the real transfer pool.
 func TestRPCRemove_KeepsTheFilesOfARunningMove(t *testing.T) {
 	t.Setenv("JACKUI_TRANSMISSION_RPC_ENABLED", "1")
-	e := newActiveEnv(t)
+	srv, err := streamer.NewOfflineForTesting(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	e := newActiveEnv(t, func(deps *appDeps) { deps.streamSrv = srv })
 	file := filepath.Join(e.deps.cfg.Stream.DownloadDir, "ana", "film.mkv")
+	hash := e.cacheFilm(t, "film.mkv")
 	remove := func() {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
@@ -51,7 +82,7 @@ func TestRPCRemove_KeepsTheFilesOfARunningMove(t *testing.T) {
 		if err := os.WriteFile(file, []byte("payload"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		d, err := e.deps.downloadsStore.Create(t.Context(), downloads.Download{UserID: e.ids["ana"], InfoHash: e2eHeld, Name: "film.mkv", Magnet: "magnet:?xt=urn:btih:" + e2eHeld, FilePath: file})
+		d, err := e.deps.downloadsStore.Create(t.Context(), downloads.Download{UserID: e.ids["ana"], InfoHash: hash, Name: "film.mkv", Magnet: "magnet:?xt=urn:btih:" + hash, FilePath: file})
 		if err != nil {
 			t.Fatal(err)
 		}

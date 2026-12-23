@@ -1,6 +1,7 @@
 package boundedfs
 
 import (
+	"context"
 	"errors"
 	"os"
 	"sync/atomic"
@@ -126,5 +127,36 @@ func TestScopedHolds(t *testing.T) {
 		if got := sc.Holds(p); got != want {
 			t.Errorf("Holds(%q) = %v, want %v", p, got, want)
 		}
+	}
+}
+
+func TestDo(t *testing.T) {
+	if v, err := Do(time.Minute, func(context.Context) (int, error) { return 7, os.ErrNotExist }); v != 7 || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("in time: %d, %v", v, err)
+	}
+	if v, err := Do(time.Minute, func(context.Context) (int, error) { panic("boom") }); v != 0 || err == nil {
+		t.Errorf("a panic: %d, %v", v, err)
+	}
+	release, stopped := make(chan struct{}), make(chan bool, 1)
+	v, err := Do(10*time.Millisecond, func(ctx context.Context) (int, error) {
+		<-release
+		stopped <- ctx.Err() != nil
+		return 7, nil
+	})
+	if v != 0 || !errors.Is(err, ErrTimeout) {
+		t.Errorf("a disk that hangs: %d, %v", v, err)
+	}
+	close(release)
+	if !<-stopped {
+		t.Error("the work was not told to stop")
+	}
+}
+
+func TestScopedRootsIsACopy(t *testing.T) {
+	s := &Scoped{fs: Default}
+	s.SetRoots([]string{"/a"})
+	s.Roots()[0] = "/b"
+	if got := s.Roots(); len(got) != 1 || got[0] != "/a" {
+		t.Errorf("roots = %v", got)
 	}
 }

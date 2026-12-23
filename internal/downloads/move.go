@@ -13,6 +13,7 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 
+	"github.com/lgldsilva/jackui/internal/diskutil"
 	"github.com/lgldsilva/jackui/internal/metrics/events"
 	"github.com/lgldsilva/jackui/internal/parser"
 	"github.com/lgldsilva/jackui/internal/renamer"
@@ -619,7 +620,7 @@ func (w *Worker) aiRenameCompleted(d Download, currentPath string) string {
 		return ""
 	}
 	// The per-torrent folder moveCompletedFile created is now empty — tidy it.
-	_ = os.Remove(filepath.Dir(currentPath))
+	_ = diskutil.RemoveEmptyDir(filepath.Dir(currentPath))
 	log.Printf("downloads: AI-renamed #%d → %s", d.ID, newDst)
 	return newDst
 }

@@ -137,10 +137,9 @@ type Handler struct {
 	limitMu        sync.Mutex
 	offDown, offUp int64
 
-	// torrent-remove (remove.go, purge.go). now is a seam for tests.
+	// torrent-remove (remove.go).
 	remover DownloadRemover
 	moves   MoveLister
-	now     func() time.Time
 
 	mu sync.RWMutex
 	// sessionID → authenticated client (see rpc_sessions.go). Empty when auth
@@ -173,7 +172,6 @@ func NewHandler(store *downloads.Store, s *streamer.Streamer, authStore *auth.St
 		seedQueueSize:     10,
 		altSpeedDown:      50,
 		altSpeedUp:        50,
-		now:               time.Now,
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/lgldsilva/jackui/internal/dbutil"
 )
 
 // CancelledFailure is the failure an owner's cancellation records.
@@ -33,7 +35,20 @@ func (s *Store) Restage(ctx context.Context, owner int64, id string) (Intent, er
 	if !s.valid() || ctx == nil || owner <= 0 || id == "" {
 		return Intent{}, ErrInvalid
 	}
-	out, err := scanIntent(s.db.QueryRowContext(ctx, qRestageIntent, id, owner, CancelledFailure))
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return Intent{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := useFiles(ctx, tx); err != nil {
+		return Intent{}, err
+	}
+	out, err := scanIntent(tx.QueryRowContext(ctx, qRestageIntent, id, owner, CancelledFailure))
+	if err == nil {
+		err = tx.Commit()
+	} else {
+		_ = tx.Rollback()
+	}
 	if !errors.Is(err, ErrNotFound) {
 		return s.withArchive(ctx, out, NodeFenced(err))
 	}
@@ -53,4 +68,11 @@ func (s *Store) whyNotOwned(ctx context.Context, owner int64, id string) error {
 		return ErrNotFound
 	}
 	return ErrConflict
+}
+
+// useFiles waits for a removal of downloaded files that is under way: the
+// publication is then either seen by it or finds the file gone.
+func useFiles(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, dbutil.FilesUseLockSQL)
+	return err
 }

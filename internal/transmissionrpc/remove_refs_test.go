@@ -3,7 +3,6 @@ package transmissionrpc
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -24,7 +23,7 @@ func TestRemoveRefs_AliasEntersBelowTheTarget(t *testing.T) {
 	e1, e2 := f.file("alice/Pack/e1.mkv"), f.file("alice/Pack/sub/e2.mkv")
 	alias := f.symlink(filepath.Dir(e2), filepath.Join(f.dl, "alias"))
 	mine := f.row(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: whole, FilePath: filepath.Dir(e1), Name: "Pack"})
-	f.row(downloads.Download{UserID: 2, InfoHash: hashOf('b'), FileIndex: 0, FilePath: filepath.Join(alias, "e2.mkv")})
+	f.row(downloads.Download{UserID: 2, InfoHash: f.film('b'), FileIndex: 0, FilePath: filepath.Join(alias, "e2.mkv")})
 	f.remove(mine.ID)
 	f.wantKept(e2)
 	f.wantGone(e1)
@@ -61,8 +60,8 @@ func TestRemoveRefs_SeparateCopiesOfOneTorrent(t *testing.T) {
 func TestRemoveRefs_LinkedRowRemovedAfterItsOwner(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.file("alice/film.mkv")
-	owner := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file})
-	linked := f.linked(hashOf('b'), file)
+	owner := f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: file})
+	linked := f.linked(f.film('b'), file)
 	f.remove(owner.ID)
 	f.wantKept(file)
 	f.remove(linked.ID)
@@ -73,7 +72,7 @@ func TestRemoveRefs_LinkedRowRemovedAfterItsOwner(t *testing.T) {
 func TestRemoveRefs_LinkedRowAloneKeepsTheFile(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.file("alice/film.mkv")
-	f.remove(f.linked(hashOf('b'), file).ID)
+	f.remove(f.linked(f.film('b'), file).ID)
 	f.wantKept(file)
 }
 
@@ -83,11 +82,11 @@ func TestRemoveRefs_RowsAtARootDoNotPinTheRest(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.file("alice/film.mkv")
 	f.row(downloads.Download{UserID: 2, InfoHash: f.torrent("Pack", "e1.mkv"), FileIndex: whole, FilePath: f.dl})
-	if _, err := f.st.Create(context.Background(), downloads.Download{UserID: 2, InfoHash: hashOf('c'), Magnet: "m",
+	if _, err := f.st.Create(context.Background(), downloads.Download{UserID: 2, InfoHash: f.film('c'), Magnet: "m",
 		FilePath: filepath.Join(f.dl, "alice")}); err != nil {
 		t.Fatal(err)
 	}
-	f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file}).ID)
+	f.remove(f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: file}).ID)
 	f.wantGone(file)
 }
 
@@ -108,7 +107,7 @@ func TestRemoveRefs_ForeignFilesInTheFolderSurvive(t *testing.T) {
 func TestRemoveRefs_FolderWithoutMetainfoIsKept(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.file("alice/Pack/e1.mkv")
-	f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: whole, FilePath: filepath.Dir(file), Name: "Pack"}).ID)
+	f.remove(f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: whole, FilePath: filepath.Dir(file), Name: "Pack"}).ID)
 	f.wantKept(file)
 }
 
@@ -123,10 +122,10 @@ func TestRemoveRefs_AutoPromotedArrDownload(t *testing.T) {
 	other := f.fileAt(filepath.Join(f.shared, "tv", "Other", "x.mkv"))
 	elsewhere := f.fileAt(filepath.Join(f.shared, "movies", "Film", "y.mkv"))
 	a := f.row(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: whole, FilePath: filepath.Dir(auto), Name: "Show", Category: "tv", Source: downloads.SourceArr})
-	b := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('b'), FileIndex: 0, FilePath: manual, Category: "tv", Source: downloads.SourceArr})
-	c := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('c'), FileIndex: 0, FilePath: other, Category: "tv"})
+	b := f.row(downloads.Download{UserID: 1, InfoHash: f.film('b'), FileIndex: 0, FilePath: manual, Category: "tv", Source: downloads.SourceArr})
+	c := f.row(downloads.Download{UserID: 1, InfoHash: f.film('c'), FileIndex: 0, FilePath: other, Category: "tv"})
 	// Frozen under movies, relabelled since (what an *arr does after importing).
-	e := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('d'), FileIndex: 0, FilePath: elsewhere, Category: "movies", Source: downloads.SourceArr})
+	e := f.row(downloads.Download{UserID: 1, InfoHash: f.film('d'), FileIndex: 0, FilePath: elsewhere, Category: "movies", Source: downloads.SourceArr})
 	f.call("torrent-set", sysIdent, map[string]interface{}{"ids": []interface{}{float64(e.ID)}, "labels": []interface{}{"movies-imported"}})
 	for id, dest := range map[int]string{e.ID: filepath.Dir(elsewhere), a.ID: filepath.Dir(auto), b.ID: filepath.Join(f.dl, "tv", "Manual"), c.ID: filepath.Dir(other)} {
 		if err := f.st.SetCompletionDest(ctx, 1, id, dest); err != nil {
@@ -142,7 +141,7 @@ func TestRemoveRefs_AutoPromotedArrDownload(t *testing.T) {
 func TestRemoveRefs_AutoPromotedWithoutCategory(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.fileAt(filepath.Join(f.shared, "Film", "film.mkv"))
-	d := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file, Source: downloads.SourceArr})
+	d := f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: file, Source: downloads.SourceArr})
 	if err := f.st.SetCompletionDest(context.Background(), 1, d.ID, filepath.Dir(file)); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +158,7 @@ func TestRemoveRefs_LibraryFoldersAreNotATorrents(t *testing.T) {
 	var files []string
 	for i, dir := range []string{"", "tv", "tv/Set/Show"} {
 		file := f.fileAt(filepath.Join(f.shared, dir, "e1.mkv"))
-		d := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: i, FilePath: file, Category: "tv", Source: downloads.SourceArr})
+		d := f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: i, FilePath: file, Category: "tv", Source: downloads.SourceArr})
 		if err := f.st.SetCompletionDest(context.Background(), 1, d.ID, filepath.Dir(file)); err != nil {
 			t.Fatal(err)
 		}
@@ -187,8 +186,8 @@ func TestRemoveRefs_UnfinishedDownloadLeavesNoPartFiles(t *testing.T) {
 func TestRemoveRefs_UnreadableRowAbortsBeforeDeleting(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.file("alice/film.mkv")
-	d := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file})
-	f.row(downloads.Download{UserID: 2, InfoHash: hashOf('b'), FileIndex: 0, FilePath: file})
+	d := f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: file})
+	f.row(downloads.Download{UserID: 2, InfoHash: f.film('b'), FileIndex: 0, FilePath: file})
 	f.exec(`ALTER TABLE downloads ALTER COLUMN name DROP NOT NULL`, `UPDATE downloads SET name=NULL WHERE user_id=2`)
 	t.Cleanup(func() {
 		f.exec(`UPDATE downloads SET name='' WHERE name IS NULL`, `ALTER TABLE downloads ALTER COLUMN name SET NOT NULL`)
@@ -220,7 +219,7 @@ func TestRemoveRefs_OnlyTheFilesARowNeedsStay(t *testing.T) {
 func TestRemoveRefs_PartFileOfAFinishedRow(t *testing.T) {
 	f := newRemoveFixture(t)
 	part := f.file("alice/film.mkv.part")
-	row := downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: filepath.Join(f.dl, "alice", "film.mkv")}
+	row := downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: filepath.Join(f.dl, "alice", "film.mkv")}
 	mine := f.row(row)
 	row.UserID = 2
 	theirs := f.row(row)
@@ -317,8 +316,8 @@ func TestRemoveRefs_PartOfAnotherTorrentsFile(t *testing.T) {
 func TestRemoveRefs_PathOfAFileThatAppearsLater(t *testing.T) {
 	f := newRemoveFixture(t)
 	path := filepath.Join(f.dl, "alice", "film.mkv")
-	f.row(downloads.Download{UserID: 2, InfoHash: hashOf('b'), FileIndex: 0, FilePath: path})
-	mine := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: path})
+	f.row(downloads.Download{UserID: 2, InfoHash: f.film('b'), FileIndex: 0, FilePath: path})
+	mine := f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: path})
 	f.h.SetRemover(removerFunc(func(int, string) { f.fileAt(path); f.fileAt(path + partSuffix) }))
 	f.remove(mine.ID)
 	f.wantKept(path, path+partSuffix)
@@ -333,7 +332,7 @@ func TestRemoveRefs_FinishedFileOfAnotherSize(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newRemoveFixture(t)
-			d.UserID, d.InfoHash, d.FilePath = 1, hashOf('a'), f.file("alice/film.mkv")
+			d.UserID, d.InfoHash, d.FilePath = 1, f.film('a'), f.file("alice/film.mkv")
 			if name != "by the row" {
 				d.InfoHash = f.torrent("film.mkv")
 			}
@@ -406,8 +405,8 @@ func TestRemoveRefs_InnermostRootDecides(t *testing.T) {
 				f.h.dataDir, f.h.downloadDir = f.data, alias
 			}
 			f.symlink(inner, alias)
-			file := f.fileAt(filepath.Join(inner, "film.mkv"))
-			f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: filepath.Join(alias, "film.mkv")}).ID)
+			file := f.fileAt(filepath.Join(inner, "film-a.mkv"))
+			f.remove(f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: filepath.Join(alias, "film-a.mkv")}).ID)
 			f.wantGone(file)
 		})
 	}
@@ -418,7 +417,7 @@ func TestRemoveRefs_SymlinkedParentInsideTheRoot(t *testing.T) {
 	f := newRemoveFixture(t)
 	theirs := f.file("bob/film.mkv")
 	f.symlink("bob", filepath.Join(f.dl, "alice"))
-	f.remove(f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: filepath.Join(f.dl, "alice/film.mkv")}).ID)
+	f.remove(f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: filepath.Join(f.dl, "alice/film.mkv")}).ID)
 	f.wantKept(theirs)
 }
 
@@ -435,7 +434,7 @@ func TestRemoveRefs_LogNamesTheBlockingRow(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	for name, block := range map[string]func() *downloads.Download{
 		"file": func() *downloads.Download {
-			return f.row(downloads.Download{UserID: 2, InfoHash: hashOf('b'), FilePath: file})
+			return f.row(downloads.Download{UserID: 2, InfoHash: f.film('b'), FilePath: file})
 		},
 		"folder": func() *downloads.Download {
 			return f.row(downloads.Download{UserID: 2, InfoHash: hash, FileIndex: whole, FilePath: filepath.Dir(file)})
@@ -451,35 +450,5 @@ func TestRemoveRefs_LogNamesTheBlockingRow(t *testing.T) {
 			t.Errorf("%s: log lacks %q:\n%s", name, want, out.String())
 		}
 		f.deleteRow(blocker)
-	}
-}
-
-// A symlink swapped in after the check must not lead to a file beside it, though
-// os.Root follows links inside the root.
-func TestUnlink_FolderSwappedForASymlink(t *testing.T) {
-	f := newRemoveFixture(t)
-	mine, victim := f.file("alice/Film/film.mkv"), f.file("bob/film.mkv")
-	checked, err := os.Lstat(mine)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Dir(mine), filepath.Join(f.dl, "aside")); err != nil {
-		t.Fatal(err)
-	}
-	f.symlink("../bob", filepath.Dir(mine))
-	root, err := os.OpenRoot(f.dl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-	if err := unlink(root, "alice/Film/film.mkv", checked); !errors.Is(err, errReplaced) {
-		t.Errorf("unlink = %v, want %v", err, errReplaced)
-	}
-	f.wantKept(victim)
-	if err := unlink(root, "alice/Film/gone.mkv", checked); !os.IsNotExist(err) {
-		t.Errorf("unlink of a missing file = %v", err)
-	}
-	if err := unlink(root, "nowhere/film.mkv", checked); !os.IsNotExist(err) {
-		t.Errorf("unlink in a missing folder = %v", err)
 	}
 }

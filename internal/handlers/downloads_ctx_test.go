@@ -119,7 +119,7 @@ func TestDownloadsBatchDelete_PerItemBudget(t *testing.T) {
 		}
 		ids = append(ids, itoa(d.ID))
 	}
-	w := serveGone(DownloadsBatchDelete(store, slowRemover{400 * time.Millisecond}), "POST", "/b", "/b",
+	w := serveGone(DownloadsBatchDelete(store, slowRemover{400 * time.Millisecond}, nil), "POST", "/b", "/b",
 		`{"ids":[`+ids[0]+`,`+ids[1]+`,`+ids[2]+`]}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d", w.Code)

@@ -1,25 +1,32 @@
 package streamer
 
 import (
+	"bytes"
+	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 )
 
-func TestMetainfoFiles(t *testing.T) {
+func TestMetainfoLayout(t *testing.T) {
 	s := &Streamer{metainfoDir: t.TempDir()}
 	mi := tinyMetainfo(t)
 	h := mi.HashInfoBytes()
-	if _, _, ok := s.MetainfoFiles(h); ok {
+	if _, ok := s.MetainfoLayout(h); ok {
 		t.Fatal("no cached metainfo must report !ok")
 	}
 	if err := s.SaveMetainfo(mi); err != nil {
 		t.Fatal(err)
 	}
-	name, files, ok := s.MetainfoFiles(h)
-	if !ok || name != "movie.mp4" || len(files) != 1 || files[0] != (MetainfoFile{Path: "movie.mp4", Length: 1024}) {
-		t.Fatalf("MetainfoFiles = %q, %v, %v", name, files, ok)
+	got, ok := s.MetainfoLayout(h)
+	if !ok || got.Name != "movie.mp4" || got.Length != 1024 || len(got.Files) != 1 || got.Files[0] != (MetainfoFile{Path: "movie.mp4", Length: 1024}) {
+		t.Fatalf("MetainfoLayout = %+v, %v", got, ok)
 	}
 
 	// A cache entry of another torrent, or one that is not a torrent, says nothing.
@@ -27,7 +34,7 @@ func TestMetainfoFiles(t *testing.T) {
 	if err := os.Rename(s.metainfoPath(h), s.metainfoPath(other)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := s.MetainfoFiles(other); ok {
+	if _, ok := s.MetainfoLayout(other); ok {
 		t.Fatal("metainfo of another hash accepted")
 	}
 }
@@ -49,5 +56,88 @@ func TestActiveUses(t *testing.T) {
 		if got := s.ActiveUses(path); got != want {
 			t.Errorf("ActiveUses(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+func TestHoldAdds(t *testing.T) {
+	s, err := NewOfflineForTesting(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	release, ok := s.HoldAdds(0)
+	if !ok {
+		t.Fatal("not held")
+	}
+	if _, again := s.HoldAdds(20 * time.Millisecond); again {
+		t.Error("held twice")
+	}
+	opened := make(chan error, 1)
+	var hash metainfo.Hash
+	hash[0] = 1
+	go func() {
+		_, _, err := s.addSpec(&torrent.TorrentSpec{AddTorrentOpts: torrent.AddTorrentOpts{InfoHash: hash}})
+		opened <- err
+	}()
+	select {
+	case <-opened:
+		t.Error("a torrent was opened")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if active, _ := s.LiveFiles(hash); active {
+		t.Error("active while adds are held")
+	}
+	release()
+	if err := <-opened; err != nil {
+		t.Fatal(err)
+	}
+	if active, _ := s.LiveFiles(hash); !active {
+		t.Error("in the client, and not seen")
+	}
+}
+
+// The engine's word on a torrent's pieces: while it is in the client, and from the
+// record of downloads written to their destination.
+func TestCompletedPieces(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewOfflineForTesting(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	const piece = 1 << 14
+	data := append(bytes.Repeat([]byte("a"), piece), bytes.Repeat([]byte("b"), piece)...)
+	info := metainfo.Info{Name: "f", Length: 2 * piece, PieceLength: piece}
+	if err := info.GeneratePieces(func(metainfo.FileInfo) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := metainfo.HashBytes(raw)
+	if got := s.CompletedPieces(hash, 2); got != nil {
+		t.Errorf("no record: %v", got)
+	}
+	data[piece] = 'x' // the second piece is not there yet
+	if err := os.WriteFile(filepath.Join(dir, "f"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tor, _, err := s.addSpec(&torrent.TorrentSpec{AddTorrentOpts: torrent.AddTorrentOpts{InfoHash: hash, InfoBytes: raw}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tor.VerifyDataContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.CompletedPieces(hash, 2); !slices.Equal(got, []bool{true, false}) {
+		t.Errorf("in the client: %v", got)
+	}
+	tor.Drop()
+	if err := s.MarkCompleteForTesting(hash, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.CompletedPieces(hash, 2); !slices.Equal(got, []bool{false, true}) {
+		t.Errorf("recorded: %v", got)
 	}
 }

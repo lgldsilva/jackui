@@ -73,7 +73,7 @@ func TestDownloadHandlersValidationErrors(t *testing.T) {
 		"batch create malformed": DownloadsBatchCreate(store, nil),
 		"batch pause malformed":  DownloadsBatchPause(store),
 		"batch resume malformed": DownloadsBatchResume(store),
-		"batch delete malformed": DownloadsBatchDelete(store, nil),
+		"batch delete malformed": DownloadsBatchDelete(store, nil, nil),
 		"batch stop malformed":   DownloadsBatchStopSeed(store, nil, nil),
 	} {
 		t.Run(name, func(t *testing.T) {

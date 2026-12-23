@@ -235,6 +235,9 @@ func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 		return Intent{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := useFiles(ctx, tx); err != nil {
+		return Intent{}, err
+	}
 	out, err := scanIntent(tx.QueryRowContext(ctx, qInsertIntent, in.ID, in.IdempotencyKey, in.OwnerID, in.SourceNodeID, in.SourcePath,
 		in.AssetID, in.AssetVersion, in.DestinationID, in.TargetAccountID, in.ContentSize, strings.ToLower(in.DigestAlgorithm), strings.ToLower(in.ContentDigest), mode, in.DisplayName, in.RemoteDir, in.TargetNodeID))
 	if errors.Is(err, ErrNotFound) {

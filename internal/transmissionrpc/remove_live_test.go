@@ -120,7 +120,7 @@ func TestRemoveLive_LaterFilesAreNeverTouched(t *testing.T) {
 	f.remove(f.unfinished(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: whole}, downloads.StatusMoving, dest).ID)
 	film := f.file("alice/Film/film.mkv")
 	regrab := f.row(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: whole, FilePath: dest})
-	linked := f.linked(hashOf('b'), film)
+	linked := f.linked(f.film('b'), film)
 	f.remove(regrab.ID) // in use: stays
 	f.deleteRow(linked)
 	other := f.unfinished(downloads.Download{UserID: 3, InfoHash: hash, FileIndex: 0}, downloads.StatusPaused, filepath.Join(f.dl, "carol", "Film"))
@@ -157,11 +157,11 @@ func TestRemoveLive_SeedOfOneOfTwoCopies(t *testing.T) {
 func TestRemoveLive_RowsCreatedDuringTheRequest(t *testing.T) {
 	ctx := context.Background()
 	for name, claim := range map[string]func(f *removeFixture, hash, file string) downloads.Download{
-		"same release grabbed again": func(_ *removeFixture, hash, _ string) downloads.Download {
+		"same release grabbed again": func(f *removeFixture, hash, _ string) downloads.Download {
 			return downloads.Download{UserID: 1, InfoHash: hash, FileIndex: whole, Magnet: "m"}
 		},
-		"another torrent linked to the file": func(_ *removeFixture, _, file string) downloads.Download {
-			return downloads.Download{UserID: 1, InfoHash: hashOf('b'), Magnet: "m", FilePath: file}
+		"another torrent linked to the file": func(f *removeFixture, _, file string) downloads.Download {
+			return downloads.Download{UserID: 1, InfoHash: f.film('b'), Magnet: "m", FilePath: file}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -187,7 +187,7 @@ func TestRemoveLive_RowsCreatedDuringTheRequest(t *testing.T) {
 func TestRemoveLive_FilesStayWhenTheTableCannotBeRead(t *testing.T) {
 	f := newRemoveFixture(t)
 	file, moving := f.file("alice/film.mkv"), f.file("alice/Pack/e1.mkv")
-	a := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file})
+	a := f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: file})
 	b := f.unfinished(downloads.Download{UserID: 1, InfoHash: f.torrent("Pack", "e1.mkv"), FileIndex: whole}, downloads.StatusPaused, filepath.Dir(moving))
 	f.h.SetRemover(removerFunc(func(int, string) { _ = f.pool.Close() }))
 	st, err := downloads.New(f.pool)
@@ -206,7 +206,7 @@ func TestRemoveLive_FilesStayWhenTheTableCannotBeRead(t *testing.T) {
 func TestRemoveLive_RenamedFilmAndForeignSize(t *testing.T) {
 	f := newRemoveFixture(t)
 	film := f.file("alice/Filmes/Film (2020)/Film (2020).mkv")
-	d := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: film, Name: "film.x265"})
+	d := f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0, FilePath: film, Name: "film.x265"})
 	if err := f.st.SetCompletionDest(context.Background(), 1, d.ID, filepath.Join(f.dl, "alice", "film.x265")); err != nil {
 		t.Fatal(err)
 	}
@@ -226,14 +226,7 @@ func TestRemoveLive_FileLinkedDuringALongDelete(t *testing.T) {
 	hash := f.torrent("Pack", "e1.mkv", "e2.mkv", "e3.mkv")
 	e1, e2, e3 := f.file("alice/Pack/e1.mkv"), f.file("alice/Pack/e2.mkv"), f.file("alice/Pack/e3.mkv")
 	d := f.row(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: whole, FilePath: filepath.Dir(e1)})
-	clock := time.Now()
-	f.h.now = func() time.Time {
-		clock = clock.Add(recheckEvery)
-		if _, err := os.Stat(e1); os.IsNotExist(err) && !f.hasRowAt(e3) {
-			f.linked(hashOf('b'), e3)
-		}
-		return clock
-	}
+	f.h.moves = onExamination(func() { f.linked(f.film('b'), e3) })
 	f.remove(d.ID)
 	f.wantGone(e1, e2)
 	f.wantKept(e3)
@@ -260,8 +253,8 @@ func TestRemoveLive_CacheOfAnotherActiveTorrent(t *testing.T) {
 func TestRemoveLive_RowRemovedByAnotherRoute(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.file("alice/film.mkv")
-	first := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0})
-	second := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('b'), FileIndex: 0, FilePath: file})
+	first := f.row(downloads.Download{UserID: 1, InfoHash: f.film('a'), FileIndex: 0})
+	second := f.row(downloads.Download{UserID: 1, InfoHash: f.film('b'), FileIndex: 0, FilePath: file})
 	f.exec(`CREATE FUNCTION rpc_test_other() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM downloads WHERE id = OLD.id + 1; RETURN OLD; END $$`,
 		fmt.Sprintf(`CREATE TRIGGER rpc_test_other AFTER DELETE ON downloads FOR EACH ROW WHEN (OLD.id = %d) EXECUTE FUNCTION rpc_test_other()`, first.ID))
 	t.Cleanup(func() { f.exec(`DROP FUNCTION rpc_test_other CASCADE`) })
@@ -269,8 +262,8 @@ func TestRemoveLive_RowRemovedByAnotherRoute(t *testing.T) {
 	f.wantKept(file)
 }
 
-// The database goes away after the first file: nothing more is deleted on what
-// was known before.
+// The database goes away before the files do: nothing is deleted on what
+// was known by then.
 func TestRemoveLive_DatabaseFailsMidLoop(t *testing.T) {
 	f := newRemoveFixture(t)
 	hash := f.torrent("Pack", "e1.mkv", "e2.mkv", "e3.mkv")
@@ -281,17 +274,9 @@ func TestRemoveLive_DatabaseFailsMidLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.h.store = st
-	clock := time.Now()
-	f.h.now = func() time.Time {
-		if _, err := os.Stat(e1); os.IsNotExist(err) {
-			_ = f.pool.Close()
-		}
-		clock = clock.Add(recheckEvery)
-		return clock
-	}
+	f.h.moves = onExamination(func() { _ = f.pool.Close() })
 	if resp := f.removeAs(sysIdent, float64(d.ID)); resp.Result != "success" {
 		t.Fatal(resp.Result)
 	}
-	f.wantGone(e1)
-	f.wantKept(e2, e3)
+	f.wantKept(e1, e2, e3)
 }

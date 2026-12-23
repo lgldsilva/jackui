@@ -49,7 +49,7 @@ func TestMassValidationCoverage(t *testing.T) {
 		{"batch create malformed", DownloadsBatchCreate(store, nil), http.MethodPost, "/api/downloads/batch", "{", nil, http.StatusBadRequest, "unexpected EOF"},
 		{"batch pause malformed", DownloadsBatchPause(store), http.MethodPost, "/api/downloads/batch/pause", "{", nil, http.StatusBadRequest, "unexpected EOF"},
 		{"batch resume malformed", DownloadsBatchResume(store), http.MethodPost, "/api/downloads/batch/resume", "{", nil, http.StatusBadRequest, "unexpected EOF"},
-		{"batch delete malformed", DownloadsBatchDelete(store, nil), http.MethodPost, "/api/downloads/batch/delete", "{", nil, http.StatusBadRequest, "unexpected EOF"},
+		{"batch delete malformed", DownloadsBatchDelete(store, nil, nil), http.MethodPost, "/api/downloads/batch/delete", "{", nil, http.StatusBadRequest, "unexpected EOF"},
 		// lyrics.go — disabled client rejects before network access
 		{"lyrics no key", LyricsGet(lyrClient), http.MethodGet, "/api/lyrics", "", nil, http.StatusBadRequest, "title is required"},
 		// stream_playback.go — malformed JSON rejected before streamer access

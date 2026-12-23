@@ -43,7 +43,8 @@ export function DownloadsTabContent(props: {
   readonly onStopSeed: (id: number, name: string) => void
   readonly onPromoteMany: (ds: DownloadEntry[]) => void
   /** hashes: live torrents without a download row, removed in the same go. */
-  readonly onDeleteMany: (ds: DownloadEntry[], hashes?: readonly string[]) => void
+  /** confirmed: the caller already asked, about whole torrents. */
+  readonly onDeleteMany: (ds: DownloadEntry[], hashes?: readonly string[], confirmed?: boolean) => void
   readonly onStopSeedMany: (ds: DownloadEntry[]) => void
   readonly onRetryMany: (ds: DownloadEntry[]) => void
   readonly onSetPriority: (id: number, p: DownloadPriority) => void

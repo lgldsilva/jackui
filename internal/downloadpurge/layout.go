@@ -1,9 +1,10 @@
-package transmissionrpc
+package downloadpurge
 
 import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lgldsilva/jackui/internal/contentid"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
@@ -14,35 +15,60 @@ const partSuffix = ".part"
 type dataFile struct {
 	path   string
 	hash   string // lower case
-	index  int    // in the torrent
+	index  int    // in the torrent; negative when not known
 	size   int64  // expected; negative when not known
-	cached bool   // in the piece cache
+	cached bool   // where the piece cache keeps it
+	part   bool   // the name it has until verified, and size is the most it can have
+	// recorded: its folder is one the worker or the cache wrote this torrent in.
+	recorded bool
+	home     string // the torrent's own folder, if any: see proven
+}
+
+// folder is one that may hold a torrent's files.
+type folder struct {
+	path     string
+	recorded bool
 }
 
 // torrentMeta is what the cached metainfo says about a torrent's files.
 type torrentMeta struct {
 	hash, name string
 	files      []streamer.MetainfoFile
+	layout     streamer.MetainfoLayout
 	names      map[int]map[string]bool // namesOf, by index
+	spans      []contentid.Span
 }
 
 // metainfo returns d's torrent, nil when its metainfo is not cached.
-func (r *dataRefs) metainfo(d downloads.Download) *torrentMeta {
-	key := strings.ToLower(d.InfoHash)
+func (r *dataRefs) metainfo(d downloads.Download) *torrentMeta { return r.metainfoOf(d.InfoHash) }
+
+func (r *dataRefs) metainfoOf(infoHash string) *torrentMeta {
+	key := strings.ToLower(infoHash)
 	if m, ok := r.metas[key]; ok {
 		return m
 	}
 	r.metas[key] = nil
-	hash, err := hashFromDownload(d)
-	if err != nil || r.h.streamer == nil {
+	hash, err := hashOf(downloads.Download{InfoHash: key})
+	if err != nil || r.p.streamer == nil {
 		return nil
 	}
-	name, files, ok := r.h.streamer.MetainfoFiles(hash)
+	layout, ok := r.p.streamer.MetainfoLayout(hash)
 	if !ok {
 		return nil
 	}
-	r.metas[key] = &torrentMeta{hash: key, name: name, files: files, names: map[int]map[string]bool{}}
+	r.metas[key] = &torrentMeta{hash: key, name: layout.Name, files: layout.Files, layout: layout, names: map[int]map[string]bool{}}
 	return r.metas[key]
+}
+
+// resolve is the index of a row with this one: a torrent of one file has no other.
+func (m *torrentMeta) resolve(index int) int {
+	switch {
+	case m != nil && len(m.files) == 1:
+		return 0
+	case m != nil && index >= len(m.files):
+		return downloads.FileIndexAuto
+	}
+	return index
 }
 
 // namesOf is every path the files of a row with this index can have below the
@@ -95,20 +121,20 @@ func (m *torrentMeta) pathsIn(folder string, i int) []string {
 }
 
 // filesIn lists the files a row with this index can have below folder.
-func (m *torrentMeta) filesIn(folder string, index int) (out []dataFile) {
-	if folder == "" {
+func (m *torrentMeta) filesIn(in folder, index int) (out []dataFile) {
+	if in.path == "" {
 		return nil
 	}
 	for i := range m.files {
 		if index != downloads.FileIndexWholeTorrent && i != index {
 			continue
 		}
-		paths := m.pathsIn(folder, i)
+		paths := m.pathsIn(in.path, i)
 		if index < 0 {
 			paths = paths[:min(1, len(paths))] // a whole torrent keeps its tree
 		}
 		for _, p := range paths {
-			out = withPart(out, dataFile{path: p, hash: m.hash, index: i, size: m.files[i].Length})
+			out = withPart(out, dataFile{path: p, hash: m.hash, index: i, size: m.files[i].Length, recorded: in.recorded, home: in.path})
 		}
 	}
 	return out
@@ -121,7 +147,8 @@ func (m *torrentMeta) cachedFiles(dataDir string, index int) (out []dataFile) {
 		if (index != downloads.FileIndexWholeTorrent && i != index) || !filepath.IsLocal(f.Path) || strings.HasPrefix(f.Path, ".") {
 			continue
 		}
-		out = withPart(out, dataFile{path: filepath.Join(dataDir, f.Path), hash: m.hash, index: i, size: f.Length, cached: true})
+		out = withPart(out, dataFile{path: filepath.Join(dataDir, f.Path), hash: m.hash, index: i, size: f.Length,
+			cached: true, recorded: true, home: filepath.Join(dataDir, m.name)})
 	}
 	return out
 }
@@ -129,7 +156,7 @@ func (m *torrentMeta) cachedFiles(dataDir string, index int) (out []dataFile) {
 // withPart appends f and the name it has until all its pieces are verified.
 func withPart(out []dataFile, f dataFile) []dataFile {
 	part := f
-	part.path, part.size = f.path+partSuffix, -1
+	part.path, part.part = f.path+partSuffix, true
 	return append(out, f, part)
 }
 
@@ -141,8 +168,8 @@ func (r *dataRefs) neighbourParts(d downloads.Download, meta *torrentMeta) (out 
 		return nil
 	}
 	r.swept[d.CompletionDest] = true
-	for _, f := range meta.filesIn(filepath.Clean(d.CompletionDest), downloads.FileIndexWholeTorrent) {
-		if f.size < 0 {
+	for _, f := range meta.filesIn(folder{filepath.Clean(d.CompletionDest), true}, downloads.FileIndexWholeTorrent) {
+		if f.part {
 			out = append(out, f)
 		}
 	}

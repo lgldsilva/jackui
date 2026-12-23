@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/dbutil"
 )
 
 // PublishingFiles returns the file indexes of the torrent that a publication not
@@ -13,7 +15,7 @@ import (
 // file by torrent and index only, whatever happened to its download row since.
 func (s *Store) PublishingFiles(ctx context.Context, infoHash string) (map[int]bool, error) {
 	prefix := "torrent/" + strings.ToLower(infoHash) + "/"
-	rows, err := s.db.QueryContext(ctx, `SELECT source_path FROM publication_intents
+	rows, err := dbutil.ReaderFrom(ctx, s.db).QueryContext(ctx, `SELECT source_path FROM publication_intents
 		WHERE state NOT IN ('remote_verified', 'failed') AND starts_with(lower(source_path), ?)`, prefix)
 	if err != nil {
 		return nil, err
@@ -37,7 +39,7 @@ func (s *Store) PublishingFiles(ctx context.Context, infoHash string) (map[int]b
 // PendingMovePaths returns both ends of every file move (a promotion) that is
 // queued, running, or waiting for a retry or a restart.
 func (s *Store) PendingMovePaths(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT src FROM pending_transfers UNION SELECT dst FROM pending_transfers`)
+	rows, err := dbutil.ReaderFrom(ctx, s.db).QueryContext(ctx, `SELECT src FROM pending_transfers UNION SELECT dst FROM pending_transfers`)
 	if err != nil {
 		return nil, err
 	}
@@ -51,4 +53,13 @@ func (s *Store) PendingMovePaths(ctx context.Context) ([]string, error) {
 		out = append(out, filepath.Clean(path))
 	}
 	return out, rows.Err()
+}
+
+// FavoritedByOthers reports whether somebody else than userID has the torrent among
+// their favourites, by its hash or by the name of its cache entry, which is how the
+// cache recognizes them.
+func (s *Store) FavoritedByOthers(ctx context.Context, userID int, infoHash, name string) (found bool, err error) {
+	err = dbutil.ReaderFrom(ctx, s.db).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM favorites
+		WHERE user_id <> ? AND (lower(info_hash) = ? OR (name <> '' AND name = ?)))`, userID, strings.ToLower(infoHash), name).Scan(&found)
+	return found, err
 }

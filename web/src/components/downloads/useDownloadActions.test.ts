@@ -150,7 +150,7 @@ describe('useDownloadActions', () => {
     expect(confirmMock).toHaveBeenCalledTimes(1)
     expect(confirmMock.mock.calls[0][0].message).toContain('4')
     expect(mocks.streamDrop.mock.calls).toEqual([['s1'], ['s2']])
-    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1, 2])
+    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1, 2], false)
     expect(notifyMock).toHaveBeenCalledTimes(1)
     expect(notifyMock.mock.calls[0][0]).toContain('2')
     expect([...state.pendingDeletesRef.current.ids]).toEqual([1])
@@ -169,6 +169,13 @@ describe('useDownloadActions', () => {
     expect(state.loadTorrents).toHaveBeenCalledTimes(2)
     await act(async () => { await result.current.onDeleteMany([]) })
     expect(confirmMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not ask again when the caller already did, about whole torrents', async () => {
+    const { result } = setup()
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 2 })], [], true) })
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([2], true)
   })
 
   it('names torrents, not "this torrent", when a removal spans several', async () => {
@@ -227,7 +234,7 @@ describe('useDownloadActions', () => {
 
     expect(mocks.downloadBatchPause).toHaveBeenCalledWith([1])
     expect(mocks.streamDropBatch).toHaveBeenCalledWith(['a'])
-    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1])
+    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1], false)
     expect(state.setSelected).toHaveBeenCalledWith(new Set())
   })
 

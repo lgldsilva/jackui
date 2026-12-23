@@ -128,11 +128,12 @@ func TestIDs_RemoveByHashOverHTTP(t *testing.T) {
 		router := gin.New()
 		f.h.RegisterRoutes(router)
 		e1, e2, other := f.file("Pack/e1.mkv"), f.file("Pack/e2.mkv"), f.file("Other/x.mkv")
-		a := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: e1, Source: downloads.SourceArr})
-		b := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 1, FilePath: e2, Source: downloads.SourceArr})
+		hash := f.torrent("Pack", "e1.mkv", "e2.mkv")
+		a := f.row(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: 0, FilePath: e1, Source: downloads.SourceArr})
+		b := f.row(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: 1, FilePath: e2, Source: downloads.SourceArr})
 		c := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('b'), FileIndex: 0, FilePath: other, Source: downloads.SourceArr})
 
-		w := rpcPost(t, router, "", fmt.Sprintf(body, strings.ToUpper(hashOf('a'))))
+		w := rpcPost(t, router, "", fmt.Sprintf(body, strings.ToUpper(hash)))
 		if w.Code != 200 {
 			t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 		}
@@ -237,8 +238,9 @@ func TestIDs_StoreErrorIsReported(t *testing.T) {
 func TestIDs_RemoveByHashTakesOnlyArrRows(t *testing.T) {
 	f := newRemoveFixture(t)
 	ctx := context.Background()
+	hash := f.torrent("Pack", "e0.mkv", "e1.mkv", "e2.mkv", "e3.mkv")
 	file := func(i int, source string) *downloads.Download {
-		return f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: i, Source: source, FilePath: f.file(fmt.Sprintf("Pack/e%d.mkv", i))})
+		return f.row(downloads.Download{UserID: 1, InfoHash: hash, FileIndex: i, Source: source, FilePath: f.file(fmt.Sprintf("Pack/e%d.mkv", i))})
 	}
 	arr, manual, archived := file(0, downloads.SourceArr), file(1, ""), file(2, downloads.SourceArr)
 	seed, err := f.st.CreateSeedingFromFile(ctx, downloads.Download{UserID: 1, InfoHash: hashOf('b'), Magnet: "m", FilePath: f.file("drive.mkv")})
@@ -255,7 +257,7 @@ func TestIDs_RemoveByHashTakesOnlyArrRows(t *testing.T) {
 
 	// The second round finds no *arr row left, which is no reason to take others.
 	for range 2 {
-		if resp := f.removeAs(sysIdent, []interface{}{hashOf('a'), hashOf('b'), hashOf('c')}); resp.Result != "success" {
+		if resp := f.removeAs(sysIdent, []interface{}{hash, hashOf('b'), hashOf('c')}); resp.Result != "success" {
 			t.Fatal(resp.Result)
 		}
 		if f.hasRow(arr.ID) {

@@ -42,30 +42,37 @@ func (s *Store) deleteScoped(ctx context.Context, id, userID int, isAdmin bool) 
 	if row == nil {
 		return nil, nil // already gone — idempotent no-op
 	}
-	if err := s.deleteRow(ctx, row); err != nil {
+	if row, err = s.deleteRow(ctx, row); err != nil || row == nil {
 		return nil, err
 	}
 	s.limitsChanged(row.InfoHash)
 	return row, nil
 }
 
-// deleteRow deletes row and, with the last one of the torrent, its preferences.
-func (s *Store) deleteRow(ctx context.Context, row *Download) error {
+const sqlDeleteRow = `DELETE FROM downloads WHERE id=? AND user_id=? RETURNING ` + dlColumns
+
+// deleteRow deletes row and, with the last one of the torrent, its preferences. It
+// returns the row as it was then, or nil when somebody else deleted it first.
+func (s *Store) deleteRow(ctx context.Context, row *Download) (*Download, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := lockQueue(ctx, tx, row.UserID); err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM downloads WHERE id=? AND user_id=?`, row.ID, row.UserID); err != nil {
-		return err
+	gone, err := scanRow(tx.QueryRowContext(ctx, sqlDeleteRow, row.ID, row.UserID)) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	if err := dropUnusedPrefs(ctx, tx, row.UserID, row.InfoHash); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit()
+	return gone, tx.Commit()
 }
 
 // lookupForDelete fetches the row a delete is about to remove, honoring the

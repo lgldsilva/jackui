@@ -1,11 +1,11 @@
 package local
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
@@ -38,19 +38,9 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, ErrMissingMountOrPathParam)
 			return
 		}
-		if !CheckMountAccess(b, c, mount) {
-			return
-		}
-		if !canModifyMount(c, mount) {
-			return
-		}
-		abs, err := resolveDeletablePath(b, mount, ScopePath(b, c, mount, path))
+		abs, err := deletablePath(b, deleter{userFromCtx(c), scopeUser(c), isAdminCtx(c)}, mount, path)
 		if err != nil {
-			if os.IsNotExist(err) {
-				httpshared.RespondErrorMessage(c, http.StatusNotFound, errFileOrDirNotFound)
-				return
-			}
-			httpshared.RespondError(c, http.StatusBadRequest, err)
+			respondUndeletable(c, err)
 			return
 		}
 		// Find the torrent(s) linked to this path BEFORE deleting it (the lookup
@@ -68,6 +58,19 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		b.InvalidatePath(abs)
 		removed := purgeLinkedTorrents(dls, s, linked)
 		c.JSON(http.StatusOK, gin.H{"message": "deleted successfully", "torrentsRemoved": removed})
+	}
+}
+
+func respondUndeletable(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, errMountDenied):
+		httpshared.RespondError(c, http.StatusForbidden, err)
+	case errors.Is(err, errMountNotOurs):
+		httpshared.RespondErrorMessage(c, http.StatusForbidden, errOnlyMeusDownloads)
+	case os.IsNotExist(err):
+		httpshared.RespondErrorMessage(c, http.StatusNotFound, errFileOrDirNotFound)
+	default:
+		httpshared.RespondError(c, http.StatusBadRequest, err)
 	}
 }
 
@@ -158,8 +161,7 @@ func respondFolderLockErr(c *gin.Context, err error) {
 
 func canModifyMount(c *gin.Context, mount string) bool {
 	claims, _ := auth.ClaimsFromCtx(c)
-	isAdmin := claims != nil && claims.Role == auth.RoleAdmin
-	if isAdmin || strings.ToLower(mount) == mountMeusDownloads {
+	if mayModifyMount(claims != nil && claims.Role == auth.RoleAdmin, mount) {
 		return true
 	}
 	httpshared.RespondErrorMessage(c, http.StatusForbidden, errOnlyMeusDownloads)

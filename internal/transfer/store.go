@@ -40,15 +40,23 @@ func (s *Store) Add(ctx context.Context, p Pending) (int64, error) {
 	if s == nil || s.db == nil {
 		return 0, nil
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, dbutil.FilesUseLockSQL); err != nil {
+		return 0, err
+	}
 	var id int64
-	err := s.db.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`INSERT INTO pending_transfers (kind, src, dst, payload) VALUES (?, ?, ?, ?) RETURNING id`,
 		p.Kind, p.Src, p.Dst, p.Payload,
 	).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
-	return id, nil
+	return id, tx.Commit()
 }
 
 // SetPayload rewrites the payload of a pending transfer (no-op on id 0).

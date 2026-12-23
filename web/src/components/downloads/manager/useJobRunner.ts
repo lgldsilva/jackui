@@ -12,13 +12,18 @@ import type { Row } from './queue'
  * come from, when they are not the selection. */
 export type Bulk = { toolbar?: boolean; filter?: string }
 
+/** Where to go about what an operation reported. */
+export type ResultLink = { label: string; open: () => void }
+export type Outcome = { text: string; links?: ResultLink[] }
+
 /** Runs the jobs of one action: at most ONE confirmation before them and ONE
  * summary after, whatever the number of rows. */
 export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
   const { t } = useTranslation()
   const confirm = useConfirm()
   const [running, setRunning] = useState(0)
-  const [result, setResult] = useState('')
+  const [outcome, setOutcome] = useState<Outcome>({ text: '' })
+  const setResult = (text: string) => setOutcome({ text })
 
   function question(id: ActionId, rows: Row[], jobs: number, stops: boolean, filter?: string) {
     return [
@@ -53,5 +58,17 @@ export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
     } finally { setRunning(n => n - 1) }
   }
 
-  return { execute, result, dismiss: () => setResult(''), busy: running > 0 }
+  /** One operation that words its own outcome instead of the usual summary. */
+  async function track(started: string, work: () => Promise<Outcome>, toolbar?: boolean) {
+    setRunning(n => n + 1)
+    setResult(started)
+    try {
+      setOutcome(await work())
+      if (toolbar) clear()
+      await refresh()
+    } finally { setRunning(n => n - 1) }
+  }
+
+  return { execute, track, result: outcome.text, links: outcome.links ?? [], dismiss: () => setResult(''), busy: running > 0 }
 }
+export type JobRunner = ReturnType<typeof useJobRunner>

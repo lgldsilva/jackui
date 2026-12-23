@@ -15,7 +15,7 @@ import (
 func TestSetLocation_NeverRewritesFilePath(t *testing.T) {
 	f := newRemoveFixture(t)
 	file := f.file("alice/Movies/Film/film.mkv")
-	d := f.row(downloads.Download{UserID: 1, InfoHash: hashOf('a'), FileIndex: 0, FilePath: file, Name: "Film"})
+	d := f.row(downloads.Download{UserID: 1, InfoHash: f.torrent("film.mkv"), FileIndex: 0, FilePath: file, Name: "Film"})
 	other := f.file("bob/other.mkv")
 
 	for _, loc := range []string{f.dl, filepath.Join(f.dl, "alice"), filepath.Join(f.dl, "elsewhere")} {

@@ -50,10 +50,11 @@ func (w *Worker) linkMatch(d *Download, size int64, pc contentid.PieceCheck) boo
 		if cand.FilePath == "" || strings.EqualFold(cand.InfoHash, d.InfoHash) {
 			continue
 		}
+		still := sameFileAt(cand.FilePath) // as it is before it is read
 		if !w.pathAllowed(w.readCtx(), *d, cand.FilePath) || !certainFileMatch(cand.FilePath, pc) {
 			continue
 		}
-		if _, err := w.store.CreateLinked(w.writeCtx(), *d, cand.FilePath, size); err != nil {
+		if _, err := w.store.linkIf(w.writeCtx(), *d, cand.FilePath, size, still); err != nil {
 			log.Printf("downloads: dedup link failed for #%d: %v", d.ID, err)
 			return false
 		}

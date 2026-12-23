@@ -46,6 +46,9 @@ func (s *Store) CreateMany(ctx context.Context, ins []Intent) (map[string]Intent
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := useFiles(ctx, tx); err != nil {
+		return nil, err
+	}
 	created, err := insertIntents(ctx, tx, cols)
 	if err != nil {
 		return nil, err

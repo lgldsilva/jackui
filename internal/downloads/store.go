@@ -335,14 +335,16 @@ func resolveWholeTorrentFile(destDir, torrentName, relPath string) string {
 	return dst
 }
 
-const dlSelect = `SELECT id, user_id, info_hash, file_index, file_path, file_size, name, magnet,
+const dlColumns = `id, user_id, info_hash, file_index, file_path, file_size, name, magnet,
 	tracker, category, status, bytes_downloaded,
 	started_at, completed_at, error, created_at,
 	COALESCE(priority, 'normal'), COALESCE(stalls, 0), queued_since,
 	COALESCE(active_magnet, ''), COALESCE(source, ''),
 	COALESCE(dest_base, ''), COALESCE(dest_subdir, ''),
 	COALESCE(completion_dest, ''), COALESCE(linked, 0),
-	seed_stopped_at, keep_seeding, archived_at, seed_after FROM downloads `
+	seed_stopped_at, keep_seeding, archived_at, seed_after`
+
+const dlSelect = `SELECT ` + dlColumns + ` FROM downloads `
 
 // HashSetForUser returns all info_hashes (lower case) the user has in the
 // downloads table as a set. Used by the search handler to enrich SearchResult with isDownloaded

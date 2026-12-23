@@ -3,45 +3,101 @@ package streamer
 import (
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 )
 
 // MetainfoFile is one file of a torrent whose metainfo is cached: its path inside
-// the torrent (starting at the torrent's name, as File.Path) and its size.
+// the torrent (starting at the torrent's name, as File.Path), its size, and where
+// it starts in the torrent's data.
 type MetainfoFile struct {
-	Path   string
-	Length int64
+	Path           string
+	Length, Offset int64
+	Pad            bool // zeros that only align the next file: never written to disk
 }
 
-// MetainfoFiles returns the torrent's name and files, by file index, from the
-// cached metainfo; false when no (matching) metainfo is cached.
-func (s *Streamer) MetainfoFiles(hash metainfo.Hash) (string, []MetainfoFile, bool) {
+// MetainfoLayout is what a torrent's metainfo says about its data.
+type MetainfoLayout struct {
+	Name        string
+	Files       []MetainfoFile // by file index
+	Length      int64
+	PieceLength int64
+	Pieces      []byte // SHA-1 of every piece, one after the other; nil when it has none (v2 only)
+}
+
+// MetainfoLayout returns the torrent's layout from the cached metainfo; false when
+// no (matching) metainfo is cached.
+func (s *Streamer) MetainfoLayout(hash metainfo.Hash) (MetainfoLayout, bool) {
 	mi := s.loadCachedMetainfo(hash)
 	if mi == nil || mi.HashInfoBytes() != hash {
-		return "", nil, false
+		return MetainfoLayout{}, false
 	}
 	info, err := mi.UnmarshalInfo()
 	if err != nil {
-		return "", nil, false
+		return MetainfoLayout{}, false
 	}
 	files := info.UpvertedFiles()
-	out := make([]MetainfoFile, len(files))
+	out := MetainfoLayout{Name: info.BestName(), Files: make([]MetainfoFile, len(files)), PieceLength: info.PieceLength}
 	for i, rel := range infoRelPaths(&info, files) {
-		out[i] = MetainfoFile{Path: rel, Length: files[i].Length}
+		out.Files[i] = MetainfoFile{Path: rel, Length: files[i].Length, Offset: out.Length, Pad: strings.Contains(files[i].Attr, "p")}
+		out.Length += files[i].Length
 	}
-	return info.BestName(), out, true
+	if info.HasV1() {
+		out.Pieces = info.Pieces
+	}
+	return out, true
+}
+
+// CompletedPieces returns the pieces of the torrent the engine recorded as
+// verified: in the client while it is there, and in the record of the downloads
+// written to their destination. nil when there is no record of any.
+func (s *Streamer) CompletedPieces(hash metainfo.Hash, pieces int) []bool {
+	out, any := make([]bool, pieces), false
+	if s.client != nil {
+		if t, ok := s.client.Torrent(hash); ok && t.Info() != nil && t.NumPieces() == pieces {
+			for i := range out {
+				out[i] = t.PieceState(i).Complete
+				any = any || out[i]
+			}
+		}
+	}
+	if s.dlPieceCompletion != nil {
+		for i := range out {
+			c, err := s.dlPieceCompletion.Get(metainfo.PieceKey{InfoHash: hash, Index: i})
+			out[i] = out[i] || (err == nil && c.Ok && c.Complete)
+			any = any || out[i]
+		}
+	}
+	if !any {
+		return nil
+	}
+	return out
+}
+
+// HoldAdds keeps torrents from being opened until release is called, so that what
+// LiveFiles and ActiveUses answer stays true. Hold it briefly. ok is false, and
+// nothing is held, when the ones being opened take longer than wait.
+func (s *Streamer) HoldAdds(wait time.Duration) (release func(), ok bool) {
+	// Polled: a pending Lock could not be withdrawn, and would block every add.
+	for end := time.Now().Add(wait); !s.addGate.TryLock(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			return nil, false
+		}
+	}
+	return s.addGate.Unlock, true
 }
 
 // LiveFiles reports whether the torrent is active and, when it was opened on
 // the relocated storage, the paths outside the cache it reads. nil means that
 // is not known: an active torrent may then use any of its files.
 func (s *Streamer) LiveFiles(hash metainfo.Hash) (active bool, outside map[string]bool) {
+	opening := s.inClient(hash)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.active[hash]
 	if e == nil {
-		return false, nil
+		return opening, nil
 	}
 	if s.relocatedTorrents[hash] == e.t {
 		outside = s.relocatedFiles[hash]
@@ -57,10 +113,35 @@ func (s *Streamer) ActiveUses(path string) bool {
 	if rel, err := filepath.Rel(s.cfg.DataDir, path); err == nil && filepath.IsLocal(rel) {
 		top, _, _ = strings.Cut(rel, string(filepath.Separator))
 	}
+	if top != "" && s.nameInClient(top) {
+		return true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for hash, e := range s.active {
 		if s.relocatedFiles[hash][path] || (top != "" && (e.t.Name() == top || e.t.Name()+".part" == top)) {
+			return true
+		}
+	}
+	return false
+}
+
+// inClient reports whether the client has the torrent, which it does from before it
+// is registered as active.
+func (s *Streamer) inClient(hash metainfo.Hash) bool {
+	if s.client == nil {
+		return false
+	}
+	_, ok := s.client.Torrent(hash)
+	return ok
+}
+
+func (s *Streamer) nameInClient(top string) bool {
+	if s.client == nil {
+		return false
+	}
+	for _, t := range s.client.Torrents() {
+		if name := t.Name(); name == top || name+".part" == top {
 			return true
 		}
 	}

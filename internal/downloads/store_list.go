@@ -3,7 +3,10 @@ package downloads
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/dbutil"
 )
 
 // ListMaxResults caps list endpoints so a multi-file pack cannot return unbounded
@@ -136,26 +139,42 @@ func (s *Store) ListAll(ctx context.Context) ([]Download, error) {
 // ListAllStrict is ListAll for callers about to destroy data: a row it cannot
 // read is an error, not a gap in the list.
 func (s *Store) ListAllStrict(ctx context.Context) ([]Download, error) {
-	return s.listStrict(ctx, "ORDER BY id")
+	return listStrict(ctx, s.db, "ORDER BY id")
 }
 
 // ListTouching returns the rows that may concern the data of d since a snapshot
 // whose highest id was lastID: newer rows, rows of the same torrent, and rows
-// at, under or headed for d's paths.
+// at, under, above or headed for d's paths.
 func (s *Store) ListTouching(ctx context.Context, lastID int, d Download) ([]Download, error) {
 	lower, upper := hashSpellings(d.InfoHash)
 	where, args := "WHERE id > ? OR info_hash IN (?, ?)", []any{lastID, lower, upper}
-	for _, c := range []struct{ column, path string }{{"file_path", d.FilePath}, {"completion_dest", d.CompletionDest}} {
-		if c.path != "" {
-			where += " OR " + c.column + " = ? OR starts_with(" + c.column + ", ?)"
-			args = append(args, c.path, strings.TrimSuffix(c.path, "/")+"/")
+	for _, path := range []string{d.FilePath, d.CompletionDest} {
+		if path == "" {
+			continue
 		}
+		path = filepath.Clean(path)
+		names, below := withParents(path), strings.TrimSuffix(path, "/")+"/"
+		where += " OR rtrim(file_path, '/') = ANY(?) OR starts_with(file_path, ?) OR rtrim(completion_dest, '/') = ANY(?) OR starts_with(completion_dest, ?)"
+		args = append(args, names, below, names, below)
 	}
-	return s.listStrict(ctx, where, args...)
+	return listStrict(ctx, dbutil.ReaderFrom(ctx, s.db), where, args...)
 }
 
-func (s *Store) listStrict(ctx context.Context, where string, args ...any) ([]Download, error) {
-	rows, err := s.db.QueryContext(ctx, dlSelect+where, args...)
+// withParents returns path and the folders above it, "/" left out: nobody keeps
+// downloads there.
+func withParents(path string) (out []string) {
+	for ; path != filepath.Dir(path); path = filepath.Dir(path) {
+		out = append(out, path)
+	}
+	return out
+}
+
+func listStrict(ctx context.Context, x queryer, where string, args ...any) ([]Download, error) {
+	return queryStrict(ctx, x, dlSelect+where, args...)
+}
+
+func queryStrict(ctx context.Context, x queryer, query string, args ...any) ([]Download, error) {
+	rows, err := x.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

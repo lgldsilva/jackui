@@ -367,12 +367,14 @@ export const downloadBatchResume = async (ids: number[]): Promise<{ affected: nu
   return data
 }
 
+/** wholeTorrent: the ids stand for their torrents, which the server removes whole
+ * (only the caller's own rows). */
 export const downloadBatchDelete = async (
-  ids: number[],
+  ids: number[], wholeTorrent = false,
 ): Promise<{ deleted: number; total: number; failed?: number[] }> => {
   const { data } = await api.post<{ deleted: number; total: number; failed?: number[] }>(
     '/downloads/batch/delete',
-    { ids },
+    wholeTorrent ? { ids, wholeTorrent } : { ids },
   )
   return data
 }

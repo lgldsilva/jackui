@@ -66,23 +66,42 @@ func DownloadsBatchResume(store *downloads.Store) gin.HandlerFunc {
 }
 
 // DownloadsBatchDelete handles POST /api/downloads/batch/delete — delete
-// specific downloads by IDs. Body: { ids: [1, 2, 3] }
+// specific downloads by IDs. Body: { ids: [1, 2, 3], wholeTorrent?: true, deleteFiles?: true, selection?: "…" }
+//
+// With wholeTorrent the ids stand for the caller's torrents, which go whole (see
+// downloads.TorrentRows); deleteFiles implies it and deletes their files too (see
+// Removals), and then selection is required: the one of the confirmed preview. Without deleteFiles no file is touched, and it is as follows.
 //
 // Admin-aware (DeleteScoped honors isAdmin so the "all users" view can remove
 // any row) and authoritative: each successful delete tears down the worker's
 // in-memory state + drops the torrent. `failed` surfaces IDs the store errored
 // on (vs. already-gone rows, which count as deleted) so the frontend can warn
 // instead of silently leaving them to reappear on the next poll.
-func DownloadsBatchDelete(store *downloads.Store, worker DownloadRemover) gin.HandlerFunc {
+func DownloadsBatchDelete(store *downloads.Store, worker DownloadRemover, removals *Removals) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			IDs []int `json:"ids"`
+			IDs          []int  `json:"ids"`
+			WholeTorrent bool   `json:"wholeTorrent"`
+			DeleteFiles  bool   `json:"deleteFiles"`
+			Selection    string `json:"selection"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 			return
 		}
+		if req.DeleteFiles {
+			removals.start(c, req.IDs, req.Selection)
+			return
+		}
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)
+		if req.WholeTorrent {
+			ids, err := store.TorrentRowIDs(c.Request.Context(), userID, req.IDs)
+			if err != nil {
+				httpshared.RespondError(c, http.StatusInternalServerError, err)
+				return
+			}
+			req.IDs, isAdmin = ids, false
+		}
 		deleted := 0
 		failed := make([]int, 0)
 		for _, id := range req.IDs {

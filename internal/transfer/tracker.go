@@ -324,6 +324,8 @@ func (j *Job) markRunning() {
 type Tracker struct {
 	now func() time.Time
 
+	gate sync.RWMutex // see Freeze; taken before mu
+
 	mu   sync.Mutex
 	seq  int64
 	jobs []*Job // insertion order (newest last)
@@ -373,6 +375,10 @@ func (t *Tracker) StartFor(userID int, label, kind string, filesTotal int, bytes
 func (t *Tracker) startJob(userID int, label, kind string, filesTotal int, bytesTotal int64, status Status, paths []string) *Job {
 	if t == nil {
 		return nil
+	}
+	if len(paths) > 0 {
+		t.gate.RLock()
+		defer t.gate.RUnlock()
 	}
 	t.mu.Lock()
 	t.seq++

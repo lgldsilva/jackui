@@ -45,6 +45,9 @@ func (s *Store) lockForAdd(ctx context.Context, tx *dbutil.Tx, p AddParams) (*lo
 	if err := lockQueue(ctx, tx, p.UserID); err != nil {
 		return nil, err
 	}
+	if err := useFiles(ctx, tx); err != nil {
+		return nil, err
+	}
 	lower, upper := hashSpellings(p.InfoHash)
 	rows, err := tx.QueryContext(ctx, sqlLockForAdd, p.UserID, lower, upper, p.QueueTop, StatusQueued) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {

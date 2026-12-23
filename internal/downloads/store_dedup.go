@@ -14,6 +14,12 @@ import (
 // (user, info_hash, file_index) key: an existing row is converted to the
 // linked/completed state instead of duplicated.
 func (s *Store) CreateLinked(ctx context.Context, d Download, externalPath string, fileSize int64) (*Download, error) {
+	return s.linkIf(ctx, d, externalPath, fileSize, func() error { return nil })
+}
+
+// linkIf is CreateLinked, given up when still fails. It is asked while no removal
+// can take the file away.
+func (s *Store) linkIf(ctx context.Context, d Download, externalPath string, fileSize int64, still func() error) (*Download, error) {
 	if d.InfoHash == "" || externalPath == "" {
 		return nil, errors.New("infoHash and externalPath are required")
 	}
@@ -21,30 +27,41 @@ func (s *Store) CreateLinked(ctx context.Context, d Download, externalPath strin
 		return nil, fmt.Errorf("linked download requires a concrete file_index (>=0), got %d", d.FileIndex)
 	}
 	d.InfoHash = strings.ToLower(d.InfoHash)
-	if existing, _ := s.GetByKey(ctx, d.UserID, d.InfoHash, d.FileIndex); existing != nil {
-		_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := errors.Join(lockQueue(ctx, tx, d.UserID), useFiles(ctx, tx), still()); err != nil {
+		return nil, err
+	}
+	id, err := s.linkRow(ctx, tx, d, externalPath, fileSize)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.limitsChanged(d.InfoHash)
+	return s.Get(ctx, d.UserID, id)
+}
+
+func (s *Store) linkRow(ctx context.Context, x execer, d Download, externalPath string, fileSize int64) (id int, err error) {
+	if existing, _ := s.getByKeyWith(ctx, x, d.UserID, d.InfoHash, d.FileIndex); existing != nil {
+		_, err := x.ExecContext(ctx, `
 			UPDATE downloads SET status=?, file_path=?, file_size=?, bytes_downloaded=?,
 				linked=1, error='', completed_at=CURRENT_TIMESTAMP
 			WHERE id=?`, StatusCompleted, externalPath, fileSize, fileSize, existing.ID)
-		if err != nil {
-			return nil, err
-		}
-		s.limitsChanged(d.InfoHash)
-		return s.Get(ctx, d.UserID, existing.ID)
+		return existing.ID, err
 	}
 	// PG driver has no LastInsertId → RETURNING id (mirrors insertRow).
-	var id int64
-	err := s.db.QueryRowContext(ctx, `
+	err = x.QueryRowContext(ctx, `
 		INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet,
 			tracker, category, status, priority, bytes_downloaded, linked, completed_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP) RETURNING id`,
 		d.UserID, d.InfoHash, d.FileIndex, externalPath, fileSize, d.Name, d.Magnet,
 		d.Tracker, d.Category, StatusCompleted, PriorityNormal, fileSize).Scan(&id)
-	if err != nil {
-		return nil, err
-	}
-	s.limitsChanged(d.InfoHash)
-	return s.Get(ctx, d.UserID, int(id))
+	return id, err
 }
 
 // CompletedBySize returns the user's completed single-file downloads whose

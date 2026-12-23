@@ -82,3 +82,33 @@ func TestHold(t *testing.T) {
 		t.Error("a nil tracker holds nothing")
 	}
 }
+
+// While files are being deleted no move gets a path, by any of the ways in.
+func TestFreeze(t *testing.T) {
+	(*Tracker)(nil).Freeze()()
+	tr := New(1)
+	job := tr.Start("j", "promote", 1, 1)
+	release := tr.Freeze()
+	done := make(chan struct{})
+	for _, begin := range []func(){
+		func() { tr.Hold("/a") }, func() { job.Moves("/b") }, func() { tr.StartFor(1, "x", "promote", 1, 1, "/c") },
+		func() { tr.SubmitFor(1, "x", "promote", 1, 1, func(j *Job) { j.Done() }, "/d") },
+	} {
+		go func() { begin(); done <- struct{}{} }()
+	}
+	select {
+	case <-done:
+		t.Error("a move started")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if got := tr.MovingPaths(); len(got) != 0 {
+		t.Errorf("paths = %v", got)
+	}
+	release()
+	for range 4 {
+		<-done
+	}
+	if got := tr.sortedPaths(); len(got) < 3 {
+		t.Errorf("then paths = %v", got)
+	}
+}
