@@ -4,8 +4,10 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -93,5 +95,27 @@ func TestRelinkMovedTorrentsDropsTorrent(t *testing.T) {
 		if row.ID == d.ID && row.FilePath != "/new/f.mkv" {
 			t.Fatalf("file_path = %q, want /new/f.mkv", row.FilePath)
 		}
+	}
+}
+
+// The files are at their new place already: the rows wait for a removal that takes
+// longer than an ordinary write may.
+func TestRelinkMovedTorrents_WaitsForARemoval(t *testing.T) {
+	dls, err := downloads.New(seededPool(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := dls.Create(t.Context(), downloads.Download{UserID: 1, InfoHash: "h1", FileIndex: i, Magnet: "m", FilePath: "/old/f.mkv"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim, err := dls.ClaimFiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(httpshared.DetachedWriteTimeout+time.Second, claim.Release)
+	if n := relinkMovedTorrents(dls, nil, "/old", "/new"); n != 3 {
+		t.Errorf("relinked = %d, want 3", n)
 	}
 }

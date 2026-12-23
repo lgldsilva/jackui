@@ -114,6 +114,16 @@ func AbortIfClientGone(c *gin.Context, err error) bool {
 // DetachedWriteTimeout bounds a write that must survive its request.
 const DetachedWriteTimeout = 10 * time.Second
 
+// AfterMoveTimeout bounds the write that records where files went once they have
+// moved: it may have to wait for a removal that is deleting others, and nothing
+// undoes the move. A variable only so a test can shorten it.
+var AfterMoveTimeout = 45 * time.Second
+
+// AfterMoveCtx is DetachedCtx for that write.
+func AfterMoveCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), AfterMoveTimeout)
+}
+
 // DetachedCtx returns a context for a small DB write that must complete even
 // if the client has gone (search results cached after an aborted SSE, resume
 // position on a hard tab close, incognito cleanup on logout). It keeps the

@@ -46,4 +46,12 @@ func TestListTouching(t *testing.T) {
 	if all, err := st.ListAllStrict(ctx); err != nil || len(all) != 6 {
 		t.Fatalf("ListAllStrict = %d rows, %v", len(all), err)
 	}
+	// Several downloads at once: what touches any of them, each row once.
+	rows, err = st.ListTouching(ctx, newer, Download{InfoHash: "bb", FilePath: "/dl/Pack"}, Download{InfoHash: "x", CompletionDest: "/dl/Dest"})
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("ListTouching of two = %v, %v", rows, err)
+	}
+	if rows, err = st.ListTouching(ctx, 0); err != nil || len(rows) != 0 {
+		t.Fatalf("ListTouching of none = %v, %v", rows, err)
+	}
 }
