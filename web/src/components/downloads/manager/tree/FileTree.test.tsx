@@ -18,13 +18,14 @@ const season = [
   file('S1/Subs/e1.srt', { size: 1 }), file('S2/e1.mkv', { down: 2048, eta: 60 }), file('notes.txt', { size: 5, state: 'failed', progress: 0 }),
 ]
 
-type Options = { readonly?: boolean; openMenu?: (...args: unknown[]) => void; busy?: (r: FileRow) => boolean }
-function List({ rows, readonly, openMenu, busy }: { rows: FileRow[] } & Options) {
+type Options = { readonly?: boolean; openMenu?: (...args: unknown[]) => void; busy?: (r: FileRow) => boolean; open?: (...args: unknown[]) => void }
+const opens = (r: FileRow) => r.name.endsWith('.mkv') ? 'play' : r.name.endsWith('.srt') ? 'view' : undefined
+function List({ rows, readonly, openMenu, busy, open }: { rows: FileRow[] } & Options) {
   const [selected, setSelected] = useState(() => new Set<string>())
   const view = useFileTree(rows, ['Show'], selected)
   return <>
     <FileTreeBar view={view} total={rows.length} chosen={selected.size}/>
-    <FileTree view={view} rows={rows} name="Show" selected={selected} select={readonly ? undefined : setSelected} openMenu={openMenu as never} busy={busy}/>
+    <FileTree view={view} rows={rows} name="Show" selected={selected} select={readonly ? undefined : setSelected} openMenu={openMenu as never} opens={open && opens} open={open} busy={busy}/>
   </>
 }
 const show = (rows = season, options: Options = {}) => render(<List rows={rows} {...options}/>)
@@ -323,6 +324,51 @@ describe('keyboard', () => {
     expect(openMenu).toHaveBeenLastCalledWith(season[5], 'notes.txt', expect.objectContaining({ opener: grid() }))
     press('Home', 'ContextMenu')
     expect(openMenu).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('opening', () => {
+  const name = (file: string) => line(file).querySelector<HTMLElement>('[data-part=open]')
+  it('opens a file from its name, and marks it from the rest of the row', () => {
+    const open = vi.fn()
+    show(season, { open })
+    expect(name('e2.mkv')).toHaveAttribute('title', 'Tocar: S1/e2.mkv')
+    fireEvent.click(within(name('e2.mkv')!).getByText('e2.mkv'))
+    expect(open).toHaveBeenCalledWith(season[2], 'play')
+    expect(box('e2.mkv')).not.toBeChecked()
+    expect(current()).toBe('e2.mkv')
+    fireEvent.click(name('e1.srt')!)
+    expect(open).toHaveBeenLastCalledWith(season[3], 'view')
+    fireEvent.click(line('e2.mkv').querySelector('.ft-size')!)
+    fireEvent.click(box('e10.mkv').parentElement!)
+    expect(status()).toBe('6 arquivos · 2 selecionados')
+    expect(open).toHaveBeenCalledTimes(2)
+  })
+  it('marks from the name what cannot be opened, and still folds a folder', () => {
+    const open = vi.fn()
+    show(season, { open })
+    expect(name('notes.txt')).toBeNull()
+    fireEvent.click(within(line('notes.txt')).getByText('notes.txt'))
+    expect(box('notes.txt')).toBeChecked()
+    fireEvent.click(within(line('S1')).getByText('S1'))
+    expect(names()).toEqual(['S1', 'S2', 'e1.mkv', 'notes.txt'])
+    expect(open).not.toHaveBeenCalled()
+  })
+  it('opens with Enter; the menu keys, and Enter on what does not open, show the menu', () => {
+    const open = vi.fn(), openMenu = vi.fn()
+    show(season, { open, openMenu })
+    press('Home', 'ArrowDown', 'ArrowDown', 'Enter')
+    expect(open).toHaveBeenCalledWith(season[3], 'view')
+    expect(openMenu).not.toHaveBeenCalled()
+    press('ContextMenu', 'End', 'Enter')
+    expect(openMenu).toHaveBeenCalledTimes(2)
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+  it('opens in a read-only list too', () => {
+    const open = vi.fn()
+    show(season, { open, readonly: true })
+    fireEvent.click(name('e2.mkv')!)
+    expect(open).toHaveBeenCalledTimes(1)
   })
 })
 

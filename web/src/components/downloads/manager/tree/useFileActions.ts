@@ -12,13 +12,13 @@ import { usePublicationActions } from '../../../publication/usePublicationAction
 import { useToast } from '../../../Toast'
 import type { FileRow } from '../files'
 import type { Content } from '../queue'
-import { planFileActions, playEntry, type FileActionId } from './fileActions'
+import { pathOf, planFileActions, playEntry, type FileActionId } from './fileActions'
 
-type Deps = { content: Content; readonly: boolean; files: number }
+type Deps = { content: Content; readonly: boolean; files: number; view: (row: FileRow) => void }
 
 /** Runs what the file menu offers. Downloads and torrents go through the
  * page's own handlers, which ask, hide the row and report like everywhere. */
-export function useFileActions({ content: c, readonly, files }: Deps) {
+export function useFileActions({ content: c, readonly, files, view }: Deps) {
   const { t } = useTranslation()
   const { notify, notifyError } = useToast()
   const confirm = useConfirm()
@@ -28,7 +28,7 @@ export function useFileActions({ content: c, readonly, files }: Deps) {
   const destinations = publication?.destinations ?? []
 
   async function copy(row: FileRow, kind: string) {
-    await copyToClipboard(kind === 'path' ? row.sourcePath || row.name : row.name)
+    await copyToClipboard(kind === 'path' ? pathOf(row) : row.name)
     notify(t('downloads.inspect.copied'), 'success')
   }
 
@@ -47,6 +47,7 @@ export function useFileActions({ content: c, readonly, files }: Deps) {
     switch (id) {
       case 'copy': return copy(row, value)
       case 'play': return entry ? c.onPlay(entry) : row.live && c.onTorrentPlay(row.live)
+      case 'view': return view(row)
       case 'openLocal': return c.openLocalFor(d)?.()
       default: return c.onInspect(d)
     }

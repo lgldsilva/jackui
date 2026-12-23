@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { DownloadEntry, TorrentInfo } from '../../../../api/client'
 import type { Publication } from '../../../../api/publication'
 import type { FileRow } from '../files'
-import { fileNotes, planFileActions, playEntry, type FileActionContext } from './fileActions'
+import { fileNotes, openAction, planFileActions, playEntry, type FileActionContext } from './fileActions'
 
 const hash = 'a'.repeat(40)
 const entry = (extra: Partial<DownloadEntry> = {}) => ({
@@ -139,5 +139,30 @@ describe('fileNotes', () => {
     expect(texts(pub({ state: 'failed', failure: 'cancelled' }))).toEqual(['publication.cancelled'])
     expect(texts(pub({ state: 'remote_verified', seedRequested: true }))).toEqual(['publication.seed.waiting'])
     expect(texts(stream())).toEqual([])
+  })
+})
+
+describe('opening a file', () => {
+  const done = (name: string, extra: Partial<FileRow> = {}, d: Partial<DownloadEntry> = {}) =>
+    row(entry({ status: 'completed', progress: 1, ...d }), { name, sourcePath: 'Show/' + name, progress: 100, ...extra })
+  it.each([['a.mkv', 'play'], ['a.flac', 'play'], ['capa.jpg', 'view'], ['a.srt', 'view'], ['a.pdf', 'view'], ['a.zip', 'view'], ['setup.exe', undefined]])(
+    '%s: %s', (name, how) => expect(openAction(done(name))).toBe(how))
+  it('plays while it downloads, but only shows what is complete and at rest', () => {
+    expect(openAction(row(entry()))).toBe('play')
+    expect(openAction(done('capa.jpg', { progress: 99.9 }))).toBeUndefined()
+    expect(openAction(done('capa.jpg', {}, { status: 'moving' }))).toBeUndefined()
+    expect(openAction(done('capa.jpg', {}, { status: 'failed' }))).toBeUndefined()
+  })
+  it('needs a real file of the torrent, on this server', () => {
+    expect(openAction(done('capa.jpg', { fileIndex: undefined }))).toBe('play') // unknown yet: the server picks it
+    expect(openAction(done('capa.jpg', { fileIndex: -2 }))).toBeUndefined()
+    expect(openAction(done('capa.jpg', { hash: '' }))).toBeUndefined()
+    expect(openAction({ ...pub(), name: 'capa.jpg', sourcePath: 'capa.jpg', progress: 100 })).toBeUndefined()
+  })
+  it('works on one file of a whole torrent, and for a guest', () => {
+    const r = { ...whole(), name: 'capa.jpg', sourcePath: 'Show/capa.jpg', fileIndex: 1, progress: 100 }
+    expect(openAction(r)).toBe('view')
+    expect(whom(r).view).toBe('file')
+    expect(ids(done('capa.jpg'), context({ readonly: true }))).toContain('view')
   })
 })
