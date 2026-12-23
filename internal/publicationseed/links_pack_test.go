@@ -289,3 +289,22 @@ func TestTickPackWithAnUnusableRowNeverChurns(t *testing.T) {
 		t.Fatalf("created=%v errs=%v, want a lookup failure to create nothing", dl.created, in.errsSnapshot())
 	}
 }
+
+// The activation started by one file of a pack may finish just after another
+// file saw the torrent inactive: it must not be dropped and opened again.
+func TestTickDoesNotReopenAPackJustActivated(t *testing.T) {
+	r, in, _, sd := linkedPack(t)
+	h := hashOf(t)
+	sd.relocated[h] = false
+	sd.afterRelocated = func() { sd.mu.Lock(); sd.relocated[h] = true; sd.mu.Unlock() }
+	tick(r)
+	if _, drops, ensured := sd.counts(); drops != 0 || ensured != 0 {
+		t.Fatalf("drops=%d ensured=%d, want the running seed left alone", drops, ensured)
+	}
+	if errs := in.errsSnapshot(); errs["pub-0"] != "" {
+		t.Fatalf("errs = %v", errs)
+	}
+	if len(r.activating) != 0 {
+		t.Fatalf("activation claim leaked: %v", r.activating)
+	}
+}

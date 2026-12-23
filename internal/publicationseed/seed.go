@@ -265,17 +265,49 @@ func (r *Reconciler) resolveLater(ctx context.Context, hash metainfo.Hash) {
 func (r *Reconciler) activate(ctx context.Context, intentID, current string, hash metainfo.Hash, row *downloads.Download) {
 	r.unpark(hash) // a parked torrent that runs again must be parkable again
 	r.Seeder.PinSeed(hash)
-	r.mu.Lock()
-	if r.activating[hash] {
-		r.mu.Unlock()
+	if r.claimActivation(hash) {
+		r.open(ctx, intentID, current, hash, row)
+	}
+}
+
+// reactivate opens a linked seed that is not running. It looks again once it
+// holds the claim: the activation another file of the pack started may have
+// finished since the caller looked, and must not be dropped.
+func (r *Reconciler) reactivate(ctx context.Context, st linkState) {
+	if !r.claimActivation(st.hash) {
 		return
 	}
+	if r.Seeder.IsRelocated(st.hash) {
+		r.releaseActivation(st.hash)
+		r.setError(ctx, st.IntentID, st.SeedError, "")
+		return
+	}
+	r.open(ctx, st.IntentID, st.SeedError, st.hash, st.row)
+}
+
+// claimActivation: one activation per torrent at a time.
+func (r *Reconciler) claimActivation(hash metainfo.Hash) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.activating[hash] {
+		return false
+	}
 	r.activating[hash] = true
-	r.mu.Unlock()
+	return true
+}
+
+func (r *Reconciler) releaseActivation(hash metainfo.Hash) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.activating, hash)
+}
+
+// open runs a claimed activation in the background and releases the claim.
+func (r *Reconciler) open(ctx context.Context, intentID, current string, hash metainfo.Hash, row *downloads.Download) {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		defer func() { r.mu.Lock(); delete(r.activating, hash); r.mu.Unlock() }()
+		defer r.releaseActivation(hash)
 		// A handle opened earlier (a stream, the metainfo resolve) uses the
 		// cache storage: drop it so the add picks the relocated one. A
 		// handle someone is watching survives (the drop refuses).

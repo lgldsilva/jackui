@@ -224,6 +224,8 @@ type fakeSeeder struct {
 	ensureErr     error
 	ensureBlock   chan struct{}
 	ensureEntered chan struct{}
+	// afterRelocated runs once, right after IsRelocated answered.
+	afterRelocated func()
 }
 
 func newFakeSeeder() *fakeSeeder {
@@ -282,8 +284,13 @@ func (f *fakeSeeder) CachedFileCount(metainfo.Hash) (int, bool) {
 }
 func (f *fakeSeeder) IsRelocated(h metainfo.Hash) bool {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.relocated[h]
+	relocated, after := f.relocated[h], f.afterRelocated
+	f.afterRelocated = nil
+	f.mu.Unlock()
+	if after != nil {
+		after()
+	}
+	return relocated
 }
 func (f *fakeSeeder) MatchesSeedTrackerCached(metainfo.Hash) bool { return f.tracker }
 

@@ -175,7 +175,7 @@ func (r *Reconciler) keepHealthy(ctx context.Context, st linkState) {
 		return
 	}
 	if !r.Seeder.IsRelocated(st.hash) {
-		r.activate(ctx, st.IntentID, st.SeedError, st.hash, st.row)
+		r.reactivate(ctx, st)
 		return
 	}
 	r.setError(ctx, st.IntentID, st.SeedError, "")
