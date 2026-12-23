@@ -6,6 +6,7 @@ import { fileIcon } from '../../../files/fileIcon'
 import { PLAYER_VIDEO_RE } from '../../../player/playerFormat'
 import type { FileRow } from '../files'
 import { columns, percent, rateText, sizeText, type Column, type Line } from './columns'
+import type { Kind } from './fileFilter'
 import { fileState, type Totals } from './model'
 
 /** Checkbox with the third state, which is not a JSX attribute. The grid
@@ -20,9 +21,12 @@ export function TriCheckbox({ total, chosen, label, tabIndex = -1 }: Readonly<{
 
 function NameCell({ line }: Readonly<{ line: FlatRow }>) {
   const { node } = line
+  // Only the list without folders has a file with a folder at the first level.
+  const folder = line.depth === 0 && node.path.slice(0, -node.name.length - 1)
   if (line.kind === 'file') return <>
     <span className="ft-twist"/>{fileIcon({ path: node.path, isVideo: PLAYER_VIDEO_RE.test(node.path) })}
     <span className="truncate" title={node.path}>{node.name}</span>
+    {folder && <small className="ft-dir" title={folder}>{folder}</small>}
   </>
   const Icon = line.expanded ? FolderOpen : Folder
   return <>
@@ -42,17 +46,17 @@ function useSummary() {
 }
 
 export type RowProps = Readonly<{
-  id: string; index: number; line: FlatRow; row?: FileRow; totals?: Totals
+  id: string; index: number; line: FlatRow; row?: FileRow; totals?: Totals; kind?: Kind
   shown: readonly Column[]; active: boolean; checked: boolean; selectable: boolean; menu: boolean; busy: boolean
 }>
 
 /** One folder or file. It has no handlers: the grid listens for all rows and
  * tells the parts apart by data-part. */
-export function FileTreeRow({ id, index, line, row, totals, shown, active, checked, selectable, menu, busy }: RowProps) {
+export function FileTreeRow({ id, index, line, row, totals, kind, shown, active, checked, selectable, menu, busy }: RowProps) {
   const { t } = useTranslation()
   const summary = useSummary()
   const { node, depth } = line
-  const data: Line = { node, row, totals }
+  const data: Line = { node, row, totals, kind }
   return <div id={id} role="row" className="ft-row" data-i={index} data-kind={line.kind} data-active={active} data-checked={checked}
     aria-level={depth + 1} aria-rowindex={index + 2} aria-expanded={line.kind === 'dir' ? line.expanded : undefined}
     aria-selected={selectable ? checked : undefined} style={{ '--ft-depth': depth } as React.CSSProperties}>

@@ -44,7 +44,7 @@ const asksMenu = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.shiftKey &&
  * works on the model, not on what is rendered. */
 export function FileTree({ view, rows, name, selected, select, openMenu, busy }: Props) {
   const { t } = useTranslation()
-  const { lines, totals, root, sort, setSort, toggle } = view
+  const { lines, totals, root, sort, setSort, toggle, kinds } = view
   const base = useId()
   const prefs = useColumnPrefs()
   const [current, setCurrent] = useState('')
@@ -131,12 +131,12 @@ export function FileTree({ view, rows, name, selected, select, openMenu, busy }:
         const i = win.start + k
         const row = line.kind === 'file' ? rows[line.node.file.index] : undefined
         const sums = line.kind === 'dir' ? totals.get(line.node.path) : undefined
-        return <FileTreeRow key={rowKey(line)} id={base + i} index={i} line={line} row={row} totals={sums} shown={prefs.shown}
+        return <FileTreeRow key={rowKey(line)} id={base + i} index={i} line={line} row={row} totals={sums} kind={line.kind === 'file' ? kinds[line.node.file.index] : undefined} shown={prefs.shown}
           active={i === active} checked={row ? !!selected?.has(row.id) : !!sums?.files && sums.selected === sums.files}
           selectable={!!select} menu={!!openMenu} busy={!!row && !!busy?.(row)}/>
       })}
       {win.after > 0 && <div className="ft-gap" role="presentation" style={{ height: win.after }}/>}
     </div>
-    {!lines.length && <p className="p-5 text-center">{t(view.filter ? 'downloads.page.noFilesFilter' : 'manager.tree.empty')}</p>}
+    {!lines.length && <p className="p-5 text-center">{t(view.filtering ? 'downloads.page.noFilesFilter' : 'manager.tree.empty')}</p>}
   </div>
 }
