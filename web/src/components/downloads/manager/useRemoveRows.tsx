@@ -4,7 +4,7 @@ import type { DownloadEntry } from '../../../api/client'
 import { downloadRemovalPreview, downloadRemoveWithFiles, removalChanged, RemovalUnconfirmed } from '../../../api/downloadRemoval'
 import { errMessage } from '../../../lib/errMessage'
 import { useConfirm } from '../../ConfirmDialog'
-import { dropStreams } from '../streamDrops'
+import { dropStreams, dropStreamsForEntries } from '../streamDrops'
 import { RemoveQuestion } from './RemoveQuestion'
 import { keptLinks, removalSummary, wholeRows } from './removal'
 import type { Content, Row } from './queue'
@@ -25,6 +25,7 @@ export function useRemoveRows(c: Content, risk: (d: DownloadEntry) => boolean, t
   async function removeWithFiles(rows: Row[], selection: string): Promise<Outcome> {
     try {
       const report = await downloadRemoveWithFiles(idsOf(rows), selection)
+      await dropStreamsForEntries(rows.flatMap(r => r.files))
       const refused = await dropStreams(streamsOf(rows))
       return { text: removalSummary(report, rows, refused, t), links: keptLinks(report, rows, c, t) }
     } catch (err) {

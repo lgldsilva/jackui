@@ -9,11 +9,11 @@ import { useJobRunner } from './useJobRunner'
 import { useRemoveRows } from './useRemoveRows'
 
 // The question in the real confirmation dialog.
-const { remove, preview, dropStreams } = vi.hoisted(() => ({ remove: vi.fn(), preview: vi.fn(), dropStreams: vi.fn() }))
+const { remove, preview, dropStreams, dropStreamsForEntries } = vi.hoisted(() => ({ remove: vi.fn(), preview: vi.fn(), dropStreams: vi.fn(), dropStreamsForEntries: vi.fn() }))
 vi.mock('../../../api/downloadRemoval', () => ({
   downloadRemoveWithFiles: remove, downloadRemovalPreview: preview, RemovalUnconfirmed: class extends Error {}, removalChanged: (e: Error) => e.message === '409',
 }))
-vi.mock('../streamDrops', () => ({ dropStreams }))
+vi.mock('../streamDrops', () => ({ dropStreams, dropStreamsForEntries }))
 
 const { RemovalUnconfirmed } = await import('../../../api/downloadRemoval')
 const openLocal = vi.fn()
@@ -100,6 +100,8 @@ it('says what the tick covers in a mixed selection, and drops the streams too', 
   await user.click(accept())
   await waitFor(() => expect(said()).toBe('2 files deleted · Failed to remove 1 item(s).'))
   expect(dropStreams).toHaveBeenCalledWith(['s'])
+  // The dialog says open Play sessions end: those of the downloads too.
+  expect(dropStreamsForEntries).toHaveBeenCalledWith([1, 2].map(id => expect.objectContaining({ id })))
 })
 
 it('hands a mixed selection to the page when the files stay', async () => {
@@ -209,6 +211,7 @@ it('leaves the streams alone when the removal was refused', async () => {
   await user.click(accept())
   await waitFor(() => expect(said()).toContain('Nothing was removed'))
   expect(dropStreams).not.toHaveBeenCalled()
+  expect(dropStreamsForEntries).not.toHaveBeenCalled()
 })
 
 it('confirms again only what the server says by then', async () => {

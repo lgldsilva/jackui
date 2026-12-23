@@ -12,7 +12,7 @@ type Calls = Record<string, ReturnType<typeof vi.fn>>
 const { api, drive, ui } = vi.hoisted(() => {
   const make = (names: string): Calls => Object.fromEntries(names.split(' ').map(n => [n, vi.fn()]))
   return {
-    api: make('downloadBatchPause downloadBatchResume downloadStartSeed downloadRecheck downloadSetPriority streamPause streamResume streamSetPriority downloadArchive downloadUnarchive downloadBatchArchive downloadTorrentForResult'),
+    api: make('downloadBatchPause downloadBatchResume downloadStartSeed downloadRecheck downloadSetPriority streamPause streamResume streamSetPriority downloadArchive downloadUnarchive downloadBatchArchive downloadTorrentForResult streamDropBatch'),
     drive: make('requestPublicationSeed stopPublicationSeed setPackSeed archivePublication unarchivePublication cancelPack cancelPublication resumePack'),
     ui: make('confirm notify notifyError open copy'),
   }
@@ -86,6 +86,7 @@ beforeEach(async () => {
   drive.resumePack.mockResolvedValue(1)
   api.downloadTorrentForResult.mockResolvedValue(undefined)
   api.downloadBatchArchive.mockResolvedValue({ failed: [] })
+  api.streamDropBatch.mockResolvedValue({ failed: [] })
 })
 afterEach(() => {
   cleanup()
