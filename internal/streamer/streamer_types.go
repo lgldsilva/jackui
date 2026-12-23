@@ -51,10 +51,10 @@ type entry struct {
 	leaseAt time.Time
 	// dropTimer is the pending grace timer scheduled when the LAST viewer of a
 	// stream-only torrent leaves (ReleaseViewerFor). Its callback re-arms
-	// itself past the read guard, so the drop lands once nothing has accessed
-	// the torrent for stopAfter(); AcquireViewer cancels it, so a quick
-	// reopen — or React StrictMode's mount→unmount→mount in dev — doesn't
-	// tear the torrent down mid-playback.
+	// itself past stopAfter() (the read guard is its floor), so the drop lands
+	// once nothing has accessed the torrent for that long; AcquireViewer
+	// cancels it, so a quick reopen — or React StrictMode's
+	// mount→unmount→mount in dev — doesn't tear the torrent down mid-playback.
 	dropTimer *time.Timer
 	// dropGen is the grace-timer generation: bumped on every (re)arm and on
 	// every invalidation. A callback carries the generation it was armed with

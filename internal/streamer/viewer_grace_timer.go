@@ -8,11 +8,15 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 )
 
-// stopAfter is the read-guard window the grace timer must wait out before it
-// may drop a stream-only torrent: a torrent read within this window is treated
-// as still watched (trackingReader bumps lastAccess on every read). Made
-// configurable in a later step; for now it is activeReadGuard.
-func (s *Streamer) stopAfter() time.Duration { return activeReadGuard }
+// stopAfter is how long nothing may access a stream-only torrent after its
+// last viewer left before the grace timer may drop it. A read inside the
+// window counts as watched (trackingReader bumps lastAccess on every read).
+// The read guard is the floor: the first grace fire (viewerGrace, 8s) always
+// lands inside it, so a shorter window could never be observed. The knob is
+// stream.stop_after_seconds / JACKUI_STOP_AFTER_SECONDS.
+func (s *Streamer) stopAfter() time.Duration {
+	return max(s.cfg.StopAfter, activeReadGuard)
+}
 
 // armDropTimerLocked (re)arms the post-viewer grace drop for entry e. The
 // generation counter is what lets a callback detect that it was superseded —
@@ -62,7 +66,7 @@ func (s *Streamer) dropIfStillIdle(hash metainfo.Hash, e *entry, gen uint64) {
 // graceDropVictim evaluates the grace callback's checks under s.mu and returns
 // the torrent to drop (nil = keep). A refusal that can still make progress (a
 // recent read) re-arms the timer for the remaining window — a one-shot
-// viewerGrace timer always fired inside the read guard, so nothing dropped the
+// viewerGrace timer always fired inside stopAfter(), so nothing dropped the
 // torrent until the idle reaper. A terminal refusal (background download,
 // seed-tracker/pinned) clears the timer instead: the torrent is kept for its
 // own reasons and re-arming forever would be pure churn.

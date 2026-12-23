@@ -39,6 +39,13 @@ download_clients:
     password: ""
     default: false
 
+# Stream lifecycle (OPTIONAL — defaults shown; the JACKUI_* equivalents are in
+# .env.example). Uncomment to change how long torrents outlive their viewers.
+# stream:
+#   idle_minutes: 30          # drop a torrent idle for N min (files stay on disk)
+#   stop_after_seconds: 60    # after the last viewer leaves a stream-only torrent (no favourite, no download row), stop it once nothing read it for N s (floor 60)
+#   viewer_lease_minutes: 120 # how long a player's lease still protects its torrent after its last renewal
+
 # AI title identification (OPTIONAL). Usually exporting the keys via env is enough
 # (GROQ_API_KEY / OPENROUTER_API_KEY / OPENCODE_API_KEY / GEMINI_API_KEY / OLLAMA_BASE_URL):
 # the chain is auto-seeded and the benchmark reorders it by score. The section below is only

@@ -264,7 +264,15 @@ type StreamConfig struct {
 	// without the viewer-close DELETE would otherwise pin its torrent against
 	// every teardown path forever.
 	ViewerLeaseMinutes int `yaml:"viewer_lease_minutes"`
-	MaxCacheGB         int `yaml:"max_cache_gb"` // total cache size cap; 0 = unlimited
+	// StopAfterSeconds is how long nothing may read a stream-only torrent
+	// (Play from search: no favourite, no download row) after its last viewer
+	// left before the streamer stops it — until then it keeps downloading and
+	// seeding. 0 = 60. Values below 60 are raised to 60 (the read guard). A
+	// negative value in the FILE becomes the default and is reported by
+	// Warnings (Validate runs before the env-default pass); a negative ENV
+	// override is ignored and reported, leaving the file value (or default).
+	StopAfterSeconds int `yaml:"stop_after_seconds"`
+	MaxCacheGB       int `yaml:"max_cache_gb"` // total cache size cap; 0 = unlimited
 	// MaxConcurrentTransfers caps simultaneous file move/copy operations (post-
 	// download move, Local-tab move); the rest queue FIFO. 0 = default (3). Higher
 	// helps cloud/rclone destinations; lower (1-2) is better for a single HDD.

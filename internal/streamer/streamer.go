@@ -69,7 +69,13 @@ type Config struct {
 	// the idle reaper — a client that died without DELETE /viewer would
 	// otherwise pin the torrent against every teardown path forever.
 	ViewerLeaseTTL time.Duration
-	MaxCacheSize   int64 // total cache cap in bytes; 0 = unlimited (no eviction)
+	// StopAfter is how long nothing may access a stream-only torrent after its
+	// last viewer left before the grace timer drops it (stops its download and
+	// upload). 0 = the read guard (60s). Values below activeReadGuard are
+	// raised to it — the first grace fire always lands inside the read guard,
+	// so a shorter window could never be observed. Read-only after New.
+	StopAfter    time.Duration
+	MaxCacheSize int64 // total cache cap in bytes; 0 = unlimited (no eviction)
 	// MaxDownloadRate caps inbound peer bandwidth in bytes/sec; 0 = unlimited.
 	// Wired into the anacrolix ClientConfig.DownloadRateLimiter. Can be updated
 	// at runtime via Streamer.SetRateLimits.

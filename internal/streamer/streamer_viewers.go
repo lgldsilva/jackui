@@ -9,9 +9,9 @@ import (
 
 // viewerGrace is how long a stream-only torrent lingers after its last viewer
 // leaves before the grace timer's FIRST fire. That fire refuses (and
-// re-arms) while the torrent was read within stopAfter(), so the actual drop
-// happens once nothing has accessed the torrent for stopAfter()
-// (≥ activeReadGuard) after the last viewer left — never earlier than
+// re-arms) while the torrent was read within stopAfter() — the read guard is
+// its floor — so the actual drop happens once nothing has accessed the
+// torrent for stopAfter() after the last viewer left, never earlier than
 // viewerGrace. Short enough to stop seeding promptly, long enough to absorb a
 // quick reopen and React StrictMode's dev double-mount.
 const viewerGrace = 8 * time.Second
@@ -75,8 +75,9 @@ func (s *Streamer) AcquireViewerFor(hash metainfo.Hash, owner string) {
 
 // ReleaseViewer drops a player session's lease. When the LAST viewer leaves a
 // stream-only (non-download) torrent, it arms the grace drop (which re-arms
-// itself past the read guard) instead of dropping eagerly — so other viewers
-// keep streaming and a quick reopen cancels the teardown.
+// itself past stopAfter(), the read guard being its floor) instead of dropping
+// eagerly — so other viewers keep streaming and a quick reopen cancels the
+// teardown.
 //
 // Returns (scheduled, lastViewer). scheduled is true when a drop was scheduled.
 // lastViewer is true whenever THIS call removed the final viewer — even when the

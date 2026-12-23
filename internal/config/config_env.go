@@ -67,6 +67,9 @@ func applyEnvOverrides(cfg *Config) {
 	if cfg.Stream.ViewerLeaseMinutes == 0 {
 		cfg.Stream.ViewerLeaseMinutes = 120
 	}
+	if cfg.Stream.StopAfterSeconds <= 0 {
+		cfg.Stream.StopAfterSeconds = 60
+	}
 }
 
 // applyDatabaseEnv resolves the PostgreSQL DSN from the environment.
@@ -177,6 +180,7 @@ func ActiveEnvOverrides() map[string]string {
 		"JACKUI_SHARED_DIR",
 		"JACKUI_STREAM_MAX_GB",
 		"JACKUI_VIEWER_LEASE_MINUTES",
+		"JACKUI_STOP_AFTER_SECONDS",
 		"JACKUI_AUTH_ENABLED", "JACKUI_ALLOW_INSECURE_AUTH", "JACKUI_ADMIN_PASSWORD", "JACKUI_ADMIN_USERNAME", "JACKUI_JWT_SECRET",
 		"JACKUI_NTFY_TOPIC", "JACKUI_NTFY_URL", "JACKUI_NTFY_TOKEN",
 		"TMDB_API_KEY", "OMDB_API_KEY",
@@ -226,6 +230,12 @@ func applyStreamEnv(cfg *Config) {
 	// JACKUI_VIEWER_LEASE_MINUTES bounds the viewer-lease TTL (0 → default 120;
 	// negatives fall back to the default — the TTL cannot be disabled).
 	applyEnvInt(&cfg.Stream.ViewerLeaseMinutes, "JACKUI_VIEWER_LEASE_MINUTES")
+	// JACKUI_STOP_AFTER_SECONDS bounds how long a stream-only torrent outlives
+	// its last viewer. A negative ENV value is ignored and reported here
+	// (applyEnvInt), leaving the config.yaml value or the default; a negative
+	// FILE value instead becomes the default via the env-default pass below,
+	// reported by the earlier Validate. 0 → default 60.
+	applyEnvInt(&cfg.Stream.StopAfterSeconds, "JACKUI_STOP_AFTER_SECONDS")
 	applyStreamPerfEnv(cfg)
 }
 

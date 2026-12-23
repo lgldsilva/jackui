@@ -118,6 +118,7 @@ func prepareStreamConfig(cfg *config.Config, restart chan<- struct{}) streamer.C
 		IdleTimeout:    time.Duration(cfg.Stream.IdleMinutes) * time.Minute,
 		MetadataWait:   time.Duration(cfg.Stream.MetadataSeconds) * time.Second,
 		ViewerLeaseTTL: time.Duration(cfg.Stream.ViewerLeaseMinutes) * time.Minute,
+		StopAfter:      time.Duration(cfg.Stream.StopAfterSeconds) * time.Second,
 		MaxCacheSize:   int64(cfg.Stream.MaxCacheGB) * 1024 * 1024 * 1024,
 		JackettAPIKey:  cfg.Jackett.APIKey,
 		// Performance / hardware tuning (see config.StreamConfig).
