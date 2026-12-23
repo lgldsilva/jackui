@@ -88,11 +88,12 @@ test('without login only the progressing file gets a rate and ETA', async ({ pag
   await expect(first.locator('.ft-eta')).toHaveText(/\d/)
   await expect(second.locator('.ft-rate')).toHaveText('—')
   await expect(second.locator('.ft-eta')).toHaveText('—')
-  for (const col of ['rate', 'eta']) {
-    await header.locator('.dm-' + col + ' button').click()
-    await expect(children.first()).toContainText('second.mkv')
-    await header.locator('.dm-' + col + ' button').click()
-    await expect(children.first()).toContainText('first.mkv')
+  // The fastest first, but the time left from the lowest (none) up.
+  for (const [col, order] of [['rate', ['first.mkv', 'second.mkv']], ['eta', ['second.mkv', 'first.mkv']]] as const) {
+    for (const top of order) {
+      await header.locator('.dm-' + col + ' button').click()
+      await expect(children.first()).toContainText(top)
+    }
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(first.locator('.ft-sub')).toBeVisible()

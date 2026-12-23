@@ -29,6 +29,6 @@ export function PackFilesReadonly({ pack, name }: Readonly<{ pack: PackRef & Pic
 }
 
 function Page({ rows, name }: Readonly<{ rows: FileRow[]; name: string }>) {
-  const view = useFileTree(rows, [name], none)
+  const view = useFileTree(rows, [name], none, false)
   return <FileTree view={view} rows={rows} name={name}/>
 }

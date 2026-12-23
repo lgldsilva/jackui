@@ -55,10 +55,19 @@ export function treePaths(rows: readonly FileRow[], names: readonly string[]): s
   return repeated ? paths.map(p => p.slice(root.length + 1)) : paths
 }
 
-export function buildTree(paths: readonly string[], filter: string): DirNode {
+/** shown: positions that passed the filters; without it, every path. */
+export function buildTree(paths: readonly string[], filter: string, shown?: readonly number[]): DirNode {
   // The size lives in the row (it changes); the tree only needs the path.
-  const files: FileTreeFile[] = paths.map((path, index) => ({ path, index, size: 0 }))
+  const files: FileTreeFile[] = (shown ?? paths.map((_, i) => i)).map(index => ({ path: paths[index], index, size: 0 }))
   return buildFileTree(files, { filter, collapseSingleChild: false, keepOrder: true })
+}
+
+/** The same files without their folders. */
+export function flatTree(root: DirNode): DirNode {
+  const files: TreeNode[] = []
+  const visit = (node: TreeNode) => { if (node.type === 'dir') node.children.forEach(visit); else files.push(node) }
+  visit(root)
+  return { ...root, children: files }
 }
 
 /** `compare` orders siblings of one kind; folders always come first. */

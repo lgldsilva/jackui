@@ -159,6 +159,33 @@
     "trackers": "Trackers",
     "files": "Files",
     "tree": {
+      "kind": "Type",
+      "kinds": {
+        "video": "Video",
+        "audio": "Audio",
+        "image": "Image",
+        "subtitle": "Subtitle",
+        "document": "Document",
+        "other": "Other"
+      },
+      "filters": "Filters",
+      "stages": {
+        "done": "Completed",
+        "pending": "Incomplete",
+        "failed": "Failed"
+      },
+      "anyState": "Any state",
+      "anySize": "Any size",
+      "over": "{{size}} or more",
+      "dropFilter": "Remove the {{name}} filter",
+      "clearAll": "Clear all",
+      "sortBy": "Sort by: {{column}}",
+      "ascending": "Ascending",
+      "descending": "Descending",
+      "flat": "No folders",
+      "flatHint": "Show every file in a single list",
+      "unseen_one": "{{count, number}} outside the filter",
+      "unseen_other": "{{count, number}} outside the filter",
       "label": "Files of {{name}}",
       "files_one": "{{count, number}} file",
       "files_other": "{{count, number}} files",

@@ -159,6 +159,33 @@
     "trackers": "Trackers",
     "files": "Arquivos",
     "tree": {
+      "kind": "Tipo",
+      "kinds": {
+        "video": "Vídeo",
+        "audio": "Áudio",
+        "image": "Imagem",
+        "subtitle": "Legenda",
+        "document": "Documento",
+        "other": "Outros"
+      },
+      "filters": "Filtros",
+      "stages": {
+        "done": "Concluídos",
+        "pending": "Incompletos",
+        "failed": "Com erro"
+      },
+      "anyState": "Qualquer estado",
+      "anySize": "Qualquer tamanho",
+      "over": "A partir de {{size}}",
+      "dropFilter": "Tirar o filtro {{name}}",
+      "clearAll": "Limpar tudo",
+      "sortBy": "Ordenar por: {{column}}",
+      "ascending": "Crescente",
+      "descending": "Decrescente",
+      "flat": "Sem pastas",
+      "flatHint": "Mostrar todos os arquivos em uma lista única",
+      "unseen_one": "{{count, number}} fora do filtro",
+      "unseen_other": "{{count, number}} fora do filtro",
       "label": "Arquivos de {{name}}",
       "files_one": "{{count, number}} arquivo",
       "files_other": "{{count, number}} arquivos",

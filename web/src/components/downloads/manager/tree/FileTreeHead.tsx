@@ -1,12 +1,11 @@
 import type { PointerEvent } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { columns, type Column } from './columns'
+import { columns, firstSort, nextSort, type Column, type Sort } from './columns'
 import { ColumnsMenu } from './ColumnsMenu'
 import { TriCheckbox } from './FileTreeRow'
 import type { Totals } from './model'
 import type { ColumnPrefs } from './useColumnPrefs'
-import type { Sort } from './useFileTree'
 
 function startResize(event: PointerEvent, size: number, change: (width: number) => void) {
   const x = event.clientX
@@ -24,7 +23,7 @@ export function FileTreeHead({ prefs, sort, setSort, all, selectAll }: Readonly<
   all: Totals; selectAll?: () => void
 }>) {
   const { t } = useTranslation()
-  const by = (id: Column) => setSort({ id, dir: sort.id === id ? -sort.dir : 1 })
+  const by = (id: Column) => setSort(nextSort(sort, id))
   return <div role="row" className="dm-head ft-head" aria-rowindex={1}>
     <div role="columnheader" className="ft-check" data-part={selectAll ? 'all' : undefined}>
       {selectAll && <TriCheckbox tabIndex={0} label={t('manager.tree.selectAll')} total={all.files} chosen={all.selected}/>}
@@ -37,7 +36,7 @@ export function FileTreeHead({ prefs, sort, setSort, all, selectAll }: Readonly<
       <span className="dm-handle" onPointerDown={e => startResize(e, e.currentTarget.parentElement?.offsetWidth || prefs.widths[id], n => prefs.resize(id, n))}/>
     </div>)}
     <div role="columnheader" className="ft-more">
-      <ColumnsMenu prefs={prefs} reset={() => { prefs.reset(); setSort({ id: 'name', dir: 1 }) }}/>
+      <ColumnsMenu prefs={prefs} reset={() => { prefs.reset(); setSort(firstSort('name')) }}/>
     </div>
   </div>
 }
