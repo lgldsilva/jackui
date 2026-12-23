@@ -10,7 +10,9 @@ import type { Content, Row, Scope } from '../queue'
 import { FileMenu } from './FileMenu'
 import { FileTree } from './FileTree'
 import { FileTreeBar } from './FileTreeBar'
+import { openAction } from './fileActions'
 import { useFileActions } from './useFileActions'
+import { useFilePreview } from './useFilePreview'
 import { useFileTree } from './useFileTree'
 
 type Props = Readonly<{
@@ -38,7 +40,8 @@ function TorrentFiles({ row: r, content: c, scope, readonly, refresh = async () 
   const [menu, setMenu] = useState<{ at: MenuPoint; id: string; name: string }>()
   const names = useMemo(() => [r.name, r.live?.name, r.files[0]?.name].filter((n): n is string => !!n), [r])
   const view = useFileTree(rows, names, selected)
-  const actions = useFileActions({ content: c, readonly, files: rows.length })
+  const preview = useFilePreview(rows, view.root)
+  const actions = useFileActions({ content: c, readonly, files: rows.length, view: preview.show })
   // The queue's search finds a torrent by its files once they are known.
   const whole = r.files.some(f => f.fileIndex === -2) || (!r.files.length && !r.pub && liveSwarmVisible(r))
   useKnownFiles({ row: r, rows, paths, enabled: whole }, onKnownFiles)
@@ -57,8 +60,9 @@ function TorrentFiles({ row: r, content: c, scope, readonly, refresh = async () 
     </div>
     {actions.error && <p role="alert" className="text-xs text-red-500">{actions.error}</p>}
     <FileTree view={view} rows={rows} name={r.name} selected={selected} select={readonly ? undefined : setSelected}
-      openMenu={openMenu} busy={actions.busy}/>
+      openMenu={openMenu} opens={openAction} open={actions.run} busy={actions.busy}/>
     {target && <FileMenu menu={menu.at} row={target} name={menu.name} actions={actions.plan(target)}
       run={(id, value) => actions.run(target, id, value)} close={() => setMenu(undefined)}/>}
+    {preview.modal}
   </>
 }

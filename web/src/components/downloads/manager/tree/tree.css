@@ -26,7 +26,12 @@
 .ft-twist { flex: none; width: 15px; color: var(--text-secondary) }
 .ft-twist svg { transition: transform .12s }
 .ft-twist svg[data-open=true] { transform: rotate(90deg) }
-.ft-name > svg { flex: none; width: 16px; height: 16px; color: var(--text-secondary) }
+.ft-open, .ft-file { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto }
+@media (hover: hover) {
+  .ft-open:hover { color: var(--blue) }
+  .ft-open:hover .truncate { text-decoration: underline; text-underline-offset: 3px }
+}
+.ft-name > svg, .ft-open > svg, .ft-file > svg { flex: none; width: 16px; height: 16px; color: var(--text-secondary) }
 .ft-name > .ft-folder { color: var(--blue) }
 .ft-count { flex: none; font-size: 11px; font-weight: 400; color: var(--text-secondary) }
 .ft-progress progress { flex: 1 1 auto; min-width: 0 }
@@ -68,6 +73,10 @@
 @media (pointer: coarse) {
   .ft { --ft-row: 44px }
   .ft-more button { width: 44px; height: 44px }
+  /* The name opens the file: its area is as tall as the row, not as the text. */
+  .ft-row > .ft-name { overflow: visible }
+  .ft-open { min-width: 44px }
+  .ft-open::after { content: ''; position: absolute; inset: -12px 0 }
   .ft-tool, .ft-pick, .ft-chip, .ft-clear, .ft-filter, .ft-filter button { min-height: 44px; min-width: 44px }
 }
 
@@ -99,4 +108,7 @@
   .dm-file-actions .dm-btn { flex: 1 1 auto; min-height: 44px }
   .dm-file-actions .dm-btn span { display: inline }
   .dm-file-actions .dm-btn svg { display: none }
+}
+@container (max-width: 930px) {
+  @media (pointer: coarse) { .ft-open::after { inset: -6px 0 -24px } }
 }

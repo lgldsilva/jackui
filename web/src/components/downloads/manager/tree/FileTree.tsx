@@ -5,7 +5,7 @@ import { keyNavAction, type FlatRow, type TreeNode } from '../../../../lib/fileT
 import type { MenuPoint } from '../MenuDialog'
 import type { FileRow } from '../files'
 import { FileTreeHead } from './FileTreeHead'
-import { FileTreeRow } from './FileTreeRow'
+import { FileTreeRow, type Opening } from './FileTreeRow'
 import { toggleIds, type Totals } from './model'
 import { useColumnPrefs } from './useColumnPrefs'
 import type { FileTreeView } from './useFileTree'
@@ -25,6 +25,9 @@ type Props = Readonly<{
   select?: (ids: Set<string>) => void
   /** Without it no file has a menu. */
   openMenu?: (row: FileRow, name: string, at: MenuPoint) => void
+  /** What opening a file does; without an answer its name is plain text. */
+  opens?: (row: FileRow) => Opening | undefined
+  open?: (row: FileRow, how: Opening) => void
   busy?: (row: FileRow) => boolean
 }>
 
@@ -42,7 +45,7 @@ const asksMenu = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.shiftKey &&
 /** The files of a torrent as a treegrid. Only the rows on screen are mounted,
  * so the grid itself keeps the focus and names its current row; every action
  * works on the model, not on what is rendered. */
-export function FileTree({ view, rows, name, selected, select, openMenu, busy }: Props) {
+export function FileTree({ view, rows, name, selected, select, openMenu, opens, open, busy }: Props) {
   const { t } = useTranslation()
   const { lines, totals, root, sort, setSort, toggle, kinds } = view
   const base = useId()
@@ -54,6 +57,13 @@ export function FileTree({ view, rows, name, selected, select, openMenu, busy }:
   const rendered = active >= win.start && active < win.end
 
   const choose = (node: TreeNode) => select?.(toggleIds(selected ?? new Set(), getFileIndicesUnder(node).map(i => rows[i].id)))
+  /** False when the file cannot be opened. */
+  function openFile(line: FlatRow): boolean {
+    const row = line.kind === 'file' ? rows[line.node.file.index] : undefined
+    const how = row && opens?.(row)
+    if (how) open?.(row, how)
+    return !!how
+  }
   function menuAt(i: number, grid: HTMLElement, x: number, y: number) {
     const line = lines[i]
     if (line.kind === 'file') openMenu?.(rows[line.node.file.index], line.node.name, { x, y, opener: grid })
@@ -66,7 +76,7 @@ export function FileTree({ view, rows, name, selected, select, openMenu, busy }:
     setCurrent(rowKey(lines[i]))
     win.reveal(i)
   }
-  /** What a click on the row's body, or Enter, does. */
+  /** What a click on the row's body does. */
   function activate(line: FlatRow) {
     if (line.kind === 'dir') toggle(line.node.path)
     else choose(line.node)
@@ -79,11 +89,11 @@ export function FileTree({ view, rows, name, selected, select, openMenu, busy }:
     const el = rowOf(e.target)
     if (!el) return
     const i = Number(el.dataset.i)
+    grid.focus({ preventScroll: true }) // first: focusing names the first row
     setCurrent(rowKey(lines[i]))
-    grid.focus({ preventScroll: true })
     if (part === 'menu') menuUnder(i, grid, e.target as Element)
     else if (part === 'check') choose(lines[i].node)
-    else activate(lines[i])
+    else if (part !== 'open' || !openFile(lines[i])) activate(lines[i])
   }
 
   function onContextMenu(e: MouseEvent<HTMLElement>) {
@@ -98,8 +108,9 @@ export function FileTree({ view, rows, name, selected, select, openMenu, busy }:
   function press(e: KeyboardEvent<HTMLElement>, i: number): boolean {
     const line = lines[i]
     const row = e.currentTarget.querySelector(`[data-i="${i}"]`) ?? e.currentTarget
-    if (asksMenu(e) || (e.key === 'Enter' && line.kind === 'file')) {
-      menuUnder(i, e.currentTarget, row)
+    const enter = e.key === 'Enter' && line.kind === 'file'
+    if (asksMenu(e) || enter) {
+      if (!enter || !openFile(line)) menuUnder(i, e.currentTarget, row)
       return true
     }
     if (e.key === ' ' && select) {
@@ -133,7 +144,7 @@ export function FileTree({ view, rows, name, selected, select, openMenu, busy }:
         const sums = line.kind === 'dir' ? totals.get(line.node.path) : undefined
         return <FileTreeRow key={rowKey(line)} id={base + i} index={i} line={line} row={row} totals={sums} kind={line.kind === 'file' ? kinds[line.node.file.index] : undefined} shown={prefs.shown}
           active={i === active} checked={row ? !!selected?.has(row.id) : !!sums?.files && sums.selected === sums.files}
-          selectable={!!select} menu={!!openMenu} busy={!!row && !!busy?.(row)}/>
+          selectable={!!select} menu={!!openMenu} opens={row && opens?.(row)} busy={!!row && !!busy?.(row)}/>
       })}
       {win.after > 0 && <div className="ft-gap" role="presentation" style={{ height: win.after }}/>}
     </div>

@@ -19,13 +19,20 @@ export function TriCheckbox({ total, chosen, label, tabIndex = -1 }: Readonly<{
     ref={el => { if (el) el.indeterminate = state === 'some' }}/>
 }
 
-function NameCell({ line }: Readonly<{ line: FlatRow }>) {
+export type Opening = 'play' | 'view'
+const openLabel = { play: 'downloads.page.play', view: 'manager.tree.view' }
+
+function NameCell({ line, opens }: Readonly<{ line: FlatRow; opens?: Opening }>) {
+  const { t } = useTranslation()
   const { node } = line
   // Only the list without folders has a file with a folder at the first level.
   const folder = line.depth === 0 && node.path.slice(0, -node.name.length - 1)
   if (line.kind === 'file') return <>
-    <span className="ft-twist"/>{fileIcon({ path: node.path, isVideo: PLAYER_VIDEO_RE.test(node.path) })}
-    <span className="truncate" title={node.path}>{node.name}</span>
+    <span className="ft-twist"/>
+    <span className={opens ? 'ft-open' : 'ft-file'} data-part={opens && 'open'} title={opens ? `${t(openLabel[opens])}: ${node.path}` : node.path}>
+      {fileIcon({ path: node.path, isVideo: PLAYER_VIDEO_RE.test(node.path) })}
+      <span className="truncate">{node.name}</span>
+    </span>
     {folder && <small className="ft-dir" title={folder}>{folder}</small>}
   </>
   const Icon = line.expanded ? FolderOpen : Folder
@@ -47,12 +54,12 @@ function useSummary() {
 
 export type RowProps = Readonly<{
   id: string; index: number; line: FlatRow; row?: FileRow; totals?: Totals; kind?: Kind
-  shown: readonly Column[]; active: boolean; checked: boolean; selectable: boolean; menu: boolean; busy: boolean
+  shown: readonly Column[]; active: boolean; checked: boolean; selectable: boolean; menu: boolean; opens?: Opening; busy: boolean
 }>
 
 /** One folder or file. It has no handlers: the grid listens for all rows and
  * tells the parts apart by data-part. */
-export function FileTreeRow({ id, index, line, row, totals, kind, shown, active, checked, selectable, menu, busy }: RowProps) {
+export function FileTreeRow({ id, index, line, row, totals, kind, shown, active, checked, selectable, menu, opens, busy }: RowProps) {
   const { t } = useTranslation()
   const summary = useSummary()
   const { node, depth } = line
@@ -64,7 +71,7 @@ export function FileTreeRow({ id, index, line, row, totals, kind, shown, active,
       {selectable && <TriCheckbox label={node.name} total={totals?.files ?? 1} chosen={totals?.selected ?? Number(checked)}/>}
     </div>
     <div role="gridcell" className="ft-name">
-      <NameCell line={line}/>
+      <NameCell line={line} opens={opens}/>
       {totals && <small className="ft-count">{t('manager.tree.files', { count: totals.files })}</small>}
     </div>
     {columns.filter(c => c.id !== 'name' && shown.includes(c.id)).map(c =>

@@ -2,10 +2,10 @@ import { expect, test, type Page } from '@playwright/test'
 
 test.use({ locale: 'pt-BR', serviceWorkers: 'block' })
 
-async function open(page: Page, paths: string[]) {
+async function open(page: Page, paths: string[], extra = {}) {
   const entries = paths.map((path, index) => ({
     id: index + 1, fileIndex: index, name: 'Atlas', infoHash: 'a'.repeat(40), filePath: 'Atlas/' + path,
-    fileSize: 1000000 + index, status: 'downloading', progress: 0.5, bytesDownloaded: 500000,
+    fileSize: 1000000 + index, status: 'downloading', progress: 0.5, bytesDownloaded: 500000, ...extra,
   }))
   const changes: string[] = []
   await page.route(/^https?:\/\/[^/]+\/api\//, route => {
@@ -66,3 +66,21 @@ test('the menu of a file acts on that file and returns to the list', async ({ pa
   await expect.poll(() => changes).toHaveLength(1)
   expect(changes[0]).toContain('/api/downloads/2/pause')
 })
+
+for (const width of [390, 1366]) {
+  test('the name of a file opens it, the rest of the row marks it, at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await open(page, ['capa.txt', 'video.mkv'], { status: 'completed', progress: 1, bytesDownloaded: 1000000 })
+    await page.route(/\/api\/stream\/a+\/0/, route => route.fulfill({ contentType: 'text/plain', body: 'conteúdo do arquivo' }))
+    const row = page.locator('.ft-row').filter({ hasText: 'capa.txt' })
+    await row.getByText('capa.txt').click()
+    const viewer = page.getByRole('dialog')
+    await expect(viewer).toContainText('conteúdo do arquivo')
+    await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    await expect(row.getByRole('checkbox')).not.toBeChecked()
+    await row.click({ position: { x: width === 390 ? 300 : 700, y: 16 } })
+    await expect(row.getByRole('checkbox')).toBeChecked()
+    await expect(viewer).toBeHidden()
+  })
+}

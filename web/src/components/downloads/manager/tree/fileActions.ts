@@ -7,11 +7,12 @@ import { isArchived } from '../../../../lib/archive'
 import { isCancellable } from '../../../../lib/driveDirect'
 import { seedAction, seedStatus } from '../../../../lib/drivePublications'
 import { isAudioPath, isVideoPath } from '../../../../lib/mediaExtensions'
+import { isViewable } from '../../../viewer/viewerKind'
 import { stoppedByError } from '../../DownloadErrorBanner'
 import type { FileRow } from '../files'
 import type { Content } from '../queue'
 
-export type FileActionId = 'play' | 'openLocal' | 'inspect' | 'copy' | 'pause' | 'resume' | 'retry' | 'priority' | 'seedStart'
+export type FileActionId = 'play' | 'view' | 'openLocal' | 'inspect' | 'copy' | 'pause' | 'resume' | 'retry' | 'priority' | 'seedStart'
   | 'seedStop' | 'promote' | 'publish' | 'archive' | 'uploadCancel' | 'stopRemove' | 'remove'
 type Target = 'file' | 'torrent'
 export type FileAction = {
@@ -60,6 +61,26 @@ function playable({ row, entry }: Subject) {
   return (!!playEntry(row) || !!row.live) && (row.progress > 0 || (row.downloaded ?? 0) > 0)
 }
 
+/** Path of a file, by which viewers and players tell its kind. */
+export const pathOf = (row: FileRow) => row.sourcePath || row.name
+
+/** The preview reads a whole file by its index in the torrent, from this
+ * server: not one that is still arriving, on the move, or only on Drive. */
+function viewable({ row, entry, pub }: Subject) {
+  if (pub || row.kind === 'drive' || !row.hash || row.fileIndex === undefined || row.fileIndex < 0) return false
+  if (entry?.status === 'failed' || entry?.status === 'moving') return false
+  return row.progress >= 100 && isViewable(pathOf(row))
+}
+
+const subjectOf = (row: FileRow): Subject => ({ row, entry: row.files[0], pub: row.pub, status: row.live?.status })
+
+/** What a click on the name of a file does; nothing when it cannot be opened. */
+export function openAction(row: FileRow): 'play' | 'view' | undefined {
+  const subject = subjectOf(row)
+  if (playable(subject)) return 'play'
+  return viewable(subject) ? 'view' : undefined
+}
+
 /** A whole-torrent download of several files goes to Drive file by file. */
 function publishable({ row, entry }: Subject, c: FileActionContext) {
   return !!entry && c.publishable(entry) && (row.parent === 'file' || (row.live?.files?.length ?? 0) <= 1)
@@ -67,6 +88,7 @@ function publishable({ row, entry }: Subject, c: FileActionContext) {
 
 const specs: readonly Spec[] = [
   { id: 'play', label: 'downloads.page.play', reach: 'file', safe: true, applies: playable },
+  { id: 'view', label: 'manager.tree.view', reach: 'file', safe: true, applies: viewable },
   { id: 'openLocal', label: 'downloads.page.openLocal', torrent: 'manager.tree.openLocal', safe: true,
     applies: (s, c) => completed(s) && !!c.content.openLocalFor(s.entry!) },
   { id: 'inspect', label: 'downloads.page.details', torrent: 'manager.tree.inspect', safe: true, applies: s => !!s.entry },
@@ -96,7 +118,7 @@ function sideEffect(id: FileActionId, s: Subject, c: FileActionContext) {
 }
 
 export function planFileActions(row: FileRow, c: FileActionContext): FileAction[] {
-  const subject: Subject = { row, entry: row.files[0], pub: row.pub, status: row.live?.status }
+  const subject = subjectOf(row)
   const whole = row.parent === 'torrent'
   return specs
     .filter(a => (!c.readonly || a.safe) && (!whole || a.torrent || a.reach) && a.applies(subject, c))
@@ -113,7 +135,7 @@ export function playEntry(row: FileRow): DownloadEntry | undefined {
   if (d && (row.parent === 'file' || row.fileIndex === undefined)) return d
   if (row.fileIndex === undefined || !row.hash) return undefined
   const base = d ?? { infoHash: row.hash, magnet: 'magnet:?xt=urn:btih:' + row.hash, name: row.parentName }
-  return { ...base, fileIndex: row.fileIndex, filePath: row.sourcePath || row.name, fileSize: row.size } as DownloadEntry
+  return { ...base, fileIndex: row.fileIndex, filePath: pathOf(row), fileSize: row.size } as DownloadEntry
 }
 
 /** Server text as is, or a translated sentence. */

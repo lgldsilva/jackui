@@ -183,6 +183,7 @@
       "ascending": "Crescente",
       "descending": "Decrescente",
       "flat": "Sem pastas",
+      "view": "Ver",
       "flatHint": "Mostrar todos os arquivos em uma lista única",
       "unseen_one": "{{count, number}} fora do filtro",
       "unseen_other": "{{count, number}} fora do filtro",

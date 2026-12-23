@@ -183,6 +183,7 @@
       "ascending": "Ascending",
       "descending": "Descending",
       "flat": "No folders",
+      "view": "View",
       "flatHint": "Show every file in a single list",
       "unseen_one": "{{count, number}} outside the filter",
       "unseen_other": "{{count, number}} outside the filter",
