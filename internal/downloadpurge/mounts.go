@@ -23,12 +23,13 @@ const (
 
 // Rule tells what the caller of one removal may delete for good.
 type Rule interface {
-	// Refresh reads the caller's permissions again. What RootOf answers must hold
-	// from then on for as long as the access policy does not change.
-	Refresh()
+	// Refresh reads the caller's permissions again, and reports whether the caller may
+	// still remove downloads at all. What RootOf answers must hold from then on for as
+	// long as the access policy does not change. Both read the database with ctx.
+	Refresh(ctx context.Context) bool
 	// RootOf returns, when the caller may delete path, the folder of the mount holding
 	// it, below which everything is reached.
-	RootOf(path string) (root string, where Place)
+	RootOf(ctx context.Context, path string) (root string, where Place)
 }
 
 // ruleWait bounds one answer, which takes a few looks at the disk and the database.
@@ -49,6 +50,8 @@ func (r *dataRefs) rootFor(d downloads.Download, f dataFile) (dataRoot, error) {
 	}
 	mine := r.roots.inDownloads(f.path)
 	switch {
+	case r.barred:
+		return dataRoot{}, errOutsideRoots
 	case boundedfs.DriveMounts.Holds(f.path):
 		return dataRoot{}, errDrivePath
 	case r.roots.inLibrary(f.path):
@@ -83,8 +86,9 @@ func (r *dataRefs) ruled(path string, mine bool) (dataRoot, error) {
 			dir   string
 			where Place
 		}
+		ctx := r.reads()
 		got, err := onDisk(r.roots, path, ruleWait, func(context.Context) (answer, error) {
-			dir, where := r.rule.RootOf(path)
+			dir, where := r.rule.RootOf(ctx, path)
 			return answer{dir, where}, nil
 		})
 		if err != nil && !errors.Is(err, boundedfs.ErrTimeout) {

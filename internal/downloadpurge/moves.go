@@ -16,7 +16,7 @@ func (r *dataRefs) readMoves() (pendingMoves, error) {
 	// Jobs are listed on both sides of the table: a promotion that starts and fails
 	// in between leaves its entry, one that starts later is a job by then.
 	paths := r.p.movingPaths()
-	stored, err := r.p.store.PendingMovePaths(callCtx())
+	stored, err := r.p.store.PendingMovePaths(r.reads())
 	if err != nil {
 		return pendingMoves{}, err
 	}

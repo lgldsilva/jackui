@@ -10,6 +10,7 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/lgldsilva/jackui/internal/dbutil"
 	"github.com/lgldsilva/jackui/internal/local"
 )
 
@@ -68,7 +69,7 @@ func (s *Service) rulesFor(ctx context.Context, uid, owner int, mount string) (f
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(ctx, accountRulesQuery, uid, owner, mount, key)
+	rows, err := dbutil.ReaderFrom(ctx, s.DB).QueryContext(ctx, accountRulesQuery, uid, owner, mount, key)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +129,7 @@ func (s *Service) AllowedTree(ctx context.Context, userID, ownerID int, mount, r
 }
 
 func (s *Service) clearOfShares(ctx context.Context, userID int, mount, relativePath string) (bool, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT path FROM shares WHERE owner_id=$1 AND mount=$2`, userID, mount)
+	rows, err := dbutil.ReaderFrom(ctx, s.DB).QueryContext(ctx, `SELECT path FROM shares WHERE owner_id=$1 AND mount=$2`, userID, mount)
 	if err != nil {
 		return false, err
 	}

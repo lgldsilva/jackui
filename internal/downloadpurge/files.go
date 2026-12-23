@@ -138,6 +138,9 @@ func (p *Purger) checkFile(d downloads.Download, f dataFile, real string, refs *
 	if err := refs.usedBy(f, real, info); err != nil {
 		return nil, err
 	}
+	if refs.favorite[favoriteKey(d)] && (f.cached || refs.roots.inCache(real)) {
+		return nil, errFavorite
+	}
 	if p.isLive(d, f, refs.roots.cacheName(real)) {
 		return nil, errLive
 	}

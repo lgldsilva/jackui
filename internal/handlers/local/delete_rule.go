@@ -79,14 +79,15 @@ func NewDeleteRule(c *gin.Context, b *lb.Browser, s *streamer.Streamer, policy *
 		device: claims != nil && claims.AMR == auth.AMRDevice}
 }
 
-// Refresh reads the caller's permissions, and forgets the rest.
-func (r *DeleteRule) Refresh() {
+// Refresh reads the caller's permissions, and forgets the rest. It answers false when
+// the caller could not ask for the removal any more: the account was disabled.
+func (r *DeleteRule) Refresh(ctx context.Context) bool {
 	r.hidden, r.reals = map[string]map[string]bool{}, map[string]string{}
 	r.admin, r.allowed = r.role, true
 	if r.policy == nil || r.who.userID == 0 {
-		return
+		return true
 	}
-	ctx, cancel := ruleCtx()
+	ctx, cancel := ruleCtx(ctx)
 	defer cancel()
 	// ViewFor reads the database: the service's own copy may be seconds old.
 	view, err := r.policy.ViewFor(ctx, r.who.userID, r.device)
@@ -102,16 +103,17 @@ func (r *DeleteRule) Refresh() {
 		r.admin = r.role && view.Role == auth.RoleAdmin
 		r.allowed = view.Permissions[access.Files]
 	}
+	return err == nil && view.Permissions[access.Downloads]
 }
 
-func ruleCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 10*time.Second)
+func ruleCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, 10*time.Second)
 }
 
 // RootOf returns the folder the caller sees as the root of the mount holding path,
 // when the caller may delete path. The innermost mount decides, so one with its
 // own audience is not reached through another that contains it.
-func (r *DeleteRule) RootOf(path string) (string, downloadpurge.Place) {
+func (r *DeleteRule) RootOf(ctx context.Context, path string) (string, downloadpurge.Place) {
 	if !r.allowed {
 		return "", downloadpurge.Denied
 	}
@@ -122,7 +124,7 @@ func (r *DeleteRule) RootOf(path string) (string, downloadpurge.Place) {
 		}
 		return "", downloadpurge.Unmounted
 	}
-	ctx, cancel := ruleCtx()
+	ctx, cancel := ruleCtx(ctx)
 	defer cancel()
 	for _, m := range holding {
 		if root, ok := r.rootIn(ctx, m, path); ok && !r.crossesMount(root, path) {

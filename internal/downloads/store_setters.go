@@ -99,8 +99,7 @@ func (s *Store) SetActiveMagnet(ctx context.Context, userID, id int, magnet stri
 // SetFilePath updates the on-disk path after the worker moves a completed file
 // to the download directory. Scoped by user_id (worker passes the row's own UserID).
 func (s *Store) SetFilePath(ctx context.Context, userID, id int, path string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE downloads SET file_path=? WHERE id=? AND user_id=?`, path, id, userID)
-	return err
+	return s.updatePath(ctx, `UPDATE downloads SET file_path=? WHERE id=? AND user_id=?`, path, id, userID)
 }
 
 // UpdateName records the actual torrent folder name resolved from metadata.
@@ -123,16 +122,14 @@ func (s *Store) SetCategory(ctx context.Context, userID, id int, category string
 // UpdateMetadata updates the resolved torrent name, file path inside the torrent, and file size in bytes.
 // Called by the background worker once torrent metadata is fully resolved.
 func (s *Store) UpdateMetadata(ctx context.Context, userID, id int, name string, filePath string, fileSize int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE downloads SET name=?, file_path=?, file_size=? WHERE id=? AND user_id=?`, name, filePath, fileSize, id, userID)
-	return err
+	return s.updatePath(ctx, `UPDATE downloads SET name=?, file_path=?, file_size=? WHERE id=? AND user_id=?`, name, filePath, fileSize, id, userID)
 }
 
 // SetCompletionDest freezes the per-torrent destination dir resolved once metadata
 // is known, so the completion finalize uses a stable path even if completionBaseDir's
 // inputs (category, auto-promote) change later. Non-fatal (next finalize falls back).
 func (s *Store) SetCompletionDest(ctx context.Context, userID, id int, dest string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE downloads SET completion_dest=? WHERE id=? AND user_id=?`, dest, id, userID)
-	return err
+	return s.updatePath(ctx, `UPDATE downloads SET completion_dest=? WHERE id=? AND user_id=?`, dest, id, userID)
 }
 
 // UpdateProgress records the latest bytes_downloaded — called periodically

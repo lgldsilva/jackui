@@ -3,7 +3,10 @@ package downloads
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/dbutil"
 )
 
 // ListMaxResults caps list endpoints so a multi-file pack cannot return unbounded
@@ -141,17 +144,29 @@ func (s *Store) ListAllStrict(ctx context.Context) ([]Download, error) {
 
 // ListTouching returns the rows that may concern the data of d since a snapshot
 // whose highest id was lastID: newer rows, rows of the same torrent, and rows
-// at, under or headed for d's paths.
+// at, under, above or headed for d's paths.
 func (s *Store) ListTouching(ctx context.Context, lastID int, d Download) ([]Download, error) {
 	lower, upper := hashSpellings(d.InfoHash)
 	where, args := "WHERE id > ? OR info_hash IN (?, ?)", []any{lastID, lower, upper}
-	for _, c := range []struct{ column, path string }{{"file_path", d.FilePath}, {"completion_dest", d.CompletionDest}} {
-		if c.path != "" {
-			where += " OR " + c.column + " = ? OR starts_with(" + c.column + ", ?)"
-			args = append(args, c.path, strings.TrimSuffix(c.path, "/")+"/")
+	for _, path := range []string{d.FilePath, d.CompletionDest} {
+		if path == "" {
+			continue
 		}
+		path = filepath.Clean(path)
+		names, below := withParents(path), strings.TrimSuffix(path, "/")+"/"
+		where += " OR rtrim(file_path, '/') = ANY(?) OR starts_with(file_path, ?) OR rtrim(completion_dest, '/') = ANY(?) OR starts_with(completion_dest, ?)"
+		args = append(args, names, below, names, below)
 	}
-	return listStrict(ctx, s.db, where, args...)
+	return listStrict(ctx, dbutil.ReaderFrom(ctx, s.db), where, args...)
+}
+
+// withParents returns path and the folders above it, "/" left out: nobody keeps
+// downloads there.
+func withParents(path string) (out []string) {
+	for ; path != filepath.Dir(path); path = filepath.Dir(path) {
+		out = append(out, path)
+	}
+	return out
 }
 
 func listStrict(ctx context.Context, x queryer, where string, args ...any) ([]Download, error) {

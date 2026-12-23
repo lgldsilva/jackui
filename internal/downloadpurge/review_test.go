@@ -135,7 +135,7 @@ type during struct {
 	done  chan struct{}
 }
 
-func (d *during) RootOf(path string) (string, Place) {
+func (d *during) RootOf(ctx context.Context, path string) (string, Place) {
 	if !d.began {
 		d.began, d.done = true, make(chan struct{})
 		go func() { defer close(d.done); d.start() }()
@@ -144,7 +144,7 @@ func (d *during) RootOf(path string) (string, Place) {
 		case <-time.After(100 * time.Millisecond): // it waits for the removal
 		}
 	}
-	return d.mounts.RootOf(path)
+	return d.mounts.RootOf(ctx, path)
 }
 
 // Whoever starts to use a file while it is being removed either keeps it or finds
@@ -325,11 +325,11 @@ type later struct {
 	do    func()
 }
 
-func (l *later) RootOf(path string) (string, Place) {
+func (l *later) RootOf(ctx context.Context, path string) (string, Place) {
 	if l.asked++; l.asked == 2 {
 		l.do()
 	}
-	return l.mounts.RootOf(path)
+	return l.mounts.RootOf(ctx, path)
 }
 
 func TestReplaced_AfterItWasExamined(t *testing.T) {

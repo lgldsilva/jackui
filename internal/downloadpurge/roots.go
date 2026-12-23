@@ -2,12 +2,16 @@ package downloadpurge
 
 import (
 	"context"
+	"log"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/mountcheck"
 )
 
 // dataRoot is a download root as configured and with its symlinks resolved.
@@ -25,10 +29,11 @@ type dataRoots struct {
 	shared           dataRoot
 	perUser          string // real download root when its children are users' folders
 	mounted          map[string]mountRoot
+	remote           []string // where network disks are mounted
 }
 
 func (p *Purger) newDataRoots() dataRoots {
-	r := dataRoots{mounted: map[string]mountRoot{}}
+	r := dataRoots{mounted: map[string]mountRoot{}, remote: remoteMounts()}
 	for _, dir := range []struct {
 		path string
 		root *dataRoot
@@ -171,14 +176,46 @@ func (r dataRoots) lstat(p string) (os.FileInfo, error) {
 	return boundedfs.Default.Lstat(p)
 }
 
+// isLocal reports whether p is in a local root, and not on a network disk mounted
+// inside it.
 func (r dataRoots) isLocal(p string) bool {
 	for _, root := range r.local {
-		if within(p, root.path) || within(p, root.real) {
-			return true
+		for _, dir := range []string{root.path, root.real} {
+			if !within(p, dir) {
+				continue
+			}
+			rel, _ := filepath.Rel(dir, p)
+			if real := filepath.Join(root.real, rel); !slices.ContainsFunc(r.remote, func(m string) bool {
+				return m != root.real && within(m, root.real) && within(real, m)
+			}) {
+				return true
+			}
 		}
 	}
 	return false
 }
+
+// remoteMounts lists where network disks are mounted. A variable only so a test can
+// have one.
+var remoteMounts = func() (out []string) {
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	mounts, err := mountcheck.Parse(f)
+	if err != nil {
+		log.Printf("downloads: which disks are remote is not known: %v", err)
+	}
+	for _, m := range mounts {
+		if remoteFS.MatchString(m.FSType) {
+			out = append(out, m.Point)
+		}
+	}
+	return out
+}
+
+var remoteFS = regexp.MustCompile(`^(fuse(\..+)?|nfs4?|cifs|smb3?|9p|ceph|glusterfs|davfs)$`)
 
 // within reports whether p is dir or below it (both clean).
 func within(p, dir string) bool {

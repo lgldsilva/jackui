@@ -3,6 +3,7 @@ package streamer
 import (
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -75,10 +76,16 @@ func (s *Streamer) CompletedPieces(hash metainfo.Hash, pieces int) []bool {
 }
 
 // HoldAdds keeps torrents from being opened until release is called, so that what
-// LiveFiles and ActiveUses answer stays true. Hold it briefly.
-func (s *Streamer) HoldAdds() (release func()) {
-	s.addGate.Lock()
-	return s.addGate.Unlock
+// LiveFiles and ActiveUses answer stays true. Hold it briefly. ok is false, and
+// nothing is held, when the ones being opened take longer than wait.
+func (s *Streamer) HoldAdds(wait time.Duration) (release func(), ok bool) {
+	// Polled: a pending Lock could not be withdrawn, and would block every add.
+	for end := time.Now().Add(wait); !s.addGate.TryLock(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			return nil, false
+		}
+	}
+	return s.addGate.Unlock, true
 }
 
 // LiveFiles reports whether the torrent is active and, when it was opened on

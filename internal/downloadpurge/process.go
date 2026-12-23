@@ -18,7 +18,12 @@ const (
 	batch = 32
 	// removeWait bounds the last steps of one file on a mount.
 	removeWait = 10 * time.Second
+	// heldWait bounds the question whether the database still holds the claim.
+	heldWait = 5 * time.Second
 )
+
+// holdWait is how long torrents being opened may keep a claim waiting.
+var holdWait = 3 * time.Second
 
 // claimLimit is how long one claim may last: past it, the uses are read again.
 var claimLimit = 5 * time.Second
@@ -132,16 +137,19 @@ func (p *Purger) claim(items []item, refs *dataRefs) (release func(), err error)
 			letGo()
 		}
 	}()
-	inTables, err := p.store.ClaimFiles(callCtx())
-	if err != nil {
+	if refs.claim, err = p.store.ClaimFiles(callCtx()); err != nil {
 		return nil, err
 	}
-	releases = append(releases, inTables)
+	releases = append(releases, func() { refs.claim.Release(); refs.claim = nil })
 	if p.moves != nil {
 		releases = append(releases, p.moves.Freeze())
 	}
 	if p.streamer != nil {
-		releases = append(releases, p.streamer.HoldAdds())
+		let, ok := p.streamer.HoldAdds(holdWait)
+		if !ok {
+			return nil, errBusy
+		}
+		releases = append(releases, let)
 	}
 	if err := refs.refresh(items); err != nil {
 		return nil, err
@@ -159,6 +167,9 @@ func (p *Purger) removeFile(it item, refs *dataRefs) error {
 	}
 	if !unchanged(info, it.info) {
 		return errReplaced
+	}
+	if err := refs.stillClaimed(); err != nil {
+		return err
 	}
 	_, err = onDisk(refs.roots, it.f.path, removeWait, func(ctx context.Context) (struct{}, error) {
 		dir, err := os.OpenRoot(root.real)
@@ -180,6 +191,21 @@ func (p *Purger) removeFile(it item, refs *dataRefs) error {
 		refs.goneDown(it.row())
 	}
 	return err
+}
+
+// reads is the ctx of one read: through the claim while there is one.
+func (r *dataRefs) reads() context.Context {
+	if r.claim != nil {
+		return r.claim.Reads(callCtx())
+	}
+	return callCtx()
+}
+
+// stillClaimed asks the database: with the connection the claim is gone too.
+func (r *dataRefs) stillClaimed() error {
+	ctx, cancel := context.WithTimeout(context.Background(), heldWait)
+	defer cancel()
+	return r.claim.Held(ctx)
 }
 
 // settle records what became of the file: nil means it was deleted.

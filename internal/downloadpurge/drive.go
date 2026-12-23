@@ -27,7 +27,7 @@ type driveRoots struct {
 // readDrive looks the roots up again: in the database, which knows them from the
 // start, and as the seeding uses them.
 func (r *dataRefs) readDrive() error {
-	paths, err := r.p.store.DriveSeedPaths(callCtx())
+	paths, err := r.p.store.DriveSeedPaths(r.reads())
 	if err != nil {
 		return err
 	}

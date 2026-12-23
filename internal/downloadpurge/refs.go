@@ -47,13 +47,16 @@ type dataRefs struct {
 	archived   bool            // archived rows may lose their files
 	down       map[string]bool // destinations that do not answer
 	cacheUse   cacheUse
-	proven     map[string]bool   // torrent folders with a file known to be the torrent's
-	records    map[string][]bool // pieces the engine verified, by torrent
+	proven     map[string]bool       // torrent folders with a file known to be the torrent's
+	records    map[string][]bool     // pieces the engine verified, by torrent
+	favorite   map[string]bool       // somebody else's favourites, by row
+	claim      *downloads.FilesClaim // held while files are deleted
 	shared     map[sharedKey]sharedPiece
 	readBytes  int64
 
 	ofUser bool            // a user asked, and folder and rule tell what they may delete
 	rule   Rule            // nil: no mounts
+	barred bool            // the caller may delete nothing any more
 	stuck  bool            // the rule did not answer: it is not asked again
 	folder string          // their own in the download folder
 	stop   <-chan struct{} // closed when the server is going down
@@ -243,7 +246,7 @@ func (r *dataRefs) claimed(d downloads.Download, f dataFile) int {
 // refresh adds what changed since the snapshot, for the rows of items: a long
 // request must not delete the files of a row, publication or move created meanwhile.
 func (r *dataRefs) refresh(items []item) error {
-	r.dirs, r.publishing = map[string]fileID{}, map[string]map[int]bool{}
+	r.dirs, r.publishing, r.favorite = map[string]fileID{}, map[string]map[int]bool{}, map[string]bool{}
 	rows := map[int]bool{}
 	for _, it := range items {
 		d := it.row()
@@ -259,7 +262,7 @@ func (r *dataRefs) refresh(items []item) error {
 		return err
 	}
 	if r.rule != nil && !r.stuck {
-		r.rule.Refresh()
+		r.barred = !r.rule.Refresh(r.reads())
 	}
 	var err error
 	r.moves, err = r.readMoves()
@@ -267,17 +270,25 @@ func (r *dataRefs) refresh(items []item) error {
 }
 
 func (r *dataRefs) refreshRow(d downloads.Download) error {
-	touching, err := r.p.store.ListTouching(callCtx(), r.lastID, d)
+	touching, err := r.p.store.ListTouching(r.reads(), r.lastID, d)
 	if err != nil {
 		return err
 	}
 	for _, o := range touching {
 		r.add(o)
 	}
-	hash := strings.ToLower(d.InfoHash)
-	if _, known := r.publishing[hash]; known {
-		return nil
+	hash, key := strings.ToLower(d.InfoHash), favoriteKey(d)
+	if _, known := r.publishing[hash]; !known {
+		if r.publishing[hash], err = r.p.store.PublishingFiles(r.reads(), hash); err != nil {
+			return err
+		}
 	}
-	r.publishing[hash], err = r.p.store.PublishingFiles(callCtx(), hash)
+	if _, known := r.favorite[key]; !known {
+		name := ""
+		if meta := r.metainfo(d); meta != nil {
+			name = meta.name
+		}
+		r.favorite[key], err = r.p.store.FavoritedByOthers(r.reads(), d.UserID, hash, name)
+	}
 	return err
 }

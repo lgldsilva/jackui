@@ -17,9 +17,9 @@ import (
 // mounts lets the caller delete below these folders.
 type mounts []string
 
-func (m mounts) Refresh() { /* they never change */ }
+func (m mounts) Refresh(context.Context) bool { return true }
 
-func (m mounts) RootOf(path string) (string, Place) {
+func (m mounts) RootOf(_ context.Context, path string) (string, Place) {
 	for _, root := range m {
 		if within(path, root) && path != root {
 			return root, Allowed

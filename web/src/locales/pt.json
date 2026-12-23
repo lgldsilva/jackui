@@ -100,6 +100,7 @@
         "unresolved": "não se sabe qual arquivo do torrent este download é",
         "drive_unknown": "não foi possível verificar se fazem parte de uma cópia no Google Drive",
         "interrupted": "o servidor estava sendo desligado",
+        "favorite": "outro usuário tem este torrent nos favoritos",
         "other": "por um motivo que esta página não conhece"
       }
     },

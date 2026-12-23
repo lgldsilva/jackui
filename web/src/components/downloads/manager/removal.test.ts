@@ -42,6 +42,6 @@ it('tells the rows that did not leave the list', () => {
 })
 
 it('has every reason of the server in both languages', () => {
-  const codes = ['archived', 'linked', 'drive_copy', 'not_placed', 'no_metainfo', 'outside_roots', 'symlink', 'other_file', 'promoted', 'active', 'in_use', 'publishing', 'moving', 'unknown_use', 'offline', 'read_only', 'failed', 'content_differs', 'unverified', 'unresolved', 'drive_unknown', 'interrupted']
+  const codes = ['archived', 'linked', 'drive_copy', 'not_placed', 'no_metainfo', 'outside_roots', 'symlink', 'other_file', 'promoted', 'active', 'in_use', 'publishing', 'moving', 'unknown_use', 'offline', 'read_only', 'failed', 'content_differs', 'unverified', 'unresolved', 'drive_unknown', 'interrupted', 'favorite']
   for (const { manager } of [pt, en]) expect(Object.keys(manager.remove.reason).sort()).toEqual([...codes, 'other'].sort())
 })

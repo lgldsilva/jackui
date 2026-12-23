@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/dbutil"
 )
 
 // Errors the HTTP layer maps to status codes.
@@ -29,11 +30,12 @@ type View struct {
 // ViewFor reads one account's permissions (fresh, no cache). device narrows the
 // result to what a paired-device session gets.
 func (s *Service) ViewFor(ctx context.Context, uid int, device bool) (View, error) {
-	st, err := readState(ctx, s.DB)
+	db := dbutil.ReaderFrom(ctx, s.DB)
+	st, err := readState(ctx, db)
 	if err != nil {
 		return View{}, err
 	}
-	e, err := loadSubject(ctx, s.DB, uid)
+	e, err := loadSubject(ctx, db, uid)
 	if err != nil {
 		return View{}, err
 	}

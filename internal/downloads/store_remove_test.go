@@ -91,9 +91,12 @@ func TestClaimFiles_KeepsNewUsesWaiting(t *testing.T) {
 			_, err := s.CreateLinked(ctx, Download{UserID: 1, InfoHash: strings.Repeat("cd", 20), Magnet: "m"}, "/x", 1)
 			return err
 		},
+		"destination": func(ctx context.Context) error { return s.SetCompletionDest(ctx, 1, 1, "/x") },
+		"file path":   func(ctx context.Context) error { return s.SetFilePath(ctx, 1, 1, "/x") },
+		"metadata":    func(ctx context.Context) error { return s.UpdateMetadata(ctx, 1, 1, "x", "/x", 1) },
 	} {
 		asking, asked := context.WithCancel(ctx)
-		release, err := s.ClaimFiles(asking)
+		claim, err := s.ClaimFiles(asking)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +107,10 @@ func TestClaimFiles_KeepsNewUsesWaiting(t *testing.T) {
 			t.Errorf("%s: recorded under a claim", name)
 		}
 		cancel()
-		release()
+		if err := claim.Held(ctx); err != nil {
+			t.Errorf("%s: the claim is gone: %v", name, err)
+		}
+		claim.Release()
 		if err := use(ctx); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -113,15 +119,15 @@ func TestClaimFiles_KeepsNewUsesWaiting(t *testing.T) {
 
 func TestClaimFiles_GivesUp(t *testing.T) {
 	s, ctx := newTestStore(t), context.Background()
-	release, err := s.ClaimFiles(ctx)
+	claim, err := s.ClaimFiles(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
+	defer claim.Release()
 	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
 	if again, err := s.ClaimFiles(short); err == nil {
-		again()
+		again.Release()
 		t.Error("claimed twice")
 	}
 }

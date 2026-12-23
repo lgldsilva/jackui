@@ -243,17 +243,18 @@ type panics struct {
 	refreshes, answers int // the call that panics; 0: none
 }
 
-func (p *panics) Refresh() {
+func (p *panics) Refresh(context.Context) bool {
 	if p.refreshes--; p.refreshes == 0 {
 		panic("refresh")
 	}
+	return true
 }
 
-func (p *panics) RootOf(path string) (string, Place) {
+func (p *panics) RootOf(ctx context.Context, path string) (string, Place) {
 	if p.answers--; p.answers == 0 {
 		panic("answer")
 	}
-	return p.mounts.RootOf(path)
+	return p.mounts.RootOf(ctx, path)
 }
 
 // Whatever breaks on the way, everything claimed is let go and the file stays.
@@ -287,12 +288,14 @@ func TestClaim_ReleasedOnPanic(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			release, err := f.st.ClaimFiles(ctx)
+			claim, err := f.st.ClaimFiles(ctx)
 			if err != nil {
 				t.Fatalf("the claim is still held: %v", err)
 			}
-			release()
-			f.s.HoldAdds()()
+			claim.Release()
+			if _, ok := f.s.HoldAdds(0); !ok {
+				t.Error("adds are still held")
+			}
 		})
 	}
 }

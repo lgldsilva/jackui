@@ -100,6 +100,7 @@
         "unresolved": "which file of the torrent this download is was never settled",
         "drive_unknown": "could not check whether they are part of a Google Drive copy",
         "interrupted": "the server was shutting down",
+        "favorite": "another user has this torrent in their favorites",
         "other": "for a reason this page does not know"
       }
     },

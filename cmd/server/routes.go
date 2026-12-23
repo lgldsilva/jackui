@@ -666,8 +666,10 @@ func downloadRemovals(deps *appDeps) *handlers.Removals {
 		mounts.Rule = func(c *gin.Context) downloadpurge.Rule { return lh.NewDeleteRule(c, b, deps.streamSrv, deps.access) }
 		mounts.Changed = b.InvalidateAll
 	}
-	removals := handlers.NewRemovals(downloadpurge.New(cfg), mounts)
-	deps.addCleanup(func() { removals.Stop(removalStopTimeout) })
+	purger, stop := downloadpurge.New(cfg), make(chan struct{})
+	removals := handlers.NewRemovals(purger, mounts)
+	go purger.LogLeftovers(stop)
+	deps.addCleanup(func() { close(stop); removals.Stop(removalStopTimeout) })
 	return removals
 }
 

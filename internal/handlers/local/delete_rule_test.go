@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -92,7 +93,7 @@ func newRuleFixture(t *testing.T, policy bool) *ruleFixture {
 	f.r = gin.New()
 	f.r.Use(func(c *gin.Context) { c.Set("auth.claims", f.as) }, middleware.RevealHidden(), f.svc.Enforce())
 	f.r.DELETE("/api/local/file", LocalHiddenGate(f.s), LocalDelete(f.b, dls, f.s))
-	f.r.POST("/api/downloads/batch/delete", func(c *gin.Context) { f.rule = NewDeleteRule(c, f.b, f.s, f.svc); f.rule.Refresh() })
+	f.r.POST("/api/downloads/batch/delete", func(c *gin.Context) { f.rule = NewDeleteRule(c, f.b, f.s, f.svc); f.rule.Refresh(c) })
 	return f
 }
 
@@ -137,7 +138,7 @@ func TestDeleteRule_AnswersLikeLocalDelete(t *testing.T) {
 				if w.Code != http.StatusOK {
 					t.Fatalf("downloads route: %d %s", w.Code, w.Body)
 				}
-				root, where := f.rule.RootOf(filepath.Join(f.base, tc.file))
+				root, where := f.rule.RootOf(t.Context(), filepath.Join(f.base, tc.file))
 				ok := where == downloadpurge.Allowed
 				want := tc.root
 				if want != "" {
@@ -180,11 +181,11 @@ func TestDeleteRule_Refuses(t *testing.T) {
 		"the mount itself":                "nas",
 		"in a mount by another name":      "names/c.mkv",
 	} {
-		if root, ok := f.ask(t, boss).RootOf(filepath.Join(f.base, file)); ok != downloadpurge.Denied {
+		if root, ok := f.ask(t, boss).RootOf(t.Context(), filepath.Join(f.base, file)); ok != downloadpurge.Denied {
 			t.Errorf("%s: %v below %q", name, ok, root)
 		}
 	}
-	if _, where := f.ask(t, boss).RootOf(filepath.Join(f.base, "other.mkv")); where != downloadpurge.Unmounted {
+	if _, where := f.ask(t, boss).RootOf(t.Context(), filepath.Join(f.base, "other.mkv")); where != downloadpurge.Unmounted {
 		t.Errorf("in no mount: %v", where)
 	}
 	// Nor through a personal folder that leads to somebody else's.
@@ -195,7 +196,7 @@ func TestDeleteRule_Refuses(t *testing.T) {
 	if err := os.Symlink(filepath.Join(mine, "testuser1"), filepath.Join(mine, "testuser2")); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := f.ask(t, boss).RootOf(filepath.Join(mine, "testuser2", "a.mkv")); ok != downloadpurge.Denied {
+	if _, ok := f.ask(t, boss).RootOf(t.Context(), filepath.Join(mine, "testuser2", "a.mkv")); ok != downloadpurge.Denied {
 		t.Error("allowed through a personal folder that is a link")
 	}
 }
@@ -219,19 +220,19 @@ func TestDeleteRule_WhileTheRemovalRuns(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newRuleFixture(t, tc.policy)
 			rule, path := f.ask(t, boss), filepath.Join(f.base, tc.file)
-			if _, where := rule.RootOf(path); where != downloadpurge.Allowed {
+			if _, where := rule.RootOf(t.Context(), path); where != downloadpurge.Allowed {
 				t.Fatalf("refused at first: %v", where)
 			}
 			if _, err := f.svc.DB.Exec(tc.change); err != nil {
 				t.Fatal(err)
 			}
-			rule.Refresh()
-			if _, where := rule.RootOf(path); where != tc.where {
+			rule.Refresh(t.Context())
+			if _, where := rule.RootOf(t.Context(), path); where != tc.where {
 				t.Errorf("then: %v, want %v", where, tc.where)
 			}
 			_ = f.svc.DB.Close()
-			rule.Refresh()
-			if _, where := rule.RootOf(path); where != downloadpurge.Denied {
+			rule.Refresh(t.Context())
+			if _, where := rule.RootOf(t.Context(), path); where != downloadpurge.Denied {
 				t.Errorf("without an answer from the policy: %v", where)
 			}
 		})
@@ -242,7 +243,50 @@ func TestDeleteRule_HiddenFoldersUnreadable(t *testing.T) {
 	f := newRuleFixture(t, false)
 	rule := f.ask(t, boss)
 	_ = f.svc.DB.Close()
-	if _, ok := rule.RootOf(filepath.Join(f.base, "nas", "c.mkv")); ok != downloadpurge.Denied {
+	if _, ok := rule.RootOf(t.Context(), filepath.Join(f.base, "nas", "c.mkv")); ok != downloadpurge.Denied {
 		t.Error("allowed without knowing what is hidden")
+	}
+}
+
+// The claim holds the only connection there is: the rule reads through it.
+func TestDeleteRule_ReadsThroughTheClaim(t *testing.T) {
+	f := newRuleFixture(t, true)
+	rule, path := f.ask(t, boss), filepath.Join(f.base, "nas", "c.mkv")
+	dls, err := downloads.New(f.svc.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.DB.SetMaxOpenConns(1)
+	claim, err := dls.ClaimFiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Release()
+	ctx, cancel := context.WithTimeout(claim.Reads(t.Context()), 5*time.Second)
+	defer cancel()
+	if !rule.Refresh(ctx) {
+		t.Error("the caller is refused")
+	}
+	if _, where := rule.RootOf(ctx, path); where != downloadpurge.Allowed {
+		t.Errorf("answer = %v", where)
+	}
+}
+
+// What a removal asks about files no mount shows: may the account still remove.
+func TestDeleteRule_AccountDisabled(t *testing.T) {
+	for name, policy := range map[string]bool{"without the policy": false, "with it": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newRuleFixture(t, policy)
+			rule := f.ask(t, boss)
+			if !rule.Refresh(t.Context()) {
+				t.Fatal("refused at first")
+			}
+			if _, err := f.svc.DB.Exec(`UPDATE users SET status='disabled' WHERE id=2`); err != nil {
+				t.Fatal(err)
+			}
+			if rule.Refresh(t.Context()) {
+				t.Error("a disabled account may still remove")
+			}
+		})
 	}
 }

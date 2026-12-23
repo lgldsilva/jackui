@@ -11,6 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// removingPrefix starts the name a file has for the instant before it goes.
+const removingPrefix = ".jackui-removing-"
+
 // unchanged reports whether both are the same file with the same content, as far
 // as the disk tells.
 func unchanged(a, b os.FileInfo) bool {
@@ -32,7 +35,7 @@ func (p *Purger) unlink(ctx context.Context, root *os.Root, rel string, checked 
 	if err := stillAt(ctx, folder, base, checked); err != nil {
 		return err
 	}
-	private := ".jackui-removing-" + rand.Text()
+	private := removingPrefix + rand.Text()
 	if err := folder.Rename(base, private); err != nil {
 		return err
 	}

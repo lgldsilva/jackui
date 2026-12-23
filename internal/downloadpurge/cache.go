@@ -1,6 +1,7 @@
 package downloadpurge
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -54,4 +55,9 @@ func (c *cacheUse) index(r *dataRefs) {
 		}
 	}
 	c.rows = nil
+}
+
+// favoriteKey is a user's view of a torrent: their own favourite does not count.
+func favoriteKey(d downloads.Download) string {
+	return fmt.Sprintf("%d|%s", d.UserID, strings.ToLower(d.InfoHash))
 }

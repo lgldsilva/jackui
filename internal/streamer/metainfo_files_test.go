@@ -65,7 +65,14 @@ func TestHoldAdds(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	release, opened := s.HoldAdds(), make(chan error, 1)
+	release, ok := s.HoldAdds(0)
+	if !ok {
+		t.Fatal("not held")
+	}
+	if _, again := s.HoldAdds(20 * time.Millisecond); again {
+		t.Error("held twice")
+	}
+	opened := make(chan error, 1)
 	var hash metainfo.Hash
 	hash[0] = 1
 	go func() {

@@ -269,7 +269,7 @@ func (f *FavoritesStore) HiddenLocalPaths(ctx context.Context, userID int) ([]Hi
 	if f == nil {
 		return nil, nil
 	}
-	rows, err := f.db.QueryContext(ctx, `SELECT mount, path FROM hidden_local_paths WHERE user_id = ?`, userID)
+	rows, err := dbutil.ReaderFrom(ctx, f.db).QueryContext(ctx, `SELECT mount, path FROM hidden_local_paths WHERE user_id = ?`, userID)
 	if err != nil {
 		return nil, err
 	}

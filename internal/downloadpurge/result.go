@@ -31,6 +31,8 @@ var (
 	errUnresolved     = errors.New("which file the download is was never settled")
 	errDriveUnknown   = errors.New("cannot tell where the published Drive copies are")
 	errInterrupted    = errors.New("the server is going down")
+	errFavorite       = errors.New("another user has the torrent among the favourites")
+	errBusy           = errors.New("the torrent client did not hold still")
 	errOffline        = errors.New("the mount does not answer or is empty")
 )
 
@@ -59,6 +61,7 @@ const (
 	ReasonUnresolved Reason = "unresolved"
 	ReasonDriveBlind Reason = "drive_unknown"
 	ReasonStopped    Reason = "interrupted"
+	ReasonFavorite   Reason = "favorite"
 	ReasonFailed     Reason = "failed" // the disk or the database refused; the log says how
 )
 
@@ -71,7 +74,7 @@ var reasons = []struct {
 	{errDriveUnknown, ReasonDriveBlind}, {errInterrupted, ReasonStopped}, {errDrivePath, ReasonDriveCopy}, {errThroughSymlink, ReasonSymlink}, {errOtherFile, ReasonOtherFile},
 	{errReplaced, ReasonOtherFile}, {errPromoted, ReasonPromoted}, {errLive, ReasonActive}, {errDataInUse, ReasonInUse},
 	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse},
-	{errOffline, ReasonOffline}, {boundedfs.ErrTimeout, ReasonOffline}, {syscall.ENOTCONN, ReasonOffline}, {syscall.ESTALE, ReasonOffline},
+	{errFavorite, ReasonFavorite}, {errBusy, ReasonActive}, {errOffline, ReasonOffline}, {boundedfs.ErrTimeout, ReasonOffline}, {syscall.ENOTCONN, ReasonOffline}, {syscall.ESTALE, ReasonOffline},
 	{syscall.EROFS, ReasonReadOnly}, {os.ErrPermission, ReasonReadOnly},
 }
 
