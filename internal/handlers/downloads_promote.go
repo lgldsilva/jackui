@@ -352,7 +352,7 @@ type promoteOpts struct {
 	allowed func(ctx context.Context, userID int) (bool, error)
 	// reqCtx is the request ctx, used ONLY for the synchronous validation reads
 	// (a dead client may abort those). The follow-ups that run after the file is
-	// moved (SetFilePath, StopSeed) use pendingCtx() and never inherit it. Nil
+	// moved (SetFilePath, StopSeed) have a ctx of their own and never inherit it. Nil
 	// (tests, boot reconcile) falls back to Background.
 	reqCtx       context.Context
 	store        *downloads.Store
@@ -519,9 +519,16 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 		o.releaseDestination(p)
 		return errors.New("move file: " + err.Error())
 	}
-	_ = o.store.SetFilePath(pendingCtx(), o.userID, p.d.ID, p.dst)
-	applySeedingAfterPromote(o, p.d)
-	return nil
+	ctx, cancel := httpshared.AfterMoveCtx()
+	defer cancel()
+	if err = o.store.SetFilePath(ctx, o.userID, p.d.ID, p.dst); err != nil {
+		// The entry stays, and the next start records it.
+		err = fmt.Errorf("the files moved, but the download could not be updated; it is on the next start: %w", err)
+	}
+	if err == nil || !o.keepSeeding { // seeding again would look at the old place
+		applySeedingAfterPromote(o, p.d)
+	}
+	return err
 }
 
 // submitPromotePlans copies the validated plans in the background. The strategy

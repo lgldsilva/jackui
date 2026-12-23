@@ -3,7 +3,6 @@ package local
 import (
 	"context"
 	"log"
-	"strings"
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -60,39 +59,33 @@ func dropTorrentFromStreamer(ctx context.Context, s *streamer.Streamer, d downlo
 // re-verifies pieces at the new path on the next access (~free when the file is
 // already complete), instead of holding a stale descriptor on the old path. The
 // piece cache and the favorite (both keyed by torrent name, not file_path) are
-// left untouched. Best-effort: a failure on one row doesn't abort the rest.
+// left untouched. One statement for all rows: they wait for a removal once.
 func relinkMovedTorrents(dls *downloads.Store, s *streamer.Streamer, oldAbs, newAbs string) int {
 	if dls == nil {
 		return 0
 	}
-	// Runs AFTER the file move (irreversible): look-up and rewrite are detached
-	// so a hung-up client cannot leave rows pointing at the old location.
-	ctx, cancel := postOpCtx()
+	// Runs AFTER the file move (irreversible): detached so a hung-up client cannot
+	// leave rows pointing at the old location, and patient, see AfterMoveCtx.
+	ctx, cancel := httpshared.AfterMoveCtx()
 	defer cancel()
-	linked, lerr := dls.FindByPathPrefix(ctx, oldAbs)
-	if lerr != nil {
-		// Best-effort by contract (the move already happened), but never silent.
-		log.Printf("local: relink lookup under %q failed: %v", oldAbs, lerr)
+	moved, err := dls.Repath(ctx, oldAbs, newAbs)
+	if err != nil {
+		log.Printf("local: the downloads under %q still point there, their files are now at %q: %v", oldAbs, newAbs, err)
+		return 0
 	}
-	relinked := 0
-	for _, d := range linked {
-		newPath := newAbs + strings.TrimPrefix(d.FilePath, oldAbs)
-		if err := dls.SetFilePath(ctx, d.UserID, d.ID, newPath); err != nil {
-			continue
-		}
+	for _, d := range moved {
 		if s != nil && d.InfoHash != "" {
 			var h metainfo.Hash
 			if err := h.FromHexString(d.InfoHash); err == nil {
 				s.Drop(h)
 			}
 		}
-		relinked++
 	}
-	return relinked
+	return len(moved)
 }
 
 // postOpCtx is the ctx for database follow-ups of a filesystem change that has
-// already happened (delete/move): detached from any request and bounded.
+// already happened (a delete): detached from any request and bounded.
 func postOpCtx() (context.Context, context.CancelFunc) {
 	return httpshared.DetachedCtx(context.Background())
 }

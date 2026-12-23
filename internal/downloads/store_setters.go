@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Field setters/updates of the store — extracted from store.go.
@@ -100,6 +101,30 @@ func (s *Store) SetActiveMagnet(ctx context.Context, userID, id int, magnet stri
 // to the download directory. Scoped by user_id (worker passes the row's own UserID).
 func (s *Store) SetFilePath(ctx context.Context, userID, id int, path string) error {
 	return s.updatePath(ctx, `UPDATE downloads SET file_path=? WHERE id=? AND user_id=?`, path, id, userID)
+}
+
+// Repath follows files that moved from one place to another: every row, of any user,
+// at from or below it. It returns the rows as they are now; all change, or none.
+func (s *Store) Repath(ctx context.Context, from, to string) ([]Download, error) {
+	from, to = strings.TrimRight(from, "/"), strings.TrimRight(to, "/")
+	if from == "" {
+		return nil, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := useFiles(ctx, tx); err != nil {
+		return nil, err
+	}
+	moved, err := queryStrict(ctx, tx, `UPDATE downloads SET file_path = ?::text || substr(file_path, char_length(?::text) + 1)
+		WHERE id IN (SELECT id FROM downloads WHERE file_path = ? OR starts_with(file_path, ?) ORDER BY id FOR UPDATE)
+		RETURNING `+dlColumns, to, from, from, from+"/")
+	if err != nil {
+		return nil, err
+	}
+	return moved, tx.Commit()
 }
 
 // UpdateName records the actual torrent folder name resolved from metadata.

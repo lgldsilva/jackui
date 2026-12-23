@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
@@ -142,22 +143,30 @@ func (s *Store) ListAllStrict(ctx context.Context) ([]Download, error) {
 	return listStrict(ctx, s.db, "ORDER BY id")
 }
 
-// ListTouching returns the rows that may concern the data of d since a snapshot
-// whose highest id was lastID: newer rows, rows of the same torrent, and rows
-// at, under, above or headed for d's paths.
-func (s *Store) ListTouching(ctx context.Context, lastID int, d Download) ([]Download, error) {
-	lower, upper := hashSpellings(d.InfoHash)
-	where, args := "WHERE id > ? OR info_hash IN (?, ?)", []any{lastID, lower, upper}
-	for _, path := range []string{d.FilePath, d.CompletionDest} {
-		if path == "" {
-			continue
-		}
-		path = filepath.Clean(path)
-		names, below := withParents(path), strings.TrimSuffix(path, "/")+"/"
-		where += " OR rtrim(file_path, '/') = ANY(?) OR starts_with(file_path, ?) OR rtrim(completion_dest, '/') = ANY(?) OR starts_with(completion_dest, ?)"
-		args = append(args, names, below, names, below)
+// ListTouching returns the rows that may concern the data of ds since a snapshot
+// whose highest id was lastID: newer rows, rows of the same torrents, and rows
+// at, under, above or headed for their paths. One pass over the table for all.
+func (s *Store) ListTouching(ctx context.Context, lastID int, ds ...Download) ([]Download, error) {
+	if len(ds) == 0 {
+		return nil, nil
 	}
-	return listStrict(ctx, dbutil.ReaderFrom(ctx, s.db), where, args...)
+	hashes, names, below := []string{}, []string{}, []string{}
+	for _, d := range ds {
+		lower, upper := hashSpellings(d.InfoHash)
+		hashes = append(hashes, lower, upper)
+		for _, path := range []string{d.FilePath, d.CompletionDest} {
+			if path != "" {
+				path = filepath.Clean(path)
+				names, below = append(names, withParents(path)...), append(below, strings.TrimSuffix(path, "/")+"/")
+			}
+		}
+	}
+	distinct := func(list []string) []string { slices.Sort(list); return slices.Compact(list) }
+	names, below = distinct(names), distinct(below)
+	return listStrict(ctx, dbutil.ReaderFrom(ctx, s.db), `WHERE id > ? OR info_hash = ANY(?)
+		OR rtrim(file_path, '/') = ANY(?) OR rtrim(completion_dest, '/') = ANY(?)
+		OR EXISTS (SELECT 1 FROM unnest(?::text[]) dir WHERE starts_with(file_path, dir) OR starts_with(completion_dest, dir))`,
+		lastID, distinct(hashes), names, names, below)
 }
 
 // withParents returns path and the folders above it, "/" left out: nobody keeps

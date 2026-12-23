@@ -247,13 +247,22 @@ func (r *dataRefs) claimed(d downloads.Download, f dataFile) int {
 // request must not delete the files of a row, publication or move created meanwhile.
 func (r *dataRefs) refresh(items []item) error {
 	r.dirs, r.publishing, r.favorite = map[string]fileID{}, map[string]map[int]bool{}, map[string]bool{}
-	rows := map[int]bool{}
+	var rows []downloads.Download
+	seen := map[int]bool{}
 	for _, it := range items {
-		d := it.row()
-		if rows[d.ID] {
-			continue
+		if d := it.row(); !seen[d.ID] {
+			seen[d.ID] = true
+			rows = append(rows, d)
 		}
-		rows[d.ID] = true
+	}
+	touching, err := r.p.store.ListTouching(r.reads(), r.lastID, rows...)
+	if err != nil {
+		return err
+	}
+	for _, o := range touching {
+		r.add(o)
+	}
+	for _, d := range rows {
 		if err := r.refreshRow(d); err != nil {
 			return err
 		}
@@ -264,19 +273,11 @@ func (r *dataRefs) refresh(items []item) error {
 	if r.rule != nil && !r.stuck {
 		r.barred = !r.rule.Refresh(r.reads())
 	}
-	var err error
 	r.moves, err = r.readMoves()
 	return err
 }
 
-func (r *dataRefs) refreshRow(d downloads.Download) error {
-	touching, err := r.p.store.ListTouching(r.reads(), r.lastID, d)
-	if err != nil {
-		return err
-	}
-	for _, o := range touching {
-		r.add(o)
-	}
+func (r *dataRefs) refreshRow(d downloads.Download) (err error) {
 	hash, key := strings.ToLower(d.InfoHash), favoriteKey(d)
 	if _, known := r.publishing[hash]; !known {
 		if r.publishing[hash], err = r.p.store.PublishingFiles(r.reads(), hash); err != nil {
