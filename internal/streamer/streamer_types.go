@@ -43,16 +43,24 @@ type entry struct {
 	// release — can't consume another client's lease. Legacy owner-less
 	// acquires (AcquireViewer) only touch the viewers total.
 	viewerOwners map[string]int
-	// leaseAt is when the viewer lease was last ACQUIRED (AcquireViewer). The
-	// frontend releases the lease on React unmount only — there is no
-	// pagehide/beforeunload release — so a dead tab leaves viewers > 0 forever;
-	// the idle reaper trusts the lease only for ViewerLeaseTTL past this stamp.
+	// leaseAt is when the viewer lease was last ACQUIRED or renewed by a real
+	// read (AcquireViewer / trackingReader.bumpAccess). The frontend releases
+	// the lease when the player closes; a client that dies without sending the
+	// release leaves viewers > 0, so the idle reaper trusts the lease only for
+	// ViewerLeaseTTL past this stamp.
 	leaseAt time.Time
-	// dropTimer schedules the drop a short grace period after the LAST viewer
-	// leaves (see ReleaseViewer/viewerGrace). AcquireViewer cancels it, so a
-	// quick reopen — or React StrictMode's mount→unmount→mount in dev — doesn't
+	// dropTimer is the pending grace timer scheduled when the LAST viewer of a
+	// stream-only torrent leaves (ReleaseViewerFor). Its callback re-arms
+	// itself past the read guard, so the drop lands once nothing has accessed
+	// the torrent for stopAfter(); AcquireViewer cancels it, so a quick
+	// reopen — or React StrictMode's mount→unmount→mount in dev — doesn't
 	// tear the torrent down mid-playback.
 	dropTimer *time.Timer
+	// dropGen is the grace-timer generation: bumped on every (re)arm and on
+	// every invalidation. A callback carries the generation it was armed with
+	// and bails when it no longer matches — Timer.Stop does not reach a
+	// callback that already fired and is waiting on s.mu.
+	dropGen uint64
 	// seedPersisted is set once the entry's seed record was written, so the
 	// gc tick does not upsert it again every minute (tickSeeds).
 	seedPersisted bool

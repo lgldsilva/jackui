@@ -1,7 +1,6 @@
 package streamer
 
 import (
-	"log"
 	"strings"
 	"time"
 
@@ -9,17 +8,21 @@ import (
 )
 
 // viewerGrace is how long a stream-only torrent lingers after its last viewer
-// leaves before being dropped. Short enough to stop seeding promptly, long
-// enough to absorb a quick reopen and React StrictMode's dev double-mount.
+// leaves before the grace timer's FIRST fire. That fire refuses (and
+// re-arms) while the torrent was read within stopAfter(), so the actual drop
+// happens once nothing has accessed the torrent for stopAfter()
+// (≥ activeReadGuard) after the last viewer left — never earlier than
+// viewerGrace. Short enough to stop seeding promptly, long enough to absorb a
+// quick reopen and React StrictMode's dev double-mount.
 const viewerGrace = 8 * time.Second
 
 // viewerLeaseDefault bounds how long a viewer lease is trusted without
 // activity. AcquireViewer stamps the lease and every real byte read with
 // viewers on the torrent (trackingReader.bumpAccess) renews it, so the TTL
-// counts from the last moment someone was actually watching: a dead tab (the
-// frontend has no pagehide/beforeunload release) stops renewing and is
-// evicted after the TTL, while a paused player is evicted only after TTL +
-// IdleTimeout of true silence.
+// counts from the last moment someone was actually watching: a client that
+// dies without sending a release (crash, killed mobile app, a discarded
+// BFCache page) stops renewing and is evicted after the TTL, while a paused
+// player is evicted only after TTL + IdleTimeout of true silence.
 const viewerLeaseDefault = 2 * time.Hour
 
 // leaseTTL returns the effective viewer-lease TTL (Config override or default).
@@ -67,16 +70,13 @@ func (s *Streamer) AcquireViewerFor(hash metainfo.Hash, owner string) {
 		e.limits.viewedAt = e.leaseAt
 	}
 	s.enforceLimitsLocked(e, e.leaseAt)
-	if e.dropTimer != nil {
-		e.dropTimer.Stop()
-		e.dropTimer = nil
-	}
+	s.dropIdleTimerLocked(e)
 }
 
 // ReleaseViewer drops a player session's lease. When the LAST viewer leaves a
-// stream-only (non-download) torrent, it schedules a drop after viewerGrace
-// instead of dropping eagerly — so other viewers keep streaming and a quick
-// reopen cancels the teardown.
+// stream-only (non-download) torrent, it arms the grace drop (which re-arms
+// itself past the read guard) instead of dropping eagerly — so other viewers
+// keep streaming and a quick reopen cancels the teardown.
 //
 // Returns (scheduled, lastViewer). scheduled is true when a drop was scheduled.
 // lastViewer is true whenever THIS call removed the final viewer — even when the
@@ -116,48 +116,8 @@ func (s *Streamer) ReleaseViewerFor(hash metainfo.Hash, owner string) (scheduled
 	if s.shouldKeepSeeding(e.t) {
 		return false, true
 	}
-	if e.dropTimer != nil {
-		e.dropTimer.Stop()
-	}
-	e.dropTimer = time.AfterFunc(viewerGrace, func() { s.dropIfStillIdle(hash, e) })
+	s.armDropTimerLocked(hash, e, viewerGrace)
 	return true, true
-}
-
-// dropIfStillIdle runs when a viewer-lease grace timer fires. It drops the
-// torrent only if nothing changed in the meantime: same entry still active, no
-// viewers re-acquired, and not a protected download.
-func (s *Streamer) dropIfStillIdle(hash metainfo.Hash, e *entry) {
-	s.mu.Lock()
-	cur, ok := s.active[hash]
-	if !ok || cur != e || e.viewers > 0 {
-		s.mu.Unlock()
-		return
-	}
-	if _, protected := s.downloads[e.t.Name()]; protected {
-		s.mu.Unlock()
-		return
-	}
-	if s.shouldKeepSeeding(e.t) {
-		e.dropTimer = nil
-		s.mu.Unlock()
-		return
-	}
-	// Do not drop a torrent another reader is actively streaming: a co-watcher
-	// without a viewer lease (leases are best-effort) still refreshes lastAccess
-	// on every read via trackingReader. Same guard as drop() in streamer_io.go —
-	// without it the grace fire 8s after ONE viewer closed killed a SURVIVING
-	// viewer's mid-playback torrent.
-	if time.Since(e.lastAccess) < activeReadGuard {
-		s.mu.Unlock()
-		return
-	}
-	delete(s.active, hash)
-	s.forgetRelocatedLocked(hash)
-	e.dropTimer = nil
-	s.mu.Unlock()
-	log.Printf("streamer: dropping stream-only torrent %s (%s) — no viewers", e.t.Name(), hash.HexString()[:8])
-	e.t.Drop()
-	s.purgeVerifiedFiles(hash)
 }
 
 // takeLease consumes one lease of owner; false when there is none to take.

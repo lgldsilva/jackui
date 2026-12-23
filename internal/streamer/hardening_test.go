@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -16,38 +17,50 @@ import (
 // activeReadGuard. A co-watcher mid-playback WITHOUT a viewer lease (lease
 // acquisition is best-effort across restarts) had its torrent dropped 8s after
 // ANOTHER viewer closed, killing the survivor's playback. A recent
-// lastAccess (trackingReader bumps it on every read) must refuse the drop.
+// lastAccess (trackingReader bumps it on every read) must refuse the drop —
+// and because a one-shot timer that just refuses never retries, the callback
+// must RE-ARM: the drop then happens automatically once the guard window
+// passes, with no manual call (synctest bubble keeps the 60s virtual).
 func TestStreamer_DropIfStillIdle_RespectsActiveReadGuard(t *testing.T) {
-	s := NewForTesting()
-	h := metainfo.Hash{0x11}
 	tor := newTestTorrent(t)
-	e := &entry{t: tor, lastAccess: time.Now()} // co-watcher read moments ago
-	s.mu.Lock()
-	s.active[h] = e
-	s.mu.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		s := NewForTesting()
+		h := metainfo.Hash{0x11}
+		e := &entry{t: tor}
+		s.mu.Lock()
+		s.active[h] = e
+		s.mu.Unlock()
 
-	// Simulates the viewer-grace timer firing (dropIfStillIdle IS the timer
-	// callback) while an unleased co-watcher is still mid-playback.
-	s.dropIfStillIdle(h, e)
+		// Acquire + release arms the grace timer; its fire IS dropIfStillIdle.
+		s.AcquireViewer(h)
+		s.ReleaseViewer(h)
+		gen, timer := graceEntryState(s, e)
 
-	s.mu.Lock()
-	_, stillActive := s.active[h]
-	s.mu.Unlock()
-	if !stillActive {
-		t.Fatal("grace fire dropped a torrent read within activeReadGuard — co-watcher playback killed")
-	}
+		// First fire while an unleased co-watcher is still mid-playback.
+		time.Sleep(viewerGrace)
+		synctest.Wait()
+		s.mu.Lock()
+		_, stillActive := s.active[h]
+		rearmed := e.dropTimer
+		regen := e.dropGen
+		s.mu.Unlock()
+		if !stillActive {
+			t.Fatal("grace fire dropped a torrent read within activeReadGuard — co-watcher playback killed")
+		}
+		if rearmed == nil || rearmed == timer || regen != gen+1 {
+			t.Fatalf("refused fire must re-arm a NEW timer: gen %d → %d, timer=%v", gen, regen, rearmed)
+		}
 
-	// Once the read-guard window passes, the same grace fire must drop it.
-	s.mu.Lock()
-	e.lastAccess = time.Now().Add(-2 * activeReadGuard)
-	s.mu.Unlock()
-	s.dropIfStillIdle(h, e)
-	s.mu.Lock()
-	_, stillActive = s.active[h]
-	s.mu.Unlock()
-	if stillActive {
-		t.Fatal("stale torrent survived dropIfStillIdle past the read guard")
-	}
+		// Once the read-guard window passes, the drop must happen on its own.
+		time.Sleep(s.stopAfter())
+		synctest.Wait()
+		s.mu.Lock()
+		_, stillActive = s.active[h]
+		s.mu.Unlock()
+		if stillActive {
+			t.Fatal("stale torrent survived past the read guard without a manual dropIfStillIdle")
+		}
+	})
 }
 
 // ─── F2: dropIdleTorrents must honor viewer leases ───────────────────────────

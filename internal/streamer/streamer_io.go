@@ -25,6 +25,12 @@ func (s *Streamer) Close() {
 		if s.stop != nil {
 			close(s.stop)
 		}
+		// Invalidate every grace timer before the client goes away: a
+		// callback that already fired may be waiting on s.mu, and past this
+		// point no grace drop may run or re-arm.
+		s.mu.Lock()
+		s.invalidateGraceTimersLocked()
+		s.mu.Unlock()
 		s.client.Close()
 		// Closes the mmap storage (releases mappings/handles). The default FileStorage
 		// is managed by the client, so storageImpl is nil in that case.
@@ -189,8 +195,8 @@ func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 	// Do not drop while a player still holds a viewer lease — the lease is
 	// the authoritative "someone is watching" signal. A forced Drop (manual
 	// StreamDrop, health probe) must not kill a co-watcher's playback. A
-	// lease older than leaseTTL() with no renewal is a dead client (the
-	// frontend only releases on unmount), not a watcher — the same bound the
+	// lease older than leaseTTL() with no renewal is a dead client (one that
+	// died without sending its release), not a watcher — the same bound the
 	// idle reaper applies; without it a dead tab blocked manual stops for
 	// TTL + IdleTimeout.
 	if e.viewers > 0 && e.leaseFresh(s.leaseTTL(), time.Now()) {
@@ -212,6 +218,7 @@ func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 		s.mu.Unlock()
 		return errRecentlyRead
 	}
+	s.dropIdleTimerLocked(e)
 	delete(s.active, hash)
 	s.forgetRelocatedLocked(hash)
 	s.mu.Unlock()
@@ -258,8 +265,9 @@ func (r *trackingReader) bumpAccess() {
 		// A real byte read is exactly "someone is watching": renew the viewer
 		// lease so a long session (stamped once at play start) is not evicted
 		// by the reaper's TTL while the user is actually watching. Monitoring
-		// polls (*arr torrent-get) refresh lastAccess via buildInfo, never
-		// here, so the stale-lease bound still catches dead clients.
+		// polls (*arr torrent-get) take the GetUntouched path and never touch
+		// lastAccess — not here, not via buildInfo — so the stale-lease bound
+		// still catches dead clients.
 		if e.viewers > 0 {
 			e.leaseAt = time.Now()
 		}
