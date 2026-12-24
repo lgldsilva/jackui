@@ -98,6 +98,9 @@ func localPlayVideoResp(ctx context.Context, forceHLS bool, abs, mount, path, to
 	// REMUX only (no re-encode, cheap). That way local video goes through the SAME reliable HLS
 	// path as torrents, instead of the direct/progressive path iOS won't play.
 	if forceHLS {
+		// The playlist decides between copying and converting from this same
+		// probe, and cannot wait as long for it.
+		_, _ = probeLocalFileWithin(ctx, abs, localProbeLongWait)
 		return LocalPlayResp{
 			Kind:   "hls",
 			URL:    appendTokenToURL(token, buildLocalHLSURL(mount, path)),

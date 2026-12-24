@@ -133,3 +133,19 @@ func TestCancelledCallerStartsNoProbe(t *testing.T) {
 		t.Fatalf("err = %v, calls = %d", err, calls.Load())
 	}
 }
+
+// iOS always gets HLS, but the playlist needs the codecs to copy the video.
+func TestForcedHLSWaitsForTheProbe(t *testing.T) {
+	stubProbe(t, func(context.Context, string) (streamer.ProbeResult, error) {
+		time.Sleep(3 * localProbeWait)
+		return streamer.ProbeResult{VideoCodec: "h264", Container: "matroska"}, nil
+	})
+	localProbeLongWait = 5 * time.Second
+	p := mediaFile(t, "a.mkv")
+	if r := localPlayVideoResp(context.Background(), true, p, "M", "a.mkv", "", nil); r.Kind != "hls" || r.Reason != "client_forced" {
+		t.Fatalf("got %+v", r)
+	}
+	if got, err := probeLocalFile(context.Background(), p); err != nil || got.VideoCodec != "h264" {
+		t.Fatalf("the playlist still has to probe: %+v, %v", got, err)
+	}
+}
