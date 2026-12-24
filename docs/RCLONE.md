@@ -65,6 +65,16 @@ Notes:
 | Local read-ahead | `JACKUI_LOCAL_READAHEAD_MB` | 16 | Read-ahead buffer for local/rclone files (direct-play + HLS source). Bigger = smoother on slow mounts, more RAM per stream. |
 | HLS VOD mode | `JACKUI_HLS_VOD_MODE` | `all` | `off`/`hlsjs`/`all` — enables the seekbar (finite-VOD HLS) for transcoded playback. The local-file path also reuses the play-time ffprobe duration, skipping the 30s seekable probe that otherwise runs on every HLS session (a big chunk of "Gdrive play is slow to load"). |
 
+## A mount on the edge
+
+An edge node can serve Google Drive from its own rclone mount, so the bytes do
+not cross the primary. Mount it with a credential of its own (`scope =
+drive.readonly`), `--read-only`, `--allow-other` and `--poll-interval 1m`. Bind
+the **parent** directory of the mount points into the container with
+`ro,rslave`: after rclone restarts, a bind of the mount point itself would keep
+showing the dead mount. JackUI's side is in
+[PLAYBACK_EDGE_CONTRACT.md](PLAYBACK_EDGE_CONTRACT.md).
+
 ## Why not call the provider's stored hash directly?
 
 Google Drive stores an MD5 per object that `rclone hashsum` can read without

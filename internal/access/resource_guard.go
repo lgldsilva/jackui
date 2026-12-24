@@ -36,7 +36,7 @@ func (s *Service) guardResource(c *gin.Context, claims *auth.Claims, d Decision,
 	if !watched && !s.torrentPermitted(c.Request.Context(), claims.UserID, d.Permissions, torrent) {
 		return false
 	}
-	if s.RelayLocal && (strings.HasPrefix(route, "/api/local/") || strings.HasPrefix(route, "/api/preview/")) {
+	if (strings.HasPrefix(route, "/api/local/") || strings.HasPrefix(route, "/api/preview/")) && s.RelayLocal != nil && s.RelayLocal(c) {
 		return true
 	}
 	switch {

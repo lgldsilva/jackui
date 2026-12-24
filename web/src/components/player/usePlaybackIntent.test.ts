@@ -1,6 +1,7 @@
 import { renderHook, waitFor, act } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../api/http'
+import { buildLocalHash } from '../../api/local-base'
 import { usePlaybackIntent } from './usePlaybackIntent'
 
 vi.mock('../../api/http', () => ({ api: { post: vi.fn() } }))
@@ -21,6 +22,20 @@ it('releases the previous player, scopes library control to the primary and resu
   act(() => result.current.resume())
   await waitFor(() => expect(result.current.id && result.current.id !== before).toBe(true))
   unmount()
+})
+
+it('names the mount of a library file, so its session opens on the server that reads it', async () => {
+  const post = vi.mocked(api.post)
+  post.mockReset().mockResolvedValue({ data: { status: 'ready' } })
+  const { result, unmount } = renderHook(() =>
+    usePlaybackIntent(buildLocalHash('Google Drive', 'filmes/a b.mkv'), true, false, false))
+  await waitFor(() => expect(result.current.id).toMatch(/^p1-/))
+  unmount()
+  expect(post).toHaveBeenCalledTimes(2)
+  for (const [path, , options] of post.mock.calls) {
+    expect(path).toBe('/local/playback')
+    expect(options?.params).toMatchObject({ sourceMount: 'Google Drive' })
+  }
 })
 
 it('does not downgrade a failed registration or promote passive playback', async () => {

@@ -188,6 +188,11 @@ func LocalHiddenGate(s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		mount := c.Query("mount")
 		path := c.Query("path")
+		if hash := c.Param("hash"); hash != "" { // subtitles/auto/:hash/:file
+			if m, p, ok := DecodeLocalPseudoHash(hash); ok {
+				mount, path = m, p
+			}
+		}
 		if AbortIfLocalPathHidden(c, s, mount, path) {
 			return
 		}

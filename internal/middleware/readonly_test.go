@@ -12,7 +12,7 @@ func TestReadOnlyGuard(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	degraded := false
 	r := gin.New()
-	r.Use(ReadOnlyGuard(func() bool { return degraded }))
+	r.Use(ReadOnlyGuard(func() bool { return degraded }, "/api/local/playback"))
 	r.Any("/*path", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 
 	do := func(method, path string) int {
@@ -35,6 +35,8 @@ func TestReadOnlyGuard(t *testing.T) {
 		{http.MethodGet, "/api/library", http.StatusNoContent},
 		{http.MethodHead, "/api/stream/x/0", http.StatusNoContent},
 		{http.MethodPost, "/api/auth/refresh", http.StatusNoContent},
+		{http.MethodPost, "/api/local/playback", http.StatusNoContent},
+		{http.MethodPost, "/api/local/play/batch", http.StatusServiceUnavailable},
 		{http.MethodPost, "/api/stream/abc/viewer", http.StatusNoContent},
 		{http.MethodDelete, "/api/stream/abc", http.StatusNoContent},
 		{http.MethodPost, "/api/diag/log", http.StatusNoContent},
