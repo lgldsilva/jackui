@@ -369,10 +369,22 @@ var (
 
 // streamerTorrentMeta adapts *streamer.Streamer to subtitles.TorrentMeta (lane
 // E declared the interface so tests can fake it; the real adapter is wired
-// here). Name/Complete go through Get: it returns the per-file snapshot
-// (path + BytesCompleted/Length) and counts as "use", which is correct — the
-// fetch runs inside the playback session and should keep the torrent off the
-// idle reaper while it hashes.
+// here).
+//
+// Complete is a GATE on the status-poll path: GET
+// /api/stream/:hash/:file/subtitles/auto reaches it once per ready poll with
+// auto-fetch on (the maybeKickRefine pre-check), and a second time on the
+// polls that actually kick the refinement (RefineOnComplete's own
+// self-guard). A poll is monitoring, not use — it must not stamp the entry's
+// lastAccess, or every "ready" poll would keep re-arming the post-viewer
+// stop-after window. Hence GetUntouched.
+//
+// Name stays on Get (counts as "use"): it runs inside the fetch cycle's own
+// goroutine (tier-2 title search in subtitles/auto.go) and is pipeline work.
+// Hashing needs no lastAccess protection either: the hash reads go through
+// torrent.File.NewReader, not the tracking reader, and the last viewer's
+// release cancels the fetch outright (stream_favs_controls.go: viewer DELETE →
+// AutoFetcher.Cancel).
 type streamerTorrentMeta struct{ s *streamer.Streamer }
 
 // Name is the release/display file name of the file at fileIdx (tier-2 title
@@ -389,9 +401,10 @@ func (a streamerTorrentMeta) Name(h metainfo.Hash, fileIdx int) string {
 }
 
 // Complete reports whether the file at fileIdx finished downloading
-// (file-level, from the same snapshot the UI sees).
+// (file-level, from the same snapshot the UI sees). GetUntouched: the caller
+// is a status poll — a gate, not use (see the type comment above).
 func (a streamerTorrentMeta) Complete(h metainfo.Hash, fileIdx int) bool {
-	info, err := a.s.Get(h)
+	info, err := a.s.GetUntouched(h)
 	if err != nil || fileIdx < 0 || fileIdx >= len(info.Files) {
 		return false
 	}

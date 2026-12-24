@@ -74,10 +74,11 @@ func (s *Streamer) AcquireViewerFor(hash metainfo.Hash, owner string) {
 }
 
 // ReleaseViewer drops a player session's lease. When the LAST viewer leaves a
-// stream-only (non-download) torrent, it arms the grace drop (which re-arms
-// itself past stopAfter(), the read guard being its floor) instead of dropping
-// eagerly — so other viewers keep streaming and a quick reopen cancels the
-// teardown.
+// stream-only torrent — neither a background download nor a seed to keep;
+// favourites are NOT exempt — it arms the grace drop (which re-arms itself
+// until the window has passed since the release AND since the last read)
+// instead of dropping eagerly — so other viewers keep streaming and a quick
+// reopen cancels the teardown.
 //
 // Returns (scheduled, lastViewer). scheduled is true when a drop was scheduled.
 // lastViewer is true whenever THIS call removed the final viewer — even when the
@@ -117,7 +118,15 @@ func (s *Streamer) ReleaseViewerFor(hash metainfo.Hash, owner string) (scheduled
 	if s.shouldKeepSeeding(e.t) {
 		return false, true
 	}
-	s.armDropTimerLocked(hash, e, viewerGrace)
+	// The grace window starts at THIS release: releasedAt is the release
+	// anchor the callback measures from (alongside lastAccess), so the full
+	// window always runs after the last viewer leaves. Set on the only path
+	// that arms the timer, immediately before the arm; while closing nothing
+	// is armed and the stamp is harmless.
+	e.releasedAt = time.Now()
+	if !s.armDropTimerLocked(hash, e, viewerGrace) {
+		return false, true // shutting down: Close() forbids arming, nothing scheduled
+	}
 	return true, true
 }
 

@@ -49,6 +49,14 @@ type entry struct {
 	// release leaves viewers > 0, so the idle reaper trusts the lease only for
 	// ViewerLeaseTTL past this stamp.
 	leaseAt time.Time
+	// releasedAt is when the LAST viewer lease was released — the arm point
+	// of dropTimer and the release anchor of the grace window: the full
+	// stopAfter() always runs after the last viewer leaves, even when the
+	// torrent was already read-idle longer than the window (a paused
+	// player). Do NOT confuse it with lastAccess, which keeps feeding the
+	// idle reaper, the LRU eviction order and the on-disk mtime stamps.
+	// Guarded by s.mu. Zero = no release recorded.
+	releasedAt time.Time
 	// dropTimer is the pending grace timer scheduled when the LAST viewer of a
 	// stream-only torrent leaves (ReleaseViewerFor). Its callback re-arms
 	// itself past stopAfter() (the read guard is its floor), so the drop lands

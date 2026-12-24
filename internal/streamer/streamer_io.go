@@ -27,8 +27,10 @@ func (s *Streamer) Close() {
 		}
 		// Invalidate every grace timer before the client goes away: a
 		// callback that already fired may be waiting on s.mu, and past this
-		// point no grace drop may run or re-arm.
+		// point no grace drop may run or re-arm. closing=true makes that
+		// stick — a release arriving after the drain cannot arm a new timer.
 		s.mu.Lock()
+		s.closing = true
 		s.invalidateGraceTimersLocked()
 		s.mu.Unlock()
 		s.client.Close()
@@ -179,12 +181,15 @@ func (s *Streamer) Drop(hash metainfo.Hash) {
 
 // drop removes a torrent honoring the protection guards. explicit=true marks a
 // user-initiated stop/remove ("Stop", stop-seed, row delete): it bypasses ONLY
-// the 60s activeReadGuard — that guard exists to protect co-watcher playback,
-// but MONITORING reads (the *arr stack's torrent-get polls refresh lastAccess
-// every ~60s) were keeping it permanently armed, so every explicit stop was
-// silently refused (incident 2026-09-28: 6× DELETE /api/stream/:hash → 200,
-// torrent never stopped). Viewer leases and background-download protection
-// still win over an explicit stop; the caller surfaces the refusal.
+// the 60s activeReadGuard — that guard exists to protect co-watcher playback.
+// The *arr monitoring polls used to count as use (Get bumped lastAccess on
+// every ~60s torrent-get), keeping the guard permanently armed, so every
+// explicit stop was silently refused (incident 2026-09-28: 6×
+// DELETE /api/stream/:hash → 200, torrent never stopped). Today monitoring
+// takes the GetUntouched path and never touches lastAccess (see bumpAccess),
+// so the guard only reflects real playback reads. Viewer leases and
+// background-download protection still win over an explicit stop; the caller
+// surfaces the refusal.
 func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 	s.mu.Lock()
 	e, ok := s.active[hash]

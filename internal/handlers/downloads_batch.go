@@ -319,7 +319,9 @@ func getDownloadTorrentInfo(s *streamer.Streamer, infoHash, magnet string) *stre
 	var info *streamer.TorrentInfo
 	var h metainfo.Hash
 	if err := h.FromHexString(infoHash); err == nil {
-		if got, gerr := s.Get(h); gerr == nil {
+		// A poll is monitoring, not use: GetUntouched — the downloads-details
+		// poll must not stamp lastAccess (same rule as the other poll sites).
+		if got, gerr := s.GetUntouched(h); gerr == nil {
 			info = got
 		}
 	}

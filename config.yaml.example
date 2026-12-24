@@ -43,7 +43,7 @@ download_clients:
 # .env.example). Uncomment to change how long torrents outlive their viewers.
 # stream:
 #   idle_minutes: 30          # drop a torrent idle for N min (files stay on disk)
-#   stop_after_seconds: 60    # after the last viewer leaves a stream-only torrent (no favourite, no download row), stop it once nothing read it for N s (floor 60)
+#   stop_after_seconds: 60    # stream-only torrent (no download row, no seed-to-keep; favourites NOT exempt): dropped once N s passed since its last viewer left AND since its last read; a read restarts the count (floor 60)
 #   viewer_lease_minutes: 120 # how long a player's lease still protects its torrent after its last renewal
 
 # AI title identification (OPTIONAL). Usually exporting the keys via env is enough

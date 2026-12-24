@@ -2,12 +2,12 @@ package config
 
 import "testing"
 
-// stream.stop_after_seconds / JACKUI_STOP_AFTER_SECONDS: how long nothing may
-// read a stream-only torrent (Play from search: no favourite, no download row)
-// after its last viewer left before the streamer stops it — until then it
-// keeps downloading and seeding. 0 → 60 default; negatives fall back to the
-// default and are reported by Warnings; below-floor values are VALID config
-// (the streamer raises them to the read guard), so they never warn.
+// stream.stop_after_seconds / JACKUI_STOP_AFTER_SECONDS: how long a
+// stream-only torrent may linger after its last viewer left — dropped once
+// this many seconds have passed since its last viewer left AND since its
+// last read; a read restarts the count. 0 → 60 default; negatives fall back
+// to the default and are reported by Warnings; below-floor values are VALID
+// config (the streamer raises them to the read guard), so they never warn.
 
 func TestApplyEnvOverrides_StopAfterSeconds(t *testing.T) {
 	cfg := &Config{}
@@ -74,6 +74,30 @@ func TestLoadWarnsAboutNegativeStopAfterSecondsEnv(t *testing.T) {
 	}
 	// Exactly one warning must name the env var — the ignored binding, not a
 	// second Validate finding (60 is valid).
+	n := 0
+	for _, w := range cfg.Warnings() {
+		if w.Name == "JACKUI_STOP_AFTER_SECONDS" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("JACKUI_STOP_AFTER_SECONDS warned %d times, want once: %+v", n, cfg.Warnings())
+	}
+	w, ok := findWarning(cfg.Warnings(), "JACKUI_STOP_AFTER_SECONDS")
+	if !ok || w.Value != "-7" {
+		t.Fatalf("want JACKUI_STOP_AFTER_SECONDS=-7 warning, got %+v", cfg.Warnings())
+	}
+}
+
+// Same rule against a NON-empty file: the negative env override is ignored and
+// reported, and the FILE value (90) stays — it must not fall through to the
+// default (60) nor be overwritten by the rejected binding.
+func TestLoadWarnsAboutNegativeStopAfterSecondsEnvKeepsFileValue(t *testing.T) {
+	t.Setenv("JACKUI_STOP_AFTER_SECONDS", "-7")
+	cfg := loadYAML(t, "stream:\n  stop_after_seconds: 90\n")
+	if cfg.Stream.StopAfterSeconds != 90 {
+		t.Fatalf("StopAfterSeconds = %d, want 90 (negative env ignored → file value kept)", cfg.Stream.StopAfterSeconds)
+	}
 	n := 0
 	for _, w := range cfg.Warnings() {
 		if w.Name == "JACKUI_STOP_AFTER_SECONDS" {

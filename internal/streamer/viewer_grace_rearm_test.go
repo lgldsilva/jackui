@@ -1,6 +1,12 @@
 package streamer
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -121,6 +127,93 @@ func TestGraceTimer_ReadDuringWaitPostponesDrop(t *testing.T) {
 	})
 }
 
+// TestGraceTimer_ReaperDoesNotPreemptTheWindow: an entry with a pending grace
+// timer IS inside its stop_after window — the idle reaper must leave it to the
+// timer, which re-arms until the window has really passed and re-checks every
+// protection before dropping (idle_minutes=1 + stop_after_seconds=180 used to
+// make the reaper drop the torrent 1min after the last viewer left, although
+// the configured window was 3min).
+func TestGraceTimer_ReaperDoesNotPreemptTheWindow(t *testing.T) {
+	tor := newTestTorrent(t)
+	synctest.Test(t, func(t *testing.T) {
+		s := leaseTestStreamer()
+		s.cfg.StopAfter = 180 * time.Second
+		s.cfg.IdleTimeout = 60 * time.Second
+		h := metainfo.Hash{0x37}
+		e := &entry{t: tor}
+		startGraceFixture(s, h, e) // acquire + release arms the grace timer
+
+		// 61s after the release: read-idle past IdleTimeout, but the 180s
+		// grace window is still open — the reaper must not touch the entry.
+		time.Sleep(61 * time.Second)
+		for _, d := range s.dropIdleTorrents(time.Now()) {
+			if d == h {
+				t.Fatal("idle reaper dropped a torrent whose grace timer is still pending")
+			}
+		}
+		if !graceEntryActive(s, h) {
+			t.Fatal("idle reaper removed an entry with a pending grace timer")
+		}
+
+		// 181s since the release: the window has really passed — the grace
+		// timer itself completes the drop, with no reaper involvement.
+		time.Sleep(120 * time.Second)
+		synctest.Wait()
+		if graceEntryActive(s, h) {
+			t.Fatal("grace timer did not drop the torrent once stopAfter() elapsed")
+		}
+	})
+}
+
+// TestGraceTimer_ViewerWithoutAcquireClearsTheFiredTimer: the defensive
+// viewers > 0 refusal must clear the FIRED timer field — dropTimer != nil
+// means "a timer is really pending", and the idle reaper skips entries with a
+// pending timer. An embedder that raises viewers without AcquireViewerFor (no
+// timer cancel, no generation bump) would otherwise leave a stale fired-timer
+// reference that keeps the reaper off the entry forever.
+func TestGraceTimer_ViewerWithoutAcquireClearsTheFiredTimer(t *testing.T) {
+	tor := newTestTorrent(t)
+	synctest.Test(t, func(t *testing.T) {
+		s := leaseTestStreamer()
+		s.cfg.IdleTimeout = 60 * time.Second
+		h := metainfo.Hash{0x3D}
+		e := &entry{t: tor}
+		startGraceFixture(s, h, e) // acquire → release arms the timer
+
+		// An embedder raises viewers directly: no timer cancel, no gen bump.
+		s.mu.Lock()
+		e.viewers = 1
+		s.mu.Unlock()
+
+		// Past the default 60s window: the fired callback refused (viewer) and
+		// kept the entry — the fired timer must NOT still read as pending.
+		time.Sleep(61 * time.Second)
+		synctest.Wait()
+		if !graceEntryActive(s, h) {
+			t.Fatal("viewer refusal dropped the entry")
+		}
+		s.mu.Lock()
+		timer := e.dropTimer
+		s.mu.Unlock()
+		if timer != nil {
+			t.Fatal("fired grace timer left as pending — the reaper would skip this entry forever")
+		}
+
+		// Consequence: with the stale reference cleared, the normal reaper
+		// bounds apply — a dead lease (leaseAt past its TTL) and read-idle
+		// past IdleTimeout are reclaimable by the reaper.
+		s.mu.Lock()
+		old := time.Now().Add(-2 * time.Hour)
+		e.lastAccess = old
+		e.leaseAt = old
+		s.mu.Unlock()
+		s.dropIdleTorrents(time.Now())
+		if graceEntryActive(s, h) {
+			t.Fatal("idle reaper could not reclaim an entry whose fired timer was cleared")
+		}
+	})
+}
+
 // TestGraceTimer_ObsoleteCallbackDoesNotDisturbNewTimer: a superseded callback
 // (generation A) must bail without touching the entry — the live timer (B)
 // keeps its state and completes the drop normally.
@@ -139,9 +232,14 @@ func TestGraceTimer_ObsoleteCallbackDoesNotDisturbNewTimer(t *testing.T) {
 			t.Fatalf("re-acquire+release must install a fresh timer: genA=%d genB=%d", genA, genB)
 		}
 
-		// Old lastAccess so ONLY the generation check can save the entry.
+		// Old lastAccess AND release stamp so ONLY the generation check can
+		// save the entry: both anchors of the grace window must age out
+		// before a fire may drop (the release anchor alone would otherwise
+		// keep the live timer re-arming — correctly).
 		s.mu.Lock()
-		e.lastAccess = time.Now().Add(-2 * s.stopAfter())
+		old := time.Now().Add(-2 * s.stopAfter())
+		e.lastAccess = old
+		e.releasedAt = old
 		s.mu.Unlock()
 
 		// The stale callback (armed with genA) running late must be a no-op.
@@ -252,13 +350,157 @@ func TestDropIdleTimerLocked_InvalidatesFiredCallback(t *testing.T) {
 			t.Fatalf("dropIdleTimerLocked must stop+nil the timer and bump gen: timer=%v gen %d→%d", timer, gen, newGen)
 		}
 
-		// Old lastAccess so ONLY the generation check can save the entry.
+		// Old lastAccess AND release stamp so ONLY the generation check can
+		// save the entry: with both anchors aged, a callback without the
+		// generation check would DROP — surviving with a nil timer (no
+		// re-arm) is the proof the generation check did it.
 		s.mu.Lock()
-		e.lastAccess = time.Now().Add(-2 * s.stopAfter())
+		old := time.Now().Add(-2 * s.stopAfter())
+		e.lastAccess = old
+		e.releasedAt = old
 		s.mu.Unlock()
 		s.dropIfStillIdle(h, e, gen) // the fired callback, finally scheduled
 		if !graceEntryActive(s, h) {
 			t.Fatal("invalidated callback dropped the entry after cancellation")
+		}
+		s.mu.Lock()
+		timer = e.dropTimer
+		s.mu.Unlock()
+		if timer != nil {
+			t.Fatal("stale callback re-armed a timer; only the generation check can produce a silent keep")
+		}
+	})
+}
+
+// TestGraceTimer_LongPauseBeforeReleaseWaitsTheFullWindow: the grace window
+// starts when the LAST VIEWER LEAVES — a paused player (lease held, no reads
+// for minutes) still gets the FULL default window after its release, instead
+// of being dropped viewerGrace after the player closes because the last read
+// was already old. Bounds are literal for the DEFAULT 60s window.
+func TestGraceTimer_LongPauseBeforeReleaseWaitsTheFullWindow(t *testing.T) {
+	tor := newTestTorrent(t)
+	synctest.Test(t, func(t *testing.T) {
+		s := leaseTestStreamer()
+		h := metainfo.Hash{0x3A}
+		e := &entry{t: tor}
+		s.mu.Lock()
+		s.active[h] = e
+		s.mu.Unlock()
+
+		// A paused player: lease acquired, then NO reads for 5 minutes.
+		s.AcquireViewer(h)
+		time.Sleep(5 * time.Minute)
+		s.ReleaseViewer(h)
+
+		// 59s after the release the 60s window is still running — even though
+		// the last READ was 5min+59s ago. (Without a release anchor the first
+		// fire dropped the torrent 8s after the player closed.)
+		time.Sleep(59 * time.Second)
+		synctest.Wait()
+		if !graceEntryActive(s, h) {
+			t.Fatal("torrent dropped 59s after the last viewer left, inside the 60s window")
+		}
+
+		// 61s — past the window: gone.
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if graceEntryActive(s, h) {
+			t.Fatal("torrent still active 61s after the last viewer left")
+		}
+	})
+}
+
+// errConnector is a driver.Connector whose Connect always fails. The store
+// built on it is fail-closed — ANY store error counts as "favourite"
+// (FavoritesStore.IsFavorite) — exactly what the pinning test below needs:
+// no registered driver, no network, no database file.
+type errConnector struct{}
+
+func (errConnector) Connect(context.Context) (driver.Conn, error) {
+	return nil, errors.New("no database in this test")
+}
+
+func (errConnector) Driver() driver.Driver { return nil }
+
+// TestGraceTimer_FavouriteIsNotExempt: favouriting protects the cached data
+// from eviction — it does NOT keep the torrent active. The grace path never
+// consults s.favs, so a favourited stream-only torrent is dropped once the
+// window passes, exactly like any other stream-only torrent.
+func TestGraceTimer_FavouriteIsNotExempt(t *testing.T) {
+	// sql.OpenDB starts pool goroutines — build the store OUTSIDE the bubble.
+	db := sql.OpenDB(errConnector{})
+	t.Cleanup(func() { db.Close() })
+	favs, err := NewFavorites(db) // wraps the pool with dbutil internally
+	if err != nil {
+		t.Fatalf("NewFavorites: %v", err)
+	}
+
+	tor := newTestTorrent(t)
+	synctest.Test(t, func(t *testing.T) {
+		s := leaseTestStreamer()
+		s.favs = favs
+		// Pin the fixture: the erroring store reports ANY name as favourite
+		// (fail-closed), so the torrent below really counts as "a favourite".
+		if !s.isFavoriteBG(tor.Name()) {
+			t.Fatal("fixture broken: the always-erroring store must report the torrent as a favourite")
+		}
+
+		h := metainfo.Hash{0x3B}
+		e := &entry{t: tor}
+		startGraceFixture(s, h, e)
+
+		// The full default window after the release: gone, favourite or not.
+		time.Sleep(61 * time.Second)
+		synctest.Wait()
+		if graceEntryActive(s, h) {
+			t.Fatal("favourited stream-only torrent was kept past the grace window")
+		}
+	})
+}
+
+// TestGraceTimer_DropStampsTheLruMtime: the grace exit must stamp the LRU
+// mtime exactly like the idle reaper does — watched torrents now leave through
+// the timer, and a stale directory mtime would make the cache evict a
+// recently watched torrent before an older one. With no reads after the
+// acquire, lastAccess IS the acquire time, so that is the expected stamp.
+func TestGraceTimer_DropStampsTheLruMtime(t *testing.T) {
+	tor := newTestTorrentNamed(t, "lru-stamp-torrent")
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		s := leaseTestStreamer()
+		s.cfg.DataDir = dir
+		h := metainfo.Hash{0x3C}
+		e := &entry{t: tor}
+		// The on-disk entry dir exists with a clearly older mtime (last
+		// verification) — the drop stamp must overwrite it with lastAccess.
+		// os.Chtimes with the fake clock's times on a real temp dir is fine
+		// under synctest.
+		p := filepath.Join(dir, tor.Name())
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ancient := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(p, ancient, ancient); err != nil {
+			t.Fatal(err)
+		}
+
+		startGraceFixture(s, h, e) // acquire → release arms the timer; no reads
+		s.mu.Lock()
+		want := e.lastAccess
+		s.mu.Unlock()
+
+		time.Sleep(61 * time.Second) // the default 60s window passes
+		synctest.Wait()
+		if graceEntryActive(s, h) {
+			t.Fatal("grace timer did not drop the torrent")
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("entry dir vanished: %v", err)
+		}
+		if !info.ModTime().Equal(want) {
+			t.Fatalf("grace drop did not stamp the LRU mtime: got %s, want lastAccess %s",
+				info.ModTime().Format(time.RFC3339Nano), want.Format(time.RFC3339Nano))
 		}
 	})
 }

@@ -180,7 +180,11 @@ type Streamer struct {
 	stop  chan struct{}
 	// closeOnce makes Close() idempotent: manual shutdown and the GC loop's
 	// teardown can both call it, and close(s.stop) panics on a second close.
-	closeOnce        sync.Once
+	closeOnce sync.Once
+	// closing flips true inside Close() under s.mu: past that point no grace
+	// timer may be armed (a late ReleaseViewerFor from a handler goroutine
+	// that outlived the drain) nor honor an old generation. Guarded by mu.
+	closing          bool
 	lifetimeCtx      context.Context
 	lifetimeCancel   context.CancelFunc
 	filePathResolver FilePathResolver

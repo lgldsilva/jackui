@@ -260,15 +260,20 @@ type StreamConfig struct {
 	// ViewerLeaseMinutes bounds how long a player's viewer lease stops the idle
 	// reaper after its last renewal (acquire or watched read; 0 = 120,
 	// negatives fall back to the default — the TTL cannot be disabled). The
-	// frontend releases the lease on unmount only, so a client that died
-	// without the viewer-close DELETE would otherwise pin its torrent against
-	// every teardown path forever.
+	// frontend releases the lease when the player closes and when the page is
+	// hidden for good; a client that dies without sending it (crash, killed
+	// mobile app, discarded page) would otherwise pin its torrent against
+	// every teardown path until the lease TTL expires and idle eviction can
+	// remove the torrent.
 	ViewerLeaseMinutes int `yaml:"viewer_lease_minutes"`
-	// StopAfterSeconds is how long nothing may read a stream-only torrent
-	// (Play from search: no favourite, no download row) after its last viewer
-	// left before the streamer stops it — until then it keeps downloading and
-	// seeding. 0 = 60. Values below 60 are raised to 60 (the read guard). A
-	// negative value in the FILE becomes the default and is reported by
+	// StopAfterSeconds is how long a stream-only torrent (neither a
+	// background download nor a seed to keep — favourites are NOT exempt:
+	// they protect the cached data from eviction, they do not keep the
+	// torrent active) may linger after its last viewer left: dropped once
+	// this many seconds have passed since its last viewer left AND since its
+	// last read; a read restarts the count. Until then it keeps downloading
+	// and seeding. 0 = 60. Values below 60 are raised to 60 (the read guard).
+	// A negative value in the FILE becomes the default and is reported by
 	// Warnings (Validate runs before the env-default pass); a negative ENV
 	// override is ignored and reported, leaving the file value (or default).
 	StopAfterSeconds int `yaml:"stop_after_seconds"`

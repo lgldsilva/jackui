@@ -136,6 +136,12 @@ func (s *Streamer) dropIdleTorrents(now time.Time) []metainfo.Hash {
 	var victims []*torrent.Torrent
 	s.mu.Lock()
 	for h, e := range s.active {
+		// A pending grace timer owns this entry: stop_after is the window the
+		// user configured, and the timer re-checks every protection before it
+		// drops — the reaper must not pre-empt it at IdleTimeout.
+		if e.dropTimer != nil {
+			continue
+		}
 		if now.Sub(e.lastAccess) <= s.cfg.IdleTimeout {
 			continue
 		}
@@ -164,7 +170,7 @@ func (s *Streamer) dropIdleTorrents(now time.Time) []metainfo.Hash {
 		if s.shouldKeepSeeding(e.t) {
 			continue
 		}
-		log.Printf("streamer: dropping idle torrent %s (%s)", e.t.Name(), h.HexString()[:8])
+		log.Printf("streamer: dropping idle torrent %q (%s)", e.t.Name(), h.HexString()[:8])
 		stamps = append(stamps, accessStamp{e.t.Name(), e.lastAccess})
 		s.dropIdleTimerLocked(e)
 		delete(s.active, h)

@@ -136,7 +136,11 @@ func resolveSubtitleAutoTarget(c *gin.Context, s *streamer.Streamer) (subtitleAu
 		httpshared.RespondError(c, http.StatusBadRequest, err)
 		return subtitleAutoTarget{}, false
 	}
-	info, err := s.Get(h)
+	// A poll is monitoring, not use (same reason as StreamInfo and the *arr
+	// torrent-get): the player refreshes this every 1–2s while a search is
+	// pending, and it must neither postpone the post-viewer grace drop nor
+	// count as a read.
+	info, err := s.GetUntouched(h)
 	if err != nil {
 		// ErrTorrentNotActive and unknown hashes alike — the item has no
 		// active stream, so there is no pipeline state to report.
