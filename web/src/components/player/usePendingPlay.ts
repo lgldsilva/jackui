@@ -28,9 +28,15 @@ type Options = {
 export type PendingPlay = {
   // The user asked to play and the media has not started yet.
   readonly pending: boolean
+  // iOS refused the play: only another tap can start it.
+  readonly refused: boolean
   // Call synchronously from the tap.
   readonly start: () => void
+  // The caller plays by itself from `position` (resume prompt); only wait for it.
+  readonly arm: (position: number) => void
   readonly onPlaying: () => void
+  readonly onTimeUpdate: () => void
+  readonly onLoadedMetadata: () => void
   readonly onPause: () => void
   readonly onCanPlay: () => void
   // True when the error came from the page being suspended and was handled here.
@@ -44,10 +50,13 @@ export type PendingPlay = {
 // programmatic play() must reuse the same <video>.
 export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart, promptOpen, attachedSrcRef }: Options): PendingPlay {
   const [pending, setPending] = useState(false)
+  const [refused, setRefused] = useState(false)
   // Mirrors `pending` for DOM/promise callbacks that outlive a render.
   const wanted = useRef<'tap' | 'auto' | null>(null)
   const attempt = useRef(0)
   const pauseTimer = useRef<ReturnType<typeof setTimeout>>()
+  // Where a reload during the wait has to come back to.
+  const startAt = useRef(0)
   const suspended = useRef({ broken: false, returnedAt: 0 })
 
   const clearPauseCheck = () => {
@@ -58,8 +67,10 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
   const setWanted = (kind: 'tap' | 'auto' | null) => {
     clearPauseCheck()
     wanted.current = kind
+    startAt.current = 0
     if (!kind) attempt.current++
     setPending(kind !== null)
+    setRefused(false)
   }
 
   // Gives up unless the element is playing again (or failing) a moment later.
@@ -84,7 +95,9 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
         // Only a policy refusal needs another tap. AbortError is retried on
         // canplay/return; an unsupported source goes through onError. A refusal
         // while locked is retried on return.
-        if (name === 'NotAllowedError' && !document.hidden) setWanted(null)
+        if (name !== 'NotAllowedError' || document.hidden) return
+        setWanted(null)
+        setRefused(true)
       },
     )
   }
@@ -101,8 +114,14 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
     clientLog('info', 'player', 'tap "Play" (gesture) → src+play()', { readyState: v.readyState, hasURL: !!streamURL })
     suspended.current = { broken: false, returnedAt: 0 }
     setWanted('tap')
-    attach(v)
+    // After a refusal the source may be loaded and mid-file: keep its position.
+    if (attachedSrcRef.current !== streamURL || v.readyState === 0 || v.error) attach(v)
     tryPlay(v)
+  }
+
+  const arm = (position: number) => {
+    setWanted('tap')
+    startAt.current = position
   }
 
   // A file switch while waiting also unloads the old source: its play() is still
@@ -118,7 +137,12 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
   // Declared before the URL effect: the old wait ends before the new file's URL
   // could be played with it.
   useEffect(() => {
-    if (autoStart && !failed) setWanted('auto')
+    if (autoStart && !failed) {
+      setWanted('auto')
+      // "Try again" mounts a new, empty <video> for the same URL.
+      const v = videoRef.current
+      if (v && !v.src) attach(v)
+    }
     return () => setWanted(null)
     // autoStart flips when the FIRST playback starts; that is not a new wait.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -161,6 +185,21 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
     checkPausedSoon()
   }
 
+  // 'playing' does not fire when a seek lands on buffered data.
+  const onTimeUpdate = () => {
+    const v = videoRef.current
+    if (v && wanted.current && !v.paused && !v.seeking && v.readyState >= 3) setWanted(null)
+  }
+
+  // A reload of the source (buffer retry) leaves the element paused without a
+  // 'pause' event, and WebKit may never reach 'canplay' on a paused element.
+  const onLoadedMetadata = () => {
+    const v = videoRef.current
+    if (!v || wanted.current !== 'tap') return
+    if (startAt.current > 0 && v.currentTime < 1) v.currentTime = startAt.current
+    if (v.paused && !document.hidden && !pauseTimer.current) tryPlay(v)
+  }
+
   const onCanPlay = () => {
     const v = videoRef.current
     // A running pause check means the user may just have paused: let it decide.
@@ -185,5 +224,8 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
     return true
   }
 
-  return { pending, start, onPlaying: () => setWanted(null), onPause, onCanPlay, absorbError }
+  return {
+    pending, refused, start, arm, onPlaying: () => setWanted(null), onTimeUpdate, onLoadedMetadata,
+    onPause, onCanPlay, absorbError,
+  }
 }

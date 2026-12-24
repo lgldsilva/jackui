@@ -332,12 +332,14 @@ export function VideoPlayerElement({
     videoRef, streamURL, attachedSrcRef, fileKey: `${info?.infoHash ?? ''}:${selectedFile}`,
     failed: videoError || sessionFailed, autoStart: iosNative && !disableNativeAutoplay, promptOpen: showResumePrompt,
   })
+  const needsTap = disableNativeAutoplay || pendingPlay.refused
   const showStartAudioOverlay = shouldShowStartAudioOverlay({
-    disableNativeAutoplay, pendingPlay: pendingPlay.pending, videoError: videoError || sessionFailed, showResumePrompt, currentTime,
+    disableNativeAutoplay: needsTap, pendingPlay: pendingPlay.pending, videoError: videoError || sessionFailed,
+    showResumePrompt, currentTime: pendingPlay.refused ? 0 : currentTime,
   })
 
   const showLoading = shouldShowStartOverlay({
-    videoError, engineActive, suppressStartOverlay, disableNativeAutoplay, currentTime, bufferedEnd,
+    videoError, engineActive, suppressStartOverlay, disableNativeAutoplay: needsTap, currentTime, bufferedEnd,
     pendingPlay: pendingPlay.pending && !showResumePrompt,
   })
   const showResume = showResumePrompt && resumePosition !== null
@@ -351,8 +353,8 @@ export function VideoPlayerElement({
         <ResumePrompt
           resumePosition={resumePosition!}
           formatTime={formatTime}
-          onContinue={onResumeContinue}
-          onRestart={onResumeRestart}
+          onContinue={(pos) => { pendingPlay.arm(pos); onResumeContinue(pos) }}
+          onRestart={() => { pendingPlay.arm(0); onResumeRestart() }}
         />
       )}
       {showLoading && (
@@ -407,8 +409,11 @@ export function VideoPlayerElement({
             clientLog('info', 'player', 'waiting (buffering)', { readyState: videoRef.current?.readyState })
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (waiting)')
           }}
-          onTimeUpdate={onTimeUpdate}
-          onLoadedMetadata={(e) => handleMetaLoaded(e.currentTarget, onTimeUpdate, onVideoCanPlay, disableNativeAutoplay)}
+          onTimeUpdate={() => { pendingPlay.onTimeUpdate(); onTimeUpdate() }}
+          onLoadedMetadata={(e) => {
+            handleMetaLoaded(e.currentTarget, onTimeUpdate, onVideoCanPlay, disableNativeAutoplay)
+            pendingPlay.onLoadedMetadata()
+          }}
           onProgress={() => {
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (progress)')
             onTimeUpdate()

@@ -8,7 +8,7 @@ import { usePendingPlay } from './usePendingPlay'
 type Call = { src: string; resolve: () => void; reject: (e: unknown) => void }
 let calls: Call[]
 let hidden = false
-let v: { src: string; paused: boolean; readyState: number; error: { code: number } | null; play: () => Promise<void>; load: () => void; removeAttribute: () => void }
+let v: { currentTime: number; seeking: boolean; src: string; paused: boolean; readyState: number; error: { code: number } | null; play: () => Promise<void>; load: () => void; removeAttribute: () => void }
 
 const named = (name: string) => Object.assign(new Error(name), { name })
 const flip = (h: boolean) => act(async () => { hidden = h; document.dispatchEvent(new Event('visibilitychange')) })
@@ -30,7 +30,7 @@ beforeEach(() => {
   hidden = false
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
   v = {
-    src: '', paused: true, readyState: 0, error: null,
+    currentTime: 0, seeking: false, src: '', paused: true, readyState: 0, error: null,
     play: () => new Promise<void>((resolve, reject) => { v.paused = false; calls.push({ src: v.src, resolve, reject }) }),
     removeAttribute: () => { v.src = '' },
     load: () => { v.paused = true; v.readyState = 0 },
@@ -217,6 +217,49 @@ describe('usePendingPlay', () => {
     act(() => { vi.advanceTimersByTime(1000) })
     expect(calls).toHaveLength(1)
     expect(h.result.current.pending).toBe(false)
+  })
+
+  it('plays after a source reload that never reaches canplay', async () => {
+    const h = mount()
+    act(() => h.result.current.onLoadedMetadata())
+    h.tap()
+    await act(async () => calls[0].reject(named('AbortError')))
+    v.load() // buffer retry: paused, no 'pause' event
+    act(() => h.result.current.onLoadedMetadata())
+    expect(calls).toHaveLength(2)
+    act(() => h.result.current.onLoadedMetadata())
+    expect(calls).toHaveLength(2)
+  })
+
+  it('waits for the resume position, survives a reload and ends on real progress', async () => {
+    const h = mount()
+    act(() => h.result.current.arm(600))
+    expect(h.result.current.pending).toBe(true)
+    expect(calls).toHaveLength(0)
+    await flip(true)
+    await flip(false) // empty element: reloaded
+    expect(calls[0].src).toBe('/a')
+    act(() => h.result.current.onLoadedMetadata())
+    expect(v.currentTime).toBe(600)
+    v.seeking = true
+    v.readyState = 4
+    act(() => h.result.current.onTimeUpdate())
+    expect(h.result.current.pending).toBe(true)
+    v.seeking = false
+    act(() => h.result.current.onTimeUpdate())
+    expect(h.result.current.pending).toBe(false)
+  })
+
+  it('a tap after a refusal keeps the loaded source and its position', async () => {
+    const h = mount()
+    h.tap()
+    await act(async () => calls[0].reject(named('NotAllowedError')))
+    expect(h.result.current.refused).toBe(true)
+    v.readyState = 3
+    v.src = 'kept'
+    h.tap()
+    expect(calls[1].src).toBe('kept')
+    expect(h.result.current.refused).toBe(false)
   })
 
   it('never absorbs a decode error', async () => {

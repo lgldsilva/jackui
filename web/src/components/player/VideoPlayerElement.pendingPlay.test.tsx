@@ -94,6 +94,38 @@ describe('VideoPlayerElement on iPhone', () => {
     expect(release).toHaveBeenCalledTimes(1)
   })
 
+  it('a refusal on return brings the button back, also for later files', async () => {
+    render(<VideoPlayerElement {...props({ disableNativeAutoplay: false, streamURL: '/api/b.mp4', currentTime: 40 })} />)
+    expect(playButton()).toBeNull()
+    play.mockRejectedValueOnce(Object.assign(new Error('no'), { name: 'NotAllowedError' }))
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(i18n.t('player.overlays.connectingSwarm'))).toBeNull()
+    await act(async () => { fireEvent.click(playButton()!) })
+    expect(playButton()).toBeNull()
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('"Try again" loads the source on the new element', () => {
+    const p = { disableNativeAutoplay: false, streamURL: '/api/b.mp4' }
+    const { rerender } = render(<VideoPlayerElement {...props(p)} />)
+    rerender(<VideoPlayerElement {...props({ ...p, videoError: true })} />)
+    rerender(<VideoPlayerElement {...props(p)} />)
+    expect(videoRef.current!.getAttribute('src')).toBe('/api/b.mp4')
+  })
+
+  it.each(['continueFrom', 'restart'])('resume prompt "%s" keeps the screen on until it plays', async (which) => {
+    const p = props({ streamURL: '/api/a.mp4', showResumePrompt: true, resumePosition: 90 })
+    const { rerender } = render(<VideoPlayerElement {...p} />)
+    const buttons = screen.getAllByRole('button')
+    await act(async () => { fireEvent.click(buttons[which === 'restart' ? 1 : 0]) })
+    expect(which === 'restart' ? p.onResumeRestart : p.onResumeContinue).toHaveBeenCalledTimes(1)
+    await act(async () => { rerender(<VideoPlayerElement {...p} showResumePrompt={false} />) })
+    expect(request).toHaveBeenCalledTimes(1)
+    await act(async () => { fireEvent.playing(videoRef.current!) })
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
   it('passes canplay, pause and real errors on to the player', () => {
     const p = props({ streamURL: '/api/a.mp4' })
     render(<VideoPlayerElement {...p} />)

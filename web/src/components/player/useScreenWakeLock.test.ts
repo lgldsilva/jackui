@@ -90,6 +90,17 @@ describe('useScreenWakeLock', () => {
     await expect(mount()).resolves.toBeTruthy()
   })
 
+  it('asks again when the page came back during a request that failed', async () => {
+    let refuse: (e: Error) => void = () => {}
+    request.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+    await mount()
+    await flip(true)
+    await flip(false)
+    expect(request).toHaveBeenCalledTimes(1)
+    await act(async () => refuse(new Error('hidden')))
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
   it('swallows a failing release', async () => {
     const { unmount } = await mount()
     locks[0].release.mockRejectedValue(new Error('gone'))

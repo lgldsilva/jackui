@@ -14,11 +14,14 @@ export function useScreenWakeLock(active: boolean, maxMs = WAKE_LOCK_MAX_MS): vo
     if (!active || !navigator.wakeLock) return
     let done = false
     let requesting = false
+    let returned = false // became visible while a request was in flight
     let sentinel: WakeLockSentinel | null = null
 
     const acquire = async () => {
+      if (requesting) returned = true
       if (done || requesting || document.hidden || (sentinel && !sentinel.released)) return
       requesting = true
+      returned = false
       try {
         const lock = await navigator.wakeLock.request('screen')
         sentinel = lock
@@ -28,6 +31,7 @@ export function useScreenWakeLock(active: boolean, maxMs = WAKE_LOCK_MAX_MS): vo
       } finally {
         requesting = false
       }
+      if (returned) void acquire()
     }
     const onVisibility = () => { void acquire() }
     const stop = () => {
