@@ -46,18 +46,6 @@ var localSubtitleExtensions = map[string]string{
 	".sub": "sub",
 }
 
-// localProbeCache caches ffprobe results per absolute path + mtime, so opening
-// the same file twice in a session doesn't re-probe.
-type localProbeKey struct {
-	path  string
-	mtime int64
-}
-
-var (
-	localProbeCacheMu sync.RWMutex
-	localProbeCache   = make(map[localProbeKey]streamer.ProbeResult)
-)
-
 func LocalProbe(b *lb.Browser) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		mount := c.Query("mount")
@@ -69,53 +57,38 @@ func LocalProbe(b *lb.Browser) gin.HandlerFunc {
 		if !CheckMountAccess(b, c, mount) {
 			return
 		}
-		abs, st, ok := resolveLocalProbeFile(c, b, mount, path)
+		abs, ok := resolveLocalProbeFile(c, b, mount, path)
 		if !ok {
-			return
-		}
-		key := localProbeKey{abs, st.ModTime().UnixNano()}
-		localProbeCacheMu.RLock()
-		v, ok := localProbeCache[key]
-		localProbeCacheMu.RUnlock()
-		if ok {
-			c.JSON(http.StatusOK, v)
 			return
 		}
 		result, ok := runLocalFFProbe(c, abs)
 		if !ok {
 			return
 		}
-		localProbeCacheMu.Lock()
-		if len(localProbeCache) >= 2000 {
-			localProbeCache = make(map[localProbeKey]streamer.ProbeResult)
-		}
-		localProbeCache[key] = result
-		localProbeCacheMu.Unlock()
 		c.JSON(http.StatusOK, result)
 	}
 }
 
-func resolveLocalProbeFile(c *gin.Context, b *lb.Browser, mount, path string) (string, os.FileInfo, bool) {
+func resolveLocalProbeFile(c *gin.Context, b *lb.Browser, mount, path string) (string, bool) {
 	abs, err := b.ResolvePath(mount, ScopePath(b, c, mount, path))
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadRequest, err)
-		return "", nil, false
+		return "", false
 	}
-	st, err := os.Stat(abs)
-	if err != nil {
+	if _, err := os.Stat(abs); err != nil {
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
-		return "", nil, false
+		return "", false
 	}
-	return abs, st, true
+	return abs, true
 }
 
 func runLocalFFProbe(c *gin.Context, abs string) (streamer.ProbeResult, bool) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), localProbeLimit)
 	defer cancel()
 	// Unified probe: same ffprobe invocation + parser as the torrent path
 	// (streamer.Probe), so /api/local/probe returns exactly the shape /stream/probe
 	// does — no duplicate decoder to drift.
-	result, err := streamer.ProbeLocal(ctx, abs)
+	result, err := cachedLocalProbe(ctx, abs)
 	if err != nil {
 		httpshared.RespondError(c, http.StatusBadGateway, err)
 		return streamer.ProbeResult{}, false

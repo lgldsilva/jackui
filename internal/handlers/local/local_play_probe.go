@@ -72,14 +72,18 @@ type localProbe struct {
 }
 
 func probeLocalFile(ctx context.Context, path string) (localProbe, error) {
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	return probeLocalFileWithin(ctx, path, localProbeWait)
+}
+
+func probeLocalFileWithin(ctx context.Context, path string, wait time.Duration) (localProbe, error) {
+	cctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	// Reuse the unified probe (streamer.ProbeLocal → parseProbeOutput) instead of
+	// Reuse the unified probe (cachedLocalProbe → streamer.ProbeLocal) instead of
 	// a second ffprobe invocation + parser. localProbe only needs a subset:
 	// DurationSec is reused by the HLS session to skip the slow 30s seekable probe
 	// (the rclone/Drive latency win); Container/VideoCodec/AudioCodec drive the
 	// direct-vs-HLS decision.
-	res, err := streamer.ProbeLocal(cctx, path)
+	res, err := cachedLocalProbe(cctx, path)
 	if err != nil {
 		return localProbe{}, err
 	}

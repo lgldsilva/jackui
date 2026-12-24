@@ -1,0 +1,95 @@
+package driveplayback
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/lgldsilva/jackui/internal/access"
+	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/publicationintent"
+)
+
+// question is who wants to play what, with the copies found when they asked.
+type question struct {
+	user   int
+	target target
+	copies []driveCopy
+}
+
+// allowed: a grant to one of the destinations, being an administrator, or a
+// finished download of one's own. onDisk also asks for that download's file. An
+// error means nobody could tell; it never hides a yes.
+func (g *Guard) allowed(ctx context.Context, q question, onDisk bool) (bool, error) {
+	ok, grantErr := g.granted(ctx, q)
+	if ok {
+		return true, nil
+	}
+	ok, adminErr := g.admin(ctx, q.user)
+	if ok {
+		return true, nil
+	}
+	ok, ownErr := g.owns(ctx, q, onDisk)
+	if ok {
+		return true, nil
+	}
+	return false, errors.Join(grantErr, adminErr, ownErr)
+}
+
+func (g *Guard) granted(ctx context.Context, q question) (bool, error) {
+	asked := map[publicationintent.Authorization]bool{}
+	var outage error
+	for _, c := range q.copies {
+		for _, d := range c.dests {
+			bind := publicationintent.Authorization{PrincipalID: int64(q.user), AccountID: d.account, DestinationID: d.logical}
+			if asked[bind] {
+				continue
+			}
+			asked[bind] = true
+			err := g.grants.Authorize(ctx, bind)
+			if err == nil {
+				return true, nil
+			}
+			if !errors.Is(err, publicationintent.ErrAuthorizationRefused) {
+				outage = err
+			}
+		}
+	}
+	return false, outage
+}
+
+// admin reads the account, never the token, and without the ceiling of a paired
+// device: an administrator plays on the TV too.
+func (g *Guard) admin(ctx context.Context, user int) (bool, error) {
+	if g.Access != nil {
+		view, err := g.Access.ViewFor(ctx, user, false)
+		if errors.Is(err, access.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && view.Permissions[access.Admin], err
+	}
+	var role auth.Role
+	var status auth.Status
+	err := g.DB.QueryRowContext(ctx, `SELECT role, status FROM users WHERE id = $1`, user).Scan(&role, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && role == auth.RoleAdmin && (status == auth.StatusActive || status == auth.StatusLegacyActive), err
+}
+
+// owns: the row is enough on an edge, whose downloads live on the primary, and
+// during a response.
+func (g *Guard) owns(ctx context.Context, q question, onDisk bool) (bool, error) {
+	rows, err := g.rows(ctx, q.target)
+	if err != nil {
+		return false, err
+	}
+	own := ownRows(rows, q.user, g.drive.holds)
+	if len(own) == 0 || !onDisk {
+		return len(own) > 0, nil
+	}
+	if q.target.art {
+		return g.anyOnDisk(own), nil
+	}
+	return g.fileOnDisk(ctx, q, own)
+}
