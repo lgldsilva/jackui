@@ -1,5 +1,26 @@
 {
   "manager": {
+    "general": {
+      "transfer": "Transferência",
+      "torrent": "Torrent",
+      "eta": "Tempo restante",
+      "connections": "Conexões",
+      "ofMax": "{{total}} (máx. {{max}})",
+      "inSession": "{{value}} nesta sessão",
+      "average": "média {{value}}",
+      "nodeLimit": "Limite do servidor",
+      "unlimited": "sem limite",
+      "wasted": "Desperdiçado (estimado)",
+      "pieces": "Peças",
+      "have": "tem {{total}}",
+      "createdBy": "Criado por",
+      "createdAt": "Criado em",
+      "hashV1": "Hash v1",
+      "hashV2": "Hash v2",
+      "comment": "Comentário",
+      "copy": "Copiar hash",
+      "failed": "Não foi possível carregar todos os detalhes."
+    },
     "col": {
       "queue": "#",
       "seeds": "Seeds",
@@ -189,7 +210,7 @@
     "pause": "Pausar",
     "resume": "Retomar",
     "seed": "Semear",
-    "summary": "Resumo",
+    "summary": "Geral",
     "peers": "Pares",
     "trackers": "Trackers",
     "files": "Arquivos",

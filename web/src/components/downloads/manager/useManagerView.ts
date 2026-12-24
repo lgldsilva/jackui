@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { save, usePersistedState } from '../../../lib/storage'
 import type { Tab } from '../tabs'
-import type { Panel } from './Details'
+import { panels, type Panel } from './Details'
 import type { Menu } from './ManagerMenu'
 import { filterIds, filterRows, noFilters, type Filters, type Hosts } from './filters'
 import { visibleSelection, type Row } from './queue'
@@ -47,7 +47,8 @@ export function useManagerUi({ activeTab, tab, domain, changeDomain }: Page) {
   const [search, setSearch] = useState(noSearch)
   const [selected, setSelected] = useState(new Set<string>())
   const [focus, setFocus] = useState('')
-  const [panel, setPanel] = useState<Panel>('summary')
+  const [savedPanel, setPanel] = usePersistedState<Panel>('downloads.panel', 'files')
+  const panel = panels.includes(savedPanel) ? savedPanel : 'files'
   const [menu, setMenu] = useState<Menu>()
   const [show, setShow] = useState(false)
   function reset() {
@@ -67,8 +68,7 @@ export function useManagerUi({ activeTab, tab, domain, changeDomain }: Page) {
   }
   function inspect(id: string, section?: Panel) {
     setFocus(id); setMenu(undefined)
-    if (section) setPanel(section)
-    else if (!focus) setPanel('files') // first open: files tab; switching parents keeps the last tab
+    if (section) setPanel(section) // else the last tab used
   }
   const clear = () => filter({ ...noFilters, category: undefined, tracker: undefined })
   return { filters, filter, clear, open, release, search, changeSearch, selected, setSelected, focus, setFocus, panel, setPanel, menu, setMenu, show, setShow, reset, inspect }

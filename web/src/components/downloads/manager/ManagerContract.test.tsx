@@ -96,7 +96,7 @@ const row = (name: string) => all('.dm-row').find(r => at('.dm-name', r).textCon
 const cells = (name: string) => [...row(name).children].slice(1, -2).map(el => el.textContent)
 
 describe('context menu', () => {
-  const sections = ['Summary', 'Peers', 'Trackers', 'Files']
+  const sections = ['General', 'Peers', 'Trackers', 'Files']
   const openMenu = (name: string, x = 10, y = 20) =>
     fireEvent.contextMenu(at('.dm-hit', row(name)), { clientX: x, clientY: y })
   const item = (label: string) => all('.dm-menu button').find(b => b.textContent === label)!
@@ -156,7 +156,7 @@ describe('context menu', () => {
     expect(document.querySelector('.dm-context')).toBeNull()
     expect(document.querySelector('.dm-detail')).toBeNull()
     openMenu('Pack')
-    fireEvent.click(item('Summary'))
+    fireEvent.click(item('General'))
     expect(document.querySelector('.dm-context')).toBeNull()
     expect(at('.dm-summary')).toHaveTextContent('Drive1')
     expect(row('Pack').dataset.active).toBe('true')

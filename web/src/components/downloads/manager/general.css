@@ -1,0 +1,8 @@
+.dm-general {font-size:12px;margin-top:14px;display:grid;gap:14px}
+.dm-general h4 {font-weight:600;color:var(--text-secondary);border-bottom:1px solid var(--line);padding-bottom:4px;margin-bottom:8px}
+.dm-general dl {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:6px 18px}
+.dm-general dl>div {display:flex;gap:8px;min-width:0}
+.dm-general dt {color:var(--text-secondary);flex:0 0 112px}
+.dm-general dd {min-width:0;overflow-wrap:anywhere;white-space:pre-line}
+.dm-general dd .truncate {white-space:normal}
+.dm-general dd button {vertical-align:middle;padding:3px}
