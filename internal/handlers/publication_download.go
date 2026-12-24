@@ -116,7 +116,7 @@ func (f PublicationFiles) send(c *gin.Context) {
 func respondPublicationFile(c *gin.Context, err error) {
 	status, msg := publicationFileError(err)
 	if status >= http.StatusInternalServerError {
-		slog.WarnContext(c.Request.Context(), "published file unavailable", "publication", c.Param("id"), "err", err)
+		slog.WarnContext(c.Request.Context(), "published file unavailable", "publication", httpshared.SanitizeForLog(c.Param("id")), "err", err)
 	}
 	if th, ok := publicationdrive.ThrottleOf(err); ok && th.RetryAfter > 0 {
 		c.Header("Retry-After", strconv.Itoa(int(th.RetryAfter.Seconds())))
