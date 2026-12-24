@@ -14,7 +14,8 @@ import (
 const (
 	keyframeIndexMax  = 32 << 20 // largest index (or moov) worth reading
 	keyframeHeadBytes = 64 << 10
-	keyframeCacheMax  = 512
+	keyframesMax      = 50_000 // an episode has hundreds
+	keyframeCacheMax  = 128
 )
 
 var (

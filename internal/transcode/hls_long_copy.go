@@ -21,6 +21,7 @@ const (
 	copySeekBack     = 0.5
 	copyBarrenRuns   = 2 // runs in a row without a new segment before giving up
 	copyFailuresMax  = 512
+	copyRetryAfter   = 10 * time.Minute // when the failure may be the disk, not the file
 	copyFirstSegment = "seg_00000.ts"
 )
 
@@ -90,7 +91,7 @@ func (m *HLSSessionManager) planLongCopy(ctx context.Context, opts HLSStartOpts,
 		!managedPlayback(opts.Playback) || src.FPS <= 0 || src.Size <= 0 || src.Size > longCopyMaxBytes {
 		return nil
 	}
-	if _, bad := m.copyFailures.get(src.contentKey()); bad {
+	if until, bad := m.copyFailures.get(src.contentKey()); bad && (until.IsZero() || time.Now().Before(until)) {
 		return nil
 	}
 	keys, err := m.keyframes.times(ctx, src)
@@ -210,7 +211,7 @@ func (s *HLSSession) superviseCopy(ctx context.Context, cancel context.CancelFun
 	failed := s.copyFailed
 	s.mu.Unlock()
 	if failed && s.mgr != nil {
-		s.mgr.copyFailures.put(long.content, struct{}{})
+		s.mgr.refuseCopy(long.content, err)
 	}
 	close(done)
 }
@@ -223,6 +224,16 @@ func (s *HLSSession) noteCopyErrorLocked(err error, produced int) {
 		s.barrenRuns++
 	}
 	s.copyFailed = errors.Is(err, errCopyDiverged) || s.barrenRuns >= copyBarrenRuns
+}
+
+// refuseCopy remembers not to copy this content: for good when the file does not
+// suit, for a while when reading it failed.
+func (m *HLSSessionManager) refuseCopy(content string, reason error) {
+	var until time.Time
+	if !errors.Is(reason, errCopyDiverged) {
+		until = time.Now().Add(copyRetryAfter)
+	}
+	m.copyFailures.put(content, until)
 }
 
 // proveCopy waits for the first copied segment before anyone gets the playlist.
@@ -249,11 +260,11 @@ func (s *HLSSession) proveCopy(ctx context.Context) bool {
 // convertInstead turns a session nobody has seen yet into a conversion that
 // reads the same source.
 func (m *HLSSessionManager) convertInstead(s *HLSSession, encoder string) error {
-	m.copyFailures.put(s.spec.long.content, struct{}{})
 	s.mu.Lock()
-	done := s.done
+	done, reason := s.done, s.exitErr
 	s.mu.Unlock()
 	<-done
+	m.refuseCopy(s.spec.long.content, reason)
 	files, err := filepath.Glob(filepath.Join(s.Dir, "seg_*.ts"))
 	if err != nil {
 		return err

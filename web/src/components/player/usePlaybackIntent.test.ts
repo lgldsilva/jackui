@@ -2,7 +2,8 @@ import { renderHook, waitFor, act } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../api/http'
 import { buildLocalHash } from '../../api/local-base'
-import { useCopyFallback, usePlaybackIntent } from './usePlaybackIntent'
+import { createPlaybackProgressStore } from './playbackProgressStore'
+import { savePlayhead, useCopyFallback, usePlaybackIntent } from './usePlaybackIntent'
 
 vi.mock('../../api/http', () => ({ api: { post: vi.fn() } }))
 
@@ -87,16 +88,19 @@ it('stops an old player when the server reports replacement on another device', 
 })
 
 it('turns a copy that failed on the server into one converted retry of the same media', async () => {
-  const setCopyFailure = vi.fn()
+  const order: string[] = []
+  const keep = () => { order.push('keep') }
+  const setCopyFailure = vi.fn(() => { order.push('switch') })
   const setForceH264 = vi.fn()
   const { rerender } = renderHook(({ status, media }: { status?: string; media: string }) =>
-    useCopyFallback(status, media, setCopyFailure, setForceH264), { initialProps: { status: 'active', media: 'm1' } as { status?: string; media: string } })
+    useCopyFallback(status, media, keep, setCopyFailure, setForceH264), { initialProps: { status: 'active', media: 'm1' } as { status?: string; media: string } })
   rerender({ status: undefined, media: 'm1' })
   rerender({ status: 'copy_failed', media: '' })
   expect(setForceH264).not.toHaveBeenCalled()
   rerender({ status: 'copy_failed', media: 'm1' })
   rerender({ status: 'copy_failed', media: 'm1' })
   expect(setCopyFailure.mock.calls).toEqual([['m1']])
+  expect(order).toEqual(['keep', 'switch'])
   expect(setForceH264.mock.calls).toEqual([[true]])
   rerender({ status: 'active', media: 'm1' })
   expect(setForceH264).toHaveBeenCalledTimes(1)
@@ -113,4 +117,18 @@ it('learns from the periodic status that the copy failed, without blocking playb
   expect(result.current.blocked).toBe(false)
   unmount()
   vi.useRealTimers()
+})
+
+it('keeps the target of a pending seek, never the zero of an emptied player', () => {
+  const store = createPlaybackProgressStore()
+  const video = document.createElement('video')
+  store.setCurrentTime(2)
+  let at = 320
+  Object.defineProperty(video, 'currentTime', { get: () => at })
+  savePlayhead(video, store.setCurrentTime)
+  expect(store.getSnapshot().currentTime).toBe(320)
+  at = 0
+  savePlayhead(video, store.setCurrentTime)
+  savePlayhead(null, store.setCurrentTime)
+  expect(store.getSnapshot().currentTime).toBe(320)
 })

@@ -6,8 +6,12 @@ import (
 	"errors"
 	"math"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
+
+	"github.com/lgldsilva/jackui/internal/fftest"
 )
 
 func TestKeyframeIndexMatchesFFprobe(t *testing.T) {
@@ -45,10 +49,58 @@ func TestKeyframeIndexMatchesFFprobe(t *testing.T) {
 	}
 }
 
+func tinyFile(t testing.TB, name string, args ...string) []byte {
+	t.Helper()
+	fftest.Require(t, "ffmpeg")
+	path := filepath.Join(t.TempDir(), name)
+	runTool(t, "ffmpeg", append(append([]string{"-v", "error", "-f", "lavfi", "-i", "color=size=32x32:rate=2:duration=9",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "8", "-pix_fmt", "yuv420p"}, args...), path)...)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A small file may hold an index made to exhaust memory when read naively.
+func TestHostileIndexStaysCheap(t *testing.T) {
+	box := func(kind string, data []byte) []byte {
+		return append(append(binary.BigEndian.AppendUint32(nil, uint32(len(data)+8)), kind...), data...)
+	}
+	filler := bytes.Repeat(box("free", nil), 2<<20)
+	mp4 := append(box("ftyp", nil), box("moov", filler)...)
+	var ids []byte
+	for i := range 1 << 20 {
+		ids = append(ids, 0x20|byte(i>>16), byte(i>>8), byte(i), 0x80)
+	}
+	var l mkvLayout
+	for name, read := range map[string]func(){
+		"mp4 boxes": func() { _, _ = readKeyframes(bytes.NewReader(mp4), int64(len(mp4))) },
+		"mkv ids":   func() { l.take(mkvElement{id: mkvInfo, data: ids}) },
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		read()
+		runtime.ReadMemStats(&after)
+		if used := after.TotalAlloc - before.TotalAlloc; used > 40<<20 {
+			t.Errorf("%s: %d MB allocated", name, used>>20)
+		}
+	}
+	keys := mp4Full(0, keyframesMax+1, slices.Repeat([]uint32{1}, keyframesMax+1)...)
+	stbl := box("stbl", append(box("stss", keys), box("stts", mp4Full(0, 1, 1<<30, 1))...))
+	mdhd := box("mdhd", append(make([]byte, 12), 0, 0, 3, 0xE8, 0, 0, 0, 0))
+	if got := mp4TrackKeyframes(box("mdia", append(mdhd, box("minf", stbl)...)), 1000); got != nil {
+		t.Errorf("kept %d keyframes", len(got))
+	}
+}
+
 func FuzzReadKeyframes(f *testing.F) {
 	f.Add([]byte("\x1aE\xdf\xa3\x80\x18S\x80g\x8a\x16T\xaek\x85\xae\x83\xd7\x81\x01"))
 	f.Add([]byte("\x00\x00\x00\x08ftyp\x00\x00\x00\x10moov\x00\x00\x00\x08trak"))
 	f.Add([]byte("\x00\x00\x00\x08ftyp\x00\x00\x00\x01moov\xff\xff\xff\xff\xff\xff\xff\xff"))
+	for _, name := range []string{"a.mkv", "a.mp4"} {
+		f.Add(tinyFile(f, name))
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if len(b) == 0 {
 			return
@@ -63,6 +115,7 @@ func FuzzReadKeyframes(f *testing.F) {
 func FuzzSplitTS(f *testing.F) {
 	f.Add(bytes.Repeat([]byte{0x47}, tsPacket*3))
 	f.Add(append([]byte{0x47, 0x40, 0, 0x10, 0xFF}, make([]byte, 183)...))
+	f.Add(tinyFile(f, "a.ts", "-output_ts_offset", "0.1", "-muxdelay", "0", "-muxpreload", "0", "-mpegts_flags", "+pat_pmt_at_frames"))
 	dir := f.TempDir()
 	f.Fuzz(func(_ *testing.T, b []byte) {
 		s := &tsSplitter{dir: dir, plan: &copyPlan{starts: []float64{0, 4}, end: 8}, published: func(int) error { return nil }}

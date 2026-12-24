@@ -5,37 +5,32 @@ import (
 	"io"
 )
 
-type mp4Box struct {
-	kind string
-	data []byte
-}
-
-// mp4Boxes splits a buffer into its child boxes, dropping a malformed tail.
-func mp4Boxes(b []byte) []mp4Box {
-	var out []mp4Box
+// mp4Each walks the child boxes until visit says stop or one is malformed.
+func mp4Each(b []byte, visit func(kind, data []byte) bool) {
 	for len(b) >= 8 {
 		size, head := uint64(binary.BigEndian.Uint32(b)), uint64(8)
 		if size == 1 && len(b) >= 16 {
 			size, head = binary.BigEndian.Uint64(b[8:]), 16
 		}
 		if size < head || size > uint64(len(b)) {
-			break
+			return
 		}
-		out = append(out, mp4Box{string(b[4:8]), b[head:size]})
+		if !visit(b[4:8], b[head:size]) {
+			return
+		}
 		b = b[size:]
 	}
-	return out
 }
 
 func mp4Find(b []byte, path ...string) []byte {
 	for _, name := range path {
 		var next []byte
-		for _, x := range mp4Boxes(b) {
-			if x.kind == name {
-				next = x.data
-				break
+		mp4Each(b, func(kind, data []byte) bool {
+			if string(kind) == name {
+				next = data
 			}
-		}
+			return string(kind) != name
+		})
 		if next == nil {
 			return nil
 		}
@@ -62,13 +57,17 @@ func mp4Keyframes(r io.ReaderAt, size int64) ([]float64, error) {
 		return nil, err
 	}
 	movieScale := mp4Timescale(mp4Find(moov, "mvhd"))
-	for _, t := range mp4Boxes(moov) {
-		if h := mp4Find(t.data, "mdia", "hdlr"); t.kind == "trak" && len(h) >= 12 && string(h[8:12]) == "vide" {
-			if out := mp4TrackKeyframes(t.data, movieScale); out != nil {
-				return out, nil
+	var video []byte
+	mp4Each(moov, func(kind, data []byte) bool {
+		if string(kind) == "trak" {
+			if h := mp4Find(data, "mdia", "hdlr"); len(h) >= 12 && string(h[8:12]) == "vide" {
+				video = data
 			}
-			break
 		}
+		return video == nil
+	})
+	if out := mp4TrackKeyframes(video, movieScale); out != nil {
+		return out, nil
 	}
 	return nil, errNoKeyframeIndex
 }
@@ -117,7 +116,7 @@ func mp4TrackKeyframes(trak []byte, movieScale float64) []float64 {
 	decode := mp4Runs{table: mp4Table(mp4Find(stbl, "stts"), 8)}
 	shift := mp4Runs{table: mp4Table(mp4Find(stbl, "ctts"), 8)}
 	offset, ok := mp4EditOffset(mp4Find(trak, "edts", "elst"), scale, movieScale)
-	if scale == 0 || len(keys) == 0 || !ok {
+	if scale == 0 || len(keys) == 0 || len(keys)/4 > keyframesMax || !ok {
 		return nil
 	}
 	out := make([]float64, 0, len(keys)/4)

@@ -100,7 +100,10 @@ func (l *mkvLayout) take(e mkvElement) {
 		mkvEach(e.data, func(s mkvElement) bool {
 			f := mkvFields(s.data)
 			if pos := f[mkvSeekPos]; s.id == mkvSeek && pos < 1<<62 {
-				l.seek[f[mkvSeekID]] = int64(pos)
+				switch id := f[mkvSeekID]; id {
+				case mkvInfo, mkvTracks, mkvCues:
+					l.seek[id] = int64(pos)
+				}
 			}
 			return true
 		})
@@ -120,11 +123,15 @@ func (l *mkvLayout) take(e mkvElement) {
 	}
 }
 
-// mkvFields reads the children of an element as numbers.
+// mkvFields reads the children this package knows as numbers. The others are
+// left out: a hostile file may have millions.
 func mkvFields(b []byte) map[uint64]uint64 {
 	out := make(map[uint64]uint64)
 	mkvEach(b, func(f mkvElement) bool {
-		out[f.id] = mkvUint(f.data)
+		switch f.id {
+		case mkvSeekID, mkvSeekPos, mkvTimeScale, mkvTrackNumber, mkvTrackType:
+			out[f.id] = mkvUint(f.data)
+		}
 		return true
 	})
 	return out
@@ -151,7 +158,11 @@ func mkvKeyframes(r io.ReaderAt, size int64, head []byte) ([]float64, error) {
 			return nil, err
 		}
 	}
-	return l.cueTimes(cues), nil
+	keys := l.cueTimes(cues)
+	if len(keys) > keyframesMax {
+		return nil, errNoKeyframeIndex
+	}
+	return keys, nil
 }
 
 func mkvReadLayout(head []byte) (l mkvLayout, cues []byte) {
@@ -218,7 +229,7 @@ func (l *mkvLayout) cueTimes(cues []byte) []float64 {
 		if p.id == mkvCuePoint && video {
 			out = append(out, float64(ticks)*float64(l.scale)/1e9)
 		}
-		return true
+		return len(out) <= keyframesMax
 	})
 	return out
 }

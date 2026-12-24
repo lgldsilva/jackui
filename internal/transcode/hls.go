@@ -76,7 +76,7 @@ type HLSSessionManager struct {
 	gpuSem *gpuSem
 
 	keyframes    *keyframeReader
-	copyFailures boundedCache[struct{}] // content whose copy broke: convert it from then on
+	copyFailures boundedCache[time.Time] // content whose copy broke: convert it from then on
 }
 
 // VODMode is defined in hls_vod.go.
@@ -188,7 +188,7 @@ func NewHLSManager(baseDir string) (*HLSSessionManager, error) {
 		starting:     make(map[string]chan struct{}),
 		stopCh:       make(chan struct{}),
 		keyframes:    newKeyframeReader(),
-		copyFailures: newBoundedCache[struct{}](copyFailuresMax),
+		copyFailures: newBoundedCache[time.Time](copyFailuresMax),
 		gpuSem:       newGPUSem(gpuTranscodeLimitFromEnv()),
 
 		startingOwner: make(map[string]string),

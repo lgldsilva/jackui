@@ -181,7 +181,7 @@ const hlsInitialPrefetchWindow = 5 * time.Second
 // read-ahead window). Everything in between is normal buffering — the running
 // sequential encoder will reach it, so we let the caller wait.
 func (s *HLSSession) EnsureSegment(idx int) {
-	if s.spec == nil || !s.spec.vod {
+	if s.spec == nil || !s.spec.vod || idx < 0 {
 		return
 	}
 	s.mu.Lock()

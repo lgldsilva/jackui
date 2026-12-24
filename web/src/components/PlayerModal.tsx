@@ -1,6 +1,6 @@
-import { useCopyFallback, usePlaybackIntent } from './player/usePlaybackIntent'
+import { savePlayhead, useCopyFallback, usePlaybackIntent } from './player/usePlaybackIntent'
 import { usePlaybackPreference } from './player/playbackPreference'
-import { useState, useEffect, useRef, lazy, Suspense } from 'react'
+import { useCallback, useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Loader2, AlertCircle, Maximize2 } from 'lucide-react'
 import {
@@ -361,7 +361,8 @@ export default function PlayerModal({
   const automatic = fileOrigin && fileOrigin.result === result ? fileOrigin.passive : passive
   const hls = computeIsTranscoded({ info, selectedFile, preference, transcodeAudio, forceH264, burnSubTrack, probe })
   const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
-  useCopyFallback(intent.status, mediaKey, setCopyFailure, setForceH264)
+  const keepPosition = useCallback(() => savePlayhead(videoRef.current, setCurrentTime), [setCurrentTime])
+  useCopyFallback(intent.status, mediaKey, keepPosition, setCopyFailure, setForceH264)
   const retryPosition = useRef(0)
   const lastMedia = useRef(mediaKey)
   useEffect(() => {
@@ -578,6 +579,7 @@ export default function PlayerModal({
               renderVideoError={renderVideoError}
               videoDiagnostic={videoDiagnostic}
               onVideoError={() => {
+                keepPosition()
                 if (isTranscoded && videoRef.current?.error?.code === 3 && streamURL.includes('smart=1')) setCopyFailure(mediaKey)
                 handleVideoError()
               }}

@@ -26,7 +26,7 @@ type clip struct {
 	keys, video []float64
 }
 
-func runTool(t *testing.T, name string, args ...string) string {
+func runTool(t testing.TB, name string, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -159,21 +159,19 @@ func maxGap(v []float64) float64 {
 func TestLongCopyKeepsEveryFrameAcrossSeeks(t *testing.T) {
 	installFastCapsForTest(t)
 	for _, tc := range []struct {
-		name, x264 string
-		bframes    int
-		remux      []string
+		name    string
+		bframes int
+		remux   []string
 	}{
-		{"b.mkv", "", 2, nil},
-		{"nob.mkv", "", 0, nil},
-		{"b.mp4", "", 2, nil},
-		{"nob.mp4", "", 0, nil},
-		{"open.mkv", ":open-gop=1", 2, nil},
-		{"open.mp4", ":open-gop=1", 2, nil},
-		{"late.mkv", "", 2, []string{"-itsoffset", "0.4"}},
+		{"b.mkv", 2, nil},
+		{"nob.mkv", 0, nil},
+		{"b.mp4", 2, nil},
+		{"nob.mp4", 0, nil},
+		{"late.mkv", 2, []string{"-itsoffset", "0.4"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c := makeClip(t, tc.name, tc.bframes, "b-adapt=0"+tc.x264, tc.remux...)
+			c := makeClip(t, tc.name, tc.bframes, "b-adapt=0", tc.remux...)
 			m := newTestManager(t)
 			s := startSession(t, m, c.opts(t, m, "k"))
 			checkCopied(t, s, c)
@@ -255,6 +253,60 @@ func TestLongCopyRefusals(t *testing.T) {
 				t.Fatalf("copied anyway: %+v", s.spec)
 			}
 		})
+	}
+}
+
+// With an open GOP every frame is there, but Chromium stops with a decoding error
+// right after a seek: such a file is converted before anyone gets the playlist.
+func TestLongCopyConvertsOpenGOP(t *testing.T) {
+	installFastCapsForTest(t)
+	for _, name := range []string{"open.mkv", "open.mp4"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := makeClip(t, name, 2, "b-adapt=0:open-gop=1")
+			m := newTestManager(t)
+			o := c.opts(t, m, "k")
+			s := startSession(t, m, o)
+			if s.SegmentDurations() != nil || s.CopiesVideo() || s.CopyFailed() {
+				t.Fatal("still copying")
+			}
+			if until, bad := m.copyFailures.get(o.LongCopy.contentKey()); !bad || !until.IsZero() {
+				t.Fatalf("not refused for good: %v, %v", bad, until)
+			}
+		})
+	}
+}
+
+func TestReadFailureRefusesTheCopyOnlyForAWhile(t *testing.T) {
+	installFastCapsForTest(t)
+	c := makeClip(t, "a.mkv", 0, "b-adapt=0")
+	m := newTestManager(t)
+	o := c.opts(t, m, "k")
+	key := o.LongCopy.contentKey()
+	copies := func() bool { return m.planLongCopy(t.Context(), o, true, c.duration) != nil }
+	m.refuseCopy(key, io.ErrUnexpectedEOF)
+	if until, _ := m.copyFailures.get(key); until.IsZero() || copies() {
+		t.Fatalf("until %v", until)
+	}
+	m.copyFailures.put(key, time.Now().Add(-time.Second))
+	if !copies() {
+		t.Fatal("never tried again")
+	}
+	m.refuseCopy(key, diverged("x"))
+	if copies() {
+		t.Fatal("a file that does not suit was tried again")
+	}
+}
+
+func TestEnsureSegmentIgnoresANegativeIndex(t *testing.T) {
+	installFastCapsForTest(t)
+	c := makeClip(t, "a.mkv", 0, "b-adapt=0")
+	m := newTestManager(t)
+	s := startSession(t, m, c.opts(t, m, "k"))
+	gen := s.gen
+	s.EnsureSegment(-1)
+	if s.gen != gen || s.CopyFailed() {
+		t.Fatal("relaunched")
 	}
 }
 
@@ -349,21 +401,26 @@ func TestLongCopyWaitsForThePlayerAndResumes(t *testing.T) {
 	}
 }
 
+// waitSettled waits for a copy to run as far ahead as it may, and then for it to
+// stay there: a pause on the way is only a slow machine.
 func waitSettled(t *testing.T, s *HLSSession) int {
 	t.Helper()
+	plan := s.longPlan()
+	s.mu.Lock()
+	limit := plan.startOf(s.lastRequested) + copyAheadSec
+	s.mu.Unlock()
 	last, same := -1, 0
-	for range 200 {
+	for range 400 {
 		time.Sleep(50 * time.Millisecond)
-		if hi := s.highestSeg(); hi == last {
-			same++
-		} else {
+		if hi := s.highestSeg(); hi != last || plan.startOf(hi+1) <= limit {
 			last, same = hi, 0
+			continue
 		}
-		if same == 12 {
+		if same++; same == 12 {
 			return last
 		}
 	}
-	t.Fatal("never settled")
+	t.Fatalf("never settled: segment %d", last)
 	return 0
 }
 

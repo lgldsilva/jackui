@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	tsPacket     = 188
-	tsClock      = 90000.0
-	tsTolerance  = 0.05 // seconds between a planned and a real keyframe
-	tsParamBytes = 2048 // how far into a segment its SPS and PPS may be
+	tsPacket    = 188
+	tsClock     = 90000.0
+	tsTolerance = 0.05 // seconds between a planned and a real keyframe
+	tsOpenBytes = 8192 // how far into a segment its first slice may be
 )
 
 // errCopyDiverged means the stream does not match the plan the playlist was
@@ -39,13 +39,14 @@ type tsSplitter struct {
 
 	file    *os.File
 	out     *bufio.Writer
-	held    []byte // tables not written yet: they belong to what follows them
+	held    []byte // not written yet: tables, or the unproven start of a segment
 	pat     []byte
 	pmt     []byte
 	pmtPID  int
 	started bool
-	params  []byte // first video bytes of the segment, until SPS and PPS are seen
-	seeking bool   // still looking for them
+	head    []byte // first video bytes of a segment, until its first slice
+	proving bool   // still looking for that slice
+	cutting bool   // what is being proved is the segment after seg
 }
 
 func (t *tsSplitter) segPath(i int) string {
@@ -81,8 +82,8 @@ func (t *tsSplitter) finish() error {
 	if !t.started || t.seg != t.plan.segments()-1 {
 		return io.ErrUnexpectedEOF
 	}
-	if t.seeking {
-		return diverged("segment %d has no parameter sets", t.seg)
+	if t.proving {
+		return diverged("no picture at the end of segment %d", t.seg)
 	}
 	return t.close()
 }
@@ -123,16 +124,7 @@ func (t *tsSplitter) packet(p []byte) error {
 	pid := int(p[1]&0x1F)<<8 | int(p[2])
 	body, random := tsPayload(p)
 	start := p[1]&0x40 != 0
-	switch {
-	case pid == 0:
-		t.pat = append(t.pat[:0], p...)
-		if start {
-			t.pmtPID = patProgram(body)
-		}
-	case t.pmtPID != 0 && pid == t.pmtPID:
-		t.pmt = append(t.pmt[:0], p...)
-	}
-	if pid == 0 || pid == 0x11 || (t.pmtPID != 0 && pid == t.pmtPID) {
+	if t.table(pid, p, body, start) {
 		t.held = append(t.held, p...)
 		return nil
 	}
@@ -146,8 +138,12 @@ func (t *tsSplitter) packet(p []byte) error {
 		t.held = t.held[:0] // a seek starts early on purpose
 		return nil
 	}
-	if err := t.parameters(pid, body, video); err != nil {
-		return err
+	if t.proving {
+		t.held = append(t.held, p...)
+		if !video && pid != t.videoPID() {
+			return nil
+		}
+		return t.prove(body)
 	}
 	if _, err := t.out.Write(t.held); err != nil {
 		return err
@@ -155,6 +151,22 @@ func (t *tsSplitter) packet(p []byte) error {
 	t.held = t.held[:0]
 	_, err := t.out.Write(p)
 	return err
+}
+
+// table keeps the latest program tables and reports whether p is one.
+func (t *tsSplitter) table(pid int, p, body []byte, start bool) bool {
+	switch {
+	case pid == 0:
+		t.pat = append(t.pat[:0], p...)
+		if start {
+			t.pmtPID = patProgram(body)
+		}
+	case t.pmtPID != 0 && pid == t.pmtPID:
+		t.pmt = append(t.pmt[:0], p...)
+	case pid != 0x11:
+		return false
+	}
+	return true
 }
 
 // picture checks one video frame against the plan and cuts before it when it is
@@ -165,8 +177,8 @@ func (t *tsSplitter) picture(pes []byte, random bool) error {
 		return diverged("frame with a missing or negative timestamp")
 	}
 	at -= t.offset
-	if t.seeking {
-		return diverged("segment %d has no parameter sets", t.seg)
+	if t.proving {
+		return diverged("empty picture after segment %d", t.seg)
 	}
 	if !t.started {
 		return t.begin(at, random)
@@ -176,7 +188,9 @@ func (t *tsSplitter) picture(pes []byte, random bool) error {
 	}
 	next := t.plan.startOf(t.seg + 1)
 	if random && math.Abs(at-next) <= tsTolerance {
-		return t.cut()
+		t.cutting = true
+		t.expect()
+		return nil
 	}
 	if at > next+tsTolerance {
 		return diverged("no keyframe at %.3f", next)
@@ -190,7 +204,7 @@ func (t *tsSplitter) begin(at float64, random bool) error {
 	switch {
 	case random && math.Abs(at-want) <= tsTolerance:
 		t.started = true
-		t.expectParams()
+		t.expect()
 		return nil
 	case t.seg > 0 && at < want:
 		return nil
@@ -198,39 +212,49 @@ func (t *tsSplitter) begin(at float64, random bool) error {
 	return diverged("frame at %.3f before the keyframe at %.3f", at, want)
 }
 
+// expect holds back the start of a segment, tables first, until prove accepts it.
+func (t *tsSplitter) expect() {
+	if len(t.held) == 0 {
+		t.held = append(append(t.held, t.pat...), t.pmt...)
+	}
+	t.head, t.proving = t.head[:0], true
+}
+
+// prove requires SPS, PPS and then an IDR picture at the head of a segment. A
+// player may start there after a seek: with an open GOP the next pictures refer
+// to frames it never had, and Chromium stops with a decoding error. The previous
+// segment is published only after this, so the first one proves the file is not
+// of that kind before anyone gets the playlist.
+func (t *tsSplitter) prove(body []byte) error {
+	t.head = append(t.head, body...)
+	sps, pps, slice := openingUnits(t.head)
+	switch {
+	case slice == nalIDR && sps && pps:
+		t.proving = false
+	case slice != 0:
+		return diverged("the segment after %d does not open on an independent picture", t.seg)
+	case len(t.head) > tsOpenBytes:
+		return diverged("no picture at the head of the segment after %d", t.seg)
+	default:
+		return nil
+	}
+	if t.cutting {
+		t.cutting = false
+		if err := t.cut(); err != nil {
+			return err
+		}
+	}
+	_, err := t.out.Write(t.held)
+	t.held = t.held[:0]
+	return err
+}
+
 func (t *tsSplitter) cut() error {
 	if err := t.close(); err != nil {
 		return err
 	}
 	t.seg++
-	if err := t.open(); err != nil {
-		return err
-	}
-	t.expectParams()
-	return nil
-}
-
-// expectParams opens a segment: tables first, then SPS and PPS.
-func (t *tsSplitter) expectParams() {
-	if len(t.held) == 0 {
-		t.held = append(append(t.held, t.pat...), t.pmt...)
-	}
-	t.params, t.seeking = t.params[:0], true
-}
-
-// parameters requires SPS and PPS at the head of every segment: without them a
-// player that starts there (a seek) decodes nothing.
-func (t *tsSplitter) parameters(pid int, body []byte, video bool) error {
-	if !t.seeking || (!video && pid != t.videoPID()) {
-		return nil
-	}
-	t.params = append(t.params, body...)
-	if hasNAL(t.params, 7) && hasNAL(t.params, 8) {
-		t.seeking = false
-	} else if len(t.params) > tsParamBytes {
-		return diverged("segment %d has no parameter sets", t.seg)
-	}
-	return nil
+	return t.open()
 }
 
 // videoPID comes from the PMT ffmpeg writes: the only H.264 stream (type 0x1B).
@@ -298,11 +322,24 @@ func tsStamp(b []byte) uint64 {
 	return uint64(b[0]>>1&7)<<30 | uint64(b[1])<<22 | uint64(b[2]>>1)<<15 | uint64(b[3])<<7 | uint64(b[4]>>1)
 }
 
-func hasNAL(b []byte, kind byte) bool {
+const nalIDR = 5
+
+// openingUnits reads H.264 units up to the first slice, whose type it returns
+// (0 when it is not there yet).
+func openingUnits(b []byte) (sps, pps bool, slice byte) {
 	for i := 0; i+3 < len(b); i++ {
-		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 && b[i+3]&0x1F == kind {
-			return true
+		if b[i] != 0 || b[i+1] != 0 || b[i+2] != 1 {
+			continue
+		}
+		switch kind := b[i+3] & 0x1F; {
+		case b[i+3]&0x80 != 0: // the PES header, not a unit
+		case kind >= 1 && kind <= nalIDR:
+			return sps, pps, kind
+		case kind == 7:
+			sps = true
+		case kind == 8:
+			pps = true
 		}
 	}
-	return false
+	return sps, pps, 0
 }
