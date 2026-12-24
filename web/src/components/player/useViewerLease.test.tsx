@@ -188,7 +188,7 @@ describe('useViewerLease', () => {
 // Axios request). While a lease is held nothing guarantees such a request, so
 // the hook renews proactively; the keepalive release then carries a live
 // token. Test JWTs are built here with a tiny base64url encoder (no
-// dependency); the hook only reads the `exp` claim via accessTokenExpiresAt.
+// dependency); the hook only reads the `exp` claim via jwtExpiry.
 
 function b64url(s: string): string {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')

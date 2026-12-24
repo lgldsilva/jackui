@@ -4,8 +4,8 @@
 // release an open that didn't happen.
 import { useEffect, useRef } from 'react'
 import { streamViewerClose, streamViewerOpen, isLocalHash } from '../../api/client'
+import { jwtExpiry } from '../../api/jwtExp'
 import { getAccessToken, useAuthOptional } from '../../auth/AuthContext'
-import { accessTokenExpiresAt } from '../../auth/tokenExpiry'
 import { uid } from '../../lib/uid'
 
 // While a lease is held the ACCESS token must stay fresh: it lives ~15 min and
@@ -66,7 +66,7 @@ export function useViewerLease(leaseHash: string): void {
     // provider (`authRef.current` null), or no token at all (auth off → '' →
     // null expiry), it does nothing.
     const refreshIfNearExpiry = () => {
-      const exp = accessTokenExpiresAt(getAccessToken())
+      const exp = jwtExpiry(getAccessToken())
       if (exp !== null && exp - Date.now() <= TOKEN_REFRESH_MARGIN_MS) {
         authRef.current?.refresh().catch(() => {})
       }
@@ -96,7 +96,7 @@ export function useViewerLease(leaseHash: string): void {
       // (StrictMode replay, a quick track switch). A close that overtook the
       // open would be a no-op on the server while the late open pins the
       // torrent until the lease TTL.
-      open.then(() => { streamViewerClose(hash, playback).catch(() => {}) })
+      void open.then(() => { streamViewerClose(hash, playback).catch(() => {}) })
     }
 
     window.addEventListener('pagehide', onPageHide)
@@ -123,6 +123,6 @@ export function useViewerLease(leaseHash: string): void {
 export function releaseAbandoned(hash: string): void {
   if (!hash || isLocalHash(hash)) return
   const playback = uid()
-  streamViewerOpen(hash, playback).catch(() => {})
+  void streamViewerOpen(hash, playback).catch(() => {})
     .then(() => { streamViewerClose(hash, playback).catch(() => {}) })
 }
