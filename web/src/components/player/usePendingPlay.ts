@@ -12,6 +12,9 @@ const MEDIA_ERR_SRC_NOT_SUPPORTED = 4
 type Options = {
   readonly videoRef: React.RefObject<HTMLVideoElement | null>
   readonly streamURL: string
+  // This hook owns the element's src (iOS). Elsewhere React or hls.js does, and
+  // no wait may be armed: it would unload or replace their source.
+  readonly ownsSrc: boolean
   // Identity of the file: another file is another request, so the tap expires.
   readonly fileKey: string
   // Nothing left to wait for: media error, or the stream session itself failed.
@@ -48,7 +51,7 @@ export type PendingPlay = {
 // source loads (direct → HLS), and the phone may lock meanwhile; each of those
 // used to lose the tap. play() inside the tap unlocks the ELEMENT, so the later
 // programmatic play() must reuse the same <video>.
-export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart, promptOpen, attachedSrcRef }: Options): PendingPlay {
+export function usePendingPlay({ videoRef, streamURL, ownsSrc, fileKey, failed, autoStart, promptOpen, attachedSrcRef }: Options): PendingPlay {
   const [pending, setPending] = useState(false)
   const [refused, setRefused] = useState(false)
   // Mirrors `pending` for DOM/promise callbacks that outlive a render.
@@ -110,7 +113,7 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
 
   const start = () => {
     const v = videoRef.current
-    if (!v) return
+    if (!v || !ownsSrc) return
     clientLog('info', 'player', 'tap "Play" (gesture) → src+play()', { readyState: v.readyState, hasURL: !!streamURL })
     suspended.current = { broken: false, returnedAt: 0 }
     setWanted('tap')
@@ -120,6 +123,7 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
   }
 
   const arm = (position: number) => {
+    if (!ownsSrc) return
     setWanted('tap')
     startAt.current = position
   }
@@ -137,7 +141,7 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart
   // Declared before the URL effect: the old wait ends before the new file's URL
   // could be played with it.
   useEffect(() => {
-    if (autoStart && !failed) {
+    if (ownsSrc && autoStart && !failed) {
       setWanted('auto')
       // "Try again" mounts a new, empty <video> for the same URL.
       const v = videoRef.current

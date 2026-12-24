@@ -330,7 +330,7 @@ export function VideoPlayerElement({
 
   const pendingPlay = usePendingPlay({
     videoRef, streamURL, attachedSrcRef, fileKey: `${info?.infoHash ?? ''}:${selectedFile}`,
-    failed: videoError || sessionFailed, autoStart: iosNative && !disableNativeAutoplay, promptOpen: showResumePrompt,
+    failed: videoError || sessionFailed, ownsSrc: iosNative, autoStart: !disableNativeAutoplay, promptOpen: showResumePrompt,
   })
   const needsTap = disableNativeAutoplay || pendingPlay.refused
   const showStartAudioOverlay = shouldShowStartAudioOverlay({

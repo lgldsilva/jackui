@@ -142,3 +142,37 @@ it('never takes the wake lock on desktop', () => {
   render(<VideoPlayerElement {...props({ streamURL: '/api/a.mp4', disableNativeAutoplay: false })} />)
   expect(request).not.toHaveBeenCalled()
 })
+
+describe('desktop after the resume prompt', () => {
+  const desktop = { disableNativeAutoplay: false, streamURL: '/api/a.mp4' }
+  const answerPrompt = (button: number) => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) Chrome/140')
+    const prompt = props({ ...desktop, showResumePrompt: true, resumePosition: 90 })
+    const view = render(<VideoPlayerElement {...prompt} />)
+    fireEvent.click(screen.getAllByRole('button')[button])
+    view.rerender(<VideoPlayerElement {...props(desktop)} />)
+    return view
+  }
+
+  it.each([0, 1])('the next file keeps its source (button %i)', (button) => {
+    const { rerender } = answerPrompt(button)
+    rerender(<VideoPlayerElement {...props({ ...desktop, selectedFile: 1, streamURL: '/api/b.mp4' })} />)
+    expect(videoRef.current!.getAttribute('src')).toBe('/api/b.mp4')
+  })
+
+  it('a switch to HLS leaves the element to hls.js', () => {
+    const { rerender } = answerPrompt(0)
+    play.mockClear()
+    rerender(<VideoPlayerElement {...props({ ...desktop, isTranscoded: true, streamURL: '/api/m.m3u8' })} />)
+    expect(videoRef.current!.getAttribute('src')).toBeNull()
+    expect(play).not.toHaveBeenCalled()
+  })
+
+  it('returning to the tab neither plays nor takes the wake lock', () => {
+    answerPrompt(0)
+    play.mockClear()
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(play).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  })
+})

@@ -13,10 +13,10 @@ let v: { currentTime: number; seeking: boolean; src: string; paused: boolean; re
 const named = (name: string) => Object.assign(new Error(name), { name })
 const flip = (h: boolean) => act(async () => { hidden = h; document.dispatchEvent(new Event('visibilitychange')) })
 
-function mount(over: { streamURL?: string; autoStart?: boolean } = {}) {
+function mount(over: { streamURL?: string; ownsSrc?: boolean; autoStart?: boolean } = {}) {
   const attachedSrcRef = { current: '' }
   const videoRef = { current: v as unknown as HTMLVideoElement | null }
-  const initialProps = { streamURL: '/a', fileKey: 'h:0', failed: false, autoStart: false, promptOpen: false, ...over }
+  const initialProps = { streamURL: '/a', fileKey: 'h:0', failed: false, ownsSrc: true, autoStart: false, promptOpen: false, ...over }
   const hook = renderHook(p => usePendingPlay({ ...p, videoRef, attachedSrcRef }), { initialProps })
   const set = (p: Partial<typeof initialProps>) => {
     Object.assign(initialProps, p)
@@ -260,6 +260,15 @@ describe('usePendingPlay', () => {
     h.tap()
     expect(calls[1].src).toBe('kept')
     expect(h.result.current.refused).toBe(false)
+  })
+
+  it('is inert when React or hls.js owns the source', () => {
+    const h = mount({ ownsSrc: false, autoStart: true })
+    h.tap()
+    act(() => h.result.current.arm(10))
+    h.set({ fileKey: 'h:1', streamURL: '/b' })
+    expect(h.result.current.pending).toBe(false)
+    expect(calls).toHaveLength(0)
   })
 
   it('never absorbs a decode error', async () => {
