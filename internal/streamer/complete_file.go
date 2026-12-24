@@ -64,6 +64,18 @@ func (h *handleSources) forget(hash metainfo.Hash) {
 	delete(h.byHash, hash)
 }
 
+// dropOrphan drops a handle that never became active, which no reaper would
+// clean up after. A newer handle of the same torrent keeps its source.
+func (s *Streamer) dropOrphan(t *torrent.Torrent) {
+	t.Drop()
+	h := &s.sources
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.byHash[t.InfoHash()].t == t {
+		delete(h.byHash, t.InfoHash())
+	}
+}
+
 // sourcePathOf mirrors the path makers of the storages built in this package.
 func sourcePathOf(st storage.ClientImpl) func(*metainfo.Info, int) string {
 	switch r := st.(type) {

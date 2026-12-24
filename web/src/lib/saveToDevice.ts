@@ -17,6 +17,16 @@ export function ownsFile(d: Owned, userId: number | undefined): boolean {
 
 export const savableDownload = (d: Owned, userId: number | undefined) => d.status === 'completed' && ownsFile(d, userId)
 
+type Tracked = Owned & Pick<DownloadEntry, 'fileIndex'>
+const WHOLE = -2
+
+/** The user's download that holds one file of a torrent: its own row, or the
+ * one that stands for the whole torrent. */
+export function rowOfFile<T extends Tracked>(index: number, shown: T, siblings: readonly T[]): T | undefined {
+  const own = [shown, ...siblings].filter(s => s.userId === shown.userId)
+  return own.find(s => s.fileIndex === index) ?? own.find(s => s.fileIndex === WHOLE)
+}
+
 export const savablePublication = (p: Pick<Publication, 'state'>) => p.state === 'remote_verified'
 
 /** Google can only show a file that was not encrypted before being sent. */

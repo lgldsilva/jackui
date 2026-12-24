@@ -9,7 +9,9 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -213,5 +215,50 @@ func TestOpenPlainAtReportsAFailureHalfWay(t *testing.T) {
 	d.answer = nil
 	if _, err := readPlainAt(p, 0); !errors.Is(err, drivecrypt.ErrNotEncrypted) {
 		t.Errorf("a plain object in an encrypted destination: %v", err)
+	}
+}
+
+// A person pauses, Drive's connection dies, and the file goes on where it was,
+// in the middle of an encrypted block too.
+func TestAStalledDownloadGoesOnWhereItStopped(t *testing.T) {
+	c, err := drivecrypt.New("password", "salt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := randomBytes(300000)
+	sealed, err := io.ReadAll(c.EncryptReader(bytes.NewReader(plain), drivecrypt.DeriveNonce(c, "k"), int64(len(plain))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, object := range map[string][]byte{"plain": plain, "encrypted": sealed} {
+		t.Run(name, func(t *testing.T) {
+			d := &rangeDrive{object: object}
+			var stalls atomic.Int32
+			d.answer = func(w http.ResponseWriter, r *http.Request) {
+				if stalls.Add(1) > 1 {
+					http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(object))
+					return
+				}
+				w.Header().Set("Content-Length", strconv.Itoa(len(object)))
+				_, _ = w.Write(object[:150001])
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			}
+			inner := newRangeProvider(t, d)
+			inner.StreamIdleTimeout = 150 * time.Millisecond
+			p := &CryptProvider{UploadProvider: inner, Cipher: c, Encrypted: encryptedDest(name == "encrypted")}
+			r := &ResumingReader{Ctx: t.Context(), Size: int64(len(plain)), Authorize: func(context.Context) error { return nil },
+				Open: func(ctx context.Context, offset int64) (io.ReadCloser, error) {
+					return p.OpenPlainAt(ctx, published, offset)
+				}}
+			defer func() { _ = r.Close() }()
+			got, err := io.ReadAll(r)
+			if err != nil || !bytes.Equal(got, plain) {
+				t.Fatalf("%d of %d bytes, same=%v: %v", len(got), len(plain), bytes.Equal(got, plain), err)
+			}
+			if stalls.Load() < 2 || len(d.ranges) < 2 || d.ranges[len(d.ranges)-1] == "" {
+				t.Fatalf("never resumed: ranges %q", d.ranges)
+			}
+		})
 	}
 }

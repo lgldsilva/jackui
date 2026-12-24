@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { render, cleanup, screen } from '@testing-library/react'
+import { render, cleanup, fireEvent, screen } from '@testing-library/react'
 import { it, expect, vi, afterEach } from 'vitest'
 import { streamAdd, downloadDetails, type DownloadEntry, type SearchResult } from '../api/client'
 import DownloadInspectModal from './DownloadInspectModal'
@@ -45,4 +45,18 @@ it.each([{activePeers: 3}, {peers: 0}, {downRate: 12}, {}])('displays a tracker 
 it('keeps both peers with the same masked address', async () => {
   render(<PeersTab downloadId={1} />)
   expect(await screen.findAllByText('peer')).toHaveLength(2)
+})
+
+it('lets a finished torrent be saved file by file, even while its data is checked again', async () => {
+  const files = [0, 1].map(index => ({ index, path: `f${index}.mkv`, size: 10, downloaded: 0, progress: 0, isVideo: true }))
+  const show = async (row: DownloadEntry) => {
+    cleanup()
+    vi.mocked(downloadDetails).mockResolvedValue({ download: row, torrent: { ...torrent, files } } as unknown as Awaited<ReturnType<typeof downloadDetails>>)
+    render(<DownloadInspectModal download={row} onClose={vi.fn()} siblings={[row]} />)
+    fireEvent.click(await screen.findByRole('button', { name: /\(2\)/ }))
+    return screen.queryAllByRole('button', { name: /f\d\.mkv/ })
+  }
+  expect(await show({ ...download, fileIndex: -2 })).toHaveLength(2)
+  expect(await show({ ...download, fileIndex: 0 })).toHaveLength(1)
+  expect(await show({ ...download, fileIndex: -2, status: 'downloading' })).toHaveLength(0)
 })

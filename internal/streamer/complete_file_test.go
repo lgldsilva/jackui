@@ -245,3 +245,21 @@ func TestCompleteFileStopsWhenTheTorrentIsDropped(t *testing.T) {
 		t.Fatalf("after the drop: %v", err)
 	}
 }
+
+// A magnet nobody answers is dropped without ever being active: nothing may
+// remember its handle, or a server that probes dead magnets grows forever.
+func TestAFailedAddLeavesNoSourceBehind(t *testing.T) {
+	s, err := newTestStreamer(t, Config{DataDir: t.TempDir(), MetadataWait: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if _, err := s.Add(context.Background(), "magnet:?xt=urn:btih:"+strings.Repeat("cd", 20)); err == nil {
+		t.Fatal("the magnet has no peers and still resolved")
+	}
+	s.sources.mu.Lock()
+	defer s.sources.mu.Unlock()
+	if n := len(s.sources.byHash); n != 0 {
+		t.Fatalf("%d handles kept after the add failed", n)
+	}
+}

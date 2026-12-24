@@ -421,3 +421,21 @@ func TestOpeningWriterSendsNothingAfterAFailure(t *testing.T) {
 		t.Fatalf("err = %v, body %q", err, w.Body)
 	}
 }
+
+func TestAttachmentNamesSurviveAnyCharacter(t *testing.T) {
+	for _, name := range []string{"Épico 日本.mkv", `say "hi"; x=1.mkv`, "a\r\nSet-Cookie: x=1.mkv", "100%.mkv", `back\slash.mkv`} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		attachment(c, "folder/"+name, "tag")
+		raw := w.Header().Get(HeaderContentDisp)
+		kind, params, err := mime.ParseMediaType(raw)
+		if err != nil || kind != "attachment" || params["filename"] != name {
+			t.Errorf("%q sent as %q: %v %v", name, raw, params, err)
+		}
+		for _, r := range raw {
+			if r < ' ' || r > '~' {
+				t.Errorf("%q leaves %q raw in the header", name, r)
+			}
+		}
+	}
+}

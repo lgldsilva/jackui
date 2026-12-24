@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"io"
 	"mime"
 	"net/http"
 	"path"
@@ -49,6 +50,20 @@ func (w *openingWriter) Write(p []byte) (int, error) {
 		return 0, w.failed
 	}
 	return w.ResponseWriter.Write(p)
+}
+
+// openedBody is what ServeContent copies from: once the answer failed to start
+// it still reads, which would open the file again for nobody.
+type openedBody struct {
+	io.ReadSeeker
+	w *openingWriter
+}
+
+func (b openedBody) Read(p []byte) (int, error) {
+	if b.w.failed != nil {
+		return 0, b.w.failed
+	}
+	return b.ReadSeeker.Read(p)
 }
 
 // withdraw drops the headers of the file that is not going to be sent.

@@ -29,6 +29,7 @@ export function useSaveFile() {
     const { torrent } = await downloadDetails(d.id)
     const files = torrent?.files ?? []
     if (files.length === 1) return saveToDevice(torrentFileURL(d.infoHash, files[0].index), baseName(files[0].path))
+    if (!files.length) throw new Error(t('saveFile.errors.notFound'))
     notify(t('saveFile.choose'), 'info')
     choose?.()
   }

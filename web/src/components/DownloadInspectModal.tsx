@@ -19,6 +19,7 @@ import { Sheet } from './Sheet'
 import { useConfirm } from './ConfirmDialog'
 import { useToast } from './Toast'
 import { useSaveFile } from './downloads/useSaveFile'
+import { rowOfFile } from '../lib/saveToDevice'
 
 type Props = {
   readonly download: DownloadEntry | null
@@ -256,11 +257,11 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
     priority: 'normal',
   } : null
 
-  // The file's own row decides, or the row that stands for the whole torrent.
   const saverOf = (f: StreamFile) => {
-    const row = siblings?.find(s => s.fileIndex === f.index) ?? d
-    const whole = f.size > 0 ? f.downloaded >= f.size || f.progress >= 1 : row.status === 'completed'
-    if (f.index < 0 || !whole || !save.owns(row)) return undefined
+    const row = rowOfFile(f.index, d, siblings ?? [])
+    // Finished rows are on disk even while the torrent checks its data again.
+    const whole = row?.status === 'completed' || (f.size > 0 && f.downloaded >= f.size)
+    if (f.index < 0 || !whole || !save.owns(row ?? d)) return undefined
     return () => save.saveFile(d.infoHash, f.index, f.path)
   }
 

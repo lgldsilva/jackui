@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from './i18n'
-import { opensInGoogle, openInGoogle, ownsFile, publicationFileURL, savableDownload, saveToDevice, torrentFileURL } from './saveToDevice'
+import { opensInGoogle, openInGoogle, ownsFile, publicationFileURL, rowOfFile, savableDownload, saveToDevice, torrentFileURL } from './saveToDevice'
 
 const mocks = vi.hoisted(() => ({ token: vi.fn(), download: vi.fn(), google: vi.fn() }))
 vi.mock('../api/http', async original => ({ ...await original<object>(), fetchMediaToken: mocks.token }))
@@ -28,6 +28,12 @@ describe('what may be saved', () => {
     expect(savableDownload({ ...d, userId: 2 }, 1)).toBe(false)
     expect(savableDownload({ ...d, status: 'downloading' }, 1)).toBe(false)
     expect(ownsFile({ ...d, keepSeeding: true }, 1)).toBe(false)
+  })
+  it('finds the row of a file: its own, else the whole torrent, never another user\'s', () => {
+    const whole = { ...d, fileIndex: -2 }, one = { ...d, fileIndex: 1 }, other = { ...d, userId: 2, fileIndex: 0 }
+    expect(rowOfFile(1, whole, [whole, one])).toBe(one)
+    expect(rowOfFile(0, whole, [other, one])).toBe(whole)
+    expect(rowOfFile(0, one, [other])).toBeUndefined()
   })
   it('opens in Google only when Google can read it', () => {
     const p = { state: 'remote_verified', accountId: 'a', logicalId: 'l' }

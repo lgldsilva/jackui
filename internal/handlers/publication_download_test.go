@@ -242,6 +242,9 @@ func TestPublishedFileRefusals(t *testing.T) {
 			if got := w.Header().Get("Retry-After"); (got == "60") != (name == "throttled") {
 				t.Errorf("Retry-After = %q", got)
 			}
+			if n := f.opened.Load(); n > 1 {
+				t.Errorf("a refused download asked Drive %d times", n)
+			}
 			for _, h := range []string{HeaderContentDisp, "Content-Length", "ETag", "Accept-Ranges"} {
 				if w.Header().Get(h) != "" {
 					t.Errorf("%s left on a refusal", h)

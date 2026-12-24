@@ -101,7 +101,7 @@ func (f PublicationFiles) send(c *gin.Context) {
 	}
 	attachment(c, in.DisplayName, in.ID)
 	w := &openingWriter{ResponseWriter: c.Writer, open: body.Start}
-	http.ServeContent(w, c.Request, "", time.Time{}, body)
+	http.ServeContent(w, c.Request, "", time.Time{}, openedBody{body, w})
 	if w.failed != nil {
 		withdraw(c)
 		respondPublicationFile(c, w.failed)

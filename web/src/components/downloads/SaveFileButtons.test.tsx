@@ -61,6 +61,11 @@ describe('SaveDownloadButton', () => {
     await waitFor(() => expect(choose).toHaveBeenCalled())
     expect(mocks.notify).toHaveBeenCalledWith(i18n.t('saveFile.choose'), 'info')
     expect(mocks.save).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled())
+    mocks.details.mockResolvedValueOnce({ torrent: null })
+    click(saveLabel)
+    await waitFor(() => expect(mocks.notifyError).toHaveBeenCalledWith(new Error(i18n.t('saveFile.errors.notFound'))))
+    expect(choose).toHaveBeenCalledTimes(1)
   })
   it.each([
     ['unfinished', d({ status: 'downloading' }), true], ['another user\'s', d({ userId: 2 }), true],
