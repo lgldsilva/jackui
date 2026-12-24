@@ -132,6 +132,9 @@ func TestSourcePreview(t *testing.T) {
 		"jackett:9117/dl/x/?jackett_apikey=PASSKEY":                            "(neither a magnet nor an http(s) URL)",
 		"https://tracker.example/PRIVATEPASS/%zz":                              "(unparseable http(s) URL)",
 		"HTTP://tracker.example/PRIVATEPASS/%zz":                               "(unparseable http(s) URL)",
+		// "Ⱥ" grows in lower case: an index into that text overruns this one.
+		strings.Repeat("Ⱥ", 20) + "magnet:?xt=x":                                          "(unparseable magnet)",
+		"magnet:?xt=urn:btmh:1220" + strings.Repeat("a", 64) + "&tr=https://t.co/PASSKEY": "(v2 magnet)",
 	}
 	for in, want := range cases {
 		if got := sourcePreview(in); got != want {

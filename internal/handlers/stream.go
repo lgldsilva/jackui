@@ -93,7 +93,7 @@ func sourcePreview(src string) string {
 		}
 		return u.Scheme + "://" + u.Host
 	}
-	i := strings.Index(lower, "magnet:")
+	i := strings.Index(trimmed, "magnet:") // lower may differ in length
 	if i < 0 {
 		return "(neither a magnet nor an http(s) URL)"
 	}
