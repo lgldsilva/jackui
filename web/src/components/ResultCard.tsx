@@ -126,7 +126,9 @@ async function handleToggleFavorite(
       result.magnetUri = payload.magnet
       result.infoHash = payload.infoHash
     }
-    await favoriteAdd(result.title, payload.infoHash, payload.magnet, 'manual')
+    await favoriteAdd({
+      name: result.title, infoHash: payload.infoHash, magnet: payload.magnet, reason: 'manual', category: result.category,
+    })
   } catch {
     setFavOpt(wasFavorited)
   }

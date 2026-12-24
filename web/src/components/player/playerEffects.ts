@@ -1,7 +1,6 @@
 import {
   TorrentInfo,
   streamPrefetch,
-  favoriteAdd,
   libraryUpdateResume,
 } from '../../api/client'
 import { isLocalHash } from '../../api/local'
@@ -87,12 +86,9 @@ export function tryAutoFavorite(
   isFavorite: boolean,
   threshold: number,
   info: TorrentInfo | null,
-  setIsFavorite: (v: boolean) => void,
+  onAutoFavorite: () => void,
 ) {
-  if (!isFavorite && watched >= threshold && info) {
-    setIsFavorite(true)
-    favoriteAdd(info.name, info.infoHash, info.infoHash ? `magnet:?xt=urn:btih:${info.infoHash}` : '', 'auto-5min').catch(() => setIsFavorite(false))
-  }
+  if (!isFavorite && watched >= threshold && info) onAutoFavorite()
 }
 
 export function trySaveResume(

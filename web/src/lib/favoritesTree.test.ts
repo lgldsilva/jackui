@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { buildTree, flattenTree, uploadTorrentFiles, buildImportMsg } from './favoritesTree'
+import { buildTree, flattenTree, folderPathOptions, uploadTorrentFiles, buildImportMsg } from './favoritesTree'
 import { streamImportFile } from '../api/client'
 import type { FavoriteFolder, ImportResult } from '../api/client'
 
@@ -98,5 +98,17 @@ describe('buildImportMsg', () => {
     const msg = buildImportMsg(1, 2, 'foo: bar', '', t)
     expect(msg.kind).toBe('err')
     expect(msg.text).toContain('foo: bar')
+  })
+})
+
+describe('folderPathOptions', () => {
+  it('labels each folder with its full path, in tree order', () => {
+    expect(folderPathOptions([
+      folder({ id: 1, name: 'Movies' }), folder({ id: 2, name: 'TV' }),
+      folder({ id: 3, name: 'Action', parentId: 1 }), folder({ id: 4, name: '80s', parentId: 3 }),
+    ])).toEqual([
+      { id: 1, label: 'Movies' }, { id: 3, label: 'Movies / Action' },
+      { id: 4, label: 'Movies / Action / 80s' }, { id: 2, label: 'TV' },
+    ])
   })
 })

@@ -1627,6 +1627,7 @@
       "subtitleReadError": "Failed to read the subtitle file.",
       "subtitleSearchError": "Failed to search subtitles",
       "info": {
+        "favoriteFolder": "Favorite folder",
         "name": "Name",
         "release": "Release",
         "size": "Size",
@@ -1768,6 +1769,8 @@
     "downloadTooltip": "Download (choose destination and files)",
     "contentsTooltip": "View contents and details",
     "moveToFolder": "Move to folder",
+    "folderKept": "The favorite kept its current folder",
+    "createFolder": "Create",
     "rootNoFolder": "Root (no folder)",
     "allItemsLoaded": "All {{count}} items loaded.",
     "loadingMore": "Loading more…",

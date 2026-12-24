@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -15,6 +16,15 @@ import (
 // Folder CRUD handlers. Routes are mounted under /api/stream/favorites/folders
 // to keep them adjacent to the existing favorites endpoints. All operations
 // are per-user — no admin override path yet (favorites tree is private).
+
+// favoriteFolderStatus maps a favorites store error to its HTTP status: a folder
+// that isn't the caller's is a bad request.
+func favoriteFolderStatus(err error) int {
+	if errors.Is(err, streamer.ErrFavoriteFolderNotFound) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
 
 func FoldersList(s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -61,7 +71,7 @@ func FolderCreate(s *streamer.Streamer) gin.HandlerFunc {
 		defer cancel()
 		f, err := fs.CreateFolder(wctx, userID, body.Name, body.ParentID, body.Hidden)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			httpshared.RespondError(c, favoriteFolderStatus(err), err)
 			return
 		}
 		c.JSON(http.StatusCreated, f)
@@ -103,7 +113,7 @@ func folderPatchHandler(c *gin.Context, s *streamer.Streamer) {
 	wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 	defer cancel()
 	if err := applyFolderPatch(wctx, fs, folderKey{userID, id}, &body); err != nil {
-		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		httpshared.RespondError(c, favoriteFolderStatus(err), err)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -114,6 +124,12 @@ type folderKey struct{ userID, id int }
 
 func applyFolderPatch(ctx context.Context, fs *streamer.FavoritesStore, k folderKey, body *folderPatchBody) error {
 	userID, id := k.userID, k.id
+	if !body.ParentToRoot {
+		// Before the rename: a refused parent must leave the folder untouched.
+		if err := fs.CheckFolder(ctx, userID, body.ParentID); err != nil {
+			return err
+		}
+	}
 	if body.Name != nil && *body.Name != "" {
 		if err := fs.RenameFolder(ctx, userID, id, *body.Name); err != nil {
 			return err
@@ -182,8 +198,13 @@ func FavoriteMoveToFolder(s *streamer.Streamer) gin.HandlerFunc {
 		}
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		if err := fs.MoveFavoriteToFolder(wctx, userID, name, folder); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+		kept, err := fs.MoveFavorite(wctx, userID, name, folder, middleware.IsRevealHidden(c))
+		if err != nil {
+			httpshared.RespondError(c, favoriteFolderStatus(err), err)
+			return
+		}
+		if kept {
+			c.JSON(http.StatusOK, gin.H{"folderKept": true})
 			return
 		}
 		c.Status(http.StatusNoContent)

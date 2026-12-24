@@ -33,7 +33,12 @@ export function usePlayerDownloads(deps: {
   const [playerDownload, setPlayerDownload] = useState<{ result: SearchResult; indices?: number[] } | null>(null)
   // Local (Electron) download with automatic categorization
   const [localDownloadLoading, setLocalDownloadLoading] = useState(false)
-  const [overrideCategory, setOverrideCategory] = useState<string | null>(null)
+  // Tied to the torrent it was picked for: the player instance is reused across
+  // a playlist, and A's correction must not label B.
+  const [override, setOverride] = useState<{ hash: string; category: string } | null>(null)
+  const hash = info?.infoHash ?? ''
+  const overrideCategory = override?.hash === hash ? override.category : null
+  const setOverrideCategory = (category: string | null) => setOverride(category ? { hash, category } : null)
   const [classifyingCat, setClassifyingCat] = useState(false)
 
   // Callback ref for the next file's auto-download: the function reads
