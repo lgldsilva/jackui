@@ -49,27 +49,51 @@ jobs:
               command: ["python", "-m", "http.server", "9117"]
           networks:
             default:
-              internal: true
+              external: true
+              name: readme-smoke-network
           YAML
           export COMPOSE_FILE=compose.yaml:compose.smoke.yaml
           export JACKETT_URL=http://jackett-stub:9117
-          trap 'docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true' EXIT
+          # Use a normal disposable bridge for real loopback publishing, but
+          # prevent forwarded egress from this test bridge. Host-local HTTP
+          # remains available and the stub shares the bridge.
+          docker network create --driver bridge --opt com.docker.network.bridge.name=br-readme-smoke readme-smoke-network
+          cleanup() {
+            docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+            sudo iptables -D DOCKER-USER -i br-readme-smoke ! -o br-readme-smoke -j REJECT >/dev/null 2>&1 || true
+            docker network rm readme-smoke-network >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          sudo iptables -I DOCKER-USER -i br-readme-smoke ! -o br-readme-smoke -j REJECT
           bash "$work/startup.sh"
           docker compose exec -T jackui sh -ec 'test "$(id -u)" = 1000; test -w /data/config.yaml; for d in /data/streams /data/downloads /data/library; do touch "$d/.smoke"; rm "$d/.smoke"; done'
           python - <<'PY'
-          import json, pathlib, subprocess
+          import json, pathlib, urllib.request, urllib.error
           env = dict(line.split("=", 1) for line in pathlib.Path(".env").read_text().splitlines() if "=" in line)
-          def request(*args):
-              return subprocess.run(["docker","compose","exec","-T","jackui","wget","-qO-",*args], check=True, capture_output=True).stdout
           base = "http://127.0.0.1:8989"
-          request(base+"/healthz")
-          result=json.loads(request("--header=Content-Type: application/json","--post-data="+json.dumps({"username":"admin","password":env["JACKUI_ADMIN_PASSWORD"],"remember":False}),base+"/api/auth/login"))
-          token=result["access"]
+          def request(path, method="GET", payload=None, token=None):
+              data = json.dumps(payload).encode() if payload is not None else None
+              headers = {"Content-Type": "application/json"} if data else {}
+              if token:
+                  headers["Authorization"] = "Bearer "+token
+              req = urllib.request.Request(base+path, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=15) as response:
+                  return response.read()
+          request("/healthz")
+          assert b"<html" in request("/").lower()
+          result = json.loads(request("/api/auth/login", "POST", {"username":"admin","password":env["JACKUI_ADMIN_PASSWORD"],"remember":False}))
+          token = result["access"]
           assert token
-          config=json.loads(request("--header=Authorization: Bearer "+token,base+"/api/config"))
+          config = json.loads(request("/api/config", token=token))
           assert config["jackett"]["url"]=="http://jackett-stub:9117" and config["jackett"]["apiKeySet"]
-          assert subprocess.run(["docker","compose","exec","-T","jackui","wget","-qO-",base+"/api/config"],capture_output=True).returncode!=0
-          print("Published image healthy; real admin login, protected API and writable mounts verified")
+          try:
+              request("/api/config")
+          except urllib.error.HTTPError as e:
+              assert e.code == 401
+          else:
+              raise AssertionError("Unauthenticated config request succeeded")
+          request("/api/config", "PUT", {}, token)
+          print("Published UI reachable on host loopback; real admin login, protected API, settings write and writable mounts verified")
           PY
           docker compose exec -T postgres pg_isready -U jackui -d jackui
           docker compose port jackui 8989 | grep -Fx 127.0.0.1:8989
