@@ -98,7 +98,7 @@ func (s *Streamer) SetWholeWanted(hash metainfo.Hash, wanted bool) {
 	}
 	s.mu.Unlock()
 	if wanted && t != nil && t.Info() != nil {
-		s.holdPieces(t, pieceSpan{0, t.NumPieces()})()
+		s.offerPieces(t, pieceSpan{0, t.NumPieces()})()
 	}
 }
 

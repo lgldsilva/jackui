@@ -79,11 +79,38 @@ func (s *Streamer) refreshSelection(t *torrent.Torrent, g *seedGate) bool {
 // downloaded: a hidden piece would be fetched from the peers once more.
 func (s *Streamer) ShowFile(f *torrent.File) {
 	if s != nil && f != nil {
-		s.holdPieces(f.Torrent(), spanOf(f))()
+		s.offerPieces(f.Torrent(), spanOf(f))()
 	}
 }
 
-// holdPieces keeps span shown until the returned func is called.
+// OfferFile offers file index of an active torrent to the peers, whatever the
+// selection, until release is called: a publication reads a finished file through
+// a loopback peer, also when its seed was stopped or archived.
+func (s *Streamer) OfferFile(hash metainfo.Hash, index int) (release func()) {
+	s.mu.Lock()
+	e := s.active[hash]
+	s.mu.Unlock()
+	if e == nil || e.t == nil || e.t.Info() == nil || index < 0 || index >= len(e.t.Files()) {
+		return func() {}
+	}
+	return s.offerPieces(e.t, spanOf(e.t.Files()[index]))
+}
+
+// offerPieces is holdPieces for data somebody waits for: what was never checked
+// is hashed at once, because the engine neither reads nor requests it before.
+func (s *Streamer) offerPieces(t *torrent.Torrent, span pieceSpan) (release func()) {
+	g := s.seedGateOf(t)
+	if g == nil {
+		return func() {}
+	}
+	unchecked, release := g.show(t, span)
+	if len(unchecked) > 0 {
+		go s.hashPieces(t, unchecked)
+	}
+	return release
+}
+
+// holdPieces, for a caller that checks span itself, keeps it shown until the returned func is called.
 func (s *Streamer) holdPieces(t *torrent.Torrent, span pieceSpan) (release func()) {
 	g := s.seedGateOf(t)
 	if g == nil {
@@ -101,6 +128,10 @@ func (s *Streamer) checkPieces(t *torrent.Torrent, pieces []int) {
 		return
 	}
 	defer s.releaseVerify(label)
+	s.hashPieces(t, pieces)
+}
+
+func (s *Streamer) hashPieces(t *torrent.Torrent, pieces []int) {
 	for _, i := range pieces {
 		if t.PieceState(i).Ok {
 			continue

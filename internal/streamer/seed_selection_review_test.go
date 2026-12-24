@@ -168,6 +168,54 @@ func TestSeedSelection_ChecksAResumedFileNeverCheckedBefore(t *testing.T) {
 	wantPieces(t, "seed", tor, 0, 1, 5, 6)
 }
 
+// Asking for a file by priority also checks what an earlier activation left of it
+// in the cache; unchecked, the engine would neither read nor request it.
+func TestSeedSelection_PriorityChecksWhatTheCacheHas(t *testing.T) {
+	f := newSelFixture(t, 1)
+	part := make([]byte, selFile)
+	copy(part[24<<10:], f.content[2][24<<10:])
+	selWrite(t, f.cached(2)+".part", part)
+	tor := f.activate(t)
+	wantPieces(t, "seed", tor, 3, 4)
+	_, full := f.peer(t, true)
+	tor.AddClientPeer(full)
+	if err := f.s.SetFilePriority(f.hash, 2, "high"); err != nil {
+		t.Fatal(err)
+	}
+	waitFileComplete(t, tor.Files()[2])
+}
+
+// A publication reads a finished file as a loopback peer, also when the user
+// stopped seeding it; afterwards the file is withdrawn again.
+func TestSeedSelection_OfferFileServesAStoppedFile(t *testing.T) {
+	f := newSelFixture(t, 0, 1, 2, 3)
+	for i := range selNames {
+		f.stopped[i] = true
+	}
+	tor := f.activate(t)
+	wantPieces(t, "stopped seed", tor)
+	release := f.s.OfferFile(f.hash, 1)
+	f.s.gcTick(time.Now().Add(time.Hour)) // held, however long it takes
+	reader, _ := f.peer(t, false)
+	reader.Files()[1].Download()
+	reader.AddClientPeer(f.s.Client())
+	waitFileComplete(t, reader.Files()[1])
+	release()
+	f.wantHidden(t, "seed after the publication", tor)
+	f.s.OfferFile(f.hash, 99)()          // no such file
+	f.s.OfferFile(metainfo.Hash{1}, 0)() // no such torrent
+	f.wantSelectedUntouched(t)
+}
+
+func waitFileComplete(t *testing.T, f *torrent.File) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); f.BytesCompleted() < f.Length(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%s stuck at %d of %d bytes", f.DisplayPath(), f.BytesCompleted(), f.Length())
+		}
+	}
+}
+
 // An unreadable selection must not stop a running seed.
 func TestSeedSelection_KeepsSeedingWhenTheSelectionIsUnreadable(t *testing.T) {
 	f := newSelFixture(t, 0, 2)
