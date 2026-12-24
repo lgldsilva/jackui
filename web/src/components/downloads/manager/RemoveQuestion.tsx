@@ -7,13 +7,14 @@ import type { Row } from './queue'
 
 const sizeOf = (rows: readonly Row[]) => rows.reduce((sum, r) => sum + r.size, 0)
 
-/** Body of the removal dialog. The tick starts off every time: deleting files
- * is chosen for these torrents, never remembered, and offered only with the
+/** Body of the removal dialog. The tick starts off, or on when this
+ * removal was asked with the files (Shift+Delete): it is chosen for these
+ * torrents, never remembered, and offered only with the
  * server's word on what goes: the page may not have loaded it all. leftOut: some of them also have
  * archived items, which this removal does not reach. */
-export function RemoveQuestion({ rows, preview, leftOut, onFiles }: Readonly<{ rows: readonly Row[]; preview?: RemovalPreview; leftOut?: boolean; onFiles: (v: boolean) => void }>) {
+export function RemoveQuestion({ rows, preview, leftOut, withFiles = false, onFiles }: Readonly<{ rows: readonly Row[]; preview?: RemovalPreview; leftOut?: boolean; withFiles?: boolean; onFiles: (v: boolean) => void }>) {
   const { t } = useTranslation()
-  const [files, setFiles] = useState(false)
+  const [files, setFiles] = useState(withFiles)
   const id = useId()
   const local = rows.filter(r => r.files.length > 0)
   const localSize = preview?.size ?? sizeOf(local)
