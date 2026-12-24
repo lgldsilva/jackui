@@ -44,7 +44,7 @@ for (const width of [390, 1366]) {
       await rows.filter({ hasText: 'Other' }).locator('.dm-hit').click()
       await expect(files).toContainText('Extra.mkv')
       await expect(files).not.toContainText('Episode 1.mkv')
-      await panel.getByRole('button', { name: 'Resumo' }).click()
+      await panel.getByRole('button', { name: 'Geral' }).click()
       await season.locator('.dm-hit').click()
       await expect(panel.locator('.dm-summary')).toBeVisible()
     }
