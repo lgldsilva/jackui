@@ -15,9 +15,9 @@ import (
 
 func stubProbe(t *testing.T, fn func(context.Context, string) (streamer.ProbeResult, error)) {
 	t.Helper()
-	oldFn, oldWait := localProbeFn, localProbeWait
+	oldFn, oldWait, oldLong := localProbeFn, localProbeWait, localProbeLongWait
 	localProbeFn, localProbeWait = fn, 30*time.Millisecond
-	t.Cleanup(func() { localProbeFn, localProbeWait = oldFn, oldWait })
+	t.Cleanup(func() { localProbeFn, localProbeWait, localProbeLongWait = oldFn, oldWait, oldLong })
 }
 
 func mediaFile(t *testing.T, name string) string {
@@ -74,8 +74,8 @@ func TestProbeFailureIsNotRemembered(t *testing.T) {
 	}
 }
 
-// A slow drive says nothing about the codecs: the browser that can open the
-// container gets the file itself, and the probe goes on for the next reader.
+// A slow drive says nothing about the codecs: a file that would be converted
+// waits for the answer, while an MP4 starts playing after the short wait.
 func TestSlowProbeDoesNotForceConversion(t *testing.T) {
 	release := make(chan struct{})
 	stubProbe(t, func(ctx context.Context, _ string) (streamer.ProbeResult, error) {
@@ -86,36 +86,38 @@ func TestSlowProbeDoesNotForceConversion(t *testing.T) {
 			return streamer.ProbeResult{}, ctx.Err()
 		}
 	})
-	p := mediaFile(t, "a.mkv")
-	mkv := map[string]bool{"mkv": true}
-	for _, tc := range []struct {
-		name, kind, reason string
-		caps               map[string]bool
-	}{
-		{"a.mkv", "direct", "probe_slow", mkv},
-		{"a.mkv", "hls", "probe_slow", nil},
-		{"a.avi", "hls", "probe_slow", mkv},
-		{"a.mp4", "direct", "probe_failed_safe_ext", nil},
-	} {
-		r := localPlayVideoResp(context.Background(), false, p, "M", tc.name, "", tc.caps)
-		if r.Kind != tc.kind || r.Reason != tc.reason {
-			t.Errorf("%s caps=%v: got %s/%s, want %s/%s", tc.name, tc.caps, r.Kind, r.Reason, tc.kind, tc.reason)
-		}
+	p, mkv := mediaFile(t, "a.mkv"), map[string]bool{"mkv": true}
+	if r := localPlayVideoResp(context.Background(), false, p, "M", "a.mp4", "", mkv); r.Reason != "probe_failed_safe_ext" {
+		t.Fatalf("mp4: got %+v", r)
 	}
-	close(release)
-	localProbeWait = 5 * time.Second
+	localProbeLongWait = time.Millisecond
+	if r := localPlayVideoResp(context.Background(), false, p, "M", "a.mkv", "", mkv); r.Kind != "hls" || r.Reason != "probe_failed" {
+		t.Fatalf("no answer at all: got %+v", r)
+	}
+	localProbeLongWait = 5 * time.Second
+	time.AfterFunc(3*localProbeWait, func() { close(release) })
 	if r := localPlayVideoResp(context.Background(), false, p, "M", "a.mkv", "", mkv); r.Kind != "direct" || r.VCodec != "h264" {
-		t.Fatalf("the abandoned probe was lost: %+v", r)
+		t.Fatalf("mkv after the short wait: got %+v", r)
 	}
 }
 
-func TestBrokenFileStillConverts(t *testing.T) {
-	stubProbe(t, func(context.Context, string) (streamer.ProbeResult, error) {
-		return streamer.ProbeResult{}, errors.New("broken")
-	})
-	r := localPlayVideoResp(context.Background(), false, mediaFile(t, "a.mkv"), "M", "a.mkv", "", map[string]bool{"mkv": true})
-	if r.Kind != "hls" || r.Reason != "probe_failed" {
-		t.Fatalf("got %+v", r)
+// The real ffprobe prints "{}" and exits 1 for a file it cannot read.
+func TestUnreadableFileIsNotRememberedAsCompatible(t *testing.T) {
+	dir, count := t.TempDir(), filepath.Join(t.TempDir(), "count")
+	script := "#!/bin/sh\necho x >> " + count + "\necho '{ }'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "ffprobe"), []byte(script), 0o700); err != nil { // #nosec G306 -- test executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	p := mediaFile(t, "a.mkv")
+	for range 2 {
+		r := localPlayVideoResp(context.Background(), false, p, "M", "a.mkv", "", map[string]bool{"mkv": true})
+		if r.Kind != "hls" || r.Reason != "probe_failed" {
+			t.Fatalf("got %+v", r)
+		}
+	}
+	if b, _ := os.ReadFile(count); len(b) != 4 {
+		t.Fatalf("ffprobe runs = %d, want 2", len(b)/2)
 	}
 }
 

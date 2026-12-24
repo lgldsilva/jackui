@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/clientcaps"
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -71,7 +72,11 @@ type localProbe struct {
 }
 
 func probeLocalFile(ctx context.Context, path string) (localProbe, error) {
-	cctx, cancel := context.WithTimeout(ctx, localProbeWait)
+	return probeLocalFileWithin(ctx, path, localProbeWait)
+}
+
+func probeLocalFileWithin(ctx context.Context, path string, wait time.Duration) (localProbe, error) {
+	cctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	// Reuse the unified probe (cachedLocalProbe → streamer.ProbeLocal) instead of
 	// a second ffprobe invocation + parser. localProbe only needs a subset:

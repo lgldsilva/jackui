@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"sync"
@@ -17,8 +18,14 @@ const (
 	localProbeCacheMax = 2000
 )
 
-// localProbeWait is how long a playback decision waits for the probe.
-var localProbeWait = 10 * time.Second
+// How long a playback decision waits for the probe: the long wait is for files
+// that would be converted without an answer.
+var (
+	localProbeWait     = 10 * time.Second
+	localProbeLongWait = 45 * time.Second
+)
+
+var errEmptyProbe = errors.New("ffprobe found no container or streams")
 
 // localProbeFn is the seam the tests use to count and delay probes.
 var localProbeFn = streamer.ProbeLocal
@@ -79,6 +86,9 @@ func runLocalProbe(probe func(context.Context, string) (streamer.ProbeResult, er
 		return streamer.ProbeResult{}, ctx.Err()
 	}
 	r, err := probe(ctx, key.path)
+	if err == nil && r.Container == "" && r.VideoCodec == "" && len(r.Audio) == 0 {
+		err = errEmptyProbe // ffprobe prints "{}" for a file it could not read
+	}
 	if err != nil {
 		return streamer.ProbeResult{}, err
 	}

@@ -58,9 +58,8 @@ export function useVideoFallback(deps: {
   const originalOnly = deps.preference === 'direct' && !audioMode
   const blocked = !!deps.playbackBlocked
   // The local resolver negotiated the device's codecs. Only a rejection by
-  // the actual decoder can override it automatically, unless it answered before
-  // it knew them.
-  const localDirect = info?.localPlaybackKind === 'direct' && !info.localPlaybackGuess && probe?.reason !== 'decoder'
+  // the actual decoder can override it automatically.
+  const localDirect = info?.localPlaybackKind === 'direct' && probe?.reason !== 'decoder'
   const retryTimer = useRef<ReturnType<typeof setTimeout>>()
   useEffect(() => () => clearTimeout(retryTimer.current), [streamURL, blocked, originalOnly])
 

@@ -31,8 +31,6 @@ export type TorrentInfo = {
   stalled?: boolean
   // Authoritative decision returned by /api/local/play for pseudo-hashes.
   localPlaybackKind?: 'direct' | 'hls'
-  // The server answered before it knew the codecs: 'direct' is only a try.
-  localPlaybackGuess?: boolean
 }
 
 export type StreamHealth = {

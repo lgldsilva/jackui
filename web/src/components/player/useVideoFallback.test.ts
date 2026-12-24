@@ -57,10 +57,3 @@ it.each([
   if (expected === 'ignore') expect(props.setVideoError).not.toHaveBeenCalled()
   else expect(props.setVideoError).toHaveBeenCalledWith(expected === 'error')
 })
-
-it('converts the audio when Direct Play was only a guess', () => {
-  const props = fixture()
-  props.info = { ...props.info!, localPlaybackGuess: true }
-  renderHook(() => useVideoFallback(props))
-  expect(props.setTranscodeAudio).toHaveBeenCalledWith(0)
-})

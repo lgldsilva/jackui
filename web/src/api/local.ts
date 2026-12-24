@@ -28,7 +28,7 @@ export * from './local-download'
 // Cache of the URL resolved by localPlay (direct or HLS) — populated by
 // synthesizeLocalInfo, read by the URL builders (streamFileURL etc.) so
 // PlayerModal doesn't need to distinguish torrent from local.
-type LocalPlayable = Pick<LocalPlaySource, 'url' | 'kind'> & { guess?: boolean }
+type LocalPlayable = Pick<LocalPlaySource, 'url' | 'kind'>
 const localPlayableURLCache = new Map<string, LocalPlayable>()
 
 // synthesizeLocalInfo builds a "fake" TorrentInfo for local files.
@@ -42,8 +42,7 @@ export async function synthesizeLocalInfo(hash: string): Promise<TorrentInfo> {
   // desktop stay on direct.
   const play = await localPlay(loc.mount, loc.path, isVideo && isIOS())
   // The URL from localPlay starts with /api/... (no token); withToken adds it.
-  const guess = play.reason === 'probe_slow'
-  localPlayableURLCache.set(hash, { url: play.url, kind: play.kind, guess })
+  localPlayableURLCache.set(hash, { url: play.url, kind: play.kind })
   const name = loc.path.split('/').pop() || loc.path
   const file: StreamFile = {
     index: 0,
@@ -66,7 +65,6 @@ export async function synthesizeLocalInfo(hash: string): Promise<TorrentInfo> {
     progress: 1,
     primaryFile: 0,
     localPlaybackKind: play.kind,
-    localPlaybackGuess: guess,
   }
 }
 
@@ -109,7 +107,6 @@ export async function localStreamInfo(hash: string): Promise<TorrentInfo> {
     primaryFile: 0,
     stalled: st?.stalled ?? false,
     localPlaybackKind: playable.kind,
-    localPlaybackGuess: playable.guess,
   }
 }
 
@@ -385,9 +382,9 @@ export const localPlay = async (mount: string, path: string, forceHLS = false): 
 
 // localPlayBatch resolves direct-vs-HLS + the URL for MANY local files in ONE
 // call (POST /api/local/play/batch) and PRE-WARMS localPlayableURLCache — exactly
-// as synthesizeLocalInfo does per file, but for the whole folder at once. So a
-// playlist is warmed without the N+1 of one ffprobe per track, and each track's
-// play/auto-advance is instant (cache hit via localStreamInfo, which skips
+// as synthesizeLocalInfo does per file. Callers send only the next few files: each
+// one is an ffprobe, slow on a remote mount. A warmed track's play/auto-advance
+// is instant (cache hit via localStreamInfo, which skips
 // synthesizeLocalInfo when the URL is already cached). forceHLS mirrors
 // synthesizeLocalInfo's iOS choice so the pre-warmed video URL matches the real
 // play (audio ignores it server-side). Best-effort: per-file errors are ignored
