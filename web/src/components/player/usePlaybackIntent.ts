@@ -11,10 +11,11 @@ function nonce() {
 }
 
 // A secondary server may serve this mount itself: naming it makes the session
-// open on the server that will also answer the media requests.
+// open on the server that will also answer the media requests. The source is the
+// hash plus the player's own state after a ':', which no hash contains.
 function control(source: string, playback: string, action: string) {
   const local = source.startsWith('local-')
-  const mount = local ? parseLocalHash(source)?.mount : undefined
+  const mount = local ? parseLocalHash(source.split(':', 1)[0])?.mount : undefined
   return api.post<Status>(local ? '/local/playback' : '/stream/playback', null, {
     params: { action, playback, ...(mount && { sourceMount: mount }) }, timeout: 5000 })
 }
