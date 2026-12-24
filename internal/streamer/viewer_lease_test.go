@@ -146,7 +146,7 @@ func TestDropIfStillIdle_SkipsWhenReacquired(t *testing.T) {
 	h := metainfo.Hash{0x03}
 	e := &entry{viewers: 1} // someone re-acquired before the grace timer fired
 	s.active[h] = e
-	s.dropIfStillIdle(h, e) // viewers > 0 → no-op, must not touch e.t
+	s.dropIfStillIdle(h, e, 0) // viewers > 0 → no-op, must not touch e.t
 	if _, ok := s.active[h]; !ok {
 		t.Fatal("entry must remain active when a viewer re-acquired")
 	}
@@ -173,7 +173,7 @@ func TestDropIfStillIdle_SkipsWhenEntryReplaced(t *testing.T) {
 	old := &entry{viewers: 0}
 	newer := &entry{viewers: 0}
 	s.active[h] = newer
-	s.dropIfStillIdle(h, old) // stale timer for a replaced entry → no-op
+	s.dropIfStillIdle(h, old, 0) // stale timer for a replaced entry → no-op
 	if s.active[h] != newer {
 		t.Fatal("dropIfStillIdle must not disturb a replacement entry")
 	}

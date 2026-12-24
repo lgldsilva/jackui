@@ -136,6 +136,12 @@ func (s *Streamer) dropIdleTorrents(now time.Time) []metainfo.Hash {
 	var victims []*torrent.Torrent
 	s.mu.Lock()
 	for h, e := range s.active {
+		// A pending grace timer owns this entry: stop_after is the window the
+		// user configured, and the timer re-checks every protection before it
+		// drops — the reaper must not pre-empt it at IdleTimeout.
+		if e.dropTimer != nil {
+			continue
+		}
 		if now.Sub(e.lastAccess) <= s.cfg.IdleTimeout {
 			continue
 		}
@@ -145,13 +151,13 @@ func (s *Streamer) dropIdleTorrents(now time.Time) []metainfo.Hash {
 		// and the stale viewer-close later killed a NEW entry on fresh playback.
 		// The lease is only trusted for leaseTTL() past its last RENEWAL —
 		// AcquireViewer or a real read with viewers (bumpAccess). The frontend
-		// releases it on React unmount only (no pagehide release), so a dead
-		// tab/mobile app leaves viewers > 0 forever and used to pin the torrent
-		// against every teardown path. By the time the lease expires the entry
-		// has also been read-idle past IdleTimeout, so nothing is mid-playback.
-		// A zero leaseAt (viewers set without AcquireViewer — impossible in
-		// prod, possible in tests/embedders) is unknown age and stays
-		// protected.
+		// releases the lease when the player closes; a client that dies without
+		// sending the release (crash, killed mobile app, discarded page) leaves
+		// viewers > 0, so the TTL stays as the fallback. By the time the lease
+		// expires the entry has also been read-idle past IdleTimeout, so nothing
+		// is mid-playback. A zero leaseAt (viewers set without AcquireViewer —
+		// impossible in prod, possible in tests/embedders) is unknown age and
+		// stays protected.
 		if e.viewers > 0 && e.leaseFresh(s.leaseTTL(), now) {
 			continue
 		}
@@ -164,8 +170,9 @@ func (s *Streamer) dropIdleTorrents(now time.Time) []metainfo.Hash {
 		if s.shouldKeepSeeding(e.t) {
 			continue
 		}
-		log.Printf("streamer: dropping idle torrent %s (%s)", e.t.Name(), h.HexString()[:8])
+		log.Printf("streamer: dropping idle torrent %q (%s)", e.t.Name(), h.HexString()[:8])
 		stamps = append(stamps, accessStamp{e.t.Name(), e.lastAccess})
+		s.dropIdleTimerLocked(e)
 		delete(s.active, h)
 		s.forgetRelocatedLocked(h)
 		victims = append(victims, e.t)

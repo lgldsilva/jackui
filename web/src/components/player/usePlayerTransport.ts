@@ -25,6 +25,9 @@ export function usePlayerTransport(deps: {
   audioMode: boolean
   minimized: boolean
   mediaToken: string
+  // Readiness of the torrent in `info` (streamAdd resolved): gates the torrent
+  // audio direct URL the same way the <video> src is gated.
+  serverReady: boolean
   playlist: PlaylistMeta | null | undefined
   sidebarOpen: boolean
   onAutoAdvance?: () => void
@@ -46,7 +49,7 @@ export function usePlayerTransport(deps: {
   setPlaybackSpeed?: (v: number) => void
 }) {
   const {
-    info, selectedFile, shuffle, repeat, audioMode, minimized, mediaToken, playlist, sidebarOpen,
+    info, selectedFile, shuffle, repeat, audioMode, minimized, mediaToken, serverReady, playlist, sidebarOpen,
     onPlaylistAdvance, onPlaylistPrevious, onProgress, videoRef, audioRef, handleRequestFullscreen,
     fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc, resetForFile, setCurrentTime, setDuration,
     chapters, playbackSpeed, setPlaybackSpeed,
@@ -141,7 +144,7 @@ export function usePlayerTransport(deps: {
   // no gapless/crossfade, no HLS.js, no <track>. The only difference between
   // a local source (rclone/disk) and torrent is the URL.
   const inPlaylist = !!playlist && playlist.items.length > 1
-  const audioDirectSrc = useAudioDirectUrl(info, selectedFile, mediaToken)
+  const audioDirectSrc = useAudioDirectUrl(info, selectedFile, mediaToken, serverReady)
   const activeMediaRef = audioMode ? audioRef : videoRef
 
   // Aggregated playlist sidebar (track list across items). The skeleton

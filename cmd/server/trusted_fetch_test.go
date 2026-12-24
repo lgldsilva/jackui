@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -60,6 +61,17 @@ func TestPrepareStreamConfigCarriesTrustedFetchAddrs(t *testing.T) {
 	}
 	if sc.JackettAddr != "localhost:9117" {
 		t.Fatalf("JackettAddr = %q, want localhost:9117", sc.JackettAddr)
+	}
+}
+
+// The grace-window knob must reach the streamer, or the operator's
+// stop_after_seconds is silently ignored (torrents keep seeding forever).
+func TestPrepareStreamConfigCarriesStopAfter(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Stream.StopAfterSeconds = 90
+	sc := prepareStreamConfig(cfg, make(chan struct{}, 1))
+	if sc.StopAfter != 90*time.Second {
+		t.Fatalf("StopAfter = %s, want 90s", sc.StopAfter)
 	}
 }
 
