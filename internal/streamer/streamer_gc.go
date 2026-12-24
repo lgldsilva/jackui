@@ -50,6 +50,7 @@ func (s *Streamer) buildInfo(e *entry, withFiles bool) *TorrentInfo {
 		s.fileListBuilds.Add(1)
 		files := t.Files()
 		info.Files = make([]FileInfo, 0, len(files))
+		whole := s.seedGateOf(t).hiddenWhole()
 		for i, f := range files {
 			ext := strings.ToLower(filepath.Ext(f.Path()))
 			isVideo := videoExtensions[ext]
@@ -61,8 +62,11 @@ func (s *Streamer) buildInfo(e *entry, withFiles bool) *TorrentInfo {
 				Downloaded: f.BytesCompleted(),
 				Priority:   labelFromPriority(f.Priority()),
 			}
+			if whole[i] {
+				fi.Downloaded = f.Length()
+			}
 			if f.Length() > 0 {
-				fi.Progress = float64(f.BytesCompleted()) / float64(f.Length())
+				fi.Progress = float64(fi.Downloaded) / float64(f.Length())
 			}
 			info.Files = append(info.Files, fi)
 		}
@@ -105,6 +109,7 @@ func (s *Streamer) gcTick(now time.Time) {
 	// Persist seed-tracker torrents that got data; forget persisted
 	// seeds with none on this node.
 	s.tickSeeds()
+	s.hideUnselected(now)
 }
 
 // dropIdleTorrents drops torrents idle longer than IdleTimeout (skipping active

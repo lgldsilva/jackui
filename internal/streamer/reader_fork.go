@@ -25,7 +25,7 @@ func (r *trackingReader) ForkSource(ctx context.Context) (io.ReadSeekCloser, err
 		return nil, ErrTorrentNotActive
 	}
 	r.forks.park.Do(r.park)
-	nr := r.file.NewReader()
+	nr := r.streamer.openReader(r.file)
 	nr.SetReadahead(r.window)
 	nr.SetResponsive()
 	// Reader.Close() does not wake a Read parked in waitAvailable; the context

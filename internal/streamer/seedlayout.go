@@ -25,7 +25,7 @@ func (s *Streamer) SetFileLayoutResolver(r FileLayoutResolver) {
 // answering each through the per-file resolver costs a metadata decode of the
 // whole file list plus up to two queries — quadratic on a large pack. The
 // per-file resolver is only the fallback for a streamer wired without the batch
-// one. Returns nil when file 0 does not resolve (nothing to relocate).
+// one.
 func (s *Streamer) relocatedLayout(info *metainfo.Info, hash metainfo.Hash) map[int]string {
 	if info == nil {
 		return nil
@@ -42,13 +42,8 @@ func (s *Streamer) relocatedLayout(info *metainfo.Info, hash metainfo.Hash) map[
 	}
 	layout := make(map[int]string, len(files))
 	for i := range files {
-		p, ok := s.filePathResolver(hash, i)
-		if ok && p != "" {
+		if p, ok := s.filePathResolver(hash, i); ok && p != "" {
 			layout[i] = p
-			continue
-		}
-		if i == 0 {
-			return nil
 		}
 	}
 	return layout
@@ -116,6 +111,27 @@ func (s *Streamer) layoutFilePathMaker(info *metainfo.Info, layout map[int]strin
 		}
 		// Unresolved file: fall back to the default layout under DataDir so we
 		// never write outside a known root.
-		return defaultDataDirFilePath(s.cfg.DataDir, o)
+		return s.cacheFilePath(o, byPath)
 	}
 }
+
+// cacheFilePath is where a file that is not relocated lives in the piece cache,
+// under the name the default storage gives it: ".part" until it is whole.
+// Relocated storage has no part files of its own, and the default one takes a
+// file with the final name and size for a complete one, holes included.
+func (s *Streamer) cacheFilePath(o storage.FilePathMakerOpts, byPath map[string]int) string {
+	path := defaultDataDirFilePath(s.cfg.DataDir, o)
+	if o.File == nil || o.File.Length == 0 || s.cfg.StorageBackend == "mmap" {
+		return path // mmap has no part files
+	}
+	if _, taken := byPath[filepath.Join(o.File.BestPath()...)+partFileSuffix]; taken {
+		return path // the torrent has a file with that very name
+	}
+	if _, err := os.Stat(string(os.PathSeparator) + path); err == nil {
+		return path
+	}
+	return path + partFileSuffix
+}
+
+// partFileSuffix is what the default storage appends to an unfinished file.
+const partFileSuffix = ".part"

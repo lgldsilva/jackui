@@ -15,7 +15,32 @@ const (
 		SELECT file_index, file_path, name FROM downloads
 		WHERE info_hash IN (?, ?) AND status='completed' AND file_path != ''
 		ORDER BY id`
+	sqlSeededFiles = `
+		SELECT DISTINCT file_index FROM downloads
+		WHERE info_hash IN (?, ?) AND status='completed' AND file_path != ''
+		  AND seed_stopped_at IS NULL AND archived_at IS NULL`
 )
+
+// SeededFiles tells which finished files of a torrent to seed: the union, over
+// every user, of the completed rows that are neither stopped nor archived. It
+// says nothing about who may read a file.
+func (s *Store) SeededFiles(ctx context.Context, infoHash string) (func(fileIndex int) bool, error) {
+	lower, upper := hashSpellings(infoHash)
+	rows, err := s.db.QueryContext(ctx, sqlSeededFiles, lower, upper)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	seeded := map[int]bool{}
+	for rows.Next() {
+		var i int
+		if err := rows.Scan(&i); err != nil {
+			return nil, err
+		}
+		seeded[i] = true
+	}
+	return func(i int) bool { return seeded[i] || seeded[FileIndexWholeTorrent] }, rows.Err()
+}
 
 // completedRows is every completed row of one torrent: the per-file paths by
 // file index, plus the whole-torrent row's destination directory when present.

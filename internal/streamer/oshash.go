@@ -137,7 +137,7 @@ func (s *Streamer) OSHash(ctx context.Context, hash metainfo.Hash, fileIdx int) 
 	}
 
 	// Open a reader independent of the player; it will prioritize the head/tail pieces we touch.
-	r := f.NewReader()
+	r := s.openReader(f)
 	r.SetReadahead(64 * 1024)
 	r.SetResponsive()
 	defer r.Close()

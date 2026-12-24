@@ -65,6 +65,7 @@ func (w *Worker) reconcileFilePriorities(hash metainfo.Hash, files []*torrent.Fi
 		}
 		// Raise only from None so a low/high label set on purpose survives.
 		if f.Priority() == torrent.PiecePriorityNone {
+			w.streamer.ShowFile(f)
 			f.Download()
 		}
 	}
@@ -90,6 +91,7 @@ func (w *Worker) claimAndWant(ctx context.Context, id int, hash metainfo.Hash, f
 	}
 	w.mu.Unlock()
 	if live {
+		w.streamer.ShowFile(f)
 		f.Download()
 	}
 }

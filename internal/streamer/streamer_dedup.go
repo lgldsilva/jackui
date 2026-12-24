@@ -75,7 +75,7 @@ func (s *Streamer) FingerprintFile(hash metainfo.Hash, fileIdx int) (string, err
 		return "", fmt.Errorf(errFileIndexOutOfRange, fileIdx)
 	}
 	f := files[fileIdx]
-	r := f.NewReader()
+	r := s.openReader(f)
 	r.SetReadahead(contentid.SampleBytes)
 	r.SetResponsive()
 	defer r.Close()

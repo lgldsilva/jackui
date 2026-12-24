@@ -151,6 +151,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 	// Wired BEFORE the per-file resolver: boot-time seeding gates on
 	// HasFilePathResolver, so the batch one must already be in place by then.
 	deps.streamSrv.SetFileLayoutResolver(completedLayoutResolver(d))
+	deps.streamSrv.SetSeedSelection(seededFiles(d))
 	deps.streamSrv.SetFilePathResolver(completedFileResolver(deps, d))
 	deps.streamSrv.SetSeedHasDownload(seedHasDownload(d))
 
@@ -211,6 +212,15 @@ func completedLayoutResolver(d *downloads.Store) func(metainfo.Hash, []string) m
 			return nil
 		}
 		return paths
+	}
+}
+
+// seededFiles tells the streamer which finished files the users still seed.
+func seededFiles(d *downloads.Store) streamer.SeedSelection {
+	return func(h metainfo.Hash) (func(int) bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), resolverDBTimeout)
+		defer cancel()
+		return d.SeededFiles(ctx, h.HexString())
 	}
 }
 

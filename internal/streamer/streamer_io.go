@@ -64,7 +64,7 @@ func (s *Streamer) FileReader(hash metainfo.Hash, fileIdx int) (io.ReadSeekClose
 	}
 	f := files[fileIdx]
 
-	r := f.NewReader()
+	r := s.openReader(f)
 	// Readahead sized for the HLS transcode path. ffmpeg reads the source
 	// sequentially and each 4s HLS segment of 4K video pulls ~15 MB; with only
 	// 8 MiB of readahead the anacrolix Reader blocks waiting for the next piece
@@ -131,7 +131,7 @@ func (s *Streamer) Prefetch(hash metainfo.Hash, fileIdx int) error {
 		return fmt.Errorf("file index %d out of range (0..%d)", fileIdx, len(files)-1)
 	}
 	f := files[fileIdx]
-	r := f.NewReader()
+	r := s.openReader(f)
 	r.SetReadahead(8 << 20) // 8 MiB — enough to cover the first few seconds
 	r.SetResponsive()
 	if _, err := r.Seek(0, io.SeekStart); err != nil {

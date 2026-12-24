@@ -69,6 +69,7 @@ func requireWhole(t *testing.T, s *Streamer, h metainfo.Hash, index int, want []
 	if err != nil {
 		t.Fatalf("file %d: %v", index, err)
 	}
+	defer func() { _ = got.Close() }()
 	b, err := io.ReadAll(got)
 	if err != nil || string(b) != string(want) || got.Size != int64(len(want)) || got.Path != path {
 		t.Fatalf("file %d: %q size %d path %q err %v; want %q at %q", index, b, got.Size, got.Path, err, want, path)

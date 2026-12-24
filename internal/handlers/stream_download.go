@@ -155,19 +155,26 @@ func (d FileDownloadDeps) fromTorrent(ctx context.Context, userID int, hash meta
 		return nil, errNotHere
 	}
 	if file.Path != "" {
-		only, err := d.Downloads.OnlyOwner(ctx, userID, hash.HexString())
-		if err != nil {
-			return nil, err
-		}
-		if !only {
-			return nil, errNotHere
-		}
-		if err := d.exportable(ctx, userID, file.Path); err != nil {
+		if err := d.mayRead(ctx, userID, hash, file.Path); err != nil {
+			_ = file.Close()
 			return nil, err
 		}
 	}
-	return &savedFile{ReadSeeker: file, close: func() error { return nil }, name: file.Name,
+	return &savedFile{ReadSeeker: file, close: file.Close, name: file.Name,
 		etag: fmt.Sprintf("%s-%d", hash.HexString(), index)}, nil
+}
+
+// mayRead refuses a file of a download folder to anyone but the only user who
+// has the torrent, and to that user when the folder rules forbid it.
+func (d FileDownloadDeps) mayRead(ctx context.Context, userID int, hash metainfo.Hash, path string) error {
+	only, err := d.Downloads.OnlyOwner(ctx, userID, hash.HexString())
+	if err != nil {
+		return err
+	}
+	if !only {
+		return errNotHere
+	}
+	return d.exportable(ctx, userID, path)
 }
 
 func (d FileDownloadDeps) exportable(ctx context.Context, userID int, path string) error {

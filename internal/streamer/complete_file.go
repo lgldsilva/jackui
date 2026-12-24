@@ -28,6 +28,15 @@ type CompleteFile struct {
 	// Path is the file read, "" when it is in the piece cache. A path belongs
 	// to whoever downloaded there: check it before handing the file out.
 	Path string
+
+	release func()
+}
+
+// Close must be called once the file is no longer read: until then its pieces
+// stay visible, also through a long pause (seedGate).
+func (c *CompleteFile) Close() error {
+	c.release()
+	return nil
 }
 
 // handleSource is where a client handle reads its files from. path is nil for
@@ -93,7 +102,8 @@ func sourcePathOf(st storage.ClientImpl) func(*metainfo.Info, int) string {
 }
 
 // CompleteFile opens a file of an active torrent that is entirely on disk:
-// ErrTorrentNotActive, ErrFileIncomplete or another error otherwise.
+// ErrTorrentNotActive, ErrFileIncomplete or another error otherwise. The caller
+// closes it.
 func (s *Streamer) CompleteFile(hash metainfo.Hash, index int) (*CompleteFile, error) {
 	if s == nil {
 		return nil, ErrTorrentNotActive
@@ -113,12 +123,15 @@ func (s *Streamer) CompleteFile(hash metainfo.Hash, index int) (*CompleteFile, e
 		return nil, errSourceUnknown
 	}
 	f := files[index]
+	// A file kept out of the seed reads as incomplete until it is shown.
+	release := s.offerPieces(e.t, spanOf(f))
 	for _, piece := range f.State() {
 		if !piece.Complete {
+			release()
 			return nil, ErrFileIncomplete
 		}
 	}
-	out := &CompleteFile{Name: f.Path(), Size: f.Length(),
+	out := &CompleteFile{Name: f.Path(), Size: f.Length(), release: release,
 		ReadSeeker: io.NewSectionReader(completeFileAt{t: e.t, start: f.Offset(), track: &trackingReader{streamer: s, hash: hash}}, 0, f.Length())}
 	if src.path != nil {
 		out.Path = src.path(e.t.Info(), index)
