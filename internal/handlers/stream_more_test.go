@@ -30,7 +30,7 @@ func TestServeFromStreamerNotFound(t *testing.T) {
 
 	s := streamer.NewForTesting()
 	h := metainfo.Hash{0x01}
-	serveFromStreamer(c, s, h, 0)
+	serveFromStreamer(c, s, h, 0, nil)
 	if w.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want 404, body=%s", w.Code, w.Body.String())
 	}
