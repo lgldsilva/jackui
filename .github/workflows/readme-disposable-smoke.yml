@@ -1,0 +1,76 @@
+name: Disposable README quick-start validation
+on:
+  push:
+    branches: [verify/readme-first-run-20261224]
+permissions:
+  contents: read
+jobs:
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Exercise documented setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          python - "$work" <<'PY'
+          import pathlib, re, sys
+          root = pathlib.Path(sys.argv[1])
+          text = pathlib.Path("README.md").read_text()
+          bash = re.findall(r"```bash\n(.*?)```", text, re.S)
+          yaml = re.findall(r"```yaml\n(.*?)```", text, re.S)
+          assert len(yaml) == 1 and len(bash) >= 2
+          (root / "prepare.sh").write_text(bash[0])
+          (root / "startup.sh").write_text(bash[1])
+          (root / "compose.yaml").write_text(yaml[0])
+          PY
+          cd "$work"
+          bash prepare.sh
+          cd jackui-quickstart/quickstart
+          cp "$work/compose.yaml" .
+          export COMPOSE_PROJECT_NAME=readme-smoke-${GITHUB_RUN_ID}
+          export JACKETT_API_KEY="$(openssl rand -hex 16)"
+          for var in JACKUI_VERSION POSTGRES_PASSWORD JACKUI_ADMIN_PASSWORD JACKUI_JWT_SECRET JACKETT_URL JACKETT_API_KEY; do
+            if env "$var=" docker compose config --quiet >/dev/null 2>&1; then
+              echo "ERROR: empty $var accepted"; exit 1
+            fi
+          done
+          docker compose config --quiet
+          docker compose config --format json | python -c 'import json,sys;c=json.load(sys.stdin);j=c["services"]["jackui"];p=c["services"]["postgres"]; assert [x["host_ip"] for x in j["ports"] if x["target"]==8989]==["127.0.0.1"]; assert not p.get("ports"); assert j["environment"]["JACKUI_DATABASE_URL"].split(":",2)[2].split("@",1)[0]==p["environment"]["POSTGRES_PASSWORD"]; assert len(j["environment"]["JACKUI_JWT_SECRET"])>=32; assert j["environment"]["JACKUI_ADMIN_PASSWORD"]!=j["environment"]["JACKUI_JWT_SECRET"]; print("Required secrets, DB password parity, loopback and unexposed database verified")'
+          # Prevent all external indexer and BitTorrent traffic during the boot.
+          cat > compose.smoke.yaml <<'YAML'
+          services:
+            jackett-stub:
+              image: python:3.13-alpine
+              command: ["python", "-m", "http.server", "9117"]
+          networks:
+            default:
+              internal: true
+          YAML
+          export COMPOSE_FILE=compose.yaml:compose.smoke.yaml
+          export JACKETT_URL=http://jackett-stub:9117
+          trap 'docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true' EXIT
+          bash "$work/startup.sh"
+          docker compose exec -T jackui sh -ec 'test "$(id -u)" = 1000; test -w /data/config.yaml; for d in /data/streams /data/downloads /data/library; do touch "$d/.smoke"; rm "$d/.smoke"; done'
+          python - <<'PY'
+          import json, pathlib, subprocess
+          env = dict(line.split("=", 1) for line in pathlib.Path(".env").read_text().splitlines() if "=" in line)
+          def request(*args):
+              return subprocess.run(["docker","compose","exec","-T","jackui","wget","-qO-",*args], check=True, capture_output=True).stdout
+          base = "http://127.0.0.1:8989"
+          request(base+"/healthz")
+          result=json.loads(request("--header=Content-Type: application/json","--post-data="+json.dumps({"username":"admin","password":env["JACKUI_ADMIN_PASSWORD"],"remember":False}),base+"/api/auth/login"))
+          token=result["access"]
+          assert token
+          config=json.loads(request("--header=Authorization: Bearer "+token,base+"/api/config"))
+          assert config["jackett"]["url"]=="http://jackett-stub:9117" and config["jackett"]["apiKeySet"]
+          assert subprocess.run(["docker","compose","exec","-T","jackui","wget","-qO-",base+"/api/config"],capture_output=True).returncode!=0
+          print("Published image healthy; real admin login, protected API and writable mounts verified")
+          PY
+          docker compose exec -T postgres pg_isready -U jackui -d jackui
+          docker compose port jackui 8989 | grep -Fx 127.0.0.1:8989
+          echo "Disposable install passed"
