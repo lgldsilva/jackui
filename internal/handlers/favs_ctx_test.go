@@ -68,6 +68,11 @@ func TestFavoriteWrites_SurviveClientDisconnect(t *testing.T) {
 		t.Fatalf("favourite not moved: %+v", list)
 	}
 
+	// The folder is hidden and the curtain closed: unhide it, or the remove is
+	// (rightly) a no-op.
+	if err := favs.SetFolderHidden(live, 0, fl.ID, false); err != nil {
+		t.Fatal(err)
+	}
 	w = serveGone(FavoritesBatchRemove(s), "POST", "/b", "/b", `{"names":["keep"]}`)
 	if w.Code != http.StatusOK || favs.IsFavorite(live, "keep") {
 		t.Fatalf("batch remove from a gone client = %d, still favourite=%v", w.Code, favs.IsFavorite(live, "keep"))

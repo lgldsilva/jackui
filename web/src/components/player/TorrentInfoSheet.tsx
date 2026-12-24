@@ -1,10 +1,19 @@
 import { TorrentConnections } from '../TorrentConnections'
-import { Loader2, FileVideo, Download, Upload, Users, Activity, Check, Cpu, Info, Hash, Server, Copy } from 'lucide-react'
+import { Loader2, FileVideo, Download, Upload, Users, Activity, Check, Cpu, Info, Hash, Server, Copy, Folder } from 'lucide-react'
 import { SearchResult, TorrentInfo } from '../../api/client'
 import { formatRate } from '../../lib/format'
 import { formatSize } from './playerFormat'
 import { Sheet } from '../Sheet'
 import type { TFn } from './playerTypes'
+
+// Module scope on purpose: a component created per render would remount its
+// children (and drop their state) on every stats poll.
+const Row = ({ icon, label, children }: { readonly icon?: React.ReactNode; readonly label: string; readonly children: React.ReactNode }) => (
+  <div className="flex items-start gap-2 py-1.5 border-b border-default/40 last:border-0">
+    <span className="text-text-muted text-xs w-28 flex-shrink-0 flex items-center gap-1.5">{icon}{label}</span>
+    <span className="text-text-primary text-sm min-w-0 break-words flex-1">{children}</span>
+  </div>
+)
 
 // Torrent-info overlay opened from the player header. Rendered ABOVE the player
 // (z-[60] > the modal's z-50) so it floats over the video. Reads the live `info`
@@ -21,16 +30,11 @@ export function renderTorrentInfoModal(props: {
   setOverrideCategory: (v: string | null) => void
   handleClassifyCategory: () => void
   classifyingCat: boolean
+  favoriteFolder?: React.ReactNode
   t: TFn
 }) {
-  const { info, result, isTranscoded, encoderLabel, onClose, onCopyHash, hashCopied, effectiveCategory, setOverrideCategory, handleClassifyCategory, classifyingCat, t } = props
+  const { info, result, isTranscoded, encoderLabel, onClose, onCopyHash, hashCopied, effectiveCategory, setOverrideCategory, handleClassifyCategory, classifyingCat, favoriteFolder, t } = props
   const pct = info.progress === undefined ? null : `${(info.progress * 100).toFixed(1)}%`
-  const Row = ({ icon, label, children }: { readonly icon?: React.ReactNode; readonly label: string; readonly children: React.ReactNode }) => (
-    <div className="flex items-start gap-2 py-1.5 border-b border-default/40 last:border-0">
-      <span className="text-text-muted text-xs w-28 flex-shrink-0 flex items-center gap-1.5">{icon}{label}</span>
-      <span className="text-text-primary text-sm min-w-0 break-words flex-1">{children}</span>
-    </div>
-  )
   return (
     <Sheet
       open
@@ -82,6 +86,7 @@ export function renderTorrentInfoModal(props: {
       ) : (
         result.category && <Row label={t('player.modal.info.category')}>{result.category}</Row>
       )}
+      {favoriteFolder && <Row icon={<Folder className="w-3.5 h-3.5" />} label={t('player.modal.info.favoriteFolder')}>{favoriteFolder}</Row>}
       {isTranscoded && <Row icon={<Cpu className="w-3.5 h-3.5" />} label={t('player.modal.info.encoder')}>{encoderLabel || 'GPU'}</Row>}
       {info.infoHash && (
         <Row icon={<Hash className="w-3.5 h-3.5" />} label={t('player.modal.info.infoHash')}>

@@ -30,6 +30,7 @@ const DownloadModal = lazy(() => import('./DownloadModal'))
 import type { PlayerModalProps } from './player/playerTypes'
 import { minimizedOrFullClass, shellProps, renderPlayerHeader } from './player/PlayerHeader'
 import { renderTorrentInfoModal } from './player/TorrentInfoSheet'
+import { FavoriteFolderPicker } from './player/FavoriteFolderPicker'
 import { renderPlaylistBar } from './player/PlaylistBar'
 import { createPlaybackProgressStore } from './player/playbackProgressStore'
 import { VideoErrorOverlay } from './player/VideoErrorOverlay'
@@ -226,15 +227,16 @@ export default function PlayerModal({
     resetSubtitles, resetSubtitlesForFile,
   } = subs
 
-  // Favorites (isFavorite + toggle + initial load).
-  const { isFavorite, setIsFavorite, toggleFavorite } = useFavorites(info, result)
-
   // Download entry points (📁↓ folder, cache-on-server, local, auto-enqueue).
   const downloads = usePlayerDownloads({ info, result, selectedFile, notifyError })
   const {
     playerDownload, setPlayerDownload, setOverrideCategory,
     classifyingCat, effectiveCategory, enqueueNextDownloadRef, handleClassifyCategory,
   } = downloads
+
+  // Favorites (state, toggle, auto-favorite, folder).
+  const favorites = useFavorites(info, result, downloads.overrideCategory)
+  const { isFavorite, toggleFavorite } = favorites
 
   // Fullscreen affordances (button + iPhone-landscape auto-fullscreen).
   const handleRequestFullscreen = useFullscreen(videoRef)
@@ -347,7 +349,7 @@ export default function PlayerModal({
     libraryEntryID, selectedFileRef, watchedRef, lastTickRef, lastResumeSaveRef,
     prefetchedNextEpRef, prefetchedPlaylistN1Ref, prefetchedPlaylistN2Ref, autoDownloadDoneRef,
     enqueueNextDownloadRef, onProgress, onPrefetchNextPlaylist, onPrefetchNextNextPlaylist,
-    setCurrentTime, setDuration, setBufferedEnd, setBufferedRanges, setIsFavorite,
+    setCurrentTime, setDuration, setBufferedEnd, setBufferedRanges, onAutoFavorite: favorites.autoFavorite,
   })
 
   // Register on open, before a slow add/probe can invert the user's play order.
@@ -472,6 +474,7 @@ export default function PlayerModal({
           setOverrideCategory,
           handleClassifyCategory,
           classifyingCat,
+          favoriteFolder: <FavoriteFolderPicker favorites={favorites} />,
           t,
         })}
         {/* Top playlist bar is hidden in audio mode (controls duplicated below). */}

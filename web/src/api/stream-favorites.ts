@@ -8,6 +8,7 @@ const mergeFavBatch = (a: FavoriteBatchResult, b: FavoriteBatchResult): Favorite
   affected: a.affected + b.affected,
   total: a.total + b.total,
   failed: [...a.failed, ...b.failed],
+  ...(a.folderKept || b.folderKept ? { folderKept: true } : {}),
 })
 
 export const favoritesList = async (includeHidden = false): Promise<StreamFavorite[]> => {
@@ -15,8 +16,21 @@ export const favoritesList = async (includeHidden = false): Promise<StreamFavori
   return data
 }
 
-export const favoriteAdd = async (name: string, infoHash: string, magnet = '', reason: 'manual' | 'auto-5min' = 'manual'): Promise<void> => {
-  await api.post('/stream/favorite', { name, infoHash, magnet, reason })
+export type FavoriteAddRequest = {
+  name: string
+  infoHash: string
+  magnet: string
+  reason: 'manual' | 'auto-5min'
+  /** The torrent's category ("Movies/HD"): a new favorite is filed under it. */
+  category?: string
+  /** Explicit pick, instead of the category's folder. A null id is the root. */
+  folder?: { id: number | null }
+}
+
+/** folderKept: the explicit folder was not applied; the favorite stayed where it was. */
+export const favoriteAdd = async (req: FavoriteAddRequest): Promise<{ folderKept?: boolean }> => {
+  const { data } = await api.post<{ folderKept?: boolean }>('/stream/favorite', req)
+  return data
 }
 
 export const favoriteRemove = async (name: string): Promise<void> => {
@@ -28,6 +42,8 @@ export type FavoriteBatchResult = {
   affected: number
   total: number
   failed: string[]
+  /** Folder moves only: some favorite kept its current folder. */
+  folderKept?: boolean
 }
 
 /** Remove many favorites in ONE call (Perf #9 — no N DELETE /stream/favorite/:name). */

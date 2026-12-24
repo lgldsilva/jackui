@@ -758,15 +758,40 @@ paths:
     post:
       operationId: favoriteAdd
       tags: [favorites]
-      summary: Add a favorite.
+      summary: Add a favorite, filed under its torrent's category unless folder picks a place.
+      description: >
+        A favorite that already exists keeps its folder. folderKept in the answer
+        is true when the folder sent was not applied.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                infoHash: { type: string }
+                magnet: { type: string }
+                reason: { type: string }
+                category: { type: string, description: "Indexer category, e.g. Movies/HD" }
+                folder:
+                  type: object
+                  description: Explicit pick; a null id is the root.
+                  properties:
+                    id: { type: integer, nullable: true }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  folderKept: { type: boolean }
+        '400': { description: "Missing name, or a folder that is not the caller's." }
 
   /api/stream/favorite/{name}:
     delete:
