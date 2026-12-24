@@ -50,6 +50,7 @@ function props(){
 }
 
 beforeEach(async()=>{
+  HTMLDialogElement.prototype.showModal=function(){ this.open=true } // jsdom has none
   await i18n.changeLanguage('pt')
   localStorage.clear()
   // Preferência antiga da lista de arquivos deve ser IGNORADA: a tabela é
@@ -126,11 +127,12 @@ it('sorts, hides and restores columns, filters server and tracker, toggles rows 
   click('.dm-head .dm-name button')
   expect(at('.dm-row .dm-name')).toHaveTextContent('Stream')
   click('.dm-head .dm-progress button')
-  click('.dm-columns summary')
-  click('.dm-columns input')
+  click('.dm-head .dm-columns')
+  const status=()=>fireEvent.click(screen.getByRole('menuitemcheckbox',{name:'Estado'}))
+  status()
   expect(document.querySelector('.dm-row .dm-state')).toBeNull()
-  click('.dm-columns input')
-  click('.dm-columns button')
+  status()
+  fireEvent.click(screen.getByRole('menuitem',{name:'Restaurar colunas'}))
   click('.dm-row input')
   click('.dm-row input')
   click('.dm-head input')

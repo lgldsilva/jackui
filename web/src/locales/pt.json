@@ -1,5 +1,40 @@
 {
   "manager": {
+    "col": {
+      "queue": "#",
+      "seeds": "Seeds",
+      "peers": "Peers",
+      "category": "Categoria",
+      "downloaded": "Baixado",
+      "uploaded": "Enviado",
+      "sessionDown": "Baixado (sessão)",
+      "sessionUp": "Enviado (sessão)",
+      "remaining": "Restante",
+      "done": "Concluído",
+      "added": "Adicionado em",
+      "finished": "Concluído em",
+      "lastActivity": "Última atividade",
+      "seenComplete": "Visto completo",
+      "activeTime": "Tempo ativo",
+      "seededFor": "{{total}} (semeado por {{seeding}})",
+      "tracker": "Tracker",
+      "hash": "Hash",
+      "private": "Privado",
+      "yes": "Sim",
+      "no": "Não",
+      "path": "Pasta"
+    },
+    "tableMenu": {
+      "left": "Mover para a esquerda",
+      "right": "Mover para a direita",
+      "fit": "Ajustar ao conteúdo",
+      "fitAll": "Ajustar todas ao conteúdo",
+      "hide": "Ocultar coluna",
+      "zebra": "Linhas alternadas",
+      "colors": "Cores por estado",
+      "hideZeros": "Ocultar zeros",
+      "compact": "Linhas compactas"
+    },
     "status": {
       "free": "Espaço livre",
       "nodes": "{{total}} nós",

@@ -1,0 +1,12 @@
+.dm-label button {width:100%;height:100%}
+.dm-label[data-over=true] {box-shadow:inset 0 0 0 2px var(--blue)}
+.dm-head .dm-columns {position:sticky;right:0;background:var(--bg-primary);justify-content:center;padding:7px}
+.dm-row>:is(.dm-seeds,.dm-peers,.dm-queue) {color:var(--text-secondary)}
+.dm-row>.dm-hash {font-family:ui-monospace,monospace;font-size:11px}
+.dm-grid[data-zebra=true] .dm-row:nth-child(odd):not(:hover,[data-checked=true],[data-active=true]) {background:color-mix(in srgb,var(--text-primary) 4%,transparent)}
+.dm-grid[data-colors=false] .dm-row :is([data-state],.dm-down,.dm-up),.dm-grid[data-colors=false] .dm-row>:is(.dm-down,.dm-up) {color:inherit}
+@container (min-width:930.02px) {
+  .dm-grid[data-compact=true] .dm-row {min-height:28px}
+  .dm-grid[data-compact=true] .dm-row>button {padding:2px 7px}
+  .dm-grid[data-compact=true] .dm-row .dm-name {font-size:12px}
+}

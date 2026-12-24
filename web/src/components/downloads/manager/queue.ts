@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react'
 import type { DownloadEntry, TorrentInfo } from '../../../api/client'
+import type { TorrentStats } from '../../../api/downloads'
 import type { Publication, PublicationPack, PublicationDestination } from '../../../api/publication'
 import { groupByHash, groupProgress } from '../../../lib/downloadGroups'
 import { packKey, packPercent, packsForTab, packTab } from '../../../lib/drivePacks'
@@ -22,6 +23,8 @@ export type Row = {
   eta?: number
   ratio?: number
   live?: TorrentInfo
+  /** Facts of the whole torrent, of this user's downloads only. */
+  stats?: TorrentStats
   files: DownloadEntry[]
   pack?: PublicationPack
   pub?: Publication
@@ -91,6 +94,14 @@ export function localRows(entries: DownloadEntry[], swarms: Map<string, TorrentI
   })
 }
 
+/** The server puts the stats on ONE row of each torrent, which may be listed
+ * under another tab than the rest of its files. */
+function withStats(rows: Row[], { tabDownloads }: Content): Row[] {
+  const key = (d: DownloadEntry) => d.userId + ':' + d.infoHash
+  const all = new Map([...tabDownloads.all, ...(tabDownloads.archived ?? [])].flatMap(d => d.torrentStats ? [[key(d), d.torrentStats] as const] : []))
+  return rows.map(r => ({ ...r, stats: all.get(key(r.files[0])) }))
+}
+
 function publicationRow(pub: Publication): Row {
   const done = publicationTone(pub.state) === 'ok'
   const pending = publicationTone(pub.state) === 'pending'
@@ -151,7 +162,7 @@ export function queue(content: Content, scope: Scope, destinations: readonly Pub
     local.push(...localRows(pausedSeeds, swarms))
   }
   const rows = [
-    ...local,
+    ...withStats(local, content),
     ...content.tabTorrents[tab].map(streamRow),
     ...drive,
   ]

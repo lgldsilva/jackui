@@ -37,7 +37,7 @@ const downloads = [
 ]
 const stream = {
   infoHash: '1'.repeat(40), name: 'Stream', status: 'downloading', progress: 0.6, bytesDownloaded: 40, bytesUploaded: 10,
-  trackers: ['https://test.test/secret'], downRate: 10, upRate: 4, totalSize: 200,
+  trackers: ['https://test.test/secret'], seeders: 2, activePeers: 5, downRate: 10, upRate: 4, totalSize: 200,
 } as TorrentInfo
 const pack = {
   infoHash: '2'.repeat(40), folder: 'Pack', total: 3, running: 1, waiting: 1, totalBytes: 100, verifiedBytes: 30, rateBps: 5,
@@ -56,7 +56,7 @@ const content = {
   openLocalFor: () => undefined, onArchiveMany: vi.fn(),
 } as unknown as Content
 const queueOrder = ['Track 10', 'Track 9', 'Duo', 'Done', 'Broken', 'Stream', 'Pack', 'Published']
-const columnIds = ['name', 'state', 'size', 'progress', 'down', 'up', 'ratio', 'eta']
+const columnIds = ['queue', 'name', 'size', 'progress', 'state', 'seeds', 'peers', 'down', 'up', 'eta', 'ratio']
 
 function props() {
   return {
@@ -253,17 +253,17 @@ describe('columns and rows', () => {
   it('renders every column by default with its label and width', async () => {
     await show()
     expect(headerIds()).toEqual(columnIds)
-    expect(texts('.dm-label')).toEqual(['Name', 'Status', 'Size', 'Progress', '↓ Download', '↑ Upload', 'Ratio', 'ETA'])
-    expect(template()).toBe('30px minmax(140px, 1fr) 108px 90px 116px 100px 100px 64px 78px 36px')
+    expect(texts('.dm-label')).toEqual(['#', 'Name', 'Size', 'Progress', 'Status', 'Seeds', 'Peers', '↓ Download', '↑ Upload', 'ETA', 'Ratio'])
+    expect(template()).toBe('30px 36px minmax(140px, 1fr) 76px 92px 96px 56px 56px 84px 84px 60px 52px 36px')
   })
 
   it.each([
-    ['Track 10', ['Track 10', 'Downloading', '1000 B', '34%', '100 B/s', '—', '—', '8s'], 'lucide-file'],
-    ['Duo', ['Duo', 'Paused', '1.95 KB', '25%', '—', '—', '—', '—'], 'lucide-folder'],
-    ['Broken', ['Broken', 'Failed', '—', '0%', '—', '—', '—', '—'], 'lucide-file'],
-    ['Stream', ['Stream', 'Downloading', '200 B', '60%', '10 B/s', '4 B/s', '0.25', '8s'], 'lucide-folder'],
-    ['Pack', ['Pack', 'Uploading', '100 B', '30%', '—', '—', '—', '14s'], 'lucide-cloud'],
-    ['Published', ['Published', 'Completed', '4 KB', '100%', '—', '—', '—', '—'], 'lucide-cloud'],
+    ['Track 10', ['—', 'Track 10', '1000 B', '34.5%', 'Downloading', '—', '—', '100 B/s', '—', '8s', '—'], 'lucide-file'],
+    ['Duo', ['—', 'Duo', '1.95 KB', '25%', 'Paused', '—', '—', '—', '—', '—', '—'], 'lucide-folder'],
+    ['Broken', ['—', 'Broken', '—', '0%', 'Failed', '—', '—', '—', '—', '—', '—'], 'lucide-file'],
+    ['Stream', ['—', 'Stream', '200 B', '60%', 'Downloading', '2', '3', '10 B/s', '4 B/s', '8s', '0.25'], 'lucide-folder'],
+    ['Pack', ['—', 'Pack', '100 B', '30%', 'Uploading', '—', '—', '—', '—', '14s', '—'], 'lucide-cloud'],
+    ['Published', ['—', 'Published', '4 KB', '100%', 'Completed', '—', '—', '—', '—', '—', '—'], 'lucide-cloud'],
   ])('renders the cells and icon of %s', async (name, values, icon) => {
     await show()
     expect(cells(name)).toEqual(values)
@@ -280,23 +280,24 @@ describe('columns and rows', () => {
   })
 
   it.each([
-    ['name', ['Broken', 'Done', 'Duo', 'Pack', 'Published', 'Stream', 'Track 9', 'Track 10']],
-    ['state', ['Broken', 'Duo', 'Track 9', 'Track 10', 'Stream', 'Pack', 'Done', 'Published']],
-    ['size', ['Broken', 'Pack', 'Stream', 'Track 10', 'Done', 'Duo', 'Track 9', 'Published']],
-    ['progress', ['Track 9', 'Broken', 'Duo', 'Pack', 'Track 10', 'Stream', 'Done', 'Published']],
-    ['down', ['Track 9', 'Duo', 'Done', 'Broken', 'Pack', 'Published', 'Stream', 'Track 10']],
-    ['up', ['Track 10', 'Track 9', 'Duo', 'Done', 'Broken', 'Pack', 'Published', 'Stream']],
-    ['ratio', ['Track 10', 'Track 9', 'Duo', 'Done', 'Broken', 'Pack', 'Published', 'Stream']],
-    ['eta', ['Track 9', 'Duo', 'Done', 'Broken', 'Published', 'Track 10', 'Stream', 'Pack']],
-  ])('sorts by %s with unknown values first, then reverses', async (id, ascending) => {
+    ['name', 'up', ['Broken', 'Done', 'Duo', 'Pack', 'Published', 'Stream', 'Track 9', 'Track 10'], []],
+    ['state', 'up', ['Broken', 'Duo', 'Track 9', 'Stream', 'Track 10', 'Pack', 'Done', 'Published'], []],
+    ['size', 'down', ['Published', 'Track 9', 'Duo', 'Done', 'Track 10', 'Stream', 'Pack'], ['Broken']],
+    ['progress', 'down', ['Done', 'Published', 'Stream', 'Track 10', 'Pack', 'Duo', 'Broken', 'Track 9'], []],
+    ['down', 'down', ['Track 10', 'Stream'], ['Broken', 'Done', 'Duo', 'Pack', 'Published', 'Track 9']],
+    ['up', 'down', ['Stream'], ['Broken', 'Done', 'Duo', 'Pack', 'Published', 'Track 9', 'Track 10']],
+    ['ratio', 'down', ['Stream'], ['Broken', 'Done', 'Duo', 'Pack', 'Published', 'Track 9', 'Track 10']],
+    ['eta', 'up', ['Stream', 'Track 10', 'Pack'], ['Broken', 'Done', 'Duo', 'Published', 'Track 9']],
+  ])('sorts by %s, arrow %s first, then reverses with unknown values still last', async (id, arrow, known, unknown) => {
     await show()
     fireEvent.click(header(id))
-    expect(names()).toEqual(ascending)
-    expect(header(id).querySelector('.lucide-arrow-up')).not.toBeNull()
+    expect(names()).toEqual([...known, ...unknown])
+    expect(header(id).querySelector(`.lucide-arrow-${arrow}`)).not.toBeNull()
     fireEvent.click(header(id))
-    // Compared by value: tied rows keep their queue order in both directions.
+    // Compared by value: tied rows follow the name in both directions.
     const column = columnIds.indexOf(id)
-    expect(cells(names()[0]!)[column]).toBe(cells(ascending.at(-1)!)[column])
-    expect(all('.dm-label .lucide-arrow-down')).toHaveLength(1)
+    expect(cells(names()[0]!)[column]).toBe(cells(known.at(-1)!)[column])
+    expect(names().slice(known.length)).toEqual(unknown)
+    expect(all('.dm-label .lucide')).toHaveLength(1)
   })
 })

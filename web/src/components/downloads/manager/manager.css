@@ -54,10 +54,6 @@
 .dm-grid input {width:15px;height:15px;justify-self:center;accent-color:var(--blue)}
 .dm-grid progress {width:58%;height:6px;accent-color:var(--blue)}
 .dm-row>button {padding:7px;color:var(--text-secondary)}
-.dm-columns {position:relative}
-.dm-columns summary {cursor:pointer;list-style:none;text-align:center;padding:5px}
-.dm-columns>div {position:absolute;right:4px;padding:12px;background:var(--bg-elevated);border-radius:7px;border:1px solid var(--line);box-shadow:var(--shadow-elevated);width:182px}
-.dm-columns label {display:flex;align-items:center;gap:9px;padding:7px;width:100%}
 /* The panel keeps its height when there is room but SHRINKS (flex-shrink,
    min-height:0) when the parent is smaller — banners above or a window
    resize with a persisted tall height — so the queue minimum and the footer
