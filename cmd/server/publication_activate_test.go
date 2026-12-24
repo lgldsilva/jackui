@@ -97,8 +97,8 @@ func TestActivatingStagerReleasesWhenTheOpenFails(t *testing.T) {
 	if _, err := s.OpenProvenBody(context.Background(), "node", "p", "a", "v"); !errors.Is(err, boom) {
 		t.Fatalf("err=%v", err)
 	}
-	if last := tor.events[len(tor.events)-1]; last != "release "+activateHash+" publication" {
-		t.Fatalf("events=%v, want the viewer released", tor.events)
+	if last := fmt.Sprint(tor.events[len(tor.events)-2:]); last != "[hide 1 release "+activateHash+" publication]" {
+		t.Fatalf("events=%v, want the file hidden and the viewer released", tor.events)
 	}
 }
 
