@@ -119,3 +119,10 @@ func TestSaveDoesNotPersistNodeRole(t *testing.T) {
 		t.Fatalf("node config leaked into config.yaml:\n%s", data)
 	}
 }
+
+func TestNodeValidate_ErrorHidesTheAddress(t *testing.T) {
+	err := NodeConfig{Role: NodeRoleEdge, PrimaryURL: "ftp://admin:S3CRET@primary"}.Validate()
+	if err == nil || strings.Contains(err.Error(), "S3CRET") {
+		t.Errorf("error = %v, want one without the password", err)
+	}
+}

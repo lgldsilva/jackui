@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 type QBittorrent struct {
@@ -38,6 +39,12 @@ func NewQBittorrent(dc config.DownloadClient) *QBittorrent {
 func (q *QBittorrent) Name() string { return q.name }
 func (q *QBittorrent) Type() string { return "qbittorrent" }
 
+// post keeps a password typed in the client's address out of the error.
+func (q *QBittorrent) post(endpoint string, form url.Values) (*http.Response, error) {
+	resp, err := q.client.PostForm(endpoint, form)
+	return resp, httpretry.RedactURL(err)
+}
+
 func (q *QBittorrent) login() error {
 	loginURL := fmt.Sprintf("%s/api/v2/auth/login", q.baseURL)
 
@@ -45,7 +52,7 @@ func (q *QBittorrent) login() error {
 	form.Set("username", q.username)
 	form.Set("password", q.password)
 
-	resp, err := q.client.PostForm(loginURL, form)
+	resp, err := q.post(loginURL, form)
 	if err != nil {
 		return fmt.Errorf("login request failed: %w", err)
 	}
@@ -86,14 +93,14 @@ func (q *QBittorrent) AddMagnet(magnetURI string, savePath string) error {
 		form.Set("savepath", savePath)
 	}
 
-	resp, err := q.client.PostForm(addURL, form)
+	resp, err := q.post(addURL, form)
 	if err != nil {
 		// Try re-login once
 		q.loggedIn = false
 		if loginErr := q.login(); loginErr != nil {
 			return fmt.Errorf("failed to add magnet: %w", err)
 		}
-		resp, err = q.client.PostForm(addURL, form)
+		resp, err = q.post(addURL, form)
 		if err != nil {
 			return fmt.Errorf("failed to add magnet after re-login: %w", err)
 		}
@@ -121,13 +128,13 @@ func (q *QBittorrent) AddTorrentURL(torrentURL string, savePath string) error {
 		form.Set("savepath", savePath)
 	}
 
-	resp, err := q.client.PostForm(addURL, form)
+	resp, err := q.post(addURL, form)
 	if err != nil {
 		q.loggedIn = false
 		if loginErr := q.login(); loginErr != nil {
 			return fmt.Errorf("failed to add torrent URL: %w", err)
 		}
-		resp, err = q.client.PostForm(addURL, form)
+		resp, err = q.post(addURL, form)
 		if err != nil {
 			return fmt.Errorf("failed to add torrent URL after re-login: %w", err)
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers"
 	"github.com/lgldsilva/jackui/internal/history"
+	"github.com/lgldsilva/jackui/internal/httpretry"
 	"github.com/lgldsilva/jackui/internal/library"
 	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/playlists"
@@ -125,7 +126,7 @@ func initDownloadsStore(deps *appDeps) {
 		// The queue lives in the shared DB but only the primary runs the worker:
 		// a second worker would leech every active row, steal in-flight moves at
 		// boot and reconcile away the primary's pending transfers.
-		log.Printf("Downloads worker: disabled on edge node (primary %s owns the queue)", deps.cfg.Node.PrimaryURL)
+		log.Printf("Downloads worker: disabled on edge node (primary %s owns the queue)", httpretry.HostOnly(deps.cfg.Node.PrimaryURL))
 		return
 	}
 	startDownloadsWorker(deps, d)

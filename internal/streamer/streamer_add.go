@@ -176,13 +176,14 @@ func (s *Streamer) addMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torr
 }
 
 // Since v1.66 the parser can reject a zero v1 hash before addSpec.
-// Preserve the original failure for malformed magnets and those with a v2 hash.
+// Preserve the original failure for malformed magnets and those with a v2 hash,
+// without the magnet it quotes: a tracker URL there can carry a passkey.
 func magnetParseCause(src string, cause error) error {
 	m, err := metainfo.ParseMagnetV2Uri(src)
 	if err == nil && m.InfoHash.Ok && m.InfoHash.Value.IsZero() && !m.V2InfoHash.Ok {
 		return errZeroInfoHash
 	}
-	return cause
+	return httpretry.RedactURL(cause)
 }
 
 // errZeroInfoHash rejects a spec that identifies no torrent at all.

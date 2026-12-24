@@ -21,10 +21,12 @@ func RedactURL(err error) error {
 	if !errors.As(err, &uerr) {
 		return err
 	}
-	return &url.Error{Op: uerr.Op, URL: hostOnly(uerr.URL), Err: redactCause(uerr)}
+	return &url.Error{Op: uerr.Op, URL: HostOnly(uerr.URL), Err: redactCause(uerr)}
 }
 
-func hostOnly(raw string) string {
+// HostOnly is what a log line may say about an address that can carry a
+// credential in its userinfo, path or query.
+func HostOnly(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return urlWithheld
