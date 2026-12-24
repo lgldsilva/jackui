@@ -104,10 +104,17 @@ func localPlayVideoResp(ctx context.Context, forceHLS bool, abs, mount, path, to
 			Reason: "client_forced",
 		}
 	}
-	probe, perr := probeLocalFile(ctx, abs)
+	ext := strings.ToLower(filepath.Ext(path))
+	safeExt := ext == ".mp4" || ext == ".m4v" || ext == ".mov" || ext == ".webm"
+	wait := localProbeWait
+	if !safeExt {
+		// Without the codecs these would be converted, so a slow mount gets more
+		// time: conversion would have to read the same cold data anyway.
+		wait = localProbeLongWait
+	}
+	probe, perr := probeLocalFileWithin(ctx, abs, wait)
 	if perr != nil {
-		ext := strings.ToLower(filepath.Ext(path))
-		if ext == ".mp4" || ext == ".m4v" || ext == ".mov" || ext == ".webm" {
+		if safeExt {
 			return LocalPlayResp{
 				Kind:   "direct",
 				URL:    appendTokenToURL(token, buildLocalFileURL(mount, path)),
@@ -294,7 +301,7 @@ type LocalPlayBatchItem struct {
 
 const (
 	localPlayBatchMax         = 500 // cap files per batch (ffprobe is heavy)
-	localPlayBatchConcurrency = 4   // bound parallel ffprobe
+	localPlayBatchConcurrency = 2   // bound parallel ffprobe: they compete with the file being played
 )
 
 // LocalPlayBatch handles POST /api/local/play/batch {mount, paths:[...]} →
