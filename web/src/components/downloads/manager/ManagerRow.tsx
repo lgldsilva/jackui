@@ -9,6 +9,7 @@ export type OpenMenu = (r: Row, x: number, y: number, opener: HTMLElement) => vo
 type Props = {
   row: Row
   columns: readonly ColumnDef[]
+  hideZeros: boolean
   active: boolean
   checked: boolean
   disabled: boolean
@@ -17,7 +18,7 @@ type Props = {
   menu: OpenMenu
 }
 
-export function ManagerRow({ row, columns, active, checked, disabled, toggle, inspect, menu }: Readonly<Props>) {
+export function ManagerRow({ row, columns, hideZeros, active, checked, disabled, toggle, inspect, menu }: Readonly<Props>) {
   const { t } = useTranslation()
   // Not every browser turns these keys into a contextmenu event.
   function menuKeys(e: KeyboardEvent<HTMLElement>) {
@@ -28,7 +29,7 @@ export function ManagerRow({ row, columns, active, checked, disabled, toggle, in
   }
   return <div className="dm-row" data-active={active} data-checked={checked}>
     <input type="checkbox" aria-label={row.name} disabled={disabled} checked={checked} onChange={() => toggle(row)} onKeyDown={menuKeys}/>
-    {columns.map(c => <div key={c.id} className={'dm-'+c.id} title={c.title?.(row)}>{c.render(row, t)}</div>)}
+    {columns.map(c => <div key={c.id} className={'dm-'+c.id} title={c.title?.(row)}>{hideZeros && c.zero && c.value(row) === 0 ? null : c.render(row, t)}</div>)}
     <span className="dm-mobile">{Math.floor(row.progress)}% · {t(states[stateOf(row)].label)} · {speed(row.down || row.up)}</span>
     <button className="dm-hit" onClick={() => inspect(row)} onKeyDown={menuKeys}
       onContextMenu={e => { e.preventDefault(); menu(row,e.clientX,e.clientY,e.currentTarget) }}
