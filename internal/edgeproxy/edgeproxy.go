@@ -8,8 +8,10 @@
 package edgeproxy
 
 import (
+	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -24,6 +26,18 @@ import (
 // HeaderForwardedBy marks a proxied request so a misconfigured primary that
 // points back at itself (or at another edge) fails fast instead of looping.
 const HeaderForwardedBy = "X-JackUI-Edge-Forwarded"
+
+// dialTimeout keeps a primary that drops packets from holding a request for
+// the kernel's own connect timeout (minutes).
+const dialTimeout = 3 * time.Second
+
+type fallbackKey struct{}
+
+// WithFallback makes the relay call answer, instead of writing a 502, when the
+// primary cannot be reached. Nothing has been written to the client by then.
+func WithFallback(ctx context.Context, answer func()) context.Context {
+	return context.WithValue(ctx, fallbackKey{}, answer)
+}
 
 // New returns a gin handler that relays the request to primaryURL.
 func New(primaryURL string) (gin.HandlerFunc, error) {
@@ -46,7 +60,10 @@ func New(primaryURL string) (gin.HandlerFunc, error) {
 		// instead of being buffered on the edge.
 		FlushInterval: -1,
 		Transport: &http.Transport{
-			Proxy: nil,
+			Proxy:       nil,
+			DialContext: (&net.Dialer{Timeout: dialTimeout, KeepAlive: 15 * time.Second}).DialContext,
+			// A custom dialer turns HTTP/2 off unless asked for.
+			ForceAttemptHTTP2: true,
 			// Above the primary's own slowest synchronous waits (local HLS
 			// master up to 60s, duplicate/walk scans), so the primary's
 			// diagnosis reaches the client instead of a bare 502.
@@ -56,6 +73,10 @@ func New(primaryURL string) (gin.HandlerFunc, error) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.Printf("edgeproxy: %s %s → primary failed: %v", r.Method, httpshared.SanitizeForLog(r.URL.Path), err)
+			if answer, ok := r.Context().Value(fallbackKey{}).(func()); ok {
+				answer()
+				return
+			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte(`{"error":"primary unavailable"}`))

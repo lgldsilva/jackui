@@ -73,7 +73,7 @@ ORDER BY v.user_id,v.mount,r.id`)
 		if err = rows.Scan(&rs.UserID, &rs.Mount, &rs.Version, &r.Path, &raw, &r.Deny, &r.Key); err != nil {
 			return nil, err
 		}
-		key, e := mountFingerprint(s.Browser, rs.Mount)
+		key, e := s.ruleKey(rs.Mount)
 		if e != nil || s.Browser.IsUserSubpath(rs.Mount) {
 			continue
 		}
@@ -101,7 +101,7 @@ func (s *Service) replaceResources(c *gin.Context) {
 		if s.Browser == nil || s.Browser.IsUserSubpath(rs.Mount) {
 			return Audit{}, errBadFolder
 		}
-		key, err := mountFingerprint(s.Browser, rs.Mount)
+		key, err := s.ruleKey(rs.Mount)
 		if err != nil {
 			return Audit{}, errBadFolder
 		}

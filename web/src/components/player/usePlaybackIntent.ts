@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/http'
+import { parseLocalHash } from '../../api/local-base'
 
 type Status = { status: string; mode?: string; encoder?: string }
 type Intent = Status & { source: string; id: string }
@@ -9,14 +10,17 @@ function nonce() {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
 
-function control(path: string, playback: string, action: string) {
-  return api.post<Status>(path, null, { params: { action, playback }, timeout: 5000 })
+// A secondary server may serve this mount itself: naming it makes the session
+// open on the server that will also answer the media requests.
+function control(source: string, playback: string, action: string) {
+  const local = source.startsWith('local-')
+  const mount = local ? parseLocalHash(source)?.mount : undefined
+  return api.post<Status>(local ? '/local/playback' : '/stream/playback', null, {
+    params: { action, playback, ...(mount && { sourceMount: mount }) }, timeout: 5000 })
 }
 
-// The local wildcard is relayed to the primary. Torrent processing stays on the edge.
 // Registration never reserves an encoder. Only a media request can consume capacity.
 export function usePlaybackIntent(source: string, authenticated: boolean, hls: boolean, failed: boolean, userPlay = false) {
-  const path = source.startsWith('local-') ? '/local/playback' : '/stream/playback'
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<Intent>()
   const explicit = useRef(false)
@@ -35,10 +39,10 @@ export function usePlaybackIntent(source: string, authenticated: boolean, hls: b
     }
     let disposed = false
     const playback = 'p1-' + value
-    const release = () => { void control(path, playback, 'release').catch(() => {}) }
+    const release = () => { void control(source, playback, 'release').catch(() => {}) }
     const action = explicit.current || userPlay ? 'start' : 'passive'
     explicit.current = false
-    void control(path, playback, action).then(({ data }) => {
+    void control(source, playback, action).then(({ data }) => {
       if (disposed) release()
       else setState({ ...data, source: key, id: playback })
     }).catch(err => {
@@ -47,7 +51,7 @@ export function usePlaybackIntent(source: string, authenticated: boolean, hls: b
       setState(code === 404 || code === 405 ? legacy : { source: key, id: playback, status: 'unavailable' })
     })
     return () => { disposed = true; release() }
-  }, [source, key, path, authenticated, userPlay])
+  }, [source, key, authenticated, userPlay])
 
   useEffect(() => {
     if (!id || blocked) return
@@ -66,7 +70,7 @@ export function usePlaybackIntent(source: string, authenticated: boolean, hls: b
     let timer: ReturnType<typeof setTimeout>
     const check = async () => {
       try {
-        const { data } = await control(path, id, 'status')
+        const { data } = await control(source, id, 'status')
         if (!stopped) setState(prev => prev?.id === id && prev.status !== 'busy' && prev.status !== 'replaced' ? { ...prev, ...data,
           status: data.status === 'unknown' ? 'replaced' : data.status } : prev)
       } catch { /* A transient network error is not a revocation. */ }
@@ -74,7 +78,7 @@ export function usePlaybackIntent(source: string, authenticated: boolean, hls: b
     }
     timer = setTimeout(check, failed ? 0 : 1200)
     return () => { stopped = true; clearTimeout(timer) }
-  }, [id, hls, blocked, path, failed])
+  }, [id, hls, blocked, source, failed])
 
   return { id, mode: current?.mode, encoder: current?.encoder, blocked, status: current?.status,
     resume() { explicit.current = true; setAttempt(n => n + 1) } }

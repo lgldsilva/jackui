@@ -19,7 +19,21 @@ func resourceHash(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func mountFingerprint(browser *local.Browser, mount string) (string, error) {
+// ruleKey is the key folder rules of a mount are stored under. Rules are
+// written on the primary, so an edge serving the same mount uses its key.
+func (s *Service) ruleKey(mount string) (string, error) {
+	if s.MountKey != nil {
+		key, ok := s.MountKey(mount)
+		if !ok || key == "" {
+			return "", ErrUnavailable
+		}
+		return key, nil
+	}
+	return MountFingerprint(s.Browser, mount)
+}
+
+// MountFingerprint identifies the filesystem behind a mount.
+func MountFingerprint(browser *local.Browser, mount string) (string, error) {
 	if browser == nil {
 		return "", ErrUnavailable
 	}
@@ -65,7 +79,7 @@ func scanRules(rows *sql.Rows) (folderRules, error) {
 }
 
 func (s *Service) rulesFor(ctx context.Context, uid, owner int, mount string) (folderRules, error) {
-	key, err := mountFingerprint(s.Browser, mount)
+	key, err := s.ruleKey(mount)
 	if err != nil {
 		return nil, err
 	}

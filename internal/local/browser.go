@@ -98,7 +98,11 @@ func (b *Browser) Mounts() []Mount {
 // with duplicate names collapsed (restricted twin wins). Listing (MountsFor),
 // authorization (UserCanAccess) and path resolution (findMount) all go through
 // it, so a stray duplicate can never widen visibility OR file access.
-func (b *Browser) effectiveMounts() []config.ExternalMount {
+func (b *Browser) effectiveMounts() []config.ExternalMount { return b.Effective() }
+
+// Effective returns the mounts as they are enforced: of two entries that share
+// a name, only the restricted one.
+func (b *Browser) Effective() []config.ExternalMount {
 	return dedupePreferRestricted(b.snapshot())
 }
 

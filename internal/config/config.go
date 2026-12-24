@@ -168,12 +168,23 @@ type ExternalConfig struct {
 	DisableLocalCache bool `yaml:"disable_local_cache"`
 }
 
+// PlaybackPoint identifies one mounted filesystem behind an edge library.
+type PlaybackPoint struct {
+	Path   string `yaml:"path"`             // exact mount point inside the container
+	Source string `yaml:"source"`           // as in /proc/self/mountinfo, e.g. "gdrive-ro:JackUI"
+	FSType string `yaml:"fstype,omitempty"` // default fuse.rclone
+}
+
+// ExternalMount is one browsable root of the local-files page.
 type ExternalMount struct {
-	Name              string   `yaml:"name" json:"name"`                  // Display name shown in the UI ("External HDD", "NAS")
-	PlaybackLibraryID string   `yaml:"playback_library_id" json:"-"`      // Explicit edge-playback library identifier; never inferred from mount name.
-	Path              string   `yaml:"path" json:"path"`                  // Absolute path inside the container
-	AllowedUsers      []string `yaml:"allowed_users" json:"allowedUsers"` // Empty = visible to all; otherwise only these usernames
-	UserSubpath       bool     `yaml:"user_subpath" json:"userSubpath"`   // When true, each user sees/writes only their own subdir
+	Name              string `yaml:"name" json:"name"`             // Display name shown in the UI ("External HDD", "NAS")
+	PlaybackLibraryID string `yaml:"playback_library_id" json:"-"` // Explicit edge-playback library identifier; never inferred from mount name.
+	// PlaybackPoints are the filesystems an edge must find mounted, read-only,
+	// before it serves this mount itself (see internal/edgelibrary).
+	PlaybackPoints []PlaybackPoint `yaml:"playback_points,omitempty" json:"-"`
+	Path           string          `yaml:"path" json:"path"`                  // Absolute path inside the container
+	AllowedUsers   []string        `yaml:"allowed_users" json:"allowedUsers"` // Empty = visible to all; otherwise only these usernames
+	UserSubpath    bool            `yaml:"user_subpath" json:"userSubpath"`   // When true, each user sees/writes only their own subdir
 	// Restricted marks an explicit audience. With it, an empty AllowedUsers frees
 	// NOBODY; without it, an empty list keeps the legacy "open to every account".
 	Restricted bool `yaml:"restricted,omitempty" json:"restricted,omitempty"`
