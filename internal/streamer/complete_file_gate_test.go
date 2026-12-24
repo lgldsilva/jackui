@@ -65,10 +65,19 @@ func TestCompleteFileSurvivesALongPause(t *testing.T) {
 	if err != nil || !bytes.Equal(append(head, rest...), f.content[3]) {
 		t.Fatalf("after the pause: %d bytes, %v", len(rest), err)
 	}
-	if err := got.Close(); err != nil {
+	other, err := f.s.CompleteFile(f.hash, 3)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_ = got.Close() // releases once
+	for range 2 { // closing twice must not release the other save
+		if err := got.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := f.openHolds(); n != 1 {
+		t.Fatalf("%d holds, want the other save's", n)
+	}
+	_ = other.Close()
 	tor, _ := f.s.Client().Torrent(f.hash)
 	f.wantHidden(t, "the seed after the save", tor, 0, 1, 2)
 }
