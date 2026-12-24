@@ -46,7 +46,7 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		// Find the torrent(s) linked to this path BEFORE deleting it (the lookup
 		// matches on the on-disk file_path). Deleting a local file/folder must
 		// also tear down its torrent so it doesn't linger in Downloads, in the
-		// piece cache or as a favorite.
+		// piece cache or among the caller's favorites.
 		linked, ok := linkedBeforeDelete(c, dls, abs)
 		if !ok {
 			return
@@ -56,7 +56,7 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 			return
 		}
 		b.InvalidatePath(abs)
-		removed := purgeLinkedTorrents(dls, s, linked)
+		removed := newLinkedPurge(c, dls, s).run(linked)
 		c.JSON(http.StatusOK, gin.H{"message": "deleted successfully", "torrentsRemoved": removed})
 	}
 }

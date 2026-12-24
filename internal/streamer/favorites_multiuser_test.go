@@ -103,3 +103,51 @@ func TestFavoritesSchemaPKIsUserAndName(t *testing.T) {
 		t.Fatalf("favorites PK must be (user_id, name), got %v", cols)
 	}
 }
+
+// A name does not identify a torrent: only the user's favorite of that very
+// info_hash goes, whatever the case it was stored in.
+func TestRemoveTorrentOnlyTheUsersFavoriteOfThatHash(t *testing.T) {
+	ctx := context.Background()
+	const name = "Show S01"
+	for _, tc := range []struct {
+		title, saved, asked string
+		kept                bool
+	}{
+		{"same hash", "abc123", "abc123", false},
+		{"same hash in another case", "ABC123", "abc123", false},
+		{"another hash", "def456", "abc123", true},
+		{"favorite without a hash", "", "abc123", true},
+		{"unknown hash", "abc123", "", true},
+		{"neither has a hash", "", "", true},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			f := newTestFavorites(t)
+			for _, user := range []int{1, 2} {
+				if err := f.Add(ctx, name, tc.saved, "", "manual", user); err != nil {
+					t.Fatalf("Add: %v", err)
+				}
+			}
+			if err := f.RemoveTorrent(ctx, name, tc.asked, 1); err != nil {
+				t.Fatalf("RemoveTorrent: %v", err)
+			}
+			mine, err := f.List(ctx, 1, false, false)
+			if err != nil {
+				t.Fatalf("List: %v", err)
+			}
+			if got := len(mine) == 1; got != tc.kept {
+				t.Errorf("favorite kept = %v, want %v", got, tc.kept)
+			}
+			other, err := f.List(ctx, 2, false, false)
+			if err != nil || len(other) != 1 {
+				t.Errorf("the other user has %d favorites (%v), want 1", len(other), err)
+			}
+		})
+	}
+}
+
+func TestRemoveTorrentNilStore(t *testing.T) {
+	var f *FavoritesStore
+	if err := f.RemoveTorrent(context.Background(), "x", "abc123", 1); err != nil {
+		t.Fatalf("RemoveTorrent on a nil store: %v", err)
+	}
+}

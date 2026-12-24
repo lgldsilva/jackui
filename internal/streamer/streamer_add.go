@@ -81,7 +81,7 @@ func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent, mi *metain
 		// registered it) or when another Add is still waiting on the same
 		// handle (dropping it would fail that Add). Drop is idempotent.
 		if s.endAddWait(h) {
-			t.Drop()
+			s.dropOrphan(t)
 		}
 		return nil, err
 	}

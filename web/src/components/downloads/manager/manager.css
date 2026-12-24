@@ -153,7 +153,7 @@
 .dm-files .pack-actions button {padding:5px 8px}
 .dm-files .pack-actions:empty {display:none}
 @container (min-width:681px) {
-  .dm-files .dm-pack .dm-file-row {grid-template-columns:minmax(0,1fr) 21% 105px}
+  .dm-files .dm-pack .dm-file-row {grid-template-columns:minmax(0,1fr) 21% 126px}
 }
 @container (max-width:680px) {
   .dm-file-name {display:block}

@@ -81,6 +81,25 @@ func (s *Service) DriveSourceAllowed(ctx context.Context, uid int, abs string) (
 	return s.folderAction(ctx, uid, abs, Drive)
 }
 
+// ExportAllowed asks whether the account may keep a copy of the file at abs, a
+// finished download on this node's disks: what GET /api/local/file?download=1
+// asks about the same file.
+func (s *Service) ExportAllowed(ctx context.Context, uid int, abs string) (bool, error) {
+	view, active, err := s.unattended(ctx, uid)
+	if err != nil || !active {
+		return err == nil, err
+	}
+	if !view.Permissions[Export] || abs == "" {
+		return false, nil
+	}
+	for _, action := range []string{Export, Play} {
+		if ok, err := s.folderAction(ctx, uid, abs, action); err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // statBounded is replaced in tests to stand in for a mount that hangs.
 var statBounded = boundedfs.Default.Stat
 

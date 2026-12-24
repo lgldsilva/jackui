@@ -74,7 +74,7 @@ function buildDeps(
     setDuration: vi.fn(),
     setBufferedEnd: vi.fn(),
     setBufferedRanges: vi.fn(),
-    setIsFavorite: vi.fn(),
+    onAutoFavorite: vi.fn(),
   }
 }
 
@@ -97,7 +97,7 @@ describe('usePlaybackProgress', () => {
       video.currentTime = t
       result.current.handleTimeUpdate()
     }
-    expect(depsA.setIsFavorite).toHaveBeenCalledTimes(1)
+    expect(depsA.onAutoFavorite).toHaveBeenCalledTimes(1)
 
     // Result B opens in the same PlayerModal instance: fresh isFavorite load,
     // cleared favorite mock. Resetting lastTickRef here mirrors
@@ -116,12 +116,12 @@ describe('usePlaybackProgress', () => {
       video.currentTime = t
       handleB()
     }
-    expect(depsB.setIsFavorite).not.toHaveBeenCalled()
+    expect(depsB.onAutoFavorite).not.toHaveBeenCalled()
 
     // B's 300th valid delta earns it.
     video.currentTime = 300
     handleB()
-    expect(depsB.setIsFavorite).toHaveBeenCalledTimes(1)
+    expect(depsB.onAutoFavorite).toHaveBeenCalledTimes(1)
     // The test stops at 300 on purpose: with the isFavorite dep still false
     // (no rerender after the flip) the hook keeps re-asserting on later ticks
     // — today's behaviour, unchanged here.
@@ -139,11 +139,11 @@ describe('usePlaybackProgress', () => {
       video.currentTime = t
       result.current.handleTimeUpdate()
     }
-    expect(deps.setIsFavorite).not.toHaveBeenCalled()
+    expect(deps.onAutoFavorite).not.toHaveBeenCalled()
 
     video.currentTime = 300
     result.current.handleTimeUpdate()
-    expect(deps.setIsFavorite).toHaveBeenCalledTimes(1)
+    expect(deps.onAutoFavorite).toHaveBeenCalledTimes(1)
   })
 
   it('ignores backward and >2 s jumps', () => {
@@ -169,6 +169,6 @@ describe('usePlaybackProgress', () => {
     handle() // +0.5
 
     expect(watchedRef.current.seconds).toBe(2.5)
-    expect(deps.setIsFavorite).not.toHaveBeenCalled()
+    expect(deps.onAutoFavorite).not.toHaveBeenCalled()
   })
 })

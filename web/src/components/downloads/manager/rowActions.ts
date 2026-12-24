@@ -1,5 +1,5 @@
 import type { DownloadEntry, DownloadPriority } from '../../../api/client'
-import type { PublicationDestination } from '../../../api/publication'
+import type { Publication, PublicationDestination } from '../../../api/publication'
 import { isArchived } from '../../../lib/archive'
 import { isCancellable } from '../../../lib/driveDirect'
 import { seedAction } from '../../../lib/drivePublications'
@@ -8,7 +8,7 @@ import { sharedDir, type Content, type Row, type Scope } from './queue'
 
 export type ActionId = 'resume' | 'uploadResume' | 'pause' | 'remove' | 'uploadCancel' | 'priority' | 'seed'
   | 'seedStop' | 'stopRemove' | 'play' | 'openLocal' | 'verify' | 'promote' | 'publish' | 'archive' | 'unarchive'
-  | 'copy' | 'export'
+  | 'save' | 'openGoogle' | 'copy' | 'export'
 export type ActionContext = {
   content: Pick<Content, 'openLocalFor' | 'onArchiveMany' | 'activeTab'>
   scope: Scope
@@ -17,6 +17,9 @@ export type ActionContext = {
   admin: boolean
   /** Whether this download may be sent to Drive by the current user. */
   publishable: (d: DownloadEntry) => boolean
+  /** Whether the current user may save this to their device. */
+  savable: (item: { file?: DownloadEntry; pub?: Publication }) => boolean
+  opensInGoogle: (p: Publication) => boolean
 }
 type View = 'live' | 'archived' | 'guest'
 export type RowAction = {
@@ -59,6 +62,9 @@ export const rowActions: readonly RowAction[] = [
     applies: r => !!playable(r) || (!r.files.length && !r.nodes && (r.live?.progress ?? 0) > 0) },
   { id: 'openLocal', section: 'open', label: 'downloads.page.openLocal', hint: 'downloads.page.openLocalTitle', views: everyone, single: true,
     applies: (r, c) => !!localOpener(r, c.content) },
+  { id: 'save', section: 'open', label: 'saveFile.save', views: everyone, single: true,
+    applies: (r, c) => c.savable({ pub: r.pub, file: r.files.length === 1 ? r.files[0] : undefined }) },
+  { id: 'openGoogle', section: 'open', label: 'saveFile.openGoogle', views: everyone, single: true, applies: (r, c) => !!r.pub && c.opensInGoogle(r.pub) },
   { id: 'verify', section: 'manage', label: 'manager.menu.verify', views: live, applies: r => verifiable(r).length > 0 },
   { id: 'promote', section: 'manage', label: 'downloads.page.promote', views: live, applies: r => promotableFiles(r).length > 0 },
   { id: 'publish', section: 'manage', label: 'publication.button', views: live, single: true,

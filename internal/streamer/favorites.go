@@ -121,6 +121,17 @@ func (f *FavoritesStore) Remove(ctx context.Context, name string, userID int, in
 	return err
 }
 
+// RemoveTorrent unmarks userID's favorite of one torrent. The name alone does not
+// tell torrents apart, so a favorite of another info_hash, or of none, is kept.
+func (f *FavoritesStore) RemoveTorrent(ctx context.Context, name, infoHash string, userID int) error {
+	if f == nil || infoHash == "" {
+		return nil
+	}
+	_, err := f.db.ExecContext(ctx,
+		"DELETE FROM favorites WHERE name = ? AND user_id = ? AND LOWER(info_hash) = LOWER(?)", name, userID, infoHash)
+	return err
+}
+
 // IsFavorite reports whether the given on-disk name is favorited (by any user).
 // Used by Streamer cache eviction logic: favorites of all users are deferred to
 // the LAST eviction tier (never the first).
@@ -410,11 +421,15 @@ func (f *FavoritesStore) ListFolders(ctx context.Context, userID int, includeHid
 		SELECT id, user_id, name, parent_id, position, hidden, created_at
 		FROM favorite_folders
 		WHERE user_id = ?`
+	args := []any{userID}
 	if !includeHidden {
-		q += ` AND hidden = 0`
+		// Subfolders of a hidden folder are veiled too (same rule as List).
+		subq, sargs := hiddenFolderIDsSubq(userID, false)
+		q += ` AND id NOT IN (` + subq + `)`
+		args = append(args, sargs...)
 	}
 	q += ` ORDER BY parent_id, position, name`
-	rows, err := f.db.QueryContext(ctx, q, userID)
+	rows, err := f.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -440,6 +455,9 @@ func (f *FavoritesStore) ListFolders(ctx context.Context, userID int, includeHid
 func (f *FavoritesStore) CreateFolder(ctx context.Context, userID int, name string, parentID *int, hidden bool) (*FavoriteFolder, error) {
 	if f == nil {
 		return nil, fmt.Errorf("favorites store nil")
+	}
+	if err := f.CheckFolder(ctx, userID, parentID); err != nil {
+		return nil, err
 	}
 	var parent interface{}
 	if parentID != nil {
@@ -499,6 +517,9 @@ func (f *FavoritesStore) MoveFolder(ctx context.Context, userID, id int, newPare
 		return nil
 	}
 	if newParent != nil {
+		if err := f.CheckFolder(ctx, userID, newParent); err != nil {
+			return err
+		}
 		if err := f.rejectFolderCycle(ctx, userID, id, *newParent); err != nil {
 			return err
 		}
@@ -547,15 +568,9 @@ func (f *FavoritesStore) DeleteFolder(ctx context.Context, userID, id int) error
 	return err
 }
 
-// MoveFavoriteToFolder reassigns a favorite to a folder (nil = root).
+// MoveFavoriteToFolder reassigns a favorite to a folder (nil = root), whether or
+// not it is behind the curtain. User requests go through MoveFavorite.
 func (f *FavoritesStore) MoveFavoriteToFolder(ctx context.Context, userID int, name string, folderID *int) error {
-	if f == nil {
-		return nil
-	}
-	var folder interface{}
-	if folderID != nil {
-		folder = *folderID
-	}
-	_, err := f.db.ExecContext(ctx, `UPDATE favorites SET folder_id = ? WHERE name = ? AND user_id = ?`, folder, name, userID)
+	_, err := f.MoveFavorite(ctx, userID, name, folderID, true)
 	return err
 }

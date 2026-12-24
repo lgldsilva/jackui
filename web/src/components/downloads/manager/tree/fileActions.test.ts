@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { DownloadEntry, TorrentInfo } from '../../../../api/client'
 import type { Publication } from '../../../../api/publication'
+import { ownsFile } from '../../../../lib/saveToDevice'
 import type { FileRow } from '../files'
 import { fileNotes, openAction, planFileActions, playEntry, type FileActionContext } from './fileActions'
 
@@ -22,10 +23,33 @@ const pub = (extra: Partial<Publication> = {}) => row(undefined, {
 
 const context = (extra: Partial<FileActionContext> = {}): FileActionContext => ({
   content: { activeTab: 'all', onArchiveMany: vi.fn(), openLocalFor: () => vi.fn() }, readonly: false, files: 3,
-  publishable: d => d.status === 'completed', seedable: () => true, ...extra,
+  publishable: d => d.status === 'completed', seedable: () => true, savable: () => false, opensInGoogle: () => false, ...extra,
 })
 const ids = (r: FileRow, c = context()) => planFileActions(r, c).map(a => a.id)
 const whom = (r: FileRow, c = context()) => Object.fromEntries(planFileActions(r, c).map(a => [a.id, a.target]))
+
+describe('saving to this device', () => {
+  const c = context({ readonly: true, savable: d => !d || ownsFile(d, 1), opensInGoogle: p => p.state === 'remote_verified' })
+  const saves = (r: FileRow) => ids(r, c).includes('save')
+  it.each([
+    ['a finished download', row(entry({ status: 'completed' }), { progress: 100 }), true],
+    ['one still arriving', row(entry()), false],
+    ['a whole file of an unfinished torrent', whole(), false],
+    ['the same file once complete', { ...whole(), progress: 100, fileIndex: 1 }, true],
+    ['a complete file without a download', { ...stream(), progress: 100 }, true],
+    ['a file whose place in the torrent is unknown', { ...stream(), progress: 100, fileIndex: undefined }, false],
+    ['a failed one', row(entry({ status: 'failed' }), { progress: 100 }), false],
+    ['another user\'s', row(entry({ status: 'completed', userId: 2 }), { progress: 100 }), false],
+    ['one read back from Drive', row(entry({ status: 'completed', keepSeeding: true }), { progress: 100 }), false],
+    ['a published one', pub({ state: 'remote_verified' }), true],
+    ['one still being sent', pub(), false],
+  ])('%s', (_, r, expected) => expect(saves(r)).toBe(expected))
+  it('is offered by what the user may do', () => {
+    const none = context({ savable: () => false })
+    expect(ids(row(entry({ status: 'completed' }), { progress: 100 }), none)).not.toContain('save')
+    expect(ids(pub({ state: 'remote_verified' }), c)).toEqual(['save', 'openGoogle', 'copy'])
+  })
+})
 
 describe('parity with the per-file cards this menu replaced', () => {
   it.each([

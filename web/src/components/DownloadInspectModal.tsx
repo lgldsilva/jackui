@@ -18,6 +18,8 @@ import { errMessage } from '../lib/errMessage'
 import { Sheet } from './Sheet'
 import { useConfirm } from './ConfirmDialog'
 import { useToast } from './Toast'
+import { useSaveFile } from './downloads/useSaveFile'
+import { rowOfFile } from '../lib/saveToDevice'
 
 type Props = {
   readonly download: DownloadEntry | null
@@ -83,6 +85,14 @@ function renderSourcesTab(sources: DownloadSource[], loading: boolean, t: TFn): 
   )
 }
 
+/** The torrent, when it is loaded (a finished one that is not only lists its
+ * files) and when its files are known (sometimes only its trackers are). */
+function partsOf(details: DownloadDetails | null) {
+  const torrent = details?.torrent
+  const status: string | undefined = torrent?.status
+  return { torrent, swarm: status === 'inactive' ? null : torrent, listed: torrent?.files ? torrent : null }
+}
+
 function filesTabLabel(torrent: TorrentInfo | null | undefined, t: TFn): string {
   if (!torrent) return t('downloads.inspect.tabFiles')
   return t('downloads.inspect.tabFilesCount', { count: torrent.files.length })
@@ -97,6 +107,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
   const { t } = useTranslation()
   const confirm = useConfirm()
   const { notify } = useToast()
+  const save = useSaveFile()
   const [tab, setTab] = useState<Tab>('overview')
   const [details, setDetails] = useState<DownloadDetails | null>(null)
   const [loading, setLoading] = useState(false)
@@ -147,7 +158,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
   if (!download) return null
 
   const d = details?.download ?? download
-  const torrent = details?.torrent
+  const { torrent, swarm, listed } = partsOf(details)
   const fileStat = details?.file
 
   const displayTrackers = trackerHosts(torrent?.trackers, d.magnet)
@@ -244,7 +255,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
 
   // When the torrent is not active (dropped post-completion) we can still show
   // the primary file from the download row itself.
-  const syntheticFile: StreamFile | null = !torrent && d.fileSize > 0 ? {
+  const syntheticFile: StreamFile | null = !listed && d.fileSize > 0 ? {
     index: d.fileIndex,
     path: d.filePath ? d.filePath.split('/').pop() ?? d.name : d.name,
     size: d.fileSize,
@@ -254,7 +265,15 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
     priority: 'normal',
   } : null
 
-  const filesTabContent = renderFilesTab({ torrent, syntheticFile, filePath: d.filePath, fileIndex: d.fileIndex, fileIcon, siblings: siblings ?? [], adopting, onAdopt: adopt, t })
+  const saverOf = (f: StreamFile) => {
+    const row = rowOfFile(f.index, d, siblings ?? [])
+    // Finished rows are on disk even while the torrent checks its data again.
+    const whole = row?.status === 'completed' || (f.size > 0 && f.downloaded >= f.size)
+    if (f.index < 0 || !whole || !save.owns(row ?? d)) return undefined
+    return () => save.saveFile(d.infoHash, f.index, f.path)
+  }
+
+  const filesTabContent = renderFilesTab({ torrent: listed, syntheticFile, filePath: d.filePath, fileIndex: d.fileIndex, fileIcon, siblings: siblings ?? [], adopting, onAdopt: adopt, saverOf, saving: save.busy, t })
 
   return (
     <Sheet
@@ -268,7 +287,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
         <div className="-mx-4 -mt-4 mb-4 flex border-b border-default px-2 bg-surface/40">
           {[
             { id: 'overview' as Tab, label: t('downloads.inspect.tabOverview'), icon: Info },
-            { id: 'files' as Tab, label: filesTabLabel(torrent, t), icon: Files },
+            { id: 'files' as Tab, label: filesTabLabel(listed, t), icon: Files },
             { id: 'trackers' as Tab, label: trackersTabLabel(displayTrackers, t), icon: Globe },
             { id: 'peers' as Tab, label: t('downloads.inspect.tabPeers'), icon: Users },
             { id: 'sources' as Tab, label: t('downloads.inspect.tabSources'), icon: Share2 },
@@ -335,23 +354,23 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
                   {formatBytesPair(d.bytesDownloaded, d.fileSize)} ({d.fileSize > 0 ? Math.round((d.bytesDownloaded / d.fileSize) * 100) : 0}%)
                 </span>
               </Field>
-              {torrent && (
+              {swarm && (
                 <>
                   <Field label={t('downloads.inspect.fieldSwarm')}>
                     <span className="text-text-primary">
-                      {torrent.activePeers === undefined
-                        ? t('downloads.inspect.swarmValue', { seeders: torrent.seeders, peers: torrent.peers })
-                        : `${torrent.seeders} seeds · ${Math.max(0, torrent.activePeers - torrent.seeders)} leechers`}
+                      {swarm.activePeers === undefined
+                        ? t('downloads.inspect.swarmValue', { seeders: swarm.seeders, peers: swarm.peers })
+                        : `${swarm.seeders} seeds · ${Math.max(0, swarm.activePeers - swarm.seeders)} leechers`}
                     </span>
                   </Field>
                   <Field label={t('downloads.inspect.fieldSpeed')}>
                     <span className="text-text-primary">
-                      ↓ {formatRate(torrent.downRate)} · ↑ {formatRate(torrent.upRate)}
+                      ↓ {formatRate(swarm.downRate)} · ↑ {formatRate(swarm.upRate)}
                     </span>
                   </Field>
                 </>
               )}
-              {!torrent && (
+              {!swarm && (
                 <p className="text-xs text-text-muted italic">
                   {t('downloads.inspect.torrentInactive')}
                 </p>
@@ -458,7 +477,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
                 desc={t('downloads.inspect.actionStopSeedDesc')}
                 onClick={handleStopSeed}
                 busy={busy === 'stopSeed'}
-                disabled={!!busy || !torrent}
+                disabled={!!busy || !swarm}
               />
               <ActionRow
                 icon={Trash2}

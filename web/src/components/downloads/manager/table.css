@@ -1,3 +1,4 @@
+.dm-row {user-select:none}
 .dm-label button {width:100%;height:100%}
 .dm-label[data-over=true] {box-shadow:inset 0 0 0 2px var(--blue)}
 .dm-head .dm-columns {position:sticky;right:0;background:var(--bg-primary);justify-content:center;padding:7px}

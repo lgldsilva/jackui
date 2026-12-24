@@ -254,3 +254,14 @@ describe('audioFlagBadgeList — flag→badge mapping (pure)', () => {
     expect(audioFlagBadgeList({ dual: false, dub: false, ptbr: false, multi: true, legendado: true, latino: true })).toEqual([])
   })
 })
+
+describe('ResultCard — quick favorite', () => {
+  it('sends the torrent category, so the favorite is filed under it', async () => {
+    const { favoriteAdd } = await import('../api/client')
+    render(<ResultCard result={makeResult({ category: 'Movies/HD' })} onDownload={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: /favorite/i }))
+    expect(favoriteAdd).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'Test.Movie.2024.2160p.WEB.h265-GROUP', reason: 'manual', category: 'Movies/HD',
+    }))
+  })
+})

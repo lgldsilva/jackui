@@ -164,6 +164,8 @@ type Streamer struct {
 	// relocatedTorrents is the handle each hash was last opened with on the
 	// relocated seed storage (IsRelocated); guarded by mu.
 	relocatedTorrents map[metainfo.Hash]*torrent.Torrent
+	// sources records where each handle reads its files from (CompleteFile).
+	sources handleSources
 	// relocatedFiles is the set of real paths each of those handles reads.
 	relocatedFiles map[metainfo.Hash]map[string]bool
 	// seedGates hides the unselected files of each of those handles.

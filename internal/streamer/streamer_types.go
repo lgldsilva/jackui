@@ -107,7 +107,8 @@ type TorrentInfo struct {
 	BytesUploaded   int64   `json:"bytesUploaded"`
 	Progress        float64 `json:"progress"`
 	PrimaryFile     int     `json:"primaryFile"` // suggested video file index
-	// Status is one of "downloading", "paused", "seeding", "complete".
+	// Status is one of "downloading", "paused", "seeding", "complete"; the
+	// details of a finished torrent that is not loaded say "inactive".
 	// Surfaced for the Transmission-style downloads UI.
 	Status string `json:"status,omitempty"`
 	// Priority is the user-set piece priority ("low" | "normal" | "high"); empty

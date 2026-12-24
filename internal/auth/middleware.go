@@ -297,6 +297,7 @@ func isMediaPath(path string) bool {
 		return !strings.HasSuffix(path, "/subtitles/auto")
 	}
 	return isOneSegmentUnder(path, "/api/shares/", "/media") ||
+		isOneSegmentUnder(path, "/api/publication/intents/", "/file") ||
 		strings.HasPrefix(path, "/api/preview/") ||
 		strings.HasPrefix(path, "/api/subtitles/download/") ||
 		strings.HasPrefix(path, "/api/local/file") ||

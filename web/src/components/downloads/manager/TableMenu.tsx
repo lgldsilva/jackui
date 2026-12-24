@@ -11,8 +11,8 @@ const looks = Object.keys(defaultLook) as (keyof Look)[]
 
 /** Columns, order, widths and look of the table. It stays open while columns
  * and options are picked. */
-export function TableMenu({ at, prefs, fit, close }: Readonly<{
-  at: TableMenuAt; prefs: TablePrefs; fit: (ids: readonly Column[]) => void; close: () => void
+export function TableMenu({ at, prefs, fit, invert, close }: Readonly<{
+  at: TableMenuAt; prefs: TablePrefs; fit: (ids: readonly Column[]) => void; invert?: () => void; close: () => void
 }>) {
   const { t } = useTranslation()
   const { column } = at
@@ -32,6 +32,7 @@ export function TableMenu({ at, prefs, fit, close }: Readonly<{
         {column !== 'name' && item('manager.tableMenu.hide', () => prefs.toggle(column))}
         <hr/>
       </>}
+      {invert && !column && <>{item('manager.tableMenu.invert', invert)}<hr/></>}
       {item('manager.tableMenu.fitAll', () => fit(shown))}
       {item('manager.reset', prefs.reset)}
       <hr/>

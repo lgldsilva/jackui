@@ -553,8 +553,21 @@ paths:
       parameters:
         - { name: hash, in: path, required: true, schema: { type: string } }
         - { name: file, in: path, required: true, schema: { type: integer } }
+        - name: download
+          in: query
+          required: false
+          description: >
+            1 sends the whole finished file as an attachment, from the caller's
+            own download or a complete torrent file, instead of playing it. Needs
+            the export permission. A file kept seeding from Google Drive is not
+            served here but through its publication.
+          schema: { type: string, enum: ['1'] }
         - { name: Range, in: header, required: false, schema: { type: string } }
       responses:
+        '403': { description: 'download=1: saving this file is not allowed' }
+        '404': { description: 'download=1: no copy of the file for this user' }
+        '409': { description: 'download=1: the file has not finished downloading' }
+        '503': { description: 'download=1: the file is unavailable right now' }
         '200':
           description: Media bytes
           content:
@@ -758,15 +771,40 @@ paths:
     post:
       operationId: favoriteAdd
       tags: [favorites]
-      summary: Add a favorite.
+      summary: Add a favorite, filed under its torrent's category unless folder picks a place.
+      description: >
+        A favorite that already exists keeps its folder. folderKept in the answer
+        is true when the folder sent was not applied.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                infoHash: { type: string }
+                magnet: { type: string }
+                reason: { type: string }
+                category: { type: string, description: "Indexer category, e.g. Movies/HD" }
+                folder:
+                  type: object
+                  description: Explicit pick; a null id is the root.
+                  properties:
+                    id: { type: integer, nullable: true }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  folderKept: { type: boolean }
+        '400': { description: "Missing name, or a folder that is not the caller's." }
 
   /api/stream/favorite/{name}:
     delete:
@@ -1340,7 +1378,7 @@ components:
             exists: { type: boolean }
         torrent:
           type: [object, 'null']
-          description: 'Live state and file list while loaded. trackers are scheme://host only.'
+          description: 'Live state and file list while loaded. A finished whole torrent that is not loaded lists its files with status inactive. trackers are scheme://host only.'
         stats: { $ref: '#/components/schemas/TorrentStats' }
         general: { $ref: '#/components/schemas/TorrentGeneral' }
     TorrentGeneral:

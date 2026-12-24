@@ -17,6 +17,7 @@ import { PriorityBadge } from './PriorityBadge'
 import { ActionButton } from './ActionButton'
 import { PublishToDriveButton } from '../publication/PublishToDriveButton'
 import { DriveBadge } from '../publication/DrivePublicationCard'
+import { SaveDownloadButton } from './SaveFileButtons'
 import { ArchiveButton } from './ArchiveActions'
 import { CardProgress, CardShell, RateChips, cardToneOf } from './CardParts'
 
@@ -249,6 +250,7 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
           />
         )}
         <PublishOrArchive d={d} busy={busy} liveFileCount={wholeFileCount} archived={archived} onArchive={onArchive} />
+        <SaveDownloadButton d={d} busy={busy} choose={onInspect} />
         {isCompleted && onOpenLocal && (
           <ActionButton
             onClick={onOpenLocal}

@@ -67,6 +67,8 @@ type publicationApp struct {
 	shared *sharedProgress
 	// seeds turns seeding from Drive on/off, re-checking the owner's grant.
 	seeds publicationintent.SeedRequests
+	// files reads published files back from Drive for their owner.
+	files *handlers.PublicationFiles
 	sup   publicationworker.SupervisorConfig
 	// sweeper trashes the Drive file a cancelled intent left (#350); nil: off.
 	sweeper orphanSweeper
@@ -135,7 +137,8 @@ func newPublication(cfg *config.Config, db *sql.DB, host publicationHost) (*publ
 	}
 	app := &publicationApp{registry: st.registry, intents: intents, requests: requests, stagers: stagers, progress: progress, nodeID: p.NodeID, nodes: directNodes(p, shared),
 		seeds:   publicationintent.SeedRequests{Store: intents, Authorizer: authorizer},
-		sweeper: &publicationdrive.OrphanSweeper{DB: db, Provider: provider}}
+		sweeper: &publicationdrive.OrphanSweeper{DB: db, Provider: provider},
+		files:   &handlers.PublicationFiles{Intents: intents, Authorize: authorizer.Authorize, Encrypted: crypt.Encrypted, Open: crypt.OpenPlainAt}}
 	app.sup = publicationworker.SupervisorConfig{NodeID: p.NodeID, NodeTTL: publicationNodeTTL, Nodes: nodes,
 		Worker: publicationworker.Config{Intents: intents, WorkerID: p.NodeID + "-publisher",
 			Throttled: driveThrottle, OnThrottle: recordThrottle(shared, p.NodeID)},
@@ -439,7 +442,7 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.userProgress(),
-		Seeds: deps.publication.seeds, Archive: limitsArchive{deps.publication.intents, deps.downloadsStore}, UserOf: publicationUser,
+		Seeds: deps.publication.seeds, Archive: limitsArchive{deps.publication.intents, deps.downloadsStore}, UserOf: publicationUser, Files: deps.publication.files,
 		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID,
 		Packs: deps.publication.intents, Throttles: publicationThrottlesOf(deps.publication.nodes),
 		Batches: publicationBatches(deps.publication.requests, deps.publication.batches)})
