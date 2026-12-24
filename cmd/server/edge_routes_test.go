@@ -80,7 +80,7 @@ func TestEdgeRouterRelaysToPrimary(t *testing.T) {
 	}
 
 	// Reads/mutations against primary-owned mounts are relayed regardless of
-	// method; torrent previews and stream status remain node-local. This is a
+	// method; stream status remains node-local. This is a
 	// characterization contract, not an endorsement of any new Drive behavior.
 	localMutations := []struct{ method, path string }{
 		{http.MethodPost, "/api/local/move"},
@@ -103,15 +103,10 @@ func TestEdgeRouterRelaysToPrimary(t *testing.T) {
 		}
 	}
 
-	// Streaming, and previews of a torrent file, stay on the edge.
-	for _, p := range []string{"/api/stream/active", "/api/preview/comic?hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&idx=0"} {
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
-		if w.Body.String() == "from-primary" {
-			t.Fatalf("%s must be served by the edge itself", p)
-		}
-	}
-	if len(seen) != len(relayed)+3 {
+	// Streaming state stays on the edge (files it lacks: edge_file_relay_test.go).
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/stream/active", nil))
+	if w.Body.String() == "from-primary" || len(seen) != len(relayed)+len(localMutations) {
 		t.Fatalf("stream route reached the primary: %v", seen)
 	}
 }

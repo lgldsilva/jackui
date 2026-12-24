@@ -252,7 +252,7 @@ func TestServeFromStreamer_FileNotActive_Extra(t *testing.T) {
 
 	var h metainfo.Hash
 	h.FromHexString("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	serveFromStreamer(c, s, h, 0)
+	serveFromStreamer(c, s, h, 0, nil)
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want 404; body: %s", w.Code, w.Body.String())

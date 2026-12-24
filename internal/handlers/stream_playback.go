@@ -19,6 +19,13 @@ import (
 )
 
 func StreamFile(s *streamer.Streamer, store *downloads.Store, auto ...StreamAutoHook) gin.HandlerFunc {
+	return StreamFileOr(s, store, nil, auto...)
+}
+
+// StreamFileOr is StreamFile with the handler that answers for a file this node
+// cannot read: neither a finished download on its disk nor a torrent active
+// here. An edge passes its relay to the primary; nil answers 404.
+func StreamFileOr(s *streamer.Streamer, store *downloads.Store, missing gin.HandlerFunc, auto ...StreamAutoHook) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		h, ok := bindHash(c)
 		if !ok {
@@ -50,7 +57,7 @@ func StreamFile(s *streamer.Streamer, store *downloads.Store, auto ...StreamAuto
 				auto[0].Fetcher.StartTorrent(auto[0].Meta, h, fileIdx)
 			}
 		}
-		serveFromStreamer(c, s, h, fileIdx)
+		serveFromStreamer(c, s, h, fileIdx, missing)
 	}
 }
 
@@ -79,15 +86,24 @@ func serveFromCompletedStore(c *gin.Context, store *downloads.Store, s *streamer
 	return true
 }
 
-func serveFromStreamer(c *gin.Context, s *streamer.Streamer, h metainfo.Hash, fileIdx int) {
+func serveFromStreamer(c *gin.Context, s *streamer.Streamer, h metainfo.Hash, fileIdx int, missing gin.HandlerFunc) {
 	reader, file, err := s.FileReader(h, fileIdx)
 	if err != nil {
-		httpshared.RespondError(c, http.StatusNotFound, err)
+		respondMissingFile(c, err, missing)
 		return
 	}
 	defer func() { _ = reader.Close() }()
 	lh.SetLocalFileSecurityHeaders(c, file.DisplayPath())
 	http.ServeContent(c.Writer, c.Request, file.DisplayPath(), time.Time{}, reader)
+}
+
+// respondMissingFile answers for a torrent file this node cannot read.
+func respondMissingFile(c *gin.Context, err error, missing gin.HandlerFunc) {
+	if missing != nil {
+		missing(c)
+		return
+	}
+	httpshared.RespondError(c, http.StatusNotFound, err)
 }
 
 // StreamPlaylistM3U handles GET /api/stream/playlist/:hash/:file.m3u — returns a

@@ -56,6 +56,9 @@ type PreviewDeps struct {
 	Streamer  *streamer.Streamer
 	Downloads *downloads.Store
 	Local     *local.Browser
+	// Missing answers for a torrent file this node cannot read (see
+	// StreamFileOr); nil answers 404.
+	Missing gin.HandlerFunc
 }
 
 // resolveSource picks the byte source from the request: ?hash=&idx= (torrent)
@@ -98,7 +101,7 @@ func (d PreviewDeps) resolveTorrentSource(c *gin.Context) (*previewSrc, bool) {
 	}
 	reader, file, err := d.Streamer.FileReader(h, idx)
 	if err != nil {
-		httpshared.RespondError(c, http.StatusNotFound, err)
+		respondMissingFile(c, err, d.Missing)
 		return nil, false
 	}
 	return &previewSrc{

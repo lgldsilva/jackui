@@ -404,7 +404,7 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 		api.POST("/stream/art/resolve/batch", handlers.ResolveArtBatch(deps.streamSrv, deps.tmdbClient, deps.aiClient, deps.webSearch))
 		api.POST("/stream/art/:hash/resolve", handlers.ResolveArt(deps.streamSrv, deps.tmdbClient, deps.aiClient, deps.webSearch))
 	}
-	api.GET("/stream/:hash/:file", handlers.StreamFile(deps.streamSrv, deps.downloadsStore, handlers.StreamAutoHook{
+	api.GET("/stream/:hash/:file", handlers.StreamFileOr(deps.streamSrv, deps.downloadsStore, deps.edgeRelay, handlers.StreamAutoHook{
 		Meta:    deps.subtitleAutoMeta,
 		Fetcher: subtitlesAutoDep(deps),
 	}))
@@ -445,7 +445,7 @@ func registerPreviewRoutes(api *gin.RouterGroup, deps *appDeps) {
 	if deps.edgeRelay != nil {
 		gate = relayMountPreview(deps.edgeRelay)
 	}
-	d := handlers.PreviewDeps{Streamer: deps.streamSrv, Downloads: deps.downloadsStore, Local: deps.localBrowser}
+	d := handlers.PreviewDeps{Streamer: deps.streamSrv, Downloads: deps.downloadsStore, Local: deps.localBrowser, Missing: deps.edgeRelay}
 	api.GET("/preview/archive", gate, handlers.PreviewArchiveList(d))
 	api.GET("/preview/archive/entry", gate, handlers.PreviewArchiveEntry(d))
 	api.GET("/preview/comic", gate, handlers.PreviewComicManifest(d))
@@ -457,7 +457,8 @@ func registerPreviewRoutes(api *gin.RouterGroup, deps *appDeps) {
 
 // relayMountPreview replaces the hidden-curtain gate on an edge: a ?mount=
 // preview names a file on the primary's disks, so it goes there (and the
-// primary applies the curtain); a ?hash= torrent preview stays local.
+// primary applies the curtain); a ?hash= torrent preview stays local while the
+// edge can read the file (PreviewDeps.Missing relays the rest).
 func relayMountPreview(relay gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Query("mount") != "" {
