@@ -12,6 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/edgelibrary"
+	"github.com/lgldsilva/jackui/internal/local"
 	"gopkg.in/yaml.v3"
 )
 
@@ -53,6 +55,11 @@ func edgePlaybackTestRouter(t *testing.T, enabled bool, mounts []config.External
 	deps.cfg = cfg
 	manager := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), time.Minute)
 	deps.tokenMgr = manager
+	if cfg.Node.EdgeLocalPlayback {
+		// Nothing published yet: every library of this node is unavailable.
+		deps.localBrowser = local.NewBrowser(cfg.External.Mounts)
+		deps.useEdgeNode(edgelibrary.NewNode(edgelibrary.NodeConfig{Mounts: cfg.External.Mounts, Browser: deps.localBrowser}))
+	}
 	return setupRouter(deps), manager, &seen, primary.Close
 }
 
@@ -138,7 +145,7 @@ func assertConfiguredPlaybackReadsFailClosed(t *testing.T, r http.Handler, acces
 		{http.MethodGet, "/api/local/hls/seg?mount=Drive&path=movie.mp4&seg=seg_00000.ts"},
 	} {
 		w := playbackRequest(t, r, access, request.method, request.path)
-		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "edge playback guard unavailable") {
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "drive unavailable on this server") {
 			t.Fatalf("eligible read %s %s status=%d body=%q, want fail-closed 503", request.method, request.path, w.Code, w.Body.String())
 		}
 	}
@@ -161,7 +168,7 @@ func assertNonSelectedReadsAndMutationsRelay(t *testing.T, r http.Handler, acces
 	t.Helper()
 	for _, request := range []struct{ method, path string }{
 		{http.MethodGet, "/api/local/file?mount=Other&path=movie.mp4"},
-		{http.MethodGet, "/api/local/list?mount=Drive"},
+		{http.MethodGet, "/api/local/duplicates?mount=Drive"},
 		{http.MethodPost, "/api/local/file?mount=Drive&path=movie.mp4"},
 	} {
 		w := playbackRequest(t, r, access, request.method, request.path)

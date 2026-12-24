@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -24,7 +25,8 @@ func MountsGet(cfg *config.Config) gin.HandlerFunc {
 
 // MountsUpdate handles PUT /api/mounts (admin) — replaces the mount list,
 // persists it to the config file, and applies it live to the browser (no restart).
-func MountsUpdate(cfg *config.Config, configPath string, browser *local.Browser) gin.HandlerFunc {
+// changed, when given, runs after a successful save.
+func MountsUpdate(cfg *config.Config, configPath string, browser *local.Browser, changed ...func()) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var mounts []config.ExternalMount
 		if err := c.ShouldBindJSON(&mounts); err != nil {
@@ -41,6 +43,7 @@ func MountsUpdate(cfg *config.Config, configPath string, browser *local.Browser)
 		defer config.LockSettings()()
 		err := cfg.UpdateAndSave(configPath, func(c *config.Config) func(*config.Config) {
 			old := c.External.Mounts
+			keepEdgeFields(mounts, old)
 			c.External.Mounts = mounts
 			return func(c *config.Config) { c.External.Mounts = old }
 		})
@@ -52,7 +55,27 @@ func MountsUpdate(cfg *config.Config, configPath string, browser *local.Browser)
 		if browser != nil {
 			browser.SetMounts(mounts)
 		}
+		for _, fn := range changed {
+			fn()
+		}
 		c.JSON(http.StatusOK, gin.H{"message": "mounts saved"})
+	}
+}
+
+// keepEdgeFields carries over the two settings the API never shows: losing them
+// on a save would silently send an edge's Drive traffic back through the
+// primary. A renamed mount is recognized by its path.
+func keepEdgeFields(mounts, old []config.ExternalMount) {
+	for i := range mounts {
+		for _, same := range []func(config.ExternalMount) bool{
+			func(o config.ExternalMount) bool { return o.Name == mounts[i].Name },
+			func(o config.ExternalMount) bool { return o.Path == mounts[i].Path },
+		} {
+			if j := slices.IndexFunc(old, same); j >= 0 {
+				mounts[i].PlaybackLibraryID, mounts[i].PlaybackPoints = old[j].PlaybackLibraryID, old[j].PlaybackPoints
+				break
+			}
+		}
 	}
 }
 

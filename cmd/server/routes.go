@@ -12,7 +12,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
-	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/edgeproxy"
 	"github.com/lgldsilva/jackui/internal/gluetun"
@@ -137,6 +136,19 @@ func peerPortRefreshHandler(ctrlURL string, s *streamer.Streamer, restart chan<-
 	}
 }
 
+// setupEdge builds the relay to the primary and the read-only guard. It must
+// precede route registration: gin only applies middleware to routes added
+// after Use.
+func setupEdge(router *gin.Engine, deps *appDeps) {
+	deps.edgeRelay = mustEdgeRelay(deps.cfg.Node.PrimaryURL)
+	var also []string
+	if deps.edgeDrive != nil {
+		deps.edgeDrive.relay = deps.edgeRelay
+		also = []string{"/api/local/playback", "/api/local/play/batch"} // nothing durable
+	}
+	router.Use(middleware.ReadOnlyGuard(deps.dbProbe.Degraded, also...))
+}
+
 func setupRouter(deps *appDeps) *gin.Engine {
 	router := gin.New()
 	applyTrustedProxies(router, deps.cfg.TrustedProxies)
@@ -149,10 +161,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	router.Use(webProtection(deps)...)
 	router.Use(middleware.Gzip())
 	if deps.cfg.IsEdge() {
-		deps.edgeRelay = mustEdgeRelay(deps.cfg.Node.PrimaryURL)
-		// Must precede route registration: gin only applies middleware to routes
-		// added after Use.
-		router.Use(middleware.ReadOnlyGuard(deps.dbProbe.Degraded))
+		setupEdge(router, deps)
 	}
 
 	router.GET("/healthz", handlers.Health(deps.historyStore, func() bool { return deps.streamSrv != nil }))
@@ -318,8 +327,14 @@ func registerAdminRoutes(api *gin.RouterGroup, deps *appDeps) *gin.RouterGroup {
 		}))
 	}
 	adminAPI.POST("/settings/subtitles", handlers.SubtitlesUpdateSettings(deps.cfg, deps.configPath))
-	adminAPI.GET("/mounts", handlers.MountsGet(deps.cfg))
-	adminAPI.PUT("/mounts", handlers.MountsUpdate(deps.cfg, deps.configPath, deps.localBrowser))
+	if deps.edgeDrive != nil {
+		// The primary owns the audience of every mount, this node's included.
+		adminAPI.GET("/mounts", deps.edgeRelay)
+		adminAPI.PUT("/mounts", deps.edgeRelay)
+	} else {
+		adminAPI.GET("/mounts", handlers.MountsGet(deps.cfg))
+		adminAPI.PUT("/mounts", handlers.MountsUpdate(deps.cfg, deps.configPath, deps.localBrowser, deps.edgePublisher.Kick))
+	}
 	adminAPI.POST("/config/test", handlers.TestJackett(deps.cfg))
 	adminAPI.GET("/ai/benchmark", handlers.GetAIBenchmark(deps.aiClient, deps.aiBench, deps.aiBenchRun))
 	adminAPI.POST("/ai/benchmark", handlers.RunAIBenchmark(deps.aiClient, deps.aiBench, deps.aiBenchRun))
@@ -441,9 +456,12 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 func registerPreviewRoutes(api *gin.RouterGroup, deps *appDeps) {
 	// LocalHiddenGate is a no-op when the request uses ?hash= (torrent source)
 	// instead of ?mount=&path= — only local previews are curtain-gated.
-	gate := lh.LocalHiddenGate(deps.streamSrv)
+	curtain := lh.LocalHiddenGate(deps.streamSrv)
+	gate := curtain
 	if deps.edgeRelay != nil {
-		gate = relayMountPreview(deps.edgeRelay)
+		if gate = relayMountPreview(deps.edgeRelay); deps.edgeDrive != nil {
+			gate = deps.edgeDrive.preview(curtain)
+		}
 	}
 	d := handlers.PreviewDeps{Streamer: deps.streamSrv, Downloads: deps.downloadsStore, Local: deps.localBrowser, Missing: deps.edgeRelay}
 	api.GET("/preview/archive", gate, handlers.PreviewArchiveList(d))
@@ -532,8 +550,8 @@ func registerLocalRoutes(api *gin.RouterGroup, deps *appDeps) {
 
 // edgeProxyPaths are the routes an edge relays to the primary: they act on the
 // primary's disks (download/promote destinations, local mounts) or on its
-// downloads worker and Transfers dock. Local media under /local/* is therefore
-// served from the primary's uplink, not the edge's. Per-torrent art is relayed
+// downloads worker and Transfers dock. Local media under /local/* comes from the
+// primary's uplink too, except the mounts edgeDrive serves. Per-torrent art is relayed
 // too: the shared metadata row stores a path into ONE node's art dir, so letting
 // each node resolve and persist its own would overwrite the other's art with a
 // file it cannot read.
@@ -557,76 +575,14 @@ func registerEdgeProxyRoutes(api *gin.RouterGroup, deps *appDeps) {
 	for _, p := range edgeProxyPaths {
 		api.Any(p, deps.edgeRelay)
 	}
-	// Keep exactly one local wildcard route in Gin's tree. It dispatches only
-	// explicitly eligible read requests; every mutation and legacy request
-	// still uses the relay. Eligible playback currently fails closed because no
-	// mount/provider/version guard is wired into production.
-	api.Any("/local/*path", edgeLocalPlaybackOrRelay(deps))
-	log.Printf("Edge node: relaying %v plus guarded local routes to %s", edgeProxyPaths, deps.cfg.Node.PrimaryURL)
-}
-
-func edgeLocalPlaybackOrRelay(deps *appDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.cfg == nil || !deps.cfg.Node.EdgeLocalPlayback || !edgePlaybackReadPath(c.Request.Method, c.Param("path")) {
-			deps.edgeRelay(c)
-			return
-		}
-		mount, path := c.Query("mount"), c.Query("path")
-		if mount == "" || path == "" {
-			// Existing LocalHLSMaster emits mount+path on every segment URL.
-			// Without them a segment cannot be bound to a configured library or
-			// object version, so the opt-in edge must not silently relay it.
-			if c.Param("path") == "/hls/seg" {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "edge playback segment source context unavailable"})
-				return
-			}
-			deps.edgeRelay(c)
-			return
-		}
-		_, selected, ambiguous := configuredPlaybackLibrary(deps.cfg.External.Mounts, mount)
-		if ambiguous {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "edge playback unavailable"})
-			return
-		}
-		if !selected {
-			deps.edgeRelay(c)
-			return
-		}
-		// Do not relay/fail over for a selected library. Mount health alone is
-		// insufficient: provider identity, object version and descriptor binding
-		// are not yet integrated into the serving path.
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "edge playback guard unavailable"})
+	if deps.edgeDrive == nil {
+		api.Any("/local/*path", deps.edgeRelay)
+		log.Printf("Edge node: relaying %v and /local/* to %s", edgeProxyPaths, deps.cfg.Node.PrimaryURL)
+		return
 	}
-}
-
-func edgePlaybackReadPath(method, path string) bool {
-	if method != http.MethodGet && method != http.MethodHead {
-		return false
-	}
-	switch path {
-	case "/file", "/hls/index.m3u8", "/hls/seg":
-		return true
-	default:
-		return false
-	}
-}
-
-func configuredPlaybackLibrary(mounts []config.ExternalMount, alias string) (libraryID string, selected, ambiguous bool) {
-	if alias == "" {
-		return "", false, false
-	}
-	matches := 0
-	for _, mount := range mounts {
-		if mount.Name != alias {
-			continue
-		}
-		matches++
-		libraryID = mount.PlaybackLibraryID
-	}
-	if matches > 1 {
-		return "", false, true
-	}
-	return libraryID, libraryID != "", false
+	deps.edgeDrive.own = edgeLocalRouter(deps)
+	api.Any("/local/*path", deps.edgeDrive.route)
+	log.Printf("Edge node: serving its own libraries; relaying %v and the other local requests to %s", edgeProxyPaths, deps.cfg.Node.PrimaryURL)
 }
 
 // watchlistKickerDep mirrors downloadRemoverDep: an edge node runs no watchlist
@@ -801,14 +757,21 @@ func registerHLSRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	// references the existing /stream/subtrack endpoint (ExtractSubtitle → VTT).
 	api.GET("/stream/hls/:hash/:file/sub/:track/index.m3u8", handlers.StreamHLSSubtitle(deps.streamSrv, deps.hlsMgr, deps.downloadsStore))
 	api.GET("/stream/hls/:hash/:file/:seg", handlers.StreamHLSSegment(deps.streamSrv, deps.hlsMgr, deps.downloadsStore))
-	if !deps.cfg.IsEdge() { // edge relays /local/* (files live on the primary)
-		gate := lh.LocalHiddenGate(deps.streamSrv)
-		api.POST("/local/playback", handlers.PlaybackControl(deps.hlsMgr))
-		api.GET("/local/hls/index.m3u8", gate, lh.LocalHLSMaster(deps.localBrowser, deps.hlsMgr, deps.localStream, deps.localCache))
-		api.GET("/local/hls/seg", gate, lh.LocalHLSSegment(deps.localBrowser, deps.hlsMgr))
+	if !deps.cfg.IsEdge() { // an edge registers its own in registerEdgeProxyRoutes
+		registerLocalHLSRoutes(api, deps)
 	}
 	adminAPI.GET("/transcode/active", handlers.TranscodeActive(deps.hlsMgr))
 	adminAPI.DELETE("/transcode/active/:key", handlers.TranscodeKill(deps.hlsMgr))
+}
+
+func registerLocalHLSRoutes(api *gin.RouterGroup, deps *appDeps) {
+	if deps.hlsMgr == nil {
+		return
+	}
+	gate := lh.LocalHiddenGate(deps.streamSrv)
+	api.POST("/local/playback", handlers.PlaybackControl(deps.hlsMgr))
+	api.GET("/local/hls/index.m3u8", gate, lh.LocalHLSMaster(deps.localBrowser, deps.hlsMgr, deps.localStream, deps.localCache))
+	api.GET("/local/hls/seg", gate, lh.LocalHLSSegment(deps.localBrowser, deps.hlsMgr))
 }
 
 func registerTMDBRoutes(api *gin.RouterGroup, deps *appDeps) {

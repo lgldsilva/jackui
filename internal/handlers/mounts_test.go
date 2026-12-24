@@ -99,3 +99,28 @@ func TestMountsUpdate_RejectsMissingNameOrPath(t *testing.T) {
 		}
 	}
 }
+
+func TestMountsUpdate_KeepsTheEdgeSettings(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	points := []config.PlaybackPoint{{Path: "/mnt/a", Source: "r:"}}
+	cfg := &config.Config{External: config.ExternalConfig{Mounts: []config.ExternalMount{
+		{Name: "Drive", Path: "/mnt/a", PlaybackLibraryID: "lib-a", PlaybackPoints: points}, {Name: "Other", Path: "/mnt/b", PlaybackLibraryID: "lib-b"}}}}
+	published := 0
+	router := gin.New()
+	router.PUT("/api/mounts", MountsUpdate(cfg, t.TempDir()+"/config.yaml", local.NewBrowser(nil), func() { published++ }))
+	put := func(body string) int {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("PUT", "/api/mounts", bytes.NewReader([]byte(body))))
+		return w.Code
+	}
+	if code := put(`[{"name":"Drive","path":"/mnt/a","allowedUsers":["ana"]},{"name":"Renamed","path":"/mnt/b"},{"name":"New","path":"/mnt/c"}]`); code != 200 {
+		t.Fatalf("status = %d", code)
+	}
+	got := cfg.MountsSnapshot()
+	if got[0].PlaybackLibraryID != "lib-a" || len(got[0].PlaybackPoints) != 1 || got[1].PlaybackLibraryID != "lib-b" || got[2].PlaybackLibraryID != "" {
+		t.Fatalf("mounts = %+v", got)
+	}
+	if put(`[{"name":""}]`) == 200 || published != 1 {
+		t.Fatalf("published %d times: only a saved list is published", published)
+	}
+}

@@ -12,6 +12,8 @@ import { recoverHlsFatal, tryAutoplayMutedFallback, kickPastStartGap } from './m
 import { wireHlsAudioSubs } from './hlsAudioTracks'
 import { useSeamlessAudio } from './useSeamlessAudio'
 import { usePersistedVolume } from './usePersistedVolume'
+import { usePendingPlay } from './usePendingPlay'
+import { useScreenWakeLock } from './useScreenWakeLock'
 import { ResumePrompt, PlayerLoadingOverlay, TranscodingBadge, AirPlayButton, StartAudioOverlay } from './PlayerOverlays'
 import { PlayerExperienceOverlays } from './PlayerExperienceOverlays'
 import { HlsQualityMenu } from './HlsQualityMenu'
@@ -49,6 +51,8 @@ type VideoPlayerElementProps = {
   // native AudioTrackList) so the parent can decide seamless × reload. 0 when there's no HLS.
   readonly onHlsAudioCount?: (n: number) => void
   readonly videoError: boolean
+  // The stream session failed (add/token): no URL will ever come for this file.
+  readonly sessionFailed?: boolean
   readonly serverReady: boolean
   readonly currentTime: number
   readonly bufferedEnd: number
@@ -257,6 +261,7 @@ export function VideoPlayerElement({
   probeAudioTracks,
   onHlsAudioCount,
   videoError,
+  sessionFailed = false,
   serverReady,
   currentTime,
   bufferedEnd,
@@ -313,11 +318,6 @@ export function VideoPlayerElement({
   const airplay = useAirPlay(videoRef, streamURL)
 
   const suppressNudge = disableNativeAutoplay && !isTranscoded
-  const [startOverlayDismissed, setStartOverlayDismissed] = useState(false)
-  useEffect(() => { setStartOverlayDismissed(false) }, [streamURL])
-  const showStartAudioOverlay = shouldShowStartAudioOverlay({
-    disableNativeAutoplay, startOverlayDismissed, videoError, showResumePrompt, currentTime,
-  })
   const iosNative = isIOS() && !engineActive && !useHlsJs
   const attachedSrcRef = useRef('')
   useEffect(() => {
@@ -328,24 +328,23 @@ export function VideoPlayerElement({
     v.src = streamURL
   }, [videoRef, iosNative, streamURL, disableNativeAutoplay])
 
-  const startAudioPlayback = () => {
-    const v = videoRef.current
-    if (!v) return
-    setStartOverlayDismissed(true)
-    clientLog('info', 'player', 'tap "Play" (gesture) → src+play()', { readyState: v.readyState })
-    if (streamURL) { attachedSrcRef.current = streamURL; v.src = streamURL }
-    v.play()
-      .then(() => clientLog('info', 'player', 'tap-to-play ok (sound)', { readyState: v.readyState }))
-      .catch((e) => {
-        setStartOverlayDismissed(false)
-        clientLog('warn', 'player', 'tap-to-play falhou', { name: (e as { name?: string })?.name, err: String(e) })
-      })
-  }
+  const pendingPlay = usePendingPlay({
+    videoRef, streamURL, attachedSrcRef, fileKey: `${info?.infoHash ?? ''}:${selectedFile}`,
+    failed: videoError || sessionFailed, ownsSrc: iosNative, autoStart: !disableNativeAutoplay, promptOpen: showResumePrompt,
+  })
+  const needsTap = disableNativeAutoplay || pendingPlay.refused
+  const showStartAudioOverlay = shouldShowStartAudioOverlay({
+    disableNativeAutoplay: needsTap, pendingPlay: pendingPlay.pending, videoError: videoError || sessionFailed,
+    showResumePrompt, currentTime: pendingPlay.refused ? 0 : currentTime,
+  })
 
   const showLoading = shouldShowStartOverlay({
-    videoError, engineActive, suppressStartOverlay, disableNativeAutoplay, currentTime, bufferedEnd,
+    videoError, engineActive, suppressStartOverlay, disableNativeAutoplay: needsTap, currentTime, bufferedEnd,
+    pendingPlay: pendingPlay.pending && !showResumePrompt,
   })
   const showResume = showResumePrompt && resumePosition !== null
+  // The resume prompt waits for the USER, so the phone may lock normally there.
+  useScreenWakeLock(isIOS() && !showResumePrompt && pendingPlay.pending)
 
   return (
     <div className={playerShellClass(audioMode)} style={audioMode ? undefined : { aspectRatio: '16 / 9' }}>
@@ -354,8 +353,8 @@ export function VideoPlayerElement({
         <ResumePrompt
           resumePosition={resumePosition!}
           formatTime={formatTime}
-          onContinue={onResumeContinue}
-          onRestart={onResumeRestart}
+          onContinue={(pos) => { pendingPlay.arm(pos); onResumeContinue(pos) }}
+          onRestart={() => { pendingPlay.arm(0); onResumeRestart() }}
         />
       )}
       {showLoading && (
@@ -370,7 +369,7 @@ export function VideoPlayerElement({
           formatTime={formatTime}
         />
       )}
-      {showStartAudioOverlay && <StartAudioOverlay onPlay={startAudioPlayback} />}
+      {showStartAudioOverlay && <StartAudioOverlay onPlay={pendingPlay.start} />}
       <TranscodingBadge attempted={transcodeFallbackAttempted} videoError={videoError} />
       <AirPlayButton airplay={airplay} videoError={videoError} />
       <HlsQualityMenu hls={hlsInstance} />
@@ -398,9 +397,9 @@ export function VideoPlayerElement({
           playsInline
           {...{ 'webkit-playsinline': 'true', 'x-webkit-airplay': 'allow' } as any}
           className={`max-h-full max-w-full${audioMode ? ' w-full h-full' : ''}`}
-          onError={onVideoError}
+          onError={() => { if (!pendingPlay.absorbError()) onVideoError() }}
           onLoadStart={() => { timing.load(); clientLog('info', 'player', 'loadstart', { src: streamURL.split('?')[0] }) }}
-          onPause={timing.pause}
+          onPause={() => { timing.pause(); pendingPlay.onPause() }}
           onStalled={() => {
             clientLog('warn', 'player', 'stalled', videoDiagnostic())
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (stalled)')
@@ -410,15 +409,18 @@ export function VideoPlayerElement({
             clientLog('info', 'player', 'waiting (buffering)', { readyState: videoRef.current?.readyState })
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (waiting)')
           }}
-          onTimeUpdate={onTimeUpdate}
-          onLoadedMetadata={(e) => handleMetaLoaded(e.currentTarget, onTimeUpdate, onVideoCanPlay, disableNativeAutoplay)}
+          onTimeUpdate={() => { pendingPlay.onTimeUpdate(); onTimeUpdate() }}
+          onLoadedMetadata={(e) => {
+            handleMetaLoaded(e.currentTarget, onTimeUpdate, onVideoCanPlay, disableNativeAutoplay)
+            pendingPlay.onLoadedMetadata()
+          }}
           onProgress={() => {
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (progress)')
             onTimeUpdate()
           }}
           onEnded={onVideoEnded}
-          onCanPlay={onVideoCanPlay}
-          onPlaying={() => { timing.play(streamURL); onPlaybackStarted?.() }}
+          onCanPlay={() => { onVideoCanPlay(); pendingPlay.onCanPlay() }}
+          onPlaying={() => { pendingPlay.onPlaying(); timing.play(streamURL); onPlaybackStarted?.() }}
         >
           <track
             kind={subtitleVttURL ? 'subtitles' : 'metadata'}
