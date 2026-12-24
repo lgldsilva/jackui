@@ -1,12 +1,16 @@
 package push
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -122,5 +126,18 @@ func TestSendOne_TransportErrorAndServerError(t *testing.T) {
 	subs, _ := store.SubscriptionsFor(context.Background(), 1)
 	if len(subs) != 2 {
 		t.Fatalf("non-410 failures must keep subscriptions, got %d", len(subs))
+	}
+}
+
+// Whoever holds the endpoint can push to that browser.
+func TestSendOne_LogHidesTheEndpoint(t *testing.T) {
+	sender, _ := newTestSender(t)
+	p256dh, auth := browserKeys(t)
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	sender.sendOne(context.Background(), Subscription{Endpoint: "http://127.0.0.1:1/fcm/send/" + strings.Repeat("a", 60) + "SECRETTAIL", P256dh: p256dh, Auth: auth}, []byte("{}"))
+	if got := out.String(); strings.Contains(got, "SECRETTAIL") || !strings.Contains(got, "connection refused") {
+		t.Errorf("log = %q, want the cause without the endpoint", got)
 	}
 }

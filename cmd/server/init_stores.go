@@ -182,7 +182,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 	deps.downloadsWkr = worker
 	worker.Start()
 	deps.addCleanup(worker.Stop)
-	log.Printf("Downloads worker started (tick=2s, ntfy=%q)", deps.cfg.Notifications.NtfyDefaultTopic)
+	log.Printf("Downloads worker started (tick=2s, ntfy=%v)", deps.cfg.Notifications.NtfyDefaultTopic != "")
 }
 
 // resumePendingTransfers opens the pending-transfers store, which persists
@@ -407,7 +407,7 @@ func initWatchlistStore(deps *appDeps) {
 	worker.Start()
 	deps.watchlistWkr = worker
 	deps.addCleanup(worker.Stop)
-	log.Printf("Watchlist worker: per-item scheduling (default interval=%s) default_topic=%q", interval, deps.cfg.Notifications.NtfyDefaultTopic)
+	log.Printf("Watchlist worker: per-item scheduling (default interval=%s) default_topic=%v", interval, deps.cfg.Notifications.NtfyDefaultTopic != "")
 }
 
 // resolverDBTimeout bounds the downloads lookups made by the streamer's

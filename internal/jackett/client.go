@@ -215,8 +215,7 @@ func (c *Client) searchLive(ctx context.Context, base, apiKey, query, category s
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
-		return nil, fmt.Errorf("jackett API returned %d: %s", resp.StatusCode, maskKey(string(body), apiKey))
+		return nil, fmt.Errorf("jackett API returned %d: %s", resp.StatusCode, errorBody(resp.Body, apiKey))
 	}
 
 	body, err := readCapped(resp.Body, maxSearchResponseBytes, "search")
@@ -291,8 +290,7 @@ func (c *Client) GetIndexers() ([]Indexer, error) {
 		return []Indexer{}, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
-		return nil, fmt.Errorf("jackett API returned %d: %s", resp.StatusCode, maskKey(string(body), apiKey))
+		return nil, fmt.Errorf("jackett API returned %d: %s", resp.StatusCode, errorBody(resp.Body, apiKey))
 	}
 
 	body, err := readCapped(resp.Body, maxIndexersResponseBytes, "indexers")

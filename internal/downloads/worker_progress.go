@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lgldsilva/jackui/internal/httpretry"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -108,7 +109,7 @@ func (w *Worker) sendNtfy(ctx context.Context, title, body, tags string) {
 		url := fmt.Sprintf("%s/%s", strings.TrimRight(w.ntfyBaseURL, "/"), w.ntfyTopic)
 		req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBufferString(body))
 		if err != nil {
-			log.Printf("downloads: ntfy request err: %v", err)
+			log.Printf("downloads: ntfy request err: %v", httpretry.RedactURL(err))
 			return
 		}
 		req.Header.Set("Title", title)
@@ -117,6 +118,7 @@ func (w *Worker) sendNtfy(ctx context.Context, title, body, tags string) {
 			req.Header.Set("Authorization", "Bearer "+w.ntfyToken)
 		}
 		resp, err := w.ntfyClient.Do(req)
+		err = httpretry.RedactURL(err) // the topic is in the path, and is all it takes to read it
 		if err == nil {
 			// Drain (capped) before Close so the keep-alive connection can be reused.
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8<<10))

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 // Sender fans a notification out to the user's in-app feed and every Web Push
@@ -163,7 +165,7 @@ func (s *Sender) sendOne(ctx context.Context, sub Subscription, msg []byte) {
 		HTTPClient:      &http.Client{Timeout: 10 * time.Second},
 	})
 	if err != nil {
-		log.Printf("push: send to %.40s... failed: %v", sub.Endpoint, err)
+		log.Printf("push: send to %.40s... failed: %v", sub.Endpoint, httpretry.RedactURL(err))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()

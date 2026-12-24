@@ -1,6 +1,7 @@
 package jackett
 
 import (
+	"io"
 	"net/url"
 	"regexp"
 )
@@ -21,4 +22,16 @@ func maskKey(text, apiKey string) string {
 		}
 	}
 	return regexp.MustCompile(pattern).ReplaceAllLiteralString(text, "REDACTED")
+}
+
+// errorBody is the start of an error page, without apiKey. The page is cut
+// after masking, and with room to spare: a key across the cut would not match.
+func errorBody(r io.Reader, apiKey string) string {
+	margin := 5 * len(apiKey) // each byte twice percent-encoded: %25XX
+	raw, _ := io.ReadAll(io.LimitReader(r, int64(maxErrorBodyBytes+margin)))
+	text := maskKey(string(raw), apiKey)
+	if len(raw) == maxErrorBodyBytes+margin {
+		text = text[:max(0, len(text)-margin)]
+	}
+	return text[:min(len(text), maxErrorBodyBytes)]
 }

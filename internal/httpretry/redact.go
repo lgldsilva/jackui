@@ -15,6 +15,7 @@ const urlWithheld = "(URL withheld)"
 // the chain. Errors without a URL are returned untouched.
 //
 // DoFunc applies it already; a caller of http.Client.Do needs it explicitly.
+// Text wrapped around the *url.Error is dropped: redact first, then wrap.
 func RedactURL(err error) error {
 	var uerr *url.Error
 	if !errors.As(err, &uerr) {
@@ -39,12 +40,37 @@ func redactCause(uerr *url.Error) error {
 	if uerr.Op != "parse" && !strings.Contains(msg, "://") && !strings.Contains(msg, "Location header") {
 		return uerr.Err
 	}
-	return withheldCause{uerr.Err}
+	return withheldCause{cause: uerr.Err, reason: addressFault(msg)}
+}
+
+// addressFaults are the reasons net/url gives for refusing an address, without
+// the piece of it some of them quote.
+var addressFaults = []string{
+	"first path segment in URL cannot contain colon",
+	"missing protocol scheme",
+	"missing ']' in host",
+	"invalid port",
+	"invalid userinfo",
+	"invalid URL escape",
+	"invalid control character in URL",
+	"invalid character",
+}
+
+func addressFault(msg string) string {
+	for _, f := range addressFaults {
+		if strings.Contains(msg, f) {
+			return f
+		}
+	}
+	return "detail withheld (it quotes a URL)"
 }
 
 // withheldCause still answers errors.Is, but has no Unwrap: walking the chain
 // must not reach the text it hides.
-type withheldCause struct{ cause error }
+type withheldCause struct {
+	cause  error
+	reason string
+}
 
-func (withheldCause) Error() string          { return "detail withheld (it quotes a URL)" }
+func (w withheldCause) Error() string        { return w.reason }
 func (w withheldCause) Is(target error) bool { return errors.Is(w.cause, target) }

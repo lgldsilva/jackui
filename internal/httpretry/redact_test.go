@@ -107,3 +107,43 @@ func TestRedactURL(t *testing.T) {
 	_, perr := http.NewRequest("GET", "http://u:s3cr3t@h:bad/", nil)
 	assertNoLeak(t, RedactURL(perr))
 }
+
+// A mistyped address must still say what is wrong with it, without quoting it.
+func TestRedactURLKeepsTheReasonOfABadAddress(t *testing.T) {
+	for raw, want := range map[string]string{
+		"192.168.1.5:9117":        `parse "(URL withheld)": first path segment in URL cannot contain colon`,
+		"http://u:s3cr3t@h:9117 ": `parse "(URL withheld)": invalid port`,
+		"http://u:s3cr3t":         `parse "(URL withheld)": invalid port`,
+		"http://a s3cr3t.h/":      `parse "(URL withheld)": invalid character`,
+		"http://[::1:9117":        `parse "(URL withheld)": missing ']' in host`,
+		"http://h/%zs3cr3t":       `parse "(URL withheld)": invalid URL escape`,
+		"http://h/s3cr3t\n":       `parse "(URL withheld)": invalid control character in URL`,
+	} {
+		_, err := http.NewRequest("GET", raw, nil)
+		got := RedactURL(err)
+		assertNoLeak(t, got)
+		if got == nil || got.Error() != want {
+			t.Errorf("%q: %v, want %s", raw, got, want)
+		}
+	}
+}
+
+func TestDoFuncRedactsABuildError(t *testing.T) {
+	_, err := DoFunc(context.Background(), Policy{}, func() (*http.Request, error) {
+		return http.NewRequest("GET", "http://u:s3cr3t@h:bad/", nil)
+	}, nil)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	assertNoLeak(t, err)
+}
+
+func TestDoFuncRedactsAnErrorItDoesNotRetry(t *testing.T) {
+	_, err := DoFunc(context.Background(), Policy{RetryOn: func(*http.Response, error) bool { return false }}, func() (*http.Request, error) {
+		return http.NewRequest("GET", "http://127.0.0.1:1/?apikey="+url.QueryEscape(fakeKey), nil)
+	}, http.DefaultClient.Do)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	assertNoLeak(t, err)
+}

@@ -83,3 +83,29 @@ func TestMaskKeyLeavesTextWithoutAKeyAlone(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// The address may carry a password (a proxy in front of Jackett).
+func TestErrorsNeverCarryTheAddressPassword(t *testing.T) {
+	for call, err := range everyCall(New("http://u:s3cr3t@h:bad", fakeKey)) {
+		if err == nil || strings.Contains(err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "invalid port") {
+			t.Errorf("%s: %v, want the reason without the password", call, err)
+		}
+	}
+}
+
+// The error page is cut: a key across the cut must not leave its first half.
+func TestErrorsNeverCarryAKeyCutInHalf(t *testing.T) {
+	for _, echo := range []string{fakeKey, url.QueryEscape(url.QueryEscape(fakeKey))} {
+		for back := 1; back <= len(echo)+1; back++ {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest) // not retried
+				_, _ = fmt.Fprint(w, strings.Repeat("x", maxErrorBodyBytes-back)+echo+strings.Repeat("y", maxErrorBodyBytes))
+			}))
+			_, err := New(srv.URL, fakeKey).ListIndexers()
+			srv.Close()
+			if err == nil || strings.Contains(err.Error(), "FAKE") {
+				t.Fatalf("cut %d bytes into the key: %.60s…%s", back, err, err.Error()[len(err.Error())-60:])
+			}
+		}
+	}
+}
