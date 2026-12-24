@@ -254,6 +254,9 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		}
 		api.Use(auth.GuestRestrict())
 		api.Use(auth.DeviceRestrict())
+		if deps.drivePlayback = newDrivePlayback(deps); deps.drivePlayback != nil {
+			api.Use(deps.drivePlayback.Middleware())
+		}
 	}
 	api.Use(middleware.Incognito())
 	api.Use(middleware.RevealHidden())
