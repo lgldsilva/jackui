@@ -7,8 +7,6 @@ import {
   streamMetadata,
   pickTorrentSource,
   streamInfo,
-  streamViewerOpen,
-  streamViewerClose,
   subtitlesEnabled,
   fetchMediaToken,
   mediaTokenRenewalPending,
@@ -17,6 +15,7 @@ import {
 } from '../../api/client'
 import { clientLog } from '../../lib/diag'
 import { useVisiblePolling } from '../../lib/useVisiblePolling'
+import { releaseAbandoned, useViewerLease } from './useViewerLease'
 import { chooseInitialFile } from './playerEffects'
 import type { TFn } from './playerTypes'
 
@@ -75,6 +74,12 @@ export function useStreamSession(deps: {
   // server, so /stream/info can only 404 — the progress poll stays off for it
   // even when the metadata-cache preview already filled `info`.
   const [addFailedHash, setAddFailedHash] = useState('')
+  // Hash holding the active viewer lease. Set ONLY by the authoritative
+  // streamAdd resolution — never by the metadata-cache preview, which fills
+  // `info` before the torrent is active on the server: AcquireViewerFor
+  // silently no-ops for an unknown hash, so that early acquire would leave no
+  // lease at all and nothing to release when the player closes (BUG C).
+  const [leaseHash, setLeaseHash] = useState('')
 
   // Asks for a media token when this effect runs (player mount or hash change),
   // refreshing it when less than 30 min remain. Same-torrent track switches while
@@ -116,6 +121,11 @@ export function useStreamSession(deps: {
     const warmHold = everReadyRef.current && audioMode
     streamAddDoneRef.current = false
     setAddFailedHash('')
+    // A full reset tears the outgoing player down NOW, so its lease goes with
+    // it. A warm hold keeps the outgoing torrent playing with its lease until
+    // something moves the UI onto the new torrent: the metadata preview (see
+    // below), or the add's own resolution acquiring the new lease.
+    if (!warmHold) setLeaseHash('')
 
     resetForNewResult(warmHold)
     // Invalidate any in-flight progress poll from the previous hash right away —
@@ -133,21 +143,40 @@ export function useStreamSession(deps: {
         if (cancelled || !cached || streamAddDoneRef.current) return
         setInfo(cached)
         setSelectedFile(chooseInitialFile(cached, initialFileIndex))
+        // Readiness belongs to the torrent in `info`: the preview replaced it
+        // with one whose add has not resolved, so nothing may play it before
+        // the authoritative add does — that is also what takes its lease. On a
+        // full reset it is already false (no-op here).
+        setServerReady(false)
+        // The preview moves the UI onto the new torrent and, through serverReady,
+        // empties the <audio> URL, which stops the outgoing track (see
+        // SimpleAudioPlayer). Nobody plays it any more, so its lease goes now,
+        // whatever the add's outcome and order. On a full reset it was already
+        // released at the switch (no-op here).
+        if (warmHold) setLeaseHash('')
       }).catch(() => {}) // cache probe only — streamAdd below is authoritative
     }
 
     streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash)
       .then(t => {
-        if (cancelled) return
+        // The player left while the add was in flight: the torrent became
+        // active with no lease ever taken — take+release one to arm the
+        // backend's grace timer instead of waiting for the idle reaper.
+        if (cancelled) { releaseAbandoned(t.infoHash); return }
         streamAddDoneRef.current = true
         setInfo(t)
         setSelectedFile(chooseInitialFile(t, initialFileIndex))
         // Streamer now has the torrent active — unblock <video src>.
         setServerReady(true)
+        // Only now is the torrent active, so only now can the viewer lease stick.
+        setLeaseHash(t.infoHash)
       })
       .catch(err => {
         if (cancelled) return
         setAddFailedHash((result.infoHash ?? '').toLowerCase())
+        // The lease is not touched here: under a warm hold the outgoing torrent
+        // keeps playing with its lease unless its preview already moved the UI (that
+        // release happened in the preview); a full reset released it at the switch.
         setError(err?.response?.data?.error || err.message || t('player.modal.streamStartFailed'))
       })
       .finally(() => { if (!cancelled) setLoading(false) })
@@ -185,8 +214,14 @@ export function useStreamSession(deps: {
         streamAddDoneRef.current = true
         setInfo(t)
         setSelectedFile(cur => (cur >= 0 ? cur : chooseInitialFile(t, initialFileIndex)))
+        // Same hash → React bails out on the identical state and the lease
+        // stays; this only re-acquires when the lease was somehow missing.
+        setLeaseHash(t.infoHash)
       })
       .catch(err => {
+        // Deliberately NOT touching leaseHash: the player keeps playing in the
+        // previous mode, so a failed re-send must not release the lease of a
+        // torrent still being watched.
         if (!cancelled) setError(err?.response?.data?.error || err.message || t('player.modal.streamStartFailed'))
       })
     return () => { cancelled = true }
@@ -217,18 +252,12 @@ export function useStreamSession(deps: {
       .catch(() => {})
   }, 2000, shouldPollInfo)
 
-  // Viewer lease: hold a lease on the active torrent while it's open and release
-  // it when the hash changes (playlist/autoplay reuses this instance) or on
-  // unmount. The backend keeps the torrent alive while ≥1 viewer holds a lease
-  // (so a co-watcher closing one tab doesn't kill the others) and drops a
-  // stream-only torrent shortly after the LAST viewer leaves — instead of
-  // seeding idly until the reaper. local- hashes aren't streamer torrents.
-  useEffect(() => {
-    const hash = info?.infoHash
-    if (!hash || hash.startsWith('local-')) return
-    streamViewerOpen(hash).catch(() => {})
-    return () => { streamViewerClose(hash).catch(() => {}) }
-  }, [info?.infoHash])
+  // Viewer lease (see useViewerLease): acquired ONLY when the authoritative
+  // streamAdd makes the torrent active (`leaseHash`), held while it is open,
+  // and released on hash change, player unmount and pagehide. The backend
+  // keeps the torrent alive while ≥1 viewer holds a lease and drops a
+  // stream-only torrent shortly after the LAST viewer leaves.
+  useViewerLease(leaseHash)
 
   // <video> onPlaying: marks `blessed` (1st gesture-started playback on
   // iOS) ONCE and logs it. From then on auto-advance may play programmatically —

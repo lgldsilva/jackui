@@ -25,6 +25,14 @@ func (s *Streamer) Close() {
 		if s.stop != nil {
 			close(s.stop)
 		}
+		// Invalidate every grace timer before the client goes away: a
+		// callback that already fired may be waiting on s.mu, and past this
+		// point no grace drop may run or re-arm. closing=true makes that
+		// stick — a release arriving after the drain cannot arm a new timer.
+		s.mu.Lock()
+		s.closing = true
+		s.invalidateGraceTimersLocked()
+		s.mu.Unlock()
 		s.client.Close()
 		// Closes the mmap storage (releases mappings/handles). The default FileStorage
 		// is managed by the client, so storageImpl is nil in that case.
@@ -173,12 +181,15 @@ func (s *Streamer) Drop(hash metainfo.Hash) {
 
 // drop removes a torrent honoring the protection guards. explicit=true marks a
 // user-initiated stop/remove ("Stop", stop-seed, row delete): it bypasses ONLY
-// the 60s activeReadGuard — that guard exists to protect co-watcher playback,
-// but MONITORING reads (the *arr stack's torrent-get polls refresh lastAccess
-// every ~60s) were keeping it permanently armed, so every explicit stop was
-// silently refused (incident 2026-09-28: 6× DELETE /api/stream/:hash → 200,
-// torrent never stopped). Viewer leases and background-download protection
-// still win over an explicit stop; the caller surfaces the refusal.
+// the 60s activeReadGuard — that guard exists to protect co-watcher playback.
+// The *arr monitoring polls used to count as use (Get bumped lastAccess on
+// every ~60s torrent-get), keeping the guard permanently armed, so every
+// explicit stop was silently refused (incident 2026-09-28: 6×
+// DELETE /api/stream/:hash → 200, torrent never stopped). Today monitoring
+// takes the GetUntouched path and never touches lastAccess (see bumpAccess),
+// so the guard only reflects real playback reads. Viewer leases and
+// background-download protection still win over an explicit stop; the caller
+// surfaces the refusal.
 func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 	s.mu.Lock()
 	e, ok := s.active[hash]
@@ -189,8 +200,8 @@ func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 	// Do not drop while a player still holds a viewer lease — the lease is
 	// the authoritative "someone is watching" signal. A forced Drop (manual
 	// StreamDrop, health probe) must not kill a co-watcher's playback. A
-	// lease older than leaseTTL() with no renewal is a dead client (the
-	// frontend only releases on unmount), not a watcher — the same bound the
+	// lease older than leaseTTL() with no renewal is a dead client (one that
+	// died without sending its release), not a watcher — the same bound the
 	// idle reaper applies; without it a dead tab blocked manual stops for
 	// TTL + IdleTimeout.
 	if e.viewers > 0 && e.leaseFresh(s.leaseTTL(), time.Now()) {
@@ -212,6 +223,7 @@ func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 		s.mu.Unlock()
 		return errRecentlyRead
 	}
+	s.dropIdleTimerLocked(e)
 	delete(s.active, hash)
 	s.forgetRelocatedLocked(hash)
 	s.mu.Unlock()
@@ -258,8 +270,9 @@ func (r *trackingReader) bumpAccess() {
 		// A real byte read is exactly "someone is watching": renew the viewer
 		// lease so a long session (stamped once at play start) is not evicted
 		// by the reaper's TTL while the user is actually watching. Monitoring
-		// polls (*arr torrent-get) refresh lastAccess via buildInfo, never
-		// here, so the stale-lease bound still catches dead clients.
+		// polls (*arr torrent-get) take the GetUntouched path and never touch
+		// lastAccess — not here, not via buildInfo — so the stale-lease bound
+		// still catches dead clients.
 		if e.viewers > 0 {
 			e.leaseAt = time.Now()
 		}

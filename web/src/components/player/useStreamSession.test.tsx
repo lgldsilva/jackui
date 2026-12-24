@@ -36,6 +36,18 @@ vi.mock('../../api/client', () => ({
   pickTorrentSource: mocks.pickTorrentSource,
   isLocalHash: (h: string) => h.startsWith('local-'),
 }))
+// useStreamSession now holds the lease via useViewerLease, which reads the
+// access token for the pagehide release and renews a near-expiry token via
+// useAuthOptional — keep the real AuthContext module (and its import graph)
+// out of this unit test. The stub is a single shared object so the lease
+// hook's effect deps stay stable across rerenders.
+vi.mock('../../auth/AuthContext', () => {
+  const authStub = { refresh: vi.fn().mockResolvedValue(undefined) }
+  return {
+    getAccessToken: vi.fn(() => ''),
+    useAuthOptional: () => authStub,
+  }
+})
 
 const HASH_A = 'a'.repeat(40)
 const HASH_B = 'b'.repeat(40)
@@ -239,5 +251,303 @@ describe('useStreamSession — failed streamAdd', () => {
     await tick()
     await tick()
     expect(mocks.streamInfo).not.toHaveBeenCalled()
+  })
+})
+
+// Viewer lease (BUG C): the lease may only be acquired from the authoritative
+// streamAdd resolution — the metadata-cache preview fills `info` BEFORE the
+// torrent is active on the server, and AcquireViewerFor silently no-ops for an
+// unknown hash, so an early acquire would leave no lease to release on close.
+describe('useStreamSession — viewer lease', () => {
+  beforeEach(() => {
+    // restoreAllMocks does not clear vi.fn() call history (see beforeEach
+    // above): earlier tests acquire leases through the code under test, so
+    // every lease assertion here counts only its own scenario's calls.
+    mocks.streamAdd.mockClear()
+    mocks.streamViewerOpen.mockClear()
+    mocks.streamViewerClose.mockClear()
+  })
+
+  it('S1: the metadata-cache preview does NOT acquire the lease; only the resolved streamAdd does', async () => {
+    const deps = makeDeps()
+    let resolveAdd: (v: TorrentInfo) => void = () => {}
+    mocks.streamMetadata.mockResolvedValueOnce(torrent(HASH_A, 0.1))
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>(res => { resolveAdd = res }))
+    renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+
+    // Cache preview landed (`info` filled) while streamAdd is still pending.
+    expect(deps.setInfo).toHaveBeenCalledWith(expect.objectContaining({ infoHash: HASH_A }))
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalled()
+
+    await act(async () => { resolveAdd(torrent(HASH_A, 0.5)) })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledTimes(1)
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+  })
+
+  it('S2: warm hold with cached preview — the preview lands (releasing A) and a failed add acquires nothing for B', async () => {
+    const deps = makeDeps() // audioMode: true → warm hold applies
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // Switch to B under warm hold: its metadata preview lands, its add rejects.
+    let rejectAdd: (e: unknown) => void = () => {}
+    mocks.streamMetadata.mockResolvedValueOnce(torrent(HASH_B, 0.1))
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>((_, rej) => { rejectAdd = rej }))
+    rerender({ ...deps, result: makeResult(HASH_B), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalledWith(HASH_B, expect.any(String))
+
+    await act(async () => { rejectAdd({ message: 'boom' }) })
+    await flushMicrotasks()
+    // The release is justified only because the preview really moved the UI onto B:
+    expect(deps.setInfo).toHaveBeenCalledWith(expect.objectContaining({ infoHash: HASH_B }))
+    expect(mocks.streamViewerClose).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalledWith(HASH_B, expect.any(String))
+  })
+
+  it('S3: full reset (audioMode false) releases the lease BEFORE the next add resolves', async () => {
+    const deps = makeDeps()
+    deps.audioMode = false
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+
+    // Switch to B with its add still pending.
+    let resolveAdd: (v: TorrentInfo) => void = () => {}
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>(res => { resolveAdd = res }))
+    rerender({ ...deps, result: makeResult(HASH_B), info: null })
+    await flushMicrotasks()
+    expect(mocks.streamViewerClose).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalledWith(HASH_B, expect.any(String))
+
+    await act(async () => { resolveAdd(torrent(HASH_B, 0.5)) })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_B, expect.any(String))
+  })
+
+  it('S4: a failed Cinema↔Music re-send keeps the lease of the torrent still being watched', async () => {
+    const deps = makeDeps()
+    deps.audioMode = false
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // Toggling the mode re-sends streamAdd on the SAME hash — it fails.
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'kind switch failed' })
+    rerender({ ...deps, audioMode: true, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+    expect(mocks.streamAdd).toHaveBeenCalledTimes(2) // the re-send did happen and fail
+    expect(mocks.streamViewerOpen).toHaveBeenCalledTimes(1)
+    expect(mocks.streamViewerClose).not.toHaveBeenCalled()
+  })
+
+  it('S5: warm hold with NO cached metadata — a failed add keeps the outgoing lease playing', async () => {
+    const deps = makeDeps() // audioMode: true → warm hold applies
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // Switch to B under warm hold: no cached metadata (preview yields null),
+    // add rejects. The UI stays on A (info/serverReady held by the warm hold),
+    // so A's lease must survive.
+    mocks.streamMetadata.mockResolvedValueOnce(null)
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'boom' })
+    rerender({ ...deps, result: makeResult(HASH_B), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+    expect(mocks.streamViewerClose).not.toHaveBeenCalled()
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalledWith(HASH_B, expect.any(String))
+  })
+
+  it('S6: an add that resolves AFTER the player left releases the abandoned torrent', async () => {
+    const deps = makeDeps()
+    let resolveAdd: (v: TorrentInfo) => void = () => {}
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>(res => { resolveAdd = res }))
+    const { unmount } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    // Still in flight: nothing acquired yet.
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalled()
+    unmount()
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalled()
+
+    await act(async () => { resolveAdd(torrent(HASH_A, 0.5)) })
+    await flushMicrotasks()
+    // Exactly one acquire + one release with the SAME id, nothing else.
+    expect(mocks.streamViewerOpen).toHaveBeenCalledTimes(1)
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    expect(mocks.streamViewerClose).toHaveBeenCalledTimes(1)
+    expect(mocks.streamViewerClose).toHaveBeenCalledWith(HASH_A, mocks.streamViewerOpen.mock.calls[0][1])
+  })
+
+  it('S7: failed add THEN late preview — the lease moves when the preview moves the UI', async () => {
+    const deps = makeDeps() // audioMode: true → warm hold applies
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // Switch to B under warm hold: BOTH the metadata preview and the add are
+    // in flight, in an unknown order.
+    let rejectAdd: (e: unknown) => void = () => {}
+    let resolvePreview: (v: TorrentInfo | null) => void = () => {}
+    mocks.streamMetadata.mockImplementationOnce(() => new Promise<TorrentInfo | null>(res => { resolvePreview = res }))
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>((_, rej) => { rejectAdd = rej }))
+    rerender({ ...deps, result: makeResult(HASH_B), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // The add fails FIRST: the UI is still on A — A's lease must stay.
+    await act(async () => { rejectAdd({ message: 'boom' }) })
+    await flushMicrotasks()
+    expect(mocks.streamViewerClose).not.toHaveBeenCalled()
+
+    // The late preview lands and moves the UI (and the <video>) onto B —
+    // A's lease goes NOW, whatever the add's outcome was.
+    await act(async () => { resolvePreview(torrent(HASH_B, 0.1)) })
+    await flushMicrotasks()
+    // The release is justified only because the preview really moved the UI onto B:
+    expect(deps.setInfo).toHaveBeenCalledWith(expect.objectContaining({ infoHash: HASH_B }))
+    expect(mocks.streamViewerClose).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalledWith(HASH_B, expect.any(String))
+  })
+
+  it("S8: preview lands first under warm hold — outgoing lease released before B's add resolves", async () => {
+    const deps = makeDeps() // audioMode: true → warm hold applies
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    let resolvePreview: (v: TorrentInfo | null) => void = () => {}
+    let resolveAddB: (v: TorrentInfo) => void = () => {}
+    mocks.streamMetadata.mockImplementationOnce(() => new Promise<TorrentInfo | null>(res => { resolvePreview = res }))
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>(res => { resolveAddB = res }))
+    rerender({ ...deps, result: makeResult(HASH_B), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // The preview resolves while B's add is still pending: the UI moves to B,
+    // so A's lease is released BEFORE the add settles — not only when the
+    // whole switch finished.
+    await act(async () => { resolvePreview(torrent(HASH_B, 0.1)) })
+    await flushMicrotasks()
+    // The release is justified only because the preview really moved the UI onto B:
+    expect(deps.setInfo).toHaveBeenCalledWith(expect.objectContaining({ infoHash: HASH_B }))
+    expect(mocks.streamViewerClose).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalledWith(HASH_B, expect.any(String))
+
+    await act(async () => { resolveAddB(torrent(HASH_B, 0.5)) })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_B, expect.any(String))
+  })
+
+  it("S9: preview under warm hold drops serverReady until B's add resolves, which also takes B's lease", async () => {
+    const setServerReady = vi.fn()
+    const deps = { ...makeDeps(), setServerReady } // audioMode: true → warm hold applies
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // Switch to B under warm hold: its cached preview lands while its add is
+    // still pending. Readiness belongs to the torrent in `info`, so it must
+    // drop NOW — otherwise buildStreamURL exposes B's stream URL before the
+    // authoritative add resolves (which is also what takes B's lease).
+    mocks.streamMetadata.mockResolvedValueOnce(torrent(HASH_B, 0.1))
+    let resolveAddB: (v: TorrentInfo) => void = () => {}
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>(res => { resolveAddB = res }))
+    rerender({ ...deps, result: makeResult(HASH_B), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+    expect(deps.setInfo).toHaveBeenCalledWith(expect.objectContaining({ infoHash: HASH_B }))
+    const readyCalls = setServerReady.mock.calls
+    expect(readyCalls[readyCalls.length - 1]?.[0]).toBe(false)
+    expect(mocks.streamViewerClose).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalledWith(HASH_B, expect.any(String))
+
+    // Only the resolved add restores readiness — and acquires B's lease.
+    await act(async () => { resolveAddB(torrent(HASH_B, 0.5)) })
+    await flushMicrotasks()
+    const readyCallsAfter = setServerReady.mock.calls
+    expect(readyCallsAfter[readyCallsAfter.length - 1]?.[0]).toBe(true)
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_B, expect.any(String))
+  })
+
+  it('S10: preview drops serverReady for B and a rejected add never revives it — B never plays without a lease', async () => {
+    const setServerReady = vi.fn()
+    const deps = { ...makeDeps(), setServerReady } // audioMode: true → warm hold applies
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // Switch to B under warm hold: its cached preview lands, then its add
+    // REJECTS. The preview dropped readiness when it moved the UI onto B; the
+    // failed add must not revive it — B stays unplayable (and leaseless).
+    mocks.streamMetadata.mockResolvedValueOnce(torrent(HASH_B, 0.1))
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'boom' })
+    rerender({ ...deps, result: makeResult(HASH_B), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+    expect(deps.setInfo).toHaveBeenCalledWith(expect.objectContaining({ infoHash: HASH_B }))
+    const readyCalls = setServerReady.mock.calls
+    expect(readyCalls[readyCalls.length - 1]?.[0]).toBe(false)
+    expect(mocks.streamViewerClose).toHaveBeenCalledTimes(1)
+    expect(mocks.streamViewerClose).toHaveBeenCalledWith(HASH_A, expect.any(String))
+    expect(mocks.streamViewerOpen).not.toHaveBeenCalledWith(HASH_B, expect.any(String))
+  })
+
+  it('S11: a re-send resolving after its effect was cleaned up is dropped entirely', async () => {
+    const setInfo = vi.fn()
+    const setSelectedFile = vi.fn()
+    const deps = { ...makeDeps(), setInfo, setSelectedFile }
+    mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_A, 0.5))
+    const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
+    await flushMicrotasks()
+    rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+
+    // Toggle to video mode: the re-send streamAdd stays in flight…
+    let resolveResend: (v: TorrentInfo) => void = () => {}
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>(res => { resolveResend = res }))
+    rerender({ ...deps, audioMode: false, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
+    await flushMicrotasks()
+    expect(mocks.streamAdd).toHaveBeenCalledTimes(2)
+
+    // …while a switch to B cleans that effect up (full reset; B's add pending).
+    mocks.streamAdd.mockImplementationOnce(() => new Promise<TorrentInfo>(() => {}))
+    rerender({ ...deps, audioMode: false, result: makeResult(HASH_B), info: null })
+    await flushMicrotasks()
+    expect(mocks.streamViewerClose).toHaveBeenCalledTimes(1)
+    expect(mocks.streamViewerOpen).toHaveBeenCalledTimes(1)
+
+    // The stale re-send resolves: no info/file/lease may come out of it.
+    await act(async () => { resolveResend(torrent(HASH_A, 0.9)) })
+    await flushMicrotasks()
+    expect(setInfo).toHaveBeenCalledTimes(1)
+    expect(setSelectedFile).toHaveBeenCalledTimes(1)
+    expect(mocks.streamViewerOpen).toHaveBeenCalledTimes(1)
+    expect(mocks.streamViewerClose).toHaveBeenCalledTimes(1)
   })
 })

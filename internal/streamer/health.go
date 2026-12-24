@@ -252,6 +252,7 @@ func (s *Streamer) dropProbeEntry(hash metainfo.Hash, probeEntry *entry, la0 tim
 		s.mu.Unlock()
 		return
 	}
+	s.dropIdleTimerLocked(e)
 	delete(s.active, hash)
 	s.forgetRelocatedLocked(hash)
 	s.mu.Unlock()

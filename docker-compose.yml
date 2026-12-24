@@ -85,6 +85,12 @@ services:
       # Piece cache (torrent pieces) lives on the LVM disk; not a database.
       - JACKUI_STREAM_DIR=/data/streams
       - JACKUI_STREAM_MAX_GB=${JACKUI_STREAM_MAX_GB:-50}
+      # Stream-only grace window (stop_after_seconds): dropped once this many
+      # seconds have passed since the last viewer lease was released AND since
+      # the last read; a read restarts the count. No default on
+      # purpose — unset must stay empty so it does not override config.yaml,
+      # and the app ignores an empty value without a warning (envInt).
+      - JACKUI_STOP_AFTER_SECONDS=${JACKUI_STOP_AFTER_SECONDS:-}
       # Finite VOD HLS (seekbar): off | hlsjs | all. Empty = "all" (VOD for
       # ALL clients, native Safari/iOS included — the root cause of stall #61
       # fixed). Instant rollback if Safari regresses: set

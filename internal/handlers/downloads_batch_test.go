@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -66,6 +67,32 @@ func TestGetDownloadTorrentInfo_MagnetTrackers(t *testing.T) {
 	info := getDownloadTorrentInfo(s, "invalid", magnet)
 	if info == nil || len(info.Trackers) != 2 {
 		t.Errorf("magnet trackers = %+v", info)
+	}
+}
+
+// S: getDownloadTorrentInfo backs the downloads-details endpoint, polled every
+// 5 s by the downloads UI — a poll is monitoring, not use. A row in the list
+// does not imply protection: playing that hash must remain the only thing
+// keeping it off the post-viewer drop, so the lookup must not stamp lastAccess.
+func TestGetDownloadTorrentInfo_DoesNotStampLastAccess(t *testing.T) {
+	s := streamer.NewForTesting()
+	stamp := time.Now().Add(-time.Minute)
+	h, cleanup := s.SeedActiveForTesting("batch-info-stamp.bin", stamp)
+	defer cleanup()
+
+	info := getDownloadTorrentInfo(s, h.HexString(), "")
+	if info == nil {
+		t.Fatal("getDownloadTorrentInfo returned nil for an active torrent")
+	}
+	if info.InfoHash != h.HexString() {
+		t.Fatalf("info hash = %s want %s", info.InfoHash, h.HexString())
+	}
+	got, ok := s.LastAccessForTesting(h)
+	if !ok {
+		t.Fatal("seeded torrent missing from the active set")
+	}
+	if !got.Equal(stamp) {
+		t.Fatalf("getDownloadTorrentInfo stamped lastAccess: got %v want %v", got, stamp)
 	}
 }
 

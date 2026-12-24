@@ -219,4 +219,25 @@ describe('burnsub routing (auto subtitle + burn_default)', () => {
     expect(computeIsTranscoded({ info: torrentInfo(), selectedFile: 0, transcodeAudio: null, forceH264: false, burnSubTrack: null, burnSubFileId: '77', probe: null })).toBe(true)
     expect(computeIsTranscoded({ info: torrentInfo(), selectedFile: 0, transcodeAudio: null, forceH264: false, burnSubTrack: null, burnSubFileId: null, probe: null })).toBe(false)
   })
+
+  // The external-player URLs (VLC / IINA / Infuse / Copiar URL) are playback
+  // exactly like the <video> src: readiness belongs to the torrent in `info`,
+  // so none of them may appear before the authoritative streamAdd resolved —
+  // the resolution that also takes the torrent's viewer lease.
+  it('M1: serverReady false exposes NO external URL (the menu items hide)', () => {
+    const out = urls({ serverReady: false })
+    expect(out.vlcURL).toBe('')
+    expect(out.iinaURL).toBe('')
+    expect(out.infuseURL).toBe('')
+    expect(out.directURL).toBe('')
+  })
+
+  it('M2: serverReady true exposes the external URLs with their usual shapes', () => {
+    const out = urls({ serverReady: true })
+    expect(out.vlcURL).toContain('/api/stream/playlist/')
+    expect(out.iinaURL).toContain('iina://weblink?url=')
+    expect(out.infuseURL).toContain('infuse://')
+    expect(out.directURL).toContain(streamFileURL(HASH, 0, 'tok'))
+    expect(out.iinaURL).toContain(encodeURIComponent(streamFileURL(HASH, 0, 'tok')))
+  })
 })

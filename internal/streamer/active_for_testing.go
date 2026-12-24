@@ -113,6 +113,20 @@ func (s *Streamer) FileListBuildsForTesting() int64 {
 	return s.fileListBuilds.Load()
 }
 
+// LastAccessForTesting reports an active entry's lastAccess, so tests in
+// other packages can pin that a read path (e.g. a status poll) does NOT stamp
+// it — the stamp itself is not observable through the public API. Test
+// scaffolding only, same family as the other *ForTesting helpers.
+func (s *Streamer) LastAccessForTesting(hash metainfo.Hash) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.active[hash]
+	if !ok {
+		return time.Time{}, false
+	}
+	return e.lastAccess, true
+}
+
 // TorrentLimitsForTesting returns the rate limits in force on a running
 // torrent: anacrolix does not tell them.
 func (s *Streamer) TorrentLimitsForTesting(hash metainfo.Hash) (down, up int64) {
