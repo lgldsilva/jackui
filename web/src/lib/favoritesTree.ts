@@ -36,6 +36,17 @@ export function flattenTree(nodes: FolderNode[], depth = 0): { folder: FavoriteF
   ])
 }
 
+// Every folder with its full path ("Movies / Action"), in tree order — for a
+// native <select>, which can't render nesting.
+export function folderPathOptions(folders: FavoriteFolder[]): { id: number; label: string }[] {
+  const walk = (nodes: FolderNode[], prefix: string): { id: number; label: string }[] =>
+    nodes.flatMap(({ folder, children }) => {
+      const label = prefix + folder.name
+      return [{ id: folder.id, label }, ...walk(children, `${label} / `)]
+    })
+  return walk(buildTree(folders), '')
+}
+
 export async function uploadTorrentFiles(files: File[], viewMode: number | null, ALL_VIEW: number): Promise<{ ok: number; fails: string[]; imported: ImportResult[] }> {
   let ok = 0
   const fails: string[] = []

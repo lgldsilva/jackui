@@ -37,7 +37,8 @@ export function usePlaybackProgress(deps: {
   setDuration: Setter<number>
   setBufferedEnd: Setter<number>
   setBufferedRanges: Setter<Array<[number, number]>>
-  setIsFavorite: Setter<boolean>
+  /** Called on every tick past the threshold: must run once per torrent. */
+  onAutoFavorite: () => void
 }) {
   const {
     videoRef, info, selectedFile, incognito, serverReady, sidebarOpen, playbackSpeed, mediaQueueNextIdx,
@@ -45,7 +46,7 @@ export function usePlaybackProgress(deps: {
     watchedRef, lastTickRef, lastResumeSaveRef, prefetchedNextEpRef, prefetchedPlaylistN1Ref,
     prefetchedPlaylistN2Ref, autoDownloadDoneRef, enqueueNextDownloadRef,
     onProgress, onPrefetchNextPlaylist, onPrefetchNextNextPlaylist,
-    setCurrentTime, setDuration, setBufferedEnd, setBufferedRanges, setIsFavorite,
+    setCurrentTime, setDuration, setBufferedEnd, setBufferedRanges, onAutoFavorite,
   } = deps
 
   const lastUrlSyncRef = useRef(0)
@@ -62,7 +63,7 @@ export function usePlaybackProgress(deps: {
     setDuration(v.duration || 0)
     onProgress?.(now)
     updateBufferedRanges(v, now, setBufferedRanges, setBufferedEnd)
-    tryAutoFavorite(watchedRef.current.seconds, isFavorite, autoFavThreshold, info, setIsFavorite)
+    tryAutoFavorite(watchedRef.current.seconds, isFavorite, autoFavThreshold, info, onAutoFavorite)
     trySaveResume(now, incognito, libraryEntryID, lastResumeSaveRef, v.duration || 0, selectedFile)
     trySyncUrlPlayhead(now, lastUrlSyncRef)
     tryPrefetchNext({ v, now, nextVideoIdx: mediaQueueNextIdx, info, prefetchedNextEpRef, onPrefetchNextPlaylist, prefetchedPlaylistN1Ref, onPrefetchNextNextPlaylist, prefetchedPlaylistN2Ref })

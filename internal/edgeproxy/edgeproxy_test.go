@@ -179,3 +179,25 @@ func TestRelayDropsThePrimarysFramingDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestFallbackAnswersOnlyWhenThePrimaryIsUnreachable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	relay, err := New(primary.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.GET("/x", func(c *gin.Context) {
+		c.Request = c.Request.WithContext(WithFallback(c.Request.Context(), func() { c.String(http.StatusOK, "own") }))
+		relay(c)
+	})
+	for _, want := range []int{http.StatusTeapot, http.StatusOK} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+		if w.Code != want {
+			t.Fatalf("status = %d, want %d", w.Code, want)
+		}
+		primary.Close()
+	}
+}

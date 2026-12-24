@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -34,15 +35,16 @@ var readOnlyExact = map[string]bool{
 }
 
 // ReadOnlyGuard answers 503 to state-changing requests while degraded() is true,
-// instead of letting them reach a store and fail with an opaque 500.
-func ReadOnlyGuard(degraded func() bool) gin.HandlerFunc {
+// instead of letting them reach a store and fail with an opaque 500. also lists
+// further paths that this node can answer without writing.
+func ReadOnlyGuard(degraded func() bool, also ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		switch c.Request.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 			c.Next()
 			return
 		}
-		if !degraded() || readOnlyPathAllowed(c.Request.URL.Path) {
+		if !degraded() || readOnlyPathAllowed(c.Request.URL.Path) || slices.Contains(also, c.Request.URL.Path) {
 			c.Next()
 			return
 		}

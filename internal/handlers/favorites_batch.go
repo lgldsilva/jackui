@@ -9,6 +9,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -39,8 +40,10 @@ func FavoritesBatchRemove(s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)
-		includeAll := isAdmin && queryBool(c, "all")
-		affected, failed := batchRemoveFavorites(c.Request.Context(), favs, req.Names, userID, includeAll)
+		includeAll, reveal := isAdmin && queryBool(c, "all"), middleware.IsRevealHidden(c)
+		affected, failed := batchApplyFavorites(c.Request.Context(), req.Names, func(ctx context.Context, name string) error {
+			return favs.RemoveFavorite(ctx, name, userID, includeAll, reveal)
+		})
 		c.JSON(http.StatusOK, gin.H{
 			"affected": affected,
 			"total":    len(req.Names),
@@ -49,14 +52,15 @@ func FavoritesBatchRemove(s *streamer.Streamer) gin.HandlerFunc {
 	}
 }
 
-func batchRemoveFavorites(parent context.Context, favs *streamer.FavoritesStore, names []string, userID int, includeAll bool) (int, []string) {
+// batchApplyFavorites runs apply once per distinct non-blank name.
+func batchApplyFavorites(parent context.Context, names []string, apply func(context.Context, string) error) (int, []string) {
 	seen := make(map[string]struct{}, len(names))
 	affected := 0
 	failed := make([]string, 0)
-	for _, raw := range names {
-		name := strings.TrimSpace(raw)
-		if name == "" {
-			failed = append(failed, raw)
+	for _, name := range names {
+		// Names are keys: matched byte for byte, never trimmed.
+		if strings.TrimSpace(name) == "" {
+			failed = append(failed, name)
 			continue
 		}
 		if _, ok := seen[name]; ok {
@@ -66,7 +70,7 @@ func batchRemoveFavorites(parent context.Context, favs *streamer.FavoritesStore,
 		// Each row is written on a ctx detached from the request: a batch cut off by
 		// a client disconnect would otherwise leave an arbitrary half applied.
 		wctx, cancel := httpshared.DetachedCtx(parent)
-		err := favs.Remove(wctx, name, userID, includeAll)
+		err := apply(wctx, name)
 		cancel()
 		if err != nil {
 			failed = append(failed, name)
@@ -107,37 +111,23 @@ func FavoritesBatchSetFolder(s *streamer.Streamer) gin.HandlerFunc {
 		if !req.ToRoot {
 			folder = req.FolderID
 		}
-		affected, failed := batchSetFavoriteFolder(c.Request.Context(), favs, req.Names, userID, folder)
+		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+		defer cancel()
+		if err := favs.CheckFolder(wctx, userID, folder); err != nil {
+			httpshared.RespondError(c, favoriteFolderStatus(err), err)
+			return
+		}
+		anyKept, reveal := false, middleware.IsRevealHidden(c)
+		affected, failed := batchApplyFavorites(c.Request.Context(), req.Names, func(ctx context.Context, name string) error {
+			kept, err := favs.MoveFavorite(ctx, userID, name, folder, reveal)
+			anyKept = anyKept || kept
+			return err
+		})
 		c.JSON(http.StatusOK, gin.H{
-			"affected": affected,
-			"total":    len(req.Names),
-			"failed":   failed,
+			"affected":   affected,
+			"total":      len(req.Names),
+			"failed":     failed,
+			"folderKept": anyKept,
 		})
 	}
-}
-
-func batchSetFavoriteFolder(parent context.Context, favs *streamer.FavoritesStore, names []string, userID int, folder *int) (int, []string) {
-	seen := make(map[string]struct{}, len(names))
-	affected := 0
-	failed := make([]string, 0)
-	for _, raw := range names {
-		name := strings.TrimSpace(raw)
-		if name == "" {
-			failed = append(failed, raw)
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		wctx, cancel := httpshared.DetachedCtx(parent)
-		err := favs.MoveFavoriteToFolder(wctx, userID, name, folder)
-		cancel()
-		if err != nil {
-			failed = append(failed, name)
-			continue
-		}
-		affected++
-	}
-	return affected, failed
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	appdb "github.com/lgldsilva/jackui/internal/db"
@@ -98,7 +99,9 @@ func initAuthStore(deps *appDeps) {
 	// The access policy shares the pool; it enforces nothing until an admin
 	// activates the reviewed preview (access_policy.active).
 	deps.access = access.New(deps.db, deps.localBrowser)
-	deps.access.RelayLocal = deps.cfg.IsEdge()
+	if deps.cfg.IsEdge() { // initEdgeLibraries narrows it when this node has mounts
+		deps.access.RelayLocal = func(*gin.Context) bool { return true }
+	}
 	deps.access.DownloadDir = deps.cfg.Stream.DownloadDir
 	deps.access.RemoteFS = lh.DetectRemoteFS
 	log.Printf("Auth enabled: user store on PostgreSQL")

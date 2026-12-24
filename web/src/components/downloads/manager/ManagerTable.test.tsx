@@ -227,3 +227,13 @@ it('blocks selection when read-only and when there is nothing to select', () => 
   expect(checkbox('.dm-head input')).not.toBeChecked()
   expect(screen.getByText('No transfers found')).toBeVisible()
 })
+
+it('inverts the selection from the table menu, not where rows cannot be selected', () => {
+  const view = render(<Table initial={[rows[0].id]}/>)
+  openMenu(); pick('menuitem', 'Invert selection')
+  expect(select).toHaveBeenLastCalledWith(rows.slice(1).map(r => r.id))
+  view.unmount()
+  render(<Table disabled/>)
+  openMenu()
+  expect(screen.queryByRole('menuitem', { name: 'Invert selection' })).toBeNull()
+})

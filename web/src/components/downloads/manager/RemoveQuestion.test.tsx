@@ -31,10 +31,10 @@ const row = (hash: string, ids: number[], extra: Partial<Row> = {}) => ({
 }) as Row
 const stream = row('s', [])
 
-function Harness({ rows }: Readonly<{ rows: Row[] }>) {
+function Harness({ rows, files }: Readonly<{ rows: Row[]; files?: boolean }>) {
   const runner = useJobRunner(refresh, clear)
   const ask = useRemoveRows(page as unknown as Content, d => d.name === 'owed', runner.track)
-  return <><button onClick={() => { void ask(rows, true) }}>go</button><output>{runner.result}</output>{runner.links.map(l => <button key={l.label} onClick={l.open}>{l.label}</button>)}</>
+  return <><button onClick={() => { void ask(rows, { toolbar: true, files }) }}>go</button><output>{runner.result}</output>{runner.links.map(l => <button key={l.label} onClick={l.open}>{l.label}</button>)}</>
 }
 async function open(...rows: Row[]) {
   const user = userEvent.setup()
@@ -227,4 +227,31 @@ it('confirms again only what the server says by then', async () => {
   await user.click(box())
   await user.click(accept())
   await waitFor(() => expect(remove.mock.calls).toEqual([[[1], 'sel'], [[1], 'later']]))
+})
+
+it('starts ticked when asked with the files, still asks, and can be unticked', async () => {
+  const user = userEvent.setup()
+  render(<ConfirmProvider><Harness rows={[row('a', [1])]} files/></ConfirmProvider>)
+  const go = async () => { await user.click(screen.getByRole('button', { name: 'go' })); await screen.findByRole('dialog') }
+  await go()
+  expect(box()).toBeChecked()
+  expect(remove).not.toHaveBeenCalled()
+  await user.click(box())
+  await user.click(accept())
+  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalled())
+  expect(remove).not.toHaveBeenCalled()
+  await go()
+  await user.click(accept())
+  await waitFor(() => expect(remove).toHaveBeenCalledWith([1], 'sel'))
+})
+
+it('never deletes files the server could not count, even when asked with them', async () => {
+  preview.mockResolvedValue(undefined)
+  const user = userEvent.setup()
+  render(<ConfirmProvider><Harness rows={[row('a', [1])]} files/></ConfirmProvider>)
+  await user.click(screen.getByRole('button', { name: 'go' }))
+  await screen.findByRole('dialog')
+  await user.click(accept())
+  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalled())
+  expect(remove).not.toHaveBeenCalled()
 })

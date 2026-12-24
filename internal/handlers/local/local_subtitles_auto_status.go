@@ -31,14 +31,14 @@ type subtitleAutoFetcher interface {
 // decodable local pseudo-hash.
 const errInvalidLocalPseudoHash = "invalid local hash"
 
-// decodeLocalPseudoHash decodes the web's `local-<base64url(json{mount,path})>`
+// DecodeLocalPseudoHash decodes the web's `local-<base64url(json{mount,path})>`
 // pseudo info-hash (buildLocalHash on the frontend; localInfoHash in
 // local_play.go) into its mount and path. Named + tested guard (repo rule:
 // every path/URL guard lives in a named, tested function). Duplicated logic
 // from handlers.parseLocalInfoHash — same no-cross-import justification as
 // above. Returns ok=false for torrent hashes, corrupt base64 or payloads
 // missing mount/path; callers map that to 400.
-func decodeLocalPseudoHash(hash string) (mount, path string, ok bool) {
+func DecodeLocalPseudoHash(hash string) (mount, path string, ok bool) {
 	const prefix = "local-"
 	if !strings.HasPrefix(hash, prefix) {
 		return "", "", false
@@ -95,7 +95,7 @@ func respondLocalSubtitleAutoStatus(c *gin.Context, st subtitles.AutoStatus) {
 // the auto-fetch pipeline state for a local file, same frozen wire shape as the
 // torrent status endpoint. The route keeps the pseudo-hash IN THE PATH (frozen
 // by spec, unlike every other local endpoint's mount/path query params): the
-// pseudo-hash is decoded SERVER-SIDE to (mount, path) by decodeLocalPseudoHash
+// pseudo-hash is decoded SERVER-SIDE to (mount, path) by DecodeLocalPseudoHash
 // and resolved through the SAME guards the query-param endpoints use:
 // CheckMountAccess → ScopePath → ResolvePath.
 //
@@ -161,7 +161,7 @@ type localSubtitleAutoTarget struct {
 // non-directory file (404). A false ok means the error response was already
 // written.
 func resolveLocalSubtitleAutoTarget(c *gin.Context, b *lb.Browser) (localSubtitleAutoTarget, bool) {
-	mount, path, ok := decodeLocalPseudoHash(c.Param("hash"))
+	mount, path, ok := DecodeLocalPseudoHash(c.Param("hash"))
 	if !ok {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidLocalPseudoHash)
 		return localSubtitleAutoTarget{}, false

@@ -21,8 +21,8 @@ const (
 // NodeConfig selects this process's role in a multi-node deployment.
 type NodeConfig struct {
 	Role string
-	// EdgeLocalPlayback is an opt-in request-routing flag. It defaults off;
-	// without a verified playback guard, eligible edge reads fail closed.
+	// EdgeLocalPlayback lets an edge serve its own libraries (mounts with a
+	// playback_library_id) instead of relaying them. Off by default.
 	EdgeLocalPlayback bool
 	// PrimaryURL is the base URL (scheme://host[:port]) the edge forwards
 	// download/destination requests to. Required when Role is "edge".
