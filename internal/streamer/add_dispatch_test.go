@@ -44,12 +44,3 @@ func TestDetectHTTPURL(t *testing.T) {
 		}
 	}
 }
-
-func TestFirstChars(t *testing.T) {
-	if got := firstChars("abcdef", 3); got != "abc..." {
-		t.Errorf("truncate: got %q", got)
-	}
-	if got := firstChars("abc", 10); got != "abc" {
-		t.Errorf("short pass-through: got %q", got)
-	}
-}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 type Transmission struct {
@@ -68,7 +69,7 @@ func (t *Transmission) doN(method string, args map[string]interface{}, retriesLe
 
 	req, err := http.NewRequest("POST", t.rpcURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", httpretry.RedactURL(err))
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -81,7 +82,7 @@ func (t *Transmission) doN(method string, args map[string]interface{}, retriesLe
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", httpretry.RedactURL(err))
 	}
 	defer resp.Body.Close()
 

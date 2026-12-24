@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 // ForwardedPort queries gluetun's control server (default :8000) for the active
@@ -20,11 +22,11 @@ func ForwardedPort(ctx context.Context, controlURL string) (int, error) {
 	endpoint := strings.TrimRight(controlURL, "/") + "/v1/openvpn/portforwarded"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return 0, err
+		return 0, httpretry.RedactURL(err)
 	}
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
-		return 0, err
+		return 0, httpretry.RedactURL(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

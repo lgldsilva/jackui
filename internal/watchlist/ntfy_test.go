@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +42,15 @@ func TestNtfyPoster_NoAuthHeaderWhenTokenEmpty(t *testing.T) {
 	}
 	if hadAuth {
 		t.Error("Authorization header must be absent when no token configured")
+	}
+}
+
+// Whoever knows an open topic can read it.
+func TestNtfyPoster_ErrorHidesTheTopic(t *testing.T) {
+	for base, cause := range map[string]string{"http://127.0.0.1:1": "connection refused", "http://h:bad": "invalid port"} {
+		err := (&NtfyPoster{BaseURL: base}).Notify(context.Background(), "SECRETTOPIC", "t", "b", "")
+		if err == nil || strings.Contains(err.Error(), "SECRETTOPIC") || !strings.Contains(err.Error(), cause) {
+			t.Errorf("%s: %v, want %q without the topic", base, err, cause)
+		}
 	}
 }

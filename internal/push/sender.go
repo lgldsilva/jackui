@@ -12,6 +12,8 @@ import (
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 // Sender fans a notification out to the user's in-app feed and every Web Push
@@ -148,7 +150,7 @@ func (s *Sender) sendOne(ctx context.Context, sub Subscription, msg []byte) {
 	// only a push service 404/410 proves the endpoint dead.
 	if s.endpointGuard != nil {
 		if err := s.endpointGuard(sub.Endpoint); err != nil {
-			log.Printf("push: skipping non-public endpoint %.40s...: %v", sub.Endpoint, err)
+			log.Printf("push: skipping non-public endpoint at %s: %v", httpretry.HostOnly(sub.Endpoint), err)
 			return
 		}
 	}
@@ -163,7 +165,7 @@ func (s *Sender) sendOne(ctx context.Context, sub Subscription, msg []byte) {
 		HTTPClient:      &http.Client{Timeout: 10 * time.Second},
 	})
 	if err != nil {
-		log.Printf("push: send to %.40s... failed: %v", sub.Endpoint, err)
+		log.Printf("push: send to %s failed: %v", httpretry.HostOnly(sub.Endpoint), httpretry.RedactURL(err))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -176,6 +178,6 @@ func (s *Sender) sendOne(ctx context.Context, sub Subscription, msg []byte) {
 		return
 	}
 	if resp.StatusCode >= 300 {
-		log.Printf("push: service returned %d for %.40s...", resp.StatusCode, sub.Endpoint)
+		log.Printf("push: service returned %d for %s", resp.StatusCode, httpretry.HostOnly(sub.Endpoint))
 	}
 }

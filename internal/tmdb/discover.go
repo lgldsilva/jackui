@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 // discoverPages is how many 20-item pages to pull per kind in a filtered query.
@@ -110,7 +112,7 @@ func (c *Client) fetchDiscoverPage(ctx context.Context, kind string, q url.Value
 	req, _ := http.NewRequestWithContext(ctx, "GET", apiBase+"/discover/"+kind+"?"+q.Encode(), nil)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, httpretry.RedactURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -167,7 +169,7 @@ func (c *Client) fetchGenres(ctx context.Context, kind string) ([]Genre, error) 
 	req, _ := http.NewRequestWithContext(ctx, "GET", apiBase+"/genre/"+kind+"/list?"+q.Encode(), nil)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, httpretry.RedactURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

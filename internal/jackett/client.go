@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -196,7 +197,7 @@ func (c *Client) searchLive(ctx context.Context, base, apiKey, query, category s
 
 	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf(errFailedToCreateRequest, err)
+		return nil, fmt.Errorf(errFailedToCreateRequest, httpretry.RedactURL(err))
 	}
 
 	q := req.URL.Query()
@@ -214,8 +215,7 @@ func (c *Client) searchLive(ctx context.Context, base, apiKey, query, category s
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
-		return nil, fmt.Errorf("jackett API returned %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("jackett API returned %d: %s", resp.StatusCode, errorBody(resp.Body, apiKey))
 	}
 
 	body, err := readCapped(resp.Body, maxSearchResponseBytes, "search")
@@ -264,7 +264,7 @@ func (c *Client) GetIndexers() ([]Indexer, error) {
 	// degrades gracefully into "search-all-indexers" mode without breaking.
 	req, err := http.NewRequest("GET", fmt.Sprintf("%s/api/v2.0/indexers", base), nil)
 	if err != nil {
-		return nil, fmt.Errorf(errFailedToCreateRequest, err)
+		return nil, fmt.Errorf(errFailedToCreateRequest, httpretry.RedactURL(err))
 	}
 
 	q := req.URL.Query()
@@ -290,8 +290,7 @@ func (c *Client) GetIndexers() ([]Indexer, error) {
 		return []Indexer{}, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
-		return nil, fmt.Errorf("jackett API returned %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("jackett API returned %d: %s", resp.StatusCode, errorBody(resp.Body, apiKey))
 	}
 
 	body, err := readCapped(resp.Body, maxIndexersResponseBytes, "indexers")
@@ -326,7 +325,7 @@ func (c *Client) TestConnection() error {
 	endpoint := base + torznabAPIEndpoint
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
-		return fmt.Errorf(errFailedToCreateRequest, err)
+		return fmt.Errorf(errFailedToCreateRequest, httpretry.RedactURL(err))
 	}
 	q := req.URL.Query()
 	q.Set("apikey", apiKey)
@@ -343,7 +342,7 @@ func (c *Client) TestConnection() error {
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("connection failed: %w", err)
+		return fmt.Errorf("connection failed: %w", httpretry.RedactURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -421,7 +420,7 @@ func (c *Client) fetchIndexers() (out []Indexer, retryable bool, err error) {
 	endpoint := base + torznabAPIEndpoint
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
-		return nil, false, fmt.Errorf("build request: %w", err)
+		return nil, false, fmt.Errorf("build request: %w", httpretry.RedactURL(err))
 	}
 	q := req.URL.Query()
 	q.Set("apikey", apiKey)
@@ -439,10 +438,10 @@ func (c *Client) fetchIndexers() (out []Indexer, retryable bool, err error) {
 		return nil, false, fmt.Errorf("read indexers body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("list indexers returned %d: %s", resp.StatusCode, string(body))
+		return nil, false, fmt.Errorf("list indexers returned %d: %s", resp.StatusCode, maskKey(string(body), apiKey))
 	}
 	if terr := torznabErrorFromBody(body); terr != nil {
-		return nil, true, terr
+		return nil, true, errors.New(maskKey(terr.Error(), apiKey))
 	}
 
 	var parsed listIndexersResponse
@@ -493,7 +492,7 @@ func (c *Client) SearchOnIndexer(ctx context.Context, indexerID, query, category
 	endpoint := fmt.Sprintf("%s/api/v2.0/indexers/%s/results", base, url.PathEscape(indexerID))
 	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return nil, fmt.Errorf("build request: %w", httpretry.RedactURL(err))
 	}
 	q := req.URL.Query()
 	q.Set("apikey", apiKey)

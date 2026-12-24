@@ -13,6 +13,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 type createUserReq struct {
@@ -163,14 +164,14 @@ func postNtfyNotification(c *gin.Context, baseURL, topic string) bool {
 	body := fmt.Sprintf("JackUI test notification (%s)", host)
 	req, err := http.NewRequestWithContext(c.Request.Context(), "POST", url, bytes.NewBufferString(body))
 	if err != nil {
-		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		httpshared.RespondError(c, http.StatusInternalServerError, httpretry.RedactURL(err))
 		return false
 	}
 	req.Header.Set("Title", "JackUI — Notification Test")
 	req.Header.Set("Tags", "test,rocket")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		httpshared.RespondError(c, http.StatusBadGateway, err)
+		httpshared.RespondError(c, http.StatusBadGateway, httpretry.RedactURL(err)) // the path holds the topic
 		return false
 	}
 	defer func() { _ = resp.Body.Close() }()

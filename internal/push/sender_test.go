@@ -1,14 +1,21 @@
 package push
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
 )
@@ -122,5 +129,40 @@ func TestSendOne_TransportErrorAndServerError(t *testing.T) {
 	subs, _ := store.SubscriptionsFor(context.Background(), 1)
 	if len(subs) != 2 {
 		t.Fatalf("non-410 failures must keep subscriptions, got %d", len(subs))
+	}
+}
+
+// Whoever holds the endpoint can push to that browser. Short ones (ntfy,
+// UnifiedPush) fit whole in a truncated log line.
+func TestSendOne_LogHidesTheEndpoint(t *testing.T) {
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer refusing.Close()
+	p256dh, auth := browserKeys(t)
+	private, public, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := func(string) error { return errors.New("not a public address") }
+	for name, tc := range map[string]struct {
+		endpoint, want string
+		guard          func(string) error
+	}{
+		"short":   {"http://127.0.0.1:1/upSECRET?up=1", "connection refused", nil},
+		"long":    {"http://127.0.0.1:1/" + strings.Repeat("a", 60) + "SECRET", "connection refused", nil},
+		"status":  {refusing.URL + "/upSECRET", "500", nil},
+		"blocked": {"https://10.0.0.1/upSECRET", "not a public address", blocked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			log.SetOutput(&out)
+			defer log.SetOutput(os.Stderr)
+			s := &Sender{publicKey: public, privateKey: private, endpointGuard: tc.guard}
+			s.sendOne(context.Background(), Subscription{Endpoint: tc.endpoint, P256dh: p256dh, Auth: auth}, []byte("{}"))
+			if got := out.String(); strings.Contains(got, "SECRET") || !strings.Contains(got, tc.want) {
+				t.Errorf("log = %q, want %q without the endpoint", got, tc.want)
+			}
+		})
 	}
 }
