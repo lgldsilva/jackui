@@ -23,6 +23,7 @@ const (
 	favName = "Same.Name.2026"
 	hashA   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	hashB   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	nobody  = 0 // the only account while authentication is off
 )
 
 type favDeleteFixture struct {
@@ -55,10 +56,12 @@ func newFavDeleteFixture(t *testing.T, as int) *favDeleteFixture {
 	}
 	s := streamer.NewForTesting()
 	s.SetFavorites(favs)
-	b := lb.NewBrowser([]config.ExternalMount{{Name: "Downloads", Path: dir}})
+	b := lb.NewBrowser([]config.ExternalMount{{Name: "Meus downloads", Path: dir}})
 	f := &favDeleteFixture{pool: pool, favs: favs, r: gin.New()}
 	f.r.Use(func(c *gin.Context) {
-		c.Set("auth.claims", &auth.Claims{UserID: as, Username: "u", Role: auth.RoleAdmin})
+		if as != nobody {
+			c.Set("auth.claims", &auth.Claims{UserID: as, Username: "u", Role: auth.RoleAdmin})
+		}
 	})
 	f.r.DELETE("/file", LocalDelete(b, dls, s))
 	f.r.POST("/dups", LocalDuplicatesDelete(b, dls, s))
@@ -74,9 +77,9 @@ func (f *favDeleteFixture) favorite(t *testing.T, user int, hash string) {
 
 func (f *favDeleteFixture) delete(t *testing.T, bulk bool) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodDelete, "/file?mount=Downloads&path=a.mkv", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/file?mount=Meus+downloads&path=a.mkv", nil)
 	if bulk {
-		req = httptest.NewRequest(http.MethodPost, "/dups", strings.NewReader(`{"mount":"Downloads","paths":["a.mkv"]}`))
+		req = httptest.NewRequest(http.MethodPost, "/dups", strings.NewReader(`{"mount":"Meus downloads","paths":["a.mkv"]}`))
 	}
 	w := httptest.NewRecorder()
 	f.r.ServeHTTP(w, req)
@@ -118,5 +121,26 @@ func TestDeletingAFileKeepsOtherFavorites(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDeletingAFileWithoutAuthenticationKeepsOtherFavorites(t *testing.T) {
+	f := newFavDeleteFixture(t, nobody)
+	f.favorite(t, nobody, hashA)
+	f.favorite(t, alice, hashA)
+	f.delete(t, false)
+	if f.favs.IsFavoriteOf(context.Background(), favName, nobody) || !f.favs.IsFavoriteOf(context.Background(), favName, alice) {
+		t.Error("want only the favorite of the unauthenticated account gone")
+	}
+}
+
+func TestDeletingAFileKeepsAFavoriteOfAnotherName(t *testing.T) {
+	f := newFavDeleteFixture(t, alice)
+	if err := f.favs.Add(context.Background(), "Another.Name", hashA, "magnet:?xt=x", "", alice); err != nil {
+		t.Fatal(err)
+	}
+	f.delete(t, false)
+	if !f.favs.IsFavoriteOf(context.Background(), "Another.Name", alice) {
+		t.Error("a favorite of another name was deleted")
 	}
 }
