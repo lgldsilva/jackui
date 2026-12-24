@@ -117,7 +117,7 @@ func TestInfoReportsAFinishedFileHiddenFromTheSeedAsWhole(t *testing.T) {
 
 // Watched to the end without being downloaded: still whole in the cache, and
 // still savable, once it is hidden again. Showing a neighbour, which shares a
-// piece with it, does not change that; losing its data does.
+// piece with it, does not change that; losing its data does, once it is shown again.
 func TestInfoReportsAWatchedFileHiddenAgainAsWhole(t *testing.T) {
 	f := hiddenWhole(t)
 	tor, _ := f.s.Client().Torrent(f.hash)
