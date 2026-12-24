@@ -220,14 +220,6 @@ func (s *Streamer) watchOrphans() {
 	}
 }
 
-// firstChars returns up to n characters from s — for error messages without leaking huge URLs.
-func firstChars(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
-}
-
 // ─── Active torrent controls (Transmission-style) ───────────────────────────
 
 // NewForTesting returns a Streamer with only the fields the

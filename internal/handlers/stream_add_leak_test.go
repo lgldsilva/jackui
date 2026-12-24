@@ -120,15 +120,18 @@ func TestStreamAdd_NonFetchErrorKeepsDetail(t *testing.T) {
 }
 
 func TestSourcePreview(t *testing.T) {
-	long := "magnet:?xt=urn:btih:" + strings.Repeat("a", 100)
+	magnet := "magnet:?xt=urn:btih:" + strings.Repeat("a", 40)
 	cases := map[string]string{
-		"https://jackett.lan:9117/dl/x?apikey=K&path=P": "https://jackett.lan:9117",
-		"  http://10.0.0.1:9/x.torrent":                 "http://10.0.0.1:9",
-		"\ufeffhttps://t.lan/dl/x?passkey=P":            "https://t.lan",
-		"magnet:?xt=urn:btih:abc":                       "magnet:?xt=urn:btih:abc",
-		"https://tracker.example/PRIVATEPASS/%zz":       "(unparseable http(s) URL)",
-		"HTTP://tracker.example/PRIVATEPASS/%zz":        "(unparseable http(s) URL)",
-		long:                                            long[:80] + "...",
+		"https://jackett.lan:9117/dl/x?apikey=K&path=P":   "https://jackett.lan:9117",
+		"  http://10.0.0.1:9/x.torrent":                   "http://10.0.0.1:9",
+		"\ufeffhttps://t.lan/dl/x?passkey=P":              "https://t.lan",
+		magnet:                                            magnet,
+		magnet + "&dn=x&tr=https://t.co/PASSKEY/announce": magnet,
+		"magnet:?tr=https://t.co/PASSKEY/announce&" + magnet[len("magnet:?"):]: magnet,
+		"magnet:?tr=https://t.co/PASSKEY/announce":                             "(unparseable magnet)",
+		"jackett:9117/dl/x/?jackett_apikey=PASSKEY":                            "(neither a magnet nor an http(s) URL)",
+		"https://tracker.example/PRIVATEPASS/%zz":                              "(unparseable http(s) URL)",
+		"HTTP://tracker.example/PRIVATEPASS/%zz":                               "(unparseable http(s) URL)",
 	}
 	for in, want := range cases {
 		if got := sourcePreview(in); got != want {

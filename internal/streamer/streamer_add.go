@@ -132,7 +132,7 @@ func (s *Streamer) resolveSource(ctx context.Context, src string, ds *DownloadSt
 	case strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://"):
 		return s.addFromTorrentURL(ctx, src, ds)
 	default:
-		return nil, nil, fmt.Errorf("unsupported source — provide a magnet: or http(s):// URL (got %q)", firstChars(src, 30))
+		return nil, nil, fmt.Errorf("unsupported source — provide a magnet: or http(s):// URL")
 	}
 }
 
@@ -176,14 +176,13 @@ func (s *Streamer) addMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torr
 }
 
 // Since v1.66 the parser can reject a zero v1 hash before addSpec.
-// Preserve the original failure for malformed magnets and those with a v2 hash,
-// without the magnet it quotes: a tracker URL there can carry a passkey.
+// Preserve the original reason for malformed magnets and those with a v2 hash.
 func magnetParseCause(src string, cause error) error {
 	m, err := metainfo.ParseMagnetV2Uri(src)
 	if err == nil && m.InfoHash.Ok && m.InfoHash.Value.IsZero() && !m.V2InfoHash.Ok {
 		return errZeroInfoHash
 	}
-	return httpretry.RedactURL(cause)
+	return MagnetError(cause)
 }
 
 // errZeroInfoHash rejects a spec that identifies no torrent at all.
@@ -394,7 +393,7 @@ func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetc
 
 	req, err := http.NewRequestWithContext(ctx, "GET", torrentURL, nil)
 	if err != nil {
-		return fetchedTorrent{}, torrentFetchErr(urlHost(torrentURL), err)
+		return fetchedTorrent{}, torrentFetchErr(urlHost(torrentURL), httpretry.RedactURL(err))
 	}
 	// Retry transient failures AND 404: an indexer that just published a release
 	// often 404s the .torrent link for a few seconds before it propagates — the

@@ -9,8 +9,6 @@ import (
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
-
-	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 const (
@@ -35,7 +33,7 @@ func (s *Streamer) ParseMagnet(magnet string) (hash, name string, err error) {
 	}
 	mi, err := metainfo.ParseMagnetUri(magnet)
 	if err != nil {
-		return "", "", fmt.Errorf("invalid magnet: %w", httpretry.RedactURL(err))
+		return "", "", fmt.Errorf("invalid magnet: %w", MagnetError(err))
 	}
 	name = mi.DisplayName
 	if name == "" {

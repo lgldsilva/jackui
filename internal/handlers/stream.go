@@ -82,7 +82,7 @@ func respondAddError(c *gin.Context, status int, err error) {
 
 // sourcePreview is enough of a stream source to debug the pipeline: a URL is
 // cut to scheme://host (path and query may hold credentials), a magnet to its
-// first 80 bytes.
+// info hash (a tracker may hold a passkey).
 func sourcePreview(src string) string {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(src), "\ufeff") // same BOM the streamer strips
 	lower := strings.ToLower(trimmed)
@@ -93,10 +93,18 @@ func sourcePreview(src string) string {
 		}
 		return u.Scheme + "://" + u.Host
 	}
-	if len(trimmed) > 80 {
-		return trimmed[:80] + "..."
+	i := strings.Index(lower, "magnet:")
+	if i < 0 {
+		return "(neither a magnet nor an http(s) URL)"
 	}
-	return trimmed
+	m, err := metainfo.ParseMagnetV2Uri(trimmed[i:])
+	if err != nil {
+		return "(unparseable magnet)"
+	}
+	if !m.InfoHash.Ok {
+		return "(v2 magnet)"
+	}
+	return "magnet:?xt=urn:btih:" + m.InfoHash.Value.HexString()
 }
 
 // ownSourceOnly swaps the source of an account that may only reactivate its

@@ -9,13 +9,17 @@ import (
 )
 
 func TestMagnetResolution_LogHidesThePasskey(t *testing.T) {
-	var out bytes.Buffer
-	log.SetOutput(&out)
-	defer log.SetOutput(os.Stderr)
-	if _, cerr := magnetResolution("magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tr=https://t.example/PASSKEY/announce&x=Show #100% real"); cerr == nil {
-		t.Fatal("want an error")
-	}
-	if got := out.String(); strings.Contains(got, "PASSKEY") || !strings.Contains(got, "invalid URL escape") {
-		t.Errorf("log = %q, want the reason without the magnet", got)
+	const hash = "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for magnet, reason := range map[string]string{
+		hash + "&tr=https://t.example/PASSKEY/announce&x=Show #100% real": "invalid URL escape",
+		hash + "%26tr=https://t.example/PASSKEY/announce":                 "unhandled xt parameter encoding",
+	} {
+		var out bytes.Buffer
+		log.SetOutput(&out)
+		_, cerr := magnetResolution(magnet)
+		log.SetOutput(os.Stderr)
+		if got := out.String(); cerr == nil || strings.Contains(got, "PASSKEY") || !strings.Contains(got, reason) {
+			t.Errorf("log = %q (error %v), want %q without the magnet", got, cerr, reason)
+		}
 	}
 }
