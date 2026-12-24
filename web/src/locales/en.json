@@ -1,5 +1,26 @@
 {
   "manager": {
+    "general": {
+      "transfer": "Transfer",
+      "torrent": "Torrent",
+      "eta": "Time left",
+      "connections": "Connections",
+      "ofMax": "{{total}} (max. {{max}})",
+      "inSession": "{{value}} this session",
+      "average": "average {{value}}",
+      "nodeLimit": "Server limit",
+      "unlimited": "unlimited",
+      "wasted": "Wasted (estimated)",
+      "pieces": "Pieces",
+      "have": "has {{total}}",
+      "createdBy": "Created by",
+      "createdAt": "Created on",
+      "hashV1": "Hash v1",
+      "hashV2": "Hash v2",
+      "comment": "Comment",
+      "copy": "Copy hash",
+      "failed": "Some details could not be loaded."
+    },
     "col": {
       "queue": "#",
       "seeds": "Seeds",
@@ -189,7 +210,7 @@
     "pause": "Pause",
     "resume": "Resume",
     "seed": "Seed",
-    "summary": "Summary",
+    "summary": "General",
     "peers": "Peers",
     "trackers": "Trackers",
     "files": "Files",

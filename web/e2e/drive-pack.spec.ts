@@ -35,7 +35,7 @@ for (const width of [390, 1440]) {
     await page.goto('/downloads')
     await expect(page.locator('.dm-row')).toHaveCount(1)
     await page.getByRole('button', { name: 'Detalhes ' + pack.folder }).click()
-    await page.getByRole('button', { name: 'Resumo', exact: true }).click()
+    await page.getByRole('button', { name: 'Geral', exact: true }).click()
     await expect(page.locator('.dm-summary')).toContainText('primary')
     await expect(page.locator('.dm-summary')).toContainText('upload')
     await page.getByRole('button', { name: 'Arquivos', exact: true }).click()

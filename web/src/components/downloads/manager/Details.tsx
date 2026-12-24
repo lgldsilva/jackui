@@ -7,11 +7,13 @@ import { usePersistedState } from '../../../lib/storage'
 import PeersTab from '../../downloadInspect/PeersTab'
 import { TorrentConnections } from '../../TorrentConnections'
 import { DownloadErrorBanner } from '../DownloadErrorBanner'
+import { General } from './General'
 import { TrackerTab } from './TrackerTab'
 import { Files } from './tree/Files'
 import type { Content, Row, Scope } from './queue'
 import { speed } from './columns'
 import { stateOf, states } from './states'
+import './general.css'
 
 export type Panel = 'summary' | 'peers' | 'trackers' | 'files'
 export const panels: Panel[] = ['summary','peers','trackers','files']
@@ -104,7 +106,7 @@ export function Details({ row, content, scope, readonly, refresh, onKnownFiles, 
       {/* Files tab: the title lives in Files' own head row (same line as the
           actions); a Drive pack keeps ONLY the card's original heading. */}
       {panel !== 'files' && <h3 className="font-semibold truncate">{row.name}</h3>}
-      {panel === 'summary' && <Summary row={row}/>}
+      {panel === 'summary' && <><Summary row={row}/>{row.files.length > 0 && <General row={row}/>}</>}
       {panel === 'peers' && <>
         {row.live && <TorrentConnections info={row.live}/>}
         {row.files.length > 0 && <PeersTab downloadId={row.files[0].id}/>}
