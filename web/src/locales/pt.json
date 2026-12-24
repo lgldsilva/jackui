@@ -1625,6 +1625,7 @@
       "subtitleReadError": "Erro ao ler o arquivo de legenda.",
       "subtitleSearchError": "Erro ao buscar legendas",
       "info": {
+        "favoriteFolder": "Pasta do favorito",
         "name": "Nome",
         "release": "Release",
         "size": "Tamanho",
@@ -1766,6 +1767,8 @@
     "downloadTooltip": "Baixar (escolher destino e arquivos)",
     "contentsTooltip": "Ver conteúdo e detalhes",
     "moveToFolder": "Mover para pasta",
+    "folderKept": "O favorito manteve a pasta atual",
+    "createFolder": "Criar",
     "rootNoFolder": "Raiz (sem pasta)",
     "allItemsLoaded": "Todos os {{count}} itens carregados.",
     "loadingMore": "Carregando mais…",

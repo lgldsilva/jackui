@@ -213,14 +213,18 @@ func StreamViewerClose(s *streamer.Streamer, hlsMgr *transcode.HLSSessionManager
 	}
 }
 
-// StreamFavorite handles POST /api/stream/favorite — body: {name, infoHash, magnet, reason}
+// StreamFavorite handles POST /api/stream/favorite — body: {name, infoHash, magnet, reason,
+// category?, folder?: {id}}. A new favorite is filed under its category unless
+// folder picks a place; folderKept in the answer says the pick was not applied.
 func StreamFavorite(s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			Name     string `json:"name"`
-			InfoHash string `json:"infoHash"`
-			Magnet   string `json:"magnet"`
-			Reason   string `json:"reason"`
+			Name     string                 `json:"name"`
+			InfoHash string                 `json:"infoHash"`
+			Magnet   string                 `json:"magnet"`
+			Reason   string                 `json:"reason"`
+			Category string                 `json:"category"`
+			Folder   *streamer.FolderChoice `json:"folder"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil || req.Name == "" {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, ErrNameRequired)
@@ -249,12 +253,16 @@ func StreamFavorite(s *streamer.Streamer) gin.HandlerFunc {
 		// even if the client hangs up (a dropped Add leaves the pieces evictable).
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		if err := favs.Add(wctx, req.Name, req.InfoHash, req.Magnet, req.Reason, userID); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+		kept, err := favs.AddFiled(wctx, streamer.FavoriteAdd{
+			Name: req.Name, InfoHash: req.InfoHash, Magnet: req.Magnet, Reason: req.Reason, UserID: userID,
+			Category: req.Category, Folder: req.Folder, Reveal: middleware.IsRevealHidden(c),
+		})
+		if err != nil {
+			httpshared.RespondError(c, favoriteFolderStatus(err), err)
 			return
 		}
 		makeFavoritePortable(s, userID, req.InfoHash, req.Magnet)
-		c.JSON(http.StatusOK, gin.H{"message": "favorited"})
+		c.JSON(http.StatusOK, gin.H{"message": "favorited", "folderKept": kept})
 	}
 }
 
@@ -271,7 +279,7 @@ func StreamUnfavorite(s *streamer.Streamer) gin.HandlerFunc {
 		includeAll := isAdmin && queryBool(c, "all")
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		if err := favs.Remove(wctx, name, userID, includeAll); err != nil {
+		if err := favs.RemoveFavorite(wctx, name, userID, includeAll, middleware.IsRevealHidden(c)); err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
