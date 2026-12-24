@@ -29,6 +29,7 @@ const (
 	sourceMountParam = "sourceMount"
 	// mountStatTimeout bounds the primary's look at a mount that may be hung.
 	mountStatTimeout = 5 * time.Second
+	edgeMountsWait   = 4 * time.Second
 )
 
 // edgeLocalReads are the /api/local reads an edge answers for its own mounts.
@@ -47,6 +48,8 @@ type edgeDrive struct {
 	node  *edgelibrary.Node
 	relay gin.HandlerFunc
 	own   gin.HandlerFunc // this node's local handlers (edgeLocalRouter)
+	// mountsWait bounds the wait for the primary's mount list.
+	mountsWait time.Duration
 }
 
 type outerContext struct{}
@@ -186,11 +189,27 @@ func (e *edgeDrive) route(c *gin.Context) {
 			return
 		}
 		if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/api/local/mounts" {
-			c.Request = c.Request.WithContext(edgeproxy.WithFallback(c.Request.Context(), func() { e.own(c) }))
+			e.relayMounts(c)
+			return
 		}
 		e.relay(c)
 		c.Abort()
 	}
+}
+
+// relayMounts asks the primary for the mount list and answers with this node's
+// own when it does not come in time: a primary that lost power leaves
+// connections that look alive for minutes.
+func (e *edgeDrive) relayMounts(c *gin.Context) {
+	original := c.Request
+	ctx, cancel := context.WithTimeout(original.Context(), e.mountsWait)
+	defer cancel()
+	c.Request = original.WithContext(edgeproxy.WithFallback(ctx, func() {
+		c.Request = original
+		e.own(c)
+	}))
+	e.relay(c)
+	c.Abort()
 }
 
 // preview is route for /api/preview: only a ?mount= source concerns it, and a
@@ -226,12 +245,15 @@ func initEdgeLibraries(deps *appDeps) {
 	ctx, stop := context.WithCancel(context.Background())
 	deps.addCleanup(stop)
 	if !deps.cfg.IsEdge() {
-		deps.edgePublisher = edgelibrary.NewPublisher(store, deps.cfg.MountsSnapshot, mountKeyOf(deps))
+		deps.edgePublisher = edgelibrary.NewPublisher(store, deps.localBrowser.Effective, mountKeyOf(deps))
 		go deps.edgePublisher.Run(ctx)
 		return
 	}
 	if !deps.cfg.Node.EdgeLocalPlayback {
 		return
+	}
+	if !deps.cfg.External.DisableLocalCache {
+		log.Printf("WARNING: this edge serves its own mounts with the whole-file cache on (50 GB by default); rclone already caches: set JACKUI_DISABLE_LOCAL_CACHE=true")
 	}
 	node := edgelibrary.NewNode(edgelibrary.NodeConfig{Published: store, Mounts: deps.cfg.MountsSnapshot(), Browser: deps.localBrowser})
 	deps.useEdgeNode(node)
@@ -240,7 +262,7 @@ func initEdgeLibraries(deps *appDeps) {
 
 // useEdgeNode makes node the judge of local requests and of their rules.
 func (d *appDeps) useEdgeNode(node *edgelibrary.Node) {
-	d.edgeDrive = &edgeDrive{node: node}
+	d.edgeDrive = &edgeDrive{node: node, mountsWait: edgeMountsWait}
 	if d.access != nil {
 		d.access.RelayLocal = d.edgeDrive.relayed
 		d.access.MountKey = node.MountKey

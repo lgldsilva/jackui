@@ -62,6 +62,8 @@ func New(primaryURL string) (gin.HandlerFunc, error) {
 		Transport: &http.Transport{
 			Proxy:       nil,
 			DialContext: (&net.Dialer{Timeout: dialTimeout, KeepAlive: 15 * time.Second}).DialContext,
+			// A custom dialer turns HTTP/2 off unless asked for.
+			ForceAttemptHTTP2: true,
 			// Above the primary's own slowest synchronous waits (local HLS
 			// master up to 60s, duplicate/walk scans), so the primary's
 			// diagnosis reaches the client instead of a bare 502.

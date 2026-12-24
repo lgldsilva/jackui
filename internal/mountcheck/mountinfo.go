@@ -1,7 +1,5 @@
 // Package mountcheck provides fail-closed checks against Linux mountinfo.
 // It does not mount, remount, or alter filesystem permissions.
-//
-// Only Parse is wired; the verification has no caller outside its own tests.
 package mountcheck
 
 import (

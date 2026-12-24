@@ -149,12 +149,14 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	router.Use(middleware.Gzip())
 	if deps.cfg.IsEdge() {
 		deps.edgeRelay = mustEdgeRelay(deps.cfg.Node.PrimaryURL)
+		var also []string
 		if deps.edgeDrive != nil {
 			deps.edgeDrive.relay = deps.edgeRelay
+			also = []string{"/api/local/playback", "/api/local/play/batch"} // nothing durable
 		}
 		// Must precede route registration: gin only applies middleware to routes
 		// added after Use.
-		router.Use(middleware.ReadOnlyGuard(deps.dbProbe.Degraded))
+		router.Use(middleware.ReadOnlyGuard(deps.dbProbe.Degraded, also...))
 	}
 
 	router.GET("/healthz", handlers.Health(deps.historyStore, func() bool { return deps.streamSrv != nil }))

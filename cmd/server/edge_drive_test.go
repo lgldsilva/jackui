@@ -23,6 +23,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/mountcheck"
 	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/subtitles"
 )
 
 var primaryKey = strings.Repeat("ab", 32)
@@ -73,6 +74,12 @@ func newEdgeDrive(t *testing.T) *edgeDriveFixture {
 		t.Fatal(err)
 	}
 	deps.streamSrv.SetFavorites(favs)
+	links, err := subtitles.NewLinksStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.subtitleLinks = links
+	deps.subtitlesAuto = subtitles.NewAutoFetcher(nil, links, nil, func() (string, bool) { return "", false })
 	deps.access = access.New(db, deps.localBrowser)
 	if f.store, err = edgelibrary.NewStore(db); err != nil {
 		t.Fatal(err)
@@ -105,16 +112,18 @@ func (f *edgeDriveFixture) writeFiles() {
 	if err := os.Symlink(outside, filepath.Join(f.root, "open", "link.mp4")); err != nil {
 		f.t.Fatal(err)
 	}
-	z, err := os.Create(filepath.Join(f.root, "open", "book.zip"))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	zw := zip.NewWriter(z)
-	if _, err = zw.Create("page1.jpg"); err != nil {
-		f.t.Fatal(err)
-	}
-	if err = errors.Join(zw.Close(), z.Close()); err != nil {
-		f.t.Fatal(err)
+	for _, dir := range []string{"open", "secret"} {
+		z, err := os.Create(filepath.Join(f.root, dir, "book.zip"))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		zw := zip.NewWriter(z)
+		if _, err = zw.Create("page1.jpg"); err != nil {
+			f.t.Fatal(err)
+		}
+		if err = errors.Join(zw.Close(), z.Close()); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 }
 
@@ -201,10 +210,14 @@ func TestEdgeDriveAudienceAndCurtain(t *testing.T) {
 			t.Errorf("escape %s got %d (relayed %v)", path, w.Code, relayed)
 		}
 	}
-	f.exec(`INSERT INTO hidden_local_paths (user_id, mount, path) VALUES (1, 'Drive', 'secret')`)
 	hash := "local-" + base64.RawURLEncoding.EncodeToString([]byte(`{"mount":"Drive","path":"secret/movie.mp4"}`))
-	for _, path := range []string{"/local/list?mount=Drive&path=secret", "/local/file?mount=Drive&path=secret/movie.mp4",
-		"/preview/archive?mount=Drive&path=secret/book.zip", "/local/subtitles/auto/" + hash + "/0"} {
+	secret := []string{"/local/list?mount=Drive&path=secret", "/local/file?mount=Drive&path=secret/movie.mp4",
+		"/preview/archive?mount=Drive&path=secret/book.zip", "/local/subtitles/auto/" + hash + "/0"}
+	for _, path := range secret { // they exist: only the curtain can turn them into a 404
+		f.expect("ana", "GET", path, 200, false)
+	}
+	f.exec(`INSERT INTO hidden_local_paths (user_id, mount, path) VALUES (1, 'Drive', 'secret')`)
+	for _, path := range secret {
 		f.expect("ana", "GET", path, 404, false)
 	}
 	// Withdrawing ana on the primary reaches this node with the next refresh.
@@ -227,10 +240,8 @@ func TestEdgeDriveAppliesThePrimaryFolderRules(t *testing.T) {
 		(3, 'Drive', '` + primaryKey + `', 'open', '{play}', true)`)
 	f.deps.access.Invalidate()
 	f.expect("ana", "GET", "/local/file?mount=Drive&path=open/movie.mp4", 200, false)
-	for _, path := range []string{"/local/file?mount=Drive&path=secret/movie.mp4", "/preview/archive?mount=Drive&path=secret/a.zip"} {
-		if w, relayed := f.do("ana", "GET", path, ""); w.Code < 400 || relayed {
-			t.Errorf("a denied folder answered %d (relayed %v) for %s", w.Code, relayed, path)
-		}
+	for _, path := range []string{"/local/file?mount=Drive&path=secret/movie.mp4", "/preview/archive?mount=Drive&path=secret/book.zip"} {
+		f.expect("ana", "GET", path, 403, false)
 	}
 	// The session opens although the mount's root is denied to ana.
 	f.expect("ana", "POST", "/local/playback?sourceMount=Drive&action=start&playback=p1-0123456789abcdef0123456789abcdef", 200, false)
@@ -285,6 +296,36 @@ func TestEdgeDriveWithoutThePrimary(t *testing.T) {
 	f.expect("ana", "GET", "/local/file?mount=Drive&path=open/movie.mp4", 200, false)
 	f.expect("ana", "GET", "/local/file?mount=Disk&path=a.mp4", http.StatusBadGateway, false)
 	f.expect("admin", "GET", "/mounts", http.StatusBadGateway, false)
+}
+
+// A primary that lost power answers nothing on connections that look alive.
+func TestEdgeMountListDoesNotWaitForASilentPrimary(t *testing.T) {
+	f := newEdgeDrive(t)
+	release := make(chan struct{})
+	f.primary.Config.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release })
+	defer close(release)
+	f.deps.edgeDrive.mountsWait = 100 * time.Millisecond
+	if got := f.expect("ana", "GET", "/local/mounts", 200, false); !strings.Contains(got, `"Drive"`) {
+		t.Errorf("mounts = %s", got)
+	}
+}
+
+// Two mounts share a name by mistake: the primary enforces the restricted one,
+// so the open twin's audience must never reach an edge.
+func TestPublisherIgnoresAnOpenTwin(t *testing.T) {
+	db, root := dbtest.NewIsolatedDB(t), t.TempDir()
+	mounts := []config.ExternalMount{{Name: "Drive", Path: root, AllowedUsers: []string{"admin"}}, {Name: "drive ", Path: root, PlaybackLibraryID: "x"},
+		{Name: "Drive", Path: root, PlaybackLibraryID: "lib"}, {Name: "Other", Path: root, PlaybackLibraryID: "lib"}}
+	deps := &appDeps{cfg: &config.Config{External: config.ExternalConfig{Mounts: mounts}}, db: db, localBrowser: local.NewBrowser(mounts)}
+	initEdgeLibraries(deps)
+	defer deps.cleanup[0]()
+	if err := deps.edgePublisher.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	libs, err := deps.edgePublisher.Store.List(t.Context())
+	if err != nil || len(libs) != 1 || libs[0].Name != "Other" {
+		t.Fatalf("published %+v (%v), want only Other", libs, err)
+	}
 }
 
 func TestInitEdgeLibraries(t *testing.T) {
