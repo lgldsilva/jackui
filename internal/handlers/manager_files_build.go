@@ -45,7 +45,7 @@ func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta) []ManagerF
 		if files, ok := managerFilesOf(meta, hash); ok {
 			out := make([]ManagerFile, 0, len(files))
 			id := d.ID
-			for _, f := range wholeFiles(&d, files) {
+			for _, f := range files {
 				idx := f.Index
 				out = append(out, ManagerFile{
 					ID:   managerLocalIDPrefix + strconv.Itoa(id) + ":" + strconv.Itoa(idx),

@@ -102,6 +102,26 @@ func (g *seedGate) offers(i int) bool {
 	return shown || (i < len(g.selected) && g.selected[i])
 }
 
+// hiddenFinished is the finished files the engine takes for incomplete because
+// some piece of theirs is hidden. They are on disk (relocatedLayout checked).
+func (g *seedGate) hiddenFinished() map[int]bool {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := map[int]bool{}
+	for file, span := range g.files {
+		for i := span.begin; i < min(span.end, len(g.selected)); i++ {
+			if _, shown := g.shown[i]; !shown && !g.selected[i] {
+				out[file] = true
+				break
+			}
+		}
+	}
+	return out
+}
+
 // touch records that piece i, not offered by the selection, was just put to use.
 func (g *seedGate) touch(i int) {
 	if g == nil {

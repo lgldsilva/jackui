@@ -94,3 +94,23 @@ func TestCompleteFileRefusedHoldsNothing(t *testing.T) {
 		t.Fatalf("%d holds left", n)
 	}
 }
+
+// The player and the file lists take these numbers for what is on disk. A
+// finished file kept out of the seed is there; one nobody finished is not.
+func TestInfoReportsAFinishedFileHiddenFromTheSeedAsWhole(t *testing.T) {
+	f := newSelFixture(t, 0, 1, 3)
+	f.stopped[3] = true
+	tor := f.activate(t)
+	verified(t, f.s, f.hash)
+	f.wantHidden(t, "the seed", tor, 0, 1, 2, 3, 4)
+	info, err := f.s.Get(f.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, whole := range []bool{true, true, false, true} {
+		got := info.Files[i]
+		if (got.Downloaded == selFile) != whole || (got.Progress == 1) != whole {
+			t.Errorf("%s: %d bytes, progress %v; whole = %v", got.Path, got.Downloaded, got.Progress, whole)
+		}
+	}
+}

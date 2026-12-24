@@ -368,37 +368,6 @@ func TestSaveWithoutADatabaseAnswer(t *testing.T) {
 	f.want(f.ana, 0, http.StatusNotFound)
 }
 
-type oneTorrent struct{ info *streamer.TorrentInfo }
-
-func (o oneTorrent) Info(string) (*streamer.TorrentInfo, bool) { return o.info, true }
-
-// A live torrent reports the files kept out of its seed as missing. The row
-// says they are on disk, so both file lists do too.
-func TestAFinishedPackListsHiddenFilesAsWhole(t *testing.T) {
-	d := downloads.Download{ID: 7, InfoHash: strings.Repeat("a", 40), Status: downloads.StatusCompleted, FileIndex: downloads.FileIndexWholeTorrent}
-	live := &streamer.TorrentInfo{InfoHash: d.InfoHash, Status: "seeding", Files: []streamer.FileInfo{
-		{Index: 0, Path: "Pack/a.mkv", Size: 10, Downloaded: 10, Progress: 1},
-		{Index: 1, Path: "Pack/b.mkv", Size: 20},
-	}}
-	check := func(row downloads.Download, downloaded int64, progress float64) {
-		t.Helper()
-		info := withFinishedFiles(live, nil, &row)
-		if b := info.Files[1]; b.Downloaded != downloaded || b.Progress != progress || info.Status != "seeding" {
-			t.Errorf("details of a %s row: %+v", row.Status, b)
-		}
-		items := managerLocalItems(row, oneTorrent{live})
-		if len(items) != 2 || items[1].Downloaded != downloaded || items[1].Progress != progress {
-			t.Errorf("manager list of a %s row: %+v", row.Status, items)
-		}
-	}
-	check(d, 20, 1)
-	d.Status = downloads.StatusDownloading
-	check(d, 0, 0)
-	if live.Files[1].Progress != 0 {
-		t.Error("the streamer's own list was changed")
-	}
-}
-
 func TestDetailsListsAFinishedPackThatIsNotActive(t *testing.T) {
 	f := newSaveFixture(t)
 	d := &downloads.Download{InfoHash: f.hash.HexString(), Name: "Pack", Status: downloads.StatusCompleted, FileIndex: downloads.FileIndexWholeTorrent}

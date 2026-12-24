@@ -50,6 +50,7 @@ func (s *Streamer) buildInfo(e *entry, withFiles bool) *TorrentInfo {
 		s.fileListBuilds.Add(1)
 		files := t.Files()
 		info.Files = make([]FileInfo, 0, len(files))
+		finished := s.seedGateOf(t).hiddenFinished()
 		for i, f := range files {
 			ext := strings.ToLower(filepath.Ext(f.Path()))
 			isVideo := videoExtensions[ext]
@@ -61,8 +62,11 @@ func (s *Streamer) buildInfo(e *entry, withFiles bool) *TorrentInfo {
 				Downloaded: f.BytesCompleted(),
 				Priority:   labelFromPriority(f.Priority()),
 			}
+			if finished[i] {
+				fi.Downloaded = f.Length()
+			}
 			if f.Length() > 0 {
-				fi.Progress = float64(f.BytesCompleted()) / float64(f.Length())
+				fi.Progress = float64(fi.Downloaded) / float64(f.Length())
 			}
 			info.Files = append(info.Files, fi)
 		}
