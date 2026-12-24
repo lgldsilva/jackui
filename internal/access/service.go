@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/local"
 )
@@ -37,9 +38,13 @@ type Service struct {
 	Browser     *local.Browser
 	DownloadDir string
 	RemoteFS    func(abs string) bool // nil: every mount is a local disk
-	RelayLocal  bool                  // edge nodes relay local requests to the authoritative primary
-	TTL         time.Duration
-	now         func() time.Time
+	// RelayLocal (edge only) reports that the primary answers this local
+	// request, and so applies the policy to it; nil: this node always does.
+	RelayLocal func(*gin.Context) bool
+	// MountKey (edge only) is the primary's folder-rule key of a mount.
+	MountKey func(mount string) (string, bool)
+	TTL      time.Duration
+	now      func() time.Time
 
 	mu       sync.Mutex
 	state    State

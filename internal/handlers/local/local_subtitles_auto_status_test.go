@@ -74,11 +74,11 @@ func strconvItoa(n int) string {
 	return digits
 }
 
-// ─── decodeLocalPseudoHash (named, tested guard) ────────────────────────────
+// ─── DecodeLocalPseudoHash (named, tested guard) ────────────────────────────
 
 func TestDecodeLocalPseudoHash_Valid(t *testing.T) {
 	hash := localInfoHash("Filmes", "Movie 2024/a.mkv")
-	mount, path, ok := decodeLocalPseudoHash(hash)
+	mount, path, ok := DecodeLocalPseudoHash(hash)
 	if !ok {
 		t.Fatalf("decode %q failed", hash)
 	}
@@ -100,8 +100,8 @@ func TestDecodeLocalPseudoHash_RejectsTorrentHashAndCorrupt(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, ok := decodeLocalPseudoHash(tc.hash); ok {
-				t.Errorf("decodeLocalPseudoHash(%q) = ok, want false", tc.hash)
+			if _, _, ok := DecodeLocalPseudoHash(tc.hash); ok {
+				t.Errorf("DecodeLocalPseudoHash(%q) = ok, want false", tc.hash)
 			}
 		})
 	}

@@ -31,6 +31,9 @@ var readOnlyExact = map[string]bool{
 	"/api/auth/logout":               true,
 	"/api/auth/sessions":             true,
 	"/api/watchlists/schedule/parse": true,
+	// Player session and stream lookup for a mount this edge serves itself.
+	"/api/local/playback":   true,
+	"/api/local/play/batch": true,
 }
 
 // ReadOnlyGuard answers 503 to state-changing requests while degraded() is true,
