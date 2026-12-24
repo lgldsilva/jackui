@@ -43,19 +43,18 @@ func (c readOnlyClient) OpenTorrent(ctx context.Context, info *metainfo.Info, h 
 	if err != nil {
 		return t, err
 	}
-	// The inner OpenTorrent ran the FilePathMaker, so the relocated set is final.
 	locked := lockedPieces(info, c.relocated)
 	border := borderRanges(info, c.relocated, locked)
-	c.gate.setSelected(locked)
 	wrap := func(p metainfo.Piece, pi storage.PieceImpl) storage.PieceImpl {
 		i := p.Index()
-		if i < 0 || i >= len(locked) || !locked[i] {
-			return gatedPiece{pi, c.gate, p}
+		if i >= 0 && i < len(locked) && locked[i] {
+			if ranges := border[i]; ranges != nil {
+				pi = borderPiece{pi, ranges}
+			} else {
+				pi = readOnlyPiece{pi}
+			}
 		}
-		if ranges := border[i]; ranges != nil {
-			return borderPiece{pi, ranges}
-		}
-		return readOnlyPiece{pi}
+		return gatedPiece{pi, c.gate, p}
 	}
 	if t.Piece != nil {
 		inner := t.Piece

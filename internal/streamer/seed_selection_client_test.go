@@ -15,6 +15,7 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
 	"github.com/anacrolix/torrent/types"
 )
 
@@ -36,6 +37,7 @@ type selFixture struct {
 	hash    metainfo.Hash
 	content [][]byte
 	layout  map[int]string
+	stopped map[int]bool // selected files the user no longer seeds
 	cache   string
 	bulk    string
 }
@@ -44,7 +46,7 @@ var selNames = []string{"a.mkv", "b.mkv", "c.mkv", "d.mkv"}
 
 func newSelFixture(t *testing.T, selected ...int) *selFixture {
 	t.Helper()
-	f := &selFixture{cache: t.TempDir(), bulk: t.TempDir(), layout: map[int]string{}}
+	f := &selFixture{cache: t.TempDir(), bulk: t.TempDir(), layout: map[int]string{}, stopped: map[int]bool{}}
 	src := filepath.Join(t.TempDir(), "Pack")
 	rng := rand.NewChaCha8([32]byte{7})
 	for _, name := range selNames {
@@ -71,6 +73,10 @@ func newSelFixture(t *testing.T, selected ...int) *selFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.s.Client().Close() })
+	f.s.dlPieceCompletion = storage.NewMapPieceCompletion() // outlives an activation, as in production
+	f.s.SetSeedSelection(func(metainfo.Hash) (func(int) bool, error) {
+		return func(i int) bool { return !f.stopped[i] }, nil
+	})
 	var raw bytes.Buffer
 	if err := f.mi.Write(&raw); err != nil {
 		t.Fatal(err)
@@ -163,6 +169,32 @@ func wantPieces(t *testing.T, who string, tor *torrent.Torrent, want ...int) {
 	}
 }
 
+// wantHidden ticks, long after the last use, until only want is offered. One tick
+// may find a background check still holding the file.
+func (f *selFixture) wantHidden(t *testing.T, who string, tor *torrent.Torrent, want ...int) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && !slices.Equal(selPieces(tor), want); {
+		f.s.gcTick(time.Now().Add(time.Hour))
+		time.Sleep(20 * time.Millisecond)
+	}
+	f.s.mu.Lock()
+	g := f.s.seedGates[f.hash]
+	f.s.mu.Unlock()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		g.mu.Lock()
+		n := len(g.open)
+		g.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%d uses of the torrent never ended", n)
+		}
+	}
+	f.s.gcTick(time.Now().Add(time.Hour))
+	wantPieces(t, who, tor, want...)
+}
+
 func (f *selFixture) wantSelectedUntouched(t *testing.T) {
 	t.Helper()
 	for i, p := range f.layout {
@@ -251,8 +283,7 @@ func TestSeedSelection_PlaysFromTheCacheAndHidesAgain(t *testing.T) {
 				// 7 is shared with d, whose data is in the cache as well.
 				wantPieces(t, "seed while playing", tor, 3, 4, 5, 6, 7)
 				_ = r.Close()
-				f.s.gcTick(time.Now().Add(time.Hour))
-				wantPieces(t, "seed after playing", tor, 3, 4)
+				f.wantHidden(t, "seed after playing", tor, 3, 4)
 				for i := range tor.NumPieces() {
 					if p := tor.PieceState(i).Priority; p != types.PiecePriorityNone {
 						t.Fatalf("round %d: piece %d still wanted (%v) after playing", round, i, p)
@@ -280,10 +311,9 @@ func TestSeedSelection_PlaysAnUnselectedFileFromTheSwarm(t *testing.T) {
 	r := f.play(t, 0)
 	wantPieces(t, "seed while playing", tor, 0, 1, 2, 3, 4)
 	_ = r.Close()
-	f.s.gcTick(time.Now().Add(time.Hour))
 
 	// 2 is shared with the selected file: complete now, so it is seeded.
-	wantPieces(t, "seed after playing", tor, 2, 3, 4)
+	f.wantHidden(t, "seed after playing", tor, 2, 3, 4)
 	f.wantSelectedUntouched(t)
 }
 
@@ -342,8 +372,7 @@ func TestSeedSelection_ADownloadedFileIsNotHidden(t *testing.T) {
 			r := f.play(t, 2)
 			wantPieces(t, "seed while playing", tor, 3, 4, 5, 6, 7)
 			_ = r.Close()
-			f.s.gcTick(later())
-			wantPieces(t, "seed", tor, 3, 4)
+			f.wantHidden(t, "seed", tor, 3, 4)
 
 			want(t, f, tor)
 			f.s.gcTick(later())
@@ -353,8 +382,7 @@ func TestSeedSelection_ADownloadedFileIsNotHidden(t *testing.T) {
 			if err := f.s.SetFilePriority(f.hash, 2, "none"); err != nil {
 				t.Fatal(err)
 			}
-			f.s.gcTick(later())
-			wantPieces(t, "download removed", tor, 3, 4)
+			f.wantHidden(t, "download removed", tor, 3, 4)
 		})
 	}
 	t.Run("whole torrent", func(t *testing.T) {
@@ -365,8 +393,7 @@ func TestSeedSelection_ADownloadedFileIsNotHidden(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.s.SetWholeWanted(f.hash, true)
-		f.s.gcTick(later())
-		wantPieces(t, "download", tor, 3, 4, 5, 6)
+		f.wantHidden(t, "download", tor, 3, 4, 5, 6)
 	})
 }
 

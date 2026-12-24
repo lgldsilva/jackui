@@ -32,15 +32,21 @@ func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) sto
 	layout := s.relocatedLayout(info, hash)
 	for _, p := range layout {
 		if s.outsideDataDir(p) {
-			return s.storageFromLayout(info, layout)
+			return s.storageFromLayout(info, hash, layout)
 		}
 	}
 	return nil
 }
 
-func (s *Streamer) storageFromLayout(info *metainfo.Info, layout map[int]string) storage.ClientImpl {
+func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, layout map[int]string) storage.ClientImpl {
 	relocated := newFileIndexSet()
-	return readOnlyClient{relocated: relocated, layout: layout, gate: newSeedGate(), inner: storage.NewFileOpts(storage.NewFileClientOpts{
+	for i, p := range layout {
+		if p != "" {
+			relocated.add(i)
+		}
+	}
+	active, _ := s.activeFiles(hash)
+	return readOnlyClient{relocated: relocated, layout: layout, gate: newSeedGate(info, layout, active), inner: storage.NewFileOpts(storage.NewFileClientOpts{
 		// ClientBaseDir only roots the FilePathMaker fallback below.
 		ClientBaseDir: s.cfg.DataDir,
 		// Completion must come from a real hash check ("verify passes"), never
@@ -49,13 +55,14 @@ func (s *Streamer) storageFromLayout(info *metainfo.Info, layout map[int]string)
 		// that fails verification to <name>.part — making a user's bulk file
 		// vanish. Completion persists in the shared download DB (distinct from the
 		// default client's Bolt, so no lock clash), so only the first activation
-		// hashes the bulk file; later boots/reseeds reuse the verdict.
-		PieceCompletion: s.relocatedPieceCompletion(),
+		// hashes the bulk file; later boots/reseeds reuse the verdict. Pieces with
+		// bytes in the piece cache are checked again on every activation.
+		PieceCompletion: newLayoutCompletion(info, relocated, s.relocatedPieceCompletion()),
 		UsePartFiles:    g.Some(false),
 		// Root the torrent at "/" so each file's absolute real path is used
 		// verbatim (joined under "/", it stays a valid sub-path).
 		TorrentDirMaker: func(string, *metainfo.Info, metainfo.Hash) string { return string(os.PathSeparator) },
-		FilePathMaker:   s.layoutFilePathMaker(info, layout, relocated.add),
+		FilePathMaker:   s.layoutFilePathMaker(info, layout, nil),
 	})}
 }
 

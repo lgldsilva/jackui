@@ -19,7 +19,8 @@ import (
 // be announced and uploaded like the selected ones.
 //
 // A piece that holds no byte of a selected file is therefore reported
-// incomplete while nothing on this node uses it, whatever is on disk. Opening a
+// incomplete while nothing on this node uses it, whatever is on disk. So is a
+// finished file whose rows were all stopped or archived (SeedSelection). Opening a
 // reader, downloading or verifying it shows it; hideUnselected hides it again
 // once it is idle. While shown it is shared with the peers, as in any stream.
 //
@@ -32,7 +33,8 @@ type seedGate struct {
 	use sync.Mutex
 
 	mu       sync.Mutex
-	selected []bool            // by piece: overlaps a selected file
+	selected []bool            // by piece: overlaps a file to seed
+	files    map[int]pieceSpan // the relocated files
 	shown    map[int]time.Time // by piece: when it was last put to use
 	open     map[pieceSpan]int // readers per piece range
 }
@@ -40,17 +42,53 @@ type seedGate struct {
 // pieceSpan is the half-open piece range of a file.
 type pieceSpan struct{ begin, end int }
 
-func newSeedGate() *seedGate {
-	return &seedGate{shown: map[int]time.Time{}, open: map[pieceSpan]int{}}
+// newSeedGate is the gate of a torrent whose relocated files are layout; active
+// tells which of them to seed.
+func newSeedGate(info *metainfo.Info, layout map[int]string, active func(int) bool) *seedGate {
+	g := &seedGate{shown: map[int]time.Time{}, open: map[pieceSpan]int{}, files: map[int]pieceSpan{}}
+	if info.PieceLength > 0 {
+		for i, f := range info.UpvertedFiles() {
+			if layout[i] != "" && f.Length > 0 {
+				g.files[i] = pieceSpan{f.BeginPieceIndex(info.PieceLength), f.EndPieceIndex(info.PieceLength)}
+			}
+		}
+	}
+	g.selected = g.piecesOf(active, info.NumPieces())
+	return g
 }
 
-func (g *seedGate) setSelected(selected []bool) {
-	if g == nil {
-		return
+func (g *seedGate) piecesOf(active func(int) bool, n int) []bool {
+	var spans []pieceSpan
+	for i, s := range g.files {
+		if active(i) {
+			spans = append(spans, s)
+		}
 	}
+	return piecesIn(spans, n)
+}
+
+// reselect applies a changed selection to the running torrent. It returns the
+// newly offered pieces whose data was never checked.
+func (g *seedGate) reselect(t *torrent.Torrent, active func(int) bool) (unchecked []int) {
+	g.use.Lock()
+	defer g.use.Unlock()
+	next := g.piecesOf(active, t.NumPieces())
+	var changed []int
 	g.mu.Lock()
-	g.selected = selected
+	for i, sel := range next {
+		if _, shown := g.shown[i]; sel != g.selected[i] && !shown {
+			changed = append(changed, i)
+		}
+	}
+	g.selected = next
 	g.mu.Unlock()
+	for _, i := range changed {
+		t.Piece(i).UpdateCompletion()
+		if !t.PieceState(i).Ok {
+			unchecked = append(unchecked, i)
+		}
+	}
+	return unchecked
 }
 
 // offers reports whether piece i may be complete in the engine's eyes.
@@ -64,19 +102,22 @@ func (g *seedGate) offers(i int) bool {
 	return shown || (i < len(g.selected) && g.selected[i])
 }
 
-// touch records that piece i was just put to use.
+// touch records that piece i, not offered by the selection, was just put to use.
 func (g *seedGate) touch(i int) {
 	if g == nil {
 		return
 	}
 	g.mu.Lock()
-	g.shown[i] = time.Now()
-	g.mu.Unlock()
+	defer g.mu.Unlock()
+	if !g.selected[i] {
+		g.shown[i] = time.Now()
+	}
 }
 
 // show offers the pieces of span until release is called and they sit idle. It
 // returns the ones whose data was never checked: the engine neither reads nor
-// requests those before a hash check.
+// requests those before a hash check. Asking the storage again costs a stat per
+// piece under the client lock, so it is done only for the pieces that were hidden.
 func (g *seedGate) show(t *torrent.Torrent, span pieceSpan) (unchecked []int, release func()) {
 	g.use.Lock()
 	defer g.use.Unlock()
@@ -85,7 +126,7 @@ func (g *seedGate) show(t *torrent.Torrent, span pieceSpan) (unchecked []int, re
 	g.mu.Lock()
 	g.open[span]++
 	for i := span.begin; i < span.end; i++ {
-		if _, shown := g.shown[i]; !shown {
+		if _, shown := g.shown[i]; !shown && !g.selected[i] {
 			fresh = append(fresh, i)
 		}
 		g.shown[i] = now
@@ -93,6 +134,8 @@ func (g *seedGate) show(t *torrent.Torrent, span pieceSpan) (unchecked []int, re
 	g.mu.Unlock()
 	for _, i := range fresh {
 		t.Piece(i).UpdateCompletion()
+	}
+	for i := span.begin; i < span.end; i++ {
 		if !t.PieceState(i).Ok {
 			unchecked = append(unchecked, i)
 		}
@@ -116,7 +159,9 @@ func (g *seedGate) release(span pieceSpan) {
 
 // hide stops wanting and offering the pieces idle since before cutoff, except
 // those of a file being read or downloaded. A player leaves the pieces it went
-// by wanted, so a hidden one would be downloaded again.
+// by wanted, so a hidden one would be downloaded again. A peer that was told of
+// a piece and asks for it afterwards is disconnected by the engine, and learns
+// the current pieces when it connects again.
 func (g *seedGate) hide(t *torrent.Torrent, cutoff time.Time) {
 	g.use.Lock()
 	defer g.use.Unlock()
@@ -143,11 +188,15 @@ func (g *seedGate) hide(t *torrent.Torrent, cutoff time.Time) {
 		t.Piece(i).SetPriority(types.PiecePriorityNone)
 	}
 	g.mu.Lock()
+	var hidden []int
 	for _, i := range idle {
 		delete(g.shown, i)
+		if !g.selected[i] {
+			hidden = append(hidden, i)
+		}
 	}
 	g.mu.Unlock()
-	for _, i := range idle {
+	for _, i := range hidden {
 		t.Piece(i).UpdateCompletion()
 	}
 }
@@ -164,7 +213,7 @@ func piecesIn(spans []pieceSpan, n int) []bool {
 	return in
 }
 
-// gatedPiece is a piece of files nobody selected.
+// gatedPiece is a piece the engine only sees complete while the gate offers it.
 type gatedPiece struct {
 	storage.PieceImpl
 	gate *seedGate
@@ -191,108 +240,6 @@ func (p gatedPiece) WriteTo(w io.Writer) (int64, error) {
 	if wt, ok := p.PieceImpl.(io.WriterTo); ok {
 		return wt.WriteTo(w)
 	}
-	return io.Copy(w, io.NewSectionReader(p.PieceImpl, 0, p.p.Length()))
-}
-
-// gateOf is the gate st was opened with, nil unless st is relocated.
-func gateOf(st storage.ClientImpl) *seedGate {
-	c, _ := st.(readOnlyClient)
-	return c.gate
-}
-
-// setSeedGate records the gate of the relocated handle just added for hash.
-func (s *Streamer) setSeedGate(hash metainfo.Hash, g *seedGate) {
-	if g == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.seedGates == nil {
-		s.seedGates = map[metainfo.Hash]*seedGate{}
-	}
-	s.seedGates[hash] = g
-}
-
-// seedGateOf is t's gate, nil when t does not read relocated files.
-func (s *Streamer) seedGateOf(t *torrent.Torrent) *seedGate {
-	h := t.InfoHash()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.relocatedTorrents[h] != t {
-		return nil
-	}
-	return s.seedGates[h]
-}
-
-// openReader is f.NewReader for a file that may be hidden from the seed: every
-// reader of the streamer must come from here, or it would wait for the swarm to
-// send again what the cache already has.
-func (s *Streamer) openReader(f *torrent.File) torrent.Reader {
-	g := s.seedGateOf(f.Torrent())
-	if g == nil {
-		return f.NewReader()
-	}
-	unchecked, release := g.show(f.Torrent(), spanOf(f))
-	if len(unchecked) > 0 {
-		go s.checkPieces(f.Torrent(), unchecked)
-	}
-	return &gatedReader{Reader: f.NewReader(), release: release}
-}
-
-// showPieces offers the given files again before a download or a check uses
-// what the cache has of them.
-func (s *Streamer) showPieces(t *torrent.Torrent, span pieceSpan) {
-	if g := s.seedGateOf(t); g != nil {
-		_, release := g.show(t, span)
-		release()
-	}
-}
-
-// checkPieces hashes the given pieces, one torrent at a time like every check.
-func (s *Streamer) checkPieces(t *torrent.Torrent, pieces []int) {
-	label := t.InfoHash().HexString()
-	if !s.acquireVerify(s.lifetimeCtx, label) {
-		return
-	}
-	defer s.releaseVerify(label)
-	for _, i := range pieces {
-		if t.PieceState(i).Ok {
-			continue
-		}
-		if t.Piece(i).VerifyDataContext(s.lifetimeCtx) != nil {
-			return
-		}
-	}
-}
-
-// hideUnselected runs on every gc tick: the pieces of files nobody selected
-// that sat idle for activeReadGuard are no longer offered to the peers.
-func (s *Streamer) hideUnselected(now time.Time) {
-	type seed struct {
-		t *torrent.Torrent
-		g *seedGate
-	}
-	var seeds []seed
-	s.mu.Lock()
-	for h, g := range s.seedGates {
-		// A torrent wanted as a whole has no unselected file.
-		if e := s.active[h]; e != nil && e.t != nil && e.t == s.relocatedTorrents[h] && e.wholeWanted != e.t {
-			seeds = append(seeds, seed{e.t, g})
-		}
-	}
-	s.mu.Unlock()
-	for _, sd := range seeds {
-		sd.g.hide(sd.t, now.Add(-activeReadGuard))
-	}
-}
-
-// gatedReader keeps its file shown until it is closed.
-type gatedReader struct {
-	torrent.Reader
-	release func()
-}
-
-func (r *gatedReader) Close() error {
-	defer r.release()
-	return r.Reader.Close()
+	n := p.p.Length()
+	return io.CopyN(w, io.NewSectionReader(p.PieceImpl, 0, n), n)
 }

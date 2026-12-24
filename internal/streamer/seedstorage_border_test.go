@@ -62,11 +62,12 @@ func TestBorderPiece_TrueDataIsAcceptedAndNeverTouchesRelocatedFiles(t *testing.
 		info, ti, whole, layout := borderFixture(t, lengths, relocated)
 		for i := range info.NumPieces() {
 			piece, begin := openPiece(ti, info, i), i*16
+			_, locked := piece.(gatedPiece).PieceImpl.(readOnlyPiece)
 			data := whole[begin:min(begin+16, len(whole))]
 			for off := 0; off < len(data); {
 				n := min(1+rand.IntN(7), len(data)-off)
 				got, err := piece.WriteAt(data[off:off+n], int64(off))
-				if _, locked := piece.(readOnlyPiece); locked {
+				if locked {
 					if got != 0 || !errors.Is(err, errRelocatedReadOnly) {
 						t.Fatalf("%v %v: write into selected piece %d = %d, %v", lengths, relocated, i, got, err)
 					}

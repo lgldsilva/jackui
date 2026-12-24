@@ -80,19 +80,25 @@ func (s *Streamer) SetPriority(hash metainfo.Hash, label string) error {
 // SetWholeWanted records whether the torrent is wanted as a whole. DownloadAll
 // raises PIECE priorities only, so every file still reads as unselected and
 // SetPriority could not tell such a torrent from a stream-only one. Callers
-// pair true with DownloadAll and false with CancelPieces.
+// pair true with a DownloadAll right after it (it offers what the cache has
+// again, see seedGate) and false with CancelPieces.
 func (s *Streamer) SetWholeWanted(hash metainfo.Hash, wanted bool) {
 	s.prioMu.Lock()
 	defer s.prioMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	e, ok := s.active[hash]
 	if !ok {
+		s.mu.Unlock()
 		return
 	}
+	t := e.t
 	e.wholeWanted = nil
 	if wanted {
-		e.wholeWanted = e.t
+		e.wholeWanted = t
+	}
+	s.mu.Unlock()
+	if wanted && t != nil && t.Info() != nil {
+		s.holdPieces(t, pieceSpan{0, t.NumPieces()})()
 	}
 }
 
@@ -226,7 +232,7 @@ func (s *Streamer) SetFilePriority(hash metainfo.Hash, fileIdx int, label string
 		return fmt.Errorf(errFileIndexOutOfRange, fileIdx)
 	}
 	if prio != types.PiecePriorityNone {
-		s.showPieces(t, spanOf(files[fileIdx]))
+		s.ShowFile(files[fileIdx])
 	}
 	files[fileIdx].SetPriority(prio)
 	return nil

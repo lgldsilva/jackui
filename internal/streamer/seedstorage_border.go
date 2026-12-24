@@ -2,6 +2,7 @@ package streamer
 
 import (
 	"bytes"
+	"strings"
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
@@ -75,7 +76,7 @@ func borderRanges(info *metainfo.Info, relocated *fileIndexSet, locked []bool) m
 	for i, f := range info.UpvertedFiles() {
 		begin, end := off, off+f.Length
 		off = end
-		if f.Length == 0 || relocated.has(i) {
+		if f.Length == 0 || relocated.has(i) || strings.Contains(f.Attr, "p") { // padding is never stored
 			continue
 		}
 		// Only its first and last piece can be shared.
