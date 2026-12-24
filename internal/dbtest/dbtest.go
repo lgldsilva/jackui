@@ -5,7 +5,7 @@
 // creating/migrating a fresh schema or database per test (hundreds of ms ×
 // thousands of tests → package timeouts). No test uses t.Parallel(), so within a
 // process tests run sequentially and the truncate-between-tests is safe; across
-// processes each gets its own schema (keyed by pid).
+// processes each gets its own database (see database.go).
 //
 //   - JACKUI_TEST_DATABASE_URL set → use that Postgres (the CI path).
 //   - otherwise → t.Skip locally, but t.Fatal when CI=true (a CI run without a
@@ -78,6 +78,7 @@ func NewDB(t *testing.T) *sql.DB {
 	t.Helper()
 	base := requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true")
 
+	base = processDatabase(t, base)
 	ensureProcessSchema(base)
 	if procErr != nil {
 		t.Fatalf("test schema init: %v", procErr)
@@ -128,7 +129,7 @@ func NewDB(t *testing.T) *sql.DB {
 // of node_instances, which NewDB never cleans (see buildTruncate).
 func NewIsolatedDB(t *testing.T) *sql.DB {
 	t.Helper()
-	base := requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true")
+	base := processDatabase(t, requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true"))
 	schema := fmt.Sprintf("dbtest_iso_p%d_%d", os.Getpid(), isoSeq.Add(1))
 	pool, err := createIsolatedSchema(base, schema)
 	if err != nil {
