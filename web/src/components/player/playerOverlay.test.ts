@@ -38,11 +38,19 @@ describe('shouldShowStartOverlay', () => {
   it('does NOT show the spinner on iOS-audio (the "Play" overlay takes over)', () => {
     expect(shouldShowStartOverlay({ ...base, disableNativeAutoplay: true })).toBe(false)
   })
+
+  it('shows on iOS after the tap, even with some buffer, until it plays', () => {
+    const tapped = { ...base, disableNativeAutoplay: true, pendingPlay: true }
+    expect(shouldShowStartOverlay(tapped)).toBe(true)
+    expect(shouldShowStartOverlay({ ...tapped, bufferedEnd: 5 })).toBe(true)
+    expect(shouldShowStartOverlay({ ...tapped, currentTime: 1 })).toBe(false)
+    expect(shouldShowStartOverlay({ ...tapped, videoError: true })).toBe(false)
+  })
 })
 
 const audioBase = {
   disableNativeAutoplay: true,
-  startOverlayDismissed: false,
+  pendingPlay: false,
   videoError: false,
   showResumePrompt: false,
   currentTime: 0,
@@ -57,8 +65,8 @@ describe('shouldShowStartAudioOverlay', () => {
     expect(shouldShowStartAudioOverlay({ ...audioBase, disableNativeAutoplay: false })).toBe(false)
   })
 
-  it('does NOT show once dismissed (user tapped)', () => {
-    expect(shouldShowStartAudioOverlay({ ...audioBase, startOverlayDismissed: true })).toBe(false)
+  it('does NOT show while a tapped play is pending', () => {
+    expect(shouldShowStartAudioOverlay({ ...audioBase, pendingPlay: true })).toBe(false)
   })
 
   it('does NOT show once it has played (currentTime > 0)', () => {
