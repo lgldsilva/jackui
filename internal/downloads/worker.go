@@ -412,25 +412,28 @@ func (w *Worker) dropCompletedNonSeedHandles() {
 	if err != nil {
 		return
 	}
+	// A pack has one row per file: judge and drop each torrent once.
+	matches := oncePerHash(w.matchesSeed)
+	seeds := func(h metainfo.Hash) bool { return matches != nil && matches(h) }
 	// Pin every kept seed first: another user's plain row of the same
 	// torrent, listed earlier, must not drop a handle a later row keeps.
-	kept := map[metainfo.Hash]bool{}
+	pinned := map[metainfo.Hash]bool{}
 	for _, d := range all {
-		if h, ok := completedHash(d); ok && w.pinKeptSeed(d, h) {
-			kept[h] = true
+		if h, ok := completedHash(d); ok && !pinned[h] && seeds(h) {
+			pinned[h] = w.pinKeptSeed(d, h)
 		}
 	}
-	dropped := 0
+	dropped := map[metainfo.Hash]bool{}
 	for _, d := range all {
 		h, ok := completedHash(d)
-		if !ok || kept[h] || (w.matchesSeed != nil && w.matchesSeed(h)) {
+		if !ok || dropped[h] || seeds(h) {
 			continue
 		}
 		w.dropTorrent(h)
-		dropped++
+		dropped[h] = true
 	}
-	if dropped > 0 {
-		log.Printf("downloads: dropped %d completed non-seed torrent handle(s) at boot", dropped)
+	if len(dropped) > 0 {
+		log.Printf("downloads: dropped %d completed non-seed torrent handle(s) at boot", len(dropped))
 	}
 }
 
@@ -450,6 +453,11 @@ func completedHash(d Download) (metainfo.Hash, bool) {
 // — no re-download. Only `completed` rows qualify: a paused/failed/removed row or
 // a completed row marked seed_stopped was stopped by the user and is left alone.
 // Bounded concurrency keeps the metadata/verify storm in check.
+//
+// A torrent is activated ONCE however many completed rows (files, users) it
+// has: SeedSource names only the torrent, so one call per row repeated the same
+// work thousands of times on a big pack. The file selection is not widened:
+// the storage layout comes from the completed rows, and activating wants no file.
 func (w *Worker) autoSeedCompleted() {
 	w.autoSeedCompletedWithContext(context.Background())
 }
@@ -462,10 +470,14 @@ func (w *Worker) autoSeedCompletedWithContext(ctx context.Context) {
 	sem := make(chan struct{}, 3)
 	var wg sync.WaitGroup
 	started := 0
+	matches := oncePerHash(w.matchesSeed)
+	activated := map[metainfo.Hash]bool{}
 	for _, d := range all {
-		if !shouldAutoSeed(d, w.matchesSeed) {
+		h := parseHash(d.InfoHash)
+		if activated[h] || !shouldAutoSeed(d, matches) {
 			continue
 		}
+		activated[h] = true
 		started++
 		wg.Add(1)
 		sem <- struct{}{}
@@ -474,7 +486,7 @@ func (w *Worker) autoSeedCompletedWithContext(ctx context.Context) {
 			defer func() { <-sem }()
 			ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 			defer cancel()
-			if _, err := w.streamer.EnsureActive(ctx, d.SeedSource()); err != nil {
+			if err := w.activateSeed(ctx, d.SeedSource()); err != nil {
 				log.Printf("downloads: auto-seed #%d %q failed: %v", d.ID, d.Name, err)
 			}
 		}(d)
@@ -483,6 +495,23 @@ func (w *Worker) autoSeedCompletedWithContext(ctx context.Context) {
 		log.Printf("downloads: auto-seeding %d completed torrent(s) for seed-trackers", started)
 	}
 	wg.Wait()
+}
+
+// oncePerHash remembers match's answers for one pass over the rows (match parses
+// the cached .torrent). Not safe for concurrent use.
+func oncePerHash(match func(metainfo.Hash) bool) func(metainfo.Hash) bool {
+	if match == nil {
+		return nil
+	}
+	known := map[metainfo.Hash]bool{}
+	return func(h metainfo.Hash) bool {
+		answer, ok := known[h]
+		if !ok {
+			answer = match(h)
+			known[h] = answer
+		}
+		return answer
+	}
 }
 
 // shouldAutoSeed reports whether a completed download row is a candidate for the
