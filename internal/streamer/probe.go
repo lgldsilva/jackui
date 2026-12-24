@@ -79,6 +79,9 @@ type ProbeResult struct {
 	VideoFrameRate   float64 `json:"videoFrameRate,omitempty"`
 	VideoWidth       int     `json:"videoWidth,omitempty"`
 	VideoHeight      int     `json:"videoHeight,omitempty"`
+	// Timing facts a planned HLS copy needs; not part of the API.
+	VideoBFrames int     `json:"-"`
+	StartTimeSec float64 `json:"-"`
 }
 
 // Sets the browser <video> element plays DIRECTLY (no transcode). Anything else →
@@ -174,6 +177,7 @@ type ffprobeStream struct {
 	Level       int               `json:"level"`
 	Bitrate     string            `json:"bit_rate"`
 	FrameRate   string            `json:"avg_frame_rate"`
+	BFrames     int               `json:"has_b_frames"`
 	Index       int               `json:"index"`
 	CodecType   string            `json:"codec_type"`
 	CodecName   string            `json:"codec_name"`
@@ -199,6 +203,7 @@ type ffprobeOutput struct {
 	Chapters []ffprobeChapter `json:"chapters"`
 	Format   struct {
 		Duration   string `json:"duration"`
+		StartTime  string `json:"start_time"`
 		FormatName string `json:"format_name"`
 	} `json:"format"`
 }
@@ -296,6 +301,9 @@ func parseProbeOutput(out []byte) (*ProbeResult, error) {
 		if d, perr := strconv.ParseFloat(parsed.Format.Duration, 64); perr == nil {
 			result.DurationSec = d
 		}
+	}
+	if v, perr := strconv.ParseFloat(parsed.Format.StartTime, 64); perr == nil {
+		result.StartTimeSec = v
 	}
 	// Container = first name in format_name (e.g. "matroska,webm" → "matroska").
 	if fn := parsed.Format.FormatName; fn != "" {

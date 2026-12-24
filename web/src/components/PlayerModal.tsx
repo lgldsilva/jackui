@@ -1,4 +1,4 @@
-import { usePlaybackIntent } from './player/usePlaybackIntent'
+import { useCopyFallback, usePlaybackIntent } from './player/usePlaybackIntent'
 import { usePlaybackPreference } from './player/playbackPreference'
 import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -361,6 +361,7 @@ export default function PlayerModal({
   const automatic = fileOrigin && fileOrigin.result === result ? fileOrigin.passive : passive
   const hls = computeIsTranscoded({ info, selectedFile, preference, transcodeAudio, forceH264, burnSubTrack, probe })
   const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
+  useCopyFallback(intent.status, mediaKey, setCopyFailure, setForceH264)
   const retryPosition = useRef(0)
   const lastMedia = useRef(mediaKey)
   useEffect(() => {

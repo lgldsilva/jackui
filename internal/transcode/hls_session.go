@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -33,6 +34,15 @@ func (s *HLSSession) launch(startSeg int) error {
 	log.Printf("hls: ffmpeg %s", strings.Join(s.spec.args(startSeg), " "))
 	oom := newOOMWatcher("hls/" + s.Key + " ")
 	cmd.Stderr = oom
+	var copied io.Reader
+	if s.spec.long != nil {
+		pipe, err := cmd.StdoutPipe()
+		if err != nil {
+			cancel()
+			return fmt.Errorf("ffmpeg pipe: %w", err)
+		}
+		copied = pipe
+	}
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return fmt.Errorf("ffmpeg start: %w", err)
@@ -65,6 +75,10 @@ func (s *HLSSession) launch(startSeg int) error {
 	myGen := s.gen
 	s.mu.Unlock()
 
+	if copied != nil {
+		go s.superviseCopy(ffctx, cancel, cmd, copied, startSeg, myGen, done)
+		return nil
+	}
 	go func() {
 		err := cmd.Wait()
 		s.mu.Lock()
@@ -174,14 +188,19 @@ func (s *HLSSession) EnsureSegment(idx int) {
 	start := s.startSeg
 	closed := s.closed
 	startedAt := s.StartedAt
+	copyFailed := s.copyFailed
+	s.lastRequested = idx
 	s.mu.Unlock()
+	if p := s.longPlan(); copyFailed || (p != nil && idx >= p.segments()) {
+		return
+	}
 	// Relaunch when: the encoder died (closed — e.g. finished transcoding after a
 	// seek near the end, leaving the middle without segments); backward seek
 	// (idx < start, the sequential encoder already passed it and won't return);
 	// or forward seek beyond the read-ahead window. Without the `closed` case, a
 	// segment in a hole left by seeks 404s forever — and Safari, in VOD, doesn't
 	// refetch the static playlist to respawn the session → playback freezes.
-	if closed || idx < start || idx > s.highestSeg()+hlsForwardSeekThreshold {
+	if closed || idx < start || s.pastReadAhead(idx, s.highestSeg()) {
 		// Native HLS prefetch guard: Safari/iOS requests a segment FAR ahead right
 		// at the start of playback. Relaunching to serve it abandons the sequential
 		// encode of seg 0 that the player actually needs → restart thrash
@@ -190,7 +209,9 @@ func (s *HLSSession) EnsureSegment(idx int) {
 		// we treat the big jump as prefetch and let the sequential encode
 		// continue — the player's real (low) position keeps being served. Backward
 		// seeks and seeks after the encode has advanced still relaunch normally.
-		if !closed && start == 0 && time.Since(startedAt) < hlsInitialPrefetchWindow && idx > s.highestSeg()+hlsForwardSeekThreshold && s.highestSeg() < hlsForwardSeekThreshold {
+		// A planned copy has its first segment before anyone sees the playlist, so
+		// there an early jump is a resume and must be served.
+		if s.longPlan() == nil && !closed && start == 0 && time.Since(startedAt) < hlsInitialPrefetchWindow && s.pastReadAhead(idx, s.highestSeg()) && s.highestSeg() < hlsForwardSeekThreshold {
 			return
 		}
 		_ = s.RestartAt(idx)
@@ -260,7 +281,7 @@ func (s *HLSSession) RestartAt(seg int) error {
 	done := s.done
 	since := time.Since(s.lastRestart)
 	closed := s.closed
-	dead := s.dead
+	dead := s.dead || s.copyFailed
 	s.mu.Unlock()
 	if dead {
 		// Reaped/closed by the manager — the segment dir is gone. The client's
@@ -282,7 +303,7 @@ func (s *HLSSession) RestartAt(seg int) error {
 	// until the cooldown expires.
 	if since < hlsRestartCooldown && !closed {
 		highest := s.highestSeg()
-		if seg >= cur && seg <= highest+hlsForwardSeekThreshold {
+		if seg >= cur && !s.pastReadAhead(seg, highest) {
 			return nil
 		}
 	}
@@ -310,7 +331,7 @@ func (s *HLSSession) RestartAt(seg int) error {
 // request) is done — a client that went away must stop holding the handler
 // goroutine and stop refreshing LastAccess (which kept the session alive).
 func (s *HLSSession) WaitForMaster(ctx context.Context, timeout time.Duration) error {
-	path := filepath.Join(s.Dir, hlsPlaylistFile)
+	path := s.readyFile()
 	// Keep the session alive on every tick while a client is actively waiting.
 	return s.pollReady(ctx, path, timeout, true,
 		errors.New("hls session ended before producing playlist"),
@@ -331,6 +352,9 @@ func (s *HLSSession) WaitForSegment(ctx context.Context, name string, timeout ti
 	// (404) — otherwise the GC reaps the session during the post-seek hole
 	// window where the player insists on requesting not-yet-generated segments.
 	s.touch()
+	if idx, ok := parseSegName(name); ok {
+		s.requested(idx) // also for a segment already on disk, or a paced copy never resumes
+	}
 	if err := s.pollReady(ctx, path, timeout, false,
 		errors.New("segment not found and encoder ended"),
 		fmt.Errorf("segment %s not ready within %s", name, timeout)); err != nil {
@@ -398,12 +422,15 @@ func (s *HLSSession) isClosed() bool {
 // retry gets the dead session and an instant failure with no relaunch.
 func (s *HLSSession) failedBeforeOutput() bool {
 	s.mu.Lock()
-	err := s.exitErr
+	err, copyFailed := s.exitErr, s.copyFailed
 	s.mu.Unlock()
+	if copyFailed {
+		return true // rebuilt as a conversion
+	}
 	if err == nil {
 		return false
 	}
-	fi, statErr := os.Stat(filepath.Join(s.Dir, hlsPlaylistFile))
+	fi, statErr := os.Stat(s.readyFile())
 	return statErr != nil || fi.Size() == 0
 }
 

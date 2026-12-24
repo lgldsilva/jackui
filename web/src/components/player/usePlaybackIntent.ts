@@ -20,6 +20,17 @@ function control(source: string, playback: string, action: string) {
     params: { action, playback, ...(mount && { sourceMount: mount }) }, timeout: 5000 })
 }
 
+// The server found out during playback that this file cannot be copied. Ask for
+// the same position again, converted: once, because that request does not copy.
+export function useCopyFallback(status: string | undefined, mediaKey: string,
+  setCopyFailure: (key: string) => void, setForceH264: (on: boolean) => void) {
+  useEffect(() => {
+    if (status !== 'copy_failed' || !mediaKey) return
+    setCopyFailure(mediaKey)
+    setForceH264(true)
+  }, [status, mediaKey, setCopyFailure, setForceH264])
+}
+
 // Registration never reserves an encoder. Only a media request can consume capacity.
 export function usePlaybackIntent(source: string, authenticated: boolean, hls: boolean, failed: boolean, userPlay = false) {
   const [attempt, setAttempt] = useState(0)
