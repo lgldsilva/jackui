@@ -1,0 +1,182 @@
+package downloads
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
+
+	"github.com/lgldsilva/jackui/internal/streamer"
+)
+
+const (
+	selectionPack  = "SeedPack"
+	selectionPiece = 1 << 14
+)
+
+// selectionFixture is a worker over a real, offline torrent client that knows a
+// three-file seed-tracker pack (one piece per file). activations counts the
+// real EnsureActive calls the worker makes.
+type selectionFixture struct {
+	store       *Store
+	w           *Worker
+	s           *streamer.Streamer
+	hash        metainfo.Hash
+	cache, bulk string
+	activations atomic.Int32
+}
+
+var selectionFiles = []string{"a.mkv", "b.mkv", "c.mkv"}
+
+func newSelectionFixture(t *testing.T) *selectionFixture {
+	t.Helper()
+	info := metainfo.Info{Name: selectionPack, PieceLength: selectionPiece}
+	for i, name := range selectionFiles {
+		h := metainfo.HashBytes(selectionContent(i))
+		info.Pieces = append(info.Pieces, h.Bytes()...)
+		info.Files = append(info.Files, metainfo.FileInfo{Path: []string{name}, Length: selectionPiece})
+	}
+	ib, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw bytes.Buffer
+	if err := (&metainfo.MetaInfo{InfoBytes: ib, Announce: "https://seed.test/announce"}).Write(&raw); err != nil {
+		t.Fatal(err)
+	}
+	f := &selectionFixture{store: newTestStore(t), cache: t.TempDir(), bulk: filepath.Join(t.TempDir(), selectionPack)}
+	if f.s, err = streamer.NewOfflineForTesting(f.cache); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.s.Client().Close() })
+	hex, _, err := f.s.ImportTorrentBytes(raw.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.hash = hashFromHex(t, hex)
+	f.s.SetSeedTrackers([]string{"seed.test"})
+	f.s.SetFileLayoutResolver(func(h metainfo.Hash, rel []string) map[int]string {
+		paths, err := f.store.GetCompletedPathsRel(context.Background(), h.HexString(), rel, -1)
+		if err != nil {
+			t.Error(err)
+		}
+		return paths
+	})
+	f.w = NewWorker(WorkerConfig{Store: f.store, Streamer: f.s, DataDir: f.cache, Interval: time.Hour})
+	activate := f.w.activateSeed
+	f.w.activateSeed = func(ctx context.Context, magnet string) error {
+		f.activations.Add(1)
+		return activate(ctx, magnet)
+	}
+	return f
+}
+
+func selectionContent(i int) []byte { return bytes.Repeat([]byte{byte('a' + i)}, selectionPiece) }
+
+// complete puts files on the bulk disk and records row as finished there.
+func (f *selectionFixture) complete(t *testing.T, fileIndex int, path string, onDisk ...int) {
+	t.Helper()
+	ctx := context.Background()
+	if err := os.MkdirAll(f.bulk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range onDisk {
+		if err := os.WriteFile(filepath.Join(f.bulk, selectionFiles[i]), selectionContent(i), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := f.store.Create(ctx, Download{UserID: 1, InfoHash: f.hash.HexString(), FileIndex: fileIndex,
+		FilePath: path, FileSize: selectionPiece, Name: selectionPack, Magnet: magnetBTIH + f.hash.HexString()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetStatus(ctx, 1, d.ID, StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wantSeeding waits for the disk check and asserts that exactly the given files
+// are available to peers and that nothing is being downloaded.
+func (f *selectionFixture) wantSeeding(t *testing.T, want ...int) {
+	t.Helper()
+	tor, ok := f.s.Client().Torrent(f.hash)
+	if !ok {
+		t.Fatal("torrent not loaded")
+	}
+	var got []int
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		got = completeFiles(tor)
+		if slices.Equal(got, want) || time.Now().After(deadline) {
+			break
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("files available to peers = %v, want %v", got, want)
+	}
+	for i, file := range tor.Files() {
+		if p := file.Priority(); p != torrent.PiecePriorityNone {
+			t.Errorf("file %d priority = %v, want none: a boot seed must not download", i, p)
+		}
+		// Piece i is file i: also catches a DownloadAll, which only raises pieces.
+		if p := tor.PieceState(i).Priority; p != torrent.PiecePriorityNone {
+			t.Errorf("piece %d priority = %v, want none", i, p)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.cache, selectionPack)); !os.IsNotExist(err) {
+		t.Errorf("boot seed wrote to the cache (stat err = %v)", err)
+	}
+}
+
+func completeFiles(tor *torrent.Torrent) []int {
+	out := []int{}
+	for i, file := range tor.Files() {
+		if file.BytesCompleted() == file.Length() {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// Booting opens a torrent once, whether it was downloaded as one row or as one
+// row per file, and seeds only the files the user selected.
+func TestAutoSeedCompletedKeepsTheFileSelection(t *testing.T) {
+	cases := map[string]struct {
+		setup func(t *testing.T, f *selectionFixture)
+		want  []int
+	}{
+		"whole torrent": {func(t *testing.T, f *selectionFixture) {
+			f.complete(t, FileIndexWholeTorrent, f.bulk, 0, 1, 2)
+		}, []int{0, 1, 2}},
+		"every file as its own row": {func(t *testing.T, f *selectionFixture) {
+			for i, name := range selectionFiles {
+				f.complete(t, i, filepath.Join(f.bulk, name), i)
+			}
+		}, []int{0, 1, 2}},
+		"some files": {func(t *testing.T, f *selectionFixture) {
+			for _, i := range []int{0, 2} {
+				f.complete(t, i, filepath.Join(f.bulk, selectionFiles[i]), i)
+			}
+		}, []int{0, 2}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newSelectionFixture(t)
+			tc.setup(t, f)
+
+			f.w.autoSeedCompleted()
+
+			f.wantSeeding(t, tc.want...)
+			if n := f.activations.Load(); n != 1 {
+				t.Errorf("torrent activated %d times, want 1", n)
+			}
+		})
+	}
+}
