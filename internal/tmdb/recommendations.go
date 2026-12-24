@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 // Recommendations returns TMDB's "recommendations" list for a movie or tv id —
@@ -30,7 +32,7 @@ func (c *Client) Recommendations(ctx context.Context, kind string, tmdbID int) (
 	req, _ := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, httpretry.RedactURL(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
