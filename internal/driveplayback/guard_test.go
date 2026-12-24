@@ -228,6 +228,21 @@ func TestPictureOfAPack(t *testing.T) {
 	f.want("own file", art, map[int]bool{other: true})
 }
 
+// The picture asks the publications themselves, not just the closest mount.
+func TestPictureFollowsThePublication(t *testing.T) {
+	f := newFixture(t, false)
+	f.destination("lib", drive)
+	f.destination("twin", drive)
+	f.intent("lib", f.row(dl{path: "/drive/lib/Pack/a", keep: true}))
+	f.grant(owner, "lib")
+	f.grant(other, "twin")
+	art := of(hashA, 0)
+	art.art = true
+	f.want("two destinations on one mount", art, map[int]bool{owner: true, other: false})
+	f.sql(`UPDATE publication_drive_destinations SET seed_path = ''`)
+	f.want("mount cleared", art, map[int]bool{owner: true, other: false})
+}
+
 func TestNewNeedsItsStores(t *testing.T) {
 	if _, err := New(Config{}); err == nil {
 		t.Error("a guard over nothing")

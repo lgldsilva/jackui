@@ -18,6 +18,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/fftest"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/subtitles"
 	"github.com/lgldsilva/jackui/internal/transcode"
@@ -46,12 +47,7 @@ var driveMedia struct {
 // driveMediaDir makes the files once per test binary, with a real ffmpeg.
 func driveMediaDir(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatal("ffmpeg is required in CI: the playback routes would go untested")
-		}
-		t.Skip("ffmpeg not found")
-	}
+	fftest.Require(t, "ffmpeg", "ffprobe")
 	driveMedia.once.Do(func() { driveMedia.dir, driveMedia.err = makeDriveMedia() })
 	if driveMedia.err != nil {
 		t.Fatal(driveMedia.err)
