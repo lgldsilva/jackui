@@ -13,6 +13,8 @@ import { nodeBadge } from '../../lib/publicationNodes'
 import { formatBytes, formatDurationShort } from '../../lib/format'
 import { CardProgress, CardShell, FileListContext, RateChips, type CardTone } from '../downloads/CardParts'
 import { ActionButton } from '../downloads/ActionButton'
+import { SavePublicationButtons } from '../downloads/SaveFileButtons'
+import { savablePublication } from '../../lib/saveToDevice'
 import { ArchiveButton } from '../downloads/ArchiveActions'
 import { isArchived } from '../../lib/archive'
 import type { SeedToggle } from './usePublicationActions'
@@ -99,9 +101,10 @@ function CardActions({ p, name, seedable, busy, onCancel, onSeed, onArchive }: C
   const approve = () => !p.trackerDomains?.some(amigos) || window.confirm(t('downloads.page.hrWarning'))
   const seed = seedAction(p, seedable)
   const archived = isArchived(p)
-  if (!isCancellable(p.state) && !seed && !onArchive) return null
+  if (!isCancellable(p.state) && !seed && !onArchive && !savablePublication(p)) return null
   return (
     <div className="flex items-center gap-2 file-actions pt-1 flex-wrap">
+      <SavePublicationButtons p={p} name={name} busy={busy} />
       {seed === 'start' && (
         <ActionButton onClick={() => onSeed(p.id, 'start')} disabled={busy} variant="success"
           icon={<Radio className="w-3.5 h-3.5" />} label={t('publication.seed.start')} title={t('publication.seed.startTitle')} />

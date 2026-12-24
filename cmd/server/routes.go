@@ -289,6 +289,15 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	return router
 }
 
+// fileDownloadDeps wires GET /stream/:hash/:file?download=1.
+func fileDownloadDeps(deps *appDeps) handlers.FileDownloadDeps {
+	d := handlers.FileDownloadDeps{Streamer: deps.streamSrv, Downloads: deps.downloadsStore, Relay: deps.edgeRelay}
+	if deps.access != nil {
+		d.Exportable = deps.access.ExportAllowed
+	}
+	return d
+}
+
 // accessGuard is the access policy for routes registered outside the /api
 // group: once active it narrows the token's profile before AdminOnly runs.
 func accessGuard(deps *appDeps) []gin.HandlerFunc {
@@ -419,10 +428,10 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 		api.POST("/stream/art/resolve/batch", handlers.ResolveArtBatch(deps.streamSrv, deps.tmdbClient, deps.aiClient, deps.webSearch))
 		api.POST("/stream/art/:hash/resolve", handlers.ResolveArt(deps.streamSrv, deps.tmdbClient, deps.aiClient, deps.webSearch))
 	}
-	api.GET("/stream/:hash/:file", handlers.StreamFileOr(deps.streamSrv, deps.downloadsStore, deps.edgeRelay, handlers.StreamAutoHook{
+	api.GET("/stream/:hash/:file", handlers.StreamFileOrDownload(fileDownloadDeps(deps), handlers.StreamFileOr(deps.streamSrv, deps.downloadsStore, deps.edgeRelay, handlers.StreamAutoHook{
 		Meta:    deps.subtitleAutoMeta,
 		Fetcher: subtitlesAutoDep(deps),
-	}))
+	})))
 	api.POST("/stream/:hash/viewer", handlers.StreamViewerOpen(deps.streamSrv))
 	api.DELETE("/stream/:hash/viewer", handlers.StreamViewerClose(deps.streamSrv, deps.hlsMgr, subtitlesAutoDep(deps)))
 	api.GET("/stream/transcode/:hash/:file", handlers.TranscodeStream(deps.streamSrv, deps.downloadsStore, deps.subtitleClient.CacheDir()))

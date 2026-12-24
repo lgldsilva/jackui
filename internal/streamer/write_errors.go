@@ -75,12 +75,14 @@ func (s *Streamer) SetWriteErrorHandler(fn func(WriteFault)) {
 // rootedStorage remembers the directory a per-torrent storage writes under.
 type rootedStorage struct {
 	storage.ClientImpl
-	dir string
+	dir      string
+	sanitize func(string) string
 }
 
 // watchWrites installs the write-error callback on a handle just created. The
 // handle keeps it, and its storage, across every later re-add.
 func (s *Streamer) watchWrites(t *torrent.Torrent, st storage.ClientImpl) {
+	s.sources.set(t, st)
 	dir := writeDirOf(st, s.cfg.DataDir)
 	t.SetOnWriteChunkError(func(err error) { s.onWriteError(t, dir, err) })
 }

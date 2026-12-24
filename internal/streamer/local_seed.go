@@ -39,7 +39,7 @@ func (s *Streamer) StartLocalSeed(hash metainfo.Hash, index int, save func() boo
 	// never be replaced or dropped by an attempt to start an on-disk seed.
 	if !fresh || !save() {
 		if s.endAddWait(hash) && fresh {
-			handle.Drop()
+			s.dropOrphan(handle)
 		}
 		return false
 	}

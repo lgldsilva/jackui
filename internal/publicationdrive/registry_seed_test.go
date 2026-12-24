@@ -16,7 +16,7 @@ func TestRegistrySeedPath(t *testing.T) {
 	if err := r.CreateDestination(ctx, Destination{AccountID: "acct", LogicalID: "library", FolderID: "f1", Enabled: true, SeedPath: mount}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.CreateDestination(ctx, Destination{AccountID: "acct", LogicalID: "plain", FolderID: "f2", Enabled: true}); err != nil {
+	if err := r.CreateDestination(ctx, Destination{AccountID: "acct", LogicalID: "plain", FolderID: "f2", Enabled: true, Encrypted: true}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := r.Destinations(ctx)
@@ -30,8 +30,8 @@ func TestRegistrySeedPath(t *testing.T) {
 		}
 	}
 	got, err := r.GrantedTo(ctx, alice)
-	if err != nil || len(got) != 2 || !got[0].Seedable || got[1].Seedable {
-		t.Fatalf("granted=%+v err=%v, want library seedable and plain not", got, err)
+	if err != nil || len(got) != 2 || !got[0].Seedable || got[1].Seedable || got[0].Encrypted || !got[1].Encrypted {
+		t.Fatalf("granted=%+v err=%v, want library seedable and plain encrypted", got, err)
 	}
 	if err := r.SetDestinationSeedPath(ctx, "acct", "plain", other+"/"); err != nil {
 		t.Fatal(err)
