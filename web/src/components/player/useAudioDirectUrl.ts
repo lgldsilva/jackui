@@ -7,6 +7,7 @@ export function computeAudioDirectUrl(
   info: TorrentInfo | null,
   selectedFile: number,
   mediaToken: string,
+  serverReady: boolean,
 ): string {
   if (!info || selectedFile < 0 || !mediaToken) return ''
   const hash = info.infoHash
@@ -19,6 +20,11 @@ export function computeAudioDirectUrl(
     })
     return withToken(`/api/local/file?${params.toString()}`, mediaToken)
   }
+  // A torrent plays only once the authoritative streamAdd resolved: that is
+  // what activates it on the server and takes its viewer lease. Local files
+  // (branch above) need neither: streamAdd returns synthesized metadata for
+  // them without a POST, so readiness must never gate them.
+  if (!serverReady) return ''
   return streamFileURL(hash, selectedFile, mediaToken)
 }
 
@@ -30,9 +36,10 @@ export function useAudioDirectUrl(
   info: TorrentInfo | null,
   selectedFile: number,
   mediaToken: string,
+  serverReady: boolean,
 ): string {
   return useMemo(
-    () => computeAudioDirectUrl(info, selectedFile, mediaToken),
-    [info, selectedFile, mediaToken],
+    () => computeAudioDirectUrl(info, selectedFile, mediaToken, serverReady),
+    [info, selectedFile, mediaToken, serverReady],
   )
 }
