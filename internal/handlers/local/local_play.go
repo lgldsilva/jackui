@@ -3,6 +3,7 @@ package local
 import (
 	"bytes"
 	"context"
+	"errors"
 	// #nosec G505 -- sha1 import is for content hashing (dedup/oshash), not security crypto
 	"crypto/sha1"
 	"encoding/base64"
@@ -114,11 +115,16 @@ func localPlayVideoResp(ctx context.Context, forceHLS bool, abs, mount, path, to
 				Reason: "probe_failed_safe_ext",
 			}
 		}
-		return LocalPlayResp{
-			Kind:   "hls",
-			URL:    appendTokenToURL(token, buildLocalHLSURL(mount, path)),
-			Reason: "probe_failed",
+		reason := "probe_failed"
+		if errors.Is(perr, context.DeadlineExceeded) {
+			reason = "probe_slow"
+			// Slow is not incompatible: a browser that opens MKV tries the file
+			// itself, and the player still falls back to HLS on an error.
+			if ext == ".mkv" && caps["mkv"] {
+				return LocalPlayResp{Kind: "direct", URL: appendTokenToURL(token, buildLocalFileURL(mount, path)), Reason: reason}
+			}
 		}
+		return LocalPlayResp{Kind: "hls", URL: appendTokenToURL(token, buildLocalHLSURL(mount, path)), Reason: reason}
 	}
 	direct, reason := localVideoDecision(probe, caps)
 	if direct {

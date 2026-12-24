@@ -28,7 +28,7 @@ export * from './local-download'
 // Cache of the URL resolved by localPlay (direct or HLS) — populated by
 // synthesizeLocalInfo, read by the URL builders (streamFileURL etc.) so
 // PlayerModal doesn't need to distinguish torrent from local.
-type LocalPlayable = Pick<LocalPlaySource, 'url' | 'kind'>
+type LocalPlayable = Pick<LocalPlaySource, 'url' | 'kind'> & { guess?: boolean }
 const localPlayableURLCache = new Map<string, LocalPlayable>()
 
 // synthesizeLocalInfo builds a "fake" TorrentInfo for local files.
@@ -42,7 +42,8 @@ export async function synthesizeLocalInfo(hash: string): Promise<TorrentInfo> {
   // desktop stay on direct.
   const play = await localPlay(loc.mount, loc.path, isVideo && isIOS())
   // The URL from localPlay starts with /api/... (no token); withToken adds it.
-  localPlayableURLCache.set(hash, { url: play.url, kind: play.kind })
+  const guess = play.reason === 'probe_slow'
+  localPlayableURLCache.set(hash, { url: play.url, kind: play.kind, guess })
   const name = loc.path.split('/').pop() || loc.path
   const file: StreamFile = {
     index: 0,
@@ -65,6 +66,7 @@ export async function synthesizeLocalInfo(hash: string): Promise<TorrentInfo> {
     progress: 1,
     primaryFile: 0,
     localPlaybackKind: play.kind,
+    localPlaybackGuess: guess,
   }
 }
 
@@ -107,6 +109,7 @@ export async function localStreamInfo(hash: string): Promise<TorrentInfo> {
     primaryFile: 0,
     stalled: st?.stalled ?? false,
     localPlaybackKind: playable.kind,
+    localPlaybackGuess: playable.guess,
   }
 }
 
@@ -388,15 +391,16 @@ export const localPlay = async (mount: string, path: string, forceHLS = false): 
 // synthesizeLocalInfo when the URL is already cached). forceHLS mirrors
 // synthesizeLocalInfo's iOS choice so the pre-warmed video URL matches the real
 // play (audio ignores it server-side). Best-effort: per-file errors are ignored
-// (that track just falls back to the normal resolve path on play).
+// (that track just falls back to the normal resolve path on play), and so is an
+// answer given without a finished probe: it would stick for the real play.
 export async function localPlayBatch(mount: string, paths: string[]): Promise<void> {
   if (paths.length === 0) return
-  const { data } = await api.post<{ items: { path: string; kind?: 'direct' | 'hls'; url?: string; error?: string }[] }>(
+  const { data } = await api.post<{ items: { path: string; kind?: 'direct' | 'hls'; url?: string; reason?: string; error?: string }[] }>(
     withViewAs('/local/play/batch'),
     { mount, paths, forceHLS: isIOS(), caps: videoCapsParam() || undefined },
   )
   for (const it of data.items ?? []) {
-    if (it.url && it.kind && !it.error) {
+    if (it.url && it.kind && !it.error && !it.reason?.startsWith('probe_')) {
       localPlayableURLCache.set(buildLocalHash(mount, it.path), { url: withViewAs(it.url), kind: it.kind })
     }
   }

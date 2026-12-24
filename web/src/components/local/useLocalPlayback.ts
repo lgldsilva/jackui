@@ -10,6 +10,9 @@ import { usePlayer } from '../PlayerProvider'
 import { isVideo, isAudio } from './entryFormat'
 import { isViewable } from '../viewer/viewerKind'
 
+// How many files after the clicked one get their playback resolved ahead.
+const PREWARM_NEXT = 3
+
 // Click on an entry: folder → navigate; non-playable but viewable file
 // → universal viewer; playable file → player (with an implicit playlist of the
 // same-kind siblings in the folder).
@@ -59,10 +62,10 @@ export function useLocalPlayback(
         }
       })
       const start = Math.max(0, siblings.findIndex((x) => x.path === e.path))
-      // Pre-warm the resolution (direct-vs-HLS + URL) of EVERY track in the folder
-      // in ONE batch call, instead of one GET /api/local/play (ffprobe) per track
-      // when the player navigates/auto-advances. Best-effort (never blocks play).
-      void localPlayBatch(activeMount, siblings.map((x) => x.path)).catch(() => {})
+      // Pre-warm only the next few: each one is an ffprobe, and on a remote
+      // mount a whole folder of them competes with the file being opened.
+      const next = siblings.slice(start + 1, start + 1 + PREWARM_NEXT)
+      void localPlayBatch(activeMount, next.map((x) => x.path)).catch(() => {})
       const folderName = path ? path.split('/').pop() || path : activeMount
       // expand=true: local files open the player MAXIMIZED (not the minimized audio
       // dock) — the user clicked to see/hear the full experience.
