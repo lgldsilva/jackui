@@ -1353,7 +1353,7 @@ components:
             exists: { type: boolean }
         torrent:
           type: [object, 'null']
-          description: 'Live state and file list while loaded. trackers are scheme://host only.'
+          description: 'Live state and file list while loaded. A finished whole torrent that is not loaded lists its files with status inactive. trackers are scheme://host only.'
         stats: { $ref: '#/components/schemas/TorrentStats' }
         general: { $ref: '#/components/schemas/TorrentGeneral' }
     TorrentGeneral:

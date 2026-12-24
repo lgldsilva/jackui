@@ -30,27 +30,46 @@ func (s *Store) OwnFile(ctx context.Context, userID int, infoHash string, fileIn
 		return out, nil
 	}
 	lower, upper := hashSpellings(infoHash)
-	rows, err := s.db.QueryContext(ctx, sqlOwnFileRows, userID, lower, upper, fileIndex, FileIndexWholeTorrent)
+	rows, err := s.ownFileRows(ctx, userID, lower, upper, fileIndex, FileIndexWholeTorrent)
 	if err != nil {
 		return out, err
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var index int
-		var path, name, status string
-		if err := rows.Scan(&index, &path, &name, &status); err != nil {
-			return OwnFile{}, err
-		}
-		if status != StatusCompleted {
+	for _, r := range rows {
+		if r.status != StatusCompleted {
 			out.Pending = true
 			continue
 		}
-		if path != "" && index == FileIndexWholeTorrent {
-			path = wholeTorrentFilePath(path, name, relPath())
+		path := r.path
+		if path != "" && r.index == FileIndexWholeTorrent {
+			path = wholeTorrentFilePath(path, r.name, relPath())
 		}
 		if path != "" && filepath.IsAbs(path) {
 			out.Paths = append(out.Paths, path)
 		}
+	}
+	return out, nil
+}
+
+type ownFileRow struct {
+	index              int
+	path, name, status string
+}
+
+// ownFileRows reads the rows whole: relPath may query the same pool, and must
+// not do it while this one holds a connection.
+func (s *Store) ownFileRows(ctx context.Context, args ...any) ([]ownFileRow, error) {
+	rows, err := s.db.QueryContext(ctx, sqlOwnFileRows, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ownFileRow
+	for rows.Next() {
+		var r ownFileRow
+		if err := rows.Scan(&r.index, &r.path, &r.name, &r.status); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }

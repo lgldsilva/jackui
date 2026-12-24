@@ -25,6 +25,9 @@ func withFinishedFiles(info *streamer.TorrentInfo, s *streamer.Streamer, d *down
 	if info == nil {
 		info = &streamer.TorrentInfo{}
 	}
+	if info.Status == "" {
+		info.Status = "inactive" // files, but no swarm to show
+	}
 	for i := range files {
 		files[i].Downloaded, files[i].Progress = files[i].Size, 1
 	}

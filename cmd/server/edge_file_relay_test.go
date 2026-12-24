@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/dbtest"
@@ -45,6 +46,7 @@ func TestEdgeRelaysTorrentFilesItDoesNotHave(t *testing.T) {
 
 	paths := []string{
 		"/api/stream/" + edgeRelayHash + "/3",
+		"/api/stream/" + edgeRelayHash + "/3?download=1",
 		"/api/preview/archive?hash=" + edgeRelayHash + "&idx=3",
 		"/api/preview/archive/entry?hash=" + edgeRelayHash + "&idx=3&name=a.txt",
 		"/api/preview/comic?hash=" + edgeRelayHash + "&idx=3",
@@ -192,5 +194,17 @@ func TestEdgeServesItsActiveTorrents(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if calls != 0 || w.Code != http.StatusNotModified {
 		t.Errorf("status %d with %d calls to the primary, want the edge to answer", w.Code, calls)
+	}
+}
+
+// Without the folder rules wired in, saving would silently skip them.
+func TestSavingAFileAsksTheFolderRules(t *testing.T) {
+	deps := authedDeps(t)
+	if d := fileDownloadDeps(deps); d.Exportable != nil || d.Relay != nil {
+		t.Fatal("rules or a relay out of nowhere")
+	}
+	deps.access = access.New(deps.db, nil)
+	if d := fileDownloadDeps(deps); d.Exportable == nil {
+		t.Fatal("the folder rules are not asked")
 	}
 }

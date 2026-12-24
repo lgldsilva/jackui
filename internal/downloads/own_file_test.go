@@ -1,7 +1,9 @@
 package downloads
 
 import (
+	"context"
 	"testing"
+	"time"
 )
 
 const ownHash = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
@@ -60,6 +62,28 @@ func TestOwnFile(t *testing.T) {
 	}
 	if got, err := (*Store)(nil).OwnFile(ctx, 1, ownHash, 0, nil); err != nil || got.Pending || got.Paths != nil {
 		t.Errorf("no store: %+v %v", got, err)
+	}
+}
+
+// relPath may ask the database too: with every connection of the pool held by
+// lookups like this one, none could go on.
+func TestOwnFileHoldsNoConnectionWhileItAsksForThePath(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet, status)
+		VALUES(1, ?, ?, '/bulk/Pack', 1, 'Pack', 'magnet:?xt=urn:btih:x', ?)`, ownHash, FileIndexWholeTorrent, StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	s.db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var asked error
+	got, err := s.OwnFile(ctx, 1, ownHash, 0, func() string {
+		var one int
+		asked = s.db.QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+		return "Pack/a.mkv"
+	})
+	if err != nil || asked != nil || len(got.Paths) != 1 || got.Paths[0] != "/bulk/Pack/a.mkv" {
+		t.Fatalf("%+v: %v, path lookup: %v", got, err, asked)
 	}
 }
 

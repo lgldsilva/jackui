@@ -372,7 +372,7 @@ func TestDetailsListsAFinishedPackThatIsNotActive(t *testing.T) {
 	f := newSaveFixture(t)
 	d := &downloads.Download{InfoHash: f.hash.HexString(), Name: "Pack", Status: downloads.StatusCompleted, FileIndex: downloads.FileIndexWholeTorrent}
 	info := withFinishedFiles(&streamer.TorrentInfo{Trackers: []string{"udp://t"}}, f.s, d)
-	if info == nil || len(info.Files) != 2 || info.Files[1].Progress != 1 || info.Files[1].Downloaded != 32768 || len(info.Trackers) != 1 {
+	if info == nil || len(info.Files) != 2 || info.Files[1].Progress != 1 || info.Files[1].Downloaded != 32768 || len(info.Trackers) != 1 || info.Status != "inactive" {
 		t.Fatalf("info = %+v", info)
 	}
 	if got := withFinishedFiles(nil, f.s, d); got == nil || len(got.Files) != 2 {

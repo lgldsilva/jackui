@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { render, cleanup, fireEvent, screen } from '@testing-library/react'
 import { it, expect, vi, afterEach } from 'vitest'
 import { streamAdd, downloadDetails, type DownloadEntry, type SearchResult } from '../api/client'
+import i18n from '../lib/i18n'
 import DownloadInspectModal from './DownloadInspectModal'
 import TorrentContentsModal from './TorrentContentsModal'
 import PeersTab from './downloadInspect/PeersTab'
@@ -45,6 +46,23 @@ it.each([{activePeers: 3}, {peers: 0}, {downRate: 12}, {}])('displays a tracker 
 it('keeps both peers with the same masked address', async () => {
   render(<PeersTab downloadId={1} />)
   expect(await screen.findAllByText('peer')).toHaveLength(2)
+})
+
+it('shows a finished torrent that is not loaded as inactive, and one without files at all', async () => {
+  const show = (value: object | null) => {
+    cleanup()
+    vi.mocked(downloadDetails).mockResolvedValue({ download, torrent: value } as unknown as Awaited<ReturnType<typeof downloadDetails>>)
+    render(<DownloadInspectModal download={{ ...download, fileIndex: 0 }} onClose={vi.fn()} />)
+  }
+  const file = { index: 0, path: 'movie.mkv', size: 10, downloaded: 10, progress: 1, isVideo: true }
+  show({ ...torrent, files: [file], status: 'inactive' })
+  await screen.findByRole('button', { name: /\(1\)/ })
+  expect(screen.queryByText(/↓.*↑/)).toBeNull()
+  // Only the trackers of the magnet are known: the row itself is the file.
+  show({ trackers: ['https://tracker.test'], files: null })
+  await screen.findByRole('button', { name: /\(1\)/ })
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('downloads.inspect.tabFiles') }))
+  expect(screen.getByRole('button', { name: /movie\.mkv/ })).toBeTruthy()
 })
 
 it('lets a finished torrent be saved file by file, even while its data is checked again', async () => {
