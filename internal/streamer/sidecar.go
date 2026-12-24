@@ -138,7 +138,7 @@ func (s *Streamer) ReadSidecar(ctx context.Context, hash metainfo.Hash, fileIdx 
 		return nil, "", errors.New("file is not a recognized subtitle format")
 	}
 
-	r := f.NewReader()
+	r := s.openReader(f)
 	r.SetReadahead(f.Length())
 	r.SetResponsive()
 	defer r.Close()

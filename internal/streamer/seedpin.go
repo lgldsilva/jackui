@@ -61,6 +61,7 @@ func (s *Streamer) markRelocated(hash metainfo.Hash, t *torrent.Torrent, layout 
 func (s *Streamer) forgetRelocatedLocked(hash metainfo.Hash) {
 	delete(s.relocatedTorrents, hash)
 	delete(s.relocatedFiles, hash)
+	delete(s.seedGates, hash)
 }
 
 // IsRelocated reports whether the torrent is active AND its current handle

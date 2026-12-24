@@ -68,6 +68,7 @@ func (s *Streamer) VerifyFile(ctx context.Context, hash metainfo.Hash, fileIdx i
 	if fileIdx < 0 || fileIdx >= len(files) {
 		return fmt.Errorf(errFileIndexOutOfRange, fileIdx)
 	}
+	s.showPieces(e.t, spanOf(files[fileIdx]))
 	s.verifyFilePieces(ctx, hash, fileIdx, files[fileIdx])
 	if err := ctx.Err(); err != nil {
 		return err
@@ -88,6 +89,7 @@ func (s *Streamer) VerifyTorrent(ctx context.Context, hash metainfo.Hash) error 
 	if !ok {
 		return ErrTorrentNotActive
 	}
+	s.showPieces(e.t, pieceSpan{0, e.t.NumPieces()})
 	files := e.t.Files()
 	hexHash := hash.HexString()
 	claimed := make([]string, 0, len(files))
@@ -308,7 +310,7 @@ func (s *Streamer) warmTail(f *torrent.File) {
 	if length <= tail {
 		return // small file — head readahead already covers it
 	}
-	r := f.NewReader()
+	r := s.openReader(f)
 	r.SetReadahead(tail)
 	r.SetResponsive()
 	if _, err := r.Seek(length-tail, io.SeekStart); err != nil {

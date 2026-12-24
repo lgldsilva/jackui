@@ -105,6 +105,7 @@ func (s *Streamer) gcTick(now time.Time) {
 	// Persist seed-tracker torrents that got data; forget persisted
 	// seeds with none on this node.
 	s.tickSeeds()
+	s.hideUnselected(now)
 }
 
 // dropIdleTorrents drops torrents idle longer than IdleTimeout (skipping active

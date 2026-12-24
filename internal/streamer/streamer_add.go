@@ -241,6 +241,7 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 		// An existing handle (a stream, a metainfo resolve) keeps the storage
 		// it was opened with: only a new one says where it reads from.
 		s.markRelocated(hash, t, layoutOf(spec.Storage))
+		s.setSeedGate(hash, gateOf(spec.Storage))
 	}
 	return t, nil
 }

@@ -214,14 +214,19 @@ func (s *Streamer) SetFilePriority(hash metainfo.Hash, fileIdx int, label string
 		return fmt.Errorf("invalid priority %q (want none|low|normal|high)", label)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	e, found := s.active[hash]
 	if !found {
+		s.mu.Unlock()
 		return ErrTorrentNotActive
 	}
-	files := e.t.Files()
+	t := e.t
+	s.mu.Unlock()
+	files := t.Files()
 	if fileIdx < 0 || fileIdx >= len(files) {
 		return fmt.Errorf(errFileIndexOutOfRange, fileIdx)
+	}
+	if prio != types.PiecePriorityNone {
+		s.showPieces(t, spanOf(files[fileIdx]))
 	}
 	files[fileIdx].SetPriority(prio)
 	return nil

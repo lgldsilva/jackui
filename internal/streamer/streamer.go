@@ -166,6 +166,8 @@ type Streamer struct {
 	relocatedTorrents map[metainfo.Hash]*torrent.Torrent
 	// relocatedFiles is the set of real paths each of those handles reads.
 	relocatedFiles map[metainfo.Hash]map[string]bool
+	// seedGates hides the unselected files of each of those handles.
+	seedGates map[metainfo.Hash]*seedGate
 	// peerSnapshotsOverride replaces the PeerSnapshots read when set (nil in
 	// production). Test seam for packages that can't build live peer
 	// connections; guarded by mu.

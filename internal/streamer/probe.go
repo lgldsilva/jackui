@@ -338,7 +338,7 @@ func (s *Streamer) resolveProbeInput(hash metainfo.Hash, fileIdx int, readahead 
 		return probeInput{}, errors.New(ErrFileIndexOutOfRange)
 	}
 	f := files[fileIdx]
-	r := f.NewReader()
+	r := s.openReader(f)
 	r.SetReadahead(readahead)
 	r.SetResponsive()
 	return probeInput{input: pipe0, stdin: r, closeFn: r.Close}, nil
@@ -525,7 +525,7 @@ func (s *Streamer) ExtractSubtitle(ctx context.Context, hash metainfo.Hash, file
 			return nil, errors.New(ErrFileIndexOutOfRange)
 		}
 		f := files[fileIdx]
-		r := f.NewReader()
+		r := s.openReader(f)
 		r.SetReadahead(4 * 1024 * 1024)
 		r.SetResponsive()
 		closeFn = r.Close
