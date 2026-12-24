@@ -37,7 +37,7 @@ func runRecheck(t *testing.T, store *downloads.Store, s *streamer.Streamer, id i
 }
 
 // A stored source the streamer refuses (not a fetch failure) used to come back
-// verbatim: "unsupported source … (got "<the stored source>")".
+// verbatim.
 func TestDownloadsRecheck_LoadFailureIsGeneric(t *testing.T) {
 	logs := captureLog(t)
 	store, id := recheckRow(t, "bogus-source/PASSKEY123/announce")
@@ -48,8 +48,8 @@ func TestDownloadsRecheck_LoadFailureIsGeneric(t *testing.T) {
 	if w.Code != http.StatusBadGateway || w.Body.String() != want {
 		t.Fatalf("status %d body %s, want 502 %s", w.Code, w.Body.String(), want)
 	}
-	if !strings.Contains(logs.String(), "unsupported source") {
-		t.Errorf("load failure detail should be in the server log, got %q", logs.String())
+	if !strings.Contains(logs.String(), "unsupported source") || strings.Contains(logs.String(), "PASSKEY123") {
+		t.Errorf("load failure detail should be in the server log without the source, got %q", logs.String())
 	}
 }
 

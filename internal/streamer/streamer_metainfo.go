@@ -33,7 +33,7 @@ func (s *Streamer) ParseMagnet(magnet string) (hash, name string, err error) {
 	}
 	mi, err := metainfo.ParseMagnetUri(magnet)
 	if err != nil {
-		return "", "", fmt.Errorf("invalid magnet: %w", err)
+		return "", "", fmt.Errorf("invalid magnet: %w", MagnetError(err))
 	}
 	name = mi.DisplayName
 	if name == "" {

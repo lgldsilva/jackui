@@ -63,7 +63,7 @@ func (n NodeConfig) Validate() error {
 	case NodeRoleEdge:
 		u, err := url.Parse(n.PrimaryURL)
 		if n.PrimaryURL == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("node role %q requires JACKUI_PRIMARY_URL as an http(s) base URL (got %q)", NodeRoleEdge, n.PrimaryURL)
+			return fmt.Errorf("node role %q requires JACKUI_PRIMARY_URL as an http(s) base URL", NodeRoleEdge)
 		}
 		return nil
 	default:

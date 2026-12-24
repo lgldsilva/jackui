@@ -17,6 +17,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/gluetun"
 	"github.com/lgldsilva/jackui/internal/handlers"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	"github.com/lgldsilva/jackui/internal/httpretry"
 	"github.com/lgldsilva/jackui/internal/logging"
 	"github.com/lgldsilva/jackui/internal/mailer"
 	"github.com/lgldsilva/jackui/internal/metrics"
@@ -254,6 +255,9 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		}
 		api.Use(auth.GuestRestrict())
 		api.Use(auth.DeviceRestrict())
+		if deps.drivePlayback = newDrivePlayback(deps); deps.drivePlayback != nil {
+			api.Use(deps.drivePlayback.Middleware())
+		}
 	}
 	api.Use(middleware.Incognito())
 	api.Use(middleware.RevealHidden())
@@ -586,12 +590,12 @@ func registerEdgeProxyRoutes(api *gin.RouterGroup, deps *appDeps) {
 	}
 	if deps.edgeDrive == nil {
 		api.Any("/local/*path", deps.edgeRelay)
-		log.Printf("Edge node: relaying %v and /local/* to %s", edgeProxyPaths, deps.cfg.Node.PrimaryURL)
+		log.Printf("Edge node: relaying %v and /local/* to %s", edgeProxyPaths, httpretry.HostOnly(deps.cfg.Node.PrimaryURL))
 		return
 	}
 	deps.edgeDrive.own = edgeLocalRouter(deps)
 	api.Any("/local/*path", deps.edgeDrive.route)
-	log.Printf("Edge node: serving its own libraries; relaying %v and the other local requests to %s", edgeProxyPaths, deps.cfg.Node.PrimaryURL)
+	log.Printf("Edge node: serving its own libraries; relaying %v and the other local requests to %s", edgeProxyPaths, httpretry.HostOnly(deps.cfg.Node.PrimaryURL))
 }
 
 // watchlistKickerDep mirrors downloadRemoverDep: an edge node runs no watchlist

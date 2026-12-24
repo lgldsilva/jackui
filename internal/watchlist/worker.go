@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lgldsilva/jackui/internal/httpretry"
 	"github.com/lgldsilva/jackui/internal/jackett"
 )
 
@@ -423,7 +424,7 @@ func (n *NtfyPoster) Notify(ctx context.Context, topic, title, body, magnet stri
 	url := fmt.Sprintf("%s/%s", strings.TrimRight(base, "/"), topic)
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBufferString(body))
 	if err != nil {
-		return err
+		return httpretry.RedactURL(err) // the path holds the topic
 	}
 	req.Header.Set("Title", title)
 	req.Header.Set("Tags", "jackui,torrent")
@@ -435,7 +436,7 @@ func (n *NtfyPoster) Notify(ctx context.Context, topic, title, body, magnet stri
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return httpretry.RedactURL(err) // the path holds the topic
 	}
 	// Drain (capped) before Close so the keep-alive connection can be reused.
 	defer func() {

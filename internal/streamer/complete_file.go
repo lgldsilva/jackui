@@ -44,6 +44,8 @@ func (c *CompleteFile) Close() error {
 type handleSource struct {
 	t    *torrent.Torrent
 	path func(info *metainfo.Info, index int) string
+	// layout is the finished files it reads, nil unless it is relocated.
+	layout map[int]string
 }
 
 type handleSources struct {
@@ -57,7 +59,7 @@ func (h *handleSources) set(t *torrent.Torrent, st storage.ClientImpl) {
 	if h.byHash == nil {
 		h.byHash = map[metainfo.Hash]handleSource{}
 	}
-	h.byHash[t.InfoHash()] = handleSource{t: t, path: sourcePathOf(st)}
+	h.byHash[t.InfoHash()] = handleSource{t: t, path: sourcePathOf(st), layout: layoutOf(st)}
 }
 
 func (h *handleSources) get(t *torrent.Torrent) (handleSource, bool) {

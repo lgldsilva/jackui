@@ -26,6 +26,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/config"
 	appdb "github.com/lgldsilva/jackui/internal/db"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/driveplayback"
 	"github.com/lgldsilva/jackui/internal/edgelibrary"
 	"github.com/lgldsilva/jackui/internal/events"
 	"github.com/lgldsilva/jackui/internal/handlers"
@@ -135,7 +136,8 @@ type appDeps struct {
 	subtitleLinks    *subtitles.LinksStore
 	subtitleAutoMeta subtitles.TorrentMeta
 	authStore        *auth.Store
-	access           *access.Service // nil when auth is off; see internal/access
+	access           *access.Service      // nil when auth is off; see internal/access
+	drivePlayback    *driveplayback.Guard // set by setupRouter; nil when auth is off
 	tokenMgr         *auth.TokenManager
 	waManager        *auth.WAManager
 	loginLockout     *auth.Lockout
@@ -277,6 +279,7 @@ func main() {
 
 	gin.SetMode(gin.ReleaseMode)
 	router := setupRouter(deps)
+	startDrivePlayback(deps)
 	distFS := mustGetDistFS()
 	router.NoRoute(spaFallback(distFS, http.FileServer(http.FS(distFS))))
 

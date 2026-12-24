@@ -14,6 +14,7 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/httpretry"
 	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
@@ -251,7 +252,7 @@ func fetchTorrentHash(url string) (string, error) {
 	}
 	resp, err := client.Get(url)
 	if err != nil {
-		return "", fmt.Errorf("download: %w", err)
+		return "", fmt.Errorf("download: %w", httpretry.RedactURL(err))
 	}
 	defer resp.Body.Close()
 

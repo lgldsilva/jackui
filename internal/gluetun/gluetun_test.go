@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -41,4 +42,12 @@ func TestForwardedPort(t *testing.T) {
 			t.Error("expected error for unreachable server")
 		}
 	})
+}
+
+func TestForwardedPort_ErrorHidesTheAddressPassword(t *testing.T) {
+	for _, addr := range []string{"http://u:S3CR%zzET@h:8000", "http://u:S3CRET@h:bad", "http://u:S3CRET@127.0.0.1:1"} {
+		if _, err := ForwardedPort(context.Background(), addr); err == nil || strings.Contains(err.Error(), "S3CR") {
+			t.Errorf("ForwardedPort(%q) error = %v, want one without the password", addr, err)
+		}
+	}
 }
