@@ -3,10 +3,12 @@ package local
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,7 +171,8 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 		Owner:      auth.UserKey(c),
 	}
 	if src.probe.media != nil && c.Query("smart") == "1" {
-		opts.PreferCopy(src.probe.media.HLSCopyTracks(opts.AudioTrack))
+		opts.PreferCopy(src.probe.media.LocalHLSCopyTracks(opts.AudioTrack))
+		opts.LongCopy = longCopySource(src)
 	}
 	sess, err := mgr.GetOrStart(c.Request.Context(), opts)
 	if err != nil {
@@ -179,6 +182,14 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 		return nil, err
 	}
 	return sess, nil
+}
+
+func longCopySource(src localHLSSource) *transcode.LongCopySource {
+	m := src.probe.media
+	return &transcode.LongCopySource{
+		Path: src.abs, Size: src.stat.Size(), ModTime: src.stat.ModTime(),
+		BFrames: m.VideoBFrames, FPS: m.VideoFrameRate, StartTime: m.StartTimeSec,
+	}
 }
 
 // mountSource returns the source the transcoder reads through. With a registry
@@ -250,7 +261,7 @@ func serveLocalPlaylist(c *gin.Context, sess *transcode.HLSSession, segURL func(
 	if sess.IsVOD() {
 		c.Header(httpshared.CacheControl, httpshared.CacheNoStore)
 		c.Data(http.StatusOK, httpshared.MIMEMPEGURL,
-			buildLocalVODPlaylist(sess.DurationSec, segURL))
+			localVODPlaylist(sess, segURL))
 		return
 	}
 	data, rerr := os.ReadFile(filepath.Join(sess.Dir, "index.m3u8"))
@@ -268,6 +279,28 @@ func serveLocalPlaylist(c *gin.Context, sess *transcode.HLSSession, segURL func(
 	}
 	c.Header(httpshared.CacheControl, httpshared.CacheNoStore)
 	c.Data(http.StatusOK, httpshared.MIMEMPEGURL, []byte(strings.Join(lines, "\n")))
+}
+
+func localVODPlaylist(sess *transcode.HLSSession, segURL func(string) string) []byte {
+	if durations := sess.SegmentDurations(); durations != nil {
+		return buildCopiedVODPlaylist(durations, segURL)
+	}
+	return buildLocalVODPlaylist(sess.DurationSec, segURL)
+}
+
+// buildCopiedVODPlaylist declares the real length of segments cut on the file's
+// own keyframes. It does not claim they are independent: with an open GOP the
+// first frames of one may need the previous.
+func buildCopiedVODPlaylist(durations []float64, segURL func(name string) string) []byte {
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:6\n")
+	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", int(math.Ceil(slices.Max(durations))))
+	b.WriteString("#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n")
+	for i, d := range durations {
+		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s\n", d, segURL(fmt.Sprintf("seg_%05d.ts", i)))
+	}
+	b.WriteString("#EXT-X-ENDLIST\n")
+	return []byte(b.String())
 }
 
 // buildLocalVODPlaylist is the local-source analogue of buildVODPlaylist in
