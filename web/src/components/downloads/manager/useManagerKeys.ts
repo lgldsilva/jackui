@@ -12,6 +12,9 @@ const TYPING = 'textarea,select,[contenteditable],[role="textbox"],input:not([ty
 // The details have lists and keys of their own, the page's rows are not theirs.
 const FOREIGN = `${TYPING},.dm-detail`
 
+/** Something is open over the page's rows. */
+export const covered = () => document.querySelector(LAYERS) !== null
+
 function find(e: KeyboardEvent) {
   const field = document.querySelector<HTMLInputElement>('.dm-search input')
   // Again, or covered by the details on a phone: the browser's own search.
@@ -22,7 +25,7 @@ function find(e: KeyboardEvent) {
 }
 
 function press(e: KeyboardEvent, on: Handlers) {
-  if (e.defaultPrevented || e.isComposing || e.altKey || document.querySelector(LAYERS)) return
+  if (e.defaultPrevented || e.isComposing || e.altKey || covered()) return
   const command = e.ctrlKey || e.metaKey
   const key = e.key?.toLowerCase() // autofill sends keydowns without a key
   if (command && !e.shiftKey && key === 'f') return find(e)

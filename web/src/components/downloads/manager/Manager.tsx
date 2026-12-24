@@ -81,7 +81,7 @@ export function Manager(p: Readonly<Props>) {
   const { visible, chosen, error } = useVisibleRows(rows, ui, c.activeTab, p.scope.hosts, knownFiles)
   const active = visible.find(r => r.id === focus)
   const readonly = p.guest || c.activeTab === 'archived'
-  const actions = useRowActions({ content: c, scope: p.scope, guest: p.guest, admin: p.admin, refresh: p.refresh, clear: () => setSelected(new Set()) })
+  const actions = useRowActions({ content: c, scope: p.scope, guest: p.guest, admin: p.admin, refresh: p.refresh, clear: () => setSelected(new Set()), selected })
   const { openMenu, filterMenu } = useFilterMenu({ rows: live, hosts: p.scope.hosts, actions, enabled: !readonly && c.activeTab !== 'network' })
   const targets = menuRows(menu, visible, chosen)
   const editable = !readonly && c.activeTab !== 'network' && !c.loading

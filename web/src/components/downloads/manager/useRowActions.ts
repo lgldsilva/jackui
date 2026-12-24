@@ -17,6 +17,8 @@ import type { Content, Row, Scope } from './queue'
 type Deps = {
   content: Content; scope: Scope; guest: boolean; admin: boolean
   refresh: () => Promise<void>; clear: () => void
+  /** What is selected on screen: a removal asked for another selection is dropped. */
+  selected?: ReadonlySet<string>
 }
 
 type Options = { value?: string } & Bulk & RemoveOptions
@@ -36,13 +38,13 @@ function play(c: Content, r: Row) {
 /** Runs the menu and toolbar actions: the ones with a page handler go through
  * it (confirmation, optimistic removal and dialogs stay the cards' own), the
  * others become jobs with ONE confirmation and ONE summary. */
-export function useRowActions({ content: c, scope, guest, admin, refresh, clear }: Deps) {
+export function useRowActions({ content: c, scope, guest, admin, refresh, clear, selected }: Deps) {
   const { t } = useTranslation()
   const { notify, notifyError } = useToast()
   const publication = usePublication()
   const userId = useAuthOptional()?.user?.id
   const { execute, track, ...status } = useJobRunner(refresh, clear)
-  const remove = useRemoveRows(c, scope.risk, track)
+  const remove = useRemoveRows(c, scope.risk, track, selected)
   const destinations = publication?.destinations ?? []
   const context: ActionContext = {
     content: c, scope, destinations, guest, admin,
