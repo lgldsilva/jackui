@@ -14,6 +14,7 @@ type Fav = { name: string; folderId: number | null; reason: string }
 type Folder = { id: number; name: string; parentId: number | null }
 
 let api: APIRequestContext
+let disposable = false
 let tokens: { access: string; refresh: string }
 
 test.beforeAll(async () => {
@@ -25,9 +26,18 @@ test.beforeAll(async () => {
   expect(res.status()).toBe(200)
   tokens = await res.json()
   api = await request.newContext({ baseURL, extraHTTPHeaders: { Authorization: `Bearer ${tokens.access}` } })
+  // clean() empties the account between tests: only ever do that to one that
+  // started empty (a disposable database), never to somebody's favorites.
+  const existing = await Promise.all(['favorites', 'favorites/folders'].map(async p =>
+    (await (await api.get(`/api/stream/${p}?includeHidden=1`)).json()) as unknown[]))
+  if (existing.flat().length > 0) throw new Error('refusing to run: this account already has favorites or folders')
+  disposable = true
 })
 test.beforeEach(clean)
-test.afterAll(async () => { await clean(); await api.dispose() })
+test.afterAll(async () => {
+  if (disposable) await clean()
+  await api?.dispose()
+})
 
 const favorites = async () => (await (await api.get('/api/stream/favorites')).json()) as Fav[]
 const folders = async () => (await (await api.get('/api/stream/favorites/folders')).json()) as Folder[]

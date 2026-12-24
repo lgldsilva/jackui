@@ -152,6 +152,13 @@ func TestAddFiledFollowsSibling(t *testing.T) {
 	mustAddFiled(t, f, FavoriteAdd{Name: "card", InfoHash: filingHash, Folder: &FolderChoice{ID: &box}})
 	mustAddFiled(t, f, FavoriteAdd{Name: "player", InfoHash: strings.ToUpper(filingHash), Category: "Movies"})
 	wantFolder(t, f, "player", "Box")
+	// Siblings in different folders: the most recently favorited one wins.
+	newer, hash3 := mustFolder(t, f, 1, "Newer", nil, false), strings.Repeat("d", 40)
+	mustAddFiled(t, f, FavoriteAdd{Name: "a old", InfoHash: hash3, Folder: &FolderChoice{ID: &box}})
+	mustAddFiled(t, f, FavoriteAdd{Name: "b new", InfoHash: hash3, Folder: &FolderChoice{ID: &newer}})
+	mustAddFiled(t, f, FavoriteAdd{Name: "c", InfoHash: hash3})
+	wantFolder(t, f, "c", "Newer")
+
 	mustAddFiled(t, f, FavoriteAdd{Name: "rooted", InfoHash: filingHash2})
 	mustAddFiled(t, f, FavoriteAdd{Name: "rooted 2", InfoHash: filingHash2, Category: "Movies"})
 	wantFolder(t, f, "rooted 2", "")
@@ -213,6 +220,19 @@ func TestCurtainKeepsVeiledFavorites(t *testing.T) {
 	visible, err := f.ListFolders(ctx, 1, false)
 	if err != nil || len(visible) != 1 || visible[0].Name != "Open" {
 		t.Errorf("visible folders = %v, %v; want only Open", visible, err)
+	}
+}
+
+func TestRemoveAllUsersRespectsEveryCurtain(t *testing.T) {
+	f, ctx := newTestFavorites(t), context.Background()
+	vault := mustFolder(t, f, 2, "Vault", nil, true)
+	mustAddFiled(t, f, FavoriteAdd{Name: "same", UserID: 1})
+	mustAddFiled(t, f, FavoriteAdd{Name: "same", UserID: 2, Reveal: true, Folder: &FolderChoice{ID: &vault}})
+	if err := f.RemoveFavorite(ctx, "same", 1, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := f.List(ctx, 0, true, true); len(list) != 1 || list[0].UserID != 2 {
+		t.Errorf("left = %+v, want only user 2's veiled favorite", list)
 	}
 }
 

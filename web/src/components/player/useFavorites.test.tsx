@@ -186,6 +186,17 @@ describe('useFavorites', () => {
     expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['y'], 5)
   })
 
+  it('a pick that resolves after the video changed does not move the next one', async () => {
+    const h = await mount({ i: info('a'), r: result('a') })
+    const pickForA = h.result.current.setFolder
+    vi.mocked(favoritesList).mockResolvedValue([fav('name-b', 'b', 3)])
+    h.rerender({ i: info('b'), r: result('b') })
+    await act(async () => { await h.result.current.refresh() })
+    await act(async () => { await pickForA(9) })
+    expect(favoriteSetFolderBatch).not.toHaveBeenCalled()
+    expect(h.result.current.folderId).toBe(3)
+  })
+
   it('does nothing without a torrent', async () => {
     const h = await mount({ i: null, r: null })
     await act(async () => { await h.result.current.toggleFavorite(); h.result.current.autoFavorite() })

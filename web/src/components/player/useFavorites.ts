@@ -133,6 +133,8 @@ export function useFavorites(info: TorrentInfo | null, result: SearchResult | nu
   }
 
   const setFolder = (id: number | null) => {
+    // Called after an await (the new folder's creation): the video may have changed.
+    if (keyRef.current !== key) return Promise.resolve()
     const before = savedRef.current
     if (before.length === 0) return add('manual', { id })
     const undo = applyNow(before.map(s => ({ ...s, folderId: id })))
