@@ -318,7 +318,7 @@ export default function PlayerModal({
   })
 
   // iOS: a slow swarm must not let the phone auto-lock before there is a player.
-  useScreenWakeLock(isIOS() && loading)
+  useScreenWakeLock(isIOS() && loading && !audioMode)
 
   // Resume-position plumbing (library fetch, final persist, seek/autoplay on canplay).
   const { handleVideoCanPlay } = useResumePlayback({
@@ -531,6 +531,7 @@ export default function PlayerModal({
               mediaToken={mediaToken}
               serverReady={serverReady}
               videoError={videoError || intent.blocked}
+              sessionFailed={!!error}
               progressStore={progressStore}
               disableNativeAutoplay={disableNativeAutoplay}
               showResumePrompt={showResumePrompt}

@@ -51,6 +51,8 @@ type VideoPlayerElementProps = {
   // native AudioTrackList) so the parent can decide seamless × reload. 0 when there's no HLS.
   readonly onHlsAudioCount?: (n: number) => void
   readonly videoError: boolean
+  // The stream session failed (add/token): no URL will ever come for this file.
+  readonly sessionFailed?: boolean
   readonly serverReady: boolean
   readonly currentTime: number
   readonly bufferedEnd: number
@@ -259,6 +261,7 @@ export function VideoPlayerElement({
   probeAudioTracks,
   onHlsAudioCount,
   videoError,
+  sessionFailed = false,
   serverReady,
   currentTime,
   bufferedEnd,
@@ -326,10 +329,11 @@ export function VideoPlayerElement({
   }, [videoRef, iosNative, streamURL, disableNativeAutoplay])
 
   const pendingPlay = usePendingPlay({
-    videoRef, streamURL, videoError, attachedSrcRef, fileKey: `${info?.infoHash ?? ''}:${selectedFile}`,
+    videoRef, streamURL, attachedSrcRef, fileKey: `${info?.infoHash ?? ''}:${selectedFile}`,
+    failed: videoError || sessionFailed, autoStart: iosNative && !disableNativeAutoplay, promptOpen: showResumePrompt,
   })
   const showStartAudioOverlay = shouldShowStartAudioOverlay({
-    disableNativeAutoplay, pendingPlay: pendingPlay.pending, videoError, showResumePrompt, currentTime,
+    disableNativeAutoplay, pendingPlay: pendingPlay.pending, videoError: videoError || sessionFailed, showResumePrompt, currentTime,
   })
 
   const showLoading = shouldShowStartOverlay({
@@ -338,7 +342,7 @@ export function VideoPlayerElement({
   })
   const showResume = showResumePrompt && resumePosition !== null
   // The resume prompt waits for the USER, so the phone may lock normally there.
-  useScreenWakeLock(isIOS() && !showResumePrompt && (showLoading || pendingPlay.pending))
+  useScreenWakeLock(isIOS() && !showResumePrompt && pendingPlay.pending)
 
   return (
     <div className={playerShellClass(audioMode)} style={audioMode ? undefined : { aspectRatio: '16 / 9' }}>

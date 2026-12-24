@@ -46,6 +46,7 @@ export function ActiveStreamView(props: Readonly<{
   mediaToken: string
   serverReady: boolean
   videoError: boolean
+  sessionFailed: boolean
   progressStore?: PlaybackProgressStore
   currentTime?: number
   duration?: number
@@ -225,6 +226,7 @@ export function ActiveStreamView(props: Readonly<{
           probeAudioTracks={probe?.audio}
           onHlsAudioCount={onHlsAudioCount}
           videoError={videoError}
+          sessionFailed={props.sessionFailed}
           serverReady={serverReady}
           currentTime={currentTime}
           bufferedEnd={bufferedEnd}

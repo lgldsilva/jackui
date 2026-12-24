@@ -14,7 +14,13 @@ type Options = {
   readonly streamURL: string
   // Identity of the file: another file is another request, so the tap expires.
   readonly fileKey: string
-  readonly videoError: boolean
+  // Nothing left to wait for: media error, or the stream session itself failed.
+  readonly failed: boolean
+  // The element was already unlocked (blessed): a new file starts by itself, so
+  // the wait is armed without a tap. The autoplay path issues the first play().
+  readonly autoStart: boolean
+  // The resume prompt is up: returning to the page must not play behind it.
+  readonly promptOpen: boolean
   // Last URL put on the element, shared with the post-gesture auto-advance path.
   readonly attachedSrcRef: React.MutableRefObject<string>
 }
@@ -36,19 +42,34 @@ export type PendingPlay = {
 // source loads (direct → HLS), and the phone may lock meanwhile; each of those
 // used to lose the tap. play() inside the tap unlocks the ELEMENT, so the later
 // programmatic play() must reuse the same <video>.
-export function usePendingPlay({ videoRef, streamURL, fileKey, videoError, attachedSrcRef }: Options): PendingPlay {
+export function usePendingPlay({ videoRef, streamURL, fileKey, failed, autoStart, promptOpen, attachedSrcRef }: Options): PendingPlay {
   const [pending, setPending] = useState(false)
   // Mirrors `pending` for DOM/promise callbacks that outlive a render.
-  const wanted = useRef(false)
+  const wanted = useRef<'tap' | 'auto' | null>(null)
   const attempt = useRef(0)
   const pauseTimer = useRef<ReturnType<typeof setTimeout>>()
   const suspended = useRef({ broken: false, returnedAt: 0 })
 
-  const setWanted = (on: boolean) => {
+  const clearPauseCheck = () => {
     clearTimeout(pauseTimer.current)
-    wanted.current = on
-    if (!on) attempt.current++
-    setPending(on)
+    pauseTimer.current = undefined
+  }
+
+  const setWanted = (kind: 'tap' | 'auto' | null) => {
+    clearPauseCheck()
+    wanted.current = kind
+    if (!kind) attempt.current++
+    setPending(kind !== null)
+  }
+
+  // Gives up unless the element is playing again (or failing) a moment later.
+  const checkPausedSoon = () => {
+    clearPauseCheck()
+    pauseTimer.current = setTimeout(() => {
+      pauseTimer.current = undefined
+      const v = videoRef.current
+      if (v?.paused && !v.error) setWanted(null)
+    }, PAUSE_SETTLE_MS)
   }
 
   const tryPlay = (v: HTMLVideoElement) => {
@@ -61,8 +82,9 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, videoError, attac
         const name = (e as { name?: string } | null)?.name
         clientLog('warn', 'player', 'pending play rejected', { name, err: String(e) })
         // Only a policy refusal needs another tap. AbortError is retried on
-        // canplay/return; an unsupported source goes through onError.
-        if (name === 'NotAllowedError') setWanted(false)
+        // canplay/return; an unsupported source goes through onError. A refusal
+        // while locked is retried on return.
+        if (name === 'NotAllowedError' && !document.hidden) setWanted(null)
       },
     )
   }
@@ -78,15 +100,29 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, videoError, attac
     if (!v) return
     clientLog('info', 'player', 'tap "Play" (gesture) → src+play()', { readyState: v.readyState, hasURL: !!streamURL })
     suspended.current = { broken: false, returnedAt: 0 }
-    setWanted(true)
+    setWanted('tap')
     attach(v)
     tryPlay(v)
   }
 
-  // Declared before the URL effect: a file switch cancels the tap before the new
-  // file's URL could be played with it.
-  useEffect(() => () => setWanted(false), [fileKey])
-  useEffect(() => { if (videoError) setWanted(false) }, [videoError])
+  // A file switch while waiting also unloads the old source: its play() is still
+  // live and would start the previous file under the new one's UI.
+  useEffect(() => () => {
+    const v = videoRef.current
+    if (!v || !wanted.current) return
+    attachedSrcRef.current = ''
+    v.removeAttribute('src')
+    v.load()
+  }, [fileKey, videoRef, attachedSrcRef])
+
+  // Declared before the URL effect: the old wait ends before the new file's URL
+  // could be played with it.
+  useEffect(() => {
+    if (autoStart && !failed) setWanted('auto')
+    return () => setWanted(null)
+    // autoStart flips when the FIRST playback starts; that is not a new wait.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileKey, failed])
 
   useEffect(() => {
     const v = videoRef.current
@@ -99,7 +135,7 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, videoError, attac
   // Back from the lock screen / another app.
   const resume = () => {
     const v = videoRef.current
-    if (!v || !wanted.current) return
+    if (!v || !wanted.current || promptOpen) return
     const { broken } = suspended.current
     suspended.current = { broken: false, returnedAt: Date.now() }
     if (broken || v.readyState === 0) attach(v)
@@ -110,7 +146,7 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, videoError, attac
   useEffect(() => {
     if (!pending) return
     const onVisibility = () => {
-      if (document.hidden) clearTimeout(pauseTimer.current)
+      if (document.hidden) clearPauseCheck()
       else resumeRef.current()
     }
     document.addEventListener('visibilitychange', onVisibility)
@@ -118,16 +154,20 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, videoError, attac
   }, [pending])
 
   const onPause = () => {
-    if (!wanted.current || document.hidden) return
-    clearTimeout(pauseTimer.current)
-    pauseTimer.current = setTimeout(() => {
-      if (videoRef.current?.paused) setWanted(false)
-    }, PAUSE_SETTLE_MS)
+    const v = videoRef.current
+    if (!v || !wanted.current || document.hidden || v.error) return
+    // Before any data an auto start has no play() to pause: that is the unload.
+    if (wanted.current === 'auto' && v.readyState === 0) return
+    checkPausedSoon()
   }
 
   const onCanPlay = () => {
     const v = videoRef.current
-    if (v?.paused && wanted.current && !document.hidden) tryPlay(v)
+    // A running pause check means the user may just have paused: let it decide.
+    if (!v?.paused || !wanted.current || document.hidden || pauseTimer.current) return
+    if (wanted.current === 'tap') tryPlay(v)
+    // The autoplay path has just tried: refused, or showing the resume prompt.
+    else checkPausedSoon()
   }
 
   const absorbError = () => {
@@ -145,5 +185,5 @@ export function usePendingPlay({ videoRef, streamURL, fileKey, videoError, attac
     return true
   }
 
-  return { pending, start, onPlaying: () => setWanted(false), onPause, onCanPlay, absorbError }
+  return { pending, start, onPlaying: () => setWanted(null), onPause, onCanPlay, absorbError }
 }

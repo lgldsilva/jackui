@@ -44,14 +44,16 @@ test('one tap plays a slow torrent and keeps the screen on meanwhile', async ({ 
 
   await page.goto('/?play=' + hash)
   const play = page.getByRole('button', { name: 'Tocar', exact: true })
-  await play.tap()
-  await expect(play).toBeHidden()
-  await expect(page.getByText('Conectando ao swarm', { exact: false }).first()).toBeVisible()
   const held = () => page.evaluate(() => {
     const locks = (globalThis as unknown as { __locks: string[] }).__locks
     return locks.filter(l => l === 'on').length - locks.filter(l => l === 'off').length
   })
-  await expect.poll(held).toBeGreaterThan(0)
+  await expect(play).toBeVisible()
+  await expect.poll(held).toBe(1) // connecting
+  await play.tap()
+  await expect(play).toBeHidden()
+  await expect(page.getByText('Conectando ao swarm', { exact: false }).first()).toBeVisible()
+  await expect.poll(held).toBe(2) // connecting + the tap
 
   connect()
   await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0)

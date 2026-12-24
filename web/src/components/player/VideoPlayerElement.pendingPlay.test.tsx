@@ -75,6 +75,25 @@ describe('VideoPlayerElement on iPhone', () => {
     expect(release).toHaveBeenCalledTimes(1)
   })
 
+  it('a failed stream session ends the wait and the lock', async () => {
+    const { rerender } = render(<VideoPlayerElement {...props()} />)
+    await act(async () => { fireEvent.click(playButton()!) })
+    expect(release).not.toHaveBeenCalled()
+    await act(async () => { rerender(<VideoPlayerElement {...props({ sessionFailed: true })} />) })
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(playButton()).toBeNull()
+    expect(screen.queryByText(i18n.t('player.overlays.connectingSwarm'))).toBeNull()
+  })
+
+  it('later files hold the screen without a tap and release it on error', async () => {
+    const next = { disableNativeAutoplay: false, streamURL: '/api/b.mp4' }
+    const { rerender } = render(<VideoPlayerElement {...props(next)} />)
+    await act(async () => {})
+    expect(request).toHaveBeenCalledTimes(1)
+    await act(async () => { rerender(<VideoPlayerElement {...props({ ...next, videoError: true })} />) })
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
   it('passes canplay, pause and real errors on to the player', () => {
     const p = props({ streamURL: '/api/a.mp4' })
     render(<VideoPlayerElement {...p} />)

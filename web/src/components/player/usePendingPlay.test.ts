@@ -8,15 +8,15 @@ import { usePendingPlay } from './usePendingPlay'
 type Call = { src: string; resolve: () => void; reject: (e: unknown) => void }
 let calls: Call[]
 let hidden = false
-let v: { src: string; paused: boolean; readyState: number; error: { code: number } | null; play: () => Promise<void> }
+let v: { src: string; paused: boolean; readyState: number; error: { code: number } | null; play: () => Promise<void>; load: () => void; removeAttribute: () => void }
 
 const named = (name: string) => Object.assign(new Error(name), { name })
 const flip = (h: boolean) => act(async () => { hidden = h; document.dispatchEvent(new Event('visibilitychange')) })
 
-function mount(over: { streamURL?: string } = {}) {
+function mount(over: { streamURL?: string; autoStart?: boolean } = {}) {
   const attachedSrcRef = { current: '' }
   const videoRef = { current: v as unknown as HTMLVideoElement | null }
-  const initialProps = { streamURL: '/a', fileKey: 'h:0', videoError: false, ...over }
+  const initialProps = { streamURL: '/a', fileKey: 'h:0', failed: false, autoStart: false, promptOpen: false, ...over }
   const hook = renderHook(p => usePendingPlay({ ...p, videoRef, attachedSrcRef }), { initialProps })
   const set = (p: Partial<typeof initialProps>) => {
     Object.assign(initialProps, p)
@@ -32,6 +32,8 @@ beforeEach(() => {
   v = {
     src: '', paused: true, readyState: 0, error: null,
     play: () => new Promise<void>((resolve, reject) => { v.paused = false; calls.push({ src: v.src, resolve, reject }) }),
+    removeAttribute: () => { v.src = '' },
+    load: () => { v.paused = true; v.readyState = 0 },
   }
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
@@ -105,8 +107,10 @@ describe('usePendingPlay', () => {
     h.set({ fileKey: 'h:1', streamURL: '/b' })
     expect(h.result.current.pending).toBe(false)
     expect(calls).toHaveLength(1)
+    // The old file must not start under the new one.
+    expect(v).toMatchObject({ src: '', paused: true })
     h.tap()
-    h.set({ videoError: true })
+    h.set({ failed: true })
     expect(h.result.current.pending).toBe(false)
   })
 
@@ -147,6 +151,72 @@ describe('usePendingPlay', () => {
     expect(h.result.current.absorbError()).toBe(true)
     expect(calls).toHaveLength(3)
     expect(h.result.current.absorbError()).toBe(false)
+  })
+
+  it('waits without a tap once the element is unlocked, leaving the first play to autoplay', async () => {
+    vi.useFakeTimers()
+    const h = mount({ autoStart: true, streamURL: '' })
+    expect(h.result.current.pending).toBe(true)
+    act(() => h.result.current.onPause()) // unloading the previous file
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(h.result.current.pending).toBe(true)
+    h.set({ fileKey: 'h:1' })
+    expect(h.result.current.pending).toBe(true)
+    // Autoplay refused (or resume prompt): stop waiting instead of playing.
+    v.readyState = 3
+    act(() => h.result.current.onCanPlay())
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(calls).toHaveLength(0)
+    expect(h.result.current.pending).toBe(false)
+    h.set({ fileKey: 'h:2' })
+    v.readyState = 1
+    act(() => h.result.current.onPause())
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(h.result.current.pending).toBe(false)
+  })
+
+  it('starting the first playback does not arm a new wait', () => {
+    const h = mount()
+    h.tap()
+    act(() => h.result.current.onPlaying())
+    h.set({ autoStart: true })
+    expect(h.result.current.pending).toBe(false)
+  })
+
+  it('does not play behind the resume prompt on return', async () => {
+    const h = mount()
+    h.tap()
+    h.set({ promptOpen: true })
+    await flip(false)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('keeps the tap through a failing source and a refusal while locked', async () => {
+    vi.useFakeTimers()
+    const h = mount()
+    h.tap()
+    v.paused = true
+    v.error = { code: 4 }
+    act(() => h.result.current.onPause())
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(h.result.current.pending).toBe(true)
+    v.error = null
+    await flip(true)
+    await act(async () => calls[0].reject(named('NotAllowedError')))
+    expect(h.result.current.pending).toBe(true)
+    await flip(false)
+    expect(calls).toHaveLength(2)
+  })
+
+  it('canplay right after a user pause does not undo it', () => {
+    vi.useFakeTimers()
+    const h = mount()
+    h.tap()
+    v.paused = true
+    act(() => { h.result.current.onPause(); h.result.current.onCanPlay() })
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(calls).toHaveLength(1)
+    expect(h.result.current.pending).toBe(false)
   })
 
   it('never absorbs a decode error', async () => {
