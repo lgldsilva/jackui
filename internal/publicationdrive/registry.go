@@ -237,6 +237,9 @@ type UserDestination struct {
 	LogicalID string `json:"logicalId"`
 	// Seedable: a direct publication there can be kept seeding from Drive.
 	Seedable bool `json:"seedable"`
+	// Encrypted: files there are readable only through JackUI (or rclone with
+	// the password), not in Google Drive.
+	Encrypted bool `json:"encrypted"`
 }
 
 // GrantedTo lists the enabled destinations userID holds a grant for. It
@@ -247,7 +250,7 @@ func (r *Registry) GrantedTo(ctx context.Context, userID int64) ([]UserDestinati
 	if userID <= 0 {
 		return out, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT g.account_id, g.logical_id, d.seed_path <> '',
+	rows, err := r.db.QueryContext(ctx, `SELECT g.account_id, g.logical_id, d.encrypted, d.seed_path <> '',
  CASE WHEN d.seed_path <> '' THEN COALESCE((SELECT node_id FROM publication_seed_worker
  WHERE seen_at > clock_timestamp() - interval '3 minutes'),'') ELSE '' END FROM publication_drive_grants g
 	 JOIN publication_drive_destinations d ON d.account_id = g.account_id AND d.logical_id = g.logical_id
@@ -258,7 +261,7 @@ func (r *Registry) GrantedTo(ctx context.Context, userID int64) ([]UserDestinati
 	defer rows.Close()
 	for rows.Next() {
 		var d UserDestination
-		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.Seedable, &d.SeedNode); err != nil {
+		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.Encrypted, &d.Seedable, &d.SeedNode); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

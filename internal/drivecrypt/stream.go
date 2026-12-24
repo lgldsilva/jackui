@@ -119,6 +119,31 @@ func (c *Cipher) DecryptReader(r io.Reader) io.Reader {
 	return &decrypter{c: c, src: &sourceErr{r: r}}
 }
 
+// HeaderSize is the length of the header (magic and nonce) of an encrypted file.
+const HeaderSize = headerSize
+
+// CipherOffset is where the block holding plaintext byte offset starts in the
+// encrypted file.
+func CipherOffset(offset int64) int64 {
+	return int64(headerSize) + offset/blockSize*(blockSize+blockOverhead)
+}
+
+// DecryptReaderAt returns the plaintext from offset on. header is the file's
+// first HeaderSize bytes and r its bytes from CipherOffset(offset) on. Errors
+// are DecryptReader's.
+func (c *Cipher) DecryptReaderAt(header []byte, r io.Reader, offset int64) (io.Reader, error) {
+	if len(header) != headerSize || string(header[:len(magic)]) != magic {
+		return nil, ErrNotEncrypted
+	}
+	if offset < 0 {
+		return nil, errors.New("drivecrypt: negative offset")
+	}
+	d := &decrypter{c: c, src: &sourceErr{r: r}, started: true, skip: int(offset % blockSize)}
+	copy(d.nonce[:], header[len(magic):])
+	d.nonce.add(uint64(offset / blockSize)) // #nosec G115 -- offset is not negative
+	return d, nil
+}
+
 // sourceErr remembers a failure the source itself reported (anything but a
 // clean io.EOF, including its own io.ErrUnexpectedEOF, which net/http returns
 // for a body cut short of its Content-Length). io.ReadFull reports a short
@@ -143,6 +168,7 @@ type decrypter struct {
 	nonce   Nonce
 	sealed  [blockSize + blockOverhead]byte
 	buf     []byte
+	skip    int // plaintext to drop from the first block (DecryptReaderAt)
 	err     error
 }
 
@@ -191,6 +217,8 @@ func (d *decrypter) next() error {
 		return ErrCorrupt
 	}
 	d.nonce.increment()
-	d.buf = out
+	drop := min(d.skip, len(out))
+	d.skip = 0
+	d.buf = out[drop:]
 	return nil
 }

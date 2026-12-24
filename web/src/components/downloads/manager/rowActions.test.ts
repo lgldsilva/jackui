@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DownloadEntry, TorrentInfo } from '../../../api/client'
 import type { Publication, PublicationPack } from '../../../api/publication'
+import { opensInGoogle, savableDownload, savablePublication } from '../../../lib/saveToDevice'
 import { trackerScope } from '../../../lib/trackerScope'
 import {
   commonPriority, copyValues, localOpener, menuRows, planActions, playable, promotableFiles, rowActions,
@@ -33,7 +34,9 @@ function context(extra: Partial<ActionContext> = {}, torrents: TorrentInfo[] = [
   return {
     content: { activeTab: archived ? 'archived' : 'all', onArchiveMany: () => {}, openLocalFor: d => d.filePath.startsWith('/data') ? () => {} : undefined },
     scope: trackerScope([], torrents, { items: [], packs: [], reload: async () => {} }, ''),
-    destinations: [dest], guest: false, admin: true, publishable: () => true, ...extra,
+    destinations: [dest], guest: false, admin: true, publishable: () => true,
+    savable: ({ file: f, pub: p }) => p ? savablePublication(p) : !!f && savableDownload(f, undefined),
+    opensInGoogle: p => opensInGoogle(p, [dest]), ...extra,
   }
 }
 const ids = (rows: Row[], c = context()) => planActions(rows, c).map(p => p.action.id)
@@ -54,6 +57,8 @@ describe('which rows each action applies to', () => {
     stopRemove: { yes: [local(done)], no: [local(), row({ files: [file(done), file({ id: 2 })] }), stream(), pub()] },
     play: { yes: [local(), stream()], no: [local({ status: 'failed' }), local({ bytesDownloaded: 0 }), stream({ progress: 0 }), pack()] },
     openLocal: { yes: [local(done)], no: [local(), local({ ...done, filePath: '/cache/x' }), stream()] },
+    save: { yes: [local(done), local({ ...done, fileIndex: -2 }), pub()], no: [local(), local({ ...done, keepSeeding: true }), row({ files: [file(done), file(done)] }), pub({ state: 'publishing' }), pack(), stream()] },
+    openGoogle: { yes: [pub()], no: [pub({ accountId: 'other' }), pub({ state: 'publishing' }), pack(), local(done)] },
     verify: { yes: [local(done), local({ status: 'paused' })], no: [local({ status: 'moving' }), local({ ...done, keepSeeding: true }), stream(), pub()] },
     promote: { yes: [local(done)], no: [local(), local({ ...done, keepSeeding: true }), stream()] },
     publish: { yes: [local(done), local({ ...done, fileIndex: -2 }), local(done, { live: live({ files: [{}, {}] as TorrentInfo['files'] }) })],
@@ -76,14 +81,14 @@ describe('which rows each action applies to', () => {
 describe('views and roles', () => {
   const done = local({ status: 'completed' })
   it('gives guests nothing that changes state', () => {
-    expect(ids([done], context({ guest: true }))).toEqual(['play', 'openLocal', 'copy'])
+    expect(ids([done], context({ guest: true }))).toEqual(['play', 'openLocal', 'save', 'copy'])
     expect(ids([pack({ running: 1, seedRequested: 1, cancelled: 1 })], context({ guest: true }))).toEqual(['copy'])
   })
   it('gives an archived item what its card gives', () => {
     const c = context({}, [], true)
-    expect(ids([done], c)).toEqual(['remove', 'openLocal', 'unarchive', 'copy'])
-    expect(ids([pub({ archivedAt: 'x', seedRequested: true })], c)).toEqual(['seedStop', 'unarchive', 'copy'])
-    expect(ids([done], context({ guest: true }, [], true))).toEqual(['play', 'openLocal', 'copy'])
+    expect(ids([done], c)).toEqual(['remove', 'openLocal', 'save', 'unarchive', 'copy'])
+    expect(ids([pub({ archivedAt: 'x', seedRequested: true })], c)).toEqual(['seedStop', 'save', 'openGoogle', 'unarchive', 'copy'])
+    expect(ids([done], context({ guest: true }, [], true))).toEqual(['play', 'openLocal', 'save', 'copy'])
   })
   it('hides archiving when the page does not wire it, and the stream drop from non-admins', () => {
     const c = context({ admin: false })

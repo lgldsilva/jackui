@@ -475,7 +475,7 @@ func DownloadsDetails(store *downloads.Store, s *streamer.Streamer, totals Torre
 		}
 
 		stat := getDownloadFileStat(d.FilePath)
-		info := getDownloadTorrentInfo(s, d.InfoHash, d.Magnet)
+		info := withFinishedFiles(getDownloadTorrentInfo(s, d.InfoHash, d.Magnet), s, d)
 		stats, general := torrentDetails(c.Request.Context(), store, s, totals, *d)
 
 		c.JSON(http.StatusOK, gin.H{

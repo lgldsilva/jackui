@@ -2769,5 +2769,19 @@
     "readOnly": "Sua conta não pode adicionar torrents.",
     "truncated": "Só os primeiros {{max}} itens foram considerados.",
     "skippedFiles": "Arquivos ignorados por não serem .torrent: {{count}}"
+  },
+  "saveFile": {
+    "save": "Salvar neste dispositivo",
+    "saveNamed": "Salvar {{name}} neste dispositivo",
+    "openGoogle": "Abrir no Google Drive",
+    "choose": "Este torrent tem vários arquivos. Escolha qual salvar na aba Arquivos.",
+    "errors": {
+      "notAllowed": "Você não tem permissão para salvar este arquivo.",
+      "notFound": "O arquivo não foi encontrado.",
+      "notReady": "O arquivo ainda não está pronto ou este servidor não consegue abri-lo.",
+      "unavailable": "O arquivo está indisponível agora. Tente de novo em alguns minutos.",
+      "popup": "O navegador bloqueou a nova aba. Libere pop-ups para este site e tente de novo.",
+      "generic": "Não foi possível salvar o arquivo. Tente de novo."
+    }
   }
 }

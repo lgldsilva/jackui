@@ -10,6 +10,7 @@ import { useConfirm } from '../../../ConfirmDialog'
 import { usePublication } from '../../../publication/PublicationContext'
 import { usePublicationActions } from '../../../publication/usePublicationActions'
 import { useToast } from '../../../Toast'
+import { useSaveFile } from '../../useSaveFile'
 import type { FileRow } from '../files'
 import type { Content } from '../queue'
 import { pathOf, planFileActions, playEntry, type FileActionId } from './fileActions'
@@ -26,6 +27,7 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
   const userId = useAuthOptional()?.user?.id
   const drive = usePublicationActions(c.drive.reload)
   const destinations = publication?.destinations ?? []
+  const save = useSaveFile()
 
   async function copy(row: FileRow, kind: string) {
     await copyToClipboard(kind === 'path' ? pathOf(row) : row.name)
@@ -77,7 +79,14 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
     }
   }
 
+  function saveFile(row: FileRow) {
+    if (row.pub) save.savePublication(row.pub)
+    else save.saveFile(row.hash, row.fileIndex!, pathOf(row))
+  }
+
   function dispatch(row: FileRow, id: FileActionId, value: string) {
+    if (id === 'save') return saveFile(row)
+    if (id === 'openGoogle') return save.openGoogle(row.pub!)
     if (row.pub && id !== 'copy') return runDrive(row.pub, id)
     return row.files.length ? runDownload(row, id, value) : runStream(row, id, value)
   }
@@ -90,6 +99,8 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
       content: c, readonly, files,
       publishable: d => !!publication && canPublish(d, userId),
       seedable: p => isSeedableDestination(destinations, p),
+      savable: d => d ? save.owns(d) : save.canExport,
+      opensInGoogle: save.canOpenGoogle,
     }),
     /** value: the submenu choice (a priority, or what to copy). */
     run: (row: FileRow, id: FileActionId, value = '') => {

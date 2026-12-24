@@ -86,10 +86,21 @@ func TestPublicationRoutesFollowTheFlag(t *testing.T) {
 
 	admin := sign(t, deps.tokenMgr.SignAccess, 1, auth.RoleAdmin)
 	device := sign(t, deps.tokenMgr.SignDeviceAccess, 5, auth.RoleUser)
+	media := sign(t, deps.tokenMgr.SignMedia, 5, auth.RoleUser)
+	deviceMedia := sign(t, deps.tokenMgr.SignDeviceMedia, 5, auth.RoleUser)
+	const file, google = "/api/publication/intents/none/file", "/api/publication/intents/none/google"
 	for _, tc := range []struct {
 		method, path, token string
 		want                int
 	}{
+		// A browser download carries the media token in its address.
+		{http.MethodGet, file + "?token=" + media, "", http.StatusNotFound},
+		{http.MethodGet, file + "?token=" + deviceMedia, "", http.StatusUnauthorized},
+		{http.MethodGet, file, device, http.StatusUnauthorized},
+		{http.MethodGet, file, "", http.StatusUnauthorized},
+		{http.MethodGet, google, user, http.StatusNotFound},
+		{http.MethodGet, google + "?token=" + media, "", http.StatusUnauthorized},
+		{http.MethodGet, google, device, http.StatusUnauthorized},
 		{http.MethodGet, "/api/publication/destinations", user, http.StatusOK},
 		{http.MethodGet, "/api/publication/intents", user, http.StatusOK},
 		{http.MethodGet, "/api/publication/intents", device, http.StatusUnauthorized},

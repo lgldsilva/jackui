@@ -553,8 +553,21 @@ paths:
       parameters:
         - { name: hash, in: path, required: true, schema: { type: string } }
         - { name: file, in: path, required: true, schema: { type: integer } }
+        - name: download
+          in: query
+          required: false
+          description: >
+            1 sends the whole finished file as an attachment, from the caller's
+            own download or a complete torrent file, instead of playing it. Needs
+            the export permission. A file kept seeding from Google Drive is not
+            served here but through its publication.
+          schema: { type: string, enum: ['1'] }
         - { name: Range, in: header, required: false, schema: { type: string } }
       responses:
+        '403': { description: 'download=1: saving this file is not allowed' }
+        '404': { description: 'download=1: no copy of the file for this user' }
+        '409': { description: 'download=1: the file has not finished downloading' }
+        '503': { description: 'download=1: the file is unavailable right now' }
         '200':
           description: Media bytes
           content:

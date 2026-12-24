@@ -321,15 +321,24 @@ func (s *Store) GetCompletedPath(ctx context.Context, infoHash string, fileIndex
 // Traversal attempts, paths escaping destDir and entries missing from disk all
 // resolve to "" — the caller falls back to the streamer.
 func resolveWholeTorrentFile(destDir, torrentName, relPath string) string {
+	dst := wholeTorrentFilePath(destDir, torrentName, relPath)
+	if dst == "" {
+		return ""
+	}
+	if st, err := os.Stat(dst); err != nil || st.IsDir() {
+		return ""
+	}
+	return dst
+}
+
+// wholeTorrentFilePath is resolveWholeTorrentFile without looking at the disk.
+func wholeTorrentFilePath(destDir, torrentName, relPath string) string {
 	dst, err := wholeTorrentDest(destDir, torrentName, relPath)
 	if err != nil {
 		return ""
 	}
 	rel, err := filepath.Rel(destDir, dst)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return ""
-	}
-	if st, err := os.Stat(dst); err != nil || st.IsDir() {
 		return ""
 	}
 	return dst

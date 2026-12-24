@@ -1,8 +1,9 @@
 import type { TFunction } from 'i18next'
 import {
-  Check, FileVideo, FileAudio, FileText, Loader2, Download,
+  Check, FileVideo, FileAudio, FileText, HardDriveDownload, Loader2, Download,
 } from 'lucide-react'
 import { DownloadEntry, StreamFile, TorrentInfo } from '../../api/client'
+import { WHOLE_TORRENT_FILE_INDEX } from '../../api/downloads'
 import { formatBytes } from '../../lib/format'
 
 // Minimal translate-fn signature so the module-level render helpers can receive
@@ -30,7 +31,19 @@ export type FilesTabProps = {
   readonly siblings: readonly DownloadEntry[]
   readonly adopting: number | null
   readonly onAdopt: (f: StreamFile) => void
+  /** Saves a whole file to the device; undefined when this one cannot be. */
+  readonly saverOf: (f: StreamFile) => (() => void) | undefined
   readonly t: TFn
+}
+
+function SaveButton({ save, path, t }: { readonly save?: () => void; readonly path: string; readonly t: TFn }) {
+  if (!save) return null
+  return (
+    <button type="button" onClick={save} title={t('saveFile.save')} aria-label={t('saveFile.saveNamed', { name: path })}
+      className="flex-shrink-0 p-1.5 rounded-md text-text-secondary hover:text-text-primary hover:bg-surface-tertiary transition-colors">
+      <HardDriveDownload className="w-4 h-4" />
+    </button>
+  )
 }
 
 // Tracked-file status cell: OK check when complete, amber percentage while
@@ -44,7 +57,7 @@ function trackedStatusCell(done: boolean, pct: number | null, t: TFn): React.Rea
 }
 
 export function renderFilesTab(props: FilesTabProps): React.ReactNode {
-  const { torrent, syntheticFile, filePath, fileIndex, fileIcon, siblings, adopting, onAdopt, t } = props
+  const { torrent, syntheticFile, filePath, fileIndex, fileIcon, siblings, adopting, onAdopt, saverOf, t } = props
   if (!torrent && !syntheticFile) {
     return (
       <p className="text-xs text-text-muted italic py-2">
@@ -65,6 +78,7 @@ export function renderFilesTab(props: FilesTabProps): React.ReactNode {
             <p className="text-xs text-text-secondary">{formatBytes(syntheticFile.size)}</p>
             <p className="text-[10px] text-green-400 uppercase tracking-wide">{t('downloads.inspect.thisDownload')}</p>
           </div>
+          <SaveButton save={saverOf(syntheticFile)} path={syntheticFile.path} t={t} />
         </li>
       </ul>
     )
@@ -72,7 +86,9 @@ export function renderFilesTab(props: FilesTabProps): React.ReactNode {
   if (!torrent || torrent.files.length === 0) {
     return <p className="text-xs text-text-muted italic">{t('downloads.inspect.noFiles')}</p>
   }
-  const hasRow = (idx: number) => siblings.some(s => s.fileIndex === idx)
+  // A whole-torrent download already tracks every file.
+  const whole = [fileIndex, ...siblings.map(s => s.fileIndex)].includes(WHOLE_TORRENT_FILE_INDEX)
+  const hasRow = (idx: number) => whole || siblings.some(s => s.fileIndex === idx)
   const missing = torrent.files.filter(f => !hasRow(f.index))
   return (
     <div className="flex flex-col gap-2">
@@ -121,6 +137,7 @@ export function renderFilesTab(props: FilesTabProps): React.ReactNode {
                 </button>
               )}
               {f.size > 0 && <span className="text-xs text-text-muted tabular-nums flex-shrink-0">{formatBytes(f.size)}</span>}
+              <SaveButton save={saverOf(f)} path={f.path} t={t} />
             </li>
           )
         })}

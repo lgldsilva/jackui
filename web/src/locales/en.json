@@ -2769,5 +2769,19 @@
     "readOnly": "Your account cannot add torrents.",
     "truncated": "Only the first {{max}} items were taken.",
     "skippedFiles": "Files ignored because they are not .torrent: {{count}}"
+  },
+  "saveFile": {
+    "save": "Save to this device",
+    "saveNamed": "Save {{name}} to this device",
+    "openGoogle": "Open in Google Drive",
+    "choose": "This torrent has several files. Pick the one to save in the Files tab.",
+    "errors": {
+      "notAllowed": "You are not allowed to save this file.",
+      "notFound": "The file was not found.",
+      "notReady": "The file is not ready yet, or this server cannot open it.",
+      "unavailable": "The file is unavailable right now. Try again in a few minutes.",
+      "popup": "The browser blocked the new tab. Allow pop-ups for this site and try again.",
+      "generic": "The file could not be saved. Try again."
+    }
   }
 }

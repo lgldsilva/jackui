@@ -9,6 +9,8 @@ export type PublicationDestination = DestinationRef & {
   // back from Drive (the destination has a seed path mounted).
   readonly seedable?: boolean
   readonly seedNode?: string
+  // Files are encrypted before being sent: Google cannot show them.
+  readonly encrypted?: boolean
 }
 
 export type Publication = {
@@ -259,3 +261,7 @@ export async function setPackSeed(pack: PackRef, start: boolean): Promise<number
   const response = await api.request<{ changed: number }>({ method: start ? 'POST' : 'DELETE', url, data })
   return response.data.changed
 }
+
+/** Address of a published file's page in Google Drive. */
+export const publicationGoogleURL = async (id: string): Promise<string> =>
+  (await api.get<{ url: string }>(`/publication/intents/${encodeURIComponent(id)}/google`)).data.url

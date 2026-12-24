@@ -8,8 +8,10 @@ import { Files } from './Files'
 
 const mocks = vi.hoisted(() => ({
   confirm: vi.fn(), copy: vi.fn(), publish: vi.fn(), notifyError: vi.fn(),
+  save: vi.fn(), google: vi.fn(),
   drive: { busyId: null, error: '', cancel: vi.fn(), toggleSeed: vi.fn(), toggleArchive: vi.fn() },
 }))
+vi.mock('../../../../lib/saveToDevice', async original => ({ ...await original<object>(), saveToDevice: mocks.save, openInGoogle: mocks.google, opensInGoogle: () => true }))
 vi.mock('../../../ConfirmDialog', () => ({ useConfirm: () => mocks.confirm }))
 vi.mock('../../../Toast', () => ({ useToast: () => ({ notify: vi.fn(), notifyError: mocks.notifyError }) }))
 vi.mock('../../../../lib/clipboard', () => ({ copyToClipboard: mocks.copy }))
@@ -43,6 +45,27 @@ beforeAll(() => { HTMLDialogElement.prototype.showModal = function () { this.ope
 afterAll(() => { HTMLDialogElement.prototype.showModal = showModal })
 beforeEach(async () => { await i18n.changeLanguage('pt'); mocks.confirm.mockResolvedValue(true) })
 afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); mocks.drive.error = '' })
+
+describe('saving to this device', () => {
+  beforeEach(() => { mocks.save.mockResolvedValue(undefined); mocks.google.mockResolvedValue(undefined) })
+  it('saves a finished file, also for a guest', () => {
+    show({ files: [entry({ status: 'completed', progress: 1, bytesDownloaded: 100 })] }, true)
+    open('a.mkv')
+    pick(i18n.t('saveFile.save'))
+    expect(mocks.save).toHaveBeenCalledWith(`/api/stream/${hash}/0?download=1`, 'a.mkv')
+  })
+  it('never touches the seed of a published file', () => {
+    const pub = { id: 'p', state: 'remote_verified', name: 'x.mkv', assetId: `torrent:${hash}:0`, contentSize: 1, sourceMode: 'swarm', seedRequested: true } as Publication
+    show({ pub })
+    open('x.mkv')
+    pick(i18n.t('saveFile.save'))
+    open('x.mkv')
+    pick(i18n.t('saveFile.openGoogle'))
+    expect(mocks.save).toHaveBeenCalledWith('/api/publication/intents/p/file', 'x.mkv')
+    expect(mocks.google).toHaveBeenCalledWith('p')
+    expect(mocks.drive.toggleSeed).not.toHaveBeenCalled()
+  })
+})
 
 describe('a file with a download of its own', () => {
   const row = (extra?: Partial<DownloadEntry>) => ({ files: [entry(extra), entry({ id: 8, fileIndex: 1, filePath: 'Show/b.mkv' })] })

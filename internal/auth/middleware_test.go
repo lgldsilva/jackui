@@ -9,6 +9,7 @@ func TestIsMediaPath(t *testing.T) {
 	media := []string{
 		"/api/shares/4/media",
 		"/api/stream/abc/0",
+		"/api/publication/intents/abc/file", // a browser download
 		"/api/stream/hls/abc/0/index.m3u8",
 		"/api/stream/art/abc",
 		"/api/subtitles/download/123",
@@ -33,6 +34,8 @@ func TestIsMediaPath(t *testing.T) {
 		"/api/config", // sensitive — token must NOT be allowed in query
 		"/api/download",
 		"/api/library/1",
+		"/api/publication/intents", "/api/publication/intents/abc", "/api/publication/intents/abc/google",
+		"/api/publication/intents/abc/def/file", "/api/publication/intents//file",
 		"/api/stream", // exact, no trailing slash
 		// Auto-status kick endpoint: kicks OpenSubtitles fetches and reads fetch
 		// state — poller sends the Bearer header, so a leaked media-scope ?token=

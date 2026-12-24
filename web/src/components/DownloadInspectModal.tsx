@@ -18,6 +18,7 @@ import { errMessage } from '../lib/errMessage'
 import { Sheet } from './Sheet'
 import { useConfirm } from './ConfirmDialog'
 import { useToast } from './Toast'
+import { useSaveFile } from './downloads/useSaveFile'
 
 type Props = {
   readonly download: DownloadEntry | null
@@ -97,6 +98,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
   const { t } = useTranslation()
   const confirm = useConfirm()
   const { notify } = useToast()
+  const save = useSaveFile()
   const [tab, setTab] = useState<Tab>('overview')
   const [details, setDetails] = useState<DownloadDetails | null>(null)
   const [loading, setLoading] = useState(false)
@@ -254,7 +256,15 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
     priority: 'normal',
   } : null
 
-  const filesTabContent = renderFilesTab({ torrent, syntheticFile, filePath: d.filePath, fileIndex: d.fileIndex, fileIcon, siblings: siblings ?? [], adopting, onAdopt: adopt, t })
+  // The file's own row decides, or the row that stands for the whole torrent.
+  const saverOf = (f: StreamFile) => {
+    const row = siblings?.find(s => s.fileIndex === f.index) ?? d
+    const whole = f.size > 0 ? f.downloaded >= f.size || f.progress >= 1 : row.status === 'completed'
+    if (f.index < 0 || !whole || !save.owns(row)) return undefined
+    return () => save.saveFile(d.infoHash, f.index, f.path)
+  }
+
+  const filesTabContent = renderFilesTab({ torrent, syntheticFile, filePath: d.filePath, fileIndex: d.fileIndex, fileIcon, siblings: siblings ?? [], adopting, onAdopt: adopt, saverOf, t })
 
   return (
     <Sheet
