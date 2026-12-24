@@ -24,11 +24,12 @@ it('releases the previous player, scopes library control to the primary and resu
   unmount()
 })
 
-it('names the mount of a library file, so its session opens on the server that reads it', async () => {
+// The player appends its own state to the hash: ':<generation>:<preference>:<retry>'.
+it.each(['', ':0:auto:false', ':3:compatibility:true'])('names the mount of a library file opened as hash%s, so its session opens on the server that reads it', async suffix => {
   const post = vi.mocked(api.post)
   post.mockReset().mockResolvedValue({ data: { status: 'ready' } })
   const { result, unmount } = renderHook(() =>
-    usePlaybackIntent(buildLocalHash('Google Drive', 'filmes/a b.mkv'), true, false, false))
+    usePlaybackIntent(buildLocalHash('Google Drive', 'filmes/a b.mkv') + suffix, true, false, false))
   await waitFor(() => expect(result.current.id).toMatch(/^p1-/))
   unmount()
   expect(post).toHaveBeenCalledTimes(2)
