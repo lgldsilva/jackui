@@ -1895,9 +1895,9 @@
       "confirm": "Apagar",
       "dir": "diretório",
       "file": "arquivo",
-      "batchMessage": "Tem certeza que deseja apagar {{items}}? Esta ação é irreversível. O torrent vinculado (se houver) também é removido: download, pieces no cache e favorito.",
+      "batchMessage": "Tem certeza que deseja apagar {{items}}? Esta ação é irreversível. O torrent vinculado (se houver) também é removido: download, pieces no cache e o seu favorito.",
       "batchFailed": "{{failed}} de {{total}} itens não puderam ser apagados.",
-      "singleMessage": "Tem certeza que deseja apagar <hl>\"{{name}}\"</hl>? Esta ação é irreversível e excluirá o {{kind}} de forma permanente no servidor.<note>O torrent vinculado (se houver) também será removido: registro do download, pieces no cache e marcação de favorito.</note>"
+      "singleMessage": "Tem certeza que deseja apagar <hl>\"{{name}}\"</hl>? Esta ação é irreversível e excluirá o {{kind}} de forma permanente no servidor.<note>O torrent vinculado (se houver) também será removido: registro do download, pieces no cache e a sua marcação de favorito.</note>"
     },
     "clean": {
       "rootTitle": "Remover todas as subpastas vazias deste mount",
