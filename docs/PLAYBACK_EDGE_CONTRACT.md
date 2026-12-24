@@ -15,7 +15,7 @@ v2 replaces two rules of the v1 proposal, by decision of the operator on 2026-12
 | GET `/api/preview/*` with `mount` | edge | primary |
 | POST `/api/local/play/batch` (one mount per batch) | edge | primary |
 | POST `/api/local/playback` | edge, when `sourceMount` names the library | primary |
-| GET `/api/local/mounts` | primary; this edge's own list when the primary is unreachable | same |
+| GET `/api/local/mounts` | primary; this edge's own list when the primary is unreachable or takes over 4 seconds | same |
 | GET/PUT `/api/mounts` (admin) | primary | primary |
 | Every other route, every mutation, the whole-file cache, `duplicates`, `hidden` | primary | primary |
 
