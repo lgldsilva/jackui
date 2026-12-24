@@ -9,6 +9,7 @@ vi.mock('../../api/client', async importOriginal => ({
 vi.mock('../Toast', () => ({ notify: vi.fn(), notifyError: vi.fn() }))
 
 import { favoriteAdd, favoriteRemoveBatch, favoriteSetFolderBatch, favoritesList } from '../../api/client'
+import { setRevealHidden } from '../../lib/reveal'
 import { notify, notifyError } from '../Toast'
 import { useFavorites } from './useFavorites'
 
@@ -31,7 +32,7 @@ beforeEach(() => {
   vi.mocked(favoriteRemoveBatch).mockResolvedValue(ok)
   vi.mocked(favoriteSetFolderBatch).mockResolvedValue(ok)
 })
-afterEach(() => { cleanup(); vi.resetAllMocks() })
+afterEach(() => { cleanup(); setRevealHidden(false); vi.resetAllMocks() })
 
 describe('useFavorites', () => {
   it('sends the category on the heart and on the auto-favorite, once per torrent', async () => {
@@ -44,6 +45,7 @@ describe('useFavorites', () => {
 
     await act(async () => { await h.result.current.toggleFavorite() })
     expect(favoriteRemoveBatch).toHaveBeenCalledWith(['name-a'])
+    h.rerender({ i: info('b'), r: result('b') })
     await act(async () => { h.result.current.autoFavorite(); h.result.current.autoFavorite() })
     expect(favoriteAdd).toHaveBeenCalledTimes(2)
     expect(favoriteAdd).toHaveBeenLastCalledWith(expect.objectContaining({ reason: 'auto-5min', category: 'Movies/HD' }))
@@ -103,6 +105,14 @@ describe('useFavorites', () => {
     expect(notifyError).toHaveBeenCalledTimes(3)
   })
 
+  it('a move queued behind a failed add does not leave a phantom favorite', async () => {
+    const h = await mount({ i: info('a'), r: result('a') })
+    vi.mocked(favoriteAdd).mockRejectedValueOnce(new Error('x'))
+    await act(async () => { void h.result.current.toggleFavorite(); await h.result.current.setFolder(5) })
+    await act(async () => { await h.result.current.refresh() })
+    expect(h.result.current.isFavorite).toBe(false)
+  })
+
   it('says so when the favorite kept its folder', async () => {
     const h = await mount({ i: info('a'), r: result('a') })
     vi.mocked(favoriteAdd).mockResolvedValueOnce({ folderKept: true })
@@ -127,6 +137,53 @@ describe('useFavorites', () => {
     await waitFor(() => expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['name-a'], 5))
     await waitFor(() => expect(notifyError).toHaveBeenCalled())
     expect(h.result.current.isFavorite).toBe(false)
+  })
+
+  it('a favorite removed after the threshold is not brought back, even on a later visit', async () => {
+    vi.mocked(favoritesList).mockResolvedValue([fav('name-a', 'a', 3)])
+    const h = await mount({ i: info('a'), r: result('a') })
+    await act(async () => { await h.result.current.toggleFavorite() })
+    await act(async () => { h.result.current.autoFavorite() })
+    vi.mocked(favoritesList).mockResolvedValue([])
+    h.rerender({ i: info('b'), r: result('b') })
+    await act(async () => { h.result.current.autoFavorite() })
+    h.rerender({ i: info('a'), r: result('a') })
+    await act(async () => { h.result.current.autoFavorite() })
+    expect(favoriteAdd).toHaveBeenCalledTimes(1)
+    expect(favoriteAdd).toHaveBeenCalledWith(expect.objectContaining({ name: 'name-b' }))
+  })
+
+  it('a refresh already under way never overwrites a newer action', async () => {
+    const h = await mount({ i: info('a'), r: result('a') })
+    let answer!: (l: StreamFavorite[]) => void
+    vi.mocked(favoritesList).mockReturnValueOnce(new Promise(res => { answer = res }))
+    act(() => { void h.result.current.refresh() })
+    let pick!: Promise<void>
+    act(() => { pick = h.result.current.setFolder(8) })
+    await act(async () => { answer([fav('name-a', 'a', 7)]); await pick })
+    expect(h.result.current).toMatchObject({ isFavorite: true, folderId: 8 })
+  })
+
+  it('forgets a veiled favorite as soon as the curtain closes, and reloads', async () => {
+    setRevealHidden(true)
+    vi.mocked(favoritesList).mockResolvedValue([fav('name-a', 'a', 4)])
+    const h = await mount({ i: info('a'), r: result('a') })
+    expect(h.result.current.isFavorite).toBe(true)
+    vi.mocked(favoritesList).mockReturnValue(new Promise(() => {}))
+    act(() => setRevealHidden(false))
+    expect(h.result.current.isFavorite).toBe(false)
+    await waitFor(() => expect(favoritesList).toHaveBeenLastCalledWith(false))
+  })
+
+  it('reloads after a partial failure instead of guessing', async () => {
+    vi.mocked(favoritesList).mockResolvedValue([fav('x', 'a', 3), fav('y', 'a', 3)])
+    const h = await mount({ i: info('a'), r: result('a') })
+    vi.mocked(favoriteRemoveBatch).mockResolvedValueOnce({ affected: 1, total: 2, failed: ['y'] })
+    vi.mocked(favoritesList).mockResolvedValue([fav('y', 'a', 3)])
+    await act(async () => { await h.result.current.toggleFavorite() })
+    await act(async () => { await h.result.current.refresh() })
+    await act(async () => { await h.result.current.setFolder(5) })
+    expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['y'], 5)
   })
 
   it('does nothing without a torrent', async () => {
