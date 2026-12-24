@@ -191,7 +191,7 @@ func TestDeleteDuplicates_RejectsBadPaths(t *testing.T) {
 	}
 	baseAbs, _ := filepath.Abs(dir)
 
-	deleted, errs := deleteDuplicates(context.Background(), b, nil, s, "Downloads", baseAbs, []string{
+	deleted, errs := deleteDuplicates(context.Background(), b, linkedPurge{s: s}, "Downloads", baseAbs, []string{
 		"../escape.txt", // ResolvePath rejects the traversal
 		"",              // resolves to the mount root itself
 		"folder",        // a directory
@@ -230,7 +230,7 @@ func TestDeleteDuplicates_FailedLinkLookup_KeepsFile(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	deleted, errs := deleteDuplicates(ctx, b, dls, s, "Downloads", baseAbs, []string{"dup.txt"})
+	deleted, errs := deleteDuplicates(ctx, b, linkedPurge{dls: dls, s: s}, "Downloads", baseAbs, []string{"dup.txt"})
 	if deleted != 0 || len(errs) != 1 {
 		t.Fatalf("deleted=%d errs=%v; want the delete refused", deleted, errs)
 	}
@@ -249,7 +249,7 @@ func TestDeleteDuplicatesInvalidatesListing(t *testing.T) {
 	if entries, err := b.List("Downloads", ""); err != nil || len(entries) != 1 {
 		t.Fatalf("before: %v %v", entries, err)
 	}
-	n, errs := deleteDuplicates(context.Background(), b, nil, nil, "Downloads", root, []string{"dup.txt"})
+	n, errs := deleteDuplicates(context.Background(), b, linkedPurge{}, "Downloads", root, []string{"dup.txt"})
 	if n != 1 || len(errs) != 0 {
 		t.Fatalf("delete: %d %v", n, errs)
 	}

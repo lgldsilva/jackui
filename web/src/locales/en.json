@@ -1892,9 +1892,9 @@
       "confirm": "Delete",
       "dir": "directory",
       "file": "file",
-      "batchMessage": "Are you sure you want to delete {{items}}? This action is irreversible. The linked torrent (if any) is also removed: download, cached pieces and favorite.",
+      "batchMessage": "Are you sure you want to delete {{items}}? This action is irreversible. The linked torrent (if any) is also removed: download, cached pieces and your favorite.",
       "batchFailed": "{{failed}} of {{total}} items could not be deleted.",
-      "singleMessage": "Are you sure you want to delete <hl>\"{{name}}\"</hl>? This action is irreversible and will permanently delete the {{kind}} on the server.<note>The linked torrent (if any) will also be removed: download record, cached pieces and favorite flag.</note>"
+      "singleMessage": "Are you sure you want to delete <hl>\"{{name}}\"</hl>? This action is irreversible and will permanently delete the {{kind}} on the server.<note>The linked torrent (if any) will also be removed: download record, cached pieces and your favorite flag.</note>"
     },
     "clean": {
       "rootTitle": "Remove all empty subfolders in this mount",

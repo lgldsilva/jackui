@@ -121,6 +121,17 @@ func (f *FavoritesStore) Remove(ctx context.Context, name string, userID int, in
 	return err
 }
 
+// RemoveTorrent unmarks userID's favorite of one torrent. The name alone does not
+// tell torrents apart, so a favorite of another info_hash, or of none, is kept.
+func (f *FavoritesStore) RemoveTorrent(ctx context.Context, name, infoHash string, userID int) error {
+	if f == nil || infoHash == "" {
+		return nil
+	}
+	_, err := f.db.ExecContext(ctx,
+		"DELETE FROM favorites WHERE name = ? AND user_id = ? AND LOWER(info_hash) = LOWER(?)", name, userID, infoHash)
+	return err
+}
+
 // IsFavorite reports whether the given on-disk name is favorited (by any user).
 // Used by Streamer cache eviction logic: favorites of all users are deferred to
 // the LAST eviction tier (never the first).

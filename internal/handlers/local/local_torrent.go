@@ -5,24 +5,38 @@ import (
 	"log"
 
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
-// purgeLinkedTorrents tears down the torrent(s) tied to a deleted local path:
-// drops the active torrent, wipes its piece cache, clears the favorite, and
-// removes the download row. Returns how many rows were removed. Best-effort —
-// a failure on one step doesn't abort the others.
-func purgeLinkedTorrents(dls *downloads.Store, s *streamer.Streamer, linked []downloads.Download) int {
+// linkedPurge is what a local delete needs to tear down the torrents of the
+// deleted path. by is the user who asked for the delete.
+type linkedPurge struct {
+	dls *downloads.Store
+	s   *streamer.Streamer
+	by  int
+}
+
+func newLinkedPurge(c *gin.Context, dls *downloads.Store, s *streamer.Streamer) linkedPurge {
+	by, _, _ := auth.UserIDFromCtx(c)
+	return linkedPurge{dls: dls, s: s, by: by}
+}
+
+// run drops each linked torrent, wipes its piece cache, clears the caller's own
+// favorite of it, and removes the download row. Returns how many rows were
+// removed. Best-effort — a failure on one step doesn't abort the others.
+func (p linkedPurge) run(linked []downloads.Download) int {
 	removed := 0
 	// The file is already gone when this runs, so the row/favourite teardown must
 	// not be cut short by the caller's request ending.
 	ctx, cancel := postOpCtx()
 	defer cancel()
 	for _, d := range linked {
-		dropTorrentFromStreamer(ctx, s, d)
-		if err := dls.Delete(ctx, d.UserID, d.ID); err == nil {
+		dropTorrentFromStreamer(ctx, p.s, d, p.by)
+		if err := p.dls.Delete(ctx, d.UserID, d.ID); err == nil {
 			removed++
 		}
 	}
@@ -30,9 +44,11 @@ func purgeLinkedTorrents(dls *downloads.Store, s *streamer.Streamer, linked []do
 }
 
 // dropTorrentFromStreamer tears down a single torrent's streamer-side state:
-// drops the active torrent, wipes its piece cache, and clears the favorite.
+// drops the active torrent, wipes its piece cache, and clears the favorite
+// user by has of it: favorites are personal, so everyone else's stay, even the
+// download owner's when an admin deletes the file.
 // Best-effort — each step is independent.
-func dropTorrentFromStreamer(ctx context.Context, s *streamer.Streamer, d downloads.Download) {
+func dropTorrentFromStreamer(ctx context.Context, s *streamer.Streamer, d downloads.Download, by int) {
 	if s == nil {
 		return
 	}
@@ -47,7 +63,7 @@ func dropTorrentFromStreamer(ctx context.Context, s *streamer.Streamer, d downlo
 	}
 	_ = s.ClearEntry(d.Name) // wipe pieces from the cache (DataDir/<name>)
 	if favs := s.Favorites(); favs != nil {
-		_ = favs.Remove(ctx, d.Name, d.UserID, true)
+		_ = favs.RemoveTorrent(ctx, d.Name, d.InfoHash, by)
 	}
 }
 

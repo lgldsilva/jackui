@@ -235,7 +235,7 @@ func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Stre
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 			return
 		}
-		deleted, errs := deleteDuplicates(c.Request.Context(), b, dls, s, req.Mount, baseAbs, visible)
+		deleted, errs := deleteDuplicates(c.Request.Context(), b, newLinkedPurge(c, dls, s), req.Mount, baseAbs, visible)
 		c.JSON(http.StatusOK, gin.H{"deleted": deleted, "errors": errs})
 	}
 }
@@ -266,7 +266,7 @@ func filterVisibleDedupPaths(c *gin.Context, s *streamer.Streamer, mount string,
 	return out
 }
 
-func deleteDuplicates(ctx context.Context, b *lb.Browser, dls *downloads.Store, s *streamer.Streamer, mount, baseAbs string, paths []string) (int, []string) {
+func deleteDuplicates(ctx context.Context, b *lb.Browser, purge linkedPurge, mount, baseAbs string, paths []string) (int, []string) {
 	deleted := 0
 	errs := []string{}
 	for _, p := range paths {
@@ -281,9 +281,9 @@ func deleteDuplicates(ctx context.Context, b *lb.Browser, dls *downloads.Store, 
 			continue
 		}
 		var linked []downloads.Download
-		if dls != nil {
+		if purge.dls != nil {
 			var lerr error
-			if linked, lerr = dls.FindByPathPrefix(ctx, abs); lerr != nil {
+			if linked, lerr = purge.dls.FindByPathPrefix(ctx, abs); lerr != nil {
 				// Never delete on a failed lookup (it would orphan the rows).
 				errs = append(errs, p+": "+lerr.Error())
 				continue
@@ -294,7 +294,7 @@ func deleteDuplicates(ctx context.Context, b *lb.Browser, dls *downloads.Store, 
 			continue
 		}
 		b.InvalidatePath(abs)
-		purgeLinkedTorrents(dls, s, linked)
+		purge.run(linked)
 		deleted++
 	}
 	return deleted, errs
