@@ -40,6 +40,11 @@ export const publicationFileURL = (id: string) => `/api/publication/intents/${en
 
 export const baseName = (path: string) => path.split('/').pop() || path
 
+/** Old publications have no name, and neither does the server's answer: the
+ * asset id at least tells them apart, where a browser would save them all as "file". */
+export const publicationFileName = (p: Pick<Publication, 'assetId'>, shown: string) =>
+  shown && shown !== p.assetId ? baseName(shown) : p.assetId.replaceAll(/[/:]/g, '_')
+
 const reasons: Record<number, string> = { 403: 'notAllowed', 404: 'notFound', 409: 'notReady', 502: 'unavailable', 503: 'unavailable' }
 const failure = (reason = 'generic') => new Error(i18n.t(`saveFile.errors.${reason}`))
 const statusOf = (e: unknown) => (e as { response?: { status?: number } })?.response?.status ?? 0

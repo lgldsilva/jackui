@@ -5,7 +5,7 @@ import type { Publication } from '../../api/publication'
 import { useAuthOptional } from '../../auth/AuthContext'
 import { useCanExport } from '../../auth/useCanExport'
 import {
-  baseName, openInGoogle, opensInGoogle, ownsFile, publicationFileURL, savableDownload, savablePublication, saveToDevice, torrentFileURL,
+  baseName, openInGoogle, opensInGoogle, ownsFile, publicationFileName, publicationFileURL, savableDownload, savablePublication, saveToDevice, torrentFileURL,
 } from '../../lib/saveToDevice'
 import { usePublication } from '../publication/PublicationContext'
 import { useToast } from '../Toast'
@@ -45,7 +45,7 @@ export function useSaveFile() {
     /** choose: shows the files of a torrent that has several. */
     saveDownload: (d: DownloadEntry, choose?: () => void) => run(d.fileIndex >= 0
       ? saveToDevice(torrentFileURL(d.infoHash, d.fileIndex), baseName(d.filePath || d.name)) : saveWhole(d, choose)),
-    savePublication: (p: Publication, name = p.name) => run(saveToDevice(publicationFileURL(p.id), baseName(name))),
+    savePublication: (p: Publication, shown = p.name) => run(saveToDevice(publicationFileURL(p.id), publicationFileName(p, shown))),
     openGoogle: (p: Publication) => run(openInGoogle(p.id)),
   }
 }

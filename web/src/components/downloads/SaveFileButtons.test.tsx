@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import type { DownloadEntry } from '../../api/downloads'
 import type { Publication } from '../../api/publication'
 import i18n from '../../lib/i18n'
 import { fileIcon, renderFilesTab, type FilesTabProps } from '../downloadInspect/FilesTab'
 import { SaveDownloadButton, SavePublicationButtons } from './SaveFileButtons'
+import { useSaveFile } from './useSaveFile'
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(), google: vi.fn(), details: vi.fn(), notify: vi.fn(), notifyError: vi.fn(), canExport: true,
@@ -92,6 +93,16 @@ describe('SavePublicationButtons', () => {
     mocks.destinations = [{ accountId: 'a', logicalId: 'l', encrypted: true }]
     show()
     expect(screen.getAllByRole('button').map(b => b.textContent?.trim())).toEqual([saveLabel])
+  })
+  it.each([
+    ['', 'Show/Filme antigo.mkv', 'Filme antigo.mkv'],
+    ['', undefined, 'torrent_abc_3'], ['', 'torrent/abc/3', 'torrent_abc_3'], // all an old publication may have
+    ['x.mkv', undefined, 'x.mkv'],
+  ])('never saves under an empty or meaningless name: %j, %j', async (name, shown, saved) => {
+    const { result } = renderHook(() => useSaveFile())
+    act(() => result.current.savePublication(p({ name, assetId: 'torrent/abc/3' }), shown))
+    await waitFor(() => expect(result.current.busy).toBe(false))
+    expect(mocks.save).toHaveBeenCalledWith('/api/publication/intents/pub/file', saved)
   })
   it('offers nothing before the file is there or without the permission', () => {
     show(p({ state: 'publishing' }))
