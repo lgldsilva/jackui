@@ -143,6 +143,47 @@ it('never takes the wake lock on desktop', () => {
   expect(request).not.toHaveBeenCalled()
 })
 
+describe('iPad presenting itself as a Mac', () => {
+  const MAC_SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15'
+  beforeEach(() => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(MAC_SAFARI)
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 })
+  })
+  afterEach(() => { Reflect.deleteProperty(navigator, 'maxTouchPoints') })
+
+  it('keeps the tap and the screen like the iPhone', async () => {
+    const { rerender } = render(<VideoPlayerElement {...props()} />)
+    await act(async () => { fireEvent.click(playButton()!) })
+    expect(request).toHaveBeenCalledWith('screen')
+    rerender(<VideoPlayerElement {...props({ streamURL: '/api/a.mp4' })} />)
+    expect(videoRef.current!.getAttribute('src')).toBe('/api/a.mp4')
+  })
+})
+
+// Home Screen apps before iOS 18.4 (and Safari before 16.4) cannot keep the
+// screen on: the phone locks, and the play has to survive that by itself.
+describe.each([
+  ['missing', () => { Reflect.deleteProperty(navigator, 'wakeLock') }],
+  ['refused', () => { request.mockRejectedValue(Object.assign(new Error('denied'), { name: 'NotAllowedError' })) }],
+])('wake lock %s', (_name, breakIt) => {
+  it('still plays with one tap and again after unlocking', async () => {
+    breakIt()
+    const { rerender } = render(<VideoPlayerElement {...props()} />)
+    await act(async () => { fireEvent.click(playButton()!) })
+    rerender(<VideoPlayerElement {...props({ streamURL: '/api/a.mp4' })} />)
+    expect(videoRef.current!.getAttribute('src')).toBe('/api/a.mp4')
+    expect(playButton()).toBeNull()
+
+    play.mockClear()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(play).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(play).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('desktop after the resume prompt', () => {
   const desktop = { disableNativeAutoplay: false, streamURL: '/api/a.mp4' }
   const answerPrompt = (button: number) => {
