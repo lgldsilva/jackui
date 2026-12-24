@@ -49,7 +49,20 @@ export function SimpleAudioPlayer({
   // attachedSrcRef guard avoids re-firing on the same src (re-render).
   useEffect(() => {
     const el = audioRef.current
-    if (!el || !src) return
+    if (!el) return
+    if (!src) {
+      // The URL went away with a track attached (a switch to a torrent that is
+      // not ready yet). React only removes the attribute, and that does not stop
+      // the media: the old track would play on, without its viewer lease, under
+      // the new one's title. load() resets the element; clearing the ref lets
+      // the same track start again if the user goes back to it.
+      if (attachedSrcRef.current) {
+        attachedSrcRef.current = ''
+        el.pause()
+        el.load()
+      }
+      return
+    }
     if (attachedSrcRef.current === src) return
     attachedSrcRef.current = src
     if (blessedRef.current) {

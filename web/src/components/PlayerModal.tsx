@@ -324,7 +324,7 @@ export default function PlayerModal({
 
   // In-torrent queue + transport + audio engine + keyboard/media-session.
   const transport = usePlayerTransport({
-    info, selectedFile, shuffle, repeat, audioMode, minimized, mediaToken, playlist, sidebarOpen,
+    info, selectedFile, shuffle, repeat, audioMode, minimized, mediaToken, serverReady, playlist, sidebarOpen,
     onAutoAdvance,
     onPlaylistAdvance, onPlaylistPrevious, onProgress, videoRef, audioRef, handleRequestFullscreen,
     fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc, resetForFile, setCurrentTime, setDuration,

@@ -52,10 +52,18 @@ export const streamPrefetch = async (hash: string, fileIdx: number): Promise<voi
   }
 }
 
-export const streamViewerOpen = async (hash: string): Promise<void> => {
-  await api.post(`/stream/${hash}/viewer`)
+// The axios instance has no default timeout, and the lease hook chains the
+// close after the open — a request that never settles would hold that chain
+// (and the pending release) forever. Both viewer calls get this bound.
+export const VIEWER_REQUEST_TIMEOUT_MS = 15_000
+
+// playback (optional) is this acquisition's id (?playback=). The backend keys
+// the lease by user + id, so each acquisition is released exactly once and a
+// duplicate or foreign DELETE is a no-op.
+export const streamViewerOpen = async (hash: string, playback?: string): Promise<void> => {
+  await api.post(`/stream/${hash}/viewer`, undefined, { params: playback ? { playback } : undefined, timeout: VIEWER_REQUEST_TIMEOUT_MS })
 }
 
-export const streamViewerClose = async (hash: string): Promise<void> => {
-  await api.delete(`/stream/${hash}/viewer`)
+export const streamViewerClose = async (hash: string, playback?: string): Promise<void> => {
+  await api.delete(`/stream/${hash}/viewer`, { params: playback ? { playback } : undefined, timeout: VIEWER_REQUEST_TIMEOUT_MS })
 }

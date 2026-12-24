@@ -196,7 +196,10 @@ func StreamInfo(s *streamer.Streamer) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		info, err := s.Get(h)
+		// A poll is monitoring, not use (same reason as the *arr torrent-get):
+		// the Files tab refreshes this every ~5s, and treating it as a read
+		// would postpone the post-viewer grace drop forever.
+		info, err := s.GetUntouched(h)
 		if err != nil {
 			httpshared.RespondError(c, http.StatusNotFound, err)
 			return

@@ -7,9 +7,9 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 )
 
-// The frontend releases a viewer lease only on React unmount — there is no
-// pagehide/beforeunload release — so a dead tab or mobile app leaves
-// viewers > 0 forever. These tests pin the reaper's bound: a lease is trusted
+// The frontend releases a viewer lease when the player closes; a client that
+// dies without sending the release (crash, killed mobile app, discarded page)
+// leaves viewers > 0. These tests pin the reaper's bound: a lease is trusted
 // for ViewerLeaseTTL after the last AcquireViewer, no longer. A torrent pinned
 // by a stale lease was unreachable by EVERY teardown path (reaper, drop,
 // dropIfStillIdle) — one of the confirmed memory-retention mechanisms.

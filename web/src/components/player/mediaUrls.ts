@@ -203,8 +203,11 @@ export function computeMediaUrls(input: MediaUrlInput) {
   })
   const subtitleVttURL = buildSubtitleVttURL(input, tokenMissing, burnSubFileId)
 
+  // Readiness belongs to the torrent in `info`: these URLs are playback
+  // exactly like the <video> src, so they appear only once the authoritative
+  // add resolved (the resolution that also takes its viewer lease).
   let vlcURL = ''
-  if (info && selectedFile >= 0) {
+  if (info && selectedFile >= 0 && serverReady) {
     const transcodeParam = forceH264 ? 'h264' : undefined
     vlcURL = streamPlaylistM3UURL(info.infoHash, selectedFile, transcodeParam)
   }
@@ -215,7 +218,7 @@ export function computeMediaUrls(input: MediaUrlInput) {
   // as the payload of the scheme links AND exposed below as directURL for the
   // "Copiar URL" item — any external app can ingest it.
   let absoluteDirectURL = ''
-  if (info && selectedFile >= 0) {
+  if (info && selectedFile >= 0 && serverReady) {
     const directPath = streamFileURL(info.infoHash, selectedFile, mediaToken)
     absoluteDirectURL = `${globalThis.location?.origin ?? ''}${directPath}`
     iinaURL = `iina://weblink?url=${encodeURIComponent(absoluteDirectURL)}`
