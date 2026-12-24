@@ -37,6 +37,7 @@ import { ActiveStreamView } from './player/ActiveStreamView'
 import { usePlayerDownloads } from './player/usePlayerDownloads'
 import { usePlayerShellFocus } from './player/usePlayerShellFocus'
 import { useStreamSession } from './player/useStreamSession'
+import { useScreenWakeLock } from './player/useScreenWakeLock'
 import { emptyWatched } from './player/watchedAccumulator'
 import { useResumePlayback } from './player/useResumePlayback'
 import { useVideoFallback } from './player/useVideoFallback'
@@ -315,6 +316,9 @@ export default function PlayerModal({
     setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
   })
+
+  // iOS: a slow swarm must not let the phone auto-lock before there is a player.
+  useScreenWakeLock(isIOS() && loading)
 
   // Resume-position plumbing (library fetch, final persist, seek/autoplay on canplay).
   const { handleVideoCanPlay } = useResumePlayback({

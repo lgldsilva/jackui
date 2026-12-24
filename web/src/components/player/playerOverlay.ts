@@ -14,6 +14,9 @@ export type StartOverlayInput = {
   // iOS-audio (tap-to-play): nothing buffers without a gesture, so the spinner would spin
   // forever. Suppresses the spinner in favor of the "Play" overlay.
   disableNativeAutoplay: boolean
+  // iOS, after the tap: the user asked to play and the media hasn't started. The
+  // spinner takes the button's place until it really plays, buffered or not.
+  pendingPlay?: boolean
   currentTime: number
   bufferedEnd: number
 }
@@ -22,15 +25,16 @@ export type StartOverlayInput = {
 // while nothing has played or buffered yet — and never on iOS-audio (there the
 // "Play" overlay takes over, otherwise the spinner would spin forever waiting for a gesture).
 export function shouldShowStartOverlay(o: StartOverlayInput): boolean {
-  return !o.videoError && !o.engineActive && !o.suppressStartOverlay && !o.disableNativeAutoplay
-    && o.currentTime === 0 && o.bufferedEnd === 0
+  if (o.videoError || o.engineActive || o.currentTime !== 0) return false
+  if (o.pendingPlay) return true
+  return !o.suppressStartOverlay && !o.disableNativeAutoplay && o.bufferedEnd === 0
 }
 
 export type StartAudioOverlayInput = {
   // iOS-audio: Apple requires a gesture to play; the "Play" overlay is the trigger.
   disableNativeAutoplay: boolean
-  // the user already tapped the overlay (immediate dismissal, before the playhead moves).
-  startOverlayDismissed: boolean
+  // the user already tapped the overlay and playback is still on its way.
+  pendingPlay: boolean
   videoError: boolean
   // the resume prompt has its own buttons (continue/restart) — don't overlay it.
   showResumePrompt: boolean
@@ -41,7 +45,7 @@ export type StartAudioOverlayInput = {
 // iOS-audio only, before the tap (not dismissed), no error, no resume prompt and
 // playhead at 0. Tapping it (gesture) is what actually starts playback on iPhone/iPad.
 export function shouldShowStartAudioOverlay(o: StartAudioOverlayInput): boolean {
-  return o.disableNativeAutoplay && !o.startOverlayDismissed
+  return o.disableNativeAutoplay && !o.pendingPlay
     && !o.videoError && !o.showResumePrompt && o.currentTime === 0
 }
 
