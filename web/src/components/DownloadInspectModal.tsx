@@ -273,7 +273,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
     return () => save.saveFile(d.infoHash, f.index, f.path)
   }
 
-  const filesTabContent = renderFilesTab({ torrent: listed, syntheticFile, filePath: d.filePath, fileIndex: d.fileIndex, fileIcon, siblings: siblings ?? [], adopting, onAdopt: adopt, saverOf, t })
+  const filesTabContent = renderFilesTab({ torrent: listed, syntheticFile, filePath: d.filePath, fileIndex: d.fileIndex, fileIcon, siblings: siblings ?? [], adopting, onAdopt: adopt, saverOf, saving: save.busy, t })
 
   return (
     <Sheet

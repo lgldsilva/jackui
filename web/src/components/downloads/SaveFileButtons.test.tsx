@@ -113,6 +113,9 @@ describe('files of the details dialog', () => {
     expect(screen.getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual(['Salvar f1.mkv neste dispositivo'])
     click('Salvar f1.mkv neste dispositivo')
     expect(save).toHaveBeenCalled()
+    cleanup()
+    render(<>{renderFilesTab(props({ saverOf: () => save, saving: true }))}</>)
+    screen.getAllByRole('button').forEach(b => expect(b).toBeDisabled())
   })
   it('still offers the files of a partial download that are missing', () => {
     render(<>{renderFilesTab(props({ fileIndex: 0, siblings: [d({ fileIndex: 0 })] }))}</>)

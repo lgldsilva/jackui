@@ -422,6 +422,15 @@ func TestOpeningWriterSendsNothingAfterAFailure(t *testing.T) {
 	}
 }
 
+func TestAttachmentWithoutANameLeavesItToThePage(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	attachment(c, "", "tag")
+	if got := w.Header().Get(HeaderContentDisp); got != "attachment" {
+		t.Fatalf("sent as %q", got)
+	}
+}
+
 func TestAttachmentNamesSurviveAnyCharacter(t *testing.T) {
 	for _, name := range []string{"Épico 日本.mkv", `say "hi"; x=1.mkv`, "a\r\nSet-Cookie: x=1.mkv", "100%.mkv", `back\slash.mkv`} {
 		w := httptest.NewRecorder()

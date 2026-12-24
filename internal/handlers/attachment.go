@@ -13,7 +13,7 @@ import (
 // exact bytes: a paused download resumes only against the same ones.
 func attachment(c *gin.Context, name, etag string) {
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(name)})
-	if disposition == "" {
+	if disposition == "" || name == "" { // unknown (old publications): the page names it
 		disposition = "attachment"
 	}
 	h := c.Writer.Header()

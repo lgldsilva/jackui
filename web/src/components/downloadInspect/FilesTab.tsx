@@ -33,14 +33,16 @@ export type FilesTabProps = {
   readonly onAdopt: (f: StreamFile) => void
   /** Saves a whole file to the device; undefined when this one cannot be. */
   readonly saverOf: (f: StreamFile) => (() => void) | undefined
+  /** One is being asked for right now. */
+  readonly saving?: boolean
   readonly t: TFn
 }
 
-function SaveButton({ save, path, t }: { readonly save?: () => void; readonly path: string; readonly t: TFn }) {
+function SaveButton({ save, busy, path, t }: { readonly save?: () => void; readonly busy?: boolean; readonly path: string; readonly t: TFn }) {
   if (!save) return null
   return (
-    <button type="button" onClick={save} title={t('saveFile.save')} aria-label={t('saveFile.saveNamed', { name: path })}
-      className="flex-shrink-0 p-1.5 rounded-md text-text-secondary hover:text-text-primary hover:bg-surface-tertiary transition-colors">
+    <button type="button" onClick={save} disabled={busy} title={t('saveFile.save')} aria-label={t('saveFile.saveNamed', { name: path })}
+      className="flex-shrink-0 p-1.5 rounded-md text-text-secondary hover:text-text-primary hover:bg-surface-tertiary disabled:opacity-50 transition-colors">
       <HardDriveDownload className="w-4 h-4" />
     </button>
   )
@@ -57,7 +59,7 @@ function trackedStatusCell(done: boolean, pct: number | null, t: TFn): React.Rea
 }
 
 export function renderFilesTab(props: FilesTabProps): React.ReactNode {
-  const { torrent, syntheticFile, filePath, fileIndex, fileIcon, siblings, adopting, onAdopt, saverOf, t } = props
+  const { torrent, syntheticFile, filePath, fileIndex, fileIcon, siblings, adopting, onAdopt, saverOf, saving, t } = props
   if (!torrent && !syntheticFile) {
     return (
       <p className="text-xs text-text-muted italic py-2">
@@ -78,7 +80,7 @@ export function renderFilesTab(props: FilesTabProps): React.ReactNode {
             <p className="text-xs text-text-secondary">{formatBytes(syntheticFile.size)}</p>
             <p className="text-[10px] text-green-400 uppercase tracking-wide">{t('downloads.inspect.thisDownload')}</p>
           </div>
-          <SaveButton save={saverOf(syntheticFile)} path={syntheticFile.path} t={t} />
+          <SaveButton busy={saving} save={saverOf(syntheticFile)} path={syntheticFile.path} t={t} />
         </li>
       </ul>
     )
@@ -137,7 +139,7 @@ export function renderFilesTab(props: FilesTabProps): React.ReactNode {
                 </button>
               )}
               {f.size > 0 && <span className="text-xs text-text-muted tabular-nums flex-shrink-0">{formatBytes(f.size)}</span>}
-              <SaveButton save={saverOf(f)} path={f.path} t={t} />
+              <SaveButton busy={saving} save={saverOf(f)} path={f.path} t={t} />
             </li>
           )
         })}
