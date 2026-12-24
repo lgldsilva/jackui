@@ -35,6 +35,7 @@ type seedGate struct {
 	mu       sync.Mutex
 	selected []bool            // by piece: overlaps a file to seed
 	files    map[int]pieceSpan // the relocated files
+	cached   map[int]pieceSpan // the other files that were whole when hidden
 	shown    map[int]time.Time // by piece: when it was last put to use
 	open     map[pieceSpan]int // readers per piece range
 }
@@ -45,7 +46,7 @@ type pieceSpan struct{ begin, end int }
 // newSeedGate is the gate of a torrent whose relocated files are layout; active
 // tells which of them to seed.
 func newSeedGate(info *metainfo.Info, layout map[int]string, active func(int) bool) *seedGate {
-	g := &seedGate{shown: map[int]time.Time{}, open: map[pieceSpan]int{}, files: map[int]pieceSpan{}}
+	g := &seedGate{shown: map[int]time.Time{}, open: map[pieceSpan]int{}, files: map[int]pieceSpan{}, cached: map[int]pieceSpan{}}
 	if info.PieceLength > 0 {
 		for i, f := range info.UpvertedFiles() {
 			if layout[i] != "" && f.Length > 0 {
@@ -102,24 +103,63 @@ func (g *seedGate) offers(i int) bool {
 	return shown || (i < len(g.selected) && g.selected[i])
 }
 
-// hiddenFinished is the finished files the engine takes for incomplete because
-// some piece of theirs is hidden. They are on disk (relocatedLayout checked).
-func (g *seedGate) hiddenFinished() map[int]bool {
+// hiddenWhole is the files the engine takes for incomplete only because some
+// piece of theirs is hidden: the finished ones, on disk when the torrent was
+// opened, and those of the piece cache that were whole when they were hidden.
+func (g *seedGate) hiddenWhole() map[int]bool {
 	if g == nil {
 		return nil
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	out := map[int]bool{}
-	for file, span := range g.files {
-		for i := span.begin; i < min(span.end, len(g.selected)); i++ {
-			if _, shown := g.shown[i]; !shown && !g.selected[i] {
+	for _, files := range []map[int]pieceSpan{g.files, g.cached} {
+		for file, span := range files {
+			if !g.offersAllLocked(span) {
 				out[file] = true
-				break
 			}
 		}
 	}
 	return out
+}
+
+func (g *seedGate) offersAllLocked(span pieceSpan) bool {
+	for i := span.begin; i < min(span.end, len(g.selected)); i++ {
+		if _, shown := g.shown[i]; !shown && !g.selected[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// rememberWhole notes, before the idle pieces are hidden, which files of the
+// piece cache are whole. One already hidden in part keeps what was noted: only
+// a piece it shares with a neighbour was shown since.
+func (g *seedGate) rememberWhole(t *torrent.Torrent, idle []int) {
+	hiding := make([]bool, t.NumPieces())
+	for _, i := range idle {
+		hiding[i] = true
+	}
+	for n, f := range t.Files() {
+		span := spanOf(f)
+		if _, relocated := g.files[n]; relocated || !slices.Contains(hiding[span.begin:span.end], true) {
+			continue
+		}
+		g.mu.Lock()
+		visible := g.offersAllLocked(span)
+		g.mu.Unlock()
+		if !visible {
+			continue
+		}
+		whole := !slices.ContainsFunc(f.State(), func(p torrent.FilePieceState) bool { return !p.Complete })
+		g.mu.Lock()
+		if whole {
+			g.cached[n] = span
+		} else {
+			delete(g.cached, n)
+		}
+		g.mu.Unlock()
+	}
 }
 
 // touch records that piece i, not offered by the selection, was just put to use.
@@ -204,6 +244,7 @@ func (g *seedGate) hide(t *torrent.Torrent, cutoff time.Time) {
 	}
 	inUse := piecesIn(busy, t.NumPieces())
 	idle = slices.DeleteFunc(idle, func(i int) bool { return inUse[i] })
+	g.rememberWhole(t, idle)
 	for _, i := range idle {
 		t.Piece(i).SetPriority(types.PiecePriorityNone)
 	}

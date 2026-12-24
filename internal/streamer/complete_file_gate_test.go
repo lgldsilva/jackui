@@ -95,8 +95,8 @@ func TestCompleteFileRefusedHoldsNothing(t *testing.T) {
 	}
 }
 
-// The player and the file lists take these numbers for what is on disk. A
-// finished file kept out of the seed is there; one nobody finished is not.
+// The player and the file lists take a file for missing by these numbers. A
+// finished one kept out of the seed is on disk; one nobody finished is not.
 func TestInfoReportsAFinishedFileHiddenFromTheSeedAsWhole(t *testing.T) {
 	f := newSelFixture(t, 0, 1, 3)
 	f.stopped[3] = true
@@ -113,4 +113,42 @@ func TestInfoReportsAFinishedFileHiddenFromTheSeedAsWhole(t *testing.T) {
 			t.Errorf("%s: %d bytes, progress %v; whole = %v", got.Path, got.Downloaded, got.Progress, whole)
 		}
 	}
+}
+
+// Watched to the end without being downloaded: still whole in the cache, and
+// still savable, once it is hidden again. Showing a neighbour, which shares a
+// piece with it, does not change that; losing its data does.
+func TestInfoReportsAWatchedFileHiddenAgainAsWhole(t *testing.T) {
+	f := hiddenWhole(t)
+	tor, _ := f.s.Client().Torrent(f.hash)
+	whole := func(when string, want ...bool) {
+		t.Helper()
+		info, err := f.s.Get(f.hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, w := range want {
+			if got := info.Files[i]; (got.Progress == 1) != w || (got.Downloaded == selFile) != w {
+				t.Errorf("%s, %s: %d bytes, progress %v; whole = %v", when, got.Path, got.Downloaded, got.Progress, w)
+			}
+		}
+	}
+	whole("hidden", true, true, true, true)
+
+	r := f.s.openReader(tor.Files()[2])
+	if _, err := io.ReadAll(r); err != nil {
+		t.Fatal(err)
+	}
+	whole("neighbour shown", true, true, true, true)
+	_ = r.Close()
+	f.wantHidden(t, "the seed", tor, 0, 1, 2)
+	whole("neighbour hidden", true, true, true, true)
+
+	selWrite(t, f.cached(3), make([]byte, selFile))
+	release := f.s.holdPieces(tor, spanOf(tor.Files()[3]))
+	verified(t, f.s, f.hash)
+	release()
+	f.wantHidden(t, "the seed without d", tor, 0, 1, 2)
+	// c shares piece 7 with d, which can no longer be verified.
+	whole("data lost", true, true, false, false)
 }
