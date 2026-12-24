@@ -34,6 +34,7 @@ export function ManagerRow({ row, columns, hideZeros, active, checked, disabled,
     <span className="dm-mobile">{Math.floor(row.progress)}% · {t(states[stateOf(row)].label)} · {speed(row.down || row.up)}</span>
     <button className="dm-hit" onClick={e => selection.click(row, e)} onKeyDown={keys}
       onContextMenu={e => { e.preventDefault(); menu(row,e.clientX,e.clientY,e.currentTarget) }}
+      aria-describedby={checked ? 'dm-row-selected' : undefined}
       aria-label={t('manager.details')+' '+row.name}><Info size={16}/></button>
   </div>
 }

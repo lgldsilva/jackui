@@ -22,18 +22,27 @@ const moves: Record<string, (i: number, rows: readonly unknown[]) => number> = {
  * details; a range starts at the row clicked, toggled or reached last. */
 export function useRowSelection({ grid, rows, selected, select, inspect, disabled }: Options) {
   const anchor = useRef<string>()
-  const range = (to: string) => select(new Set(rangeBetween(rows.map(r => r.id), anchor.current, to)))
+  /** Where the last range ended: going on from there extends it. */
+  const end = useRef<string>()
+  const startAt = (id: string) => { anchor.current = end.current = id }
+
+  function range(to: string) {
+    // The start may have been removed, or filtered out.
+    if (!rows.some(r => r.id === anchor.current)) startAt(to)
+    end.current = to
+    select(new Set(rangeBetween(rows.map(r => r.id), anchor.current, to)))
+  }
 
   function toggle(r: Row, extend = false) {
     if (extend && anchor.current !== undefined) return range(r.id)
-    anchor.current = r.id
+    startAt(r.id)
     select(toggled(selected, r.id))
   }
 
   function click(r: Row, keys: Keys) {
     if (!disabled && keys.shiftKey) return range(r.id)
     if (!disabled && (keys.ctrlKey || keys.metaKey)) return toggle(r)
-    anchor.current = r.id
+    startAt(r.id)
     inspect(r)
   }
 
@@ -43,8 +52,9 @@ export function useRowSelection({ grid, rows, selected, select, inspect, disable
     e.preventDefault()
     const to = moves[e.key](rows.indexOf(r), rows)
     grid.current?.querySelectorAll<HTMLElement>('.dm-hit')[to]?.focus()
-    if (!e.shiftKey || disabled) { anchor.current = rows[to].id; return }
-    anchor.current ??= r.id
+    if (!e.shiftKey || disabled) return startAt(rows[to].id)
+    const goesOn = end.current === r.id && anchor.current !== undefined && selected.has(anchor.current)
+    if (!goesOn || !rows.some(row => row.id === anchor.current)) startAt(r.id)
     range(rows[to].id)
   }
 

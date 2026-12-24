@@ -45,6 +45,7 @@
       "no": "Não",
       "path": "Pasta"
     },
+    "rowSelected": "Linha selecionada",
     "tableMenu": {
       "invert": "Inverter seleção",
       "left": "Mover para a esquerda",

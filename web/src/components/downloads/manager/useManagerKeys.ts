@@ -14,7 +14,8 @@ const FOREIGN = `${TYPING},.dm-detail`
 
 function find(e: KeyboardEvent) {
   const field = document.querySelector<HTMLInputElement>('.dm-search input')
-  if (!field || document.activeElement === field) return // again: the browser's own search
+  // Again, or covered by the details on a phone: the browser's own search.
+  if (!field || document.activeElement === field || field.closest('[inert]')) return
   e.preventDefault()
   field.focus()
   field.select()
@@ -23,10 +24,10 @@ function find(e: KeyboardEvent) {
 function press(e: KeyboardEvent, on: Handlers) {
   if (e.defaultPrevented || e.isComposing || e.altKey || document.querySelector(LAYERS)) return
   const command = e.ctrlKey || e.metaKey
-  const key = e.key.toLowerCase()
+  const key = e.key?.toLowerCase() // autofill sends keydowns without a key
   if (command && !e.shiftKey && key === 'f') return find(e)
   const target = e.target instanceof Element ? e.target : undefined
-  if (target?.closest(FOREIGN)) return
+  if (target?.closest(FOREIGN) || (target && target !== document.body && !target.closest('.dm'))) return
   if (command && !e.shiftKey && key === 'a' && on.selectAll) {
     e.preventDefault()
     on.selectAll()
@@ -36,7 +37,7 @@ function press(e: KeyboardEvent, on: Handlers) {
   } else if (!command && key === 'escape') on.escape()
 }
 
-/** Keys of the whole manager page, wherever the focus is on it. */
+/** Keys of the whole manager, wherever the focus is on it, or nowhere. */
 export function useManagerKeys(handlers: Handlers) {
   const latest = useRef(handlers)
   latest.current = handlers

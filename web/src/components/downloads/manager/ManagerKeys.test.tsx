@@ -130,3 +130,47 @@ it('does not remove while another operation runs', () => {
   key(hit('A'), 'Delete')
   expect(mocks.run).not.toHaveBeenCalled()
 })
+
+it('starts a range at the row reached when there is none, or when its start is gone', () => {
+  show()
+  fireEvent.click(hit('B'), { shiftKey: true })
+  fireEvent.click(hit('D'), { shiftKey: true })
+  expect(chosen()).toBe('BCD')
+  fireEvent.click(hit('A'), { ctrlKey: true })
+  const search = document.querySelector<HTMLInputElement>('.dm-search input')!
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('manager.find.regex') }))
+  fireEvent.change(search, { target: { value: '^[B-D]$' } })
+  expect(screen.queryByRole('checkbox', { name: 'A' })).toBeNull()
+  key(hit('B'), 'ArrowDown', { shiftKey: true })
+  key(hit('C'), 'ArrowDown', { shiftKey: true })
+  expect(['B', 'C', 'D'].map(n => (box(n) as HTMLInputElement).checked)).toEqual([true, true, true])
+})
+
+it('starts a keyboard range at the focused row, not at an old one', () => {
+  show()
+  fireEvent.click(hit('D'), { ctrlKey: true })
+  key(document.body, 'Escape')
+  key(hit('A'), 'ArrowDown', { shiftKey: true })
+  expect(chosen()).toBe('AB')
+  key(document.body, 'Escape')
+  key(hit('B'), 'ArrowDown', { shiftKey: true })
+  expect(chosen()).toBe('BC')
+  expect(hit('C')).toHaveAccessibleDescription('Row selected')
+})
+
+it('leaves Ctrl+F to the browser while the details cover the search', () => {
+  show()
+  document.querySelector('.dm-bar')!.setAttribute('inert', '')
+  expect(key(document.body, 'f', { ctrlKey: true })).toBe(true)
+})
+
+it('ignores keys pressed on something outside the manager, and events without a key', () => {
+  show()
+  fireEvent.click(box('A'))
+  const other = document.body.appendChild(document.createElement('button'))
+  key(other, 'Delete'); key(other, 'Escape')
+  fireEvent(document.body, new Event('keydown', { bubbles: true }))
+  other.remove()
+  expect(mocks.run).not.toHaveBeenCalled()
+  expect(chosen()).toBe('A')
+})

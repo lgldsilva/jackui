@@ -34,6 +34,7 @@ export function ManagerTable(p: Readonly<Props>) {
   const selection = useRowSelection({ grid, rows: sorted, selected: p.selected, select: p.select, inspect: p.inspect, disabled: p.disabled })
   const invert = p.disabled || !sorted.length ? undefined : () => p.select(inverted(sorted.map(r => r.id), p.selected))
   return <div className="dm-scroll">
+    <span id="dm-row-selected" hidden>{t('manager.rowSelected')}</span>
     <div ref={grid} className="dm-grid" data-zebra={look.zebra} data-colors={look.colors} data-compact={look.compact}
       style={{ gridTemplateColumns: '30px ' + prefs.template + ' 36px' }}>
       <TableHead prefs={prefs} fit={fit} openMenu={setMenu}>
