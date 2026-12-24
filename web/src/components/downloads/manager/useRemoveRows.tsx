@@ -10,6 +10,9 @@ import { keptLinks, removalSummary, wholeRows } from './removal'
 import type { Content, Row } from './queue'
 import type { JobRunner, Outcome } from './useJobRunner'
 
+/** files: the question starts with "also delete the files" ticked. */
+export type RemoveOptions = { toolbar?: boolean; files?: boolean }
+
 const idsOf = (rows: Row[]) => rows.flatMap(r => r.files).map(d => d.id)
 const streamsOf = (rows: Row[]) => rows.filter(r => !r.files.length).map(r => r.hash)
 
@@ -34,17 +37,17 @@ export function useRemoveRows(c: Content, risk: (d: DownloadEntry) => boolean, t
     }
   }
 
-  async function ask(rows: Row[], leftOut: boolean, toolbar?: boolean) {
+  async function ask(rows: Row[], leftOut: boolean, { toolbar, files: withFiles = false }: RemoveOptions) {
     const preview = await downloadRemovalPreview(idsOf(rows))
-    let files = false
-    const message = <RemoveQuestion rows={rows} preview={preview} leftOut={leftOut} onFiles={v => { files = v }}/>
+    let files = withFiles
+    const message = <RemoveQuestion rows={rows} preview={preview} leftOut={leftOut} withFiles={withFiles} onFiles={v => { files = v }}/>
     const title = t(rows.length === 1 ? 'downloads.page.removeTorrentTitle' : 'downloads.page.removeDownloadsTitle')
     if (!await confirm({ title, message, confirmLabel: t('downloads.page.remove'), destructive: true })) return
     if (files && preview) await track(t('manager.remove.running'), () => removeWithFiles(rows, preview.selection), toolbar)
     else c.onDeleteMany(rows.flatMap(r => r.files), streamsOf(rows), true)
   }
 
-  return async function remove(shown: Row[], toolbar?: boolean) {
+  return async function remove(shown: Row[], options: RemoveOptions = {}) {
     const hashes = streamsOf(shown)
     if (hashes.length === shown.length) {
       if (hashes.length === 1) c.onTorrentDelete(hashes[0])
@@ -54,6 +57,6 @@ export function useRemoveRows(c: Content, risk: (d: DownloadEntry) => boolean, t
     if (asking.current) return // the server is still counting for the first click
     asking.current = true
     const { whole, leftOut } = wholeRows(shown, c, risk)
-    try { await ask(whole, leftOut, toolbar) } finally { asking.current = false }
+    try { await ask(whole, leftOut, options) } finally { asking.current = false }
   }
 }

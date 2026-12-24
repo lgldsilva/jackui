@@ -11,13 +11,15 @@ import {
 } from './rowActions'
 import { archiveJobs, planJobs, priorityJobs, uploadCancelJobs, uploadResumeJobs, verifyJobs, type Job } from './rowJobs'
 import { useJobRunner, type Bulk } from './useJobRunner'
-import { useRemoveRows } from './useRemoveRows'
+import { useRemoveRows, type RemoveOptions } from './useRemoveRows'
 import type { Content, Row, Scope } from './queue'
 
 type Deps = {
   content: Content; scope: Scope; guest: boolean; admin: boolean
   refresh: () => Promise<void>; clear: () => void
 }
+
+type Options = { value?: string } & Bulk & RemoveOptions
 
 function stopAndRemove(c: Content, rows: Row[]) {
   const files = rows.flatMap(r => r.files)
@@ -65,10 +67,10 @@ export function useRowActions({ content: c, scope, guest, admin, refresh, clear 
   }
 
   /** Actions handled by the page (or the browser) instead of the job runner. */
-  function direct(id: ActionId, rows: Row[], { value, toolbar }: { value?: string } & Bulk): boolean {
+  function direct(id: ActionId, rows: Row[], { value, toolbar, files }: Options): boolean {
     const [r] = rows
     switch (id) {
-      case 'remove': void remove(rows, toolbar); return true
+      case 'remove': void remove(rows, { toolbar, files }); return true
       case 'stopRemove': stopAndRemove(c, rows); return true
       case 'promote': c.onPromoteMany(rows.flatMap(promotableFiles)); return true
       case 'publish': publication?.open(r.files[0]); return true
@@ -87,7 +89,7 @@ export function useRowActions({ content: c, scope, guest, admin, refresh, clear 
   }
 
   /** value: the submenu choice (a priority, or what to copy). */
-  function run(id: ActionId, rows: Row[], options: { value?: string } & Bulk = {}) {
+  function run(id: ActionId, rows: Row[], options: Options = {}) {
     if (!direct(id, rows, options)) void execute(id, rows, jobsOf(id, rows, options.value), options)
   }
 

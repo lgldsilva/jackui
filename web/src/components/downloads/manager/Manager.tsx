@@ -6,6 +6,7 @@ import type { PublicationDestination } from '../../../api/publication'
 import { usePublication } from '../../publication/PublicationContext'
 import { queue, type Content, type Scope } from './queue'
 import { countArchived, countRows, facets, serverNames, type Filters } from './filters'
+import { useManagerKeys } from './useManagerKeys'
 import { useKnownFiles } from './useKnownFiles'
 import { useManagerUi, useVisibleRows } from './useManagerView'
 import { ManagerTable } from './ManagerTable'
@@ -83,6 +84,16 @@ export function Manager(p: Readonly<Props>) {
   const actions = useRowActions({ content: c, scope: p.scope, guest: p.guest, admin: p.admin, refresh: p.refresh, clear: () => setSelected(new Set()) })
   const { openMenu, filterMenu } = useFilterMenu({ rows: live, hosts: p.scope.hosts, actions, enabled: !readonly && c.activeTab !== 'network' })
   const targets = menuRows(menu, visible, chosen)
+  const editable = !readonly && c.activeTab !== 'network' && !c.loading
+  useManagerKeys({
+    selectAll: editable ? () => setSelected(new Set(visible.map(r => r.id))) : undefined,
+    // The selection, or without one the row that has the focus.
+    remove: editable && !actions.busy ? (id, files) => {
+      const [plan] = actions.plan(chosen.length ? chosen : visible.filter(r => r.id === id), ['remove'])
+      if (plan) actions.run('remove', plan.rows, { toolbar: true, files })
+    } : undefined,
+    escape: () => selected.size ? setSelected(new Set()) : setFocus(''),
+  })
   return <div className="dm">
     <Heading show={show} setShow={setShow} count={countRows(visible)}
       classic={() => { reset(); ui.release(); p.classic() }}/>

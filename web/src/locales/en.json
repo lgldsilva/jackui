@@ -46,6 +46,7 @@
       "path": "Folder"
     },
     "tableMenu": {
+      "invert": "Invert selection",
       "left": "Move left",
       "right": "Move right",
       "fit": "Fit to content",
