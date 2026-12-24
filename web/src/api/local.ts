@@ -382,21 +382,22 @@ export const localPlay = async (mount: string, path: string, forceHLS = false): 
 
 // localPlayBatch resolves direct-vs-HLS + the URL for MANY local files in ONE
 // call (POST /api/local/play/batch) and PRE-WARMS localPlayableURLCache — exactly
-// as synthesizeLocalInfo does per file, but for the whole folder at once. So a
-// playlist is warmed without the N+1 of one ffprobe per track, and each track's
-// play/auto-advance is instant (cache hit via localStreamInfo, which skips
+// as synthesizeLocalInfo does per file. Callers send only the next few files: each
+// one is an ffprobe, slow on a remote mount. A warmed track's play/auto-advance
+// is instant (cache hit via localStreamInfo, which skips
 // synthesizeLocalInfo when the URL is already cached). forceHLS mirrors
 // synthesizeLocalInfo's iOS choice so the pre-warmed video URL matches the real
 // play (audio ignores it server-side). Best-effort: per-file errors are ignored
-// (that track just falls back to the normal resolve path on play).
+// (that track just falls back to the normal resolve path on play), and so is an
+// answer given without a finished probe: it would stick for the real play.
 export async function localPlayBatch(mount: string, paths: string[]): Promise<void> {
   if (paths.length === 0) return
-  const { data } = await api.post<{ items: { path: string; kind?: 'direct' | 'hls'; url?: string; error?: string }[] }>(
+  const { data } = await api.post<{ items: { path: string; kind?: 'direct' | 'hls'; url?: string; reason?: string; error?: string }[] }>(
     withViewAs('/local/play/batch'),
     { mount, paths, forceHLS: isIOS(), caps: videoCapsParam() || undefined },
   )
   for (const it of data.items ?? []) {
-    if (it.url && it.kind && !it.error) {
+    if (it.url && it.kind && !it.error && !it.reason?.startsWith('probe_')) {
       localPlayableURLCache.set(buildLocalHash(mount, it.path), { url: withViewAs(it.url), kind: it.kind })
     }
   }
