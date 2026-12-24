@@ -100,7 +100,12 @@ func TestNodeRevocationAndStaleAudience(t *testing.T) {
 	now := time.Unix(1000, 0)
 	n.now = func() time.Time { return now }
 	refresh := func() error { return n.Refresh(t.Context()) }
-	if refresh() != nil || refresh() != nil || browser.sets != 2 {
+	for range 2 {
+		if err := refresh(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if browser.sets != 2 {
 		t.Fatalf("SetMounts ran %d times: an unchanged audience must not flush the listings", browser.sets)
 	}
 	pub.libs[0].AllowedUsers = []string{"ana"}

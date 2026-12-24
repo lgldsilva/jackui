@@ -136,6 +136,19 @@ func peerPortRefreshHandler(ctrlURL string, s *streamer.Streamer, restart chan<-
 	}
 }
 
+// setupEdge builds the relay to the primary and the read-only guard. It must
+// precede route registration: gin only applies middleware to routes added
+// after Use.
+func setupEdge(router *gin.Engine, deps *appDeps) {
+	deps.edgeRelay = mustEdgeRelay(deps.cfg.Node.PrimaryURL)
+	var also []string
+	if deps.edgeDrive != nil {
+		deps.edgeDrive.relay = deps.edgeRelay
+		also = []string{"/api/local/playback", "/api/local/play/batch"} // nothing durable
+	}
+	router.Use(middleware.ReadOnlyGuard(deps.dbProbe.Degraded, also...))
+}
+
 func setupRouter(deps *appDeps) *gin.Engine {
 	router := gin.New()
 	applyTrustedProxies(router, deps.cfg.TrustedProxies)
@@ -148,15 +161,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	router.Use(webProtection(deps)...)
 	router.Use(middleware.Gzip())
 	if deps.cfg.IsEdge() {
-		deps.edgeRelay = mustEdgeRelay(deps.cfg.Node.PrimaryURL)
-		var also []string
-		if deps.edgeDrive != nil {
-			deps.edgeDrive.relay = deps.edgeRelay
-			also = []string{"/api/local/playback", "/api/local/play/batch"} // nothing durable
-		}
-		// Must precede route registration: gin only applies middleware to routes
-		// added after Use.
-		router.Use(middleware.ReadOnlyGuard(deps.dbProbe.Degraded, also...))
+		setupEdge(router, deps)
 	}
 
 	router.GET("/healthz", handlers.Health(deps.historyStore, func() bool { return deps.streamSrv != nil }))
