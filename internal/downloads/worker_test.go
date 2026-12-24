@@ -381,12 +381,13 @@ func TestWorkerReconcile_StartsInitForNewDownload(t *testing.T) {
 
 	w.reconcile(*d)
 
+	// The init may already have failed and cleared its entry: without a client it
+	// does so at once. The sequence only grows, so it still tells one started.
 	w.mu.Lock()
-	_, isPending = w.pending[d.ID]
-	retries := failuresOf(w, d.ID)
+	started := w.pendingSeq
 	w.mu.Unlock()
-	if !isPending && retries == 0 {
-		t.Error("expected pending entry or retries incremented after reconcile for new download")
+	if started != 1 {
+		t.Errorf("inits started = %d after reconcile for a new download, want 1", started)
 	}
 }
 
