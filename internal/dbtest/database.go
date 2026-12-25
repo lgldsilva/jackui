@@ -22,20 +22,24 @@ var (
 	alive     *sql.Conn // open until the process ends, see createDatabase
 )
 
-const databasePrefix = "dbtest_p"
+// URL returns the DSN of this process's own database, for tests that open and
+// migrate it themselves. Skips like NewDB.
+func URL(t *testing.T) string {
+	t.Helper()
+	return processDatabase(t, requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true"))
+}
 
 func processDatabase(t *testing.T, base string) string {
 	t.Helper()
 	dbOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
-		name := fmt.Sprintf("%s%d_%d", databasePrefix, os.Getpid(), time.Now().UnixNano())
-		var url string
-		if url, dbErr = withDatabase(base, name); dbErr != nil {
+		var name string
+		if alive, name, dbErr = createDatabase(ctx, base); dbErr != nil {
 			return
 		}
-		if alive, dbErr = createDatabase(ctx, base, name); dbErr == nil {
-			sharedURL, ownedURL = base, url
+		if ownedURL, dbErr = withDatabase(base, name); dbErr == nil {
+			sharedURL = base
 			// Tests that build a DSN themselves, some for child processes, follow.
 			dbErr = os.Setenv(envURL, ownedURL)
 		}
@@ -46,42 +50,61 @@ func processDatabase(t *testing.T, base string) string {
 	return ownedURL
 }
 
-// createDatabase makes the database and returns a connection that holds a lock
-// named after it. PostgreSQL drops the lock with the process, however it ends, so
+// createDatabase makes a database and returns a connection that holds a lock
+// named after it, with its name. PostgreSQL drops the lock with the process, however it ends, so
 // a database whose lock is free has no owner: those are removed here first.
-func createDatabase(ctx context.Context, base, name string) (*sql.Conn, error) {
+func createDatabase(ctx context.Context, base string) (*sql.Conn, string, error) {
 	admin, err := sql.Open("pgx", base)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	conn, err := admin.Conn(ctx)
 	if err != nil {
 		_ = admin.Close()
-		return nil, err
+		return nil, "", err
 	}
-	if err := func() error {
-		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, advisoryKey); err != nil {
+	var name string
+	if err := withSetupLock(ctx, conn, func() error {
+		prefix, err := databasePrefix(ctx, conn)
+		if err != nil {
 			return err
 		}
-		defer func() { _, _ = conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, advisoryKey) }()
-		if err := dropAbandoned(ctx, conn); err != nil {
+		if err := dropAbandoned(ctx, conn, prefix); err != nil {
 			return err
 		}
+		name = fmt.Sprintf("%s%d_%d", prefix, os.Getpid(), time.Now().UnixNano())
 		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, name); err != nil {
 			return err
 		}
-		_, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE %q", name))
+		_, err = conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE %q", name))
 		return err
-	}(); err != nil {
+	}); err != nil {
 		_ = conn.Close()
 		_ = admin.Close()
-		return nil, err
+		return nil, "", err
 	}
-	return conn, nil
+	return conn, name, nil
 }
 
-func dropAbandoned(ctx context.Context, conn *sql.Conn) error {
-	rows, err := conn.QueryContext(ctx, `SELECT datname FROM pg_database WHERE datname ~ ('^' || $1 || '[0-9]+_[0-9]+$')`, databasePrefix)
+// withSetupLock runs fn while no other process creates or removes databases.
+func withSetupLock(ctx context.Context, conn *sql.Conn, fn func() error) error {
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, advisoryKey); err != nil {
+		return err
+	}
+	defer func() { _, _ = conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, advisoryKey) }()
+	return fn()
+}
+
+// databasePrefix starts the names of the databases made from the one conn is in.
+// Locks do not reach another database, but every database is listed: without the
+// origin in the name, runs from two of them would take each other's for abandoned.
+func databasePrefix(ctx context.Context, conn *sql.Conn) (prefix string, err error) {
+	err = conn.QueryRowContext(ctx, `SELECT 'dbtest_' || oid || '_p' FROM pg_database WHERE datname = current_database()`).Scan(&prefix)
+	return prefix, err
+}
+
+func dropAbandoned(ctx context.Context, conn *sql.Conn, prefix string) error {
+	rows, err := conn.QueryContext(ctx, `SELECT datname FROM pg_database WHERE datname ~ ('^' || $1 || '[0-9]+_[0-9]+$')`, prefix)
 	if err != nil {
 		return err
 	}
@@ -94,7 +117,8 @@ func dropAbandoned(ctx context.Context, conn *sql.Conn) error {
 		}
 		names = append(names, n)
 	}
-	if err := rows.Close(); err != nil {
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, n := range names {

@@ -1,11 +1,11 @@
 package dbtest
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
 	"testing"
-	"time"
 )
 
 func openPool(t *testing.T, dsn string) *sql.DB {
@@ -48,46 +48,87 @@ func TestAdvisoryLocksDoNotReachOtherProcesses(t *testing.T) {
 	}
 }
 
-func TestAbandonedDatabasesAreRemoved(t *testing.T) {
-	NewDB(t)
-	shared := openPool(t, sharedURL)
-	exists := func(name string) (n int) {
-		t.Helper()
-		if err := shared.QueryRow(`SELECT count(*) FROM pg_database WHERE datname = $1`, name).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
+func databaseExists(t *testing.T, name string) bool {
+	t.Helper()
+	var n int
+	if err := openPool(t, sharedURL).QueryRow(`SELECT count(*) FROM pg_database WHERE datname = $1`, name).Scan(&n); err != nil {
+		t.Fatal(err)
 	}
-	stamp := time.Now().Format("150405")
-	first, second := databasePrefix+"1_"+stamp, databasePrefix+"2_"+stamp
-	owner, err := createDatabase(t.Context(), sharedURL, first)
+	return n == 1
+}
+
+func newDatabase(t *testing.T, base string) (*sql.Conn, string) {
+	t.Helper()
+	conn, name, err := createDatabase(t.Context(), base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := createDatabase(t.Context(), sharedURL, second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exists(first) != 1 {
-		t.Fatal("removed a database in use")
-	}
-	for _, c := range []*sql.Conn{owner, next} { // the processes end
-		_, _ = c.ExecContext(t.Context(), `SELECT pg_advisory_unlock_all()`)
-		_ = c.Close()
-	}
-	conn, err := shared.Conn(t.Context())
+	return conn, name
+}
+
+// endProcess lets go of what a process holds, as its end would.
+func endProcess(conn *sql.Conn) {
+	_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock_all()`)
+	_ = conn.Close()
+}
+
+func cleanUp(t *testing.T, base string) {
+	t.Helper()
+	conn, err := openPool(t, base).Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err := dropAbandoned(t.Context(), conn); err != nil {
+	if err := withSetupLock(t.Context(), conn, func() error {
+		prefix, err := databasePrefix(t.Context(), conn)
+		if err != nil {
+			return err
+		}
+		return dropAbandoned(t.Context(), conn, prefix)
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if exists(first)+exists(second) != 0 {
+}
+
+func TestAbandonedDatabasesAreRemoved(t *testing.T) {
+	mine := NewDB(t)
+	owner, first := newDatabase(t, sharedURL)
+	next, second := newDatabase(t, sharedURL)
+	if !databaseExists(t, first) {
+		t.Fatal("removed a database in use")
+	}
+	endProcess(owner)
+	endProcess(next)
+	cleanUp(t, sharedURL)
+	if databaseExists(t, first) || databaseExists(t, second) {
 		t.Fatal("left abandoned databases behind")
 	}
-	var mine string
-	if err := NewDB(t).QueryRow(`SELECT current_database()`).Scan(&mine); err != nil || exists(mine) != 1 {
+	var name string
+	if err := mine.QueryRow(`SELECT current_database()`).Scan(&name); err != nil || !databaseExists(t, name) {
 		t.Fatalf("removed this process's own database: %v", err)
+	}
+}
+
+// Two worktrees may name different databases of one server. A run from one must
+// not remove what a run from the other is using.
+func TestRunsFromAnotherDatabaseAreLeftAlone(t *testing.T) {
+	NewDB(t)
+	owner, name := newDatabase(t, sharedURL)
+	defer endProcess(owner)
+	base, baseName := newDatabase(t, sharedURL) // stands for the other worktree's
+	defer endProcess(base)
+	other, err := withDatabase(sharedURL, baseName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, theirs := newDatabase(t, other)
+	cleanUp(t, sharedURL)
+	if !databaseExists(t, name) || !databaseExists(t, theirs) {
+		t.Fatal("removed a database another run is using")
+	}
+	endProcess(from)
+	cleanUp(t, other)
+	if databaseExists(t, theirs) {
+		t.Fatal("left an abandoned database behind")
 	}
 }

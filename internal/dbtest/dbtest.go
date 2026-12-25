@@ -194,10 +194,7 @@ func dropIsolatedSchema(base, schema string, pool *sql.DB) {
 	_, _ = drop.ExecContext(dropCtx, fmt.Sprintf("DROP SCHEMA IF EXISTS %q CASCADE", schema))
 }
 
-// ensureProcessSchema creates + migrates this process's schema once. The shared
-// public objects (unaccent extension, immutable_unaccent function) are created
-// under a cross-process advisory lock; the per-process schema migration is
-// schema-local and needs no lock.
+// ensureProcessSchema creates + migrates this process's schema once.
 func ensureProcessSchema(base string) {
 	procOnce.Do(func() {
 		procErr = setupProcessSchema(base)
@@ -217,9 +214,8 @@ func setupProcessSchema(base string) error {
 		return err
 	}
 
-	// Serialize the WHOLE per-process setup across processes with one
-	// database-global advisory lock. golang-migrate's own lock is keyed by
-	// database (not schema); concurrent per-schema migrations proved unreliable.
+	// One schema migration at a time in this database: golang-migrate's own lock is
+	// keyed by database (not schema) and concurrent ones proved unreliable.
 	conn, err := admin.Conn(ctx)
 	if err != nil {
 		return err
