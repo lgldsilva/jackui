@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -157,14 +158,14 @@ func TestNotifiedSince(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		user  int
-		title string
-		since time.Duration
-		want  bool
-	}{{1, "Not seeding: X", -time.Hour, true}, {1, "Not seeding: X", time.Hour, false}, {1, "other", -time.Hour, false}, {2, "Not seeding: X", -time.Hour, false}} {
+		user   int
+		prefix string
+		since  time.Duration
+		want   []string
+	}{{1, "Not seeding", -time.Hour, []string{"Not seeding: X\nb"}}, {1, "Not seeding", time.Hour, nil}, {1, "other", -time.Hour, nil}, {2, "Not seeding", -time.Hour, nil}} {
 		sender := &Sender{store: s}
-		if got, err := sender.NotifiedSince(ctx, c.user, c.title, time.Now().Add(c.since)); err != nil || got != c.want {
-			t.Fatalf("%+v: got %t, %v", c, got, err)
+		if got, err := sender.NotifiedSince(ctx, c.user, c.prefix, time.Now().Add(c.since)); err != nil || !slices.Equal(got, c.want) {
+			t.Fatalf("%+v: got %q, %v", c, got, err)
 		}
 	}
 }

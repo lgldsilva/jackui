@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,7 +33,8 @@ func TestPGStalledListsOnlyTorrentsThatSeedNothing(t *testing.T) {
 		insertIntent(t, db, id, "swarm/"+h+"/"+id[len(id)-1:], state, "lib", true)
 		var row any
 		if linked {
-			row = 100
+			n, _ := strconv.ParseInt(h[:2], 16, 64)
+			row = n // a torrent's own downloads row
 		}
 		execSQL(t, db, `UPDATE publication_intents SET seed_error=$2, seed_download_id=$3 WHERE id=$1`, id, reason, row)
 	}
@@ -65,6 +67,12 @@ func TestPGStalledListsOnlyTorrentsThatSeedNothing(t *testing.T) {
 	ownRow(hash("c2"), downloads.FileIndexWholeTorrent)
 	put("byfile-0", hash("c3"), "remote_verified", errOwnDownload.Error(), false)
 	ownRow(hash("c3"), 0)
+	put("byfile-1", hash("c3"), "remote_verified", errEmptyFile.Error(), false)
+	// Linked from two destinations to the same row: the activation failed, and
+	// only one of the links says so.
+	put("twice-0", hash("a5"), "remote_verified", errInUse.Error(), true)
+	insertIntent(t, db, "twin-0", "swarm/"+hash("a5")+"/0", "remote_verified", "lib2", true)
+	execSQL(t, db, `UPDATE publication_intents SET seed_download_id=165 WHERE id IN ('twice-0','twin-0')`)
 	// Not stalled: seeding beside an empty file, uploading, archived, no
 	// reason yet, only empty files, request withdrawn.
 	put("seeding-0", hash("b1"), "remote_verified", errEmptyFile.Error(), false)
@@ -82,8 +90,8 @@ func TestPGStalledListsOnlyTorrentsThatSeedNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 4 {
-		t.Fatalf("stalled = %+v, want four", got)
+	if len(got) != 5 {
+		t.Fatalf("stalled = %+v, want five", got)
 	}
 	pack, single := got[0], got[1]
 	if pack.OwnerID != 5 || pack.InfoHash != hash("a1") || pack.AccountID != "acct" || pack.LogicalID != "lib" ||
@@ -93,7 +101,8 @@ func TestPGStalledListsOnlyTorrentsThatSeedNothing(t *testing.T) {
 	if single.InfoHash != hash("a2") || single.Name != "movie.mkv" || single.Reason != mount || single.Domains != nil {
 		t.Fatalf("single = %+v", single)
 	}
-	if got[2].InfoHash != hash("a3") || got[2].Reason != errInUse.Error() || got[3].InfoHash != hash("a4") {
+	if got[2].InfoHash != hash("a3") || got[2].Reason != errInUse.Error() || got[3].InfoHash != hash("a4") ||
+		got[4].InfoHash != hash("a5") || got[4].LogicalID != "lib" {
 		t.Fatalf("activation and partial download = %+v", got[2:])
 	}
 }

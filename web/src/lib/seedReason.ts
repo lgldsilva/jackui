@@ -7,8 +7,14 @@ import { isArchived } from './archive'
 /** An empty file: the torrent seeds without it, so it is not a problem. */
 export const EMPTY_FILE = 'an empty file has nothing to seed'
 
+const ARCHIVED = "this file's seed is archived; unarchive it to seed from Drive"
+
+/** The pack's wait, recorded on each of its files: the pack says it, a file
+ * that is ready does not. */
+export const PACK_INCOMPLETE = 'waiting for every file of the pack to be verified before seeding from Drive'
+
 const keys: ReadonlyMap<string, string> = new Map(Object.entries({
-  'waiting for every file of the pack to be verified before seeding from Drive': 'packIncomplete',
+  [PACK_INCOMPLETE]: 'packIncomplete',
   'drive copy unavailable — mount missing?': 'mountUnavailable',
   'file not found on the Drive mount': 'missing',
   'file on the Drive mount has the wrong size': 'size',
@@ -28,27 +34,38 @@ const keys: ReadonlyMap<string, string> = new Map(Object.entries({
   'the seed was stopped from Downloads': 'stopped',
   'seeding is turned off for this tracker in the settings': 'trackerOff',
   'the torrent is in use; seeding from Drive starts when it is released': 'inUse',
-  "this file's seed is archived; unarchive it to seed from Drive": 'archived',
+  [ARCHIVED]: 'archived',
 }))
+
+/** The translation key of a reason; one this build does not know as sent. */
+export function seedReasonKey(reason: string): string {
+  const key = keys.get(reason)
+  return key ? `publication.seed.reasons.${key}` : reason
+}
 
 /** The reason in the user's language; one this build does not know as sent. */
 export function seedReasonText(t: TFunction, reason: string): string {
-  const key = keys.get(reason)
-  return key ? t(`publication.seed.reasons.${key}`) : reason
+  return keys.has(reason) ? t(seedReasonKey(reason)) : reason
 }
 
 type SeedFields = Pick<Publication, 'seedRequested' | 'seedError'> & { readonly archivedAt?: string | null }
 
+/** A recorded reason that is no fault of the file carrying it. */
+export function isQuietReason(reason: string): boolean {
+  return reason === EMPTY_FILE || reason === PACK_INCOMPLETE
+}
+
 /** Why a publication asked to seed does not, '' when it does or is not asked. */
 export function pubSeedProblem(p: SeedFields): string {
-  if (!p.seedRequested || !p.seedError || p.seedError === EMPTY_FILE || isArchived(p)) return ''
+  if (!p.seedRequested || !p.seedError || isQuietReason(p.seedError) || isArchived(p)) return ''
   return p.seedError
 }
 
 /** Why a pack asked to seed does not. It seeds whole or not at all, and a failed
  * start is recorded on one file only: one reason stops the pack. Until every
- * file is on Drive the upload is what matters. */
+ * file is on Drive the upload is what matters. One archived file parks it. */
 export function packSeedProblem(p: Pick<PublicationPack, 'seedRequested' | 'seedReason' | 'total' | 'archived' | 'running' | 'waiting'>): string {
   if (!p.seedRequested || p.running + p.waiting > 0 || (p.total > 0 && p.archived >= p.total)) return ''
-  return p.seedReason ?? ''
+  if (!p.seedReason) return ''
+  return p.archived > 0 ? ARCHIVED : p.seedReason
 }

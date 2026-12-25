@@ -4,6 +4,7 @@ import i18n from './i18n'
 import { EMPTY_FILE, packSeedProblem, pubSeedProblem, seedReasonText } from './seedReason'
 import { seedStatus } from './drivePublications'
 
+const missing = 'file not found on the Drive mount'
 const incomplete = 'waiting for every file of the pack to be verified before seeding from Drive'
 
 describe('seedReasonText', () => {
@@ -25,12 +26,17 @@ describe('seedReasonText', () => {
 })
 
 describe('pubSeedProblem', () => {
-  const p = { seedRequested: true, seeding: false, seedError: incomplete }
+  const p = { seedRequested: true, seeding: false, seedError: missing }
   it('is the reason of a requested seed that does not run', () => {
-    expect(pubSeedProblem(p)).toBe(incomplete)
+    expect(pubSeedProblem(p)).toBe(missing)
     expect(seedStatus(p)).toBe('blocked')
     // Linked, but its copy is gone.
     expect(seedStatus({ ...p, seeding: true })).toBe('blocked')
+  })
+  it('is no fault of a ready file that its pack is still uploading', () => {
+    const ready = { ...p, seedError: incomplete }
+    expect(pubSeedProblem(ready)).toBe('')
+    expect(seedStatus(ready)).toBe('waiting')
   })
   it('is nothing when not asked, healthy, archived or empty', () => {
     expect(pubSeedProblem({ ...p, seedRequested: false })).toBe('')
@@ -44,6 +50,9 @@ describe('packSeedProblem', () => {
   const p = { total: 10, archived: 0, seedRequested: 10, running: 0, waiting: 0, seedReason: incomplete }
   it('is the recorded reason once every file is on Drive', () => {
     expect(packSeedProblem(p)).toBe(incomplete)
+  })
+  it('is the archived file that parks the pack', () => {
+    expect(packSeedProblem({ ...p, archived: 1 })).toMatch(/archived/)
   })
   it('is nothing while the pack uploads, is archived, not asked or healthy', () => {
     expect(packSeedProblem({ ...p, running: 1 })).toBe('')

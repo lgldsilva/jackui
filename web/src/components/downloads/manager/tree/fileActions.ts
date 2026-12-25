@@ -8,7 +8,7 @@ import { isArchived } from '../../../../lib/archive'
 import { isCancellable } from '../../../../lib/driveDirect'
 import { seedAction, seedStatus } from '../../../../lib/drivePublications'
 import { isAudioPath, isVideoPath } from '../../../../lib/mediaExtensions'
-import { EMPTY_FILE, pubSeedProblem, seedReasonText } from '../../../../lib/seedReason'
+import { isQuietReason, pubSeedProblem, seedReasonKey, seedReasonText } from '../../../../lib/seedReason'
 import { savablePublication } from '../../../../lib/saveToDevice'
 import { isViewable } from '../../../viewer/viewerKind'
 import { stoppedByError } from '../../DownloadErrorBanner'
@@ -157,7 +157,7 @@ export function playEntry(row: FileRow): DownloadEntry | undefined {
 export type FileNote = { text: string; key?: undefined } | { key: string; values?: Record<string, unknown>; text?: undefined }
 
 function seedNote(p: Publication, reason: string): FileNote {
-  if (reason === EMPTY_FILE) return { key: 'publication.seed.reasons.empty' }
+  if (isQuietReason(reason)) return { key: seedReasonKey(reason) }
   return { key: pubSeedProblem(p) ? 'publication.seed.notSeeding' : 'publication.seed.failed', values: { reason } }
 }
 

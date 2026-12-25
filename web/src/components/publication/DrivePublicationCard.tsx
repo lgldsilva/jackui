@@ -17,7 +17,7 @@ import { SavePublicationButtons } from '../downloads/SaveFileButtons'
 import { savablePublication } from '../../lib/saveToDevice'
 import { ArchiveButton } from '../downloads/ArchiveActions'
 import { isArchived } from '../../lib/archive'
-import { EMPTY_FILE, pubSeedProblem, seedReasonText } from '../../lib/seedReason'
+import { isQuietReason, pubSeedProblem, seedReasonText } from '../../lib/seedReason'
 import type { SeedToggle } from './usePublicationActions'
 
 const pill = 'inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md border font-medium'
@@ -186,7 +186,7 @@ export function DrivePublicationCard(props: CardProps) {
       )}
       {failure && <Notice text={failure} />}
       {problem && <Notice text={t('publication.seed.notSeeding', { reason: seedReasonText(t, problem) })} />}
-      {!problem && p.seedError && (p.seedError === EMPTY_FILE
+      {!problem && p.seedError && (isQuietReason(p.seedError)
         ? <p className="text-xs text-text-muted">{seedReasonText(t, p.seedError)}</p>
         : <Notice text={t('publication.seed.failed', { reason: seedReasonText(t, p.seedError) })} />)}
       <CardActions {...props} />

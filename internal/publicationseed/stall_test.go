@@ -21,12 +21,17 @@ type fakeFeed struct {
 	sent            []sentAlert
 	now             *time.Time
 	readErr, putErr error
+	pushErr         error // after the feed row is written
 }
 
-func (f *fakeFeed) NotifiedSince(_ context.Context, user int, title string, since time.Time) (bool, error) {
-	return slices.ContainsFunc(f.sent, func(s sentAlert) bool {
-		return s.user == user && s.title == title && s.at.After(since)
-	}), f.readErr
+func (f *fakeFeed) NotifiedSince(_ context.Context, user int, prefix string, since time.Time) ([]string, error) {
+	var out []string
+	for _, s := range f.sent {
+		if s.user == user && strings.HasPrefix(s.title, prefix) && s.at.After(since) {
+			out = append(out, s.title+"\n"+s.body)
+		}
+	}
+	return out, f.readErr
 }
 
 func (f *fakeFeed) NotifyUserAt(_ context.Context, user int, title, body, url string) error {
@@ -34,7 +39,7 @@ func (f *fakeFeed) NotifyUserAt(_ context.Context, user int, title, body, url st
 		return f.putErr
 	}
 	f.sent = append(f.sent, sentAlert{user, title, body, url, *f.now})
-	return nil
+	return f.pushErr
 }
 
 type stallRig struct {
@@ -157,10 +162,10 @@ func TestStallWatchRetriesAFailedAlert(t *testing.T) {
 	}
 }
 
-func TestStalledTitleNamesTheTorrentOnce(t *testing.T) {
+func TestStalledLabelNamesTheTorrentOnce(t *testing.T) {
 	s := Stalled{InfoHash: testHash, Name: "movie.mkv"}
-	if got := s.title(); got != "Not seeding: movie.mkv [abababab]" {
-		t.Fatalf("title = %q", got)
+	if got := s.label(); got != "movie.mkv [abababab]" {
+		t.Fatalf("label = %q", got)
 	}
 }
 
@@ -222,5 +227,54 @@ func TestStallWatchDoesNotRelyOnTheFeedAlone(t *testing.T) {
 	r.run(20 * time.Hour)
 	if len(r.feed.sent) != 0 {
 		t.Fatal("a trimmed feed repeated the alert")
+	}
+}
+
+// A restart starts every clock at once: what was told one by one comes due as
+// a summary, and the other way around.
+func TestStallWatchRemembersEachTorrentAcrossARestart(t *testing.T) {
+	torrent := func(b string) Stalled {
+		return Stalled{OwnerID: 7, InfoHash: strings.Repeat(b, 20), AccountID: "a", LogicalID: "l", Name: "T" + b, Reason: "x"}
+	}
+	r := newStallRig()
+	r.list = []Stalled{torrent("a1")}
+	r.run(time.Hour)
+	r.list = append(r.list, torrent("b2"))
+	r.run(4 * time.Hour)
+	if len(r.feed.sent) != 2 {
+		t.Fatalf("sent = %+v, want one for each", r.feed.sent)
+	}
+	r.watch = r.newWatch()
+	r.run(4 * time.Hour)
+	if len(r.feed.sent) != 2 {
+		t.Fatalf("a restart repeated them as a summary: %+v", r.feed.sent[2:])
+	}
+	// A third one is not hidden by what the others were told.
+	r = newStallRig()
+	r.list = []Stalled{torrent("a1"), torrent("b2")}
+	r.run(4 * time.Hour)
+	r.list = append(r.list, torrent("c3"))
+	r.watch = r.newWatch()
+	r.run(4 * time.Hour)
+	if len(r.feed.sent) != 2 || !strings.Contains(r.feed.sent[1].title, "Tc3 [c3c3c3c3]") {
+		t.Fatalf("sent = %+v, want the third torrent alone", r.feed.sent)
+	}
+	// Only one of a told summary is still stopped.
+	r.list = r.list[:1]
+	r.watch = r.newWatch()
+	r.run(4 * time.Hour)
+	if len(r.feed.sent) != 2 {
+		t.Fatalf("repeated one of a summary: %+v", r.feed.sent[2:])
+	}
+}
+
+// The feed row is written before the push, which may still fail.
+func TestStallWatchFeedRowCountsWhenThePushFails(t *testing.T) {
+	r := newStallRig()
+	r.add(2)
+	r.feed.pushErr = errors.New("push down")
+	r.run(5 * time.Hour)
+	if len(r.feed.sent) != 1 {
+		t.Fatalf("sent %d times", len(r.feed.sent))
 	}
 }
