@@ -35,8 +35,19 @@ func (c layoutCompletion) of(k metainfo.PieceKey) storage.PieceCompletion {
 
 func (c layoutCompletion) Get(k metainfo.PieceKey) (storage.Completion, error) { return c.of(k).Get(k) }
 
+// Set saves a verdict at once. The shared database holds a completed piece in
+// memory until a Checkpoint, and a killed process would read a whole Drive pack
+// again. Checkpoint is called here, not exposed: anacrolix would fsync the
+// piece's files before each one, and relocated files are never written.
 func (c layoutCompletion) Set(k metainfo.PieceKey, complete g.Option[bool]) error {
-	return c.of(k).Set(k, complete)
+	store := c.of(k)
+	if err := store.Set(k, complete); err != nil {
+		return err
+	}
+	if cp, ok := store.(storage.PieceCompletionCheckpointer); ok {
+		return cp.Checkpoint([]metainfo.PieceKey{k})
+	}
+	return nil
 }
 
 func (c layoutCompletion) Close() error { return c.durable.Close() }
