@@ -76,16 +76,21 @@ func (s *Streamer) IsRelocated(hash metainfo.Hash) bool {
 	return e != nil && e.t != nil && s.relocatedTorrents[hash] == e.t
 }
 
-// CachedFileCount is the number of files in the torrent's cached metainfo;
-// false when no (readable) metainfo is cached.
-func (s *Streamer) CachedFileCount(hash metainfo.Hash) (int, bool) {
+// CachedFileLengths is the length of every file in the torrent's cached
+// metainfo, by file index; false when no (readable) metainfo is cached.
+func (s *Streamer) CachedFileLengths(hash metainfo.Hash) ([]int64, bool) {
 	mi := s.loadCachedMetainfo(hash)
 	if mi == nil {
-		return 0, false
+		return nil, false
 	}
 	info, err := mi.UnmarshalInfo()
 	if err != nil {
-		return 0, false
+		return nil, false
 	}
-	return len(info.UpvertedFiles()), true
+	files := info.UpvertedFiles()
+	lengths := make([]int64, len(files))
+	for i, f := range files {
+		lengths[i] = f.Length
+	}
+	return lengths, true
 }

@@ -3,8 +3,8 @@
 // read back from the destination's Drive folder, mounted on the primary at
 // the destination's seed_path, through completed keep_seeding downloads rows
 // (the streamer's relocated seed storage verifies and seeds it in place).
-// A multi-file pack seeds only once EVERY file is verified and present on
-// the mount (one per-file row, distinct mount paths — a pack published as a
+// A multi-file pack seeds only once EVERY file with content (packShape) is
+// verified and present on the mount (one per-file row, distinct mount paths — a pack published as a
 // folder keeps the torrent's layout under <seed_path>/<remote_dir>): a
 // boundary piece reads across files, so a partial pack would verify against
 // the cache copy instead of the Drive copy. A linked pack must STAY whole: a
@@ -122,7 +122,7 @@ type Seeder interface {
 	DropSeed(metainfo.Hash) error
 	EnsureActive(ctx context.Context, magnet string) (metainfo.Hash, error)
 	ResolveMetainfo(ctx context.Context, magnet string) (metainfo.Hash, error)
-	CachedFileCount(metainfo.Hash) (int, bool)
+	CachedFileLengths(metainfo.Hash) ([]int64, bool)
 	IsRelocated(metainfo.Hash) bool
 	IsSeedPinned(metainfo.Hash) bool
 	MatchesSeedTrackerCached(metainfo.Hash) bool
@@ -295,7 +295,7 @@ func (r *Reconciler) trackerDenied(source string) bool {
 	if err != nil {
 		return false
 	}
-	_, known := r.Seeder.CachedFileCount(h)
+	_, known := r.shapeOf(h)
 	return known && !r.Seeder.MatchesSeedTrackerCached(h)
 }
 
@@ -337,7 +337,8 @@ func (r *Reconciler) cachedFileCount(sourcePath string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	return r.Seeder.CachedFileCount(hash)
+	shape, ok := r.shapeOf(hash)
+	return len(shape), ok
 }
 
 // seedSingle seeds one candidate on the single-file path, recording its

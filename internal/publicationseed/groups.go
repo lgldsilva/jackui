@@ -65,7 +65,7 @@ func (r *Reconciler) completeGroup(ctx context.Context, group []Candidate) []Can
 	if err != nil {
 		return group
 	}
-	if n, ok := r.Seeder.CachedFileCount(hash); !ok || n < 2 || len(group) >= n {
+	if shape, ok := r.shapeOf(hash); !ok || len(shape) < 2 || shape.whole(group) {
 		return group
 	}
 	out, err := r.Intents.PendingTorrent(ctx, hash.HexString(), group[0])
