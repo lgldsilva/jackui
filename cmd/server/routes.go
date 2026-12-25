@@ -225,6 +225,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		// Optional so Bearer is parsed when present: Logout must see claims to
 		// purge incognito history/library. Without this, logout never cleaned.
 		pub.POST("/logout", auth.Optional(deps.tokenMgr), handlers.Logout(deps.authStore, deps.historyStore, deps.libraryStore))
+		pub.POST("/push/release", handlers.PushRelease(deps.pushStore))
 		pub.POST("/register", handlers.Register(deps.authStore, deps.mlr, deps.cfg.BaseURL))
 		pub.POST("/verify-email", handlers.VerifyEmail(deps.authStore))
 		pub.POST("/forgot", handlers.Forgot(deps.authStore, deps.mlr, deps.cfg.BaseURL))
@@ -823,6 +824,7 @@ func registerWatchlistRoutes(api *gin.RouterGroup, deps *appDeps) {
 	// Web Push + in-app notification feed. Handlers tolerate nil stores (503 /
 	// empty feed), so these are registered unconditionally.
 	api.GET("/push/vapid", handlers.PushVapidKey(deps.pushSender))
+	api.GET("/push/mine", handlers.PushMine(deps.pushStore))
 	api.POST("/push/subscribe", handlers.PushSubscribe(deps.pushStore))
 	api.POST("/push/unsubscribe", handlers.PushUnsubscribe(deps.pushStore))
 	api.GET("/notifications", handlers.NotificationsList(deps.pushStore))

@@ -7,6 +7,7 @@ import { load, save, remove } from '../lib/storage'
 import { getSWRSessionGeneration, invalidateSWR } from '../lib/swrCache'
 import { isIncognito, resetIncognitoFlag, clearIncognitoData } from '../lib/incognito'
 import { setRevealHidden } from '../lib/reveal'
+import { releasePushOnSignOut, syncPush } from '../lib/push'
 import { clearPlaylistSnapshot } from '../components/player/playlistSnapshot'
 import { REFRESH_MAX_ATTEMPTS, httpStatusOf, isAuthRejection, refreshBackoffMs, shouldAttemptRefresh, shouldBootstrapRefresh } from './refreshPolicy'
 import {
@@ -233,6 +234,15 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retryConfig])
 
+  // Keep this browser's push subscription tied to whoever is signed in. A stored
+  // access token without a user is a session still being restored, not a sign-out.
+  const userId = user?.id ?? null
+  useEffect(() => {
+    if (loading || !enabled || configFailed) return
+    if (userId === null && load<string>(ACCESS_KEY, '')) return
+    void syncPush(userId)
+  }, [userId, loading, enabled, configFailed])
+
   const commitSession = useCallback((access: string, nextUser: AuthUser) => {
     save(ACCESS_KEY, access)
     // The refresh rides the httpOnly cookie now (issue #201); wipe any
@@ -288,9 +298,11 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       // Legacy body refresh when a pre-cookie session has one; the cookie
       // carries it otherwise (backend reads both, issue #201).
       const refresh = load<string>(REFRESH_KEY, '')
+      const pushReleased = releasePushOnSignOut()
       // Marked via authTransition() (skipAuthRefresh + timeout) so a 401 from
       // /auth/logout never re-enters refresh and deadlocks on the cookie lock.
       try { await api.post('/auth/logout', { refresh }, authTransition()) } catch { /* ignore */ }
+      await pushReleased
       clearTokens()
       setUser(null)
       setLoading(false)

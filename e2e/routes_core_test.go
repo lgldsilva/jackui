@@ -83,6 +83,7 @@ func TestCoreRoutes(t *testing.T) {
 
 		// --- push / notifications ---
 		{method: "GET", path: "/api/push/vapid", want: 200},
+		{method: "GET", path: "/api/push/mine?id=x", want: 200},
 		{method: "POST", path: "/api/push/subscribe", body: `{}`, want: 400},
 		{method: "POST", path: "/api/push/unsubscribe", body: `{}`, want: 400},
 		{method: "GET", path: "/api/notifications", want: 200},
@@ -112,6 +113,7 @@ func TestCoreRoutes(t *testing.T) {
 		{method: "GET", path: "/api/music/trending", want: 200, orUpstreamDown: true},
 
 		// --- authenticated auth routes ---
+		{method: "POST", path: "/api/auth/push/release", body: `{}`, want: 400},
 		{method: "GET", path: "/api/auth/me", want: 200},
 		{method: "POST", path: "/api/auth/password", body: `{}`, want: 400},
 		{method: "POST", path: "/api/auth/email", body: `{}`, want: 400},

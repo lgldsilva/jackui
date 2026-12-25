@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -41,13 +42,13 @@ func TestSubscribe_UpsertAndUnsubscribe(t *testing.T) {
 	if err := s.Subscribe(context.Background(), 1, "https://push/ep1", "p", "a"); err != nil {
 		t.Fatal(err)
 	}
-	// Same endpoint re-subscribed by another user → re-owned, not duplicated.
-	if err := s.Subscribe(context.Background(), 2, "https://push/ep1", "p2", "a2"); err != nil {
+	// Same endpoint (and keys) re-subscribed by another user → re-owned, not duplicated.
+	if err := s.Subscribe(context.Background(), 2, "https://push/ep1", "p", "a"); err != nil {
 		t.Fatal(err)
 	}
 	subs1, _ := s.SubscriptionsFor(context.Background(), 1)
 	subs2, _ := s.SubscriptionsFor(context.Background(), 2)
-	if len(subs1) != 0 || len(subs2) != 1 || subs2[0].P256dh != "p2" {
+	if len(subs1) != 0 || len(subs2) != 1 || subs2[0].P256dh != "p" {
 		t.Fatalf("upsert mismatch: user1=%+v user2=%+v", subs1, subs2)
 	}
 	if err := s.Unsubscribe(context.Background(), 2, "https://push/ep1"); err != nil {
@@ -145,6 +146,15 @@ func TestStore_ErrorPathsOnClosedDB(t *testing.T) {
 	}
 	if _, err := s.SubscriptionsFor(context.Background(), 1); err == nil {
 		t.Fatal("SubscriptionsFor on closed db should error")
+	}
+	if err := s.Subscribe(context.Background(), 1, "https://push/x", "p", "a"); err == nil || errors.Is(err, ErrEndpointTaken) {
+		t.Fatalf("Subscribe on closed db = %v", err)
+	}
+	if err := s.Release(context.Background(), "https://push/x", "p", "a"); err == nil {
+		t.Fatal("Release on closed db should error")
+	}
+	if _, err := s.OwnsID(context.Background(), 1, "x"); err == nil {
+		t.Fatal("OwnsID on closed db should error")
 	}
 	if err := s.MarkAllRead(context.Background(), 1); err == nil {
 		t.Fatal("MarkAllRead on closed db should error")
