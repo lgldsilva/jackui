@@ -472,6 +472,11 @@ func initHLSManager(deps *appDeps) {
 		return
 	}
 	hlsMgr.SetVODMode(transcode.ParseVODMode(deps.cfg.Stream.HLSVODMode))
+	if deps.cfg.IsEdge() {
+		// The ARM edge encodes on 1.5 cores: 480 lines keep up with playback, and
+		// two conversions at once only when both are cheap (see convertCost).
+		hlsMgr.SetConvertLimits(480, 2)
+	}
 	deps.hlsMgr = hlsMgr
 	// Reap live sessions (kill ffmpeg, remove segment dirs) on shutdown instead
 	// of relying on the OS to orphan the encoders.

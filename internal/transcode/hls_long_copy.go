@@ -259,7 +259,7 @@ func (s *HLSSession) proveCopy(ctx context.Context) bool {
 
 // convertInstead turns a session nobody has seen yet into a conversion that
 // reads the same source.
-func (m *HLSSessionManager) convertInstead(s *HLSSession, encoder string) error {
+func (m *HLSSessionManager) convertInstead(ctx context.Context, s *HLSSession, opts HLSStartOpts, encoder string) error {
 	s.mu.Lock()
 	done, reason := s.done, s.exitErr
 	s.mu.Unlock()
@@ -271,6 +271,9 @@ func (m *HLSSessionManager) convertInstead(s *HLSSession, encoder string) error 
 	}
 	for _, f := range files {
 		_ = os.Remove(f)
+	}
+	if err := m.reserveConversion(ctx, s, opts); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	s.spec.long, s.spec.copyAudio, s.spec.encoder = nil, false, encoder

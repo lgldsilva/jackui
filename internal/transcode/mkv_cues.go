@@ -114,13 +114,31 @@ func (l *mkvLayout) take(e mkvElement) {
 		}
 	case mkvTracks:
 		mkvEach(e.data, func(t mkvElement) bool {
-			f := mkvFields(t.data)
-			if t.id == mkvTrackEntry && f[mkvTrackType] == 1 && l.video == 0 {
-				l.video = f[mkvTrackNumber]
+			if t.id == mkvTrackEntry && l.video == 0 {
+				l.video = mkvVideoTrack(t.data)
 			}
-			return true
+			return l.video == 0
 		})
 	}
+}
+
+// mkvVideoTrack is the number of a video track, 0 for any other. It makes no map:
+// a hostile file may have millions of entries.
+func mkvVideoTrack(entry []byte) uint64 {
+	var kind, number uint64
+	mkvEach(entry, func(f mkvElement) bool {
+		switch f.id {
+		case mkvTrackType:
+			kind = mkvUint(f.data)
+		case mkvTrackNumber:
+			number = mkvUint(f.data)
+		}
+		return true
+	})
+	if kind != 1 {
+		return 0
+	}
+	return number
 }
 
 // mkvFields reads the children this package knows as numbers. The others are
@@ -129,7 +147,7 @@ func mkvFields(b []byte) map[uint64]uint64 {
 	out := make(map[uint64]uint64)
 	mkvEach(b, func(f mkvElement) bool {
 		switch f.id {
-		case mkvSeekID, mkvSeekPos, mkvTimeScale, mkvTrackNumber, mkvTrackType:
+		case mkvSeekID, mkvSeekPos, mkvTimeScale:
 			out[f.id] = mkvUint(f.data)
 		}
 		return true

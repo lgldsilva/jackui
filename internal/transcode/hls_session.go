@@ -463,4 +463,5 @@ func (s *HLSSession) stop() {
 	closeIfCloser(src)
 	s.releaseGPUSlot() // return the GPU-decode slot (if held) to the semaphore
 	_ = os.RemoveAll(s.Dir)
+	s.releaseConversion()
 }

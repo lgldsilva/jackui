@@ -1399,7 +1399,7 @@
   },
   "player": {
     "controlUnavailable": "Não foi possível reservar a reprodução. Tente novamente.",
-    "capacityBusy": "O servidor atingiu o limite de reproduções simultâneas.",
+    "capacityBusy": "O servidor já está no limite de vídeos que consegue converter ou reproduzir ao mesmo tempo. Tente de novo quando outra reprodução terminar.",
     "replaced": "Outro vídeo da sua conta assumiu esta reprodução.",
     "resumeHere": "Retomar aqui",
     "loadErrorTitle": "Não foi possível abrir o player",
