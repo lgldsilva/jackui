@@ -53,9 +53,9 @@ func (s *Set) Replace(roots []string) {
 		}
 		r = filepath.Clean(r)
 		next = append(next, r)
-		if real := s.target(r); real != "" {
-			reals[r] = real
-			next = append(next, real)
+		if resolved := s.target(r); resolved != "" {
+			reals[r] = resolved
+			next = append(next, resolved)
 		}
 	}
 	slices.Sort(next)
@@ -76,8 +76,8 @@ func (s *Set) Replace(roots []string) {
 // target is where a root leads: as the disk says now, or as it said last. A
 // root that was never there is judged by the part of its path that is.
 func (s *Set) target(root string) string {
-	if real, err := s.links.resolve(root); err == nil {
-		return real
+	if resolved, err := s.links.resolve(root); err == nil {
+		return resolved
 	}
 	s.mu.RLock()
 	last := s.real[root]
@@ -85,8 +85,8 @@ func (s *Set) target(root string) string {
 	if last != "" {
 		return last
 	}
-	real, _ := s.links.follow(root)
-	return real
+	resolved, _ := s.links.follow(root)
+	return resolved
 }
 
 // Empty reports that nothing is private.
@@ -138,11 +138,11 @@ func (s *Set) Reaches(path string) (bool, error) {
 	if s.Empty() {
 		return false, nil
 	}
-	real, err := s.links.follow(path)
+	resolved, err := s.links.follow(path)
 	if err != nil {
 		return false, err
 	}
-	return s.Holds(real), nil
+	return s.Holds(resolved), nil
 }
 
 // Stays reports whether a private path is, once its links are followed, still
@@ -152,11 +152,11 @@ func (s *Set) Stays(path string) (bool, error) {
 	if !ok || folder == "" {
 		return ok, nil
 	}
-	real, err := s.links.follow(path)
+	resolved, err := s.links.follow(path)
 	if err != nil {
 		return false, err
 	}
-	now, ok := s.Folder(real)
+	now, ok := s.Folder(resolved)
 	return ok && now == folder, nil
 }
 

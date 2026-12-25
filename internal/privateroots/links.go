@@ -85,11 +85,11 @@ func (l *links) start(path string) *lookup {
 func (l *links) follow(path string) (string, error) {
 	path = filepath.Clean(path)
 	for p := path; ; p = filepath.Dir(p) {
-		real, err := l.resolve(p)
+		resolved, err := l.resolve(p)
 		switch {
 		case err == nil:
 			rest, _ := filepath.Rel(p, path)
-			return filepath.Join(real, rest), nil
+			return filepath.Join(resolved, rest), nil
 		case errors.Is(err, ErrTimeout), p == filepath.Dir(p):
 			return "", err
 		}

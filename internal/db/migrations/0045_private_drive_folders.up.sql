@@ -11,7 +11,7 @@ ALTER TABLE publication_drive_destinations
     ADD COLUMN IF NOT EXISTS per_user BOOLEAN NOT NULL DEFAULT false;
 -- Without a seed_path nobody would know which folder of a mount is private.
 ALTER TABLE publication_drive_destinations
-    ADD CONSTRAINT publication_drive_destinations_private_path CHECK (NOT per_user OR seed_path <> '');
+    ADD CONSTRAINT publication_drive_destinations_private_path CHECK (NOT per_user OR char_length(seed_path) > 0);
 
 -- The folder name each account holds in the private destinations: always its
 -- username. No foreign key on purpose: the name of a deleted account stays
@@ -44,6 +44,8 @@ LANGUAGE sql IMMUTABLE AS $$ SELECT starts_with(path || '/', dir || '/') $$;
 
 CREATE FUNCTION publication_destination_privacy() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    refused CONSTANT TEXT := 'JKP02';
 BEGIN
     IF (TG_OP = 'UPDATE' AND NEW.per_user <> OLD.per_user) OR (TG_OP = 'INSERT' AND NEW.per_user) THEN
         -- Runs with the row locked against the FOR SHARE of
@@ -52,7 +54,7 @@ BEGIN
                    WHERE target_account_id = NEW.account_id AND destination_id = NEW.logical_id)
            OR EXISTS (SELECT 1 FROM publication_drive_uploads
                       WHERE account_id = NEW.account_id AND destination_id = NEW.logical_id) THEN
-            RAISE EXCEPTION 'destination already has publications' USING ERRCODE = 'JKP02';
+            RAISE EXCEPTION 'destination already has publications' USING ERRCODE = refused;
         END IF;
     END IF;
     IF NEW.per_user THEN
@@ -60,23 +62,23 @@ BEGIN
         IF NEW.seed_path <> '' AND EXISTS (SELECT 1 FROM publication_drive_destinations d
                    WHERE (d.account_id, d.logical_id) <> (NEW.account_id, NEW.logical_id) AND d.seed_path <> ''
                      AND publication_path_within(NEW.seed_path, d.seed_path)) THEN
-            RAISE EXCEPTION 'another destination is mounted inside this path' USING ERRCODE = 'JKP02';
+            RAISE EXCEPTION 'another destination is mounted inside this path' USING ERRCODE = refused;
         END IF;
         IF EXISTS (SELECT 1 FROM publication_drive_destinations d
                    WHERE (d.account_id, d.logical_id) <> (NEW.account_id, NEW.logical_id)
                      AND d.folder_id = NEW.folder_id AND NOT d.per_user) THEN
-            RAISE EXCEPTION 'a common destination uses the same Drive folder' USING ERRCODE = 'JKP02';
+            RAISE EXCEPTION 'a common destination uses the same Drive folder' USING ERRCODE = refused;
         END IF;
         IF NEW.seed_path <> '' AND EXISTS (SELECT 1 FROM publication_private_roots r WHERE r.path <> NEW.seed_path
                    AND (publication_path_within(r.path, NEW.seed_path) OR publication_path_within(NEW.seed_path, r.path))) THEN
-            RAISE EXCEPTION 'a private folder cannot hold another' USING ERRCODE = 'JKP02';
+            RAISE EXCEPTION 'a private folder cannot hold another' USING ERRCODE = refused;
         END IF;
         INSERT INTO publication_private_roots (path, folder_id) VALUES (NEW.seed_path, NEW.folder_id)
         ON CONFLICT DO NOTHING;
     ELSIF EXISTS (SELECT 1 FROM publication_private_roots r
                   WHERE r.folder_id = NEW.folder_id
                      OR (NEW.seed_path <> '' AND publication_path_within(r.path, NEW.seed_path))) THEN
-        RAISE EXCEPTION 'this folder is private' USING ERRCODE = 'JKP02';
+        RAISE EXCEPTION 'this folder is private' USING ERRCODE = refused;
     END IF;
     RETURN NEW;
 END;
