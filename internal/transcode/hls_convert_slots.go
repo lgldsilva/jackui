@@ -1,8 +1,11 @@
 package transcode
 
 import (
+	"cmp"
 	"context"
 	"log"
+	"os"
+	"slices"
 
 	"github.com/lgldsilva/jackui/internal/metrics/events"
 )
@@ -35,27 +38,40 @@ func (m *HLSSessionManager) convertHeight(opts HLSStartOpts) int {
 // conversion is one session's hold on the slots, from before its encoder starts
 // until stop() is through with it.
 type conversion struct {
-	cost  int
-	built bool          // its build ended: it is in m.sess, or stopping
-	gone  chan struct{} // closed once the session has stopped
+	cost  int             // 0 once the slots passed to another session
+	built bool            // its build ended: it is in m.sess, or stopping
+	after []chan struct{} // the ends of the sessions it took the place of
+	gone  chan struct{}   // closed once the session has stopped
 }
 
 // reserveConversion takes the slots a session needs before its encoder starts
 // and holds them until the session stops: a seek may start the encoder again at
 // any time. Like the session caps, an explicit Play may end the same user's
-// older one, and nobody else's.
+// older one, and nobody else's. Slots pass straight from one session to the next,
+// so nobody else gets them while the old one stops.
 func (m *HLSSessionManager) reserveConversion(ctx context.Context, s *HLSSession, opts HLSStartOpts) error {
+	waited := false
 	for {
 		wait, err := m.tryConversion(s, opts)
-		if wait == nil || err != nil {
+		if err != nil {
 			return err
 		}
+		if wait == nil {
+			break
+		}
+		waited = true
 		select {
 		case <-wait:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
+	if !waited {
+		return nil
+	}
+	// An old session of the same key took the directory with it.
+	// #nosec G301 -- media/cache dir, as in buildSession
+	return os.MkdirAll(s.Dir, 0o755)
 }
 
 // tryConversion returns what to wait for before trying again, nil when settled.
@@ -71,54 +87,89 @@ func (m *HLSSessionManager) tryConversion(s *HLSSession, opts HLSStartOpts) (wai
 	if err != nil {
 		return nil, err
 	}
-	if p != nil {
-		if wait := m.ownConversionLocked(opts.Playback); wait != nil {
-			return wait, nil
-		}
+	if c := m.converting[s]; c != nil {
+		return c.predecessor(), nil
+	}
+	old, building := m.predecessorsLocked(p, s.Key, opts.Playback)
+	if building != nil {
+		return building, nil
 	}
 	cost := min(opts.ConvertCost, m.convert.slots)
-	used := 0
-	for _, c := range m.converting {
-		used += c.cost
-	}
-	if used+cost <= m.convert.slots {
-		if m.converting == nil {
-			m.converting = make(map[*HLSSession]*conversion)
+	need := cost - m.convert.slots
+	for x, c := range m.converting {
+		if !slices.Contains(old, x) {
+			need += c.cost
 		}
-		s.playback = opts.Playback
-		m.converting[s] = &conversion{cost: cost, gone: make(chan struct{})}
-		return nil, nil
 	}
-	if wait := m.stoppingLocked(); wait != nil {
-		return wait, nil
+	if need > 0 {
+		if wait := m.stoppingLocked(); wait != nil {
+			return wait, nil
+		}
+		replaced := m.replaceConversionsLocked(p, need)
+		if replaced == nil {
+			return nil, m.refuseConversionLocked(p, s.Key)
+		}
+		old = append(old, replaced...)
 	}
-	if id := m.conversionToReplaceLocked(p, used+cost-m.convert.slots); id != "" {
-		events.HLSAdmissionEvent(events.HLSAdmitReplaced)
-		return inBackground(m.retireLocked(id)), nil
+	s.playback = opts.Playback
+	c := &conversion{cost: cost, gone: make(chan struct{}), after: m.takeOverLocked(old)}
+	if m.converting == nil {
+		m.converting = make(map[*HLSSession]*conversion)
 	}
-	if p != nil {
-		p.busy = true
-	}
-	events.HLSAdmissionEvent(events.HLSAdmitRejectedCap)
-	log.Printf("hls: refusing to convert %q: %d of %d conversion slots in use", s.Key, used, m.convert.slots)
-	return nil, ErrTooManySessions
+	m.converting[s] = c
+	return c.predecessor(), nil
 }
 
-// inBackground runs fn to its end even if nobody waits for it any more.
-func inBackground(fn func()) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		fn()
-	}()
-	return done
+// predecessor is the end of a session this one still has to wait for.
+func (c *conversion) predecessor() <-chan struct{} {
+	for _, gone := range c.after {
+		select {
+		case <-gone:
+		default:
+			return gone
+		}
+	}
+	return nil
+}
+
+// predecessorsLocked lists the sessions the new one replaces whatever the load:
+// the one this same playback left behind (another audio track is another session,
+// and the player reads only the last one) and one of the same key, that is of the
+// same directory, still stopping. While the former is being built, building ends
+// with it.
+func (m *HLSSessionManager) predecessorsLocked(p *playbackIntent, key, playback string) (old []*HLSSession, building <-chan struct{}) {
+	for x, c := range m.converting {
+		switch {
+		case p != nil && x.playback == playback && !c.built:
+			// Under another key: one build runs per key, and the caller holds nothing.
+			return nil, m.starting[x.Key]
+		case p != nil && x.playback == playback, c.built && x.Key == key:
+			old = append(old, x)
+		}
+	}
+	return old, nil
+}
+
+// takeOverLocked ends the sessions, leaves them without slots and returns what
+// marks their end. What they were waiting for themselves counts too.
+func (m *HLSSessionManager) takeOverLocked(old []*HLSSession) (after []chan struct{}) {
+	for _, x := range old {
+		c := m.converting[x]
+		c.cost = 0
+		after = append(append(after, c.after...), c.gone)
+		if m.sess[x.Key] == x {
+			delete(m.sess, x.Key)
+			go x.stop()
+		}
+	}
+	return after
 }
 
 // stoppingLocked is the end of something that may free slots without anyone
 // having to give way, nil when there is nothing of the kind.
 func (m *HLSSessionManager) stoppingLocked() <-chan struct{} {
-	for s, c := range m.converting {
-		if c.built && m.sess[s.Key] != s {
+	for x, c := range m.converting {
+		if c.cost > 0 && c.built && m.sess[x.Key] != x {
 			return c.gone
 		}
 	}
@@ -128,49 +179,47 @@ func (m *HLSSessionManager) stoppingLocked() <-chan struct{} {
 	return nil
 }
 
-// ownConversionLocked ends the conversion this same playback left behind: another
-// audio track is another session, and the player reads only the last one.
-func (m *HLSSessionManager) ownConversionLocked(playback string) <-chan struct{} {
-	for s, c := range m.converting {
-		if s.playback != playback {
-			continue
-		}
-		if !c.built {
-			// Another build, under another key: one runs per key, and the caller has
-			// no slot yet.
-			return m.starting[s.Key]
-		}
-		if m.sess[s.Key] == s {
-			delete(m.sess, s.Key)
-			go s.stop()
-		}
-		return c.gone
+func (m *HLSSessionManager) refuseConversionLocked(p *playbackIntent, key string) error {
+	if p != nil {
+		p.busy = true
 	}
-	return nil
+	events.HLSAdmissionEvent(events.HLSAdmitRejectedCap)
+	log.Printf("hls: refusing to convert %q: no free slot", key)
+	return ErrTooManySessions
 }
 
-// conversionToReplaceLocked picks the oldest of the user's own older playbacks
-// that are converting, and only when ending them all would free enough.
-func (m *HLSSessionManager) conversionToReplaceLocked(p *playbackIntent, need int) string {
+// replaceConversionsLocked retires the user's own older playbacks, oldest first,
+// until enough is free. nil, and nothing retired, when that cannot be reached.
+func (m *HLSSessionManager) replaceConversionsLocked(p *playbackIntent, need int) (ended []*HLSSession) {
 	if p == nil || p.passive {
-		return ""
+		return nil
 	}
-	var victim string
-	oldest, freed := p, 0
-	for s, c := range m.converting {
-		old := m.intents[s.playback]
-		if old == nil || old.replaced || old.owner != p.owner || !old.before(p) {
-			continue
-		}
-		freed += c.cost
-		if old.before(oldest) {
-			victim, oldest = s.playback, old
+	var older []*HLSSession
+	freed := 0
+	for x, c := range m.converting {
+		if i := m.intents[x.playback]; c.cost > 0 && i != nil && !i.replaced && i.owner == p.owner && i.before(p) {
+			older = append(older, x)
+			freed += c.cost
 		}
 	}
 	if freed < need {
-		return ""
+		return nil
 	}
-	return victim
+	slices.SortFunc(older, func(a, b *HLSSession) int {
+		return cmp.Compare(m.intents[a.playback].order, m.intents[b.playback].order)
+	})
+	for _, x := range older {
+		if need <= 0 {
+			break
+		}
+		need -= m.converting[x].cost
+		ended = append(ended, x)
+		if !m.intents[x.playback].replaced {
+			events.HLSAdmissionEvent(events.HLSAdmitReplaced)
+			go m.retireLocked(x.playback)()
+		}
+	}
+	return ended
 }
 
 // conversionBuiltLocked notes that the build of s ended, whatever became of it.

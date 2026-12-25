@@ -3,6 +3,7 @@ package transcode
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -244,6 +245,10 @@ func (s *slowClose) Close() error { close(s.closing); <-s.gate; return nil }
 func (r convertRig) slow(owner, id string, cost int) (*HLSSession, *slowClose) {
 	r.t.Helper()
 	src := &slowClose{closing: make(chan struct{}), gate: make(chan struct{})}
+	time.AfterFunc(30*time.Second, func() { // a failed test must still end
+		defer func() { _ = recover() }()
+		close(src.gate)
+	})
 	r.m.RegisterPlayback(owner, "p1-"+id)
 	s, err := r.m.GetOrStart(r.t.Context(), HLSStartOpts{Owner: owner, Playback: "p1-" + id, Key: id, KnownDurationSec: 600, ForceVOD: true, Source: src, ConvertCost: cost})
 	if err != nil {
@@ -356,5 +361,128 @@ func TestSwitchingTracksOfACheapVideoFreesTheOldSlot(t *testing.T) {
 	r.must("u2", "b", 1)
 	if r.used() != 2 {
 		t.Fatalf("%d in use", r.used())
+	}
+}
+
+// Whoever changes track, or starts another video, already has the slot: a
+// viewer who asks while the old session is stopping must not get it instead.
+func TestTheSlotPassesOnWithoutBeingFree(t *testing.T) {
+	for name, next := range map[string][2]string{"another track": {"a", "a-track2"}, "another video": {"new", "new"}} {
+		t.Run(name, func(t *testing.T) {
+			r := newConvertRig(t)
+			first, src := r.slow("u1", "a", 2)
+			r.m.RegisterPlayback("u1", "p1-new")
+			mine := r.inBackground("u1", next[0], next[1], 2)
+			<-src.closing
+			r.m.RegisterPlayback("u2", "p1-b")
+			other := r.inBackground("u2", "b", "b", 1)
+			r.waits("the next session", mine)
+			r.m.mu.Lock()
+			held := 0
+			for s, c := range r.m.converting {
+				if s != first {
+					held += c.cost
+				}
+			}
+			r.m.mu.Unlock()
+			if held != 2 {
+				t.Errorf("the next session holds %d slots while it waits", held)
+			}
+			close(src.gate)
+			r.settles("the next session", mine)
+			select {
+			case err := <-other:
+				if !errors.Is(err, ErrTooManySessions) {
+					t.Fatalf("the other viewer: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the other viewer is stuck")
+			}
+			if r.used() != 2 {
+				t.Fatalf("%d in use", r.used())
+			}
+		})
+	}
+}
+
+// A track that cannot fit must not cost the viewer what is playing.
+func TestRefusedTrackLeavesTheOldSessionAlone(t *testing.T) {
+	r := newConvertRig(t)
+	first := r.must("u1", "a", 1)
+	r.must("u2", "b", 1)
+	if _, err := r.start("u1", "a", "a-track2", 2); !errors.Is(err, ErrTooManySessions) {
+		t.Fatalf("got %v", err)
+	}
+	r.m.mu.Lock()
+	defer r.m.mu.Unlock()
+	if r.m.sess[first.Key] != first {
+		t.Fatal("ended for nothing")
+	}
+}
+
+// Several older videos of the user may have to go at once.
+func TestNewPlayEndsSeveralOlderConversions(t *testing.T) {
+	r := newConvertRig(t)
+	r.must("u1", "a", 1)
+	r.must("u1", "b", 1)
+	r.must("u1", "c", 2)
+	r.status("u1", "a", "replaced")
+	r.status("u1", "b", "replaced")
+	if r.used() != 2 {
+		t.Fatalf("%d in use", r.used())
+	}
+}
+
+// Clients without a managed playback reuse the key, and so the directory.
+func TestLegacyClientReopensWhileStopping(t *testing.T) {
+	r := newConvertRig(t)
+	src := &slowClose{closing: make(chan struct{}), gate: make(chan struct{})}
+	open := func(src io.ReadSeeker) (*HLSSession, error) {
+		return r.m.GetOrStart(t.Context(), HLSStartOpts{Owner: "u1", Key: "a", KnownDurationSec: 600, Source: src, ConvertCost: 1})
+	}
+	first, err := open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go r.m.Close(first.Key)
+	<-src.closing
+	again := make(chan error, 1)
+	go func() { _, err := open(&fakeSource{}); again <- err }()
+	r.waits("the new session", again)
+	close(src.gate)
+	r.settles("the new session", again)
+	if _, err := os.Stat(first.Dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The directory must be there also when it was a copy that waited.
+func TestFailedCopyThatWaitedHasItsDirectory(t *testing.T) {
+	installFastCapsForTest(t)
+	m := newTestManager(t)
+	m.SetConvertLimits(480, 2)
+	r := convertRig{t, m}
+	open := makeClip(t, "open.mkv", 2, "b-adapt=0:open-gop=1").opts(t, m, "a")
+	open.ConvertCost = 2
+	first, src := r.slow("u1", "a", 2)
+	go m.Close(first.Key)
+	<-src.closing
+	again := make(chan error, 1)
+	go func() {
+		s, err := m.GetOrStart(t.Context(), open)
+		if err == nil {
+			err = s.WaitForMaster(t.Context(), 20*time.Second)
+		}
+		again <- err
+	}()
+	time.Sleep(2 * time.Second) // the copy fails and the conversion waits
+	close(src.gate)
+	select {
+	case err := <-again:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(40 * time.Second):
+		t.Fatal("stuck")
 	}
 }

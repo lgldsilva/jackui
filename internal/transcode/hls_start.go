@@ -347,11 +347,6 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 		if err := m.reserveConversion(ctx, s, opts); err != nil {
 			return abandon(err)
 		}
-		// An old session of the same key may have taken the directory with it.
-		// #nosec G301 -- as above
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return abandon(err)
-		}
 	}
 	if err := s.launch(0); err != nil {
 		return abandon(err)
