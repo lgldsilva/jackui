@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -50,14 +52,15 @@ func processDatabase(t *testing.T, base string) string {
 	return ownedURL
 }
 
-// createDatabase makes a database and returns a connection that holds a lock
-// named after it, with its name. PostgreSQL drops the lock with the process, however it ends, so
-// a database whose lock is free has no owner: those are removed here first.
+// createDatabase makes a database and returns its name and a connection that
+// holds a lock named after it. PostgreSQL drops the lock with the process, however
+// it ends, so a database whose lock is free has no owner: those are removed first.
 func createDatabase(ctx context.Context, base string) (*sql.Conn, string, error) {
 	admin, err := sql.Open("pgx", base)
 	if err != nil {
 		return nil, "", err
 	}
+	admin.SetMaxIdleConns(0) // closing conn must end the session, and free the lock
 	conn, err := admin.Conn(ctx)
 	if err != nil {
 		_ = admin.Close()
@@ -76,14 +79,25 @@ func createDatabase(ctx context.Context, base string) (*sql.Conn, string, error)
 		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, name); err != nil {
 			return err
 		}
-		_, err = conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE %q", name))
-		return err
+		return databaseDDL(ctx, conn, "CREATE DATABASE", name)
 	}); err != nil {
 		_ = conn.Close()
 		_ = admin.Close()
 		return nil, "", err
 	}
 	return conn, name, nil
+}
+
+var databaseName = regexp.MustCompile(`^dbtest_[0-9]+_p[0-9]+_[0-9]+$`)
+
+// databaseDDL runs verb on one of this package's databases. An identifier cannot
+// be a query parameter, so only names of their exact form get into the statement.
+func databaseDDL(ctx context.Context, conn *sql.Conn, verb, name string) error {
+	if !databaseName.MatchString(name) {
+		return fmt.Errorf("not a test database: %q", name)
+	}
+	_, err := conn.ExecContext(ctx, fmt.Sprintf("%s %q", verb, name)) // NOSONAR go:S2077 -- verb is a constant, name passed the allowlist above
+	return err
 }
 
 // withSetupLock runs fn while no other process creates or removes databases.
@@ -104,24 +118,12 @@ func databasePrefix(ctx context.Context, conn *sql.Conn) (prefix string, err err
 }
 
 func dropAbandoned(ctx context.Context, conn *sql.Conn, prefix string) error {
-	rows, err := conn.QueryContext(ctx, `SELECT datname FROM pg_database WHERE datname ~ ('^' || $1 || '[0-9]+_[0-9]+$')`, prefix)
-	if err != nil {
+	var names string
+	if err := conn.QueryRowContext(ctx, `SELECT coalesce(string_agg(datname, ' '), '') FROM pg_database
+		WHERE datname ~ ('^' || $1 || '[0-9]+_[0-9]+$')`, prefix).Scan(&names); err != nil {
 		return err
 	}
-	var names []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		names = append(names, n)
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, n := range names {
+	for _, n := range strings.Fields(names) {
 		var free bool
 		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, n).Scan(&free); err != nil {
 			return err
@@ -130,7 +132,7 @@ func dropAbandoned(ctx context.Context, conn *sql.Conn, prefix string) error {
 			continue
 		}
 		// A child of the dead process may linger: it is then left for the next run.
-		_, _ = conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %q", n))
+		_ = databaseDDL(ctx, conn, "DROP DATABASE IF EXISTS", n)
 		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, n); err != nil {
 			return err
 		}

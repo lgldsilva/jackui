@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"testing"
 )
@@ -43,7 +44,7 @@ func TestAdvisoryLocksDoNotReachOtherProcesses(t *testing.T) {
 		_, _ = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock_all()`)
 		_ = conn.Close()
 	}
-	if os.Getenv(envURL) != ownedURL {
+	if os.Getenv(envURL) != ownedURL || URL(t) != ownedURL {
 		t.Error("a test that reads the environment would use the shared database")
 	}
 }
@@ -130,5 +131,63 @@ func TestRunsFromAnotherDatabaseAreLeftAlone(t *testing.T) {
 	cleanUp(t, other)
 	if databaseExists(t, theirs) {
 		t.Fatal("left an abandoned database behind")
+	}
+}
+
+func TestDatabaseDDLRefusesOtherNames(t *testing.T) {
+	for _, name := range []string{"", "jackui", "dbtest_1_p2", `dbtest_1_p2_3"; DROP DATABASE jackui; --`} {
+		if err := databaseDDL(t.Context(), nil, "DROP DATABASE", name); err == nil {
+			t.Errorf("accepted %q", name)
+		}
+	}
+}
+
+// Whatever fails, the caller must hear of it and get no half-made database.
+func TestDatabaseSetupReportsFailures(t *testing.T) {
+	NewDB(t)
+	for name, base := range map[string]string{
+		"nobody listens": "postgres://jackui@127.0.0.1:1/jackui_test?connect_timeout=2",
+		"not a DSN":      "postgres://jackui@127.0.0.1:port/x",
+	} {
+		if conn, db, err := createDatabase(t.Context(), base); err == nil || conn != nil || db != "" {
+			t.Errorf("%s: %v, %q, %v", name, conn, db, err)
+		}
+	}
+	if _, err := withDatabase("postgres://%zz", "x"); err == nil {
+		t.Error("accepted a broken URL")
+	}
+	conn, err := openPool(t, sharedURL).Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	_ = conn.Close()
+	if err := withSetupLock(t.Context(), conn, func() error { ran = true; return nil }); err == nil || ran {
+		t.Errorf("went on without the lock: %v", err)
+	}
+	if _, err := databasePrefix(t.Context(), conn); err == nil {
+		t.Error("made up a prefix")
+	}
+	if err := dropAbandoned(t.Context(), conn, "dbtest_0_p"); err == nil {
+		t.Error("cleaned up without a connection")
+	}
+}
+
+// A role that may not create databases is the likely mistake: say so, keep nothing.
+func TestRoleWithoutCreateDB(t *testing.T) {
+	NewDB(t)
+	shared := openPool(t, sharedURL)
+	role := fmt.Sprintf("dbtest_role_%d", os.Getpid())
+	if _, err := shared.Exec(fmt.Sprintf("CREATE ROLE %q LOGIN PASSWORD 'x'", role)); err != nil {
+		t.Skipf("this role cannot create others: %v", err)
+	}
+	t.Cleanup(func() { _, _ = shared.Exec(fmt.Sprintf("DROP ROLE %q", role)) })
+	u, err := url.Parse(sharedURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(role, "x")
+	if conn, name, err := createDatabase(t.Context(), u.String()); err == nil || conn != nil || name != "" {
+		t.Fatalf("got %v, %q, %v", conn, name, err)
 	}
 }
