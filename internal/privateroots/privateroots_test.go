@@ -2,17 +2,29 @@ package privateroots
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
+func reaches(t *testing.T, s *Set, path string) bool {
+	t.Helper()
+	ok, err := s.Reaches(path)
+	if err != nil {
+		t.Fatalf("Reaches(%q): %v", path, err)
+	}
+	return ok
+}
+
 func TestSetJudgesPaths(t *testing.T) {
 	s := &Set{}
-	if !s.Empty() || s.Holds("/x") || s.Reaches("/x") || s.Above("/") {
+	if !s.Empty() || s.Holds("/x") || reaches(t, s, "/x") || s.Above("/") {
 		t.Fatal("the zero value must hold nothing")
 	}
 	s.Replace([]string{"/mnt/privado/", "relative", "/mnt/privado"})
@@ -35,7 +47,7 @@ func TestSetJudgesPaths(t *testing.T) {
 		t.Error("Above: strictly over a root")
 	}
 	s.Replace([]string{"/"})
-	if folder, ok := s.Folder("/any/file"); !ok || folder != "any" || !s.Reaches("/any") {
+	if folder, ok := s.Folder("/any/file"); !ok || folder != "any" || !reaches(t, s, "/any") {
 		t.Error("the root / makes everything private")
 	}
 }
@@ -57,7 +69,7 @@ func TestReachesFollowsLinks(t *testing.T) {
 		filepath.Join(link, "other/missing"):       false,
 		link:                                       false,
 	} {
-		if s.Reaches(path) != want {
+		if reaches(t, s, path) != want {
 			t.Errorf("Reaches(%q) = %v, want %v", path, !want, want)
 		}
 	}
@@ -114,6 +126,69 @@ func TestStartRefreshes(t *testing.T) {
 	for end := time.Now().Add(5 * time.Second); !s.Is("/mnt/privado"); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the new root was never read")
+		}
+	}
+}
+
+func TestStaysInOneFolder(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"ana/own", "bia"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"ana/bia": "../bia", "ana/me": "own", "ana/out": t.TempDir()} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Set{}
+	s.Replace([]string{root})
+	for path, want := range map[string]bool{"": true, "ana": true, "ana/me/x": true, "ana/missing/x": true, "ana/bia": false, "ana/bia/x": false, "ana/out/x": false} {
+		if ok, err := s.Stays(filepath.Join(root, path)); ok != want || err != nil {
+			t.Errorf("Stays(%q) = %v, %v; want %v", path, ok, err, want)
+		}
+	}
+}
+
+// A mount that stopped answering: one goroutine per path however often it is
+// asked, a refusal instead of a wait, and the known target stays private.
+func TestHungMount(t *testing.T) {
+	release := make(chan struct{})
+	var hung atomic.Bool
+	var calls atomic.Int32
+	s := &Set{links: links{timeout: 20 * time.Millisecond, eval: func(p string) (string, error) {
+		if hung.Load() {
+			calls.Add(1)
+			<-release
+		}
+		return strings.Replace(p, "/link", "/real", 1), nil
+	}}}
+	s.Replace([]string{"/link"})
+	hung.Store(true)
+	for range 50 {
+		s.Replace([]string{"/link"})
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d resolutions of one hung path, want 1", n)
+	}
+	if !s.Holds("/real/ana") {
+		t.Error("the target known before the hang must stay private")
+	}
+	if ok, err := s.Reaches("/disk"); ok || !errors.Is(err, ErrTimeout) {
+		t.Errorf("Reaches = %v, %v; want ErrTimeout", ok, err)
+	}
+	if ok, err := s.Stays("/link/ana/x"); ok || !errors.Is(err, ErrTimeout) {
+		t.Errorf("Stays = %v, %v; want ErrTimeout", ok, err)
+	}
+	hung.Store(false)
+	close(release)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := s.Reaches("/disk"); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the mount answers again and the path is still refused")
 		}
 	}
 }

@@ -40,7 +40,7 @@ func TestBadLocalBaseNeverFallsBackToDefault(t *testing.T) {
 // Permanent publication errors are refusals, and a Drive item that keeps
 // hitting transient errors gives up after maxDriveAttempts.
 func TestDrivePermanentAndExhaustedErrors(t *testing.T) {
-	for _, err := range []error{publicationintent.ErrInvalid, publicationintent.ErrNotFound, publicationintent.ErrNodeMismatch} {
+	for _, err := range []error{publicationintent.ErrInvalid, publicationintent.ErrNotFound, publicationintent.ErrNodeMismatch, publicationrequest.ErrUserFolder} {
 		if r, ok := driveReason(err); !ok || r != ReasonDriveRefused {
 			t.Fatalf("%v must be a refusal", err)
 		}

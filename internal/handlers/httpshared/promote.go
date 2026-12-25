@@ -37,10 +37,11 @@ var ErrPrivateFolder = errors.New("this folder does not accept files")
 
 // CheckTarget refuses a path a file must not be written to or listed from.
 func CheckTarget(path string) error {
-	if privateroots.Default.Reaches(path) {
+	private, err := privateroots.Default.Reaches(path)
+	if private {
 		return ErrPrivateFolder
 	}
-	return nil
+	return err
 }
 
 // WithoutPrivate drops the private Drive folders from a listing of dir.

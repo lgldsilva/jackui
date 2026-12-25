@@ -88,16 +88,18 @@ func TestHiddenActive(t *testing.T) {
 	f.row(dl{user: owner, path: "/mnt/privado/u11/a.mkv", keep: true})
 	f.row(dl{user: owner, hash: hashB, path: "/mnt/privado/u11/b.mkv", keep: true})
 	f.row(dl{user: other, hash: hashB, path: "/bulk/u12/b.mkv"})
-	all := []string{hashA, hashB, hashC}
+	hashD := "dddddddddddddddddddddddddddddddddddddddd" // "I already have this file"
+	f.row(dl{user: owner, hash: hashD, path: "/mnt/privado/u11/d.mkv", linked: 1})
+	all := []string{hashA, hashB, hashC, hashD}
 	for user, want := range map[int]bool{owner: false, other: true, newcomer: true, boss: false} {
 		got := f.g.HiddenActive(ctx, user, all)
-		if got[hashA] != want || got[hashB] || got[hashC] {
+		if got[hashA] != want || got[hashD] != want || got[hashB] || got[hashC] {
 			t.Errorf("user %d: hidden = %v, want %s hidden = %v and nothing else", user, got, hashA[:4], want)
 		}
 	}
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
-	if got := f.g.HiddenActive(gone, other, all); len(got) != 1 {
+	if got := f.g.HiddenActive(gone, other, all); len(got) != 2 {
 		t.Errorf("the last reading is reused for a while: %v", got)
 	}
 	f.g.active.known = nil

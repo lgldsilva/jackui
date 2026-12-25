@@ -73,7 +73,7 @@ type privateOnly struct {
 
 // The folder stands for the files of a seeded pack.
 const sqlActiveRows = `SELECT DISTINCT lower(info_hash), user_id,
-	CASE WHEN keep_seeding THEN regexp_replace(file_path, '[^/]+$', '') ELSE '' END
+	CASE WHEN keep_seeding OR COALESCE(linked, 0) <> 0 THEN regexp_replace(file_path, '[^/]+$', '') ELSE '' END
 	FROM downloads WHERE info_hash = ANY($1)`
 
 // HiddenActive returns the torrents, among the active ones, that this account

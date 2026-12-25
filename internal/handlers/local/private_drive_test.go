@@ -346,3 +346,36 @@ func TestLocalPromoteNeverWritesIntoPrivateFolders(t *testing.T) {
 		t.Errorf("the file left its place: %v", err)
 	}
 }
+
+// An administrator looking at two users never gets one's HLS session for the
+// other: same mount, same path, another folder.
+func TestSessionKeyFollowsTheViewedFolder(t *testing.T) {
+	f := newPrivateFixture(t, true)
+	svc := access.New(nil, f.b)
+	keys := map[string]string{}
+	for _, viewed := range []string{"", "Rafaella", "ana"} {
+		c, _ := newTestCtx()
+		c.Set("auth.claims", &auth.Claims{UserID: 3, Username: "boss", Role: auth.RoleAdmin})
+		c.Set("access.service", svc)
+		c.Set("access.viewed", viewed)
+		key := sessionMount(c, privateMount)
+		if other, dup := keys[key]; dup || key == "unavailable" {
+			t.Errorf("%q and %q share the key %s", viewed, other, key)
+		}
+		keys[key] = viewed
+	}
+}
+
+func TestLinksBetweenPrivateFoldersLeadNowhere(t *testing.T) {
+	bothPolicies(t, func(t *testing.T, f *privateFixture) {
+		if err := os.Symlink("../Rafaella", filepath.Join(f.base, "privado/ana/l")); err != nil {
+			t.Fatal(err)
+		}
+		f.signIn(2, "ana")
+		for route, path := range map[string]string{"file": "l/only-rafaella.txt", "list": "l"} {
+			if w := f.ask("GET", route, map[string]string{"mount": privateMount, "path": path}); strings.Contains(w.Body.String(), "only-rafaella.txt\"") || (route == "file" && w.Code == 200) {
+				t.Errorf("%s: %d %s", route, w.Code, w.Body)
+			}
+		}
+	})
+}

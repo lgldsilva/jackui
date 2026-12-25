@@ -21,7 +21,6 @@ import (
 const (
 	refreshEvery = 5 * time.Second
 	readTimeout  = 4 * time.Second
-	linkTimeout  = 2 * time.Second
 )
 
 // Set is a set of roots. The zero value holds none. Safe for concurrent use.
@@ -29,7 +28,9 @@ type Set struct {
 	mu      sync.RWMutex
 	roots   []string // as configured and, when it differs, with links resolved
 	changed []func()
-	every   time.Duration // between refreshes; 0 is refreshEvery
+	every   time.Duration     // between refreshes; 0 is refreshEvery
+	real    map[string]string // last known target of each root, kept while its mount is away
+	links   links
 }
 
 // Default is this process's set, like boundedfs.DriveMounts.
@@ -45,13 +46,15 @@ func (s *Set) OnChange(fn func()) {
 // Replace sets the roots; relative entries are ignored.
 func (s *Set) Replace(roots []string) {
 	var next []string
+	reals := map[string]string{}
 	for _, r := range roots {
 		if !filepath.IsAbs(r) {
 			continue
 		}
 		r = filepath.Clean(r)
 		next = append(next, r)
-		if real, ok := resolved(r); ok {
+		if real := s.target(r); real != "" {
+			reals[r] = real
 			next = append(next, real)
 		}
 	}
@@ -59,7 +62,7 @@ func (s *Set) Replace(roots []string) {
 	next = slices.Compact(next)
 	s.mu.Lock()
 	same := slices.Equal(next, s.roots)
-	s.roots = next
+	s.roots, s.real = next, reals
 	hooks := slices.Clone(s.changed)
 	s.mu.Unlock()
 	if same {
@@ -70,22 +73,14 @@ func (s *Set) Replace(roots []string) {
 	}
 }
 
-// resolved follows the links of a root without waiting on a dead mount.
-func resolved(p string) (string, bool) {
-	out := make(chan string, 1)
-	go func() {
-		real, err := filepath.EvalSymlinks(p)
-		if err != nil {
-			real = ""
-		}
-		out <- real
-	}()
-	select {
-	case real := <-out:
-		return real, real != ""
-	case <-time.After(linkTimeout):
-		return "", false
+// target is where a root leads: as the disk says now, or as it said last.
+func (s *Set) target(root string) string {
+	if real, err := s.links.resolve(root); err == nil {
+		return real
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.real[root]
 }
 
 // Empty reports that nothing is private.
@@ -128,23 +123,35 @@ func (s *Set) Folder(path string) (folder string, ok bool) {
 }
 
 // Reaches is Holds for a path about to be read or written: it also follows the
-// links of the deepest part of path that exists.
-func (s *Set) Reaches(path string) bool {
+// links of the deepest part of path that exists. An error means nobody could
+// tell, and must read as a refusal.
+func (s *Set) Reaches(path string) (bool, error) {
 	if s.Holds(path) {
-		return true
+		return true, nil
 	}
 	if s.Empty() {
-		return false
+		return false, nil
 	}
-	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
-		if real, err := filepath.EvalSymlinks(p); err == nil {
-			rest, _ := filepath.Rel(p, filepath.Clean(path))
-			return s.Holds(filepath.Join(real, rest))
-		}
-		if p == filepath.Dir(p) {
-			return false
-		}
+	real, err := s.links.follow(path)
+	if err != nil {
+		return false, err
 	}
+	return s.Holds(real), nil
+}
+
+// Stays reports whether a private path is, once its links are followed, still
+// in the same user's folder.
+func (s *Set) Stays(path string) (bool, error) {
+	folder, ok := s.Folder(path)
+	if !ok || folder == "" {
+		return ok, nil
+	}
+	real, err := s.links.follow(path)
+	if err != nil {
+		return false, err
+	}
+	now, ok := s.Folder(real)
+	return ok && now == folder, nil
 }
 
 // Above reports whether a root lies strictly below path: moving or deleting

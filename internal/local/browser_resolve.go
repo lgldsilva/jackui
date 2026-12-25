@@ -27,10 +27,27 @@ func (b *Browser) ResolvePathFor(mountName, relPath, username string) (string, e
 	if err := checkSymlinkContainment(abs, mountAbs); err != nil {
 		return "", err
 	}
-	if !b.IsPrivate(mountName) && privateroots.Default.Reaches(abs) {
-		return "", errHiddenPath(relPath)
+	if err := checkPrivate(abs, relPath, b.IsPrivate(mountName)); err != nil {
+		return "", err
 	}
 	return abs, nil
+}
+
+// checkPrivate follows the links: into a private folder from another mount, or
+// from one user's folder to another's, there is nothing.
+func checkPrivate(abs, relPath string, private bool) error {
+	var ok bool
+	var err error
+	if private {
+		ok, err = privateroots.Default.Stays(abs)
+	} else {
+		ok, err = privateroots.Default.Reaches(abs)
+		ok = !ok
+	}
+	if err == nil && !ok {
+		err = errHiddenPath(relPath)
+	}
+	return err
 }
 
 // errHiddenPath reads as a missing file (os.IsNotExist): a private folder is

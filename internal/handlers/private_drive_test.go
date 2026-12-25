@@ -55,6 +55,9 @@ func TestDownloadsNeverLandInPrivateFolders(t *testing.T) {
 	if err := ds.permit(1, base, "films"); err != nil {
 		t.Errorf("a common folder: %v", err)
 	}
+	if got := ds.For(1); len(got) != 1 || got[0].Path != base {
+		t.Errorf("offered: %+v", got)
+	}
 	w := invokeWithAuth(t, DownloadsDestinationBrowse(ds), http.MethodGet, "/api/downloads/dest/browse?base="+base, "", 1)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "privado") || !strings.Contains(w.Body.String(), "films") {
 		t.Errorf("browse: %d %s", w.Code, w.Body)

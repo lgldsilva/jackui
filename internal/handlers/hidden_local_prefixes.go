@@ -93,7 +93,7 @@ type prefixResolver struct {
 }
 
 func (r *prefixResolver) prefix(hp streamer.HiddenLocalPathOwned) (string, bool) {
-	root, err := r.b.JoinPathFor(hp.Mount, "", "")
+	root, err := r.b.MatchPathFor(hp.Mount, "", "")
 	if err != nil || root == "" {
 		// The mount is gone from the config: no live mount path can sit under
 		// it, and its old on-disk location is unknown, so there is nothing to

@@ -62,6 +62,15 @@ BEGIN
                      AND publication_path_within(NEW.seed_path, d.seed_path)) THEN
             RAISE EXCEPTION 'another destination is mounted inside this path' USING ERRCODE = 'JKP02';
         END IF;
+        IF EXISTS (SELECT 1 FROM publication_drive_destinations d
+                   WHERE (d.account_id, d.logical_id) <> (NEW.account_id, NEW.logical_id)
+                     AND d.folder_id = NEW.folder_id AND NOT d.per_user) THEN
+            RAISE EXCEPTION 'a common destination uses the same Drive folder' USING ERRCODE = 'JKP02';
+        END IF;
+        IF NEW.seed_path <> '' AND EXISTS (SELECT 1 FROM publication_private_roots r WHERE r.path <> NEW.seed_path
+                   AND (publication_path_within(r.path, NEW.seed_path) OR publication_path_within(NEW.seed_path, r.path))) THEN
+            RAISE EXCEPTION 'a private folder cannot hold another' USING ERRCODE = 'JKP02';
+        END IF;
         INSERT INTO publication_private_roots (path, folder_id) VALUES (NEW.seed_path, NEW.folder_id)
         ON CONFLICT DO NOTHING;
     ELSIF EXISTS (SELECT 1 FROM publication_private_roots r

@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
 )
@@ -176,6 +177,9 @@ func TestPrivateDestinationChanges(t *testing.T) {
 	if err := d.intent(1, "privado", "Rafaella"); err != nil {
 		t.Fatal(err)
 	}
+	d.ok(insertDest, "twin", "f5", "", false)
+	d.refused("JKP02", "sharing a Drive folder with a common one", `UPDATE publication_drive_destinations SET per_user = true WHERE logical_id = 'sibling'`)
+	d.refused("JKP02", "a private folder inside another", insertDest, "nested", "f6", "/mnt/gdrive/privado/x", true)
 	d.refused("JKP02", "turning off with publications", set, "privado", false)
 	d.ok(`DELETE FROM publication_intents`)
 	d.ok(`DELETE FROM publication_drive_destinations WHERE logical_id = 'privado'`)
@@ -202,5 +206,49 @@ func TestPrivateFolderRaces(t *testing.T) {
 		if (published == nil) == (registered == nil) {
 			t.Fatalf("round %d: published = %v, registered = %v; exactly one must win", i, published, registered)
 		}
+	}
+}
+
+// A publication and the switch to private never pass each other: whoever comes
+// second waits for the first and is refused.
+func TestSwitchToPrivateWaitsForPublications(t *testing.T) {
+	const enable = `UPDATE publication_drive_destinations SET per_user = true WHERE logical_id = 'privado'`
+	for name, x := range map[string]struct{ first, second, state string }{
+		"publication first": {"intent", enable, "JKP02"},
+		"switch first":      {enable, "intent", "JKP01"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newPrivateDB(t)
+			d.ok(insertDest, "privado", "f2", "/mnt/privado", false)
+			tx, err := d.pool.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			run := func(exec func(string, ...any) (sql.Result, error), what string) error {
+				if what == "intent" {
+					_, err := exec(insertIntent, "i", 1, "privado", "")
+					return err
+				}
+				_, err := exec(what)
+				return err
+			}
+			if err := run(tx.Exec, x.first); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- run(d.pool.Exec, x.second) }()
+			select {
+			case err := <-done:
+				t.Fatalf("the second did not wait: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; sqlState(err) != x.state {
+				t.Errorf("err = %v, want SQLSTATE %s", err, x.state)
+			}
+		})
 	}
 }

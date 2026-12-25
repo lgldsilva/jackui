@@ -304,7 +304,7 @@ func migrateUserSubpathMounts(deps *appDeps) {
 	attribute := buildOwnerAttributor(deps)
 
 	for _, m := range deps.cfg.External.Mounts {
-		if !m.UserSubpath || privateroots.Default.Reaches(m.Path) {
+		if private, err := privateroots.Default.Reaches(m.Path); !m.UserSubpath || private || err != nil {
 			continue // a private Drive folder has no loose files to adopt, and a deleted account's folder must stay put
 		}
 		res, err := deps.localBrowser.MigrateToUserSubpath(m.Name, known, fallback, attribute)
