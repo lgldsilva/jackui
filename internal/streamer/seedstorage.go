@@ -59,6 +59,11 @@ func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, la
 		// bytes in the piece cache are checked again on every activation.
 		PieceCompletion: newLayoutCompletion(info, relocated, s.relocatedPieceCompletion()),
 		UsePartFiles:    g.Some(false),
+		// These files may live on a Drive mount. A page fault on a mapped file
+		// keeps its scheduler slot (P) while the network answers, a read call
+		// does not: with GOMAXPROCS=2 the two hashers of one pack left none
+		// and every query and tick of the node crawled.
+		DisableMmap: true,
 		// Root the torrent at "/" so each file's absolute real path is used
 		// verbatim (joined under "/", it stays a valid sub-path).
 		TorrentDirMaker: func(string, *metainfo.Info, metainfo.Hash) string { return string(os.PathSeparator) },

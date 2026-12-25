@@ -220,6 +220,9 @@ type gatedPiece struct {
 	storage.PieceImpl
 	gate *seedGate
 	p    metainfo.Piece
+	// stored is the piece as the storage made it. The write guards around it
+	// only embed the interface, which hides its WriteTo.
+	stored storage.PieceImpl
 }
 
 func (p gatedPiece) Completion() storage.Completion {
@@ -237,9 +240,10 @@ func (p gatedPiece) MarkComplete() error {
 	return p.PieceImpl.MarkComplete()
 }
 
-// WriteTo keeps the wrapped storage's shortcut for hashing (it skips holes).
+// WriteTo keeps the storage's shortcut for hashing: one open per file of the
+// piece, where ReadAt opens the file again for every 32 KiB. It also skips holes.
 func (p gatedPiece) WriteTo(w io.Writer) (int64, error) {
-	if wt, ok := p.PieceImpl.(io.WriterTo); ok {
+	if wt, ok := p.stored.(io.WriterTo); ok {
 		return wt.WriteTo(w)
 	}
 	n := p.p.Length()

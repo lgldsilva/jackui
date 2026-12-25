@@ -46,6 +46,7 @@ func (c readOnlyClient) OpenTorrent(ctx context.Context, info *metainfo.Info, h 
 	locked := lockedPieces(info, c.relocated)
 	border := borderRanges(info, c.relocated, locked)
 	wrap := func(p metainfo.Piece, pi storage.PieceImpl) storage.PieceImpl {
+		stored := pi
 		i := p.Index()
 		if i >= 0 && i < len(locked) && locked[i] {
 			if ranges := border[i]; ranges != nil {
@@ -54,7 +55,7 @@ func (c readOnlyClient) OpenTorrent(ctx context.Context, info *metainfo.Info, h 
 				pi = readOnlyPiece{pi}
 			}
 		}
-		return gatedPiece{pi, c.gate, p}
+		return gatedPiece{pi, c.gate, p, stored}
 	}
 	if t.Piece != nil {
 		inner := t.Piece
