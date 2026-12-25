@@ -18,14 +18,17 @@ export type NotificationsResponse = {
   unread: number
 }
 
+// These run under the cross-tab push lock: a stalled server must not hold it.
+const PUSH_TIMEOUT_MS = 10_000
+
 export const pushVapidKey = async (): Promise<string | null> => {
-  const r = await api.get<{ key: string }>('/push/vapid', { validateStatus: () => true })
+  const r = await api.get<{ key: string }>('/push/vapid', { validateStatus: () => true, timeout: PUSH_TIMEOUT_MS })
   return r.status === 200 ? r.data.key : null
 }
 
 // forSession pins a call to the session that started it: after a sign-out or an
 // account switch it fails instead of running as whoever is signed in by then.
-const forSession = (epoch: string) => ({ sessionEpoch: epoch }) as AxiosRequestConfig
+const forSession = (epoch: string) => ({ sessionEpoch: epoch, timeout: PUSH_TIMEOUT_MS }) as AxiosRequestConfig
 
 export const pushSubscribe = async (sub: PushSubscriptionJSON, epoch: string): Promise<void> => {
   await api.post('/push/subscribe', sub, forSession(epoch))

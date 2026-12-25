@@ -239,8 +239,15 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   const userId = user?.id ?? null
   useEffect(() => {
     if (loading || !enabled || configFailed) return
-    if (userId === null && load<string>(ACCESS_KEY, '')) return
-    void syncPush(userId)
+    if (userId !== null) {
+      void syncPush(userId)
+      return
+    }
+    const releaseLeftover = () => { if (!load<string>(ACCESS_KEY, '')) void syncPush(null) }
+    releaseLeftover()
+    // A sign-out without network may have failed on both ends.
+    globalThis.addEventListener('online', releaseLeftover)
+    return () => globalThis.removeEventListener('online', releaseLeftover)
   }, [userId, loading, enabled, configFailed])
 
   const commitSession = useCallback((access: string, nextUser: AuthUser) => {

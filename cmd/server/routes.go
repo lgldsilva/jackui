@@ -218,6 +218,8 @@ func setupRouter(deps *appDeps) *gin.Engine {
 
 	log.Printf("Email (SMTP): %s", emailStatus(deps.mlr))
 
+	// Public: proof is the browser subscription itself (see PushRelease).
+	router.POST("/api/auth/push/release", handlers.PushRelease(deps.pushStore))
 	if deps.authStore != nil && deps.tokenMgr != nil {
 		pub := router.Group("/api/auth")
 		pub.POST("/login", handlers.Login(deps.authStore, deps.tokenMgr, deps.loginLockout))
@@ -225,7 +227,6 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		// Optional so Bearer is parsed when present: Logout must see claims to
 		// purge incognito history/library. Without this, logout never cleaned.
 		pub.POST("/logout", auth.Optional(deps.tokenMgr), handlers.Logout(deps.authStore, deps.historyStore, deps.libraryStore))
-		pub.POST("/push/release", handlers.PushRelease(deps.pushStore))
 		pub.POST("/register", handlers.Register(deps.authStore, deps.mlr, deps.cfg.BaseURL))
 		pub.POST("/verify-email", handlers.VerifyEmail(deps.authStore))
 		pub.POST("/forgot", handlers.Forgot(deps.authStore, deps.mlr, deps.cfg.BaseURL))

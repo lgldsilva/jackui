@@ -9,6 +9,7 @@ const OPT_IN_KEY = 'push.optedIn'
 const PUSH_LOCK = 'jackui-push-v1'
 const SIGN_OUT_LIMIT_MS = 3_000
 const SUBSCRIBE_LIMIT_MS = 20_000
+const RELEASE_LIMIT_MS = 5_000
 
 /** Fired on window when this browser's subscription may have changed. */
 export const PUSH_CHANGED_EVENT = 'jackui:push-changed'
@@ -53,7 +54,8 @@ function bounded<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, limit]).finally(() => clearTimeout(timer))
 }
 
-// One tab at a time changes the subscription. Never taken by sign-out, which
+// One tab at a time changes the subscription. Every wait under it is bounded, or
+// one hung call would stall push in all tabs. Never taken by sign-out, which
 // already holds the auth cookie lock (a 401 under this lock waits for that one).
 async function withPushLock<T>(fn: () => Promise<T>): Promise<T> {
   if (typeof navigator.locks?.request !== 'function') return fn()
@@ -65,7 +67,11 @@ async function withPushLock<T>(fn: () => Promise<T>): Promise<T> {
 // whatever is still in transit, and without the row the server stops sending.
 async function release(reg: ServiceWorkerRegistration, sub: PushSubscription): Promise<void> {
   const proof = sub.toJSON() // read before the browser forgets the keys
-  await Promise.allSettled([sub.unsubscribe(), pushRelease(proof), closeShown(reg)])
+  await Promise.allSettled([
+    bounded(sub.unsubscribe(), RELEASE_LIMIT_MS),
+    pushRelease(proof),
+    bounded(closeShown(reg), RELEASE_LIMIT_MS),
+  ])
 }
 
 async function closeShown(reg: ServiceWorkerRegistration): Promise<void> {
@@ -108,6 +114,8 @@ export async function enablePush(userId: number): Promise<boolean> {
   try {
     return await withPushLock(async () => {
       const existing = await reg.pushManager.getSubscription()
+      // The prompt or the lock may have outlived the session that asked.
+      if (!isSessionEpochCurrent(epoch)) return false
       if (existing) await release(reg, existing)
       return subscribeFor(reg, userId, epoch)
     })

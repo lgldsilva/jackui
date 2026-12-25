@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { InternalAxiosRequestConfig } from 'axios'
 import { AuthProvider, useAuth } from './AuthContext'
-import { resetSessionLockStateForTests } from './sessionLock'
+import { advanceSessionEpoch, resetSessionLockStateForTests } from './sessionLock'
 import { api } from '../api/http'
 import { save } from '../lib/storage'
-import { enablePush, isPushEnabled, PUSH_CHANGED_EVENT, syncPush } from '../lib/push'
+import { enablePush, isPushEnabled, PUSH_CHANGED_EVENT, releasePushOnSignOut, syncPush } from '../lib/push'
 import { FakePushBrowser, endpointId } from '../test/fakePush'
 
 const USERS = { alice: 1, bob: 2 } as const
@@ -118,6 +118,15 @@ async function aliceWithPush() {
   expect(owners()).toEqual([USERS.alice])
 }
 
+// Runs the clock ~100× faster than real time while promises keep flowing.
+let stopClock = () => {}
+function fastClock() {
+  const { setInterval: every, clearInterval: stop } = globalThis
+  vi.useFakeTimers()
+  const id = every(() => vi.advanceTimersByTime(500), 5)
+  stopClock = () => { stop(id); vi.useRealTimers(); stopClock = () => {} }
+}
+
 const originalAdapter = api.defaults.adapter
 
 beforeEach(() => {
@@ -133,6 +142,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  stopClock()
   cleanup()
   browser.uninstall()
   api.defaults.adapter = originalAdapter
@@ -143,8 +153,14 @@ describe('signing out', () => {
   it('unbinds this browser only, and closes what it was showing', async () => {
     await aliceWithPush()
     bindings.set('https://push/alice-phone', USERS.alice)
+    let signedInAtRelease = ''
+    hold = url => {
+      if (url === '/auth/push/release') signedInAtRelease ||= screen.getByTestId('who').textContent ?? ''
+      return undefined
+    }
     await click('out')
     await is('nobody')
+    expect(signedInAtRelease).toBe('alice') // part of signing out, not a later clean-up
     expect([...bindings]).toEqual([['https://push/alice-phone', USERS.alice]])
     expect(browser.sub).toBeNull()
     expect(browser.notification.close).toHaveBeenCalled()
@@ -261,7 +277,7 @@ describe('uncertainty and races', () => {
     await aliceWithPush()
     down = url => (url.startsWith('/push/mine') ? 503 : null)
     const before = browser.sub
-    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 200 })
+    fastClock()
     await act(() => syncPush(USERS.alice))
     expect(browser.sub).toBe(before)
     expect(owners()).toEqual([USERS.alice])
@@ -291,5 +307,79 @@ describe('uncertainty and races', () => {
     down = url => (url === '/push/subscribe' ? 409 : null)
     expect(await act(() => enablePush(USERS.alice))).toBe(false)
     expect(browser.sub).toBeNull()
+  })
+})
+
+describe('with the Web Locks API', () => {
+  beforeEach(() => browser.installLocks())
+
+  it('ends an expired session found while holding the push lock, without a deadlock', async () => {
+    await aliceWithPush()
+    down = url => (url.startsWith('/push/mine') ? 401 : null)
+    await act(() => syncPush(USERS.alice))
+    await is('nobody')
+    expect(navigator.locks.request).toHaveBeenCalledWith('jackui-push-v1', expect.any(Function))
+    await waitFor(() => expect(owners()).toEqual([]))
+    expect(browser.sub).toBeNull()
+  })
+
+  it('does not let a stale tab drop the next person\'s subscription', async () => {
+    await aliceWithPush()
+    await signIn('bob')
+    let grant = (_: NotificationPermission) => {}
+    browser.requestPermission.mockReturnValueOnce(new Promise(resolve => { grant = resolve }))
+    const stale = enablePush(USERS.alice)
+    advanceSessionEpoch() // signed in again elsewhere while the prompt was open
+    expect(await act(() => enablePush(USERS.bob))).toBe(true)
+    const bobs = browser.sub
+    grant('granted')
+    expect(await stale).toBe(false)
+    expect(browser.sub).toBe(bobs)
+    expect(owners()).toEqual([USERS.bob])
+  })
+
+  it('frees the lock when the push service never answers', async () => {
+    await aliceWithPush()
+    browser.sub!.unsubscribe.mockImplementation(() => new Promise(() => {}))
+    fastClock()
+    await click('out')
+    await is('nobody')
+    await signIn('bob')
+    expect(await act(() => enablePush(USERS.bob))).toBe(true)
+    expect(owners()).toEqual([USERS.bob])
+  })
+})
+
+describe('late or failed clean-up', () => {
+  it('retries when the network comes back on the sign-in page', async () => {
+    await aliceWithPush()
+    browser.unsubscribeFails = true
+    down = () => 0
+    const synced = nextSync()
+    await click('out')
+    await is('nobody')
+    await act(() => synced)
+    expect(owners()).toEqual([USERS.alice])
+    browser.unsubscribeFails = false
+    down = () => null
+    act(() => { globalThis.dispatchEvent(new Event('online')) })
+    await waitFor(() => expect(owners()).toEqual([]))
+    expect(browser.sub).toBeNull()
+  })
+
+  it('a sign-out past its limit does not touch the next subscription', async () => {
+    await aliceWithPush()
+    let letGo = () => {}
+    const gate = new Promise<void>(resolve => { letGo = resolve })
+    browser.beforeGetSubscription = () => gate
+    vi.useFakeTimers()
+    const signOut = releasePushOnSignOut()
+    await vi.advanceTimersByTimeAsync(3_000)
+    await signOut
+    calls = []
+    letGo()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(browser.sub).not.toBeNull()
+    expect(calls).toEqual([])
   })
 })

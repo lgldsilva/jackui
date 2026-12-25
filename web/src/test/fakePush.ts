@@ -20,6 +20,7 @@ export class FakePushBrowser {
   sub: FakeSubscription | null = null
   unsubscribeFails = false
   seq = 0
+  beforeGetSubscription: () => Promise<void> | undefined = () => undefined
   requestPermission = vi.fn(async () => 'granted' as NotificationPermission)
   notification = { close: vi.fn() }
 
@@ -33,7 +34,7 @@ export class FakePushBrowser {
 
   install(permission: NotificationPermission = 'granted') {
     const registration = {
-      pushManager: { getSubscription: async () => this.sub, subscribe: this.subscribe },
+      pushManager: { getSubscription: async () => { await this.beforeGetSubscription(); return this.sub }, subscribe: this.subscribe },
       getNotifications: async () => [this.notification],
     }
     vi.stubGlobal('PushManager', class {})
@@ -44,7 +45,20 @@ export class FakePushBrowser {
     })
   }
 
+  // Exclusive, first come first served, per name — like the Web Locks API.
+  installLocks() {
+    const tails = new Map<string, Promise<unknown>>()
+    const request = (name: string, ...rest: unknown[]) => {
+      const fn = rest.at(-1) as () => Promise<unknown>
+      const run = (tails.get(name) ?? Promise.resolve()).then(fn)
+      tails.set(name, run.catch(() => {}))
+      return run
+    }
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: vi.fn(request) } })
+  }
+
   uninstall() {
+    Reflect.deleteProperty(navigator, 'locks')
     vi.unstubAllGlobals()
     Reflect.deleteProperty(navigator, 'serviceWorker')
   }
