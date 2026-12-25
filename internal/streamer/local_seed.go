@@ -28,7 +28,7 @@ func (s *Streamer) StartLocalSeed(hash metainfo.Hash, index int, save func() boo
 	if len(spec.Trackers) == 0 {
 		return false
 	}
-	spec.Storage = s.storageFromLayout(&info, layout)
+	spec.Storage = s.storageFromLayout(&info, hash, layout)
 	s.beginAddWait(hash)
 	handle, fresh, err := s.addSpec(spec)
 	if err != nil {
@@ -39,12 +39,14 @@ func (s *Streamer) StartLocalSeed(hash metainfo.Hash, index int, save func() boo
 	// never be replaced or dropped by an attempt to start an on-disk seed.
 	if !fresh || !save() {
 		if s.endAddWait(hash) && fresh {
-			handle.Drop()
+			s.dropOrphan(handle)
 		}
 		return false
 	}
 	s.markRelocated(hash, handle, layout)
+	s.setSeedGate(hash, gateOf(spec.Storage))
 	s.PinSeed(hash)
+	s.refreshSelection(handle, gateOf(spec.Storage)) // save may have resumed a stopped file
 	s.registerTorrent(handle)
 	s.endAddWait(hash)
 	return true

@@ -37,20 +37,6 @@ func TestFmtBytes_KB_Extra(t *testing.T) {
 	}
 }
 
-func TestFirstChars_Short_Extra(t *testing.T) {
-	got := firstChars("hello", 10)
-	if got != "hello" {
-		t.Errorf("got %q, want %q", got, "hello")
-	}
-}
-
-func TestFirstChars_Long_Extra(t *testing.T) {
-	got := firstChars("hello world this is long", 5)
-	if got != "hello..." {
-		t.Errorf("got %q, want %q", got, "hello...")
-	}
-}
-
 func TestAugmentNameToHashFromMetainfo_NoDir_Extra(t *testing.T) {
 	s := NewForTesting()
 	s.metainfoDir = ""

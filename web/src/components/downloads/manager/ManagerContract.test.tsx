@@ -105,10 +105,10 @@ describe('context menu', () => {
     ['Track 10', ['Pause', 'Remove', 'Priority', 'Verify data', 'Archive']],
     ['Track 9', ['Pause', 'Remove', 'Priority', 'Verify data', 'Archive']],
     ['Duo', ['Resume', 'Remove', 'Verify data', 'Archive']],
-    ['Done', ['Remove', 'Seed', 'Stop & remove', 'Verify data', 'Promote', 'Archive']],
+    ['Done', ['Remove', 'Seed', 'Stop & remove', 'Save to this device', 'Verify data', 'Promote', 'Archive']],
     ['Broken', ['Resume', 'Remove', 'Verify data', 'Archive']],
     ['Pack', ['Cancel Drive upload', 'Seed', 'Stop seeding']],
-    ['Published', ['Archive']],
+    ['Published', ['Save to this device', 'Archive']],
   ])('lists the actions that apply to %s, then the detail sections', async (name, actions) => {
     await show()
     openMenu(name)

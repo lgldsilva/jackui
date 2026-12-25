@@ -74,6 +74,9 @@ type HLSSessionManager struct {
 	// common case). A session over the cap decodes in software (NVENC still
 	// encodes). Sized from JACKUI_MAX_GPU_TRANSCODES at wiring time.
 	gpuSem *gpuSem
+
+	keyframes    *keyframeReader
+	copyFailures boundedCache[time.Time] // content whose copy broke: convert it from then on
 }
 
 // VODMode is defined in hls_vod.go.
@@ -154,6 +157,12 @@ type HLSSession struct {
 	// the idle GC and every client retry fails instantly with no relaunch.
 	// Cleared on relaunch. Guarded by s.mu.
 	exitErr error
+	// Planned copy (hls_long_copy.go), guarded by mu. copyFailed is terminal: no
+	// request relaunches it. lastRequested paces ffmpeg. barrenRuns counts runs
+	// in a row that ended early without a single new segment.
+	copyFailed    bool
+	lastRequested int
+	barrenRuns    int
 
 	// afterStart is a per-session test seam (nil in production): it runs
 	// between cmd.Start and launch's dead re-check so a test can land a
@@ -174,11 +183,13 @@ func NewHLSManager(baseDir string) (*HLSSessionManager, error) {
 		return nil, err
 	}
 	m := &HLSSessionManager{
-		baseDir:  root,
-		sess:     make(map[string]*HLSSession),
-		starting: make(map[string]chan struct{}),
-		stopCh:   make(chan struct{}),
-		gpuSem:   newGPUSem(gpuTranscodeLimitFromEnv()),
+		baseDir:      root,
+		sess:         make(map[string]*HLSSession),
+		starting:     make(map[string]chan struct{}),
+		stopCh:       make(chan struct{}),
+		keyframes:    newKeyframeReader(),
+		copyFailures: newBoundedCache[time.Time](copyFailuresMax),
+		gpuSem:       newGPUSem(gpuTranscodeLimitFromEnv()),
 
 		startingOwner: make(map[string]string),
 		maxSessions:   hlsLimitFromEnv("JACKUI_HLS_MAX_SESSIONS", defaultMaxHLSSessions),
@@ -312,6 +323,9 @@ type HLSStartOpts struct {
 	SourceSize          int64         // total size hint; required when the underlying reader lies about EOF
 	VideoCodec          string        // "h264_nvenc" | "libx264" | etc.
 	PreserveSourceAudio bool          // when true and source audio is AAC, -c:a copy; else transcode to AAC
+	// LongCopy lets a complete local file of any length keep its video. nil =
+	// only the short copy of allowCopy.
+	LongCopy *LongCopySource
 	// NativeHLS marks a Safari/iOS client (native HLS). Combined with the VOD
 	// policy it decides whether this session uses the finite-VOD path.
 	NativeHLS bool

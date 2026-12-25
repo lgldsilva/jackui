@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lgldsilva/jackui/internal/httpretry"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -41,7 +42,7 @@ func (w *Worker) sampleProgress(d Download, td *trackedDL) {
 	w.mu.Unlock()
 }
 
-// checkCompletion fires when every byte is on disk: it hands the download off to
+// checkCompletion fires when every byte is on disk and verified: it hands the download off to
 // the post-download move WITHOUT blocking the tick loop. It captures the move
 // plan (the torrent-relative paths — cheap, just reading metadata), flips the row
 // to `moving`, removes it from the tracked set (so the tick neither re-dispatches
@@ -53,8 +54,8 @@ func (w *Worker) sampleProgress(d Download, td *trackedDL) {
 // ends as `failed` (with the error) instead of retrying silently forever.
 func (w *Worker) checkCompletion(d Download, td *trackedDL) {
 	completed, total, ok := td.progress()
-	if !ok || total <= 0 || completed < total {
-		return
+	if !ok || total <= 0 || completed < total || !td.verified() {
+		return // the next tick looks again
 	}
 	whole := td.whole != nil
 	var relPaths []string
@@ -108,7 +109,7 @@ func (w *Worker) sendNtfy(ctx context.Context, title, body, tags string) {
 		url := fmt.Sprintf("%s/%s", strings.TrimRight(w.ntfyBaseURL, "/"), w.ntfyTopic)
 		req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBufferString(body))
 		if err != nil {
-			log.Printf("downloads: ntfy request err: %v", err)
+			log.Printf("downloads: ntfy request err: %v", httpretry.RedactURL(err))
 			return
 		}
 		req.Header.Set("Title", title)
@@ -117,6 +118,7 @@ func (w *Worker) sendNtfy(ctx context.Context, title, body, tags string) {
 			req.Header.Set("Authorization", "Bearer "+w.ntfyToken)
 		}
 		resp, err := w.ntfyClient.Do(req)
+		err = httpretry.RedactURL(err) // the topic is in the path, and is all it takes to read it
 		if err == nil {
 			// Drain (capped) before Close so the keep-alive connection can be reused.
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8<<10))

@@ -33,6 +33,11 @@ func (s *Service) guardResource(c *gin.Context, claims *auth.Claims, d Decision,
 	// else is asked once, before a mount in the same request can speak for it.
 	torrent := torrentOf(c, route, key)
 	watched := route == "/api/events" || route == "/api/search/stream" || key == Play && strings.HasPrefix(route, "/api/stream/") && c.Request.Method == "GET"
+	export := exportsFile(c, route)
+	if export && !d.Permissions[Export] {
+		return false
+	}
+	watched = watched || route == publicationFileRoute
 	if !watched && !s.torrentPermitted(c.Request.Context(), claims.UserID, d.Permissions, torrent) {
 		return false
 	}
@@ -43,7 +48,7 @@ func (s *Service) guardResource(c *gin.Context, claims *auth.Claims, d Decision,
 	case strings.HasPrefix(route, "/api/local/"), strings.HasPrefix(route, "/api/preview/") && c.Query("mount") != "":
 		return s.guardLocal(c, claims, route, key)
 	case watched:
-		return s.watchOperation(c, claims, d, watchScope{key: key, torrent: torrent})
+		return s.watchOperation(c, claims, d, watchScope{key: key, torrent: torrent, export: export})
 	case unscopedDestination(route):
 		return s.unscopedAllowed(c.Request.Context(), claims.UserID, route)
 	}
@@ -92,6 +97,21 @@ func personalRoute(route string) bool {
 type watchScope struct {
 	key     string
 	torrent string // "" when the response reads no torrent
+	export  bool   // the response hands out a file to keep
+}
+
+const publicationFileRoute = "/api/publication/intents/:id/file"
+
+// exportsFile: a request that hands out a finished file to keep needs the
+// export permission besides the one its route is classified under.
+func exportsFile(c *gin.Context, route string) bool {
+	switch route {
+	case publicationFileRoute, "/api/publication/intents/:id/google":
+		return true
+	case "/api/stream/:hash/:file":
+		return c.Request.Method == http.MethodGet && c.Query("download") == "1"
+	}
+	return false
 }
 
 func (s *Service) watchOperation(c *gin.Context, claims *auth.Claims, d Decision, w watchScope) bool {
@@ -109,7 +129,7 @@ func (s *Service) watchOperation(c *gin.Context, claims *auth.Claims, d Decision
 		}
 		sub.subject.Device = claims.AMR == auth.AMRDevice
 		perms := Effective(sub.subject, true)
-		if perms[Admin] != d.Permissions[Admin] || key != Self && !perms[key] {
+		if perms[Admin] != d.Permissions[Admin] || key != Self && !perms[key] || w.export && !perms[Export] {
 			return false
 		}
 		return s.torrentPermitted(ctx, claims.UserID, perms, w.torrent)

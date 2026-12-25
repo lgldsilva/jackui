@@ -70,6 +70,9 @@ func newSelectionFixture(t *testing.T) *selectionFixture {
 		}
 		return paths
 	})
+	f.s.SetSeedSelection(func(h metainfo.Hash) (func(int) bool, error) {
+		return f.store.SeededFiles(context.Background(), h.HexString())
+	})
 	f.w = NewWorker(WorkerConfig{Store: f.store, Streamer: f.s, DataDir: f.cache, Interval: time.Hour})
 	activate := f.w.activateSeed
 	f.w.activateSeed = func(ctx context.Context, magnet string) error {
@@ -84,6 +87,11 @@ func selectionContent(i int) []byte { return bytes.Repeat([]byte{byte('a' + i)},
 // complete puts files on the bulk disk and records row as finished there.
 func (f *selectionFixture) complete(t *testing.T, fileIndex int, path string, onDisk ...int) {
 	t.Helper()
+	f.completeFor(t, 1, fileIndex, path, onDisk...)
+}
+
+func (f *selectionFixture) completeFor(t *testing.T, user, fileIndex int, path string, onDisk ...int) {
+	t.Helper()
 	ctx := context.Background()
 	if err := os.MkdirAll(f.bulk, 0o755); err != nil {
 		t.Fatal(err)
@@ -93,12 +101,20 @@ func (f *selectionFixture) complete(t *testing.T, fileIndex int, path string, on
 			t.Fatal(err)
 		}
 	}
-	d, err := f.store.Create(ctx, Download{UserID: 1, InfoHash: f.hash.HexString(), FileIndex: fileIndex,
+	d, err := f.store.Create(ctx, Download{UserID: user, InfoHash: f.hash.HexString(), FileIndex: fileIndex,
 		FilePath: path, FileSize: selectionPiece, Name: selectionPack, Magnet: magnetBTIH + f.hash.HexString()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.SetStatus(ctx, 1, d.ID, StatusCompleted); err != nil {
+	if err := f.store.SetStatus(ctx, user, d.ID, StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mark sets a timestamp column on every row of user.
+func (f *selectionFixture) mark(t *testing.T, column string, user int) {
+	t.Helper()
+	if _, err := f.store.db.Exec(`UPDATE downloads SET `+column+`=now() WHERE user_id=?`, user); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -165,6 +181,28 @@ func TestAutoSeedCompletedKeepsTheFileSelection(t *testing.T) {
 				f.complete(t, i, filepath.Join(f.bulk, selectionFiles[i]), i)
 			}
 		}, []int{0, 2}},
+		"some files, not the first": {func(t *testing.T, f *selectionFixture) {
+			for _, i := range []int{1, 2} {
+				f.complete(t, i, filepath.Join(f.bulk, selectionFiles[i]), i)
+			}
+		}, []int{1, 2}},
+		"two users with different files": {func(t *testing.T, f *selectionFixture) {
+			f.completeFor(t, 1, 1, filepath.Join(f.bulk, selectionFiles[1]), 1)
+			f.completeFor(t, 2, 2, filepath.Join(f.bulk, selectionFiles[2]), 2)
+		}, []int{1, 2}},
+		"one file stopped, one archived": {func(t *testing.T, f *selectionFixture) {
+			for i, name := range selectionFiles {
+				f.completeFor(t, i+1, i, filepath.Join(f.bulk, name), i)
+			}
+			f.mark(t, "seed_stopped_at", 1)
+			f.mark(t, "archived_at", 2)
+		}, []int{2}},
+		"a file one user archived and another seeds": {func(t *testing.T, f *selectionFixture) {
+			for user := 1; user <= 2; user++ {
+				f.completeFor(t, user, 1, filepath.Join(f.bulk, selectionFiles[1]), 1)
+			}
+			f.mark(t, "archived_at", 1)
+		}, []int{1}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -178,5 +216,36 @@ func TestAutoSeedCompletedKeepsTheFileSelection(t *testing.T) {
 				t.Errorf("torrent activated %d times, want 1", n)
 			}
 		})
+	}
+}
+
+// A file nobody selected stays out of the seed although the cache holds it whole,
+// for example because somebody played it.
+func TestAutoSeedCompletedLeavesOutCachedFilesNobodySelected(t *testing.T) {
+	f := newSelectionFixture(t)
+	f.complete(t, 1, filepath.Join(f.bulk, selectionFiles[1]), 1)
+	played := filepath.Join(f.cache, selectionPack, selectionFiles[0])
+	if err := os.MkdirAll(filepath.Dir(played), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(played, selectionContent(0), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	f.w.autoSeedCompleted()
+
+	tor, ok := f.s.Client().Torrent(f.hash)
+	if !ok {
+		t.Fatal("torrent not loaded")
+	}
+	for deadline := time.Now().Add(10 * time.Second); len(completeFiles(tor)) == 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond) // a late hash check would add the cached file
+	if got := completeFiles(tor); !slices.Equal(got, []int{1}) {
+		t.Fatalf("files available to peers = %v, want [1]", got)
+	}
+	if got, err := os.ReadFile(played); err != nil || !bytes.Equal(got, selectionContent(0)) {
+		t.Fatalf("cached file changed (%v)", err)
 	}
 }

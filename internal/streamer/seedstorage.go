@@ -22,23 +22,31 @@ import (
 // different torrents can live in different places.
 //
 // Returns nil — caller falls back to the default DataDir storage — when there's
-// no resolver, the layout can't be resolved, or file 0 still lives under DataDir
-// (where the default storage already points). Only relocations OUTSIDE DataDir
-// switch to this storage, so the normal streaming/download paths are unchanged.
-// Pieces that touch a relocated file are read-only (readOnlyClient): they are
-// verified and seeded from disk but never written. Files that fall back to
-// DataDir stay writable.
+// no resolver or no resolved file lives outside DataDir (where the default
+// storage already points), so the normal streaming/download paths are unchanged.
+// WHICH file is outside does not matter: a selection need not hold file 0.
+// Relocated files are read-only (readOnlyClient): they are verified and seeded
+// from disk but never written. The other files fall back to DataDir, stay
+// writable and are not seeded (seedGate).
 func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) storage.ClientImpl {
 	layout := s.relocatedLayout(info, hash)
-	if !s.outsideDataDir(layout[0]) {
-		return nil
+	for _, p := range layout {
+		if s.outsideDataDir(p) {
+			return s.storageFromLayout(info, hash, layout)
+		}
 	}
-	return s.storageFromLayout(info, layout)
+	return nil
 }
 
-func (s *Streamer) storageFromLayout(info *metainfo.Info, layout map[int]string) storage.ClientImpl {
+func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, layout map[int]string) storage.ClientImpl {
 	relocated := newFileIndexSet()
-	return readOnlyClient{relocated: relocated, layout: layout, inner: storage.NewFileOpts(storage.NewFileClientOpts{
+	for i, p := range layout {
+		if p != "" {
+			relocated.add(i)
+		}
+	}
+	active, _ := s.activeFiles(hash)
+	return readOnlyClient{relocated: relocated, layout: layout, gate: newSeedGate(info, layout, active), inner: storage.NewFileOpts(storage.NewFileClientOpts{
 		// ClientBaseDir only roots the FilePathMaker fallback below.
 		ClientBaseDir: s.cfg.DataDir,
 		// Completion must come from a real hash check ("verify passes"), never
@@ -47,13 +55,14 @@ func (s *Streamer) storageFromLayout(info *metainfo.Info, layout map[int]string)
 		// that fails verification to <name>.part — making a user's bulk file
 		// vanish. Completion persists in the shared download DB (distinct from the
 		// default client's Bolt, so no lock clash), so only the first activation
-		// hashes the bulk file; later boots/reseeds reuse the verdict.
-		PieceCompletion: s.relocatedPieceCompletion(),
+		// hashes the bulk file; later boots/reseeds reuse the verdict. Pieces with
+		// bytes in the piece cache are checked again on every activation.
+		PieceCompletion: newLayoutCompletion(info, relocated, s.relocatedPieceCompletion()),
 		UsePartFiles:    g.Some(false),
 		// Root the torrent at "/" so each file's absolute real path is used
 		// verbatim (joined under "/", it stays a valid sub-path).
 		TorrentDirMaker: func(string, *metainfo.Info, metainfo.Hash) string { return string(os.PathSeparator) },
-		FilePathMaker:   s.layoutFilePathMaker(info, layout, relocated.add),
+		FilePathMaker:   s.layoutFilePathMaker(info, layout, nil),
 	})}
 }
 
@@ -77,19 +86,19 @@ func (s *Streamer) relocatedPieceCompletion() storage.PieceCompletion {
 	return storage.NewMapPieceCompletion()
 }
 
-// outsideDataDir is true only when p0 (file 0's resolved path) is a real file
-// outside DataDir (statFS: on a hung Drive mount it reads as missing).
-func (s *Streamer) outsideDataDir(p0 string) bool {
-	if p0 == "" {
+// outsideDataDir is true only when path is a real file outside DataDir (statFS:
+// on a hung Drive mount it reads as missing).
+func (s *Streamer) outsideDataDir(path string) bool {
+	if path == "" {
 		return false
 	}
-	if st, err := s.statFS().Stat(p0); err != nil || st.IsDir() {
+	if st, err := s.statFS().Stat(path); err != nil || st.IsDir() {
 		return false
 	}
 	absData, _ := filepath.Abs(s.cfg.DataDir)
-	abs0, _ := filepath.Abs(p0)
+	abs, _ := filepath.Abs(path)
 	// Still under the cache — default storage already handles it.
-	return abs0 != absData && !strings.HasPrefix(abs0, absData+string(os.PathSeparator))
+	return abs != absData && !strings.HasPrefix(abs, absData+string(os.PathSeparator))
 }
 
 func defaultDataDirFilePath(dataDir string, o storage.FilePathMakerOpts) string {

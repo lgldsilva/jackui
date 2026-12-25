@@ -48,6 +48,9 @@ type PublicationUserDeps struct {
 	// Batches runs batch requests in the background (nil Runner: the batch
 	// routes are not mounted).
 	Batches PublicationBatches
+	// Files hands published files back to their owner (nil: the file and
+	// google routes are not mounted).
+	Files *PublicationFiles
 	// NodeID is this node: the one "automatic" runs a direct publication on.
 	NodeID string
 	// UserOf returns the authenticated caller (auth.UserIDFromCtx).
@@ -162,6 +165,9 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	}
 	if deps.Archive != nil {
 		registerPublicationArchive(p, deps.Archive, view)
+	}
+	if deps.Files != nil {
+		registerPublicationFiles(p, *deps.Files)
 	}
 	p.DELETE("/intents/:id", func(c *gin.Context) {
 		in, err := deps.Intents.Cancel(c.Request.Context(), c.GetInt64(publicationUserKey), c.Param("id"))

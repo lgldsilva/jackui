@@ -148,19 +148,19 @@ func TestRelocatedLayout_NilCases(t *testing.T) {
 	if s.relocatedStorage(info, h) != nil {
 		t.Fatal("an empty layout must not relocate")
 	}
-	// File 0 unresolved by the batch resolver → default storage, as before.
+	// Any resolved file relocates the torrent: a selection need not hold file 0.
 	real := filepath.Join(t.TempDir(), "b.mkv")
 	if err := os.WriteFile(real, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s.SetFileLayoutResolver(func(metainfo.Hash, []string) map[int]string { return map[int]string{1: real} })
-	if s.relocatedStorage(info, h) != nil {
-		t.Fatal("file 0 unresolved must not relocate")
+	if s.relocatedStorage(info, h) == nil {
+		t.Fatal("a completed file other than the first must relocate")
 	}
 }
 
-// Without the batch resolver the per-file one still drives the layout, and a
-// miss on file 0 stops before resolving the rest.
+// Without the batch resolver the per-file one still drives the layout, whichever
+// files it misses.
 func TestRelocatedLayout_PerFileFallback(t *testing.T) {
 	bulk := t.TempDir()
 	info, paths := manyFileInfo(t, bulk, 4)
@@ -168,20 +168,19 @@ func TestRelocatedLayout_PerFileFallback(t *testing.T) {
 	s := &Streamer{cfg: Config{DataDir: t.TempDir()}}
 	s.SetFilePathResolver(func(_ metainfo.Hash, idx int) (string, bool) {
 		calls++
-		return paths[idx], idx != 2
+		return paths[idx], idx != 0
 	})
 	layout := s.relocatedLayout(info, metainfo.Hash{})
-	if len(layout) != 3 || layout[0] != paths[0] || layout[3] != paths[3] || layout[2] != "" {
+	if len(layout) != 3 || layout[1] != paths[1] || layout[3] != paths[3] || layout[0] != "" {
 		t.Fatalf("layout = %v", layout)
 	}
 	if calls != 4 {
 		t.Fatalf("per-file calls = %d, want one per file", calls)
 	}
 
-	calls = 0
-	s.SetFilePathResolver(func(metainfo.Hash, int) (string, bool) { calls++; return "", false })
-	if s.relocatedLayout(info, metainfo.Hash{}) != nil || calls != 1 {
-		t.Fatalf("file 0 miss: calls = %d, want 1 and no layout", calls)
+	s.SetFilePathResolver(func(metainfo.Hash, int) (string, bool) { return "", false })
+	if got := s.relocatedLayout(info, metainfo.Hash{}); len(got) != 0 || s.relocatedStorage(info, metainfo.Hash{}) != nil {
+		t.Fatalf("nothing resolved, yet layout = %v", got)
 	}
 }
 
@@ -209,7 +208,7 @@ func TestLayoutFilePathMaker_UnknownFileFallsBack(t *testing.T) {
 	if got := mk(storage.FilePathMakerOpts{Info: info, File: &files[0]}); got != "bulk/a.mkv" || resolved != 1 {
 		t.Fatalf("mapped file = %q (resolved %d)", got, resolved)
 	}
-	want := filepath.Join("cache", "MyTorrent", "subdir", "b.mkv")
+	want := filepath.Join("cache", "MyTorrent", "subdir", "b.mkv.part")
 	if got := mk(storage.FilePathMakerOpts{Info: info, File: &files[1]}); got != want || resolved != 1 {
 		t.Fatalf("unmapped file = %q, want %q", got, want)
 	}

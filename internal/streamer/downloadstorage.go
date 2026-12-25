@@ -33,7 +33,7 @@ type DownloadStorageSpec struct {
 // BaseDir/<name>/<internal/tree>. Piece completion is persistent (shared Bolt)
 // so a restart doesn't re-hash large files on the slow bulk disk.
 func (s *Streamer) downloadStorage(ds DownloadStorageSpec) storage.ClientImpl {
-	return rootedStorage{dir: ds.BaseDir, ClientImpl: storage.NewFileOpts(storage.NewFileClientOpts{
+	return rootedStorage{dir: ds.BaseDir, sanitize: ds.Sanitize, ClientImpl: storage.NewFileOpts(storage.NewFileClientOpts{
 		ClientBaseDir:   ds.BaseDir,
 		PieceCompletion: s.dlPieceCompletion, // nil → NewFileOpts uses a default under BaseDir
 		TorrentDirMaker: func(baseDir string, info *metainfo.Info, _ metainfo.Hash) string {

@@ -11,6 +11,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers"
 	"github.com/lgldsilva/jackui/internal/history"
+	"github.com/lgldsilva/jackui/internal/httpretry"
 	"github.com/lgldsilva/jackui/internal/library"
 	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/playlists"
@@ -125,7 +126,7 @@ func initDownloadsStore(deps *appDeps) {
 		// The queue lives in the shared DB but only the primary runs the worker:
 		// a second worker would leech every active row, steal in-flight moves at
 		// boot and reconcile away the primary's pending transfers.
-		log.Printf("Downloads worker: disabled on edge node (primary %s owns the queue)", deps.cfg.Node.PrimaryURL)
+		log.Printf("Downloads worker: disabled on edge node (primary %s owns the queue)", httpretry.HostOnly(deps.cfg.Node.PrimaryURL))
 		return
 	}
 	startDownloadsWorker(deps, d)
@@ -151,6 +152,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 	// Wired BEFORE the per-file resolver: boot-time seeding gates on
 	// HasFilePathResolver, so the batch one must already be in place by then.
 	deps.streamSrv.SetFileLayoutResolver(completedLayoutResolver(d))
+	deps.streamSrv.SetSeedSelection(seededFiles(d))
 	deps.streamSrv.SetFilePathResolver(completedFileResolver(deps, d))
 	deps.streamSrv.SetSeedHasDownload(seedHasDownload(d))
 
@@ -181,7 +183,7 @@ func startDownloadsWorker(deps *appDeps, d *downloads.Store) {
 	deps.downloadsWkr = worker
 	worker.Start()
 	deps.addCleanup(worker.Stop)
-	log.Printf("Downloads worker started (tick=2s, ntfy=%q)", deps.cfg.Notifications.NtfyDefaultTopic)
+	log.Printf("Downloads worker started (tick=2s, ntfy=%v)", deps.cfg.Notifications.NtfyDefaultTopic != "")
 }
 
 // resumePendingTransfers opens the pending-transfers store, which persists
@@ -211,6 +213,15 @@ func completedLayoutResolver(d *downloads.Store) func(metainfo.Hash, []string) m
 			return nil
 		}
 		return paths
+	}
+}
+
+// seededFiles tells the streamer which finished files the users still seed.
+func seededFiles(d *downloads.Store) streamer.SeedSelection {
+	return func(h metainfo.Hash) (func(int) bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), resolverDBTimeout)
+		defer cancel()
+		return d.SeededFiles(ctx, h.HexString())
 	}
 }
 
@@ -397,7 +408,7 @@ func initWatchlistStore(deps *appDeps) {
 	worker.Start()
 	deps.watchlistWkr = worker
 	deps.addCleanup(worker.Stop)
-	log.Printf("Watchlist worker: per-item scheduling (default interval=%s) default_topic=%q", interval, deps.cfg.Notifications.NtfyDefaultTopic)
+	log.Printf("Watchlist worker: per-item scheduling (default interval=%s) default_topic=%v", interval, deps.cfg.Notifications.NtfyDefaultTopic != "")
 }
 
 // resolverDBTimeout bounds the downloads lookups made by the streamer's

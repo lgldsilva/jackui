@@ -28,6 +28,9 @@ type torrentActivator interface {
 	EnsureActive(ctx context.Context, magnet string) (metainfo.Hash, error)
 	AcquireViewerFor(h metainfo.Hash, owner string)
 	ReleaseViewerFor(h metainfo.Hash, owner string) (bool, bool)
+	// OfferFile lets the loopback peer read a file whose seed was stopped or
+	// archived, until release is called.
+	OfferFile(h metainfo.Hash, index int) (release func())
 	// ResolveMetainfo caches a torrent's metainfo without downloading it
 	// (direct publication).
 	ResolveMetainfo(ctx context.Context, magnet string) (metainfo.Hash, error)
@@ -67,9 +70,11 @@ func (s activatingStager) OpenProvenBody(ctx context.Context, nodeID, sourcePath
 		return nil, errTorrentInactive
 	}
 	s.torrents.AcquireViewerFor(h, publicationViewer)
+	hide := s.torrents.OfferFile(h, origin.FileIndex)
 	stop := s.renew(h)
 	release := func() {
 		stop()
+		hide()
 		s.torrents.ReleaseViewerFor(h, publicationViewer)
 	}
 	body, err := s.inner.OpenProvenBody(ctx, nodeID, sourcePath, assetID, assetVersion)

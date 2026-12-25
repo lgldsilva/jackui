@@ -878,8 +878,13 @@ func (p *Provider) physicalForObject(ctx context.Context, c *http.Client, base, 
 // resolved physical folder/drive, object not trashed and still inside the
 // folder, and the revision pinned (keepForever).
 func (p *Provider) OpenVersion(ctx context.Context, accountID, objectID, revisionID string) (io.ReadCloser, error) {
+	return p.OpenVersionAt(ctx, accountID, objectID, revisionID, 0)
+}
+
+// OpenVersionAt is OpenVersion from byte offset on, with the same checks.
+func (p *Provider) OpenVersionAt(ctx context.Context, accountID, objectID, revisionID string, offset int64) (io.ReadCloser, error) {
 	c, base, _, err := p.config()
-	if err != nil || ctx == nil || accountID == "" || objectID == "" || revisionID == "" {
+	if err != nil || ctx == nil || accountID == "" || objectID == "" || revisionID == "" || offset < 0 {
 		return nil, ErrUnsupported
 	}
 	physical, err := p.physicalForObject(ctx, c, base, accountID, objectID)
@@ -904,20 +909,7 @@ func (p *Provider) OpenVersion(ctx context.Context, accountID, objectID, revisio
 	}
 	// The verifier supplies the exact revision ID persisted as Remote.Version.
 	u := base + "/files/" + url.PathEscape(objectID) + "/revisions/" + url.PathEscape(revisionID) + "?alt=media&supportsAllDrives=true"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+p.Token)
-	resp, err := p.do(ctx, c, req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		return nil, httpStatus(resp)
-	}
-	return resp.Body, nil
+	return p.openMedia(ctx, c, u, offset)
 }
 
 // streamWatch cancels its context when no body progress happens for `idle`.

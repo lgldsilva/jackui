@@ -81,7 +81,7 @@ func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent, mi *metain
 		// registered it) or when another Add is still waiting on the same
 		// handle (dropping it would fail that Add). Drop is idempotent.
 		if s.endAddWait(h) {
-			t.Drop()
+			s.dropOrphan(t)
 		}
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (s *Streamer) resolveSource(ctx context.Context, src string, ds *DownloadSt
 	case strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://"):
 		return s.addFromTorrentURL(ctx, src, ds)
 	default:
-		return nil, nil, fmt.Errorf("unsupported source — provide a magnet: or http(s):// URL (got %q)", firstChars(src, 30))
+		return nil, nil, fmt.Errorf("unsupported source — provide a magnet: or http(s):// URL")
 	}
 }
 
@@ -176,13 +176,13 @@ func (s *Streamer) addMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torr
 }
 
 // Since v1.66 the parser can reject a zero v1 hash before addSpec.
-// Preserve the original failure for malformed magnets and those with a v2 hash.
+// Preserve the original reason for malformed magnets and those with a v2 hash.
 func magnetParseCause(src string, cause error) error {
 	m, err := metainfo.ParseMagnetV2Uri(src)
 	if err == nil && m.InfoHash.Ok && m.InfoHash.Value.IsZero() && !m.V2InfoHash.Ok {
 		return errZeroInfoHash
 	}
-	return cause
+	return MagnetError(cause)
 }
 
 // errZeroInfoHash rejects a spec that identifies no torrent at all.
@@ -241,6 +241,7 @@ func (s *Streamer) addCachedMetainfo(cached *metainfo.MetaInfo, hash metainfo.Ha
 		// An existing handle (a stream, a metainfo resolve) keeps the storage
 		// it was opened with: only a new one says where it reads from.
 		s.markRelocated(hash, t, layoutOf(spec.Storage))
+		s.setSeedGate(hash, gateOf(spec.Storage))
 	}
 	return t, nil
 }
@@ -392,7 +393,7 @@ func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetc
 
 	req, err := http.NewRequestWithContext(ctx, "GET", torrentURL, nil)
 	if err != nil {
-		return fetchedTorrent{}, torrentFetchErr(urlHost(torrentURL), err)
+		return fetchedTorrent{}, torrentFetchErr(urlHost(torrentURL), httpretry.RedactURL(err))
 	}
 	// Retry transient failures AND 404: an indexer that just published a release
 	// often 404s the .torrent link for a few seconds before it propagates — the

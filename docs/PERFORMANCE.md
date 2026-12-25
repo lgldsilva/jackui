@@ -50,11 +50,12 @@ Legenda: ✅ = entregue · ⬜ = pendente.
 Os três N+1 de maior impacto (player local + grades TMDB + swarm health) já foram fechados:
 
 - **#1 — `POST /api/local/play/batch`** (`internal/handlers/local/local_play.go`): resolve
-  vários paths de um mount com concorrência limitada (`localPlayBatchConcurrency=4`, teto
+  vários paths de um mount com concorrência limitada (`localPlayBatchConcurrency=2`, teto
   `localPlayBatchMax=500`), reusando o mesmo `synthesizeLocalInfo`/`localProbeCache` do GET
   singular. No front, `skeletonGroup` (`usePlaylistTracks.ts`) monta cada item local já
   `'ready'` a partir do pseudo-hash **sem chamada de backend**, e `LocalPage.playPlaylist`
-  dispara `localPlayBatch(mount, paths)` uma vez pra pré-aquecer as URLs direct
+  dispara `localPlayBatch(mount, paths)` uma vez, só com os **3** arquivos seguintes ao
+  clicado (cada um é um ffprobe, lento em montagem remota), pra pré-aquecer as URLs
   (`localPlayableURLCache`). Abrir álbum de 47 faixas = **1** POST em vez de **47** GETs.
 - **#2 — `POST /tmdb/match/batch`** (`internal/handlers/tmdb.go`): `matchTitlesConcurrent`
   resolve N títulos (cache 30d server-side) com concorrência 6. No front, `tmdbMatch`

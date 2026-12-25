@@ -5,7 +5,11 @@ import i18n from '../../../lib/i18n'
 import * as pubApi from '../../../api/publication'
 import { PackFilesReadonly } from './PackFilesReadonly'
 
+const mocks = vi.hoisted(() => ({ canExport: true, save: vi.fn() }))
 vi.mock('../../../api/publication', () => ({ listPackPublications: vi.fn() }))
+vi.mock('../../../auth/useCanExport', () => ({ useCanExport: () => mocks.canExport }))
+vi.mock('../../../lib/saveToDevice', async original => ({ ...await original<object>(), saveToDevice: mocks.save }))
+vi.mock('../../ConfirmDialog', () => ({ useConfirm: () => vi.fn() }))
 
 const hash = 'c'.repeat(40)
 // total is the REAL count the pack summary already carries: the pager drives
@@ -25,6 +29,7 @@ const renderRO = (over: Partial<typeof pack> = {}) =>
   render(<PackFilesReadonly pack={{ ...pack, ...over }} name={name} />)
 
 beforeEach(async () => {
+  mocks.canExport = true
   await i18n.changeLanguage('pt-BR')
   const api = vi.mocked(pubApi.listPackPublications)
   api.mockReset()
@@ -122,7 +127,21 @@ describe('PackFilesReadonly', () => {
     expect(screen.queryByText(i18n.t('publication.pack.noFiles'))).toBeNull()
   })
 
-  it('offers nothing but opening its columns: no selection, no file menu', async () => {
+  it('saves a file, and changes nothing', async () => {
+    const { showModal } = HTMLDialogElement.prototype // jsdom has none
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    mocks.save.mockResolvedValue(undefined)
+    renderRO()
+    await userEvent.click(await screen.findByRole('button', { name: 'Ações de file0.jpg' }))
+    const items = screen.getAllByRole('menuitem').map(i => i.textContent)
+    expect(items).toEqual([i18n.t('saveFile.save'), 'Copiar'])
+    await userEvent.click(screen.getByRole('menuitem', { name: i18n.t('saveFile.save') }))
+    expect(mocks.save).toHaveBeenCalledWith('/api/publication/intents/m0/file', 'file0.jpg')
+    HTMLDialogElement.prototype.showModal = showModal
+  })
+
+  it('offers nothing without the permission to save: no selection, no file menu', async () => {
+    mocks.canExport = false
     renderRO()
     const file = await screen.findByText('file0.jpg')
     expect(screen.getByRole('treegrid', { name: 'Arquivos de ' + name })).toBeInTheDocument()

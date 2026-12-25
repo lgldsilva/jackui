@@ -104,7 +104,7 @@ func (s *Streamer) TorrentImage(ctx context.Context, hash metainfo.Hash) ([]byte
 	sortCandsByPreference(cands)
 
 	f := e.t.Files()[cands[0].idx]
-	r := f.NewReader()
+	r := s.openReader(f)
 	r.SetReadahead(maxTorrentImageBytes)
 	r.SetResponsive()
 	defer r.Close()

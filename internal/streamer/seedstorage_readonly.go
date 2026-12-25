@@ -22,12 +22,14 @@ var errRelocatedReadOnly = errors.New("relocated storage is read-only")
 // download for the torrent on the first refused write and never retries this
 // error by itself, so it stops requesting instead of looping.
 //
-// Only pieces overlapping a relocated file are locked: files the resolver did
-// not map fall back to DataDir and remain writable.
+// Only relocated files are locked: files the resolver did not map fall back to
+// DataDir and remain writable, up to the piece they share with a relocated one
+// (borderPiece), and gate keeps them out of the seed.
 type readOnlyClient struct {
 	inner     storage.ClientImpl
 	relocated *fileIndexSet
 	layout    map[int]string
+	gate      *seedGate
 }
 
 // layoutOf is the real path of each file st reads, nil unless st is relocated.
@@ -41,13 +43,18 @@ func (c readOnlyClient) OpenTorrent(ctx context.Context, info *metainfo.Info, h 
 	if err != nil {
 		return t, err
 	}
-	// The inner OpenTorrent ran the FilePathMaker, so the relocated set is final.
 	locked := lockedPieces(info, c.relocated)
+	border := borderRanges(info, c.relocated, locked)
 	wrap := func(p metainfo.Piece, pi storage.PieceImpl) storage.PieceImpl {
-		if i := p.Index(); i >= 0 && i < len(locked) && locked[i] {
-			return readOnlyPiece{pi}
+		i := p.Index()
+		if i >= 0 && i < len(locked) && locked[i] {
+			if ranges := border[i]; ranges != nil {
+				pi = borderPiece{pi, ranges}
+			} else {
+				pi = readOnlyPiece{pi}
+			}
 		}
-		return pi
+		return gatedPiece{pi, c.gate, p}
 	}
 	if t.Piece != nil {
 		inner := t.Piece

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 // ─── OpenAI-compatible /chat/completions ─────────────────────────────────────
@@ -207,7 +209,7 @@ func (c *Client) chat(ctx context.Context, s Slot, system, user string, jsonMode
 	body, _ := json.Marshal(reqBody)
 	req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL+"/chat/completions", bytes.NewReader(body))
 	if reqErr != nil {
-		return "", 0, 0, reqErr
+		return "", 0, 0, httpretry.RedactURL(reqErr)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if s.apiKey != "" {
@@ -223,7 +225,7 @@ func (c *Client) chat(ctx context.Context, s Slot, system, user string, jsonMode
 	resp, doErr := c.http.Do(req)
 	latency = time.Since(start)
 	if doErr != nil {
-		return "", latency, 0, doErr
+		return "", latency, 0, httpretry.RedactURL(doErr)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

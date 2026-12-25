@@ -38,7 +38,7 @@ func Do(ctx context.Context, client *http.Client, req *http.Request, p Policy) (
 // DoFunc runs do(build()) with retry/backoff. build is called once per attempt
 // so each try gets a fresh request (and body). It honours ctx between attempts,
 // respects Retry-After, and drains+closes the body of discarded responses so
-// connections are reused.
+// connections are reused. Errors name the host only, see RedactURL.
 func DoFunc(ctx context.Context, p Policy, build func() (*http.Request, error), do func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	p = withDefaults(p)
 	var resp *http.Response
@@ -46,11 +46,11 @@ func DoFunc(ctx context.Context, p Policy, build func() (*http.Request, error), 
 	for attempt := 0; attempt < p.MaxAttempts; attempt++ {
 		var req *http.Request
 		if req, err = build(); err != nil {
-			return nil, err
+			return nil, RedactURL(err)
 		}
 		resp, err = do(req)
 		if !p.RetryOn(resp, err) {
-			return resp, err
+			return resp, RedactURL(err)
 		}
 		if attempt == p.MaxAttempts-1 {
 			break // out of attempts: return the last (failing) result as-is
@@ -60,7 +60,7 @@ func DoFunc(ctx context.Context, p Policy, build func() (*http.Request, error), 
 			return nil, waitErr
 		}
 	}
-	return resp, err
+	return resp, RedactURL(err)
 }
 
 // RetryOnStatuses returns a RetryOn that retries on the default transient

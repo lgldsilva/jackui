@@ -49,6 +49,9 @@ func (e *encodeSpec) copyArgs(args []string) []string {
 	} else {
 		args = append(args, "-c:a", "aac", "-b:a", "192k", "-ac", "2")
 	}
+	if e.long != nil {
+		return append(args, e.long.outputArgs()...)
+	}
 	playlistType := "event"
 	if e.copyVOD {
 		playlistType = "vod"

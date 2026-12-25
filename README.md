@@ -213,7 +213,7 @@ make dev-frontend
 
 Open <http://localhost:5173>; Vite proxies API requests to the Go server on port 8989.
 
-Stop the development backend before running `make test`. **Use a separate disposable database** for `JACKUI_TEST_DATABASE_URL`; integration tests drop tables. Run `npm --prefix web test` for frontend tests, and `npm ci` followed by `npm run test:electron` for desktop tests. See [CONTRIBUTING.md](CONTRIBUTING.md) for the repository quality gates.
+Stop the development backend before running `make test`. **Use a separate disposable database** for `JACKUI_TEST_DATABASE_URL`; the test role needs `CREATEDB` because each test process creates its own database, and later runs clean up databases from finished processes. Run `npm --prefix web test` for frontend tests, and `npm ci` followed by `npm run test:electron` for desktop tests. See [CONTRIBUTING.md](CONTRIBUTING.md) for the repository quality gates.
 
 ## Documentation
 

@@ -42,6 +42,11 @@ func (f *fakeTorrents) ReleaseViewerFor(h metainfo.Hash, owner string) (bool, bo
 	return false, false
 }
 
+func (f *fakeTorrents) OfferFile(_ metainfo.Hash, index int) func() {
+	f.events = append(f.events, fmt.Sprint("offer ", index))
+	return func() { f.events = append(f.events, fmt.Sprint("hide ", index)) }
+}
+
 type fakeBody struct {
 	io.Reader
 	closed *int
@@ -79,7 +84,7 @@ func TestActivatingStagerHoldsTheTorrentForTheBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = body.Close()
-	want := []string{"ensure magnet:?xt=urn:btih:" + activateHash, "acquire " + activateHash + " publication", "open", "release " + activateHash + " publication"}
+	want := []string{"ensure magnet:?xt=urn:btih:" + activateHash, "acquire " + activateHash + " publication", "offer 1", "open", "hide 1", "release " + activateHash + " publication"}
 	if fmt.Sprint(tor.events) != fmt.Sprint(want) || inner.closed != 1 {
 		t.Fatalf("events=%v closed=%d, want %v and one inner close", tor.events, inner.closed, want)
 	}
@@ -92,8 +97,8 @@ func TestActivatingStagerReleasesWhenTheOpenFails(t *testing.T) {
 	if _, err := s.OpenProvenBody(context.Background(), "node", "p", "a", "v"); !errors.Is(err, boom) {
 		t.Fatalf("err=%v", err)
 	}
-	if last := tor.events[len(tor.events)-1]; last != "release "+activateHash+" publication" {
-		t.Fatalf("events=%v, want the viewer released", tor.events)
+	if last := fmt.Sprint(tor.events[len(tor.events)-2:]); last != "[hide 1 release "+activateHash+" publication]" {
+		t.Fatalf("events=%v, want the file hidden and the viewer released", tor.events)
 	}
 }
 
@@ -156,6 +161,8 @@ type lockedTorrents struct {
 	mu sync.Mutex
 	fakeTorrents
 }
+
+func (*lockedTorrents) OfferFile(metainfo.Hash, int) func() { return func() {} }
 
 func (l *lockedTorrents) EnsureActive(ctx context.Context, m string) (metainfo.Hash, error) {
 	l.mu.Lock()

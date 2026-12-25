@@ -7,13 +7,14 @@ import { isArchived } from '../../../../lib/archive'
 import { isCancellable } from '../../../../lib/driveDirect'
 import { seedAction, seedStatus } from '../../../../lib/drivePublications'
 import { isAudioPath, isVideoPath } from '../../../../lib/mediaExtensions'
+import { savablePublication } from '../../../../lib/saveToDevice'
 import { isViewable } from '../../../viewer/viewerKind'
 import { stoppedByError } from '../../DownloadErrorBanner'
 import type { FileRow } from '../files'
 import type { Content } from '../queue'
 
 export type FileActionId = 'play' | 'view' | 'openLocal' | 'inspect' | 'copy' | 'pause' | 'resume' | 'retry' | 'priority' | 'seedStart'
-  | 'seedStop' | 'promote' | 'publish' | 'archive' | 'uploadCancel' | 'stopRemove' | 'remove'
+  | 'save' | 'openGoogle' | 'seedStop' | 'promote' | 'publish' | 'archive' | 'uploadCancel' | 'stopRemove' | 'remove'
 type Target = 'file' | 'torrent'
 export type FileAction = {
   id: FileActionId
@@ -31,6 +32,9 @@ export type FileActionContext = {
   files: number
   publishable: (d: DownloadEntry) => boolean
   seedable: (p: Publication) => boolean
+  /** Whether the user may save files of this download, or without one, at all. */
+  savable: (d?: DownloadEntry) => boolean
+  opensInGoogle: (p: Publication) => boolean
 }
 type Subject = { row: FileRow; entry?: DownloadEntry; pub?: Publication; status?: string }
 type Spec = {
@@ -72,6 +76,13 @@ function viewable({ row, entry, pub }: Subject) {
   return row.progress >= 100 && isViewable(pathOf(row))
 }
 
+/** Any whole file, even of a torrent that is still arriving. */
+function savable({ row, entry, pub }: Subject, c: FileActionContext) {
+  if (!c.savable(entry)) return false
+  if (pub) return savablePublication(pub)
+  return row.kind !== 'drive' && !!row.hash && (row.fileIndex ?? -1) >= 0 && row.progress >= 100
+}
+
 const subjectOf = (row: FileRow): Subject => ({ row, entry: row.files[0], pub: row.pub, status: row.live?.status })
 
 /** What a click on the name of a file does; nothing when it cannot be opened. */
@@ -89,6 +100,8 @@ function publishable({ row, entry }: Subject, c: FileActionContext) {
 const specs: readonly Spec[] = [
   { id: 'play', label: 'downloads.page.play', reach: 'file', safe: true, applies: playable },
   { id: 'view', label: 'manager.tree.view', reach: 'file', safe: true, applies: viewable },
+  { id: 'save', label: 'saveFile.save', reach: 'file', safe: true, applies: savable },
+  { id: 'openGoogle', label: 'saveFile.openGoogle', reach: 'file', safe: true, applies: ({ pub }, c) => !!pub && c.opensInGoogle(pub) },
   { id: 'openLocal', label: 'downloads.page.openLocal', torrent: 'manager.tree.openLocal', safe: true,
     applies: (s, c) => completed(s) && !!c.content.openLocalFor(s.entry!) },
   { id: 'inspect', label: 'downloads.page.details', torrent: 'manager.tree.inspect', safe: true, applies: s => !!s.entry },

@@ -113,8 +113,8 @@ func (w *Worker) startWhole(ctx context.Context, d Download, hash metainfo.Hash,
 	if len(w.liveRows(ctx, rows)) == 0 {
 		return false
 	}
-	t.DownloadAll()
 	w.streamer.SetWholeWanted(hash, true)
+	t.DownloadAll()
 	return true
 }
 

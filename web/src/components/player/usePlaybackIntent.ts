@@ -11,12 +11,31 @@ function nonce() {
 }
 
 // A secondary server may serve this mount itself: naming it makes the session
-// open on the server that will also answer the media requests.
+// open on the server that will also answer the media requests. The source is the
+// hash plus the player's own state after a ':', which no hash contains.
 function control(source: string, playback: string, action: string) {
   const local = source.startsWith('local-')
-  const mount = local ? parseLocalHash(source)?.mount : undefined
+  const mount = local ? parseLocalHash(source.split(':', 1)[0])?.mount : undefined
   return api.post<Status>(local ? '/local/playback' : '/stream/playback', null, {
     params: { action, playback, ...(mount && { sourceMount: mount }) }, timeout: 5000 })
+}
+
+// During a seek the last timeupdate is still the old position; the element
+// already holds the target.
+export function savePlayhead(video: HTMLVideoElement | null, setCurrentTime: (sec: number) => void) {
+  if (video && video.currentTime > 0) setCurrentTime(video.currentTime)
+}
+
+// The server found out during playback that this file cannot be copied. Ask for
+// the same position again, converted: once, because that request does not copy.
+export function useCopyFallback(status: string | undefined, mediaKey: string, keepPosition: () => void,
+  setCopyFailure: (key: string) => void, setForceH264: (on: boolean) => void) {
+  useEffect(() => {
+    if (status !== 'copy_failed' || !mediaKey) return
+    keepPosition()
+    setCopyFailure(mediaKey)
+    setForceH264(true)
+  }, [status, mediaKey, keepPosition, setCopyFailure, setForceH264])
 }
 
 // Registration never reserves an encoder. Only a media request can consume capacity.

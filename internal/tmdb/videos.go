@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+
+	"github.com/lgldsilva/jackui/internal/httpretry"
 )
 
 // Video is one YouTube trailer/teaser attached to a TMDB title.
@@ -50,7 +52,7 @@ func (c *Client) Videos(ctx context.Context, kind string, tmdbID int) ([]Video, 
 	req, _ := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, httpretry.RedactURL(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

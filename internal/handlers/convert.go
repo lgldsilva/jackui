@@ -137,7 +137,7 @@ func followRedirect(resp *http.Response) (*torrentResolution, string, *convertEr
 func magnetResolution(magnetURI string) (*torrentResolution, *convertErr) {
 	mi, err := metainfo.ParseMagnetUri(magnetURI)
 	if err != nil {
-		log.Printf("[WARN] convert: indexer redirected to an unparsable magnet: %q", err.Error())
+		log.Printf("[WARN] convert: indexer redirected to an unparsable magnet: %q", streamer.MagnetError(err).Error())
 		return nil, &convertErr{http.StatusBadGateway, "invalid indexer magnet"}
 	}
 	return &torrentResolution{

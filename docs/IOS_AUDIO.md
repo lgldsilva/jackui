@@ -152,7 +152,7 @@ The audio stack (`renderAudioBody`, `web/src/components/PlayerModal.tsx`):
 - Background resolution stays gated by `enabled` + `resolveEnabled` and throttled
   by `ACTIVATE_CONCURRENCY=2`. On iOS the burst waits for `blessed` so it does
   not compete with the current track's byte-stream. `localPlayBatch` pre-warms
-  the direct-play URLs for a whole local folder in one request (see
+  the direct-play URLs of the next 3 local files in one request (see
   [PERFORMANCE.md](PERFORMANCE.md) #1).
 
 ---
