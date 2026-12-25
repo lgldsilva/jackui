@@ -293,7 +293,7 @@ func (r *Reconciler) seedPending(ctx context.Context, owners map[int64]error) {
 	}
 }
 
-const trackerBlocked = "Seed desativado para este tracker nas configurações"
+const trackerBlocked = "seeding is turned off for this tracker in the settings"
 
 func (r *Reconciler) trackerDenied(source string) bool {
 	h, _, err := parseSource(source)

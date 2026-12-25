@@ -9,7 +9,7 @@ import { isActive, isRunning, stateOf } from './states'
 
 const reason = 'drive copy unavailable — mount missing?'
 const pack = (over: Partial<PublicationPack> = {}) => ({
-  total: 3, archived: 0, seedRequested: 3, seeding: 0, seedErrors: 3, seedReason: reason, ...over,
+  total: 3, running: 0, waiting: 0, archived: 0, seedRequested: 3, seeding: 0, seedErrors: 1, seedReason: reason, ...over,
 }) as PublicationPack
 const row = (over: Partial<Row> = {}): Row => ({
   id: 'pack:1', name: 'Pack', hash: 'a'.repeat(40), state: 'completed', size: 1, progress: 100,

@@ -32,7 +32,7 @@ function Summary({row:r}: Readonly<{row:Row}>) {
     <div>{r.nodes ? <>
       <span>Drive · {r.nodes.join(', ') || '—'} · {speed(rate)}</span>
       <span>{t('manager.seedNode')} · {r.seedNode || '—'}</span>
-      {r.pack && <span>{r.pack.seeding}/{r.pack.total} {t('manager.seeding')}</span>}
+      {r.pack && !problem && <span>{r.pack.seeding}/{r.pack.total} {t('manager.seeding')}</span>}
     </> : <span>{r.files.length ? t('manager.primary') : 'Streaming'}</span>}
     {r.live?.activePeers !== undefined && <span>{r.live.seeders} seeds · {Math.max(0,r.live.activePeers-r.live.seeders)} leechers</span>}
     </div>

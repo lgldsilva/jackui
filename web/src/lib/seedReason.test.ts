@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import i18n from './i18n'
 import { EMPTY_FILE, packSeedProblem, pubSeedProblem, seedReasonText } from './seedReason'
@@ -11,6 +12,15 @@ describe('seedReasonText', () => {
     expect(seedReasonText(i18n.t, incomplete)).toBe('falta verificar algum arquivo do pacote no Drive')
     expect(seedReasonText(i18n.t, 'something new')).toBe('something new')
     expect(seedReasonText(i18n.t, 'toString')).toBe('toString')
+  })
+
+  it('knows every reason the server records', async () => {
+    await i18n.changeLanguage('pt-BR')
+    const go = readFileSync('../internal/publicationseed/path.go', 'utf8')
+    const reasons = [...go.matchAll(/= errors\.New\("([^"]+)"\)/g)].map(m => m[1])
+    reasons.push(/trackerBlocked = "([^"]+)"/.exec(readFileSync('../internal/publicationseed/reconciler.go', 'utf8'))![1])
+    expect(reasons.length).toBeGreaterThan(15)
+    expect(reasons.filter(r => seedReasonText(i18n.t, r) === r)).toEqual([])
   })
 })
 
@@ -31,13 +41,13 @@ describe('pubSeedProblem', () => {
 })
 
 describe('packSeedProblem', () => {
-  const p = { total: 10, archived: 0, seedRequested: 10, seeding: 0, seedErrors: 10, seedReason: incomplete }
-  it('is the reason of a pack that seeds nothing', () => {
+  const p = { total: 10, archived: 0, seedRequested: 10, running: 0, waiting: 0, seedReason: incomplete }
+  it('is the recorded reason once every file is on Drive', () => {
     expect(packSeedProblem(p)).toBe(incomplete)
-    expect(packSeedProblem({ ...p, seeding: 10 })).toBe(incomplete)
   })
-  it('is nothing while the pack seeds, is archived, not asked or older server', () => {
-    expect(packSeedProblem({ ...p, seeding: 10, seedErrors: 1 })).toBe('')
+  it('is nothing while the pack uploads, is archived, not asked or healthy', () => {
+    expect(packSeedProblem({ ...p, running: 1 })).toBe('')
+    expect(packSeedProblem({ ...p, waiting: 1 })).toBe('')
     expect(packSeedProblem({ ...p, archived: 10 })).toBe('')
     expect(packSeedProblem({ ...p, seedRequested: 0 })).toBe('')
     expect(packSeedProblem({ ...p, seedReason: undefined })).toBe('')

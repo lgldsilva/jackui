@@ -178,3 +178,49 @@ func TestTickChecksStalledSeeds(t *testing.T) {
 		t.Fatalf("sent = %+v, want one", rig.feed.sent)
 	}
 }
+
+func (r *stallRig) add(n int) {
+	for i := range n {
+		h := strings.Repeat(string(rune('a'+i%6))+string(rune('0'+i%10)), 20)
+		r.list = append(r.list, Stalled{OwnerID: 7, InfoHash: h, AccountID: "a", LogicalID: "l", Name: "T" + h[:2], Reason: errMountUnavailable.Error()})
+	}
+}
+
+// A mount that goes away stops every torrent: one alert, not one each.
+func TestStallWatchSendsOneSummary(t *testing.T) {
+	r := newStallRig()
+	r.add(7)
+	r.list = append(r.list, Stalled{OwnerID: 8, InfoHash: testHash, Name: "Other", Reason: "x"})
+	r.run(4 * time.Hour)
+	if len(r.feed.sent) != 2 {
+		t.Fatalf("sent = %+v, want one per owner", r.feed.sent)
+	}
+	i := slices.IndexFunc(r.feed.sent, func(s sentAlert) bool { return s.user == 7 })
+	if got := r.feed.sent[i]; got.title != summaryTitle || !strings.Contains(got.body, "8 torrents") || !strings.Contains(got.body, "… and 3 more") {
+		t.Fatalf("summary = %+v", got)
+	}
+	// Two that stall later the same day are news, in a summary of their own.
+	r.list = append(r.list, Stalled{OwnerID: 7, InfoHash: strings.Repeat("0a", 20), Name: "N1", Reason: "x"},
+		Stalled{OwnerID: 7, InfoHash: strings.Repeat("0b", 20), Name: "N2", Reason: "x"})
+	r.run(4 * time.Hour)
+	if len(r.feed.sent) != 3 || !strings.Contains(r.feed.sent[2].body, "2 torrents") {
+		t.Fatalf("sent = %+v, want the two new ones", r.feed.sent)
+	}
+	// A restart repeats nothing.
+	r.watch = r.newWatch()
+	r.run(5 * time.Hour)
+	if len(r.feed.sent) != 3 {
+		t.Fatalf("a restart repeated a summary: %+v", r.feed.sent[3:])
+	}
+}
+
+// The feed is trimmed and may be empty again: memory still spaces the alerts.
+func TestStallWatchDoesNotRelyOnTheFeedAlone(t *testing.T) {
+	r := newStallRig()
+	r.run(4 * time.Hour)
+	r.feed.sent = nil
+	r.run(20 * time.Hour)
+	if len(r.feed.sent) != 0 {
+		t.Fatal("a trimmed feed repeated the alert")
+	}
+}

@@ -17,6 +17,16 @@ const keys: ReadonlyMap<string, string> = new Map(Object.entries({
   'this account may no longer publish to Drive': 'notAllowed',
   'you already have this file downloaded; seed it from Downloads': 'ownDownload',
   [EMPTY_FILE]: 'empty',
+  'invalid publication source': 'invalid',
+  'unsafe file name or seed path': 'unsafeName',
+  'seeding from Drive supports single-file torrents only': 'multiFile',
+  'pack files share a path on the Drive mount; seeding from Drive needs distinct file paths': 'duplicateName',
+  'a download of this file already exists': 'existing',
+  'permission to publish could not be checked': 'permissionUnknown',
+  'could not record the seed': 'record',
+  "the seed's download was removed": 'removed',
+  'the seed was stopped from Downloads': 'stopped',
+  'seeding is turned off for this tracker in the settings': 'trackerOff',
   'the torrent is in use; seeding from Drive starts when it is released': 'inUse',
   "this file's seed is archived; unarchive it to seed from Drive": 'archived',
 }))
@@ -35,9 +45,10 @@ export function pubSeedProblem(p: SeedFields): string {
   return p.seedError
 }
 
-/** Why a pack asked to seed does not. It seeds whole or not at all: with every
- * linked file reporting an error it is stopped too (the Drive mount is gone). */
-export function packSeedProblem(p: Pick<PublicationPack, 'seedRequested' | 'seeding' | 'seedErrors' | 'seedReason' | 'total' | 'archived'>): string {
-  if (!p.seedRequested || !p.seedReason || (p.total > 0 && p.archived >= p.total)) return ''
-  return p.seeding === 0 || (p.seedErrors ?? 0) >= p.seeding ? p.seedReason : ''
+/** Why a pack asked to seed does not. It seeds whole or not at all, and a failed
+ * start is recorded on one file only: one reason stops the pack. Until every
+ * file is on Drive the upload is what matters. */
+export function packSeedProblem(p: Pick<PublicationPack, 'seedRequested' | 'seedReason' | 'total' | 'archived' | 'running' | 'waiting'>): string {
+  if (!p.seedRequested || p.running + p.waiting > 0 || (p.total > 0 && p.archived >= p.total)) return ''
+  return p.seedReason ?? ''
 }

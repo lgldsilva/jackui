@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
+	"github.com/lgldsilva/jackui/internal/downloads"
 )
 
 func execSQL(t *testing.T, db *sql.DB, q string, args ...any) {
@@ -43,6 +44,27 @@ func TestPGStalledListsOnlyTorrentsThatSeedNothing(t *testing.T) {
 	execSQL(t, db, `INSERT INTO publication_tracker_domains(owner_id,info_hash,domain) VALUES (5,$1,'b.example'),(5,$1,'a.example')`, hash("a1"))
 	// Linked, but the mount is gone.
 	put("mount-0", hash("a2"), "remote_verified", mount, true)
+	// Linked, and the activation failed: only one link carries the reason.
+	put("active-0", hash("a3"), "remote_verified", errInUse.Error(), true)
+	put("active-1", hash("a3"), "remote_verified", "", true)
+	// The owner downloaded only one of its two files.
+	put("part-0", hash("a4"), "remote_verified", errOwnDownload.Error(), false)
+	put("part-1", hash("a4"), "remote_verified", incomplete, false)
+	ownRow := func(h string, idx int) {
+		t.Helper()
+		execSQL(t, db, `INSERT INTO downloads(user_id,info_hash,file_index,magnet,name,file_path,file_size,status) VALUES (5,$1,$2,'','n','p',5,'completed')`, h, idx)
+	}
+	ownRow(hash("a4"), 0)
+	// Seeding another way: from another destination, or from the owner's own
+	// complete downloads (whole torrent, or file by file).
+	insertDestination(t, db, "lib2", "/mnt/other", true)
+	put("dest-0", hash("c1"), "remote_verified", "", true)
+	insertIntent(t, db, "other-0", "swarm/"+hash("c1")+"/0", "remote_verified", "lib2", true)
+	execSQL(t, db, `UPDATE publication_intents SET seed_error='refused' WHERE id='other-0'`)
+	put("whole-0", hash("c2"), "remote_verified", errOwnDownload.Error(), false)
+	ownRow(hash("c2"), downloads.FileIndexWholeTorrent)
+	put("byfile-0", hash("c3"), "remote_verified", errOwnDownload.Error(), false)
+	ownRow(hash("c3"), 0)
 	// Not stalled: seeding beside an empty file, uploading, archived, no
 	// reason yet, only empty files, request withdrawn.
 	put("seeding-0", hash("b1"), "remote_verified", errEmptyFile.Error(), false)
@@ -60,8 +82,8 @@ func TestPGStalledListsOnlyTorrentsThatSeedNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("stalled = %+v, want two", got)
+	if len(got) != 4 {
+		t.Fatalf("stalled = %+v, want four", got)
 	}
 	pack, single := got[0], got[1]
 	if pack.OwnerID != 5 || pack.InfoHash != hash("a1") || pack.AccountID != "acct" || pack.LogicalID != "lib" ||
@@ -70,5 +92,33 @@ func TestPGStalledListsOnlyTorrentsThatSeedNothing(t *testing.T) {
 	}
 	if single.InfoHash != hash("a2") || single.Name != "movie.mkv" || single.Reason != mount || single.Domains != nil {
 		t.Fatalf("single = %+v", single)
+	}
+	if got[2].InfoHash != hash("a3") || got[2].Reason != errInUse.Error() || got[3].InfoHash != hash("a4") {
+		t.Fatalf("activation and partial download = %+v", got[2:])
+	}
+}
+
+// A linked pack whose activation fails keeps a reason on one link only: that
+// is all the watch has to tell the pack stopped.
+func TestFailedPackActivationLeavesAReason(t *testing.T) {
+	for name, fail := range map[string]func(*fakeSeeder){
+		"add fails": func(f *fakeSeeder) { f.ensureErr = sql.ErrConnDone },
+		"in use":    func(f *fakeSeeder) { f.relocate = false },
+	} {
+		r, in, _, sd := linkedPack(t)
+		sd.relocated[hashOf(t)] = false
+		fail(sd)
+		for range 3 {
+			tick(r)
+		}
+		n := 0
+		for _, reason := range in.errsSnapshot() {
+			if reason != "" {
+				n++
+			}
+		}
+		if n == 0 {
+			t.Fatalf("%s: no reason recorded", name)
+		}
 	}
 }

@@ -19,11 +19,14 @@ const (
 	// stallNotifyTimeout bounds a check: it runs under the reconcile lock.
 	stallNotifyTimeout = 30 * time.Second
 	stallURL           = "/downloads"
+	summaryTitle       = "Not seeding: several torrents"
+	// maxStallNames bounds the torrents a summary names.
+	maxStallNames = 5
 )
 
 // Stalled is one torrent its owner asked to seed from Drive that seeds
-// nothing: its files are on Drive, none is archived or still uploading, and
-// the reconciler recorded why.
+// nothing: its files are on Drive, none is archived or still uploading, the
+// owner does not seed it another way, and the reconciler recorded why.
 type Stalled struct {
 	OwnerID              int64
 	InfoHash             string
@@ -72,6 +75,10 @@ type StallWatch struct {
 	// Only the ticking goroutine touches these.
 	since map[string]time.Time
 	next  time.Time
+	// told: when each torrent was last told; started: owners already told
+	// something by this process.
+	told    map[string]time.Time
+	started map[int]bool
 }
 
 // check looks for stalled seeds, at most once per stallCheckEvery.
@@ -88,6 +95,7 @@ func (w *StallWatch) check(ctx context.Context, now time.Time, matches func(meta
 		return // unknown is not recovered: the clocks go on
 	}
 	seen := make(map[string]time.Time, len(list))
+	due := map[int64][]Stalled{}
 	for _, s := range list {
 		if !w.ruled(s, matches) {
 			continue
@@ -97,11 +105,20 @@ func (w *StallWatch) check(ctx context.Context, now time.Time, matches func(meta
 			first = now
 		}
 		seen[s.key()] = first
-		if now.Sub(first) >= orDefault(w.After, DefaultStallAfter) {
-			w.tell(ctx, now, s)
+		if now.Sub(first) >= orDefault(w.After, DefaultStallAfter) && !w.toldLately(now, s) {
+			due[s.OwnerID] = append(due[s.OwnerID], s)
 		}
 	}
 	w.since = seen
+	for owner, stalled := range due {
+		w.tell(ctx, now, int(owner), stalled)
+	}
+}
+
+// toldLately: this process told the owner about s within Repeat.
+func (w *StallWatch) toldLately(now time.Time, s Stalled) bool {
+	at, ok := w.told[s.key()]
+	return ok && now.Sub(at) < orDefault(w.Repeat, DefaultStallRepeat)
 }
 
 // ruled: the torrent belongs to a tracker with a seeding rule.
@@ -113,24 +130,61 @@ func (w *StallWatch) ruled(s Stalled, matches func(metainfo.Hash) bool) bool {
 	return matches(h) || (w.HostsMatch != nil && w.HostsMatch(s.Domains))
 }
 
-// tell notifies the owner unless the feed holds a recent alert of the same
-// torrent. A failure is retried at the next check.
-func (w *StallWatch) tell(ctx context.Context, now time.Time, s Stalled) {
-	title := s.title()
-	done, err := w.Notify.NotifiedSince(ctx, int(s.OwnerID), title, now.Add(-orDefault(w.Repeat, DefaultStallRepeat)))
-	if err != nil {
-		slog.Error("publicationseed: read the notification feed", "err", err)
-		return
-	}
-	if done {
-		return
-	}
+// tell sends an owner ONE alert per check, however many torrents are due: a
+// Drive mount that goes away stops them all at once, and the feed is short.
+// A failure is retried at the next check.
+func (w *StallWatch) tell(ctx context.Context, now time.Time, owner int, due []Stalled) {
 	hours := int(orDefault(w.After, DefaultStallAfter).Hours())
-	body := fmt.Sprintf("You asked to seed it from Drive, but it has been stopped for over %d h: %s. The tracker may count this as hit and run.", hours, s.Reason)
-	slog.Warn("publicationseed: seed stalled", "torrent", s.InfoHash, "owner", s.OwnerID, "reason", s.Reason)
-	if err := w.Notify.NotifyUserAt(ctx, int(s.OwnerID), title, body, stallURL); err != nil {
-		slog.Error("publicationseed: notify a stalled seed", "err", err)
+	title, body := alertFor(due, hours)
+	// The feed remembers what a restart forgot. One summary looks like
+	// another, so only the first alert of this process may be a repeat of one.
+	if len(due) == 1 || !w.started[owner] {
+		done, err := w.Notify.NotifiedSince(ctx, owner, title, now.Add(-orDefault(w.Repeat, DefaultStallRepeat)))
+		if err != nil {
+			slog.Error("publicationseed: read the notification feed", "err", err)
+			return
+		}
+		if done {
+			w.markTold(now, owner, due)
+			return
+		}
 	}
+	slog.Warn("publicationseed: seeds stalled", "owner", owner, "torrents", len(due), "first", due[0].InfoHash, "reason", due[0].Reason)
+	if err := w.Notify.NotifyUserAt(ctx, owner, title, body, stallURL); err != nil {
+		slog.Error("publicationseed: notify a stalled seed", "err", err)
+		return
+	}
+	w.markTold(now, owner, due)
+}
+
+func (w *StallWatch) markTold(now time.Time, owner int, due []Stalled) {
+	if w.told == nil {
+		w.told, w.started = map[string]time.Time{}, map[int]bool{}
+	}
+	w.started[owner] = true
+	for k, at := range w.told {
+		if now.Sub(at) >= orDefault(w.Repeat, DefaultStallRepeat) {
+			delete(w.told, k)
+		}
+	}
+	for _, s := range due {
+		w.told[s.key()] = now
+	}
+}
+
+// alertFor words the alert of one owner's stalled torrents.
+func alertFor(due []Stalled, hours int) (title, body string) {
+	if len(due) == 1 {
+		return due[0].title(), fmt.Sprintf("You asked to seed it from Drive, but it has been stopped for over %d h: %s. The tracker may count this as hit and run.", hours, due[0].Reason)
+	}
+	lines := []string{fmt.Sprintf("%d torrents you asked to seed from Drive have been stopped for over %d h. The tracker may count this as hit and run.", len(due), hours)}
+	for _, s := range due[:min(maxStallNames, len(due))] {
+		lines = append(lines, "• "+s.Name+": "+s.Reason)
+	}
+	if more := len(due) - maxStallNames; more > 0 {
+		lines = append(lines, fmt.Sprintf("… and %d more", more))
+	}
+	return summaryTitle, strings.Join(lines, "\n")
 }
 
 func orDefault(d, def time.Duration) time.Duration {
