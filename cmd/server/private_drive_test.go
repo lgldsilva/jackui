@@ -50,8 +50,9 @@ func (r read) url(mount, folder, user string) string {
 	return r.route + "?" + q.Encode()
 }
 
-// ffmpegAddress changes with every run of ffmpeg.
-var ffmpegAddress = regexp.MustCompile(`0x[0-9a-f]+`)
+// volatile changes between two equal requests: addresses ffmpeg prints, and the
+// free space of a disk in use.
+var volatile = regexp.MustCompile(`0x[0-9a-f]+|"freeBytes":\d+`)
 
 type asker func(who, target string) (int, string)
 
@@ -65,7 +66,7 @@ func wantsNothing(t *testing.T, ask asker, ways [][3]string) {
 			mount, prefix, user := w[0], w[1], w[2]
 			answer := func(folder string) (int, string) {
 				code, body := ask("bia", r.url(mount, prefix+folder, user))
-				return code, ffmpegAddress.ReplaceAllString(strings.ReplaceAll(body, folder, "FOLDER"), "")
+				return code, volatile.ReplaceAllString(strings.ReplaceAll(body, folder, "FOLDER"), "")
 			}
 			code, body := answer("Films")
 			if none, nothing := answer("Nowhere"); code != none || body != nothing {
