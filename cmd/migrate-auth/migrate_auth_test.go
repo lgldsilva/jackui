@@ -4,13 +4,14 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
 // legacyAuthDB writes a SQLite auth.db in the pre-migration schema with one
@@ -65,10 +66,7 @@ func legacyAuthDB(t *testing.T) string {
 // (with bcrypt hash) + refresh token land with the original id preserved.
 // Skips without a test Postgres.
 func TestRunMigrateAuth(t *testing.T) {
-	base := os.Getenv("JACKUI_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("JACKUI_TEST_DATABASE_URL not set")
-	}
+	base := dbtest.URL(t)
 	authPath := legacyAuthDB(t)
 	const wantID int64 = 1
 
