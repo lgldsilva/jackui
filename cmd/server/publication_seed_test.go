@@ -12,6 +12,8 @@ import (
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/publicationseed"
+	"github.com/lgldsilva/jackui/internal/push"
+	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 // The reconciler runs only on a primary with publication and the downloads
@@ -87,5 +89,14 @@ func TestPublicationSeedReconcilerAsksTheAccessPolicy(t *testing.T) {
 	}
 	if publicationSeedReconciler(&appDeps{access: &access.Service{}}, nil).Allowed == nil {
 		t.Error("a seed would start without asking whether its owner may publish")
+	}
+}
+
+func TestSeedStallWatchNeedsTheNotificationFeed(t *testing.T) {
+	if seedStallWatch(&appDeps{}, nil) != nil {
+		t.Fatal("watch without a feed")
+	}
+	if w := seedStallWatch(&appDeps{pushSender: &push.Sender{}, streamSrv: &streamer.Streamer{}}, nil); w == nil || w.Notify == nil || w.HostsMatch == nil {
+		t.Fatalf("watch = %+v", w)
 	}
 }

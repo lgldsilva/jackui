@@ -296,3 +296,45 @@ func TestForOwnerStandaloneLeavesPacksOut(t *testing.T) {
 		t.Fatalf("standalone list %+v err=%v", got, err)
 	}
 }
+
+// A pack tells why it does not seed: the most common reason, leaving out the
+// files that have nothing to seed and the archived ones.
+func TestPacksTellWhyTheyDoNotSeed(t *testing.T) {
+	store, key, ins := packFixture(t)
+	ctx := context.Background()
+	summary := func() PackSummary {
+		t.Helper()
+		packs, err := store.Packs(ctx, 5, MaxPacks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range packs {
+			if p.PackKey == key {
+				return p
+			}
+		}
+		t.Fatal("pack gone")
+		return PackSummary{}
+	}
+	if p := summary(); p.SeedErrors != 0 || p.SeedReason != "" {
+		t.Fatalf("no request: %d %q", p.SeedErrors, p.SeedReason)
+	}
+	live := []string{}
+	for _, in := range ins {
+		var archived bool
+		if err := store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM publication_intent_archives WHERE intent_id=$1)`, in.ID).Scan(&archived); err != nil {
+			t.Fatal(err)
+		}
+		reason := "archived reason"
+		if !archived {
+			live = append(live, in.ID)
+			reason = []string{SeedErrorEmptyFile, SeedErrorEmptyFile, SeedErrorEmptyFile, "mount missing", "mount missing"}[len(live)-1]
+		}
+		if _, err := store.db.Exec(`UPDATE publication_intents SET seed_requested=true, seed_error=$2 WHERE id=$1`, in.ID, reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p := summary(); p.SeedErrors != 2 || p.SeedReason != "mount missing" {
+		t.Fatalf("errors %d reason %q, want 2 and the mount", p.SeedErrors, p.SeedReason)
+	}
+}

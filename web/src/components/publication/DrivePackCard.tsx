@@ -18,7 +18,8 @@ function serverText(e: unknown): string {
   return typeof msg === 'string' ? msg : errMessage(e)
 }
 import { ActionButton } from '../downloads/ActionButton'
-import { DriveBadge, uploadEta, SeedLocation } from './DrivePublicationCard'
+import { packSeedProblem, seedReasonText } from '../../lib/seedReason'
+import { DriveBadge, Notice, uploadEta, SeedLocation } from './DrivePublicationCard'
 import { CardProgress, CardShell, FileListContext, RateChips, type CardTone } from '../downloads/CardParts'
 import { DrivePackFiles } from './DrivePackFiles'
 
@@ -106,6 +107,7 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
   const action = usePackAction(pack, onChanged)
   const active = packActive(pack)
   const name = pack.folder || pack.infoHash
+  const problem = packSeedProblem(pack)
   // The open file list reloads whenever the summary shows a change.
   const version = [pack.updatedAt, pack.running, pack.waiting, pack.verified, pack.failed, pack.cancelled, pack.archived, pack.seedRequested, pack.seeding, pack.seedErrors, pack.seedPending].join(':')
   return (
@@ -139,6 +141,7 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
         eta={active > 0 ? uploadEta(t, packDoneBytes(pack), pack.totalBytes, pack.rateBps) : undefined}
         ariaLabel={active > 0 ? t('publication.progressAria', { name }) : undefined} />
       </>}
+      {problem && <Notice text={t('publication.seed.notSeeding', { reason: seedReasonText(t, problem) })} />}
       {throttle && active > 0 && <ThrottleNotice throttle={throttle} />}
       {action.error && <p role="alert" className="text-xs text-red-500">{action.error}</p>}
       <div className="pack-actions flex items-center gap-2 flex-wrap">

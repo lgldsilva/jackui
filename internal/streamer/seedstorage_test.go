@@ -167,3 +167,15 @@ func TestRelocatedStorage_OutsideCache(t *testing.T) {
 		_ = c.Close()
 	}
 }
+
+func TestSeedTrackerHosts(t *testing.T) {
+	s := &Streamer{seedTrackers: []string{"amigos-share"}}
+	for host, want := range map[string]bool{"tracker.amigos-share.club": true, "amigos-share.club": true, "tracker.example": false} {
+		if got := s.SeedTrackerHosts([]string{"other.example", host}); got != want {
+			t.Errorf("%s: got %t", host, got)
+		}
+	}
+	if s.SeedTrackerHosts(nil) {
+		t.Error("no hosts matched")
+	}
+}

@@ -1,12 +1,14 @@
 // What can be done to ONE file of the list, and who it really reaches. The
 // server works on download rows and torrents, so many "file" actions act on the
 // whole torrent: those carry target 'torrent' and a label that says it.
+import type { TFunction } from 'i18next'
 import type { DownloadEntry } from '../../../../api/client'
 import type { Publication } from '../../../../api/publication'
 import { isArchived } from '../../../../lib/archive'
 import { isCancellable } from '../../../../lib/driveDirect'
 import { seedAction, seedStatus } from '../../../../lib/drivePublications'
 import { isAudioPath, isVideoPath } from '../../../../lib/mediaExtensions'
+import { isQuietReason, pubSeedProblem, seedReasonKey, seedReasonText } from '../../../../lib/seedReason'
 import { savablePublication } from '../../../../lib/saveToDevice'
 import { isViewable } from '../../../viewer/viewerKind'
 import { stoppedByError } from '../../DownloadErrorBanner'
@@ -154,11 +156,23 @@ export function playEntry(row: FileRow): DownloadEntry | undefined {
 /** Server text as is, or a translated sentence. */
 export type FileNote = { text: string; key?: undefined } | { key: string; values?: Record<string, unknown>; text?: undefined }
 
+function seedNote(p: Publication, reason: string): FileNote {
+  if (isQuietReason(reason)) return { key: seedReasonKey(reason) }
+  return { key: pubSeedProblem(p) ? 'publication.seed.notSeeding' : 'publication.seed.failed', values: { reason } }
+}
+
+/** A note in the user's language. */
+export function noteText(t: TFunction, n: FileNote): string {
+  if (!n.key) return n.text ?? ''
+  const reason = n.values?.reason
+  return t(n.key, { ...n.values, ...(typeof reason === 'string' && { reason: seedReasonText(t, reason) }) })
+}
+
 function publicationNotes(p: Publication): FileNote[] {
   const notes: FileNote[] = []
   if (p.failure === 'cancelled') notes.push({ key: 'publication.cancelled' })
   else if (p.state === 'failed' && p.failure) notes.push({ text: p.failure })
-  if (p.seedError) notes.push({ key: 'publication.seed.failed', values: { reason: p.seedError } })
+  if (p.seedError) notes.push(seedNote(p, p.seedError))
   const seed = seedStatus(p)
   if (seed === 'waiting' || seed === 'stopping') notes.push({ key: 'publication.seed.' + seed })
   return notes

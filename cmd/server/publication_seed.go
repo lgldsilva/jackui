@@ -29,7 +29,9 @@ func startPublicationSeed(deps *appDeps) {
 		log.Printf("Warning: seed from Drive disabled: %v", err)
 		return
 	}
-	runPublicationSeed(deps, publicationSeedReconciler(deps, intents))
+	r := publicationSeedReconciler(deps, intents)
+	r.Stall = seedStallWatch(deps, intents)
+	runPublicationSeed(deps, r)
 	slog.Info("publication: seeding from Drive enabled on this primary")
 }
 
@@ -43,6 +45,14 @@ func publicationSeedReconciler(deps *appDeps, intents publicationseed.Intents) *
 			return err
 		},
 		Lock: publicationseed.NewPGLock(deps.db), Roots: boundedfs.DriveMounts, Allowed: accessForPublication(deps).account}
+}
+
+// seedStallWatch warns through the in-app feed and Web Push; nil without them.
+func seedStallWatch(deps *appDeps, intents *publicationseed.PGIntents) *publicationseed.StallWatch {
+	if deps.pushSender == nil {
+		return nil
+	}
+	return &publicationseed.StallWatch{List: intents.Stalled, Notify: deps.pushSender, HostsMatch: deps.streamSrv.SeedTrackerHosts}
 }
 
 // runPublicationSeed runs r in the background and registers its stop.

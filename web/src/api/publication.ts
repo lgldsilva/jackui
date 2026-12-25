@@ -204,6 +204,8 @@ export type PublicationPack = {
   rateBps?: number
   seedRequested: number
   seedErrors?: number
+  // The most common reason among seedErrors.
+  seedReason?: string
   seedPending?: number
   seeding: number
   nodes: string[]

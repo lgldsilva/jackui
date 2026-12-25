@@ -12,7 +12,8 @@ import { TrackerTab } from './TrackerTab'
 import { Files } from './tree/Files'
 import type { Content, Row, Scope } from './queue'
 import { speed } from './columns'
-import { stateOf, states } from './states'
+import { seedReasonText } from '../../../lib/seedReason'
+import { seedProblemOf, stateOf, states } from './states'
 import './general.css'
 
 export type Panel = 'summary' | 'peers' | 'trackers' | 'files'
@@ -21,6 +22,7 @@ export const panels: Panel[] = ['summary','peers','trackers','files']
 function Summary({row:r}: Readonly<{row:Row}>) {
   const { t } = useTranslation()
   const rate = r.pack?.rateBps ?? r.pub?.rateBps
+  const problem = seedProblemOf(r)
   const uploaded = r.live?.bytesUploaded ?? r.files[0]?.bytesUploaded
   return <div className="dm-summary">
     <div><b>{t(states[stateOf(r)].label)}</b>
@@ -30,10 +32,11 @@ function Summary({row:r}: Readonly<{row:Row}>) {
     <div>{r.nodes ? <>
       <span>Drive · {r.nodes.join(', ') || '—'} · {speed(rate)}</span>
       <span>{t('manager.seedNode')} · {r.seedNode || '—'}</span>
-      {r.pack && <span>{r.pack.seeding}/{r.pack.total} {t('manager.seeding')}</span>}
+      {r.pack && !problem && <span>{r.pack.seeding}/{r.pack.total} {t('manager.seeding')}</span>}
     </> : <span>{r.files.length ? t('manager.primary') : 'Streaming'}</span>}
     {r.live?.activePeers !== undefined && <span>{r.live.seeders} seeds · {Math.max(0,r.live.activePeers-r.live.seeders)} leechers</span>}
     </div>
+    {problem && <div className="dm-risk" role="status"><b>{t('publication.seed.notSeeding', { reason: seedReasonText(t, problem) })}</b></div>}
     <DownloadErrorBanner files={r.files}/>
     {r.risk && <div className="dm-risk"><b>{t('downloads.page.hrSummary')}</b>
       <details><summary className="cursor-pointer">{t('downloads.page.hrUnknown')}</summary>{t('downloads.page.hrDetails')}</details></div>}

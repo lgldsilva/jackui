@@ -6,8 +6,8 @@
 .dm-hide-empty {display:flex;align-items:center;gap:8px;padding:9px 8px;margin-top:8px}
 .dm-state-label {display:flex;align-items:center;gap:5px;min-width:0}
 .dm-state-label svg {flex:none}
-.dm :is([data-state=error],[data-state=missingFiles]) {color:#ac5300}
-.dark .dm :is([data-state=error],[data-state=missingFiles]) {color:#ffbe6b}
+.dm :is([data-state=error],[data-state=missingFiles],[data-state=notSeeding]) {color:#ac5300}
+.dark .dm :is([data-state=error],[data-state=missingFiles],[data-state=notSeeding]) {color:#ffbe6b}
 .dm-search {display:flex;align-items:center;gap:6px;margin-left:auto}
 .dm-search .dm-btn[aria-pressed=true] {background:#3157ce;color:white;border-color:transparent}
 .dm-search-error {color:#ac5300;margin:0 14px 8px;font-size:12px}

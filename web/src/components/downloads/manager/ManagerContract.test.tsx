@@ -188,7 +188,7 @@ describe('sidebar', () => {
     ['Completed', ['Done', 'Published']], ['Running', ['Track 10', 'Track 9', 'Stream', 'Pack']], ['Paused', ['Duo']],
     ['Active', ['Track 10', 'Stream', 'Pack']], ['Inactive', ['Track 9', 'Duo', 'Done', 'Broken', 'Published']],
     ['Queued', ['Track 9']], ['Stalled (downloading)', []], ['Stalled (seeding)', []], ['Checking', []], ['Moving', []],
-    ['Fetching metadata', []], ['Missing files', []], ['Failed', ['Broken']], ['H&R risk', ['Track 10']],
+    ['Fetching metadata', []], ['Missing files', []], ['Failed', ['Broken']], ['Not seeding', []], ['H&R risk', ['Track 10']],
   ]
 
   it.each(expected)('counts and lists the rows of "%s"', async (label, rows) => {
