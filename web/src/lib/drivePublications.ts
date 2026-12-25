@@ -3,6 +3,7 @@ import type { Publication, PublicationDestination } from '../api/publication'
 import type { Tab } from '../components/downloads/tabs'
 import { destinationKey, publicationTone, type DestinationRef } from './publication'
 import { isArchived } from './archive'
+import { pubSeedProblem } from './seedReason'
 
 type PubState = Pick<Publication, 'state'> & { readonly archivedAt?: string | null }
 type SeedFields = Pick<Publication, 'seedRequested' | 'seeding' | 'seedError'> & { readonly archivedAt?: string | null }
@@ -29,14 +30,16 @@ export function publicationsForTab<T extends PubState>(list: readonly T[], tab: 
   return live.filter(p => tabOf(p) === tab)
 }
 
-export type SeedStatus = 'seeding' | 'waiting' | 'stopping' | 'off'
+export type SeedStatus = 'seeding' | 'blocked' | 'waiting' | 'stopping' | 'off'
 
 // seedStatus maps the seed flags to what the card says. An archived
 // publication's seed is parked: nothing to show until unarchived. A stop is
 // applied by the primary's reconciler on its next tick: until then the seed
-// still runs but is no longer requested.
+// still runs but is no longer requested. Blocked: asked for, not running, and
+// the reason is known (pubSeedProblem).
 export function seedStatus(p: SeedFields): SeedStatus {
   if (isArchived(p)) return 'off'
+  if (pubSeedProblem(p)) return 'blocked'
   if (p.seeding) return p.seedRequested ? 'seeding' : 'stopping'
   if (p.seedRequested) return 'waiting'
   return 'off'

@@ -2601,6 +2601,21 @@
       "startTitle": "Keep seeding this file by reading it back from Google Drive",
       "stop": "Stop seeding",
       "failed": "Could not seed from Drive: {{reason}}",
+      "blocked": "Not seeding",
+      "notSeeding": "Not seeding: {{reason}}",
+      "reasons": {
+        "empty": "empty file: the torrent seeds without it",
+        "packIncomplete": "some file of the pack is not verified on Drive yet",
+        "mountUnavailable": "the Drive folder is not reachable on the server",
+        "missing": "the file was not found on Drive",
+        "size": "the file on Drive has a different size",
+        "noMetadata": "the torrent metadata is not available yet",
+        "notSeedable": "this Drive destination can no longer be seeded from",
+        "notAllowed": "this account may no longer publish to Drive",
+        "ownDownload": "you already have this file downloaded; seed it from Downloads",
+        "inUse": "the torrent is in use; seeding starts when it is released",
+        "archived": "this file's seed is archived; unarchive it to seed"
+      },
       "errors": {
         "notFound": "Publication not found.",
         "notSeedable": "This Drive destination cannot seed.",

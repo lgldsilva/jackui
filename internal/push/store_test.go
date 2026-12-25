@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
 )
@@ -146,5 +147,24 @@ func TestStore_ErrorPathsOnClosedDB(t *testing.T) {
 	}
 	if err := s.MarkAllRead(context.Background(), 1); err == nil {
 		t.Fatal("MarkAllRead on closed db should error")
+	}
+}
+
+func TestNotifiedSince(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.AddNotification(ctx, 1, "Not seeding: X", "b", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		user  int
+		title string
+		since time.Duration
+		want  bool
+	}{{1, "Not seeding: X", -time.Hour, true}, {1, "Not seeding: X", time.Hour, false}, {1, "other", -time.Hour, false}, {2, "Not seeding: X", -time.Hour, false}} {
+		sender := &Sender{store: s}
+		if got, err := sender.NotifiedSince(ctx, c.user, c.title, time.Now().Add(c.since)); err != nil || got != c.want {
+			t.Fatalf("%+v: got %t, %v", c, got, err)
+		}
 	}
 }

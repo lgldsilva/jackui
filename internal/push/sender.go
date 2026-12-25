@@ -119,6 +119,12 @@ func (s *Sender) NotifyUserAt(ctx context.Context, userID int, title, body, url 
 	return s.notify(ctx, userID, title, body, "", url)
 }
 
+// NotifiedSince reports whether the user's feed holds a notification with this
+// title created after since.
+func (s *Sender) NotifiedSince(ctx context.Context, userID int, title string, since time.Time) (bool, error) {
+	return s.store.NotifiedSince(ctx, userID, title, since)
+}
+
 func (s *Sender) notify(ctx context.Context, userID int, title, body, magnet, url string) error {
 	if err := s.store.AddNotification(ctx, userID, title, body, magnet); err != nil {
 		return err

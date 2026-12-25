@@ -17,6 +17,7 @@ import { SavePublicationButtons } from '../downloads/SaveFileButtons'
 import { savablePublication } from '../../lib/saveToDevice'
 import { ArchiveButton } from '../downloads/ArchiveActions'
 import { isArchived } from '../../lib/archive'
+import { EMPTY_FILE, pubSeedProblem, seedReasonText } from '../../lib/seedReason'
 import type { SeedToggle } from './usePublicationActions'
 
 const pill = 'inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md border font-medium'
@@ -57,6 +58,9 @@ function SeedBadge({ status }: { readonly status: SeedStatus }) {
   if (status === 'seeding') {
     return <span className={`${pill} bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30`}><Radio className="w-3 h-3" /> {t('publication.seed.seeding')}</span>
   }
+  if (status === 'blocked') {
+    return <span className={`${pill} bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30`}><AlertCircle className="w-3 h-3" /> {t('publication.seed.blocked')}</span>
+  }
   if (status === 'waiting' || status === 'stopping') {
     return <span className={`${pill} bg-surface-tertiary/50 text-text-primary border-strong/50`}><Loader2 className="w-3 h-3 animate-spin" /> {t(`publication.seed.${status}`)}</span>
   }
@@ -76,7 +80,7 @@ function NodeTag({ p }: { readonly p: Publication }) {
   )
 }
 
-function Notice({ text }: { readonly text: string }) {
+export function Notice({ text }: { readonly text: string }) {
   return (
     <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
       <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
@@ -148,6 +152,7 @@ export function DrivePublicationCard(props: CardProps) {
   const running = tone === 'pending'
   const pct = running ? progressPercent(p.progressBytes, p.contentSize) : null
   const done = tone === 'ok' ? p.contentSize : (p.progressBytes ?? 0)
+  const problem = pubSeedProblem(p)
   const failure = tone === 'error' && p.failure && p.failure !== 'cancelled' ? p.failure : ''
   return (
     <CardShell tone={toneOf(tone)}>
@@ -180,7 +185,10 @@ export function DrivePublicationCard(props: CardProps) {
         <span className="file-progress text-xs text-text-muted">{formatBytes(p.contentSize)}</span>
       )}
       {failure && <Notice text={failure} />}
-      {p.seedError && <Notice text={t('publication.seed.failed', { reason: p.seedError })} />}
+      {problem && <Notice text={t('publication.seed.notSeeding', { reason: seedReasonText(t, problem) })} />}
+      {!problem && p.seedError && (p.seedError === EMPTY_FILE
+        ? <p className="text-xs text-text-muted">{seedReasonText(t, p.seedError)}</p>
+        : <Notice text={t('publication.seed.failed', { reason: seedReasonText(t, p.seedError) })} />)}
       <CardActions {...props} />
     </CardShell>
   )

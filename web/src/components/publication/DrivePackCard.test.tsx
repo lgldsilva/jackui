@@ -134,6 +134,14 @@ describe('Drive pack card', () => {
     await waitFor(() => expect(pubApi.listPackPublications).toHaveBeenLastCalledWith(expect.anything(), 'failed', 0, 50))
   })
 
+  it('says that a pack is not seeding and why', async () => {
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({
+      running: 0, waiting: 0, verified: 14_140, seedRequested: 14_140, seedErrors: 14_140, seedReason: 'drive copy unavailable — mount missing?',
+    })])
+    renderList('completed')
+    expect(await screen.findByText('Não está semeando: a pasta do Drive não está acessível no servidor')).toBeInTheDocument()
+  })
+
   it('offers retry when a pack file page fails to load', async () => {
     vi.mocked(pubApi.listPackPublications).mockRejectedValueOnce(new Error('down'))
     const user = userEvent.setup()

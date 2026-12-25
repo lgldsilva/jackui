@@ -2601,6 +2601,21 @@
       "startTitle": "Continuar semeando este arquivo lendo-o do Google Drive",
       "stop": "Parar seed",
       "failed": "Não foi possível semear pelo Drive: {{reason}}",
+      "blocked": "Não está semeando",
+      "notSeeding": "Não está semeando: {{reason}}",
+      "reasons": {
+        "empty": "arquivo vazio: o torrent semeia sem ele",
+        "packIncomplete": "falta verificar algum arquivo do pacote no Drive",
+        "mountUnavailable": "a pasta do Drive não está acessível no servidor",
+        "missing": "o arquivo não foi encontrado no Drive",
+        "size": "o arquivo no Drive tem tamanho diferente",
+        "noMetadata": "os dados do torrent ainda não estão disponíveis",
+        "notSeedable": "este destino do Drive não permite mais semear",
+        "notAllowed": "esta conta não pode mais publicar no Drive",
+        "ownDownload": "você já baixou este arquivo; semeie pela aba Downloads",
+        "inUse": "o torrent está em uso; o seed começa quando for liberado",
+        "archived": "o seed deste arquivo está arquivado; desarquive para semear"
+      },
       "errors": {
         "notFound": "Publicação não encontrada.",
         "notSeedable": "Este destino do Drive não permite semear.",
