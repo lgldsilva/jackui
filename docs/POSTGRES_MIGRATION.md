@@ -74,5 +74,6 @@ volta ao estado anterior sem perda.
 Os testes de store rodam contra um Postgres real. Configure
 `JACKUI_TEST_DATABASE_URL` (no CI a stack descartável do `docker-compose.ci.yml`
 sobe um sidecar `postgres`); sem a env, os testes que dependem de banco fazem `t.Skip`
-(`make test` segue verde). O `internal/dbtest` migra um schema por processo e
-isola cada teste com `TRUNCATE` (rápido).
+(`make test` segue verde). O `internal/dbtest` cria um banco por processo de
+teste (o usuário precisa de `CREATEDB`; a execução seguinte remove os que sobraram),
+migra um schema nele e isola cada teste com `TRUNCATE` (rápido).

@@ -5,7 +5,7 @@
 // creating/migrating a fresh schema or database per test (hundreds of ms ×
 // thousands of tests → package timeouts). No test uses t.Parallel(), so within a
 // process tests run sequentially and the truncate-between-tests is safe; across
-// processes each gets its own schema (keyed by pid).
+// processes each gets its own database (see database.go).
 //
 //   - JACKUI_TEST_DATABASE_URL set → use that Postgres (the CI path).
 //   - otherwise → t.Skip locally, but t.Fatal when CI=true (a CI run without a
@@ -78,6 +78,7 @@ func NewDB(t *testing.T) *sql.DB {
 	t.Helper()
 	base := requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true")
 
+	base = processDatabase(t, base)
 	ensureProcessSchema(base)
 	if procErr != nil {
 		t.Fatalf("test schema init: %v", procErr)
@@ -128,7 +129,7 @@ func NewDB(t *testing.T) *sql.DB {
 // of node_instances, which NewDB never cleans (see buildTruncate).
 func NewIsolatedDB(t *testing.T) *sql.DB {
 	t.Helper()
-	base := requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true")
+	base := processDatabase(t, requireURL(t, os.Getenv(envURL), os.Getenv("CI") == "true"))
 	schema := fmt.Sprintf("dbtest_iso_p%d_%d", os.Getpid(), isoSeq.Add(1))
 	pool, err := createIsolatedSchema(base, schema)
 	if err != nil {
@@ -193,10 +194,7 @@ func dropIsolatedSchema(base, schema string, pool *sql.DB) {
 	_, _ = drop.ExecContext(dropCtx, fmt.Sprintf("DROP SCHEMA IF EXISTS %q CASCADE", schema))
 }
 
-// ensureProcessSchema creates + migrates this process's schema once. The shared
-// public objects (unaccent extension, immutable_unaccent function) are created
-// under a cross-process advisory lock; the per-process schema migration is
-// schema-local and needs no lock.
+// ensureProcessSchema creates + migrates this process's schema once.
 func ensureProcessSchema(base string) {
 	procOnce.Do(func() {
 		procErr = setupProcessSchema(base)
@@ -216,9 +214,8 @@ func setupProcessSchema(base string) error {
 		return err
 	}
 
-	// Serialize the WHOLE per-process setup across processes with one
-	// database-global advisory lock. golang-migrate's own lock is keyed by
-	// database (not schema); concurrent per-schema migrations proved unreliable.
+	// One schema migration at a time in this database: golang-migrate's own lock is
+	// keyed by database (not schema) and concurrent ones proved unreliable.
 	conn, err := admin.Conn(ctx)
 	if err != nil {
 		return err

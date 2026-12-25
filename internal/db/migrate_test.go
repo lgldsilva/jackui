@@ -5,15 +5,13 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	appdb "github.com/lgldsilva/jackui/internal/db"
+	"github.com/lgldsilva/jackui/internal/dbtest"
 )
-
-const envURL = "JACKUI_TEST_DATABASE_URL"
 
 // TestOpenAndMigrate proves the foundation works against a real Postgres: the
 // pgx pool dials, the golang-migrate runner (postgres driver over the pgx-backed
@@ -23,10 +21,7 @@ const envURL = "JACKUI_TEST_DATABASE_URL"
 // Runs inside a private schema (never public) so it can't pollute other tests
 // that share this database via the public fallback in their search_path.
 func TestOpenAndMigrate(t *testing.T) {
-	base := os.Getenv(envURL)
-	if base == "" {
-		t.Skipf("%s not set; skipping (needs a PostgreSQL test database)", envURL)
-	}
+	base := dbtest.URL(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
