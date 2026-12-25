@@ -161,6 +161,26 @@ func (s *Store) Notifications(ctx context.Context, userID, limit int) ([]Notific
 	return out, rows.Err()
 }
 
+// NotifiedSince returns the title and body of each notification of the user's
+// feed created after since whose title starts with prefix.
+func (s *Store) NotifiedSince(ctx context.Context, userID int, prefix string, since time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT title || E'\n' || body FROM notifications WHERE user_id=? AND starts_with(title, ?) AND created_at > ?`,
+		userID, prefix, since)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		out = append(out, text)
+	}
+	return out, rows.Err()
+}
+
 // UnreadCount returns how many feed entries the user hasn't read.
 func (s *Store) UnreadCount(ctx context.Context, userID int) (int, error) {
 	var n int

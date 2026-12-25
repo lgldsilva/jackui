@@ -2,7 +2,7 @@ import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { MenuDialog, type MenuPoint } from '../MenuDialog'
 import type { FileRow } from '../files'
-import { fileNotes, type FileAction, type FileActionId } from './fileActions'
+import { fileNotes, noteText, type FileAction, type FileActionId } from './fileActions'
 
 type Choice = { value: string; label: string; checked?: boolean }
 
@@ -49,7 +49,7 @@ export function FileMenu({ menu, row, name, actions, run, close }: Readonly<{
   ].filter(g => g.items.length)
   return <MenuDialog menu={menu} label={name} close={close}>{({ expanded, toggle, leave }) => <>
     <p role="presentation" className="ft-menu-name">{name}</p>
-    {fileNotes(row).map(n => <p key={n.key ?? n.text} role="presentation" className="ft-menu-note">{n.key ? t(n.key, { ...n.values }) : n.text}</p>)}
+    {fileNotes(row).map(n => <p key={n.key ?? n.text} role="presentation" className="ft-menu-note">{noteText(t, n)}</p>)}
     {groups.map(({ id, title, items }, i) => <div key={id} role="group" aria-label={title}>
       {i > 0 && <hr/>}
       {title && <p role="presentation">{title}</p>}

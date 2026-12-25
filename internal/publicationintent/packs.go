@@ -25,6 +25,10 @@ func (k PackKey) valid() bool {
 		k.AccountID != "" && k.LogicalID != ""
 }
 
+// SeedErrorEmptyFile is the seed_error of a file with no content: the seed
+// goes on without it, so it is not a problem of its pack.
+const SeedErrorEmptyFile = "an empty file has nothing to seed"
+
 // PackSummary aggregates a pack's intents by state.
 type PackSummary struct {
 	PackKey
@@ -36,6 +40,8 @@ type PackSummary struct {
 	Running, Waiting, Verified, Cancelled, Failed, Archived int
 	TotalBytes, VerifiedBytes                               int64
 	SeedRequested, Seeding, SeedErrors, SeedPending         int
+	// SeedReason is the most common reason among SeedErrors ("" none).
+	SeedReason string
 	// Nodes run the pack's intents; RunningIDs are the intents leased now
 	// (their live progress is per node).
 	Nodes      []string
@@ -73,7 +79,8 @@ const (
 	 COALESCE(sum(i.content_size) FILTER (WHERE i.state = 'remote_verified'), 0),
 	 count(*) FILTER (WHERE i.seed_requested),
 	 count(*) FILTER (WHERE i.seed_download_id IS NOT NULL AND a.intent_id IS NULL),
-	 count(*) FILTER (WHERE i.seed_requested AND i.seed_error<>'' AND a.intent_id IS NULL),
+	 count(*) FILTER (WHERE i.seed_requested AND i.seed_error NOT IN ('', '` + SeedErrorEmptyFile + `') AND a.intent_id IS NULL),
+	 COALESCE(mode() WITHIN GROUP (ORDER BY i.seed_error) FILTER (WHERE i.seed_requested AND i.seed_error NOT IN ('', '` + SeedErrorEmptyFile + `') AND a.intent_id IS NULL), ''),
  count(*) FILTER (WHERE i.seed_requested<>(i.seed_download_id IS NOT NULL) AND i.seed_error='' AND i.state<>'failed' AND a.intent_id IS NULL),
  string_agg(DISTINCT i.source_node_id, ','),
 	 COALESCE(string_agg(i.id, ',') FILTER (WHERE ` + leaseLive + `), ''),
@@ -155,7 +162,7 @@ func scanPack(rows *sql.Rows) (PackSummary, error) {
 	var p PackSummary
 	var nodes, running string
 	if err := rows.Scan(&p.InfoHash, &p.AccountID, &p.LogicalID, &p.Folder, &p.Total, &p.Running, &p.Waiting, &p.Verified,
-		&p.Cancelled, &p.Failed, &p.Archived, &p.TotalBytes, &p.VerifiedBytes, &p.SeedRequested, &p.Seeding, &p.SeedErrors, &p.SeedPending,
+		&p.Cancelled, &p.Failed, &p.Archived, &p.TotalBytes, &p.VerifiedBytes, &p.SeedRequested, &p.Seeding, &p.SeedErrors, &p.SeedReason, &p.SeedPending,
 		&nodes, &running, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return PackSummary{}, err
 	}

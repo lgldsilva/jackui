@@ -58,6 +58,7 @@ type publicationPackView struct {
 	// RateBps sums the speed of the files uploading now, on any node.
 	RateBps       *int64    `json:"rateBps,omitempty"`
 	SeedErrors    int       `json:"seedErrors"`
+	SeedReason    string    `json:"seedReason,omitempty"`
 	SeedPending   int       `json:"seedPending"`
 	SeedRequested int       `json:"seedRequested"`
 	Seeding       int       `json:"seeding"`
@@ -109,7 +110,7 @@ func packViewOf(p publicationintent.PackSummary, progress PublicationProgress) p
 	v := publicationPackView{InfoHash: p.InfoHash, AccountID: p.AccountID, LogicalID: p.LogicalID, Folder: p.Folder,
 		Total: p.Total, Running: p.Running, Waiting: p.Waiting, Verified: p.Verified, Cancelled: p.Cancelled, Failed: p.Failed,
 		Archived: p.Archived, TotalBytes: p.TotalBytes, VerifiedBytes: p.VerifiedBytes, SeedRequested: p.SeedRequested,
-		Seeding: p.Seeding, SeedPending: p.SeedPending, SeedErrors: p.SeedErrors, Nodes: p.Nodes, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		Seeding: p.Seeding, SeedPending: p.SeedPending, SeedErrors: p.SeedErrors, SeedReason: p.SeedReason, Nodes: p.Nodes, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 	if progress == nil {
 		return v
 	}

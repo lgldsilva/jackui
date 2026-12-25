@@ -8,7 +8,7 @@ import { isActive, isRunning, stateOf } from './states'
 /** State filters, in sidebar order. Persisted: never rename one. */
 export const filterIds = [
   'all', 'downloading', 'seeding', 'completed', 'running', 'stopped', 'active', 'inactive', 'queued',
-  'stalledDownloading', 'stalledUploading', 'checking', 'moving', 'fetchingMetadata', 'missingFiles', 'error', 'risk',
+  'stalledDownloading', 'stalledUploading', 'checking', 'moving', 'fetchingMetadata', 'missingFiles', 'error', 'notSeeding', 'risk',
 ] as const
 export type Filter = typeof filterIds[number]
 /** One choice per sidebar section, combined with AND. In category and tracker
@@ -24,7 +24,7 @@ export function matchesFilter(r: Row, filter: Filter): boolean {
     case 'inactive': return !isActive(r)
     case 'running': return isRunning(r)
     // A Drive row may seed some files while it uploads others.
-    case 'seeding': return stateOf(r) === 'seeding' || !!r.pack?.seeding || !!r.pub?.seeding
+    case 'seeding': return stateOf(r) !== 'notSeeding' && (stateOf(r) === 'seeding' || !!r.pack?.seeding || !!r.pub?.seeding)
     // An upload to Drive is listed as a transfer in progress, like in its tab.
     case 'downloading': return ['downloading', 'uploading'].includes(stateOf(r))
     default: return stateOf(r) === filter

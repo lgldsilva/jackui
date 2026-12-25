@@ -150,6 +150,8 @@ type Reconciler struct {
 	// publish to Drive, every tick: before a request is linked (it may have
 	// waited long after the owner asked) and while its seed runs.
 	Allowed func(ctx context.Context, owner int64) (bool, error)
+	// Stall, when set, warns the owners of seeds stopped for hours.
+	Stall *StallWatch
 	// Interval defaults to DefaultInterval; StatTimeout to
 	// boundedfs.DefaultTimeout.
 	Interval    time.Duration
@@ -257,6 +259,9 @@ func (r *Reconciler) tick(ctx context.Context) {
 		r.reconcileLinks(ctx, links, owners)
 	}
 	r.seedPending(ctx, owners)
+	if r.Stall != nil && ctx.Err() == nil {
+		r.Stall.check(ctx, r.now(), r.Seeder.MatchesSeedTrackerCached)
+	}
 }
 
 // seedPending links the requests waiting to seed, a group at a time.
@@ -288,7 +293,7 @@ func (r *Reconciler) seedPending(ctx context.Context, owners map[int64]error) {
 	}
 }
 
-const trackerBlocked = "Seed desativado para este tracker nas configurações"
+const trackerBlocked = "seeding is turned off for this tracker in the settings"
 
 func (r *Reconciler) trackerDenied(source string) bool {
 	h, _, err := parseSource(source)

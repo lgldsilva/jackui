@@ -116,6 +116,20 @@ func defaultDataDirFilePath(dataDir string, o storage.FilePathMakerOpts) string 
 	return filepath.Join(parts...)
 }
 
+// SeedTrackerHosts reports whether any of the tracker hosts belongs to a
+// configured seed-tracker.
+func (s *Streamer) SeedTrackerHosts(hosts []string) bool {
+	s.mu.Lock()
+	trackers := s.seedTrackers
+	s.mu.Unlock()
+	for _, h := range hosts {
+		if seedHostAllowed(h, trackers) {
+			return true
+		}
+	}
+	return false
+}
+
 // MatchesSeedTrackerCached reports whether the torrent's CACHED metainfo announce
 // matches a configured seed-tracker, without activating the torrent. Used at boot
 // to decide which completed downloads to auto-reactivate for seeding. Returns
