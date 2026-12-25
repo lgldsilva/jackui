@@ -1399,7 +1399,7 @@
   },
   "player": {
     "controlUnavailable": "Could not register playback. Please retry.",
-    "capacityBusy": "The server has reached its playback limit.",
+    "capacityBusy": "The server is already converting or playing as many videos as it can. Try again when another playback ends.",
     "replaced": "Another video on your account took this playback slot.",
     "resumeHere": "Resume here",
     "loadErrorTitle": "The player could not be opened",

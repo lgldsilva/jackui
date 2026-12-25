@@ -7,12 +7,14 @@ import { act, cleanup, render } from '@testing-library/react'
 // through the same seams the real hooks use, so PlayerModal's own lines —
 // including the watched-accumulator resets — execute and get coverage.
 const transportTrigger = vi.hoisted(() => ({ triggerFileReset: (): void => {} }))
+const session = vi.hoisted(() => ({ open: (_info: unknown): void => {} }))
 
 vi.mock('./player/useStreamSession', async () => {
   const { useEffect } = await vi.importActual<typeof import('react')>('react')
   const { pickTorrentSource } = await vi.importActual<typeof import('../api/client')>('../api/client')
   return {
-    useStreamSession: (args: { result?: import('../api/client').SearchResult | null; resetForNewResult: (warmHold: boolean) => void }) => {
+    useStreamSession: (args: { result?: import('../api/client').SearchResult | null; resetForNewResult: (warmHold: boolean) => void; setInfo: (info: never) => void }) => {
+      session.open = info => args.setInfo(info as never)
       // Mirrors the real result-open effect (useStreamSession.ts): it bails
       // without a torrent source and re-runs on the result OBJECT (its deps
       // include `result`, not only `result?.infoHash`), so a new result with
@@ -84,7 +86,13 @@ vi.mock('./player/PlayerHeader', () => ({
 }))
 vi.mock('./player/TorrentInfoSheet', () => ({ renderTorrentInfoModal: () => null }))
 vi.mock('./player/PlaylistBar', () => ({ renderPlaylistBar: () => null }))
-vi.mock('./player/ActiveStreamView', () => ({ ActiveStreamView: () => null }))
+type ViewProps = {
+  videoRef: { current: Partial<HTMLVideoElement> | null }
+  progressStore: { getSnapshot: () => { currentTime: number } }
+  onVideoError: () => void
+}
+const view = vi.hoisted(() => ({ props: null as unknown }))
+vi.mock('./player/ActiveStreamView', () => ({ ActiveStreamView: (props: unknown) => { view.props = props; return null } }))
 vi.mock('./player/VideoErrorOverlay', () => ({ VideoErrorOverlay: () => null }))
 vi.mock('./FileThumbHover', () => ({ useHoverThumb: () => ({ hide: () => {}, popover: null }) }))
 vi.mock('../lib/useSwipe', () => ({ useSwipe: () => {} }))
@@ -162,6 +170,17 @@ describe('PlayerModal watched accumulator', () => {
     act(() => { transportTrigger.triggerFileReset() })
     expect(vi.mocked(emptyWatched).mock.calls.length).toBeGreaterThan(before)
     expect(consoleErrors).toEqual([])
+  })
+
+  // During a seek the last timeupdate is still the old position: the retry after
+  // an error must start where the element was going.
+  it('keeps the position of the element when the video fails', () => {
+    render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    act(() => { session.open({ infoHash: 'a', name: 'a', files: [] }) })
+    const props = view.props as ViewProps
+    props.videoRef.current = { currentTime: 320, error: null }
+    act(() => { props.onVideoError() })
+    expect((view.props as ViewProps).progressStore.getSnapshot().currentTime).toBe(320)
   })
 
   it('renders the shell and leaves nothing behind after unmount', () => {

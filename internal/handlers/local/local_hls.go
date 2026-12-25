@@ -20,6 +20,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/localcache"
 	"github.com/lgldsilva/jackui/internal/localstream"
 	"github.com/lgldsilva/jackui/internal/middleware"
+	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transcode"
 )
 
@@ -169,6 +170,8 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 		AudioOnly:  src.audioOnly,
 		AudioTrack: src.audioTrack,
 		Owner:      auth.UserKey(c),
+
+		ConvertCost: convertCost(src.probe.media),
 	}
 	if src.probe.media != nil && c.Query("smart") == "1" {
 		opts.PreferCopy(src.probe.media.LocalHLSCopyTracks(opts.AudioTrack))
@@ -182,6 +185,23 @@ func startLocalHLSSession(c *gin.Context, mgr *transcode.HLSSessionManager, reg 
 		return nil, err
 	}
 	return sess, nil
+}
+
+// convertCost is what encoding this file takes on a node with conversion slots:
+// the cheap formats run two at a time on the ARM edge, HEVC above 480 lines only
+// alone. What was not measured, or is not known, counts as expensive.
+func convertCost(m *streamer.ProbeResult) int {
+	const cheap, expensive = 1, 2
+	if m == nil || m.VideoHeight <= 0 || m.VideoFrameRate <= 0 || m.VideoFrameRate > 31 {
+		return expensive
+	}
+	if m.VideoHeight <= 480 && m.VideoWidth <= 1024 {
+		return cheap
+	}
+	if m.VideoCodec == "h264" && m.VideoPixelFormat == "yuv420p" && m.VideoHeight <= 1088 && m.VideoWidth <= 1920 {
+		return cheap
+	}
+	return expensive
 }
 
 func longCopySource(src localHLSSource) *transcode.LongCopySource {
@@ -289,8 +309,8 @@ func localVODPlaylist(sess *transcode.HLSSession, segURL func(string) string) []
 }
 
 // buildCopiedVODPlaylist declares the real length of segments cut on the file's
-// own keyframes. It does not claim they are independent: with an open GOP the
-// first frames of one may need the previous.
+// own keyframes. Each opens on an IDR picture, but the tag is left out: segments are
+// proved one by one and the last ones have not been read yet.
 func buildCopiedVODPlaylist(durations []float64, segURL func(name string) string) []byte {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:6\n")

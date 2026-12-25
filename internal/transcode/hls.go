@@ -57,7 +57,10 @@ type HLSSessionManager struct {
 	// hls_limits.go. Guarded by mu.
 	maxSessions int
 	maxPerOwner int
-	vodMode     VODMode
+	// Conversion slots, see hls_convert_slots.go. Guarded by mu.
+	convert    convertLimits
+	converting map[*HLSSession]int
+	vodMode    VODMode
 	// durCache memoises the probed duration per content key (the raw key, shared
 	// across the -vod/-evt session variants) so a re-created session on a slow
 	// rclone/Drive mount enters VOD immediately instead of re-probing for 30s.
@@ -326,6 +329,9 @@ type HLSStartOpts struct {
 	// LongCopy lets a complete local file of any length keep its video. nil =
 	// only the short copy of allowCopy.
 	LongCopy *LongCopySource
+	// ConvertCost is how many conversion slots the video takes if it has to be
+	// encoded on a node with SetConvertLimits. 0 = those limits do not apply.
+	ConvertCost int
 	// NativeHLS marks a Safari/iOS client (native HLS). Combined with the VOD
 	// policy it decides whether this session uses the finite-VOD path.
 	NativeHLS bool

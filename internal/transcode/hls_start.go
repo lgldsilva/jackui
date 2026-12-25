@@ -150,7 +150,9 @@ func (m *HLSSessionManager) finishBuild(effKey string, opts HLSStartOpts, s *HLS
 		orphan.stop() // owns (and closes) opts.Source
 		return nil, err
 	case err != nil:
-		events.HLSSessionFailed(events.HLSFailStartError)
+		if !errors.Is(err, ErrTooManySessions) { // counted as a refused admission
+			events.HLSSessionFailed(events.HLSFailStartError)
+		}
 		closeIfCloser(opts.Source)
 		return nil, err
 	}
@@ -315,7 +317,7 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 			copyAudio:       copyVideo && opts.PreserveSourceAudio,
 			audioOnly:       opts.AudioOnly,
 			audioTrack:      opts.AudioTrack,
-			variantHeight:   opts.Variant.Height,
+			variantHeight:   m.convertHeight(opts),
 			variantBitrateK: opts.Variant.VBitrateK,
 			variantLevel:    opts.Variant.Level,
 		},
@@ -333,19 +335,28 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 		reason = " reason=" + vodReason(durationSec, opts.ForceVOD, mode, opts.NativeHLS)
 	}
 	log.Printf("hls: starting session %q (vod=%v sw_decode=%v%s)", effKey, vod, s.spec.swDecode, reason)
-	if err := s.launch(0); err != nil {
+	abandon := func(err error) (*HLSSession, error) {
 		s.releaseGPUSlot()
+		s.releaseConversion()
 		_ = srv.Close()
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
+	if !copyVideo {
+		if err := m.reserveConversion(ctx, s, opts); err != nil {
+			return abandon(err)
+		}
+	}
+	if err := s.launch(0); err != nil {
+		return abandon(err)
+	}
 	if long != nil && !s.proveCopy(budget) {
 		copyVideo = false
+		if err := m.reserveConversion(ctx, s, opts); err != nil {
+			return abandon(err)
+		}
 		if err := m.convertInstead(s, convertWith); err != nil {
-			s.releaseGPUSlot()
-			_ = srv.Close()
-			_ = os.RemoveAll(dir)
-			return nil, err
+			return abandon(err)
 		}
 	}
 	if copyVideo {
