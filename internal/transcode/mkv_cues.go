@@ -114,7 +114,7 @@ func (l *mkvLayout) take(e mkvElement) {
 		}
 	case mkvTracks:
 		mkvEach(e.data, func(t mkvElement) bool {
-			if t.id == mkvTrackEntry {
+			if t.id == mkvTrackEntry && l.video == 0 {
 				l.video = mkvVideoTrack(t.data)
 			}
 			return l.video == 0

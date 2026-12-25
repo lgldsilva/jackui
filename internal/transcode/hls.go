@@ -59,7 +59,7 @@ type HLSSessionManager struct {
 	maxPerOwner int
 	// Conversion slots, see hls_convert_slots.go. Guarded by mu.
 	convert    convertLimits
-	converting map[*HLSSession]int
+	converting map[*HLSSession]*conversion
 	vodMode    VODMode
 	// durCache memoises the probed duration per content key (the raw key, shared
 	// across the -vod/-evt session variants) so a re-created session on a slow

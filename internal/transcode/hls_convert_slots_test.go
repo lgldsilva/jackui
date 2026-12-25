@@ -3,6 +3,7 @@ package transcode
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -49,7 +50,7 @@ func (r convertRig) used() (n int) {
 	r.m.mu.Lock()
 	defer r.m.mu.Unlock()
 	for _, c := range r.m.converting {
-		n += c
+		n += c.cost
 	}
 	return n
 }
@@ -230,4 +231,130 @@ func TestCopyTakesASlotOnlyWhenItBecomesAConversion(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	r.status("u1", "open", "busy")
+}
+
+// slowClose makes stop() take as long as the test wants, as a Drive read does.
+type slowClose struct {
+	fakeSource
+	closing, gate chan struct{}
+}
+
+func (s *slowClose) Close() error { close(s.closing); <-s.gate; return nil }
+
+func (r convertRig) slow(owner, id string, cost int) (*HLSSession, *slowClose) {
+	r.t.Helper()
+	src := &slowClose{closing: make(chan struct{}), gate: make(chan struct{})}
+	r.m.RegisterPlayback(owner, "p1-"+id)
+	s, err := r.m.GetOrStart(r.t.Context(), HLSStartOpts{Owner: owner, Playback: "p1-" + id, Key: id, KnownDurationSec: 600, ForceVOD: true, Source: src, ConvertCost: cost})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return s, src
+}
+
+// inBackground runs a start that has to wait for a session still stopping.
+func (r convertRig) inBackground(owner, id, key string, cost int) <-chan error {
+	out := make(chan error, 1)
+	go func() {
+		_, err := r.start(owner, id, key, cost)
+		out <- err
+	}()
+	return out
+}
+
+func (r convertRig) settles(what string, ch <-chan error) {
+	r.t.Helper()
+	select {
+	case err := <-ch:
+		if err != nil {
+			r.t.Fatalf("%s: %v", what, err)
+		}
+	case <-time.After(10 * time.Second):
+		r.t.Fatalf("%s is stuck", what)
+	}
+}
+
+func (r convertRig) waits(what string, ch <-chan error) {
+	r.t.Helper()
+	select {
+	case err := <-ch:
+		r.t.Fatalf("%s did not wait: %v", what, err)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// The same content may be asked for again while its old session, already out of
+// the map, is still stopping. The new build must not wait for itself.
+func TestReopeningAConversionThatIsStopping(t *testing.T) {
+	for name, stop := range map[string]func(convertRig, *HLSSession){
+		"idle session reaped": func(r convertRig, s *HLSSession) { r.m.Close(s.Key) },
+		"audio track and back": func(r convertRig, _ *HLSSession) {
+			_, _ = r.start("u1", "a", "a-track2", 2)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newConvertRig(t)
+			first, src := r.slow("u1", "a", 2)
+			go stop(r, first)
+			<-src.closing
+			again := r.inBackground("u1", "a", "a", 2)
+			r.waits("the new session", again)
+			close(src.gate)
+			r.settles("the new session", again)
+			if name == "idle session reaped" { // the other case may end on either track
+				if _, err := os.Stat(first.Dir); err != nil {
+					t.Fatalf("the old session removed the new one's directory: %v", err)
+				}
+			}
+			released := make(chan error, 1)
+			go func() { r.m.ReleasePlayback("u1", "p1-a"); released <- nil }()
+			r.settles("release", released)
+			r.settles("another user", func() <-chan error {
+				r.m.RegisterPlayback("u2", "p1-b")
+				return r.inBackground("u2", "b", "b", 0)
+			}())
+		})
+	}
+}
+
+// Giving up on a wait must not leave anything behind.
+func TestCancelledWaitForASlot(t *testing.T) {
+	r := newConvertRig(t)
+	first, src := r.slow("u1", "a", 2)
+	go r.m.Close(first.Key)
+	<-src.closing
+	r.m.RegisterPlayback("u2", "p1-b")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_, err := r.m.GetOrStart(ctx, HLSStartOpts{Owner: "u2", Playback: "p1-b", Key: "b", KnownDurationSec: 600, Source: &fakeSource{}, ConvertCost: 2})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
+	}
+	close(src.gate)
+}
+
+// A session on its way out is about to free its slot: wait, do not refuse.
+func TestSlotOfAStoppingSessionIsWaitedFor(t *testing.T) {
+	r := newConvertRig(t)
+	first, src := r.slow("u1", "a", 2)
+	go r.m.Close(first.Key)
+	<-src.closing
+	r.m.RegisterPlayback("u2", "p1-b")
+	next := r.inBackground("u2", "b", "b", 2)
+	r.waits("the next viewer", next)
+	close(src.gate)
+	r.settles("the next viewer", next)
+}
+
+// One viewer changing tracks of a cheap video must not hold both slots.
+func TestSwitchingTracksOfACheapVideoFreesTheOldSlot(t *testing.T) {
+	r := newConvertRig(t)
+	r.must("u1", "a", 1)
+	if _, err := r.start("u1", "a", "a-track2", 1); err != nil {
+		t.Fatal(err)
+	}
+	r.must("u2", "b", 1)
+	if r.used() != 2 {
+		t.Fatalf("%d in use", r.used())
+	}
 }

@@ -126,6 +126,7 @@ func (m *HLSSessionManager) runBuild(ctx context.Context, key string, opts HLSSt
 func (m *HLSSessionManager) finishBuild(effKey string, opts HLSStartOpts, s *HLSSession, err error) (*HLSSession, error) {
 	m.mu.Lock()
 	var orphan *HLSSession
+	m.conversionBuiltLocked(s)
 	if _, stale := m.intentLocked(opts.Owner, opts.Playback); stale != nil {
 		orphan, s, err = s, nil, stale
 	} else if err == nil && m.stopped {
@@ -337,13 +338,18 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 	log.Printf("hls: starting session %q (vod=%v sw_decode=%v%s)", effKey, vod, s.spec.swDecode, reason)
 	abandon := func(err error) (*HLSSession, error) {
 		s.releaseGPUSlot()
-		s.releaseConversion()
 		_ = srv.Close()
 		_ = os.RemoveAll(dir)
+		s.releaseConversion()
 		return nil, err
 	}
 	if !copyVideo {
 		if err := m.reserveConversion(ctx, s, opts); err != nil {
+			return abandon(err)
+		}
+		// An old session of the same key may have taken the directory with it.
+		// #nosec G301 -- as above
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return abandon(err)
 		}
 	}
@@ -352,10 +358,7 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 	}
 	if long != nil && !s.proveCopy(budget) {
 		copyVideo = false
-		if err := m.reserveConversion(ctx, s, opts); err != nil {
-			return abandon(err)
-		}
-		if err := m.convertInstead(s, convertWith); err != nil {
+		if err := m.convertInstead(ctx, s, opts, convertWith); err != nil {
 			return abandon(err)
 		}
 	}
