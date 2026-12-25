@@ -24,6 +24,7 @@ var (
 	errNoMetadata        = errors.New("torrent metadata not available yet")
 	errMultiFile         = errors.New("seeding from Drive supports single-file torrents only")
 	errPackIncomplete    = errors.New("waiting for every file of the pack to be verified before seeding from Drive")
+	errEmptyFile         = errors.New("an empty file has nothing to seed")
 	errDuplicateSeedName = errors.New("pack files share a path on the Drive mount; seeding from Drive needs distinct file paths")
 	errExisting          = errors.New("a download of this file already exists")
 	errArchived          = errors.New("this file's seed is archived; unarchive it to seed from Drive")

@@ -1,6 +1,8 @@
 package streamer
 
 import (
+	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -96,15 +98,35 @@ func TestIsRelocated(t *testing.T) {
 	}
 }
 
-func TestCachedFileCount(t *testing.T) {
+func TestCachedFileLengths(t *testing.T) {
 	dir := t.TempDir()
 	h := metainfo.Hash{0x7}
 	s := &Streamer{metainfoDir: dir}
-	if _, ok := s.CachedFileCount(h); ok {
+	if _, ok := s.CachedFileLengths(h); ok {
 		t.Fatal("no cached metainfo must report !ok")
 	}
 	writeCachedMetainfo(t, dir, h, nil)
-	if n, ok := s.CachedFileCount(h); !ok || n != 1 {
-		t.Fatalf("CachedFileCount = %d, %t", n, ok)
+	if got, ok := s.CachedFileLengths(h); !ok || len(got) != 1 {
+		t.Fatalf("CachedFileLengths = %v, %t", got, ok)
+	}
+}
+
+// Empty files keep their place in the list, with length 0.
+func TestCachedFileLengthsOfAPackWithEmptyFiles(t *testing.T) {
+	f := newEmptyFilesFixture(t)
+	dir := t.TempDir()
+	s := &Streamer{metainfoDir: dir}
+	h := f.mi.HashInfoBytes()
+	if err := s.writeCachedMetainfo(h, f.mi); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.CachedFileLengths(h); !ok || !slices.Equal(got, []int64{0, 40, 0, 53}) {
+		t.Fatalf("CachedFileLengths = %v, %t", got, ok)
+	}
+	if err := os.WriteFile(s.metainfoPath(h), []byte("d4:infoi1ee"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.CachedFileLengths(h); ok {
+		t.Fatalf("an unreadable info answered %v", got)
 	}
 }

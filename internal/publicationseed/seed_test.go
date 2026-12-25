@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -111,7 +112,7 @@ func TestValidatePackRejectsMalformedGroups(t *testing.T) {
 			want:  errPackIncomplete,
 		},
 	} {
-		if err := validatePack(tc.group, tc.n); !errors.Is(err, tc.want) {
+		if err := validatePack(tc.group, slices.Repeat(packShape{1}, tc.n)); !errors.Is(err, tc.want) {
 			t.Fatalf("%s: validatePack = %v, want %v", name, err, tc.want)
 		}
 	}

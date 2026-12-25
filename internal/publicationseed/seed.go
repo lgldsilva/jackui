@@ -49,8 +49,8 @@ func (r *Reconciler) seed(ctx context.Context, c Candidate, mounts map[string]er
 	return nil
 }
 
-// seedPack seeds a multi-file pack (#356): every file of the torrent must
-// be in this verified group with a distinct path on the mount — boundary
+// seedPack seeds a multi-file pack (#356): every file of the torrent with
+// content (packShape) must be in this verified group with a distinct path on the mount — boundary
 // pieces span files, so a partial pack cannot seed as the original torrent.
 // Each file gets its own keep_seeding row (the completed-layout resolver
 // prefers per-file rows), every intent links to its row, and the torrent
@@ -63,12 +63,12 @@ func (r *Reconciler) seedPack(ctx context.Context, group []Candidate, mounts map
 	if err != nil {
 		return err
 	}
-	n, ok := r.Seeder.CachedFileCount(hash)
+	shape, ok := r.shapeOf(hash)
 	if !ok {
 		r.resolveLater(ctx, hash)
 		return errNoMetadata
 	}
-	if n == 1 {
+	if len(shape) == 1 {
 		// Two verified intents of one single file (e.g. re-publications):
 		// seed each on the single-file path.
 		for _, c := range group {
@@ -78,10 +78,7 @@ func (r *Reconciler) seedPack(ctx context.Context, group []Candidate, mounts map
 		}
 		return nil
 	}
-	if len(group) != n {
-		return errPackIncomplete
-	}
-	if err := validatePack(group, n); err != nil {
+	if err := validatePack(group, shape); err != nil {
 		return err
 	}
 	paths, err := r.packPaths(group, mounts)
@@ -105,17 +102,17 @@ func (r *Reconciler) seedPack(ctx context.Context, group []Candidate, mounts map
 	return nil
 }
 
-// validatePack requires every file index of the torrent exactly once and
-// distinct mount paths (folder + name) across the group.
-func validatePack(group []Candidate, n int) error {
-	seenIdx := make([]bool, n)
+// validatePack requires every file with content of the torrent exactly once
+// and distinct mount paths (folder + name) across the group.
+func validatePack(group []Candidate, shape packShape) error {
+	seenIdx := make([]bool, len(shape))
 	seenNames := map[string]bool{}
 	for _, c := range group {
 		_, idx, err := parseSource(c.SourcePath)
 		if err != nil {
 			return err
 		}
-		if idx < 0 || idx >= n || seenIdx[idx] {
+		if !shape.has(idx) || seenIdx[idx] {
 			return errPackIncomplete
 		}
 		seenIdx[idx] = true
@@ -124,6 +121,9 @@ func validatePack(group []Candidate, n int) error {
 			return errDuplicateSeedName
 		}
 		seenNames[rel] = true
+	}
+	if !shape.whole(group) {
+		return errPackIncomplete
 	}
 	return nil
 }
@@ -219,12 +219,12 @@ func usableRow(row *downloads.Download) error {
 // the activation opens it on the relocated storage) with one file. Missing
 // metainfo is resolved in the background (errNoMetadata until then).
 func (r *Reconciler) singleFileMetainfo(ctx context.Context, hash metainfo.Hash) error {
-	n, ok := r.Seeder.CachedFileCount(hash)
+	shape, ok := r.shapeOf(hash)
 	switch {
 	case !ok:
 		r.resolveLater(ctx, hash)
 		return errNoMetadata
-	case n != 1:
+	case len(shape) != 1:
 		return errMultiFile
 	}
 	return nil

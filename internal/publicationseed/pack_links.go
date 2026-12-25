@@ -35,7 +35,7 @@ func keyOf(st linkState) packKey { return packKey{st.hash, st.OwnerID, st.Destin
 
 // packState is what one owner's links of one pack hold.
 type packState struct {
-	covered []bool // file index -> some link still holds it
+	covered []bool // file index -> some link still holds it (or it is empty)
 	dormant bool   // a link of the pack is archived
 }
 
@@ -52,7 +52,7 @@ func covers(st linkState) bool {
 }
 
 // markBrokenPacks flags the seeding links of every multi-file pack (per
-// owner): brokenPack when the pack's links no longer cover every file index,
+// owner): brokenPack when the pack's links no longer cover every file with content,
 // packDormant when the pack is whole but one of its files is archived. A
 // torrent whose metainfo this node does not hold is never judged.
 func (r *Reconciler) markBrokenPacks(ctx context.Context, states []linkState) {
@@ -62,7 +62,7 @@ func (r *Reconciler) markBrokenPacks(ctx context.Context, states []linkState) {
 		if p == nil || !seeding(states[i]) {
 			continue
 		}
-		if slices.Contains(p.covered, false) {
+		if !allTrue(p.covered) {
 			states[i].brokenPack = true
 		} else if p.dormant {
 			states[i].packDormant = true
@@ -71,23 +71,23 @@ func (r *Reconciler) markBrokenPacks(ctx context.Context, states []linkState) {
 }
 
 func (r *Reconciler) packStates(ctx context.Context, states []linkState) map[packKey]*packState {
-	sizes := map[metainfo.Hash]int{}
+	shapes := map[metainfo.Hash]packShape{}
 	packs := map[packKey]*packState{}
 	for _, st := range states {
-		n := 0
-		if covers(st) {
-			n = r.packSize(ctx, st.hash, sizes)
+		if !covers(st) {
+			continue
 		}
-		if n == 0 {
+		shape := r.linkedShape(ctx, st.hash, shapes)
+		if shape == nil {
 			continue
 		}
 		k := keyOf(st)
 		p := packs[k]
 		if p == nil {
-			p = &packState{covered: make([]bool, n)}
+			p = &packState{covered: shape.covered()}
 			packs[k] = p
 		}
-		if _, idx, err := parseSource(st.SourcePath); err == nil && idx >= 0 && idx < n {
+		if _, idx, err := parseSource(st.SourcePath); err == nil && shape.has(idx) {
 			p.covered[idx] = true
 		}
 		p.dormant = p.dormant || st.dormant()
@@ -95,23 +95,23 @@ func (r *Reconciler) packStates(ctx context.Context, states []linkState) map[pac
 	return packs
 }
 
-// packSize is the cached file count of a multi-file torrent, 0 for a
+// linkedShape is the cached shape of a multi-file torrent, nil for a
 // single-file or unknown one (memoized per tick). An unknown torrent's
 // metainfo is fetched in the background (a wiped stream dir, a new primary),
 // so its pack is judged once it is back.
-func (r *Reconciler) packSize(ctx context.Context, h metainfo.Hash, memo map[metainfo.Hash]int) int {
-	if n, seen := memo[h]; seen {
-		return n
+func (r *Reconciler) linkedShape(ctx context.Context, h metainfo.Hash, memo map[metainfo.Hash]packShape) packShape {
+	if s, seen := memo[h]; seen {
+		return s
 	}
-	n, ok := r.Seeder.CachedFileCount(h)
+	s, ok := r.shapeOf(h)
 	if !ok {
 		r.resolveLater(ctx, h)
 	}
-	if !ok || n < 2 {
-		n = 0
+	if !ok || len(s) < 2 {
+		s = nil
 	}
-	memo[h] = n
-	return n
+	memo[h] = s
+	return s
 }
 
 // breakPack undoes one link of a pack that is no longer whole. The link is

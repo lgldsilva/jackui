@@ -212,6 +212,7 @@ type fakeSeeder struct {
 	dropSeed  int
 	ensured   []string
 	files     int           // cached file count; 0 = no metadata
+	empty     map[int]bool  // files of zero bytes
 	noMeta    bool          // ResolveMetainfo fails
 	resolves  int           // ResolveMetainfo calls
 	block     chan struct{} // ResolveMetainfo waits on it when set
@@ -277,10 +278,16 @@ func (f *fakeSeeder) ResolveMetainfo(_ context.Context, _ string) (metainfo.Hash
 	f.files = 1
 	return metainfo.Hash{}, nil
 }
-func (f *fakeSeeder) CachedFileCount(metainfo.Hash) (int, bool) {
+func (f *fakeSeeder) CachedFileLengths(metainfo.Hash) ([]int64, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.files, f.files > 0
+	lengths := make([]int64, f.files)
+	for i := range lengths {
+		if !f.empty[i] {
+			lengths[i] = 1
+		}
+	}
+	return lengths, f.files > 0
 }
 func (f *fakeSeeder) IsRelocated(h metainfo.Hash) bool {
 	f.mu.Lock()
