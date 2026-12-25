@@ -68,6 +68,17 @@ func TestLayoutCompletion_VerdictSurvivesAKill(t *testing.T) {
 	}
 }
 
+// A file on a Drive mount is only read: no fsync for each piece it proves.
+func TestLayoutCompletion_AsksForNoFileSync(t *testing.T) {
+	var c storage.PieceCompletion = layoutCompletion{}
+	if p, ok := c.(storage.PieceCompletionPersistenter); !ok || p.Persistent() {
+		t.Error("anacrolix would fsync every relocated file, piece by piece")
+	}
+	if _, ok := c.(storage.PieceCompletionCheckpointer); ok {
+		t.Error("anacrolix would fsync the files before each checkpoint")
+	}
+}
+
 // A store that keeps nothing between runs has no Checkpoint to call.
 func TestLayoutCompletion_WorksWithoutCheckpoint(t *testing.T) {
 	c := layoutCompletion{durable: storage.NewMapPieceCompletion(), session: storage.NewMapPieceCompletion(), settled: []bool{true}}
