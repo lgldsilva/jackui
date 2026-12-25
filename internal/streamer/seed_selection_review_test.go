@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -39,7 +40,8 @@ func TestSeedSelection_OldVerdictsDoNotVouchForTheCache(t *testing.T) {
 			c := tor.Files()[2]
 			f.s.ShowFile(c)
 			c.Download()
-			for end := time.Now().Add(10 * time.Second); c.BytesCompleted() < c.Length() && time.Now().Before(end); {
+			// Checked, not only received: the engine counts bytes before writing them.
+			for end := time.Now().Add(10 * time.Second); slices.ContainsFunc(c.State(), func(p torrent.FilePieceState) bool { return !p.Complete }) && time.Now().Before(end); {
 				time.Sleep(10 * time.Millisecond)
 			}
 			got, err := os.ReadFile(f.cached(2) + ".part") // the worker moves it from there

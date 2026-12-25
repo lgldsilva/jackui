@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -259,6 +260,21 @@ func (td *trackedDL) progress() (completed, total int64, ok bool) {
 		return td.file.BytesCompleted(), td.file.Length(), true
 	}
 	return 0, 0, false
+}
+
+// verified reports whether the client has checked every piece of the target
+// against its hash. progress also counts bytes that only arrived: the last ones
+// may still be on their way to the disk, or be refused by the check.
+func (td *trackedDL) verified() bool {
+	if td.file != nil {
+		return !slices.ContainsFunc(td.file.State(), func(p torrent.FilePieceState) bool { return !p.Complete })
+	}
+	if t, ok := td.whole.(interface {
+		PieceStateRuns() torrent.PieceStateRuns
+	}); ok {
+		return !slices.ContainsFunc(t.PieceStateRuns(), func(r torrent.PieceStateRun) bool { return !r.Complete })
+	}
+	return true
 }
 
 // NewWorker constructs a worker from a config struct. Interval defaults to 2

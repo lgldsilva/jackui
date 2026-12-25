@@ -59,7 +59,7 @@ func (w *Worker) groupCompletionEligible(g Group, state groupState) bool {
 }
 
 // groupAllComplete reports whether every selected member of the group is tracked
-// AND has all its bytes on disk. A not-yet-tracked or still-downloading member
+// AND has all its bytes on disk, verified. A not-yet-tracked or still-downloading member
 // keeps the group incomplete.
 func (w *Worker) groupAllComplete(g Group, state groupState) bool {
 	for _, m := range g.Members {
@@ -69,6 +69,12 @@ func (w *Worker) groupAllComplete(g Group, state groupState) bool {
 		}
 		completed, total, ok := td.progress()
 		if !ok || total <= 0 || completed < total {
+			return false
+		}
+	}
+	// Apart from the loop above: it walks the pieces, so only once all is there.
+	for _, m := range g.Members {
+		if !state.tracked[m.ID].verified() {
 			return false
 		}
 	}

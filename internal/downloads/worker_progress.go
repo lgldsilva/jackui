@@ -42,7 +42,7 @@ func (w *Worker) sampleProgress(d Download, td *trackedDL) {
 	w.mu.Unlock()
 }
 
-// checkCompletion fires when every byte is on disk: it hands the download off to
+// checkCompletion fires when every byte is on disk and verified: it hands the download off to
 // the post-download move WITHOUT blocking the tick loop. It captures the move
 // plan (the torrent-relative paths — cheap, just reading metadata), flips the row
 // to `moving`, removes it from the tracked set (so the tick neither re-dispatches
@@ -54,8 +54,8 @@ func (w *Worker) sampleProgress(d Download, td *trackedDL) {
 // ends as `failed` (with the error) instead of retrying silently forever.
 func (w *Worker) checkCompletion(d Download, td *trackedDL) {
 	completed, total, ok := td.progress()
-	if !ok || total <= 0 || completed < total {
-		return
+	if !ok || total <= 0 || completed < total || !td.verified() {
+		return // the next tick looks again
 	}
 	whole := td.whole != nil
 	var relPaths []string
