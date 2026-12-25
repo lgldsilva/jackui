@@ -1,6 +1,7 @@
 package publicationseed
 
 import (
+	"context"
 	"slices"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -45,16 +46,25 @@ func (s packShape) whole(group []Candidate) bool {
 	return allTrue(covered)
 }
 
-// split takes the empty files' candidates out of group.
-func (s packShape) split(group []Candidate) (content, empty []Candidate) {
+// withoutEmpty leaves the empty files' candidates out of group, each told so.
+func (r *Reconciler) withoutEmpty(ctx context.Context, group []Candidate) []Candidate {
+	hash, _, err := parseSource(group[0].SourcePath)
+	if err != nil {
+		return group
+	}
+	shape, ok := r.shapeOf(hash)
+	if !ok {
+		return group
+	}
+	content := group[:0:0]
 	for _, c := range group {
-		if _, idx, err := parseSource(c.SourcePath); err == nil && s.has(idx) && s.empty(idx) {
-			empty = append(empty, c)
+		if _, idx, err := parseSource(c.SourcePath); err == nil && shape.has(idx) && shape.empty(idx) {
+			r.setError(ctx, c.IntentID, c.SeedError, errEmptyFile.Error())
 			continue
 		}
 		content = append(content, c)
 	}
-	return content, empty
+	return content
 }
 
 func allTrue(b []bool) bool { return !slices.Contains(b, false) }

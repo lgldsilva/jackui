@@ -114,6 +114,20 @@ func TestTickLeavesAnEmptyFilesIntentOut(t *testing.T) {
 	assertStable(t, r, in, dl, r.Seeder.(*fakeSeeder))
 }
 
+// While the pack waits for a file with content, the empty file's reason stays
+// put: it is not rewritten with the pack's on every tick.
+func TestTickEmptyFilesReasonIsStableWhileThePackWaits(t *testing.T) {
+	r, in, _, _ := packWithEmpties(t, []int64{0, 3, 4})
+	in.pending = []Candidate{packCandidate(in.pending[0].SeedPath, "pub-0", "f0", 0, 0), in.pending[0]}
+	for range 3 {
+		tick(r)
+		errs := in.errsSnapshot()
+		if errs["pub-0"] != errEmptyFile.Error() || errs["pub-1"] != errPackIncomplete.Error() {
+			t.Fatalf("errs = %v", errs)
+		}
+	}
+}
+
 // A pack of nothing but empty files has nothing to seed.
 func TestTickPackOfOnlyEmptyFilesSeedsNothing(t *testing.T) {
 	r, in, dl, sd := packWithEmpties(t, []int64{0, 0})

@@ -78,13 +78,6 @@ func (r *Reconciler) seedPack(ctx context.Context, group []Candidate, mounts map
 		}
 		return nil
 	}
-	group, empty := shape.split(group)
-	for _, c := range empty {
-		r.setError(ctx, c.IntentID, c.SeedError, errEmptyFile.Error())
-	}
-	if len(group) == 0 {
-		return nil
-	}
 	if err := validatePack(group, shape); err != nil {
 		return err
 	}

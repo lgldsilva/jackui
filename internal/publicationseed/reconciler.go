@@ -350,8 +350,11 @@ func (r *Reconciler) seedSingle(ctx context.Context, c Candidate, mounts map[str
 }
 
 // seedPackOrReport seeds a pack, recording its refusal on every intent of
-// the group.
+// the group. The empty files' intents take no part in it.
 func (r *Reconciler) seedPackOrReport(ctx context.Context, group []Candidate, mounts map[string]error) {
+	if group = r.withoutEmpty(ctx, group); len(group) == 0 {
+		return
+	}
 	if err := r.seedPack(ctx, group, mounts); err != nil {
 		for _, c := range group {
 			r.setError(ctx, c.IntentID, c.SeedError, err.Error())
