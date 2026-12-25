@@ -322,7 +322,7 @@ func DownloadsPromoteBrowse(sharedDir string, dests []httpshared.PromoteDest) gi
 		}
 		dir := joinIfSub(root, sub)
 		if err := httpshared.CheckTarget(dir); err != nil {
-			httpshared.RespondError(c, http.StatusForbidden, err)
+			httpshared.RespondError(c, httpshared.TargetStatus(err, http.StatusForbidden), err)
 			return
 		}
 		entries, err := os.ReadDir(dir)

@@ -3,12 +3,13 @@ package local
 import (
 	"context"
 	"fmt"
-	"github.com/lgldsilva/jackui/internal/privateroots"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // listDirConcurrency bounds concurrent subdirectory inspections (inspectDir +

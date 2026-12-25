@@ -1,12 +1,14 @@
 package publicationrequest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
@@ -147,5 +149,31 @@ func TestUserFolderLookupFailureStopsThePublication(t *testing.T) {
 	svc.cfg.UserFolder = func(context.Context, int64, string, string) (string, error) { return "", outage }
 	if _, err := svc.PublishDirect(context.Background(), 5, DirectRequest{Magnet: "magnet:?xt=urn:btih:" + hash.HexString(), Account: "acct", Logical: "library"}); !errors.Is(err, outage) {
 		t.Errorf("err = %v: an unknown folder must never read as the destination itself", err)
+	}
+}
+
+// The user's folder counts towards the depth Drive accepts.
+func TestDeepTorrentStillFitsUnderTheUserFolder(t *testing.T) {
+	path := make([]string, maxRemoteDirDepth) // with the pack's own folder: exactly the limit
+	for i := range path {
+		path[i] = fmt.Sprintf("d%d", i)
+	}
+	info := metainfo.Info{Name: "Deep", PieceLength: 1 << 14, Pieces: make([]byte, 20), Files: []metainfo.FileInfo{{Path: path, Length: 4}}}
+	raw, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi := metainfo.MetaInfo{InfoBytes: raw}
+	var doc bytes.Buffer
+	if err := mi.Write(&doc); err != nil {
+		t.Fatal(err)
+	}
+	hash := mi.HashInfoBytes()
+	svc := newFolderService(t, doc.Bytes(), hash, fakeDownloads{}, names)
+	for logical, prefix := range map[string]string{"library": "Deep [", "privado": "Rafaella/Deep ["} {
+		in, err := svc.PublishDirect(t.Context(), 5, DirectRequest{Magnet: "magnet:?xt=urn:btih:" + hash.HexString(), Account: "acct", Logical: logical})
+		if err != nil || !strings.HasPrefix(in.RemoteDir, prefix) || strings.Count(in.RemoteDir, "/") >= maxRemoteDirDepth {
+			t.Errorf("%s: %q (%v)", logical, in.RemoteDir, err)
+		}
 	}
 }

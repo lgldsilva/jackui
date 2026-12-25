@@ -10,7 +10,8 @@ import (
 // ErrTimeout: the disk did not say in time where a path leads.
 var ErrTimeout = errors.New("the folder did not answer in time")
 
-const linkTimeout = 2 * time.Second
+// linkTimeout matches boundedfs: a sleeping disk needs seconds to answer.
+const linkTimeout = 5 * time.Second
 
 // links follows symbolic links under a deadline, one resolution in flight per
 // path (as boundedfs does for stats): a wedged mount parks one goroutine per

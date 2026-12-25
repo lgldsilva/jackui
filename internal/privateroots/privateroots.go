@@ -73,14 +73,20 @@ func (s *Set) Replace(roots []string) {
 	}
 }
 
-// target is where a root leads: as the disk says now, or as it said last.
+// target is where a root leads: as the disk says now, or as it said last. A
+// root that was never there is judged by the part of its path that is.
 func (s *Set) target(root string) string {
 	if real, err := s.links.resolve(root); err == nil {
 		return real
 	}
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.real[root]
+	last := s.real[root]
+	s.mu.RUnlock()
+	if last != "" {
+		return last
+	}
+	real, _ := s.links.follow(root)
+	return real
 }
 
 // Empty reports that nothing is private.

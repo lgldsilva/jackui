@@ -54,7 +54,7 @@ func LocalPromote(d LocalPromoteDeps) gin.HandlerFunc {
 		}
 		targetDir, err := localPromoteTargetDir(base, req.TargetSubdir)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
+			httpshared.RespondError(c, httpshared.TargetStatus(err, http.StatusBadRequest), err)
 			return
 		}
 		username := scopeUser(c)
@@ -197,8 +197,12 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	if src == dst {
 		return nil
 	}
-	if privateroots.Default.Above(src) || httpshared.CheckTarget(dst) != nil {
-		return gin.H{"path": scopedRel, httpshared.ErrorField: httpshared.ErrPrivateFolder.Error()}
+	refused := httpshared.CheckTarget(dst)
+	if privateroots.Default.Above(src) {
+		refused = httpshared.ErrPrivateFolder
+	}
+	if refused != nil {
+		return gin.H{"path": scopedRel, httpshared.ErrorField: refused.Error()}
 	}
 	deps.job.Moves(dst)
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it

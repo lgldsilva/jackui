@@ -3,12 +3,13 @@ package local
 import (
 	"errors"
 	"fmt"
-	"github.com/lgldsilva/jackui/internal/config"
-	"github.com/lgldsilva/jackui/internal/privateroots"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // ResolvePath joins mount.Path with relPath safely, rejecting any attempt

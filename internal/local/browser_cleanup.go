@@ -2,12 +2,13 @@ package local
 
 import (
 	"fmt"
-	"github.com/lgldsilva/jackui/internal/privateroots"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // errNotADirectory is the shared error text returned when a resolved path is

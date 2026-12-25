@@ -2,12 +2,14 @@ package httpshared
 
 import (
 	"errors"
-	"github.com/lgldsilva/jackui/internal/privateroots"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // PromoteDest represents a named promote destination (shared dir or extra).
@@ -42,6 +44,15 @@ func CheckTarget(path string) error {
 		return ErrPrivateFolder
 	}
 	return err
+}
+
+// TargetStatus is the HTTP status of a CheckTarget error: a disk that did not
+// answer is worth another try, whatever the refusal would be.
+func TargetStatus(err error, refused int) int {
+	if errors.Is(err, privateroots.ErrTimeout) {
+		return http.StatusServiceUnavailable
+	}
+	return refused
 }
 
 // WithoutPrivate drops the private Drive folders from a listing of dir.

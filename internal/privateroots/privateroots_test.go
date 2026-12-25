@@ -192,3 +192,15 @@ func TestHungMount(t *testing.T) {
 		}
 	}
 }
+
+func TestRootNotCreatedYetBehindALink(t *testing.T) {
+	base := t.TempDir()
+	if err := os.Symlink(base, filepath.Join(base, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	s := &Set{}
+	s.Replace([]string{filepath.Join(base, "alias", "privado")})
+	if !s.Holds(filepath.Join(base, "privado", "ana")) {
+		t.Error("the real path must be private before the folder exists")
+	}
+}

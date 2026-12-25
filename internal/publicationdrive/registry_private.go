@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lgldsilva/jackui/internal/privateroots"
 	"log/slog"
+
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // ErrRegistryPrivate: 0045 refused the change. A destination becomes (or stops

@@ -177,3 +177,21 @@ func TestWithoutPrivateKeepsTheCallersSlice(t *testing.T) {
 		t.Errorf("got %v from %v", got, entries)
 	}
 }
+
+// What an account hid before a folder became private stays hidden, and hides
+// nothing else.
+func TestHiddenEntriesOverPrivateFolders(t *testing.T) {
+	f := newDLHiddenFixture(t)
+	base := privateDisk(t)
+	f.browser.SetMounts([]config.ExternalMount{{Name: "Drive", Path: base}, {Name: "Flat", Path: filepath.Join(base, "privado")}})
+	for mount, path := range map[string]string{"Drive": "privado/x", "Flat": "y"} {
+		if err := f.fav.SetLocalPathHidden(t.Context(), f.bob, mount, path, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := hiddenLocalPrefixes(t.Context(), f.s, f.browser, f.authSt, f.bob, false)
+	slices.Sort(got)
+	if want := []string{filepath.Join(base, "privado/x"), filepath.Join(base, "privado/y")}; !slices.Equal(got, want) {
+		t.Errorf("prefixes = %q, want %q", got, want)
+	}
+}
