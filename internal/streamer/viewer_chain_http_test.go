@@ -40,7 +40,7 @@ func newViewerEngine(s *streamer.Streamer) *gin.Engine {
 	r := gin.New()
 	r.POST("/api/stream/:hash/viewer", handlers.StreamViewerOpen(s))
 	r.DELETE("/api/stream/:hash/viewer", handlers.StreamViewerClose(s, nil))
-	r.GET("/api/stream/active", handlers.StreamActive(s))
+	r.GET("/api/stream/active", handlers.StreamActive(s, nil))
 	return r
 }
 

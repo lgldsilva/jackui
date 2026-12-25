@@ -13,6 +13,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // DownloadDestination is a writable target a user may pick for a download (#16):
@@ -65,6 +66,9 @@ func (ds *DestinationService) mounts() []config.ExternalMount {
 
 // permit is nil when the policy lets the account download into base/subdir.
 func (ds *DestinationService) permit(userID int, base, subdir string) error {
+	if privateroots.Default.Reaches(filepath.Join(base, subdir)) {
+		return ErrDestinationRefused
+	}
 	if ds.Allowed == nil {
 		return nil
 	}
@@ -213,6 +217,6 @@ func DownloadsDestinationBrowse(ds *DestinationService) gin.HandlerFunc {
 			c.JSON(http.StatusOK, gin.H{"dirs": []string{}, "path": sub})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"dirs": httpshared.ListDirs(entries), "path": sub})
+		c.JSON(http.StatusOK, gin.H{"dirs": httpshared.ListDirs(httpshared.WithoutPrivate(joinIfSub(base, sub), entries)), "path": sub})
 	}
 }

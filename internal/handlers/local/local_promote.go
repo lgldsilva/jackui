@@ -16,6 +16,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 	"github.com/lgldsilva/jackui/internal/renamer"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/tmdb"
@@ -111,10 +112,8 @@ func localPromoteTargetDir(base, subdirStr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if subdir == "" {
-		return base, nil
-	}
-	return filepath.Join(base, subdir), nil
+	dir := filepath.Join(base, subdir)
+	return dir, httpshared.CheckTarget(dir)
 }
 
 // execPromoteMoves moves each scoped path, returning the success count, the
@@ -197,6 +196,9 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	dir := filepath.Dir(dst)
 	if src == dst {
 		return nil
+	}
+	if privateroots.Default.Above(src) || httpshared.CheckTarget(dst) != nil {
+		return gin.H{"path": scopedRel, httpshared.ErrorField: httpshared.ErrPrivateFolder.Error()}
 	}
 	deps.job.Moves(dst)
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
@@ -297,7 +299,7 @@ func localContextFor(base, mount, currentPath string) *renamer.LocalContext {
 		}
 		return &renamer.LocalContext{CurrentPath: currentPath, MountName: mount}
 	}
-	folders := httpshared.ListDirs(entries)
+	folders := httpshared.ListDirs(httpshared.WithoutPrivate(base, entries))
 	if len(folders) > maxPromoteContextFolders {
 		folders = folders[:maxPromoteContextFolders]
 	}

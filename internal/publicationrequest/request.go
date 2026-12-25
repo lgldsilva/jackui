@@ -96,6 +96,9 @@ type Config struct {
 	// Nodes vets a direct request's target node and shares its .torrent;
 	// nil refuses every node but this one.
 	Nodes NodeDirectory
+	// UserFolder names the folder a user's files go into at a destination
+	// split by user ("" for any other destination). nil: no destination is.
+	UserFolder func(ctx context.Context, userID int64, account, logical string) (string, error)
 	// SourceAllowed, when set, is asked whether the user may publish the
 	// completed file at path on this node's disks (the access policy's folder
 	// rules). false is ErrNotAllowed; an error means it could not tell.
@@ -135,7 +138,11 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	if err := s.sourceAllowed(ctx, userID, dl.FilePath); err != nil {
 		return publicationintent.Intent{}, err
 	}
-	in, err := s.intentFor(ctx, userID, dl, account, logical)
+	folder, err := s.userFolder(ctx, userID, account, logical)
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
+	in, err := s.intentFor(ctx, userID, dl, bind, folder)
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
@@ -143,7 +150,7 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	if errors.Is(err, publicationintent.ErrConflict) {
 		return s.existingIntent(ctx, userID, in.ID)
 	}
-	return created, err
+	return created, folderRefused(err)
 }
 
 func (s *Service) sourceAllowed(ctx context.Context, userID int64, path string) error {
@@ -206,7 +213,7 @@ func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (
 
 // intentFor admits the download's file in the cached .torrent and builds
 // the intent.
-func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Download, account, logical string) (publicationintent.Intent, error) {
+func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Download, to publicationintent.Authorization, folder string) (publicationintent.Intent, error) {
 	var hash metainfo.Hash
 	if err := hash.FromHexString(strings.ToLower(dl.InfoHash)); err != nil {
 		return publicationintent.Intent{}, ErrSource
@@ -226,7 +233,7 @@ func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Dow
 	if info, err := parseInfo(doc); err == nil {
 		_, name, _ = fileOf(info, index)
 	}
-	return buildIntent(s.cfg.NodeID, userID, account, logical, target{hash: hash, doc: doc, index: index, size: size, name: name, prefix: localSourcePrefix})
+	return buildIntent(s.cfg.NodeID, userID, to.AccountID, to.DestinationID, target{hash: hash, doc: doc, index: index, size: size, name: name, dir: folder, prefix: localSourcePrefix})
 }
 
 // target is one admitted file of a torrent and where its bytes come from.

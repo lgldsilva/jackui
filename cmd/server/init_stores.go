@@ -15,6 +15,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/library"
 	"github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/playlists"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 	"github.com/lgldsilva/jackui/internal/push"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
@@ -303,8 +304,8 @@ func migrateUserSubpathMounts(deps *appDeps) {
 	attribute := buildOwnerAttributor(deps)
 
 	for _, m := range deps.cfg.External.Mounts {
-		if !m.UserSubpath {
-			continue
+		if !m.UserSubpath || privateroots.Default.Reaches(m.Path) {
+			continue // a private Drive folder has no loose files to adopt, and a deleted account's folder must stay put
 		}
 		res, err := deps.localBrowser.MigrateToUserSubpath(m.Name, known, fallback, attribute)
 		if err != nil {

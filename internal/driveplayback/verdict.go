@@ -7,6 +7,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 )
 
@@ -39,7 +40,19 @@ func (g *Guard) allowed(ctx context.Context, q question, onDisk bool) (bool, err
 func (g *Guard) granted(ctx context.Context, q question) (bool, error) {
 	asked := map[publicationintent.Authorization]bool{}
 	var outage error
+	private := false
 	for _, c := range q.copies {
+		if folder, ok := privateroots.Default.Folder(c.path); ok {
+			private = true
+			// The grant opens the destination, not everybody's folder in it.
+			mine, err := g.holds(ctx, q.user, folder)
+			if err != nil {
+				outage = err
+			}
+			if !mine {
+				continue
+			}
+		}
 		for _, d := range c.dests {
 			bind := publicationintent.Authorization{PrincipalID: int64(q.user), AccountID: d.account, DestinationID: d.logical}
 			if asked[bind] {
@@ -54,6 +67,10 @@ func (g *Guard) granted(ctx context.Context, q question) (bool, error) {
 				outage = err
 			}
 		}
+	}
+	if private {
+		ok, err := g.published(ctx, q)
+		return ok, errors.Join(outage, err)
 	}
 	return false, outage
 }

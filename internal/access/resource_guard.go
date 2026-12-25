@@ -46,7 +46,7 @@ func (s *Service) guardResource(c *gin.Context, claims *auth.Claims, d Decision,
 	}
 	switch {
 	case strings.HasPrefix(route, "/api/local/"), strings.HasPrefix(route, "/api/preview/") && c.Query("mount") != "":
-		return s.guardLocal(c, claims, route, key)
+		return s.guardLocal(c, claims, d, key)
 	case watched:
 		return s.watchOperation(c, claims, d, watchScope{key: key, torrent: torrent, export: export})
 	case unscopedDestination(route):
@@ -136,8 +136,13 @@ func (s *Service) watchOperation(c *gin.Context, claims *auth.Claims, d Decision
 	})
 }
 
-func (s *Service) guardLocal(c *gin.Context, claims *auth.Claims, route, key string) bool {
-	if target := c.Query("user"); target != "" && target != claims.Username {
+func (s *Service) guardLocal(c *gin.Context, claims *auth.Claims, d Decision, key string) bool {
+	route := routeOf(c)
+	target := c.Query("user")
+	if target == claims.Username {
+		target = ""
+	}
+	if target != "" && !s.opensFolderOf(c, d, route) {
 		return false
 	}
 	c.Header("Cache-Control", "private, no-store")
@@ -150,7 +155,10 @@ func (s *Service) guardLocal(c *gin.Context, claims *auth.Claims, route, key str
 		return true
 	} // body requests are checked at bind time
 	action, tree := localAction(route, c.Request.Method)
-	req := localDecision{claims: claims, mount: mount, path: rel, action: action, tree: tree}
+	req := localDecision{claims: claims, viewed: target, mount: mount, path: rel, action: action, tree: tree}
+	if target != "" {
+		c.Set(ctxViewed, target)
+	}
 	if route == "/api/local/file" && c.Request.Method == "GET" && c.Query("download") == "1" {
 		req.export = true
 		c.Header("Content-Disposition", "attachment")
@@ -173,7 +181,7 @@ func (s *Service) watchLocal(c *gin.Context, r localDecision, key string) bool {
 	misses := 0
 	return WatchPlayback(c, func(ctx context.Context) bool {
 		view, err := s.ViewFor(ctx, r.claims.UserID, r.claims.AMR == auth.AMRDevice)
-		if err != nil || !view.Active || !view.Permissions[key] || !view.Permissions[Play] || (r.export && !view.Permissions[Export]) {
+		if err != nil || !view.Active || !view.Permissions[key] || !view.Permissions[Play] || (r.export && !view.Permissions[Export]) || (r.viewed != "" && !view.Permissions[Admin]) {
 			return false
 		}
 		// Permissions and rules come from the database and are never forgiven;
@@ -197,7 +205,7 @@ func (s *Service) watchLocal(c *gin.Context, r localDecision, key string) bool {
 // sourceInfo inspects the file behind a local decision. errUnreadable means
 // the mount could not be asked; any other error is a refusal.
 func (s *Service) sourceInfo(r localDecision, first bool) (string, os.FileInfo, error) {
-	if err := safeLocalPath(s.Browser, r.claims.Username, r.mount, r.path); err != nil {
+	if err := safePathOf(s.Browser, r.claims.Username, r.folder(), r.mount, r.path); err != nil {
 		return "", nil, err
 	}
 	// The first answer goes through the resolution the handler opens with;
@@ -206,7 +214,7 @@ func (s *Service) sourceInfo(r localDecision, first bool) (string, os.FileInfo, 
 	if first {
 		resolve = s.Browser.ResolvePathFor
 	}
-	abs, err := resolve(r.mount, r.path, r.claims.Username)
+	abs, err := resolve(r.mount, r.path, r.folder())
 	if err != nil {
 		return "", nil, errUnsafePath
 	}
@@ -232,16 +240,27 @@ func (s *Service) sameSource(abs string, first, now os.FileInfo) bool {
 
 type localDecision struct {
 	claims              *auth.Claims
+	viewed              string // the other account whose private folder an administrator opens
 	mount, path, action string
 	tree, export        bool
 }
 
+func (r localDecision) folder() string {
+	if r.viewed != "" {
+		return r.viewed
+	}
+	return r.claims.Username
+}
+
 func (s *Service) localAllowed(ctx context.Context, r localDecision) bool {
-	return SafeLocalPath(s.Browser, r.claims.Username, r.mount, r.path) && s.localRules(ctx, r)
+	return safePathOf(s.Browser, r.claims.Username, r.folder(), r.mount, r.path) == nil && s.localRules(ctx, r)
 }
 
 // localRules is the database half of a local decision: the folder rules.
 func (s *Service) localRules(ctx context.Context, r localDecision) bool {
+	if r.viewed != "" {
+		return s.Browser.IsPrivate(r.mount) // folder rules are about shared areas and one's own
+	}
 	owner := 0
 	if s.Browser.IsUserSubpath(r.mount) {
 		owner = r.claims.UserID

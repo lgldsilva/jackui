@@ -40,6 +40,9 @@ type Destination struct {
 	// Encrypted destinations hold rclone crypt objects (see CryptProvider);
 	// fixed at creation.
 	Encrypted bool `json:"encrypted"`
+	// PerUser destinations keep each user's files in a folder named after
+	// them, private to that user (migration 0045). Needs a SeedPath.
+	PerUser bool `json:"perUser"`
 }
 
 // Grant is one row of publication_drive_grants, with the user's name.
@@ -107,7 +110,7 @@ const (
 
 func (r *Registry) CreateDestination(ctx context.Context, d Destination) error {
 	seedPath, seedOK := cleanSeedPath(d.SeedPath)
-	if !validKey(d.AccountID, d.LogicalID) || !validID(d.FolderID, true) || d.FolderID == "root" || !validID(d.DriveID, false) || !seedOK {
+	if !validKey(d.AccountID, d.LogicalID) || !validID(d.FolderID, true) || d.FolderID == "root" || !validID(d.DriveID, false) || !seedOK || (d.PerUser && seedPath == "") {
 		return ErrRegistryInvalid
 	}
 	if d.Encrypted {
@@ -115,15 +118,9 @@ func (r *Registry) CreateDestination(ctx context.Context, d Destination) error {
 			return err
 		}
 	}
-	_, err := r.db.ExecContext(ctx, `INSERT INTO publication_drive_destinations (account_id, logical_id, folder_id, drive_id, enabled, seed_path, encrypted)
-	 VALUES ($1, $2, $3, $4, $5, $6, $7)`, d.AccountID, d.LogicalID, d.FolderID, d.DriveID, d.Enabled, seedPath, d.Encrypted)
-	switch pgCode(err) {
-	case pgUnique:
-		return ErrRegistryExists
-	case pgCheck:
-		return ErrRegistryInvalid
-	}
-	return err
+	_, err := r.db.ExecContext(ctx, `INSERT INTO publication_drive_destinations (account_id, logical_id, folder_id, drive_id, enabled, seed_path, encrypted, per_user)
+	 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, d.AccountID, d.LogicalID, d.FolderID, d.DriveID, d.Enabled, seedPath, d.Encrypted, d.PerUser)
+	return r.privacyChanged(ctx, destinationRefused(err))
 }
 
 func (r *Registry) refuseEarlierUploads(ctx context.Context, account, logical string) error {
@@ -137,7 +134,7 @@ func (r *Registry) refuseEarlierUploads(ctx context.Context, account, logical st
 }
 
 func (r *Registry) Destinations(ctx context.Context) ([]Destination, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT account_id, logical_id, folder_id, drive_id, enabled, created_at, seed_path, encrypted
+	rows, err := r.db.QueryContext(ctx, `SELECT account_id, logical_id, folder_id, drive_id, enabled, created_at, seed_path, encrypted, per_user
 	 FROM publication_drive_destinations ORDER BY account_id, logical_id`)
 	if err != nil {
 		return nil, err
@@ -146,7 +143,7 @@ func (r *Registry) Destinations(ctx context.Context) ([]Destination, error) {
 	out := []Destination{}
 	for rows.Next() {
 		var d Destination
-		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.FolderID, &d.DriveID, &d.Enabled, &d.CreatedAt, &d.SeedPath, &d.Encrypted); err != nil {
+		if err := rows.Scan(&d.AccountID, &d.LogicalID, &d.FolderID, &d.DriveID, &d.Enabled, &d.CreatedAt, &d.SeedPath, &d.Encrypted, &d.PerUser); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

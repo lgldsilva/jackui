@@ -82,6 +82,10 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
 		return publicationintent.Intent{}, fmt.Errorf("%w: %w", ErrNotAllowed, err)
 	}
+	folder, err := s.userFolder(ctx, userID, r.Account, r.Logical)
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
 	magnet = s.resolvableMagnet(ctx, hash, magnet)
 	// Another node's own policy is unknown here, so a private torrent is
 	// never handed to it: its tracker passkey would be announced from there.
@@ -89,6 +93,7 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
+	t.dir = under(folder, t.dir)
 	in, err := buildIntent(at.node, userID, r.Account, r.Logical, t)
 	if err != nil {
 		return publicationintent.Intent{}, err
@@ -104,7 +109,7 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	if err == nil {
 		err = s.rememberTrackers(ctx, userID, hash, r.Magnet)
 	}
-	return created, err
+	return created, folderRefused(err)
 }
 
 // directTarget validates the request's torrent identity and returns the

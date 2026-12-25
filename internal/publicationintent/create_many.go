@@ -51,7 +51,7 @@ func (s *Store) CreateMany(ctx context.Context, ins []Intent) (map[string]Intent
 	}
 	created, err := insertIntents(ctx, tx, cols)
 	if err != nil {
-		return nil, err
+		return nil, privateFolder(err)
 	}
 	if len(created) > 0 {
 		var o originColumns

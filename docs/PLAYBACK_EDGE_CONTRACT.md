@@ -54,6 +54,10 @@ To go back, turn the flag off **on the edge**. Do that before returning the prim
 
 Known limits: a file moved, renamed or deleted through the primary may take about a minute to change on the edge (rclone's `--poll-interval`). Local transcodes share the edge's `JACKUI_HLS_MAX_SESSIONS` with torrents.
 
+### Private Drive folders
+
+A destination with `perUser` (migration 0045) is served by a mount placed exactly on its `seedPath` with `user_subpath: true`; the edge gets that flag from `edge_libraries` like the rest of the audience, and needs the same path as the primary. Both nodes read the private paths from PostgreSQL (`publication_private_roots`) at boot and every 5 seconds: no other mount shows them, not even the one above (`/mnt/gdrive`), and until the first read succeeds the node serves no local file at all. Deploy both nodes before turning `perUser` on: an older binary does not know the rule and would show the folder through a parent mount.
+
 ## Identity and compatibility for hide/progress
 
 Current local hidden state is `hidden_local_paths(user_id, mount, path)`. Handler logic normalizes mount-relative paths (`filepath.Clean("/"+path)`, remove leading slash), while `UserSubpath` paths are scoped for resolution and stripped for user-facing entries. Hidden state is user-specific and mount-alias-specific. The code does **not** establish a logical Drive object/version identity or cross-alias equivalence.

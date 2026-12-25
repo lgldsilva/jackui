@@ -7,6 +7,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/driveplayback"
+	"github.com/lgldsilva/jackui/internal/handlers"
 )
 
 // drivePathsEvery is how often the guard relearns where the Drive is mounted.
@@ -32,6 +33,15 @@ func newDrivePlayback(deps *appDeps) *driveplayback.Guard {
 		log.Fatalf("Drive playback guard: %v", err)
 	}
 	return g
+}
+
+// activeFilter hides other accounts' private Drive copies from the list of
+// active torrents; nil when auth is off.
+func activeFilter(deps *appDeps) handlers.ActiveFilter {
+	if deps.drivePlayback == nil {
+		return nil
+	}
+	return deps.drivePlayback.HiddenActive
 }
 
 func startDrivePlayback(deps *appDeps) {

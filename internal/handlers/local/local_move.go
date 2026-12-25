@@ -13,6 +13,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
@@ -147,6 +148,9 @@ func resolveSource(b *lb.Browser, c *gin.Context, req *moveEntryReq) (string, os
 	srcAbs, err := b.ResolvePath(req.SrcMount, scopedSrc)
 	if err != nil {
 		return "", nil, fmt.Errorf("source: %w", err)
+	}
+	if privateroots.Default.Above(srcAbs) {
+		return "", nil, fmt.Errorf("source: %w", errHoldsPrivate)
 	}
 	srcStat, err := os.Stat(srcAbs)
 	if err != nil {

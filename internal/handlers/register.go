@@ -116,6 +116,10 @@ func registerHandler(c *gin.Context, store *auth.Store, mlr *mailer.Mailer, cfgB
 		httpshared.RespondError(c, http.StatusBadRequest, err)
 		return
 	}
+	if auth.IsTaken(err) {
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "username or email already registered")
+		return
+	}
 	if err != nil {
 		httpshared.RespondError(c, http.StatusInternalServerError, err)
 		return

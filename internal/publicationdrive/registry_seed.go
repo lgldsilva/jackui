@@ -42,6 +42,6 @@ func (r *Registry) SetDestinationSeedPath(ctx context.Context, account, logical,
 	if !validKey(account, logical) || !ok {
 		return ErrRegistryInvalid
 	}
-	return affected(r.db.ExecContext(ctx, `UPDATE publication_drive_destinations SET seed_path = $3
-	 WHERE account_id = $1 AND logical_id = $2`, account, logical, clean))
+	return r.privacyChanged(ctx, destinationRefused(affected(r.db.ExecContext(ctx, `UPDATE publication_drive_destinations SET seed_path = $3
+	 WHERE account_id = $1 AND logical_id = $2`, account, logical, clean))))
 }

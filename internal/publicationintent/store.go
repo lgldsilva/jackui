@@ -49,6 +49,21 @@ const (
 	sourceBoundSQLState = "JKS01"
 )
 
+// ErrPrivateFolder: the destination is split by user and this publication is
+// outside its owner's folder, or the owner's name cannot be reserved (0045).
+var ErrPrivateFolder = errors.New("publication intent: private folder refused")
+
+const privateFolderSQLState = "JKP01"
+
+// privateFolder maps 0045's refusal; other errors pass through.
+func privateFolder(err error) error {
+	var coded interface{ SQLState() string }
+	if errors.As(err, &coded) && coded.SQLState() == privateFolderSQLState {
+		return fmt.Errorf("%w: %w", ErrPrivateFolder, err)
+	}
+	return err
+}
+
 // sourceBound maps 0021's refusal of a second origin for one source tuple.
 func sourceBound(err error) error {
 	var coded interface{ SQLState() string }
@@ -244,7 +259,7 @@ func (s *Store) Create(ctx context.Context, in Intent) (Intent, error) {
 		return Intent{}, ErrConflict
 	}
 	if err != nil {
-		return Intent{}, err
+		return Intent{}, privateFolder(err)
 	}
 	if mode == EvidenceTorrentV1Pieces {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO publication_intent_origins

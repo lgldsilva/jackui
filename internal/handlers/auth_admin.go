@@ -74,6 +74,10 @@ func CreateUser(store *auth.Store) gin.HandlerFunc {
 			return
 		}
 		id, err := store.CreateUser(c.Request.Context(), req.Username, req.Password, req.Role)
+		if auth.IsTaken(err) {
+			httpshared.RespondErrorMessage(c, http.StatusConflict, "username already in use")
+			return
+		}
 		if err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return

@@ -390,7 +390,7 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	adminAPI.GET("/stream/cache", handlers.StreamCacheStats(deps.streamSrv))
 	adminAPI.DELETE("/stream/cache", handlers.StreamCacheClear(deps.streamSrv))
 	api.GET("/stream/rate", handlers.StreamRateStats(deps.streamSrv))
-	api.GET("/stream/active", handlers.StreamActive(deps.streamSrv))
+	api.GET("/stream/active", handlers.StreamActive(deps.streamSrv, activeFilter(deps)))
 	adminAPI.POST("/stream/active/pause", handlers.StreamPauseAll(deps.streamSrv))
 	adminAPI.POST("/stream/active/resume", handlers.StreamResumeAll(deps.streamSrv))
 	api.GET("/stream/limits", handlers.StreamGetLimits(deps.cfg))

@@ -321,12 +321,16 @@ func DownloadsPromoteBrowse(sharedDir string, dests []httpshared.PromoteDest) gi
 			return
 		}
 		dir := joinIfSub(root, sub)
+		if err := httpshared.CheckTarget(dir); err != nil {
+			httpshared.RespondError(c, http.StatusForbidden, err)
+			return
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{"dirs": []string{}, "path": sub})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"dirs": httpshared.ListDirs(entries), "path": sub})
+		c.JSON(http.StatusOK, gin.H{"dirs": httpshared.ListDirs(httpshared.WithoutPrivate(dir, entries)), "path": sub})
 	}
 }
 
@@ -639,10 +643,8 @@ func promoteTargetDir(o *promoteOpts) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if subdir == "" {
-		return o.sharedDir, nil
-	}
-	return filepath.Join(o.sharedDir, subdir), nil
+	dir := filepath.Join(o.sharedDir, subdir)
+	return dir, httpshared.CheckTarget(dir)
 }
 
 func safeBaseName(src, fallbackName string) string {

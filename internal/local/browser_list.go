@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"fmt"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 	"os"
 	"path/filepath"
 	"sort"
@@ -87,6 +88,9 @@ func (s *listScan) buildEntries(abs, prefix string, dirEntries []os.DirEntry) ([
 	for _, de := range dirEntries {
 		if err := s.ctx.Err(); err != nil {
 			return nil, err
+		}
+		if de.IsDir() && privateroots.Default.Is(filepath.Join(abs, de.Name())) {
+			continue
 		}
 		if de.IsDir() && !strings.HasPrefix(de.Name(), ".") {
 			dirs = append(dirs, de)

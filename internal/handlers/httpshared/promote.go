@@ -2,8 +2,10 @@ package httpshared
 
 import (
 	"errors"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -27,6 +29,25 @@ func ResolveTargetBase(targetBase, sharedDir string, dests []PromoteDest) (strin
 		}
 	}
 	return "", errors.New("invalid destination: " + targetBase)
+}
+
+// ErrPrivateFolder refuses a destination inside a private Drive folder: only a
+// publication writes there, into its owner's folder.
+var ErrPrivateFolder = errors.New("this folder does not accept files")
+
+// CheckTarget refuses a path a file must not be written to or listed from.
+func CheckTarget(path string) error {
+	if privateroots.Default.Reaches(path) {
+		return ErrPrivateFolder
+	}
+	return nil
+}
+
+// WithoutPrivate drops the private Drive folders from a listing of dir.
+func WithoutPrivate(dir string, entries []os.DirEntry) []os.DirEntry {
+	return slices.DeleteFunc(slices.Clone(entries), func(e os.DirEntry) bool {
+		return privateroots.Default.Is(filepath.Join(dir, e.Name()))
+	})
 }
 
 // SanitizeSubdir validates the user-typed subdir so it cannot escape the

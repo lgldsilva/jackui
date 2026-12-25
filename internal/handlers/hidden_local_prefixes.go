@@ -118,7 +118,7 @@ func (r *prefixResolver) prefix(hp streamer.HiddenLocalPathOwned) (string, bool)
 	}
 	// Lexical join, not ResolvePathFor: a resolve error (dead FUSE mount,
 	// dangling symlink) must not drop the prefix and open the curtain.
-	abs, err := r.b.JoinPathFor(hp.Mount, rel, username)
+	abs, err := r.b.MatchPathFor(hp.Mount, rel, username)
 	if err != nil || abs == "" {
 		log.Printf("hidden curtain: cannot join hidden path %q on mount %q (failing closed to the mount root): %v", hp.Path, hp.Mount, err)
 		return root, true

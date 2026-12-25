@@ -87,6 +87,11 @@ func (s *Service) PrepareDirectBatch(ctx context.Context, userID int64, r Direct
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNotAllowed, err)
 	}
+	folder, err := s.userFolder(ctx, userID, r.Account, r.Logical)
+	if err != nil {
+		return nil, err
+	}
+	r.Subdir = under(folder, r.Subdir)
 	var order *publicationintent.BatchSeedOrder
 	if store, ok := s.cfg.Intents.(interface {
 		BeginSeedBatch(context.Context, int64, publicationintent.PackKey) (*publicationintent.BatchSeedOrder, error)

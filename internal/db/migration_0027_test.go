@@ -50,6 +50,7 @@ func TestMigration0027RoundTrip(t *testing.T) {
 		}
 	}
 	check("after migrate", true)
+	undo0045(t, pool) // its triggers watch columns this one drops
 	if _, err := pool.ExecContext(ctx, string(down)); err != nil {
 		t.Fatalf("down 0027: %v", err)
 	}
