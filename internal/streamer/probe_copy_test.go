@@ -30,3 +30,23 @@ func TestHLSCopyTracks(t *testing.T) {
 		t.Error("invalid rate")
 	}
 }
+
+func TestLocalCopyTakesHighLevelsOnlyOnSmallPictures(t *testing.T) {
+	p, err := parseProbeOutput([]byte(`{"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":480,"pix_fmt":"yuv420p","level":51,"avg_frame_rate":"25/1","has_b_frames":2}],"format":{"start_time":"0.067"}}`))
+	if err != nil || p.VideoBFrames != 2 || p.StartTimeSec != 0.067 {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	if v, _ := p.HLSCopyTracks(-1); v {
+		t.Error("torrents keep the old limit")
+	}
+	for _, tc := range []struct {
+		w, h, level int
+		fps         float64
+		want        bool
+	}{{640, 480, 51, 25, true}, {1280, 720, 52, 60, true}, {1280, 720, 60, 25, false}, {1920, 1080, 51, 25, false}, {1920, 1080, 42, 25, true}, {640, 480, 51, 0, false}, {640, 480, 51, 100, false}} {
+		p.VideoWidth, p.VideoHeight, p.VideoLevel, p.VideoFrameRate = tc.w, tc.h, tc.level, tc.fps
+		if v, _ := p.LocalHLSCopyTracks(-1); v != tc.want {
+			t.Errorf("%+v: %v", tc, v)
+		}
+	}
+}

@@ -18,6 +18,7 @@ const hlsSegDur = 4
 type encodeSpec struct {
 	copyAudio  bool
 	copyVOD    bool
+	long       *longCopy // copy on the file's own keyframes, cut by tsSplitter
 	dir        string
 	inputURL   string
 	encoder    string
@@ -110,7 +111,9 @@ func (e *encodeSpec) args(startSeg int) []string {
 	// suppressed when swDecode forces a CPU decode under GPU pressure / after a
 	// CUDA-OOM recovery (the NVENC encode still runs on the GPU).
 	args = append(args, e.decodeArgs()...)
-	if e.vod && startSeg > 0 {
+	if e.long != nil {
+		args = append(args, e.long.inputArgs(startSeg)...)
+	} else if e.vod && startSeg > 0 {
 		// Input seek (before -i) so ffmpeg jumps via Range to the keyframe at
 		// or before the requested time instead of decoding from byte 0.
 		args = append(args, "-ss", strconv.Itoa(startSeg*hlsSegDur))

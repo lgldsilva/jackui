@@ -279,6 +279,19 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 	mode := m.vodMode
 	vod := shouldVOD(durationSec, opts.ForceVOD, mode, opts.NativeHLS)
 	copyVideo := opts.allowCopy(vod, durationSec)
+	var long *longCopy
+	budget, endBudget := context.WithTimeout(ctx, longCopyBudget)
+	defer endBudget()
+	if !copyVideo {
+		long = m.planLongCopy(budget, opts, vod, durationSec)
+		if err := ctx.Err(); err != nil {
+			_ = srv.Close()
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
+		copyVideo = long != nil
+	}
+	convertWith := encoder
 	if copyVideo {
 		encoder = "copy"
 	}
@@ -296,8 +309,9 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 			inputURL:        inputURL,
 			encoder:         encoder,
 			ffmpegPath:      caps.FFmpegPath,
-			vod:             vod && !copyVideo,
-			copyVOD:         copyVideo && vod,
+			vod:             vod && (!copyVideo || long != nil),
+			copyVOD:         copyVideo && vod && long == nil,
+			long:            long,
 			copyAudio:       copyVideo && opts.PreserveSourceAudio,
 			audioOnly:       opts.AudioOnly,
 			audioTrack:      opts.AudioTrack,
@@ -324,6 +338,15 @@ func (m *HLSSessionManager) buildSession(ctx context.Context, effKey string, opt
 		_ = srv.Close()
 		_ = os.RemoveAll(dir)
 		return nil, err
+	}
+	if long != nil && !s.proveCopy(budget) {
+		copyVideo = false
+		if err := m.convertInstead(s, convertWith); err != nil {
+			s.releaseGPUSlot()
+			_ = srv.Close()
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
 	}
 	if copyVideo {
 		events.HLSCopyStarted(vod, s.spec.copyAudio)

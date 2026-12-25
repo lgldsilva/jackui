@@ -98,6 +98,11 @@ func (m *HLSSessionManager) PlaybackStatus(owner, id string) string {
 	if p.busy {
 		return "busy"
 	}
+	for _, s := range m.sess {
+		if s.playback == id && s.CopyFailed() {
+			return "copy_failed"
+		}
+	}
 	if state := m.liveLocked(id); state != "" {
 		return state
 	}
