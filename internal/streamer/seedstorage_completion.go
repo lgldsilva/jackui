@@ -35,8 +35,24 @@ func (c layoutCompletion) of(k metainfo.PieceKey) storage.PieceCompletion {
 
 func (c layoutCompletion) Get(k metainfo.PieceKey) (storage.Completion, error) { return c.of(k).Get(k) }
 
+// Set saves a verdict at once. The shared database holds a completed piece in
+// memory until a Checkpoint, and a killed process would read a whole Drive pack
+// again. Checkpoint is called here, not exposed: anacrolix would fsync the
+// piece's files before each one (see Persistent).
 func (c layoutCompletion) Set(k metainfo.PieceKey, complete g.Option[bool]) error {
-	return c.of(k).Set(k, complete)
+	store := c.of(k)
+	if err := store.Set(k, complete); err != nil {
+		return err
+	}
+	if cp, ok := store.(storage.PieceCompletionCheckpointer); ok {
+		return cp.Checkpoint([]metainfo.PieceKey{k})
+	}
+	return nil
 }
+
+// Persistent only tells anacrolix whether to fsync a piece's files before its
+// verdict counts. Nothing here needs it: a saved verdict is about files that are
+// never written, often on a Drive mount, and the others are not saved.
+func (c layoutCompletion) Persistent() bool { return false }
 
 func (c layoutCompletion) Close() error { return c.durable.Close() }
