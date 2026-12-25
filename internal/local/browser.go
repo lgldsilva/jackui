@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 type Entry struct {
@@ -166,10 +167,11 @@ func (b *Browser) findMount(name string) (config.ExternalMount, bool) {
 }
 
 // effectivePath returns the effective root path for a mount + username combination.
-// For UserSubpath mounts, this is m.Path/{username}; otherwise m.Path.
+// For UserSubpath mounts, this is m.Path/{username}; otherwise m.Path. Rooting
+// the name first keeps the result below m.Path whatever the name holds.
 func effectivePath(m config.ExternalMount, username string) string {
 	if m.UserSubpath && username != "" {
-		return filepath.Join(m.Path, username)
+		return filepath.Join(m.Path, filepath.Clean("/"+username))
 	}
 	return m.Path
 }
@@ -182,14 +184,41 @@ func (b *Browser) IsUserSubpath(mountName string) bool {
 
 // UserScopedPath prepends the username to relPath for UserSubpath mounts.
 // For regular mounts, returns relPath unchanged. Safe to use on all mounts.
+// A name that is not one plain folder ("ana/films" would land inside ana's
+// folder, "." on the mount root) gets a path ResolvePath refuses; so does a
+// caller without a name on a private Drive mount.
 func (b *Browser) UserScopedPath(mountName, relPath, username string) string {
-	if !b.IsUserSubpath(mountName) || username == "" {
+	m, ok := b.findMount(mountName)
+	if !ok || !m.UserSubpath {
 		return relPath
+	}
+	if username == "" {
+		if privateroots.Default.Is(m.Path) {
+			return noPath
+		}
+		return relPath
+	}
+	if !plainFolder(username) {
+		return noPath
 	}
 	if relPath == "" || relPath == "." {
 		return username
 	}
 	return username + "/" + relPath
+}
+
+// noPath is refused by every resolution (hasPathTraversal).
+const noPath = ".."
+
+func plainFolder(name string) bool {
+	return name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
+}
+
+// IsPrivate reports whether the named mount is a private Drive folder split by
+// user (see internal/privateroots).
+func (b *Browser) IsPrivate(mountName string) bool {
+	m, ok := b.findMount(mountName)
+	return ok && m.UserSubpath && privateroots.Default.Is(m.Path)
 }
 
 // StripUserScope removes the leading username prefix from Entry paths for

@@ -12,6 +12,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -180,11 +181,18 @@ func resolveDeletablePath(b *lb.Browser, mount, path string) (string, error) {
 	if isMountRoot(b, abs) {
 		return "", fmt.Errorf("cannot delete mount root")
 	}
+	if privateroots.Default.Above(abs) {
+		return "", errHoldsPrivate
+	}
 	if _, err := os.Stat(abs); err != nil {
 		return "", err
 	}
 	return abs, nil
 }
+
+// errHoldsPrivate: deleting, moving or renaming the folder would take the
+// private Drive files of every user with it.
+var errHoldsPrivate = errors.New("this folder holds private Drive files")
 
 func isMountRoot(b *lb.Browser, abs string) bool {
 	for _, m := range b.Mounts() {

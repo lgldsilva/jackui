@@ -2,10 +2,14 @@ package httpshared
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // PromoteDest represents a named promote destination (shared dir or extra).
@@ -27,6 +31,35 @@ func ResolveTargetBase(targetBase, sharedDir string, dests []PromoteDest) (strin
 		}
 	}
 	return "", errors.New("invalid destination: " + targetBase)
+}
+
+// ErrPrivateFolder refuses a destination inside a private Drive folder: only a
+// publication writes there, into its owner's folder.
+var ErrPrivateFolder = errors.New("this folder does not accept files")
+
+// CheckTarget refuses a path a file must not be written to or listed from.
+func CheckTarget(path string) error {
+	private, err := privateroots.Default.Reaches(path)
+	if private {
+		return ErrPrivateFolder
+	}
+	return err
+}
+
+// TargetStatus is the HTTP status of a CheckTarget error: a disk that did not
+// answer is worth another try, whatever the refusal would be.
+func TargetStatus(err error, refused int) int {
+	if errors.Is(err, privateroots.ErrTimeout) {
+		return http.StatusServiceUnavailable
+	}
+	return refused
+}
+
+// WithoutPrivate drops the private Drive folders from a listing of dir.
+func WithoutPrivate(dir string, entries []os.DirEntry) []os.DirEntry {
+	return slices.DeleteFunc(slices.Clone(entries), func(e os.DirEntry) bool {
+		return privateroots.Default.Is(filepath.Join(dir, e.Name()))
+	})
 }
 
 // SanitizeSubdir validates the user-typed subdir so it cannot escape the

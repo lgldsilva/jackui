@@ -53,6 +53,7 @@ func TestMigration0029RoundTrip(t *testing.T) {
 			t.Fatalf("remote_dir %q: accepted=%t err=%v, want %t", dir, got, err, ok)
 		}
 	}
+	undo0045(t, pool) // its triggers watch columns this one drops
 	if _, err := pool.ExecContext(ctx, string(down)); err != nil {
 		t.Fatalf("down 0029: %v", err)
 	}

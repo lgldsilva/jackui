@@ -23,7 +23,7 @@ func streamRouter(t *testing.T) (*gin.Engine, *streamer.Streamer) {
 
 	cfg, path := newTestConfig(t)
 	r := gin.New()
-	r.GET("/api/stream/active", StreamActive(s))
+	r.GET("/api/stream/active", StreamActive(s, nil))
 	r.POST("/api/stream/active/pause", StreamPauseAll(s))
 	r.POST("/api/stream/active/resume", StreamResumeAll(s))
 	r.GET("/api/stream/limits", StreamGetLimits(cfg))

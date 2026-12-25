@@ -60,6 +60,7 @@ type Guard struct {
 	drive    driveRoots
 	recent   *memory
 	presence *presence
+	active   activeRows
 }
 
 // New returns a Guard; Run keeps what it knows of the Drive paths fresh.

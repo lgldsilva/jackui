@@ -164,7 +164,7 @@ func (r *batchRun) createOne(ctx context.Context, in publicationintent.Intent) (
 	case errors.Is(err, publicationintent.ErrConflict):
 		return r.existing(ctx, in.ID)
 	case err != nil:
-		return publicationintent.Intent{}, outcomeFailed, err
+		return publicationintent.Intent{}, outcomeFailed, folderRefused(err)
 	}
 	return created, outcomeCreated, nil
 }

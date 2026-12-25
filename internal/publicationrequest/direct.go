@@ -82,10 +82,14 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	if err := s.cfg.Authorizer.Authorize(ctx, bind); err != nil {
 		return publicationintent.Intent{}, fmt.Errorf("%w: %w", ErrNotAllowed, err)
 	}
+	folder, err := s.userFolder(ctx, userID, r.Account, r.Logical)
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
 	magnet = s.resolvableMagnet(ctx, hash, magnet)
 	// Another node's own policy is unknown here, so a private torrent is
 	// never handed to it: its tracker passkey would be announced from there.
-	t, err := s.directFile(ctx, hash, magnet, r.FileIndex, s.cfg.RefusePrivate || at.remote)
+	t, err := s.directFile(ctx, hash, magnet, fileWanted{index: r.FileIndex, folder: folder, refusePrivate: s.cfg.RefusePrivate || at.remote})
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
@@ -104,7 +108,7 @@ func (s *Service) PublishDirect(ctx context.Context, userID int64, r DirectReque
 	if err == nil {
 		err = s.rememberTrackers(ctx, userID, hash, r.Magnet)
 	}
-	return created, err
+	return created, folderRefused(err)
 }
 
 // directTarget validates the request's torrent identity and returns the
@@ -149,9 +153,17 @@ func (s *Service) resolvableMagnet(ctx context.Context, hash metainfo.Hash, magn
 	return out
 }
 
+// fileWanted is one file of a torrent and the user's folder it goes into ("" at
+// a common destination).
+type fileWanted struct {
+	index         int
+	folder        string
+	refusePrivate bool
+}
+
 // directFile reads (fetching it first when needed) the torrent's metainfo
 // and returns the requested file as a swarm target.
-func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet string, index int, refusePrivate bool) (target, error) {
+func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet string, w fileWanted) (target, error) {
 	doc, err := s.metainfoFor(ctx, hash, magnet)
 	if err != nil {
 		return target{}, err
@@ -160,14 +172,14 @@ func (s *Service) directFile(ctx context.Context, hash metainfo.Hash, magnet str
 	if err != nil {
 		return target{}, ErrSource
 	}
-	if refusePrivate && info.Private != nil && *info.Private {
+	if w.refusePrivate && info.Private != nil && *info.Private {
 		return target{}, ErrPrivate
 	}
-	size, name, ok := fileOf(info, index)
+	size, name, ok := fileOf(info, w.index)
 	if !ok {
 		return target{}, ErrNotReady
 	}
-	return target{hash: hash, doc: doc, index: index, size: size, name: name, dir: packDir(info, hash, index), prefix: swarmSourcePrefix}, nil
+	return target{hash: hash, doc: doc, index: w.index, size: size, name: name, dir: packDirUnder(w.folder, info, hash, w.index), prefix: swarmSourcePrefix}, nil
 }
 
 // metainfoFor returns the cached metainfo, resolving the magnet first when

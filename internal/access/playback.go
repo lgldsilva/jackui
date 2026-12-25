@@ -93,17 +93,23 @@ var (
 var lstat = os.Lstat
 
 func safeLocalPath(b *local.Browser, username, mount, relativePath string) error {
-	if b == nil || !validFolderPath(relativePath) || !b.UserCanAccess(username, mount) {
+	return safePathOf(b, username, username, mount, relativePath)
+}
+
+// safePathOf is safeLocalPath in the folder of another account: viewer has to
+// see the mount, folder only names where the path is.
+func safePathOf(b *local.Browser, viewer, folder, mount, relativePath string) error {
+	if b == nil || !validFolderPath(relativePath) || !b.UserCanAccess(viewer, mount) {
 		return errUnsafePath
 	}
-	if b.IsUserSubpath(mount) && (!validFolderPath(username) || username == "" || strings.Contains(username, "/")) {
+	if b.IsUserSubpath(mount) && (!validFolderPath(folder) || folder == "" || strings.Contains(folder, "/")) {
 		return errUnsafePath
 	}
 	root, err := b.JoinPathFor(mount, "", "")
 	if err != nil {
 		return errUnsafePath
 	}
-	abs, err := b.JoinPathFor(mount, relativePath, username)
+	abs, err := b.JoinPathFor(mount, relativePath, folder)
 	if err != nil || !filepath.IsLocal(relativeToRoot(root, abs)) {
 		return errUnsafePath
 	}

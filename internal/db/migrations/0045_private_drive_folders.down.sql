@@ -1,0 +1,14 @@
+DROP TRIGGER IF EXISTS trg_users_private_folder_name ON users;
+DROP TRIGGER IF EXISTS trg_publication_intents_private_folder ON publication_intents;
+DROP TRIGGER IF EXISTS trg_publication_destination_privacy ON publication_drive_destinations;
+DROP FUNCTION IF EXISTS users_private_folder_name();
+DROP FUNCTION IF EXISTS publication_intents_private_folder();
+DROP FUNCTION IF EXISTS publication_destination_privacy();
+DROP FUNCTION IF EXISTS publication_reserve_folder(BIGINT, TEXT);
+DROP FUNCTION IF EXISTS publication_folder_lock();
+DROP FUNCTION IF EXISTS publication_path_within(TEXT, TEXT);
+DROP FUNCTION IF EXISTS publication_folder_key(TEXT);
+DROP TABLE IF EXISTS publication_private_roots;
+DROP TABLE IF EXISTS publication_user_folders;
+ALTER TABLE publication_drive_destinations DROP CONSTRAINT IF EXISTS publication_drive_destinations_private_path;
+ALTER TABLE publication_drive_destinations DROP COLUMN IF EXISTS per_user;

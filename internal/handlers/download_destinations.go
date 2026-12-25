@@ -13,6 +13,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // DownloadDestination is a writable target a user may pick for a download (#16):
@@ -63,8 +64,21 @@ func (ds *DestinationService) mounts() []config.ExternalMount {
 	return ds.Mounts
 }
 
-// permit is nil when the policy lets the account download into base/subdir.
+// permit is nil when the account may download into base/subdir.
 func (ds *DestinationService) permit(userID int, base, subdir string) error {
+	if private, err := privateroots.Default.Reaches(filepath.Join(base, subdir)); err != nil {
+		return fmt.Errorf("%w: %w", ErrDestinationUnavailable, err)
+	} else if private {
+		return ErrDestinationRefused
+	}
+	return ds.policy(userID, base, subdir)
+}
+
+// policy is permit without looking at the disk: enough to offer a destination.
+func (ds *DestinationService) policy(userID int, base, subdir string) error {
+	if privateroots.Default.Holds(filepath.Join(base, subdir)) {
+		return ErrDestinationRefused
+	}
 	if ds.Allowed == nil {
 		return nil
 	}
@@ -91,7 +105,7 @@ func (ds *DestinationService) username(userID int) string {
 func (ds *DestinationService) For(userID int) []DownloadDestination {
 	out := []DownloadDestination{}
 	for _, d := range ds.candidates(userID) {
-		if ds.permit(userID, d.Path, "") == nil {
+		if ds.policy(userID, d.Path, "") == nil {
 			out = append(out, d)
 		}
 	}
@@ -213,6 +227,6 @@ func DownloadsDestinationBrowse(ds *DestinationService) gin.HandlerFunc {
 			c.JSON(http.StatusOK, gin.H{"dirs": []string{}, "path": sub})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"dirs": httpshared.ListDirs(entries), "path": sub})
+		c.JSON(http.StatusOK, gin.H{"dirs": httpshared.ListDirs(httpshared.WithoutPrivate(joinIfSub(base, sub), entries)), "path": sub})
 	}
 }

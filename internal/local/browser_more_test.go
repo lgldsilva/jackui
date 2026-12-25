@@ -121,6 +121,9 @@ func TestEffectivePath(t *testing.T) {
 	if p := effectivePath(m, "alice"); p != "/base/alice" {
 		t.Fatalf("subpath: %q", p)
 	}
+	if p := effectivePath(m, "../../etc"); p != "/base/etc" {
+		t.Errorf("a name must not climb out of the mount: %q", p)
+	}
 	if p := effectivePath(m, ""); p != "/base" {
 		t.Fatalf("subpath empty user: %q", p)
 	}

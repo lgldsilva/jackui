@@ -23,11 +23,20 @@ type localAccess struct {
 	service  *access.Service
 	userID   int
 	username string
+	viewed   string // the other account whose private folder an administrator opened
 }
 
 func callerAccess(c *gin.Context) localAccess {
 	id, _, _ := auth.UserIDFromCtx(c)
-	return localAccess{access.FromContext(c), id, userFromCtx(c)}
+	return localAccess{access.FromContext(c), id, userFromCtx(c), access.ViewedFolder(c)}
+}
+
+// folder names the per-user folder the request works in.
+func (a localAccess) folder() string {
+	if a.viewed != "" {
+		return a.viewed
+	}
+	return a.username
 }
 
 func (a localAccess) owner(mount string) int {
@@ -40,7 +49,7 @@ func (a localAccess) owner(mount string) int {
 func (a localAccess) safe(mount, rel string) bool {
 	b := a.service.Browser
 	return a.userID > 0 && a.username != "" && b != nil &&
-		access.SafeLocalPath(b, a.username, mount, rel)
+		access.SafePathOf(b, a.username, a.folder(), mount, rel)
 }
 
 type resource struct {
@@ -54,6 +63,9 @@ func (a localAccess) allowed(ctx context.Context, r resource) bool {
 	}
 	if !a.safe(r.mount, r.rel) {
 		return false
+	}
+	if a.viewed != "" {
+		return a.service.Browser.IsPrivate(r.mount) // the guard already chose the route
 	}
 	check := a.service.Allowed
 	if r.tree {
@@ -83,9 +95,11 @@ func filterList(c *gin.Context, mount, rel string, entries []lb.Entry) ([]lb.Ent
 	if a.service == nil {
 		return entries, true
 	}
-	entries, err := a.service.FilterLocal(c.Request.Context(), a.userID, a.owner(mount), mount, rel, entries)
-	if err != nil {
-		return nil, refuseResource(c)
+	if a.viewed == "" {
+		var err error
+		if entries, err = a.service.FilterLocal(c.Request.Context(), a.userID, a.owner(mount), mount, rel, entries); err != nil {
+			return nil, refuseResource(c)
+		}
 	}
 	out := entries[:0]
 	for _, e := range entries {
@@ -103,9 +117,12 @@ func filterTree(c *gin.Context, mount string, entries []lb.Entry, read bool) ([]
 	if a.service == nil {
 		return entries, true
 	}
-	visible, err := a.service.FilterTree(c.Request.Context(), a.userID, a.owner(mount), mount, entries)
-	if err != nil {
-		return nil, refuseResource(c)
+	visible := entries
+	if a.viewed == "" {
+		var err error
+		if visible, err = a.service.FilterTree(c.Request.Context(), a.userID, a.owner(mount), mount, entries); err != nil {
+			return nil, refuseResource(c)
+		}
 	}
 	out := make([]lb.Entry, 0, len(visible))
 	for _, e := range visible {
@@ -120,7 +137,7 @@ func (a localAccess) unscoped(mount, path string) (string, bool) {
 	if a.service == nil || a.owner(mount) == 0 {
 		return path, true
 	}
-	return strings.CutPrefix(path, a.username+"/")
+	return strings.CutPrefix(path, a.folder()+"/")
 }
 
 // Browser.Walk includes the private prefix. Remove it for authorization,
@@ -140,7 +157,7 @@ func filterScopedReads(c *gin.Context, mount string, entries []lb.Entry) ([]lb.E
 	}
 	out, ok := filterTree(c, mount, unscoped, true)
 	for i := range out {
-		out[i].Path = a.service.Browser.UserScopedPath(mount, out[i].Path, a.username)
+		out[i].Path = a.service.Browser.UserScopedPath(mount, out[i].Path, a.folder())
 	}
 	return out, ok
 }
@@ -226,7 +243,7 @@ func sessionMount(c *gin.Context, mount string) string {
 	if a.service == nil {
 		return mount
 	}
-	root, err := a.service.Browser.JoinPathFor(mount, "", a.username)
+	root, err := a.service.Browser.JoinPathFor(mount, "", a.folder())
 	if err != nil {
 		return "unavailable"
 	}

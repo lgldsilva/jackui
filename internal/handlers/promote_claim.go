@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -106,6 +107,9 @@ func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
 // destinationUsable: a fresh move needs an empty destination, a resumed one
 // must find nothing there that differs from its source.
 func destinationUsable(p *promotePlan) error {
+	if err := httpshared.CheckTarget(p.dst); err != nil {
+		return err
+	}
 	check := func() (bool, error) { return vacant(p.dst) }
 	if p.resume {
 		check = func() (bool, error) { return resumable(p.src, p.dst) }

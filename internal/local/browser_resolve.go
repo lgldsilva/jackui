@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // ResolvePath joins mount.Path with relPath safely, rejecting any attempt
@@ -25,7 +28,33 @@ func (b *Browser) ResolvePathFor(mountName, relPath, username string) (string, e
 	if err := checkSymlinkContainment(abs, mountAbs); err != nil {
 		return "", err
 	}
+	if err := checkPrivate(abs, relPath, b.IsPrivate(mountName)); err != nil {
+		return "", err
+	}
 	return abs, nil
+}
+
+// checkPrivate follows the links: into a private folder from another mount, or
+// from one user's folder to another's, there is nothing.
+func checkPrivate(abs, relPath string, private bool) error {
+	var ok bool
+	var err error
+	if private {
+		ok, err = privateroots.Default.Stays(abs)
+	} else {
+		ok, err = privateroots.Default.Reaches(abs)
+		ok = !ok
+	}
+	if err == nil && !ok {
+		err = errHiddenPath(relPath)
+	}
+	return err
+}
+
+// errHiddenPath reads as a missing file (os.IsNotExist): a private folder is
+// not there for whoever comes from another mount.
+func errHiddenPath(relPath string) error {
+	return &fs.PathError{Op: "open", Path: relPath, Err: fs.ErrNotExist}
 }
 
 // JoinPathFor is the lexical half of ResolvePathFor: it rejects absolute paths
@@ -37,10 +66,38 @@ func (b *Browser) JoinPathFor(mountName, relPath, username string) (string, erro
 	return abs, err
 }
 
+// MatchPathFor is JoinPathFor without the private Drive rule. It answers where
+// a stored entry points, to compare paths; its result is never opened nor told.
+func (b *Browser) MatchPathFor(mountName, relPath, username string) (string, error) {
+	mount, ok := b.findMount(mountName)
+	if !ok {
+		return "", fmt.Errorf("mount %q not found", mountName)
+	}
+	abs, _, err := joinMount(mount, relPath, username)
+	return abs, err
+}
+
 func (b *Browser) joinPathFor(mountName, relPath, username string) (abs, mountAbs string, err error) {
 	mount, ok := b.findMount(mountName)
 	if !ok {
 		return "", "", fmt.Errorf("mount %q not found", mountName)
+	}
+	abs, mountAbs, err = joinMount(mount, relPath, username)
+	if err != nil {
+		return "", "", err
+	}
+	// A private root opens only through a mount placed exactly on it and split
+	// by user: not from a mount above, below, or one that shows it whole.
+	own := mount.UserSubpath && privateroots.Default.Is(mount.Path)
+	if !own && privateroots.Default.Holds(abs) {
+		return "", "", errHiddenPath(relPath)
+	}
+	return abs, mountAbs, nil
+}
+
+func joinMount(mount config.ExternalMount, relPath, username string) (abs, mountAbs string, err error) {
+	if mount.UserSubpath && username != "" && !plainFolder(username) {
+		return "", "", fmt.Errorf("path traversal rejected")
 	}
 	if filepath.IsAbs(relPath) {
 		return "", "", fmt.Errorf("path must be relative to mount root")

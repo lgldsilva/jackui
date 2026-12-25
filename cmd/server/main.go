@@ -45,6 +45,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/metrics"
 	"github.com/lgldsilva/jackui/internal/musictrending"
 	"github.com/lgldsilva/jackui/internal/playlists"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 	"github.com/lgldsilva/jackui/internal/push"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/subtitles"
@@ -348,6 +349,7 @@ func bootstrapApp() *appDeps {
 	deps.restart = make(chan struct{}, 1)
 
 	initDB(deps)
+	initPrivateRoots(deps)
 	initHistoryStore(deps)
 	deps.streamCfg = prepareStreamConfig(deps.cfg, deps.restart)
 	// Persist local-file thumbnails under stream DataDir so they survive restarts.
@@ -382,6 +384,18 @@ func bootstrapApp() *appDeps {
 	startStreamWorkers(deps)
 	startTranscodeProbe()
 	return deps
+}
+
+// initPrivateRoots learns which folders hold private Drive files before
+// anything serves or moves a local file.
+func initPrivateRoots(deps *appDeps) {
+	if deps.db == nil {
+		return
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	deps.addCleanup(stop)
+	privateroots.Default.OnChange(deps.localBrowser.InvalidateAll)
+	privateroots.Default.Start(ctx, deps.db)
 }
 
 func initLocalCache(deps *appDeps) {

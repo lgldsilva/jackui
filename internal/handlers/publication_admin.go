@@ -17,8 +17,8 @@ import (
 // authentication: these routes decide who may publish where.
 //
 //	GET    /publication/drive/destinations
-//	POST   /publication/drive/destinations                    {accountId, logicalId, folderId, driveId, enabled, seedPath}
-//	PATCH  /publication/drive/destinations/:account/:logical  {enabled?, seedPath?}
+//	POST   /publication/drive/destinations                    {accountId, logicalId, folderId, driveId, enabled, seedPath, encrypted, perUser}
+//	PATCH  /publication/drive/destinations/:account/:logical  {enabled?, seedPath?, perUser?}
 //	DELETE /publication/drive/destinations/:account/:logical
 //	GET    /publication/drive/grants
 //	POST   /publication/drive/grants                          {userId, accountId, logicalId}
@@ -46,6 +46,8 @@ func respondRegistry(c *gin.Context, err error, ok int) {
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "already exists")
 	case errors.Is(err, publicationdrive.ErrRegistryInUse):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, "an encrypted destination needs a logical id with no earlier uploads")
+	case errors.Is(err, publicationdrive.ErrRegistryPrivate):
+		httpshared.RespondErrorMessage(c, http.StatusConflict, "a private destination needs a folder of its own and no earlier publications")
 	case errors.Is(err, publicationdrive.ErrRegistryNotFound):
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, "destination or user not found")
 	default:
@@ -83,8 +85,9 @@ func publicationDestinationEnable(reg *publicationdrive.Registry) gin.HandlerFun
 		var req struct {
 			Enabled  *bool   `json:"enabled"`
 			SeedPath *string `json:"seedPath"`
+			PerUser  *bool   `json:"perUser"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.SeedPath == nil) {
+		if err := c.ShouldBindJSON(&req); err != nil || (req.Enabled == nil && req.SeedPath == nil && req.PerUser == nil) {
 			respondRegistry(c, publicationdrive.ErrRegistryInvalid, 0)
 			return
 		}
@@ -92,6 +95,9 @@ func publicationDestinationEnable(reg *publicationdrive.Registry) gin.HandlerFun
 		var err error
 		if req.SeedPath != nil {
 			err = reg.SetDestinationSeedPath(ctx, account, logical, *req.SeedPath)
+		}
+		if err == nil && req.PerUser != nil {
+			err = reg.SetDestinationPerUser(ctx, account, logical, *req.PerUser)
 		}
 		if err == nil && req.Enabled != nil {
 			err = reg.SetDestinationEnabled(ctx, account, logical, *req.Enabled)

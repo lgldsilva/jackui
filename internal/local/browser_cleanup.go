@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // errNotADirectory is the shared error text returned when a resolved path is
@@ -51,7 +53,7 @@ func collectWalkEntry(out *[]Entry, mountAbs, path string, d fs.DirEntry, walkEr
 		return nil
 	}
 	if d.IsDir() {
-		if strings.HasPrefix(d.Name(), ".") {
+		if strings.HasPrefix(d.Name(), ".") || privateroots.Default.Is(path) {
 			return filepath.SkipDir
 		}
 		return nil
@@ -184,7 +186,7 @@ func collectCleanupDir(dirs *[]string, root, path string, d fs.DirEntry, walkErr
 	if walkErr != nil || !d.IsDir() {
 		return nil
 	}
-	if path != root && strings.HasPrefix(d.Name(), ".") {
+	if path != root && (strings.HasPrefix(d.Name(), ".") || privateroots.Default.Is(path)) {
 		return filepath.SkipDir // never descend into / remove internal dotdirs
 	}
 	*dirs = append(*dirs, path)

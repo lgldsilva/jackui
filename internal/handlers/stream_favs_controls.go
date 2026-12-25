@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -438,16 +439,39 @@ func StreamSetFilePriority(s *streamer.Streamer) gin.HandlerFunc {
 // and stop anything live), but the requester's hidden-favourite curtain still
 // applies to the LISTING: hiding a title must keep it off the active view even
 // while it streams. The easter egg (X-JackUI-Reveal-Hidden) reveals everything.
-func StreamActive(s *streamer.Streamer) gin.HandlerFunc {
+//
+// hidden (optional) names the torrents the account must not learn about: those
+// here only as another account's private Drive copy.
+func StreamActive(s *streamer.Streamer, hidden ActiveFilter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		list := s.ActiveList()
 		if list == nil {
 			list = []*streamer.TorrentInfo{}
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
+		if hidden != nil {
+			list = dropPrivateActive(list, func(hashes []string) map[string]bool { return hidden(c.Request.Context(), userID, hashes) })
+		}
 		curtain := hiddenCurtain(c, s, userID, false)
 		c.JSON(http.StatusOK, dropHiddenActive(list, curtain))
 	}
+}
+
+// ActiveFilter returns which of these active torrents an account must not see.
+type ActiveFilter func(ctx context.Context, userID int, hashes []string) map[string]bool
+
+func dropPrivateActive(list []*streamer.TorrentInfo, hidden func([]string) map[string]bool) []*streamer.TorrentInfo {
+	hashes := make([]string, 0, len(list))
+	for _, t := range list {
+		if t != nil {
+			hashes = append(hashes, t.InfoHash)
+		}
+	}
+	drop := hidden(hashes)
+	if len(drop) == 0 {
+		return list
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(t *streamer.TorrentInfo) bool { return t != nil && drop[t.InfoHash] })
 }
 
 // dropHiddenActive removes active-swarm entries matching the requester's

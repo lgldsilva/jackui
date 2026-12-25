@@ -8,6 +8,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/privateroots"
 )
 
 // Work that runs without a request — a promotion resumed after a restart, a
@@ -140,7 +141,11 @@ func (s *Service) folderAction(ctx context.Context, uid int, abs, action string)
 	if err := s.DB.QueryRowContext(ctx, `SELECT username FROM users WHERE id=$1`, uid).Scan(&ask.username); err != nil {
 		return false, err
 	}
+	private := privateroots.Default.Holds(ask.target) || privateroots.Default.Holds(absPath(abs))
 	for _, m := range mounts {
+		if own := m.UserSubpath && privateroots.Default.Is(m.Path); private && !own {
+			continue // a mount above it never shows the file: it has no say
+		}
 		if ok, err := s.mountAction(ctx, ask, m); err != nil || !ok {
 			return false, err
 		}

@@ -147,6 +147,7 @@ func driveReason(err error) (Reason, bool) {
 		{publicationrequest.ErrOtherNode, ReasonDriveOtherNode},
 		{publicationrequest.ErrSource, ReasonDriveRefused},
 		{publicationrequest.ErrInvalid, ReasonDriveRefused},
+		{publicationrequest.ErrUserFolder, ReasonDriveRefused},
 		{publicationrequest.ErrDuplicate, ReasonDriveRefused},
 		{publicationrequest.ErrFinal, ReasonDriveRefused},
 		{publicationrequest.ErrNotReady, ReasonDriveRefused},

@@ -314,6 +314,8 @@ func publicationErrorMessage(err error) (int, string, bool) {
 		return http.StatusConflict, "the download is not a completed single file", true
 	case errors.Is(err, publicationrequest.ErrDuplicate):
 		return http.StatusConflict, "this file is already published to a destination with that name", true
+	case errors.Is(err, publicationrequest.ErrUserFolder):
+		return http.StatusConflict, "this username cannot name a folder in the private destination", true
 	case errors.Is(err, publicationrequest.ErrSource):
 		return http.StatusUnprocessableEntity, "this node cannot prove the file against its .torrent", true
 	case errors.Is(err, publicationrequest.ErrNotAllowed):
