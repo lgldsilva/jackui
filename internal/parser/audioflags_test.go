@@ -30,6 +30,9 @@ func TestDetectAudioFlags(t *testing.T) {
 		// Trailing release group named "DUB" is a group tag, not a flag.
 		{"dub release group is not a flag", "Movie.2022.1080p.WEB-DL.x264-DUB", AudioFlags{}},
 		{"dub group with trailing separator is not a flag", "Movie.1080p.x264-DUB.", AudioFlags{}},
+		{"dub group after a flag", "Movie.DUB.x264-DuB]\u00a0", AudioFlags{Dub: true}},
+		{"dub group with mixed separators", "Movie.PT-BR-DuB]\u00a0", AudioFlags{PTBR: true}},
+		{"dub tag with trailing punctuation", "Movie.DUB]", AudioFlags{Dub: true}},
 		{"dub tag before the group still counts", "Movie.2021.1080p.WEB-DL.DUB-GROUP", AudioFlags{Dub: true}},
 		// PTBR forms.
 		{"ptbr single token", "Movie 2019 1080p BluRay PTBR AAC2.0-GROUP", AudioFlags{PTBR: true}},
