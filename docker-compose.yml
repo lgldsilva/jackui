@@ -77,6 +77,12 @@ services:
       - JACKUI_WATCH_INTERVAL=${JACKUI_WATCH_INTERVAL:-30}
       - JACKUI_WATCH_OWNER=${JACKUI_WATCH_OWNER:-}
       - JACKUI_WATCH_ALIASES=${JACKUI_WATCH_ALIASES:-}
+      # Play on a TV (docs/TV_CAST.md), off by default. The media port is NOT
+      # published here: add it under ports: only when turning this on.
+      - JACKUI_CAST_ENABLED=${JACKUI_CAST_ENABLED:-false}
+      - JACKUI_CAST_MEDIA_URL=${JACKUI_CAST_MEDIA_URL:-}
+      - JACKUI_CAST_MEDIA_ADDR=${JACKUI_CAST_MEDIA_ADDR:-}
+      - JACKUI_CAST_SUBNET=${JACKUI_CAST_SUBNET:-}
       - JACKUI_PORT=8989
       # Unified PostgreSQL store (sidecar) — the single source of truth for all
       # app state. ⚠ Behind gluetun (prod), the override in

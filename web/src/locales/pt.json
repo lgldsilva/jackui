@@ -2813,5 +2813,73 @@
       "popup": "O navegador bloqueou a nova aba. Libere pop-ups para este site e tente de novo.",
       "generic": "Não foi possível salvar o arquivo. Tente de novo."
     }
+  },
+  "cast": {
+    "button": "Tocar na TV",
+    "menu": "Tocar na TV",
+    "busy": "em uso",
+    "starting": "Abrindo em {{device}}…",
+    "playing": "Tocando em {{device}}",
+    "paused": "Pausado em {{device}}",
+    "ended": "Terminou em {{device}}",
+    "pause": "Pausar na TV",
+    "resume": "Continuar na TV",
+    "back": "Voltar 30 segundos",
+    "forward": "Avançar 30 segundos",
+    "position": "Posição na TV",
+    "stop": "Continuar aqui",
+    "stopOnly": "Parar na TV",
+    "stopOther": "Parar o que outra pessoa toca em {{device}}",
+    "dismiss": "Fechar aviso",
+    "plain": "O vídeo vai pela rede local sem criptografia. O áudio e as legendas embutidas são trocados no controle da TV.",
+    "subtitleSent": "A legenda escolhida vai junto.",
+    "subtitleNotSent": "Esta legenda não pode ir para a TV: só SRT e WebVTT.",
+    "notice": {
+      "seek_failed": "A TV não aceitou mudar a posição."
+    },
+    "reasons": {
+      "finished": "O vídeo chegou ao fim.",
+      "stopped_on_tv": "Parado pela própria TV.",
+      "other_media": "Outro vídeo assumiu a TV.",
+      "tv_lost": "A TV deixou de responder.",
+      "tv_unreachable": "Não foi possível falar com a TV. Ela está ligada?",
+      "tv_changed": "O aparelho nesse endereço não é mais a TV cadastrada. Avise quem administra.",
+      "tv_did_not_play": "A TV recebeu o vídeo, mas não conseguiu tocar.",
+      "stalled": "O vídeo travou na TV por tempo demais.",
+      "paused_too_long": "Pausado por tempo demais.",
+      "not_allowed": "Seu acesso a este vídeo ou a esta TV acabou.",
+      "server_shutdown": "O servidor está reiniciando.",
+      "lost": "O servidor não tem mais essa transmissão."
+    },
+    "errors": {
+      "forbidden": "Você não tem acesso a esta TV ou a este vídeo.",
+      "incognito": "Indisponível no modo anônimo.",
+      "subtitle": "Não foi possível ler a legenda. Troque ou desligue a legenda e tente de novo.",
+      "busy": "Esta TV está em uso.",
+      "pending": "A TV ainda está respondendo ao comando anterior.",
+      "format": "A TV só recebe arquivos MP4, M4V e MKV.",
+      "content": "O arquivo não está disponível no servidor.",
+      "session": "Essa transmissão já terminou.",
+      "device": "Esta TV não está mais cadastrada.",
+      "closing": "O servidor está reiniciando.",
+      "address": "Endereço recusado: use http:// com o IP de um aparelho da rede configurada.",
+      "not_renderer": "Esse endereço não descreve uma TV que aceite vídeos (DLNA).",
+      "unreachable": "A TV não respondeu. Confira se ela está ligada e o endereço.",
+      "duplicate": "Já existe uma TV com esse endereço.",
+      "user": "Uma das pessoas escolhidas não existe mais."
+    },
+    "admin": {
+      "title": "TVs da rede",
+      "subtitle": "Aparelhos DLNA em que o JackUI pode tocar vídeos. Cada pessoa só vê as TVs liberadas para ela; administradores veem todas.",
+      "name": "Nome (vazio usa o da TV)",
+      "location": "http://IP:porta/descrição.xml",
+      "empty": "Nenhuma TV cadastrada.",
+      "add": "Adicionar TV",
+      "save": "Salvar",
+      "remove": "Remover TV",
+      "saved": "Salvo.",
+      "verify": "Conferir a TV de novo",
+      "identity": "Um endereço novo é lido pela rede, e a TV encontrada nele passa a ser a aprovada. Se a TV foi trocada, use “Conferir a TV de novo”."
+    }
   }
 }

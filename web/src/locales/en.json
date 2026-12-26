@@ -2813,5 +2813,73 @@
       "popup": "The browser blocked the new tab. Allow pop-ups for this site and try again.",
       "generic": "The file could not be saved. Try again."
     }
+  },
+  "cast": {
+    "button": "Play on TV",
+    "menu": "Play on TV",
+    "busy": "in use",
+    "starting": "Opening on {{device}}…",
+    "playing": "Playing on {{device}}",
+    "paused": "Paused on {{device}}",
+    "ended": "Ended on {{device}}",
+    "pause": "Pause on the TV",
+    "resume": "Resume on the TV",
+    "back": "Back 30 seconds",
+    "forward": "Forward 30 seconds",
+    "position": "Position on the TV",
+    "stop": "Continue here",
+    "stopOnly": "Stop on the TV",
+    "stopOther": "Stop what somebody else plays on {{device}}",
+    "dismiss": "Dismiss",
+    "plain": "The video crosses the local network unencrypted. Audio and embedded subtitle tracks are switched with the TV's remote.",
+    "subtitleSent": "The chosen subtitle goes along.",
+    "subtitleNotSent": "This subtitle cannot go to the TV: only SRT and WebVTT can.",
+    "notice": {
+      "seek_failed": "The TV did not accept the new position."
+    },
+    "reasons": {
+      "finished": "The video reached its end.",
+      "stopped_on_tv": "Stopped on the TV itself.",
+      "other_media": "Another video took over the TV.",
+      "tv_lost": "The TV stopped answering.",
+      "tv_unreachable": "The TV could not be reached. Is it on?",
+      "tv_changed": "The device at that address is no longer the registered TV. Tell an administrator.",
+      "tv_did_not_play": "The TV got the video but could not play it.",
+      "stalled": "The video was stuck on the TV for too long.",
+      "paused_too_long": "Paused for too long.",
+      "not_allowed": "Your access to this video or TV ended.",
+      "server_shutdown": "The server is restarting.",
+      "lost": "The server no longer has this session."
+    },
+    "errors": {
+      "forbidden": "You have no access to this TV or video.",
+      "incognito": "Not available in incognito mode.",
+      "subtitle": "The subtitle could not be read. Change it or turn it off and try again.",
+      "busy": "This TV is in use.",
+      "pending": "The TV is still answering the previous command.",
+      "format": "The TV only takes MP4, M4V and MKV files.",
+      "content": "The file is not available on the server.",
+      "session": "That session has already ended.",
+      "device": "This TV is no longer registered.",
+      "closing": "The server is restarting.",
+      "address": "Address refused: use http:// with the IP of a device in the configured network.",
+      "not_renderer": "That address does not describe a TV that takes videos (DLNA).",
+      "unreachable": "The TV did not answer. Check that it is on, and the address.",
+      "duplicate": "There is already a TV at that address.",
+      "user": "One of the chosen people no longer exists."
+    },
+    "admin": {
+      "title": "TVs on the network",
+      "subtitle": "DLNA devices JackUI may play videos on. People only see the TVs shared with them; administrators see all.",
+      "name": "Name (empty uses the TV's)",
+      "location": "http://IP:port/description.xml",
+      "empty": "No TV registered.",
+      "add": "Add TV",
+      "save": "Save",
+      "remove": "Remove TV",
+      "saved": "Saved.",
+      "verify": "Check the TV again",
+      "identity": "A new address is read over the network, and the TV found there becomes the approved one. If the TV was replaced, use “Check the TV again”."
+    }
   }
 }

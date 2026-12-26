@@ -1,0 +1,409 @@
+package handlers
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/gin-gonic/gin"
+
+	"github.com/lgldsilva/jackui/internal/access"
+	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/cast"
+	"github.com/lgldsilva/jackui/internal/cast/casttest"
+	"github.com/lgldsilva/jackui/internal/dbtest"
+	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/middleware"
+	"github.com/lgldsilva/jackui/internal/streamer"
+)
+
+const castHash = "dddddddddddddddddddddddddddddddddddddddd"
+
+type castEnv struct {
+	t      *testing.T
+	db     *sql.DB
+	api    *Cast
+	tv     *casttest.TV
+	router *gin.Engine
+	ids    map[string]int
+	roles  map[string]auth.Role
+}
+
+// newCastEnv has a finished download of ana's: 0 film.mkv, 1 sub.vtt, 2
+// clip.avi, 3 empty.srt.
+func newCastEnv(t *testing.T) *castEnv {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	e := &castEnv{t: t, db: dbtest.NewDB(t), tv: casttest.NewTV(t, "127.0.0.2"), ids: map[string]int{}, roles: map[string]auth.Role{"root": auth.RoleAdmin, "ana": auth.RoleUser, "bia": auth.RoleUser}}
+	for name, role := range e.roles {
+		var id int
+		if err := e.db.QueryRowContext(t.Context(), `INSERT INTO users (username, password_hash, role, status) VALUES ($1,'x',$2,'active') RETURNING id`, name, role).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		e.ids[name] = id
+	}
+	dir := t.TempDir()
+	for i, f := range []struct{ name, data string }{
+		{"film.mkv", "0123456789"}, {"sub.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\nolá\n"}, {"clip.avi", "x"}, {"empty.srt", "nada"},
+	} {
+		path := filepath.Join(dir, f.name)
+		if err := os.WriteFile(path, []byte(f.data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.exec(`INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet, status) VALUES($1,$2,$3,$4,1,'x','magnet:?xt=urn:btih:x','completed')`, e.ids["ana"], castHash, i, path)
+	}
+	store, err := downloads.New(e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.api.Manager.ServeHTTP(w, r) }))
+	e.api = &Cast{
+		Store: cast.NewStore(e.db), Client: cast.NewClient(netip.MustParsePrefix("127.0.0.0/8"), netip.MustParseAddr("127.0.0.1")),
+		Content: CastContent{Streamer: streamer.NewForTesting(), Downloads: store}, Access: access.New(e.db, nil),
+	}
+	e.api.Manager = cast.New(cast.Config{
+		Client: e.api.Client, MediaURL: "http://" + media.Listener.Addr().String(), Content: e.api.Content, Allowed: e.api.Allowed,
+		Timing: cast.Timing{Poll: 10 * time.Millisecond, Start: time.Second, Quarantine: time.Millisecond},
+	})
+	media.Start()
+	t.Cleanup(media.Close)
+	t.Cleanup(e.api.Manager.Close)
+	e.router = castRouter(e, e.api)
+	return e
+}
+
+func castRouter(e *castEnv, h *Cast) *gin.Engine {
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if who := c.GetHeader("X-Who"); who != "" {
+			auth.SetClaims(c, &auth.Claims{UserID: e.ids[who], Username: who, Role: e.roles[who]})
+		}
+	}, middleware.Incognito())
+	r.GET("/devices", CastDevices(h))
+	r.GET("/admin", CastAdminList(h))
+	if h != nil {
+		r.POST("/sessions", CastStart(h))
+		r.GET("/sessions/:id", CastGet(h))
+		r.POST("/sessions/:id/command", CastCommand(h))
+		r.DELETE("/sessions/:id", CastStop(h))
+		r.POST("/admin", CastAdminSave(h))
+		r.PUT("/admin/:id", CastAdminSave(h))
+		r.DELETE("/admin/:id", CastAdminDelete(h))
+	}
+	return r
+}
+
+func (e *castEnv) exec(q string, args ...any) {
+	e.t.Helper()
+	if _, err := e.db.ExecContext(e.t.Context(), q, args...); err != nil {
+		e.t.Fatal(err)
+	}
+	if e.api != nil {
+		e.api.Access.Invalidate()
+	}
+}
+
+func (e *castEnv) do(who, method, path, body string) (int, map[string]any) {
+	e.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("X-Who", who)
+	w := httptest.NewRecorder()
+	e.router.ServeHTTP(w, req)
+	out := map[string]any{}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+func (e *castEnv) want(status int, code, who, method, path, body string) map[string]any {
+	e.t.Helper()
+	got, out := e.do(who, method, path, body)
+	gotCode, _ := out["code"].(string)
+	if got != status || gotCode != code {
+		e.t.Fatalf("%s %s %s %s: %d %v, want %d %q", who, method, path, body, got, out, status, code)
+	}
+	return out
+}
+
+// register adds the simulated TV for users and returns its id.
+func (e *castEnv) register(users ...string) string {
+	e.t.Helper()
+	ids := []int{}
+	for _, u := range users {
+		ids = append(ids, e.ids[u])
+	}
+	raw, _ := json.Marshal(gin.H{"name": " Sala ", "location": e.tv.Location, "users": ids})
+	out := e.want(200, "", "root", "POST", "/admin", string(raw))
+	if out["name"] != "Sala" || out["host"] != "127.0.0.2" || out["udn"] != "uuid:tv" {
+		e.t.Fatalf("registered %v", out)
+	}
+	return strconv.Itoa(int(out["id"].(float64)))
+}
+
+func (e *castEnv) until(id, state string) map[string]any {
+	e.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if _, v := e.do("root", "GET", "/sessions/"+id, ""); v["state"] == state {
+			return v
+		}
+	}
+	e.t.Fatalf("session never %s", state)
+	return nil
+}
+
+func (e *castEnv) devices(who string) []any {
+	e.t.Helper()
+	out := e.want(200, "", who, "GET", "/devices", "")
+	return out["devices"].([]any)
+}
+
+func body(device, extra string) string {
+	return `{"deviceId":` + device + `,"infoHash":"` + strings.ToUpper(castHash) + `"` + extra + `}`
+}
+
+func TestCastFromListToStop(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	if len(e.devices("bia")) != 0 || len(e.devices("ana")) != 1 || len(e.devices("root")) != 1 {
+		t.Fatal("each one sees only the TVs they may use")
+	}
+	v := e.want(202, "", "ana", "POST", "/sessions", body(id, `,"fileIndex":0,"sidecarIndex":1`))
+	sid := v["id"].(string)
+	if v["title"] != "film" || v["infoHash"] != castHash {
+		t.Fatalf("%v", v)
+	}
+	e.until(sid, "playing")
+	uri := e.tv.Now().URI
+	resp, err := e.tv.Fetch(t.Context(), "GET", strings.Replace(uri, "video.mkv", "sub.srt", 1), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if raw, _ := io.ReadAll(resp.Body); !strings.Contains(string(raw), "00:00:01,000 --> 00:00:02,000\nolá") {
+		t.Fatalf("subtitle %q", raw)
+	}
+	film, err := e.tv.Fetch(t.Context(), "GET", uri, "bytes=3-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = film.Body.Close() }()
+	if raw, _ := io.ReadAll(film.Body); string(raw) != "345" {
+		t.Fatalf("film %q", raw)
+	}
+	if d := e.devices("ana")[0].(map[string]any); d["busy"] != true || d["session"].(map[string]any)["id"] != sid {
+		t.Fatalf("the owner finds the session again: %v", d)
+	}
+	e.want(409, "busy", "root", "POST", "/sessions", body(id, ""))
+	e.want(404, "session", "bia", "GET", "/sessions/"+sid, "")
+	e.want(404, "session", "bia", "DELETE", "/sessions/"+sid, "")
+	e.want(202, "", "ana", "POST", "/sessions/"+sid+"/command", `{"action":"pause"}`)
+	e.until(sid, "paused")
+	e.want(400, "command", "ana", "POST", "/sessions/"+sid+"/command", `{"action":"x"}`)
+	e.want(400, "bad_request", "ana", "POST", "/sessions/"+sid+"/command", `{"action":"seek","position":-1}`)
+	e.want(202, "", "ana", "DELETE", "/sessions/"+sid, "")
+	if v := e.until(sid, "ended"); v["reason"] != "stopped_here" {
+		t.Fatalf("%v", v)
+	}
+}
+
+func TestCastStartRefusals(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	for _, bad := range []string{"", `{"deviceId":1}`, body(id, `,"fileIndex":-1`), body(id, `,"position":-2`), body(id, `,"position":1e9`)} {
+		e.want(400, "bad_request", "ana", "POST", "/sessions", bad)
+	}
+	e.want(403, "forbidden", "bia", "POST", "/sessions", body(id, ""))
+	e.want(403, "forbidden", "", "POST", "/sessions", body(id, ""))
+	e.want(403, "forbidden", "root", "POST", "/sessions", body("999", ""))
+	e.want(403, "incognito", "ana", "POST", "/sessions?incognito=1", body(id, ""))
+	e.want(422, "format", "ana", "POST", "/sessions", body(id, `,"fileIndex":2`))
+	e.want(404, "content", "ana", "POST", "/sessions", body(id, `,"fileIndex":9`))
+	e.want(404, "content", "root", "POST", "/sessions", body(id, "")) // ana's download is not root's
+	for _, sub := range []string{`,"sidecarIndex":0`, `,"sidecarIndex":3`, `,"sidecarIndex":9`, `,"subtitleFileId":"12"`} {
+		e.want(422, "subtitle", "ana", "POST", "/sessions", body(id, sub))
+	}
+	e.exec(`UPDATE users SET status='disabled' WHERE username='ana'`)
+	e.want(403, "forbidden", "ana", "POST", "/sessions", body(id, ""))
+	if acts := e.tv.Now().Actions; len(acts) != 0 {
+		t.Fatalf("a refused start reached the TV: %v", acts)
+	}
+	_ = e.db.Close()
+	e.api.Access.Invalidate()
+	e.want(500, "internal", "ana", "POST", "/sessions", body(id, ""))
+	e.want(500, "internal", "ana", "GET", "/devices", "")
+	e.want(500, "internal", "root", "GET", "/admin", "")
+}
+
+func TestCastOpenSubtitles(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	var asked string
+	answer := "WEBVTT\n\n00:01.000 --> 00:02.000\noi\n"
+	var fail error
+	e.api.Subtitle = func(fileID string) ([]byte, error) { asked = fileID; return []byte(answer), fail }
+	e.want(422, "subtitle", "ana", "POST", "/sessions", body(id, `,"subtitleFileId":"../1"`))
+	if asked != "" {
+		t.Fatal("an odd id reached the subtitle client")
+	}
+	fail = errors.New("quota")
+	e.want(422, "subtitle", "ana", "POST", "/sessions", body(id, `,"subtitleFileId":"12"`))
+	fail, answer = nil, "nada"
+	e.want(422, "subtitle", "ana", "POST", "/sessions", body(id, `,"subtitleFileId":"12"`))
+	answer = "WEBVTT\n\n00:01.000 --> 00:02.000\noi\n"
+	v := e.want(202, "", "ana", "POST", "/sessions", body(id, `,"subtitleFileId":"12"`))
+	e.until(v["id"].(string), "playing")
+	if asked != "12" || !strings.Contains(e.tv.Now().Metadata, "sub.srt") {
+		t.Fatalf("asked %q", asked)
+	}
+}
+
+func TestCastAdmin(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	list := e.want(200, "", "root", "GET", "/admin", "")
+	if list["enabled"] != true || len(list["devices"].([]any)) != 1 {
+		t.Fatalf("%v", list)
+	}
+	good := `{"location":"` + e.tv.Location + `","users":[` + strconv.Itoa(e.ids["ana"]) + `]}`
+	e.want(409, "duplicate", "root", "POST", "/admin", good)
+	e.want(400, "bad_request", "root", "POST", "/admin", `{`)
+	e.want(400, "bad_request", "root", "POST", "/admin", `{"name":"`+strings.Repeat("a", maxCastName+1)+`"}`)
+	e.want(400, "address", "root", "POST", "/admin", `{"location":"http://8.8.8.8/x"}`)
+	e.want(400, "user", "root", "PUT", "/admin/"+id, `{"location":"`+e.tv.Location+`","users":[4040]}`)
+	e.want(400, "bad_request", "root", "PUT", "/admin/x", good)
+	e.want(400, "bad_request", "root", "DELETE", "/admin/0", "")
+	e.want(404, "device", "root", "PUT", "/admin/999", good)
+	e.want(404, "device", "root", "DELETE", "/admin/999", "")
+
+	v := e.want(202, "", "ana", "POST", "/sessions", body(id, ""))
+	e.until(v["id"].(string), "playing")
+	verify := strings.Replace(good, "{", `{"verify":true,`, 1)
+	if out := e.want(200, "", "root", "PUT", "/admin/"+id, good); out["name"] != "Sala" {
+		t.Fatalf("an empty name keeps the one saved: %v", out)
+	}
+	if out := e.want(200, "", "root", "PUT", "/admin/"+id, verify); out["name"] != "TV & sala" {
+		t.Fatalf("an empty name takes the TV's: %v", out)
+	}
+	// The admin finds and may stop another user's session, told apart from own.
+	if d := e.devices("root")[0].(map[string]any); d["session"].(map[string]any)["id"] != v["id"] || d["mine"] != false {
+		t.Fatalf("admin sees %v", d)
+	}
+	if _, v := e.do("root", "GET", "/sessions/"+v["id"].(string), ""); v["state"] != "playing" {
+		t.Fatalf("a rename ended the session: %v", v)
+	}
+	// Another identity at the address: only an explicit check approves it, and
+	// what played there was started on another TV.
+	e.tv.Do(func(s *casttest.State) { s.UDN = "uuid:new" })
+	if out := e.want(200, "", "root", "PUT", "/admin/"+id, good); out["udn"] != "uuid:tv" {
+		t.Fatalf("a plain save approved another TV: %v", out)
+	}
+	e.want(200, "", "root", "PUT", "/admin/"+id, verify)
+	if v := e.until(v["id"].(string), "ended"); v["reason"] != "not_allowed" {
+		t.Fatalf("%v", v)
+	}
+	e.tv.Do(func(s *casttest.State) { s.Description = "<root/>" })
+	e.want(422, "not_renderer", "root", "PUT", "/admin/"+id, verify)
+	e.tv.Do(func(s *casttest.State) { s.Off = true })
+	e.want(502, "unreachable", "root", "PUT", "/admin/"+id, verify)
+	revoked := `{"location":"` + e.tv.Location + `","users":[]}`
+	if out := e.want(200, "", "root", "PUT", "/admin/"+id, revoked); len(out["users"].([]any)) != 0 || len(e.devices("ana")) != 0 {
+		t.Fatalf("access is taken away with the TV off: %v", out)
+	}
+	if code, _ := e.do("root", "DELETE", "/admin/"+id, ""); code != 204 {
+		t.Fatalf("delete: %d", code)
+	}
+}
+
+func TestCastGrantTakenAwayEndsTheSession(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	v := e.want(202, "", "ana", "POST", "/sessions", body(id, ""))
+	e.until(v["id"].(string), "playing")
+	e.exec(`DELETE FROM cast_device_grants`)
+	if v := e.until(v["id"].(string), "ended"); v["reason"] != "not_allowed" {
+		t.Fatalf("%v", v)
+	}
+}
+
+func TestCastOff(t *testing.T) {
+	e := &castEnv{t: t, ids: map[string]int{"ana": 2}, roles: map[string]auth.Role{"ana": auth.RoleUser}}
+	e.router = castRouter(e, nil)
+	for _, path := range []string{"/devices", "/admin"} {
+		if out := e.want(200, "", "ana", "GET", path, ""); out["enabled"] != false || len(out["devices"].([]any)) != 0 {
+			t.Fatalf("%v", out)
+		}
+	}
+}
+
+func TestTruncateRunes(t *testing.T) {
+	if truncateRunes("ação", 3) != "açã" || truncateRunes("a", 3) != "a" {
+		t.Fatal("cuts by character")
+	}
+}
+
+type cancelRecorder struct {
+	SubtitleAutoFetcher
+	hash string
+}
+
+func (r *cancelRecorder) Cancel(hash string) { r.hash = hash }
+
+// An active torrent that nobody downloaded: read through the client, held by a
+// lease of the session's own.
+func TestCastContentFromTheSwarm(t *testing.T) {
+	s := streamer.NewForTesting()
+	h, done := s.SeedActiveForTesting("pack", time.Now())
+	defer done()
+	fetcher := &cancelRecorder{}
+	c := CastContent{Streamer: s, Fetcher: fetcher}
+	c.Hold(5, h.HexString(), "s1")
+	if !s.ViewedBy(h, "u5") {
+		t.Fatal("no lease")
+	}
+	f, err := c.Stat(t.Context(), 5, h.HexString(), 0)
+	if err != nil || f.Size != 4 || f.Name != "file.bin" {
+		t.Fatalf("%+v %v", f, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	r, err := c.Open(ctx, 5, h.HexString(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if _, err := r.Read(make([]byte, 1)); err == nil {
+		t.Fatal("no peer can have answered")
+	}
+	c.Release(5, h.HexString(), "another")
+	if !s.ViewedBy(h, "u5") || fetcher.hash != "" {
+		t.Fatal("another session's release took the lease")
+	}
+	c.Release(5, h.HexString(), "s1")
+	if s.ViewedBy(h, "u5") || fetcher.hash != h.HexString() {
+		t.Fatal("the last viewer left: lease and subtitle search must go")
+	}
+	c.Hold(5, "bad", "x")
+	c.Release(5, "bad", "x")
+	if _, err := c.Stat(t.Context(), 5, "bad", 0); err == nil {
+		t.Fatal("bad hash")
+	}
+	if _, err := c.Open(t.Context(), 5, "bad", 0); err == nil {
+		t.Fatal("bad hash")
+	}
+	var absent metainfo.Hash
+	absent[0] = 1
+	if _, err := c.Open(t.Context(), 5, absent.HexString(), 0); err == nil {
+		t.Fatal("inactive torrent")
+	}
+}

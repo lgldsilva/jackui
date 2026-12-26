@@ -68,7 +68,13 @@ vi.mock('./player/usePlayerDownloads', () => ({
   }),
 }))
 
-vi.mock('./player/useResumePlayback', () => ({ useResumePlayback: () => ({ handleVideoCanPlay: () => {} }) }))
+const resume = vi.hoisted(() => ({ args: null as null | { resumePosition: number | null; setResumePosition: (p: number | null) => void } }))
+vi.mock('./player/useResumePlayback', () => ({ useResumePlayback: (args: NonNullable<typeof resume.args>) => { resume.args = args; return { handleVideoCanPlay: () => {} } } }))
+const tv = vi.hoisted(() => ({ onReturn: (_position: number | null): void => {} }))
+vi.mock('./player/useCast', async () => {
+  const actual = await vi.importActual<typeof import('./player/useCast')>('./player/useCast')
+  return { useCast: (args: Parameters<typeof actual.useCast>[0]) => { tv.onReturn = args.onReturn; return actual.useCast(args) } }
+})
 vi.mock('./player/useVideoFallback', () => ({ useVideoFallback: () => ({ videoDiagnostic: null, handleVideoError: () => {} }) }))
 vi.mock('./player/usePlayerShellFocus', async () => {
   const { useRef } = await vi.importActual<typeof import('react')>('react')
@@ -181,6 +187,18 @@ describe('PlayerModal watched accumulator', () => {
     props.videoRef.current = { currentTime: 320, error: null }
     act(() => { props.onVideoError() })
     expect((view.props as ViewProps).progressStore.getSnapshot().currentTime).toBe(320)
+  })
+
+  // Regression: the next episode offered to continue from the previous one's.
+  it("the TV's position stays with its episode; the library's is not touched", () => {
+    render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    act(() => { tv.onReturn(1200) })
+    expect(resume.args?.resumePosition).toBe(1200)
+    act(() => { transportTrigger.triggerFileReset() })
+    expect(resume.args?.resumePosition).toBeNull()
+    act(() => { resume.args?.setResumePosition(900) })
+    act(() => { transportTrigger.triggerFileReset() })
+    expect(resume.args?.resumePosition).toBe(900)
   })
 
   it('renders the shell and leaves nothing behind after unmount', () => {

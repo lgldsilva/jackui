@@ -26,6 +26,7 @@ func applyEnvOverrides(cfg *Config) {
 	applyNodeEnv(cfg)
 	applyPublicationEnv(cfg)
 	applyWatchEnv(cfg)
+	applyCastEnv(cfg)
 	applyWebEnv(cfg)
 
 	applyEnvPositiveInt(&cfg.External.MaxUploadMB, "JACKUI_MAX_UPLOAD_MB")
