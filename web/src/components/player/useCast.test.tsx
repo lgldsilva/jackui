@@ -112,6 +112,35 @@ describe('play on TV', () => {
     expect(video.currentTime).toBe(5400)
   })
 
+  // Regression: the first play jumped back to the TV's position.
+  it('going back to the beginning after the TV is respected', async () => {
+    function Player() {
+      const [resumePosition, setResume] = useState<number | null>(null)
+      return <Harness videoRef={{ current: video }} resumePosition={resumePosition} onReturn={setResume} />
+    }
+    m.devices.mockResolvedValue([mine()])
+    m.get.mockResolvedValue(session({ state: 'ended', reason: 'stopped_here', position: 5400 }))
+    render(<Player />)
+    await flush()
+    await flush(2000)
+    expect(video.currentTime).toBe(5400)
+    video.currentTime = 0
+    act(() => { video.dispatchEvent(new Event('play')) })
+    expect(video.currentTime).toBe(0)
+  })
+
+  it('a film seen to its end starts over when sent again', async () => {
+    video.currentTime = 300
+    m.devices.mockResolvedValue([mine()])
+    m.get.mockResolvedValue(session({ state: 'ended', reason: 'finished', position: 999 }))
+    await open()
+    await flush(2000)
+    m.devices.mockResolvedValue([sala()])
+    await click('Play on TV')
+    await click(/Sala/, 'menuitem')
+    expect(m.start).toHaveBeenCalledWith(expect.objectContaining({ position: 0 }))
+  })
+
   it('the saved position is not used for another episode', async () => {
     const args = { info, videoRef: { current: video }, resumePosition: 3600 }
     const { rerender } = render(<Harness {...args} />)

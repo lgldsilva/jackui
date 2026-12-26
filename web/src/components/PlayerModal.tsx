@@ -121,6 +121,7 @@ export default function PlayerModal({
   // Library entry for this torrent — used for resume seek + saving position
   const [libraryEntryID, setLibraryEntryID] = useState<number | null>(null)
   const [resumePosition, setResumePosition] = useState<number | null>(null)
+  const resumeFromTVRef = useRef(false)
   // When a saved resume point exists, ask on play whether to continue or restart.
   const [showResumePrompt, setShowResumePrompt] = useState(false)
   const lastResumeSaveRef = useRef(0)
@@ -307,6 +308,10 @@ export default function PlayerModal({
     setBurnFailed(false)
     watchedRef.current = emptyWatched()
     lastTickRef.current = 0
+    if (resumeFromTVRef.current) {
+      resumeFromTVRef.current = false
+      setResumePosition(null) // where the TV left the previous episode
+    }
     setCurrentTime(0)
     setBufferedEnd(0)
     setBufferedRanges([])
@@ -329,6 +334,7 @@ export default function PlayerModal({
     getPlayhead: () => progressStore.getSnapshot().currentTime,
     onStart: () => setShowResumePrompt(false),
     onReturn: position => {
+      resumeFromTVRef.current = position !== null
       setResumePosition(position)
       if (position !== null) setCurrentTime(position)
     },

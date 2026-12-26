@@ -9,6 +9,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -152,7 +153,7 @@ func (h *Cast) request(ctx context.Context, c *gin.Context, body castStartBody, 
 	}
 	sub, err := h.subtitle(ctx, claims.UserID, hash, body)
 	if err != nil {
-		slog.WarnContext(ctx, "cast: subtitle unavailable", "err", err)
+		slog.WarnContext(ctx, "cast: subtitle unavailable", "err", strconv.Quote(err.Error()))
 		return cast.Request{}, errCastSubtitle
 	}
 	owner := *claims
@@ -266,7 +267,7 @@ func castFailed(c *gin.Context, err error) {
 			return
 		}
 	}
-	slog.ErrorContext(c.Request.Context(), "cast: request failed", "err", err)
+	slog.ErrorContext(c.Request.Context(), "cast: request failed", "err", strconv.Quote(err.Error()))
 	castRefused(c, http.StatusInternalServerError, "internal", "the TV request failed")
 }
 

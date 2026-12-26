@@ -244,6 +244,28 @@ func TestTVHangingOnTheFirstFrameIsNudged(t *testing.T) {
 	}
 }
 
+func TestTVLeftPausedAtZeroIsPlayed(t *testing.T) {
+	f := newFixture(t)
+	f.tv.Do(func(s *casttest.State) { s.Hangs = true })
+	v := f.start()
+	eventually(t, "first Play", func() bool { return f.tv.Now().Count("Play") == 1 })
+	f.tv.Do(func(s *casttest.State) { s.Transport = "PAUSED_PLAYBACK" })
+	eventually(t, "playing", func() bool { return f.view(v.ID).State == StatePlaying })
+}
+
+// Another video opened between the pause and the play is left alone.
+func TestNudgeStopsWhenTheTVIsTaken(t *testing.T) {
+	f := newFixture(t, func(tm *Timing) { tm.Poll = 200 * time.Millisecond; tm.Start = 800 * time.Millisecond })
+	f.tv.Do(func(s *casttest.State) { s.Hangs = true })
+	v := f.start()
+	eventually(t, "nudge", func() bool { return f.tv.Now().Count("Pause") == 1 })
+	f.tv.Do(func(s *casttest.State) { s.URI, s.Hangs = "http://127.0.0.1/other", false })
+	f.ends(v.ID, "tv_did_not_play")
+	if n := f.tv.Now().Count("Play"); n != 1 {
+		t.Fatalf("Play sent %d times", n)
+	}
+}
+
 func TestNudgesAreFew(t *testing.T) {
 	f := newFixture(t, func(tm *Timing) { tm.Start = 600 * time.Millisecond })
 	f.tv.Do(func(s *casttest.State) { s.Frozen = true })

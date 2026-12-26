@@ -263,7 +263,12 @@ func (s *session) prod(ctx context.Context, p *prodder, r reading) {
 	case (r.state == tvPlaying || r.state == tvPaused) && r.position <= 0 && p.nudges < maxNudges && waited > t.Nudge:
 		p.nudges++
 		_ = s.order(c.pause(ctx, s.control))
+		p.asked = time.Now()
 		if !s.sleep(t.Poll / 2) {
+			return
+		}
+		// Somebody may have used the TV meanwhile.
+		if now, err := c.read(ctx, s.control); err == nil && (now.idle() || now.uri != s.videoURL()) {
 			return
 		}
 	default:

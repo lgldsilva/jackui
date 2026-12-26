@@ -97,6 +97,7 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
     if (here && session.state !== 'starting') trySaveResume(session.position, incognito, libraryEntryID, lastSave, session.duration, selectedFile)
   }, [here, session, incognito, libraryEntryID, selectedFile])
 
+  const placed = useRef<HTMLVideoElement | null>(null)
   // One screen at a time: while the TV plays this file, the video here stays
   // paused. Once it ended, playing here takes over.
   useEffect(() => {
@@ -110,9 +111,9 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
         v.pause()
         return
       }
-      // A <video> mounted after the TV ended starts at zero; "restart" clears
-      // the saved position first, so that choice is respected.
-      if (v.currentTime < 1 && resumePosition) v.currentTime = resumePosition
+      // A <video> mounted after the TV ended starts at zero. One that was
+      // already moved is where the viewer put it, the beginning included.
+      if (placed.current !== v && v.currentTime < 1 && resumePosition) v.currentTime = resumePosition
       setSession(null)
     }
     document.addEventListener('play', onPlay, true)
@@ -130,6 +131,7 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
     // Also to the player's own state: there may be no <video> (it failed here,
     // which is when people turn to the TV).
     onReturn(session.position)
+    placed.current = videoRef.current
     if (videoRef.current) videoRef.current.currentTime = session.position
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it ends
   }, [ended])
@@ -148,7 +150,8 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
 
   const start = (deviceId: number) => attempt(async () => {
     const saved = resume.current.file === selectedFile ? resume.current.position : 0
-    const position = [videoRef.current?.currentTime ?? 0, getPlayhead(), saved].find(p => p > 1) ?? 0
+    const again = ended && session?.reason === 'finished' // seen to the end: from the beginning
+    const position = again ? 0 : [videoRef.current?.currentTime ?? 0, getPlayhead(), saved].find(p => p > 1) ?? 0
     const started = await castStart({ deviceId, infoHash, fileIndex: selectedFile, position, ...subtitleBody })
     lastSave.current = position
     setSession(started)
