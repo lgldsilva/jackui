@@ -41,7 +41,8 @@ A bad value keeps the feature off and is logged at start.
    both: `FIREWALL_INPUT_PORTS=<port>` and
    `FIREWALL_OUTBOUND_SUBNETS=<subnet>`. The TV must see its own address
    preserved: a proxy or NAT that hides the source address makes every video
-   request a 404. This path has not been tested yet.
+   request a 404. Tried with this project's TV code in gluetun's network, on a
+   port gluetun already published: both directions worked, address preserved.
 3. Settings → Streaming → **TVs on the network**: add the address of the TV's
    description (`http://<ip>:<port>/….xml`; a DLNA browser shows it) and who
    may use it. Administrators may use every TV. Reserve the TV's IP address in
