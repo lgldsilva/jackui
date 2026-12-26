@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { TorrentInfo, libraryGetByHash, libraryUpdateResume, isIOS } from '../../api/client'
 import { clientLog } from '../../lib/diag'
+import type { CastPosition } from './useCast'
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 
@@ -21,10 +22,12 @@ export function useResumePlayback(deps: {
   setLibraryEntryID: Setter<number | null>
   setResumePosition: Setter<number | null>
   setShowResumePrompt: Setter<boolean>
+  /** Set while this file plays on a TV: its position, not the paused video's. */
+  castPositionRef?: React.RefObject<CastPosition | null>
 }) {
   const {
     info, incognito, selectedFile, initialSeek, audioMode, blessed, videoRef,
-    libraryEntryID, resumePosition, setLibraryEntryID, setResumePosition, setShowResumePrompt,
+    libraryEntryID, resumePosition, setLibraryEntryID, setResumePosition, setShowResumePrompt, castPositionRef,
   } = deps
 
   const applyLibraryEntry = (entry: { id: number; resumeSeconds: number; durationSeconds: number } | null) => {
@@ -41,9 +44,9 @@ export function useResumePlayback(deps: {
   // re-ran the cleanup the moment the library entry loaded mid-playback,
   // calling streamDrop() and KILLING the torrent we were actively streaming
   // (ffmpeg then died with "torrent closed" → "Sem seeds").
-  const cleanupRef = useRef<{ readonly infoHash: string; readonly libraryEntryID: number | null; readonly fileIndex: number; readonly incognito: boolean }>({ infoHash: '', libraryEntryID: null, fileIndex: -1, incognito: false })
+  const cleanupRef = useRef<{ readonly infoHash: string; readonly libraryEntryID: number | null; readonly fileIndex: number; readonly incognito: boolean; readonly onTV?: CastPosition | null }>({ infoHash: '', libraryEntryID: null, fileIndex: -1, incognito: false })
   useEffect(() => {
-    cleanupRef.current = { infoHash: info?.infoHash ?? '', libraryEntryID, fileIndex: selectedFile, incognito }
+    cleanupRef.current = { infoHash: info?.infoHash ?? '', libraryEntryID, fileIndex: selectedFile, incognito, onTV: castPositionRef?.current }
   })
 
   // Persist final resume position — ONLY when the modal truly unmounts (user
@@ -52,8 +55,8 @@ export function useResumePlayback(deps: {
   // here, so switching A→B in the same instance releases A as well.
   useEffect(() => {
     return () => {
-      const { libraryEntryID: libID, fileIndex, incognito: wasIncognito } = cleanupRef.current
-      const v = videoRef.current
+      const { libraryEntryID: libID, fileIndex, incognito: wasIncognito, onTV } = cleanupRef.current
+      const v = onTV ? { currentTime: onTV.position, duration: onTV.duration } : videoRef.current
       if (!wasIncognito && libID !== null && v && v.currentTime > 1) {
         // Persist which file was watched so reopening a season pack resumes the
         // same episode (not the torrent's primary file).

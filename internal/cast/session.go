@@ -1,0 +1,326 @@
+package cast
+
+import (
+	"context"
+	"errors"
+	"math"
+	"path"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Session states.
+const (
+	StateStarting = "starting"
+	StatePlaying  = "playing"
+	StatePaused   = "paused"
+	StateEnded    = "ended"
+)
+
+// Commands of a session.
+const (
+	ActionPause  = "pause"
+	ActionResume = "resume"
+	ActionSeek   = "seek"
+)
+
+// Why a session ended: the error text is the reason clients translate.
+var (
+	errByUser     = errors.New("stopped_here")
+	errFinished   = errors.New("finished")
+	errTVStopped  = errors.New("stopped_on_tv")
+	errOtherMedia = errors.New("other_media")
+	errLost       = errors.New("tv_lost")
+	errStalled    = errors.New("stalled")
+	errPausedLong = errors.New("paused_too_long")
+	errRevoked    = errors.New("not_allowed")
+	errShutdown   = errors.New("server_shutdown")
+	errNoAnswer   = errors.New("tv_unreachable")
+	errIdentity   = errors.New("tv_changed")
+	errNotPlaying = errors.New("tv_did_not_play")
+)
+
+// NoticeSeek: the TV plays, but not from the position asked.
+const NoticeSeek = "seek_failed"
+
+const (
+	finishedShare = 0.9 // the library's own "watched" threshold
+	seekSlack     = 30.0
+	minSeek       = 5.0
+	strikes       = 2 // readings in a row before believing the TV let go
+)
+
+// View is a session as clients see it.
+type View struct {
+	ID        string  `json:"id"`
+	DeviceID  int64   `json:"deviceId"`
+	Device    string  `json:"device"`
+	InfoHash  string  `json:"infoHash"`
+	FileIndex int     `json:"fileIndex"`
+	Title     string  `json:"title"`
+	State     string  `json:"state"`
+	Position  float64 `json:"position"`
+	Duration  float64 `json:"duration"`
+	Notice    string  `json:"notice,omitempty"`
+	Reason    string  `json:"reason,omitempty"`
+}
+
+type command struct {
+	action   string
+	position float64
+}
+
+// session is one playback. Its run goroutine alone commands the TV; ctx ends
+// it from anywhere, and with it the media URL and the call in flight.
+type session struct {
+	m        *Manager
+	id       string
+	token    string
+	req      Request
+	file     File
+	ext      string
+	control  string // set by play, read by settle (same goroutine)
+	ctx      context.Context
+	cancel   context.CancelCauseFunc
+	commands chan command
+	requests chan struct{}
+
+	// unsure is when a command last got no conclusive answer.
+	unsure time.Time
+
+	mu      sync.Mutex
+	view    View
+	endedAt time.Time
+}
+
+func (s *session) snapshot() View {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.view
+}
+
+func (s *session) update(fn func(v *View)) {
+	s.mu.Lock()
+	fn(&s.view)
+	s.mu.Unlock()
+}
+
+func (s *session) endedBefore(t time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.endedAt.IsZero() && s.endedAt.Before(t)
+}
+
+func (s *session) finish(reason error) {
+	s.mu.Lock()
+	s.view.State, s.view.Reason, s.endedAt = StateEnded, reason.Error(), time.Now()
+	s.mu.Unlock()
+}
+
+// load proves the file can be served before the TV hears about it.
+func (s *session) load(ctx context.Context) error {
+	r := s.req
+	file, err := s.m.cfg.Content.Stat(ctx, r.Claims.UserID, r.Hash, r.File)
+	if err != nil {
+		return errors.Join(ErrContent, err)
+	}
+	s.file, s.ext = file, strings.ToLower(path.Ext(file.Name))
+	if mimeByExt[s.ext] == "" {
+		return ErrFormat
+	}
+	s.update(func(v *View) { v.Title = strings.TrimSuffix(path.Base(file.Name), path.Ext(file.Name)) })
+	return nil
+}
+
+func (s *session) mediaURL(name string) string {
+	return s.m.cfg.MediaURL + mediaPrefix + s.token + "/" + name
+}
+
+func (s *session) videoURL() string { return s.mediaURL("video" + s.ext) }
+
+// watchPermission has its own clock: a TV that hangs on a command must not
+// delay a revocation.
+func (s *session) watchPermission() {
+	t := s.m.cfg.Timing
+	last := time.Now()
+	for s.sleep(t.Poll) {
+		ctx, cancel := context.WithTimeout(s.ctx, t.Poll)
+		ok, err := s.m.cfg.Allowed(ctx, s.req.Claims, s.req.Device.ID, s.req.Hash)
+		cancel()
+		switch {
+		case s.ctx.Err() != nil:
+			return
+		case err == nil && ok:
+			last = time.Now()
+		case err == nil || time.Since(last) > t.Unread:
+			s.cancel(errRevoked)
+			return
+		}
+	}
+}
+
+// sleep waits d; false when the session ended meanwhile.
+func (s *session) sleep(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-s.ctx.Done():
+		return false
+	}
+}
+
+// order records a command's outcome. An error answer is not proof of failure:
+// what the TV does next is.
+func (s *session) order(err error) error {
+	if delivered(err) {
+		s.unsure = time.Now()
+	}
+	return err
+}
+
+// play starts the file and follows it; the error is why it ended.
+func (s *session) play() error {
+	if err := s.begin(); err != nil {
+		return err
+	}
+	if s.req.Position > minSeek {
+		s.seekStart()
+	}
+	return s.follow()
+}
+
+// begin gets the TV to play our URL with a moving position.
+func (s *session) begin() error {
+	c, t := s.m.cfg.Client, s.m.cfg.Timing
+	ctx, cancel := context.WithTimeout(s.ctx, t.Start)
+	defer cancel()
+	ep, err := c.Describe(ctx, s.req.Device.Location)
+	if err != nil {
+		return errNoAnswer
+	}
+	if ep.UDN != s.req.Device.UDN {
+		return errIdentity
+	}
+	s.control = ep.ControlURL
+	meta := metadata{title: s.snapshot().Title, mime: mimeByExt[s.ext], uri: s.videoURL(), size: s.file.Size}
+	if len(s.req.Subtitle) > 0 {
+		meta.subtitle = s.mediaURL(subtitleName)
+	}
+	if err := s.order(c.setURI(ctx, s.control, meta.uri, meta.didl())); err != nil && !delivered(err) {
+		return errNoAnswer
+	}
+	_ = s.order(c.play(ctx, s.control))
+	return s.awaitPicture(ctx)
+}
+
+// awaitPicture waits for PLAYING with an advancing position: a TV that cannot
+// decode the file also says PLAYING, and stays at zero.
+func (s *session) awaitPicture(ctx context.Context) error {
+	c, t := s.m.cfg.Client, s.m.cfg.Timing
+	asked, resent, first := time.Now(), false, -1.0
+	for {
+		r, err := c.read(ctx, s.control)
+		if err == nil && r.uri == s.videoURL() {
+			if advanced(&first, r) {
+				s.observe(r)
+				return nil
+			}
+			if r.idle() && !resent && time.Since(asked) > t.Resend {
+				resent = true
+				_ = s.order(c.play(ctx, s.control))
+			}
+		}
+		if ctx.Err() != nil {
+			return errNotPlaying
+		}
+		if !s.sleep(t.Poll / 2) {
+			return errNotPlaying // the cause that ended s.ctx wins
+		}
+	}
+}
+
+// advanced reports a position past the first one seen while playing.
+func advanced(first *float64, r reading) bool {
+	if r.state != tvPlaying || r.position <= 0 {
+		return false
+	}
+	if *first < 0 {
+		*first = r.position
+	}
+	return r.position > *first
+}
+
+// seekStart moves to the position asked. Failing that, the film goes on from
+// where the TV is, and the client is told.
+func (s *session) seekStart() {
+	c, t := s.m.cfg.Client, s.m.cfg.Timing
+	_ = s.order(c.seek(s.ctx, s.control, s.req.Position))
+	for deadline := time.Now().Add(t.Start / 2); time.Now().Before(deadline); {
+		r, err := c.read(s.ctx, s.control)
+		if err == nil && r.uri == s.videoURL() && math.Abs(r.position-s.req.Position) <= seekSlack {
+			s.observe(r)
+			return
+		}
+		if !s.sleep(t.Poll / 2) {
+			return
+		}
+	}
+	s.update(func(v *View) { v.Notice = NoticeSeek })
+}
+
+// observe records a reading that is about our video. A TV that stops reports
+// position zero: only a real position is kept.
+func (s *session) observe(r reading) {
+	s.update(func(v *View) {
+		if r.position > 0 {
+			v.Position = r.position
+		}
+		if r.duration > 0 {
+			v.Duration = r.duration
+		}
+		switch r.state {
+		case tvPlaying:
+			v.State = StatePlaying
+		case tvPaused:
+			v.State = StatePaused
+		}
+	})
+}
+
+// settle runs after the session ended: tells the TV to stop if it still holds
+// our (now dead) URL, and keeps the TV reserved until it is quiet and any
+// command without a conclusive answer is old enough not to hit the next one.
+func (s *session) settle() {
+	if s.control == "" {
+		return // never commanded
+	}
+	c, t := s.m.cfg.Client, s.m.cfg.Timing
+	quiet := 0
+	var told time.Time
+	for deadline := time.Now().Add(t.Free); time.Now().Before(deadline); {
+		r, err := c.read(s.m.base, s.control)
+		switch {
+		case err != nil:
+			quiet = 0
+		case r.idle() || r.uri != s.videoURL():
+			quiet++
+		default:
+			quiet = 0
+			if time.Since(told) > 5*t.Poll {
+				told = time.Now()
+				_ = s.order(c.stop(s.m.base, s.control))
+			}
+		}
+		if s.m.isClosing() || quiet >= strikes && time.Since(s.unsure) > t.Quarantine {
+			return
+		}
+		select {
+		case <-time.After(t.Poll):
+		case <-s.m.base.Done():
+			return
+		}
+	}
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { TorrentInfo, resolveArt } from '../../api/client'
+import type { CastPosition } from './useCast'
 import { accumulateWatched, type WatchedAccumulator } from './watchedAccumulator'
 import { tryPrefetchNext, updateBufferedRanges, tryAutoFavorite, trySaveResume, trySyncUrlPlayhead, autoDownloadNextFile } from './playerEffects'
 
@@ -10,6 +11,7 @@ type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 // plus the playback-speed, auto-download-next, art-resolve and scroll-to-file
 // effects. Refs shared with the reset paths are passed in.
 export function usePlaybackProgress(deps: {
+  castPositionRef?: React.RefObject<CastPosition | null>
   videoRef: React.RefObject<HTMLVideoElement | null>
   info: TorrentInfo | null
   selectedFile: number
@@ -64,7 +66,8 @@ export function usePlaybackProgress(deps: {
     onProgress?.(now)
     updateBufferedRanges(v, now, setBufferedRanges, setBufferedEnd)
     tryAutoFavorite(watchedRef.current.seconds, isFavorite, autoFavThreshold, info, onAutoFavorite)
-    trySaveResume(now, incognito, libraryEntryID, lastResumeSaveRef, v.duration || 0, selectedFile)
+    // On a TV, the paused video here says nothing about where the viewer is.
+    if (!deps.castPositionRef?.current) trySaveResume(now, incognito, libraryEntryID, lastResumeSaveRef, v.duration || 0, selectedFile)
     trySyncUrlPlayhead(now, lastUrlSyncRef)
     tryPrefetchNext({ v, now, nextVideoIdx: mediaQueueNextIdx, info, prefetchedNextEpRef, onPrefetchNextPlaylist, prefetchedPlaylistN1Ref, onPrefetchNextNextPlaylist, prefetchedPlaylistN2Ref })
   }

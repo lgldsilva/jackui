@@ -14,6 +14,9 @@ import { type PlaybackProgressStore, createPlaybackProgressStore, usePlaybackPro
 import { SimpleAudioPlayer } from './SimpleAudioPlayer'
 import { SimpleAudioControls } from './SimpleAudioControls'
 import { AudioCoverArt } from './AudioCoverArt'
+import { CastBar } from './CastBar'
+import { CastMenu } from './CastMenu'
+import type { Cast } from './useCast'
 import { useSubtitles } from './useSubtitles'
 import { useTrackOrder } from './useTrackOrder'
 import { usePlaylistTracks } from './usePlaylistTracks'
@@ -27,6 +30,7 @@ type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 // handlers and the cohesive hook returns) is passed explicitly, so behaviour is
 // identical to the old nested render fns (renderActiveStream + renderAudioBody).
 export function ActiveStreamView(props: Readonly<{
+  cast?: Cast
   subs: ReturnType<typeof useSubtitles>
   videoUrls: ReturnType<typeof computeMediaUrls>
   downloads: ReturnType<typeof usePlayerDownloads>
@@ -272,8 +276,10 @@ export function ActiveStreamView(props: Readonly<{
           is hidden in minimized mode — the native <video> controls cover
           play/pause/seek in the compact card. The <video> element itself
           stays mounted above, so all the HEVC/HLS/buffer logic is intact. */}
+      {!minimized && props.cast && <CastBar cast={props.cast} />}
       {!minimized && (
         <PlayerControlsPanel
+          castMenu={props.cast && <CastMenu cast={props.cast} />}
           info={info}
           audioMode={audioMode}
           currentFile={currentFile}

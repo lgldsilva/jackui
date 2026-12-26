@@ -40,10 +40,14 @@ func (s *Service) torrentPermitted(ctx context.Context, uid int, perms map[strin
 	if hash == "" || perms[Stream] || strings.HasPrefix(hash, localPrefix) {
 		return true
 	}
-	var held bool
-	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM library WHERE user_id=$1 AND lower(info_hash)=$2)
-		OR EXISTS(SELECT 1 FROM downloads WHERE user_id=$1 AND lower(info_hash)=$2 AND NOT keep_seeding)`, uid, strings.ToLower(hash)).Scan(&held)
+	held, err := s.torrentHeld(ctx, uid, hash)
 	return err == nil && held
+}
+
+func (s *Service) torrentHeld(ctx context.Context, uid int, hash string) (held bool, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM library WHERE user_id=$1 AND lower(info_hash)=$2)
+		OR EXISTS(SELECT 1 FROM downloads WHERE user_id=$1 AND lower(info_hash)=$2 AND NOT keep_seeding)`, uid, strings.ToLower(hash)).Scan(&held)
+	return held, err
 }
 
 // requestScope is the caller and its permissions as Enforce left them; ok is
@@ -99,4 +103,25 @@ func (s *Service) heldTorrents(ctx context.Context, uid int) map[string]bool {
 		return map[string]bool{}
 	}
 	return held
+}
+
+// CastAllowed judges a playback that outlives its request (a TV): may the
+// account, as it is now, still play hash? It returns the profile in force. An
+// error means "could not tell", never "no".
+func (s *Service) CastAllowed(ctx context.Context, claims *auth.Claims, hash string) (auth.Role, bool, error) {
+	d, err := s.Decide(ctx, claims)
+	switch {
+	case err != nil:
+		return "", false, err
+	case d.Role == "":
+		return "", false, nil // disabled or deleted, policy active or not
+	case !d.State.Active:
+		return d.Role, true, nil
+	case !d.Permissions[Play]:
+		return d.Role, false, nil
+	case d.Permissions[Stream]:
+		return d.Role, true, nil
+	}
+	held, err := s.torrentHeld(ctx, claims.UserID, hash)
+	return d.Role, held, err
 }

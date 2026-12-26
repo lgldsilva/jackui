@@ -54,6 +54,9 @@ type Config struct {
 	// Env-only and off by default.
 	Watch WatchConfig `yaml:"-"`
 
+	// Cast plays on DLNA TVs of the local network. Env-only and off by default.
+	Cast CastConfig `yaml:"-"`
+
 	// persist separates what config.yaml holds from the env-merged values in
 	// this struct; nil for a Config that did not come from Load.
 	persist *persistState

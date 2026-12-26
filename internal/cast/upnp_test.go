@@ -1,0 +1,175 @@
+package cast
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/lgldsilva/jackui/internal/cast/casttest"
+)
+
+func loopbackClient() *Client {
+	return NewClient(netip.MustParsePrefix("127.0.0.0/8"), netip.MustParseAddr("127.0.0.1"))
+}
+
+func TestTargetsAreConfined(t *testing.T) {
+	c := NewClient(netip.MustParsePrefix("192.0.2.0/24"), netip.MustParseAddr("192.0.2.1"))
+	for _, bad := range []string{
+		"", "://", "ftp://192.0.2.5/x", "https://192.0.2.5/x", "http://user@192.0.2.5/x", "http://192.0.2.5/x#f",
+		"http://tv.local/x", "http://localhost/x", "http://127.0.0.1/x", "http://192.0.3.5/x", "http://[::ffff:192.0.2.5]/x",
+		"http://169.254.169.254/latest", "http://192.0.2.1:8989/api", "http://192.0.2.5/" + strings.Repeat("a", maxLocationSize),
+	} {
+		if _, err := c.Host(bad); !errors.Is(err, ErrAddress) {
+			t.Errorf("%.60q accepted", bad)
+		}
+		if _, err := c.Describe(t.Context(), bad); !errors.Is(err, ErrAddress) {
+			t.Errorf("%.60q described", bad)
+		}
+		if _, err := c.call(t.Context(), bad, "Play"); !errors.Is(err, ErrAddress) {
+			t.Errorf("%.60q commanded", bad)
+		}
+	}
+	if host, err := c.Host(" http://192.0.2.5:1724/desc.xml "); err != nil || host != "192.0.2.5" {
+		t.Fatalf("good address: %q %v", host, err)
+	}
+}
+
+// The check is repeated where the connection is made.
+func TestDialerRefusesOutsideTheNetwork(t *testing.T) {
+	c := NewClient(netip.MustParsePrefix("192.0.2.0/24"), netip.Addr{})
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:1/", nil)
+	req.RequestURI = ""
+	if _, err := c.do(req); !errors.Is(err, ErrAddress) || delivered(err) {
+		t.Fatalf("dialed: %v", err)
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	tv := casttest.NewTV(t, "127.0.0.2")
+	c := loopbackClient()
+	ep, err := c.Describe(t.Context(), tv.Location)
+	if err != nil || ep.Name != "TV & sala" || ep.UDN != "uuid:tv" || !strings.HasSuffix(ep.ControlURL, "/control") {
+		t.Fatalf("%+v %v", ep, err)
+	}
+	service := func(control string) string {
+		return `<serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>` + control + `</controlURL></service></serviceList>`
+	}
+	nested := `<root><URLBase>http://127.0.0.2:9/base/</URLBase><device><friendlyName>caixa</friendlyName><UDN>u0</UDN><deviceList><device><UDN>u1</UDN>` + service("ctl") + `</device></deviceList></device></root>`
+	tv.Do(func(s *casttest.State) { s.Description = nested })
+	if ep, err = c.Describe(t.Context(), tv.Location); err != nil || ep.UDN != "u1" || ep.ControlURL != "http://127.0.0.2:9/base/ctl" {
+		t.Fatalf("embedded renderer: %+v %v", ep, err)
+	}
+	for name, d := range map[string]struct {
+		doc  string
+		want error
+	}{
+		"not XML":              {"hello <", ErrNotRenderer},
+		"no renderer":          {`<root><device><UDN>u</UDN></device></root>`, ErrNotRenderer},
+		"no identity":          {`<root><device>` + service("/c") + `</device></root>`, ErrNotRenderer},
+		"bad control":          {`<root><device><UDN>u</UDN>` + service("http://[bad") + `</device></root>`, ErrNotRenderer},
+		"control on another":   {`<root><device><UDN>u</UDN>` + service("http://127.0.0.3/c") + `</device></root>`, ErrAddress},
+		"control on this host": {`<root><device><UDN>u</UDN>` + service("http://127.0.0.1/c") + `</device></root>`, ErrAddress},
+		"deep":                 {strings.Repeat("<a>", maxXMLDepth+1), ErrNotRenderer},
+		"huge":                 {`<root>` + strings.Repeat(" ", maxXMLBytes) + `</root>`, ErrUnreachable},
+	} {
+		tv.Do(func(s *casttest.State) { s.Description = d.doc })
+		if _, err := c.Describe(t.Context(), tv.Location); !errors.Is(err, d.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestRedirectIsNotFollowed(t *testing.T) {
+	tv := casttest.NewTV(t, "127.0.0.2")
+	tv.Do(func(s *casttest.State) { s.Fault = map[string]int{"Play": http.StatusFound} })
+	var f fault
+	_, err := loopbackClient().call(t.Context(), strings.Replace(tv.Location, "desc.xml", "control", 1), "Play")
+	if !errors.As(err, &f) || f.status != http.StatusFound || !strings.Contains(err.Error(), "302") {
+		t.Fatalf("redirect: %v", err)
+	}
+}
+
+func TestAnswersThatAreNotXML(t *testing.T) {
+	tv := casttest.NewTV(t, "127.0.0.2")
+	control := strings.Replace(tv.Location, "desc.xml", "control", 1)
+	for _, action := range []string{"GetTransportInfo", "GetPositionInfo"} {
+		tv.Do(func(s *casttest.State) { s.Reply = map[string]string{action: "<a><b></a>"} })
+		if _, err := loopbackClient().read(t.Context(), control); err == nil {
+			t.Errorf("%s: broken answer accepted", action)
+		}
+	}
+}
+
+func TestReadFallsBackToMediaInfo(t *testing.T) {
+	tv := casttest.NewTV(t, "127.0.0.2")
+	control := strings.Replace(tv.Location, "desc.xml", "control", 1)
+	tv.Do(func(s *casttest.State) { s.HideURI, s.URI = true, "http://a/b?c&d" })
+	r, err := loopbackClient().read(t.Context(), control)
+	if err != nil || r.uri != "http://a/b?c&d" || !r.idle() {
+		t.Fatalf("%+v %v", r, err)
+	}
+	tv.Do(func(s *casttest.State) { s.URI = notImplemented })
+	if r, _ = loopbackClient().read(t.Context(), control); r.uri != "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestDelivered(t *testing.T) {
+	if delivered(nil) {
+		t.Fatal("success is conclusive")
+	}
+	if !delivered(fault{status: 500}) || !delivered(errors.New("timeout")) {
+		t.Fatal("an error answer or a timeout may have been obeyed")
+	}
+	_, err := loopbackClient().call(t.Context(), "http://127.0.0.9:1/c", "Play")
+	if err == nil || delivered(err) {
+		t.Fatalf("refused connection: %v", err)
+	}
+}
+
+func TestClock(t *testing.T) {
+	for in, want := range map[string]float64{"1:02:03": 3723, "00:00:01.500": 1.5, "": 0, notImplemented: 0, "1:2": 0, "-1:00:00": 0, "a:00:00": 0, "0:b:0": 0, "0:0:c": 0} {
+		if got := parseClock(in); got != want {
+			t.Errorf("parseClock(%q) = %v", in, got)
+		}
+	}
+	for in, want := range map[float64]string{0: "00:00:00", -4: "00:00:00", 3723.9: "01:02:03", 360000: "100:00:00"} {
+		if got := formatClock(in); got != want {
+			t.Errorf("formatClock(%v) = %q", in, got)
+		}
+	}
+	for s := range 90000 {
+		if s%37 == 0 && parseClock(formatClock(float64(s))) != float64(s) {
+			t.Fatalf("round trip of %d", s)
+		}
+	}
+}
+
+func TestToSRT(t *testing.T) {
+	vtt := "\xef\xbb\xbfWEBVTT\r\nKind: captions\r\n\r\nNOTE oi\r\n\r\nid-1\r\n00:01.000 --> 00:02.500 line:90%\r\n<c.amarelo>Olá</c> <i>você</i>\r\nlinha 2\r\n\r\n1:00:00.000 --> 1:00:01.000\r\n<00:00:01.000>fim\r\n\r\n00:03.000 --> 00:04.000\r\n<c></c>\r\n"
+	want := "1\n00:00:01,000 --> 00:00:02,500\nOlá <i>você</i>\nlinha 2\n\n2\n01:00:00,000 --> 01:00:01,000\nfim\n\n"
+	if got := string(ToSRT([]byte(vtt))); got != want {
+		t.Fatalf("got %q", got)
+	}
+	if again := string(ToSRT([]byte(want))); again != want {
+		t.Fatalf("SRT changes: %q", again)
+	}
+	if got := string(ToSRT([]byte("1\n00:00:01,000 --> 00:00:02,000\nvoc\xea\n"))); !strings.Contains(got, "você") {
+		t.Fatalf("latin-1: %q", got)
+	}
+	for _, none := range []string{"", "WEBVTT\n\n", "texto\n\nqualquer", "00:01.000 --> 00:02.000"} {
+		if got := ToSRT([]byte(none)); got != nil {
+			t.Errorf("%q gave %q", none, got)
+		}
+	}
+}
+
+func TestTimingDefaults(t *testing.T) {
+	d := Timing{Poll: 1}.withDefaults()
+	if d.Poll != 1 || d.Start == 0 || d.Keep == 0 || d.Free <= d.Quarantine {
+		t.Fatalf("%+v", d)
+	}
+}

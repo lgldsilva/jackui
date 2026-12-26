@@ -41,6 +41,7 @@ import { useStreamSession } from './player/useStreamSession'
 import { useScreenWakeLock } from './player/useScreenWakeLock'
 import { emptyWatched } from './player/watchedAccumulator'
 import { useResumePlayback } from './player/useResumePlayback'
+import { useCast } from './player/useCast'
 import { useVideoFallback } from './player/useVideoFallback'
 import { useFullscreen } from './player/useFullscreen'
 import { useFavorites } from './player/useFavorites'
@@ -322,10 +323,17 @@ export default function PlayerModal({
   // iOS: a slow swarm must not let the phone auto-lock before there is a player.
   useScreenWakeLock(isIOS() && loading && !audioMode)
 
+  // Play on a TV: while it lasts, the TV's position is the one that counts.
+  const cast = useCast({
+    info, selectedFile, videoRef, libraryEntryID, incognito, audioMode,
+    subtitle: { subActive: subActive ?? subs.autoSub?.id ?? null, sidecarIdx, embeddedSub, customSubURL, sidecars: subs.sidecars },
+  })
+
   // Resume-position plumbing (library fetch, final persist, seek/autoplay on canplay).
   const { handleVideoCanPlay } = useResumePlayback({
     info, incognito, selectedFile, initialSeek, audioMode, blessed, videoRef,
     libraryEntryID, resumePosition, setLibraryEntryID, setResumePosition, setShowResumePrompt,
+    castPositionRef: cast.positionRef,
   })
 
   // In-torrent queue + transport + audio engine + keyboard/media-session.
@@ -344,6 +352,7 @@ export default function PlayerModal({
 
   // Per-timeupdate work + playback-speed / auto-download / art / scroll effects.
   const { handleTimeUpdate } = usePlaybackProgress({
+    castPositionRef: cast.positionRef,
     videoRef, info, selectedFile, incognito, serverReady, sidebarOpen, playbackSpeed,
     mediaQueueNextIdx: mediaQueue.nextIdx, isFavorite, autoFavThreshold: AUTO_FAV_THRESHOLD,
     libraryEntryID, selectedFileRef, watchedRef, lastTickRef, lastResumeSaveRef,
@@ -517,6 +526,7 @@ export default function PlayerModal({
           {/* Active stream */}
           {info && (
             <ActiveStreamView
+              cast={cast}
               subs={subs}
               videoUrls={videoUrls}
               downloads={downloads}

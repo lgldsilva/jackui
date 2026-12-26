@@ -162,6 +162,7 @@ type appDeps struct {
 	// publication is the experimental Drive publication pipeline; nil unless
 	// JACKUI_PUBLICATION_ENABLED on an authenticated primary.
 	publication *publicationApp
+	cast        *castApp // nil unless JACKUI_CAST_ENABLED on an authenticated primary
 	cleanup     []func()
 }
 
@@ -374,6 +375,7 @@ func bootstrapApp() *appDeps {
 	initHLSManager(deps)
 	initPublication(deps)
 	initWatchFolder(deps)
+	initCast(deps)
 	if deps.cfg.IsEdge() {
 		// The boot purge wipes EVERY user's incognito rows — on an edge that would
 		// kill sessions live on the primary. Keep only the TTL loop for its own.

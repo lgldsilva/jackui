@@ -10,7 +10,7 @@ import { errMessage } from '../lib/errMessage'
 // UserAccessPicker — shows the users with access as removable chips and a search
 // box to add others (typeahead over the users not yet selected). Replaces the
 // flat pill toggles, which gave no search and no clear "who has access" view.
-function UserAccessPicker({ allUsers, selected, onToggle }: {
+export function UserAccessPicker({ allUsers, selected, onToggle }: {
   readonly allUsers: AdminUser[]
   readonly selected: string[]
   readonly onToggle: (username: string) => void

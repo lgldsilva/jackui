@@ -17,6 +17,8 @@ import { PlayerSettingsMenu } from './PlayerSettingsMenu'
 import { usePopover } from './usePopover'
 
 type PlayerControlsPanelProps = {
+  /** "Play on TV" button; renders nothing where the feature is off. */
+  readonly castMenu?: React.ReactNode
   readonly info: TorrentInfo
   readonly audioMode: boolean
   readonly currentFile: TorrentInfo['files'][number] | null | undefined
@@ -214,6 +216,7 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
               className="hidden min-[380px]:inline-flex"
             />
           )}
+          {p.castMenu}
           {/* External players: VLC/IINA/Infuse + Copy URL, icon-only here. */}
           <ExternalPlayerMenu compact urls={{ vlcURL: p.vlcURL, iinaURL: p.iinaURL ?? '', infuseURL: p.infuseURL ?? '', directURL: p.directURL }} />
           <PlayerDownloadMenu

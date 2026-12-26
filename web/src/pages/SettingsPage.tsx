@@ -23,6 +23,7 @@ import GeneralTab from './settings/GeneralTab'
 import { useAuth } from '../auth/AuthContext'
 import { errMessage } from '../lib/errMessage'
 
+const CastDevicesCard = lazy(() => import('../components/CastDevicesCard'))
 const StreamCacheCard = lazy(() => import('../components/StreamCacheCard'))
 const StreamSettingsCard = lazy(() => import('../components/StreamSettingsCard'))
 const DownloadsQueueCard = lazy(() => import('../components/DownloadsQueueCard'))
@@ -384,6 +385,7 @@ export default function SettingsPage() {
             <ErrorBoundary title={t('settings.error_perf_card')}><StreamSettingsCard /></ErrorBoundary>
             <TranscodeCapabilitiesCard />
             <ErrorBoundary title={t('settings.error_transcode_card')}><ActiveTranscodesCard /></ErrorBoundary>
+            <CastDevicesCard />
             <StreamCacheCard />
           </>
         )}

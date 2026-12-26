@@ -1,0 +1,190 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TorrentInfo } from '../../api/client'
+import type { CastDevice, CastSession } from '../../api/cast'
+import i18n from '../../lib/i18n'
+import { CastBar } from './CastBar'
+import { CastMenu } from './CastMenu'
+import { castSubtitle, type SubtitleChoice } from './castSubtitle'
+import { useCast } from './useCast'
+
+const m = vi.hoisted(() => ({ devices: vi.fn(), start: vi.fn(), get: vi.fn(), command: vi.fn(), stop: vi.fn(), resume: vi.fn() }))
+vi.mock('../../api/cast', () => ({ castDevices: m.devices, castStart: m.start, castGet: m.get, castCommand: m.command, castStop: m.stop }))
+vi.mock('../../api/client', async original => ({ ...await original<object>(), libraryUpdateResume: m.resume }))
+
+const HASH = 'a'.repeat(40)
+const info = {
+  infoHash: HASH.toUpperCase(), name: 'Show', totalSize: 1, peers: 1, seeders: 1, downRate: 0, upRate: 0, progress: 1, primaryFile: 0,
+  files: [{ index: 0, path: 'a.mkv', isVideo: true }, { index: 1, path: 'b.mkv', isVideo: true }, { index: 2, path: 'c.txt', isVideo: false }],
+} as unknown as TorrentInfo
+const noSub: SubtitleChoice = { subActive: null, sidecarIdx: null, embeddedSub: null, customSubURL: null, sidecars: [] }
+const session = (over: Partial<CastSession> = {}): CastSession => ({ id: 's1', deviceId: 1, device: 'Sala', infoHash: HASH, fileIndex: 0, title: 'a', state: 'playing', position: 100, duration: 1000, ...over })
+const sala = (over: Partial<CastDevice> = {}): CastDevice => ({ id: 1, name: 'Sala', busy: false, ...over })
+const mine = (over: Partial<CastSession> = {}) => sala({ busy: true, session: session(over) })
+
+let video: HTMLVideoElement
+let paused: ReturnType<typeof vi.fn>
+let positionRef: ReturnType<typeof useCast>['positionRef']
+
+type Args = Partial<Parameters<typeof useCast>[0]>
+function Harness(over: Args) {
+  const cast = useCast({ info, selectedFile: 0, videoRef: { current: video }, libraryEntryID: 9, incognito: false, audioMode: false, subtitle: noSub, ...over })
+  positionRef = cast.positionRef
+  return <><CastBar cast={cast} /><CastMenu cast={cast} /></>
+}
+const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
+const open = async (over: Args = {}) => { render(<Harness {...over} />); await flush() }
+const click = async (name: string | RegExp, role = 'button') => { fireEvent.click(screen.getByRole(role, { name })); await flush() }
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en')
+  vi.useFakeTimers()
+  video = document.createElement('video')
+  paused = vi.fn()
+  video.pause = paused as unknown as () => void
+  Object.values(m).forEach(f => f.mockReset().mockResolvedValue(undefined))
+  m.devices.mockResolvedValue([sala()])
+  m.start.mockResolvedValue(session({ state: 'starting', position: 40, duration: 0 }))
+  m.get.mockResolvedValue(session())
+})
+afterEach(() => { cleanup(); vi.useRealTimers() })
+
+describe('play on TV', () => {
+  it('starts at the current position, pauses here and follows the TV', async () => {
+    video.currentTime = 40
+    await open({ subtitle: { ...noSub, subActive: '123' } })
+    await click('Play on TV')
+    expect(screen.getByText(/chosen subtitle goes along/)).toBeInTheDocument()
+    await click(/Sala/, 'menuitem')
+    expect(m.start).toHaveBeenCalledWith({ deviceId: 1, infoHash: HASH, fileIndex: 0, position: 40, subtitleFileId: '123' })
+    expect(screen.getByRole('status')).toHaveTextContent('Opening on Sala')
+    expect(paused).toHaveBeenCalled()
+    await flush(2000)
+    expect(screen.getByRole('status')).toHaveTextContent('Playing on Sala')
+    expect(positionRef.current).toEqual({ position: 100, duration: 1000 })
+    expect(m.resume).toHaveBeenCalledWith(9, 100, 1000, 0)
+    paused.mockClear()
+    video.dispatchEvent(new Event('play'))
+    expect(paused).toHaveBeenCalledOnce()
+  })
+
+  it('commands the TV', async () => {
+    m.devices.mockResolvedValue([mine()])
+    await open()
+    await click('Pause on the TV')
+    expect(m.command).toHaveBeenLastCalledWith('s1', 'pause', 0)
+    await click('Forward 30 seconds')
+    expect(m.command).toHaveBeenLastCalledWith('s1', 'seek', 130)
+    m.get.mockResolvedValue(session({ state: 'paused', position: 990, notice: 'seek_failed' }))
+    await flush(2000)
+    expect(screen.getByText('The TV did not accept the new position.')).toBeInTheDocument()
+    await click('Resume on the TV')
+    expect(m.command).toHaveBeenLastCalledWith('s1', 'resume', 0)
+    await click('Forward 30 seconds')
+    expect(m.command).toHaveBeenLastCalledWith('s1', 'seek', 999)
+    m.get.mockResolvedValue(session({ position: 10 }))
+    await flush(2000)
+    await click('Back 30 seconds')
+    expect(m.command).toHaveBeenLastCalledWith('s1', 'seek', 0)
+    const slider = screen.getByRole('slider')
+    fireEvent.change(slider, { target: { value: '500' } })
+    expect(m.command).toHaveBeenCalledTimes(5)
+    fireEvent.pointerUp(slider)
+    fireEvent.blur(slider)
+    await flush()
+    expect(m.command).toHaveBeenCalledTimes(6)
+    expect(m.command).toHaveBeenLastCalledWith('s1', 'seek', 500)
+  })
+
+  it('continues here at the position of the TV, without playing by itself', async () => {
+    m.devices.mockResolvedValue([mine()])
+    await open()
+    await click('Continue here')
+    expect(m.stop).toHaveBeenCalledWith('s1')
+    m.get.mockResolvedValue(session({ state: 'ended', reason: 'stopped_here', position: 321 }))
+    await flush(2000)
+    expect(video.currentTime).toBe(321)
+    expect(positionRef.current?.position).toBe(321)
+    const polls = m.get.mock.calls.length
+    await flush(10000)
+    expect(m.get).toHaveBeenCalledTimes(polls)
+    act(() => { video.dispatchEvent(new Event('play')) })
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(positionRef.current).toBeNull()
+  })
+
+  it('says why it ended; the end of the film does not move the video here', async () => {
+    m.devices.mockResolvedValue([mine()])
+    m.get.mockResolvedValue(session({ state: 'ended', reason: 'finished', position: 999 }))
+    await open()
+    await flush(2000)
+    expect(screen.getByRole('status')).toHaveTextContent('The video reached its end.')
+    expect(video.currentTime).toBe(0)
+    await click('Dismiss')
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('a session the server forgot ends; a network failure is only retried', async () => {
+    m.devices.mockResolvedValue([mine()])
+    m.get.mockRejectedValueOnce(new Error('network'))
+    await open()
+    await flush(2000)
+    expect(screen.getByRole('status')).toHaveTextContent('Playing on Sala')
+    m.get.mockRejectedValueOnce({ response: { status: 404 } })
+    await flush(2000)
+    expect(screen.getByRole('status')).toHaveTextContent('no longer has this session')
+  })
+
+  it('a session of another file can be stopped but does not touch this one', async () => {
+    m.devices.mockResolvedValue([mine({ fileIndex: 1, title: 'Other' })])
+    await open()
+    expect(screen.getByRole('status')).toHaveTextContent('Playing on Sala · Other')
+    expect(paused).not.toHaveBeenCalled()
+    expect(positionRef.current).toBeNull()
+    expect(m.resume).not.toHaveBeenCalled()
+    await click('Stop on the TV')
+    expect(m.stop).toHaveBeenCalledWith('s1')
+    await click('Play on TV')
+    expect(screen.getByRole('menuitem')).toBeDisabled()
+  })
+
+  it('words a refusal', async () => {
+    m.start.mockRejectedValue({ response: { data: { code: 'busy', error: 'raw' } } })
+    await open()
+    await click('Play on TV')
+    await click(/Sala/, 'menuitem')
+    expect(screen.getByRole('alert')).toHaveTextContent('This TV is in use.')
+  })
+
+  it('has no button where it cannot work', async () => {
+    const local = { ...info, infoHash: 'local-Zm9v' } as TorrentInfo
+    for (const over of [{ incognito: true }, { audioMode: true }, { info: null }, { info: local }, { selectedFile: 2 }] as Args[]) {
+      await open(over)
+      expect(screen.queryByRole('button')).toBeNull()
+      cleanup()
+    }
+    expect(m.devices).not.toHaveBeenCalled()
+    m.devices.mockResolvedValueOnce([])
+    await open()
+    expect(screen.queryByRole('button')).toBeNull()
+    cleanup()
+    m.devices.mockRejectedValueOnce(new Error('x'))
+    await open()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('castSubtitle', () => {
+  const sidecars = [{ index: 3, format: 'srt' }, { index: 4, format: 'ass' }] as SubtitleChoice['sidecars']
+  it.each([
+    [{}, {}, 'none'],
+    [{ embeddedSub: 1, subActive: '5' }, {}, 'none'],
+    [{ subActive: '5' }, { subtitleFileId: '5' }, 'sent'],
+    [{ subActive: 'auto:x' }, {}, 'dropped'],
+    [{ sidecarIdx: 3 }, { sidecarIndex: 3 }, 'sent'],
+    [{ sidecarIdx: 4 }, {}, 'dropped'],
+    [{ customSubURL: 'blob:x', subActive: '5' }, {}, 'dropped'],
+  ] as const)('%o', (over, body, fate) => {
+    expect(castSubtitle({ ...noSub, sidecars, ...over })).toEqual({ body, fate })
+  })
+})
