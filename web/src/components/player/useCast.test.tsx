@@ -7,6 +7,7 @@ import { CastBar } from './CastBar'
 import { CastMenu } from './CastMenu'
 import { castSubtitle, type SubtitleChoice } from './castSubtitle'
 import { useCast } from './useCast'
+import { useState } from 'react'
 
 const m = vi.hoisted(() => ({ devices: vi.fn(), start: vi.fn(), get: vi.fn(), command: vi.fn(), stop: vi.fn(), resume: vi.fn() }))
 vi.mock('../../api/cast', () => ({ castDevices: m.devices, castStart: m.start, castGet: m.get, castCommand: m.command, castStop: m.stop }))
@@ -24,12 +25,13 @@ const mine = (over: Partial<CastSession> = {}) => sala({ busy: true, session: se
 
 let video: HTMLVideoElement
 const started = vi.fn()
+const returned = vi.fn()
 let paused: ReturnType<typeof vi.fn>
 let positionRef: ReturnType<typeof useCast>['positionRef']
 
 type Args = Partial<Parameters<typeof useCast>[0]>
 function Harness(over: Args) {
-  const cast = useCast({ info, selectedFile: 0, videoRef: { current: video }, libraryEntryID: 9, incognito: false, audioMode: false, subtitle: noSub, getPlayhead: () => 0, resumePosition: null, onStart: started, ...over })
+  const cast = useCast({ info, selectedFile: 0, videoRef: { current: video }, libraryEntryID: 9, incognito: false, audioMode: false, subtitle: noSub, getPlayhead: () => 0, resumePosition: null, onStart: started, onReturn: returned, ...over })
   positionRef = cast.positionRef
   return <><CastBar cast={cast} /><CastMenu cast={cast} /></>
 }
@@ -44,6 +46,7 @@ beforeEach(async () => {
   paused = vi.fn()
   document.body.append(video) // its events must reach the document
   started.mockClear()
+  returned.mockReset()
   video.pause = paused as unknown as () => void
   Object.values(m).forEach(f => f.mockReset().mockResolvedValue(undefined))
   m.devices.mockResolvedValue([sala()])
@@ -83,6 +86,30 @@ describe('play on TV', () => {
     expect(m.start).toHaveBeenCalledWith(expect.objectContaining({ position }))
     expect(started).toHaveBeenCalledOnce()
     expect(m.resume).not.toHaveBeenCalled()
+  })
+
+  // Regression: with no <video> (it failed here), the second start went back to
+  // the position saved before the first one, and progress with it.
+  it('a second start goes on from where the TV was, with or without a video here', async () => {
+    const holder: { current: HTMLVideoElement | null } = { current: null }
+    function Player() {
+      const [resumePosition, setResume] = useState<number | null>(3600)
+      return <Harness videoRef={holder} resumePosition={resumePosition} onReturn={setResume} />
+    }
+    render(<Player />)
+    await flush()
+    await click('Play on TV')
+    await click(/Sala/, 'menuitem')
+    m.get.mockResolvedValue(session({ state: 'ended', reason: 'tv_lost', position: 5400 }))
+    await flush(2000)
+    await click('Play on TV')
+    await click(/Sala/, 'menuitem')
+    expect(m.start.mock.calls.map(c => c[0].position)).toEqual([3600, 5400])
+    await flush(2000)
+    // "Try again" mounts a fresh <video> at zero.
+    holder.current = video
+    act(() => { video.dispatchEvent(new Event('play')) })
+    expect(video.currentTime).toBe(5400)
   })
 
   it('the saved position is not used for another episode', async () => {
@@ -157,6 +184,7 @@ describe('play on TV', () => {
     await flush(2000)
     expect(screen.getByRole('status')).toHaveTextContent('The video reached its end.')
     expect(video.currentTime).toBe(0)
+    expect(returned).toHaveBeenCalledWith(null)
     await click('Dismiss')
     expect(screen.queryByRole('status')).toBeNull()
     // Closing the player now must still save "watched", not the old position.

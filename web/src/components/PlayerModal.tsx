@@ -328,6 +328,10 @@ export default function PlayerModal({
     info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, resumePosition,
     getPlayhead: () => progressStore.getSnapshot().currentTime,
     onStart: () => setShowResumePrompt(false),
+    onReturn: position => {
+      setResumePosition(position)
+      if (position !== null) setCurrentTime(position)
+    },
     subtitle: { subActive: subActive ?? subs.autoSub?.id ?? null, sidecarIdx, embeddedSub, customSubURL, sidecars: subs.sidecars },
   })
 

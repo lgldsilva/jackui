@@ -36,7 +36,7 @@ function usePolledSession(session: CastSession | null, setSession: React.Dispatc
 // useCast is "play on a TV" as the player sees it. It lives with the player,
 // not with the toolbar, so minimizing keeps it. The server owns the session:
 // closing the tab leaves the TV playing, and reopening finds it again.
-export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, subtitle, getPlayhead, resumePosition, onStart }: {
+export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, subtitle, getPlayhead, resumePosition, onStart, onReturn }: {
   info: TorrentInfo | null
   selectedFile: number
   videoRef: React.RefObject<HTMLVideoElement | null>
@@ -49,6 +49,8 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
   /** Saved position of the file the player opened with. */
   resumePosition: number | null
   onStart: () => void
+  /** The TV is done with this file: where to go on from, null after its end. */
+  onReturn: (position: number | null) => void
 }) {
   const { t } = useTranslation()
   const [devices, setDevices] = useState<CastDevice[]>([])
@@ -104,18 +106,31 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
     const onPlay = (e: Event) => {
       const v = videoRef.current
       if (!v || e.target !== v) return
-      if (live) v.pause()
-      else setSession(null)
+      if (live) {
+        v.pause()
+        return
+      }
+      // A <video> mounted after the TV ended starts at zero; "restart" clears
+      // the saved position first, so that choice is respected.
+      if (v.currentTime < 1 && resumePosition) v.currentTime = resumePosition
+      setSession(null)
     }
     document.addEventListener('play', onPlay, true)
     return () => document.removeEventListener('play', onPlay, true)
-  }, [here, live, videoRef])
+  }, [here, live, videoRef, resumePosition])
 
   // Back from the TV: same position here, paused.
   const ended = here && !live
   useEffect(() => {
-    const v = videoRef.current
-    if (ended && v && session && session.reason !== 'finished' && session.position > 0) v.currentTime = session.position
+    if (!ended || !session || session.position <= 0) return
+    if (session.reason === 'finished') {
+      onReturn(null)
+      return
+    }
+    // Also to the player's own state: there may be no <video> (it failed here,
+    // which is when people turn to the TV).
+    onReturn(session.position)
+    if (videoRef.current) videoRef.current.currentTime = session.position
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it ends
   }, [ended])
 
