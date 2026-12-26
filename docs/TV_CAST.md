@@ -6,9 +6,9 @@ from the server; the browser tab may be closed.
 
 Off by default. It runs only on the **primary** node and needs auth.
 
-**Status.** The flow was tried by hand against one LG webOS 3.5 TV before this
-code existed; the code itself has only been tested against a simulated TV.
-Confirm it on each model before relying on it.
+**Status.** Tried on one LG 49UJ6525 (webOS 3.5): H.264 and HEVC in MKV, start
+at a position, pause, seek, stop and an SRT subtitle. Confirm it on each other
+model before relying on it.
 
 ## What a TV must do
 
@@ -74,6 +74,9 @@ There is no discovery: JackUI only contacts the addresses registered here.
   next video.
 - An error answer to "play" is not believed: some TVs answer an error and play.
   What counts is the position moving.
+- A TV that says it is playing but stays at zero for 8 seconds gets a pause and
+  a play, up to 3 times: that LG hangs on the first frame of every video after
+  the first. Expect about 15 seconds until the picture moves.
 - A session ends when the film ends, somebody stops it here or on the TV,
   another video takes over (which is left alone), the TV is silent for 2
   minutes, stuck for 3 or paused for an hour, or the server stops.

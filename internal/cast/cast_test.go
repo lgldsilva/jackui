@@ -65,7 +65,7 @@ type fixture struct {
 
 // quick is every limit scaled down; a test changes the one it is about.
 var quick = Timing{
-	Poll: 10 * time.Millisecond, Start: 1500 * time.Millisecond, Resend: 60 * time.Millisecond,
+	Poll: 10 * time.Millisecond, Start: 1500 * time.Millisecond, Resend: 60 * time.Millisecond, Nudge: 60 * time.Millisecond,
 	Quarantine: 100 * time.Millisecond, Free: 2 * time.Second, Lost: 150 * time.Millisecond,
 	Stalled: time.Minute, Paused: time.Minute, Unread: 80 * time.Millisecond, Keep: time.Minute,
 }
@@ -230,6 +230,26 @@ func TestPlayIsSentOnceMore(t *testing.T) {
 	eventually(t, "playing", func() bool { return f.view(v.ID).State == StatePlaying })
 	if n := f.tv.Now().Count("Play"); n != 2 {
 		t.Fatalf("Play sent %d times", n)
+	}
+}
+
+// Seen on an LG webOS 3.5: every video after the first says PLAYING and stays on
+// the first frame until it is paused and played.
+func TestTVHangingOnTheFirstFrameIsNudged(t *testing.T) {
+	f := newFixture(t)
+	f.tv.Do(func(s *casttest.State) { s.Hangs = true })
+	f.playing()
+	if s := f.tv.Now(); s.Count("Pause") != 1 || s.Count("Play") != 2 {
+		t.Fatalf("sent %v", s.Actions)
+	}
+}
+
+func TestNudgesAreFew(t *testing.T) {
+	f := newFixture(t, func(tm *Timing) { tm.Start = 600 * time.Millisecond })
+	f.tv.Do(func(s *casttest.State) { s.Frozen = true })
+	f.ends(f.start().ID, "tv_did_not_play")
+	if n := f.tv.Now().Count("Pause"); n != maxNudges {
+		t.Fatalf("nudged %d times", n)
 	}
 }
 

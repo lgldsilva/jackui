@@ -223,17 +223,15 @@ func (s *session) begin() (reading, error) {
 // decode the file also says PLAYING, and stays at zero.
 func (s *session) awaitPicture(ctx context.Context) (reading, error) {
 	c, t := s.m.cfg.Client, s.m.cfg.Timing
-	asked, resent, first := time.Now(), false, -1.0
+	p := prodder{asked: time.Now()}
+	first := -1.0
 	for {
 		r, err := c.read(ctx, s.control)
 		if err == nil && r.uri == s.videoURL() {
 			if advanced(&first, r) {
 				return r, nil
 			}
-			if r.idle() && !resent && time.Since(asked) > t.Resend {
-				resent = true
-				_ = s.order(c.play(ctx, s.control))
-			}
+			s.prod(ctx, &p, r)
 		}
 		if ctx.Err() != nil {
 			return reading{}, errNotPlaying
@@ -242,6 +240,37 @@ func (s *session) awaitPicture(ctx context.Context) (reading, error) {
 			return reading{}, errNotPlaying // the cause that ended s.ctx wins
 		}
 	}
+}
+
+const maxNudges = 3
+
+// prodder is what was already done to a TV that does not start.
+type prodder struct {
+	asked  time.Time
+	resent bool
+	nudges int
+}
+
+// prod insists with a TV that holds our URL without playing it. One that is
+// still stopped gets Play once more. One that says PLAYING (or was left paused)
+// at zero gets a pause and a play: an LG webOS 3.5 shows the first frame and
+// hangs there on every video after the first, until that is done.
+func (s *session) prod(ctx context.Context, p *prodder, r reading) {
+	c, t, waited := s.m.cfg.Client, s.m.cfg.Timing, time.Since(p.asked)
+	switch {
+	case r.idle() && !p.resent && waited > t.Resend:
+		p.resent = true
+	case (r.state == tvPlaying || r.state == tvPaused) && r.position <= 0 && p.nudges < maxNudges && waited > t.Nudge:
+		p.nudges++
+		_ = s.order(c.pause(ctx, s.control))
+		if !s.sleep(t.Poll / 2) {
+			return
+		}
+	default:
+		return
+	}
+	p.asked = time.Now()
+	_ = s.order(c.play(ctx, s.control))
 }
 
 // advanced reports a position past the first one seen while playing.

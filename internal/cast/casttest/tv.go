@@ -39,6 +39,7 @@ type State struct {
 
 	Speed        float64           // film seconds per real second
 	Frozen       bool              // says PLAYING, never advances
+	Hangs        bool              // like Frozen, until paused and played
 	Off          bool              // answers nothing
 	Fault        map[string]int    // action → HTTP status; the action still runs
 	Refuse       map[string]bool   // action → fault that does NOT run
@@ -179,6 +180,10 @@ func (s *State) run(action string, a map[string]string) {
 	case "SetAVTransportURI":
 		s.URI, s.Metadata, s.Transport, s.Position = a["CurrentURI"], a["CurrentURIMetaData"], "STOPPED", 0
 	case "Play":
+		if s.Hangs && s.Transport == "PAUSED_PLAYBACK" {
+			s.Hangs, s.Frozen = false, false
+		}
+		s.Frozen = s.Frozen || s.Hangs
 		s.Transport = "PLAYING"
 	case "Pause":
 		s.Transport = "PAUSED_PLAYBACK"
