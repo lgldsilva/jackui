@@ -48,14 +48,19 @@ const (
 	   AND i.owner_id = $2 AND i.source_path LIKE 'swarm/' || $3 || '/%' AND d.seed_path = $4 AND i.target_account_id=$5 AND i.destination_id=$6
 	 ORDER BY i.created_at, i.id LIMIT $1`
 	// qLinked is unbounded on purpose: the orphan sweep must see EVERY
-	// referenced row (seeds are few).
+	// referenced row. Both joins are on whole primary keys, so they repeat no
+	// intent; as subqueries they were priced per file, which made PostgreSQL
+	// JIT-compile the query at every tick once packs had thousands of files.
 	qLinked = `SELECT i.id, i.owner_id, i.source_path, i.seed_requested, i.seed_download_id, i.seed_error,
-	 EXISTS (SELECT 1 FROM publication_intent_archives a WHERE a.intent_id = i.id),
+	 a.intent_id IS NOT NULL,
 	 i.target_account_id || '/' || i.destination_id,
-	 NOT EXISTS (SELECT 1 FROM publication_drive_grants g JOIN users u ON u.id = g.user_id
-	   WHERE g.user_id = i.owner_id AND g.account_id = i.target_account_id AND g.logical_id = i.destination_id
-	     AND u.status = 'active' AND u.role IN ('user', 'admin'))
-	 FROM publication_intents i WHERE i.seed_download_id IS NOT NULL ORDER BY i.created_at, i.id`
+	 g.user_id IS NULL
+	 FROM publication_intents i
+	 LEFT JOIN publication_intent_archives a ON a.intent_id = i.id
+	 LEFT JOIN (publication_drive_grants g JOIN users u
+	   ON u.id = g.user_id AND u.status = 'active' AND u.role IN ('user', 'admin'))
+	   ON g.user_id = i.owner_id AND g.account_id = i.target_account_id AND g.logical_id = i.destination_id
+	 WHERE i.seed_download_id IS NOT NULL ORDER BY i.created_at, i.id`
 	qSetError       = `UPDATE publication_intents SET seed_error = $2 WHERE id = $1 AND seed_requested`
 	qMarkUnseedable = `UPDATE publication_intents i SET seed_error = $1
 	 WHERE i.seed_requested AND i.seed_download_id IS NULL AND i.seed_error <> $1
