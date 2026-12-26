@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -264,6 +266,31 @@ func TestComicPagesNaturalOrder(t *testing.T) {
 		if pages[i] != want[i] {
 			t.Errorf("pages[%d] = %q, want %q", i, pages[i], want[i])
 		}
+	}
+}
+
+func TestComicPagesPreservesOriginalNamesAndTies(t *testing.T) {
+	src := makeZip(t, map[string][]byte{
+		"Capítulo/Page02.JPG":                    nil,
+		"CAPÍTULO/page2.jpg":                     nil,
+		"CAPÍTULO/Page10.jpg":                    nil,
+		"Capítulo/Page999999999999999999999.png": nil,
+		"cover.svg":                              nil,
+	})
+	entries, _, err := List(src, FormatZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, entry := range entries {
+		if IsComicPage(entry.Name) {
+			want = append(want, entry.Name)
+		}
+	}
+	sort.Slice(want, func(i, j int) bool { return NaturalLess(want[i], want[j]) })
+	got, err := ComicPages(src, FormatZip)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("ComicPages = %v, %v, want %v", got, err, want)
 	}
 }
 

@@ -5,12 +5,33 @@ import (
 	"unicode"
 )
 
+// comicPages keeps original archive names paired with their lowercase sort keys.
+// The listing belongs to ComicPages and can be reused once filtering is done.
+type comicPages struct {
+	names []string
+	keys  []Entry
+}
+
+func (p comicPages) Len() int { return len(p.names) }
+
+func (p comicPages) Less(i, j int) bool {
+	return naturalLessLower(p.keys[i].Name, p.keys[j].Name)
+}
+
+func (p comicPages) Swap(i, j int) {
+	p.names[i], p.names[j] = p.names[j], p.names[i]
+	p.keys[i].Name, p.keys[j].Name = p.keys[j].Name, p.keys[i].Name
+}
+
 // NaturalLess compares two strings "the way humans expect": digit runs compare
 // numerically, the rest case-insensitively. Needed for comic pages — plain
 // lexicographic sort puts "page10.jpg" before "page2.jpg" and scrambles the
 // reading order of most CBZ files in the wild.
 func NaturalLess(a, b string) bool {
-	la, lb := strings.ToLower(a), strings.ToLower(b)
+	return naturalLessLower(strings.ToLower(a), strings.ToLower(b))
+}
+
+func naturalLessLower(la, lb string) bool {
 	for la != "" && lb != "" {
 		if isDigit(la[0]) && isDigit(lb[0]) {
 			na, ra := takeNumber(la)

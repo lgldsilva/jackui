@@ -44,11 +44,10 @@ func DetectAudioFlags(title string) AudioFlags {
 	// Scraped titles can carry NFD-decomposed accents (e.g. "PORTUGUE\u0302S",
 	// the classic macOS form); normalize to NFC so accented tokens still match.
 	title = norm.NFC.String(title)
-	tokens := tokenizeRelease(title)
-	// "Movie.2023.1080p.BluRay.x264-DUB" ends with a release group named
-	// "DUB": that occurrence is a group tag and must not count as a flag.
-	// Mid-title DUB tags (e.g. "Movie.DUB.1080p-GROUP") still count.
-	dubGroupAtEnd := trailingDubReleaseGroup(title)
+	tokens := strings.FieldsFunc(title, isFlagSeparator)
+	for i, token := range tokens {
+		tokens[i] = strings.ToLower(token)
+	}
 
 	var flags AudioFlags
 	for i, tok := range tokens {
@@ -58,7 +57,8 @@ func DetectAudioFlags(title string) AudioFlags {
 		case "dublado":
 			flags.Dub = true
 		case "dub":
-			if i == len(tokens)-1 && dubGroupAtEnd {
+			// Only the final DUB token can be a release group.
+			if i == len(tokens)-1 && trailingDubReleaseGroup(title) {
 				continue
 			}
 			flags.Dub = true
@@ -78,18 +78,6 @@ func DetectAudioFlags(title string) AudioFlags {
 		}
 	}
 	return flags
-}
-
-// tokenizeRelease splits a title into lowercase tokens on the scene/P2P
-// separators ('.', '_', '-', '[', ']', '(', ')' and any Unicode whitespace,
-// including NBSP).
-func tokenizeRelease(title string) []string {
-	parts := strings.FieldsFunc(title, isFlagSeparator)
-	tokens := make([]string, len(parts))
-	for i, p := range parts {
-		tokens[i] = strings.ToLower(p)
-	}
-	return tokens
 }
 
 // isFlagSeparator reports whether r separates tokens in a release title: the

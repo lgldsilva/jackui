@@ -62,6 +62,12 @@ func New(db *sql.DB) (*Store, error) {
 // rather than calling lower(info_hash) keeps idx_dl_hash_file usable.
 const (
 	rowsOfDelta = `FROM downloads dl WHERE dl.info_hash IN (u.h, upper(u.h))`
+	// joinRows does the same for every hash of $1 at once, grouped by u.h: with a
+	// few huge packs that is one pass over downloads, not one per torrent.
+	joinRows = `FROM unnest($1::text[]) AS u(h)
+   CROSS JOIN LATERAL (VALUES (u.h), (upper(u.h))) AS s(spelling)
+   JOIN downloads dl ON dl.info_hash = s.spelling
+ GROUP BY u.h`
 	rowsOfTotal = `FROM downloads dl WHERE dl.info_hash IN (t.info_hash, upper(t.info_hash))`
 	// current is false for totals that began before the oldest download row
 	// there is now: their first download is gone, and they start over. That is
@@ -91,7 +97,7 @@ const qAdd = `INSERT INTO torrent_totals AS t (info_hash, downloaded, uploaded, 
    CASE WHEN u.s > 0 THEN clock_timestamp() ELSE GREATEST(LEAST(u.since, clock_timestamp()), r.since) END
  FROM unnest($1::text[], $2::bigint[], $3::bigint[], $4::bigint[], $5::bigint[], $6::timestamptz[], $7::timestamptz[],
      $8::timestamptz[], $9::timestamptz[]) AS u(h, d, u, a, s, la, sc, since, row_since)
-   CROSS JOIN LATERAL (SELECT min(dl.created_at) AS since ` + rowsOfDelta + `) r
+   JOIN (SELECT u.h, min(dl.created_at) AS since ` + joinRows + `) r ON r.h = u.h
  WHERE r.since <= u.row_since
  ORDER BY u.h
  ON CONFLICT (info_hash) DO UPDATE SET
@@ -193,12 +199,9 @@ func (s *Store) Get(ctx context.Context, asked []Asked) (map[Asked]Stored, error
 	return out, rows.Err()
 }
 
-const qRows = `SELECT u.h, r.since, EXTRACT(EPOCH FROM clock_timestamp() - r.since)::float8, r.finished
- FROM unnest($1::text[]) AS u(h) CROSS JOIN LATERAL (
-   SELECT min(dl.created_at) AS since,
-     COALESCE(bool_and(dl.status = 'completed') FILTER (WHERE dl.archived_at IS NULL), false) AS finished
-   ` + rowsOfDelta + `) r
- WHERE r.since IS NOT NULL`
+const qRows = `SELECT u.h, min(dl.created_at), EXTRACT(EPOCH FROM clock_timestamp() - min(dl.created_at))::float8,
+   COALESCE(bool_and(dl.status = 'completed') FILTER (WHERE dl.archived_at IS NULL), false)
+ ` + joinRows
 
 // Rows returns the Row of each given torrent that has a download row.
 func (s *Store) Rows(ctx context.Context, hashes []string) (map[string]Row, error) {

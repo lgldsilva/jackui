@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 // benchSchema creates a minimal downloads table compatible with dlSelect
 // (in-memory sqlite — the modernc driver registers "sqlite").
-func benchSchema(b *testing.B) *Store {
+func benchSchema(b testing.TB) *Store {
 	b.Helper()
 	pool, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -46,7 +47,10 @@ func benchSchema(b *testing.B) *Store {
 		dest_subdir      TEXT NOT NULL DEFAULT '',
 		completion_dest  TEXT NOT NULL DEFAULT '',
 		linked           INTEGER NOT NULL DEFAULT 0,
-		seed_stopped_at  TIMESTAMP
+		seed_stopped_at  TIMESTAMP,
+		keep_seeding     BOOLEAN NOT NULL DEFAULT false,
+		archived_at      TIMESTAMP,
+		seed_after       BOOLEAN NOT NULL DEFAULT false
 	);`
 	if _, err := pool.Exec(ddl); err != nil {
 		b.Fatalf("create table: %v", err)
@@ -56,6 +60,47 @@ func benchSchema(b *testing.B) *Store {
 		b.Fatalf("new store: %v", err)
 	}
 	return store
+}
+
+func TestStoreListSQLiteOptionalTimes(t *testing.T) {
+	s := benchSchema(t)
+	_, err := s.db.ExecContext(t.Context(), `INSERT INTO downloads
+		(user_id, info_hash, file_index, file_path, file_size, name, magnet, created_at)
+		VALUES (1, 'A', 0, 'a', 2, 'a', 'm', '2026-01-01'),
+		       (1, 'B', 1, 'b', 2, 'b', 'm', '2026-01-02'),
+		       (1, 'C', 2, 'c', 2, 'c', 'm', '2026-01-03')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.db.ExecContext(t.Context(), `UPDATE downloads SET
+		started_at = '2026-01-03', completed_at = '2026-01-04', queued_since = '2026-01-05',
+		seed_stopped_at = '2026-01-06', archived_at = '2026-01-07', keep_seeding = true, seed_after = true
+		WHERE info_hash = 'B'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The list skips a malformed row and must still read the following rows.
+	if _, err := s.db.ExecContext(t.Context(), `UPDATE downloads SET started_at = 'invalid' WHERE info_hash = 'C'`); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.List(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].InfoHash != "b" || list[1].InfoHash != "a" {
+		t.Fatalf("unexpected downloads: %+v", list)
+	}
+	if !list[0].KeepSeeding || !list[0].SeedAfter || list[1].KeepSeeding || list[1].SeedAfter {
+		t.Fatalf("unexpected seed flags: %+v", list)
+	}
+	for i, d := range list {
+		for j, got := range []*time.Time{d.StartedAt, d.CompletedAt, d.QueuedSince, d.SeedStoppedAt, d.ArchivedAt} {
+			want := time.Date(2026, time.January, j+3, 0, 0, 0, 0, time.UTC)
+			if (i == 0 && (got == nil || !got.Equal(want))) || (i == 1 && got != nil) {
+				t.Errorf("row %d, timestamp %d: got %v", i, j, got)
+			}
+		}
+	}
 }
 
 func benchSeedRows(b *testing.B, s *Store, n int) {
