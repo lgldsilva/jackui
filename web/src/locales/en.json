@@ -2829,6 +2829,7 @@
     "position": "Position on the TV",
     "stop": "Continue here",
     "stopOnly": "Stop on the TV",
+    "stopOther": "Stop what somebody else plays on {{device}}",
     "dismiss": "Dismiss",
     "plain": "The video crosses the local network unencrypted. Audio and embedded subtitle tracks are switched with the TV's remote.",
     "subtitleSent": "The chosen subtitle goes along.",
@@ -2877,7 +2878,8 @@
       "save": "Save",
       "remove": "Remove TV",
       "saved": "Saved.",
-      "identity": "Saving reads the TV over the network and confirms its identity."
+      "verify": "Check the TV again",
+      "identity": "A new address is read over the network, and the TV found there becomes the approved one. If the TV was replaced, use “Check the TV again”."
     }
   }
 }

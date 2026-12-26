@@ -2829,6 +2829,7 @@
     "position": "Posição na TV",
     "stop": "Continuar aqui",
     "stopOnly": "Parar na TV",
+    "stopOther": "Parar o que outra pessoa toca em {{device}}",
     "dismiss": "Fechar aviso",
     "plain": "O vídeo vai pela rede local sem criptografia. O áudio e as legendas embutidas são trocados no controle da TV.",
     "subtitleSent": "A legenda escolhida vai junto.",
@@ -2877,7 +2878,8 @@
       "save": "Salvar",
       "remove": "Remover TV",
       "saved": "Salvo.",
-      "identity": "Salvar lê a TV pela rede e confirma a identidade dela."
+      "verify": "Conferir a TV de novo",
+      "identity": "Um endereço novo é lido pela rede, e a TV encontrada nele passa a ser a aprovada. Se a TV foi trocada, use “Conferir a TV de novo”."
     }
   }
 }

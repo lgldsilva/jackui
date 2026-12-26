@@ -325,7 +325,9 @@ export default function PlayerModal({
 
   // Play on a TV: while it lasts, the TV's position is the one that counts.
   const cast = useCast({
-    info, selectedFile, videoRef, libraryEntryID, incognito, audioMode,
+    info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, resumePosition,
+    getPlayhead: () => progressStore.getSnapshot().currentTime,
+    onStart: () => setShowResumePrompt(false),
     subtitle: { subActive: subActive ?? subs.autoSub?.id ?? null, sidecarIdx, embeddedSub, customSubURL, sidecars: subs.sidecars },
   })
 

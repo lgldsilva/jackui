@@ -229,19 +229,20 @@ func (m *Manager) Command(id string, claims *auth.Claims, action string, positio
 }
 
 // Busy reports whether a TV is taken (also while an ended session waits for it
-// to be quiet) and, to its owner only, the session playing on it.
-func (m *Manager) Busy(host string, claims *auth.Claims) (busy bool, own *View) {
+// to be quiet) and, to its owner or an admin, the session playing on it.
+func (m *Manager) Busy(host string, claims *auth.Claims) (busy bool, playing *View, mine bool) {
 	m.mu.Lock()
 	s := m.slots[host]
 	m.mu.Unlock()
 	if s == nil {
-		return false, nil
+		return false, nil, false
 	}
 	v := s.snapshot()
-	if v.State != StateEnded && s.req.Claims.UserID == claims.UserID {
-		own = &v
+	mine = s.req.Claims.UserID == claims.UserID
+	if v.State == StateEnded || !mine && claims.Role != auth.RoleAdmin {
+		return true, nil, false
 	}
-	return true, own
+	return true, &v, mine
 }
 
 // EndDevice ends whatever plays on a TV whose registration changed or left.

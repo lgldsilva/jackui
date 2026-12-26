@@ -26,6 +26,10 @@ type reading struct {
 
 func (r reading) idle() bool { return r.state == tvStopped || r.state == tvEmpty }
 
+// unknown: the TV does something and does not say with which URL. That is not
+// the same as somebody else's.
+func (r reading) unknown() bool { return r.uri == "" && !r.idle() }
+
 // read asks the renderer for its state, position and current URL.
 func (c *Client) read(ctx context.Context, control string) (reading, error) {
 	st, err := c.call(ctx, control, "GetTransportInfo")
@@ -40,7 +44,11 @@ func (c *Client) read(ctx context.Context, control string) (reading, error) {
 	r.uri, r.position, r.duration = pos["TrackURI"], parseClock(pos["RelTime"]), parseClock(pos["TrackDuration"])
 	if r.uri == "" || r.uri == notImplemented {
 		r.uri = ""
-		if media, err := c.call(ctx, control, "GetMediaInfo"); err == nil && media["CurrentURI"] != notImplemented {
+		media, err := c.call(ctx, control, "GetMediaInfo")
+		if err != nil {
+			return reading{}, err
+		}
+		if media["CurrentURI"] != notImplemented {
 			r.uri = media["CurrentURI"]
 		}
 	}

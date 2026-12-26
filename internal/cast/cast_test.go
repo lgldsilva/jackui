@@ -146,7 +146,7 @@ func (f *fixture) ends(id, reason string) {
 
 func (f *fixture) free() {
 	f.t.Helper()
-	eventually(f.t, "TV free", func() bool { busy, _ := f.m.Busy(f.tv.Host, ana); return !busy })
+	eventually(f.t, "TV free", func() bool { busy, _, _ := f.m.Busy(f.tv.Host, ana); return !busy })
 }
 
 func TestPlaysPausesSeeksAndStops(t *testing.T) {
@@ -269,6 +269,42 @@ func TestSeekThatNeverHappensKeepsPlaying(t *testing.T) {
 	eventually(t, "real position", func() bool { g := f.view(v.ID); return g.State == StatePlaying && g.Position < 100 })
 }
 
+// Until the TV is where the viewer asked, zero is not a position to report:
+// clients save what they read.
+func TestStartingKeepsThePositionAsked(t *testing.T) {
+	f := newFixture(t)
+	f.tv.Do(func(s *casttest.State) { s.Refuse = map[string]bool{"Seek": true}; s.Speed = 1 })
+	v := f.start(func(r *Request) { r.Position = 3000 })
+	eventually(t, "seek sent", func() bool { return f.tv.Now().Count("Seek") > 0 })
+	if g := f.view(v.ID); g.State != StateStarting || g.Position != 3000 {
+		t.Fatalf("during the seek: %+v", g)
+	}
+	_ = f.m.Stop(v.ID, ana)
+	f.ends(v.ID, "stopped_here")
+	if g := f.view(v.ID); g.Position != 3000 {
+		t.Fatalf("after giving up: %+v", g)
+	}
+}
+
+// Not knowing what the TV plays is silence, not somebody else's video.
+func TestUnreadableURLIsNotOtherMedia(t *testing.T) {
+	for name, change := range map[string]func(*casttest.State){
+		"GetMediaInfo fails": func(s *casttest.State) { s.HideURI = true; s.Fault = map[string]int{"GetMediaInfo": 500} },
+		"no URL at all":      func(s *casttest.State) { s.HideURI, s.URI = true, "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, func(tm *Timing) { tm.Free = 500 * time.Millisecond })
+			v := f.playing()
+			f.tv.Do(change)
+			f.ends(v.ID, "tv_lost")
+			f.free()
+			if s := f.tv.Now(); s.Count("Stop") == 0 || s.Transport != "STOPPED" {
+				t.Fatalf("left playing: %+v", s)
+			}
+		})
+	}
+}
+
 func TestEndings(t *testing.T) {
 	for name, c := range map[string]struct {
 		timing func(*Timing)
@@ -368,10 +404,11 @@ func TestOneSessionPerTV(t *testing.T) {
 
 	for name, c := range map[string]struct {
 		claims *auth.Claims
-		own    bool
-	}{"owner": {ana, true}, "admin": {root, false}, "other": {bia, false}} {
-		if busy, own := f.m.Busy(f.tv.Host, c.claims); !busy || (own != nil) != c.own {
-			t.Errorf("%s sees busy=%v own=%v", name, busy, own)
+		sees   bool
+		mine   bool
+	}{"owner": {ana, true, true}, "admin": {root, true, false}, "other": {bia, false, false}} {
+		if busy, v, mine := f.m.Busy(f.tv.Host, c.claims); !busy || (v != nil) != c.sees || mine != c.mine {
+			t.Errorf("%s sees busy=%v session=%v mine=%v", name, busy, v, mine)
 		}
 	}
 	if _, err := f.m.Get(v.ID, bia); !errors.Is(err, ErrNoSession) {
@@ -458,7 +495,7 @@ func TestStartRefusals(t *testing.T) {
 	if f.content.held.Load() != 2 || f.content.released.Load() != 2 {
 		t.Fatal("a refused start must give the torrent back")
 	}
-	if busy, _ := f.m.Busy(f.tv.Host, ana); busy || len(f.tv.Now().Actions) != 0 {
+	if busy, _, _ := f.m.Busy(f.tv.Host, ana); busy || len(f.tv.Now().Actions) != 0 {
 		t.Fatal("a refused start must not touch the TV")
 	}
 	f.m.Close()

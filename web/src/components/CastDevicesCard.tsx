@@ -29,8 +29,8 @@ function DeviceForm({ device, users, onSaved, onRemoved }: Readonly<{
       setBusy(false)
     }
   }
-  const save = () => run(async () => {
-    const d = await castAdminSave(draft)
+  const save = (verify = false) => run(async () => {
+    const d = await castAdminSave(draft, verify)
     setDraft(d); setSaved(true)
     onSaved(d)
   })
@@ -53,9 +53,14 @@ function DeviceForm({ device, users, onSaved, onRemoved }: Readonly<{
       <input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} placeholder={t('cast.admin.location')} aria-label={t('cast.admin.location')} className="input-field min-h-[40px] font-mono text-xs" />
       <UserAccessPicker allUsers={people} selected={people.filter(u => draft.users.includes(u.id)).map(u => u.username)} onToggle={toggle} />
       <div className="flex items-center gap-3">
-        <button type="button" onClick={save} disabled={busy || !draft.location.trim()} className="btn-primary flex items-center gap-2 text-sm py-1.5 disabled:opacity-50">
+        <button type="button" onClick={() => void save()} disabled={busy || !draft.location.trim()} className="btn-primary flex items-center gap-2 text-sm py-1.5 disabled:opacity-50">
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {t('cast.admin.save')}
         </button>
+        {device.id !== 0 && (
+          <button type="button" onClick={() => void save(true)} disabled={busy || !draft.location.trim()} title={t('cast.admin.identity')} className="btn-secondary text-sm py-1.5 disabled:opacity-50">
+            {t('cast.admin.verify')}
+          </button>
+        )}
         {saved && <span role="status" className="text-xs text-green-600 dark:text-green-400">{t('cast.admin.saved')}</span>}
         {error && <span role="alert" className="text-xs text-red-500 dark:text-red-400">{error}</span>}
       </div>

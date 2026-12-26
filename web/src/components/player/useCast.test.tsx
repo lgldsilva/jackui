@@ -20,15 +20,16 @@ const info = {
 const noSub: SubtitleChoice = { subActive: null, sidecarIdx: null, embeddedSub: null, customSubURL: null, sidecars: [] }
 const session = (over: Partial<CastSession> = {}): CastSession => ({ id: 's1', deviceId: 1, device: 'Sala', infoHash: HASH, fileIndex: 0, title: 'a', state: 'playing', position: 100, duration: 1000, ...over })
 const sala = (over: Partial<CastDevice> = {}): CastDevice => ({ id: 1, name: 'Sala', busy: false, ...over })
-const mine = (over: Partial<CastSession> = {}) => sala({ busy: true, session: session(over) })
+const mine = (over: Partial<CastSession> = {}) => sala({ busy: true, session: session(over), mine: true })
 
 let video: HTMLVideoElement
+const started = vi.fn()
 let paused: ReturnType<typeof vi.fn>
 let positionRef: ReturnType<typeof useCast>['positionRef']
 
 type Args = Partial<Parameters<typeof useCast>[0]>
 function Harness(over: Args) {
-  const cast = useCast({ info, selectedFile: 0, videoRef: { current: video }, libraryEntryID: 9, incognito: false, audioMode: false, subtitle: noSub, ...over })
+  const cast = useCast({ info, selectedFile: 0, videoRef: { current: video }, libraryEntryID: 9, incognito: false, audioMode: false, subtitle: noSub, getPlayhead: () => 0, resumePosition: null, onStart: started, ...over })
   positionRef = cast.positionRef
   return <><CastBar cast={cast} /><CastMenu cast={cast} /></>
 }
@@ -41,13 +42,15 @@ beforeEach(async () => {
   vi.useFakeTimers()
   video = document.createElement('video')
   paused = vi.fn()
+  document.body.append(video) // its events must reach the document
+  started.mockClear()
   video.pause = paused as unknown as () => void
   Object.values(m).forEach(f => f.mockReset().mockResolvedValue(undefined))
   m.devices.mockResolvedValue([sala()])
   m.start.mockResolvedValue(session({ state: 'starting', position: 40, duration: 0 }))
   m.get.mockResolvedValue(session())
 })
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { cleanup(); video.remove(); vi.useRealTimers() })
 
 describe('play on TV', () => {
   it('starts at the current position, pauses here and follows the TV', async () => {
@@ -66,6 +69,40 @@ describe('play on TV', () => {
     paused.mockClear()
     video.dispatchEvent(new Event('play'))
     expect(paused).toHaveBeenCalledOnce()
+  })
+
+  // Regression: the TV began at zero and then overwrote the saved position.
+  it.each([
+    ['the saved position, while the resume prompt is open', { resumePosition: 3600 }, 3600],
+    ['the last position here, when the video failed', { resumePosition: 3600, getPlayhead: () => 4000, videoRef: { current: null } }, 4000],
+    ['zero, with nothing saved', {}, 0],
+  ] as [string, Args, number][])('starts from %s', async (_, over, position) => {
+    await open(over)
+    await click('Play on TV')
+    await click(/Sala/, 'menuitem')
+    expect(m.start).toHaveBeenCalledWith(expect.objectContaining({ position }))
+    expect(started).toHaveBeenCalledOnce()
+    expect(m.resume).not.toHaveBeenCalled()
+  })
+
+  it('the saved position is not used for another episode', async () => {
+    const args = { info, videoRef: { current: video }, resumePosition: 3600 }
+    const { rerender } = render(<Harness {...args} />)
+    rerender(<Harness {...args} selectedFile={1} />)
+    await flush()
+    await click('Play on TV')
+    await click(/Sala/, 'menuitem')
+    expect(m.start).toHaveBeenCalledWith(expect.objectContaining({ fileIndex: 1, position: 0 }))
+  })
+
+  it('an administrator stops, but never adopts, the session of somebody else', async () => {
+    m.devices.mockResolvedValue([sala({ busy: true, session: session(), mine: false })])
+    await open()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(paused).not.toHaveBeenCalled()
+    await click('Play on TV')
+    await click(/somebody else/, 'menuitem')
+    expect(m.stop).toHaveBeenCalledWith('s1')
   })
 
   it('commands the TV', async () => {
@@ -122,6 +159,8 @@ describe('play on TV', () => {
     expect(video.currentTime).toBe(0)
     await click('Dismiss')
     expect(screen.queryByRole('status')).toBeNull()
+    // Closing the player now must still save "watched", not the old position.
+    expect(positionRef.current?.position).toBe(999)
   })
 
   it('a session the server forgot ends; a network failure is only retried', async () => {

@@ -37,10 +37,13 @@ type castDeviceBody struct {
 	Name     string `json:"name"`
 	Location string `json:"location"`
 	Users    []int  `json:"users"`
+	// Verify reads the TV again at the same address, approving what is there.
+	Verify bool `json:"verify"`
 }
 
-// CastAdminSave handles POST /api/admin/cast/devices and PUT .../:id: it reads
-// the TV's description, so saving also approves the identity it finds there.
+// CastAdminSave handles POST /api/admin/cast/devices and PUT .../:id. A new
+// address (or verify) is read and its identity approved; otherwise the TV is
+// not contacted, so access can be taken away while it is off.
 func CastAdminSave(h *Cast) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := castDeviceID(c)
@@ -70,6 +73,11 @@ func (h *Cast) saveDevice(ctx context.Context, id int64, body castDeviceBody) (c
 		}
 	}
 	location := strings.TrimSpace(body.Location)
+	if id != 0 && location == before.Location && !body.Verify {
+		before.Name = cmp.Or(strings.TrimSpace(body.Name), before.Name)
+		before.Users = append([]int{}, body.Users...)
+		return h.Store.Save(ctx, before)
+	}
 	host, err := h.Client.Host(location)
 	if err != nil {
 		return cast.Device{}, err

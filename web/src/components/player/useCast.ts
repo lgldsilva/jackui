@@ -36,7 +36,7 @@ function usePolledSession(session: CastSession | null, setSession: React.Dispatc
 // useCast is "play on a TV" as the player sees it. It lives with the player,
 // not with the toolbar, so minimizing keeps it. The server owns the session:
 // closing the tab leaves the TV playing, and reopening finds it again.
-export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, subtitle }: {
+export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, subtitle, getPlayhead, resumePosition, onStart }: {
   info: TorrentInfo | null
   selectedFile: number
   videoRef: React.RefObject<HTMLVideoElement | null>
@@ -44,10 +44,16 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
   incognito: boolean
   audioMode: boolean
   subtitle: SubtitleChoice
+  /** Last known position here, which survives a <video> that failed. */
+  getPlayhead: () => number
+  /** Saved position of the file the player opened with. */
+  resumePosition: number | null
+  onStart: () => void
 }) {
   const { t } = useTranslation()
   const [devices, setDevices] = useState<CastDevice[]>([])
   const [session, setSession] = useState<CastSession | null>(null)
+  const [dismissed, setDismissed] = useState('') // id of the session whose notice was closed
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const infoHash = info?.infoHash.toLowerCase() ?? ''
@@ -60,8 +66,8 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
     try {
       const list = await castDevices()
       setDevices(list)
-      const mine = list.flatMap(d => d.session ?? [])
-      setSession(s => s ?? mine.find(m => m.infoHash === infoHash && m.fileIndex === selectedFile) ?? mine[0] ?? null)
+      const mine = list.flatMap(d => (d.mine && d.session) || [])
+      setSession(s => (s && s.state !== 'ended' ? s : null) ?? mine.find(m => m.infoHash === infoHash && m.fileIndex === selectedFile) ?? mine[0] ?? s)
     } catch {
       setDevices([]) // the button hides; the player works without it
     }
@@ -72,27 +78,37 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
 
   usePolledSession(session, setSession)
 
+  // The saved position belongs to the file open when it was read, not to
+  // whichever episode is picked later.
+  const resume = useRef({ position: 0, file: -1 })
+  useEffect(() => {
+    resume.current = { position: resumePosition ?? 0, file: selectedFile }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a file switch must not re-home it
+  }, [resumePosition])
+
   // Where the viewer is, for everything that saves progress. Null means "the
   // video here tells".
   const positionRef = useRef<CastPosition | null>(null)
   const lastSave = useRef(0)
   useEffect(() => {
     positionRef.current = here && session.position > 0 ? { position: session.position, duration: session.duration } : null
-    if (here) trySaveResume(session.position, incognito, libraryEntryID, lastSave, session.duration, selectedFile)
+    if (here && session.state !== 'starting') trySaveResume(session.position, incognito, libraryEntryID, lastSave, session.duration, selectedFile)
   }, [here, session, incognito, libraryEntryID, selectedFile])
 
   // One screen at a time: while the TV plays this file, the video here stays
   // paused. Once it ended, playing here takes over.
   useEffect(() => {
-    const v = videoRef.current
-    if (!v || !here) return
-    if (live) v.pause()
-    const onPlay = () => {
+    if (!here) return
+    if (live) videoRef.current?.pause()
+    // On the document (capture): the <video> is replaced after an error.
+    const onPlay = (e: Event) => {
+      const v = videoRef.current
+      if (!v || e.target !== v) return
       if (live) v.pause()
       else setSession(null)
     }
-    v.addEventListener('play', onPlay)
-    return () => v.removeEventListener('play', onPlay)
+    document.addEventListener('play', onPlay, true)
+    return () => document.removeEventListener('play', onPlay, true)
   }, [here, live, videoRef])
 
   // Back from the TV: same position here, paused.
@@ -116,9 +132,12 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
   }
 
   const start = (deviceId: number) => attempt(async () => {
-    const position = videoRef.current?.currentTime ?? 0
+    const saved = resume.current.file === selectedFile ? resume.current.position : 0
+    const position = [videoRef.current?.currentTime ?? 0, getPlayhead(), saved].find(p => p > 1) ?? 0
+    const started = await castStart({ deviceId, infoHash, fileIndex: selectedFile, position, ...subtitleBody })
     lastSave.current = position
-    setSession(await castStart({ deviceId, infoHash, fileIndex: selectedFile, position, ...subtitleBody }))
+    setSession(started)
+    onStart()
   })
   const command = (action: 'pause' | 'resume' | 'seek', position = 0) => attempt(async () => {
     if (session) await castCommand(session.id, action, Math.max(0, position))
@@ -126,9 +145,16 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
   const stop = () => attempt(async () => {
     if (session) await castStop(session.id)
   })
-  const dismiss = () => { setSession(null); setError('') }
+  // Somebody else's session (administrators only).
+  const stopOther = (id: string) => attempt(async () => {
+    await castStop(id)
+    await refresh()
+  })
+  // Only the notice goes: the TV's last position still counts until the video
+  // here plays again.
+  const dismiss = () => { setDismissed(session?.id ?? ''); setError('') }
 
-  return { available: eligible && devices.length > 0, devices, session, here, live, pending, error, subtitleFate, positionRef, refresh, start, command, stop, dismiss }
+  return { available: eligible && devices.length > 0, devices, session: !live && session?.id === dismissed ? null : session, here, live, pending, error, subtitleFate, positionRef, refresh, start, command, stop, stopOther, dismiss }
 }
 
 export type Cast = ReturnType<typeof useCast>

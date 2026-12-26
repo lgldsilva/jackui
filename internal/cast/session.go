@@ -183,26 +183,29 @@ func (s *session) order(err error) error {
 
 // play starts the file and follows it; the error is why it ended.
 func (s *session) play() error {
-	if err := s.begin(); err != nil {
+	r, err := s.begin()
+	if err != nil {
 		return err
 	}
 	if s.req.Position > minSeek {
-		s.seekStart()
+		s.seekStart() // still starting meanwhile: zero is not where the viewer is
+	} else {
+		s.observe(r)
 	}
 	return s.follow()
 }
 
 // begin gets the TV to play our URL with a moving position.
-func (s *session) begin() error {
+func (s *session) begin() (reading, error) {
 	c, t := s.m.cfg.Client, s.m.cfg.Timing
 	ctx, cancel := context.WithTimeout(s.ctx, t.Start)
 	defer cancel()
 	ep, err := c.Describe(ctx, s.req.Device.Location)
 	if err != nil {
-		return errNoAnswer
+		return reading{}, errNoAnswer
 	}
 	if ep.UDN != s.req.Device.UDN {
-		return errIdentity
+		return reading{}, errIdentity
 	}
 	s.control = ep.ControlURL
 	meta := metadata{title: s.snapshot().Title, mime: mimeByExt[s.ext], uri: s.videoURL(), size: s.file.Size}
@@ -210,7 +213,7 @@ func (s *session) begin() error {
 		meta.subtitle = s.mediaURL(subtitleName)
 	}
 	if err := s.order(c.setURI(ctx, s.control, meta.uri, meta.didl())); err != nil && !delivered(err) {
-		return errNoAnswer
+		return reading{}, errNoAnswer
 	}
 	_ = s.order(c.play(ctx, s.control))
 	return s.awaitPicture(ctx)
@@ -218,15 +221,14 @@ func (s *session) begin() error {
 
 // awaitPicture waits for PLAYING with an advancing position: a TV that cannot
 // decode the file also says PLAYING, and stays at zero.
-func (s *session) awaitPicture(ctx context.Context) error {
+func (s *session) awaitPicture(ctx context.Context) (reading, error) {
 	c, t := s.m.cfg.Client, s.m.cfg.Timing
 	asked, resent, first := time.Now(), false, -1.0
 	for {
 		r, err := c.read(ctx, s.control)
 		if err == nil && r.uri == s.videoURL() {
 			if advanced(&first, r) {
-				s.observe(r)
-				return nil
+				return r, nil
 			}
 			if r.idle() && !resent && time.Since(asked) > t.Resend {
 				resent = true
@@ -234,10 +236,10 @@ func (s *session) awaitPicture(ctx context.Context) error {
 			}
 		}
 		if ctx.Err() != nil {
-			return errNotPlaying
+			return reading{}, errNotPlaying
 		}
 		if !s.sleep(t.Poll / 2) {
-			return errNotPlaying // the cause that ended s.ctx wins
+			return reading{}, errNotPlaying // the cause that ended s.ctx wins
 		}
 	}
 }
@@ -297,22 +299,17 @@ func (s *session) settle() {
 	if s.control == "" {
 		return // never commanded
 	}
-	c, t := s.m.cfg.Client, s.m.cfg.Timing
+	t := s.m.cfg.Timing
 	quiet := 0
 	var told time.Time
 	for deadline := time.Now().Add(t.Free); time.Now().Before(deadline); {
-		r, err := c.read(s.m.base, s.control)
-		switch {
-		case err != nil:
-			quiet = 0
-		case r.idle() || r.uri != s.videoURL():
+		r, err := s.m.cfg.Client.read(s.m.base, s.control)
+		known := err == nil && !r.unknown()
+		if known && (r.idle() || r.uri != s.videoURL()) {
 			quiet++
-		default:
+		} else {
 			quiet = 0
-			if time.Since(told) > 5*t.Poll {
-				told = time.Now()
-				_ = s.order(c.stop(s.m.base, s.control))
-			}
+			s.hush(known, &told)
 		}
 		if s.m.isClosing() || quiet >= strikes && time.Since(s.unsure) > t.Quarantine {
 			return
@@ -322,5 +319,17 @@ func (s *session) settle() {
 		case <-s.m.base.Done():
 			return
 		}
+	}
+}
+
+// hush tells the TV to stop. Holding our URL, it is told again now and then.
+// When what it holds is unknown, only once, and never if the last thing known
+// is that somebody else took it over.
+func (s *session) hush(ours bool, told *time.Time) {
+	again := ours && time.Since(*told) > 5*s.m.cfg.Timing.Poll
+	blind := !ours && told.IsZero() && s.snapshot().Reason != errOtherMedia.Error()
+	if again || blind {
+		*told = time.Now()
+		_ = s.order(s.m.cfg.Client.stop(s.m.base, s.control))
 	}
 }

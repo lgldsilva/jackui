@@ -29,6 +29,8 @@ func (s *session) follow() error {
 		case cmd := <-s.commands:
 			s.obey(cmd)
 			f.moved = time.Now()
+			tick.Reset(t.Poll) // give the TV time to obey before judging it
+			continue
 		case <-tick.C:
 		}
 		r, err := c.read(s.ctx, s.control)
@@ -38,6 +40,7 @@ func (s *session) follow() error {
 		if err := s.judge(&f, r, err, time.Now()); err != nil {
 			return err
 		}
+		tick.Reset(t.Poll) // a slow answer must not make two readings adjacent
 	}
 }
 
@@ -57,7 +60,7 @@ func (s *session) obey(cmd command) {
 // judge decides whether a reading ends the session.
 func (s *session) judge(f *follower, r reading, err error, now time.Time) error {
 	t := s.m.cfg.Timing
-	if err != nil {
+	if err != nil || r.unknown() {
 		if now.Sub(f.answered) > t.Lost {
 			return errLost
 		}

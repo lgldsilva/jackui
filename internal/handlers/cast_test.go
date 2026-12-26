@@ -288,23 +288,38 @@ func TestCastAdmin(t *testing.T) {
 
 	v := e.want(202, "", "ana", "POST", "/sessions", body(id, ""))
 	e.until(v["id"].(string), "playing")
-	if out := e.want(200, "", "root", "PUT", "/admin/"+id, good); out["name"] != "TV & sala" {
+	verify := strings.Replace(good, "{", `{"verify":true,`, 1)
+	if out := e.want(200, "", "root", "PUT", "/admin/"+id, good); out["name"] != "Sala" {
+		t.Fatalf("an empty name keeps the one saved: %v", out)
+	}
+	if out := e.want(200, "", "root", "PUT", "/admin/"+id, verify); out["name"] != "TV & sala" {
 		t.Fatalf("an empty name takes the TV's: %v", out)
+	}
+	// The admin finds and may stop another user's session, told apart from own.
+	if d := e.devices("root")[0].(map[string]any); d["session"].(map[string]any)["id"] != v["id"] || d["mine"] != false {
+		t.Fatalf("admin sees %v", d)
 	}
 	if _, v := e.do("root", "GET", "/sessions/"+v["id"].(string), ""); v["state"] != "playing" {
 		t.Fatalf("a rename ended the session: %v", v)
 	}
-	// Another identity at the address: saving approves it, and what played
-	// there was started on another TV.
+	// Another identity at the address: only an explicit check approves it, and
+	// what played there was started on another TV.
 	e.tv.Do(func(s *casttest.State) { s.UDN = "uuid:new" })
-	e.want(200, "", "root", "PUT", "/admin/"+id, good)
+	if out := e.want(200, "", "root", "PUT", "/admin/"+id, good); out["udn"] != "uuid:tv" {
+		t.Fatalf("a plain save approved another TV: %v", out)
+	}
+	e.want(200, "", "root", "PUT", "/admin/"+id, verify)
 	if v := e.until(v["id"].(string), "ended"); v["reason"] != "not_allowed" {
 		t.Fatalf("%v", v)
 	}
 	e.tv.Do(func(s *casttest.State) { s.Description = "<root/>" })
-	e.want(422, "not_renderer", "root", "PUT", "/admin/"+id, good)
+	e.want(422, "not_renderer", "root", "PUT", "/admin/"+id, verify)
 	e.tv.Do(func(s *casttest.State) { s.Off = true })
-	e.want(502, "unreachable", "root", "PUT", "/admin/"+id, good)
+	e.want(502, "unreachable", "root", "PUT", "/admin/"+id, verify)
+	revoked := `{"location":"` + e.tv.Location + `","users":[]}`
+	if out := e.want(200, "", "root", "PUT", "/admin/"+id, revoked); len(out["users"].([]any)) != 0 || len(e.devices("ana")) != 0 {
+		t.Fatalf("access is taken away with the TV off: %v", out)
+	}
 	if code, _ := e.do("root", "DELETE", "/admin/"+id, ""); code != 204 {
 		t.Fatalf("delete: %d", code)
 	}

@@ -48,6 +48,7 @@ type castDevice struct {
 	Name    string     `json:"name"`
 	Busy    bool       `json:"busy"`
 	Session *cast.View `json:"session,omitempty"`
+	Mine    bool       `json:"mine"` // the session is the caller's; an admin also sees the others
 }
 
 // CastDevices handles GET /api/cast/devices: the TVs the caller may use.
@@ -69,7 +70,7 @@ func CastDevices(h *Cast) gin.HandlerFunc {
 				continue
 			}
 			v := castDevice{ID: d.ID, Name: d.Name}
-			v.Busy, v.Session = h.Manager.Busy(d.Host, claims)
+			v.Busy, v.Session, v.Mine = h.Manager.Busy(d.Host, claims)
 			list = append(list, v)
 		}
 		c.JSON(http.StatusOK, gin.H{"enabled": true, "devices": list})

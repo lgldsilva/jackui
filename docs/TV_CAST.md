@@ -47,6 +47,10 @@ A bad value keeps the feature off and is logged at start.
    may use it. Administrators may use every TV. Reserve the TV's IP address in
    the router.
 
+The TV is contacted when its address is new or on **Check the TV again**, which
+approves the device found there (a replaced TV). Changing only the name or the
+people works with the TV off.
+
 There is no discovery: JackUI only contacts the addresses registered here.
 
 ## Security
@@ -81,12 +85,12 @@ There is no discovery: JackUI only contacts the addresses registered here.
 
 | Route | |
 |---|---|
-| `GET /api/cast/devices` | `{enabled, devices: [{id, name, busy, session?}]}`; `session` only to its owner |
+| `GET /api/cast/devices` | `{enabled, devices: [{id, name, busy, session?, mine}]}`; `session` only to its owner and to administrators, who may stop it |
 | `POST /api/cast/sessions` | `{deviceId, infoHash, fileIndex, position, sidecarIndex?, subtitleFileId?}` → 202 + session |
 | `GET /api/cast/sessions/:id` | `state`: `starting`, `playing`, `paused`, `ended` (+ `reason`) |
 | `POST /api/cast/sessions/:id/command` | `{action: pause\|resume\|seek, position}` → 202 |
 | `DELETE /api/cast/sessions/:id` | stop → 202 |
-| `GET/POST /api/admin/cast/devices`, `PUT/DELETE …/:id` | registration (administrators) |
+| `GET/POST /api/admin/cast/devices`, `PUT/DELETE …/:id` | registration (administrators); `{name, location, users, verify?}` |
 
 Refusals carry a stable `code`. Where the feature is off, the two lists answer
 `enabled: false` and the other routes do not exist.

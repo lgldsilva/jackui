@@ -16,8 +16,8 @@ export type CastSession = {
   reason?: string
 }
 
-/** session is present only on the caller's own session. */
-export type CastDevice = { id: number; name: string; busy: boolean; session?: CastSession }
+/** session shows to its owner and to administrators; mine tells them apart. */
+export type CastDevice = { id: number; name: string; busy: boolean; session?: CastSession; mine?: boolean }
 
 export type CastStart = {
   deviceId: number
@@ -55,8 +55,8 @@ export const castAdminList = async (): Promise<{ enabled: boolean; devices: Cast
   return { enabled: data.enabled, devices: data.devices ?? [] }
 }
 
-export const castAdminSave = async (d: Pick<CastAdminDevice, 'id' | 'name' | 'location' | 'users'>): Promise<CastAdminDevice> => {
-  const body = { name: d.name, location: d.location, users: d.users }
+export const castAdminSave = async (d: Pick<CastAdminDevice, 'id' | 'name' | 'location' | 'users'>, verify = false): Promise<CastAdminDevice> => {
+  const body = { name: d.name, location: d.location, users: d.users, verify }
   const { data } = d.id
     ? await api.put<CastAdminDevice>(`/admin/cast/devices/${d.id}`, body)
     : await api.post<CastAdminDevice>('/admin/cast/devices', body)

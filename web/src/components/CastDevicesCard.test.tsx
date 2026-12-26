@@ -25,8 +25,10 @@ describe('CastDevicesCard', () => {
     expect(screen.queryByRole('button', { name: 'root' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'bia' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(m.save).toHaveBeenCalledWith(expect.objectContaining({ id: 1, users: [2, 3] })))
+    await waitFor(() => expect(m.save).toHaveBeenCalledWith(expect.objectContaining({ id: 1, users: [2, 3] }), false))
     expect(await screen.findByRole('status')).toHaveTextContent('Saved.')
+    fireEvent.click(screen.getByRole('button', { name: 'Check the TV again' }))
+    await waitFor(() => expect(m.save).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1 }), true))
   })
 
   it('adds, explains a refusal and removes', async () => {
