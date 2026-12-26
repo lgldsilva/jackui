@@ -87,8 +87,8 @@ export default function CastDevicesCard() {
     }).catch(() => {}) // not an administrator, or an older server
   }, [])
   if (!rows) return null
-  const replace = (key: number, device: Draft) => setRows(rs => rs && rs.map(r => (r.key === key ? { key, device } : r)))
-  const drop = (key: number) => setRows(rs => rs && rs.filter(r => r.key !== key))
+  const replace = (key: number, device: Draft) => setRows(rs => rs?.map(r => (r.key === key ? { key, device } : r)) ?? null)
+  const drop = (key: number) => setRows(rs => rs?.filter(r => r.key !== key) ?? null)
   return (
     <section className="card flex flex-col gap-4">
       <h2 className="text-lg font-semibold text-text-primary flex items-center gap-2"><Tv className="w-5 h-5 text-blue-400" />{t('cast.admin.title')}</h2>

@@ -15,7 +15,12 @@ export function CastMenu({ cast }: { readonly cast: Cast }) {
         label={t('cast.button')}
         icon={<Tv className="w-4 h-4" />}
         active={open || (cast.live && cast.here)}
-        onClick={() => { if (!open) void cast.refresh(); setOpen(!open) }}
+        onClick={() => {
+          if (!open) {
+            void cast.refresh()
+          }
+          setOpen(!open)
+        }}
         aria-haspopup="menu"
         aria-expanded={open}
       />

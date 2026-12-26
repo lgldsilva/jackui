@@ -73,7 +73,8 @@ func (c CastConfig) Network() (CastNetwork, error) {
 	if _, _, err := net.SplitHostPort(listen); err != nil {
 		return n, errors.New("JACKUI_CAST_MEDIA_ADDR must be [host]:port")
 	}
-	return CastNetwork{MediaURL: "http://" + u.Host, Listen: listen, Self: self.Addr(), Subnet: subnet.Masked()}, nil
+	mediaURL := "http://" + u.Host // NOSONAR: go:S5332 — DLNA TVs refuse a private HTTPS server; see docs/TV_CAST.md
+	return CastNetwork{MediaURL: mediaURL, Listen: listen, Self: self.Addr(), Subnet: subnet.Masked()}, nil
 }
 
 // localNetwork admits private networks, and loopback for trying it out against

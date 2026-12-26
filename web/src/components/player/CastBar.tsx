@@ -47,6 +47,9 @@ export function CastBar({ cast }: { readonly cast: Cast }) {
   const { position, duration, state } = session
   const steady = state === 'playing' || state === 'paused'
   const seek = (to: number) => void cast.command('seek', duration > 0 ? Math.min(to, duration - 1) : to)
+  const reason = !live && session.reason && session.reason !== 'stopped_here'
+    ? t(`cast.reasons.${session.reason}`, { defaultValue: session.reason })
+    : ''
   return (
     <section aria-label={t('cast.menu')} className="px-3 py-2 bg-blue-500/10 border-b border-blue-500/30 flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <p role="status" className="flex items-center gap-2 text-xs text-text-primary min-w-0">
@@ -54,7 +57,7 @@ export function CastBar({ cast }: { readonly cast: Cast }) {
         <span className="truncate">
           {t(`cast.${state}`, { device: session.device })}
           {!here && ` · ${session.title}`}
-          {!live && session.reason && session.reason !== 'stopped_here' && ` · ${t(`cast.reasons.${session.reason}`, { defaultValue: session.reason })}`}
+          {reason && ` · ${reason}`}
         </span>
       </p>
       {live && (

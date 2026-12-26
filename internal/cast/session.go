@@ -80,8 +80,8 @@ type session struct {
 	req      Request
 	file     File
 	ext      string
-	control  string // set by play, read by settle (same goroutine)
-	ctx      context.Context
+	control  string          // set by play, read by settle (same goroutine)
+	ctx      context.Context // NOSONAR: go:S8242 — the playback's lifetime, not a request's
 	cancel   context.CancelCauseFunc
 	commands chan command
 	requests chan struct{}

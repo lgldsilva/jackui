@@ -152,10 +152,7 @@ func (tv *TV) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	st = tv.Now()
-	if code := st.Fault[action]; code != 0 || st.Refuse[action] {
-		if code == 0 {
-			code = http.StatusInternalServerError
-		}
+	if code := st.fault(action); code != 0 {
 		if code == http.StatusFound {
 			w.Header().Set("Location", "/elsewhere")
 		}
@@ -167,6 +164,14 @@ func (tv *TV) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:R xmlns:u="x">`+st.answer(action)+`</u:R></s:Body></s:Envelope>`)
+}
+
+// fault is the HTTP status the action fails with, 0 when it works.
+func (s *State) fault(action string) int {
+	if code := s.Fault[action]; code != 0 || !s.Refuse[action] {
+		return code
+	}
+	return http.StatusInternalServerError
 }
 
 func (s *State) run(action string, a map[string]string) {

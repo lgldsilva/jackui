@@ -59,7 +59,7 @@ type Config struct {
 // memory only; a restart ends them.
 type Manager struct {
 	cfg  Config
-	base context.Context // ends every call to a TV
+	base context.Context // NOSONAR: go:S8242 — the manager's lifetime, which outlives any request; ends every call to a TV
 	end  context.CancelFunc
 	wg   sync.WaitGroup
 

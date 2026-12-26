@@ -32,8 +32,6 @@ type Store struct{ db *sql.DB }
 // NewStore wraps the shared pool.
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
-const deviceColumns = `SELECT id, name, location, host, udn FROM cast_devices`
-
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	d := Device{Users: []int{}}
 	err := row.Scan(&d.ID, &d.Name, &d.Location, &d.Host, &d.UDN)
@@ -45,7 +43,7 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 
 // List returns every TV with its users.
 func (s *Store) List(ctx context.Context) ([]Device, error) {
-	rows, err := s.db.QueryContext(ctx, deviceColumns+` ORDER BY name, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, location, host, udn FROM cast_devices ORDER BY name, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +91,7 @@ func (s *Store) grants(ctx context.Context) (map[int64][]int, error) {
 
 // Get returns one TV, without its users.
 func (s *Store) Get(ctx context.Context, id int64) (Device, error) {
-	return scanDevice(s.db.QueryRowContext(ctx, deviceColumns+` WHERE id = $1`, id))
+	return scanDevice(s.db.QueryRowContext(ctx, `SELECT id, name, location, host, udn FROM cast_devices WHERE id = $1`, id))
 }
 
 // Granted reports whether the TV exists and the user may use it.
