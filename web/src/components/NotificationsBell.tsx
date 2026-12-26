@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { BellRing, Copy, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { AppNotification, notificationsList, notificationsMarkRead } from '../api/client'
-import { enablePush, isPushEnabled, isPushSupported } from '../lib/push'
+import { useAuthOptional } from '../auth/AuthContext'
+import { enablePush, isPushEnabled, isPushSupported, PUSH_CHANGED_EVENT } from '../lib/push'
 
 // NotificationsBell shows the in-app feed (watchlist hits) with an unread
 // badge, and hosts the "enable Web Push for this browser" CTA. Lives in the
 // NavHeader on desktop (sidebar footer) and mobile (top bar).
 export default function NotificationsBell() {
   const { t } = useTranslation()
+  const userId = useAuthOptional()?.user?.id ?? 0 // 0 = authentication is off
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<AppNotification[]>([])
   const [unread, setUnread] = useState(0)
@@ -26,7 +28,10 @@ export default function NotificationsBell() {
 
   useEffect(() => {
     refresh()
-    isPushEnabled().then(setPushOn)
+    const checkPush = () => { void isPushEnabled().then(setPushOn) }
+    checkPush()
+    globalThis.addEventListener(PUSH_CHANGED_EVENT, checkPush)
+    return () => globalThis.removeEventListener(PUSH_CHANGED_EVENT, checkPush)
   }, [])
 
   useEffect(() => {
@@ -56,7 +61,7 @@ export default function NotificationsBell() {
   const onEnablePush = async () => {
     setBusy(true)
     try {
-      setPushOn(await enablePush())
+      setPushOn(await enablePush(userId))
     } finally {
       setBusy(false)
     }

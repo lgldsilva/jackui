@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -54,7 +56,11 @@ func PushSubscribe(store *push.Store) gin.HandlerFunc {
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
 		if err := store.Subscribe(c.Request.Context(), userID, in.Endpoint, in.Keys.P256dh, in.Keys.Auth); err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
+			status := http.StatusBadRequest
+			if errors.Is(err, push.ErrEndpointTaken) {
+				status = http.StatusConflict
+			}
+			httpshared.RespondError(c, status, err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -81,6 +87,51 @@ func PushUnsubscribe(store *push.Store) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	}
+}
+
+// PushRelease — POST /api/auth/push/release. Unbinds the calling browser from
+// whichever account it notifies. Public on purpose: signing out must work with
+// an expired or revoked session, so the proof is the full subscription
+// (endpoint + keys), not the JWT. The answer never tells whether it existed.
+func PushRelease(store *push.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if store == nil {
+			httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, errPushDisabled)
+			return
+		}
+		var in pushSubscribeInput
+		if err := c.ShouldBindJSON(&in); err != nil || in.Endpoint == "" || in.Keys.P256dh == "" || in.Keys.Auth == "" {
+			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "endpoint and keys are required")
+			return
+		}
+		// Detached: signing out often races the page unload.
+		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+		defer cancel()
+		if err := store.Release(ctx, in.Endpoint, in.Keys.P256dh, in.Keys.Auth); err != nil {
+			log.Printf("push: release failed: %v", err)
+			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "could not release the push subscription")
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+}
+
+// PushMine — GET /api/push/mine?id=<hex sha256 of the endpoint>. Whether this
+// browser's subscription notifies the caller, and nobody else.
+func PushMine(store *push.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if store == nil {
+			httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, errPushDisabled)
+			return
+		}
+		userID, _, _ := auth.UserIDFromCtx(c)
+		mine, err := store.OwnsID(c.Request.Context(), userID, c.Query("id"))
+		if err != nil {
+			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"mine": mine})
 	}
 }
 

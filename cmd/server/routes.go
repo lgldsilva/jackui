@@ -218,6 +218,8 @@ func setupRouter(deps *appDeps) *gin.Engine {
 
 	log.Printf("Email (SMTP): %s", emailStatus(deps.mlr))
 
+	// Public: proof is the browser subscription itself (see PushRelease).
+	router.POST("/api/auth/push/release", handlers.PushRelease(deps.pushStore))
 	if deps.authStore != nil && deps.tokenMgr != nil {
 		pub := router.Group("/api/auth")
 		pub.POST("/login", handlers.Login(deps.authStore, deps.tokenMgr, deps.loginLockout))
@@ -823,6 +825,7 @@ func registerWatchlistRoutes(api *gin.RouterGroup, deps *appDeps) {
 	// Web Push + in-app notification feed. Handlers tolerate nil stores (503 /
 	// empty feed), so these are registered unconditionally.
 	api.GET("/push/vapid", handlers.PushVapidKey(deps.pushSender))
+	api.GET("/push/mine", handlers.PushMine(deps.pushStore))
 	api.POST("/push/subscribe", handlers.PushSubscribe(deps.pushStore))
 	api.POST("/push/unsubscribe", handlers.PushUnsubscribe(deps.pushStore))
 	api.GET("/notifications", handlers.NotificationsList(deps.pushStore))

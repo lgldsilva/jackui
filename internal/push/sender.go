@@ -134,6 +134,12 @@ func (s *Sender) notify(ctx context.Context, userID int, title, body, magnet, ur
 	}
 	msg := payloadFor(title, body, magnet, url)
 	for _, sub := range subs {
+		// Sends are sequential and slow (10s each at worst): the browser may have
+		// signed out or changed hands since the list was read. Unsure = not sent;
+		// the feed already has the notification.
+		if owns, err := s.store.Owns(ctx, userID, sub.Endpoint); err != nil || !owns {
+			continue
+		}
 		s.sendOne(ctx, sub, msg)
 	}
 	return nil

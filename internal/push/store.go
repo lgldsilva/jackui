@@ -70,23 +70,56 @@ func (s *Store) LoadOrCreateVAPID(ctx context.Context) (publicKey, privateKey st
 	}
 }
 
+// ErrEndpointTaken means the endpoint belongs to another user and the caller
+// did not present the keys of that very browser subscription.
+var ErrEndpointTaken = errors.New("push endpoint belongs to another user")
+
 // Subscribe upserts a browser endpoint for the user. An endpoint that changes
-// hands (browser profile re-login as another user) is re-owned, not duplicated.
-//
-// Accepted trade-off (#200): a user who knows another user's endpoint URL
-// could take it over (and with it that browser's notifications). Endpoints are
-// unguessable capability URLs issued by the push service and only ever leave
-// the browser through this API, so the risk is low; rejecting re-own would
-// instead break switching users in the same browser profile.
+// hands (browser profile re-login as another user) is re-owned, not duplicated —
+// but only for a caller presenting the subscription's own keys, which never
+// leave the browser except through this API: knowing the endpoint URL alone
+// must not take over somebody else's notifications.
 func (s *Store) Subscribe(ctx context.Context, userID int, endpoint, p256dh, auth string) error {
 	if endpoint == "" || p256dh == "" || auth == "" {
 		return errors.New("endpoint, p256dh and auth are required")
 	}
-	_, err := s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth) VALUES(?, ?, ?, ?)
 		ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh, auth=excluded.auth
+		WHERE push_subscriptions.user_id=excluded.user_id
+		   OR (push_subscriptions.p256dh=excluded.p256dh AND push_subscriptions.auth=excluded.auth)
 	`, userID, endpoint, p256dh, auth)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(ErrEndpointTaken, err)
+	}
+	return nil
+}
+
+// Release removes a browser subscription on proof of possession (endpoint plus
+// its keys), whoever owns it: a browser signing out may no longer hold a valid
+// session. Unknown or mismatched subscriptions are a silent no-op.
+func (s *Store) Release(ctx context.Context, endpoint, p256dh, auth string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE endpoint=? AND p256dh=? AND auth=?`, endpoint, p256dh, auth)
 	return err
+}
+
+// Owns reports whether the endpoint is registered to the user right now.
+func (s *Store) Owns(ctx context.Context, userID int, endpoint string) (bool, error) {
+	var owns bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM push_subscriptions WHERE user_id=? AND endpoint=?)`, userID, endpoint).Scan(&owns)
+	return owns, err
+}
+
+// OwnsID is Owns by the hex SHA-256 of the endpoint, so a GET can ask about a
+// subscription without putting its capability URL in access logs.
+func (s *Store) OwnsID(ctx context.Context, userID int, id string) (bool, error) {
+	var owns bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM push_subscriptions
+		WHERE user_id=? AND encode(sha256(convert_to(endpoint, 'UTF8')), 'hex')=?)`, userID, id).Scan(&owns)
+	return owns, err
 }
 
 // Unsubscribe removes the endpoint when owned by the user.
