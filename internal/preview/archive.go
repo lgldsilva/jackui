@@ -103,7 +103,11 @@ func ComicPages(src Source, format Format) ([]string, error) {
 			pages = append(pages, e.Name)
 		}
 	}
-	sort.Slice(pages, func(i, j int) bool { return NaturalLess(pages[i], pages[j]) })
+	keys := entries[:len(pages)]
+	for i, name := range pages {
+		keys[i].Name = strings.ToLower(name)
+	}
+	sort.Sort(comicPages{names: pages, keys: keys})
 	return pages, nil
 }
 
