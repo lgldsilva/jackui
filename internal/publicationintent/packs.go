@@ -228,7 +228,7 @@ func (s *Store) PackMembers(ctx context.Context, owner int64, k PackKey) ([]Inte
 // CancelPack cancels every file of the pack still staged or publishing
 // (Cancel for each, in one statement); it returns how many it cancelled.
 func (s *Store) CancelPack(ctx context.Context, owner int64, k PackKey) (int64, error) {
-	return s.packUpdate(ctx, qCancelPack, owner, k)
+	return s.CancelPackSample(ctx, owner, k, nil)
 }
 
 // RestagePack stages again every cancelled file of the pack that recorded

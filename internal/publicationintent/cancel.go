@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
+
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
 )
@@ -96,4 +99,61 @@ func (s *Store) whyNotOwned(ctx context.Context, owner int64, id string) error {
 func useFiles(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, dbutil.FilesUseLockSQL)
 	return err
+}
+
+// CancelPackSample captures primary counters before the cancellation fences the readers.
+func (s *Store) CancelPackSample(ctx context.Context, owner int64, k PackKey, read func(string) (int64, bool)) (int64, error) {
+	if !s.valid() || ctx == nil || owner <= 0 || !k.valid() {
+		return 0, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	k.InfoHash = strings.ToLower(k.InfoHash)
+	args := []any{owner, k.InfoHash, k.AccountID, k.LogicalID}
+	samples, err := packSamples(ctx, tx, args, read)
+	if err != nil {
+		return 0, err
+	}
+	result, err := tx.ExecContext(ctx, qCancelPack, append(args, CancelledFailure)...)
+	if err != nil {
+		return 0, NodeFenced(err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return 0, err
+	}
+	err = seedgoal.Drive(ctx, tx, seedgoal.Key{Owner: owner, Hash: k.InfoHash}, func(id string) (int64, bool) { n, ok := samples[id]; return n, ok })
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, NodeFenced(err)
+	}
+	return n, nil
+}
+
+func packSamples(ctx context.Context, tx *sql.Tx, args []any, read func(string) (int64, bool)) (map[string]int64, error) {
+	if read == nil {
+		return nil, nil
+	}
+	const query = `SELECT i.id FROM publication_intents i WHERE ` + packMember + ` AND i.state IN ('staged','publishing') ORDER BY i.id FOR UPDATE`
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	samples := map[string]int64{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if n, ok := read(id); ok {
+			samples[id] = n
+		}
+	}
+	return samples, rows.Err()
 }
