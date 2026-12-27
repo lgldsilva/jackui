@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { render, cleanup, fireEvent, screen } from '@testing-library/react'
+import { GoalContext, type GoalGuard } from '../lib/seedGoals'
+import { act, render, cleanup, fireEvent, screen } from '@testing-library/react'
 import { it, expect, vi, afterEach } from 'vitest'
-import { streamAdd, downloadDetails, type DownloadEntry, type SearchResult } from '../api/client'
+import { downloadStopSeed, downloadDelete, streamAdd, downloadDetails, type DownloadEntry, type SearchResult } from '../api/client'
 import i18n from '../lib/i18n'
 import DownloadInspectModal from './DownloadInspectModal'
 import TorrentContentsModal from './TorrentContentsModal'
@@ -9,7 +10,7 @@ import PeersTab from './downloadInspect/PeersTab'
 
 vi.mock('../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../api/client')>(),
-  downloadDetails: vi.fn(), streamAdd: vi.fn(), streamTrackers: vi.fn(async () => []),
+  downloadStopSeed: vi.fn(), downloadDelete: vi.fn(), downloadDetails: vi.fn(), streamAdd: vi.fn(), streamTrackers: vi.fn(async () => []),
 }))
 vi.mock('../api/downloads', async importOriginal => ({
   ...await importOriginal<typeof import('../api/downloads')>(),
@@ -21,7 +22,8 @@ vi.mock('../api/downloads', async importOriginal => ({
 vi.mock('./FilePreviewModal', () => ({ default: () => null }))
 vi.mock('./TrailerButton', () => ({ default: () => null }))
 vi.mock('./Sheet', () => ({ Sheet: ({ children }: { children: ReactNode }) => children }))
-vi.mock('./ConfirmDialog', () => ({ useConfirm: () => vi.fn() }))
+const confirm = vi.fn(async () => true)
+vi.mock('./ConfirmDialog', () => ({ useConfirm: () => confirm }))
 vi.mock('./Toast', () => ({ useToast: () => ({ notify: vi.fn() }) }))
 afterEach(cleanup)
 const infoHash = 'a'.repeat(40)
@@ -77,4 +79,23 @@ it('lets a finished torrent be saved file by file, even while its data is checke
   expect(await show({ ...download, fileIndex: -2 })).toHaveLength(2)
   expect(await show({ ...download, fileIndex: 0 })).toHaveLength(1)
   expect(await show({ ...download, fileIndex: -2, status: 'downloading' })).toHaveLength(0)
+})
+
+it.each(['StopSeed', 'Delete'] as const)('cancels %s if inspection closes or changes during preflight', async action => {
+  let finish!: (value: string) => void
+  const warning = vi.fn(() => new Promise<string>(resolve => { finish = resolve }))
+  vi.mocked(downloadDetails).mockResolvedValue({ download, torrent } as unknown as Awaited<ReturnType<typeof downloadDetails>>)
+  const view = (target: DownloadEntry | null) => <GoalContext.Provider value={{ warning } as unknown as GoalGuard}>
+    <DownloadInspectModal download={target} onClose={vi.fn()} />
+  </GoalContext.Provider>
+  const { rerender } = render(view(download))
+  await screen.findByText(/↓.*↑/)
+  fireEvent.click(screen.getByText(i18n.t('downloads.inspect.tabActions')))
+  fireEvent.click(screen.getByText(i18n.t(`downloads.inspect.action${action}Title`)))
+  expect(warning).toHaveBeenCalledOnce()
+  rerender(view(action === 'StopSeed' ? null : { ...download, id: 2 }))
+  await act(async () => finish(''))
+  expect(confirm).not.toHaveBeenCalled()
+  expect(downloadStopSeed).not.toHaveBeenCalled()
+  expect(downloadDelete).not.toHaveBeenCalled()
 })
