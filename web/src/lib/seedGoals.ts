@@ -85,8 +85,7 @@ export function goalGuard(feed: ReturnType<typeof useGoalFeed>, rules: Rules, t:
       const note = goalWarning(targets, new Map(), policy, t)
       return note || (global ? t('downloads.page.hrUnknown') : '')
     }
-    const active = global ? [...fresh.values()].filter(g => !g.removedAt && g.state !== 'stopped') : []
-    return goalWarning([...active, ...targets], fresh, rules, t)
+    return goalWarning(targets, fresh, rules, t)
   }
   return { decide, group, warning, invalidate: feed.invalidate, known: feed.known, viewer: rules.viewer }
 }

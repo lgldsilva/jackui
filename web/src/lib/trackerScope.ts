@@ -68,3 +68,12 @@ export function liveOnly(rows: DownloadEntry[], live: TorrentInfo[]) {
   const local = new Set(rows.filter(d => !d.keepSeeding).map(d => d.infoHash.toLowerCase()))
   return live.filter(s => !local.has(s.infoHash.toLowerCase()))
 }
+
+// Pause-all changes the caller's nonterminal rows and also pauses live connections.
+export function globalPauseTargets(rows: DownloadEntry[], live: TorrentInfo[]) {
+  const active = live.filter(s => s.status !== 'paused')
+  const hashes = new Set(active.map(s => s.infoHash.toLowerCase()))
+  const targets = rows.filter(d => hashes.has(d.infoHash.toLowerCase()) ||
+    (!d.archivedAt && d.status !== 'completed' && d.status !== 'failed'))
+  return [...targets, ...liveOnly(targets, active)]
+}

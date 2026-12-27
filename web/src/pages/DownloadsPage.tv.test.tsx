@@ -1,16 +1,20 @@
 // TV-mode on Downloads: the remote walks from the toolbar down to the per-item
 // controls, Enter drives them, and Back closes the remove confirmation.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { setRevealHidden } from '../lib/reveal'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const m = vi.hoisted(() => ({ guest:false, admin:false, list: vi.fn(), pause: vi.fn(), del: vi.fn() }))
+const m = vi.hoisted(() => ({ bulk: vi.fn(), guest:false, admin:false, list: vi.fn(), pause: vi.fn(), del: vi.fn() }))
 
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
   return {
     ...actual,
+    getStatus: vi.fn().mockRejectedValue(new Error('offline')),
+    downloadPauseAll: m.bulk,
+    streamPauseAll: m.bulk,
     downloadsListAll: (...a: unknown[]) => m.list(...a),
     downloadsList: (...a: unknown[]) => m.list(...a),
     downloadsListFiltered: (...a: unknown[]) => m.list(...a),
@@ -51,6 +55,7 @@ let historyBack: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  m.bulk.mockResolvedValue(undefined)
   vi.mocked(fetchSeedGoals).mockResolvedValue(new Map())
   m.guest = false
   m.admin = false
@@ -65,6 +70,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  setRevealHidden(false)
   restoreLayout()
   resetTvMode()
   historyBack.mockRestore()
@@ -199,4 +205,49 @@ it('applies local cutoffs and whole progress even when the same hash is live', a
   expect(screen.queryAllByText('Unknown goal')).toHaveLength(0)
   fireEvent.click(within(itemCard(partial.name)).getByRole('button', { name: /pause/i }))
   await waitFor(() => expect(m.pause).toHaveBeenCalledWith(1))
+})
+
+function stopped(infoHash: string): SeedGoal {
+  return { infoHash, generation: 1, eligibility: 'confirmed', historyUnknown: false, state: 'stopped',
+    remainingSeconds: 3600, remainingRatio: null, reason: 'unknown', stoppedSince: '2026-12-11T12:00:00Z', alertLevel: 0, removedAt: null }
+}
+
+it('drops detached goals and pending responses when the curtain closes even if the next GET fails', async () => {
+  setRevealHidden(true)
+  const hidden = { ...stopped('c'.repeat(40)), removedAt: '2026-12-11T12:00:00Z' }
+  const data = new Map([[hidden.infoHash, hidden]])
+  const get = vi.mocked(fetchSeedGoals).mockResolvedValueOnce(data)
+  await renderDownloads()
+  expect(await screen.findByText('cccccccc:')).toBeInTheDocument()
+  let resolve!: (value: typeof data) => void
+  get.mockReturnValueOnce(new Promise<typeof data>(done => { resolve = done })).mockRejectedValue(new Error('offline'))
+  fireEvent(document, new Event('visibilitychange'))
+  expect(get).toHaveBeenCalledTimes(2)
+  await act(async () => setRevealHidden(false))
+  expect(get).toHaveBeenCalledTimes(3)
+  expect(screen.queryByText('cccccccc:')).toBeNull()
+  await act(async () => resolve(data))
+  expect(screen.queryByText('cccccccc:')).toBeNull()
+})
+
+it('checks a stopped partial outside the search results but not an unrelated Drive goal on global pause', async () => {
+  const partial = row(3, 'Hidden by search', 'downloading')
+  const drive = { ...stopped('d'.repeat(40)), state: 'downloading' as const, reason: '' as const, stoppedSince: null }
+  vi.mocked(fetchSeedGoals).mockResolvedValue(new Map([[partial.infoHash, stopped(partial.infoHash)], [drive.infoHash, drive]]))
+  m.list.mockImplementation(params => Promise.resolve(params ? [row(1, 'Moving Pictures', 'downloading')] : [partial]))
+  await renderDownloads('/downloads?q=Moving')
+  fireEvent.click(screen.getByRole('button', { name: /pause all/i }))
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog).toHaveTextContent('Hidden by search: 1 h left')
+  expect(dialog).not.toHaveTextContent('dddddddd')
+  expect(m.bulk).not.toHaveBeenCalled()
+})
+
+it.each(['failed', 'capped'])('asks when the unfiltered global pause list is %s', async state => {
+  await renderDownloads('/downloads?q=Moving')
+  if (state === 'failed') m.list.mockRejectedValueOnce(new Error('offline'))
+  else m.list.mockResolvedValueOnce(Array(5000).fill(row(1, 'Moving Pictures', 'downloading')))
+  fireEvent.click(screen.getByRole('button', { name: /pause all/i }))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Unknown goal')
+  expect(m.bulk).not.toHaveBeenCalled()
 })

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SeedRisk } from '../components/downloads/SeedRisk'
 import { GoalContext, goalGuard, useGoalFeed } from '../lib/seedGoals'
-import { liveOnly, targetRisk, trackerScope } from '../lib/trackerScope'
+import { globalPauseTargets, targetRisk, trackerScope } from '../lib/trackerScope'
 import { TrackerBar } from '../components/downloads/TrackerBar'
 import NavHeader from '../components/NavHeader'
 import { usePersistedState } from '../lib/storage'
@@ -301,7 +301,14 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete,
     doResumeAll, doPauseAll, doRemoveCompleted, doClearFailed, doClearQueued, onToggleSelected,
   } = useDownloadActions({
-    goals, primary: !edge, globalTargets: edge ? rows : [...rows, ...liveOnly(rows, live)],
+    goals, primary: !edge,
+    globalTargets: async () => {
+      const [all, streams] = await Promise.all([downloadsList(), edge ? [] : streamActive()]).catch(() => [])
+      if (!mountedRef.current) return null
+      // ListMaxResults in downloads/store_list.go: a full page may omit targets.
+      if (!all || !streams || all.length >= 5000) return undefined
+      return globalPauseTargets(all, streams)
+    },
     items, setItems: setRows, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
     pendingDeletesRef, reloadDownloadsRef, loadTorrents,
     completedDownloads, downloadsByStatus, queuedDownloads,

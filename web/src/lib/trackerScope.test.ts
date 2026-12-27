@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DownloadEntry, TorrentInfo } from '../api/client'
 import type { PublicationPack } from '../api/publication'
-import { amigos, mayOweSeed, trackerScope } from './trackerScope'
+import { globalPauseTargets, amigos, mayOweSeed, trackerScope } from './trackerScope'
 import { commands } from '../components/downloads/TrackerBar'
 
 const infoHash = 'a'.repeat(40)
@@ -61,4 +61,14 @@ it('does not assign an unknown domain to a missing torrent', () => {
   expect(scope.atRisk('absent')).toBe(false)
   expect(scope.items).toHaveLength(0)
   expect(scope.domains).toEqual([])
+})
+
+it('limits global pause to nonterminal unarchived downloads and active connections', () => {
+  const partial = { ...row, infoHash: 'partial', status: 'downloading' as const }
+  const live = { ...torrent, status: 'seeding' as const }
+  const rows = [partial, row, { ...partial, infoHash: 'archived', archivedAt: '2026-12-01' },
+    { ...row, infoHash: 'failed', status: 'failed' as const }]
+  expect(globalPauseTargets(rows, [])).toEqual([partial])
+  expect(globalPauseTargets(rows, [torrent])).toEqual([partial])
+  expect(globalPauseTargets(rows, [live])).toEqual([partial, row])
 })
