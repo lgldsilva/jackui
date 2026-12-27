@@ -212,3 +212,19 @@ it('keeps a blocked Amigos Share pack requested when stopping is declined', asyn
     expect(pubApi.setPackSeed).not.toHaveBeenCalled()
   } finally { approve.mockRestore() }
 })
+
+import { GoalContext } from '../../lib/seedGoals'
+
+it.each(['stopAll', 'cancel'])('checks the entire pack before %s', async key => {
+  const warning = vi.fn(async () => '31 h')
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ ...dest, seedable: true }])
+  try {
+    render(<GoalContext.Provider value={{ warning } as never}><PublicationProvider><Harness tab="all" /></PublicationProvider></GoalContext.Provider>)
+    await userEvent.setup().click(await screen.findByRole('button', { name: i18n.t(`publication.pack.${key}`) }))
+    expect(warning).toHaveBeenCalledWith([expect.objectContaining({ infoHash: hash })])
+    expect(confirm).toHaveBeenCalledWith('31 h')
+    expect(pubApi.setPackSeed).not.toHaveBeenCalled()
+    expect(pubApi.cancelPack).not.toHaveBeenCalled()
+  } finally { confirm.mockRestore() }
+})

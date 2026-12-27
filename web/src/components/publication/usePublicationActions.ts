@@ -1,3 +1,4 @@
+import { useGoals } from '../../lib/seedGoals'
 import { useState } from 'react'
 import axios from 'axios'
 import { useTranslation } from 'react-i18next'
@@ -14,6 +15,7 @@ export type SeedToggle = 'start' | 'stop'
 // failed one, and a reload of the list after every attempt.
 export function usePublicationActions(reload: () => unknown) {
   const { t } = useTranslation()
+  const goals = useGoals()
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState('')
 
@@ -22,7 +24,7 @@ export function usePublicationActions(reload: () => unknown) {
     setError('')
     call
       .catch(e => setError(describe(e)))
-      .finally(() => { setBusyId(null); reload() })
+      .finally(() => { goals?.invalidate(); setBusyId(null); reload() })
   }
 
   const cancel = (id: string) =>

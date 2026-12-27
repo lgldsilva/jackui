@@ -1,3 +1,4 @@
+import { useGoals } from '../lib/seedGoals'
 import { trackerHosts } from '../lib/trackerHosts'
 import type { TFunction } from 'i18next'
 import { useState, useEffect, useCallback } from 'react'
@@ -105,6 +106,7 @@ function trackersTabLabel(trackers: readonly string[], t: TFn): string {
 
 export default function DownloadInspectModal({ download, onClose, onMutated, onDeleted, onPromote, onPlay, siblings, onAdopted }: Props) {
   const { t } = useTranslation()
+  const goals = useGoals()
   const confirm = useConfirm()
   const { notify } = useToast()
   const save = useSaveFile()
@@ -218,12 +220,15 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
 
   const handleStopSeed = async () => {
     if (busy) return
+    const message = await goals?.warning([d])
+    if (message && !await confirm({ title: t('downloads.page.stopSeedTitle'), message, confirmLabel: t('downloads.page.stop') })) return
     setBusy('stopSeed')
     setError('')
     try {
       await downloadStopSeed(d.id)
       // Stop-seed now REMOVES the row from the list (backend deletes) — close the modal
       // like delete; the old refresh() would look for a row that no longer exists.
+      goals?.invalidate()
       onDeleted?.(d.id)
       onClose()
     } catch (e: unknown) {
@@ -235,12 +240,13 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
 
   const handleDelete = async () => {
     if (busy) return
-    const ok = await confirm({ title: t('downloads.inspect.deleteTitle'), message: t('downloads.inspect.deleteMessage', { name: d.name }), confirmLabel: t('downloads.inspect.deleteConfirm'), destructive: true })
+    const ok = await confirm({ title: t('downloads.inspect.deleteTitle'), message: t('downloads.inspect.deleteMessage', { name: d.name }) + (await goals?.warning([d]) ?? ''), confirmLabel: t('downloads.inspect.deleteConfirm'), destructive: true })
     if (!ok) return
     setBusy('delete')
     setError('')
     try {
       await downloadDelete(d.id)
+      goals?.invalidate()
       onDeleted?.(d.id)
       onClose()
     } catch (e: unknown) {

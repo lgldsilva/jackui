@@ -1,3 +1,4 @@
+import { useGoals } from '../../lib/seedGoals'
 import { useContext } from 'react'
 import { DriveTorrentDetails } from './DriveTorrentDetails'
 import { usePublication } from './PublicationContext'
@@ -91,6 +92,7 @@ export function Notice({ text }: { readonly text: string }) {
 
 type CardProps = {
   readonly p: Publication
+  readonly packHash?: string
   readonly name: string
   readonly seedable: boolean
   readonly busy: boolean
@@ -100,9 +102,15 @@ type CardProps = {
   readonly onArchive?: (id: string, archived: boolean) => void
 }
 
-function CardActions({ p, name, seedable, busy, onCancel, onSeed, onArchive }: CardProps) {
+function CardActions({ p, packHash, name, seedable, busy, onCancel, onSeed, onArchive }: CardProps) {
   const { t } = useTranslation()
-  const approve = () => !p.trackerDomains?.some(amigos) || window.confirm(t('downloads.page.hrWarning'))
+  const goals = useGoals()
+  const approve = async () => {
+    const risk = p.trackerDomains?.some(amigos)
+    const infoHash = packHash || hashOfAsset(p.assetId)
+    const warning = await goals?.warning([{ infoHash, name, risk }]) ?? (risk ? t('downloads.page.hrWarning') : '')
+    return !warning || window.confirm(warning)
+  }
   const seed = seedAction(p, seedable)
   const archived = isArchived(p)
   if (!isCancellable(p.state) && !seed && !onArchive && !savablePublication(p)) return null
@@ -114,15 +122,15 @@ function CardActions({ p, name, seedable, busy, onCancel, onSeed, onArchive }: C
           icon={<Radio className="w-3.5 h-3.5" />} label={t('publication.seed.start')} title={t('publication.seed.startTitle')} />
       )}
       {seed === 'stop' && (
-        <ActionButton onClick={() => approve() && onSeed(p.id, 'stop')} disabled={busy} variant="neutral"
+        <ActionButton onClick={async () => await approve() && onSeed(p.id, 'stop')} disabled={busy} variant="neutral"
           icon={<Square className="w-3.5 h-3.5" />} label={t('publication.seed.stop')} />
       )}
       {isCancellable(p.state) && (
-        <ActionButton onClick={() => approve() && onCancel(p.id)} disabled={busy} variant="danger"
+        <ActionButton onClick={async () => await approve() && onCancel(p.id)} disabled={busy} variant="danger"
           icon={busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
           label={t('publication.cancel')} title={t('publication.cancelAria', { name })} />
       )}
-      {onArchive && <ArchiveButton archived={archived} onClick={() => (archived || approve()) && onArchive(p.id, !archived)} disabled={busy} />}
+      {onArchive && <ArchiveButton archived={archived} onClick={async () => (archived || await approve()) && onArchive(p.id, !archived)} disabled={busy} />}
     </div>
   )
 }

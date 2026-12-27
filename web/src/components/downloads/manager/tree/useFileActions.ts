@@ -1,3 +1,4 @@
+import { useGoals } from '../../../../lib/seedGoals'
 import { useTranslation } from 'react-i18next'
 import type { DownloadPriority } from '../../../../api/client'
 import type { Publication } from '../../../../api/publication'
@@ -23,6 +24,7 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
   const { t } = useTranslation()
   const { notify, notifyError } = useToast()
   const confirm = useConfirm()
+  const goals = useGoals()
   const publication = usePublication()
   const userId = useAuthOptional()?.user?.id
   const drive = usePublicationActions(c.drive.reload)
@@ -35,15 +37,18 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
   }
 
   /** Cancelling or parking a Drive seed may cost a hit-and-run. */
-  async function runDrive(p: Publication, id: FileActionId) {
-    const stops = id !== 'seedStart' && p.trackerDomains?.some(amigos)
-    if (stops && !await confirm({ title: t('downloads.page.hrSummary'), message: t('downloads.page.hrWarning'), destructive: true })) return
+  async function runDrive(p: Publication, id: FileActionId, infoHash: string) {
+    if (id !== 'seedStart') {
+      const risk = p.trackerDomains?.some(amigos)
+      const message = await goals?.warning([{ infoHash, name: p.name, risk }]) ?? (risk ? t('downloads.page.hrWarning') : '')
+      if (message && !await confirm({ title: t('downloads.page.hrSummary'), message, destructive: true })) return
+    }
     if (id === 'archive') drive.toggleArchive(p.id, true)
     else if (id === 'uploadCancel') drive.cancel(p.id)
     else drive.toggleSeed(p.id, id === 'seedStart' ? 'start' : 'stop')
   }
 
-  function runOpen(row: FileRow, id: FileActionId, value: string): unknown {
+  function runOpen(row: FileRow, id: FileActionId, value: string) {
     const d = row.files[0]
     const entry = playEntry(row)
     switch (id) {
@@ -55,7 +60,7 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
     }
   }
 
-  function runDownload(row: FileRow, id: FileActionId, value: string): unknown {
+  function runDownload(row: FileRow, id: FileActionId, value: string) {
     const d = row.files[0]
     switch (id) {
       case 'pause': return c.onPause(d.id)
@@ -70,7 +75,7 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
     }
   }
 
-  function runStream(row: FileRow, id: FileActionId, value: string): unknown {
+  function runStream(row: FileRow, id: FileActionId, value: string) {
     switch (id) {
       case 'pause': return c.onTorrentPause(row.hash)
       case 'resume': return c.onTorrentResume(row.hash)
@@ -87,7 +92,7 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
   function dispatch(row: FileRow, id: FileActionId, value: string) {
     if (id === 'save') return saveFile(row)
     if (id === 'openGoogle') return save.openGoogle(row.pub!)
-    if (row.pub && id !== 'copy') return runDrive(row.pub, id)
+    if (row.pub && id !== 'copy') return runDrive(row.pub, id, row.hash)
     return row.files.length ? runDownload(row, id, value) : runStream(row, id, value)
   }
 
