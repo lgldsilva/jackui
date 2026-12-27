@@ -161,8 +161,7 @@ func (s *Store) SetCompletionDest(ctx context.Context, userID, id int, dest stri
 // by the worker. Errors are non-fatal; the next tick will retry. Scoped by
 // user_id (worker passes the row's own UserID).
 func (s *Store) UpdateProgress(ctx context.Context, userID, id int, bytes int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE downloads SET bytes_downloaded=? WHERE id=? AND user_id=?`, bytes, id, userID)
-	return err
+	return s.UpdateProgressBatch(ctx, []ProgressUpdate{{UserID: userID, ID: id, Bytes: bytes}})
 }
 
 // ProgressUpdate is one row's freshly-sampled byte count, batched by the worker.
@@ -233,11 +232,20 @@ func (s *Store) UpdateProgressBatch(ctx context.Context, items []ProgressUpdate)
 	}
 	defer stmt.Close()
 	items = slices.SortedFunc(slices.Values(items), func(a, b ProgressUpdate) int { return a.ID - b.ID }) // see row_locks.go
+	ids := make([]int, 0, len(items))
 	for _, it := range items {
-		if _, err := stmt.ExecContext(ctx, it.Bytes, it.ID, it.UserID); err != nil {
+		res, err := stmt.ExecContext(ctx, it.Bytes, it.ID, it.UserID)
+		if err != nil {
 			_ = tx.Rollback()
 			return err
 		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			ids = append(ids, it.ID)
+		}
+	}
+	if err := changedGoals(ctx, tx, ids); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	return tx.Commit()
 }

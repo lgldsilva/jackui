@@ -1,0 +1,110 @@
+package downloads
+
+import (
+	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/transfer"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func goalRow(t *testing.T, s *Store, index int) *Download {
+	t.Helper()
+	d, err := s.Create(t.Context(), Download{UserID: 1, InfoHash: strings.Repeat("a", 40), FileIndex: index, FileSize: 4, Name: "Pack", Magnet: "magnet:?tr=https://x.amigos-share.club/announce"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+func TestGoalLifecycle(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	d := goalRow(t, s, 0)
+	if err := s.UpdateProgress(ctx, 1, d.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	var level int
+	if err := s.db.QueryRow("SELECT eligible FROM seed_goals").Scan(&level); err != nil || level != 1 {
+		t.Fatal(err, level)
+	}
+	if _, err := s.StartMove(ctx, 1, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishMove(ctx, 1, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE seed_goals SET seeded_seconds=273600"); err != nil {
+		t.Fatal(err)
+	}
+	e := goalRow(t, s, 1)
+	if err := s.UpdateProgressBatch(ctx, []ProgressUpdate{{1, e.ID, 3}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(seconds, gen, pending int, removed bool) {
+		t.Helper()
+		var ok bool
+		err := s.db.QueryRow("SELECT seeded_seconds=? AND generation=? AND cardinality(pending)=? AND (removed_at IS NOT NULL)=? FROM seed_goals", seconds, gen, pending, removed).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatal(err, seconds, gen, pending, removed)
+		}
+	}
+	check(273600, 1, 1, false)
+	if err := s.Delete(ctx, 1, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(273600, 1, 0, false)
+	e = goalRow(t, s, 1)
+	if _, err := s.StartMove(ctx, 1, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteGroup(ctx, []int{d.ID, e.ID}); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 2, 0, false)
+	if _, _, err := s.RemoveTorrents(ctx, 1, []int{d.ID}, func([]Download) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 2, 0, true)
+}
+func TestGoalRollback(t *testing.T) {
+	for _, group := range []bool{false, true} {
+		s := newTestStore(t)
+		d := goalRow(t, s, -2)
+		ctx := t.Context()
+		if _, err := s.StartMove(ctx, 1, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec("ALTER TABLE seed_goals ADD CONSTRAINT force_failure CHECK(false) NOT VALID"); err != nil {
+			t.Fatal(err)
+		}
+		tr := transfer.New()
+		data := t.TempDir()
+		w := NewWorker(WorkerConfig{Store: s, Streamer: streamer.NewForTesting(), DataDir: data, DownloadDir: t.TempDir(), Tracker: tr})
+		if _, err := s.StartMove(ctx, 1, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		job := tr.Start("Pack", "download-move", 1, 4)
+		if group {
+			w.finishGroupMove(Group{}, "Pack", []groupMover{{row: *d}}, 4, job)
+		} else {
+			if err := os.Mkdir(filepath.Join(data, "Pack"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(data, "Pack", "file"), []byte("abcd"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			w.runCompletionMove(*d, "Pack", []string{"Pack/file"}, true, 4, job)
+		}
+		got, err := s.Get(ctx, 1, d.ID)
+		if _, e := s.db.Exec("ALTER TABLE seed_goals DROP CONSTRAINT force_failure"); e != nil {
+			t.Fatal(e)
+		}
+		if err != nil || got.Status != StatusMoving || job.Snapshot().Status != transfer.StatusFailed {
+			t.Fatal(err, got, job.Snapshot())
+		}
+		if err := s.Delete(ctx, 1, d.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

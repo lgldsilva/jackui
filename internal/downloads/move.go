@@ -66,6 +66,8 @@ func (w *Worker) runCompletionMove(d Download, name string, relPaths []string, w
 	exists, err := w.store.FinishMove(w.writeCtx(), d.UserID, d.ID)
 	if err != nil {
 		log.Printf("downloads: failed to set status completed for download %d: %v", d.ID, err)
+		job.Fail(err)
+		return
 	} else if !exists {
 		w.abandonMove(d, name, job) // deleted after the copy, before this update
 		return

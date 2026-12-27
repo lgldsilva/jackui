@@ -98,6 +98,8 @@ func (w *Worker) finishGroupMove(g Group, name string, movers []groupMover, tota
 	}
 	if _, err := w.store.CompleteGroup(w.writeCtx(), ids); err != nil {
 		log.Printf("downloads: set group %s completed: %v", g.Key, err)
+		job.Fail(err)
+		return
 	}
 	// Settled on who is left AFTER the update: a row can go at any point of it.
 	left := w.survivingMovers(movers)
