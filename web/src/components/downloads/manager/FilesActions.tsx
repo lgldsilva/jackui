@@ -64,8 +64,11 @@ export function FilesActions(p: Readonly<Props>) {
     const title = label(action, streams)
     let message = confirmMessage(p.rows, jobs.length, groups, streams, action, t as never)
     if (action === 'pause') {
-      if (goals) message += await goals.warning(jobTargets(jobs))
-      else if (p.rows.some(r => r.risk)) message += ' ' + t('downloads.page.hrSummary') + '.' + t('downloads.page.hrWarning')
+      if (goals) {
+        const warning = await goals.warning(jobTargets(jobs))
+        if (warning === null) return
+        message += warning
+      } else if (p.rows.some(r => r.risk)) message += ' ' + t('downloads.page.hrSummary') + '.' + t('downloads.page.hrWarning')
     }
     if (!await confirm({ title, message, destructive: action === 'pause', confirmLabel: title })) return
     setBusy(true)

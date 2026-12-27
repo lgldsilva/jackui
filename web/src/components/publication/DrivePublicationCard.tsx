@@ -108,8 +108,8 @@ function CardActions({ p, packHash, name, seedable, busy, onCancel, onSeed, onAr
   const approve = async () => {
     const risk = p.trackerDomains?.some(amigos)
     const infoHash = packHash || hashOfAsset(p.assetId)
-    const warning = await goals?.warning([{ infoHash, name, risk }]) ?? (risk ? t('downloads.page.hrWarning') : '')
-    return !warning || window.confirm(warning)
+    const warning = goals ? await goals.warning([{ infoHash, name, risk }]) : (risk ? t('downloads.page.hrWarning') : '')
+    return warning !== null && (!warning || window.confirm(warning))
   }
   const seed = seedAction(p, seedable)
   const archived = isArchived(p)

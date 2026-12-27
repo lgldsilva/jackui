@@ -15,6 +15,6 @@ export type SeedGoal = {
 }
 
 export async function fetchSeedGoals() {
-  const { data } = await api.get<SeedGoal[]>('/downloads/seed-goals')
+  const { data } = await api.get<SeedGoal[]>('/downloads/seed-goals', { timeout: 5000 })
   return new Map(data.map(g => [g.infoHash.toLowerCase(), g]))
 }

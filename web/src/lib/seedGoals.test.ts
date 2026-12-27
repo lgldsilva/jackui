@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import type { SeedGoal } from '../api/seedGoals'
 import { api } from '../api/http'
 import i18n from './i18n'
-import { goalDecision, goalWarning, useGoalFeed } from './seedGoals'
+import { goalDecision, goalGuard, goalWarning, useGoalFeed } from './seedGoals'
 
 vi.mock('../api/http', () => ({ api: { get: vi.fn() } }))
 const infoHash = 'a'.repeat(40)
@@ -41,11 +41,11 @@ it('rejects stale responses and clears fulfillment when offline or invalidated',
   get.mockReturnValueOnce(delayed).mockResolvedValueOnce({ data: [goal] })
   await act(async () => {
     const old = result.current.refresh()
-    await result.current.refresh()
+    await result.current.refresh(true)
     resolve({ data: [fulfilled] })
     expect(await old).toBeUndefined()
   })
-  expect(get).toHaveBeenCalledWith('/downloads/seed-goals')
+  expect(get).toHaveBeenCalledWith('/downloads/seed-goals', { timeout: 5000 })
   expect(result.current.goals.get(infoHash)).toEqual(goal)
   get.mockResolvedValueOnce({ data: [fulfilled] }).mockRejectedValueOnce(new Error('offline'))
   await act(async () => { await result.current.refresh() })
@@ -56,8 +56,6 @@ it('rejects stale responses and clears fulfillment when offline or invalidated',
   act(() => result.current.invalidate())
   expect(result.current.goals.size).toBe(0)
 })
-
-import { goalGuard } from './seedGoals'
 
 it('a background poll cannot supersede an active confirmation', async () => {
   const { result } = renderHook(useGoalFeed)
@@ -90,4 +88,49 @@ it('does not re-use a caller goal for an edge stream', async () => {
   expect(guard.decide(stream).risk).toBe(false)
   expect(guard.decide(target).risk).toBe(true)
   await act(async () => { expect(await guard.warning([stream])).toBe('') })
+})
+
+it('aborts a superseded preflight even when there is no tracker hint', async () => {
+  const { result } = renderHook(useGoalFeed)
+  vi.mocked(api.get).mockResolvedValue({ data: [goal] })
+  const guard = goalGuard(result.current, { fallback: () => false }, i18n.t)
+  await act(async () => {
+    const stale = guard.warning([target])
+    expect(await guard.warning([target])).toContain('31 h')
+    expect(await stale).toBeNull()
+  })
+})
+
+it('does not apply fulfillment to a mixed group or include detached goals in global pause', async () => {
+  const { result } = renderHook(useGoalFeed)
+  const detached = { ...goal, infoHash: 'c'.repeat(40), removedAt: '2026-12-01T00:00:00Z' }
+  vi.mocked(api.get).mockResolvedValue({ data: [fulfilled, detached] })
+  await act(async () => { await result.current.refresh() })
+  const guard = goalGuard(result.current, { viewer: 5, fallback: () => true }, i18n.t)
+  await act(async () => { expect(await guard.warning([target], true)).toBe('') })
+  expect(guard.group([target, { ...target, userId: 8 }]).text).toBe('Unknown goal for this user')
+})
+
+it('asks on offline global pause even when filters hide all active rows', async () => {
+  const { result } = renderHook(useGoalFeed)
+  const get = vi.mocked(api.get).mockResolvedValueOnce({ data: [goal] })
+  await act(async () => { await result.current.refresh() })
+  const guard = goalGuard(result.current, { fallback: () => false }, i18n.t)
+  get.mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({ data: [] })
+  await act(async () => {
+    expect(await guard.warning([], true)).toContain('Unknown goal')
+    expect(await guard.warning([], true)).toBe('')
+  })
+})
+
+it('a slow background read finishes across subsequent poll ticks', async () => {
+  const { result } = renderHook(useGoalFeed)
+  const get = vi.mocked(api.get).mockReset().mockResolvedValue({ data: [goal] })
+  await act(async () => {
+    const first = result.current.refresh()
+    await result.current.refresh()
+    await first
+  })
+  expect(get).toHaveBeenCalledOnce()
+  expect(result.current.goals.get(infoHash)).toEqual(goal)
 })

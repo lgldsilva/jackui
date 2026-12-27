@@ -108,12 +108,13 @@ export function TrackerBar({ domain, change, scope, disabled, refresh }: {
     const title = t(actionKeys[action])
     const risk = scope.items.some(scope.risk) || scope.drive.packs.some(p => scope.atRisk(p.infoHash))
       || scope.drive.items.some(p => p.trackerDomains?.some(amigos))
-    let warning = ''
+    let warning: string | null = ''
     if (action === 'pause') {
       const local = new Set(scope.items.map(d => d.infoHash))
       const live = scope.torrents.filter(s => !local.has(s.infoHash) && s.status !== 'paused')
       warning = goals ? await goals.warning([...jobTargets(jobs), ...live]) : risk && t('downloads.page.hrWarning') || ''
     }
+    if (warning === null) return
     if (!await confirm({ title, message: t('downloads.page.trackerConfirm', { domain, count: jobs.length }) + warning, confirmLabel: title, destructive: action === 'pause' })) return
     setBusy(true)
     let failed = 0

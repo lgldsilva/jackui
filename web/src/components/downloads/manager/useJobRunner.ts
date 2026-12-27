@@ -51,12 +51,13 @@ export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
     const action = rowActions.find(a => a.id === id)
     const stops = action?.stops === true
     const title = t(action?.label ?? '')
-    let warning = ''
+    let warning: string | null = ''
     if (stops) {
       const targets = id === 'pause' || id === 'seedStop' ? jobTargets(jobs) : rowTargets(rows)
       if (goals) warning = await goals.warning(targets)
       else if (rows.some(r => r.risk)) warning = t('downloads.page.hrSummary') + '.' + t('downloads.page.hrWarning')
     }
+    if (warning === null) return
     const ask = toolbar || id === 'verify' || (stops && (rows.length > 1 || warning))
     if (ask && !await confirm({ title, message: question(id, rows, jobs.length, warning, filter), destructive: stops, confirmLabel: title })) return
     setRunning(n => n + 1)

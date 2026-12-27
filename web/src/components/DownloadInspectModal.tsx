@@ -221,6 +221,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
   const handleStopSeed = async () => {
     if (busy) return
     const message = await goals?.warning([d])
+    if (message === null) return
     if (message && !await confirm({ title: t('downloads.page.stopSeedTitle'), message, confirmLabel: t('downloads.page.stop') })) return
     setBusy('stopSeed')
     setError('')
@@ -240,7 +241,9 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
 
   const handleDelete = async () => {
     if (busy) return
-    const ok = await confirm({ title: t('downloads.inspect.deleteTitle'), message: t('downloads.inspect.deleteMessage', { name: d.name }) + (await goals?.warning([d]) ?? ''), confirmLabel: t('downloads.inspect.deleteConfirm'), destructive: true })
+    const note = await goals?.warning([d])
+    if (note === null) return
+    const ok = await confirm({ title: t('downloads.inspect.deleteTitle'), message: t('downloads.inspect.deleteMessage', { name: d.name }) + (note ?? ''), confirmLabel: t('downloads.inspect.deleteConfirm'), destructive: true })
     if (!ok) return
     setBusy('delete')
     setError('')

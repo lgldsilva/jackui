@@ -36,13 +36,15 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
     notify(t('downloads.inspect.copied'), 'success')
   }
 
-  /** Cancelling or parking a Drive seed may cost a hit-and-run. */
+  async function approveDrive(p: Publication, infoHash: string) {
+    const risk = p.trackerDomains?.some(amigos)
+    const message = goals ? await goals.warning([{ infoHash, name: p.name, risk }]) : (risk ? t('downloads.page.hrWarning') : '')
+    if (message === null) return false
+    return !message || confirm({ title: t('downloads.page.hrSummary'), message, destructive: true })
+  }
+
   async function runDrive(p: Publication, id: FileActionId, infoHash: string) {
-    if (id !== 'seedStart') {
-      const risk = p.trackerDomains?.some(amigos)
-      const message = await goals?.warning([{ infoHash, name: p.name, risk }]) ?? (risk ? t('downloads.page.hrWarning') : '')
-      if (message && !await confirm({ title: t('downloads.page.hrSummary'), message, destructive: true })) return
-    }
+    if (id !== 'seedStart' && !await approveDrive(p, infoHash)) return
     if (id === 'archive') drive.toggleArchive(p.id, true)
     else if (id === 'uploadCancel') drive.cancel(p.id)
     else drive.toggleSeed(p.id, id === 'seedStart' ? 'start' : 'stop')

@@ -65,8 +65,13 @@ export function useDownloadActions(deps: {
   }
   const approvePause = async (targets: DownloadEntry[], hashes?: string[], global?: boolean) => {
     const message = await warning(targets, hashes, global)
+    if (message === null) return false
     return !message || confirm({ title: t('downloads.page.hrSummary'), message,
       confirmLabel: t('downloads.page.trackerActions.pause'), destructive: true })
+  }
+  const approveRemoval = async (opts: { title: string; message: string; confirmLabel: string }, rows: DownloadEntry[], hashes?: readonly string[]) => {
+    const note = await warning(rows, hashes)
+    return note !== null && confirm({ ...opts, message: opts.message + note, destructive: true })
   }
   const reload = () => {
     deps.goals?.invalidate()
@@ -90,7 +95,7 @@ export function useDownloadActions(deps: {
     try { await downloadSetPriority(id, priority); await reload() } finally { setBusyID(null) }
   }
   const onDelete = async (id: number) => {
-    if (!await confirm({ title: t('downloads.page.removeDownloadTitle'), message: t('downloads.page.removeDownloadMessage') + await warning(items.filter(d => d.id === id)), confirmLabel: t('downloads.page.remove'), destructive: true })) return
+    if (!await approveRemoval({ title: t('downloads.page.removeDownloadTitle'), message: t('downloads.page.removeDownloadMessage'), confirmLabel: t('downloads.page.remove') }, items.filter(d => d.id === id))) return
     const target = items.find(x => x.id === id)
     setBusyID(id)
     // OPTIMISTIC: hide the row immediately and shield it from in-flight polls.
@@ -151,7 +156,7 @@ export function useDownloadActions(deps: {
     const ids = targets.map(d => d.id)
     if (ids.length === 0) return
     const torrentCount = countTorrents(targets)
-    if (!await confirm({ title: t('downloads.page.removeDownloadsTitle'), message: t('downloads.page.removeDownloadsMessage', { count: torrentCount, fileCount: ids.length }) + await warning(targets), confirmLabel: t('downloads.page.remove'), destructive: true })) return
+    if (!await approveRemoval({ title: t('downloads.page.removeDownloadsTitle'), message: t('downloads.page.removeDownloadsMessage', { count: torrentCount, fileCount: ids.length }), confirmLabel: t('downloads.page.remove') }, targets)) return
     setBulkBusy(true)
     try { await runBatchDelete(ids, targets) } finally { setBulkBusy(false) }
   }
@@ -212,7 +217,7 @@ export function useDownloadActions(deps: {
     loadTorrents().catch(() => {})
   }
   const onStopSeed = async (id: number, name: string) => {
-    if (!await confirm({ title: t('downloads.page.stopSeedTitle'), message: t('downloads.page.stopSeedMessage', { name }) + await warning(items.filter(d => d.id === id)), confirmLabel: t('downloads.page.stop'), destructive: true })) return
+    if (!await approveRemoval({ title: t('downloads.page.stopSeedTitle'), message: t('downloads.page.stopSeedMessage', { name }), confirmLabel: t('downloads.page.stop') }, items.filter(d => d.id === id))) return
     setBusyID(id)
     // OPTIMISTIC (same mechanism as delete): stop-seed now REMOVES the row on
     // the backend, so hide it right away and shield against stale 2s polls; on error
@@ -246,7 +251,7 @@ export function useDownloadActions(deps: {
     const ids = ds.map(d => d.id)
     if (ids.length + hashes.length === 0) return
     const { title, message } = removal(ds, hashes)
-    if (!confirmed && !await confirm({ title, message: message + await warning(ds, hashes), confirmLabel: t('downloads.page.remove'), destructive: true })) return
+    if (!confirmed && !await approveRemoval({ title, message, confirmLabel: t('downloads.page.remove') }, ds, hashes)) return
     setBulkBusy(true)
     try {
       const refused = await dropStreams(hashes)
@@ -261,7 +266,7 @@ export function useDownloadActions(deps: {
     : t('downloads.page.stopSeedManyMessage', { count: ds.length })
   const onStopSeedMany = async (ds: DownloadEntry[]) => {
     if (ds.length === 0) return
-    if (!await confirm({ title: t('downloads.page.stopSeedTitle'), message: stopSeedText(ds) + await warning(ds), confirmLabel: t('downloads.page.stop'), destructive: true })) return
+    if (!await approveRemoval({ title: t('downloads.page.stopSeedTitle'), message: stopSeedText(ds), confirmLabel: t('downloads.page.stop') }, ds)) return
     setBulkBusy(true)
     const ids = ds.map(d => d.id)
     // OPTIMISTIC: the batch removes the rows on the backend; hide right away and undo only
@@ -305,7 +310,7 @@ export function useDownloadActions(deps: {
     try { await streamSetPriority(hash, priority); await loadTorrents() } finally { setBusyHash(null) }
   }
   const onTorrentDelete = async (hash: string) => {
-    if (!await confirm({ title: t('downloads.page.removeTorrentTitle'), message: t('downloads.page.removeStreamingTorrentMessage') + await warning([], [hash]), confirmLabel: t('downloads.page.remove'), destructive: true })) return
+    if (!await approveRemoval({ title: t('downloads.page.removeTorrentTitle'), message: t('downloads.page.removeStreamingTorrentMessage'), confirmLabel: t('downloads.page.remove') }, [], [hash])) return
     setBusyHash(hash)
     try {
       await streamDrop(hash)
@@ -340,12 +345,11 @@ export function useDownloadActions(deps: {
     finally { setBulkBusy(false) }
   }
   const doRemoveCompleted = async () => {
-    const ok = await confirm({
+    const ok = await approveRemoval({
       title: t('downloads.page.removeCompletedTitle'),
-      message: t('downloads.page.removeCompletedMessage', { count: countTorrents(completedDownloads), fileCount: completedDownloads.length }) + await warning(completedDownloads),
+      message: t('downloads.page.removeCompletedMessage', { count: countTorrents(completedDownloads), fileCount: completedDownloads.length }),
       confirmLabel: t('downloads.page.remove'),
-      destructive: true,
-    })
+    }, completedDownloads)
     if (!ok) return
     setBulkBusy(true)
     try { await runBatchDelete(completedDownloads.map(d => d.id), completedDownloads) } finally { setBulkBusy(false) }
@@ -355,7 +359,7 @@ export function useDownloadActions(deps: {
   // hundreds of items; this removes the junk in 1 click without hunting checkboxes.
   const doClearByStatus = async (targets: DownloadEntry[], title: string, message: string) => {
     if (targets.length === 0) return
-    const ok = await confirm({ title, message: message + await warning(targets), confirmLabel: t('downloads.clear_confirm'), destructive: true })
+    const ok = await approveRemoval({ title, message, confirmLabel: t('downloads.clear_confirm') }, targets)
     if (!ok) return
     setBulkBusy(true)
     try { await runBatchDelete(targets.map(d => d.id), targets) } finally { setBulkBusy(false) }

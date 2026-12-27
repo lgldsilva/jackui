@@ -71,7 +71,7 @@ export function useRemoveRows(c: Content, risk: (d: DownloadEntry) => boolean, t
     if (!settle) return
     const preview = await downloadRemovalPreview(ids)
     const warning = goals ? await goals.warning(rowTargets(rows)) : undefined
-    if (!settle()) return
+    if (!settle() || warning === null) return
     let files = withFiles
     const message = <RemoveQuestion warning={warning} rows={rows} preview={preview} leftOut={leftOut} withFiles={withFiles} onFiles={v => { files = v }}/>
     const title = t(rows.length === 1 ? 'downloads.page.removeTorrentTitle' : 'downloads.page.removeDownloadsTitle')

@@ -42,13 +42,16 @@ export function useArchiveActions(deps: {
   const { notify } = useToast()
   const { t } = useTranslation()
 
+  async function approveArchive(ds: readonly DownloadEntry[]) {
+    if (!deps.goals) return !deps.risk || !ds.some(deps.risk) || window.confirm(t('downloads.page.hrWarning'))
+    const message = await deps.goals.warning(ds)
+    return message !== null && (!message || window.confirm(message))
+  }
+
   const archiveMany = async (ds: readonly DownloadEntry[], archived: boolean) => {
     const ids = ds.map(d => d.id)
     if (ids.length === 0) return
-    if (archived) {
-      const message = await deps.goals?.warning(ds) ?? (deps.risk && ds.some(deps.risk) ? t('downloads.page.hrWarning') : '')
-      if (message && !window.confirm(message)) return false
-    }
+    if (archived && !await approveArchive(ds)) return false
     setBulkBusy(true)
     try {
       const failed = failedCount(await archiveCall(ids, archived), ids.length)

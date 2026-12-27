@@ -109,7 +109,7 @@ export default function PromoteModal({ items, onClose, onPromoted }: Props) {
       if (!pending.current) return
       pending.current = false
       setChecking(false)
-      if (warning && !window.confirm(warning)) return
+      if (warning === null || (warning && !window.confirm(warning))) return
     }
     // Closes the modal IMMEDIATELY: the copy runs in the background (transfers pool)
     // and shows up in the Transfers panel. That way the user can promote another

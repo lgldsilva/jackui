@@ -50,7 +50,7 @@ export function useGoalFeed() {
   const checking = useRef(false)
   const [goals, setGoals] = useState<Goals>(new Map())
   const [known, setKnown] = useState(new Set<string>())
-  useEffect(() => () => { seq.current++ }, [])
+  useEffect(() => () => { seq.current++; checking.current = false }, [])
   function invalidate() {
     seq.current++
     checking.current = false
@@ -58,14 +58,14 @@ export function useGoalFeed() {
   }
   async function refresh(preflight = false) {
     if (!preflight && checking.current) return
-    checking.current = preflight
+    checking.current = true
     const mine = ++seq.current
     const next = await fetchSeedGoals().catch(() => undefined)
     if (mine !== seq.current) return
     checking.current = false
     if (next) setKnown(new Set(next.keys()))
     setGoals(next ?? new Map())
-    return next
+    return next ?? null
   }
   return { goals, known, refresh, invalidate }
 }
@@ -73,12 +73,22 @@ export function useGoalFeed() {
 export function goalGuard(feed: ReturnType<typeof useGoalFeed>, rules: Rules, t: TFunction) {
   const policy = { ...rules, fallback: (target: GoalTarget) => feed.known.has(target.infoHash.toLowerCase()) || rules.fallback(target) }
   const decide = (target: GoalTarget) => targetDecision(target, feed.goals, policy, t)
+  function group(files: GoalTarget[]) {
+    const foreign = files.find(f => f.userId !== undefined && f.userId !== rules.viewer)
+    return decide(foreign ?? files[0])
+  }
+  // null cancels a superseded action; an empty string allows it without a goal prompt.
   async function warning(targets: readonly GoalTarget[], global = false) {
     const fresh = await feed.refresh(true)
-    const all = global ? [...targets, ...[...(fresh?.keys() ?? feed.known)].map(infoHash => ({ infoHash }))] : targets
-    return goalWarning(all, fresh ?? new Map(), policy, t)
+    if (fresh === undefined) return null
+    if (fresh === null) {
+      const note = goalWarning(targets, new Map(), policy, t)
+      return note || (global ? t('downloads.page.hrUnknown') : '')
+    }
+    const active = global ? [...fresh.values()].filter(g => !g.removedAt && g.state !== 'stopped') : []
+    return goalWarning([...active, ...targets], fresh, policy, t)
   }
-  return { decide, warning, invalidate: feed.invalidate, known: feed.known, viewer: rules.viewer }
+  return { decide, group, warning, invalidate: feed.invalidate, known: feed.known, viewer: rules.viewer }
 }
 
 export type GoalGuard = ReturnType<typeof goalGuard>
