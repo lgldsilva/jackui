@@ -11,7 +11,7 @@
 
 import type { DownloadEntry, TorrentInfo } from '../../../api/client'
 import type { Publication, PublicationPack, PublicationDestination } from '../../../api/publication'
-import { commands } from '../TrackerBar'
+import { commands, guarded } from '../TrackerBar'
 import { streamPause, streamResume } from '../../../api/client'
 import { packKey } from '../../../lib/drivePacks'
 import type { Row, Scope } from './queue'
@@ -96,7 +96,7 @@ export function planFileJobs(
   const jobs = [
     ...commands(subsetParents(scope, byKind.local), destinations, action),
     ...commands(subsetParents(scope, byKind.drive), destinations, action),
-    ...streams.commanded.map(hash => action === 'pause' ? () => streamPause(hash) : () => streamResume(hash)),
+    ...streams.commanded.map(hash => action === 'pause' ? guarded(() => streamPause(hash), { infoHash: hash }) : () => streamResume(hash)),
   ]
   return { jobs, groups, streams: streams.warned }
 }

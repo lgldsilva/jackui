@@ -1,3 +1,4 @@
+import type { GoalTarget } from '../../../lib/seedGoals'
 import type { ComponentProps } from 'react'
 import type { DownloadEntry, TorrentInfo } from '../../../api/client'
 import type { TorrentStats } from '../../../api/downloads'
@@ -31,6 +32,10 @@ export type Row = {
   nodes?: string[]
   seedNode?: string
   risk?: boolean
+}
+
+export function rowTargets(rows: Row[]): GoalTarget[] {
+  return rows.flatMap<GoalTarget>(r => r.files.length ? r.files : [{ infoHash: r.hash, name: r.name, risk: r.risk }])
 }
 
 export function visibleSelection(rows: Row[], selected: Set<string>) {

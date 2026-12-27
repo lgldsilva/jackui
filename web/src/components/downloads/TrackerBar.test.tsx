@@ -91,3 +91,18 @@ it('shows connected peers without credentials and keeps tracker credit unknown',
   expect(container).not.toHaveTextContent('secret')
   expect(screen.queryByRole('button')).toBeNull()
 })
+
+import { GoalContext } from '../../lib/seedGoals'
+
+it('refreshes the goal for Drive and live-only hashes before the tracker batch', async () => {
+  const warning = vi.fn(async () => '31 h')
+  calls.confirm.mockResolvedValueOnce(false)
+  const only = { ...live, infoHash: 'a'.repeat(40) }
+  const scope = trackerScope([], [only], drive, domain)
+  render(<GoalContext.Provider value={{ warning } as never}><TrackerBar {...props} scope={scope} /></GoalContext.Provider>)
+  click('pause')
+  await waitFor(() => expect(calls.confirm.mock.calls[0]?.[0].message).toContain('31 h'))
+  expect(warning).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ infoHash: only.infoHash }), expect.objectContaining({ infoHash: hash })]))
+  expect(calls.setPackSeed).not.toHaveBeenCalled()
+  expect(calls.stopPublicationSeed).not.toHaveBeenCalled()
+})

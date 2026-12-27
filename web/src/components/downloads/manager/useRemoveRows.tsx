@@ -7,7 +7,8 @@ import { useConfirm } from '../../ConfirmDialog'
 import { dropStreams, dropStreamsForEntries } from '../streamDrops'
 import { RemoveQuestion } from './RemoveQuestion'
 import { keptLinks, removalSummary, wholeRows } from './removal'
-import type { Content, Row } from './queue'
+import { useGoals } from '../../../lib/seedGoals'
+import { rowTargets, type Content, type Row } from './queue'
 import type { JobRunner, Outcome } from './useJobRunner'
 import { covered } from './useManagerKeys'
 
@@ -49,6 +50,7 @@ export function useRemoveRows(c: Content, risk: (d: DownloadEntry) => boolean, t
   const { t } = useTranslation()
   const confirm = useConfirm()
 
+  const goals = useGoals()
   const request = useLatestRequest(selected)
 
   async function removeWithFiles(rows: Row[], selection: string): Promise<Outcome> {
@@ -68,9 +70,10 @@ export function useRemoveRows(c: Content, risk: (d: DownloadEntry) => boolean, t
     const settle = request.begin(`${withFiles} ${ids.join()}`)
     if (!settle) return
     const preview = await downloadRemovalPreview(ids)
+    const warning = goals ? await goals.warning(rowTargets(rows)) : undefined
     if (!settle()) return
     let files = withFiles
-    const message = <RemoveQuestion rows={rows} preview={preview} leftOut={leftOut} withFiles={withFiles} onFiles={v => { files = v }}/>
+    const message = <RemoveQuestion warning={warning} rows={rows} preview={preview} leftOut={leftOut} withFiles={withFiles} onFiles={v => { files = v }}/>
     const title = t(rows.length === 1 ? 'downloads.page.removeTorrentTitle' : 'downloads.page.removeDownloadsTitle')
     if (!await confirm({ title, message, confirmLabel: t('downloads.page.remove'), destructive: true })) return
     if (files && preview) await track(t('manager.remove.running'), () => removeWithFiles(rows, preview.selection), toolbar)

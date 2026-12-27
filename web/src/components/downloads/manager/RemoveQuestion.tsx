@@ -12,7 +12,7 @@ const sizeOf = (rows: readonly Row[]) => rows.reduce((sum, r) => sum + r.size, 0
  * torrents, never remembered, and offered only with the
  * server's word on what goes: the page may not have loaded it all. leftOut: some of them also have
  * archived items, which this removal does not reach. */
-export function RemoveQuestion({ rows, preview, leftOut, withFiles = false, onFiles }: Readonly<{ rows: readonly Row[]; preview?: RemovalPreview; leftOut?: boolean; withFiles?: boolean; onFiles: (v: boolean) => void }>) {
+export function RemoveQuestion({ warning, rows, preview, leftOut, withFiles = false, onFiles }: Readonly<{ warning?: string; rows: readonly Row[]; preview?: RemovalPreview; leftOut?: boolean; withFiles?: boolean; onFiles: (v: boolean) => void }>) {
   const { t } = useTranslation()
   const [files, setFiles] = useState(withFiles)
   const id = useId()
@@ -23,7 +23,8 @@ export function RemoveQuestion({ rows, preview, leftOut, withFiles = false, onFi
     <p className="break-words">{rows.length === 1
       ? t('manager.remove.one', { name: rows[0].name, size })
       : t('manager.remove.many', { count: rows.length, size })}</p>
-    {rows.some(r => r.risk) && <p className="text-amber-500">{t('downloads.page.hrSummary')}.{t('downloads.page.hrWarning')}</p>}
+    {warning && <p className="text-amber-500">{warning}</p>}
+    {warning === undefined && rows.some(r => r.risk) && <p className="text-amber-500">{t('downloads.page.hrSummary')}.{t('downloads.page.hrWarning')}</p>}
     {preview ? <>
       <label htmlFor={id} className="flex items-center gap-2 min-h-[44px] cursor-pointer font-medium">
         <input id={id} type="checkbox" className="w-4 h-4 accent-red-500" checked={files} aria-describedby={id + '-scope'}
