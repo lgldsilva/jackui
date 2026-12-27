@@ -83,7 +83,10 @@ func (b *batch) ledger(rows *sql.Rows) error {
 	var g goal
 	var data, initial []byte
 	var selected, pending pgtype.FlatArray[int32]
-	err := rows.Scan(&g.Owner, &g.Hash, pgtype.NewMap().SQLScanner(&selected), pgtype.NewMap().SQLScanner(&pending), &initial, &data, &g.Generation, &g.Total, &g.Size, &g.Seconds, &g.Uploaded, &g.Unknown, &g.Eligible, &g.Warned, &g.Met, &g.Until, &g.Growth, &g.Stopped, &g.Removed, &g.Reason)
+	types := pgtype.NewMap()
+	err := rows.Scan(&g.Owner, &g.Hash, types.SQLScanner(&selected), types.SQLScanner(&pending),
+		&initial, &data, &g.Generation, &g.Total, &g.Size, &g.Seconds, &g.Uploaded, &g.Unknown, &g.Eligible, &g.Warned,
+		&g.Met, &g.Until, &g.Growth, &g.Stopped, &g.Removed, &g.Reason)
 	if err != nil {
 		return err
 	}
@@ -251,11 +254,10 @@ func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string)
 			continue
 		}
 		fold(g, b.sources[k], Proof{}, now)
-		if !g.met() {
+		if g.met() || g.Removed != nil {
+			g.state(nil, false, now)
+		} else {
 			g.Met = nil
-		}
-		if g.Removed != nil && g.Stopped == nil && !g.met() {
-			g.Stopped = new(now)
 		}
 	}
 	return save(ctx, tx, b.goals)

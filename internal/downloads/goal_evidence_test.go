@@ -137,3 +137,21 @@ func TestGoalInitialEvidence(t *testing.T) {
 		t.Fatal(err, ok)
 	}
 }
+func TestGoalDeleteKeepsGrowthClock(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	d := goalRow(t, s, 0)
+	if err := s.UpdateProgress(ctx, 1, d.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE seed_goals SET progress_at=now()-interval '5 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, 1, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := s.db.QueryRow("SELECT stopped_since=progress_at AND removed_at>stopped_since FROM seed_goals").Scan(&ok); err != nil || !ok {
+		t.Fatal(err, ok)
+	}
+}

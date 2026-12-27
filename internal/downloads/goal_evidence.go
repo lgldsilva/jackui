@@ -60,7 +60,13 @@ func (e goalEvidence) record(ctx context.Context, tx *dbutil.Tx, rows []Download
 		if d.KeepSeeding {
 			continue
 		}
-		changes = append(changes, seedgoal.Source{Key: seedgoal.Key{Owner: int64(d.UserID), Hash: strings.ToLower(d.InfoHash)}, DownloadID: int64(d.ID), Initial: e.complete[d.ID], Total: e.total, Files: e.files, Index: d.FileIndex, Size: d.FileSize, Bytes: d.BytesDownloaded, Started: d.StartedAt, Completed: d.CompletedAt, Done: d.Status == StatusCompleted, Linked: d.Linked, Gone: gone, Scoped: e.scoped || seedgoal.Magnet(d.Magnet) || seedgoal.Magnet(d.ActiveMagnet)})
+		changes = append(changes, seedgoal.Source{
+			Key:        seedgoal.Key{Owner: int64(d.UserID), Hash: strings.ToLower(d.InfoHash)},
+			DownloadID: int64(d.ID), Initial: e.complete[d.ID], Total: e.total, Files: e.files,
+			Index: d.FileIndex, Size: d.FileSize, Bytes: d.BytesDownloaded,
+			Started: d.StartedAt, Completed: d.CompletedAt, Done: d.Status == StatusCompleted, Linked: d.Linked,
+			Gone: gone, Scoped: e.scoped || seedgoal.Magnet(d.Magnet) || seedgoal.Magnet(d.ActiveMagnet),
+		})
 	}
 	return seedgoal.Record(ctx, tx.Tx, changes, nil)
 }
