@@ -109,7 +109,7 @@ func Search(client *jackett.Client, store *history.Store, favs *streamer.Favorit
 		enricher := buildEnricher(c.Request.Context(), favs, dls, userID, includeAll, middleware.IsRevealHidden(c))
 
 		search := client.SearchContext
-		if queryBool(c, "seriesPreview") {
+		if c.Query("seriesPreview") == "1" { // the value edges relay
 			search = seriesPreviewSearch(client)
 		}
 		liveResults, liveErr := search(c.Request.Context(), query, c.Query("category"), indexers)

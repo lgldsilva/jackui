@@ -34,7 +34,10 @@ func (c *Client) Collect(ctx context.Context, query, category string, indexers [
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !answered && len(failures) > 0 {
+	if !answered && len(failures) == 0 {
+		return nil, errors.New("no indexer to ask")
+	}
+	if !answered {
 		return nil, fmt.Errorf("no indexer answered: %w", errors.Join(failures...))
 	}
 	return found, nil

@@ -57,3 +57,20 @@ func TestCollectAnswersEmptyWhenNothingWasFound(t *testing.T) {
 		t.Fatalf("got %v, err %v", got, err)
 	}
 }
+
+func TestCollectFailsWithoutIndexers(t *testing.T) {
+	client := jackettWith(t, func(http.ResponseWriter, *http.Request) {})
+	if got, err := client.Collect(t.Context(), "Show", "", []string{"gone"}, Limits{Each: time.Second, Total: time.Second}); err == nil {
+		t.Fatalf("got %v, want an error", got)
+	}
+}
+
+func TestCollectLimitsTheIndexerListToo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Cleanup(srv.Close)
+	start := time.Now()
+	_, err := New(srv.URL, "test").Collect(t.Context(), "Show", "", nil, Limits{Each: time.Second, Total: 100 * time.Millisecond})
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("err %v after %v", err, time.Since(start))
+	}
+}
