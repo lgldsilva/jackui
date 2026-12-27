@@ -71,9 +71,9 @@ func prefer(a, b string) string {
 }
 
 type selection struct {
-	prior, earned, pending, active map[int]bool
-	expansion, attached            bool
-	reason                         string
+	trusted, prior, earned, pending, active map[int]bool
+	expansion, attached                     bool
+	reason                                  string
 }
 
 func (s *selection) observe(g *goal, r Source) {
@@ -84,6 +84,9 @@ func (s *selection) observe(g *goal, r Source) {
 		g.Total = r.Size
 	}
 	if r.Done {
+		if r.Size > 0 {
+			s.trusted[r.Index] = true
+		}
 		if r.Index == -2 && g.Total > 0 && g.Progress[-2] >= g.Total && g.Size >= g.Total {
 			// A previous whole row may already have been expanded into its indices.
 			r.Linked = true
@@ -95,9 +98,9 @@ func (s *selection) observe(g *goal, r Source) {
 		s.earned[r.Index] = true
 	}
 	for i, n := range r.Files {
-		g.Progress.add(i, n, n)
+		g.observeBytes(i, n, n)
 	}
-	g.Progress.add(r.Index, r.Bytes, r.Size)
+	g.observeBytes(r.Index, r.Bytes, r.Size)
 	if r.Gone {
 		return
 	}
@@ -125,7 +128,14 @@ func (g *goal) selectFiles(s selection, p Proof) {
 		delete(s.earned, -2)
 		for i, n := range p.Lengths {
 			s.earned[i] = true
-			g.Progress.add(i, n, n)
+			g.observeBytes(i, n, n)
+			s.trusted[i] = true
+		}
+	}
+	if s.pending[-2] && len(p.Lengths) > 0 {
+		delete(s.pending, -2)
+		for i := range p.Lengths {
+			s.pending[i] = true
 		}
 	}
 	for i := range s.earned {
@@ -142,7 +152,7 @@ func (g *goal) selectFiles(s selection, p Proof) {
 			break
 		}
 		n := g.Progress[i]
-		if n == 0 {
+		if n == 0 || !s.trusted[i] {
 			g.Size = 0
 			break
 		}
@@ -153,18 +163,34 @@ func (g *goal) selectFiles(s selection, p Proof) {
 		g.Eligible = 2
 	}
 }
-func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
-	s := selection{earned: map[int]bool{}, pending: map[int]bool{}, active: map[int]bool{}}
+func (g *goal) selection(p Proof) selection {
+	s := selection{trusted: map[int]bool{}, earned: map[int]bool{}, pending: map[int]bool{}, active: map[int]bool{}}
 	for _, i := range g.Selected {
 		s.earned[i] = true
+		s.trusted[i] = g.Size > 0 || p.Lengths[i] > 0
 	}
 	s.prior = maps.Clone(s.earned)
+	if len(p.Lengths) > 0 && len(s.prior) >= len(p.Lengths) {
+		whole := true
+		for i := range p.Lengths {
+			if !s.prior[i] {
+				whole = false
+				break
+			}
+		}
+		if whole {
+			s.prior[-2] = true
+		}
+	}
+	return s
+}
+func (s *selection) merge(g *goal, rows []Source, p Proof) {
 	initial := map[int64]bool{}
 	for _, id := range g.Initial {
 		initial[id] = true
 	}
 	g.Initial = nil
-	before := g.Progress.unique()
+
 	for _, r := range rows {
 		if initial[r.DownloadID] {
 			if r.Done {
@@ -178,6 +204,11 @@ func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
 		}
 		s.observe(g, r)
 	}
+}
+func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
+	before := g.Progress.unique()
+	s := g.selection(p)
+	s.merge(g, rows, p)
 	if p.Total > 0 {
 		g.Total = p.Total
 	}
@@ -194,6 +225,9 @@ func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
 	} else if g.Removed == nil {
 		g.Removed = new(now)
 	}
+	return s.covered(g, p)
+}
+func (s selection) covered(g *goal, p Proof) bool {
 	if p.Missing {
 		s.reason = prefer(s.reason, "missing_files")
 	}

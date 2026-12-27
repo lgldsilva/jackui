@@ -16,6 +16,7 @@ type Key struct {
 	Hash  string
 }
 type goal struct {
+	packed []byte
 	Key
 	newPending                                 bool
 	Initial                                    []int64

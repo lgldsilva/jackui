@@ -147,3 +147,30 @@ func TestGoalPermutation(t *testing.T) {
 		}
 	}
 }
+func TestGoalPaddedWhole(t *testing.T) {
+	g := goal{Progress: progress{}, Generation: 1}
+	now := time.Now()
+	p := Proof{Lengths: map[int]int64{0: 5, 2: 4}, Total: 10}
+	rows := []Source{{Index: -2, Size: 10, Done: true}}
+	fold(&g, rows, p, now)
+	g.Seconds = target
+	fold(&g, rows, p, now.Add(time.Minute))
+	if g.Generation != 1 || !g.met() || len(g.Selected) != 2 {
+		t.Fatal(g)
+	}
+}
+func TestGoalWholePendingAfterEarned(t *testing.T) {
+	g := goal{Progress: progress{0: 5, 1: 5}, Generation: 1, Selected: []int{0, 1}, Seconds: target, Size: 10}
+	p := Proof{Lengths: map[int]int64{0: 5, 1: 5}, Total: 10}
+	fold(&g, []Source{{Index: -2, Size: 10}}, p, time.Now())
+	if !g.met() {
+		t.Fatal(g)
+	}
+}
+func TestGoalDeniedWithoutTrustedDenominator(t *testing.T) {
+	g := goal{Progress: progress{}, Generation: 1, Uploaded: 9999}
+	fold(&g, []Source{{Index: 0, Bytes: 1, Done: true}}, Proof{}, time.Now())
+	if g.met() || g.remaining() != nil {
+		t.Fatal(g)
+	}
+}

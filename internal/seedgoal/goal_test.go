@@ -88,3 +88,17 @@ func TestGoalNoCreditAcrossSelectionChange(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+func TestGoalUnchangedProgress(t *testing.T) {
+	g := goal{Generation: 1, Progress: progress{0: 4}}
+	g.packed = g.Progress.pack()
+	before := &g.packed[0]
+	fold(&g, []Source{{Index: 0, Bytes: 3, Size: 10}}, Proof{}, time.Now())
+	if &g.blob()[0] != before {
+		t.Fatal("repacked regression")
+	}
+	fold(&g, []Source{{Index: 0, Bytes: 7, Size: 10}}, Proof{}, time.Now())
+	got, err := decode(g.blob())
+	if err != nil || got[0] != 7 {
+		t.Fatal(err, got)
+	}
+}

@@ -55,3 +55,17 @@ func decode(b []byte) (progress, error) {
 	}
 	return p, nil
 }
+
+func (g *goal) observeBytes(i int, n, size int64) {
+	old := g.Progress[i]
+	g.Progress.add(i, n, size)
+	if old != g.Progress[i] {
+		g.packed = nil
+	}
+}
+func (g *goal) blob() []byte {
+	if g.packed == nil {
+		g.packed = g.Progress.pack()
+	}
+	return g.packed
+}

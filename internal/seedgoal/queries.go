@@ -96,6 +96,7 @@ func (b *batch) ledger(rows *sql.Rows) error {
 	if err := json.Unmarshal(initial, &g.Initial); err != nil {
 		return err
 	}
+	g.packed = data
 	g.Progress, err = decode(data)
 	b.goals[g.Key] = &g
 	return err
@@ -170,7 +171,7 @@ func save(ctx context.Context, tx *sql.Tx, goals map[Key]*goal) error {
 	for _, g := range goals {
 		records = append(records, map[string]any{
 			"initial_complete": append([]int64{}, g.Initial...), "user_id": g.Owner, "info_hash": g.Hash, "selected": append([]int{}, g.Selected...), "pending": append([]int{}, g.Pending...),
-			"progress": "\\x" + hex.EncodeToString(g.Progress.pack()), "generation": g.Generation,
+			"progress": "\\x" + hex.EncodeToString(g.blob()), "generation": g.Generation,
 			"torrent_bytes": size(g.Total), "selected_bytes": size(g.Size), "seeded_seconds": g.Seconds, "uploaded_bytes": g.Uploaded,
 			"history_unknown": g.Unknown, "uncertain": g.Eligible == 1, "eligible": g.Eligible, "met_at": g.Met, "credited_until": g.Until,
 			"progress_at": g.Growth, "stopped_since": g.Stopped, "removed_at": g.Removed, "warned": g.Warned, "reason": g.Reason})
@@ -189,25 +190,7 @@ func Lock(ctx context.Context, tx *sql.Tx, hashes []string) error {
  (SELECT DISTINCT unnest($1::text[]) h ORDER BY 1) ordered`, hashes)
 	return err
 }
-func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string) (int64, bool)) error {
-	keys := map[Key]bool{}
-	hashes := map[string]bool{}
-	for _, r := range changes {
-		if validHash.MatchString(r.Hash) {
-			keys[r.Key] = true
-			hashes[r.Hash] = true
-		}
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	b := batch{hashes: slices.Collect(maps.Keys(hashes)), read: read}
-	if err := Lock(ctx, tx, b.hashes); err != nil {
-		return err
-	}
-	if err := b.load(ctx, tx, true); err != nil {
-		return err
-	}
+func (b *batch) apply(changes []Source) {
 	for _, r := range changes {
 		if r.Gone {
 			b.add(r)
@@ -228,7 +211,7 @@ func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string)
 		if r.Total > 0 {
 			g.Total = r.Total
 		}
-		if r.Initial && g.Progress[r.Index] == 0 && !slices.Contains(g.Pending, r.Index) {
+		if r.Initial && g.Progress[r.Index] == 0 && !containsIndex(g.Pending, r.Index) {
 			g.Initial = append(g.Initial, r.DownloadID)
 		}
 		if r.Files != nil {
@@ -240,6 +223,27 @@ func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string)
 			}
 		}
 	}
+}
+func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string) (int64, bool)) error {
+	keys := map[Key]bool{}
+	hashes := map[string]bool{}
+	for _, r := range changes {
+		if validHash.MatchString(r.Hash) {
+			keys[r.Key] = true
+			hashes[r.Hash] = true
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	b := batch{hashes: slices.Collect(maps.Keys(hashes)), read: read}
+	if err := Lock(ctx, tx, b.hashes); err != nil {
+		return err
+	}
+	if err := b.load(ctx, tx, true); err != nil {
+		return err
+	}
+	b.apply(changes)
 	now := time.Now()
 	for k, g := range b.goals {
 		if !keys[k] {
@@ -260,3 +264,5 @@ func Drive(ctx context.Context, tx *sql.Tx, k Key, read func(string) (int64, boo
 	k.Hash = strings.ToLower(k.Hash)
 	return Record(ctx, tx, []Source{{Key: k}}, read)
 }
+
+func containsIndex(sorted []int, i int) bool { _, ok := slices.BinarySearch(sorted, i); return ok }
