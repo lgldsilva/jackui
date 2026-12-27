@@ -12,6 +12,7 @@ import (
 func seedGoalsEnabled(d *appDeps) bool {
 	return d.cfg != nil && !d.cfg.IsEdge() && d.db != nil && d.streamSrv != nil
 }
+
 func seedGoalWatch(d *appDeps) *seedgoal.Watch {
 	w := &seedgoal.Watch{DB: d.db, Started: time.Now()}
 	if !seedGoalsEnabled(d) {
@@ -30,6 +31,7 @@ func seedGoalWatch(d *appDeps) *seedgoal.Watch {
 	}
 	return w
 }
+
 func startSeedGoals(ctx context.Context, d *appDeps) {
 	if !seedGoalsEnabled(d) {
 		return
@@ -49,6 +51,7 @@ func startSeedGoals(ctx context.Context, d *appDeps) {
 		}
 	}()
 }
+
 func runGoalTick(ctx context.Context, d *appDeps, w *seedgoal.Watch, lock *publicationseed.PGLock) {
 	release, ok, err := lock.TryLock(ctx)
 	if err != nil {

@@ -1,12 +1,13 @@
 package downloads
 
 import (
-	"github.com/lgldsilva/jackui/internal/streamer"
-	"github.com/lgldsilva/jackui/internal/transfer"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lgldsilva/jackui/internal/streamer"
+	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
 func goalRow(t *testing.T, s *Store, index int) *Download {
@@ -17,6 +18,7 @@ func goalRow(t *testing.T, s *Store, index int) *Download {
 	}
 	return d
 }
+
 func TestGoalLifecycle(t *testing.T) {
 	s := newTestStore(t)
 	ctx := t.Context()
@@ -67,6 +69,7 @@ func TestGoalLifecycle(t *testing.T) {
 	}
 	check(0, 2, 0, true)
 }
+
 func TestGoalRollback(t *testing.T) {
 	for _, group := range []bool{false, true} {
 		s := newTestStore(t)
@@ -137,6 +140,7 @@ func TestGoalInitialEvidence(t *testing.T) {
 		t.Fatal(err, ok)
 	}
 }
+
 func TestGoalDeleteKeepsGrowthClock(t *testing.T) {
 	s := newTestStore(t)
 	ctx := t.Context()

@@ -1,14 +1,15 @@
 package handlers
 
 import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/dbtest"
 	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/seedgoal"
-	"net/http/httptest"
-	"strings"
-	"testing"
 )
 
 func TestGoalHiddenDetached(t *testing.T) {

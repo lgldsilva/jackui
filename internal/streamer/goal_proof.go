@@ -1,13 +1,14 @@
 package streamer
 
 import (
-	"github.com/anacrolix/torrent"
-	"github.com/anacrolix/torrent/metainfo"
-	"github.com/lgldsilva/jackui/internal/seedgoal"
 	"maps"
 	"slices"
 	"strings"
 	"weak"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 func GoalAnnounces(t *torrent.Torrent) bool {
@@ -64,6 +65,7 @@ func goalSelection(g *seedGate) *bool {
 	}
 	return &g.selected[0]
 }
+
 func goalCoverage(info *metainfo.Info, runs torrent.PieceStateRuns, g *seedGate) (map[int]int64, map[int]bool) {
 	var selected []bool
 	var files map[int]pieceSpan

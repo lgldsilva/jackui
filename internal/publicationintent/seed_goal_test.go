@@ -1,8 +1,9 @@
 package publicationintent
 
 import (
-	"github.com/lgldsilva/jackui/internal/dbtest"
 	"testing"
+
+	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
 func TestGoalCancel(t *testing.T) {

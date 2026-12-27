@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/lgldsilva/jackui/internal/seedgoal"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 type packOrder struct {

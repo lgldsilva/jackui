@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/lgldsilva/jackui/internal/seedgoal"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 // maxBatch bounds one tick's scan of the pending requests.

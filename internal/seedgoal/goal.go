@@ -15,6 +15,7 @@ type Key struct {
 	Owner int64
 	Hash  string
 }
+
 type goal struct {
 	packed []byte
 	Key
@@ -37,6 +38,7 @@ func Amigos(raw string) bool {
 	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	return h == "amigos-share.club" || strings.HasSuffix(h, ".amigos-share.club")
 }
+
 func partial(n, total int64) int {
 	if n > 0 && total == 0 {
 		return 1
@@ -56,6 +58,7 @@ func ratio(n, d int64) float64 {
 	q, _ := bits.Div64(hi, lo, uint64(d))
 	return float64(105-min(q, 105)) / 100
 }
+
 func (g *goal) remaining() *float64 {
 	d := max(g.Size, g.Progress.unique())
 	if d <= 0 || g.Eligible != 2 || len(g.Selected) > 0 && g.Size == 0 {
@@ -63,6 +66,7 @@ func (g *goal) remaining() *float64 {
 	}
 	return new(ratio(g.Uploaded, d))
 }
+
 func (g *goal) met() bool {
 	r := g.remaining()
 	return len(g.Pending) == 0 && g.Eligible == 2 && (g.Seconds >= target || r != nil && *r == 0)

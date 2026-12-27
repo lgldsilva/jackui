@@ -22,6 +22,7 @@ type View struct {
 	AlertLevel       int        `json:"alertLevel"`
 	RemovedAt        *time.Time `json:"removedAt"`
 }
+
 type Watch struct {
 	DB       *sql.DB
 	Started  time.Time
@@ -36,6 +37,7 @@ func (w *Watch) proofs() map[string]Proof {
 	}
 	return w.Observe()
 }
+
 func (g *goal) view(state string) View {
 	eligibility := "confirmed"
 	if g.Eligible == 1 {
@@ -47,6 +49,7 @@ func (g *goal) view(state string) View {
 	}
 	return v
 }
+
 func (g *goal) state(rows []Source, valid bool, now time.Time) string {
 	if g.met() {
 		if g.Met == nil {
@@ -126,9 +129,11 @@ func (w *Watch) List(ctx context.Context, owner int64, hidden func(string, []Sou
 	slices.SortFunc(out, func(a, b View) int { return strings.Compare(a.InfoHash, b.InfoHash) })
 	return out, nil
 }
+
 func expired(g *goal, now time.Time) bool {
 	return g.Removed != nil && now.Sub(*g.Removed) >= 14*24*time.Hour
 }
+
 func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
 	proofs := w.proofs()
 	tx, err := w.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})

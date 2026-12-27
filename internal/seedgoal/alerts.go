@@ -4,17 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lgldsilva/jackui/internal/push"
 	"maps"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/push"
 )
 
 type Notice struct {
 	Owner       int
 	Title, Body string
 }
+
 type group struct{ owner, level int }
 type alerts map[group]map[string]int
 
@@ -40,6 +42,7 @@ func (a alerts) add(g *goal, now time.Time) {
 	}
 	a[key][reason]++
 }
+
 func (a alerts) insert(ctx context.Context, tx *sql.Tx) ([]Notice, error) {
 	var out []Notice
 	for k, counts := range a {

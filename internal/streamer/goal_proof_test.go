@@ -1,10 +1,11 @@
 package streamer
 
 import (
-	"github.com/anacrolix/torrent"
-	"github.com/anacrolix/torrent/metainfo"
 	"testing"
 	"time"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
 )
 
 func TestGoalCoverage(t *testing.T) {
@@ -23,6 +24,7 @@ func TestGoalCoverage(t *testing.T) {
 		t.Fatal("marking")
 	}
 }
+
 func TestGoalCurrentOpening(t *testing.T) {
 	s := NewForTesting()
 	h, cleanup := s.SeedActiveForTesting("goal", time.Now())

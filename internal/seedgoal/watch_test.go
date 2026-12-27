@@ -2,9 +2,10 @@ package seedgoal
 
 import (
 	"database/sql"
-	"github.com/lgldsilva/jackui/internal/dbtest"
 	"testing"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
 func goalDB(t *testing.T, n int) *sql.DB {
@@ -18,6 +19,7 @@ func goalDB(t *testing.T, n int) *sql.DB {
 	}
 	return db
 }
+
 func TestGoalWatch(t *testing.T) {
 	db := goalDB(t, 300)
 	ctx := t.Context()
@@ -51,6 +53,7 @@ func TestGoalWatch(t *testing.T) {
 		t.Fatal(err, n)
 	}
 }
+
 func TestGoalReadAndOverlap(t *testing.T) {
 	db := goalDB(t, 1)
 	ctx := t.Context()
@@ -97,6 +100,7 @@ func TestGoalReadAndOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
 func TestGoalFeedRollback(t *testing.T) {
 	db := goalDB(t, 1)
 	if _, err := db.Exec("ALTER TABLE notifications ADD CONSTRAINT goal_test CHECK(false) NOT VALID"); err != nil {
@@ -118,6 +122,7 @@ func TestGoalFeedRollback(t *testing.T) {
 		t.Fatal(err, notices)
 	}
 }
+
 func TestGoalRevalidateBeforeCommit(t *testing.T) {
 	db := goalDB(t, 1)
 	now := time.Now().Truncate(time.Second).Add(999 * time.Nanosecond)

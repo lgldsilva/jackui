@@ -3,14 +3,14 @@ package publicationseed
 import (
 	"context"
 	"database/sql"
-	"github.com/lgldsilva/jackui/internal/push"
-	"github.com/lgldsilva/jackui/internal/seedgoal"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/push"
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 // qStalled: torrents asked to seed with a recorded reason for not seeding. A

@@ -42,6 +42,7 @@ func SeedGoals(w *seedgoal.Watch, s *streamer.Streamer, b *local.Browser, a *aut
 		c.JSON(http.StatusOK, goals)
 	}
 }
+
 func (h hiddenDownloadFilter) hidesGoal(hash string, rows []seedgoal.Source) bool {
 	if h.empty() {
 		return false

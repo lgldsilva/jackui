@@ -15,6 +15,7 @@ type Proof struct {
 	Valid                   map[int]bool
 	Current                 func() bool
 }
+
 type Source struct {
 	Key
 	DownloadID, Total                            int64
@@ -35,12 +36,14 @@ func Magnet(raw string) bool {
 	}
 	return slices.ContainsFunc(u.Query()["tr"], Amigos)
 }
+
 func (s Source) qualifies() bool {
 	if s.Done {
 		return s.Completed == nil || s.Completed.Unix() >= time.Date(2026, 9, 26, 3, 0, 0, 0, time.UTC).Unix()
 	}
 	return s.Started == nil || !s.Started.Before(time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC))
 }
+
 func (s Source) reason() string {
 	switch {
 	case s.Paused:
@@ -113,6 +116,7 @@ func (s *selection) observe(g *goal, r Source) {
 		s.active[r.Index] = true
 	}
 }
+
 func (g *goal) reset() {
 	g.Generation++
 	g.Uploaded = 0
@@ -122,6 +126,7 @@ func (g *goal) reset() {
 	g.Unknown = false
 	g.clearEpisode()
 }
+
 func (g *goal) clearEpisode() { g.Warned = 0; g.Stopped = nil; g.Reason = "" }
 func (g *goal) selectFiles(s selection, p Proof) {
 	if s.earned[-2] && len(p.Lengths) > 0 {
@@ -163,6 +168,7 @@ func (g *goal) selectFiles(s selection, p Proof) {
 		g.Eligible = 2
 	}
 }
+
 func (g *goal) selection(p Proof) selection {
 	s := selection{trusted: map[int]bool{}, earned: map[int]bool{}, pending: map[int]bool{}, active: map[int]bool{}}
 	for _, i := range g.Selected {
@@ -184,6 +190,7 @@ func (g *goal) selection(p Proof) selection {
 	}
 	return s
 }
+
 func (s *selection) merge(g *goal, rows []Source, p Proof) {
 	initial := map[int64]bool{}
 	for _, id := range g.Initial {
@@ -205,6 +212,7 @@ func (s *selection) merge(g *goal, rows []Source, p Proof) {
 		s.observe(g, r)
 	}
 }
+
 func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
 	before := g.Progress.unique()
 	s := g.selection(p)
@@ -227,6 +235,7 @@ func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
 	}
 	return s.covered(g, p)
 }
+
 func (s selection) covered(g *goal, p Proof) bool {
 	if p.Missing {
 		s.reason = prefer(s.reason, "missing_files")

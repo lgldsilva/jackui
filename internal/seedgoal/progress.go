@@ -19,6 +19,7 @@ func (p progress) add(i int, n, size int64) {
 		p[i] = n
 	}
 }
+
 func (p progress) unique() int64 {
 	var n int64
 	for i, v := range p {
@@ -28,6 +29,7 @@ func (p progress) unique() int64 {
 	}
 	return max(n, p[-2])
 }
+
 func (p progress) pack() []byte {
 	b := make([]byte, 1, 1+12*len(p))
 	b[0] = 1
@@ -37,6 +39,7 @@ func (p progress) pack() []byte {
 	}
 	return b
 }
+
 func decode(b []byte) (progress, error) {
 	bad := errors.New("invalid seed progress")
 	if len(b)%12 != 1 || b[0] != 1 {
@@ -63,6 +66,7 @@ func (g *goal) observeBytes(i int, n, size int64) {
 		g.packed = nil
 	}
 }
+
 func (g *goal) blob() []byte {
 	if g.packed == nil {
 		g.packed = g.Progress.pack()

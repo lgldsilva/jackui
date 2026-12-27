@@ -2,11 +2,12 @@ package downloads
 
 import (
 	"context"
+	"strings"
+
 	"github.com/anacrolix/torrent"
 	"github.com/lgldsilva/jackui/internal/dbutil"
 	"github.com/lgldsilva/jackui/internal/seedgoal"
 	"github.com/lgldsilva/jackui/internal/streamer"
-	"strings"
 )
 
 type goalEvidence struct {
@@ -21,6 +22,7 @@ func (w *Worker) initialGoal(td *trackedDL, total int64) bool {
 	defer w.mu.Unlock()
 	return total > 0 && td.lastProgressBytes == total && td.lastProgressAt == td.startedAt && !td.startedAt.IsZero()
 }
+
 func (e *goalEvidence) sample(d Download, td *trackedDL, initial bool) {
 	if initial && d.BytesDownloaded == 0 {
 		if e.complete == nil {
@@ -37,6 +39,7 @@ func (e *goalEvidence) sample(d Download, td *trackedDL, initial bool) {
 		e.files = wholeProgress(td.torrent)
 	}
 }
+
 func wholeProgress(t *torrent.Torrent) map[int]int64 {
 	progress := map[int]int64{}
 	info := t.Info()
@@ -51,9 +54,11 @@ func wholeProgress(t *torrent.Torrent) map[int]int64 {
 	}
 	return progress
 }
+
 func recordGoals(ctx context.Context, tx *dbutil.Tx, rows []Download, gone bool) error {
 	return goalEvidence{}.record(ctx, tx, rows, gone)
 }
+
 func (e goalEvidence) record(ctx context.Context, tx *dbutil.Tx, rows []Download, gone bool) error {
 	changes := make([]seedgoal.Source, 0, len(rows))
 	for _, d := range rows {
@@ -70,9 +75,11 @@ func (e goalEvidence) record(ctx context.Context, tx *dbutil.Tx, rows []Download
 	}
 	return seedgoal.Record(ctx, tx.Tx, changes, nil)
 }
+
 func changedGoals(ctx context.Context, tx *dbutil.Tx, ids []int) error {
 	return goalEvidence{}.changed(ctx, tx, ids)
 }
+
 func (e goalEvidence) changed(ctx context.Context, tx *dbutil.Tx, ids []int) error {
 	if len(ids) == 0 {
 		return nil

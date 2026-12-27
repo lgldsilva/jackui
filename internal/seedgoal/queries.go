@@ -5,13 +5,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/jackc/pgx/v5/pgtype"
 	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const localSQL = `SELECT user_id,lower(info_hash),id,file_index,file_size,bytes_downloaded,started_at,completed_at,
@@ -53,6 +54,7 @@ func (b *batch) add(r Source) {
 		b.sources[r.Key] = append(b.sources[r.Key], r)
 	}
 }
+
 func (b *batch) local(rows *sql.Rows) error {
 	var r Source
 	var magnet, active string
@@ -61,6 +63,7 @@ func (b *batch) local(rows *sql.Rows) error {
 	b.add(r)
 	return err
 }
+
 func (b *batch) drive(rows *sql.Rows) error {
 	r := Source{Drive: true}
 	var id, index string
@@ -79,6 +82,7 @@ func (b *batch) drive(rows *sql.Rows) error {
 	b.add(r)
 	return err
 }
+
 func (b *batch) ledger(rows *sql.Rows) error {
 	var g goal
 	var data, initial []byte
@@ -104,6 +108,7 @@ func (b *batch) ledger(rows *sql.Rows) error {
 	b.goals[g.Key] = &g
 	return err
 }
+
 func (b *batch) load(ctx context.Context, tx *sql.Tx, write bool) error {
 	b.goals = map[Key]*goal{}
 	b.sources = map[Key][]Source{}
@@ -140,6 +145,7 @@ func (b *batch) load(ctx context.Context, tx *sql.Tx, write bool) error {
 	}
 	return nil
 }
+
 func (b *batch) include(proofs map[string]Proof) {
 	for k, rows := range b.sources {
 		if b.goals[k] != nil || !slices.ContainsFunc(rows, func(r Source) bool { return !r.Gone || r.Done || r.Bytes > 0 }) {
@@ -166,6 +172,7 @@ func size(n int64) any {
 	}
 	return nil
 }
+
 func save(ctx context.Context, tx *sql.Tx, goals map[Key]*goal) error {
 	if len(goals) == 0 {
 		return nil
@@ -193,6 +200,7 @@ func Lock(ctx context.Context, tx *sql.Tx, hashes []string) error {
  (SELECT DISTINCT unnest($1::text[]) h ORDER BY 1) ordered`, hashes)
 	return err
 }
+
 func (b *batch) apply(changes []Source) {
 	for _, r := range changes {
 		if r.Gone {
@@ -227,6 +235,7 @@ func (b *batch) apply(changes []Source) {
 		}
 	}
 }
+
 func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string) (int64, bool)) error {
 	keys := map[Key]bool{}
 	hashes := map[string]bool{}
@@ -262,6 +271,7 @@ func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string)
 	}
 	return save(ctx, tx, b.goals)
 }
+
 func Drive(ctx context.Context, tx *sql.Tx, k Key, read func(string) (int64, bool)) error {
 	k.Hash = strings.ToLower(k.Hash)
 	return Record(ctx, tx, []Source{{Key: k}}, read)

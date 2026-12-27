@@ -1,9 +1,10 @@
 package publicationseed
 
 import (
-	"github.com/lgldsilva/jackui/internal/dbtest"
 	"strings"
 	"testing"
+
+	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
 func TestGoalStallHandoff(t *testing.T) {

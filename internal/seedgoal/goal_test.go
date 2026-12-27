@@ -1,10 +1,11 @@
 package seedgoal
 
 import (
-	"github.com/lgldsilva/jackui/internal/dbtest"
 	"math"
 	"testing"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/dbtest"
 )
 
 func TestGoalRules(t *testing.T) {
@@ -33,6 +34,7 @@ func TestGoalRules(t *testing.T) {
 		t.Fatal("subdomain")
 	}
 }
+
 func TestGoalMaxima(t *testing.T) {
 	p := progress{}
 	for _, i := range []int{4, 0, 0, 4, -2} {
@@ -51,6 +53,7 @@ func TestGoalMaxima(t *testing.T) {
 		t.Fatal("corrupt")
 	}
 }
+
 func TestGoalInterval(t *testing.T) {
 	now := time.Now()
 	b := sample{at: now, handle: 1, generation: 1, uploaded: 100}
@@ -70,6 +73,7 @@ func TestGoalInterval(t *testing.T) {
 		}
 	}
 }
+
 func TestGoalMigration(t *testing.T) {
 	db := dbtest.NewDB(t)
 	dbtest.SeedUsers(t, db, 1)
@@ -80,6 +84,7 @@ func TestGoalMigration(t *testing.T) {
 		t.Fatal("invalid warning")
 	}
 }
+
 func TestGoalNoCreditAcrossSelectionChange(t *testing.T) {
 	now := time.Now()
 	g := goal{}
@@ -88,6 +93,7 @@ func TestGoalNoCreditAcrossSelectionChange(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalUnchangedProgress(t *testing.T) {
 	g := goal{Generation: 1, Progress: progress{0: 4}}
 	g.packed = g.Progress.pack()

@@ -51,6 +51,7 @@ func TestGoalPackPlan(t *testing.T) {
 		}
 	}
 }
+
 func BenchmarkGoalPack(b *testing.B) {
 	rows := make([]Source, 14000)
 	for i := range rows {

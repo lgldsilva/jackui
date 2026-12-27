@@ -39,6 +39,7 @@ func TestGoalFold(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalCutoffAndProof(t *testing.T) {
 	g := goal{Generation: 1, Progress: progress{}}
 	now := time.Now()
@@ -61,6 +62,7 @@ func TestGoalCutoffAndProof(t *testing.T) {
 		t.Fatal("archived")
 	}
 }
+
 func TestGoalStableWholeAndPendingDrive(t *testing.T) {
 	g := goal{Progress: progress{}, Generation: 1}
 	now := time.Now()
@@ -78,6 +80,7 @@ func TestGoalStableWholeAndPendingDrive(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
 func TestGoalAbandonedAddition(t *testing.T) {
 	g := goal{Generation: 1, Progress: progress{}, Selected: []int{0}, Seconds: target}
 	g.Progress.add(0, 100, 100)
@@ -87,6 +90,7 @@ func TestGoalAbandonedAddition(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalNoDuplicateAfterReattach(t *testing.T) {
 	now := time.Now()
 	g := goal{Generation: 1, Progress: progress{}}
@@ -101,6 +105,7 @@ func TestGoalNoDuplicateAfterReattach(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalWholeExpansionAfterProgress(t *testing.T) {
 	g := goal{Progress: progress{0: 10}, Selected: []int{0}, Generation: 1, Seconds: target, Size: 10}
 	now := time.Now()
@@ -112,6 +117,7 @@ func TestGoalWholeExpansionAfterProgress(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalWholeSampleGrowthAndScope(t *testing.T) {
 	now := time.Now()
 	g := goal{Progress: progress{0: 1}, Generation: 1}
@@ -127,6 +133,7 @@ func TestGoalWholeSampleGrowthAndScope(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalPendingBeforeTick(t *testing.T) {
 	now := time.Now()
 	g := goal{Progress: progress{0: 10}, Generation: 1, Selected: []int{0}, Growth: new(now.Add(-24 * time.Hour)), Seconds: target}
@@ -136,6 +143,7 @@ func TestGoalPendingBeforeTick(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalPermutation(t *testing.T) {
 	a := Source{Index: 1, Size: 20, Done: true, Linked: true}
 	b := Source{Index: 1, Size: 20, Done: true, Drive: true}
@@ -147,6 +155,7 @@ func TestGoalPermutation(t *testing.T) {
 		}
 	}
 }
+
 func TestGoalPaddedWhole(t *testing.T) {
 	g := goal{Progress: progress{}, Generation: 1}
 	now := time.Now()
@@ -159,6 +168,7 @@ func TestGoalPaddedWhole(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalWholePendingAfterEarned(t *testing.T) {
 	g := goal{Progress: progress{0: 5, 1: 5}, Generation: 1, Selected: []int{0, 1}, Seconds: target, Size: 10}
 	p := Proof{Lengths: map[int]int64{0: 5, 1: 5}, Total: 10}
@@ -167,6 +177,7 @@ func TestGoalWholePendingAfterEarned(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
 func TestGoalDeniedWithoutTrustedDenominator(t *testing.T) {
 	g := goal{Progress: progress{}, Generation: 1, Uploaded: 9999}
 	fold(&g, []Source{{Index: 0, Bytes: 1, Done: true}}, Proof{}, time.Now())

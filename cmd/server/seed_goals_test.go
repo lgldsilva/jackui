@@ -1,10 +1,11 @@
 package main
 
 import (
+	"testing"
+
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/dbtest"
 	"github.com/lgldsilva/jackui/internal/streamer"
-	"testing"
 )
 
 func TestGoalPrimary(t *testing.T) {
