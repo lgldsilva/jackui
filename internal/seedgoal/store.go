@@ -8,15 +8,18 @@ import (
 )
 
 type Proof struct {
-	Handle          any
-	Amigos, Paused  bool
-	Uploaded, Total int64
-	Lengths         map[int]int64
-	Valid           map[int]bool
-	Current         func() bool
+	Handle                  any
+	Amigos, Paused, Missing bool
+	Uploaded, Total         int64
+	Lengths                 map[int]int64
+	Valid                   map[int]bool
+	Current                 func() bool
 }
 type Source struct {
 	Key
+	DownloadID, Total                            int64
+	Initial                                      bool
+	Files                                        map[int]int64
 	Index                                        int
 	Size, Bytes                                  int64
 	Started, Completed, Stop                     *time.Time
@@ -46,6 +49,8 @@ func (s Source) reason() string {
 		return "archived"
 	case s.Stop != nil:
 		return "seed_stopped"
+	case s.Drive && !s.Done:
+		return ""
 	case s.Drive && !s.Requested:
 		return "seed_not_requested"
 	case s.Failed && !s.Drive:
@@ -79,11 +84,18 @@ func (s *selection) observe(g *goal, r Source) {
 		g.Total = r.Size
 	}
 	if r.Done {
+		if r.Index == -2 && g.Total > 0 && g.Progress[-2] >= g.Total && g.Size >= g.Total {
+			// A previous whole row may already have been expanded into its indices.
+			r.Linked = true
+		}
 		r.Bytes = max(r.Bytes, r.Size)
 		if !s.earned[r.Index] && !s.earned[-2] && !r.Linked {
 			s.expansion = true
 		}
 		s.earned[r.Index] = true
+	}
+	for i, n := range r.Files {
+		g.Progress.add(i, n, n)
 	}
 	g.Progress.add(r.Index, r.Bytes, r.Size)
 	if r.Gone {
@@ -120,7 +132,9 @@ func (g *goal) selectFiles(s selection, p Proof) {
 		delete(s.pending, i)
 	}
 	g.Selected = slices.Sorted(maps.Keys(s.earned))
+	previous := g.Pending
 	g.Pending = slices.Sorted(maps.Keys(s.pending))
+	g.newPending = len(g.Pending) > 0 && !slices.Equal(previous, g.Pending)
 	g.Size = 0
 	for _, i := range g.Selected {
 		if i == -2 {
@@ -144,8 +158,20 @@ func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
 	for _, i := range g.Selected {
 		s.earned[i] = true
 	}
+	initial := map[int64]bool{}
+	for _, id := range g.Initial {
+		initial[id] = true
+	}
+	g.Initial = nil
 	before := g.Progress.unique()
 	for _, r := range rows {
+		if initial[r.DownloadID] {
+			if r.Done {
+				r.Linked = true
+			} else if !r.Gone {
+				g.Initial = append(g.Initial, r.DownloadID)
+			}
+		}
 		if n := p.Lengths[r.Index]; n > 0 {
 			r.Size = n
 		}
@@ -167,11 +193,14 @@ func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
 	} else if g.Removed == nil {
 		g.Removed = new(now)
 	}
+	if p.Missing {
+		s.reason = prefer(s.reason, "missing_files")
+	}
 	if p.Paused {
 		s.reason = "paused"
 	}
 	g.Reason = s.reason
-	valid := p.Amigos && !p.Paused && p.Handle != nil && len(g.Selected) > 0 && len(g.Pending) == 0
+	valid := !p.Missing && p.Amigos && !p.Paused && p.Handle != nil && len(g.Selected) > 0 && len(g.Pending) == 0
 	for _, i := range g.Selected {
 		if i < 0 || !p.Valid[i] || (!s.active[i] && !s.active[-2]) {
 			valid = false

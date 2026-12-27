@@ -61,7 +61,7 @@ func (g *goal) state(rows []Source, valid bool, now time.Time) string {
 		return "seeding"
 	}
 	partial := len(g.Pending) > 0 || len(g.Selected) == 0
-	if partial && g.Removed == nil && (g.Growth == nil || now.Sub(*g.Growth) < time.Minute) && g.Reason == "unknown" {
+	if partial && g.Stopped == nil && g.Removed == nil && (g.newPending || g.Growth == nil || now.Sub(*g.Growth) < time.Minute) && g.Reason == "unknown" {
 		g.clearEpisode()
 		return "downloading"
 	}

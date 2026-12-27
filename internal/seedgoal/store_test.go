@@ -61,3 +61,78 @@ func TestGoalCutoffAndProof(t *testing.T) {
 		t.Fatal("archived")
 	}
 }
+func TestGoalStableWholeAndPendingDrive(t *testing.T) {
+	g := goal{Progress: progress{}, Generation: 1}
+	now := time.Now()
+	p := Proof{Lengths: map[int]int64{0: 5, 1: 5}, Total: 10}
+	whole := Source{Index: -2, Done: true, Size: 10}
+	fold(&g, []Source{whole}, p, now)
+	g.Seconds = target
+	fold(&g, []Source{whole}, p, now)
+	if g.Generation != 1 || !g.met() {
+		t.Fatal("repeated whole", g)
+	}
+	b := Source{Index: 2, Drive: true, Bytes: 1, Size: 4}
+	fold(&g, []Source{b}, Proof{}, now)
+	if got := g.state([]Source{b}, false, now); got != "downloading" {
+		t.Fatal(got)
+	}
+}
+func TestGoalAbandonedAddition(t *testing.T) {
+	g := goal{Generation: 1, Progress: progress{}, Selected: []int{0}, Seconds: target}
+	g.Progress.add(0, 100, 100)
+	now := time.Now()
+	fold(&g, []Source{{Index: 1, Size: 50, Bytes: 30, Gone: true}}, Proof{}, now)
+	if !g.met() || g.Progress.unique() != 130 {
+		t.Fatal(g)
+	}
+}
+func TestGoalNoDuplicateAfterReattach(t *testing.T) {
+	now := time.Now()
+	g := goal{Generation: 1, Progress: progress{}}
+	a := Source{Index: 1, Size: 50, Bytes: 30, Gone: true}
+	fold(&g, []Source{a}, Proof{}, now)
+	g.Stopped = new(now)
+	g.Warned = 1
+	a.Gone = false
+	a.Bytes = 10
+	fold(&g, []Source{a}, Proof{}, now.Add(4*time.Hour))
+	if g.Warned != 1 || g.Stopped == nil || g.Removed != nil {
+		t.Fatal(g)
+	}
+}
+func TestGoalWholeExpansionAfterProgress(t *testing.T) {
+	g := goal{Progress: progress{0: 10}, Selected: []int{0}, Generation: 1, Seconds: target, Size: 10}
+	now := time.Now()
+	r := Source{Index: -2, Size: 30, Bytes: 30}
+	fold(&g, []Source{r}, Proof{}, now)
+	r.Done = true
+	fold(&g, []Source{r}, Proof{}, now)
+	if g.met() || g.Generation != 2 {
+		t.Fatal(g)
+	}
+}
+func TestGoalWholeSampleGrowthAndScope(t *testing.T) {
+	now := time.Now()
+	g := goal{Progress: progress{0: 1}, Generation: 1}
+	r := Source{Index: -2, Size: 100, Bytes: 7, Files: map[int]int64{0: 7}}
+	fold(&g, []Source{r}, Proof{}, now)
+	if g.Progress[0] != 7 || g.Growth == nil {
+		t.Fatal(g)
+	}
+	r.Bytes = 6
+	r.Files[0] = 6
+	fold(&g, []Source{r}, Proof{}, now.Add(time.Hour))
+	if !g.Growth.Equal(now) {
+		t.Fatal(g)
+	}
+}
+func TestGoalPendingBeforeTick(t *testing.T) {
+	now := time.Now()
+	g := goal{Progress: progress{0: 10}, Generation: 1, Selected: []int{0}, Growth: new(now.Add(-24 * time.Hour)), Seconds: target}
+	rows := []Source{{Index: 0, Size: 10, Done: true}, {Index: 1, Drive: true, Size: 20}}
+	fold(&g, rows, Proof{}, now)
+	if g.state(rows, false, now) != "downloading" || g.Stopped != nil {
+		t.Fatal(g)
+	}
+}

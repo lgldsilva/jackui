@@ -16,6 +16,8 @@ type Key struct {
 }
 type goal struct {
 	Key
+	newPending                                 bool
+	Initial                                    []int64
 	Selected, Pending                          []int
 	Progress                                   progress
 	Generation, Total, Size, Seconds, Uploaded int64

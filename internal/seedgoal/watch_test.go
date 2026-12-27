@@ -97,3 +97,24 @@ func TestGoalReadAndOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestGoalFeedRollback(t *testing.T) {
+	db := goalDB(t, 1)
+	if _, err := db.Exec("ALTER TABLE notifications ADD CONSTRAINT goal_test CHECK(false) NOT VALID"); err != nil {
+		t.Fatal(err)
+	}
+	w := Watch{DB: db}
+	if _, err := w.Tick(t.Context(), time.Now()); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := db.Exec("ALTER TABLE notifications DROP CONSTRAINT goal_test"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM seed_goals").Scan(&n); err != nil || n != 0 {
+		t.Fatal(err, n)
+	}
+	notices, err := w.Tick(t.Context(), time.Now())
+	if err != nil || len(notices) != 1 {
+		t.Fatal(err, notices)
+	}
+}

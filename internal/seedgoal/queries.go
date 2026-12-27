@@ -9,20 +9,21 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
-const localSQL = `SELECT user_id,lower(info_hash),file_index,file_size,bytes_downloaded,started_at,completed_at,
+const localSQL = `SELECT user_id,lower(info_hash),id,file_index,file_size,bytes_downloaded,started_at,completed_at,
  seed_stopped_at,status='completed',archived_at IS NOT NULL,status='paused',status='failed',linked,
  magnet,active_magnet,name,file_path FROM downloads WHERE NOT keep_seeding
  AND ($1::bigint=0 OR user_id=$1) AND ($2::text[] IS NULL OR lower(info_hash)=ANY($2))`
 const driveSQL = `WITH domains AS (
  SELECT owner_id,info_hash FROM publication_tracker_domains
  WHERE (lower(domain)='amigos-share.club' OR lower(domain) LIKE '%.amigos-share.club') GROUP BY 1,2),
- files AS (SELECT i.*,split_part(source_path,'/',2) AS hash,split_part(source_path,'/',3)::bigint AS idx
+ files AS (SELECT i.*,split_part(source_path,'/',2) AS hash,split_part(source_path,'/',3) AS idx
  FROM publication_intents i JOIN users u ON u.id=i.owner_id
- WHERE source_path ~ '^swarm/[0-9a-f]{40}/[0-9]{1,9}$' AND content_size>0
+ WHERE source_path LIKE 'swarm/%' AND split_part(source_path,'/',4)='' AND content_size>0
  AND ($1::bigint=0 OR owner_id=$1) AND ($2::text[] IS NULL OR split_part(source_path,'/',2)=ANY($2)))
  SELECT f.owner_id,f.hash,f.idx,f.content_size,f.created_at,f.verified_at,f.state='remote_verified',
  a.intent_id IS NOT NULL,f.state='failed',f.seed_requested,
@@ -31,8 +32,8 @@ const driveSQL = `WITH domains AS (
  FROM files f LEFT JOIN domains tr ON tr.owner_id=f.owner_id AND tr.info_hash=f.hash
  LEFT JOIN publication_intent_archives a ON a.intent_id=f.id
  LEFT JOIN downloads d ON d.id=f.seed_download_id AND d.user_id=f.owner_id AND lower(d.info_hash)=f.hash
- AND d.file_index=f.idx AND d.status='completed' AND d.archived_at IS NULL AND d.seed_stopped_at IS NULL`
-const ledgerSQL = `SELECT user_id,info_hash,selected,pending,progress,generation,coalesce(torrent_bytes,0),
+ AND d.file_index::text=f.idx AND d.status='completed' AND d.archived_at IS NULL AND d.seed_stopped_at IS NULL`
+const ledgerSQL = `SELECT user_id,info_hash,selected,pending,array_to_json(initial_complete),progress,generation,coalesce(torrent_bytes,0),
  coalesce(selected_bytes,0),seeded_seconds,uploaded_bytes,history_unknown,eligible,warned,met_at,
  credited_until,progress_at,stopped_since,removed_at,reason FROM seed_goals
  WHERE ($1::bigint=0 OR user_id=$1) AND ($2::text[] IS NULL OR info_hash=ANY($2)) ORDER BY user_id,info_hash`
@@ -55,15 +56,23 @@ func (b *batch) add(r Source) {
 func (b *batch) local(rows *sql.Rows) error {
 	var r Source
 	var magnet, active string
-	err := rows.Scan(&r.Owner, &r.Hash, &r.Index, &r.Size, &r.Bytes, &r.Started, &r.Completed, &r.Stop, &r.Done, &r.Archived, &r.Paused, &r.Failed, &r.Linked, &magnet, &active, &r.Name, &r.Path)
+	err := rows.Scan(&r.Owner, &r.Hash, &r.DownloadID, &r.Index, &r.Size, &r.Bytes, &r.Started, &r.Completed, &r.Stop, &r.Done, &r.Archived, &r.Paused, &r.Failed, &r.Linked, &magnet, &active, &r.Name, &r.Path)
 	r.Scoped = Magnet(magnet) || Magnet(active)
 	b.add(r)
 	return err
 }
 func (b *batch) drive(rows *sql.Rows) error {
 	r := Source{Drive: true}
-	var id string
-	err := rows.Scan(&r.Owner, &r.Hash, &r.Index, &r.Size, &r.Started, &r.Completed, &r.Done, &r.Archived, &r.Gone, &r.Requested, &r.SeedLink, &r.Failed, &r.Scoped, &id, &r.Name)
+	var id, index string
+	err := rows.Scan(&r.Owner, &r.Hash, &index, &r.Size, &r.Started, &r.Completed, &r.Done, &r.Archived, &r.Gone, &r.Requested, &r.SeedLink, &r.Failed, &r.Scoped, &id, &r.Name)
+	if err != nil {
+		return err
+	}
+	i, err := strconv.Atoi(index)
+	if err != nil || i < 0 {
+		return nil
+	}
+	r.Index = i
 	if b.read != nil && !r.Done {
 		r.Bytes, _ = b.read(id)
 	}
@@ -72,9 +81,9 @@ func (b *batch) drive(rows *sql.Rows) error {
 }
 func (b *batch) ledger(rows *sql.Rows) error {
 	var g goal
-	var data []byte
+	var data, initial []byte
 	var selected, pending pgtype.FlatArray[int32]
-	err := rows.Scan(&g.Owner, &g.Hash, pgtype.NewMap().SQLScanner(&selected), pgtype.NewMap().SQLScanner(&pending), &data, &g.Generation, &g.Total, &g.Size, &g.Seconds, &g.Uploaded, &g.Unknown, &g.Eligible, &g.Warned, &g.Met, &g.Until, &g.Growth, &g.Stopped, &g.Removed, &g.Reason)
+	err := rows.Scan(&g.Owner, &g.Hash, pgtype.NewMap().SQLScanner(&selected), pgtype.NewMap().SQLScanner(&pending), &initial, &data, &g.Generation, &g.Total, &g.Size, &g.Seconds, &g.Uploaded, &g.Unknown, &g.Eligible, &g.Warned, &g.Met, &g.Until, &g.Growth, &g.Stopped, &g.Removed, &g.Reason)
 	if err != nil {
 		return err
 	}
@@ -83,6 +92,9 @@ func (b *batch) ledger(rows *sql.Rows) error {
 	}
 	for _, i := range pending {
 		g.Pending = append(g.Pending, int(i))
+	}
+	if err := json.Unmarshal(initial, &g.Initial); err != nil {
+		return err
 	}
 	g.Progress, err = decode(data)
 	b.goals[g.Key] = &g
@@ -99,6 +111,15 @@ func (b *batch) load(ctx context.Context, tx *sql.Tx, write bool) error {
 		sql  string
 		scan func(*sql.Rows) error
 	}{{localSQL, b.local}, {driveSQL, b.drive}, {ledger, b.ledger}} {
+		if write && b.hashes == nil && q.sql == ledger {
+			hashes := map[string]bool{}
+			for k := range b.sources {
+				hashes[k.Hash] = true
+			}
+			if err := Lock(ctx, tx, slices.Collect(maps.Keys(hashes))); err != nil {
+				return err
+			}
+		}
 		rows, err := tx.QueryContext(ctx, q.sql, b.owner, b.hashes)
 		if err != nil {
 			return err
@@ -117,7 +138,7 @@ func (b *batch) load(ctx context.Context, tx *sql.Tx, write bool) error {
 }
 func (b *batch) include(proofs map[string]Proof) {
 	for k, rows := range b.sources {
-		if b.goals[k] != nil {
+		if b.goals[k] != nil || !slices.ContainsFunc(rows, func(r Source) bool { return !r.Gone || r.Done || r.Bytes > 0 }) {
 			continue
 		}
 		if proofs[k.Hash].Amigos || slices.ContainsFunc(rows, func(r Source) bool { return r.Scoped }) {
@@ -128,9 +149,9 @@ func (b *batch) include(proofs map[string]Proof) {
 
 const saveSQL = `INSERT INTO seed_goals SELECT * FROM jsonb_populate_recordset(NULL::seed_goals,$1)
  ORDER BY user_id,info_hash ON CONFLICT(user_id,info_hash) DO UPDATE SET
- (selected,pending,progress,generation,torrent_bytes,selected_bytes,seeded_seconds,uploaded_bytes,history_unknown,
+ (initial_complete,selected,pending,progress,generation,torrent_bytes,selected_bytes,seeded_seconds,uploaded_bytes,history_unknown,
  uncertain,eligible,met_at,credited_until,progress_at,stopped_since,removed_at,warned,reason)=
- (excluded.selected,excluded.pending,excluded.progress,excluded.generation,excluded.torrent_bytes,excluded.selected_bytes,
+ (excluded.initial_complete,excluded.selected,excluded.pending,excluded.progress,excluded.generation,excluded.torrent_bytes,excluded.selected_bytes,
  excluded.seeded_seconds,excluded.uploaded_bytes,excluded.history_unknown,excluded.uncertain,excluded.eligible,
  excluded.met_at,excluded.credited_until,excluded.progress_at,excluded.stopped_since,excluded.removed_at,excluded.warned,excluded.reason)
  WHERE seed_goals IS DISTINCT FROM excluded`
@@ -148,7 +169,7 @@ func save(ctx context.Context, tx *sql.Tx, goals map[Key]*goal) error {
 	records := make([]map[string]any, 0, len(goals))
 	for _, g := range goals {
 		records = append(records, map[string]any{
-			"user_id": g.Owner, "info_hash": g.Hash, "selected": append([]int{}, g.Selected...), "pending": append([]int{}, g.Pending...),
+			"initial_complete": append([]int64{}, g.Initial...), "user_id": g.Owner, "info_hash": g.Hash, "selected": append([]int{}, g.Selected...), "pending": append([]int{}, g.Pending...),
 			"progress": "\\x" + hex.EncodeToString(g.Progress.pack()), "generation": g.Generation,
 			"torrent_bytes": size(g.Total), "selected_bytes": size(g.Size), "seeded_seconds": g.Seconds, "uploaded_bytes": g.Uploaded,
 			"history_unknown": g.Unknown, "uncertain": g.Eligible == 1, "eligible": g.Eligible, "met_at": g.Met, "credited_until": g.Until,
@@ -192,7 +213,33 @@ func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string)
 			b.add(r)
 		}
 	}
-	b.include(nil)
+	proofs := map[string]Proof{}
+	for _, r := range changes {
+		if r.Scoped {
+			proofs[r.Hash] = Proof{Amigos: true}
+		}
+	}
+	b.include(proofs)
+	for _, r := range changes {
+		g := b.goals[r.Key]
+		if g == nil {
+			continue
+		}
+		if r.Total > 0 {
+			g.Total = r.Total
+		}
+		if r.Initial && g.Progress[r.Index] == 0 && !slices.Contains(g.Pending, r.Index) {
+			g.Initial = append(g.Initial, r.DownloadID)
+		}
+		if r.Files != nil {
+			for i, s := range b.sources[r.Key] {
+				if s.DownloadID == r.DownloadID {
+					b.sources[r.Key][i].Files = r.Files
+					break
+				}
+			}
+		}
+	}
 	now := time.Now()
 	for k, g := range b.goals {
 		if !keys[k] {

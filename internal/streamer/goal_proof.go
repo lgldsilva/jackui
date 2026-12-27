@@ -10,6 +10,10 @@ import (
 	"weak"
 )
 
+func GoalAnnounces(t *torrent.Torrent) bool {
+	return slices.ContainsFunc(announcesOf(t), seedgoal.Amigos)
+}
+
 // GoalProof observes only an opening from LoadedTorrents. A baseline must not
 // keep the opening (and all its storage) alive after replacement.
 func (s *Streamer) GoalProof(l LoadedTorrent) seedgoal.Proof {
@@ -21,8 +25,9 @@ func (s *Streamer) GoalProof(l LoadedTorrent) seedgoal.Proof {
 	s.mu.Lock()
 	relocated := s.relocatedTorrents[h]
 	gate := s.seedGates[h]
+	missing := s.active[h] != nil && s.active[h].t == t && s.active[h].ghost
 	s.mu.Unlock()
-	p := seedgoal.Proof{Total: t.Length(), Paused: l.Paused, Amigos: slices.ContainsFunc(announcesOf(t), seedgoal.Amigos)}
+	p := seedgoal.Proof{Missing: missing, Total: t.Length(), Paused: l.Paused, Amigos: GoalAnnounces(t)}
 	if relocated != nil && relocated != t || relocated == t && gate == nil {
 		return p
 	}
@@ -34,7 +39,7 @@ func (s *Streamer) GoalProof(l LoadedTorrent) seedgoal.Proof {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		e := s.active[h]
-		return e != nil && e.t == t && !e.paused && s.relocatedTorrents[h] == relocated && (relocated == nil || s.seedGates[h] == gate)
+		return e != nil && e.t == t && !e.ghost && !e.paused && s.relocatedTorrents[h] == relocated && (relocated == nil || s.seedGates[h] == gate)
 	}
 	if p.Current() {
 		p.Handle = weak.Make(t)

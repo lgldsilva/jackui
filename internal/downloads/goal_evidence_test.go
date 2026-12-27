@@ -108,3 +108,32 @@ func TestGoalRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalInitialEvidence(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	d := goalRow(t, s, 0)
+	if _, err := s.StartMove(ctx, 1, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishMove(ctx, 1, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE seed_goals SET seeded_seconds=273600"); err != nil {
+		t.Fatal(err)
+	}
+	e := goalRow(t, s, 1)
+	if err := s.updateProgress(ctx, []ProgressUpdate{{1, e.ID, 4}}, goalEvidence{complete: map[int]bool{e.ID: true}, total: 40}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartMove(ctx, 1, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishMove(ctx, 1, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := s.db.QueryRow("SELECT seeded_seconds=273600 AND generation=1 AND torrent_bytes=40 AND cardinality(selected)=2 FROM seed_goals").Scan(&ok); err != nil || !ok {
+		t.Fatal(err, ok)
+	}
+}

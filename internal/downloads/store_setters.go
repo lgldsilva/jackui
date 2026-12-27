@@ -218,6 +218,9 @@ func (s *Store) StopSeedByInfoHash(ctx context.Context, userID int, infoHash str
 // targets). With MaxOpenConns(1) the single tx also serializes cleanly. A nil/
 // empty batch is a no-op.
 func (s *Store) UpdateProgressBatch(ctx context.Context, items []ProgressUpdate) error {
+	return s.updateProgress(ctx, items, goalEvidence{})
+}
+func (s *Store) updateProgress(ctx context.Context, items []ProgressUpdate, e goalEvidence) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -243,7 +246,7 @@ func (s *Store) UpdateProgressBatch(ctx context.Context, items []ProgressUpdate)
 			ids = append(ids, it.ID)
 		}
 	}
-	if err := changedGoals(ctx, tx, ids); err != nil {
+	if err := e.changed(ctx, tx, ids); err != nil {
 		_ = tx.Rollback()
 		return err
 	}

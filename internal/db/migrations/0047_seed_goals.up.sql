@@ -2,6 +2,7 @@ CREATE TABLE seed_goals (
  user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  info_hash text NOT NULL CHECK(info_hash ~ '^[0-9a-f]{40}$'),
  selected integer[] NOT NULL DEFAULT '{}',
+ initial_complete bigint[] NOT NULL DEFAULT '{}',
  pending integer[] NOT NULL DEFAULT '{}',
  progress bytea NOT NULL DEFAULT '\x01',
  generation bigint NOT NULL DEFAULT 1 CHECK(generation > 0),
