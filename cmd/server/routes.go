@@ -266,7 +266,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	{
 		api.GET("/classify", handlers.ClassifyCategory(deps.aiClient))
 		api.POST("/diag/log", handlers.ClientLog())
-		api.GET("/search", handlers.Search(deps.jackettClient, deps.historyStore, deps.streamSrv.Favorites(), deps.downloadsStore))
+		api.GET("/search", seriesSearchRoute(deps, handlers.Search(deps.jackettClient, deps.historyStore, deps.streamSrv.Favorites(), deps.downloadsStore)))
 		api.GET("/search/stream", handlers.SearchSSE(deps.jackettClient, deps.historyStore, deps.streamSrv.Favorites(), deps.downloadsStore))
 		api.GET("/indexers", handlers.GetIndexers(deps.jackettClient))
 		api.POST("/download", handlers.Download(deps.cfg))
@@ -426,6 +426,7 @@ func registerStreamRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	api.GET("/stream/artwork/:hash/:file", handlers.StreamArtwork(deps.streamSrv))
 	api.GET("/stream/metadata/:hash", handlers.StreamMetadata(deps.streamSrv))
 	api.POST("/stream/metadata/batch", handlers.StreamMetadataBatch(deps.streamSrv))
+	api.POST("/stream/metadata/resolve", seriesRoute(deps, handlers.ResolveStreamFiles(deps.streamSrv, deps.jackettClient)))
 	api.GET("/stream/health/:hash", handlers.StreamHealth(deps.streamSrv))
 	api.POST("/stream/health/batch", handlers.StreamHealthBatch(deps.streamSrv))
 	api.GET("/stream/trackers/:hash", handlers.StreamTrackers(deps.streamSrv, deps.libraryStore))
@@ -797,6 +798,7 @@ func registerTMDBRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.GET("/tmdb/trending", handlers.TmdbTrending(deps.tmdbClient))
 	api.GET("/tmdb/genres", handlers.TmdbGenres(deps.tmdbClient))
 	api.GET("/tmdb/videos", handlers.TmdbVideos(deps.tmdbClient))
+	api.GET("/tmdb/tv/:id/episodes", seriesRoute(deps, handlers.TmdbEpisodes(deps.tmdbClient.ReleasedEpisodes)))
 }
 
 func registerLibraryRoutes(api *gin.RouterGroup, deps *appDeps) {

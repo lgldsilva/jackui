@@ -67,6 +67,12 @@ func (s *Store) addIn(ctx context.Context, tx *dbutil.Tx, p AddParams) (*AddResu
 	if len(have.torrent) > 0 && p.OnlyNew {
 		return foundRow(have.torrent[0]), nil
 	}
+	if p.OnlyNewFiles {
+		p.Files = have.missingFiles(p.Files)
+		if len(p.Files) == 0 {
+			return &AddResult{Rows: []*Download{}}, nil
+		}
+	}
 	if err := savePrefs(ctx, tx, p, len(have.torrent) == 0); err != nil {
 		return nil, err
 	}

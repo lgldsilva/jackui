@@ -16,6 +16,7 @@ const PlaylistsPage = lazy(() => import('./pages/PlaylistsPage'))
 const PlaylistDetailPage = lazy(() => import('./pages/PlaylistDetailPage'))
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
 const DiscoverPage = lazy(() => import('./pages/DiscoverPage'))
+const SeriesPage = lazy(() => import('./pages/SeriesPage'))
 const WatchlistPage = lazy(() => import('./pages/WatchlistPage'))
 const LocalPage = lazy(() => import('./pages/LocalPage'))
 const DownloadsPage = lazy(() => import('./pages/DownloadsPage'))
@@ -137,6 +138,7 @@ function AppRoutes() {
       <Route path="/playlists/:id" element={<ProtectedRoute><PlaylistDetailPage /></ProtectedRoute>} />
       <Route path="/library" element={<ProtectedRoute><LibraryPage /></ProtectedRoute>} />
       <Route path="/discover" element={<ProtectedRoute><DiscoverPage /></ProtectedRoute>} />
+      <Route path="/series/:id" element={<ProtectedRoute><SeriesPage /></ProtectedRoute>} />
       <Route path="/watchlist" element={<ProtectedRoute><WatchlistPage /></ProtectedRoute>} />
       <Route path="/link" element={<ProtectedRoute><LinkPage /></ProtectedRoute>} />
       <Route path="/stats" element={<ProtectedRoute><StatsPage /></ProtectedRoute>} />

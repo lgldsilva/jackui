@@ -67,6 +67,7 @@ var routeRules = []routeRule{
 	{get, "/api/indexers", Search},
 	{get, "/api/classify", Search},
 	{get, "/api/tmdb/trending", Search},
+	{get, "/api/tmdb/tv/:id/episodes", Search},
 	{get, "/api/music/trending", Search},
 	{get, "/api/history/results", Search},
 	{get, "/api/history/cache", Search},
@@ -80,6 +81,7 @@ var routeRules = []routeRule{
 
 	// Starting or steering torrents.
 	{"POST", "/api/stream/add", Stream},
+	{"POST", "/api/stream/metadata/resolve", Stream},
 	{"POST", "/api/stream/add-file", Stream},
 	{"POST", "/api/stream/import", Stream},
 	{"POST", "/api/stream/:hash/pause", Stream},

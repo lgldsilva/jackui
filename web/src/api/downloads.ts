@@ -253,6 +253,7 @@ export type BatchFile = {
 }
 
 export type DownloadBatchCreateParams = DownloadAddOptions & {
+  onlyNew?: boolean
   infoHash: string
   magnet: string
   name: string
@@ -264,6 +265,7 @@ export type DownloadBatchCreateParams = DownloadAddOptions & {
 }
 
 export type DownloadBatchCreateResult = {
+  skipped?: number
   created: DownloadEntry[]
   requeued: number
 }

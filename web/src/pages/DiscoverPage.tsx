@@ -1,3 +1,4 @@
+import { SeriesLink } from '../components/SeriesLink'
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -128,6 +129,7 @@ function PosterCard({ m, onClick, badge, onTrailer, trailerMuted, onDismiss }: {
       <div className="p-2">
         <p className="text-xs text-text-primary line-clamp-2" title={m.title}>{m.title}</p>
         {m.year > 0 && <p className="text-[10px] text-text-muted">{m.year}</p>}
+        <SeriesLink match={m} />
       </div>
     </div>
   )

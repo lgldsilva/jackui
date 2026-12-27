@@ -27,6 +27,7 @@ func TestErrorsNeverCarryTheAPIKey(t *testing.T) {
 		"genres":          func() error { _, err := c.fetchGenres(ctx, "tv"); return err },
 		"recommendations": func() error { _, err := c.Recommendations(ctx, "tv", 1); return err },
 		"videos":          func() error { _, err := c.Videos(ctx, "tv", 1); return err },
+		"episodes":        func() error { _, err := c.ReleasedEpisodes(ctx, 1); return err },
 	}
 	for name, call := range calls {
 		err := call()

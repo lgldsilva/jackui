@@ -137,3 +137,110 @@ func TestResolveMetainfoRefusesWhatIsNotAMagnet(t *testing.T) {
 		t.Fatalf("a failed resolve left %d torrent(s)", n)
 	}
 }
+
+// Pause registration after the preview has published its entry. A player can
+// finish its Add before the preview finishes its own database work.
+func TestResolveMetainfoKeepsConcurrentPlayback(t *testing.T) {
+	s := resolveStreamer(t)
+	mi, magnet := metadataPeer(t, "playing.bin")
+	entered, resume := make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s.SetTorrentLimits(func(context.Context, string) (int64, int64, error) {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+		}
+		return 0, 0, nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.ResolveMetainfo(ctx, magnet)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("preview returned before registration: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	_, err := s.Add(ctx, magnet)
+	close(resume)
+	if previewErr := <-done; previewErr != nil || err != nil {
+		t.Fatalf("preview: %v, playback: %v", previewErr, err)
+	}
+	h := mi.HashInfoBytes()
+	s.mu.Lock()
+	e := s.active[h]
+	s.mu.Unlock()
+	if handle, ok := s.client.Torrent(h); !ok || e == nil || e.t != handle {
+		t.Fatal("the preview dropped the player's handle")
+	}
+}
+
+func TestResolveMetainfoSharesPreviewUntilLastRelease(t *testing.T) {
+	s := resolveStreamer(t)
+	mi, magnet := metadataPeer(t, "shared.bin")
+	first, err := s.addMagnet(magnet, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.addMagnet(magnet, nil)
+	if err != nil || first != second {
+		t.Fatalf("expected one shared preview handle, err=%v", err)
+	}
+	if _, err := s.finishOpen(t.Context(), first, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	s.releaseResolved(first)
+	if _, ok := s.client.Torrent(mi.HashInfoBytes()); !ok {
+		t.Fatal("first release dropped a shared preview")
+	}
+	if _, err := s.finishOpen(t.Context(), second, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	s.releaseResolved(second)
+	if _, ok := s.client.Torrent(mi.HashInfoBytes()); ok {
+		t.Fatal("last preview did not release the handle")
+	}
+}
+
+func TestResolveMetainfoWithoutClient(t *testing.T) {
+	if _, err := NewForTesting().ResolveMetainfo(t.Context(), deadMagnet); err == nil {
+		t.Fatal("a cold resolve needs a client")
+	}
+}
+
+// Model an Add that has acquired the handle but has not entered finishAdd
+// yet. The preview's cancellation must not drop it in that interval.
+func TestResolveMetainfoCancellationDuringForegroundOpen(t *testing.T) {
+	s := resolveStreamer(t)
+	preview, err := s.addMagnet(deadMagnet, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	player, err := s.addMagnet(deadMagnet, nil)
+	if err != nil || player != preview {
+		t.Fatalf("expected the player to reuse the preview's handle, err=%v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.finishOpen(ctx, preview, nil, true); err == nil {
+		t.Fatal("expected canceled preview")
+	}
+	if handle, ok := s.client.Torrent(player.InfoHash()); !ok || handle != player {
+		t.Fatal("canceled preview dropped the player's pending handle")
+	}
+	if _, err := s.finishAdd(ctx, player, nil); err == nil {
+		t.Fatal("expected canceled player")
+	}
+	if n := len(s.client.Torrents()); n != 0 {
+		t.Fatalf("both adds canceled but %d handle(s) remain", n)
+	}
+}

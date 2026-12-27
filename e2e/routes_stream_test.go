@@ -55,6 +55,7 @@ func TestStreamRoutes(t *testing.T) {
 		// Metadata of a never-seen hash is a cache miss → 404.
 		{method: "GET", path: "/api/stream/metadata/" + bogusHash, want: 404},
 		{method: "POST", path: "/api/stream/metadata/batch", body: `{"hashes":[]}`, want: 400},
+		{method: "POST", path: "/api/stream/metadata/resolve", body: `{}`, want: 400},
 		// Health of an unknown torrent is {active:false, known:false} → 200.
 		{method: "GET", path: "/api/stream/health/" + bogusHash, want: 200},
 		{method: "POST", path: "/api/stream/health/batch", body: `{"hashes":[]}`, want: 400},

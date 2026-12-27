@@ -69,9 +69,12 @@ func (s *Streamer) AddMetainfo(ctx context.Context, mi *metainfo.MetaInfo) (*Tor
 // finishAdd waits for t's metadata and registers it, or cleans the handle up.
 // mi is the .torrent t came from, or nil.
 func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent, mi *metainfo.MetaInfo) (*TorrentInfo, error) {
+	return s.finishOpen(ctx, t, mi, false)
+}
+
+func (s *Streamer) finishOpen(ctx context.Context, t *torrent.Torrent, mi *metainfo.MetaInfo, preview bool) (*TorrentInfo, error) {
 	h := t.InfoHash()
 	defer s.rememberAuthorship(h, mi)()
-	s.beginAddWait(h)
 	if err := waitForMetadata(ctx, t, s.cfg.MetadataWait); err != nil {
 		// The handle the client created must not outlive the failed Add: it was
 		// never registered in s.active, so no reaper can reach it — left
@@ -80,17 +83,26 @@ func (s *Streamer) finishAdd(ctx context.Context, t *torrent.Torrent, mi *metain
 		// of the process. Keep it when it went live meanwhile (a concurrent Add
 		// registered it) or when another Add is still waiting on the same
 		// handle (dropping it would fail that Add). Drop is idempotent.
-		if s.endAddWait(h) {
-			s.dropOrphan(t)
-		}
+		s.cancelOpen(t)
 		return nil, err
 	}
 	// Never announce an unknown or private hash to the public fallback list.
 	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) && s.allowFallbacks(t) {
 		t.AddTrackers(publicTrackers)
 	}
-	s.endAddWait(h)
-	return s.registerTorrent(t), nil
+	// Do not leave a gap between the waiter and the active entry.
+	defer s.endAddWait(h)
+	return s.registerOpen(t, preview), nil
+}
+
+// Keep new Adds out between the orphan check and Drop. No metadata wait or
+// database call runs under the gate.
+func (s *Streamer) cancelOpen(t *torrent.Torrent) {
+	s.addGate.Lock()
+	defer s.addGate.Unlock()
+	if s.endAddWait(t.InfoHash()) {
+		s.dropOrphan(t)
+	}
 }
 
 // beginAddWait records an Add waiting for h's metadata.
@@ -206,8 +218,13 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	s.addGate.RLock()
 	defer s.addGate.RUnlock()
 	t, isNew, err = s.client.AddTorrentSpec(spec)
-	if err == nil && isNew {
-		s.watchWrites(t, spec.Storage)
+	if err == nil {
+		// Reserve before releasing addGate. Even an Add that has not entered
+		// finishAdd yet owns this handle and must be visible to cleanup.
+		s.beginAddWait(t.InfoHash())
+		if isNew {
+			s.watchWrites(t, spec.Storage)
+		}
 	}
 	return t, isNew, err
 }
@@ -280,9 +297,16 @@ func waitForMetadata(ctx context.Context, t *torrent.Torrent, timeout time.Durat
 }
 
 func (s *Streamer) registerTorrent(t *torrent.Torrent) *TorrentInfo {
+	return s.registerOpen(t, false)
+}
+
+func (s *Streamer) registerOpen(t *torrent.Torrent, preview bool) *TorrentInfo {
 	now := time.Now()
 	s.mu.Lock()
 	e, ok := s.active[t.InfoHash()]
+	// A second preview may share an untouched preview. Never reclaim an
+	// entry after a real read, a foreground Add, or a replacement handle.
+	owned := preview && (!ok || (e.t == t && !e.resolvedAt.IsZero() && e.lastAccess.Equal(e.resolvedAt)))
 	if ok {
 		// Already active — REUSE the entry. A re-Add of an active torrent
 		// (prefetching another file of the SAME torrent, a health probe, VLC
@@ -295,6 +319,10 @@ func (s *Streamer) registerTorrent(t *torrent.Torrent) *TorrentInfo {
 	} else {
 		e = &entry{t: t, lastAccess: now, lastSampleAt: now}
 		s.active[t.InfoHash()] = e
+	}
+	e.resolvedAt = time.Time{}
+	if owned {
+		e.resolvedAt = now
 	}
 	s.mu.Unlock()
 	s.ApplyTorrentLimits(t.InfoHash())
