@@ -74,8 +74,8 @@ export function goalGuard(feed: ReturnType<typeof useGoalFeed>, rules: Rules, t:
   const policy = { ...rules, fallback: (target: GoalTarget) => feed.known.has(target.infoHash.toLowerCase()) || rules.fallback(target) }
   const decide = (target: GoalTarget) => targetDecision(target, feed.goals, policy, t)
   function group(files: GoalTarget[]) {
-    const foreign = files.find(f => f.userId !== undefined && f.userId !== rules.viewer)
-    return decide(foreign ?? files[0])
+    const foreign = rules.viewer === undefined ? undefined : files.find(f => f.userId !== undefined && f.userId !== rules.viewer)
+    return decide(foreign ?? files.find(f => f.risk || rules.fallback(f)) ?? files[0])
   }
   // null cancels a superseded action; an empty string allows it without a goal prompt.
   async function warning(targets: readonly GoalTarget[], global = false) {
@@ -86,7 +86,7 @@ export function goalGuard(feed: ReturnType<typeof useGoalFeed>, rules: Rules, t:
       return note || (global ? t('downloads.page.hrUnknown') : '')
     }
     const active = global ? [...fresh.values()].filter(g => !g.removedAt && g.state !== 'stopped') : []
-    return goalWarning([...active, ...targets], fresh, policy, t)
+    return goalWarning([...active, ...targets], fresh, rules, t)
   }
   return { decide, group, warning, invalidate: feed.invalidate, known: feed.known, viewer: rules.viewer }
 }

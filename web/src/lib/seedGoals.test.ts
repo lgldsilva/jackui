@@ -8,7 +8,7 @@ import { goalDecision, goalGuard, goalWarning, useGoalFeed } from './seedGoals'
 vi.mock('../api/http', () => ({ api: { get: vi.fn() } }))
 const infoHash = 'a'.repeat(40)
 const goal: SeedGoal = { infoHash, generation: 1, state: 'stopped', eligibility: 'confirmed', historyUnknown: false,
-  remainingSeconds: 111600, remainingRatio: 0.4, reason: 'seed_not_requested', stoppedSince: null, alertLevel: 3, removedAt: null }
+  remainingSeconds: 111600, remainingRatio: 0.4, reason: 'seed_not_requested', stoppedSince: null, alertLevel: 1, removedAt: null }
 const target = { infoHash: infoHash.toUpperCase(), userId: 5 }
 const fulfilled = { ...goal, state: 'fulfilled' as const, reason: '' as const, remainingSeconds: 0 }
 const decide = (g: SeedGoal) => goalDecision(g, false, i18n.t)
@@ -133,4 +133,16 @@ it('a slow background read finishes across subsequent poll ticks', async () => {
   })
   expect(get).toHaveBeenCalledOnce()
   expect(result.current.goals.get(infoHash)).toEqual(goal)
+})
+
+it('uses selection risk across the group and forgets stale hints on a fresh empty response', async () => {
+  const { result } = renderHook(useGoalFeed)
+  const get = vi.mocked(api.get).mockResolvedValueOnce({ data: [goal] })
+  const rules = { fallback: () => false }
+  const guard = goalGuard(result.current, rules, i18n.t)
+  expect(guard.group([target, { ...target, risk: true }]).risk).toBe(true)
+  await act(async () => { await result.current.refresh() })
+  get.mockResolvedValueOnce({ data: [] })
+  const known = goalGuard(result.current, rules, i18n.t)
+  await act(async () => { expect(await known.warning([target])).toBe('') })
 })

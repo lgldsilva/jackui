@@ -1,6 +1,7 @@
 import type { DownloadEntry, TorrentInfo } from '../api/client'
 import type { DriveTabPublications } from '../components/publication/useDrivePublications'
 import { hashOfAsset } from './drivePublications'
+import type { GoalTarget } from './seedGoals'
 import { trackerHosts } from './trackerHosts'
 
 export function amigos(host: string) {
@@ -52,4 +53,18 @@ export function trackerScope(rows: DownloadEntry[], live: TorrentInfo[], drive: 
       packs: drive.packs.filter(p => matches(p.infoHash)),
     },
   }
+}
+
+function isDownload(target: GoalTarget): target is DownloadEntry {
+  return 'id' in target && 'status' in target
+}
+
+export function targetRisk(scope: ReturnType<typeof trackerScope>, target: GoalTarget) {
+  return isDownload(target) ? scope.risk(target) : scope.atRisk(target.infoHash)
+}
+
+// A live copy must not override the dates and progress of its local selection.
+export function liveOnly(rows: DownloadEntry[], live: TorrentInfo[]) {
+  const local = new Set(rows.filter(d => !d.keepSeeding).map(d => d.infoHash.toLowerCase()))
+  return live.filter(s => !local.has(s.infoHash.toLowerCase()))
 }

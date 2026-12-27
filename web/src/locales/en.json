@@ -976,6 +976,8 @@
       "trackerConfirm": "{{domain}} · {{count}} operations. Includes torrents with other trackers. Drive uploads continue.",
       "trackerResult": "{{count}} operations · {{failed}} failed",
       "trackerScope": "Across tabs · loaded downloads, local seeds including on-disk files and Drive items with known domains.",
+      "swarmUnknown": "Live swarm data unavailable on this server.",
+      "originalTrackers": "Original trackers",
       "hrUnknown": "Unknown goal",
       "hrSummary": "Amigos Share · H&R risk",
       "hrWarning": " Stopping before 72 h or a ratio of 1.0 may trigger a warning.",

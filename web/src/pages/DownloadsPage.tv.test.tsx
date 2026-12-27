@@ -51,6 +51,7 @@ let historyBack: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(fetchSeedGoals).mockResolvedValue(new Map())
   m.guest = false
   m.admin = false
   localStorage.clear()
@@ -180,8 +181,22 @@ it('lists detached and fulfilled goals, then checks the refreshed target before 
 it('keeps a live-only warning when role lookup fails', async () => {
   const client = await import('../api/client')
   const stream = { infoHash: 'b'.repeat(40), trackers: ['https://amigos-share.club/announce'], status: 'seeding', name: 'Live', files: [] }
-  vi.mocked(client.streamActive).mockResolvedValue([stream] as never)
+  vi.mocked(client.streamActive).mockResolvedValueOnce([stream] as never)
   vi.mocked(fetchSeedGoals).mockResolvedValue(new Map())
   await renderDownloads()
   expect(await screen.findByText('Unknown goal')).toBeInTheDocument()
+})
+
+it('applies local cutoffs and whole progress even when the same hash is live', async () => {
+  const client = await import('../api/client')
+  const partial = { ...row(1, 'Moving Pictures', 'downloading'), fileIndex: -2, bytesDownloaded: 50, progress: 0.05 }
+  const old = { ...row(2, 'Old', 'paused'), status: 'completed', completedAt: '2026-09-26T02:59:59Z' }
+  const magnet = 'magnet:?tr=https://amigos-share.club/announce'
+  m.list.mockResolvedValue([partial, old].map(d => ({ ...d, magnet })))
+  vi.mocked(client.streamActive).mockResolvedValueOnce([{ infoHash: partial.infoHash, status: 'downloading', name: partial.name, files: [] }] as never)
+  vi.mocked(fetchSeedGoals).mockResolvedValue(new Map())
+  await renderDownloads()
+  expect(screen.queryAllByText('Unknown goal')).toHaveLength(0)
+  fireEvent.click(within(itemCard(partial.name)).getByRole('button', { name: /pause/i }))
+  await waitFor(() => expect(m.pause).toHaveBeenCalledWith(1))
 })

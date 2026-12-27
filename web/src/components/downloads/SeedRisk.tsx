@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { hashOfAsset } from '../../lib/drivePublications'
 import { useGoals, type GoalTarget } from '../../lib/seedGoals'
-import type { trackerScope } from '../../lib/trackerScope'
+import { liveOnly, type trackerScope } from '../../lib/trackerScope'
 
 export function SeedRisk({ scope }: { readonly scope: ReturnType<typeof trackerScope> }) {
   const { t } = useTranslation()
@@ -15,7 +15,7 @@ export function SeedRisk({ scope }: { readonly scope: ReturnType<typeof trackerS
     rows.set(key, { name: target.name || hash.slice(0, 8), ...decision })
   }
   goals?.known.forEach(infoHash => add({ infoHash }, false))
-  scope.torrents.forEach(s => add(s, scope.atRisk(s.infoHash)))
+  liveOnly(scope.items, scope.torrents).forEach(s => add(s, scope.atRisk(s.infoHash)))
   scope.drive.items.forEach(p => {
     const infoHash = hashOfAsset(p.assetId)
     add({ infoHash, name: p.name }, scope.atRisk(infoHash))

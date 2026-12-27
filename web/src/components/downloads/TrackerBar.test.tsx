@@ -94,7 +94,7 @@ it('shows connected peers without credentials and keeps tracker credit unknown',
 
 import { GoalContext } from '../../lib/seedGoals'
 
-it('refreshes the goal for Drive and live-only hashes before the tracker batch', async () => {
+it('checks only Drive targets when a live-only hash shares the tracker', async () => {
   const warning = vi.fn(async () => '31 h')
   calls.confirm.mockResolvedValueOnce(false)
   const only = { ...live, infoHash: 'a'.repeat(40) }
@@ -102,7 +102,7 @@ it('refreshes the goal for Drive and live-only hashes before the tracker batch',
   render(<GoalContext.Provider value={{ warning } as never}><TrackerBar {...props} scope={scope} /></GoalContext.Provider>)
   click('pause')
   await waitFor(() => expect(calls.confirm.mock.calls[0]?.[0].message).toContain('31 h'))
-  expect(warning).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ infoHash: only.infoHash }), expect.objectContaining({ infoHash: hash })]))
+  expect(warning.mock.calls[0]).toEqual([[expect.objectContaining({ infoHash: hash }), expect.objectContaining({ infoHash: hash })]])
   expect(calls.setPackSeed).not.toHaveBeenCalled()
   expect(calls.stopPublicationSeed).not.toHaveBeenCalled()
 })
@@ -116,4 +116,26 @@ it('retains ownership when a completed file pauses its shared live stream', asyn
   click('pause')
   await waitFor(() => expect(warning).toHaveBeenCalledWith([foreign]))
   expect(calls.streamPause).not.toHaveBeenCalled()
+})
+
+it('keeps live-only tracker pause disabled', () => {
+  const scope = trackerScope([], [live], { ...drive, items: [], packs: [] }, domain)
+  render(<TrackerBar {...props} scope={scope} />)
+  expect(screen.getByRole('button', { name: i18n.t('downloads.page.trackerActions.pause') })).toBeDisabled()
+})
+
+it('without a guard, ignores completed rows with no pause command', async () => {
+  const queued = { ...row, status: 'queued' as const, id: 3, bytesDownloaded: 0, magnet: `magnet:?tr=https://${domain}/announce` }
+  const scope = trackerScope([row, queued], [], { ...drive, items: [], packs: [] }, domain)
+  render(<TrackerBar {...props} scope={scope} />)
+  click('pause')
+  await waitFor(() => expect(calls.downloadBatchPause).toHaveBeenCalledWith([3]))
+  expect(calls.confirm.mock.calls[0][0].message).not.toContain('72')
+})
+
+it.each(['en-US', 'pt-BR'])('has both swarm labels in %s', async language => {
+  await i18n.loadLanguages(language)
+  for (const key of ['swarmUnknown', 'originalTrackers']) {
+    expect(i18n.exists(`downloads.page.${key}`, { lng: language })).toBe(true)
+  }
 })
