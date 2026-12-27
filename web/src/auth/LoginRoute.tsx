@@ -1,7 +1,7 @@
-import { lazy, useState } from 'react'
+import { lazy, useEffect, useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
-import { fromLocation } from '../lib/returnPath'
+import { forgetReturnPath, fromLocation } from '../lib/returnPath'
 import { useAuth } from './AuthContext'
 
 const LoginPage = lazy(() => import('../pages/LoginPage'))
@@ -12,6 +12,7 @@ function Arrival() {
   const { isAuthenticated } = useAuth()
   const [signedIn] = useState(isAuthenticated)
   const { state } = useLocation()
+  useEffect(() => { if (signedIn) forgetReturnPath() }, [signedIn])
   return signedIn ? <Navigate to={fromLocation(state)} replace /> : <LoginPage />
 }
 

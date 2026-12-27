@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { rememberReturnPath, takeReturnPath } from '../lib/returnPath'
 import LoginRoute from './LoginRoute'
 
 const auth = vi.hoisted(() => ({ isAuthenticated: false, loading: false }))
@@ -56,4 +57,11 @@ it('leaves the redirect after signing in to the form', async () => {
   auth.isAuthenticated = true
   view.rerender(tree())
   expect(screen.getByText('sign-in form')).toBeInTheDocument()
+})
+
+it('forgets a pairing link left by a sign-in finished in another tab', () => {
+  rememberReturnPath('/link?code=OLD1')
+  auth.isAuthenticated = true
+  render(tree())
+  expect(takeReturnPath('/')).toBe('/')
 })
