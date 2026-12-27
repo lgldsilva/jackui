@@ -202,3 +202,10 @@ export async function seriesCatalog(id: number, signal: AbortSignal): Promise<Se
   const { data } = await api.get<SeriesCatalog>(`/tmdb/tv/${id}/episodes`, { signal })
   return data
 }
+
+/** TV shows by name, best first. Rejects when TMDB cannot be asked, so that no
+ * answer never reads as "no such show". */
+export async function searchSeries(name: string, signal: AbortSignal): Promise<TmdbMatch[]> {
+  const { data } = await api.get<TmdbMatch[]>('/tmdb/search/tv', { params: { q: name }, signal })
+  return data
+}

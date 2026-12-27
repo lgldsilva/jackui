@@ -113,6 +113,7 @@ func leanbackRoutes() []string {
 		"GET    /api/tmdb/match",
 		"GET    /api/tmdb/genres",
 		"GET    /api/tmdb/videos",
+		"GET    /api/tmdb/search/tv",
 		"GET    /api/tmdb/tv/:id/episodes",
 		"GET    /api/search",
 		"GET    /api/search/stream",

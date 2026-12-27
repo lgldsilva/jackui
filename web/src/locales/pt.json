@@ -1,4 +1,13 @@
 {
+  "seriesSearch": {
+    "field": "Buscar uma série ou filtrar os títulos em alta…",
+    "title": "Séries encontradas",
+    "searching": "Procurando séries…",
+    "failed": "Não foi possível buscar séries agora.",
+    "none": "Nenhuma série encontrada para \"{{name}}\".",
+    "open": "Episódios de {{title}} ({{year}})",
+    "episodes": "Ver e baixar episódios"
+  },
   "seriesDownload": {
     "open": "Ver episódios de {{title}}",
     "series": "Ver episódios",

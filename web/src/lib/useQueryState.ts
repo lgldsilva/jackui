@@ -10,7 +10,7 @@
 // strip `?play=`, the provider would close() the player, and its unmount cleanup
 // would streamDrop the torrent mid-transcode (corrupt packets → SRC_NOT_SUPPORTED).
 
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 export type QuerySetter = (
@@ -66,6 +66,28 @@ export function useQueryParam(
     setQuery({ [key]: v === fallback ? null : v }, { replace: opts?.replace ?? true })
   }, [key, fallback, opts?.replace, setQuery])
   return [value, setValue]
+}
+
+// useQueryText is useQueryParam for a text field. The URL reaches React late, so
+// a field bound straight to it loses letters typed meanwhile. The text lives
+// here; the URL follows, and wins only when something else changed it.
+export function useQueryText(key: string): [string, (v: string) => void] {
+  const [value, setValue] = useQueryParam(key)
+  const [text, setText] = useState(value)
+  const written = useRef<string[]>([]) // not seen back yet, oldest first
+  useEffect(() => {
+    // React can coalesce edits such as a → empty → a into one URL update.
+    // Once the latest text arrives, no older write should mask a later clear.
+    const echo = written.current.lastIndexOf(value)
+    written.current = echo < 0 ? [] : written.current.slice(echo + 1)
+    if (echo < 0) setText(value)
+  }, [value])
+  const write = useCallback((v: string) => {
+    written.current.push(v)
+    setText(v)
+    setValue(v)
+  }, [setValue])
+  return [text, write]
 }
 
 // useEnumQueryParam validates the raw value against an allowed set, so a

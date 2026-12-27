@@ -1,4 +1,5 @@
 import { SeriesLink } from '../components/SeriesLink'
+import SeriesSearch from '../components/SeriesSearch'
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -8,8 +9,9 @@ import TrailerModal from '../components/TrailerModal'
 import { tmdbTrending, tmdbGenres, tmdbRecommendations, tmdbDismissRecommendation, tmdbVideos, TmdbMatch, TmdbGenre, TmdbRecommendation } from '../api/client'
 import { groupRecommendations, recIdentity, removeRec, RecGroup } from '../lib/recsGroup'
 import { dedupeMatches } from '../lib/dedupeMatches'
+import { useSeriesAccess } from '../lib/useSeriesAccess'
 import { usePersistedState } from '../lib/storage'
-import { useQueryParam, useEnumQueryParam } from '../lib/useQueryState'
+import { useQueryParam, useQueryText, useEnumQueryParam } from '../lib/useQueryState'
 import { useScrollRestoration } from '../lib/useScrollRestoration'
 import { useLatestRequest } from '../lib/useLatestRequest'
 import { newTabProps, searchHref } from '../lib/cardNav'
@@ -205,7 +207,7 @@ export default function DiscoverPage() {
   // genre are numeric → glue string<->number ('' = no filter). filter/query
   // are client-side filters; year/genre trigger the trending fetch.
   const [filter, setFilter] = useEnumQueryParam<Filter>('type', FILTERS, 'all')
-  const [query, setQuery] = useQueryParam('q')
+  const [query, setQuery] = useQueryText('q')
   const [yearStr, setYearStr] = useQueryParam('year')
   const year = Number(yearStr) || 0
   const setYear = (n: number) => setYearStr(n ? String(n) : '')
@@ -319,6 +321,8 @@ export default function DiscoverPage() {
     navigate(searchHref(searchQuery(m)))
   }
 
+  const series = useSeriesAccess() && filter !== 'movie'
+  const fieldLabel = t(series ? 'seriesSearch.field' : 'discover.filter_title')
   const q = query.trim().toLowerCase()
   const shown = (items || []).filter(
     m => (filter === 'all' || m.kind === filter) && (!q || m.title.toLowerCase().includes(q)),
@@ -402,15 +406,16 @@ export default function DiscoverPage() {
           </div>
         </div>
 
-        {/* Title search inside the trending grid */}
-        {items !== null && items.length > 0 && (
-          <div className="relative w-full sm:max-w-xs">
+        {/* One field: filters the trending grid by title and looks the name up
+            among every TV show. */}
+          <div className="relative w-full sm:max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted pointer-events-none" />
             <input
               type="text"
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder={t('discover.filter_title')}
+              placeholder={fieldLabel}
+              aria-label={fieldLabel}
               className="w-full bg-surface-secondary border border-default rounded-lg pl-9 pr-8 py-2 text-base sm:text-sm text-text-primary placeholder-gray-500 focus:outline-none focus:border-green-500/50"
             />
             {query && (
@@ -423,7 +428,7 @@ export default function DiscoverPage() {
               </button>
             )}
           </div>
-        )}
+        {series && <SeriesSearch name={query} />}
 
         <AsyncState
           loading={items === null}

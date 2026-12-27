@@ -1,6 +1,8 @@
 # Downloading a series
 
-Open **View episodes** on a TV title in Discover or on a search result matched to TMDB. The page requires search, streaming, playback and download permissions.
+To download any show, type its name in the field of the Discover page and pick it from **TV shows found**: poster, year and original title tell namesakes apart. The names come from TMDB.
+
+You can also open **View episodes** on a TV title in Discover or on a search result matched to TMDB. The page requires search, streaming, playback and download permissions.
 
 **Download all** looks up sources. It does not submit a download. Review each episode, switch sources or clear its checkbox, then choose **Confirm downloads**. JackUI uses the usual download destination and queue settings. Missing sources are reported and left out. If a submission fails, retry sends only the failed groups.
 
