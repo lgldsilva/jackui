@@ -176,3 +176,12 @@ it('lists detached and fulfilled goals, then checks the refreshed target before 
   expect(await screen.findByRole('dialog')).toHaveTextContent('1 h left')
   expect(m.pause).not.toHaveBeenCalled()
 })
+
+it('keeps a live-only warning when role lookup fails', async () => {
+  const client = await import('../api/client')
+  const stream = { infoHash: 'b'.repeat(40), trackers: ['https://amigos-share.club/announce'], status: 'seeding', name: 'Live', files: [] }
+  vi.mocked(client.streamActive).mockResolvedValue([stream] as never)
+  vi.mocked(fetchSeedGoals).mockResolvedValue(new Map())
+  await renderDownloads()
+  expect(await screen.findByText('Unknown goal')).toBeInTheDocument()
+})

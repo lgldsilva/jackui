@@ -281,7 +281,6 @@ export function useDownloadActions(deps: {
         notify(t('downloads.page.stopSeedFailed', { count: failedCount }), 'error')
       }
       await reload()
-      deps.goals?.invalidate()
       await loadTorrents()
     } finally { setBulkBusy(false) }
   }

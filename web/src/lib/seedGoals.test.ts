@@ -56,3 +56,17 @@ it('rejects stale responses and clears fulfillment when offline or invalidated',
   act(() => result.current.invalidate())
   expect(result.current.goals.size).toBe(0)
 })
+
+import { goalGuard } from './seedGoals'
+
+it('a background poll cannot supersede an active confirmation', async () => {
+  const { result } = renderHook(useGoalFeed)
+  const get = vi.mocked(api.get).mockReset().mockResolvedValue({ data: [fulfilled] })
+  const guard = goalGuard(result.current, { fallback: () => true }, i18n.t)
+  await act(async () => {
+    const answer = guard.warning([target])
+    await result.current.refresh()
+    expect(await answer).toBe('')
+  })
+  expect(get).toHaveBeenCalledOnce()
+})

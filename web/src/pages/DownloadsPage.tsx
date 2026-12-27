@@ -259,26 +259,29 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   const [domain, setDomain] = useState('')
   // /downloads is relayed to the primary. /stream is node-local. A playback on
   // an edge with the same hash must never become a primary seed control.
-  const [primary, setPrimary] = useState(false)
+  const [role, setRole] = useState<string>()
+  const primary = role === 'primary'
+  const edge = role === 'edge'
   const checkRole = async () => {
-    try { setPrimary((await getStatus()).role === 'primary') }
-    catch { setPrimary(false) }
+    try { setRole((await getStatus()).role) }
+    catch { setRole(undefined) }
   }
   useEffect(() => { void checkRole() }, [])
   useVisiblePolling(checkRole, DEGRADED_POLL_MS)
-  const raw = useMemo(() => trackerScope(rows, primary ? live : [], publications, domain), [rows, primary, live, publications, domain])
+  const raw = useMemo(() => trackerScope(rows, edge ? [] : live, publications, domain), [rows, edge, live, publications, domain])
   const goals = goalGuard(feed, {
     viewer: showAllUsers ? user?.id ?? -1 : user?.id,
     fallback: target => raw.atRisk(target.infoHash),
   }, t)
   const scope = {
-    ...raw, torrents: primary ? raw.torrents : live.filter(s => !domain || raw.hosts(s.infoHash).has(domain)),
+    ...raw,
     risk: (d: DownloadEntry) => goals.decide(d).risk,
     atRisk: (infoHash: string) => goals.decide({ infoHash }).risk,
   }
-  const { items, torrents, drive } = scope
-  const primaryScope = useMemo(() => primary ? scope : { ...scope, torrents: [] }, [scope, primary])
-  const swarms = useMemo(() => new Map(primaryScope.torrents.map(t => [t.infoHash, t])), [primaryScope])
+  const { items, drive } = scope
+  const torrents = edge ? live.filter(s => !domain || raw.hosts(s.infoHash).has(domain)) : raw.torrents
+  const primaryScope = primary ? scope : { ...scope, torrents: [] }
+  const swarms = useMemo(() => new Map((primary ? raw.torrents : []).map(t => [t.infoHash, t])), [raw, primary])
   const driveHashes = useMemo(() => driveTorrentHashes(drive.items, drive.packs), [drive.items, drive.packs])
 
   const {
@@ -297,7 +300,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete,
     doResumeAll, doPauseAll, doRemoveCompleted, doClearFailed, doClearQueued, onToggleSelected,
   } = useDownloadActions({
-    goals, primary, globalTargets: primary ? [...rows, ...live] : rows,
+    goals, primary: !edge, globalTargets: edge ? rows : [...rows, ...live],
     items, setItems: setRows, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
     pendingDeletesRef, reloadDownloadsRef, loadTorrents,
     completedDownloads, downloadsByStatus, queuedDownloads,
@@ -373,7 +376,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
 
       <NavHeader />
       <main id="main-content" tabIndex={-1} className={manager ? "dm-root" : "max-w-5xl mx-auto px-4 py-3 flex flex-col gap-3"}>
-        <SeedRisk scope={primaryScope} />
+        <SeedRisk scope={scope} />
         <DownloadsLoadErrorBanner message={loadError} />
         {manager ? <div className="dm-held"><WatchHeldSection isGuest={isGuest} /></div> : <WatchHeldSection isGuest={isGuest} />}
         {manager ? <DriveSwarms.Provider value={swarms}>

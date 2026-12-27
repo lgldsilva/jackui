@@ -45,17 +45,22 @@ export function goalWarning(targets: readonly GoalTarget[], goals: Goals, rules:
 
 export function useGoalFeed() {
   const seq = useRef(0)
+  const checking = useRef(false)
   const [goals, setGoals] = useState<Goals>(new Map())
   const [known, setKnown] = useState(new Set<string>())
   useEffect(() => () => { seq.current++ }, [])
   function invalidate() {
     seq.current++
+    checking.current = false
     setGoals(new Map())
   }
-  async function refresh() {
+  async function refresh(preflight = false) {
+    if (!preflight && checking.current) return
+    checking.current = preflight
     const mine = ++seq.current
     const next = await fetchSeedGoals().catch(() => undefined)
     if (mine !== seq.current) return
+    checking.current = false
     if (next) setKnown(new Set(next.keys()))
     setGoals(next ?? new Map())
     return next
@@ -67,7 +72,7 @@ export function goalGuard(feed: ReturnType<typeof useGoalFeed>, rules: Rules, t:
   const policy = { ...rules, fallback: (target: GoalTarget) => feed.known.has(target.infoHash.toLowerCase()) || rules.fallback(target) }
   const decide = (target: GoalTarget) => targetDecision(target, feed.goals, policy, t)
   async function warning(targets: readonly GoalTarget[], global = false) {
-    const fresh = await feed.refresh()
+    const fresh = await feed.refresh(true)
     const all = global ? [...targets, ...[...(fresh?.keys() ?? feed.known)].map(infoHash => ({ infoHash }))] : targets
     return goalWarning(all, fresh ?? new Map(), policy, t)
   }
