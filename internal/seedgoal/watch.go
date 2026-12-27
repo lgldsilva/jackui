@@ -102,7 +102,7 @@ func (g *goal) state(rows []Source, valid bool, now time.Time) string {
 		start := now
 		if partial && g.Growth != nil {
 			start = *g.Growth
-		} else if g.LastValid == nil && g.Until == nil && g.Unknown {
+		} else if g.LastValid == nil && g.Continuity == 0 && g.Until == nil && g.Unknown {
 			var last time.Time
 			for _, r := range rows {
 				at := r.Completed
@@ -232,9 +232,13 @@ func (w *Watch) evaluate(b *batch, proofs map[Key]Proof, now time.Time) (map[Key
 		valid = valid && p.Current != nil && p.Current()
 		if valid {
 			g.LastValid = new(now)
-			current := sample{at: now, handle: p.Handle, generation: g.Generation, uploaded: p.Uploaded, selected: g.Selected}
+			current := sample{continuity: g.Continuity, at: now, handle: p.Handle, generation: g.Generation, uploaded: p.Uploaded, selected: g.Selected}
 			g.credit(w.previous[k], current)
 			next[k] = current
+		} else if g.LastValid != nil {
+			// Persist the break even if another primary clears the episode before we return.
+			g.Continuity++
+			g.LastValid = nil
 		}
 		if g.state(rows, valid, now) == "stopped" && now.Sub(w.Started) >= 15*time.Minute {
 			due.add(g, now)

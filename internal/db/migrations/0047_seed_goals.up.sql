@@ -4,6 +4,7 @@ CREATE TABLE seed_goals (
  selected integer[] NOT NULL DEFAULT '{}',
  whole_earned boolean NOT NULL DEFAULT false,
  last_valid_at timestamptz,
+ continuity bigint NOT NULL DEFAULT 0,
  initial_incomplete bigint[] NOT NULL DEFAULT '{}',
  initial_complete bigint[] NOT NULL DEFAULT '{}',
  pending integer[] NOT NULL DEFAULT '{}',
@@ -64,5 +65,8 @@ CREATE TRIGGER seed_selection_local AFTER INSERT OR UPDATE OF user_id,info_hash,
  FOR EACH ROW EXECUTE FUNCTION seed_selection_changed();
 CREATE TRIGGER seed_selection_drive AFTER INSERT OR UPDATE OF owner_id,source_path ON publication_intents
  FOR EACH ROW WHEN (NEW.source_path LIKE 'swarm/%') EXECUTE FUNCTION seed_selection_changed();
+CREATE TRIGGER seed_selection_restage AFTER UPDATE OF state ON publication_intents
+ FOR EACH ROW WHEN (NEW.source_path LIKE 'swarm/%' AND OLD.state='failed' AND NEW.state<>'failed')
+ EXECUTE FUNCTION seed_selection_changed();
 CREATE TRIGGER seed_selection_archive AFTER INSERT ON publication_intent_archives
  FOR EACH ROW EXECUTE FUNCTION seed_selection_changed();

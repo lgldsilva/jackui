@@ -21,6 +21,7 @@ type goal struct {
 	Key
 	Whole                                      bool
 	LastValid                                  *time.Time
+	Continuity                                 int64
 	Incomplete                                 []int64
 	newPending                                 bool
 	Initial                                    []int64
@@ -76,15 +77,15 @@ func (g *goal) met() bool {
 }
 
 type sample struct {
-	selected             []int
-	at                   time.Time
-	handle               any
-	generation, uploaded int64
+	selected                         []int
+	at                               time.Time
+	handle                           any
+	generation, uploaded, continuity int64
 }
 
 func (g *goal) credit(a, b sample) {
 	elapsed := b.at.Sub(a.at)
-	if !slices.Equal(a.selected, b.selected) || a.handle == nil || a.handle != b.handle || a.generation != b.generation {
+	if !slices.Equal(a.selected, b.selected) || a.handle == nil || a.handle != b.handle || a.generation != b.generation || a.continuity != b.continuity {
 		return
 	}
 	if elapsed <= 0 || elapsed > 120*time.Second || b.uploaded < a.uploaded {

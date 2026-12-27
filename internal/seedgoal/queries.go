@@ -34,7 +34,7 @@ const driveSQL = `WITH domains AS (
  LEFT JOIN publication_intent_archives a ON a.intent_id=f.id
  LEFT JOIN downloads d ON d.id=f.seed_download_id AND d.user_id=f.owner_id AND lower(d.info_hash)=f.hash
  AND d.file_index::text=f.idx AND d.status='completed' AND d.archived_at IS NULL AND d.seed_stopped_at IS NULL`
-const ledgerSQL = `SELECT user_id,info_hash,selected,pending,array_to_json(initial_complete),array_to_json(initial_incomplete),whole_earned,last_valid_at,progress,generation,coalesce(torrent_bytes,0),
+const ledgerSQL = `SELECT user_id,info_hash,selected,pending,array_to_json(initial_complete),array_to_json(initial_incomplete),whole_earned,last_valid_at,continuity,progress,generation,coalesce(torrent_bytes,0),
  coalesce(selected_bytes,0),seeded_seconds,uploaded_bytes,history_unknown,eligible,warned,met_at,
  credited_until,progress_at,stopped_since,removed_at,reason FROM seed_goals
  WHERE ($1::bigint=0 OR user_id=$1) AND ($2::text[] IS NULL OR info_hash=ANY($2)) ORDER BY user_id,info_hash`
@@ -89,7 +89,7 @@ func (b *batch) ledger(rows *sql.Rows) error {
 	var selected, pending pgtype.FlatArray[int32]
 	types := pgtype.NewMap()
 	err := rows.Scan(&g.Owner, &g.Hash, types.SQLScanner(&selected), types.SQLScanner(&pending),
-		&initial, &incomplete, &g.Whole, &g.LastValid, &data, &g.Generation, &g.Total, &g.Size, &g.Seconds, &g.Uploaded, &g.Unknown, &g.Eligible, &g.Warned,
+		&initial, &incomplete, &g.Whole, &g.LastValid, &g.Continuity, &data, &g.Generation, &g.Total, &g.Size, &g.Seconds, &g.Uploaded, &g.Unknown, &g.Eligible, &g.Warned,
 		&g.Met, &g.Until, &g.Growth, &g.Stopped, &g.Removed, &g.Reason)
 	if err != nil {
 		return err
@@ -166,9 +166,9 @@ func (b *batch) include(proofs map[Key]Proof) {
 
 const saveSQL = `INSERT INTO seed_goals SELECT * FROM jsonb_populate_recordset(NULL::seed_goals,$1)
  ORDER BY user_id,info_hash ON CONFLICT(user_id,info_hash) DO UPDATE SET
- (whole_earned,last_valid_at,initial_incomplete,initial_complete,selected,pending,progress,generation,torrent_bytes,selected_bytes,seeded_seconds,uploaded_bytes,history_unknown,
+ (whole_earned,last_valid_at,continuity,initial_incomplete,initial_complete,selected,pending,progress,generation,torrent_bytes,selected_bytes,seeded_seconds,uploaded_bytes,history_unknown,
  uncertain,eligible,met_at,credited_until,progress_at,stopped_since,removed_at,warned,reason)=
- (excluded.whole_earned,excluded.last_valid_at,excluded.initial_incomplete,excluded.initial_complete,excluded.selected,excluded.pending,excluded.progress,excluded.generation,excluded.torrent_bytes,excluded.selected_bytes,
+ (excluded.whole_earned,excluded.last_valid_at,excluded.continuity,excluded.initial_incomplete,excluded.initial_complete,excluded.selected,excluded.pending,excluded.progress,excluded.generation,excluded.torrent_bytes,excluded.selected_bytes,
  excluded.seeded_seconds,excluded.uploaded_bytes,excluded.history_unknown,excluded.uncertain,excluded.eligible,
  excluded.met_at,excluded.credited_until,excluded.progress_at,excluded.stopped_since,excluded.removed_at,excluded.warned,excluded.reason)
  WHERE seed_goals IS DISTINCT FROM excluded`
@@ -187,7 +187,7 @@ func save(ctx context.Context, tx *sql.Tx, goals map[Key]*goal) error {
 	records := make([]map[string]any, 0, len(goals))
 	for _, g := range goals {
 		records = append(records, map[string]any{
-			"whole_earned": g.Whole, "last_valid_at": g.LastValid, "initial_incomplete": append([]int64{}, g.Incomplete...),
+			"whole_earned": g.Whole, "last_valid_at": g.LastValid, "continuity": g.Continuity, "initial_incomplete": append([]int64{}, g.Incomplete...),
 			"initial_complete": append([]int64{}, g.Initial...), "user_id": g.Owner, "info_hash": g.Hash, "selected": append([]int{}, g.Selected...), "pending": append([]int{}, g.Pending...),
 			"progress": "\\x" + hex.EncodeToString(g.blob()), "generation": g.Generation,
 			"torrent_bytes": size(g.Total), "selected_bytes": size(g.Size), "seeded_seconds": g.Seconds, "uploaded_bytes": g.Uploaded,
