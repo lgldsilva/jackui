@@ -52,7 +52,7 @@ func seedStallWatch(deps *appDeps, intents *publicationseed.PGIntents) *publicat
 	if deps.pushSender == nil {
 		return nil
 	}
-	return &publicationseed.StallWatch{List: intents.Stalled, Notify: deps.pushSender, HostsMatch: deps.streamSrv.SeedTrackerHosts}
+	return &publicationseed.StallWatch{List: intents.Stalled, Commit: intents.CommitStall, Push: deps.pushSender.SendCommitted, Notify: deps.pushSender, HostsMatch: deps.streamSrv.SeedTrackerHosts}
 }
 
 // runPublicationSeed runs r in the background and registers its stop.
