@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SeedRisk } from '../components/downloads/SeedRisk'
 import { GoalContext, goalGuard, useGoalFeed } from '../lib/seedGoals'
-import { trackerScope } from '../lib/trackerScope'
+import { liveOnly, targetRisk, trackerScope } from '../lib/trackerScope'
 import { TrackerBar } from '../components/downloads/TrackerBar'
 import NavHeader from '../components/NavHeader'
 import { usePersistedState } from '../lib/storage'
@@ -271,7 +271,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   const raw = useMemo(() => trackerScope(rows, edge ? [] : live, publications, domain), [rows, edge, live, publications, domain])
   const goals = goalGuard(feed, {
     edge, viewer: showAllUsers ? user?.id ?? -1 : user?.id,
-    fallback: target => raw.atRisk(target.infoHash),
+    fallback: target => targetRisk(raw, target),
   }, t)
   const scope = {
     ...raw,
@@ -301,7 +301,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete,
     doResumeAll, doPauseAll, doRemoveCompleted, doClearFailed, doClearQueued, onToggleSelected,
   } = useDownloadActions({
-    goals, primary: !edge, globalTargets: edge ? rows : [...rows, ...live],
+    goals, primary: !edge, globalTargets: edge ? rows : [...rows, ...liveOnly(rows, live)],
     items, setItems: setRows, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
     pendingDeletesRef, reloadDownloadsRef, loadTorrents,
     completedDownloads, downloadsByStatus, queuedDownloads,
