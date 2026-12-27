@@ -26,6 +26,7 @@ func TestSeriesEdgeUsesDownloadPrimary(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/api/search?q=Example&seriesPreview=1"},
 		{"GET", "/api/tmdb/tv/7/episodes"},
+		{"GET", "/api/tmdb/search/tv?q=lost"},
 		{"POST", "/api/stream/metadata/resolve"},
 		{"GET", "/api/search"},
 	} {

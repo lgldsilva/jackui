@@ -11,7 +11,7 @@ import { trackerScope } from '../lib/trackerScope'
 import { TrackerBar } from '../components/downloads/TrackerBar'
 import NavHeader from '../components/NavHeader'
 import { usePersistedState } from '../lib/storage'
-import { useEnumQueryParam, useQueryParam, useQuerySetter } from '../lib/useQueryState'
+import { useEnumQueryParam, useQueryParam, useQueryText, useQuerySetter } from '../lib/useQueryState'
 import { useScrollRestoration } from '../lib/useScrollRestoration'
 import { useRevealHidden } from '../lib/reveal'
 import {
@@ -117,7 +117,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   // All via useQueryParam (same [v,set] signature as useState) → the reload effect
   // below doesn't change. Multi-set in a single handler ("Clear" button) uses the
   // atomic setQuery, otherwise each setter would read a stale location.search.
-  const [filterSearch, setFilterSearch] = useQueryParam('q')
+  const [filterSearch, setFilterSearch] = useQueryText('q')
   const [filterStatus, setFilterStatus] = useQueryParam('status')
   const [filterTracker, setFilterTracker] = useQueryParam('tracker')
   const [filterCategory, setFilterCategory] = useQueryParam('cat')

@@ -1,4 +1,13 @@
 {
+  "seriesSearch": {
+    "field": "Search for a TV show or filter the trending titles…",
+    "title": "TV shows found",
+    "searching": "Searching for TV shows…",
+    "failed": "TV shows cannot be searched right now.",
+    "none": "No TV show found for \"{{name}}\".",
+    "open": "Episodes of {{title}} ({{year}})",
+    "episodes": "View and download episodes"
+  },
   "seriesDownload": {
     "open": "See episodes of {{title}}",
     "series": "View episodes",

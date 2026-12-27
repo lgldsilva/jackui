@@ -103,6 +103,7 @@ func TestCoreRoutes(t *testing.T) {
 		{method: "GET", path: "/api/tmdb/trending", want: 503},
 		{method: "GET", path: "/api/tmdb/genres", want: 503},
 		{method: "GET", path: "/api/tmdb/videos", want: 400},
+		{method: "GET", path: "/api/tmdb/search/tv?q=lost", want: 503},
 		{method: "GET", path: "/api/tmdb/tv/42/episodes", want: 503},
 
 		// --- misc ---

@@ -67,6 +67,7 @@ var routeRules = []routeRule{
 	{get, "/api/indexers", Search},
 	{get, "/api/classify", Search},
 	{get, "/api/tmdb/trending", Search},
+	{get, "/api/tmdb/search/tv", Search},
 	{get, "/api/tmdb/tv/:id/episodes", Search},
 	{get, "/api/music/trending", Search},
 	{get, "/api/history/results", Search},
