@@ -2,7 +2,10 @@ package downloads
 
 import (
 	"context"
+	"log"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/anacrolix/torrent"
 	"github.com/lgldsilva/jackui/internal/dbutil"
@@ -17,19 +20,58 @@ type goalEvidence struct {
 	files    map[int]int64
 }
 
-func (w *Worker) initialGoal(td *trackedDL, total int64) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return total > 0 && td.lastProgressBytes == total && td.lastProgressAt == td.startedAt && !td.startedAt.IsZero()
+// A handle first observed after a restart cannot prove what was present
+// when the original download started. Persist the first observation before
+// any file is requested, including zero-byte observations.
+var goalBoot = time.Now()
+
+func (w *Worker) activateGoals(rows []Download, t *torrent.Torrent) {
+	if w.store == nil || len(rows) == 0 {
+		return
+	}
+	e := goalEvidence{total: t.Length(), scoped: streamer.GoalAnnounces(t), complete: map[int]bool{}}
+	if !e.scoped && !slices.ContainsFunc(rows, func(d Download) bool { return seedgoal.Magnet(d.Magnet) || seedgoal.Magnet(d.ActiveMagnet) }) {
+		return
+	}
+	files := t.Files()
+	for _, d := range rows {
+		td := &trackedDL{}
+		switch {
+		case d.IsWholeTorrent():
+			td.whole = t
+		case d.FileIndex >= 0 && d.FileIndex < len(files):
+			td.file = files[d.FileIndex]
+		}
+		e.initial(d, td)
+	}
+	if err := w.store.recordActivation(w.writeCtx(), rows, e); err != nil {
+		log.Printf("downloads: initial seed evidence unavailable for #%d", rows[0].ID)
+	}
 }
 
-func (e *goalEvidence) sample(d Download, td *trackedDL, initial bool) {
-	if initial && d.BytesDownloaded == 0 {
-		if e.complete == nil {
-			e.complete = map[int]bool{}
-		}
+func (e *goalEvidence) initial(d Download, td *trackedDL) {
+	if d.StartedAt == nil || !d.StartedAt.After(goalBoot) || d.BytesDownloaded != 0 {
+		return
+	}
+	n, total, ok := td.progress()
+	if ok && total > 0 && n == total && td.verified() {
 		e.complete[d.ID] = true
 	}
+}
+
+func (s *Store) recordActivation(ctx context.Context, rows []Download, e goalEvidence) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := e.record(ctx, tx, rows, false); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (e *goalEvidence) sample(d Download, td *trackedDL) {
 	if td.torrent == nil || e.total > 0 {
 		return
 	}

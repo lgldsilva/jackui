@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
@@ -156,6 +157,53 @@ func TestGoalDeleteKeepsGrowthClock(t *testing.T) {
 	}
 	var ok bool
 	if err := s.db.QueryRow("SELECT stopped_since=progress_at AND removed_at>stopped_since FROM seed_goals").Scan(&ok); err != nil || !ok {
+		t.Fatal(err, ok)
+	}
+}
+
+func TestGoalRestartCannotProveInitial(t *testing.T) {
+	now := time.Now()
+	d := Download{ID: 4, StartedAt: new(now.Add(-time.Hour))}
+	td := &trackedDL{whole: &fakeWhole{length: 4, completed: 4}}
+	e := goalEvidence{complete: map[int]bool{}}
+	e.initial(d, td)
+	if e.complete[d.ID] {
+		t.Fatal("restart promoted uncertain completion")
+	}
+	d.StartedAt = &now
+	e.initial(d, td)
+	if !e.complete[d.ID] {
+		t.Fatal("lost verified first observation")
+	}
+}
+
+func TestGoalZeroActivationSurvivesRestart(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	d := goalRow(t, s, 0)
+	finish := func(id int) {
+		t.Helper()
+		if _, err := s.StartMove(ctx, 1, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.FinishMove(ctx, 1, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish(d.ID)
+	if _, err := s.db.Exec(`UPDATE seed_goals SET seeded_seconds=273600`); err != nil {
+		t.Fatal(err)
+	}
+	extra := goalRow(t, s, 1)
+	if err := s.recordActivation(ctx, []Download{*extra}, goalEvidence{total: 40}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recordActivation(ctx, []Download{*extra}, goalEvidence{total: 40, complete: map[int]bool{extra.ID: true}}); err != nil {
+		t.Fatal(err)
+	}
+	finish(extra.ID)
+	var ok bool
+	if err := s.db.QueryRow(`SELECT generation=2 AND seeded_seconds=0 FROM seed_goals`).Scan(&ok); err != nil || !ok {
 		t.Fatal(err, ok)
 	}
 }

@@ -262,12 +262,12 @@ func (w *Worker) sampleGroup(g Group, state groupState) {
 		if td == nil {
 			continue
 		}
-		completed, total, ok := td.progress() // no w.mu held here
+		completed, _, ok := td.progress() // no w.mu held here
 		if !ok {
 			continue
 		}
 		if completed > m.BytesDownloaded {
-			evidence.sample(m, td, completed == total && w.initialGoal(td, total))
+			evidence.sample(m, td)
 			updates = append(updates, ProgressUpdate{UserID: m.UserID, ID: m.ID, Bytes: completed})
 		}
 		samples = append(samples, sample{td: td, member: m, completed: completed})

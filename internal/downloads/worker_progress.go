@@ -19,7 +19,7 @@ import (
 // logged but not persisted — anacrolix can briefly report fewer bytes during a
 // piece re-check.
 func (w *Worker) sampleProgress(d Download, td *trackedDL) {
-	completed, total, ok := td.progress()
+	completed, _, ok := td.progress()
 	if !ok {
 		return
 	}
@@ -28,7 +28,7 @@ func (w *Worker) sampleProgress(d Download, td *trackedDL) {
 			d.ID, td.name, d.BytesDownloaded, completed, peerCount(td.torrent))
 	} else if completed != d.BytesDownloaded {
 		var evidence goalEvidence
-		evidence.sample(d, td, completed == total && w.initialGoal(td, total))
+		evidence.sample(d, td)
 		if err := w.store.updateProgress(w.writeCtx(), []ProgressUpdate{{d.UserID, d.ID, completed}}, evidence); err != nil {
 			log.Printf("downloads: failed to update progress for download %d: %v", d.ID, err)
 		}
