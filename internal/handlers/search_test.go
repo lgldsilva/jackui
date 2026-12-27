@@ -188,3 +188,25 @@ func TestGetIndexers_JackettError_Returns502(t *testing.T) {
 		t.Errorf("status = %d, want 502", w.Code)
 	}
 }
+
+func TestSearch_SeriesPreviewAsksEachIndexerForTV(t *testing.T) {
+	var asked []string
+	client := mockJackettClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/indexers/all/") && strings.Contains(r.URL.Path, "torznab") {
+			_, _ = w.Write([]byte(`<indexers><indexer id="one" configured="true"><title>One</title></indexer></indexers>`))
+			return
+		}
+		asked = append(asked, r.URL.Path+" "+r.URL.Query().Get("Category[]"))
+		_, _ = w.Write([]byte(`{"Results":[{"Title":"Show S01E01"}]}`))
+	})
+	router := gin.New()
+	router.GET("/api/search", Search(client, nil, nil, nil))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?q=Show&seriesPreview=1", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Show S01E01") {
+		t.Fatalf("status %d, body %s", w.Code, w.Body)
+	}
+	if len(asked) != 1 || asked[0] != "/api/v2.0/indexers/one/results 5000" {
+		t.Fatalf("asked %v", asked)
+	}
+}
