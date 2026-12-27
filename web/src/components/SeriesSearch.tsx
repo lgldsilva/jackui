@@ -35,7 +35,7 @@ export default function SeriesSearch({ name }: { readonly name: string }) {
       <Loader2 size={16} className="animate-spin" aria-hidden />{t('seriesSearch.searching')}</p>
     case 'failed': return <p role="alert" className="text-sm text-text-secondary">{t('seriesSearch.failed')}</p>
     case 'found': return search.series.length === 0
-      ? <p role="status" className="text-sm text-text-secondary">{t('seriesSearch.none', { name: name.trim() })}</p>
+      ? <p role="status" className="break-words text-sm text-text-secondary">{t('seriesSearch.none', { name: name.trim() })}</p>
       : <section aria-label={t('seriesSearch.title')} className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold text-text-primary">{t('seriesSearch.title')}</h2>
         <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[60vh] overflow-y-auto">

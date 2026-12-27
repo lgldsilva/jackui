@@ -11,7 +11,7 @@ import { groupRecommendations, recIdentity, removeRec, RecGroup } from '../lib/r
 import { dedupeMatches } from '../lib/dedupeMatches'
 import { useSeriesAccess } from '../lib/useSeriesAccess'
 import { usePersistedState } from '../lib/storage'
-import { useQueryParam, useEnumQueryParam } from '../lib/useQueryState'
+import { useQueryParam, useQueryText, useEnumQueryParam } from '../lib/useQueryState'
 import { useScrollRestoration } from '../lib/useScrollRestoration'
 import { useLatestRequest } from '../lib/useLatestRequest'
 import { newTabProps, searchHref } from '../lib/cardNav'
@@ -207,7 +207,7 @@ export default function DiscoverPage() {
   // genre are numeric → glue string<->number ('' = no filter). filter/query
   // are client-side filters; year/genre trigger the trending fetch.
   const [filter, setFilter] = useEnumQueryParam<Filter>('type', FILTERS, 'all')
-  const [query, setQuery] = useQueryParam('q')
+  const [query, setQuery] = useQueryText('q')
   const [yearStr, setYearStr] = useQueryParam('year')
   const year = Number(yearStr) || 0
   const setYear = (n: number) => setYearStr(n ? String(n) : '')
