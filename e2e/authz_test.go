@@ -71,6 +71,7 @@ var apiGroupProbePaths = []string{
 	"/api/tmdb/genres",
 	"/api/tmdb/match?q=e2e",
 	"/api/tmdb/videos?id=1",
+	"/api/tmdb/tv/42/episodes",
 	"/api/lyrics?q=e2e",
 	"/api/music/trending",
 	"/api/local/mounts",

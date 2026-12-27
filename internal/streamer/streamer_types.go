@@ -10,6 +10,7 @@ import (
 type entry struct {
 	t          *torrent.Torrent
 	lastAccess time.Time
+	resolvedAt time.Time // last registration by previews alone, zero once in foreground use
 	// Rate sampling: anacrolix only exposes cumulative byte counters, so we cache the
 	// previous sample and compute per-second rates from the delta between samples.
 	// downRate/upRate hold the last computed rates, shared by every reader (see

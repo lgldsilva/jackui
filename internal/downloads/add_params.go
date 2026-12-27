@@ -42,6 +42,9 @@ type AddParams struct {
 	// selection or status, archived included) exactly as they were: automation
 	// must not resume what they paused nor overlap what they chose.
 	OnlyNew bool
+	// OnlyNewFiles fills gaps in a file selection without re-adding existing
+	// rows, including archived ones. A sentinel overlaps the entire selection.
+	OnlyNewFiles bool
 	// Then runs in the same transaction right after the rows are written, unless
 	// OnlyNew found the torrent. An error undoes everything.
 	Then AfterEnqueue
@@ -62,6 +65,7 @@ type AfterEnqueue func(ctx context.Context, tx *dbutil.Tx, row *Download) error
 func WholeTorrent() []AddFile { return []AddFile{{Index: FileIndexWholeTorrent}} }
 
 // AddResult has every resulting row in the order of AddParams.Files.
+// OnlyNewFiles omits skipped files.
 type AddResult struct {
 	Rows     []*Download
 	Created  int // new rows
@@ -86,6 +90,11 @@ func (p AddParams) Validate() error {
 	case p.Paused && p.QueueTop:
 		// Resuming sends a row to the end of the queue: the place would be lost.
 		return InvalidAddError("a paused torrent has no place in the queue")
+	}
+	if p.OnlyNewFiles {
+		if err := p.validateOnlyNewFiles(); err != nil {
+			return err
+		}
 	}
 	for _, f := range p.Files {
 		if f.Index < FileIndexWholeTorrent {

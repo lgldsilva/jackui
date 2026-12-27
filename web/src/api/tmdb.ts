@@ -188,3 +188,17 @@ export const tmdbVideos = async (kind: 'movie' | 'tv', id: number): Promise<Tmdb
     return []
   }
 }
+
+export type SeriesEpisode = { season: number; episode: number; name: string; airDate: string }
+export type SeriesCatalog = {
+  id: number
+  title: string
+  originalTitle: string
+  year?: number
+  episodes: SeriesEpisode[]
+}
+
+export async function seriesCatalog(id: number, signal: AbortSignal): Promise<SeriesCatalog> {
+  const { data } = await api.get<SeriesCatalog>(`/tmdb/tv/${id}/episodes`, { signal })
+  return data
+}

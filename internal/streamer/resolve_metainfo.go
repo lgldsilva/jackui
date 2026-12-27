@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 )
 
@@ -29,31 +29,34 @@ func (s *Streamer) ResolveMetainfo(ctx context.Context, magnet string) (metainfo
 	if s.loadCachedMetainfo(m.InfoHash) != nil {
 		return m.InfoHash, nil
 	}
-	s.mu.Lock()
-	_, wasActive := s.active[m.InfoHash]
-	s.mu.Unlock()
-	if _, err := s.Add(ctx, src); err != nil {
+	t, err := s.addMagnet(src, nil)
+	if err != nil {
 		return metainfo.Hash{}, err
 	}
-	if !wasActive {
-		s.releaseResolved(m.InfoHash)
+	if _, err := s.finishOpen(ctx, t, nil, true); err != nil {
+		return metainfo.Hash{}, err
 	}
+	s.reopenWrites(m.InfoHash)
+	s.releaseResolved(t)
 	if s.loadCachedMetainfo(m.InfoHash) == nil {
 		return metainfo.Hash{}, errors.New("streamer: the metainfo could not be cached")
 	}
 	return m.InfoHash, nil
 }
 
-// releaseResolved drops the handle a resolve registered, under the probe's
-// guard: same entry, untouched since, no viewer, no download protection and
-// no other Add of the same torrent still waiting on it.
-func (s *Streamer) releaseResolved(h metainfo.Hash) {
+// Release only the entry registered exclusively for previews. The access
+// timestamp is captured at registration, before any database or cache work.
+func (s *Streamer) releaseResolved(t *torrent.Torrent) {
+	s.addGate.Lock()
+	defer s.addGate.Unlock()
+	h := t.InfoHash()
 	s.mu.Lock()
 	e := s.active[h]
-	var la time.Time
-	if e != nil {
-		la = e.lastAccess
+	if e == nil || e.t != t || e.resolvedAt.IsZero() {
+		s.mu.Unlock()
+		return
 	}
+	at := e.resolvedAt
 	s.mu.Unlock()
-	s.dropProbeEntry(h, e, la)
+	s.dropProbeEntry(h, e, at)
 }

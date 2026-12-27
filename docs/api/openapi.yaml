@@ -404,6 +404,44 @@ paths:
             application/json:
               schema: { type: object }
 
+  /api/tmdb/tv/{id}/episodes:
+    get:
+      operationId: tmdbReleasedEpisodes
+      tags: [tmdb]
+      summary: List released regular episodes of a series, ordered by season and episode.
+      description: Requires search permission. Excludes specials and episodes with unknown or future air dates. Uses the server's local calendar.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 2147483647 } }
+      responses:
+        '200':
+          description: Complete series catalog as of today.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, title, originalTitle, episodes]
+                properties:
+                  id: { type: integer }
+                  title: { type: string }
+                  originalTitle: { type: string }
+                  year: { type: integer, description: Year of the first air date when known. }
+                  episodes:
+                    type: array
+                    items:
+                      type: object
+                      required: [season, episode, name, airDate]
+                      properties:
+                        season: { type: integer, minimum: 1 }
+                        episode: { type: integer, minimum: 1 }
+                        name: { type: string }
+                        airDate: { type: string, format: date }
+        '400': { description: Invalid series id. }
+        '401': { $ref: '#/components/responses/AuthError' }
+        '403': { description: Search permission required. }
+        '502': { description: Upstream failed or returned an inconsistent catalog. }
+        '503': { description: TMDB disabled. }
+
   /api/search:
     get:
       operationId: search
@@ -434,6 +472,55 @@ paths:
           content:
             text/event-stream:
               schema: { type: string }
+
+  /api/stream/metadata/resolve:
+    post:
+      operationId: resolveStreamFiles
+      tags: [stream]
+      summary: Resolve magnet or Jackett download metadata for a preview without requesting video content.
+      description: Requires stream permission. No library entry is created.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              oneOf:
+                - required: [magnet]
+                - required: [url]
+              properties:
+                magnet: { type: string }
+                url: { type: string, description: Configured Jackett download URL without credentials. }
+                pinHash: { type: string, description: On confirmation with url cache only the exact reviewed hash. }
+      responses:
+        '409':
+          description: The Jackett URL now resolves to a different torrent.
+        '200':
+          description: Torrent metadata and original file indexes, excluding padding files.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [infoHash, name, files]
+                properties:
+                  infoHash: { type: string }
+                  name: { type: string }
+                  files:
+                    type: [array, 'null']
+                    items:
+                      type: object
+                      required: [index, path, size, isVideo]
+                      properties:
+                        index: { type: integer, minimum: 0 }
+                        path: { type: string }
+                        size: { type: integer, format: int64, minimum: 0 }
+                        isVideo: { type: boolean }
+        '400': { description: Invalid JSON or magnet. }
+        '401': { $ref: '#/components/responses/AuthError' }
+        '403': { description: Stream permission required. }
+        '429': { description: No metadata lookup slots available. }
+        '504': { description: Metadata unavailable. }
 
   /api/stream/add:
     post:
@@ -931,13 +1018,21 @@ paths:
                 - type: object
                   required: [files]
                   properties:
+                    onlyNew:
+                      type: boolean
+                      default: false
+                      description: >
+                        Skip repeated file indexes and existing rows, including archived downloads.
+                        Existing whole-torrent or automatic selections cover the entire torrent.
+                        Request -1 or -2 only as a single row on an empty torrent.
+                        This mode does not requeue files or change queue position, torrent priority or rate limits.
                     files:
                       type: array
                       minItems: 1
                       items: { $ref: '#/components/schemas/DownloadAddFile' }
       responses:
         '200':
-          description: One row per file, in the order of the request.
+          description: One row per file in request order, excluding skips when onlyNew is true.
           content:
             application/json:
               schema:
@@ -946,9 +1041,10 @@ paths:
                 properties:
                   created:
                     type: array
-                    description: Every resulting row, the ones that already existed included.
+                    description: Every resulting row, including pre-existing rows unless onlyNew is true.
                     items: { $ref: '#/components/schemas/Download' }
                   requeued: { type: integer, description: How many of them already existed. }
+                  skipped: { type: integer, minimum: 0, description: Files omitted in onlyNew mode. }
         '400': { $ref: '#/components/responses/DownloadAddRefused' }
         '401': { $ref: '#/components/responses/DownloadAddRefused' }
         '403': { $ref: '#/components/responses/DownloadAddRefused' }

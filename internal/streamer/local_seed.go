@@ -29,18 +29,18 @@ func (s *Streamer) StartLocalSeed(hash metainfo.Hash, index int, save func() boo
 		return false
 	}
 	spec.Storage = s.storageFromLayout(&info, hash, layout)
-	s.beginAddWait(hash)
 	handle, fresh, err := s.addSpec(spec)
 	if err != nil {
-		s.endAddWait(hash)
 		return false
 	}
 	// Existing handles may use unrelated storage, e.g. a stream. They must
 	// never be replaced or dropped by an attempt to start an on-disk seed.
-	if !fresh || !save() {
-		if s.endAddWait(hash) && fresh {
-			s.dropOrphan(handle)
-		}
+	if !fresh {
+		s.endAddWait(hash)
+		return false
+	}
+	if !save() {
+		s.cancelOpen(handle)
 		return false
 	}
 	s.markRelocated(hash, handle, layout)

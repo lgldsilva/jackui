@@ -204,8 +204,13 @@ func (s *Streamer) CachedFiles(hash metainfo.Hash) []FileInfo {
 	if err != nil {
 		return s.filesFromMetadataCache(hash)
 	}
+	return PreviewFiles(&info)
+}
+
+// PreviewFiles returns the same indexes as CachedFiles for parsed torrent metadata.
+func PreviewFiles(info *metainfo.Info) []FileInfo {
 	files := info.UpvertedFiles()
-	paths := infoRelPaths(&info, files)
+	paths := infoRelPaths(info, files)
 	out := make([]FileInfo, 0, len(files))
 	for i, f := range files {
 		if !isPadding(info.BestName(), paths[i]) {

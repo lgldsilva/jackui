@@ -1,3 +1,4 @@
+import { SeriesLink } from './SeriesLink'
 import { memo, useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Magnet, Users, TrendingDown, Clock, HardDrive, Tag, Check, FileDown, Clipboard, ExternalLink, Play, Globe, Heart, ListPlus, FolderOpen, RefreshCw, HardDriveDownload, Loader2 } from 'lucide-react'
@@ -208,7 +209,7 @@ function renderCardTitle(
       {/* The title is the card's primary interactive (real button): the card
           wrapper is a static container, so sibling buttons/anchors (favorite,
           IMDb, Play...) never end up nested inside another interactive. */}
-      <h3 className={`text-sm font-medium text-text-primary flex-1 min-w-0 ${cardAction ? '' : 'line-clamp-2 break-words'}`} title={titleAttr}>
+      <h3 className={`text-sm font-medium text-text-primary flex-1 min-w-0 ${cardAction || tmdb?.kind === 'tv' ? 'break-words' : 'line-clamp-2 break-words'}`} title={titleAttr}>
         {titleNode}
         {tmdb && (
           <span className="block text-[11px] font-normal text-text-secondary mt-0.5 line-clamp-2">
@@ -216,6 +217,7 @@ function renderCardTitle(
             {RatingBadge({ tmdb })}
           </span>
         )}
+        {tmdb && <SeriesLink match={tmdb} />}
       </h3>
       <div className="flex flex-col items-end gap-1 min-w-0 max-w-[45%] overflow-hidden">
         <div className="flex items-center gap-1.5 min-w-0 max-w-full">

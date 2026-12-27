@@ -355,6 +355,7 @@ func TestAuthorsAreForgotten(t *testing.T) {
 		s, mi := open(t)
 		s.cfg.MetadataWait = time.Millisecond
 		tor, _ := s.client.AddTorrentInfoHash(mi.HashInfoBytes())
+		s.beginAddWait(tor.InfoHash()) // direct client open bypasses addSpec
 		if _, err := s.finishAdd(t.Context(), tor, mi); !errors.Is(err, ErrMetadataTimeout) {
 			t.Fatalf("err = %v", err)
 		}
@@ -381,6 +382,7 @@ func TestAuthorsAreForgotten(t *testing.T) {
 		s.cfg.MetadataWait = time.Millisecond
 		tor, _ := s.client.AddTorrentInfoHash(h)
 		for _, theirs := range []*metainfo.MetaInfo{nil, mi} {
+			s.beginAddWait(tor.InfoHash()) // direct client open bypasses addSpec
 			if _, err := s.finishAdd(t.Context(), tor, theirs); !errors.Is(err, ErrMetadataTimeout) {
 				t.Fatalf("err = %v", err)
 			}

@@ -71,6 +71,8 @@ type convertErr struct {
 // torrentResolution is the {magnet, infoHash, name} the converter hands back,
 // whether it came from a parsed .torrent body or a captured magnet redirect.
 type torrentResolution struct {
+	info     *metainfo.Info
+	meta     *metainfo.MetaInfo
 	magnet   string
 	infoHash string
 	name     string
@@ -173,11 +175,14 @@ func parseTorrentResponse(ctx context.Context, resp *http.Response) (*torrentRes
 		return nil, &convertErr{http.StatusBadRequest, "failed to read torrent metainfo"}
 	}
 	name := ""
-	if info, err := mi.UnmarshalInfo(); err == nil && info.Name != "" {
+	var parsed *metainfo.Info
+	if info, err := mi.UnmarshalInfo(); err == nil {
+		parsed = &info
 		name = info.Name
 	}
 	infoHash := mi.HashInfoBytes().HexString()
 	return &torrentResolution{
+		info: parsed, meta: mi,
 		magnet:   buildMagnetFromMetainfo(mi, infoHash, name),
 		infoHash: infoHash,
 		name:     name,
