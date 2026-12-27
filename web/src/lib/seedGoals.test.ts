@@ -70,3 +70,24 @@ it('a background poll cannot supersede an active confirmation', async () => {
   })
   expect(get).toHaveBeenCalledOnce()
 })
+
+it('never rounds a whole hundredth up a second time', async () => {
+  await i18n.changeLanguage('en-US')
+  for (let n = 1; n <= 105; n++) {
+    const ratio = n / 100
+    expect(decide({ ...goal, remainingRatio: ratio }).text).toContain(`or ${ratio} of ratio`)
+  }
+  expect(decide({ ...goal, remainingRatio: 0.0001 }).text).toContain('or 0.01 of ratio')
+})
+
+it('does not re-use a caller goal for an edge stream', async () => {
+  const { result } = renderHook(useGoalFeed)
+  vi.mocked(api.get).mockResolvedValue({ data: [goal] })
+  await act(async () => { await result.current.refresh() })
+  const rules = { fallback: () => true, edge: true }
+  const guard = goalGuard(result.current, rules, i18n.t)
+  const stream = { infoHash, stream: true }
+  expect(guard.decide(stream).risk).toBe(false)
+  expect(guard.decide(target).risk).toBe(true)
+  await act(async () => { expect(await guard.warning([stream])).toBe('') })
+})

@@ -19,7 +19,7 @@ export function planJobs(rows: Row[], scope: Scope, dests: readonly PublicationD
   const jobs: Job[] = commands(subset(scope, rows), dests, action)
   for (const r of rows) {
     if (r.files.length || r.nodes || !r.live) continue
-    if (action === 'pause' && r.state !== 'paused') jobs.push(guarded(() => streamPause(r.hash), r.live))
+    if (action === 'pause' && r.state !== 'paused') jobs.push(guarded(() => streamPause(r.hash), [{ infoHash: r.hash, name: r.name, stream: true }]))
     if (action === 'resume' && r.state === 'paused') jobs.push(() => streamResume(r.hash))
   }
   // Same "retry" the cards offer: resuming a failed row queues it again.

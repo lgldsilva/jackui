@@ -289,7 +289,7 @@ function decorateRows(raw: readonly FileRow[], rates: ReadonlyMap<string, number
       ...r, rate: estimated, eta, predictedAt,
       down: r.kind === 'drive' ? undefined : estimated,
       up: driveUpload, ratio: undefined,
-      risk: r.files.length ? r.files.some(scope.risk) : scope.atRisk(r.hash),
+      risk: r.kind === 'stream' && scope.streamRisk ? scope.streamRisk(r.hash) : r.risk ?? scope.atRisk(r.hash),
     }
   })
 }

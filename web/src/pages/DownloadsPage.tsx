@@ -270,12 +270,13 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   useVisiblePolling(checkRole, DEGRADED_POLL_MS)
   const raw = useMemo(() => trackerScope(rows, edge ? [] : live, publications, domain), [rows, edge, live, publications, domain])
   const goals = goalGuard(feed, {
-    viewer: showAllUsers ? user?.id ?? -1 : user?.id,
+    edge, viewer: showAllUsers ? user?.id ?? -1 : user?.id,
     fallback: target => raw.atRisk(target.infoHash),
   }, t)
   const scope = {
     ...raw,
     risk: (d: DownloadEntry) => goals.decide(d).risk,
+    streamRisk: (infoHash: string) => goals.decide({ infoHash, stream: true }).risk,
     atRisk: (infoHash: string) => goals.decide({ infoHash }).risk,
   }
   const { items, drive } = scope

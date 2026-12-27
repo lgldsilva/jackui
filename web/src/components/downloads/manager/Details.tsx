@@ -22,7 +22,7 @@ export const panels: Panel[] = ['summary','peers','trackers','files']
 
 function Summary({row:r}: Readonly<{row:Row}>) {
   const { t } = useTranslation()
-  const goal = useGoals()?.decide(r.files[0] ?? { infoHash: r.hash })
+  const goal = useGoals()?.decide(r.files[0] ?? { infoHash: r.hash, stream: !r.nodes })
   const rate = r.pack?.rateBps ?? r.pub?.rateBps
   const problem = seedProblemOf(r)
   const uploaded = r.live?.bytesUploaded ?? r.files[0]?.bytesUploaded

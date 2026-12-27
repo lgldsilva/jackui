@@ -106,3 +106,14 @@ it('refreshes the goal for Drive and live-only hashes before the tracker batch',
   expect(calls.setPackSeed).not.toHaveBeenCalled()
   expect(calls.stopPublicationSeed).not.toHaveBeenCalled()
 })
+
+it('retains ownership when a completed file pauses its shared live stream', async () => {
+  const warning = vi.fn(async () => 'unknown')
+  calls.confirm.mockResolvedValueOnce(false)
+  const foreign = { ...row, userId: 15 }
+  const scope = trackerScope([foreign], [live], { ...drive, packs: [], items: [] }, domain)
+  render(<GoalContext.Provider value={{ warning } as never}><TrackerBar {...props} scope={scope} /></GoalContext.Provider>)
+  click('pause')
+  await waitFor(() => expect(warning).toHaveBeenCalledWith([foreign]))
+  expect(calls.streamPause).not.toHaveBeenCalled()
+})

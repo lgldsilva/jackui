@@ -2,14 +2,15 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { TFunction } from 'i18next'
 import { fetchSeedGoals, type SeedGoal } from '../api/seedGoals'
 
-export type GoalTarget = { infoHash: string; userId?: number; name?: string; risk?: boolean }
-type Rules = { viewer?: number; fallback: (target: GoalTarget) => boolean }
+export type GoalTarget = { infoHash: string; userId?: number; name?: string; risk?: boolean; stream?: boolean }
+type Rules = { edge?: boolean; viewer?: number; fallback: (target: GoalTarget) => boolean }
 type Goals = Map<string, SeedGoal>
 
 function remaining(g: SeedGoal, t: TFunction) {
   const hours = Math.ceil(g.remainingSeconds / 3600)
   if (g.remainingRatio === null) return t('downloads.page.goalTime', { count: hours })
-  const ratio = Math.ceil(g.remainingRatio * 100) / 100
+  const units = Math.round(g.remainingRatio * 100)
+  const ratio = units / 100 < g.remainingRatio ? (units + 1) / 100 : units / 100
   return t('downloads.page.goalLeft', { hours, ratio: t('downloads.page.goalRatio', { ratio }) })
 }
 
@@ -25,7 +26,8 @@ export function goalDecision(g: SeedGoal | undefined, fallback: boolean, t: TFun
   return { risk: true, text }
 }
 
-export function targetDecision(target: GoalTarget, goals: Goals, rules: Rules, t: TFunction) {
+function targetDecision(target: GoalTarget, goals: Goals, rules: Rules, t: TFunction) {
+  if (rules.edge && target.stream) return { risk: false, text: '' }
   if (rules.viewer !== undefined && target.userId !== undefined && target.userId !== rules.viewer) {
     return { risk: true, text: t('downloads.page.goalOther') }
   }

@@ -96,7 +96,7 @@ export function planFileJobs(
   const jobs = [
     ...commands(subsetParents(scope, byKind.local), destinations, action),
     ...commands(subsetParents(scope, byKind.drive), destinations, action),
-    ...streams.commanded.map(hash => action === 'pause' ? guarded(() => streamPause(hash), { infoHash: hash }) : () => streamResume(hash)),
+    ...streams.commanded.map(hash => action === 'pause' ? guarded(() => streamPause(hash), [{ infoHash: hash, stream: true }]) : () => streamResume(hash)),
   ]
   return { jobs, groups, streams: streams.warned }
 }
