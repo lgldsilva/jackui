@@ -166,7 +166,8 @@ export default function StreamSettingsCard() {
           : t('stream.saved_live'),
       )
     } catch (e: unknown) {
-      setError(errMessage(e))
+      const failure = e as { response?: { data?: { reason?: unknown } } }
+      setError(failure?.response?.data?.reason === 'loopback_served' ? t('stream.seed_conflict') : errMessage(e))
     } finally {
       setSaving(false)
     }

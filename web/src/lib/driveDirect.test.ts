@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DRIVE_DAILY_BYTES, LARGE_DIRECT_FILES, buildDirectRequests, driveDays, largeDriveRequest, selectedTotals, checkDirectSelection, directErrorKey, driveOptionValue,
-  driveProgressLabel, failureReason, isCancellable, mapLimit, parseDriveOptionValue, progressPercent, summariseDirectResults,
+  batchReason, driveProgressLabel, failureReason, isCancellable, mapLimit, parseDriveOptionValue, progressPercent, summariseDirectResults,
 } from './driveDirect'
 
 const files = [{ index: 0 }, { index: 3 }, { index: 1 }]
@@ -153,6 +153,11 @@ describe('progressPercent', () => {
 
 describe('failureReason', () => {
   const t = (k: string) => `T(${k})`
+  it('explains a protected local source for both single and batch retries', () => {
+    const message = 'private tracker: refused'
+    expect(failureReason(t, { status: 409, message })).toBe('T(publication.errors.protected)')
+    expect(batchReason(t, message)).toBe('T(publication.errors.protected)')
+  })
   it('translates the node conflicts and keeps other 409 texts', () => {
     expect(failureReason(t, { status: 409, message: 'unknown node: pick another one or automatic' })).toBe('T(publication.direct.errors.unknownNode)')
     expect(failureReason(t, { status: 409, message: 'this file is already being published on another node' })).toBe('T(publication.direct.errors.otherNode)')

@@ -25,6 +25,9 @@ var (
 	ErrSourceMismatch     = errors.New("staged source does not match immutable intent manifest")
 	ErrUnsupportedDigest  = errors.New("executor requires SHA-256 source evidence")
 	ErrResponseLost       = errors.New("provider response was lost after remote side effect")
+	// ErrProtectedSource: the source torrent is private or of a protected
+	// tracker, so it is never read from this node's own client. Terminal.
+	ErrProtectedSource = errors.New("the source torrent is private or of a protected tracker")
 	// ErrAuthorizationRefused is an Authorizer's DEFINITIVE refusal (no
 	// grant, inactive principal, disabled destination). Authorizers wrap it
 	// so callers can tell a refusal from an authorizer that could not answer
@@ -695,13 +698,18 @@ const readbackMismatchReason = "readback of the pinned revision does not match t
 // which belongs in the journal (the remote identity, when known, is
 // journaled on its own columns).
 const (
-	sourceMismatchReason   = "source mismatch: the staged source does not match the intent's immutable source"
+	sourceMismatchReason = "source mismatch: the staged source does not match the intent's immutable source"
+	// ProtectedSourceReason is the fixed reason stored for a refused local publication.
+	ProtectedSourceReason  = "private tracker: a finished download from a private tracker is not published to Drive, because reading it would count as false upload on the tracker"
 	incompleteStreamReason = "incomplete stream: the source pass did not deliver exactly the declared size; the remote object is left for reconciliation"
 )
 
 // terminalSourceReason maps a terminal source verdict to its fixed reason; a
 // mismatch outranks an incomplete pass reported with it.
 func terminalSourceReason(err error) string {
+	if errors.Is(err, ErrProtectedSource) {
+		return ProtectedSourceReason
+	}
 	if errors.Is(err, ErrSourceMismatch) {
 		return sourceMismatchReason
 	}
@@ -709,17 +717,19 @@ func terminalSourceReason(err error) string {
 }
 
 // failReobservation classifies a failed re-observation pass of a
-// remote_created intent. A PROVEN source mismatch is terminal, exactly as on
-// the upload path: the intent fails with the fixed reason and its remote
+// remote_created intent. A PROVEN source mismatch or a protected source is
+// terminal, exactly as on the upload path: the intent fails with the fixed reason and its remote
 // identity stays journaled for reconciliation (nothing is deleted). A lost
 // lease, a refusal, a cancellation or a deadline — even reported next to the
 // mismatch — and every other failure stay resumable.
 func (e *Executor) failReobservation(k *leaseKeeper, err error) error {
-	if k.err() != nil || !errors.Is(err, ErrSourceMismatch) || errors.Is(err, ErrUnauthorized) ||
+	terminal := errors.Is(err, ErrSourceMismatch) || errors.Is(err, ErrProtectedSource)
+	if k.err() != nil || !terminal || errors.Is(err, ErrUnauthorized) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return k.cause(err)
 	}
-	if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, sourceMismatchReason) }); failErr != nil {
+	reason := terminalSourceReason(err)
+	if _, failErr := k.commit(func(l Lease) (Intent, error) { return e.Store.Fail(k.ctx, l, reason) }); failErr != nil {
 		return fmt.Errorf("%w (failed to persist terminal state: %w)", err, failErr)
 	}
 	return err

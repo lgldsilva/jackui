@@ -1,7 +1,7 @@
 // Pure helpers for "download straight to Google Drive" from the download modal:
 // the node streams the chosen files from the swarm and uploads them to Drive,
 // one publication per file.
-import { destinationKey, parseDestinationKey, type DestinationRef } from './publication'
+import { destinationKey, parseDestinationKey, protectedSourceKey, protectedSourcePrefix, type DestinationRef } from './publication'
 
 // Above this many files (or a day's Drive quota of bytes) the modal asks the
 // user to confirm: nothing is refused, the server queues every file and its
@@ -143,12 +143,13 @@ export function failureReason(
   first: { readonly status?: number; readonly message?: string } | undefined,
 ): string {
   if (first?.status !== 409 || !first.message) return t(directErrorKey(first?.status))
-  const known = nodeConflictKeys.find(([prefix]) => first.message!.startsWith(prefix))
+  const known = publicationConflictKeys.find(([prefix]) => first.message!.startsWith(prefix))
   return known ? t(known[1]) : first.message
 }
 
-// The node-pick conflicts the server explains (English) get a translated text.
-const nodeConflictKeys: readonly (readonly [string, string])[] = [
+// The publication conflicts the server explains (English) get a translated text.
+const publicationConflictKeys: readonly (readonly [string, string])[] = [
+  [protectedSourcePrefix, protectedSourceKey],
   ['unknown node', 'publication.direct.errors.unknownNode'],
   ['this file is already being published on another node', 'publication.direct.errors.otherNode'],
 ]
@@ -165,7 +166,7 @@ const batchTextKeys: readonly (readonly [string, string])[] = [
   ['invalid publication request', 'publication.direct.errors.invalid'],
   ['publication unavailable', 'publication.errors.generic'],
   ['the batch was interrupted', 'publication.direct.errors.interrupted'],
-  ...nodeConflictKeys,
+  ...publicationConflictKeys,
 ]
 
 // batchReason translates a batch's error text (firstError / error).

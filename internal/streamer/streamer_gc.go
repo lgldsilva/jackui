@@ -91,6 +91,7 @@ func (s *Streamer) gcLoop() {
 
 func (s *Streamer) gcTick(now time.Time) {
 	dropped := s.dropIdleTorrents(now)
+	s.purgeLoopback()
 	// Purge hash-check dedup keys outside s.mu (purgeVerifiedFiles takes
 	// verifiedMu — avoid nesting the two locks).
 	for _, h := range dropped {

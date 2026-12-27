@@ -270,6 +270,20 @@ type ObservedRequest struct {
 	Origin        OriginIdentity
 }
 
+type sourceOwnerKey struct{}
+
+// SourceOwner returns the owner of the observed request on this stager call.
+// Both upload attempts and re-observations must check the same owner's sources.
+func SourceOwner(ctx context.Context) int64 {
+	owner, _ := ctx.Value(sourceOwnerKey{}).(int64)
+	return owner
+}
+
+func (req ObservedRequest) openBody(ctx context.Context, stager ProvenStager) (ProvenBody, error) {
+	ctx = context.WithValue(ctx, sourceOwnerKey{}, req.OwnerID)
+	return stager.OpenProvenBody(ctx, req.NodeID, req.SourcePath, req.AssetID, req.AssetVersion)
+}
+
 func validObservedRequest(ctx context.Context, stager ProvenStager, req ObservedRequest) error {
 	if ctx == nil || stager == nil || req.OwnerID < 0 || strings.TrimSpace(req.IntentID) == "" ||
 		req.AccountID == "" || req.DestinationID == "" || req.Key == "" || !req.Origin.valid() {
@@ -318,7 +332,7 @@ func sanitizeSourceFailure(err error) error {
 	safe := &sourceFailure{kind: "failed"}
 	for _, class := range [...]error{
 		ErrUnauthorized, ErrAuthorizationRefused, context.Canceled, context.DeadlineExceeded,
-		ErrInvalid, ErrSourceMismatch, ErrIncompleteStream, ErrStreamSource,
+		ErrInvalid, ErrSourceMismatch, ErrProtectedSource, ErrIncompleteStream, ErrStreamSource,
 		io.EOF, io.ErrUnexpectedEOF, io.ErrClosedPipe, io.ErrNoProgress,
 		publicationpieces.ErrInvalid, publicationpieces.ErrAdmission, publicationpieces.ErrPassClosed,
 		publicationpieces.ErrPieceUnavailable, publicationpieces.ErrPieceMismatch,
@@ -438,7 +452,7 @@ func (r *observedUploadReader) finish() (active, overlap bool, readErr error) {
 func uploadObservedAttempt(ctx context.Context, provider UploadProvider, stager ProvenStager, req ObservedRequest, guard ReadGuard, attempt int, mayRestart bool) (Observation, bool, error) {
 	attemptCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	body, err := stager.OpenProvenBody(attemptCtx, req.NodeID, req.SourcePath, req.AssetID, req.AssetVersion)
+	body, err := req.openBody(attemptCtx, stager)
 	if err != nil {
 		return Observation{}, false, sanitizeSourceFailure(err)
 	}
@@ -637,7 +651,7 @@ func ObservePass(ctx context.Context, stager ProvenStager, req ObservedRequest, 
 	if err := validObservedRequest(ctx, stager, req); err != nil {
 		return ObservedPass{}, err
 	}
-	body, err := stager.OpenProvenBody(ctx, req.NodeID, req.SourcePath, req.AssetID, req.AssetVersion)
+	body, err := req.openBody(ctx, stager)
 	if err != nil {
 		return ObservedPass{}, sanitizeSourceFailure(err)
 	}

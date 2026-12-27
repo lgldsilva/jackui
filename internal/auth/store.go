@@ -100,7 +100,7 @@ func (s *Store) Bootstrap(ctx context.Context, adminUser, adminPass string) erro
 
 // CreateUser hashes the password and inserts a new user. Returns the inserted ID.
 func (s *Store) CreateUser(ctx context.Context, username, password string, role Role) (int, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := hashCredential(ctx, password)
 	if err != nil {
 		return 0, fmt.Errorf(errHashPassword, err)
 	}
@@ -136,7 +136,7 @@ func (s *Store) ChangePassword(ctx context.Context, userID int, current, new str
 
 // SetPassword overwrites a user's password hash (used by ChangePassword + reset).
 func (s *Store) SetPassword(ctx context.Context, userID int, password string) error {
-	h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	h, err := hashCredential(ctx, password)
 	if err != nil {
 		return fmt.Errorf(errHashPassword, err)
 	}
@@ -162,7 +162,7 @@ func (s *Store) SetStatus(ctx context.Context, userID int, status Status) error 
 // registration flow). Returns the new id. Username uniqueness is enforced by
 // the table; email uniqueness is checked by the caller (Register handler).
 func (s *Store) CreateUserFull(ctx context.Context, username, email, password string, role Role, status Status) (int, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := hashCredential(ctx, password)
 	if err != nil {
 		return 0, fmt.Errorf(errHashPassword, err)
 	}

@@ -57,15 +57,19 @@ describe('Publish to Drive', () => {
     expect(pubApi.publishDownload).toHaveBeenCalledWith(12, { accountId: 'me@example.com', logicalId: 'archive' })
   })
 
-  it('shows the server refusal without its details', async () => {
-    const res = { status: 403, data: { error: 'detail' }, statusText: '', headers: {}, config: { headers: new AxiosHeaders() } }
+  it.each([
+    [403, 'detail', 'publication.errors.notAllowed'],
+    [409, 'private tracker: refused', 'publication.errors.protected'],
+    [409, 'unrelated conflict', 'publication.errors.notReady'],
+  ] as const)('explains the server refusal as %s %s', async (status, error, key) => {
+    const res = { status, data: { error }, statusText: '', headers: {}, config: { headers: new AxiosHeaders() } }
     vi.mocked(pubApi.publishDownload).mockRejectedValue(new AxiosError('x', 'ERR', undefined, undefined, res))
     card(entry())
     const user = userEvent.setup()
     await waitFor(() => expect(button()).toBeInTheDocument())
     await user.click(button()!)
     await user.click(screen.getByRole('button', { name: i18n.t('publication.publish') }))
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(i18n.t('publication.errors.notAllowed')))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(i18n.t(key)))
   })
 
   it('is not offered when the feature is off, for another user’s or an unfinished download', async () => {

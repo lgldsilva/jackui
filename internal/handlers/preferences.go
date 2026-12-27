@@ -76,6 +76,8 @@ func (p *Preferences) Patch(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+const seedTrackersKey = "seedTrackers"
+
 type preferenceChange struct {
 	pref  *preference
 	value any
@@ -130,6 +132,17 @@ func unknownPreference(key string) error {
 }
 
 func (p *Preferences) save(changes []preferenceChange) error {
+	if p.s != nil {
+		for _, ch := range changes {
+			if ch.pref.key == seedTrackersKey {
+				return p.s.SaveSeedTrackers(ch.value.([]string), func() error { return p.persist(changes) })
+			}
+		}
+	}
+	return p.persist(changes)
+}
+
+func (p *Preferences) persist(changes []preferenceChange) error {
 	err := p.cfg.UpdateAndSave(p.path, func(c *config.Config) func(*config.Config) {
 		undo := make([]func(), len(changes))
 		for i, ch := range changes {

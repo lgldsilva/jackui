@@ -50,6 +50,10 @@ var (
 	// ErrPrivate: a private torrent's trackers carry the account's passkey,
 	// which this node must not announce from its address.
 	ErrPrivate = errors.New("publicationrequest: private torrents are not published from this node")
+	// ErrProtected: a completed download is read from this node's own client,
+	// and the tracker of a private torrent would be told those bytes were
+	// uploaded to its swarm.
+	ErrProtected = publicationintent.ErrProtectedSource
 	// ErrFinal: the publication failed for a reason other than a
 	// cancellation (or after the provider created the object); it is not run
 	// again.
@@ -87,6 +91,13 @@ type Config struct {
 	// RefusePrivate refuses direct publication of private torrents; such a
 	// node also resolves metainfo without any tracker.
 	RefusePrivate bool
+	// Protected tells a torrent that is private or of a protected tracker: its
+	// completed downloads are never published (ErrProtected). nil: none is
+	// refused here, and the stager still refuses to read it.
+	Protected func(infoHash metainfo.Hash) bool
+	// CheckRecorded checks original and active download magnets for this owner,
+	// even when the cached metainfo no longer lists their trackers.
+	CheckRecorded func(ctx context.Context, owner int64, hash string) error
 	// DirectOnly refuses PublishDownload: on an edge node the completed
 	// downloads live on the primary's disk, so only swarm sources are served.
 	DirectOnly bool
@@ -138,6 +149,9 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	if err := s.sourceAllowed(ctx, userID, dl.FilePath); err != nil {
 		return publicationintent.Intent{}, err
 	}
+	if err := s.checkLocal(ctx, userID, dl.InfoHash); err != nil {
+		return publicationintent.Intent{}, err
+	}
 	folder, err := s.userFolder(ctx, userID, account, logical)
 	if err != nil {
 		return publicationintent.Intent{}, err
@@ -151,6 +165,20 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 		return s.existingIntent(ctx, userID, in.ID)
 	}
 	return created, folderRefused(err)
+}
+
+func (s *Service) checkLocal(ctx context.Context, owner int64, infoHash string) error {
+	var h metainfo.Hash
+	if err := h.FromHexString(strings.ToLower(infoHash)); err != nil {
+		return ErrSource
+	}
+	if s.cfg.Protected != nil && s.cfg.Protected(h) {
+		return ErrProtected
+	}
+	if s.cfg.CheckRecorded != nil {
+		return s.cfg.CheckRecorded(ctx, owner, infoHash)
+	}
+	return nil
 }
 
 func (s *Service) sourceAllowed(ctx context.Context, userID int64, path string) error {
@@ -192,6 +220,11 @@ func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (
 		if existing.State != publicationintent.Failed {
 			return existing, nil
 		}
+		if hash, _, local := LocalSource(existing.SourcePath); local {
+			if err := s.checkLocal(ctx, userID, hash); err != nil {
+				return publicationintent.Intent{}, err
+			}
+		}
 		// Asked again after a cancellation or an early failure: run it again.
 		again, err := s.cfg.Intents.Restage(ctx, userID, id)
 		if !errors.Is(err, publicationintent.ErrConflict) {
@@ -231,6 +264,9 @@ func (s *Service) intentFor(ctx context.Context, userID int64, dl *downloads.Dow
 	}
 	name := ""
 	if info, err := parseInfo(doc); err == nil {
+		if info.Private != nil && *info.Private {
+			return publicationintent.Intent{}, ErrProtected
+		}
 		_, name, _ = fileOf(info, index)
 	}
 	return buildIntent(s.cfg.NodeID, userID, to.AccountID, to.DestinationID, target{hash: hash, doc: doc, index: index, size: size, name: name, dir: folder, prefix: localSourcePrefix})

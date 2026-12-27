@@ -134,3 +134,17 @@ func TestPublicationUserRoutesRequireAnAuthenticatedUser(t *testing.T) {
 		t.Fatalf("anonymous calls reached the service: %v %v", pub.calls, list.owners)
 	}
 }
+
+func TestProtectedDownloadConflict(t *testing.T) {
+	err := fmt.Errorf("%w: sensitive detail", publicationrequest.ErrProtected)
+	r := publicationUserRouter(5, true, &fakePublisher{err: err}, &fakeOwnerIntents{})
+	code, body := call(t, r, http.MethodPost, "/api/publication/intents", `{"downloadId":1,"accountId":"a","logicalId":"l"}`)
+	var response struct{ Error string }
+	if code != http.StatusConflict || json.Unmarshal([]byte(body), &response) != nil ||
+		!strings.HasPrefix(response.Error, "private tracker:") || strings.Contains(body, "sensitive detail") {
+		t.Fatalf("unexpected protected download response: %d %s", code, body)
+	}
+	if batchErrorText(t.Context(), err) != response.Error {
+		t.Fatal("batch and single-file refusals must explain the same restriction")
+	}
+}

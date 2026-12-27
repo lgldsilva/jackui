@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
-	"strings"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
@@ -28,10 +27,7 @@ func (s *Streamer) MetainfoPath(h metainfo.Hash) string {
 // name without touching the network. Used by the import flow to preview what
 // a pasted magnet resolves to before committing it to favorites.
 func (s *Streamer) ParseMagnet(magnet string) (hash, name string, err error) {
-	if i := strings.Index(magnet, magnetPrefix); i >= 0 {
-		magnet = magnet[i:]
-	}
-	mi, err := metainfo.ParseMagnetUri(magnet)
+	mi, err := metainfo.ParseMagnetUri(magnetSource(magnet))
 	if err != nil {
 		return "", "", fmt.Errorf("invalid magnet: %w", MagnetError(err))
 	}

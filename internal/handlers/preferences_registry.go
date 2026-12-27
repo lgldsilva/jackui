@@ -75,9 +75,9 @@ var preferences = []preference{
 		field: func(c *config.Config) any { return &c.Stream.PeersHighWater },
 		env:   "JACKUI_PEERS_HIGH", envManaged: config.EnvIntManaged},
 
-	{key: "seedTrackers", group: prefGroupBitTorrent, def: []string{}, primaryOnly: true,
-		field: func(c *config.Config) any { return &c.Stream.SeedTrackers }, apply: applySeedTrackers,
-		env: "JACKUI_SEED_TRACKERS", envManaged: config.EnvTextManaged},
+	{key: seedTrackersKey, group: prefGroupBitTorrent, def: []string{}, primaryOnly: true,
+		field: func(c *config.Config) any { return &c.Stream.SeedTrackers },
+		env:   "JACKUI_SEED_TRACKERS", envManaged: config.EnvTextManaged},
 
 	{key: "maxActive", group: prefGroupDownloads, def: int64(3), min: 1, primaryOnly: true,
 		field: func(c *config.Config) any { return &c.DownloadsQueue.MaxActive },

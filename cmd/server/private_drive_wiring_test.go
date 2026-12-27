@@ -117,7 +117,7 @@ func TestPublicationsKnowTheUserFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, _, err := newPublicationRequests(deps.db, deps.cfg, publicationbridge.DirMetainfo{Dir: dir}, st, requestDeps{})
+	svc, _, err := newPublicationRequests(deps.db, deps.cfg, publicationbridge.DirMetainfo{Dir: dir}, st, requestDeps{torrents: &fakeTorrents{}})
 	if err != nil {
 		t.Fatal(err)
 	}

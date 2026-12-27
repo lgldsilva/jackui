@@ -1,6 +1,7 @@
 package transmissionrpc
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -38,10 +39,13 @@ func (h *Handler) applyAllTorrentSetArgs(d downloads.Download, args map[string]i
 	}
 	h.applyBandwidthPriority(d, args["bandwidthPriority"])
 	h.applyPeerLimit(d, peerLimitArg(args))
-	h.applyTrackerList(d, args["trackerList"])
-	h.applyTrackerAdd(d, args["trackerAdd"])
-	h.applyTrackerReplace(d, args["trackerReplace"])
-	return nil
+	if err := h.applyTrackerList(d, args["trackerList"]); err != nil {
+		return err
+	}
+	if err := h.applyTrackerAdd(d, args["trackerAdd"]); err != nil {
+		return err
+	}
+	return h.applyTrackerReplace(d, args["trackerReplace"])
 }
 
 func (h *Handler) applyPausedArg(d downloads.Download, raw interface{}) error {
@@ -115,16 +119,12 @@ func peerLimitArg(args map[string]interface{}) float64 {
 	return argFloat(args, "peerLimit")
 }
 
-func (h *Handler) applyTrackerList(d downloads.Download, raw interface{}) {
+func (h *Handler) applyTrackerList(d downloads.Download, raw interface{}) error {
 	list, ok := raw.(string)
 	if !ok || list == "" {
-		return
+		return nil
 	}
-	tiers := parseTrackerTiers(list)
-	if len(tiers) == 0 {
-		return
-	}
-	h.applyTrackerTiers(d, tiers)
+	return h.editTrackers(d, parseTrackerTiers(list), true)
 }
 
 // parseTrackerTiers converte uma string multi-tier do Transmission
@@ -150,20 +150,27 @@ func parseTrackerTiers(list string) [][]string {
 	return tiers
 }
 
-func (h *Handler) applyTrackerTiers(d downloads.Download, tiers [][]string) {
-	if h.streamer != nil {
-		if hh, err := hashFromDownload(d); err == nil {
-			if t, ok := h.streamer.Client().Torrent(hh); ok {
-				t.ModifyTrackers(tiers)
-			}
-		}
+// Keep unloaded torrents best-effort, but tell the caller when a protected
+// tracker would inherit a local publication's upload total.
+func (h *Handler) editTrackers(d downloads.Download, tiers [][]string, replace bool) error {
+	if h.streamer == nil || len(tiers) == 0 {
+		return nil
 	}
+	hh, err := hashFromDownload(d)
+	if err != nil {
+		return nil
+	}
+	err = h.streamer.EditTrackers(hh, tiers, replace)
+	if errors.Is(err, streamer.ErrTorrentNotActive) {
+		return nil
+	}
+	return err
 }
 
-func (h *Handler) applyTrackerAdd(d downloads.Download, raw interface{}) {
+func (h *Handler) applyTrackerAdd(d downloads.Download, raw interface{}) error {
 	urls, ok := raw.([]interface{})
 	if !ok || len(urls) == 0 {
-		return
+		return nil
 	}
 	var announceList [][]string
 	for _, u := range urls {
@@ -171,21 +178,13 @@ func (h *Handler) applyTrackerAdd(d downloads.Download, raw interface{}) {
 			announceList = append(announceList, []string{s})
 		}
 	}
-	if len(announceList) == 0 || h.streamer == nil {
-		return
-	}
-	if hh, err := hashFromDownload(d); err == nil {
-		client := h.streamer.Client()
-		if t, ok := client.Torrent(hh); ok {
-			t.AddTrackers(announceList)
-		}
-	}
+	return h.editTrackers(d, announceList, false)
 }
 
-func (h *Handler) applyTrackerReplace(d downloads.Download, raw interface{}) {
+func (h *Handler) applyTrackerReplace(d downloads.Download, raw interface{}) error {
 	pairs, ok := raw.([]interface{})
 	if !ok || len(pairs) == 0 {
-		return
+		return nil
 	}
 	// trackerReplace: array of [trackerId, newUrl] pairs.
 	var announceList [][]string
@@ -200,13 +199,5 @@ func (h *Handler) applyTrackerReplace(d downloads.Download, raw interface{}) {
 		}
 		announceList = append(announceList, []string{url})
 	}
-	if len(announceList) == 0 || h.streamer == nil {
-		return
-	}
-	if hh, err := hashFromDownload(d); err == nil {
-		client := h.streamer.Client()
-		if t, ok := client.Torrent(hh); ok {
-			t.AddTrackers(announceList)
-		}
-	}
+	return h.editTrackers(d, announceList, false)
 }
