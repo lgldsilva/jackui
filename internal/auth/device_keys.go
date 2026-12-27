@@ -6,8 +6,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 // DeviceKeyPrefix marks JackUI device keys so they are recognisable in logs,
@@ -238,7 +236,7 @@ func (s *Store) SetDevicePIN(ctx context.Context, id int64, ownerID int, pin str
 		if !validPIN(pin) {
 			return ErrDevicePINFormat
 		}
-		b, err := bcrypt.GenerateFromPassword([]byte(pin), bcrypt.DefaultCost)
+		b, err := hashCredential(ctx, pin)
 		if err != nil {
 			return err
 		}

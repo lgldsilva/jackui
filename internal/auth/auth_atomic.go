@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 // ErrInviteInvalid is returned when an invite token cannot be redeemed.
@@ -35,7 +33,7 @@ func (s *Store) VerifyEmailWithToken(ctx context.Context, plain string) error {
 // one transaction, so a failed insert never burns the invite. An invite that
 // cannot be redeemed yields ErrInviteInvalid.
 func (s *Store) CreateUserWithInvite(ctx context.Context, invite, username, email, password string, role Role) (int, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := hashCredential(ctx, password)
 	if err != nil {
 		return 0, fmt.Errorf(errHashPassword, err)
 	}
