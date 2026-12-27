@@ -109,6 +109,25 @@ describe('useDownloadActions', () => {
     return { result, state }
   }
 
+  it('refreshes before every destructive action and sends nothing when cancelled', async () => {
+    const warning = vi.fn(async () => '31 h')
+    const goals = { warning, invalidate: vi.fn() } as never
+    const rows = [dl({ id: 9, status: 'queued' })]
+    const { result } = setup({ goals, items: rows, selected: new Set([9]), completedDownloads: rows, queuedDownloads: rows,
+      downloadsByStatus: { failed: rows, downloading: [], paused: [], completed: [] } })
+    confirmMock.mockResolvedValue(false)
+    const a = result.current
+    const actions = [() => a.onPause(9), () => a.onPauseMany(rows), a.onBatchPause, a.doPauseAll,
+      () => a.onDelete(9), a.onBatchDelete, () => a.onDeleteMany(rows, ['stream']), () => a.onStopSeed(9, 'x'),
+      () => a.onStopSeedMany(rows), () => a.onTorrentPause('stream'), () => a.onTorrentDelete('stream'),
+      a.doClearFailed, a.doClearQueued, a.doRemoveCompleted]
+    for (const action of actions) await act(async () => { await action() })
+    expect(warning).toHaveBeenCalledTimes(actions.length)
+    expect(confirmMock).toHaveBeenCalledTimes(actions.length)
+    for (const [opts] of confirmMock.mock.calls) expect(opts.message).toContain('31 h')
+    for (const command of Object.values(mocks)) expect(command).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])('checks H&R approval before any pause (approved %s)', async approved => {
     confirmMock.mockResolvedValue(approved)
     const { result } = setup({ selected: new Set([1]), risk: () => true, riskHash: () => true })

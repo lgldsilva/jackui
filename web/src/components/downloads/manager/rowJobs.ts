@@ -7,19 +7,19 @@ import {
   archivePublication, cancelPack, cancelPublication, resumePack, unarchivePublication,
   type PublicationDestination, type PublicationPack,
 } from '../../../api/publication'
-import { commands } from '../TrackerBar'
+import { commands, guarded, type Command } from '../TrackerBar'
 import { archiveCall, failedCount } from '../useArchiveActions'
 import { subset, type Row, type Scope } from './queue'
 
 /** One backend operation; a rejection is one failure in the summary. */
-export type Job = () => Promise<unknown>
+export type Job = Command
 export type SwarmAction = 'resume' | 'pause' | 'seed'
 
 export function planJobs(rows: Row[], scope: Scope, dests: readonly PublicationDestination[], action: SwarmAction): Job[] {
   const jobs: Job[] = commands(subset(scope, rows), dests, action)
   for (const r of rows) {
     if (r.files.length || r.nodes || !r.live) continue
-    if (action === 'pause' && r.state !== 'paused') jobs.push(() => streamPause(r.hash))
+    if (action === 'pause' && r.state !== 'paused') jobs.push(guarded(() => streamPause(r.hash), [{ infoHash: r.hash, name: r.name, stream: true }]))
     if (action === 'resume' && r.state === 'paused') jobs.push(() => streamResume(r.hash))
   }
   // Same "retry" the cards offer: resuming a failed row queues it again.

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useGoals } from '../lib/seedGoals'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import { ArrowUpCircle, Folder, Loader2, ChevronRight, Plus, FolderOpen, Home, HardDrive, Sparkles, ArrowRight } from 'lucide-react'
 import { DownloadEntry, downloadPromoteBrowse, downloadPromoteBatch, fetchPromoteDestinations, PromoteDestination, downloadPromotePreview, PromotePreviewEntry } from '../api/client'
@@ -91,7 +92,25 @@ export default function PromoteModal({ items, onClose, onPromoted }: Props) {
   const currentDest = dests.find(d => d.path === selectedBase) || dests[0]
   const destLabel = currentDest?.name || t('local.promote.libraryDefault')
 
-  const handlePromote = () => {
+  const goals = useGoals()
+  const pending = useRef(false)
+  const [checking, setChecking] = useState(false)
+  useEffect(() => () => { pending.current = false }, [items])
+  function dismiss() {
+    pending.current = false
+    onClose()
+  }
+  const handlePromote = async () => {
+    if (pending.current) return
+    if (!keepSeeding) {
+      pending.current = true
+      setChecking(true)
+      const warning = await goals?.warning(list)
+      if (!pending.current) return
+      pending.current = false
+      setChecking(false)
+      if (warning === null || (warning && !window.confirm(warning))) return
+    }
     // Closes the modal IMMEDIATELY: the copy runs in the background (transfers pool)
     // and shows up in the Transfers panel. That way the user can promote another
     // batch without waiting for the copy (which may be large/slow). The result —
@@ -110,21 +129,21 @@ export default function PromoteModal({ items, onClose, onPromoted }: Props) {
   return (
     <Sheet
       open={items != null}
-      onClose={onClose}
+      onClose={dismiss}
       size="lg"
       title={list.length > 1 ? t('local.promote.headerMulti', { count: list.length }) : t('local.promote.headerSingle')}
       icon={<ArrowUpCircle className="w-5 h-5 text-cyan-400 flex-shrink-0" />}
       footer={
         <div className="flex items-center gap-2 justify-end">
           <button
-            onClick={onClose}
+            onClick={dismiss}
             className="text-sm text-text-secondary hover:text-text-primary px-3 py-1.5 rounded"
           >
             {t('local.cancel')}
           </button>
           <button
             onClick={handlePromote}
-            disabled={previewLoading}
+            disabled={previewLoading || checking}
             className="flex items-center gap-2 text-sm bg-cyan-500/20 hover:bg-cyan-500/30 disabled:opacity-50 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 px-4 py-1.5 rounded transition-colors"
           >
             <ArrowUpCircle className="w-3.5 h-3.5" />

@@ -55,7 +55,7 @@ export function DrivePackFiles({ pack, initialFilter, seedable, version, onChang
       {items?.length === 0 && <p className="text-xs text-text-muted">{t('publication.pack.noFiles')}</p>}
       <div className="dm-pack-files-list" key={filter + paging.page + '-' + paging.pageSize}>
         {items?.map(p => (
-          <DrivePublicationCard key={p.id} p={{ ...p, trackerDomains: pack.trackerDomains }} name={p.name || p.assetId} seedable={seedable}
+          <DrivePublicationCard key={p.id} packHash={pack.infoHash} p={{ ...p, trackerDomains: pack.trackerDomains }} name={p.name || p.assetId} seedable={seedable}
             busy={actions.busyId === p.id} onCancel={actions.cancel} onSeed={actions.toggleSeed} onArchive={actions.toggleArchive} />
         ))}
       </div>

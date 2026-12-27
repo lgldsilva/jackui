@@ -255,3 +255,22 @@ it('never deletes files the server could not count, even when asked with them', 
   await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalled())
   expect(remove).not.toHaveBeenCalled()
 })
+
+import { GoalContext } from '../../../lib/seedGoals'
+
+it('checks expanded files and streams before offering either removal mode', async () => {
+  const warning = vi.fn(async () => '31 h')
+  page.tabDownloads.all = [entry(1, 'a'), entry(2, 'a')]
+  const user = userEvent.setup()
+  render(<GoalContext.Provider value={{ warning } as never}><ConfirmProvider>
+    <Harness rows={[row('a', [1]), stream]} files />
+  </ConfirmProvider></GoalContext.Provider>)
+  await user.click(screen.getByText('go'))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('31 h')
+  expect(warning).toHaveBeenCalledWith([...page.tabDownloads.all, expect.objectContaining({ infoHash: 's' })])
+  await user.click(box())
+  await user.click(screen.getByText('Cancel'))
+  expect(remove).not.toHaveBeenCalled()
+  expect(page.onDeleteMany).not.toHaveBeenCalled()
+  expect(dropStreams).not.toHaveBeenCalled()
+})
