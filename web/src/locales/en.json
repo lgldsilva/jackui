@@ -982,6 +982,7 @@
       "hrSummary": "Amigos Share · H&R risk",
       "hrWarning": " Stopping before 72 h or a ratio of 1.0 may trigger a warning.",
       "hrDetails": "JackUI keeps its own count with a safety margin.",
+      "goalGlobal": "Pause all may affect seeding goals outside this list.",
       "goalTitle": "Seeding goals",
       "goalOther": "Unknown goal for this user",
       "goalPossible": "Possible goal",

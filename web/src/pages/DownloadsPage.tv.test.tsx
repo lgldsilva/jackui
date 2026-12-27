@@ -251,3 +251,20 @@ it.each(['failed', 'capped'])('asks when the unfiltered global pause list is %s'
   expect(await screen.findByRole('dialog')).toHaveTextContent('Unknown goal')
   expect(m.bulk).not.toHaveBeenCalled()
 })
+
+it('asks generically when both lists can omit hidden downloads', async () => {
+  await renderDownloads()
+  fireEvent.click(screen.getByRole('button', { name: /pause all/i }))
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog).toHaveTextContent('Pause all may affect seeding goals outside this list.')
+  expect(dialog).not.toHaveTextContent('Moving Pictures')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(m.bulk).not.toHaveBeenCalled()
+})
+
+it('keeps global pause prompt-free for a complete list without risks', async () => {
+  setRevealHidden(true)
+  await renderDownloads()
+  fireEvent.click(screen.getByRole('button', { name: /pause all/i }))
+  await waitFor(() => expect(m.bulk).toHaveBeenCalledTimes(2))
+})

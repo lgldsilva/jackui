@@ -982,6 +982,7 @@
       "hrSummary": "Amigos Share · risco de H&R",
       "hrWarning": " Parar antes de 72 h ou ratio 1,0 pode gerar aviso.",
       "hrDetails": "A contagem é do JackUI, com margem de segurança.",
+      "goalGlobal": "Pausar tudo pode afetar metas de seed fora desta lista.",
       "goalTitle": "Metas de seed",
       "goalOther": "Meta desconhecida para este usuário",
       "goalPossible": "Meta possível",
