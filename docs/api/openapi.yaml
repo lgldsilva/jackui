@@ -404,6 +404,28 @@ paths:
             application/json:
               schema: { type: object }
 
+  /api/tmdb/search/tv:
+    get:
+      operationId: tmdbSearchSeries
+      tags: [tmdb]
+      summary: Find TV shows by name, best match first.
+      description: Requires search permission.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+      responses:
+        '200':
+          description: Shows found, possibly none. posterUrl is empty when unknown.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object }
+        '400': { description: Missing or too long name. }
+        '401': { $ref: '#/components/responses/AuthError' }
+        '502': { description: TMDB unavailable. }
+        '503': { description: No TMDB key configured. }
+
   /api/tmdb/tv/{id}/episodes:
     get:
       operationId: tmdbReleasedEpisodes

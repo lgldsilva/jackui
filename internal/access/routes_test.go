@@ -14,6 +14,7 @@ func TestClassify(t *testing.T) {
 		{"GET", "/api/admin/audit", Admin},
 		{"GET", "/api/search", Search},
 		{"GET", "/api/tmdb/trending", Search},
+		{"GET", "/api/tmdb/search/tv", Search},
 		{"GET", "/api/tmdb/tv/:id/episodes", Search},
 		{"GET", "/api/tmdb/match", Play},
 		{"POST", "/api/stream/add", Stream},

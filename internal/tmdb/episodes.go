@@ -178,7 +178,13 @@ func releasedBy(airDate, today string) bool {
 }
 
 func (c *Client) getCatalog(ctx context.Context, path string, out any) error {
-	q := url.Values{"api_key": {c.apiKey}, "language": {"pt-BR"}}
+	return c.getJSON(ctx, path, url.Values{}, out)
+}
+
+// getJSON reads a TMDB resource. It owns q, and no error carries the key.
+func (c *Client) getJSON(ctx context.Context, path string, q url.Values, out any) error {
+	q.Set("api_key", c.apiKey)
+	q.Set("language", "pt-BR")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return httpretry.RedactURL(err)

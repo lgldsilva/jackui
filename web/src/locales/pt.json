@@ -1,4 +1,12 @@
 {
+  "seriesSearch": {
+    "title": "Séries encontradas",
+    "searching": "Procurando séries…",
+    "failed": "Não foi possível buscar séries agora.",
+    "none": "Nenhuma série encontrada para \"{{name}}\".",
+    "open": "Episódios de {{title}} ({{year}})",
+    "episodes": "Ver e baixar episódios"
+  },
   "seriesDownload": {
     "open": "Ver episódios de {{title}}",
     "series": "Ver episódios",
@@ -460,7 +468,7 @@
     "any_year": "Qualquer ano",
     "filter_genre": "Filtrar por gênero",
     "any_genre": "Qualquer gênero",
-    "filter_title": "Filtrar por título...",
+    "filter_title": "Buscar uma série ou filtrar os títulos em alta…",
     "empty_title": "Nada pra mostrar",
     "empty_hint": "Configure a <c>tmdb.api_key</c> (ou <c>TMDB_API_KEY</c>) pra ver os títulos em alta.",
     "load_error": "Não foi possível carregar os títulos em alta",

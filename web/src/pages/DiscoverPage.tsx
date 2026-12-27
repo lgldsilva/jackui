@@ -1,4 +1,5 @@
 import { SeriesLink } from '../components/SeriesLink'
+import SeriesSearch from '../components/SeriesSearch'
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -402,15 +403,16 @@ export default function DiscoverPage() {
           </div>
         </div>
 
-        {/* Title search inside the trending grid */}
-        {items !== null && items.length > 0 && (
-          <div className="relative w-full sm:max-w-xs">
+        {/* One field: filters the trending grid by title and looks the name up
+            among every TV show. */}
+          <div className="relative w-full sm:max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted pointer-events-none" />
             <input
               type="text"
               value={query}
               onChange={e => setQuery(e.target.value)}
               placeholder={t('discover.filter_title')}
+              aria-label={t('discover.filter_title')}
               className="w-full bg-surface-secondary border border-default rounded-lg pl-9 pr-8 py-2 text-base sm:text-sm text-text-primary placeholder-gray-500 focus:outline-none focus:border-green-500/50"
             />
             {query && (
@@ -423,7 +425,7 @@ export default function DiscoverPage() {
               </button>
             )}
           </div>
-        )}
+        {filter !== 'movie' && <SeriesSearch name={query} />}
 
         <AsyncState
           loading={items === null}

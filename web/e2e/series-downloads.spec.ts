@@ -39,3 +39,26 @@ test('review released episodes from Discover before queuing distinct files', asy
   await expect(page.getByText(/Na fila 2/)).toBeVisible()
   expect(submitted).toMatchObject([{ onlyNew: true, infoHash: hash, files: [{ fileIndex: 3 }, { fileIndex: 4 }] }])
 })
+
+test('find a show that is not trending and open its episodes', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 790 })
+  const show = { tmdbId: 9, kind: 'tv', title: 'Perdidos', originalTitle: 'Lost', year: 2004, posterUrl: '', overview: 'Uma ilha', voteAverage: 8 }
+  const asked: (string | null)[] = []
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (pathname === '/api/tmdb/search/tv') asked.push(searchParams.get('q'))
+    const data: Record<string, unknown> = {
+      '/api/auth/config': { enabled: false },
+      '/api/tmdb/search/tv': [show],
+      '/api/tmdb/tv/9/episodes': { id: 9, title: 'Perdidos', originalTitle: 'Lost', episodes: [{ season: 1, episode: 1, name: 'Piloto', airDate: '2004-09-22' }] },
+    }
+    return route.fulfill({ json: data[pathname] ?? [] })
+  })
+  await page.goto('/discover')
+  await page.getByRole('textbox', { name: /Buscar uma série/ }).pressSequentially('lost', { delay: 20 })
+  await page.getByRole('link', { name: 'Episódios de Perdidos (2004)' }).click()
+  await expect(page).toHaveURL(/\/series\/9$/)
+  await expect(page.getByRole('button', { name: 'Baixar todos' })).toBeVisible()
+  expect(asked).toEqual(['lost'])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
