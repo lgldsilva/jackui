@@ -14,10 +14,11 @@ import (
 )
 
 type goalEvidence struct {
-	complete map[int]bool
-	total    int64
-	scoped   bool
-	files    map[int]int64
+	activation bool
+	complete   map[int]bool
+	total      int64
+	scoped     bool
+	files      map[int]int64
 }
 
 // A handle first observed after a restart cannot prove what was present
@@ -35,6 +36,11 @@ func (w *Worker) activateGoals(rows []Download, t *torrent.Torrent) {
 	}
 	files := t.Files()
 	for _, d := range rows {
+		// Use the same deterministic resolution as resolveFileIndex without
+		// changing the row or requesting pieces during observation.
+		if d.FileIndex == FileIndexAuto {
+			d.FileIndex = pickBestFile(files)
+		}
 		td := &trackedDL{}
 		switch {
 		case d.IsWholeTorrent():
@@ -65,6 +71,7 @@ func (s *Store) recordActivation(ctx context.Context, rows []Download, e goalEvi
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	e.activation = true
 	if err := e.record(ctx, tx, rows, false); err != nil {
 		return err
 	}
@@ -109,7 +116,7 @@ func (e goalEvidence) record(ctx context.Context, tx *dbutil.Tx, rows []Download
 		}
 		changes = append(changes, seedgoal.Source{
 			Key:        seedgoal.Key{Owner: int64(d.UserID), Hash: strings.ToLower(d.InfoHash)},
-			DownloadID: int64(d.ID), Initial: e.complete[d.ID], Total: e.total, Files: e.files,
+			DownloadID: int64(d.ID), Activation: e.activation, Initial: e.complete[d.ID], Total: e.total, Files: e.files,
 			Index: d.FileIndex, Size: d.FileSize, Bytes: d.BytesDownloaded,
 			Started: d.StartedAt, Completed: d.CompletedAt, Done: d.Status == StatusCompleted, Linked: d.Linked,
 			Gone: gone, Scoped: e.scoped || seedgoal.Magnet(d.Magnet) || seedgoal.Magnet(d.ActiveMagnet),

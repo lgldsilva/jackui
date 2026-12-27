@@ -19,7 +19,7 @@ type Proof struct {
 type Source struct {
 	Key
 	DownloadID, Total                            int64
-	Initial                                      bool
+	Initial, Activation                          bool
 	Files                                        map[int]int64
 	Index                                        int
 	Size, Bytes                                  int64
@@ -90,15 +90,13 @@ func (s *selection) observe(g *goal, r Source) {
 		if r.Size > 0 {
 			s.trusted[r.Index] = true
 		}
-		if r.Index == -2 && g.Total > 0 && g.Progress[-2] >= g.Total && g.Size >= g.Total {
-			// A previous whole row may already have been expanded into its indices.
-			r.Linked = true
-		}
 		r.Bytes = max(r.Bytes, r.Size)
 		if !s.prior[r.Index] && !s.prior[-2] && !r.Linked {
 			s.expansion = true
 		}
-		s.earned[r.Index] = true
+		if r.Index != -2 || !g.Whole {
+			s.earned[r.Index] = true
+		}
 	}
 	for i, n := range r.Files {
 		g.observeBytes(i, n, n)
@@ -122,6 +120,7 @@ func (g *goal) reset() {
 	g.Uploaded = 0
 	g.Seconds = 0
 	g.Until = nil
+	g.LastValid = nil
 	g.Met = nil
 	g.Unknown = false
 	g.clearEpisode()
@@ -130,6 +129,7 @@ func (g *goal) reset() {
 func (g *goal) clearEpisode() { g.Warned = 0; g.Stopped = nil; g.Reason = "" }
 func (g *goal) selectFiles(s selection, p Proof) {
 	if s.earned[-2] && len(p.Lengths) > 0 {
+		g.Whole = true
 		delete(s.earned, -2)
 		for i, n := range p.Lengths {
 			s.earned[i] = true
@@ -137,7 +137,9 @@ func (g *goal) selectFiles(s selection, p Proof) {
 			s.trusted[i] = true
 		}
 	}
-	if s.pending[-2] && len(p.Lengths) > 0 {
+	if g.Whole {
+		delete(s.pending, -2)
+	} else if s.pending[-2] && len(p.Lengths) > 0 {
 		delete(s.pending, -2)
 		for i := range p.Lengths {
 			s.pending[i] = true
@@ -176,7 +178,9 @@ func (g *goal) selection(p Proof) selection {
 		s.trusted[i] = g.Size > 0 || p.Lengths[i] > 0
 	}
 	s.prior = maps.Clone(s.earned)
-	if len(p.Lengths) > 0 && len(s.prior) >= len(p.Lengths) {
+	if g.Whole {
+		s.prior[-2] = true
+	} else if len(p.Lengths) > 0 && len(s.prior) >= len(p.Lengths) {
 		whole := true
 		for i := range p.Lengths {
 			if !s.prior[i] {
@@ -185,25 +189,55 @@ func (g *goal) selection(p Proof) selection {
 			}
 		}
 		if whole {
+			g.Whole = true
 			s.prior[-2] = true
 		}
 	}
 	return s
 }
 
-func (s *selection) merge(g *goal, rows []Source, p Proof) {
+func (b *batch) observedDownloads() map[int64]bool {
+	seen := map[int64]bool{}
+	for _, g := range b.goals {
+		for _, id := range g.Initial {
+			seen[id] = true
+		}
+		for _, id := range g.Incomplete {
+			seen[id] = true
+		}
+	}
+	return seen
+}
+
+func (g *goal) keepActivation(id int64, complete bool) {
+	if complete {
+		g.Initial = append(g.Initial, id)
+	} else {
+		g.Incomplete = append(g.Incomplete, id)
+	}
+}
+
+// A pending row alone says nothing about its first verified observation.
+func (g *goal) activations() map[int64]bool {
 	initial := map[int64]bool{}
 	for _, id := range g.Initial {
 		initial[id] = true
 	}
-	g.Initial = nil
+	for _, id := range g.Incomplete {
+		initial[id] = false
+	}
+	g.Initial, g.Incomplete = nil, nil
+	return initial
+}
 
+func (s *selection) merge(g *goal, rows []Source, p Proof) {
+	initial := g.activations()
 	for _, r := range rows {
-		if initial[r.DownloadID] {
+		if complete, seen := initial[r.DownloadID]; seen {
 			if r.Done {
-				r.Linked = true
+				r.Linked = r.Linked || complete
 			} else if !r.Gone {
-				g.Initial = append(g.Initial, r.DownloadID)
+				g.keepActivation(r.DownloadID, complete)
 			}
 		}
 		if n := p.Lengths[r.Index]; n > 0 {

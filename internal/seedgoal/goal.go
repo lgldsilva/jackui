@@ -19,6 +19,9 @@ type Key struct {
 type goal struct {
 	packed []byte
 	Key
+	Whole                                      bool
+	LastValid                                  *time.Time
+	Incomplete                                 []int64
 	newPending                                 bool
 	Initial                                    []int64
 	Selected, Pending                          []int

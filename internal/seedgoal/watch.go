@@ -102,7 +102,7 @@ func (g *goal) state(rows []Source, valid bool, now time.Time) string {
 		start := now
 		if partial && g.Growth != nil {
 			start = *g.Growth
-		} else if g.Until == nil && g.Unknown {
+		} else if g.LastValid == nil && g.Until == nil && g.Unknown {
 			var last time.Time
 			for _, r := range rows {
 				at := r.Completed
@@ -185,7 +185,7 @@ func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
 	if err := save(ctx, tx, b.goals); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM seed_goals WHERE removed_at<=$1`, now.Add(-14*24*time.Hour)); err != nil {
+	if err := pruneGoals(ctx, tx, now); err != nil {
 		return nil, err
 	}
 	notices, err := due.insert(ctx, tx)
@@ -207,6 +207,18 @@ func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
 	return notices, nil
 }
 
+func pruneGoals(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM seed_goals WHERE removed_at<=$1`, now.Add(-14*24*time.Hour)); err != nil {
+		return err
+	}
+	// A selection outside Amigos can leave a fence but never a ledger row.
+	_, err := tx.ExecContext(ctx, `DELETE FROM seed_selection_fences WHERE (user_id,info_hash) IN (
+ SELECT f.user_id,f.info_hash FROM seed_selection_fences f WHERE NOT EXISTS
+ (SELECT 1 FROM seed_goals g WHERE g.user_id=f.user_id AND g.info_hash=f.info_hash)
+ FOR UPDATE OF f SKIP LOCKED)`)
+	return err
+}
+
 func (w *Watch) evaluate(b *batch, proofs map[Key]Proof, now time.Time) (map[Key]sample, alerts) {
 	next := map[Key]sample{}
 	due := alerts{}
@@ -219,6 +231,7 @@ func (w *Watch) evaluate(b *batch, proofs map[Key]Proof, now time.Time) (map[Key
 		}
 		valid = valid && p.Current != nil && p.Current()
 		if valid {
+			g.LastValid = new(now)
 			current := sample{at: now, handle: p.Handle, generation: g.Generation, uploaded: p.Uploaded, selected: g.Selected}
 			g.credit(w.previous[k], current)
 			next[k] = current
@@ -245,12 +258,18 @@ func (b *batch) lockSelection(ctx context.Context, tx *sql.Tx, next map[Key]samp
 		drive = drive || slices.ContainsFunc(b.sources[k], func(r Source) bool { return r.Drive && r.SeedLink })
 	}
 	const keys = ` FROM unnest($1::bigint[],$2::text[]) AS k(owner,hash) `
+	// Backfill pre-migration selections. ON CONFLICT at repeatable read also
+	// rejects a key first inserted after our snapshot.
+	const ensure = `INSERT INTO seed_selection_fences(user_id,info_hash) SELECT owner,hash` + keys + `ORDER BY 1,2 ON CONFLICT DO NOTHING`
+	const fence = `SELECT 1` + keys + `JOIN seed_selection_fences f ON f.user_id=k.owner AND f.info_hash=k.hash FOR SHARE OF f NOWAIT`
 	const local = `SELECT 1` + keys + `JOIN downloads d ON d.user_id=k.owner AND lower(d.info_hash)=k.hash
  WHERE d.status='completed' FOR SHARE OF d NOWAIT`
 	const intents = `SELECT 1` + keys + `JOIN publication_intents i ON i.owner_id=k.owner AND split_part(i.source_path,'/',2)=k.hash
  WHERE i.state='remote_verified' AND i.seed_requested FOR SHARE OF i NOWAIT`
-	if _, err := tx.ExecContext(ctx, local, owners, hashes); err != nil {
-		return err
+	for _, q := range []string{ensure, fence, local} {
+		if _, err := tx.ExecContext(ctx, q, owners, hashes); err != nil {
+			return err
+		}
 	}
 	if drive {
 		_, err := tx.ExecContext(ctx, intents, owners, hashes)

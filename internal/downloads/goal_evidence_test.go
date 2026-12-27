@@ -1,12 +1,15 @@
 package downloads
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
@@ -127,7 +130,18 @@ func TestGoalInitialEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := goalRow(t, s, 1)
-	if err := s.updateProgress(ctx, []ProgressUpdate{{1, e.ID, 4}}, goalEvidence{complete: map[int]bool{e.ID: true}, total: 40}); err != nil {
+	w := seedgoal.Watch{DB: s.db.DB}
+	if _, err := w.Tick(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recordActivation(ctx, []Download{*e}, goalEvidence{complete: map[int]bool{e.ID: true}, total: 40}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateProgress(ctx, 1, e.ID, 4); err != nil {
+		t.Fatal(err)
+	}
+	// A later activation cannot replace the first verified observation.
+	if err := s.recordActivation(ctx, []Download{*e}, goalEvidence{total: 40}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.StartMove(ctx, 1, e.ID); err != nil {
@@ -205,5 +219,37 @@ func TestGoalZeroActivationSurvivesRestart(t *testing.T) {
 	var ok bool
 	if err := s.db.QueryRow(`SELECT generation=2 AND seeded_seconds=0 FROM seed_goals`).Scan(&ok); err != nil || !ok {
 		t.Fatal(err, ok)
+	}
+}
+
+func TestGoalAutoInitial(t *testing.T) {
+	tor, release := receivedUnchecked(t)
+	release()
+	eventually(t, "verified files", func() bool { return (&trackedDL{whole: tor}).verified() })
+	s := newTestStore(t)
+	w := dlwNewWorker(t, s, t.TempDir(), t.TempDir())
+	w.verifyFile = func(context.Context, metainfo.Hash, int) error { return nil }
+	for _, index := range []int{FileIndexAuto, 1} {
+		d, err := s.Create(t.Context(), Download{UserID: 1, InfoHash: tor.InfoHash().HexString(), FileIndex: index, Name: "Pack", Magnet: "magnet:?tr=https://amigos-share.club"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetStatus(t.Context(), 1, d.ID, StatusDownloading); err != nil {
+			t.Fatal(err)
+		}
+		d, err = s.Get(t.Context(), 1, d.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := Group{Key: grpKeyOf(*d), UserID: 1, Members: []Download{*d}}
+		if index == FileIndexAuto {
+			w.activateGoals(g.Members, tor)
+		} else {
+			w.adoptSiblings(withInitGen(t.Context(), w.registerGroupPending(g, func() {})), g, tor)
+		}
+		var ok bool
+		if err := s.db.QueryRow(`SELECT ?=ANY(initial_complete) FROM seed_goals`, d.ID).Scan(&ok); err != nil || !ok {
+			t.Fatal(index, err, ok)
+		}
 	}
 }
