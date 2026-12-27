@@ -65,7 +65,7 @@ func (f *fakeStore) Rows(_ context.Context, hashes []string) (map[string]Row, er
 		if !ok {
 			born = time.Unix(0, 0)
 		}
-		out[h] = Row{Since: born, Age: f.now().Sub(born), Finished: f.finished[h]}
+		out[h] = Row{Since: born, Age: f.now().Sub(born), Finished: f.finished[h], SelectedBytes: 100}
 	}
 	return out, f.rowsErr
 }
@@ -358,7 +358,7 @@ func TestRecorderKeepsMeasurementsWhenAWriteFails(t *testing.T) {
 
 func TestRecorderTimes(t *testing.T) {
 	whole := streamer.TransferCounters{Pieces: 2, PiecesHave: 2}
-	part := streamer.TransferCounters{Pieces: 2, PiecesHave: 1}
+	part := streamer.TransferCounters{Pieces: 2, PiecesHave: 1, HeldBytes: 100}
 	seeds := part
 	seeds.ConnectedSeeds = 1
 	cases := map[string]struct {
@@ -367,12 +367,14 @@ func TestRecorderTimes(t *testing.T) {
 		active, seeding  int64
 		seenComplete     bool
 	}{
-		"downloading":       {c: part, active: 60},
-		"with a seed":       {c: seeds, active: 60, seenComplete: true},
-		"whole":             {c: whole, active: 60, seeding: 60, seenComplete: true},
-		"picked files done": {c: part, finished: true, active: 60, seeding: 60},
-		"paused":            {c: whole, paused: true, seenComplete: true},
-		"no metadata":       {active: 60},
+		"downloading":           {c: part, active: 60},
+		"with a seed":           {c: seeds, active: 60, seenComplete: true},
+		"whole":                 {c: whole, active: 60, seeding: 60, seenComplete: true},
+		"picked files done":     {c: part, finished: true, active: 60, seeding: 60},
+		"finished without data": {c: streamer.TransferCounters{Pieces: 2}, finished: true, active: 60},
+		"one byte short":        {c: streamer.TransferCounters{Pieces: 2, PiecesHave: 1, HeldBytes: 99}, finished: true, active: 60},
+		"paused":                {c: whole, paused: true, seenComplete: true},
+		"no metadata":           {active: 60},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

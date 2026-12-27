@@ -19,7 +19,8 @@ type TransferCounters struct {
 	Downloaded, Uploaded int64
 	// Wasted is downloaded payload the torrent had no use for: chunks received
 	// twice or after a cancel.
-	Wasted int64
+	Wasted    int64
+	HeldBytes int64 // capacity of complete pieces, not cumulative traffic
 	// ConnectedPeers includes ConnectedSeeds.
 	ConnectedSeeds, ConnectedPeers int
 	PiecesHave, Pieces             int // Pieces is 0 while the metadata is unknown
@@ -43,8 +44,21 @@ func countersOf(t *torrent.Torrent, st torrent.TorrentStats) TransferCounters {
 		ConnectedPeers: st.ActivePeers,
 		PiecesHave:     st.PiecesComplete,
 	}
+	if info := t.Info(); info != nil && c.PiecesHave > 0 && info.PieceLength > 0 {
+		// BytesCompleted walks missing pieces. Only the short final piece
+		// needs a lookup for a contiguous (v1) layout.
+		tail := !info.FilesArePieceAligned() && t.Length()%info.PieceLength != 0 && t.PieceBytesMissing(c.Pieces-1) == 0
+		c.HeldBytes = heldPieceBytes(c.PiecesHave, info.PieceLength, t.Length(), tail)
+	}
 	c.Wasted = max(c.Downloaded-st.BytesReadUsefulData.Int64(), 0)
 	return c
+}
+
+func heldPieceBytes(have int, pieceLength, length int64, shortTailHeld bool) int64 {
+	if shortTailHeld {
+		return int64(have-1)*pieceLength + length%pieceLength
+	}
+	return int64(have) * pieceLength
 }
 
 // LoadedTorrent is a torrent the client holds right now.

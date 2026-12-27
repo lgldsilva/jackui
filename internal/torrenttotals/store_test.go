@@ -281,6 +281,9 @@ func TestRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got[hashA].SelectedBytes != 2 || got[hashB].SelectedBytes != 0 || got[upper].SelectedBytes != 1 || got[archived].SelectedBytes != 0 {
+		t.Errorf("selected bytes must exclude archived rows and unfinished selections: %+v", got)
+	}
 	if !got[hashA].Finished || got[hashB].Finished || !got[upper].Finished || got[archived].Finished {
 		t.Errorf("finished wrong: %+v", got)
 	}
