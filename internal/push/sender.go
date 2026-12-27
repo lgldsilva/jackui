@@ -128,6 +128,11 @@ func (s *Sender) notify(ctx context.Context, userID int, title, body, magnet, ur
 	if err := s.store.AddNotification(ctx, userID, title, body, magnet); err != nil {
 		return err
 	}
+	return s.SendCommitted(ctx, userID, title, body, magnet, url)
+}
+
+// SendCommitted pushes a notification already present in the feed.
+func (s *Sender) SendCommitted(ctx context.Context, userID int, title, body, magnet, url string) error {
 	subs, err := s.store.SubscriptionsFor(ctx, userID)
 	if err != nil || len(subs) == 0 {
 		return err
