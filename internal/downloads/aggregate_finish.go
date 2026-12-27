@@ -96,7 +96,8 @@ func (w *Worker) finishGroupMove(g Group, name string, movers []groupMover, tota
 	for _, mv := range movers {
 		ids = append(ids, mv.row.ID)
 	}
-	if _, err := w.store.CompleteGroup(w.writeCtx(), ids); err != nil {
+	completed, err := w.store.CompleteGroup(w.writeCtx(), ids)
+	if err != nil {
 		log.Printf("downloads: set group %s completed: %v", g.Key, err)
 		job.Fail(err)
 		return
@@ -108,7 +109,18 @@ func (w *Worker) finishGroupMove(g Group, name string, movers []groupMover, tota
 		return
 	}
 	w.endGroupMove(movers)
-	movers = left
+	movers = completedMovers(left, completed)
+	if len(movers) == 0 {
+		w.cancelTransfer(job)
+		w.releaseProtection(name, parseHash(left[0].row.InfoHash), -1)
+		return
+	}
+	if len(movers) != len(ids) {
+		total = 0
+		for _, mv := range movers {
+			total += mv.length
+		}
+	}
 	w.releaseProtection(name, parseHash(g.Members[0].InfoHash), -1)
 	job.Done()
 	log.Printf("downloads: completed group %s %q (%d files)", g.Key, name, len(movers))
@@ -118,4 +130,18 @@ func (w *Worker) finishGroupMove(g Group, name string, movers []groupMover, tota
 	go w.reseedAfterCompletion(movers[0].row, false)
 	body := fmt.Sprintf("%s · %d files · %.2f MB", name, len(movers), float64(total)/1048576)
 	go w.sendNtfy(context.Background(), "Download completed: "+name, body, "white_check_mark,torrent")
+}
+
+func completedMovers(left []groupMover, ids []int) []groupMover {
+	done := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		done[id] = true
+	}
+	out := make([]groupMover, 0, len(ids))
+	for _, mv := range left {
+		if done[mv.row.ID] {
+			out = append(out, mv)
+		}
+	}
+	return out
 }

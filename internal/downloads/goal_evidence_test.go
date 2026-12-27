@@ -253,3 +253,36 @@ func TestGoalAutoInitial(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalPauseDuringMove(t *testing.T) {
+	for _, kind := range []string{"whole", "pack"} {
+		t.Run(kind, func(t *testing.T) {
+			r := newMoveRig(t)
+			entered, release := gateRename(t)
+			var rows []Download
+			if kind == "whole" {
+				rows = []Download{r.startWhole(1)}
+			} else {
+				a, b := r.startPack()
+				rows = []Download{a, b}
+			}
+			<-entered
+			n, err := r.store.SetStatusForUser(t.Context(), 1, StatusPaused)
+			close(release)
+			r.settle()
+			if err != nil || n != int64(len(rows)) {
+				t.Fatal(n, err)
+			}
+			for _, d := range rows {
+				got, err := r.store.Get(t.Context(), 1, d.ID)
+				if err != nil || got.Status != StatusPaused {
+					t.Errorf("pause lost: %v %v", got, err)
+				}
+			}
+			r.wantSilent()
+			if len(r.rec.calls()) != 0 {
+				t.Fatal("pause treated as deletion")
+			}
+		})
+	}
+}

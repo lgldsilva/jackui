@@ -103,6 +103,7 @@ func TestRunCompletionMove_ReportsToTracker(t *testing.T) {
 	// Whole-torrent rel paths include the torrent's root folder (anacrolix
 	// f.Path() convention); moveCompletedTree strips it under destDir.
 	job := tr.Start("Pack3", "download-move", 1, 4)
+	startFixtureMove(t, w.store, d.ID)
 	w.runCompletionMove(*d, "Pack3", []string{"Pack3/only.bin"}, true, 4, job)
 
 	got, _ := store.Get(context.Background(), 1, d.ID)

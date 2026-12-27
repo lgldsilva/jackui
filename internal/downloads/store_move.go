@@ -12,15 +12,14 @@ func (s *Store) StartMove(ctx context.Context, userID, id int) (bool, error) {
 		`UPDATE downloads SET status=? WHERE id=? AND user_id=?`, StatusMoving, id, userID))
 }
 
-// FinishMove is SetStatus(completed) that also reports whether the row still
-// existed: a row deleted during its move must not be announced or re-seeded.
+// FinishMove reports only a committed transition. A pause or deletion wins.
 func (s *Store) FinishMove(ctx context.Context, userID, id int) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	ok, err := changedRow(tx.ExecContext(ctx, `UPDATE downloads SET status=?,completed_at=CURRENT_TIMESTAMP,seed_stopped_at=NULL WHERE id=? AND user_id=?`, StatusCompleted, id, userID))
+	ok, err := changedRow(tx.ExecContext(ctx, `UPDATE downloads SET status=?,completed_at=CURRENT_TIMESTAMP,seed_stopped_at=NULL WHERE id=? AND user_id=? AND status=?`, StatusCompleted, id, userID, StatusMoving))
 	if err != nil || !ok {
 		return false, err
 	}

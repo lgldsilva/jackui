@@ -232,6 +232,7 @@ func wholeSpecTorrentFI(t *testing.T, name string, files []metainfo.FileInfo) *t
 	}
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.DataDir = t.TempDir()
+	cfg.NoDefaultPortForwarding = true
 	cfg.NoDHT = true
 	cfg.DisableTrackers = true
 	cfg.DisableTCP = true

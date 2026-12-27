@@ -95,6 +95,7 @@ func TestSingleFileWatchlistHitIsRenamedAndLinkable(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dataDir, rel), []byte("film"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	startFixtureMove(t, w.store, row.ID)
 	w.runCompletionMove(*row, "Pack", []string{rel}, td.whole != nil, 4, w.tracker.Start("Pack", "download-move", 1, 4))
 	got, err := w.store.Get(t.Context(), 1, row.ID)
 	if err != nil {

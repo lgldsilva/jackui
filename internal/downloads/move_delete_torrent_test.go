@@ -215,6 +215,7 @@ func renamingRig(t *testing.T, onAI func()) (*moveRig, Download, func()) {
 	r.w.mu.Unlock()
 	return r, d, func() {
 		job := r.w.tracker.Start("Pack", "download-move", 1, 4)
+		startFixtureMove(t, r.w.store, d.ID)
 		r.w.runCompletionMove(d, "Pack", []string{"Pack/" + file}, false, 4, job)
 	}
 }
