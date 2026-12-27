@@ -10,7 +10,7 @@ export type SeedGoal = {
   remainingRatio: number | null
   reason: '' | 'paused' | 'archived' | 'seed_stopped' | 'seed_not_requested' | 'download_error' | 'missing_files' | 'drive_failed' | 'unknown'
   stoppedSince: string | null
-  alertLevel: number
+  alertLevel: 0 | 1 | 2
   removedAt: string | null
 }
 

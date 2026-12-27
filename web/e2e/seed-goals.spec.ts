@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { SeedGoal } from '../src/api/seedGoals'
 
 test.use({ serviceWorkers: 'block' })
 const infoHash = 'a'.repeat(40)
 const entry = { id: 1, infoHash, fileIndex: 0, name: 'Orion', filePath: 'Orion', fileSize: 1000,
   bytesDownloaded: 500, progress: 0.5, status: 'downloading', magnet: 'magnet:?tr=https://amigos-share.club/private' }
-const goal = { infoHash, generation: 1, state: 'downloading', eligibility: 'confirmed', historyUnknown: false,
+const goal: SeedGoal = { infoHash, generation: 1, state: 'downloading', eligibility: 'confirmed', historyUnknown: false,
   remainingSeconds: 111600, remainingRatio: 0.4, reason: '', stoppedSince: null, alertLevel: 0, removedAt: null }
-const detached = { ...goal, infoHash: 'b'.repeat(40), state: 'stopped', reason: 'missing_files', alertLevel: 18,
+const detached: SeedGoal = { ...goal, infoHash: 'b'.repeat(40), state: 'stopped', reason: 'missing_files', alertLevel: 2,
   stoppedSince: '2026-12-25T00:00:00Z', removedAt: '2026-12-25T00:00:00Z' }
 
 async function mock(page: Page, extra = {}) {

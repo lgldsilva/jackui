@@ -8,7 +8,7 @@ import { goalDecision, goalGuard, goalWarning, useGoalFeed } from './seedGoals'
 vi.mock('../api/http', () => ({ api: { get: vi.fn() } }))
 const infoHash = 'a'.repeat(40)
 const goal: SeedGoal = { infoHash, generation: 1, state: 'stopped', eligibility: 'confirmed', historyUnknown: false,
-  remainingSeconds: 111600, remainingRatio: 0.4, reason: 'seed_not_requested', stoppedSince: null, alertLevel: 3, removedAt: null }
+  remainingSeconds: 111600, remainingRatio: 0.4, reason: 'seed_not_requested', stoppedSince: null, alertLevel: 1, removedAt: null }
 const target = { infoHash: infoHash.toUpperCase(), userId: 5 }
 const fulfilled = { ...goal, state: 'fulfilled' as const, reason: '' as const, remainingSeconds: 0 }
 const decide = (g: SeedGoal) => goalDecision(g, false, i18n.t)
