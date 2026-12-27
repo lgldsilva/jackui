@@ -8,6 +8,7 @@ import { getSWRSessionGeneration, invalidateSWR } from '../lib/swrCache'
 import { isIncognito, resetIncognitoFlag, clearIncognitoData } from '../lib/incognito'
 import { setRevealHidden } from '../lib/reveal'
 import { releasePushOnSignOut, syncPush } from '../lib/push'
+import { forgetReturnPath } from '../lib/returnPath'
 import { clearPlaylistSnapshot } from '../components/player/playlistSnapshot'
 import { REFRESH_MAX_ATTEMPTS, httpStatusOf, isAuthRejection, refreshBackoffMs, shouldAttemptRefresh, shouldBootstrapRefresh } from './refreshPolicy'
 import {
@@ -174,6 +175,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setSessionVersion((v) => v + 1)
       const access = load<string>(ACCESS_KEY, '')
       if (!access) {
+        forgetReturnPath() // each tab keeps its own
         setLoading(false)
         return
       }
@@ -504,6 +506,7 @@ function clearTokens() {
   resetIncognitoFlag()
   setRevealHidden(false)
   // User-scoped UI state must not leak into the next session either.
+  forgetReturnPath()
   purgeUserScopedUiKeys()
   invalidateSWR()
   advanceSessionEpoch()

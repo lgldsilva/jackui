@@ -9,7 +9,7 @@ You can also open **View episodes** on a TV title in Discover or on a search res
 ## What the preview covers
 
 - TMDB provides regular seasons and dated episodes through the server's current day. Specials, unknown air dates and future episodes are excluded. A failed season request fails the catalog instead of presenting it as complete.
-- Searches use existing indexers and audio preferences. Normal history and incognito rules apply. Metadata lookups can contact indexers, trackers and peers. They can populate the metadata cache without starting a video download or creating a library entry.
+- Searches ask each TV indexer separately, for up to 15 seconds each and 40 seconds in all, and use what arrived. An indexer that is slower or stuck behind a challenge is left out. They use the existing audio preferences. Normal history and incognito rules apply. Metadata lookups can contact indexers, trackers and peers. They can populate the metadata cache without starting a video download or creating a library entry.
 - A season pack needs file metadata identifying individual episodes. A cold magnet for an explicitly named single episode can use automatic file selection. Its displayed size is an estimate for the release. Ambiguous ranges and unrecognized layouts may leave episodes without a source.
 - Resolution and audio badges come from release metadata. Missing labels are shown as unknown. They are not a verification of the actual tracks.
 - A Jackett link is resolved by the server. Confirmation checks its hash again before caching the reviewed torrent and enqueuing by hash. A changed source needs a new preview.

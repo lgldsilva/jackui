@@ -480,4 +480,15 @@ describe('AuthProvider cross-tab & lock coordination', () => {
       api.defaults.adapter = originalAdapter
     }
   })
+
+  it('forgets the page a sign-in was meant for when another tab signs out', async () => {
+    const { AuthProvider } = await import('./AuthContext')
+    const { rememberReturnPath, takeReturnPath } = await import('../lib/returnPath')
+    render(<AuthProvider><span /></AuthProvider>)
+    rememberReturnPath('/link?code=OLD1')
+    localStorage.removeItem('jackui:auth.access')
+    localStorage.setItem('jackui:auth.epoch', JSON.stringify('epoch-out'))
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'jackui:auth.epoch' })) })
+    expect(takeReturnPath('/')).toBe('/')
+  })
 })

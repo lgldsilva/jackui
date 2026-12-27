@@ -415,10 +415,10 @@ const (
 
 // fetchIndexers does one t=indexers request. `retryable` marks the transient
 // app-level failures (torznab <error>, malformed XML) worth another attempt.
-func (c *Client) fetchIndexers() (out []Indexer, retryable bool, err error) {
+func (c *Client) fetchIndexers(ctx context.Context) (out []Indexer, retryable bool, err error) {
 	base, apiKey := c.Endpoint()
 	endpoint := base + torznabAPIEndpoint
-	req, err := http.NewRequest("GET", endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("build request: %w", httpretry.RedactURL(err))
 	}
@@ -469,12 +469,20 @@ func (c *Client) fetchIndexers() (out []Indexer, retryable bool, err error) {
 // endpoint (works with the API key, no admin cookie). Retries a transient Jackett
 // failure (see listIndexersRetries) so a momentary hiccup doesn't fail the search.
 func (c *Client) ListIndexers() ([]Indexer, error) {
+	return c.listIndexers(context.Background())
+}
+
+func (c *Client) listIndexers(ctx context.Context) ([]Indexer, error) {
 	var lastErr error
 	for attempt := 0; attempt < listIndexersRetries; attempt++ {
 		if attempt > 0 {
-			time.Sleep(listIndexersRetryDelay)
+			select {
+			case <-time.After(listIndexersRetryDelay):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
-		out, retryable, err := c.fetchIndexers()
+		out, retryable, err := c.fetchIndexers(ctx)
 		if err == nil {
 			return out, nil
 		}
@@ -571,7 +579,7 @@ func (c *Client) StreamSearch(
 		perIndexerTimeout = 30 * time.Second
 	}
 
-	all, err := c.ListIndexers()
+	all, err := c.listIndexers(ctx)
 	if err != nil {
 		return fmt.Errorf("list indexers: %w", err)
 	}

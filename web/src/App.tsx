@@ -21,7 +21,6 @@ const WatchlistPage = lazy(() => import('./pages/WatchlistPage'))
 const LocalPage = lazy(() => import('./pages/LocalPage'))
 const DownloadsPage = lazy(() => import('./pages/DownloadsPage'))
 const StatsPage = lazy(() => import('./pages/StatsPage'))
-const LoginPage = lazy(() => import('./pages/LoginPage'))
 const RegisterPage = lazy(() => import('./pages/AuthFlows').then(m => ({ default: m.RegisterPage })))
 const VerifyEmailPage = lazy(() => import('./pages/AuthFlows').then(m => ({ default: m.VerifyEmailPage })))
 const ForgotPasswordPage = lazy(() => import('./pages/AuthFlows').then(m => ({ default: m.ForgotPasswordPage })))
@@ -31,6 +30,7 @@ const LinkPage = lazy(() => import('./pages/LinkPage'))
 import IncomingPage from './pages/IncomingPage'
 import IncomingTorrentBridge from './components/IncomingTorrentBridge'
 import { AuthProvider, useAuth } from './auth/AuthContext'
+import LoginRoute from './auth/LoginRoute'
 import { PermissionsProvider, usePermissions } from './auth/permissions'
 import PermissionScreen from './components/access/PermissionScreen'
 import RouteNotice from './components/access/RouteNotice'
@@ -122,7 +122,7 @@ function AppRoutes() {
   return (
     <Suspense fallback={<RouteFallback />}>
     <Routes>
-      <Route path="/login" element={<LoginPage />} />
+      <Route path="/login" element={<LoginRoute />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
