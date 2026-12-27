@@ -25,6 +25,9 @@ func (c *Client) SearchSeries(ctx context.Context, name string) ([]Match, error)
 		}
 		q := url.Values{"query": {name}, "include_adult": {"false"}, "page": {strconv.Itoa(page)}}
 		if err := c.getJSON(ctx, "/search/tv", q, &out); err != nil {
+			if page > 1 {
+				break // what was found is worth more than the rest
+			}
 			return nil, err
 		}
 		last = out.TotalPages

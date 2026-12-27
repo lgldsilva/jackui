@@ -54,6 +54,19 @@ func TestSearchSeriesReadsAFewPages(t *testing.T) {
 	}
 }
 
+func TestSearchSeriesKeepsWhatItFoundWhenALaterPageFails(t *testing.T) {
+	client := catalogClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") != "1" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, `{"total_pages":3,"results":[{"id":1,"name":"X"}]}`)
+	})
+	if got, err := client.SearchSeries(t.Context(), "x"); err != nil || len(got) != 1 {
+		t.Fatalf("got %+v, err %v", got, err)
+	}
+}
+
 func TestSearchSeriesFailures(t *testing.T) {
 	var none *Client
 	for _, c := range []*Client{none, {}} {
