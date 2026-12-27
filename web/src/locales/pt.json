@@ -987,6 +987,7 @@
       "goalOther": "Meta desconhecida para este usuário",
       "goalPossible": "Meta possível",
       "goalHistory": "Histórico desconhecido",
+      "goalExpansion": "Expansão pendente. A contagem recomeça ao concluir.",
       "goalDone": "Cumprido",
       "goalTime_one": "Falta {{count}} h",
       "goalTime_other": "Faltam {{count}} h",

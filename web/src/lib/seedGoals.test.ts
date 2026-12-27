@@ -146,3 +146,15 @@ it('uses selection risk across the group and forgets stale hints on a fresh empt
   const known = goalGuard(result.current, rules, i18n.t)
   await act(async () => { expect(await known.warning([target])).toBe('') })
 })
+
+it.each([
+  ['en-US', 'Pending expansion. Completion restarts the count.'],
+  ['pt-BR', 'Expansão pendente. A contagem recomeça ao concluir.'],
+])('explains masked credit instead of showing a zero remainder in %s', (language, text) => {
+  const t = i18n.getFixedT(language)
+  for (const balance of [{ remainingSeconds: 0, remainingRatio: null }, { remainingRatio: 0 }, { remainingSeconds: 0, remainingRatio: 0 }]) {
+    const pending = { ...goal, ...balance, state: 'downloading' as const, reason: '' as const, stoppedSince: null, alertLevel: 0 as const }
+    expect(goalDecision(pending, false, t)).toEqual({ risk: true, text })
+    expect(goalWarning([target], new Map([[infoHash, pending]]), { fallback: () => false }, t)).toContain(text)
+  }
+})

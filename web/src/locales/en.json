@@ -987,6 +987,7 @@
       "goalOther": "Unknown goal for this user",
       "goalPossible": "Possible goal",
       "goalHistory": "Unknown history",
+      "goalExpansion": "Pending expansion. Completion restarts the count.",
       "goalDone": "Fulfilled",
       "goalTime_one": "{{count}} h left",
       "goalTime_other": "{{count}} h left",

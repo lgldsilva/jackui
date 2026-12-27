@@ -209,3 +209,15 @@ test('global pause asks even when both responses omit a hidden partial', async (
   await dialog.getByText('Cancel', { exact: true }).click()
   expect(state.writes).toEqual([])
 })
+
+test('pending expansion masks time and ratio credit before pause', async ({ page }) => {
+  const state = await classic(page)
+  for (const balance of [{ remainingSeconds: 0 }, { remainingRatio: 0 }]) {
+    state.goals = [{ ...goal, ...balance }]
+    await page.getByRole('button', { name: 'Pause', exact: true }).first().click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('Pending expansion. Completion restarts the count.')
+    await dialog.getByText('Cancel', { exact: true }).click()
+  }
+  expect(state.writes).toEqual([])
+})
