@@ -175,6 +175,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setSessionVersion((v) => v + 1)
       const access = load<string>(ACCESS_KEY, '')
       if (!access) {
+        forgetReturnPath() // each tab keeps its own
         setLoading(false)
         return
       }
