@@ -7,6 +7,7 @@ type Rules = { edge?: boolean; viewer?: number; fallback: (target: GoalTarget) =
 type Goals = Map<string, SeedGoal>
 
 function remaining(g: SeedGoal, t: TFunction) {
+  if (g.remainingSeconds === 0 || g.remainingRatio === 0) return t('downloads.page.goalExpansion')
   const hours = Math.ceil(g.remainingSeconds / 3600)
   if (g.remainingRatio === null) return t('downloads.page.goalTime', { count: hours })
   const units = Math.round(g.remainingRatio * 100)

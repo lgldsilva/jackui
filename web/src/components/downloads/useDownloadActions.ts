@@ -14,6 +14,7 @@ import {
 import { markDeleted, clearDeleted, type PendingDeletes } from '../../lib/downloadsReconcile'
 import { dropStreams, dropStreamsForEntries } from './streamDrops'
 import { countTorrents } from '../../lib/downloadGroups'
+import { isRevealHidden } from '../../lib/reveal'
 import { mayOweSeed } from '../../lib/trackerScope'
 import { promotable } from '../../lib/drivePublications'
 
@@ -63,7 +64,11 @@ export function useDownloadActions(deps: {
     if (deps.goals && global && deps.globalTargets) {
       const targets = await deps.globalTargets()
       if (targets === null) return null
-      return targets ? deps.goals.warning(targets, true) : t('downloads.page.hrUnknown')
+      if (!targets) return t('downloads.page.hrUnknown')
+      const note = await deps.goals.warning(targets, true)
+      // Pause-all ignores the privacy filter applied to both lists.
+      if (note === null || isRevealHidden()) return note
+      return [note, t('downloads.page.goalGlobal')].filter(Boolean).join(' ')
     }
     if (deps.goals) return deps.goals.warning([...rows, ...streams], global)
     return rows.some(risk) || hashes.some(h => deps.riskHash?.(h)) ? t('downloads.page.hrWarning') : ''
