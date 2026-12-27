@@ -263,6 +263,9 @@ func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string)
 	if err := Lock(ctx, tx, b.hashes); err != nil {
 		return err
 	}
+	if needed, err := needsGoalLoad(ctx, tx, changes); err != nil || !needed {
+		return err
+	}
 	if err := b.load(ctx, tx, true); err != nil {
 		return err
 	}

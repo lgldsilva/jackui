@@ -6,6 +6,7 @@ import (
 	"testing/quick"
 	"time"
 
+	"github.com/lgldsilva/jackui/internal/dbtest"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -33,6 +34,7 @@ func TestSelectionThresholdProperty(t *testing.T) {
 
 func TestRowsSelectionPerOwner(t *testing.T) {
 	s, db := newStore(t)
+	dbtest.SeedUsers(t, db, 71)
 	digits := strings.Repeat("7", 40)
 	exec(t, db, `INSERT INTO downloads(user_id,info_hash,file_index,file_path,file_size,name,magnet,status,archived_at) VALUES
  (0,$1,0,'',30,'n','m','completed',NULL), (0,upper($1),1,'',70,'n','m','completed',NULL),
