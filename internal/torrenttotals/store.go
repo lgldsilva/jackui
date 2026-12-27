@@ -31,9 +31,10 @@ type Delta struct {
 type Row struct {
 	Since time.Time     // when the oldest one was created
 	Age   time.Duration // how long ago that was, by the database's clock
-	// Finished: every active row is completed. The engine cannot tell: it knows
-	// a torrent is whole, not that the files its owner picked are.
-	Finished bool
+	// Totals are shared per hash. One owner's fully finished selection
+	// suffices; the smallest one sets the threshold for held bytes.
+	Finished      bool
+	SelectedBytes int64
 }
 
 // Totals is what is known about one torrent since it was first downloaded here.
@@ -199,9 +200,21 @@ func (s *Store) Get(ctx context.Context, asked []Asked) (map[Asked]Stored, error
 	return out, rows.Err()
 }
 
-const qRows = `SELECT u.h, min(dl.created_at), EXTRACT(EPOCH FROM clock_timestamp() - min(dl.created_at))::float8,
-   COALESCE(bool_and(dl.status = 'completed') FILTER (WHERE dl.archived_at IS NULL), false)
- ` + joinRows
+// Group by file first: repeated hashes and identical upper/lower spellings
+// must not multiply file sizes. Archived rows still establish the oldest row.
+const qRows = `WITH files AS (
+ SELECT u.h, dl.user_id, min(dl.created_at) AS born,
+   bool_and(dl.status = 'completed') FILTER (WHERE dl.archived_at IS NULL) AS done,
+   max(dl.file_size) FILTER (WHERE dl.archived_at IS NULL) AS size
+ ` + joinRows + `, dl.user_id, dl.file_index
+), owners AS (
+ SELECT h, min(born) AS born, bool_and(done) AS finished, sum(size) AS selected
+ FROM files GROUP BY h, user_id
+)
+ SELECT h, min(born), EXTRACT(EPOCH FROM clock_timestamp() - min(born))::float8,
+   COALESCE(bool_or(finished), false),
+   COALESCE(min(selected) FILTER (WHERE finished AND selected > 0), 0)::bigint
+ FROM owners GROUP BY h`
 
 // Rows returns the Row of each given torrent that has a download row.
 func (s *Store) Rows(ctx context.Context, hashes []string) (map[string]Row, error) {
@@ -218,7 +231,7 @@ func (s *Store) Rows(ctx context.Context, hashes []string) (map[string]Row, erro
 		var h string
 		var r Row
 		var age float64
-		if err := rows.Scan(&h, &r.Since, &age, &r.Finished); err != nil {
+		if err := rows.Scan(&h, &r.Since, &age, &r.Finished, &r.SelectedBytes); err != nil {
 			return nil, err
 		}
 		r.Age = time.Duration(age * float64(time.Second))
