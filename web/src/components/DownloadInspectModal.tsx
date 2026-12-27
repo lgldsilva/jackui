@@ -1,7 +1,7 @@
 import { useGoals } from '../lib/seedGoals'
 import { trackerHosts } from '../lib/trackerHosts'
 import type { TFunction } from 'i18next'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Info, Files, Copy, Check, RefreshCw,
@@ -120,6 +120,13 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
   const [sources, setSources] = useState<DownloadSource[]>([])
   const [loadingSources, setLoadingSources] = useState(false)
 
+  const inspection = useRef(0)
+  useLayoutEffect(() => () => { inspection.current++ }, [download?.id])
+  const dismiss = () => {
+    inspection.current++
+    onClose()
+  }
+
   const refresh = useCallback(async () => {
     if (!download) return
     setLoading(true)
@@ -159,9 +166,10 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
 
   if (!download) return null
 
-  const d = details?.download ?? download
-  const { torrent, swarm, listed } = partsOf(details)
-  const fileStat = details?.file
+  const current = details?.download.id === download.id ? details : null
+  const d = current?.download ?? download
+  const { torrent, swarm, listed } = partsOf(current)
+  const fileStat = current?.file
 
   const displayTrackers = trackerHosts(torrent?.trackers, d.magnet)
 
@@ -171,7 +179,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
       await navigator.clipboard.writeText(d.magnet)
       setCopiedMagnet(true)
       setTimeout(() => setCopiedMagnet(false), 1500)
-    } catch {}
+    } catch { return }
   }
 
   // adopt creates a download record for a file that was streaming-only.
@@ -220,9 +228,11 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
 
   const handleStopSeed = async () => {
     if (busy) return
+    const token = ++inspection.current
     const message = await goals?.warning([d])
-    if (message === null) return
+    if (token !== inspection.current || message === null) return
     if (message && !await confirm({ title: t('downloads.page.stopSeedTitle'), message, confirmLabel: t('downloads.page.stop') })) return
+    if (token !== inspection.current) return
     setBusy('stopSeed')
     setError('')
     try {
@@ -241,10 +251,11 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
 
   const handleDelete = async () => {
     if (busy) return
+    const token = ++inspection.current
     const note = await goals?.warning([d])
-    if (note === null) return
+    if (token !== inspection.current || note === null) return
     const ok = await confirm({ title: t('downloads.inspect.deleteTitle'), message: t('downloads.inspect.deleteMessage', { name: d.name }) + (note ?? ''), confirmLabel: t('downloads.inspect.deleteConfirm'), destructive: true })
-    if (!ok) return
+    if (token !== inspection.current || !ok) return
     setBusy('delete')
     setError('')
     try {
@@ -287,7 +298,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
   return (
     <Sheet
       open
-      onClose={onClose}
+      onClose={dismiss}
       size="2xl"
       title={<span className="truncate" title={d.name}>{d.name}</span>}
       icon={<Info className="w-4 h-4 text-cyan-400 flex-shrink-0" />}
@@ -318,7 +329,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
         </div>
 
         <div className="text-sm">
-          {loading && !details && (
+          {loading && !current && (
             <div className="flex items-center justify-center py-8 text-text-muted">
               <Loader2 className="w-5 h-5 animate-spin" />
             </div>
@@ -429,7 +440,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
                             try {
                               await navigator.clipboard.writeText(trackerUrl)
                               notify(t('downloads.inspect.trackerCopied'), 'success')
-                            } catch {}
+                            } catch { return }
                           }}
                           className="text-[10px] text-cyan-400 hover:text-cyan-500 dark:hover:text-cyan-300 px-2 py-0.5 border border-cyan-500/20 hover:border-cyan-500/40 rounded transition-colors flex-shrink-0"
                         >
@@ -455,7 +466,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
                   icon={Play}
                   title={t('downloads.inspect.actionPlayTitle')}
                   desc={t('downloads.inspect.actionPlayDesc')}
-                  onClick={() => { onPlay(d); onClose() }}
+                  onClick={() => { onPlay(d); dismiss() }}
                   busy={false}
                   disabled={!!busy}
                   variant="success"
@@ -474,7 +485,7 @@ export default function DownloadInspectModal({ download, onClose, onMutated, onD
                   icon={ArrowUpCircle}
                   title={t('downloads.inspect.actionPromoteTitle')}
                   desc={t('downloads.inspect.actionPromoteDesc')}
-                  onClick={() => { onPromote(d); onClose() }}
+                  onClick={() => { onPromote(d); dismiss() }}
                   busy={false}
                   disabled={!!busy}
                   variant="primary"

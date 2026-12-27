@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { renderHook, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { api } from '../../../api/http'
 import i18n from '../../../lib/i18n'
 import { useManagerFiles } from './useManagerFiles'
@@ -236,4 +236,14 @@ it('aborts the in-flight request on unmount', async () => {
   const signal = (get.mock.calls[0]?.[1] as { signal?: AbortSignal } | undefined)?.signal
   ui.unmount()
   expect(signal?.aborted).toBe(true)
+})
+
+it.each([true, false])('uses the local parent decision instead of hash-only risk (%s)', async risk => {
+  get.mockResolvedValue({ data: { items: [apiItem(0)], total: 1 } })
+  const parent = { ...entry, userId: risk ? 8 : 7, magnet: 'magnet:?tr=https://amigos-share.club/announce', startedAt: '2026-01-01T00:00:00Z' }
+  const scoped = { ...scope, items: [parent], atRisk: () => !risk,
+    risk: (d: DownloadEntry) => d.userId !== 7 || scope.risk(d) }
+  const { result } = renderHook(() => useManagerFiles({ content, scope: scoped, destinations: [], search: '', tab: 'all', enabled: true, domain: '' }))
+  await waitFor(() => expect(result.current.source).toBe('api'))
+  expect(result.current.rows[0].risk).toBe(risk)
 })

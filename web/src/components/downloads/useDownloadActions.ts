@@ -29,7 +29,7 @@ type StatusGroups = {
 // as composition; state, refs and the loaders it drives are injected as deps.
 export function useDownloadActions(deps: {
   readonly goals?: GoalGuard
-  readonly globalTargets?: GoalTarget[]
+  readonly globalTargets?: () => Promise<GoalTarget[] | null | undefined>
   readonly primary?: boolean
   readonly risk?: (d: DownloadEntry) => boolean
   readonly riskHash?: (hash: string) => boolean
@@ -60,7 +60,12 @@ export function useDownloadActions(deps: {
   const risk = deps.risk ?? ((d: DownloadEntry) => mayOweSeed(d))
   const warning = async (rows: DownloadEntry[], hashes: readonly string[] = [], global = false) => {
     const streams = deps.primary === false ? [] : hashes.map(infoHash => ({ infoHash }))
-    if (deps.goals) return deps.goals.warning(global ? deps.globalTargets ?? rows : [...rows, ...streams], global)
+    if (deps.goals && global && deps.globalTargets) {
+      const targets = await deps.globalTargets()
+      if (targets === null) return null
+      return targets ? deps.goals.warning(targets, true) : t('downloads.page.hrUnknown')
+    }
+    if (deps.goals) return deps.goals.warning([...rows, ...streams], global)
     return rows.some(risk) || hashes.some(h => deps.riskHash?.(h)) ? t('downloads.page.hrWarning') : ''
   }
   const approvePause = async (targets: DownloadEntry[], hashes?: string[], global?: boolean) => {
