@@ -6,7 +6,7 @@ import { downloadStartSeed, downloadBatchPause, downloadBatchResume, streamPause
 import { requestPublicationSeed, setPackSeed, stopPublicationSeed, type PublicationDestination } from '../../api/publication'
 import { hashOfAsset, isSeedableDestination, seedAction } from '../../lib/drivePublications'
 import { useGoals, type GoalTarget } from '../../lib/seedGoals'
-import { amigos, type trackerScope } from '../../lib/trackerScope'
+import { targetRisk, type trackerScope } from '../../lib/trackerScope'
 
 type Scope = ReturnType<typeof trackerScope>
 type Action = 'pause' | 'resume' | 'seed'
@@ -106,13 +106,11 @@ export function TrackerBar({ domain, change, scope, disabled, refresh }: {
   if (!domain && !scope.domains.length) return null
   async function run(action: Action, jobs: Command[]) {
     const title = t(actionKeys[action])
-    const risk = scope.items.some(scope.risk) || scope.drive.packs.some(p => scope.atRisk(p.infoHash))
-      || scope.drive.items.some(p => p.trackerDomains?.some(amigos))
     let warning: string | null = ''
     if (action === 'pause') {
-      const local = new Set(scope.items.map(d => d.infoHash))
-      const live = scope.torrents.filter(s => !local.has(s.infoHash) && s.status !== 'paused')
-      warning = goals ? await goals.warning([...jobTargets(jobs), ...live]) : risk && t('downloads.page.hrWarning') || ''
+      const targets = jobTargets(jobs)
+      if (goals) warning = await goals.warning(targets)
+      else if (targets.some(target => targetRisk(scope, target))) warning = t('downloads.page.hrWarning')
     }
     if (warning === null) return
     if (!await confirm({ title, message: t('downloads.page.trackerConfirm', { domain, count: jobs.length }) + warning, confirmLabel: title, destructive: action === 'pause' })) return
