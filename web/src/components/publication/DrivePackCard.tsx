@@ -50,7 +50,9 @@ function usePackAction(pack: PublicationPack, onChanged: () => unknown) {
     if (action === 'stopAll' || action === 'cancel') {
       const risk = pack.trackerDomains?.some(amigos)
       const target = { infoHash: pack.infoHash, name: pack.folder, risk }
-      const warning = goals ? await goals.warning([target]) : (risk ? t('downloads.page.hrWarning') : '')
+      let warning: string | null
+      if (goals) warning = await goals.warning([target])
+      else warning = risk ? t('downloads.page.hrWarning') : ''
       if (warning === null || (warning && !window.confirm(warning))) return
     }
     setBusy(action)

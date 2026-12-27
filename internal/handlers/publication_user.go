@@ -108,29 +108,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		}
 		c.JSON(http.StatusOK, list)
 	})
-	p.GET("/intents", func(c *gin.Context) {
-		list, err := ownerIntents(c, deps)
-		if err != nil {
-			publicationInternal(c, err)
-			return
-		}
-		hashes := make([]string, 0, len(list))
-		for _, in := range list {
-			hashes = append(hashes, in.AssetVersion)
-		}
-		domains, err := deps.domains(c, hashes)
-		if err != nil {
-			publicationInternal(c, err)
-			return
-		}
-		out := make([]publicationView, 0, len(list))
-		for _, in := range list {
-			v := view(in)
-			v.TrackerDomains = domains[in.AssetVersion]
-			out = append(out, v)
-		}
-		c.JSON(http.StatusOK, out)
-	})
+	p.GET("/intents", func(c *gin.Context) { listPublicationIntents(c, deps) })
 	p.POST("/intents", func(c *gin.Context) {
 		var req struct {
 			DownloadID int    `json:"downloadId"`
@@ -191,6 +169,30 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 			c.JSON(http.StatusOK, view(in))
 		}
 	})
+}
+
+func listPublicationIntents(c *gin.Context, deps PublicationUserDeps) {
+	list, err := ownerIntents(c, deps)
+	if err != nil {
+		publicationInternal(c, err)
+		return
+	}
+	hashes := make([]string, 0, len(list))
+	for _, in := range list {
+		hashes = append(hashes, in.AssetVersion)
+	}
+	domains, err := deps.domains(c, hashes)
+	if err != nil {
+		publicationInternal(c, err)
+		return
+	}
+	out := make([]publicationView, 0, len(list))
+	for _, in := range list {
+		v := viewOf(in, deps.Progress)
+		v.TrackerDomains = domains[in.AssetVersion]
+		out = append(out, v)
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // ownerIntents lists the caller's publications; ?standalone=1 leaves the

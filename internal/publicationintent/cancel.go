@@ -139,7 +139,11 @@ func packSamples(ctx context.Context, tx *sql.Tx, args []any, read func(string) 
 	if read == nil {
 		return nil, nil
 	}
-	const query = `SELECT i.id FROM publication_intents i WHERE ` + packMember + ` AND i.state IN ('staged','publishing') ORDER BY i.id FOR UPDATE`
+	// Match packMember and lock cancellable members in ID order.
+	const query = `SELECT i.id FROM publication_intents i
+ WHERE i.owner_id = $1 AND i.asset_version = $2 AND i.target_account_id = $3 AND i.destination_id = $4
+ AND i.source_path LIKE 'swarm/%' AND i.remote_dir <> ''
+ AND i.state IN ('staged','publishing') ORDER BY i.id FOR UPDATE`
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

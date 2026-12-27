@@ -41,6 +41,7 @@ CREATE TABLE seed_selection_fences (
 
 CREATE FUNCTION seed_selection_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
+ swarm_pattern CONSTANT text := 'swarm/%';
  uid bigint;
  h text;
 BEGIN
@@ -52,7 +53,7 @@ BEGIN
    h := split_part(NEW.source_path,'/',2);
  ELSE
    SELECT owner_id,split_part(source_path,'/',2) INTO uid,h
-   FROM publication_intents WHERE id=NEW.intent_id AND source_path LIKE 'swarm/%';
+   FROM publication_intents WHERE id=NEW.intent_id AND source_path LIKE swarm_pattern;
  END IF;
  IF uid IS NOT NULL AND h ~ '^[0-9a-f]{40}$' THEN
    INSERT INTO seed_selection_fences(user_id,info_hash) VALUES(uid,h)

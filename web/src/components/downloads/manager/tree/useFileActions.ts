@@ -38,7 +38,9 @@ export function useFileActions({ content: c, readonly, files, view }: Deps) {
 
   async function approveDrive(p: Publication, infoHash: string) {
     const risk = p.trackerDomains?.some(amigos)
-    const message = goals ? await goals.warning([{ infoHash, name: p.name, risk }]) : (risk ? t('downloads.page.hrWarning') : '')
+    let message: string | null
+    if (goals) message = await goals.warning([{ infoHash, name: p.name, risk }])
+    else message = risk ? t('downloads.page.hrWarning') : ''
     if (message === null) return false
     return !message || confirm({ title: t('downloads.page.hrSummary'), message, destructive: true })
   }

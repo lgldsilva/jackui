@@ -271,19 +271,30 @@ func (b *batch) lockSelection(ctx context.Context, tx *sql.Tx, next map[Key]samp
 		hashes = append(hashes, k.Hash)
 		drive = drive || slices.ContainsFunc(b.sources[k], func(r Source) bool { return r.Drive && r.SeedLink })
 	}
-	const keys = ` FROM unnest($1::bigint[],$2::text[]) AS k(owner,hash) `
 	// Backfill pre-migration selections. ON CONFLICT at repeatable read also
 	// rejects a key first inserted after our snapshot.
-	const ensure = `INSERT INTO seed_selection_fences(user_id,info_hash) SELECT owner,hash` + keys + `ORDER BY 1,2 ON CONFLICT DO NOTHING`
-	const fence = `SELECT 1` + keys + `JOIN seed_selection_fences f ON f.user_id=k.owner AND f.info_hash=k.hash FOR SHARE OF f NOWAIT`
-	const local = `SELECT 1` + keys + `JOIN downloads d ON d.user_id=k.owner AND lower(d.info_hash)=k.hash
+	const ensure = `INSERT INTO seed_selection_fences(user_id,info_hash) SELECT owner,hash
+FROM unnest($1::bigint[],$2::text[]) AS k(owner,hash)
+ORDER BY 1,2 ON CONFLICT DO NOTHING`
+	const fence = `SELECT 1
+FROM unnest($1::bigint[],$2::text[]) AS k(owner,hash)
+JOIN seed_selection_fences f ON f.user_id=k.owner AND f.info_hash=k.hash FOR SHARE OF f NOWAIT`
+	const local = `SELECT 1
+FROM unnest($1::bigint[],$2::text[]) AS k(owner,hash)
+JOIN downloads d ON d.user_id=k.owner AND lower(d.info_hash)=k.hash
  WHERE d.status='completed' FOR SHARE OF d NOWAIT`
-	const intents = `SELECT 1` + keys + `JOIN publication_intents i ON i.owner_id=k.owner AND split_part(i.source_path,'/',2)=k.hash
+	const intents = `SELECT 1
+FROM unnest($1::bigint[],$2::text[]) AS k(owner,hash)
+JOIN publication_intents i ON i.owner_id=k.owner AND split_part(i.source_path,'/',2)=k.hash
  WHERE i.state='remote_verified' AND i.seed_requested FOR SHARE OF i NOWAIT`
-	for _, q := range []string{ensure, fence, local} {
-		if _, err := tx.ExecContext(ctx, q, owners, hashes); err != nil {
-			return err
-		}
+	if _, err := tx.ExecContext(ctx, ensure, owners, hashes); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fence, owners, hashes); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, local, owners, hashes); err != nil {
+		return err
 	}
 	if drive {
 		_, err := tx.ExecContext(ctx, intents, owners, hashes)

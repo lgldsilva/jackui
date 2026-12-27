@@ -87,16 +87,8 @@ func (s *selection) observe(g *goal, r Source) {
 		g.Total = r.Size
 	}
 	if r.Done {
-		if r.Size > 0 {
-			s.trusted[r.Index] = true
-		}
+		s.observeDone(g, r)
 		r.Bytes = max(r.Bytes, r.Size)
-		if !s.prior[r.Index] && !s.prior[-2] && !r.Linked {
-			s.expansion = true
-		}
-		if r.Index != -2 || !g.Whole {
-			s.earned[r.Index] = true
-		}
 	}
 	for i, n := range r.Files {
 		g.observeBytes(i, n, n)
@@ -112,6 +104,18 @@ func (s *selection) observe(g *goal, r Source) {
 		s.pending[r.Index] = true
 	} else if why == "" {
 		s.active[r.Index] = true
+	}
+}
+
+func (s *selection) observeDone(g *goal, r Source) {
+	if r.Size > 0 {
+		s.trusted[r.Index] = true
+	}
+	if !s.prior[r.Index] && !s.prior[-2] && !r.Linked {
+		s.expansion = true
+	}
+	if r.Index != -2 || !g.Whole {
+		s.earned[r.Index] = true
 	}
 }
 
