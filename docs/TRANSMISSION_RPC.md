@@ -167,6 +167,14 @@ Modifies properties of existing torrents. An omitted field changes nothing.
 | `trackerAdd` | Adds trackers to the loaded torrent. Not saved |
 | `trackerReplace` | Adds the new URL; the old one stays |
 
+JackUI rejects a protected tracker in `trackerList`, `trackerAdd` or
+`trackerReplace` if the open torrent has served a completed download to Drive
+over loopback. The torrent engine counts those local reads as uploaded bytes.
+Sending that counter to a private tracker would report upload to the swarm
+that never happened. Wait for publication to finish and close and reopen the
+torrent before attaching the tracker. JackUI also refuses local publication
+of private torrents and torrents known to use protected trackers.
+
 Accepted and ignored, because JackUI cannot honour them: `downloadLimit`,
 `downloadLimited`, `uploadLimit`, `uploadLimited`, `honorsSessionLimits`,
 `seedRatioLimit`, `seedRatioMode`, `seedIdleLimit`, `seedIdleMode` (JackUI's own seeding

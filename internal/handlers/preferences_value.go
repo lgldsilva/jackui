@@ -14,6 +14,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 // settingsError is a refused settings request: a 400 that names the key when
@@ -31,6 +32,11 @@ var errInvalidSettingsBody = &settingsError{msg: "invalid request body"}
 
 // respondSettingsError answers 400 for a settingsError and 500 for a failed save.
 func respondSettingsError(c *gin.Context, err error) {
+	if errors.Is(err, streamer.ErrLoopbackServed) {
+		refusal := &settingsError{key: seedTrackersKey, msg: streamer.ErrLoopbackServed.Error()}
+		httpshared.RespondErrorFields(c, http.StatusBadRequest, refusal, gin.H{"key": seedTrackersKey, "reason": "loopback_served"})
+		return
+	}
 	var refused *settingsError
 	if !errors.As(err, &refused) {
 		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "failed to save config: "+err.Error())

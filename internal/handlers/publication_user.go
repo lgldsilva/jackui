@@ -324,6 +324,8 @@ func publicationErrorMessage(err error) (int, string, bool) {
 		return http.StatusConflict, "this publication failed and cannot be retried", true
 	case errors.Is(err, publicationrequest.ErrPrivate):
 		return http.StatusConflict, "private torrents cannot be sent to Drive from this node", true
+	case errors.Is(err, publicationrequest.ErrProtected):
+		return http.StatusConflict, publicationintent.ProtectedSourceReason, true
 	case errors.Is(err, publicationrequest.ErrOtherNode):
 		return http.StatusConflict, "this file is already being published on another node", true
 	case errors.Is(err, publicationrequest.ErrUnknownNode):

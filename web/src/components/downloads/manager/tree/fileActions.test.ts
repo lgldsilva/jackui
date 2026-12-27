@@ -159,6 +159,7 @@ describe('fileNotes', () => {
     expect(texts(row(entry({ error: 'old one' })))).toEqual([])
   })
   it('says what happened to a publication and its seed', () => {
+    expect(texts(pub({ state: 'failed', failure: 'private tracker: refused' }))).toEqual(['publication.errors.protected'])
     expect(texts(pub({ state: 'failed', failure: 'quota', seedError: 'gone' }))).toEqual(['quota', 'publication.seed.failed'])
     expect(texts(pub({ state: 'failed', failure: 'cancelled' }))).toEqual(['publication.cancelled'])
     expect(texts(pub({ state: 'remote_verified', seedRequested: true }))).toEqual(['publication.seed.waiting'])

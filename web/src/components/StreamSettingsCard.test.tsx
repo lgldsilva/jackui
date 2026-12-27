@@ -41,3 +41,13 @@ describe('StreamSettingsCard bandwidth', () => {
     expect(m.put).not.toHaveBeenCalled()
   })
 })
+
+it.each(['pt', 'en'])('explains the Drive tracker conflict in %s', async (language) => {
+  await i18n.changeLanguage(language)
+  m.put.mockRejectedValueOnce({ response: { data: { reason: 'loopback_served', error: 'server details' } } })
+  render(<StreamSettingsCard />)
+  await screen.findByRole('button')
+  save()
+  expect(await screen.findByText(i18n.t('stream.seed_conflict'))).toBeInTheDocument()
+  expect(screen.queryByText('server details')).toBeNull()
+})

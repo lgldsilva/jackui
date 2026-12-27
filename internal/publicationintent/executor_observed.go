@@ -149,13 +149,13 @@ func (r *observedRun) upload(in Intent) (RemoteObject, error) {
 	return remote, nil
 }
 
-// failUpload handles a failed upload. A proven mismatch is terminal; an
+// failUpload handles a failed upload. A proven mismatch or a protected source is terminal; an
 // incomplete pass behind a provider success is terminal too, but the
 // identity the provider reported is journaled first so reconciliation can
 // find the object (nothing is ever deleted here). Anything else stays
 // resumable.
 func (r *observedRun) failUpload(in Intent, remote RemoteObject, uploadErr error) error {
-	if !errors.Is(uploadErr, ErrSourceMismatch) && !errors.Is(uploadErr, ErrIncompleteStream) {
+	if !errors.Is(uploadErr, ErrSourceMismatch) && !errors.Is(uploadErr, ErrIncompleteStream) && !errors.Is(uploadErr, ErrProtectedSource) {
 		return r.k.cause(uploadErr)
 	}
 	if remote.AccountID == in.TargetAccountID && strings.TrimSpace(remote.ObjectID) != "" {

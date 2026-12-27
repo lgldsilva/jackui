@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next'
 import type { DownloadEntry } from '../../../../api/client'
 import type { Publication } from '../../../../api/publication'
 import { isArchived } from '../../../../lib/archive'
+import { isProtectedSource, protectedSourceKey } from '../../../../lib/publication'
 import { isCancellable } from '../../../../lib/driveDirect'
 import { seedAction, seedStatus } from '../../../../lib/drivePublications'
 import { isAudioPath, isVideoPath } from '../../../../lib/mediaExtensions'
@@ -171,7 +172,7 @@ export function noteText(t: TFunction, n: FileNote): string {
 function publicationNotes(p: Publication): FileNote[] {
   const notes: FileNote[] = []
   if (p.failure === 'cancelled') notes.push({ key: 'publication.cancelled' })
-  else if (p.state === 'failed' && p.failure) notes.push({ text: p.failure })
+  else if (p.state === 'failed' && p.failure) notes.push(isProtectedSource(p.failure) ? { key: protectedSourceKey } : { text: p.failure })
   if (p.seedError) notes.push(seedNote(p, p.seedError))
   const seed = seedStatus(p)
   if (seed === 'waiting' || seed === 'stopping') notes.push({ key: 'publication.seed.' + seed })

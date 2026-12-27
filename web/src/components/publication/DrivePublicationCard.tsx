@@ -1,7 +1,7 @@
 import { useContext } from 'react'
 import { DriveTorrentDetails } from './DriveTorrentDetails'
 import { usePublication } from './PublicationContext'
-import { destinationKey, type DestinationRef, publicationTone, type PublicationTone } from '../../lib/publication'
+import { destinationKey, type DestinationRef, isProtectedSource, protectedSourceKey, publicationTone, type PublicationTone } from '../../lib/publication'
 import { amigos } from '../../lib/trackerScope'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -184,7 +184,7 @@ export function DrivePublicationCard(props: CardProps) {
       {pct === null && tone !== 'ok' && p.contentSize > 0 && (
         <span className="file-progress text-xs text-text-muted">{formatBytes(p.contentSize)}</span>
       )}
-      {failure && <Notice text={failure} />}
+      {failure && <Notice text={isProtectedSource(failure) ? t(protectedSourceKey) : failure} />}
       {problem && <Notice text={t('publication.seed.notSeeding', { reason: seedReasonText(t, problem) })} />}
       {!problem && p.seedError && (isQuietReason(p.seedError)
         ? <p className="text-xs text-text-muted">{seedReasonText(t, p.seedError)}</p>

@@ -37,8 +37,8 @@ export default function PublishToDriveModal({ download, destinations, onClose, o
       setMsg({ ok: true, text: t('publication.queued') })
       onPublished()
     } catch (e) {
-      const status = axios.isAxiosError(e) ? e.response?.status : undefined
-      setMsg({ ok: false, text: t(publicationErrorKey(status)) })
+      const response = axios.isAxiosError<{ error?: unknown }>(e) ? e.response : undefined
+      setMsg({ ok: false, text: t(publicationErrorKey(response?.status, response?.data?.error)) })
     } finally { setBusy(false) }
   }
 

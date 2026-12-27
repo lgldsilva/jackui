@@ -2230,6 +2230,7 @@
     "env": "Definido por variável de ambiente no servidor ({{directions}}): uma mudança feita aqui vale só até o próximo reinício."
   },
   "stream": {
+    "seed_conflict": "Não foi possível salvar. Um torrent já foi lido localmente para envio ao Drive. Aguarde o fim do envio, feche o torrent e adicione-o de novo antes de proteger esse tracker.",
     "badge_live": "ao vivo",
     "badge_restart": "requer reinício",
     "saved_restart": "Salvo. Algumas mudanças (storage/conexões/cache) só valem após reiniciar o container.",
@@ -2580,6 +2581,7 @@
     "errors": {
       "notAllowed": "Você não tem permissão para publicar neste destino.",
       "notFound": "Download não encontrado.",
+      "protected": "Não é possível enviar este download ao Drive. A leitura local seria contabilizada como upload no tracker privado.",
       "notReady": "Não dá para publicar: o arquivo não é um arquivo único concluído ou já foi publicado num destino com esse nome.",
       "source": "Este servidor não consegue provar o arquivo contra o .torrent.",
       "generic": "Não foi possível publicar agora. Tente novamente."

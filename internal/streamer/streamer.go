@@ -134,6 +134,14 @@ type Streamer struct {
 	// addGate is held for reading while the client opens a torrent, and for
 	// writing by HoldAdds or Add cleanup; taken before mu.
 	addGate sync.RWMutex
+	// loopback says what was served to this node's own loopback peer, guarded by
+	// loopbackMu; taken after addGate and before mu.
+	loopbackMu sync.Mutex
+	loopback   map[metainfo.Hash]*loopbackServe
+	// A removed protected tracker can still receive a delayed stopped
+	// announce by hash. Keep the hash (never the URL) for this client's life.
+	protectedHashes map[metainfo.Hash]bool
+	trackerHistory  map[metainfo.Hash]trackerHistory
 	// bandwidthMu orders ApplyBandwidth calls; taken before mu.
 	bandwidthMu sync.Mutex
 	// seedHasDownload tells tickSeeds a hash has a download row (nil: unknown).
@@ -306,12 +314,15 @@ func (s *Streamer) SetFavorites(f *FavoritesStore) { s.favs = f }
 // persistence (seeding still works in-memory until the process exits).
 func (s *Streamer) SetSeeds(st *SeedsStore) { s.seeds = st }
 
-// SetSeedTrackers replaces the live list of tracker names and domains whose torrents
-// must keep seeding. Applied immediately; matched case-insensitively against
-// announce URLs. Safe to call at runtime (e.g. from the settings endpoint).
+// SetSeedTrackers configures seed trackers during setup. Runtime callers
+// use SaveSeedTrackers so a refused update is never persisted.
 func (s *Streamer) SetSeedTrackers(trackers []string) {
-	norm := normalizeSeedTrackers(trackers)
+	_ = s.SaveSeedTrackers(trackers, nil)
+}
+
+func (s *Streamer) installSeedTrackers(norm []string) []metainfo.Hash {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.seedTrackers = norm
 	var old []metainfo.Hash
 	for hash, e := range s.active {
@@ -320,10 +331,7 @@ func (s *Streamer) SetSeedTrackers(trackers []string) {
 			old = append(old, hash)
 		}
 	}
-	s.mu.Unlock()
-	for _, h := range old {
-		s.Drop(h)
-	}
+	return old
 }
 
 // normalizeSeedTrackers lower-cases and trims entries, dropping empties.
@@ -490,6 +498,8 @@ func New(cfg Config) (*Streamer, error) {
 
 	dlLimiter, upLimiter := newRateLimiters(tcfg, cfg.MaxDownloadRate, cfg.MaxUploadRate)
 
+	s := new(Streamer)
+	tcfg.MetainfoSourcesMerger = s.mergeSourceMetainfo
 	client, err := torrent.NewClient(tcfg)
 	if err != nil {
 		return nil, fmt.Errorf("torrent client: %w", err)
@@ -517,7 +527,7 @@ func New(cfg Config) (*Streamer, error) {
 	}
 
 	lifetimeCtx, lifetimeCancel := context.WithCancel(context.Background())
-	s := &Streamer{
+	*s = Streamer{
 		cfg:               cfg,
 		client:            client,
 		inbound:           inbound,

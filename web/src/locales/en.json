@@ -2230,6 +2230,7 @@
     "env": "Set by an environment variable on the server ({{directions}}): a change made here only lasts until the next restart."
   },
   "stream": {
+    "seed_conflict": "Settings were not saved. A torrent was already read locally for Drive. Wait for the upload to finish, then close and re-add the torrent before protecting this tracker.",
     "badge_live": "live",
     "badge_restart": "restart required",
     "saved_restart": "Saved. Some changes (storage/connections/cache) only apply after restarting the container.",
@@ -2580,6 +2581,7 @@
     "errors": {
       "notAllowed": "You are not allowed to publish to this destination.",
       "notFound": "Download not found.",
+      "protected": "This download cannot be published to Drive. Reading it locally would count as upload to a private tracker.",
       "notReady": "Cannot publish: the file is not a single completed file, or it is already published to a destination with that name.",
       "source": "This server cannot prove the file against its .torrent.",
       "generic": "Could not publish right now. Try again."

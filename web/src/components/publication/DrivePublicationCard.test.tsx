@@ -31,6 +31,11 @@ describe('DrivePublicationCard node tag', () => {
 })
 
 describe('DrivePublicationCard laid out like a download', () => {
+  it('translates a protected source failure after the worker resumes a publication', () => {
+    renderCard({ ...base, state: 'failed', failure: 'private tracker: refused' })
+    expect(screen.getByText(i18n.t('publication.errors.protected'))).toBeInTheDocument()
+    expect(screen.queryByText(/private tracker: refused/)).toBeNull()
+  })
   it('shows the upload speed, bytes and time left of a running upload', () => {
     renderCard({ ...base, contentSize: 1000, progressBytes: 250, rateBps: 75, nodeId: 'arm' })
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')

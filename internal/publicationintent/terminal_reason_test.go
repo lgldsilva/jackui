@@ -153,3 +153,33 @@ func TestExecutePiecesModeReobservationCanceledMismatchStaysResumable(t *testing
 		t.Fatalf("state=%s failure=%q remote=%+v, want the resumable remote_created intent", in.State, in.Failure, in.Remote)
 	}
 }
+
+func TestProtectedLocalSourceIsTerminalBeforeUploadAndOnReobservation(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remote=%t", remote), func(t *testing.T) {
+			ctx := t.Context()
+			content := []byte("no loopback")
+			var store *Store
+			var executor *Executor
+			var provider *piecesDriveFake
+			var in Intent
+			stager := &provenFixtureStager{}
+			if remote {
+				store, executor, provider, in = remoteCreatedPiecesFixture(t, content, "protected-remote", stager)
+			} else {
+				store, executor, provider, stager, _, in = piecesFixture(t, content, "protected-local")
+			}
+			stager.err = fmt.Errorf("%w: %s", ErrProtectedSource, secretSourceDetail)
+			if _, err := executor.Execute(ctx, in.OwnerID, in.ID, "worker"); !errors.Is(err, ErrProtectedSource) {
+				t.Fatalf("err=%v, want protected source", err)
+			}
+			got, err := store.Get(ctx, in.ID)
+			if err != nil || got.State != Failed || got.Failure != ProtectedSourceReason || (got.Remote != nil) != remote {
+				t.Fatalf("state=%s failure=%q hasRemote=%t err=%v", got.State, got.Failure, got.Remote != nil, err)
+			}
+			if uploads, _, reads := provider.counts(); uploads != 0 || reads != 0 || len(stager.bodies) != 0 {
+				t.Fatalf("uploads=%d reads=%d bodies=%d, want zero", uploads, reads, len(stager.bodies))
+			}
+		})
+	}
+}

@@ -87,8 +87,8 @@ func (s *Streamer) finishOpen(ctx context.Context, t *torrent.Torrent, mi *metai
 		return nil, err
 	}
 	// Never announce an unknown or private hash to the public fallback list.
-	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) && s.allowFallbacks(t) {
-		t.AddTrackers(publicTrackers)
+	if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) {
+		s.addFallbacks(t)
 	}
 	// Do not leave a gap between the waiter and the active entry.
 	defer s.endAddWait(h)
@@ -155,10 +155,18 @@ func isMagnet(lower, src string) bool {
 	return false
 }
 
-func (s *Streamer) resolveMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
+// magnetSource strips the same copy/paste artifacts for admission checks,
+// metadata resolution and saved magnets.
+func magnetSource(src string) string {
+	src = cleanSource(src)
 	if i := strings.Index(src, magnetPrefix); i >= 0 {
-		src = src[i:]
+		return src[i:]
 	}
+	return src
+}
+
+func (s *Streamer) resolveMagnet(src string, ds *DownloadStorageSpec) (*torrent.Torrent, error) {
+	src = magnetSource(src)
 	if mi, err := metainfo.ParseMagnetUri(src); err == nil {
 		if cached := s.loadCachedMetainfo(mi.InfoHash); cached != nil {
 			return s.addCachedMetainfo(cached, mi.InfoHash, ds)
@@ -217,7 +225,10 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	}
 	s.addGate.RLock()
 	defer s.addGate.RUnlock()
-	t, isNew, err = s.client.AddTorrentSpec(spec)
+	err = s.withTrackers(specHashes(spec), spec.Trackers, func() (aerr error) {
+		t, isNew, aerr = s.client.AddTorrentSpec(spec)
+		return aerr
+	})
 	if err == nil {
 		// Reserve before releasing addGate. Even an Add that has not entered
 		// finishAdd yet owns this handle and must be visible to cleanup.

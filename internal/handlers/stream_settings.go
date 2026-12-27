@@ -214,26 +214,29 @@ func (p streamSettingsSaver) saveSettings(raw []byte) (streamSettingsBody, rateL
 		return b, rateLimitsView{}, &settingsError{msg: msg}
 	}
 	b.SeedTrackers = cleanSeedTrackers(b.SeedTrackers)
-	limits, err := p.save(func(st *config.StreamConfig) func(*config.StreamConfig) {
-		old := streamSettingsOf(st)
-		applyStreamSettings(st, &b)
-		return func(st *config.StreamConfig) { applyStreamSettings(st, &old) }
-	})
-	if err != nil {
-		return b, limits, err
+	var limits rateLimitsView
+	save := func() error {
+		var err error
+		limits, err = p.persistStream(&b)
+		return err
 	}
-	if p.s != nil {
+	// An edge never applies seed trackers, including on a settings update.
+	var err error
+	if p.s != nil && !p.cfg.IsEdge() {
+		err = p.s.SaveSeedTrackers(b.SeedTrackers, save)
+	} else {
+		err = save()
+	}
+	if err == nil && p.s != nil {
 		p.s.SetStreamReadahead(b.ReadaheadMB)
-		applySeedTrackers(p.cfg, p.s)
 	}
-	return b, limits, nil
+	return b, limits, err
 }
 
-// applySeedTrackers puts the saved list in force, except on an edge: like at boot
-// (prepareStreamConfig), seeding there would announce the primary's passkey from
-// a second IP.
-func applySeedTrackers(cfg *config.Config, s *streamer.Streamer) {
-	if !cfg.IsEdge() {
-		s.SetSeedTrackers(cfg.StreamSnapshot().SeedTrackers)
-	}
+func (p streamSettingsSaver) persistStream(b *streamSettingsBody) (rateLimitsView, error) {
+	return p.save(func(st *config.StreamConfig) func(*config.StreamConfig) {
+		old := streamSettingsOf(st)
+		applyStreamSettings(st, b)
+		return func(st *config.StreamConfig) { applyStreamSettings(st, &old) }
+	})
 }

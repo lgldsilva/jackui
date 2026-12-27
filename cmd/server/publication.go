@@ -131,7 +131,9 @@ func newPublication(cfg *config.Config, db *sql.DB, host publicationHost) (*publ
 	}
 	intents, journal, authorizer := st.intents, st.journal, st.authorizer
 	progress := newPublicationProgress()
-	observed := sourceRouter{local: activatingStager{inner: stagers.local, origins: intents, torrents: torrents}, progress: progress}
+	local := activatingStager{inner: stagers.local, origins: intents, torrents: torrents,
+		loadRecorded: recordedMagnets{db, torrents.ProtectedMagnet}.checked}
+	observed := sourceRouter{local: local, progress: progress}
 	if stagers.swarm != nil {
 		observed.swarm = stagers.swarm
 	}
@@ -301,7 +303,8 @@ func newPublicationRequests(db *sql.DB, cfg *config.Config, metainfo publication
 		return nil, nil, err
 	}
 	rc := publicationrequest.Config{NodeID: p.NodeID, Downloads: dls, Metainfo: metainfo, SourceAllowed: deps.sourceAllowed,
-		Authorizer: st.authorizer, Intents: st.intents, UserFolder: st.registry.UserFolder, RefusePrivate: p.RefusesPrivate(cfg.Node), DirectOnly: cfg.IsEdge()}
+		Authorizer: st.authorizer, Intents: st.intents, UserFolder: st.registry.UserFolder, RefusePrivate: p.RefusesPrivate(cfg.Node), DirectOnly: cfg.IsEdge(),
+		Protected: deps.torrents.ProtectedTorrent, CheckRecorded: recordedMagnets{db, deps.torrents.ProtectedMagnet}.check}
 	nodes, err := nodelease.New(db)
 	if err != nil {
 		return nil, nil, err

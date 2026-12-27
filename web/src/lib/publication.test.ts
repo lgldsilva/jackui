@@ -32,6 +32,9 @@ describe('publicationErrorKey', () => {
   it('maps the API statuses to messages', () => {
     expect(publicationErrorKey(403)).toBe('publication.errors.notAllowed')
     expect(publicationErrorKey(404)).toBe('publication.errors.notFound')
+    expect(publicationErrorKey(409, 'private tracker: refused')).toBe('publication.errors.protected')
+    expect(publicationErrorKey(409, { error: 'unexpected' })).toBe('publication.errors.notReady')
+    expect(publicationErrorKey(403, 'private tracker: refused')).toBe('publication.errors.notAllowed')
     expect(publicationErrorKey(409)).toBe('publication.errors.notReady')
     expect(publicationErrorKey(422)).toBe('publication.errors.source')
     expect(publicationErrorKey(500)).toBe('publication.errors.generic')

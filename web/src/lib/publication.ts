@@ -32,7 +32,16 @@ const errorKeys: Record<number, string> = {
   422: 'publication.errors.source',
 }
 
-export function publicationErrorKey(status: number | undefined): string {
+// Both immediate refusals and failures persisted by the worker carry this prefix.
+export const protectedSourcePrefix = 'private tracker:'
+export const protectedSourceKey = 'publication.errors.protected'
+
+export function isProtectedSource(message: unknown): boolean {
+  return typeof message === 'string' && message.startsWith(protectedSourcePrefix)
+}
+
+export function publicationErrorKey(status: number | undefined, message?: unknown): string {
+  if (status === 409 && isProtectedSource(message)) return protectedSourceKey
   return (status !== undefined && errorKeys[status]) || 'publication.errors.generic'
 }
 
