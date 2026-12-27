@@ -74,6 +74,11 @@ func journalObservedPass(t *testing.T, journal *ObservedDigestStore, in Intent, 
 func observedVerifiedFixture(t *testing.T, id string) (*Store, *ObservedDigestStore, Intent, string, RemoteObject) {
 	t.Helper()
 	db := dbtest.NewIsolatedDB(t)
+	return verifyFixture(t, db, torrentFixture(id))
+}
+func verifyFixture(t *testing.T, db *sql.DB, in Intent) (*Store, *ObservedDigestStore, Intent, string, RemoteObject) {
+	t.Helper()
+	id := in.ID
 	store, err := NewPostgresStore(db)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +88,7 @@ func observedVerifiedFixture(t *testing.T, id string) (*Store, *ObservedDigestSt
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	created, err := store.Create(ctx, torrentFixture(id))
+	created, err := store.Create(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
