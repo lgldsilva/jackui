@@ -29,3 +29,18 @@ it('follows the URL when something else changes it', () => {
   rerender()
   expect(result.current[0]).toBe('')
 })
+
+it('accepts an external clear after the router coalesces repeated text', () => {
+  const { result, rerender } = renderHook(() => useQueryText('q'))
+  act(() => {
+    result.current[1]('a')
+    result.current[1]('')
+    result.current[1]('a')
+  })
+  router.search = 'q=a'
+  rerender()
+  expect(result.current[0]).toBe('a')
+  router.search = ''
+  rerender()
+  expect(result.current[0]).toBe('')
+})

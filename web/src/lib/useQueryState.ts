@@ -76,7 +76,9 @@ export function useQueryText(key: string): [string, (v: string) => void] {
   const [text, setText] = useState(value)
   const written = useRef<string[]>([]) // not seen back yet, oldest first
   useEffect(() => {
-    const echo = written.current.indexOf(value)
+    // React can coalesce edits such as a → empty → a into one URL update.
+    // Once the latest text arrives, no older write should mask a later clear.
+    const echo = written.current.lastIndexOf(value)
     written.current = echo < 0 ? [] : written.current.slice(echo + 1)
     if (echo < 0) setText(value)
   }, [value])
