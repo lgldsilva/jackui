@@ -954,6 +954,37 @@ paths:
       responses:
         '200': { description: OK }
 
+  /api/downloads/seed-goals:
+    get:
+      operationId: seedGoals
+      tags: [downloads]
+      summary: The caller's visible Amigos Share goals, as counted locally by JackUI.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: One goal per hash, including retained detached obligations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [infoHash, generation, state, eligibility, historyUnknown, remainingSeconds, remainingRatio, reason, stoppedSince, alertLevel, removedAt]
+                  properties:
+                    infoHash: { type: string, pattern: '^[0-9a-f]{40}$' }
+                    generation: { type: integer, minimum: 1 }
+                    state: { type: string, enum: [downloading, seeding, stopped, fulfilled] }
+                    eligibility: { type: string, enum: [possible, confirmed] }
+                    historyUnknown: { type: boolean }
+                    remainingSeconds: { type: integer, minimum: 0 }
+                    remainingRatio: { type: [number, 'null'], minimum: 0 }
+                    reason: { type: string, enum: ['', paused, archived, seed_stopped, seed_not_requested, download_error, missing_files, drive_failed, unknown] }
+                    stoppedSince: { type: [string, 'null'], format: date-time }
+                    alertLevel: { type: integer, minimum: 0, maximum: 2 }
+                    removedAt: { type: [string, 'null'], format: date-time }
+        '401': { description: Not authenticated. }
+        '503': { description: Goal data or visibility unavailable. }
+
   /api/downloads:
     get:
       operationId: downloadsList
