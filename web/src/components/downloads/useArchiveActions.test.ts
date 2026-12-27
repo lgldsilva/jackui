@@ -120,3 +120,20 @@ it('asks before archiving a seed with H&R risk and respects cancellation', async
     expect(mocks.downloadArchive).toHaveBeenCalledWith(77)
   } finally { approve.mockRestore() }
 })
+
+it('shows one refreshed goal for a batch and preserves cancelled selection', async () => {
+  const approve = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const items = [dl(1), dl(2)]
+  const setSelected = vi.fn()
+  const goals = { warning: vi.fn(async () => '31 h'), invalidate: vi.fn() } as never
+  try {
+    const { result } = renderHook(() => useArchiveActions({
+      goals, items, selected: new Set([1, 2]), setSelected, setBulkBusy: vi.fn(),
+      reloadDownloadsRef: { current: async () => {} }, loadTorrents: async () => {},
+    }))
+    await act(async () => result.current.onBatchArchive(true))
+    expect(approve).toHaveBeenCalledWith('31 h')
+    expect(setSelected).not.toHaveBeenCalled()
+    expect(mocks.downloadBatchArchive).not.toHaveBeenCalled()
+  } finally { approve.mockRestore() }
+})

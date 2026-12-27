@@ -7,6 +7,7 @@ import { DriveSwarms } from '../components/publication/DriveTorrentDetails'
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SeedRisk } from '../components/downloads/SeedRisk'
+import { GoalContext, goalGuard, useGoalFeed } from '../lib/seedGoals'
 import { trackerScope } from '../lib/trackerScope'
 import { TrackerBar } from '../components/downloads/TrackerBar'
 import NavHeader from '../components/NavHeader'
@@ -187,7 +188,9 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
 
   // Poll + mutations must respect active filters — the mount-only interval used
   // to always call load() and overwrote a filtered view every ~2s.
+  const feed = useGoalFeed()
   const reloadDownloads = async () => {
+    void feed.refresh()
     const hasFilters = !!(filterStatus || filterTracker || filterCategory || filterSearch
       || sortCol !== 'created_at' || sortDir !== 'desc')
     if (hasFilters) await loadFiltered()
@@ -254,8 +257,6 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   // live torrents they stand for are not listed again.
   const publications = useDriveTabPublications(activeTab)
   const [domain, setDomain] = useState('')
-  const scope = useMemo(() => trackerScope(rows, live, publications, domain), [rows, live, publications, domain])
-  const { items, torrents, drive } = scope
   // /downloads is relayed to the primary. /stream is node-local. A playback on
   // an edge with the same hash must never become a primary seed control.
   const [primary, setPrimary] = useState(false)
@@ -265,6 +266,17 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   }
   useEffect(() => { void checkRole() }, [])
   useVisiblePolling(checkRole, DEGRADED_POLL_MS)
+  const raw = useMemo(() => trackerScope(rows, primary ? live : [], publications, domain), [rows, primary, live, publications, domain])
+  const goals = goalGuard(feed, {
+    viewer: showAllUsers ? user?.id ?? -1 : user?.id,
+    fallback: target => raw.atRisk(target.infoHash),
+  }, t)
+  const scope = {
+    ...raw, torrents: primary ? raw.torrents : live.filter(s => !domain || raw.hosts(s.infoHash).has(domain)),
+    risk: (d: DownloadEntry) => goals.decide(d).risk,
+    atRisk: (infoHash: string) => goals.decide({ infoHash }).risk,
+  }
+  const { items, torrents, drive } = scope
   const primaryScope = useMemo(() => primary ? scope : { ...scope, torrents: [] }, [scope, primary])
   const swarms = useMemo(() => new Map(primaryScope.torrents.map(t => [t.infoHash, t])), [primaryScope])
   const driveHashes = useMemo(() => driveTorrentHashes(drive.items, drive.packs), [drive.items, drive.packs])
@@ -279,19 +291,19 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   // ─── Actions ──────────────────────────────────────────────────────────────
 
   const {
-    onPause, onResume, onSetPriority, onDelete, onPromote, onPromoteSelected,
+    onPause, onPauseMany, onResume, onSetPriority, onDelete, onPromote, onPromoteSelected,
     onBatchPause, onBatchResume, onBatchDelete, handleToggleSelectAll, onPromoted,
     onStopSeed, onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany,
     onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete,
     doResumeAll, doPauseAll, doRemoveCompleted, doClearFailed, doClearQueued, onToggleSelected,
   } = useDownloadActions({
-    risk: scope.risk, riskHash: scope.atRisk,
+    goals, primary, globalTargets: primary ? [...rows, ...live] : rows,
     items, setItems: setRows, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
     pendingDeletesRef, reloadDownloadsRef, loadTorrents,
     completedDownloads, downloadsByStatus, queuedDownloads,
   })
   const { archiveMany, onBatchArchive } = useArchiveActions({
-    risk: scope.risk,
+    goals,
     items, selected, setSelected, setBulkBusy, reloadDownloadsRef, loadTorrents,
   })
 
@@ -317,7 +329,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     onTorrentPriority,
     onTorrentDelete,
     onTorrentPlay,
-    onPause,
+    onPause, onPauseMany,
     onResume,
     onDelete,
     onPlay,
@@ -351,6 +363,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
+    <GoalContext.Provider value={goals}>
     <section
       {...incoming.dropHandlers}
       aria-label={t('downloads.page.sectionAriaLabel')}
@@ -360,6 +373,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
 
       <NavHeader />
       <main id="main-content" tabIndex={-1} className={manager ? "dm-root" : "max-w-5xl mx-auto px-4 py-3 flex flex-col gap-3"}>
+        <SeedRisk scope={primaryScope} />
         <DownloadsLoadErrorBanner message={loadError} />
         {manager ? <div className="dm-held"><WatchHeldSection isGuest={isGuest} /></div> : <WatchHeldSection isGuest={isGuest} />}
         {manager ? <DriveSwarms.Provider value={swarms}>
@@ -400,7 +414,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
           change={next => { setDomain(next); setSelected(new Set()); setBulkSheetOpen(false) }}
           refresh={async () => { await Promise.allSettled([loadTorrents(), reloadDownloadsRef.current(), drive.reload()]) }} />
         </div>
-        <SeedRisk scope={scope} />
+
 
         {/* ═══════════════ Filters Bar ═══════════════ */}
         <DownloadsFiltersBar
@@ -527,6 +541,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
         />
       )}
     </section>
+    </GoalContext.Provider>
   )
 }
 

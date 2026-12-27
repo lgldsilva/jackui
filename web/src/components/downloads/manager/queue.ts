@@ -169,7 +169,7 @@ export function queue(content: Content, scope: Scope, destinations: readonly Pub
   return rows.map(r => ({
     ...r, eta: tab === 'archived' ? undefined : remaining(r), state: tab === 'archived' ? 'archived' : r.state,
     progress: Math.max(0, Math.min(100, r.progress || 0)),
-    risk: tab !== 'archived' && (r.files.length ? r.files.some(scope.risk) : scope.atRisk(r.hash)),
+    risk: r.files.length ? r.files.some(scope.risk) : scope.atRisk(r.hash),
   }))
 }
 

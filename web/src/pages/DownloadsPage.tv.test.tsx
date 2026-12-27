@@ -159,3 +159,20 @@ it.each([true,false])('network links cannot expose admin settings to a guest (tv
   await waitFor(() => expect(m.list).toHaveBeenCalled())
   expect(screen.queryAllByRole('spinbutton')).toHaveLength(0)
 })
+
+vi.mock('../api/seedGoals', () => ({ fetchSeedGoals: vi.fn(async () => new Map()) }))
+import { fetchSeedGoals, type SeedGoal } from '../api/seedGoals'
+
+it('lists detached and fulfilled goals, then checks the refreshed target before pausing', async () => {
+  const infoHash = row(1, '', 'paused').infoHash
+  const g = { infoHash, state: 'fulfilled', eligibility: 'confirmed', remainingSeconds: 0, remainingRatio: null } as SeedGoal
+  const detached = { ...g, infoHash: 'a'.repeat(40), state: 'stopped', remainingSeconds: 1, reason: 'drive_failed' } as SeedGoal
+  vi.mocked(fetchSeedGoals).mockResolvedValue(new Map([[infoHash, g], [detached.infoHash, detached]]))
+  await renderDownloads()
+  expect(await screen.findByText('Fulfilled')).toBeInTheDocument()
+  expect(screen.getByText(/Drive failed/)).toBeInTheDocument()
+  vi.mocked(fetchSeedGoals).mockResolvedValue(new Map([[infoHash, { ...g, state: 'seeding', remainingSeconds: 3600 }]]))
+  fireEvent.click(within(itemCard('Moving Pictures')).getByRole('button', { name: /pause/i }))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('1 h left')
+  expect(m.pause).not.toHaveBeenCalled()
+})

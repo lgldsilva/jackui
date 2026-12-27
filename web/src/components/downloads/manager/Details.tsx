@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
+import { useGoals } from '../../../lib/seedGoals'
 import { trackerHosts } from '../../../lib/trackerHosts'
 import { formatBytes } from '../../../lib/format'
 import { usePersistedState } from '../../../lib/storage'
@@ -21,6 +22,7 @@ export const panels: Panel[] = ['summary','peers','trackers','files']
 
 function Summary({row:r}: Readonly<{row:Row}>) {
   const { t } = useTranslation()
+  const goal = useGoals()?.decide(r.files[0] ?? { infoHash: r.hash })
   const rate = r.pack?.rateBps ?? r.pub?.rateBps
   const problem = seedProblemOf(r)
   const uploaded = r.live?.bytesUploaded ?? r.files[0]?.bytesUploaded
@@ -38,8 +40,7 @@ function Summary({row:r}: Readonly<{row:Row}>) {
     </div>
     {problem && <div className="dm-risk" role="status"><b>{t('publication.seed.notSeeding', { reason: seedReasonText(t, problem) })}</b></div>}
     <DownloadErrorBanner files={r.files}/>
-    {r.risk && <div className="dm-risk"><b>{t('downloads.page.hrSummary')}</b>
-      <details><summary className="cursor-pointer">{t('downloads.page.hrUnknown')}</summary>{t('downloads.page.hrDetails')}</details></div>}
+    {goal?.text && <div className={goal.risk ? 'dm-risk' : ''}>{goal.text}</div>}
   </div>
 }
 

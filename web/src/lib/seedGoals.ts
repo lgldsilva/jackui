@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { TFunction } from 'i18next'
 import { fetchSeedGoals, type SeedGoal } from '../api/seedGoals'
 
@@ -38,7 +38,7 @@ export function goalWarning(targets: readonly GoalTarget[], goals: Goals, rules:
   for (const target of targets) {
     const { risk, text } = targetDecision(target, goals, rules, t)
     const hash = target.infoHash.toLowerCase()
-    if (risk) lines.set(`${target.userId ?? rules.viewer}:${hash}`, `${target.name || hash.slice(0, 8)}: ${text}`)
+    if (risk) lines.set(`${rules.viewer === undefined ? 0 : target.userId ?? rules.viewer}:${hash}`, `${target.name || hash.slice(0, 8)}: ${text}`)
   }
   return lines.size ? ` ${t('downloads.page.hrSummary')}.${t('downloads.page.hrWarning')} ${[...lines.values()].join('; ')}` : ''
 }
@@ -62,3 +62,18 @@ export function useGoalFeed() {
   }
   return { goals, known, refresh, invalidate }
 }
+
+export function goalGuard(feed: ReturnType<typeof useGoalFeed>, rules: Rules, t: TFunction) {
+  const policy = { ...rules, fallback: (target: GoalTarget) => feed.known.has(target.infoHash.toLowerCase()) || rules.fallback(target) }
+  const decide = (target: GoalTarget) => targetDecision(target, feed.goals, policy, t)
+  async function warning(targets: readonly GoalTarget[], global = false) {
+    const fresh = await feed.refresh()
+    const all = global ? [...targets, ...[...(fresh?.keys() ?? feed.known)].map(infoHash => ({ infoHash }))] : targets
+    return goalWarning(all, fresh ?? new Map(), policy, t)
+  }
+  return { decide, warning, invalidate: feed.invalidate, known: feed.known, viewer: rules.viewer }
+}
+
+export type GoalGuard = ReturnType<typeof goalGuard>
+export const GoalContext = createContext<GoalGuard | null>(null)
+export const useGoals = () => useContext(GoalContext)
