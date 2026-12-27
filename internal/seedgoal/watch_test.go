@@ -21,7 +21,7 @@ func goalDB(t *testing.T, n int) *sql.DB {
 func TestGoalWatch(t *testing.T) {
 	db := goalDB(t, 300)
 	ctx := t.Context()
-	now := time.Now()
+	now := time.Now().Truncate(time.Second).Add(999 * time.Nanosecond)
 	w := Watch{DB: db, Started: now}
 	check := func(at time.Time, level, feed int) {
 		t.Helper()
@@ -54,7 +54,7 @@ func TestGoalWatch(t *testing.T) {
 func TestGoalReadAndOverlap(t *testing.T) {
 	db := goalDB(t, 1)
 	ctx := t.Context()
-	now := time.Now()
+	now := time.Now().Truncate(time.Second).Add(999 * time.Nanosecond)
 	var up int64
 	w := Watch{DB: db, Observe: func() map[string]Proof {
 		return map[string]Proof{"0000000000000000000000000000000000000001": {Handle: 1, Uploaded: up, Amigos: true, Valid: map[int]bool{0: true}, Lengths: map[int]int64{0: 100}, Current: func() bool { return true }}}
@@ -116,5 +116,16 @@ func TestGoalFeedRollback(t *testing.T) {
 	notices, err := w.Tick(t.Context(), time.Now())
 	if err != nil || len(notices) != 1 {
 		t.Fatal(err, notices)
+	}
+}
+func TestGoalRevalidateBeforeCommit(t *testing.T) {
+	db := goalDB(t, 1)
+	now := time.Now().Truncate(time.Second).Add(999 * time.Nanosecond)
+	calls := 0
+	w := Watch{DB: db, Observe: func() map[string]Proof {
+		return map[string]Proof{"0000000000000000000000000000000000000001": {Handle: 1, Amigos: true, Valid: map[int]bool{0: true}, Lengths: map[int]int64{0: 100}, Current: func() bool { calls++; return calls == 1 }}}
+	}}
+	if _, err := w.Tick(t.Context(), now); err == nil || len(w.previous) > 0 {
+		t.Fatal("accepted replaced handle")
 	}
 }

@@ -4,6 +4,7 @@ package seedgoal
 import (
 	"math/bits"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -67,6 +68,7 @@ func (g *goal) met() bool {
 }
 
 type sample struct {
+	selected             []int
 	at                   time.Time
 	handle               any
 	generation, uploaded int64
@@ -74,10 +76,18 @@ type sample struct {
 
 func (g *goal) credit(a, b sample) {
 	elapsed := b.at.Sub(a.at)
-	if a.handle == nil || a.handle != b.handle || a.generation != b.generation || elapsed <= 0 || elapsed > 120*time.Second || b.uploaded < a.uploaded || g.Until != nil && a.at.Before(*g.Until) {
+	if !slices.Equal(a.selected, b.selected) || a.handle == nil || a.handle != b.handle || a.generation != b.generation {
+		return
+	}
+	if elapsed <= 0 || elapsed > 120*time.Second || b.uploaded < a.uploaded {
+		return
+	}
+	// Compare at PostgreSQL timestamp precision, including a rounded-up prior end.
+	start, end := a.at.UTC().Round(time.Microsecond), b.at.UTC().Round(time.Microsecond)
+	if !end.After(start) || g.Until != nil && start.Before(*g.Until) {
 		return
 	}
 	g.Seconds = sum(g.Seconds, int64(elapsed/time.Second))
 	g.Uploaded = sum(g.Uploaded, b.uploaded-a.uploaded)
-	g.Until = new(b.at.UTC())
+	g.Until = &end
 }

@@ -156,7 +156,7 @@ func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
 		}
 		valid = valid && p.Current != nil && p.Current()
 		if valid {
-			current := sample{now, p.Handle, g.Generation, p.Uploaded}
+			current := sample{at: now, handle: p.Handle, generation: g.Generation, uploaded: p.Uploaded, selected: g.Selected}
 			g.credit(w.previous[k], current)
 			next[k] = current
 		}
@@ -173,6 +173,11 @@ func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
 	notices, err := due.insert(ctx, tx)
 	if err != nil {
 		return nil, err
+	}
+	for k := range next {
+		if !proofs[k.Hash].Current() {
+			return nil, errors.New("seed selection changed during measurement")
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

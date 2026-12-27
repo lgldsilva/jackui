@@ -80,3 +80,11 @@ func TestGoalMigration(t *testing.T) {
 		t.Fatal("invalid warning")
 	}
 }
+func TestGoalNoCreditAcrossSelectionChange(t *testing.T) {
+	now := time.Now()
+	g := goal{}
+	g.credit(sample{at: now, handle: 1, selected: []int{1}}, sample{at: now.Add(time.Minute), handle: 1, selected: []int{2}, uploaded: 90})
+	if g.Seconds != 0 || g.Uploaded != 0 {
+		t.Fatal(g)
+	}
+}

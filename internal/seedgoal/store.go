@@ -71,9 +71,9 @@ func prefer(a, b string) string {
 }
 
 type selection struct {
-	earned, pending, active map[int]bool
-	expansion, attached     bool
-	reason                  string
+	prior, earned, pending, active map[int]bool
+	expansion, attached            bool
+	reason                         string
 }
 
 func (s *selection) observe(g *goal, r Source) {
@@ -89,7 +89,7 @@ func (s *selection) observe(g *goal, r Source) {
 			r.Linked = true
 		}
 		r.Bytes = max(r.Bytes, r.Size)
-		if !s.earned[r.Index] && !s.earned[-2] && !r.Linked {
+		if !s.prior[r.Index] && !s.prior[-2] && !r.Linked {
 			s.expansion = true
 		}
 		s.earned[r.Index] = true
@@ -158,6 +158,7 @@ func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
 	for _, i := range g.Selected {
 		s.earned[i] = true
 	}
+	s.prior = maps.Clone(s.earned)
 	initial := map[int64]bool{}
 	for _, id := range g.Initial {
 		initial[id] = true

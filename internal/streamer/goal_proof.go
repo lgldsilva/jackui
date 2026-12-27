@@ -34,8 +34,12 @@ func (s *Streamer) GoalProof(l LoadedTorrent) seedgoal.Proof {
 	if relocated == nil {
 		gate = nil
 	}
+	selection := goalSelection(gate)
 	p.Lengths, p.Valid = goalCoverage(t.Info(), t.PieceStateRuns(), gate)
 	p.Current = func() bool {
+		if selection != goalSelection(gate) {
+			return false
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		e := s.active[h]
@@ -46,6 +50,19 @@ func (s *Streamer) GoalProof(l LoadedTorrent) seedgoal.Proof {
 		p.Uploaded = l.Handle.Counters().Uploaded
 	}
 	return p
+}
+
+// Reselection replaces the entire slice under mu, even when spans still overlap.
+func goalSelection(g *seedGate) *bool {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.selected) == 0 {
+		return nil
+	}
+	return &g.selected[0]
 }
 func goalCoverage(info *metainfo.Info, runs torrent.PieceStateRuns, g *seedGate) (map[int]int64, map[int]bool) {
 	var selected []bool

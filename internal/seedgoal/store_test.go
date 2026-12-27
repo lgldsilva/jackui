@@ -136,3 +136,14 @@ func TestGoalPendingBeforeTick(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+func TestGoalPermutation(t *testing.T) {
+	a := Source{Index: 1, Size: 20, Done: true, Linked: true}
+	b := Source{Index: 1, Size: 20, Done: true, Drive: true}
+	for _, rows := range [][]Source{{a, b}, {b, a}} {
+		g := goal{Generation: 1, Progress: progress{0: 10}, Selected: []int{0}, Seconds: target}
+		fold(&g, rows, Proof{}, time.Now())
+		if g.Generation != 2 || g.met() {
+			t.Fatal(g)
+		}
+	}
+}

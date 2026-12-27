@@ -156,8 +156,12 @@ func (w *StallWatch) tell(ctx context.Context, now time.Time, owner int, due []S
 		if err != nil {
 			return
 		}
+		kept := map[string]bool{}
+		for _, x := range sent {
+			kept[x.key()] = true
+		}
 		for _, s := range due {
-			if !slices.ContainsFunc(sent, func(x Stalled) bool { return x.key() == s.key() }) {
+			if !kept[s.key()] {
 				delete(w.since, s.key())
 				delete(w.told, s.key())
 			}
