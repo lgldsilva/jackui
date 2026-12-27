@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
@@ -107,7 +108,11 @@ func Search(client *jackett.Client, store *history.Store, favs *streamer.Favorit
 		includeAll := isAdmin && queryBool(c, "all")
 		enricher := buildEnricher(c.Request.Context(), favs, dls, userID, includeAll, middleware.IsRevealHidden(c))
 
-		liveResults, liveErr := client.SearchContext(c.Request.Context(), query, c.Query("category"), indexers)
+		search := client.SearchContext
+		if queryBool(c, "seriesPreview") {
+			search = seriesPreviewSearch(client)
+		}
+		liveResults, liveErr := search(c.Request.Context(), query, c.Query("category"), indexers)
 		saveHistory(store, query, liveResults, userID, liveErr, c)
 		merged := searchMerged(c.Request.Context(), store, query, userID, includeAll, liveResults, enricher)
 
@@ -124,6 +129,22 @@ func Search(client *jackett.Client, store *history.Store, favs *streamer.Favorit
 			sortPreferDual(merged, searchResultDualKey)
 		}
 		c.JSON(http.StatusOK, merged)
+	}
+}
+
+const tvCategory = "5000" // Torznab: TV and all of its subcategories
+
+// One preview runs a search per season: a slow indexer must not hold it up.
+var seriesPreviewLimits = jackett.Limits{Each: 15 * time.Second, Total: 40 * time.Second}
+
+// seriesPreviewSearch asks each TV indexer and settles for those that answer
+// in time.
+func seriesPreviewSearch(client *jackett.Client) func(context.Context, string, string, []string) ([]jackett.Result, error) {
+	return func(ctx context.Context, query, category string, indexers []string) ([]jackett.Result, error) {
+		if category == "" {
+			category = tvCategory
+		}
+		return client.Collect(ctx, query, category, indexers, seriesPreviewLimits)
 	}
 }
 
