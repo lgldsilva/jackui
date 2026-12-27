@@ -111,3 +111,66 @@ func TestGoalOtherPrimaryBreaksContinuity(t *testing.T) {
 		t.Fatal("credited interrupted interval or lost earned credit", err)
 	}
 }
+
+func TestGoalEarnedIndexReplacement(t *testing.T) {
+	db := goalDB(t, 1)
+	goalExec(t, db, `UPDATE downloads SET file_index=-2,file_size=10`)
+	w := Watch{DB: db}
+	now := time.Now()
+	tick := func() {
+		t.Helper()
+		if _, err := w.Tick(t.Context(), now); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+	}
+	tick()
+	w.Observe = func(map[string]bool) map[string]Proof {
+		return map[string]Proof{reviewHash: {Lengths: map[int]int64{0: 5, 2: 4}, Total: 10}}
+	}
+	tick()
+	w.Observe = nil
+	tick()
+	var ok bool
+	if err := db.QueryRow(`SELECT selected='{0,2}' AND selected_bytes=9 FROM seed_goals`).Scan(&ok); err != nil || !ok {
+		t.Error("retained whole sentinel", err)
+	}
+	goalExec(t, db, `UPDATE seed_goals SET removed_at=now()-interval '15 days'`)
+	goalExec(t, db, `UPDATE downloads SET file_index=3,file_size=8`)
+	tick()
+	tick()
+	if err := db.QueryRow(`SELECT selected='{3}' AND selected_bytes=8 FROM seed_goals`).Scan(&ok); err != nil || !ok {
+		t.Fatal("expired indices survived", err)
+	}
+}
+
+func TestGoalDriveRespectsLocalIndexAndRollback(t *testing.T) {
+	db := goalDB(t, 1)
+	w := Watch{DB: db}
+	if _, err := w.Tick(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	goalExec(t, db, `UPDATE seed_goals SET seeded_seconds=42`)
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for i := range 2 {
+		r := Source{Key: Key{1, reviewHash}, Index: i, Drive: true, Done: true}
+		if err := VerifyDrive(t.Context(), tx, r); err != nil {
+			t.Fatal(err)
+		}
+		var gen, seconds int
+		if err := tx.QueryRow(`SELECT generation,seeded_seconds FROM seed_goals`).Scan(&gen, &seconds); err != nil || gen != i+1 || seconds != 42*(1-i) {
+			t.Fatal(err, gen, seconds)
+		}
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := db.QueryRow(`SELECT generation=1 AND seeded_seconds=42 AND (SELECT count(*) FROM seed_goal_indices)=1 FROM seed_goals`).Scan(&ok); err != nil || !ok {
+		t.Fatal(err, ok)
+	}
+}

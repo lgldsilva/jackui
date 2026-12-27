@@ -34,9 +34,10 @@ const driveSQL = `WITH domains AS (
  LEFT JOIN publication_intent_archives a ON a.intent_id=f.id
  LEFT JOIN downloads d ON d.id=f.seed_download_id AND d.user_id=f.owner_id AND lower(d.info_hash)=f.hash
  AND d.file_index::text=f.idx AND d.status='completed' AND d.archived_at IS NULL AND d.seed_stopped_at IS NULL`
-const ledgerSQL = `SELECT user_id,info_hash,selected,pending,array_to_json(initial_complete),array_to_json(initial_incomplete),whole_earned,last_valid_at,continuity,progress,generation,coalesce(torrent_bytes,0),
+const ledgerSQL = `SELECT user_id,info_hash,ARRAY(SELECT i.file_index FROM seed_goal_indices i
+ WHERE i.user_id=g.user_id AND i.info_hash=g.info_hash ORDER BY i.file_index),pending,array_to_json(initial_complete),array_to_json(initial_incomplete),whole_earned,last_valid_at,continuity,progress,generation,coalesce(torrent_bytes,0),
  coalesce(selected_bytes,0),seeded_seconds,uploaded_bytes,history_unknown,eligible,warned,met_at,
- credited_until,progress_at,stopped_since,removed_at,reason FROM seed_goals
+ credited_until,progress_at,stopped_since,removed_at,reason FROM seed_goals g
  WHERE ($1::bigint=0 OR user_id=$1) AND ($2::text[] IS NULL OR info_hash=ANY($2)) ORDER BY user_id,info_hash`
 
 type batch struct {
@@ -289,3 +290,79 @@ func Drive(ctx context.Context, tx *sql.Tx, k Key, read func(string) (int64, boo
 }
 
 func containsIndex(sorted []int, i int) bool { _, ok := slices.BinarySearch(sorted, i); return ok }
+
+// VerifyDrive settles the generation in the close transaction. Do not rebuild
+// a pack's source list, selection or progress blob once for every file.
+func VerifyDrive(ctx context.Context, tx *sql.Tx, r Source) error {
+	if !validHash.MatchString(r.Hash) || r.Index < 0 || r.Index > 2147483647 || !r.qualifies() {
+		return nil
+	}
+	if err := Lock(ctx, tx, []string{r.Hash}); err != nil {
+		return err
+	}
+	var whole, prior bool
+	err := tx.QueryRowContext(ctx, `SELECT whole_earned OR EXISTS(SELECT 1 FROM seed_goal_indices WHERE user_id=$1 AND info_hash=$2 AND file_index=-2),
+ EXISTS(SELECT 1 FROM seed_goal_indices WHERE user_id=$1 AND info_hash=$2)
+ FROM seed_goals WHERE user_id=$1 AND info_hash=$2 AND (removed_at IS NULL OR removed_at>now()-interval '14 days') FOR UPDATE`, r.Owner, r.Hash).Scan(&whole, &prior)
+	if err == sql.ErrNoRows {
+		return firstDrive(ctx, tx, r.Key)
+	}
+	if err != nil {
+		return err
+	}
+	if whole {
+		_, err = tx.ExecContext(ctx, `UPDATE seed_goals SET removed_at=NULL WHERE user_id=$1 AND info_hash=$2`, r.Owner, r.Hash)
+		return err
+	}
+	_, err = tx.ExecContext(ctx, verifyIndexSQL, r.Owner, r.Hash, r.Index, prior, r.reason())
+	return err
+}
+
+const verifyIndexSQL = `WITH added AS (
+ INSERT INTO seed_goal_indices VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING 1
+), change AS (SELECT EXISTS(SELECT 1 FROM added) AS fresh)
+UPDATE seed_goals SET removed_at=NULL, eligible=2, uncertain=false,
+ generation=generation+CASE WHEN fresh AND $4 THEN 1 ELSE 0 END,
+ seeded_seconds=CASE WHEN fresh THEN 0 ELSE seeded_seconds END,
+ uploaded_bytes=CASE WHEN fresh THEN 0 ELSE uploaded_bytes END,
+ history_unknown=history_unknown AND NOT (fresh AND $4),
+ met_at=CASE WHEN fresh THEN NULL ELSE met_at END,
+ credited_until=CASE WHEN fresh THEN NULL ELSE credited_until END,
+ last_valid_at=CASE WHEN fresh THEN NULL ELSE last_valid_at END,
+ stopped_since=CASE WHEN fresh THEN NULL ELSE stopped_since END,
+ warned=CASE WHEN fresh THEN 0 ELSE warned END,
+ progress_at=CASE WHEN fresh THEN now() ELSE progress_at END,
+ reason=CASE WHEN fresh THEN $5 ELSE reason END
+ FROM change WHERE user_id=$1 AND info_hash=$2`
+
+// Bootstrap only a scoped owner. A non-Amigos pack must not cause repeated
+// full publication scans just because it never gets a ledger row.
+func firstDrive(ctx context.Context, tx *sql.Tx, k Key) error {
+	var scoped bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM publication_tracker_domains WHERE owner_id=$1 AND info_hash=$2
+ AND (lower(domain)='amigos-share.club' OR lower(domain) LIKE '%.amigos-share.club'))`, k.Owner, k.Hash).Scan(&scoped)
+	if err != nil {
+		return err
+	}
+	if !scoped {
+		rows, err := tx.QueryContext(ctx, `SELECT magnet,active_magnet FROM downloads WHERE user_id=$1 AND info_hash IN ($2,$3) AND NOT keep_seeding`, k.Owner, k.Hash, strings.ToUpper(k.Hash))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var magnet, active string
+			if err := rows.Scan(&magnet, &active); err != nil {
+				return err
+			}
+			scoped = scoped || Magnet(magnet) || Magnet(active)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	if !scoped {
+		return nil
+	}
+	return Drive(ctx, tx, k, nil)
+}

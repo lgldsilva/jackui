@@ -70,3 +70,25 @@ CREATE TRIGGER seed_selection_restage AFTER UPDATE OF state ON publication_inten
  EXECUTE FUNCTION seed_selection_changed();
 CREATE TRIGGER seed_selection_archive AFTER INSERT ON publication_intent_archives
  FOR EACH ROW EXECUTE FUNCTION seed_selection_changed();
+
+-- Indexed membership lets each Drive close settle just its own index. The
+-- bulk fold materializes the selected array and progress blob independently.
+CREATE TABLE seed_goal_indices (
+ user_id bigint NOT NULL,
+ info_hash text NOT NULL,
+ file_index integer NOT NULL,
+ PRIMARY KEY(user_id,info_hash,file_index),
+ FOREIGN KEY(user_id,info_hash) REFERENCES seed_goals ON DELETE CASCADE
+);
+CREATE FUNCTION seed_goal_index_selection() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='UPDATE' THEN
+   IF OLD.selected=NEW.selected THEN RETURN NULL; END IF;
+   -- A resolved whole selection replaces -2; expiry can replace all indices.
+   DELETE FROM seed_goal_indices WHERE user_id=NEW.user_id AND info_hash=NEW.info_hash;
+ END IF;
+ INSERT INTO seed_goal_indices SELECT NEW.user_id,NEW.info_hash,unnest(NEW.selected);
+ RETURN NULL;
+END $$;
+CREATE TRIGGER seed_goal_index_selection AFTER INSERT OR UPDATE OF selected ON seed_goals
+ FOR EACH ROW EXECUTE FUNCTION seed_goal_index_selection();

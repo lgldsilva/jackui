@@ -24,11 +24,18 @@ under docs/api for the response schema.
 - Every minute an elected primary checks the loaded opening, owner's effective
   selection and overlapping verified pieces. Samples spanning more than 120 s,
   changes of opening or selection, and overlapping intervals earn nothing.
+  Loss of proof advances a persisted continuity counter, so an older sample
+  on another primary cannot bridge the interruption.
   Upload deltas belong to the opening, not individual files. No historical
   time or upload is inferred. The margin is 76 hours or ratio 1.05.
 - A verified direct publication counts even without a seed request. Only the
   primary's read counters contribute partial publication progress. After the
   last source is removed, the ledger remains for 14 days.
+- The first scoped verification can bootstrap a missing ledger. Subsequent
+  closes insert just the earned index in `seed_goal_indices` and settle credit
+  in the verification transaction. Readers use this indexed selection and
+  verified sources; the next bulk write refreshes `selected` and packed progress.
+  Duplicate destinations do not reset credit.
 - After a 15 minute boot grace, a stopped episode can alert at 3 and 18 hours.
   The feed and warning level commit together. Web Push is best effort after
   commit. Open /downloads for the affected goals.
