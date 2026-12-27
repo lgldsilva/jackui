@@ -116,38 +116,40 @@ func (b *batch) ledger(rows *sql.Rows) error {
 func (b *batch) load(ctx context.Context, tx *sql.Tx, write bool) error {
 	b.goals = map[Key]*goal{}
 	b.sources = map[Key][]Source{}
+	if err := b.loadRows(ctx, tx, localSQL, b.local); err != nil {
+		return err
+	}
+	if err := b.loadRows(ctx, tx, driveSQL, b.drive); err != nil {
+		return err
+	}
+	if write && b.hashes == nil {
+		hashes := map[string]bool{}
+		for k := range b.sources {
+			hashes[k.Hash] = true
+		}
+		if err := Lock(ctx, tx, slices.Collect(maps.Keys(hashes))); err != nil {
+			return err
+		}
+	}
 	ledger := ledgerSQL
 	if write {
 		ledger += " FOR UPDATE"
 	}
-	for _, q := range []struct {
-		sql  string
-		scan func(*sql.Rows) error
-	}{{localSQL, b.local}, {driveSQL, b.drive}, {ledger, b.ledger}} {
-		if write && b.hashes == nil && q.sql == ledger {
-			hashes := map[string]bool{}
-			for k := range b.sources {
-				hashes[k.Hash] = true
-			}
-			if err := Lock(ctx, tx, slices.Collect(maps.Keys(hashes))); err != nil {
-				return err
-			}
-		}
-		rows, err := tx.QueryContext(ctx, q.sql, b.owner, b.hashes)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			if err := q.scan(rows); err != nil {
-				rows.Close()
-				return err
-			}
-		}
-		if err := rows.Err(); err != nil {
+	return b.loadRows(ctx, tx, ledger, b.ledger)
+}
+
+func (b *batch) loadRows(ctx context.Context, tx *sql.Tx, query string, scan func(*sql.Rows) error) error {
+	rows, err := tx.QueryContext(ctx, query, b.owner, b.hashes)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := scan(rows); err != nil {
 			return err
 		}
 	}
-	return nil
+	return rows.Err()
 }
 
 func (b *batch) discardExpired(now time.Time) {
@@ -225,24 +227,31 @@ func (b *batch) apply(changes []Source) {
 	b.include(proofs)
 	seen := b.observedDownloads()
 	for _, r := range changes {
-		g := b.goals[r.Key]
-		if g == nil {
-			continue
+		if g := b.goals[r.Key]; g != nil {
+			g.applyChange(r, seen)
+			b.attachFiles(r)
 		}
-		if r.Total > 0 {
-			g.Total = r.Total
-		}
-		if (r.Activation || r.Initial) && !seen[r.DownloadID] {
-			g.keepActivation(r.DownloadID, r.Initial)
-			seen[r.DownloadID] = true
-		}
-		if r.Files != nil {
-			for i, s := range b.sources[r.Key] {
-				if s.DownloadID == r.DownloadID {
-					b.sources[r.Key][i].Files = r.Files
-					break
-				}
-			}
+	}
+}
+
+func (g *goal) applyChange(r Source, seen map[int64]bool) {
+	if r.Total > 0 {
+		g.Total = r.Total
+	}
+	if (r.Activation || r.Initial) && !seen[r.DownloadID] {
+		g.keepActivation(r.DownloadID, r.Initial)
+		seen[r.DownloadID] = true
+	}
+}
+
+func (b *batch) attachFiles(r Source) {
+	if r.Files == nil {
+		return
+	}
+	for i, s := range b.sources[r.Key] {
+		if s.DownloadID == r.DownloadID {
+			b.sources[r.Key][i].Files = r.Files
+			return
 		}
 	}
 }

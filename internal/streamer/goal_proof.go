@@ -75,18 +75,7 @@ func goalCoverage(info *metainfo.Info, runs torrent.PieceStateRuns, g *seedGate)
 		files = maps.Clone(g.files)
 		g.mu.Unlock()
 	}
-	bad := []int{0}
-	for _, r := range runs {
-		ok := r.Ok && r.Complete && !r.Checking && !r.Hashing && !r.QueuedForHash && !r.Marking && !r.MissingPieceLayerHash
-		for range r.Length {
-			i := len(bad) - 1
-			n := bad[i]
-			if !ok || g != nil && (i >= len(selected) || !selected[i]) {
-				n++
-			}
-			bad = append(bad, n)
-		}
-	}
+	bad := invalidPiecePrefix(runs, selected, g != nil)
 	lengths := map[int]int64{}
 	valid := map[int]bool{}
 	for i, f := range info.UpvertedFiles() {
@@ -98,4 +87,20 @@ func goalCoverage(info *metainfo.Info, runs torrent.PieceStateRuns, g *seedGate)
 		valid[i] = (g == nil || files[i] == span) && span.begin >= 0 && span.end > span.begin && span.end < len(bad) && bad[span.begin] == bad[span.end]
 	}
 	return lengths, valid
+}
+
+func invalidPiecePrefix(runs torrent.PieceStateRuns, selected []bool, gated bool) []int {
+	bad := []int{0}
+	for _, r := range runs {
+		ok := r.Ok && r.Complete && !r.Checking && !r.Hashing && !r.QueuedForHash && !r.Marking && !r.MissingPieceLayerHash
+		for range r.Length {
+			i := len(bad) - 1
+			n := bad[i]
+			if !ok || gated && (i >= len(selected) || !selected[i]) {
+				n++
+			}
+			bad = append(bad, n)
+		}
+	}
+	return bad
 }

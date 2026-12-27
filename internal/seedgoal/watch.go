@@ -99,27 +99,37 @@ func (g *goal) state(rows []Source, valid bool, now time.Time) string {
 		return "downloading"
 	}
 	if g.Stopped == nil {
-		start := now
-		if partial && g.Growth != nil {
-			start = *g.Growth
-		} else if g.LastValid == nil && g.Continuity == 0 && g.Until == nil && g.Unknown {
-			var last time.Time
-			for _, r := range rows {
-				at := r.Completed
-				if r.Stop != nil {
-					at = r.Stop
-				}
-				if at != nil && at.After(last) && at.Before(now) {
-					last = *at
-				}
-			}
-			if !last.IsZero() {
-				start = last
-			}
-		}
+		start := g.stoppedSince(rows, partial, now)
 		g.Stopped = &start
 	}
 	return "stopped"
+}
+
+func (g *goal) stoppedSince(rows []Source, partial bool, now time.Time) time.Time {
+	if partial && g.Growth != nil {
+		return *g.Growth
+	}
+	if g.LastValid != nil || g.Continuity != 0 || g.Until != nil || !g.Unknown {
+		return now
+	}
+	return inferredStop(rows, now)
+}
+
+func inferredStop(rows []Source, now time.Time) time.Time {
+	var last time.Time
+	for _, r := range rows {
+		at := r.Completed
+		if r.Stop != nil {
+			at = r.Stop
+		}
+		if at != nil && at.After(last) && at.Before(now) {
+			last = *at
+		}
+	}
+	if last.IsZero() {
+		return now
+	}
+	return last
 }
 
 // List evaluates a consistent snapshot, including additions not seen by a tick.

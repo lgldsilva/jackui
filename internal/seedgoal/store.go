@@ -127,7 +127,8 @@ func (g *goal) reset() {
 }
 
 func (g *goal) clearEpisode() { g.Warned = 0; g.Stopped = nil; g.Reason = "" }
-func (g *goal) selectFiles(s selection, p Proof) {
+
+func (g *goal) expandWhole(s selection, p Proof) {
 	if s.earned[-2] && len(p.Lengths) > 0 {
 		g.Whole = true
 		delete(s.earned, -2)
@@ -145,6 +146,10 @@ func (g *goal) selectFiles(s selection, p Proof) {
 			s.pending[i] = true
 		}
 	}
+}
+
+func (g *goal) selectFiles(s selection, p Proof) {
+	g.expandWhole(s, p)
 	for i := range s.earned {
 		delete(s.pending, i)
 	}
