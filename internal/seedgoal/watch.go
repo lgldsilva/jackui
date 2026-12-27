@@ -24,18 +24,48 @@ type View struct {
 }
 
 type Watch struct {
-	DB       *sql.DB
-	Started  time.Time
-	Observe  func() map[string]Proof
-	Read     func(string) (int64, bool)
-	previous map[Key]sample
+	DB           *sql.DB
+	Started      time.Time
+	Observe      func(map[string]bool) map[string]Proof
+	HiddenActive func(context.Context, int, []string) map[string]bool
+	Read         func(string) (int64, bool)
+	previous     map[Key]sample
 }
 
-func (w *Watch) proofs() map[string]Proof {
+// A detached obligation is not permission to inspect another owner's handle.
+// Scope before discovery as even announce membership and sizes are evidence.
+func (w *Watch) proofs(ctx context.Context, b *batch) map[Key]Proof {
 	if w.Observe == nil {
 		return nil
 	}
-	return w.Observe()
+	owners := map[int64][]string{}
+	for k, rows := range b.sources {
+		if slices.ContainsFunc(rows, func(r Source) bool { return !r.Gone }) {
+			owners[k.Owner] = append(owners[k.Owner], k.Hash)
+		}
+	}
+	wanted := map[string]bool{}
+	out := map[Key]Proof{}
+	for owner, hashes := range owners {
+		var hidden map[string]bool
+		if w.HiddenActive != nil {
+			hidden = w.HiddenActive(ctx, int(owner), hashes)
+		}
+		for _, hash := range hashes {
+			if !hidden[hash] {
+				wanted[hash] = true
+				out[Key{owner, hash}] = Proof{}
+			}
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+	observed := w.Observe(wanted)
+	for k := range out {
+		out[k] = observed[k.Hash]
+	}
+	return out
 }
 
 func (g *goal) view(state string) View {
@@ -109,18 +139,19 @@ func (w *Watch) List(ctx context.Context, owner int64, hidden func(string, []Sou
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	proofs := w.proofs()
+	now := time.Now()
+	b.discardExpired(now)
+	proofs := w.proofs(ctx, &b)
 	b.include(proofs)
 	out := []View{}
-	now := time.Now()
 	for k, g := range b.goals {
 		rows := b.sources[k]
 		if hidden != nil && hidden(k.Hash, rows) {
 			continue
 		}
-		p := proofs[k.Hash]
+		p := proofs[k]
 		valid := fold(g, rows, p, now)
-		if g.Eligible == 0 || expired(g, now) {
+		if g.Eligible == 0 {
 			continue
 		}
 		state := g.state(rows, valid && p.Current != nil && p.Current(), now)
@@ -135,7 +166,9 @@ func expired(g *goal, now time.Time) bool {
 }
 
 func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
-	proofs := w.proofs()
+	// An aborted tick breaks continuity even if the next one is nearby.
+	var committed map[Key]sample
+	defer func() { w.previous = committed }()
 	tx, err := w.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, err
@@ -145,17 +178,42 @@ func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
 	if err := b.load(ctx, tx, true); err != nil {
 		return nil, err
 	}
+	b.discardExpired(now)
+	proofs := w.proofs(ctx, &b)
 	b.include(proofs)
+	next, due := w.evaluate(&b, proofs, now)
+	if err := save(ctx, tx, b.goals); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM seed_goals WHERE removed_at<=$1`, now.Add(-14*24*time.Hour)); err != nil {
+		return nil, err
+	}
+	notices, err := due.insert(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.lockSelection(ctx, tx, next); err != nil {
+		return nil, err
+	}
+	for k := range next {
+		if !proofs[k].Current() {
+			return nil, errors.New("seed selection changed during measurement")
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	committed = next
+	return notices, nil
+}
+
+func (w *Watch) evaluate(b *batch, proofs map[Key]Proof, now time.Time) (map[Key]sample, alerts) {
 	next := map[Key]sample{}
 	due := alerts{}
 	for k, g := range b.goals {
-		p := proofs[k.Hash]
+		p := proofs[k]
 		rows := b.sources[k]
 		valid := fold(g, rows, p, now)
-		if expired(g, now) {
-			delete(b.goals, k)
-			continue
-		}
 		if g.Eligible == 0 {
 			continue
 		}
@@ -169,24 +227,34 @@ func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
 			due.add(g, now)
 		}
 	}
-	if err := save(ctx, tx, b.goals); err != nil {
-		return nil, err
+	return next, due
+}
+
+// At repeatable read, a locking read rejects rows changed since the snapshot.
+// NOWAIT avoids waiting on a source writer which in turn needs the ledger.
+func (b *batch) lockSelection(ctx context.Context, tx *sql.Tx, next map[Key]sample) error {
+	if len(next) == 0 {
+		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM seed_goals WHERE removed_at<=$1`, now.Add(-14*24*time.Hour)); err != nil {
-		return nil, err
-	}
-	notices, err := due.insert(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
+	var owners []int64
+	var hashes []string
+	drive := false
 	for k := range next {
-		if !proofs[k.Hash].Current() {
-			return nil, errors.New("seed selection changed during measurement")
-		}
+		owners = append(owners, k.Owner)
+		hashes = append(hashes, k.Hash)
+		drive = drive || slices.ContainsFunc(b.sources[k], func(r Source) bool { return r.Drive && r.SeedLink })
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	const keys = ` FROM unnest($1::bigint[],$2::text[]) AS k(owner,hash) `
+	const local = `SELECT 1` + keys + `JOIN downloads d ON d.user_id=k.owner AND lower(d.info_hash)=k.hash
+ WHERE d.status='completed' FOR SHARE OF d NOWAIT`
+	const intents = `SELECT 1` + keys + `JOIN publication_intents i ON i.owner_id=k.owner AND split_part(i.source_path,'/',2)=k.hash
+ WHERE i.state='remote_verified' AND i.seed_requested FOR SHARE OF i NOWAIT`
+	if _, err := tx.ExecContext(ctx, local, owners, hashes); err != nil {
+		return err
 	}
-	w.previous = next
-	return notices, nil
+	if drive {
+		_, err := tx.ExecContext(ctx, intents, owners, hashes)
+		return err
+	}
+	return nil
 }

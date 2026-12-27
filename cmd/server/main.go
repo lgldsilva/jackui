@@ -282,6 +282,7 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := setupRouter(deps)
 	startDrivePlayback(deps)
+	startSeedGoals(deps) // setupRouter installs the private-copy guard.
 	distFS := mustGetDistFS()
 	router.NoRoute(spaFallback(distFS, http.FileServer(http.FS(distFS))))
 
@@ -462,7 +463,6 @@ func startStreamWorkers(deps *appDeps) {
 	metrics.StartWorker(workerCtx, deps.streamSrv, deps.hlsMgr)
 	streamer.StartBandwidthScheduler(workerCtx, deps.streamSrv, deps.cfg)
 	startTorrentTotals(deps)
-	startSeedGoals(workerCtx, deps)
 }
 
 // serveUntilShutdown listens, waits for stop signal/restart, then drains transfers.

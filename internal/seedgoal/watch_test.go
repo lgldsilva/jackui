@@ -59,7 +59,7 @@ func TestGoalReadAndOverlap(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().Truncate(time.Second).Add(999 * time.Nanosecond)
 	var up int64
-	w := Watch{DB: db, Observe: func() map[string]Proof {
+	w := Watch{DB: db, Observe: func(map[string]bool) map[string]Proof {
 		return map[string]Proof{"0000000000000000000000000000000000000001": {Handle: 1, Uploaded: up, Amigos: true, Valid: map[int]bool{0: true}, Lengths: map[int]int64{0: 100}, Current: func() bool { return true }}}
 	}}
 	other := w
@@ -127,7 +127,7 @@ func TestGoalRevalidateBeforeCommit(t *testing.T) {
 	db := goalDB(t, 1)
 	now := time.Now().Truncate(time.Second).Add(999 * time.Nanosecond)
 	calls := 0
-	w := Watch{DB: db, Observe: func() map[string]Proof {
+	w := Watch{DB: db, Observe: func(map[string]bool) map[string]Proof {
 		return map[string]Proof{"0000000000000000000000000000000000000001": {Handle: 1, Amigos: true, Valid: map[int]bool{0: true}, Lengths: map[int]int64{0: 100}, Current: func() bool { calls++; return calls == 1 }}}
 	}}
 	if _, err := w.Tick(t.Context(), now); err == nil || len(w.previous) > 0 {

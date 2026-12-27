@@ -149,7 +149,7 @@ func (g *goal) selectFiles(s selection, p Proof) {
 	g.Selected = slices.Sorted(maps.Keys(s.earned))
 	previous := g.Pending
 	g.Pending = slices.Sorted(maps.Keys(s.pending))
-	g.newPending = len(g.Pending) > 0 && !slices.Equal(previous, g.Pending)
+	g.newPending = slices.ContainsFunc(g.Pending, func(i int) bool { return !containsIndex(previous, i) })
 	g.Size = 0
 	for _, i := range g.Selected {
 		if i == -2 {
@@ -224,7 +224,9 @@ func fold(g *goal, rows []Source, p Proof, now time.Time) bool {
 		g.reset()
 	}
 	g.selectFiles(s, p)
-	if g.Progress.unique() > before {
+	// New selections get their own inactivity window. Reattaching a detached
+	// source or shrinking a pending set must not erase a stopped episode.
+	if g.Progress.unique() > before || g.newPending && g.Removed == nil && len(g.Selected) > 0 {
 		g.Growth = new(now)
 		g.clearEpisode()
 	}

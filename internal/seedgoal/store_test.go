@@ -185,3 +185,16 @@ func TestGoalDeniedWithoutTrustedDenominator(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+func TestGoalPendingClock(t *testing.T) {
+	now := time.Now()
+	g := goal{Progress: progress{0: 10}, Selected: []int{0}, Growth: new(now.Add(-24 * time.Hour)), Seconds: target}
+	rows := []Source{{Index: 0, Size: 10, Done: true}, {Index: 1, Size: 50}}
+	for _, at := range []time.Time{now, now.Add(time.Minute)} {
+		fold(&g, rows, Proof{}, at)
+		g.state(rows, false, at)
+	}
+	if g.Stopped == nil || !g.Stopped.Equal(now) {
+		t.Fatal(g.Stopped)
+	}
+}

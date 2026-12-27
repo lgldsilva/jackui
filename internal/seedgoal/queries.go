@@ -146,12 +146,16 @@ func (b *batch) load(ctx context.Context, tx *sql.Tx, write bool) error {
 	return nil
 }
 
-func (b *batch) include(proofs map[string]Proof) {
+func (b *batch) discardExpired(now time.Time) {
+	maps.DeleteFunc(b.goals, func(_ Key, g *goal) bool { return expired(g, now) })
+}
+
+func (b *batch) include(proofs map[Key]Proof) {
 	for k, rows := range b.sources {
 		if b.goals[k] != nil || !slices.ContainsFunc(rows, func(r Source) bool { return !r.Gone || r.Done || r.Bytes > 0 }) {
 			continue
 		}
-		if proofs[k.Hash].Amigos || slices.ContainsFunc(rows, func(r Source) bool { return r.Scoped }) {
+		if proofs[k].Amigos || slices.ContainsFunc(rows, func(r Source) bool { return r.Scoped }) {
 			b.goals[k] = &goal{Key: k, Progress: progress{}, Generation: 1, Unknown: true}
 		}
 	}
@@ -207,10 +211,10 @@ func (b *batch) apply(changes []Source) {
 			b.add(r)
 		}
 	}
-	proofs := map[string]Proof{}
+	proofs := map[Key]Proof{}
 	for _, r := range changes {
 		if r.Scoped {
-			proofs[r.Hash] = Proof{Amigos: true}
+			proofs[r.Key] = Proof{Amigos: true}
 		}
 	}
 	b.include(proofs)
@@ -255,8 +259,9 @@ func Record(ctx context.Context, tx *sql.Tx, changes []Source, read func(string)
 	if err := b.load(ctx, tx, true); err != nil {
 		return err
 	}
-	b.apply(changes)
 	now := time.Now()
+	b.discardExpired(now)
+	b.apply(changes)
 	for k, g := range b.goals {
 		if !keys[k] {
 			delete(b.goals, k)

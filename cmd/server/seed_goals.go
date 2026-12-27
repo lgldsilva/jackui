@@ -21,21 +21,26 @@ func seedGoalWatch(d *appDeps) *seedgoal.Watch {
 	if d.publication != nil && d.publication.progress != nil {
 		w.Read = d.publication.progress.BytesRead
 	}
-	w.Observe = func() map[string]seedgoal.Proof {
+	w.HiddenActive = activeFilter(d)
+	w.Observe = func(wanted map[string]bool) map[string]seedgoal.Proof {
 		loaded := d.streamSrv.LoadedTorrents()
-		out := make(map[string]seedgoal.Proof, len(loaded))
-		for hash, l := range loaded {
-			out[hash] = d.streamSrv.GoalProof(l)
+		out := make(map[string]seedgoal.Proof, len(wanted))
+		for hash := range wanted {
+			if l, ok := loaded[hash]; ok {
+				out[hash] = d.streamSrv.GoalProof(l)
+			}
 		}
 		return out
 	}
 	return w
 }
 
-func startSeedGoals(ctx context.Context, d *appDeps) {
+func startSeedGoals(d *appDeps) {
 	if !seedGoalsEnabled(d) {
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	d.addCleanup(cancel)
 	w := seedGoalWatch(d)
 	lock := publicationseed.NamedLock(d.db, "jackui.seedgoal")
 	go func() {
