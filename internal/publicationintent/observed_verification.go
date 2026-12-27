@@ -111,6 +111,9 @@ func (s *Store) RecordObservedVerification(ctx context.Context, lease Lease, rea
 	if err != nil {
 		return Intent{}, err
 	}
+	if err := recordGoal(ctx, tx, out, nil); err != nil {
+		return Intent{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Intent{}, err
 	}

@@ -17,10 +17,31 @@ const CancelledFailure = "cancelled"
 // fenced. ErrNotFound when the owner has no such intent, ErrConflict once
 // it is past the point a cancellation can stop (remote created or final).
 func (s *Store) Cancel(ctx context.Context, owner int64, id string) (Intent, error) {
+	return s.CancelSample(ctx, owner, id, 0)
+}
+func (s *Store) CancelSample(ctx context.Context, owner int64, id string, n int64) (Intent, error) {
 	if !s.valid() || ctx == nil || owner <= 0 || id == "" {
 		return Intent{}, ErrInvalid
 	}
-	out, err := scanIntent(s.db.QueryRowContext(ctx, qCancelIntent, id, owner, CancelledFailure))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Intent{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	out, err := scanIntent(tx.QueryRowContext(ctx, qCancelIntent, id, owner, CancelledFailure))
+	if err == nil {
+		err = recordGoal(ctx, tx, out, func(key string) (int64, bool) {
+			if key == id {
+				return n, true
+			}
+			return 0, false
+		})
+	}
+	if err == nil {
+		err = tx.Commit()
+	} else {
+		_ = tx.Rollback()
+	}
 	if !errors.Is(err, ErrNotFound) {
 		return s.withArchive(ctx, out, NodeFenced(err))
 	}

@@ -27,8 +27,9 @@ type PublicationUserDeps struct {
 	}
 	// Progress reports the bytes this node has read for a source being
 	// published (nil: no progress is reported).
-	Progress     PublicationProgress
-	Destinations interface {
+	PrimaryProgress PublicationProgress
+	Progress        PublicationProgress
+	Destinations    interface {
 		GrantedTo(ctx context.Context, userID int64) ([]publicationdrive.UserDestination, error)
 	}
 	// Seeds turns seeding from Drive on and off (nil: the seed routes are
@@ -170,7 +171,15 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		registerPublicationFiles(p, *deps.Files)
 	}
 	p.DELETE("/intents/:id", func(c *gin.Context) {
-		in, err := deps.Intents.Cancel(c.Request.Context(), c.GetInt64(publicationUserKey), c.Param("id"))
+		ctx, owner, id := c.Request.Context(), c.GetInt64(publicationUserKey), c.Param("id")
+		var in publicationintent.Intent
+		var err error
+		if store, ok := deps.Intents.(*publicationintent.Store); ok && deps.PrimaryProgress != nil {
+			n, _ := deps.PrimaryProgress.BytesRead(id)
+			in, err = store.CancelSample(ctx, owner, id, n)
+		} else {
+			in, err = deps.Intents.Cancel(ctx, owner, id)
+		}
 		switch {
 		case errors.Is(err, publicationintent.ErrNotFound):
 			httpshared.RespondErrorMessage(c, http.StatusNotFound, "publication not found")
