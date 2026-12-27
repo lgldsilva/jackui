@@ -147,6 +147,12 @@ test.describe('oauth callback', () => {
 })
 
 test.describe('login journey', () => {
+  test('/login takes a signed-in visitor home', async ({ authedPage }) => {
+    await authedPage.goto('/login')
+    await expect(authedPage).toHaveURL(pageURL('/'))
+    await expect(authedPage.locator('input[type="password"]')).toHaveCount(0)
+  })
+
   test('admin logs in through the UI form', async ({ page }) => {
     await page.goto('/login')
     await page.locator('input[type="text"]').first().fill(ADMIN_USER)
