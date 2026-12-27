@@ -1,0 +1,58 @@
+import { act, renderHook } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import type { SeedGoal } from '../api/seedGoals'
+import { api } from '../api/http'
+import i18n from './i18n'
+import { goalDecision, goalWarning, useGoalFeed } from './seedGoals'
+
+vi.mock('../api/http', () => ({ api: { get: vi.fn() } }))
+const infoHash = 'a'.repeat(40)
+const goal: SeedGoal = { infoHash, generation: 1, state: 'stopped', eligibility: 'confirmed', historyUnknown: false,
+  remainingSeconds: 111600, remainingRatio: 0.4, reason: 'seed_not_requested', stoppedSince: null, alertLevel: 3, removedAt: null }
+const target = { infoHash: infoHash.toUpperCase(), userId: 5 }
+const fulfilled = { ...goal, state: 'fulfilled' as const, reason: '' as const, remainingSeconds: 0 }
+const decide = (g: SeedGoal) => goalDecision(g, false, i18n.t)
+
+it('formats remaining time, ratio and reason without claiming prior credit', async () => {
+  const before = i18n.language
+  await i18n.changeLanguage('pt-BR')
+  try {
+    expect(decide(goal).text).toBe('Faltam 31 h ou 0,4 de ratio · Seed não solicitado')
+    expect(decide({ ...goal, remainingRatio: null, remainingSeconds: 1, reason: '' }).text).toBe('Falta 1 h')
+    expect(decide(fulfilled)).toEqual({ risk: false, text: 'Cumprido' })
+    expect(decide({ ...goal, historyUnknown: true }).text).toContain('Histórico desconhecido')
+    expect(decide({ ...goal, eligibility: 'possible' }).text).toContain('Meta possível')
+  } finally { await i18n.changeLanguage(before) }
+})
+
+it('deduplicates by owner and normalized hash, never borrowing caller credit', () => {
+  const warn = (g: SeedGoal, userId = 5) => goalWarning([target, { infoHash, userId }], new Map([[infoHash,g]]), { viewer: 5, fallback: () => true }, i18n.t)
+  expect(warn(goal).split('31 h')).toHaveLength(2)
+  expect(warn(fulfilled)).toBe('')
+  expect(warn(fulfilled, 8)).toContain(i18n.t('downloads.page.goalOther'))
+  expect(warn({ ...fulfilled, eligibility: 'possible' })).not.toBe('')
+})
+
+it('rejects stale responses and clears fulfillment when offline or invalidated', async () => {
+  const { result } = renderHook(useGoalFeed)
+  const get = vi.mocked(api.get)
+  let resolve!: (value: { data: SeedGoal[] }) => void
+  const delayed = new Promise<{ data: SeedGoal[] }>(done => { resolve = done })
+  get.mockReturnValueOnce(delayed).mockResolvedValueOnce({ data: [goal] })
+  await act(async () => {
+    const old = result.current.refresh()
+    await result.current.refresh()
+    resolve({ data: [fulfilled] })
+    expect(await old).toBeUndefined()
+  })
+  expect(get).toHaveBeenCalledWith('/downloads/seed-goals')
+  expect(result.current.goals.get(infoHash)).toEqual(goal)
+  get.mockResolvedValueOnce({ data: [fulfilled] }).mockRejectedValueOnce(new Error('offline'))
+  await act(async () => { await result.current.refresh() })
+  expect(result.current.goals.size).toBe(1)
+  await act(async () => { await result.current.refresh() })
+  expect(result.current.goals.size).toBe(0)
+  expect(result.current.known.has(infoHash)).toBe(true)
+  act(() => result.current.invalidate())
+  expect(result.current.goals.size).toBe(0)
+})
