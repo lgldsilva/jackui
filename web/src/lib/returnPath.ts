@@ -18,6 +18,11 @@ export function rememberReturnPath(path: string): void {
   try { sessionStorage.setItem(KEY, path) } catch { /* storage blocked: best effort */ }
 }
 
+/** Forgets the remembered path: it belongs to one sign-in, not to the next. */
+export function forgetReturnPath(): void {
+  try { sessionStorage.removeItem(KEY) } catch { /* storage blocked */ }
+}
+
 // takeReturnPath returns (and forgets) the remembered path, or fallback.
 export function takeReturnPath(fallback: string): string {
   let saved: string | null = null
