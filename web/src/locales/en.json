@@ -1,5 +1,6 @@
 {
   "seriesSearch": {
+    "field": "Search for a TV show or filter the trending titles…",
     "title": "TV shows found",
     "searching": "Searching for TV shows…",
     "failed": "TV shows cannot be searched right now.",
@@ -468,7 +469,7 @@
     "any_year": "Any year",
     "filter_genre": "Filter by genre",
     "any_genre": "Any genre",
-    "filter_title": "Search for a TV show or filter the trending titles…",
+    "filter_title": "Filter by title...",
     "empty_title": "Nothing to show",
     "empty_hint": "Set <c>tmdb.api_key</c> (or <c>TMDB_API_KEY</c>) to see trending titles.",
     "load_error": "Couldn't load trending titles",

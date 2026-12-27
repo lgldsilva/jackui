@@ -798,7 +798,7 @@ func registerTMDBRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.GET("/tmdb/trending", handlers.TmdbTrending(deps.tmdbClient))
 	api.GET("/tmdb/genres", handlers.TmdbGenres(deps.tmdbClient))
 	api.GET("/tmdb/videos", handlers.TmdbVideos(deps.tmdbClient))
-	api.GET("/tmdb/search/tv", handlers.TmdbSearchSeries(deps.tmdbClient.SearchSeries))
+	api.GET("/tmdb/search/tv", seriesRoute(deps, handlers.TmdbSearchSeries(deps.tmdbClient.SearchSeries)))
 	api.GET("/tmdb/tv/:id/episodes", seriesRoute(deps, handlers.TmdbEpisodes(deps.tmdbClient.ReleasedEpisodes)))
 }
 

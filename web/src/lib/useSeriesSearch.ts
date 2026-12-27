@@ -3,8 +3,6 @@ import { searchSeries, type TmdbMatch } from '../api/tmdb'
 
 /** Typing pause before asking, in ms. */
 const PAUSE = 350
-/** Shorter names match half the catalog. */
-const MIN_LENGTH = 2
 
 export type SeriesSearch = { state: 'idle' | 'searching' | 'failed' } | { state: 'found'; series: TmdbMatch[] }
 type Answer = { name: string; series?: TmdbMatch[] }
@@ -15,7 +13,7 @@ export function useSeriesSearch(text: string): SeriesSearch {
   const name = text.trim()
   const [answer, setAnswer] = useState<Answer>()
   useEffect(() => {
-    if (name.length < MIN_LENGTH) return
+    if (!name) return
     const request = new AbortController()
     const timer = setTimeout(() => {
       searchSeries(name, request.signal).then(
@@ -23,9 +21,10 @@ export function useSeriesSearch(text: string): SeriesSearch {
         () => { if (!request.signal.aborted) setAnswer({ name }) },
       )
     }, PAUSE)
-    return () => { clearTimeout(timer); request.abort() }
+    // Asked again later, the same name starts over too.
+    return () => { clearTimeout(timer); request.abort(); setAnswer(undefined) }
   }, [name])
-  if (name.length < MIN_LENGTH) return { state: 'idle' }
+  if (!name) return { state: 'idle' }
   if (answer?.name !== name) return { state: 'searching' }
   return answer.series ? { state: 'found', series: answer.series } : { state: 'failed' }
 }

@@ -9,6 +9,7 @@ import TrailerModal from '../components/TrailerModal'
 import { tmdbTrending, tmdbGenres, tmdbRecommendations, tmdbDismissRecommendation, tmdbVideos, TmdbMatch, TmdbGenre, TmdbRecommendation } from '../api/client'
 import { groupRecommendations, recIdentity, removeRec, RecGroup } from '../lib/recsGroup'
 import { dedupeMatches } from '../lib/dedupeMatches'
+import { useSeriesAccess } from '../lib/useSeriesAccess'
 import { usePersistedState } from '../lib/storage'
 import { useQueryParam, useEnumQueryParam } from '../lib/useQueryState'
 import { useScrollRestoration } from '../lib/useScrollRestoration'
@@ -320,6 +321,8 @@ export default function DiscoverPage() {
     navigate(searchHref(searchQuery(m)))
   }
 
+  const series = useSeriesAccess() && filter !== 'movie'
+  const fieldLabel = t(series ? 'seriesSearch.field' : 'discover.filter_title')
   const q = query.trim().toLowerCase()
   const shown = (items || []).filter(
     m => (filter === 'all' || m.kind === filter) && (!q || m.title.toLowerCase().includes(q)),
@@ -411,8 +414,8 @@ export default function DiscoverPage() {
               type="text"
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder={t('discover.filter_title')}
-              aria-label={t('discover.filter_title')}
+              placeholder={fieldLabel}
+              aria-label={fieldLabel}
               className="w-full bg-surface-secondary border border-default rounded-lg pl-9 pr-8 py-2 text-base sm:text-sm text-text-primary placeholder-gray-500 focus:outline-none focus:border-green-500/50"
             />
             {query && (
@@ -425,7 +428,7 @@ export default function DiscoverPage() {
               </button>
             )}
           </div>
-        {filter !== 'movie' && <SeriesSearch name={query} />}
+        {series && <SeriesSearch name={query} />}
 
         <AsyncState
           loading={items === null}

@@ -420,9 +420,22 @@ paths:
             application/json:
               schema:
                 type: array
-                items: { type: object }
+                items:
+                  type: object
+                  required: [tmdbId, title, year, posterUrl, overview, voteAverage, kind]
+                  properties:
+                    tmdbId: { type: integer }
+                    title: { type: string }
+                    originalTitle: { type: string }
+                    year: { type: integer, description: 0 when unknown. }
+                    posterUrl: { type: string }
+                    overview: { type: string }
+                    voteAverage: { type: number }
+                    popularity: { type: number }
+                    kind: { type: string, enum: [tv] }
         '400': { description: Missing or too long name. }
         '401': { $ref: '#/components/responses/AuthError' }
+        '403': { description: No search permission. }
         '502': { description: TMDB unavailable. }
         '503': { description: No TMDB key configured. }
 

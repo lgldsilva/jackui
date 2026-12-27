@@ -3,14 +3,13 @@ import { Link } from 'react-router-dom'
 import { Loader2, Tv } from 'lucide-react'
 import type { TmdbMatch } from '../api/tmdb'
 import { useSeriesSearch } from '../lib/useSeriesSearch'
-import { useSeriesAccess } from '../lib/useSeriesAccess'
 
 /** Enough of a show to tell it from its namesakes. */
 function SeriesResult({ show }: { readonly show: TmdbMatch }) {
   const { t } = useTranslation()
   const original = show.originalTitle && show.originalTitle !== show.title ? show.originalTitle : ''
   return <li>
-    <Link to={`/series/${show.tmdbId}`} aria-label={t('seriesSearch.open', { title: show.title, year: show.year || '—' })}
+    <Link to={`/series/${show.tmdbId}`} aria-label={t('seriesSearch.open', { title: [show.title, original].filter(Boolean).join(' · '), year: show.year || '—' })}
       className="flex gap-3 h-full p-2 rounded-lg bg-surface-secondary border border-default hover:border-green-500/50 transition-colors">
       {show.posterUrl
         ? <img src={show.posterUrl} alt="" loading="lazy" className="w-16 aspect-[2/3] object-cover rounded shrink-0" />
@@ -25,7 +24,9 @@ function SeriesResult({ show }: { readonly show: TmdbMatch }) {
   </li>
 }
 
-function Outcome({ name }: { readonly name: string }) {
+/** Any TV show by name, whether or not it is trending: picking one opens the
+ * page that downloads its episodes. */
+export default function SeriesSearch({ name }: { readonly name: string }) {
   const { t } = useTranslation()
   const search = useSeriesSearch(name)
   switch (search.state) {
@@ -42,10 +43,4 @@ function Outcome({ name }: { readonly name: string }) {
         </ul>
       </section>
   }
-}
-
-/** Any TV show by name, whether or not it is trending: picking one opens the
- * page that downloads its episodes. */
-export default function SeriesSearch({ name }: { readonly name: string }) {
-  return useSeriesAccess() ? <Outcome name={name} /> : null
 }

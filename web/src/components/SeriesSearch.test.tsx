@@ -5,15 +5,14 @@ import { deferred } from '../lib/deferred.testutil'
 import i18n from 'i18next'
 import SeriesSearch from './SeriesSearch'
 
-const m = vi.hoisted(() => ({ search: vi.fn(), denied: '' }))
+const m = vi.hoisted(() => ({ search: vi.fn() }))
 vi.mock('../api/tmdb', () => ({ searchSeries: (...a: unknown[]) => m.search(...a) }))
-vi.mock('../auth/permissions', () => ({ usePermissions: () => ({ can: (p: string) => p !== m.denied }) }))
 
 const lost = { tmdbId: 7, title: 'Perdidos', originalTitle: 'Lost', year: 2004, posterUrl: '/p.jpg', overview: 'Uma ilha', voteAverage: 8, kind: 'tv' }
 const ui = (name: string) => <MemoryRouter><SeriesSearch name={name} /></MemoryRouter>
 const pause = (ms = 350) => act(() => vi.advanceTimersByTimeAsync(ms))
 
-beforeEach(() => { vi.useFakeTimers(); m.search.mockReset(); m.denied = '' })
+beforeEach(() => { vi.useFakeTimers(); m.search.mockReset() })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
 it('asks once the typing stops and links each show to its episodes', async () => {
@@ -58,9 +57,20 @@ it('tells a failure from a name nobody has', async () => {
   expect(screen.getByRole('status')).toHaveTextContent(i18n.t('seriesSearch.none', { name: 'zzz' }))
 })
 
-it.each([['l', ''], ['lost', 'search'], ['lost', 'downloads'], ['lost', 'stream'], ['lost', 'play']])('stays out of the way (%s, without %s)', async (name, denied) => {
-  m.denied = denied
-  const { container } = render(ui(name))
+it('starts over when the same name is typed again', async () => {
+  m.search.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce([lost])
+  const view = render(ui('v'))
+  await pause()
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  view.rerender(ui(''))
+  view.rerender(ui('v'))
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await pause()
+  expect(screen.getByRole('link', { name: i18n.t('seriesSearch.open', { title: 'Perdidos · Lost', year: 2004 }) })).toBeInTheDocument()
+})
+
+it('asks nothing without a name', async () => {
+  const { container } = render(ui('  '))
   await pause()
   expect(m.search).not.toHaveBeenCalled()
   expect(container).toBeEmptyDOMElement()

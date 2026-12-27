@@ -2,6 +2,7 @@ package tmdb
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -35,6 +36,21 @@ func TestSearchSeriesNothingFoundIsAnEmptyList(t *testing.T) {
 	client := catalogClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"results":[]}`) })
 	if got, err := client.SearchSeries(t.Context(), "zzz"); err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("got %#v, err %v", got, err)
+	}
+}
+
+func TestSearchSeriesReadsAFewPages(t *testing.T) {
+	for total, want := range map[int]int{0: 1, 1: 1, 2: 2, 3: 3, 40: maxSeriesPages} {
+		var pages []string
+		client := catalogClient(t, func(w http.ResponseWriter, r *http.Request) {
+			p := r.URL.Query().Get("page")
+			pages = append(pages, p)
+			_, _ = fmt.Fprintf(w, `{"total_pages":%d,"results":[{"id":%s,"name":"X"}]}`, total, p)
+		})
+		got, err := client.SearchSeries(t.Context(), "x")
+		if err != nil || len(got) != want || len(pages) != want || got[want-1].TmdbID != want {
+			t.Fatalf("%d pages: got %+v from %v, err %v", total, got, pages, err)
+		}
 	}
 }
 

@@ -42,7 +42,7 @@ test('review released episodes from Discover before queuing distinct files', asy
 
 test('find a show that is not trending and open its episodes', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 790 })
-  const show = { tmdbId: 9, kind: 'tv', title: 'Perdidos', originalTitle: 'Lost', year: 2004, posterUrl: '', overview: 'Uma ilha', voteAverage: 8 }
+  const show = { tmdbId: 9, kind: 'tv', title: 'Perdidos', originalTitle: 'Lost: ' + 'x'.repeat(80), year: 2004, posterUrl: '', overview: 'Uma ilha', voteAverage: 8 }
   const asked: (string | null)[] = []
   await page.route(/^https?:\/\/[^/]+\/api\//, route => {
     const { pathname, searchParams } = new URL(route.request().url())
@@ -56,7 +56,11 @@ test('find a show that is not trending and open its episodes', async ({ page }) 
   })
   await page.goto('/discover')
   await page.getByRole('textbox', { name: /Buscar uma série/ }).pressSequentially('lost', { delay: 20 })
-  await page.getByRole('link', { name: 'Episódios de Perdidos (2004)' }).click()
+  const found = page.getByRole('link', { name: `Episódios de Perdidos · ${show.originalTitle} (2004)` })
+  await expect(found).toBeVisible()
+  await expect(page.getByRole('textbox', { name: /Buscar uma série/ })).toBeFocused()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await found.click()
   await expect(page).toHaveURL(/\/series\/9$/)
   await expect(page.getByRole('button', { name: 'Baixar todos' })).toBeVisible()
   expect(asked).toEqual(['lost'])
