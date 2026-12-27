@@ -260,8 +260,24 @@ async function settleBackgroundRecommendations(harness: AuthHarness): Promise<vo
   throw new Error('background /api/recommendations fetches never settled')
 }
 
+// /login sends a signed-in visitor home, so a second account can only come from
+// a login page opened before the first one signed in, and that has not heard of
+// it yet. Open it first and keep it from hearing.
+async function openLoginThatMissesOtherTabs(page: Page, baseURL: string) {
+  await page.addInitScript(() => {
+    globalThis.addEventListener('storage', (ev) => ev.stopImmediatePropagation(), true)
+    Reflect.deleteProperty(globalThis, 'BroadcastChannel')
+  })
+  await page.goto(`${baseURL}/login`)
+  await expect(page.locator('input[type="password"]')).toBeVisible()
+}
+
 async function loginViaForm(page: Page, baseURL: string, username: string) {
   await page.goto(`${baseURL}/login`)
+  await submitLogin(page, username)
+}
+
+async function submitLogin(page: Page, username: string) {
   await page.locator('input[type="text"]').first().fill(username)
   await page.locator('input[type="password"]').first().fill('secret')
   await page.locator('button[type="submit"]').first().click()
@@ -276,6 +292,7 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       const tabA = await ctx.newPage()
       const tabB = await ctx.newPage()
 
+      await openLoginThatMissesOtherTabs(tabB, harness.baseURL)
       await loginViaForm(tabA, harness.baseURL, 'alice')
       expect(await getRefreshCookie(ctx)).toBe('refresh-alice')
 
@@ -288,7 +305,6 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       await refreshLatch.started
 
       // Tab B logs in as Bob while Tab A holds the refresh lock.
-      await tabB.goto(`${harness.baseURL}/login`)
       await tabB.locator('input[type="text"]').first().fill('bob')
       await tabB.locator('input[type="password"]').first().fill('secret')
       const clickB = tabB.locator('button[type="submit"]').first().click()
@@ -412,15 +428,16 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       const tabA = await ctx.newPage()
       const tabB = await ctx.newPage()
 
+      await openLoginThatMissesOtherTabs(tabB, harness.baseURL)
       await loginViaForm(tabA, harness.baseURL, 'alice')
 
       // Start passkey flow on Tab B; WebAuthn prompt stays open.
-      await tabB.goto(`${harness.baseURL}/login`)
       await tabB.locator('input[type="text"]').first().fill('bob')
       await tabB.getByRole('button', { name: /passkey/i }).click()
       await tabB.waitForFunction(() => typeof (globalThis as Record<string, unknown>).__resolvePasskeyPrompt === 'function')
 
       // While WebAuthn prompt is open, Tab A can still acquire the lock and complete a refresh!
+      await settleBackgroundRecommendations(harness)
       harness.setRecommendations401For('access-alice')
       await tabA.goto(`${harness.baseURL}/discover`)
       await expect.poll(() => tabA.evaluate(() => localStorage.getItem('jackui:auth.access'))).toBe(
@@ -460,6 +477,7 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       const tabA = await ctx.newPage()
       const tabB = await ctx.newPage()
 
+      await openLoginThatMissesOtherTabs(tabB, harness.baseURL)
       await loginViaForm(tabA, harness.baseURL, 'alice')
       await settleBackgroundRecommendations(harness)
       const tabARecHeaders: string[] = []
@@ -474,7 +492,7 @@ test.describe('cross-tab HttpOnly cookie & epoch coordination', () => {
       await recsLatch.started
 
       // Tab B logs in as Bob while Tab A's /api/recommendations request is in flight.
-      await loginViaForm(tabB, harness.baseURL, 'bob')
+      await submitLogin(tabB, 'bob')
       expect(await getRefreshCookie(ctx)).toBe('refresh-bob')
       // Wait for Tab A's cross-tab remount under Bob to settle before releasing Alice's 401.
       await tabA.waitForTimeout(200)
