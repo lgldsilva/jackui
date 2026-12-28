@@ -46,6 +46,21 @@ describe('whole series preview', () => {
   })
 })
 
+describe('failed searches', () => {
+  it('fails when no search answered, instead of reporting every episode as missing', async () => {
+    api.get.mockRejectedValue(new Error('Network Error'))
+    await expect(find()).rejects.toThrow('No search answered')
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('keeps the preview when one search answered, even with nothing found', async () => {
+    api.get.mockRejectedValue(new Error('Network Error')).mockResolvedValueOnce({ data: [] })
+    const plan = await find()
+    expect(plan.failedSearches).toBe(2)
+    expect(plan.choices.every(c => c.sources.length === 0)).toBe(true)
+  })
+})
+
 describe('candidate resolution', () => {
   it('resolves cold packs using only metadata, preserving alternatives and progress', async () => {
     api.get.mockResolvedValue({ data: [result('Blue Show S01'), result('Série.Azul.2024.1x02', other)] })
