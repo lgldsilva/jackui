@@ -180,6 +180,7 @@ func ActiveEnvOverrides() map[string]string {
 		"JACKUI_STREAM_DIR", "JACKUI_DOWNLOAD_DIR",
 		"JACKUI_SHARED_DIR",
 		"JACKUI_STREAM_MAX_GB",
+		"JACKUI_CACHE_TTL_DAYS",
 		"JACKUI_VIEWER_LEASE_MINUTES",
 		"JACKUI_STOP_AFTER_SECONDS",
 		"JACKUI_AUTH_ENABLED", "JACKUI_ALLOW_INSECURE_AUTH", "JACKUI_ADMIN_PASSWORD", "JACKUI_ADMIN_USERNAME", "JACKUI_JWT_SECRET",
@@ -228,6 +229,7 @@ func applyStreamEnv(cfg *Config) {
 		cfg.Stream.SharedDir = v
 	}
 	applyEnvInt(&cfg.Stream.MaxCacheGB, "JACKUI_STREAM_MAX_GB")
+	applyEnvInt(&cfg.Stream.CacheTTLDays, "JACKUI_CACHE_TTL_DAYS")
 	// JACKUI_VIEWER_LEASE_MINUTES bounds the viewer-lease TTL (0 → default 120;
 	// negatives fall back to the default — the TTL cannot be disabled).
 	applyEnvInt(&cfg.Stream.ViewerLeaseMinutes, "JACKUI_VIEWER_LEASE_MINUTES")

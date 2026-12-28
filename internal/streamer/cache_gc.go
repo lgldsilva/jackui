@@ -44,6 +44,10 @@ type CacheStats struct {
 	EvictedCount   int64      `json:"evictedCount"`
 	EvictedBytes   int64      `json:"evictedBytes"`
 	LastEvictionAt *time.Time `json:"lastEvictionAt,omitempty"`
+	// ExpiryBlocked says why the TTL removes nothing ("" = it is not blocked).
+	ExpiryBlocked string `json:"expiryBlocked,omitempty"`
+	// ExpiryBlockedBy counts the favourites behind ExpiryBlockedFavorites.
+	ExpiryBlockedBy int `json:"expiryBlockedBy,omitempty"`
 }
 
 // Stats walks the DataDir and returns disk usage stats.
@@ -120,6 +124,7 @@ func (s *Streamer) cacheStats(reuseSizes bool) (*CacheStats, error) {
 		st.LastEvictionAt = &last
 	}
 	s.evictMu.Unlock()
+	st.ExpiryBlocked, st.ExpiryBlockedBy = s.expiryBlock()
 
 	return st, nil
 }

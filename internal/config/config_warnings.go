@@ -83,6 +83,7 @@ func (c *Config) nonNegativeFields() []namedInt {
 		{"stream.metadata_seconds", int64(s.MetadataSeconds)},
 		{"stream.max_concurrent_transfers", int64(s.MaxConcurrentTransfers)},
 		{"stream.max_cache_gb", int64(s.MaxCacheGB)},
+		{"stream.cache_ttl_days", int64(s.CacheTTLDays)},
 		{"stream.viewer_lease_minutes", int64(s.ViewerLeaseMinutes)},
 		{"stream.stop_after_seconds", int64(s.StopAfterSeconds)},
 		{"stream.max_download_rate", s.MaxDownloadRate},

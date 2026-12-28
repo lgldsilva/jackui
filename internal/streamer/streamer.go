@@ -263,6 +263,8 @@ type Streamer struct {
 	evictedCount   int64
 	evictedBytes   int64
 	lastEvictionAt time.Time
+	// ttl is the cache expiry by last use (cache_ttl.go); guarded by mu.
+	ttl cacheTTL
 	// fileListBuilds counts full per-file snapshots (buildInfo with files), the
 	// O(files) operation hot paths must stay away from; tests pin that.
 	fileListBuilds atomic.Int64

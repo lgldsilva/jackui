@@ -128,3 +128,22 @@ func TestEnvIntInvalid(t *testing.T) {
 		t.Errorf("envInt = (%d,%v), want (42,true)", n, ok)
 	}
 }
+
+func TestCacheTTLEnvAndRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := defaultConfig()
+	if cfg.Stream.CacheTTLDays != 0 || cfg.Stream.CacheTTLFavorites {
+		t.Fatalf("an upgrade must not delete anything: %+v", cfg.Stream)
+	}
+	cfg.Stream.CacheTTLDays, cfg.Stream.CacheTTLFavorites = 45, true
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	for env, want := range map[string]int{"": 45, "7": 7, "-1": 45, "x": 45} {
+		t.Setenv("JACKUI_CACHE_TTL_DAYS", env)
+		got, err := Load(path)
+		if err != nil || got.Stream.CacheTTLDays != want || !got.Stream.CacheTTLFavorites {
+			t.Errorf("env %q: %+v, %v", env, got.Stream, err)
+		}
+	}
+}

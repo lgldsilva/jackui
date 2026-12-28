@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,10 @@ type streamSettingsBody struct {
 	PeersHighWater     int    `json:"peersHighWater"`
 	PieceHashers       int    `json:"pieceHashers"`
 	MaxCacheGB         int    `json:"maxCacheGB"`
+	// CacheTTLDays expires cached torrents unused for that long (0 = never);
+	// CacheTTLFavorites includes the favourites. Applied live.
+	CacheTTLDays      int  `json:"cacheTTLDays"`
+	CacheTTLFavorites bool `json:"cacheTTLFavorites"`
 	// SeedTrackers: substrings of announce URLs whose torrents keep
 	// seeding after use (e.g. "amigos-share"). Applied live, no restart.
 	SeedTrackers []string `json:"seedTrackers"`
@@ -70,6 +75,8 @@ func streamSettingsOf(st *config.StreamConfig) streamSettingsBody {
 		PeersHighWater:     st.PeersHighWater,
 		PieceHashers:       st.PieceHashers,
 		MaxCacheGB:         st.MaxCacheGB,
+		CacheTTLDays:       st.CacheTTLDays,
+		CacheTTLFavorites:  st.CacheTTLFavorites,
 		SeedTrackers:       st.SeedTrackers,
 		HLSMediaRenditions: st.HLSMediaRenditions,
 	}
@@ -87,6 +94,7 @@ func streamSettingsBase(st *config.StreamConfig) streamSettingsBody {
 	for _, n := range []*int{&b.ReadaheadMB, &b.MaxConnsPerTorrent, &b.HalfOpenConns, &b.PeersHighWater, &b.PieceHashers, &b.MaxCacheGB} {
 		*n = max(*n, 0)
 	}
+	b.CacheTTLDays = min(max(b.CacheTTLDays, 0), streamer.MaxCacheTTLDays)
 	b.SeedTrackers = slices.Clone(b.SeedTrackers)
 	return b
 }
@@ -128,6 +136,9 @@ func validateStreamSettings(b *streamSettingsBody) string {
 		b.PeersHighWater < 0 || b.PieceHashers < 0 || b.MaxCacheGB < 0
 	if negInt {
 		return "numeric values must be >= 0"
+	}
+	if b.CacheTTLDays < 0 || b.CacheTTLDays > streamer.MaxCacheTTLDays {
+		return "cacheTTLDays must be between 0 and " + strconv.Itoa(streamer.MaxCacheTTLDays)
 	}
 	if b.StorageBackend != config.StorageBackendFile && b.StorageBackend != config.StorageBackendMmap {
 		return "invalid storageBackend (use \"file\" or \"mmap\")"
@@ -171,13 +182,15 @@ func applyStreamSettings(st *config.StreamConfig, b *streamSettingsBody) {
 	st.PeersHighWater = b.PeersHighWater
 	st.PieceHashers = b.PieceHashers
 	st.MaxCacheGB = b.MaxCacheGB
+	st.CacheTTLDays = b.CacheTTLDays
+	st.CacheTTLFavorites = b.CacheTTLFavorites
 	st.SeedTrackers = b.SeedTrackers
 	st.HLSMediaRenditions = b.HLSMediaRenditions
 }
 
 // StreamUpdateSettings handles PUT /api/stream/settings (AdminOnly). An omitted
 // (or null) field keeps its value. Validates, persists to config.yaml, applies
-// live whatever it can (rate limits + readahead + seed trackers) and returns
+// live whatever it can (rate limits + readahead + cache TTL + seed trackers) and returns
 // {restartRequired} for what only takes effect after a restart.
 func StreamUpdateSettings(cfg *config.Config, configPath string, s *streamer.Streamer) gin.HandlerFunc {
 	saver := streamSettingsSaver{cfg: cfg, path: configPath, s: s}
@@ -229,6 +242,7 @@ func (p streamSettingsSaver) saveSettings(raw []byte) (streamSettingsBody, rateL
 	}
 	if err == nil && p.s != nil {
 		p.s.SetStreamReadahead(b.ReadaheadMB)
+		p.s.SetCacheTTL(b.CacheTTLDays, b.CacheTTLFavorites)
 	}
 	return b, limits, err
 }

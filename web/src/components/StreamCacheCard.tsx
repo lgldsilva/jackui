@@ -166,6 +166,11 @@ function CacheUsageSummary({
           {t('stream.cache.disk_label')} <span className="text-text-secondary">{formatBytes(stats.diskFree)} {t('stream.cache.free')}</span> {t('stream.cache.of')} {formatBytes(stats.diskTotal)}
         </p>
       )}
+      {stats.expiryBlocked && (
+        <p className="text-xs text-yellow-600 dark:text-yellow-400">
+          {t(`stream.cache.expiry_blocked_${stats.expiryBlocked}`, { count: stats.expiryBlockedBy ?? 0 })}
+        </p>
+      )}
       {stats.evictedCount > 0 && (
         <p className="text-xs text-text-muted">
           {t('stream.cache.lru_recycled')}{' '}

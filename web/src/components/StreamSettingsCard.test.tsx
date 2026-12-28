@@ -13,6 +13,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en')
   m.get.mockResolvedValue({
     ...tuning, maxDownloadRate: 300001, maxUploadRate: 0, storageBackend: 'file', maxCacheGB: 0,
+    cacheTTLDays: 0, cacheTTLFavorites: false,
     seedTrackers: [], hlsMediaRenditions: false, defaults: tuning,
     rateLimits: { down: 300001, up: 0, effectiveDown: 300001, effectiveUp: 0 },
   })
@@ -39,6 +40,23 @@ describe('StreamSettingsCard bandwidth', () => {
     save()
     expect(await screen.findByText('Invalid values')).toBeInTheDocument()
     expect(m.put).not.toHaveBeenCalled()
+  })
+})
+
+describe('StreamSettingsCard cache expiry', () => {
+  it('keeps favorites by default and saves both choices', async () => {
+    render(<StreamSettingsCard />)
+    const keep = await screen.findByRole('checkbox', { name: 'Keep favorites' })
+    expect(keep).toBeChecked()
+    fireEvent.change(screen.getByLabelText(/^Delete after days/), { target: { value: '30' } })
+    save()
+    await waitFor(() => expect(m.put).toHaveBeenCalledTimes(1))
+    expect(m.put.mock.calls[0][0]).toMatchObject({ cacheTTLDays: 30, cacheTTLFavorites: false })
+    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled())
+    fireEvent.click(keep)
+    save()
+    await waitFor(() => expect(m.put).toHaveBeenCalledTimes(2))
+    expect(m.put.mock.calls[1][0]).toMatchObject({ cacheTTLDays: 30, cacheTTLFavorites: true })
   })
 })
 

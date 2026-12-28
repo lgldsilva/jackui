@@ -1,0 +1,150 @@
+package streamer
+
+import (
+	"context"
+	"database/sql"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/anacrolix/torrent/metainfo"
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/lgldsilva/jackui/internal/dbutil"
+)
+
+// CacheHolds answers, from the shared database, which torrents the cache TTL
+// must leave alone. It reads the tables directly, so a node without a download
+// queue (the edge) applies the same rules as the primary.
+type CacheHolds struct{ db *dbutil.DB }
+
+// NewCacheHolds wires the store onto the shared Postgres pool.
+func NewCacheHolds(pool *sql.DB) *CacheHolds {
+	if pool == nil {
+		return nil
+	}
+	return &CacheHolds{db: dbutil.Wrap(pool)}
+}
+
+// Everything but favourites: any download row whatever its status, seeds (one
+// whose boot resume failed is in no in-memory set), seed goals, publications
+// still reading this disk, and what the library saw played since the cutoff.
+const sqlHeldTorrents = `
+	SELECT lower(COALESCE(info_hash, '')), COALESCE(name, '') FROM downloads
+	UNION SELECT lower(info_hash), COALESCE(name, '') FROM seeds
+	UNION SELECT lower(info_hash), '' FROM seed_goals
+	UNION SELECT split_part(lower(source_path), '/', 2), '' FROM publication_intents
+		WHERE state NOT IN ('remote_verified', 'failed') AND starts_with(lower(source_path), 'torrent/')
+	UNION SELECT lower(info_hash), '' FROM library WHERE last_played_at > ?`
+
+// heldTorrents is one reading of the holds.
+type heldTorrents struct {
+	hashes, names map[string]bool
+	paths         []string // both ends of the file moves not finished yet
+	favNames      map[string]bool
+	// nameless are the favourites no hash identifies, by normalized name.
+	nameless []string
+}
+
+func (c *CacheHolds) load(ctx context.Context, since time.Time, favorites bool) (*heldTorrents, error) {
+	h := &heldTorrents{hashes: map[string]bool{}, names: map[string]bool{}, favNames: map[string]bool{}}
+	err := c.eachPair(ctx, func(hash, name string) {
+		h.hashes[hash], h.names[name] = true, true
+	}, sqlHeldTorrents, since)
+	if err != nil {
+		return nil, err
+	}
+	err = c.eachPair(ctx, func(src, dst string) {
+		h.paths = append(h.paths, filepath.Clean(src), filepath.Clean(dst))
+	}, `SELECT src, dst FROM pending_transfers`)
+	if err != nil || !favorites {
+		return h, err
+	}
+	err = c.eachPair(ctx, h.addFavorite,
+		`SELECT name, COALESCE(info_hash, '') || ' ' || COALESCE(magnet, '') FROM favorites`)
+	return h, err
+}
+
+func (c *CacheHolds) eachPair(ctx context.Context, add func(a, b string), query string, args ...any) error {
+	rows, err := c.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			return err
+		}
+		add(a, b)
+	}
+	return rows.Err()
+}
+
+// addFavorite holds a favourite by every identity it has: a stored hash can be
+// a guess (RecoverViaSearch), so the name counts even when there is one.
+func (h *heldTorrents) addFavorite(name, source string) {
+	hash, magnet, _ := strings.Cut(source, " ")
+	known := false
+	if hash != "" {
+		h.hashes[strings.ToLower(hash)], known = true, true
+	}
+	if m, err := metainfo.ParseMagnetUri(magnet); err == nil && !m.InfoHash.IsZero() {
+		h.hashes[m.InfoHash.HexString()], known = true, true
+	}
+	h.names[name] = true
+	key := normalizeEntryName(name)
+	if key != "" {
+		h.favNames[key] = true
+	}
+	if !known {
+		h.nameless = append(h.nameless, key)
+	}
+}
+
+// unidentified counts the favourites that no hash and no cache entry's name
+// identify. Any entry could be theirs.
+func (h *heldTorrents) unidentified(entries []CacheEntry) int {
+	onDisk := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		onDisk[normalizeEntryName(e.Path)] = true
+	}
+	n := 0
+	for _, key := range h.nameless {
+		if key == "" || !onDisk[key] {
+			n++
+		}
+	}
+	return n
+}
+
+// holds reports whether the entry called name, of any of these torrents, must stay.
+func (h *heldTorrents) holds(dataDir, name string, hashes []string) bool {
+	for _, hash := range hashes {
+		if h.hashes[hash] {
+			return true
+		}
+	}
+	if h.names[name] || h.names[strings.TrimSuffix(name, partSuffix)] || h.favNames[normalizeEntryName(name)] {
+		return true
+	}
+	full := filepath.Join(dataDir, name)
+	for _, p := range h.paths {
+		if p == full || strings.HasPrefix(p, full+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeEntryName reduces a title to its letters and digits, of any script,
+// without case or accents, so "Ação.2020" and "acao 2020" are the same.
+func normalizeEntryName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, norm.NFKD.String(strings.TrimSuffix(name, partSuffix)))
+}

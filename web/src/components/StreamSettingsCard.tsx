@@ -23,6 +23,8 @@ type Form = {
   peersHighWater: number
   pieceHashers: number
   maxCacheGB: number
+  cacheTTLDays: number
+  cacheKeepFavorites: boolean
   // Edited as text (one tracker per line); converted to []string on save.
   seedTrackersText: string
   hlsMediaRenditions: boolean
@@ -39,6 +41,8 @@ function toForm(s: StreamSettings): Form {
     peersHighWater: s.peersHighWater,
     pieceHashers: s.pieceHashers,
     maxCacheGB: s.maxCacheGB,
+    cacheTTLDays: s.cacheTTLDays ?? 0,
+    cacheKeepFavorites: !s.cacheTTLFavorites,
     seedTrackersText: (s.seedTrackers ?? []).join('\n'),
     hlsMediaRenditions: s.hlsMediaRenditions ?? false,
   }
@@ -59,6 +63,8 @@ function toPayload(f: Form): StreamSettings | null {
     peersHighWater: f.peersHighWater,
     pieceHashers: f.pieceHashers,
     maxCacheGB: f.maxCacheGB,
+    cacheTTLDays: f.cacheTTLDays,
+    cacheTTLFavorites: !f.cacheKeepFavorites,
     seedTrackers: f.seedTrackersText
       .split('\n')
       .map((l) => l.trim())
@@ -247,6 +253,28 @@ export default function StreamSettingsCard() {
         <NumberField label={t('stream.readahead_label')} value={form.readaheadMB} onChange={(n) => set('readaheadMB', n)}
           placeholder={defaults.readaheadMB} suffix="MB"
           hint={t('stream.readahead_hint')} />
+      </div>
+
+      {/* Cache expiry — live */}
+      <div className="flex flex-col gap-3">
+        <SectionTitle title={t('stream.cache_ttl_title')} badge="live" />
+        <NumberField label={t('stream.cache_ttl_label')} value={form.cacheTTLDays} onChange={(n) => set('cacheTTLDays', n)}
+          placeholder={t('stream.cache_ttl_never')} suffix={t('stream.cache_ttl_days')}
+          hint={t('stream.cache_ttl_hint')} />
+        <label htmlFor="cache-keep-favorites" className="flex items-start gap-3 cursor-pointer">
+          <input
+            id="cache-keep-favorites"
+            type="checkbox"
+            aria-label={t('stream.cache_ttl_keep_favorites')}
+            checked={form.cacheKeepFavorites}
+            onChange={(e) => set('cacheKeepFavorites', e.target.checked)}
+            className="mt-1 h-5 w-5 shrink-0 accent-accent"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm text-text-primary">{t('stream.cache_ttl_keep_favorites')}</span>
+            <span className="text-[11px] text-text-muted">{t('stream.cache_ttl_keep_favorites_hint')}</span>
+          </span>
+        </label>
       </div>
 
       {/* Cache — requires restart */}

@@ -95,8 +95,8 @@ func (s *Streamer) finishOpen(ctx context.Context, t *torrent.Torrent, mi *metai
 	return s.registerOpen(t, preview), nil
 }
 
-// Keep new Adds out between the orphan check and Drop. No metadata wait or
-// database call runs under the gate.
+// Keep new Adds out between the orphan check and Drop. No metadata wait and no
+// long database call runs under the gate.
 func (s *Streamer) cancelOpen(t *torrent.Torrent) {
 	s.addGate.Lock()
 	defer s.addGate.Unlock()

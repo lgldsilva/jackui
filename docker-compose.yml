@@ -91,6 +91,8 @@ services:
       # Piece cache (torrent pieces) lives on the LVM disk; not a database.
       - JACKUI_STREAM_DIR=/data/streams
       - JACKUI_STREAM_MAX_GB=${JACKUI_STREAM_MAX_GB:-50}
+      # No default: unset must not override the value saved in the UI.
+      - JACKUI_CACHE_TTL_DAYS=${JACKUI_CACHE_TTL_DAYS:-}
       # Stream-only grace window (stop_after_seconds): dropped once this many
       # seconds have passed since the last viewer lease was released AND since
       # the last read; a read restarts the count. No default on
