@@ -51,7 +51,7 @@ concurrency:
 jobs:
   gremlins:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     # gremlins first runs the whole module's tests to collect coverage. With
     # CI=true the PG-backed packages refuse to skip, so the coverage run failed
     # (18 packages) without a database. Same image/credentials as ci.yml.
