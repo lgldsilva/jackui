@@ -42,8 +42,8 @@ func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta, hidden *ma
 	hash := strings.ToLower(d.InfoHash)
 	switch {
 	case d.FileIndex == downloads.FileIndexWholeTorrent:
-		if files, ok := managerFilesOf(meta, hash); ok {
-			files = hidden.visibleFiles(hash, files)
+		if info, ok := managerTorrentOf(meta, hash); ok && len(info.Files) > 0 {
+			files := hidden.visibleFiles(hash, info)
 			out := make([]ManagerFile, 0, len(files))
 			id := d.ID
 			for _, f := range files {
@@ -178,18 +178,6 @@ func (m *managerMetaCache) Info(infoHash string) (*streamer.TorrentInfo, bool) {
 	}
 	m.resolved[key] = v
 	return v, v != nil
-}
-
-// managerFilesOf returns the live file list of hash (nil meta = not live).
-func managerFilesOf(meta ManagerTorrentMeta, hash string) ([]streamer.FileInfo, bool) {
-	if meta == nil {
-		return nil, false
-	}
-	info, ok := meta.Info(hash)
-	if !ok || info == nil || len(info.Files) == 0 {
-		return nil, false
-	}
-	return info.Files, true
 }
 
 // managerTorrentOf returns the live torrent info of hash (nil meta = not live).

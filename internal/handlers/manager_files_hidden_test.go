@@ -121,6 +121,12 @@ func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
 		{name: "a file named like another torrent's favourite", intents: pack, filter: names("one.mkv"), want: []string{"drive:p1", "drive:p2", "drive:p3"}},
 		{name: "a Drive seed named like another torrent's favourite", intents: pack, filter: names("one.mkv"), want: []string{"drive:p1", "drive:p2", "drive:p3"},
 			rows: []downloads.Download{{ID: 5, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "one.mkv", KeepSeeding: true, FilePath: "/mnt/drive/Movies/one.mkv", Status: downloads.StatusCompleted}}},
+		{name: "copies at two destinations, one folder hidden", filter: paths("/mnt/drive/Movies"), want: []string{"drive:m2"},
+			rows:    []downloads.Download{{ID: 6, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "one.mkv", KeepSeeding: true, FilePath: "/mnt/drive/Movies/one.mkv", Status: downloads.StatusCompleted}},
+			intents: []publicationintent.Intent{mgrIntent("m1", mgrHashA, "0", "", "one.mkv"), elsewhere(mgrIntent("m2", mgrHashA, "0", "", "one.mkv"))}},
+		{name: "a file named like a favourite, torrent named by its download", known: &knownFake{}, filter: names("one.mkv"), want: []string{"drive:k1", "local:7:0"},
+			rows:    []downloads.Download{{ID: 7, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Pack", FilePath: "/data/one.mkv", Status: downloads.StatusCompleted}},
+			intents: []publicationintent.Intent{mgrIntent("k1", mgrHashA, "0", "", "one.mkv")}},
 		{name: "folder of the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/" + packA + "/Extras"), want: []string{"drive:p1", "drive:p3"}},
 		{name: "loose file on the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/Other.mkv"), want: []string{"drive:p1", "drive:p2"}},
 		{name: "folder with a longer name", intents: pack, filter: paths("/mnt/drive/Mov"), want: []string{"drive:p1", "drive:p2", "drive:p3"}},
@@ -137,6 +143,32 @@ func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
 				t.Errorf("shown = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func elsewhere(in publicationintent.Intent) publicationintent.Intent {
+	in.DestinationID = "unmounted"
+	return in
+}
+
+// A torrent's name may hold a "/"; its folder on disk does not.
+func TestManagerFiles_HiddenSubfolderOfTorrentNamedWithSlash(t *testing.T) {
+	rows := []downloads.Download{{ID: 1, UserID: 1, InfoHash: mgrHashA, FileIndex: downloads.FileIndexWholeTorrent,
+		Name: "Show/S1", FilePath: "/data/Show_S1", Status: downloads.StatusCompleted}}
+	intents := []publicationintent.Intent{mgrIntent("d0", mgrHashA, "0", "", "one.mkv"), mgrIntent("d1", mgrHashA, "1", "", "two.mkv")}
+	filter := hiddenDownloadFilter{prefixes: []string{"/data/Show_S1/Secret"}}
+	live := &managerMetaFake{byHash: map[string]*streamer.TorrentInfo{mgrHashA: managerTorrent(mgrHashA, "Show/S1", "seeding", []streamer.FileInfo{
+		mgrFiles(0, "Show/S1/one.mkv", 1, 1, 1), mgrFiles(1, "Show/S1/Secret/two.mkv", 1, 1, 1)})}}
+	record := &knownFake{metas: map[string]*streamer.CachedMeta{mgrHashA: {Name: "Show/S1", Files: []streamer.CachedFile{
+		{Index: 0, Path: "Show/S1/one.mkv"}, {Index: 1, Path: "Show/S1/Secret/two.mkv"}}}}}
+	deps := ManagerFilesDeps{Downloads: &managerRowsFake{rows: rows}, Intents: &managerIntentsFake{rows: intents}, Known: record}
+
+	if got, want := mgrIDs(t, deps, filter), []string{"drive:d0", "local:1"}; !slices.Equal(got, want) {
+		t.Errorf("not live: shown = %v, want %v", got, want)
+	}
+	deps.Meta = live
+	if got, want := mgrIDs(t, deps, filter), []string{"drive:d0", "local:1:0"}; !slices.Equal(got, want) {
+		t.Errorf("live: shown = %v, want %v", got, want)
 	}
 }
 

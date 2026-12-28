@@ -73,12 +73,18 @@ func (m *managerCurtain) hidesRow(d downloads.Download) bool {
 	if d.KeepSeeding {
 		d.Name = "" // a Drive seed is named after its file, not the torrent
 	}
+	if d.Name != "" && d.Status == downloads.StatusCompleted {
+		m.named[hash] = true // finished: the row carries the torrent's real name
+	}
 	switch {
 	case !m.hides(d):
 		if d.FileIndex == downloads.FileIndexWholeTorrent && m.hidesBelow(d.FilePath) {
 			m.roots[hash] = d.FilePath
 		}
 		return false
+	case d.KeepSeeding && !m.curtain.Hashes[hash]:
+		// Its path is one Drive copy, judged by its own destination: the same
+		// file may be visible at another.
 	case d.FileIndex >= 0 && !curtainHidden(hash, d.Name, m.curtain):
 		m.files[managerFileKey(hash, d.FileIndex)] = true
 	default:
@@ -94,31 +100,29 @@ func (m *managerCurtain) hidesBelow(root string) bool {
 
 // visibleFiles drops the files of a whole-torrent row that sit in a hidden
 // folder below it (the row itself is not hidden).
-func (m *managerCurtain) visibleFiles(hash string, files []streamer.FileInfo) []streamer.FileInfo {
+func (m *managerCurtain) visibleFiles(hash string, info *streamer.TorrentInfo) []streamer.FileInfo {
 	root, ok := m.roots[hash]
 	if !ok {
-		return files
+		return info.Files
 	}
 	delete(m.roots, hash) // judged here, nothing left to look up
-	out := make([]streamer.FileInfo, 0, len(files))
-	for _, f := range files {
-		if !m.judgeFile(hash, root, f.Index, f.Path) {
+	out := make([]streamer.FileInfo, 0, len(info.Files))
+	for _, f := range info.Files {
+		if !m.judgeFile(managerFileKey(hash, f.Index), root, info.Name, f.Path) {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
-// judgeFile looks a torrent's file up below root, where the download keeps it
-// without the torrent's own folder (which root may have renamed).
-func (m *managerCurtain) judgeFile(hash, root string, index int, path string) bool {
-	if _, rest, ok := strings.Cut(path, "/"); ok {
-		path = rest
-	}
-	if !m.hidesPath(filepath.Join(root, filepath.FromSlash(path))) {
+// judgeFile looks a torrent's file up below root, where the download keeps it.
+// One with no valid place there is hidden: it cannot be told.
+func (m *managerCurtain) judgeFile(key, root, torrentName, path string) bool {
+	onDisk, err := downloads.TorrentFilePath(root, torrentName, path)
+	if err == nil && !m.hidesPath(onDisk) {
 		return false
 	}
-	m.files[managerFileKey(hash, index)] = true
+	m.files[key] = true
 	return true
 }
 
@@ -167,7 +171,7 @@ func (m *managerCurtain) learnFiles(ctx context.Context, hashes []string) {
 			continue
 		}
 		for _, f := range meta.Files {
-			m.judgeFile(hash, m.roots[hash], f.Index, f.Path)
+			m.judgeFile(managerFileKey(hash, f.Index), m.roots[hash], meta.Name, f.Path)
 		}
 	}
 }
