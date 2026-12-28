@@ -89,25 +89,10 @@ func (s *Streamer) OpenCleanMetainfo(ctx context.Context, h metainfo.Hash) (*os.
 // private, the well-known public ones among the cached.
 func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash, trackers []string) (*os.File, error) {
 	return s.openMetainfo(ctx, h, func(mi *metainfo.MetaInfo) *metainfo.MetaInfo {
-		cached := append([][]string{{mi.Announce}}, mi.AnnounceList...)
 		out := metainfo.MetaInfo{InfoBytes: mi.InfoBytes, PieceLayers: provenLayers(mi)}
-		seen := map[string]bool{}
-		add := func(tr string) {
-			if !seen[tr] {
-				seen[tr] = true
+		for _, tr := range append(slices.Clone(trackers), sharedTrackers(mi)...) {
+			if !slices.ContainsFunc(out.AnnounceList, func(tier []string) bool { return tier[0] == tr }) {
 				out.AnnounceList = append(out.AnnounceList, []string{tr})
-			}
-		}
-		for _, tr := range trackers {
-			add(tr)
-		}
-		if !privateInfoBytes(mi.InfoBytes) && !protectedAnnounces(cached) {
-			for _, tier := range cached {
-				for _, tr := range tier {
-					if sharedTracker(tr) {
-						add(tr)
-					}
-				}
 			}
 		}
 		if len(out.AnnounceList) > 0 {
@@ -115,6 +100,22 @@ func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash
 		}
 		return &out
 	})
+}
+
+// sharedTrackers is the trackers of a cached torrent that anyone may see: none
+// for a private one, else the public ones JackUI itself knows. No other URL is
+// known to be the same for everybody.
+func sharedTrackers(mi *metainfo.MetaInfo) (shared []string) {
+	cached := append([][]string{{mi.Announce}}, mi.AnnounceList...)
+	if privateInfoBytes(mi.InfoBytes) || protectedAnnounces(cached) {
+		return nil
+	}
+	for _, tr := range slices.Concat(cached...) {
+		if slices.ContainsFunc(publicTrackers, func(tier []string) bool { return slices.Contains(tier, tr) }) {
+			shared = append(shared, tr)
+		}
+	}
+	return shared
 }
 
 // provenLayers is the piece layers (BitTorrent v2) that the info itself vouches
@@ -139,12 +140,6 @@ func provenLayers(mi *metainfo.MetaInfo) map[string]string {
 		}
 	})
 	return proven
-}
-
-// sharedTracker: one of the public trackers JackUI itself knows. No other URL
-// is known to be the same for everybody.
-func sharedTracker(raw string) bool {
-	return slices.ContainsFunc(publicTrackers, func(tier []string) bool { return slices.Contains(tier, raw) })
 }
 
 // openMetainfo serves h's cached file itself when edit and the cleaning leave
