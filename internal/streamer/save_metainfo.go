@@ -90,9 +90,7 @@ func (s *Streamer) OpenCleanMetainfo(ctx context.Context, h metainfo.Hash) (*os.
 func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash, trackers []string) (*os.File, error) {
 	return s.openMetainfo(ctx, h, func(mi *metainfo.MetaInfo) *metainfo.MetaInfo {
 		cached := append([][]string{{mi.Announce}}, mi.AnnounceList...)
-		out := *mi
-		out.Announce, out.AnnounceList, out.UrlList, out.Nodes = "", nil, nil, nil
-		out.Comment, out.CreatedBy, out.CreationDate = "", "", 0
+		out := metainfo.MetaInfo{InfoBytes: mi.InfoBytes, PieceLayers: provenLayers(mi)}
 		seen := map[string]bool{}
 		add := func(tr string) {
 			if !seen[tr] {
@@ -117,6 +115,30 @@ func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash
 		}
 		return &out
 	})
+}
+
+// provenLayers is the piece layers (BitTorrent v2) that the info itself vouches
+// for, nil when it does not: any other entry is free text.
+func provenLayers(mi *metainfo.MetaInfo) map[string]string {
+	if len(mi.PieceLayers) == 0 {
+		return nil
+	}
+	info, err := mi.UnmarshalInfo()
+	if err != nil || metainfo.ValidatePieceLayers(mi.PieceLayers, &info.FileTree, info.PieceLength) != nil {
+		return nil
+	}
+	proven := map[string]string{}
+	info.FileTree.Walk(nil, func(_ []string, f *metainfo.FileTree) {
+		if f.IsDir() {
+			return
+		}
+		if root := f.PiecesRootAsByteArray(); root.Ok {
+			if layer, ok := mi.PieceLayers[string(root.Value[:])]; ok {
+				proven[string(root.Value[:])] = layer
+			}
+		}
+	})
+	return proven
 }
 
 // sharedTracker: one of the public trackers JackUI itself knows. No other URL
