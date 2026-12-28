@@ -78,16 +78,61 @@ func (s *Streamer) writeCleanTemp(mi *metainfo.MetaInfo) (*os.File, error) {
 // texts were cleaned is answered with a cleaned copy that nobody else sees: the
 // cached file, which an add may be replacing right now, is not touched.
 func (s *Streamer) OpenCleanMetainfo(ctx context.Context, h metainfo.Hash) (*os.File, error) {
+	return s.openMetainfo(ctx, h, func(mi *metainfo.MetaInfo) *metainfo.MetaInfo { return mi })
+}
+
+// OpenMetainfoWithTrackers is OpenCleanMetainfo for a caller who may not see
+// the cached announces: the cache is shared, and a private torrent's trackers
+// carry the passkey of whoever added it. Such a torrent is answered with the
+// caller's own trackers instead; any other one as it is cached.
+func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash, trackers []string) (*os.File, error) {
+	return s.openMetainfo(ctx, h, func(mi *metainfo.MetaInfo) *metainfo.MetaInfo {
+		if !carriesCredentials(mi) {
+			return mi
+		}
+		out := *mi
+		out.Announce, out.AnnounceList, out.UrlList, out.Nodes = "", nil, nil, nil
+		for _, tr := range trackers {
+			out.AnnounceList = append(out.AnnounceList, []string{tr})
+		}
+		if len(trackers) > 0 {
+			out.Announce = trackers[0]
+		}
+		return &out
+	})
+}
+
+// carriesCredentials: a private torrent, one of a tracker known to hand out
+// personal announces, or any URL with something that looks like a key.
+func carriesCredentials(mi *metainfo.MetaInfo) bool {
+	tiers := mi.UpvertedAnnounceList()
+	if privateInfoBytes(mi.InfoBytes) || protectedAnnounces(tiers) {
+		return true
+	}
+	for _, urls := range append([][]string{mi.UrlList}, tiers...) {
+		for _, u := range urls {
+			if blankKeys(u) != u {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// openMetainfo serves h's cached file itself when edit and the cleaning leave
+// it alone, a private copy otherwise.
+func (s *Streamer) openMetainfo(ctx context.Context, h metainfo.Hash, edit func(*metainfo.MetaInfo) *metainfo.MetaInfo) (*os.File, error) {
 	cached, err := os.Open(s.metainfoPath(h))
 	if err != nil {
 		return nil, err
 	}
 	serve := cached
 	err = parseInTurn(ctx, cached, func(mi *metainfo.MetaInfo) error {
-		if c := cleanMetainfo(mi); c.Comment == mi.Comment && c.CreatedBy == mi.CreatedBy {
+		out := edit(mi)
+		if c := cleanMetainfo(out); out == mi && c.Comment == mi.Comment && c.CreatedBy == mi.CreatedBy {
 			return nil
 		}
-		copied, err := s.writeCleanTemp(mi)
+		copied, err := s.writeCleanTemp(out)
 		if err != nil {
 			return err
 		}

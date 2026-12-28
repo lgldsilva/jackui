@@ -15,6 +15,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/torrentcap"
@@ -241,7 +242,7 @@ func ensureMetainfo(c *gin.Context, s *streamer.Streamer, h metainfo.Hash, magne
 
 func serveTorrentFile(c *gin.Context, s *streamer.Streamer, h metainfo.Hash, mi *metainfo.Magnet) {
 	path := s.MetainfoPath(h)
-	f, err := s.OpenCleanMetainfo(c.Request.Context(), h)
+	f, err := openMetainfoFor(c, s, h, mi)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, torrentcap.ErrBusy) {
@@ -257,6 +258,17 @@ func serveTorrentFile(c *gin.Context, s *streamer.Streamer, h metainfo.Hash, mi 
 	c.Header(HeaderContentDisp, fmt.Sprintf("attachment; filename=%s", url.PathEscape(filename)))
 	c.Status(http.StatusOK)
 	_, _ = io.Copy(c.Writer, f)
+}
+
+// openMetainfoFor gives the cached trackers only to an administrator (or to
+// everybody without auth, a single-user install): they may carry the passkey of
+// another user. Anybody else gets a private torrent with the trackers of their
+// own magnet.
+func openMetainfoFor(c *gin.Context, s *streamer.Streamer, h metainfo.Hash, mi *metainfo.Magnet) (*os.File, error) {
+	if _, authenticated := auth.ClaimsFromCtx(c); !authenticated || interactiveAdminPeerViewer(c) {
+		return s.OpenCleanMetainfo(c.Request.Context(), h)
+	}
+	return s.OpenMetainfoWithTrackers(c.Request.Context(), h, mi.Trackers)
 }
 
 func resolveTorrentFilename(path string, h metainfo.Hash, mi *metainfo.Magnet) string {
