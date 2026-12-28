@@ -740,13 +740,14 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 		Tracker:    deps.transferTracker,
 		Pending:    deps.pendingTransfers,
 		Cfg:        deps.cfg,
+		Hidden:     handlers.ManagerHiddenCurtain(deps.streamSrv, deps.localBrowser, deps.authStore),
 	}
 	if deps.access != nil {
 		promoteDeps.Allowed = deps.access.TransferAllowed
 	}
 	api.POST("/downloads/:id/promote", handlers.DownloadsPromote(promoteDeps))
 	api.POST("/downloads/promote", handlers.DownloadsPromoteBatch(promoteDeps))
-	api.POST("/downloads/promote/preview", handlers.DownloadsPromotePreview(deps.downloadsStore, deps.aiClient, deps.tmdbClient, deps.cfg.Stream.SharedDir, deps.promoteDests))
+	api.POST("/downloads/promote/preview", handlers.DownloadsPromotePreview(promoteDeps))
 	api.GET("/downloads/promote/browse", handlers.DownloadsPromoteBrowse(deps.cfg.Stream.SharedDir, deps.promoteDests))
 	api.GET("/promote/destinations", handlers.DownloadsPromoteDests(deps.cfg.Stream.SharedDir, deps.promoteDests))
 	if deps.streamSrv != nil {

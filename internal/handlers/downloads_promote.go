@@ -92,6 +92,17 @@ type PromoteDeps struct {
 	// Allowed is the access policy's question about the account, asked again
 	// when a queued copy starts; nil allows everything (authentication off).
 	Allowed func(ctx context.Context, userID int) (bool, error)
+	// Hidden assembles the curtain GET /api/downloads honours. A download it
+	// hides is not found here either, so its name is never sent to the AI
+	// provider or TMDB; nil hides nothing.
+	Hidden func(c *gin.Context, userID int) hiddenDownloadFilter
+}
+
+func (d PromoteDeps) hidden(c *gin.Context, userID int) hiddenDownloadFilter {
+	if d.Hidden == nil {
+		return hiddenDownloadFilter{}
+	}
+	return d.Hidden(c, userID)
 }
 
 // BuildPromoteDests returns the full list of promote destinations: sharedDir
@@ -133,7 +144,7 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		}
 
 		userID, _, _ := auth.UserIDFromCtx(c)
-		o := &promoteOpts{allowed: d.Allowed, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
+		o := &promoteOpts{allowed: d.Allowed, hidden: d.hidden(c, userID), reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
 		plan, err := promotePreparePlan(o)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -178,7 +189,7 @@ func DownloadsPromoteBatch(d PromoteDeps) gin.HandlerFunc {
 			return
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
-		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
+		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, hidden: d.hidden(c, userID), reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
 		c.JSON(http.StatusOK, gin.H{"promoted": promoted, "failed": failed})
 	}
 }
@@ -237,9 +248,9 @@ func promoteBatchItems(o *promoteOpts, req *promoteReq, tr *transfer.Tracker) ([
 	return promoted, failed
 }
 
-func DownloadsPromotePreview(store *downloads.Store, aiClient *ai.Client, tmdbClient *tmdb.Client, sharedDir string, dests []httpshared.PromoteDest) gin.HandlerFunc {
+func DownloadsPromotePreview(d PromoteDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if sharedDir == "" {
+		if d.SharedDir == "" {
 			httpshared.RespondErrorMessage(c, http.StatusConflict, httpshared.ErrSharedDirNotConfig)
 			return
 		}
@@ -252,13 +263,13 @@ func DownloadsPromotePreview(store *downloads.Store, aiClient *ai.Client, tmdbCl
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "empty ids")
 			return
 		}
-		base, err := httpshared.ResolveTargetBase(req.TargetBase, sharedDir, dests)
+		base, err := httpshared.ResolveTargetBase(req.TargetBase, d.SharedDir, d.Dests)
 		if err != nil {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 			return
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
-		previews := buildDownloadPreviews(&previewDeps{ctx: c.Request.Context(), store: store, aiClient: aiClient, tmdbClient: tmdbClient, userID: userID, base: base}, req.IDs)
+		previews := buildDownloadPreviews(&previewDeps{ctx: c.Request.Context(), hidden: d.hidden(c, userID), store: d.Store, aiClient: d.AIClient, tmdbClient: d.TMDBClient, userID: userID, base: base}, req.IDs)
 		c.JSON(http.StatusOK, gin.H{"previews": previews})
 	}
 }
@@ -273,7 +284,7 @@ func buildDownloadPreviews(d *previewDeps, ids []int) []gin.H {
 
 func previewOneDownload(d *previewDeps, id int) gin.H {
 	dl, err := d.store.Get(d.readCtx(), d.userID, id)
-	if err != nil || dl == nil {
+	if err != nil || dl == nil || d.hidden.hides(*dl) {
 		return gin.H{"id": id, httpshared.ErrorField: errDownloadNotFound}
 	}
 	if dl.FilePath == "" {
@@ -343,6 +354,7 @@ func joinIfSub(root, sub string) string {
 
 type previewDeps struct {
 	ctx        context.Context
+	hidden     hiddenDownloadFilter
 	store      *downloads.Store
 	aiClient   *ai.Client
 	tmdbClient *tmdb.Client
@@ -354,6 +366,7 @@ type promoteOpts struct {
 	// allowed asks again whether userID may still promote when a queued copy
 	// starts; nil allows everything (authentication off).
 	allowed func(ctx context.Context, userID int) (bool, error)
+	hidden  hiddenDownloadFilter
 	// reqCtx is the request ctx, used ONLY for the synchronous validation reads
 	// (a dead client may abort those). The follow-ups that run after the file is
 	// moved (SetFilePath, StopSeed) have a ctx of their own and never inherit it. Nil
@@ -441,7 +454,7 @@ type promotePlan struct {
 // transfer pool, avoiding the reverse proxy's 504 on a long synchronous copy.
 func promotePreparePlan(o *promoteOpts) (plan *promotePlan, err error) {
 	d, err := o.store.Get(o.readCtx(), o.userID, o.id)
-	if err != nil || d == nil {
+	if err != nil || d == nil || o.hidden.hides(*d) {
 		return nil, errPromoteNotFound
 	}
 	if d.Status != downloads.StatusCompleted {
