@@ -34,6 +34,7 @@ const keys: ReadonlyMap<string, string> = new Map(Object.entries({
   'the seed was stopped from Downloads': 'stopped',
   'seeding is turned off for this tracker in the settings': 'trackerOff',
   'the torrent is in use; seeding from Drive starts when it is released': 'inUse',
+  'the tracker refused this torrent; it may need its new .torrent file': 'trackerRefused',
   [ARCHIVED]: 'archived',
 }))
 
