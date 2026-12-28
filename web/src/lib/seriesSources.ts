@@ -67,7 +67,8 @@ async function search(catalog: SeriesCatalog, signal: AbortSignal) {
   const preferDual = load('search.preferDual', false)
   const dualOnly = load('search.dualOnly', false)
   let failedSearches = 0
-  const searches = await bounded(queries(catalog), signal, async q => {
+  const terms = queries(catalog)
+  const searches = await bounded(terms, signal, async q => {
     const params = { q, seriesPreview: '1', prefer_dual: preferDual ? '1' : undefined, dual_only: dualOnly ? '1' : undefined }
     try {
       const { data } = await api.get<SearchResult[]>('/search', { params, signal })
@@ -77,6 +78,8 @@ async function search(catalog: SeriesCatalog, signal: AbortSignal) {
       return []
     }
   })
+  // Nothing was asked: an empty preview would claim the show has no sources.
+  if (failedSearches === terms.length) throw new Error('No search answered')
   const episodeKeys = new Set(catalog.episodes.map(episodeKey))
   const releaseMap = new Map<string, Candidate>()
   for (const result of searches.flat()) {
