@@ -37,7 +37,7 @@ type fakeOwnerIntents struct {
 	limits []int
 }
 
-func (f *fakeOwnerIntents) ForOwner(_ context.Context, owner int64, limit int) ([]publicationintent.Intent, error) {
+func (f *fakeOwnerIntents) ForOwner(_ context.Context, owner int64, limit int, _ ...string) ([]publicationintent.Intent, error) {
 	f.owners = append(f.owners, owner)
 	f.limits = append(f.limits, limit)
 	return []publicationintent.Intent{{ID: "pub-9", OwnerID: owner, State: publicationintent.Failed, Failure: "source mismatch",

@@ -41,6 +41,9 @@ type managerCurtain struct {
 	// learned are the hashes learn already looked up; named those whose name is
 	// on record, already judged by it.
 	learned, named map[string]bool
+	// labelled are torrents whose download carries a hidden name that is still
+	// the label it was added with: it counts only until the real one is known.
+	labelled map[string]bool
 	// mounts are the destinations' folders on disk.
 	mounts map[managerDestination]string
 }
@@ -49,7 +52,7 @@ type managerDestination struct{ account, logical string }
 
 func newManagerCurtain(ctx context.Context, filter hiddenDownloadFilter, dests ManagerDriveDestinations, known ManagerKnownTorrents) (*managerCurtain, error) {
 	m := &managerCurtain{hiddenDownloadFilter: filter, known: known, hashes: map[string]bool{}, files: map[string]bool{},
-		roots: map[string]string{}, learned: map[string]bool{}, named: map[string]bool{}, mounts: map[managerDestination]string{}}
+		roots: map[string]string{}, learned: map[string]bool{}, named: map[string]bool{}, labelled: map[string]bool{}, mounts: map[managerDestination]string{}}
 	if dests == nil || len(filter.prefixes) == 0 {
 		return m, nil
 	}
@@ -73,8 +76,18 @@ func (m *managerCurtain) hidesRow(d downloads.Download) bool {
 	if d.KeepSeeding {
 		d.Name = "" // a Drive seed is named after its file, not the torrent
 	}
-	if d.Name != "" && d.Status == downloads.StatusCompleted {
-		m.named[hash] = true // finished: the row carries the torrent's real name
+	// The path is recorded together with the torrent's real name, except on a row
+	// linked to a file that was already there: it may keep the label it came with.
+	resolved := !d.Linked && (d.FilePath != "" || d.Status == downloads.StatusCompleted)
+	switch {
+	case d.Name != "" && resolved:
+		m.named[hash] = true
+	case curtainHidden("", d.Name, m.curtain):
+		m.labelled[hash] = true
+		d.Name = ""
+		if !m.hides(d) {
+			return true
+		}
 	}
 	switch {
 	case !m.hides(d):
@@ -180,7 +193,7 @@ func (m *managerCurtain) learnFiles(ctx context.Context, hashes []string) {
 // ran for it.
 func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
 	hash := strings.ToLower(in.AssetVersion)
-	if m.hashes[hash] || m.curtain.Hashes[hash] || (!m.named[hash] && m.hidesByRemoteName(hash, in)) {
+	if m.hashes[hash] || m.curtain.Hashes[hash] || (!m.named[hash] && (m.labelled[hash] || m.hidesByRemoteName(hash, in))) {
 		return true
 	}
 	// "swarm/<hash>/<index>" or "torrent/<hash>/<index>".

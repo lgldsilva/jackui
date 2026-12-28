@@ -10,6 +10,7 @@ const (
 	// first (see ForOwner).
 	qIntentsByOwner = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents
 	 WHERE id IN (SELECT p.id FROM publication_intents p WHERE p.owner_id = $1
+	  AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) w(id) WHERE w.id = p.id)
 	  ORDER BY (p.state IN ('staged','publishing','remote_created')) DESC, p.created_at DESC, p.id DESC LIMIT $2)
 	 ORDER BY created_at DESC, id DESC`
 	qIntentByIDArchived = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents WHERE id = $1`
