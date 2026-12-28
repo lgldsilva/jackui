@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -14,6 +15,8 @@ const backupCodeCount = 10
 // MFAEnrollStart handles POST /api/auth/mfa/enroll — generates a fresh TOTP
 // secret (stored as not-yet-enabled) and returns the otpauth URI + secret for
 // the user to add to their authenticator app. Confirmed via MFAEnrollVerify.
+// 409 while MFA is on: changing authenticators goes through MFADisable, which
+// asks for the password.
 func MFAEnrollStart(store *auth.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims, ok := auth.ClaimsFromCtx(c)
@@ -27,7 +30,7 @@ func MFAEnrollStart(store *auth.Store) gin.HandlerFunc {
 			return
 		}
 		if err := store.SetTOTPSecret(c.Request.Context(), claims.UserID, secret); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondEnrollError(c, err)
 			return
 		}
 		uri := auth.TOTPURI(secret, "JackUI", claims.Username)
@@ -36,7 +39,8 @@ func MFAEnrollStart(store *auth.Store) gin.HandlerFunc {
 }
 
 // MFAEnrollVerify handles POST /api/auth/mfa/verify — confirms a code against
-// the pending secret and enables MFA.
+// the pending secret and enables MFA. 409 while MFA is already on (new recovery
+// codes come from MFABackupCodesRegenerate, which asks for the password).
 func MFAEnrollVerify(store *auth.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims, ok := auth.ClaimsFromCtx(c)
@@ -51,7 +55,14 @@ func MFAEnrollVerify(store *auth.Store) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "code required")
 			return
 		}
-		secret, _, _ := store.GetTOTPSecret(c.Request.Context(), claims.UserID)
+		secret, enabled, err := store.GetTOTPSecret(c.Request.Context(), claims.UserID)
+		if err == nil && enabled {
+			err = auth.ErrTOTPEnabled
+		}
+		if err != nil {
+			respondEnrollError(c, err)
+			return
+		}
 		// ValidateTOTPForUser (not plain ValidateTOTP): records the matched step
 		// so the same code cannot be replayed within its window.
 		if !store.ValidateTOTPForUser(claims.UserID, secret, req.Code) {
@@ -60,9 +71,9 @@ func MFAEnrollVerify(store *auth.Store) gin.HandlerFunc {
 		}
 		// Enable + issue recovery codes immediately so the user can't lock
 		// themselves out by losing the authenticator. Shown exactly once.
-		codes, err := enableMFAWithBackupCodes(c.Request.Context(), store, claims.UserID)
+		codes, err := enableMFAWithBackupCodes(c.Request.Context(), store, claims.UserID, secret)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			respondEnrollError(c, err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"message": "MFA enabled", "backupCodes": codes})
@@ -135,11 +146,19 @@ func MFADisable(store *auth.Store) gin.HandlerFunc {
 	}
 }
 
+func respondEnrollError(c *gin.Context, err error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, auth.ErrTOTPEnabled) || errors.Is(err, auth.ErrTOTPSecretChanged) {
+		status = http.StatusConflict
+	}
+	httpshared.RespondError(c, status, err)
+}
+
 // enableMFAWithBackupCodes turns MFA on and mints the recovery codes as one
 // action, detached from the request: a dropped client must not leave MFA
 // enabled with no codes (the user would be locked out of recovery).
-func enableMFAWithBackupCodes(parent context.Context, store *auth.Store, userID int) ([]string, error) {
+func enableMFAWithBackupCodes(parent context.Context, store *auth.Store, userID int, secret string) ([]string, error) {
 	ctx, cancel := httpshared.DetachedCtx(parent)
 	defer cancel()
-	return store.EnableTOTPWithBackupCodes(ctx, userID, backupCodeCount)
+	return store.EnableTOTPWithBackupCodes(ctx, userID, secret, backupCodeCount)
 }

@@ -84,7 +84,7 @@ func TestEnableMFAWithBackupCodes_ClientGone_IsComplete(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "mfaon", "pass")
 	_ = store.SetTOTPSecret(context.Background(), user.ID, "SECRET")
-	codes, err := enableMFAWithBackupCodes(goneCtx(), store, user.ID)
+	codes, err := enableMFAWithBackupCodes(goneCtx(), store, user.ID, "SECRET")
 	if err != nil || len(codes) != backupCodeCount {
 		t.Fatalf("codes = %d, err = %v", len(codes), err)
 	}

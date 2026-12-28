@@ -27,7 +27,7 @@ func TestEnableTOTPWithBackupCodes_RollsBackOnCodeFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { randomCode = orig })
 
-	if _, err := s.EnableTOTPWithBackupCodes(ctx, uid, 5); err == nil {
+	if _, err := s.EnableTOTPWithBackupCodes(ctx, uid, "SECRET", 5); err == nil {
 		t.Fatal("expected the injected failure")
 	}
 	if _, enabled, _ := s.GetTOTPSecret(ctx, uid); enabled {
@@ -42,7 +42,8 @@ func TestEnableTOTPWithBackupCodes_Succeeds(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := s.CreateUser(ctx, "mfaok", "pw-123456", RoleUser)
-	codes, err := s.EnableTOTPWithBackupCodes(ctx, uid, 5)
+	_ = s.SetTOTPSecret(ctx, uid, "SECRET")
+	codes, err := s.EnableTOTPWithBackupCodes(ctx, uid, "SECRET", 5)
 	if err != nil || len(codes) != 5 || len(codes[0]) != 9 || codes[0][4] != '-' {
 		t.Fatalf("codes = %v, err = %v", codes, err)
 	}
@@ -87,7 +88,7 @@ func TestAtomicMethods_CancelledContext(t *testing.T) {
 	if _, err := s.CreateUserWithInvite(ctx, "x", "u", "e@x.io", "pw-123456", RoleUser); err == nil {
 		t.Error("CreateUserWithInvite: want error")
 	}
-	if _, err := s.EnableTOTPWithBackupCodes(ctx, 1, 5); err == nil {
+	if _, err := s.EnableTOTPWithBackupCodes(ctx, 1, "S", 5); err == nil {
 		t.Error("EnableTOTPWithBackupCodes: want error")
 	}
 	if _, err := s.GenerateBackupCodes(ctx, 1, 5); err == nil {
@@ -124,5 +125,31 @@ func TestGenerateBackupCodes_CodeFailure(t *testing.T) {
 	t.Cleanup(func() { randomCode = orig })
 	if _, err := s.GenerateBackupCodes(context.Background(), 1, 3); err == nil {
 		t.Fatal("want injected failure")
+	}
+}
+
+// Only the confirmed secret can be enabled, once, and an enabled one can be
+// neither replaced nor enabled again.
+func TestTOTPEnrollment_Conditions(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	uid, _ := s.CreateUser(ctx, "mfacond", "pw-123456", RoleUser)
+	if err := s.SetTOTPSecret(ctx, uid, "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnableTOTPWithBackupCodes(ctx, uid, "OTHER", 5); !errors.Is(err, ErrTOTPSecretChanged) {
+		t.Errorf("other secret: err = %v, want ErrTOTPSecretChanged", err)
+	}
+	if _, err := s.EnableTOTPWithBackupCodes(ctx, uid, "SECRET", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnableTOTPWithBackupCodes(ctx, uid, "SECRET", 5); !errors.Is(err, ErrTOTPSecretChanged) {
+		t.Errorf("second time: err = %v, want ErrTOTPSecretChanged", err)
+	}
+	if err := s.SetTOTPSecret(ctx, uid, "NEW"); !errors.Is(err, ErrTOTPEnabled) {
+		t.Errorf("replace: err = %v, want ErrTOTPEnabled", err)
+	}
+	if n := s.CountBackupCodes(ctx, uid); n != 5 {
+		t.Errorf("backup codes = %d, want the first 5", n)
 	}
 }

@@ -3,6 +3,8 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
+	"errors"
 	"strings"
 	"sync"
 )
@@ -77,9 +79,31 @@ func normalizeBackupCode(s string) string {
 	return b.String()
 }
 
-// SetTOTPSecret stores a (not-yet-enabled) TOTP secret during enrollment.
+var (
+	// ErrTOTPEnabled: MFA is on, so enrollment may not touch it. The way out is
+	// DisableTOTP, whose route asks for the password.
+	ErrTOTPEnabled = errors.New("MFA is already enabled: disable it first")
+	// ErrTOTPSecretChanged: another enrollment replaced the confirmed secret.
+	ErrTOTPSecretChanged = errors.New("MFA enrollment changed: start again")
+)
+
+// SetTOTPSecret stores a (not-yet-enabled) TOTP secret during enrollment. The
+// condition is in the UPDATE itself: a session alone must never replace, and
+// so switch off, a second factor in force.
 func (s *Store) SetTOTPSecret(ctx context.Context, userID int, secret string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?", secret, userID)
+	res, err := s.db.ExecContext(ctx, "UPDATE users SET totp_secret = ? WHERE id = ? AND totp_enabled = 0", secret, userID)
+	if err != nil {
+		return err
+	}
+	return requireOneRow(res, ErrTOTPEnabled)
+}
+
+// requireOneRow turns an UPDATE whose condition did not hold into refused.
+func requireOneRow(res sql.Result, refused error) error {
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return refused
+	}
 	return err
 }
 
@@ -138,14 +162,19 @@ func (s *Store) GenerateBackupCodes(ctx context.Context, userID, n int) ([]strin
 
 // EnableTOTPWithBackupCodes turns MFA on and mints the recovery codes in ONE
 // transaction: both apply or neither does, so a failure while minting codes can
-// never leave MFA enabled with nothing to recover with.
-func (s *Store) EnableTOTPWithBackupCodes(ctx context.Context, userID, n int) ([]string, error) {
+// never leave MFA enabled with nothing to recover with. secret is the one the
+// user confirmed: MFA is not enabled with any other, nor enabled twice.
+func (s *Store) EnableTOTPWithBackupCodes(ctx context.Context, userID int, secret string, n int) ([]string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET totp_enabled = 1 WHERE id = ?", userID); err != nil {
+	res, err := tx.ExecContext(ctx, "UPDATE users SET totp_enabled = 1 WHERE id = ? AND totp_enabled = 0 AND totp_secret = ?", userID, secret)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireOneRow(res, ErrTOTPSecretChanged); err != nil {
 		return nil, err
 	}
 	out, err := replaceBackupCodes(ctx, tx, userID, n)
