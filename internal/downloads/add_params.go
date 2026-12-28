@@ -107,7 +107,7 @@ func (p AddParams) Validate() error {
 		// Resuming sends a row to the end of the queue: the place would be lost.
 		return InvalidAddError("a paused torrent has no place in the queue")
 	}
-	if len(p.TopAfter) > maxTopAfter || (len(p.TopAfter) > 0 && !p.QueueTop) {
+	if !p.validTopAfter() {
 		return InvalidAddError("invalid torrents to queue after")
 	}
 	if p.OnlyNewFiles {

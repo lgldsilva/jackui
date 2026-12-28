@@ -84,6 +84,10 @@ func (l *lockedRows) overtakes(after []string) {
 
 func (p AddParams) asksForPlace() bool { return p.Priority != "" || p.QueueTop }
 
+func (p AddParams) validTopAfter() bool {
+	return len(p.TopAfter) == 0 || (p.QueueTop && len(p.TopAfter) <= maxTopAfter)
+}
+
 func (p AddParams) validateOnlyNewFiles() error {
 	if p.UpLimit != nil || p.DownLimit != nil {
 		return InvalidAddError("onlyNew cannot change torrent rate limits")
