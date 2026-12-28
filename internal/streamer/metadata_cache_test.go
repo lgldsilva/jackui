@@ -163,6 +163,29 @@ func TestMetadataCache_GetBatch(t *testing.T) {
 	}
 }
 
+func TestMetadataCache_Names(t *testing.T) {
+	c := newTestCache(t)
+	ctx := context.Background()
+	if err := c.Set(ctx, &TorrentInfo{InfoHash: "aa", Name: "One"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetHealth(ctx, "bb", 1, 1); err != nil { // a row with no name yet
+		t.Fatal(err)
+	}
+	got, err := c.Names(ctx, []string{"aa", "bb", "cc"})
+	if err != nil || len(got) != 1 || got["aa"] != "One" {
+		t.Errorf("Names = %v, err = %v", got, err)
+	}
+	if got, err := c.Names(ctx, nil); err != nil || len(got) != 0 {
+		t.Errorf("no hashes: %v, err = %v", got, err)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := c.Names(gone, []string{"aa"}); err == nil {
+		t.Error("a failed lookup must be reported, not read as \"no name\"")
+	}
+}
+
 func TestMetadataCache_GetArt_Missing(t *testing.T) {
 	c := newTestCache(t)
 	if got := c.GetArt(context.Background(), "nonexistent"); got != nil {

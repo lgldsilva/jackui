@@ -685,6 +685,9 @@ func managerFilesDepsOf(deps *appDeps) handlers.ManagerFilesDeps {
 			d.Destinations = deps.publication.registry
 		}
 	}
+	if deps.streamSrv != nil && deps.streamSrv.MetadataCache() != nil {
+		d.Known = deps.streamSrv.MetadataCache()
+	}
 	return d
 }
 

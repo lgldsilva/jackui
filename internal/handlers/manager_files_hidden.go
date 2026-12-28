@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,28 +19,36 @@ type ManagerDriveDestinations interface {
 	Destinations(ctx context.Context) ([]publicationdrive.Destination, error)
 }
 
+// ManagerKnownTorrents answers what is on record about torrents that need not be
+// live (streamer.MetadataCache implements it).
+type ManagerKnownTorrents interface {
+	Names(ctx context.Context, hashes []string) (map[string]string, error)
+	GetBatch(ctx context.Context, hashes []string) map[string]*streamer.CachedMeta
+}
+
 // managerCurtain is the hidden curtain of one listing. Beyond the download
 // filter it judges what has no download row of its own: each file of a whole
 // torrent, and the Drive copies. A Drive copy is hidden with its torrent, with
 // the local file it mirrors, and when its folder is hidden on the Drive mount.
 type managerCurtain struct {
 	hiddenDownloadFilter
-	// hashes are torrents hidden whole through a download row; files are single
-	// ones ("<hash>:<index>").
-	hashes map[string]bool
-	files  map[string]bool
-	// roots are the folders of the owner's whole-torrent rows, by hash: where a
-	// Drive copy's layout is looked up when the torrent is not live.
-	roots map[string][]string
+	known ManagerKnownTorrents
+	// hashes are torrents hidden whole; files are single ones ("<hash>:<index>").
+	hashes, files map[string]bool
+	// roots are the folders of the owner's whole torrents holding a hidden
+	// folder whose files were not judged yet (the torrent is not live).
+	roots map[string]string
+	// learned are the hashes learn already looked up.
+	learned map[string]bool
 	// mounts are the destinations' folders on disk.
 	mounts map[managerDestination]string
 }
 
 type managerDestination struct{ account, logical string }
 
-func newManagerCurtain(ctx context.Context, filter hiddenDownloadFilter, dests ManagerDriveDestinations) (*managerCurtain, error) {
-	m := &managerCurtain{hiddenDownloadFilter: filter, hashes: map[string]bool{}, files: map[string]bool{},
-		roots: map[string][]string{}, mounts: map[managerDestination]string{}}
+func newManagerCurtain(ctx context.Context, filter hiddenDownloadFilter, dests ManagerDriveDestinations, known ManagerKnownTorrents) (*managerCurtain, error) {
+	m := &managerCurtain{hiddenDownloadFilter: filter, known: known, hashes: map[string]bool{}, files: map[string]bool{},
+		roots: map[string]string{}, learned: map[string]bool{}, mounts: map[managerDestination]string{}}
 	if dests == nil || len(filter.prefixes) == 0 {
 		return m, nil
 	}
@@ -58,91 +67,132 @@ func newManagerCurtain(ctx context.Context, filter hiddenDownloadFilter, dests M
 // hidesRow judges a download row and remembers the answer for its Drive copy.
 func (m *managerCurtain) hidesRow(d downloads.Download) bool {
 	hash := strings.ToLower(d.InfoHash)
-	if !m.hides(d) {
-		if d.FileIndex == downloads.FileIndexWholeTorrent && d.FilePath != "" {
-			m.roots[hash] = append(m.roots[hash], d.FilePath)
+	switch {
+	case !m.hides(d):
+		if d.FileIndex == downloads.FileIndexWholeTorrent && m.hidesBelow(d.FilePath) {
+			m.roots[hash] = d.FilePath
 		}
 		return false
-	}
-	if d.FileIndex >= 0 {
+	case d.FileIndex >= 0:
 		m.files[managerFileKey(hash, d.FileIndex)] = true
-	} else {
+	default:
 		m.hashes[hash] = true
 	}
 	return true
 }
 
+// hidesBelow reports whether a hidden path sits inside root.
+func (m *managerCurtain) hidesBelow(root string) bool {
+	return slices.ContainsFunc(m.prefixes, func(p string) bool { return pathUnder(p, root) })
+}
+
 // visibleFiles drops the files of a whole-torrent row that sit in a hidden
 // folder below it (the row itself is not hidden).
-func (m *managerCurtain) visibleFiles(d downloads.Download, files []streamer.FileInfo) []streamer.FileInfo {
-	if len(m.prefixes) == 0 || d.FilePath == "" {
+func (m *managerCurtain) visibleFiles(hash string, files []streamer.FileInfo) []streamer.FileInfo {
+	root, ok := m.roots[hash]
+	if !ok {
 		return files
 	}
+	delete(m.roots, hash) // judged here, nothing left to look up
 	out := make([]streamer.FileInfo, 0, len(files))
 	for _, f := range files {
-		if m.hidesUnder(d.FilePath, managerLayoutPath(f.Path)) {
-			m.files[managerFileKey(strings.ToLower(d.InfoHash), f.Index)] = true
-			continue
+		if !m.judgeFile(hash, root, f.Index, f.Path) {
+			out = append(out, f)
 		}
-		out = append(out, f)
 	}
 	return out
 }
 
-func (m *managerCurtain) hidesUnder(root, rel string) bool {
-	return m.hidesPath(filepath.Join(root, filepath.FromSlash(rel)))
+// judgeFile looks a torrent's file up below root, where the download keeps it
+// without the torrent's own folder (which root may have renamed).
+func (m *managerCurtain) judgeFile(hash, root string, index int, path string) bool {
+	if _, rest, ok := strings.Cut(path, "/"); ok {
+		path = rest
+	}
+	if !m.hidesPath(filepath.Join(root, filepath.FromSlash(path))) {
+		return false
+	}
+	m.files[managerFileKey(hash, index)] = true
+	return true
 }
 
-// hidesIntent judges a Drive copy. It runs after every download row was seen.
-func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
-	hash := strings.ToLower(in.AssetVersion)
-	pack, layout := managerPackLayout(in, hash)
-	if m.hashes[hash] || curtainHidden(hash, in.DisplayName, m.curtain) || (pack != "" && curtainHidden(hash, pack, m.curtain)) {
-		return true
-	}
-	if index, ok := managerIntentIndex(in); ok && m.files[managerFileKey(hash, index)] {
-		return true
-	}
-	for _, root := range m.roots[hash] {
-		if m.hidesUnder(root, layout) {
-			return true
+// learn looks up, once per torrent, what hidesIntent needs and the publications
+// do not carry: the torrent's name, for a favourite hidden by name alone, and
+// its files, for a hidden folder inside a torrent that is not live. A Drive
+// folder cannot tell: names are cleaned there and deep paths shortened.
+func (m *managerCurtain) learn(ctx context.Context, page []publicationintent.Intent) error {
+	var fresh, inside []string
+	for _, in := range page {
+		hash := strings.ToLower(in.AssetVersion)
+		if m.learned[hash] {
+			continue
+		}
+		m.learned[hash] = true
+		fresh = append(fresh, hash)
+		if m.roots[hash] != "" {
+			inside = append(inside, hash)
 		}
 	}
+	m.learnFiles(ctx, inside)
+	if m.known == nil || len(m.curtain.Names) == 0 || len(fresh) == 0 {
+		return nil
+	}
+	names, err := m.known.Names(ctx, fresh)
+	for hash, name := range names {
+		if curtainHidden(hash, name, m.curtain) {
+			m.hashes[hash] = true
+		}
+	}
+	return err
+}
+
+// learnFiles hides a torrent whole when its files are not on record: which of
+// them sit in the hidden folder is then unknown.
+func (m *managerCurtain) learnFiles(ctx context.Context, hashes []string) {
+	var metas map[string]*streamer.CachedMeta
+	if m.known != nil && len(hashes) > 0 {
+		metas = m.known.GetBatch(ctx, hashes)
+	}
+	for _, hash := range hashes {
+		meta := metas[hash]
+		if meta == nil {
+			m.hashes[hash] = true
+			continue
+		}
+		for _, f := range meta.Files {
+			m.judgeFile(hash, m.roots[hash], f.Index, f.Path)
+		}
+	}
+}
+
+// hidesIntent judges a Drive copy, after every download row was seen and learn
+// ran for it.
+func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
+	hash := strings.ToLower(in.AssetVersion)
+	if m.hashes[hash] || curtainHidden(hash, in.DisplayName, m.curtain) || m.hidesPack(hash, in.RemoteDir) {
+		return true
+	}
+	// "swarm/<hash>/<index>" or "torrent/<hash>/<index>".
+	index := in.SourcePath[strings.LastIndex(in.SourcePath, "/")+1:]
+	if m.files[hash+":"+index] {
+		return true
+	}
 	mount := m.mounts[managerDestination{in.TargetAccountID, in.DestinationID}]
-	return mount != "" && m.hidesUnder(mount, in.RemoteDir+"/"+in.DisplayName)
+	return mount != "" && m.hidesPath(filepath.Join(mount, filepath.FromSlash(in.RemoteDir), in.DisplayName))
+}
+
+// hidesPack judges the name in a pack's own folder, "<torrent name> [<hash8>]",
+// all there is to go by when the torrent is not on record.
+func (m *managerCurtain) hidesPack(hash, remoteDir string) bool {
+	if len(hash) < 8 {
+		return false
+	}
+	for part := range strings.SplitSeq(remoteDir, "/") {
+		if name, ok := strings.CutSuffix(part, " ["+hash[:8]+"]"); ok {
+			return curtainHidden(hash, name, m.curtain)
+		}
+	}
+	return false
 }
 
 func managerFileKey(hash string, index int) string { return hash + ":" + strconv.Itoa(index) }
-
-// managerLayoutPath is a torrent file's path below the torrent's own folder,
-// which a download may have renamed.
-func managerLayoutPath(p string) string {
-	if _, rest, ok := strings.Cut(p, "/"); ok {
-		return rest
-	}
-	return p
-}
-
-// managerPackLayout splits a pack file's remote folder at the pack's own one,
-// "<torrent name> [<hash8>]": the torrent's name, and the file's path below it.
-// Folders above it (a private destination's user, a watched sub-folder) are not
-// the torrent's.
-func managerPackLayout(in publicationintent.Intent, hash string) (pack, layout string) {
-	if len(hash) < 8 || in.RemoteDir == "" {
-		return "", in.DisplayName
-	}
-	parts := strings.Split(in.RemoteDir, "/")
-	for i, part := range parts {
-		if name, ok := strings.CutSuffix(part, " ["+hash[:8]+"]"); ok {
-			return name, strings.Join(append(parts[i+1:len(parts):len(parts)], in.DisplayName), "/")
-		}
-	}
-	return "", in.DisplayName
-}
-
-// managerIntentIndex reads the file index out of "swarm/<hash>/<index>" or
-// "torrent/<hash>/<index>".
-func managerIntentIndex(in publicationintent.Intent) (int, bool) {
-	index, err := strconv.Atoi(in.SourcePath[strings.LastIndex(in.SourcePath, "/")+1:])
-	return index, err == nil
-}

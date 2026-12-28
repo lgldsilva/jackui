@@ -43,7 +43,7 @@ func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta, hidden *ma
 	switch {
 	case d.FileIndex == downloads.FileIndexWholeTorrent:
 		if files, ok := managerFilesOf(meta, hash); ok {
-			files = hidden.visibleFiles(d, files)
+			files = hidden.visibleFiles(hash, files)
 			out := make([]ManagerFile, 0, len(files))
 			id := d.ID
 			for _, f := range files {
