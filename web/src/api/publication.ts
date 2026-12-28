@@ -165,7 +165,7 @@ export type DirectBatchInput = {
 }
 
 // A file a batch did not create: refused, or published before (in folder).
-export type BatchFileResult = { index: number; status: 'failed' | 'existing'; error?: string; folder?: string }
+export type BatchFileResult = { index: number; status: 'failed' | 'existing' | 'skipped'; error?: string; folder?: string }
 
 // A batch job: the server creates one publication per file, on its own (the
 // tab may close). total is 0 until the torrent's metadata is known.

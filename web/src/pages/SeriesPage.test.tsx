@@ -20,7 +20,7 @@ vi.mock('../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../api/client')>(), downloadDestinations: m.dests, downloadDestBrowse: async () => ({ dirs: [] }),
 }))
 vi.mock('../api/downloads', async importOriginal => ({
-  ...await importOriginal<typeof import('../api/downloads')>(), downloadsList: m.list, downloadBatchCreate: m.enqueue,
+  ...await importOriginal<typeof import('../api/downloads')>(), lookupDownloads: m.list, downloadBatchCreate: m.enqueue,
 }))
 
 function source(hash: string, index: number, quality = '1080p') {

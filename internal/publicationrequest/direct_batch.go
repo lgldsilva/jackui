@@ -43,7 +43,7 @@ type DirectBatchRequest struct {
 type BatchProgress struct {
 	Total, Done, Created, Existing, Skipped, Failed int
 	FirstError                                      error
-	// Files tells apart the files that were refused or already published,
+	// Files names the files that were refused, skipped or already published,
 	// for a request of up to MaxFileResults files (nil for a bigger one). It
 	// only grows: a report keeps a valid view of it.
 	Files []FileResult
@@ -52,12 +52,14 @@ type BatchProgress struct {
 // MaxFileResults is the largest batch reported file by file.
 const MaxFileResults = 1000
 
-// FileResult is one file a batch did not create: refused (Err set) or
+// FileResult is one file a batch did not create: refused (Err set), Skipped or
 // published before, in Folder ("" = the destination's root).
 type FileResult struct {
 	Index  int
 	Folder string
-	Err    error
+	// Skipped: an empty file, with nothing to publish.
+	Skipped bool
+	Err     error
 }
 
 // DirectBatch is a validated batch request, ready to run. Preparing it is

@@ -3,7 +3,6 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Download, Loader2 } from 'lucide-react'
 import { seriesCatalog, type SeriesCatalog } from '../api/tmdb'
-import { downloadsList } from '../api/downloads'
 import { findSeriesSources, type SeriesPlan } from '../lib/seriesSources'
 import { ownedFiles, type Owned } from '../lib/seriesOwned'
 import { usePermissions } from '../auth/permissions'
@@ -33,7 +32,7 @@ function usePreview() {
     try {
       const plan = await findSeriesSources(catalog, task.signal, (n, total) => setProgress(`${n}/${total}`))
       task.signal.throwIfAborted()
-      const owned = await ownedFiles(plan, await downloadsList())
+      const owned = await ownedFiles(plan)
       if (!task.signal.aborted) setPreview({ plan, owned })
     } catch {
       if (!task.signal.aborted) setError(true)

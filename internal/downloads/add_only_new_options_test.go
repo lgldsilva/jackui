@@ -33,6 +33,9 @@ func TestOnlyNewFilesOptionsReachOnlyANewTorrent(t *testing.T) {
 	if err != nil || old.Priority != PriorityLow || !old.QueuedSince.Equal(place) {
 		t.Fatalf("the existing row changed: %+v, %v", old, err)
 	}
+	if res := mustAddParams(t, s, more); !res.OptionsIgnored || len(res.Rows) != 0 {
+		t.Fatalf("nothing new still ignores the options: %+v", res)
+	}
 	paused := onlyNewReq("a1", 3)
 	paused.Paused = true
 	if res := mustAddParams(t, s, paused); res.OptionsIgnored || res.Rows[0].Status != StatusPaused {
@@ -107,6 +110,21 @@ func TestOnlyNewFilesFollowTheTorrentsFolder(t *testing.T) {
 	p.DestBase = "/other"
 	if row := mustAddParams(t, s, p).Rows[0]; row.DestBase != "/media" {
 		t.Fatalf("the new file would not go where its row says: %+v", row)
+	}
+	// A running row decides, however new it is: its folder is being written.
+	rows := mustList(t, s)
+	for _, row := range rows {
+		status := StatusPaused
+		if row.DestBase == "/other" {
+			status = StatusDownloading
+		}
+		if err := s.SetStatus(t.Context(), 1, row.ID, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p = onlyNewReq("a1", 6)
+	if row := mustAddParams(t, s, p).Rows[0]; row.DestBase != "/other" {
+		t.Fatalf("the new file would not join the running torrent: %+v", row)
 	}
 	for _, row := range mustList(t, s) {
 		if err := s.SetStatus(t.Context(), 1, row.ID, StatusCompleted); err != nil {

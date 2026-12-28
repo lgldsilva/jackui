@@ -22,7 +22,10 @@ export type DriveSeriesOptions = {
 
 const realSleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
-type Context = Required<DriveSeriesOptions> & { readonly job: SeriesJob; readonly drive: DestinationRef; readonly report: QueueReport }
+type Context = Required<DriveSeriesOptions> & { readonly job: SeriesJob; readonly drive: DestinationRef; readonly report: QueueReport; lost: boolean }
+
+// The page stopped seeing a job that goes on on the server.
+class Detached extends Error {}
 
 function fail(report: QueueReport, items: readonly Picked[], reason: string) {
   for (const p of items) {
@@ -61,18 +64,18 @@ async function start(ctx: Context, input: DirectBatchInput, tries = BUSY_TRIES):
   }
 }
 
-// Whether the job names every file it says it refused or already had.
-function named({ failed, existing, files = [] }: BatchJob) {
-  const refused = files.filter(f => f.status === 'failed').length
-  return refused === failed && files.length - refused === existing
+// Whether the job accounts for every file: those it does not name were created.
+function accounted({ total, created, failed, existing, skipped, files = [] }: BatchJob, sent: number) {
+  const count = (status: string) => files.filter(f => f.status === status).length
+  return total === sent && created === sent - files.length && count('failed') === failed
+    && count('existing') === existing && count('skipped') === skipped
 }
 
 // Sorts a finished job's files into the report. A job cut short, or one that
-// does not say which files it refused, fails whole: sending it again is safe.
-function settle({ report, t }: Context, group: readonly Picked[], job: BatchJob, detached: boolean) {
-  if (detached) return fail(report, group, t('publication.direct.batchDetached'))
+// does not account for every file, fails whole: sending it again is safe.
+function settle({ report, t }: Context, group: readonly Picked[], job: BatchJob) {
   const results = new Map(job.files?.map(f => [f.index, f]))
-  if (job.status === 'aborted' || !named(job)) {
+  if (job.status === 'aborted' || !accounted(job, group.length)) {
     return fail(report, group, batchReason(t, job.error || job.firstError || 'publication unavailable'))
   }
   for (const p of group) {
@@ -81,7 +84,7 @@ function settle({ report, t }: Context, group: readonly Picked[], job: BatchJob,
       fail(report, [p], batchReason(t, result.error || 'publication unavailable'))
     } else if (result) {
       report.skipped++
-      report.folders.add(result.folder || '/')
+      if (result.status === 'existing') report.folders.add(result.folder || '/')
     } else {
       report.created++
     }
@@ -100,7 +103,8 @@ async function sendGroup(ctx: Context, group: readonly Picked[], folder: string)
   })
   const { job: last, detached } = await watchBatch(first, getBatchJob, { stopped: () => signal.aborted, sleep: ctx.sleep })
   signal.throwIfAborted()
-  settle(ctx, group, last, detached)
+  if (detached) throw new Detached()
+  settle(ctx, group, last)
 }
 
 async function sendPart(ctx: Context, part: readonly Picked[], folder: string) {
@@ -108,21 +112,40 @@ async function sendPart(ctx: Context, part: readonly Picked[], folder: string) {
     await sendGroup(ctx, part, folder)
   } catch (e) {
     ctx.signal.throwIfAborted()
-    fail(ctx.report, part, failureReason(ctx.t, failureOf(e)))
+    if (e instanceof Detached) ctx.lost = true
+    fail(ctx.report, part, ctx.lost ? ctx.t('publication.direct.batchDetached') : failureReason(ctx.t, failureOf(e)))
+  }
+}
+
+// The folder comes from every episode first picked, not from those left.
+function folderOf({ job, report }: Context, picked: readonly Picked[]) {
+  const hash = picked[0].source.info.infoHash
+  const folder = report.placed.get(hash) ?? seriesFolder(job.catalog, picked.map(p => p.episode.season))
+  report.placed.set(hash, folder)
+  return folder
+}
+
+async function sendTorrent(ctx: Context, picked: readonly Picked[]) {
+  const folder = folderOf(ctx, picked)
+  const group = ctx.lost ? picked : await located(ctx, picked)
+  for (let i = 0; i < group.length; i += MAX_BATCH) {
+    const part = group.slice(i, i + MAX_BATCH)
+    if (ctx.lost) fail(ctx.report, part, ctx.t('publication.direct.batchDetached'))
+    else await sendPart(ctx, part, folder)
   }
 }
 
 // publishSeries sends the show to Drive one torrent at a time, waiting for the
-// server to register each. Asking again is safe: a file already there is found.
+// server to register each. Once a job is lost sight of it still runs, so
+// nothing else is sent: a retry finds the same job, or the files it created.
 export async function publishSeries(job: SeriesJob, drive: DestinationRef, options: DriveSeriesOptions): Promise<QueueReport> {
   const report = emptyReport()
-  const ctx: Context = { sleep: realSleep, ...options, job, drive, report }
+  report.placed = new Map(job.last?.placed)
+  const ctx: Context = { sleep: realSleep, ...options, job, drive, report, lost: false }
   let done = 0
   for (const picked of job.groups) {
     options.signal.throwIfAborted()
-    const group = await located(ctx, picked)
-    const folder = seriesFolder(job.catalog, group.map(p => p.episode.season))
-    for (let i = 0; i < group.length; i += MAX_BATCH) await sendPart(ctx, group.slice(i, i + MAX_BATCH), folder)
+    await sendTorrent(ctx, picked)
     options.progress(++done)
   }
   return report

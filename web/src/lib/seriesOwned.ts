@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { DownloadEntry } from '../api/downloads'
+import { lookupDownloads, type DownloadEntry } from '../api/downloads'
 import { lookupPublishedFiles, type PublishedFile } from '../api/publication'
 import type { SeriesPlan, SeriesSource } from './seriesSources'
 
@@ -33,24 +33,30 @@ function fileOf(p: PublishedFile): OwnedFile | undefined {
   return m ? { infoHash: m[1].toLowerCase(), fileIndex: Number(m[2]) } : undefined
 }
 
-// Publication off (404) or not granted to this account (403) means nothing on
-// Drive. Any other failure is thrown: guessing could download a show twice.
-async function publicationsOf(hashes: readonly string[]): Promise<PublishedFile[]> {
-  const out: PublishedFile[] = []
-  try {
-    for (let i = 0; i < hashes.length; i += PAGE) out.push(...await lookupPublishedFiles(hashes.slice(i, i + PAGE)))
-  } catch (e) {
-    const status = axios.isAxiosError(e) ? e.response?.status : undefined
-    if (status !== 404 && status !== 403) throw e
-  }
+async function inParts<T>(hashes: readonly string[], lookup: (part: readonly string[]) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = []
+  for (let i = 0; i < hashes.length; i += PAGE) out.push(...await lookup(hashes.slice(i, i + PAGE)))
   return out
 }
 
-export async function ownedFiles(plan: SeriesPlan, rows: readonly DownloadEntry[]): Promise<Owned> {
+// Publication off (404) or not granted to this account (403) means nothing on
+// Drive. Any other failure is thrown: guessing could download a show twice.
+async function publicationsOf(hashes: readonly string[]): Promise<PublishedFile[]> {
+  try {
+    return await inParts(hashes, lookupPublishedFiles)
+  } catch (e) {
+    const status = axios.isAxiosError(e) ? e.response?.status : undefined
+    if (status === 404 || status === 403) return []
+    throw e
+  }
+}
+
+export async function ownedFiles(plan: SeriesPlan): Promise<Owned> {
   const hashes = [...new Set(plan.choices.flatMap(c => c.sources.map(s => s.info.infoHash.toLowerCase())))]
+  const [rows, published] = await Promise.all([inParts(hashes, lookupDownloads), publicationsOf(hashes)])
   const files: OwnedFile[] = [...rows]
   const dropped: OwnedFile[] = []
-  for (const p of await publicationsOf(hashes)) {
+  for (const p of published) {
     const file = fileOf(p)
     if (file) (p.state === 'failed' ? dropped : files).push(file)
   }

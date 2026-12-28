@@ -4,7 +4,7 @@ import type { BatchJob } from '../api/publication'
 import type { SeriesCatalog } from '../api/tmdb'
 import { publishSeries } from './seriesDrive'
 import { DEFAULT_OPTIONS } from './seriesOptions'
-import { groupsFor } from './seriesQueue'
+import { groupsFor, type QueueReport } from './seriesQueue'
 import type { SeriesChoice, SeriesSource } from './seriesSources'
 
 const m = vi.hoisted(() => ({ start: vi.fn(), get: vi.fn(), post: vi.fn() }))
@@ -24,10 +24,10 @@ const job = (over: Partial<BatchJob> = {}): BatchJob => ({ id: 'j', status: 'fin
   skipped: 0, failed: 0, startedAt: '', ...over })
 const sleep = vi.fn(async () => {})
 const t = ((key: string) => key) as unknown as TFunction
-function publish(choices: SeriesChoice[], signal = new AbortController().signal, dest = {}) {
+function publish(choices: SeriesChoice[], signal = new AbortController().signal, dest = {}, last?: QueueReport) {
   const groups = groupsFor(choices, new Map(choices.map((_, i) => [i, 0])))
   const options = { ...DEFAULT_OPTIONS, dest: { ...DEFAULT_OPTIONS.dest, drive, ...dest } }
-  return publishSeries({ catalog, groups, options, folders: new Map() }, drive, { t, signal, sleep, progress: vi.fn() })
+  return publishSeries({ catalog, groups, options, folders: new Map(), last }, drive, { t, signal, sleep, progress: vi.fn() })
 }
 const refused = (status: number) => ({ isAxiosError: true, response: { status, data: {} } })
 beforeEach(() => vi.resetAllMocks())
@@ -56,7 +56,7 @@ it('waits while the server is busy, then gives up on that torrent only', async (
 })
 it('fails the whole torrent when the job was cut short or names no file', async () => {
   const two = [choice('a', 1, 1), choice('a', 1, 2)]
-  for (const over of [{ status: 'aborted' as const, error: 'the batch was interrupted' }, { failed: 1, firstError: 'odd' }, { failed: 1 }, { existing: 2 }]) {
+  for (const over of [{ status: 'aborted' as const, error: 'the batch was interrupted' }, { failed: 1, firstError: 'odd' }, { failed: 1 }, { total: 2, created: 0, existing: 2 }, { total: 2, created: 0, skipped: 2 }, {}]) {
     m.start.mockResolvedValueOnce(job(over))
     expect((await publish(two)).failures.size).toBe(2)
   }
@@ -64,8 +64,27 @@ it('fails the whole torrent when the job was cut short or names no file', async 
   m.get.mockRejectedValue(new Error('offline'))
   expect((await publish(two)).reasons.get(0)).toBe('publication.direct.batchDetached')
 })
+it('says an empty file was left out', async () => {
+  m.start.mockResolvedValueOnce(job({ created: 0, skipped: 1, files: [{ index: 1, status: 'skipped' }] }))
+  const report = await publish([choice('a', 1, 1)])
+  expect([report.created, report.skipped, report.folders.size]).toEqual([0, 1, 0])
+})
+it('sends nothing else once it loses sight of a job', async () => {
+  m.start.mockResolvedValue(job({ status: 'running' }))
+  m.get.mockRejectedValue(new Error('offline'))
+  const report = await publish([choice('a', 1, 1), choice('b', 1, 2, -1)])
+  expect(m.start).toHaveBeenCalledTimes(1)
+  expect(m.post).not.toHaveBeenCalled()
+  expect([...report.failures.keys()]).toEqual([0, 1])
+})
+it('keeps the folder of a torrent when only one of its seasons is retried', async () => {
+  m.start.mockResolvedValueOnce(job({ total: 2, failed: 1, files: [{ index: 9, status: 'failed', error: 'x' }] })).mockResolvedValueOnce(job())
+  const first = await publish([choice('a', 1, 1), choice('a', 2, 1, 9)])
+  await publish([choice('a', 2, 1, 9)], undefined, {}, first)
+  expect(m.start.mock.calls.map(([p]) => p.subdir)).toEqual(['Blue (2024)', 'Blue (2024)'])
+})
 it('splits a torrent too big to be reported file by file, in one folder', async () => {
-  m.start.mockResolvedValueOnce(job()).mockRejectedValueOnce(refused(400))
+  m.start.mockResolvedValueOnce(job({ total: 1000, created: 1000 })).mockRejectedValueOnce(refused(400))
   const report = await publish(Array.from({ length: 1001 }, (_, i) => choice('a', i < 1000 ? 1 : 2, i + 1)))
   expect(m.start.mock.calls.map(([p]) => [p.fileIndices.length, p.subdir])).toEqual([[1000, 'Blue (2024)'], [1, 'Blue (2024)']])
   expect([report.created, [...report.failures.keys()]]).toEqual([1000, [1000]])

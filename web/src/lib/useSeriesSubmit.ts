@@ -34,7 +34,7 @@ export function useSeriesSubmit(initial: Selection, plan: SeriesPlan, catalog: S
     running.current = controller
     setDone(0)
     try {
-      const job: SeriesJob = { catalog, groups, options, folders, sent: report?.sent }
+      const job: SeriesJob = { catalog, groups, options, folders, last: report }
       const { drive } = options.dest
       const last = await (drive ? publishSeries(job, drive, { t, signal, progress: setDone }) : queueSeries(job, signal, setDone))
       if (signal.aborted) return

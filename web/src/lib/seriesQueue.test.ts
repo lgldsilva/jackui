@@ -64,7 +64,8 @@ it('sends episodes in order, however they were ticked, each behind the ones befo
   const report = await send(job({ start: 'top', priority: 'high', seedAfter: true, dest }, { groups: ticked }))
   const calls = mocks.add.mock.calls.map(([p]) => p)
   expect(calls.map(p => p.name)).toEqual(['a', 'b', 'c'])
-  expect(calls.map(p => p.queueTopAfter?.length ?? 0)).toEqual([0, 1, 2])
+  // b was there already and kept its place: c does not wait behind it.
+  expect(calls.map(p => p.queueTopAfter)).toEqual([undefined, ['a'.repeat(40)], ['a'.repeat(40)]])
   expect(calls[0]).toMatchObject({ queueTop: true, priority: 'high', seedAfter: true, onlyNew: true })
   // A torrent with two seasons lands whole in one folder: the show's.
   expect(calls.map(p => p.destSubdir)).toEqual(['TV/Blue (2024)/Season 01', 'TV/Blue (2024)', 'TV/Blue (2024)/Season 02'])
@@ -76,7 +77,7 @@ it('puts a retried episode behind the earlier ones only', async () => {
   const first = await send(job({ start: 'top' }, { groups: all }))
   mocks.add.mockReset()
   mocks.add.mockImplementation(p => Promise.resolve({ created: p.files }))
-  const retry = await send(job({ start: 'top' }, { groups: groupsFor(show, first.failures), sent: first.sent }))
+  const retry = await send(job({ start: 'top' }, { groups: groupsFor(show, first.failures), last: first }))
   expect(mocks.add.mock.calls.map(([p]) => [p.name, p.queueTopAfter])).toEqual([['b', ['a'.repeat(40)]]])
   expect(retry.sent.size).toBe(3)
 })

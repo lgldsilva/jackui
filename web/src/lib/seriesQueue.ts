@@ -18,9 +18,11 @@ export type QueueReport = {
   // Why an episode failed, when the server said so.
   reasons: Map<number, string>
   conflicts: FolderConflict[]
-  // Every torrent the queue took, by hash, with its first episode: a retry
+  // Every torrent put at its place in the queue, by hash, with its first episode: a retry
   // starting at the top goes behind the earlier ones only.
   sent: Map<string, number>
+  // Drive folder of each torrent, by hash: a retry of a few files keeps it.
+  placed: Map<string, string>
   // Torrents that kept the priority and place in the queue they had.
   kept: number
   // Folders of the episodes that were already on Drive.
@@ -28,7 +30,7 @@ export type QueueReport = {
 }
 
 export function emptyReport(): QueueReport {
-  return { created: 0, skipped: 0, failures: new Map(), reasons: new Map(), conflicts: [], sent: new Map(), kept: 0, folders: new Set() }
+  return { created: 0, skipped: 0, failures: new Map(), reasons: new Map(), conflicts: [], sent: new Map(), placed: new Map(), kept: 0, folders: new Set() }
 }
 
 // Everything with a source the user does not have. An upload they cancelled
@@ -82,8 +84,8 @@ export type SeriesJob = {
   readonly options: SeriesOptions
   // The folder chosen for each torrent of a FolderConflict, by hash.
   readonly folders: ReadonlyMap<string, DownloadDest>
-  // What earlier attempts already sent (QueueReport.sent).
-  readonly sent?: ReadonlyMap<string, number>
+  // What earlier attempts already sent, and where.
+  readonly last?: Pick<QueueReport, 'sent' | 'placed'>
 }
 
 function addOptions({ start, priority, seedAfter }: SeriesOptions, sent: readonly string[]): DownloadAddOptions {
@@ -126,7 +128,7 @@ function conflictOf(e: unknown, { info, result }: SeriesSource): FolderConflict 
 // Each hash is atomic. A lost response can safely be retried with onlyNew.
 export async function queueSeries(job: SeriesJob, signal: AbortSignal, progress: (n: number) => void) {
   const report = emptyReport()
-  report.sent = new Map(job.sent)
+  report.sent = new Map(job.last?.sent)
   let done = 0
   for (const group of job.groups) {
     signal.throwIfAborted()
@@ -137,7 +139,7 @@ export async function queueSeries(job: SeriesJob, signal: AbortSignal, progress:
       report.created += count
       report.skipped += result.skipped ?? 0
       if (result.optionsIgnored) report.kept++
-      report.sent.set(group[0].source.info.infoHash, group[0].index)
+      else report.sent.set(group[0].source.info.infoHash, group[0].index)
     } catch (e) {
       group.forEach(p => report.failures.set(p.index, p.option))
       const conflict = conflictOf(e, group[0].source)

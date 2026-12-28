@@ -243,6 +243,13 @@ export const downloadsList = async (): Promise<DownloadEntry[]> => {
   return data || []
 }
 
+// Every file the user has of these torrents (up to 1000), archived included:
+// unlike the list, it leaves nothing out.
+export const lookupDownloads = async (infoHashes: readonly string[]): Promise<Pick<DownloadEntry, 'infoHash' | 'fileIndex'>[]> => {
+  const { data } = await api.post<DownloadEntry[]>('/downloads/lookup', { infoHashes })
+  return data || []
+}
+
 export const downloadCreate = async (params: DownloadCreateParams): Promise<DownloadEntry> => {
   const { data } = await api.post<DownloadEntry>('/downloads', params)
   return data

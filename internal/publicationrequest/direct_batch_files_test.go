@@ -18,7 +18,7 @@ func TestDirectBatchReportsFilesNotCreated(t *testing.T) {
 	}
 	req.FileIndices, req.Subdir = []int{1, 2, 3, 99}, "Show"
 	p, _, got := runBatch(t, e.svc, 5, req)
-	if p.Created != 1 || p.Existing != 1 || p.Skipped != 1 || p.Failed != 1 || len(p.Files) != 2 {
+	if p.Created != 1 || p.Existing != 1 || p.Skipped != 1 || p.Failed != 1 || len(p.Files) != 3 {
 		t.Fatalf("second run: %+v", p)
 	}
 	byIndex := map[int]FileResult{}
@@ -27,6 +27,9 @@ func TestDirectBatchReportsFilesNotCreated(t *testing.T) {
 	}
 	if f := byIndex[1]; f.Err != nil || !strings.HasPrefix(f.Folder, "Show/Season 01/") {
 		t.Errorf("published before: %+v", f)
+	}
+	if f := byIndex[3]; !f.Skipped || f.Err != nil {
+		t.Errorf("empty file: %+v", f)
 	}
 	if f := byIndex[99]; !errors.Is(f.Err, ErrNotReady) {
 		t.Errorf("refused: %+v", f)

@@ -29,14 +29,13 @@ func (l *lockedRows) onlyNewOptions(p *AddParams) (ignored bool, err error) {
 	if len(l.torrent) == 0 {
 		return false, nil
 	}
-	ignored = p.Priority != "" || p.QueueTop
+	ignored = p.asksForPlace()
 	p.Priority, p.QueueTop = "", false
 	return ignored, l.keepDestination(p)
 }
 
-// keepDestination sends the new files where the torrent's rows go. The worker
-// writes the unfinished files of a torrent to one folder, that of its first
-// row, so those decide; only among finished ones may the owner choose.
+// keepDestination sends the new files where the torrent's rows go; only among
+// finished ones may the owner choose.
 func (l *lockedRows) keepDestination(p *AddParams) error {
 	have := l.folders()
 	if slices.Contains(have, Dest{p.DestBase, p.DestSubdir}) {
@@ -52,23 +51,26 @@ func (l *lockedRows) keepDestination(p *AddParams) error {
 	return p.AllowDest(p.DestBase, p.DestSubdir)
 }
 
+// openStatuses are those of a torrent the worker writes, or will write, to one
+// folder: the one of its first row that is running, else of the next to run.
+var openStatuses = []string{StatusDownloading, StatusMoving, StatusQueued, StatusPaused}
+
 // folders lists where new files of the torrent may go.
 func (l *lockedRows) folders() []Dest {
+	for _, status := range openStatuses {
+		for _, row := range l.torrent {
+			if row.Status == status && !row.Archived() {
+				return []Dest{{row.DestBase, row.DestSubdir}}
+			}
+		}
+	}
 	var all []Dest
 	for _, row := range l.torrent {
-		d := Dest{row.DestBase, row.DestSubdir}
-		if unfinished(row) {
-			return []Dest{d}
-		}
-		if !slices.Contains(all, d) {
+		if d := (Dest{row.DestBase, row.DestSubdir}); !slices.Contains(all, d) {
 			all = append(all, d)
 		}
 	}
 	return all
-}
-
-func unfinished(d *Download) bool {
-	return !d.Archived() && slices.Contains([]string{StatusQueued, StatusDownloading, StatusPaused, StatusMoving}, d.Status)
 }
 
 // overtakes leaves out of the waiting rows those of the given torrents.
@@ -77,6 +79,8 @@ func (l *lockedRows) overtakes(after []string) {
 		return slices.ContainsFunc(after, func(h string) bool { return strings.EqualFold(h, d.InfoHash) })
 	})
 }
+
+func (p AddParams) asksForPlace() bool { return p.Priority != "" || p.QueueTop }
 
 func (p AddParams) validateOnlyNewFiles() error {
 	if p.UpLimit != nil || p.DownLimit != nil {

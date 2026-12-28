@@ -23,6 +23,7 @@ test('review released episodes from Discover before queuing distinct files', asy
       '/api/tmdb/tv/7/episodes': { ...show, id: 7, episodes },
       '/api/search': [torrent],
       '/api/stream/metadata/batch': { results: { [hash]: { infoHash: hash, files } } },
+      '/api/downloads/lookup': [],
       '/api/downloads/destinations': [{ name: 'Midia', path: '/media' }],
       '/api/downloads/batch': { created: files, skipped: 0, requeued: 0 },
     }

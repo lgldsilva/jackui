@@ -71,7 +71,7 @@ func (s *Store) addIn(ctx context.Context, tx *dbutil.Tx, p AddParams) (*AddResu
 	if p.OnlyNewFiles {
 		p.Files = have.missingFiles(p.Files)
 		if len(p.Files) == 0 {
-			return &AddResult{Rows: []*Download{}}, nil
+			return &AddResult{Rows: []*Download{}, OptionsIgnored: p.asksForPlace()}, nil
 		}
 		if ignored, err = have.onlyNewOptions(&p); err != nil {
 			return nil, err

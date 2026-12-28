@@ -59,8 +59,8 @@ func (r *batchRun) packMembers(ctx context.Context) map[string]publicationintent
 // record counts one file's outcome and reports the progress.
 func (r *batchRun) record(index int, in publicationintent.Intent, o outcome, err error) {
 	r.p.count(o, err)
-	if r.p.Total <= MaxFileResults && (o == outcomeFailed || o == outcomeExisting) {
-		r.p.Files = append(r.p.Files, FileResult{Index: index, Folder: in.RemoteDir, Err: err})
+	if r.p.Total <= MaxFileResults && o != outcomeCreated {
+		r.p.Files = append(r.p.Files, FileResult{Index: index, Folder: in.RemoteDir, Skipped: o == outcomeSkipped, Err: err})
 	}
 	if r.each != nil && (o == outcomeCreated || o == outcomeExisting) {
 		if in.RemoteDir != "" || r.pack.NumFiles() > 1 {

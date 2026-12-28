@@ -61,8 +61,8 @@ type batchView struct {
 	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
 }
 
-// batchFileView is a file the batch did not create: "failed" with the reason
-// or "existing" with the folder it is published in.
+// batchFileView is a file the batch did not create: "failed" with the reason,
+// "skipped" (empty) or "existing" with the folder it is published in.
 type batchFileView struct {
 	Index  int    `json:"index"`
 	Status string `json:"status"`
@@ -74,8 +74,11 @@ func batchFileViews(files []publicationbatch.File) []batchFileView {
 	out := make([]batchFileView, len(files))
 	for i, f := range files {
 		out[i] = batchFileView{Index: f.Index, Status: "existing", Error: f.Error, Folder: f.Folder}
-		if f.Error != "" {
+		switch {
+		case f.Error != "":
 			out[i].Status = "failed"
+		case f.Skipped:
+			out[i].Status = "skipped"
 		}
 	}
 	return out
@@ -187,7 +190,7 @@ func (e *errorTexts) progressOf(ctx context.Context, p publicationrequest.BatchP
 // cannot read (an internal error) is the generic text; FirstError logged it.
 func (e *errorTexts) filesOf(files []publicationrequest.FileResult) []publicationbatch.File {
 	for _, f := range files[len(e.files):] {
-		out := publicationbatch.File{Index: f.Index, Folder: f.Folder}
+		out := publicationbatch.File{Index: f.Index, Folder: f.Folder, Skipped: f.Skipped}
 		if f.Err != nil {
 			out.Error = genericBatchError
 			if _, msg, ok := publicationErrorMessage(f.Err); ok {
