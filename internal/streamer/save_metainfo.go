@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -82,41 +84,67 @@ func (s *Streamer) OpenCleanMetainfo(ctx context.Context, h metainfo.Hash) (*os.
 }
 
 // OpenMetainfoWithTrackers is OpenCleanMetainfo for a caller who may not see
-// the cached announces: the cache is shared, and a private torrent's trackers
-// carry the passkey of whoever added it. Such a torrent is answered with the
-// caller's own trackers instead; any other one as it is cached.
+// every cached URL: the cache is shared, and an announce or a web seed may carry
+// the passkey of whoever added the torrent, in a form nobody can recognise. The
+// copy has the caller's own trackers and, unless the torrent is private, the
+// cached ones with no room for a key (plainAnnounce).
 func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash, trackers []string) (*os.File, error) {
 	return s.openMetainfo(ctx, h, func(mi *metainfo.MetaInfo) *metainfo.MetaInfo {
-		if !carriesCredentials(mi) {
-			return mi
-		}
+		cached := append([][]string{{mi.Announce}}, mi.AnnounceList...)
 		out := *mi
 		out.Announce, out.AnnounceList, out.UrlList, out.Nodes = "", nil, nil, nil
-		for _, tr := range trackers {
-			out.AnnounceList = append(out.AnnounceList, []string{tr})
+		seen := map[string]bool{}
+		add := func(tr string) {
+			if !seen[tr] {
+				seen[tr] = true
+				out.AnnounceList = append(out.AnnounceList, []string{tr})
+			}
 		}
-		if len(trackers) > 0 {
-			out.Announce = trackers[0]
+		for _, tr := range trackers {
+			add(tr)
+		}
+		if !privateInfoBytes(mi.InfoBytes) && !protectedAnnounces(cached) {
+			for _, tier := range cached {
+				for _, tr := range tier {
+					if plainAnnounce(tr) {
+						add(tr)
+					}
+				}
+			}
+		}
+		if len(out.AnnounceList) > 0 {
+			out.Announce = out.AnnounceList[0][0]
 		}
 		return &out
 	})
 }
 
-// carriesCredentials: a private torrent, one of a tracker known to hand out
-// personal announces, or any URL with something that looks like a key.
-func carriesCredentials(mi *metainfo.MetaInfo) bool {
-	tiers := mi.UpvertedAnnounceList()
-	if privateInfoBytes(mi.InfoBytes) || protectedAnnounces(tiers) {
-		return true
+// maxPlainLabel: no longer name in a host, so that none can be a key.
+const maxPlainLabel = 20
+
+// plainAnnounce reports whether an announce URL is the same for everybody:
+// scheme, a host of short names and the usual path, nothing else.
+func plainAnnounce(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
 	}
-	for _, urls := range append([][]string{mi.UrlList}, tiers...) {
-		for _, u := range urls {
-			if blankKeys(u) != u {
-				return true
-			}
+	switch u.Scheme {
+	case "udp", "http", "https", "ws", "wss":
+	default:
+		return false
+	}
+	switch u.Path {
+	case "", "/", "/announce", "/announce.php":
+	default:
+		return false
+	}
+	for label := range strings.SplitSeq(u.Hostname(), ".") {
+		if len(label) > maxPlainLabel {
+			return false
 		}
 	}
-	return false
+	return u.Hostname() != ""
 }
 
 // openMetainfo serves h's cached file itself when edit and the cleaning leave

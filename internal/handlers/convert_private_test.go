@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ const (
 
 // exportAs serves the cached torrent to a caller whose magnet carries their own
 // tracker, and returns what they got.
-func exportAs(t *testing.T, claims *auth.Claims, private bool, announce string) *metainfo.MetaInfo {
+func exportAs(t *testing.T, claims *auth.Claims, private bool, mi metainfo.MetaInfo) *metainfo.MetaInfo {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	s, err := streamer.NewOfflineForTesting(t.TempDir())
@@ -36,13 +37,8 @@ func exportAs(t *testing.T, claims *auth.Claims, private bool, announce string) 
 	if private {
 		info.Private = new(true)
 	}
-	raw, err := bencode.Marshal(info)
-	if err != nil {
+	if mi.InfoBytes, err = bencode.Marshal(info); err != nil {
 		t.Fatal(err)
-	}
-	mi := &metainfo.MetaInfo{InfoBytes: raw, Announce: announce, AnnounceList: [][]string{{announce}}, UrlList: []string{"https://seed.example/" + ownerKey}}
-	if !private && !strings.Contains(announce, ownerKey) {
-		mi.UrlList = nil
 	}
 	var doc bytes.Buffer
 	if err := mi.Write(&doc); err != nil {
@@ -53,61 +49,76 @@ func exportAs(t *testing.T, claims *auth.Claims, private bool, announce string) 
 	}
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	magnet := "magnet:?xt=urn:btih:" + mi.HashInfoBytes().HexString() + "&tr=" + url.QueryEscape("https://tracker.example/"+callerKey)
+	magnet := "magnet:?xt=urn:btih:" + mi.HashInfoBytes().HexString() + "&tr=" + url.QueryEscape(callerTracker)
 	c.Request = httptest.NewRequest("GET", "/x?magnet="+url.QueryEscape(magnet), nil)
 	if claims != nil {
 		c.Set("auth.claims", claims)
 	}
 	ConvertMagnetToTorrent(s)(c)
-	body := w.Body.Bytes()
-	got, err := metainfo.Load(bytes.NewReader(body))
+	got, err := metainfo.Load(bytes.NewReader(w.Body.Bytes()))
 	if err != nil || w.Code != http.StatusOK || got.HashInfoBytes() != mi.HashInfoBytes() {
 		t.Fatalf("%d, %v", w.Code, err)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "private, no-store" {
+		t.Errorf("Cache-Control = %q", cc)
 	}
 	return got
 }
 
-func leaksOwner(mi *metainfo.MetaInfo) bool {
+func document(t *testing.T, mi *metainfo.MetaInfo) string {
+	t.Helper()
 	var b bytes.Buffer
-	_ = mi.Write(&b)
-	return bytes.Contains(b.Bytes(), []byte(ownerKey))
+	if err := mi.Write(&b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
+const (
+	publicTracker = "udp://tracker.example:1337/announce"
+	callerTracker = "https://tracker.example/" + callerKey
+)
+
 // The metainfo cache is shared: a user who knows the hash must not get the
-// passkey of whoever added the torrent.
+// passkey of whoever added the torrent, wherever a site puts it.
 func TestConvertMagnetToTorrent_HidesAnotherUsersPasskey(t *testing.T) {
 	user := &auth.Claims{UserID: 2, Role: auth.RoleUser}
 	paired := &auth.Claims{UserID: 1, Role: auth.RoleAdmin, AMR: auth.AMRDevice}
+	list := [][]string{{publicTracker}}
 	for name, tc := range map[string]struct {
-		private  bool
-		announce string
+		private bool
+		mi      metainfo.MetaInfo
 	}{
-		"private":            {true, "https://tracker.example/announce/" + ownerKey},
-		"known site, public": {false, "https://amigos-share.club/announce/" + ownerKey},
-		"key in the URL":     {false, "https://other.example/announce?passkey=" + ownerKey},
+		"private":                 {true, metainfo.MetaInfo{Announce: "https://t.example/announce/" + ownerKey}},
+		"private, plain URL":      {true, metainfo.MetaInfo{Announce: "https://secret.example/announce"}},
+		"known site":              {false, metainfo.MetaInfo{Announce: "https://amigos-share.club/announce/" + ownerKey}},
+		"announce beside a list":  {false, metainfo.MetaInfo{Announce: "https://t.example/announce?passkey=" + ownerKey, AnnounceList: list}},
+		"key before the announce": {false, metainfo.MetaInfo{AnnounceList: [][]string{{"https://t.example/" + ownerKey + "/announce"}}}},
+		"key in the host":         {false, metainfo.MetaInfo{Announce: "https://" + ownerKey + ".t.example/announce"}},
+		"key as the user":         {false, metainfo.MetaInfo{Announce: "https://" + ownerKey + "@t.example/announce"}},
+		"key in a web seed":       {false, metainfo.MetaInfo{Announce: publicTracker, UrlList: []string{"https://seed.example/" + ownerKey}}},
 	} {
 		for _, claims := range []*auth.Claims{user, paired} {
-			got := exportAs(t, claims, tc.private, tc.announce)
-			if leaksOwner(got) {
-				t.Errorf("%s: %s got the owner's key", name, claims.Role)
+			got := exportAs(t, claims, tc.private, tc.mi)
+			if doc := document(t, got); strings.Contains(doc, ownerKey) || strings.Contains(doc, "secret.example") {
+				t.Errorf("%s: %s got the owner's URL", name, claims.Role)
 			}
-			if got.Announce != "https://tracker.example/"+callerKey || len(got.AnnounceList) != 1 {
-				t.Errorf("%s: trackers = %q %q, want the caller's own", name, got.Announce, got.AnnounceList)
+			if got.Announce != callerTracker {
+				t.Errorf("%s: announce = %q, want the caller's own", name, got.Announce)
 			}
 		}
 	}
 }
 
-func TestConvertMagnetToTorrent_KeepsTheCachedTrackers(t *testing.T) {
-	private := "https://tracker.example/announce/" + ownerKey
-	admin := &auth.Claims{UserID: 1, Role: auth.RoleAdmin}
-	for name, claims := range map[string]*auth.Claims{"admin": admin, "no auth": nil} {
-		if got := exportAs(t, claims, true, private); got.Announce != private {
+func TestConvertMagnetToTorrent_KeepsTheTrackersTheCallerMaySee(t *testing.T) {
+	private := metainfo.MetaInfo{Announce: "https://t.example/announce/" + ownerKey}
+	for name, claims := range map[string]*auth.Claims{"admin": {UserID: 1, Role: auth.RoleAdmin}, "no auth": nil} {
+		if got := exportAs(t, claims, true, private); got.Announce != private.Announce {
 			t.Errorf("%s: announce = %q", name, got.Announce)
 		}
 	}
-	public := "udp://tracker.example:1337/announce"
-	if got := exportAs(t, &auth.Claims{UserID: 2, Role: auth.RoleUser}, false, public); got.Announce != public {
-		t.Errorf("public torrent: announce = %q", got.Announce)
+	got := exportAs(t, &auth.Claims{UserID: 2, Role: auth.RoleUser}, false, metainfo.MetaInfo{Announce: publicTracker, AnnounceList: [][]string{{publicTracker}, {"not a url%"}}})
+	if want := [][]string{{callerTracker}, {publicTracker}}; !reflect.DeepEqual([][]string(got.AnnounceList), want) {
+		t.Errorf("public torrent: trackers = %q, want %q", got.AnnounceList, want)
 	}
 }
