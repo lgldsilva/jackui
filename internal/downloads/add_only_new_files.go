@@ -34,17 +34,12 @@ func (l *lockedRows) onlyNewOptions(p *AddParams) (ignored bool, err error) {
 	return ignored, l.keepDestination(p)
 }
 
-// keepDestination sends the new files where the torrent's rows go: it is moved
-// as one unit when it completes, so another folder would not be honoured.
+// keepDestination sends the new files where the torrent's rows go. The worker
+// writes the unfinished files of a torrent to one folder, that of its first
+// row, so those decide; only among finished ones may the owner choose.
 func (l *lockedRows) keepDestination(p *AddParams) error {
-	asked := Dest{p.DestBase, p.DestSubdir}
-	var have []Dest
-	for _, row := range l.torrent {
-		if d := (Dest{row.DestBase, row.DestSubdir}); !slices.Contains(have, d) {
-			have = append(have, d)
-		}
-	}
-	if slices.Contains(have, asked) {
+	have := l.folders()
+	if slices.Contains(have, Dest{p.DestBase, p.DestSubdir}) {
 		return nil
 	}
 	if len(have) > 1 {
@@ -55,6 +50,25 @@ func (l *lockedRows) keepDestination(p *AddParams) error {
 		return nil
 	}
 	return p.AllowDest(p.DestBase, p.DestSubdir)
+}
+
+// folders lists where new files of the torrent may go.
+func (l *lockedRows) folders() []Dest {
+	var all []Dest
+	for _, row := range l.torrent {
+		d := Dest{row.DestBase, row.DestSubdir}
+		if unfinished(row) {
+			return []Dest{d}
+		}
+		if !slices.Contains(all, d) {
+			all = append(all, d)
+		}
+	}
+	return all
+}
+
+func unfinished(d *Download) bool {
+	return !d.Archived() && slices.Contains([]string{StatusQueued, StatusDownloading, StatusPaused, StatusMoving}, d.Status)
 }
 
 // overtakes leaves out of the waiting rows those of the given torrents.

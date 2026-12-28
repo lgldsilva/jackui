@@ -56,13 +56,19 @@ it('waits while the server is busy, then gives up on that torrent only', async (
 })
 it('fails the whole torrent when the job was cut short or names no file', async () => {
   const two = [choice('a', 1, 1), choice('a', 1, 2)]
-  for (const over of [{ status: 'aborted' as const, error: 'the batch was interrupted' }, { failed: 1, firstError: 'odd' }, { failed: 1 }]) {
+  for (const over of [{ status: 'aborted' as const, error: 'the batch was interrupted' }, { failed: 1, firstError: 'odd' }, { failed: 1 }, { existing: 2 }]) {
     m.start.mockResolvedValueOnce(job(over))
     expect((await publish(two)).failures.size).toBe(2)
   }
   m.start.mockResolvedValueOnce(job({ status: 'running' }))
   m.get.mockRejectedValue(new Error('offline'))
   expect((await publish(two)).reasons.get(0)).toBe('publication.direct.batchDetached')
+})
+it('splits a torrent too big to be reported file by file, in one folder', async () => {
+  m.start.mockResolvedValueOnce(job()).mockRejectedValueOnce(refused(400))
+  const report = await publish(Array.from({ length: 1001 }, (_, i) => choice('a', i < 1000 ? 1 : 2, i + 1)))
+  expect(m.start.mock.calls.map(([p]) => [p.fileIndices.length, p.subdir])).toEqual([[1000, 'Blue (2024)'], [1, 'Blue (2024)']])
+  expect([report.created, [...report.failures.keys()]]).toEqual([1000, [1000]])
 })
 it('finds the episode\'s own file first and never sends a torrent it cannot read', async () => {
   const video = (index: number, path: string) => ({ index, path, size: 5, isVideo: true })

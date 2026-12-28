@@ -70,6 +70,16 @@ it('sends episodes in order, however they were ticked, each behind the ones befo
   expect(calls.map(p => p.destSubdir)).toEqual(['TV/Blue (2024)/Season 01', 'TV/Blue (2024)', 'TV/Blue (2024)/Season 02'])
   expect(report).toMatchObject({ created: 5, kept: 1 })
 })
+it('puts a retried episode behind the earlier ones only', async () => {
+  mocks.add.mockImplementation(p => p.name === 'b' ? Promise.reject(new Error()) : Promise.resolve({ created: p.files }))
+  const all = groupsFor(show, new Map(show.map((_, i) => [i, 0])))
+  const first = await send(job({ start: 'top' }, { groups: all }))
+  mocks.add.mockReset()
+  mocks.add.mockImplementation(p => Promise.resolve({ created: p.files }))
+  const retry = await send(job({ start: 'top' }, { groups: groupsFor(show, first.failures), sent: first.sent }))
+  expect(mocks.add.mock.calls.map(([p]) => [p.name, p.queueTopAfter])).toEqual([['b', ['a'.repeat(40)]]])
+  expect(retry.sent.size).toBe(3)
+})
 it.each([['now', undefined, undefined], ['paused', true, undefined], ['top', undefined, true]] as const)('starts %s', async (start, paused, queueTop) => {
   mocks.add.mockResolvedValue({ created: [{}] })
   await send(job({ start }, { groups: [groupsFor(show, new Map([[4, 0]]))[0]] }))

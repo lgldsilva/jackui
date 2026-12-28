@@ -12,7 +12,7 @@ You can also open **View episodes** on a TV title in Discover or on a search res
 - **Start**: now, at the top of the queue (episodes stay in order, ahead of the user's other downloads of the same priority) or paused. **Priority** and **keep seeding** apply to the queue too.
 - A torrent already in the queue keeps its priority, place and folder: only the missing files are added. When its files go to several folders, the page asks for one before a retry.
 - **Google Drive** has no priority or paused start. Torrents are registered one at a time, so the page must stay open until it finishes. An episode found without a file list gets one first; if that fails it is reported and the torrent is never sent whole. A file already on Drive stays in its folder, and the result names it.
-- Episodes already in downloads or on Drive, archived ones included, cannot be ticked again. A cancelled or failed Drive upload starts unticked. Above 500 single-file Drive uploads the oldest may not be recognized; sending one again to the same destination does not duplicate it.
+- Episodes already in downloads or on Drive, archived ones included, cannot be ticked again. A cancelled or failed Drive upload starts unticked.
 
 ## What the preview covers
 

@@ -56,6 +56,11 @@ func (f *fakePacks) PackPage(_ context.Context, owner int64, k publicationintent
 		Remote: &publicationintent.RemoteObject{ObjectID: "secret-drive-id"}}}, f.err
 }
 
+func (f *fakePacks) FilesOf(_ context.Context, owner int64, hashes []string) ([]publicationintent.FileState, error) {
+	f.log(fmt.Sprintf("files %d %d", owner, len(hashes)))
+	return []publicationintent.FileState{{AssetID: "torrent:" + packTestHash + ":3", State: publicationintent.Failed}}, f.err
+}
+
 func (f *fakePacks) CancelPack(_ context.Context, owner int64, k publicationintent.PackKey) (int64, error) {
 	f.log(fmt.Sprintf("cancel %d %s %s %s", owner, k.InfoHash, k.AccountID, k.LogicalID))
 	return 7, f.err
@@ -169,6 +174,32 @@ func TestPackRoutesRefuseBadRequests(t *testing.T) {
 		Destinations: failingGrants{}, Packs: &fakePacks{}, UserOf: func(*gin.Context) (int64, bool) { return 5, true }})
 	if code, _ := call(t, broken, http.MethodPost, "/api/publication/packs/"+packTestHash+"/resume", `{"accountId":"acct","logicalId":"lib-5"}`); code != http.StatusInternalServerError {
 		t.Fatalf("resume with grants down: %d", code)
+	}
+}
+
+func TestLookupPublishedFiles(t *testing.T) {
+	const path = "/api/publication/files/lookup"
+	good := `{"infoHashes":["` + packTestHash + `"]}`
+	for _, tc := range []struct {
+		body string
+		err  error
+		code int
+		want string
+	}{
+		{good, nil, http.StatusOK, `[{"assetId":"torrent:` + packTestHash + `:3","state":"failed"}]`},
+		{`{}`, nil, http.StatusBadRequest, ""},
+		{`{"infoHashes":["nope"]}`, nil, http.StatusBadRequest, ""},
+		{good, publicationintent.ErrInvalid, http.StatusBadRequest, ""},
+		{good, errors.New("db down"), http.StatusInternalServerError, ""},
+	} {
+		packs := &fakePacks{err: tc.err}
+		code, body := call(t, packsRouter(5, packs, PublicationBatches{}, nil), http.MethodPost, path, tc.body)
+		if code != tc.code || (tc.want != "" && strings.TrimSpace(body) != tc.want) || strings.Contains(body, "db down") {
+			t.Errorf("%s (%v): %d %s", tc.body, tc.err, code, body)
+		}
+		if tc.code == http.StatusOK && !slices.Equal(packs.calls, []string{"files 5 1"}) {
+			t.Errorf("calls %v", packs.calls)
+		}
 	}
 }
 

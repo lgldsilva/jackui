@@ -7,14 +7,14 @@ import { SeriesLink } from '../components/SeriesLink'
 import type { TmdbMatch } from '../api/tmdb'
 
 const m = vi.hoisted(() => ({ catalog: vi.fn(), find: vi.fn(), list: vi.fn(), enqueue: vi.fn(), can: vi.fn(),
-  drives: vi.fn(), packs: vi.fn(), pubs: vi.fn(), batch: vi.fn(), dests: vi.fn() }))
+  drives: vi.fn(), pubs: vi.fn(), batch: vi.fn(), dests: vi.fn() }))
 vi.mock('../components/NavHeader', () => ({ default: () => null }))
 vi.mock('../auth/permissions', () => ({ usePermissions: () => ({ can: m.can }) }))
 vi.mock('../api/tmdb', () => ({ seriesCatalog: m.catalog }))
 vi.mock('../lib/seriesSources', () => ({ findSeriesSources: m.find }))
 vi.mock('../api/publication', async importOriginal => ({
   ...await importOriginal<typeof import('../api/publication')>(), listPublicationDestinations: m.drives,
-  listPublicationPacks: m.packs, listPublications: m.pubs, publishDirectBatch: m.batch, listPublicationNodes: async () => null,
+  lookupPublishedFiles: m.pubs, publishDirectBatch: m.batch, listPublicationNodes: async () => null,
 }))
 vi.mock('../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../api/client')>(), downloadDestinations: m.dests, downloadDestBrowse: async () => ({ dirs: [] }),
@@ -50,7 +50,6 @@ beforeEach(async () => {
   m.find.mockResolvedValue({ choices, failedSearches: 0, failedMetadata: 0 })
   m.list.mockResolvedValue([])
   m.drives.mockResolvedValue(null)
-  m.packs.mockResolvedValue(null)
   m.pubs.mockResolvedValue([])
   m.dests.mockResolvedValue([{ name: 'Mídia', path: '/media' }])
   m.enqueue.mockImplementation(p => ({ created: p.files }))

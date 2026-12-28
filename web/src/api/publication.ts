@@ -64,6 +64,15 @@ export const listPublications = async (standalone = false): Promise<Publication[
   return data || []
 }
 
+export type PublishedFile = Pick<Publication, 'assetId' | 'state'>
+
+// Every file the user publishes of these torrents (up to 1000), archived and
+// cancelled ones included: unlike the lists, it leaves nothing out.
+export const lookupPublishedFiles = async (infoHashes: readonly string[]): Promise<PublishedFile[]> => {
+  const { data } = await api.post<PublishedFile[]>('/publication/files/lookup', { infoHashes })
+  return data || []
+}
+
 export const publishDownload = async (downloadId: number, dest: DestinationRef): Promise<Publication> => {
   const { data } = await api.post<Publication>('/publication/intents', { downloadId, accountId: dest.accountId, logicalId: dest.logicalId })
   return data

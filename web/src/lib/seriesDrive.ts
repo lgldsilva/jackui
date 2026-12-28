@@ -10,6 +10,8 @@ import { locateFile } from './seriesSources'
 // The server prepares a few batches at a time and answers 429 past that.
 const BUSY_WAIT_MS = 5_000
 const BUSY_TRIES = 24
+// The server names each file of a batch up to this size.
+const MAX_BATCH = 1000
 
 export type DriveSeriesOptions = {
   readonly t: TFunction
@@ -59,13 +61,18 @@ async function start(ctx: Context, input: DirectBatchInput, tries = BUSY_TRIES):
   }
 }
 
+// Whether the job names every file it says it refused or already had.
+function named({ failed, existing, files = [] }: BatchJob) {
+  const refused = files.filter(f => f.status === 'failed').length
+  return refused === failed && files.length - refused === existing
+}
+
 // Sorts a finished job's files into the report. A job cut short, or one that
 // does not say which files it refused, fails whole: sending it again is safe.
 function settle({ report, t }: Context, group: readonly Picked[], job: BatchJob, detached: boolean) {
   if (detached) return fail(report, group, t('publication.direct.batchDetached'))
   const results = new Map(job.files?.map(f => [f.index, f]))
-  const unnamed = job.failed > 0 && ![...results.values()].some(f => f.status === 'failed')
-  if (job.status === 'aborted' || unnamed) {
+  if (job.status === 'aborted' || !named(job)) {
     return fail(report, group, batchReason(t, job.error || job.firstError || 'publication unavailable'))
   }
   for (const p of group) {
@@ -81,19 +88,28 @@ function settle({ report, t }: Context, group: readonly Picked[], job: BatchJob,
   }
 }
 
-async function sendGroup(ctx: Context, group: readonly Picked[]) {
+async function sendGroup(ctx: Context, group: readonly Picked[], folder: string) {
   const { job, drive, signal } = ctx
   const { source } = group[0]
   const { seed, node } = job.options.dest
   const magnet = await pinnedMagnet(source, signal)
   const first = await start(ctx, {
     magnet, infoHash: source.info.infoHash, accountId: drive.accountId, logicalId: drive.logicalId,
-    fileIndices: group.map(p => p.source.file.index), subdir: seriesFolder(job.catalog, group.map(p => p.episode.season)),
+    fileIndices: group.map(p => p.source.file.index), subdir: folder,
     ...(seed ? { seed: true } : {}), ...(node ? { targetNodeId: node } : {}),
   })
   const { job: last, detached } = await watchBatch(first, getBatchJob, { stopped: () => signal.aborted, sleep: ctx.sleep })
   signal.throwIfAborted()
   settle(ctx, group, last, detached)
+}
+
+async function sendPart(ctx: Context, part: readonly Picked[], folder: string) {
+  try {
+    await sendGroup(ctx, part, folder)
+  } catch (e) {
+    ctx.signal.throwIfAborted()
+    fail(ctx.report, part, failureReason(ctx.t, failureOf(e)))
+  }
 }
 
 // publishSeries sends the show to Drive one torrent at a time, waiting for the
@@ -105,12 +121,8 @@ export async function publishSeries(job: SeriesJob, drive: DestinationRef, optio
   for (const picked of job.groups) {
     options.signal.throwIfAborted()
     const group = await located(ctx, picked)
-    try {
-      if (group.length) await sendGroup(ctx, group)
-    } catch (e) {
-      options.signal.throwIfAborted()
-      fail(report, group, failureReason(options.t, failureOf(e)))
-    }
+    const folder = seriesFolder(job.catalog, group.map(p => p.episode.season))
+    for (let i = 0; i < group.length; i += MAX_BATCH) await sendPart(ctx, group.slice(i, i + MAX_BATCH), folder)
     options.progress(++done)
   }
   return report

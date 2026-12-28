@@ -18,6 +18,9 @@ export type QueueReport = {
   // Why an episode failed, when the server said so.
   reasons: Map<number, string>
   conflicts: FolderConflict[]
+  // Every torrent the queue took, by hash, with its first episode: a retry
+  // starting at the top goes behind the earlier ones only.
+  sent: Map<string, number>
   // Torrents that kept the priority and place in the queue they had.
   kept: number
   // Folders of the episodes that were already on Drive.
@@ -25,7 +28,7 @@ export type QueueReport = {
 }
 
 export function emptyReport(): QueueReport {
-  return { created: 0, skipped: 0, failures: new Map(), reasons: new Map(), conflicts: [], kept: 0, folders: new Set() }
+  return { created: 0, skipped: 0, failures: new Map(), reasons: new Map(), conflicts: [], sent: new Map(), kept: 0, folders: new Set() }
 }
 
 // Everything with a source the user does not have. An upload they cancelled
@@ -79,6 +82,8 @@ export type SeriesJob = {
   readonly options: SeriesOptions
   // The folder chosen for each torrent of a FolderConflict, by hash.
   readonly folders: ReadonlyMap<string, DownloadDest>
+  // What earlier attempts already sent (QueueReport.sent).
+  readonly sent?: ReadonlyMap<string, number>
 }
 
 function addOptions({ start, priority, seedAfter }: SeriesOptions, sent: readonly string[]): DownloadAddOptions {
@@ -121,18 +126,18 @@ function conflictOf(e: unknown, { info, result }: SeriesSource): FolderConflict 
 // Each hash is atomic. A lost response can safely be retried with onlyNew.
 export async function queueSeries(job: SeriesJob, signal: AbortSignal, progress: (n: number) => void) {
   const report = emptyReport()
-  const sent: string[] = []
+  report.sent = new Map(job.sent)
   let done = 0
   for (const group of job.groups) {
     signal.throwIfAborted()
     try {
-      const result = await addGroup(job, group, sent, signal)
+      const result = await addGroup(job, group, [...report.sent].filter(([, first]) => first < group[0].index).map(([hash]) => hash), signal)
       const count = result.created.length
       if (count + (result.skipped ?? 0) !== group.length) throw new Error('Incomplete download response')
       report.created += count
       report.skipped += result.skipped ?? 0
       if (result.optionsIgnored) report.kept++
-      sent.push(group[0].source.info.infoHash)
+      report.sent.set(group[0].source.info.infoHash, group[0].index)
     } catch (e) {
       group.forEach(p => report.failures.set(p.index, p.option))
       const conflict = conflictOf(e, group[0].source)

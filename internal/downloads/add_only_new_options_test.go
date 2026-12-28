@@ -101,7 +101,19 @@ func TestOnlyNewFilesFollowTheTorrentsFolder(t *testing.T) {
 	other := addReq(3) // an ordinary add may still name another folder
 	other.InfoHash, other.DestBase = "a1", "/other"
 	mustAddParams(t, s, other)
+	// Unfinished files all go to the first row's folder: naming the other one
+	// would not be honoured, so it is not offered.
 	p = onlyNewReq("a1", 4)
+	p.DestBase = "/other"
+	if row := mustAddParams(t, s, p).Rows[0]; row.DestBase != "/media" {
+		t.Fatalf("the new file would not go where its row says: %+v", row)
+	}
+	for _, row := range mustList(t, s) {
+		if err := s.SetStatus(t.Context(), 1, row.ID, StatusCompleted); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p = onlyNewReq("a1", 5)
 	_, err := s.Add(t.Context(), p)
 	conflict, ok := errors.AsType[*DestConflictError](err)
 	want := []Dest{{"/media", "Show/Season 01"}, {"/other", ""}}
@@ -112,4 +124,13 @@ func TestOnlyNewFilesFollowTheTorrentsFolder(t *testing.T) {
 	if row := mustAddParams(t, s, p).Rows[0]; row.DestBase != "/other" {
 		t.Fatalf("the chosen folder was not used: %+v", row)
 	}
+}
+
+func mustList(t *testing.T, s *Store) []Download {
+	t.Helper()
+	rows, err := s.List(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
