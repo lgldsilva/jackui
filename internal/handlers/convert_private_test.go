@@ -75,7 +75,7 @@ func document(t *testing.T, mi *metainfo.MetaInfo) string {
 }
 
 const (
-	publicTracker = "udp://tracker.example:1337/announce"
+	publicTracker = "udp://tracker.opentrackr.org:1337/announce"
 	callerTracker = "https://tracker.example/" + callerKey
 )
 
@@ -95,12 +95,14 @@ func TestConvertMagnetToTorrent_HidesAnotherUsersPasskey(t *testing.T) {
 		"announce beside a list":  {false, metainfo.MetaInfo{Announce: "https://t.example/announce?passkey=" + ownerKey, AnnounceList: list}},
 		"key before the announce": {false, metainfo.MetaInfo{AnnounceList: [][]string{{"https://t.example/" + ownerKey + "/announce"}}}},
 		"key in the host":         {false, metainfo.MetaInfo{Announce: "https://" + ownerKey + ".t.example/announce"}},
+		"short key in the host":   {false, metainfo.MetaInfo{Announce: "https://" + ownerKey[:16] + ".t.example/announce"}},
+		"key in the texts":        {false, metainfo.MetaInfo{Announce: publicTracker, Comment: ownerKey, CreatedBy: ownerKey}},
 		"key as the user":         {false, metainfo.MetaInfo{Announce: "https://" + ownerKey + "@t.example/announce"}},
 		"key in a web seed":       {false, metainfo.MetaInfo{Announce: publicTracker, UrlList: []string{"https://seed.example/" + ownerKey}}},
 	} {
 		for _, claims := range []*auth.Claims{user, paired} {
 			got := exportAs(t, claims, tc.private, tc.mi)
-			if doc := document(t, got); strings.Contains(doc, ownerKey) || strings.Contains(doc, "secret.example") {
+			if doc := document(t, got); strings.Contains(doc, ownerKey[:16]) || strings.Contains(doc, "secret.example") {
 				t.Errorf("%s: %s got the owner's URL", name, claims.Role)
 			}
 			if got.Announce != callerTracker {

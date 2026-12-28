@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
-	"strings"
+	"slices"
 
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -84,15 +83,16 @@ func (s *Streamer) OpenCleanMetainfo(ctx context.Context, h metainfo.Hash) (*os.
 }
 
 // OpenMetainfoWithTrackers is OpenCleanMetainfo for a caller who may not see
-// every cached URL: the cache is shared, and an announce or a web seed may carry
-// the passkey of whoever added the torrent, in a form nobody can recognise. The
-// copy has the caller's own trackers and, unless the torrent is private, the
-// cached ones with no room for a key (plainAnnounce).
+// what is cached: the cache is shared, and an announce, a web seed or a comment
+// may carry the passkey of whoever added the torrent, in a form nobody can
+// recognise. The copy has the caller's own trackers and, unless the torrent is
+// private, the well-known public ones among the cached.
 func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash, trackers []string) (*os.File, error) {
 	return s.openMetainfo(ctx, h, func(mi *metainfo.MetaInfo) *metainfo.MetaInfo {
 		cached := append([][]string{{mi.Announce}}, mi.AnnounceList...)
 		out := *mi
 		out.Announce, out.AnnounceList, out.UrlList, out.Nodes = "", nil, nil, nil
+		out.Comment, out.CreatedBy, out.CreationDate = "", "", 0
 		seen := map[string]bool{}
 		add := func(tr string) {
 			if !seen[tr] {
@@ -106,7 +106,7 @@ func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash
 		if !privateInfoBytes(mi.InfoBytes) && !protectedAnnounces(cached) {
 			for _, tier := range cached {
 				for _, tr := range tier {
-					if plainAnnounce(tr) {
+					if sharedTracker(tr) {
 						add(tr)
 					}
 				}
@@ -119,32 +119,10 @@ func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash
 	})
 }
 
-// maxPlainLabel: no longer name in a host, so that none can be a key.
-const maxPlainLabel = 20
-
-// plainAnnounce reports whether an announce URL is the same for everybody:
-// scheme, a host of short names and the usual path, nothing else.
-func plainAnnounce(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return false
-	}
-	switch u.Scheme {
-	case "udp", "http", "https", "ws", "wss":
-	default:
-		return false
-	}
-	switch u.Path {
-	case "", "/", "/announce", "/announce.php":
-	default:
-		return false
-	}
-	for label := range strings.SplitSeq(u.Hostname(), ".") {
-		if len(label) > maxPlainLabel {
-			return false
-		}
-	}
-	return u.Hostname() != ""
+// sharedTracker: one of the public trackers JackUI itself knows. No other URL
+// is known to be the same for everybody.
+func sharedTracker(raw string) bool {
+	return slices.ContainsFunc(publicTrackers, func(tier []string) bool { return slices.Contains(tier, raw) })
 }
 
 // openMetainfo serves h's cached file itself when edit and the cleaning leave
