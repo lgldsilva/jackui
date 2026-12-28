@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
-	github.com/anacrolix/dht/v2 v2.24.0
+	github.com/anacrolix/dht/v2 v2.25.0
 	github.com/anacrolix/generics v0.3.0
 	github.com/anacrolix/log v0.18.0
 	github.com/anacrolix/missinggo/v2 v2.13.0
@@ -31,17 +31,15 @@ require (
 
 require (
 	github.com/RoaringBitmap/roaring/v2 v2.16.0 // indirect
-	github.com/alecthomas/atomic v0.1.0-alpha2 // indirect
 	github.com/anacrolix/btree v0.1.1 // indirect
 	github.com/anacrolix/chansync v0.8.0 // indirect
-	github.com/anacrolix/envpprof v1.5.0 // indirect
+	github.com/anacrolix/envpprof v1.6.0 // indirect
 	github.com/anacrolix/go-libutp v1.5.2-0.20260908013213-836dd42cdde6 // indirect
 	github.com/anacrolix/go-utp v0.0.0-20260908033909-9f1664acf866 // indirect
 	github.com/anacrolix/missinggo v1.3.0 // indirect
 	github.com/anacrolix/missinggo/perf v1.0.0 // indirect
 	github.com/anacrolix/mmsg v1.1.1 // indirect
 	github.com/anacrolix/multiless v0.5.0 // indirect
-	github.com/anacrolix/stm v0.5.0 // indirect
 	github.com/anacrolix/sync v0.6.0 // indirect
 	github.com/anacrolix/upnp v0.1.4 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
