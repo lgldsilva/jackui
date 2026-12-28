@@ -257,6 +257,10 @@ func startHLSSession(hc *hlsCtx, source io.ReadSeekCloser, sourceSize int64, com
 	} else {
 		opts.AudioTrack = httpshared.ParseIntOr(hc.c.Query("audio"), -1)
 		opts.Variant = hc.variant
+		opts.ConvertCost = streamer.ConvertCost(nil)
+		if probed {
+			opts.ConvertCost = streamer.ConvertCost(&pr)
+		}
 		if probed && hc.c.Query("smart") == "1" {
 			opts.PreferCopy(pr.HLSCopyTracks(opts.AudioTrack))
 		}
@@ -350,6 +354,12 @@ func resolveHLSSession(c *gin.Context, s *streamer.Streamer, mgr *transcode.HLSS
 	// the client refetches the playlist.
 	if s == nil || c.Query("copied") == "1" {
 		httpshared.RespondErrorMessage(c, http.StatusNotFound, "session not active — request the playlist again")
+		return nil
+	}
+	// The player moved to another audio track: a late request for the old one must
+	// not take the only encoder back from it.
+	if mgr.SingleRendition() && mgr.PlaybackStatus(auth.UserKey(c), httpshared.PlaybackSession(c)) == "active" {
+		httpshared.RespondErrorMessage(c, http.StatusNotFound, "session replaced by another track")
 		return nil
 	}
 	// Missing session → respawn. resolveTranscodeSource resolves from the store or

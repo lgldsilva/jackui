@@ -116,6 +116,9 @@ type masterOpts struct {
 // serves the legacy single-variant media playlist. The encode begins only when
 // the client fetches a v/:variant / a/:track playlist.
 func serveMasterIfMultiVariant(hc *hlsCtx) bool {
+	if hc.mgr.SingleRendition() {
+		return false // the chosen audio track comes muxed, through ?audio=
+	}
 	pr, ok := probeSource(hc)
 	if !ok {
 		return false
