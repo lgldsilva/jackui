@@ -62,9 +62,9 @@ func outcome(t *testing.T, s *Streamer, h metainfo.Hash) int {
 	t.Helper()
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		s.refusals.mu.Lock()
-		for _, n := range s.refusals.counts[h] {
+		for _, now := range s.refusals.torrents[h].trackers {
 			s.refusals.mu.Unlock()
-			return n
+			return now.inARow
 		}
 		s.refusals.mu.Unlock()
 	}
@@ -93,6 +93,18 @@ func TestTrackerRefusalOfARealClient(t *testing.T) {
 			}
 			if s.TrackerRefused(h) {
 				t.Error("one refusal is not enough")
+			}
+			for range refusalsToReport {
+				s.refusals.record(h, endpointOf(srv.URL+"/announce/"+refusalTestKey), errRefused)
+			}
+			if !s.TrackerRefused(h) {
+				t.Error("the torrent's tracker refuses it")
+			}
+			if err := s.EditTrackers(h, [][]string{{srv.URL + "/announce/another"}}, true); err != nil {
+				t.Fatal(err)
+			}
+			if s.TrackerRefused(h) {
+				t.Error("a replaced tracker still counts")
 			}
 		})
 	}
@@ -159,22 +171,25 @@ func refuseUDP(pc net.PacketConn, refuse func(connect bool) bool) {
 	}
 }
 
-// Whatever GO_LOG turns on underneath, nothing of an announce gets there.
-func TestAnnounceHandlerPassesNoSecretOn(t *testing.T) {
-	var out syncBuffer
+// The client's records reach no log, whatever the level and wherever the URL is.
+func TestAnnounceHandlerWritesNothing(t *testing.T) {
+	logs, h := captureSlog(t), metainfo.Hash{1}
 	secret := "https://t.example/announce/" + refusalTestKey
-	h := metainfo.Hash{1}
 	r := refuses(h)
-	log := slog.New(announceHandler{Handler: slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}), refusals: r})
-	log.With("trackerUrl", secret).Debug("a tracker client's own record")
+	log := slog.New(announceHandler{refusals: r})
+	log.Error("error announcing", announceURLAttr, secret, announceErrAttr, errors.New(secret))
+	log.With("trackerUrl", secret).Error("a tracker client's own record")
 	one := log.With(announceHashAttr, h.HexString(), announceURLAttr, secret).WithGroup("x")
-	one.Debug("announcing", "req", secret)
+	one.Error("announcing", "req", secret)
 	one.Debug(announcedMessage, "resp", secret, announceErrAttr, errors.New(refusedError+": unregistered "+refusalTestKey))
-	log.Debug("unrelated")
-	if got := out.String(); strings.Contains(got, refusalTestKey) || !strings.Contains(got, "unrelated") {
-		t.Errorf("the logger underneath got:\n%s", got)
+	if got := logs.String(); got != "" {
+		t.Errorf("logged:\n%s", got)
 	}
-	if n := r.counts[h][endpointOf(secret)]; n != 1 {
+	if n := r.torrents[h].trackers[endpointOf(secret)].inARow; n != 0 {
+		t.Errorf("refusals = %d: the words name no subject", n)
+	}
+	one.Debug(announcedMessage, announceErrAttr, errRefused)
+	if n := r.torrents[h].trackers[endpointOf(secret)].inARow; n != 1 {
 		t.Errorf("refusals = %d, want 1", n)
 	}
 }
@@ -185,21 +200,20 @@ func refuses(watched ...metainfo.Hash) *trackerRefusals {
 	return r
 }
 
-func every(string) bool { return true }
+var errRefused = errors.New(refusedError + ": unregistered torrent")
 
 func TestTrackerRefusalsAreReportedOnceWithoutTheTrackersWords(t *testing.T) {
-	logs := captureSlog(t)
-	h := metainfo.Hash{1}
+	logs, h := captureSlog(t), metainfo.Hash{1}
 	r := refuses(h)
 	tracker := endpointOf("https://" + refusalTestKey + ".t.example/announce/" + refusalTestKey)
 	for n := 1; n <= refusalsToReport+2; n++ {
 		r.record(h, tracker, errors.New(refusedError+`: "Torrent não registrado `+refusalTestKey+`"`))
-		if got := r.refused(h, every); got != (n >= refusalsToReport) {
-			t.Errorf("after %d refusals: refused = %v", n, got)
+		if got := r.any(h); got != (n >= refusalsToReport) {
+			t.Errorf("after %d refusals: refuses = %v", n, got)
 		}
 	}
 	r.record(h, tracker, nil)
-	if r.refused(h, every) {
+	if r.any(h) {
 		t.Error("an accepted announce clears the refusals")
 	}
 	out := logs.String()
@@ -212,71 +226,85 @@ func TestTrackerRefusalsAreReportedOnceWithoutTheTrackersWords(t *testing.T) {
 }
 
 func TestTrackerRefusalsCountOnlyTheTrackersOwnAnswer(t *testing.T) {
-	h, a := metainfo.Hash{1}, endpointOf("https://a.example/announce")
+	h, a, b := metainfo.Hash{1}, endpointOf("https://a.example/announce"), endpointOf("https://b.example/announce")
 	r := refuses(h)
-	for range refusalsToReport {
-		r.record(h, a, errors.New("context deadline exceeded"))
-		r.record(h, a, errors.New("response from tracker: 500 Internal Server Error: "+refusedError))
-		r.record(h, a, fmt.Errorf("announce: %w", udp.ErrorResponse{Message: udp.ConnectionIdMissmatchNul}))
-		r.record(h, a, errors.New(refusedError+": server busy"))
+	failures := []error{
+		errors.New("context deadline exceeded"),
+		errors.New("response from tracker: 500 Internal Server Error: " + refusedError),
+		fmt.Errorf("announce: %w", udp.ErrorResponse{Message: udp.ConnectionIdMissmatchNul}),
+		errors.New(refusedError + ": server busy"),
 	}
-	if r.refused(h, every) || len(r.counts[h]) != 0 {
+	for range refusalsToReport {
+		for _, err := range failures {
+			r.record(h, a, err)
+		}
+	}
+	if len(r.torrents[h].trackers) != 0 {
 		t.Error("a network, HTTP or connection failure is not a refusal")
 	}
-	for range refusalsToReport {
-		r.record(h, a, fmt.Errorf("announce: %w", udp.ErrorResponse{Message: "unregistered"}))
+	for _, err := range failures { // each ends the row
+		r.record(h, a, errRefused)
+		r.record(h, a, err)
 	}
-	if !r.refused(h, every) || r.refused(h, func(host string) bool { return host == "b.example" }) {
+	if r.any(h) {
+		t.Error("refusals with a failure between them are not in a row")
+	}
+	for range refusalsToReport {
+		r.record(h, a, fmt.Errorf("announce: %w", udp.ErrorResponse{Message: "unregistered torrent"}))
+	}
+	r.record(h, a, failures[0])
+	if !r.refused(h, []endpoint{a, b}) {
+		t.Error("a failure does not undo an established refusal")
+	}
+	if r.refused(h, []endpoint{b}) {
 		t.Error("only the wanted trackers count")
 	}
-	r.record(h, endpointOf("https://b.example/announce"), nil)
-	if r.refused(h, every) {
+	r.record(h, b, nil)
+	if r.refused(h, []endpoint{a, b}) {
 		t.Error("a tracker that accepts the torrent is enough")
 	}
 }
 
 // Two trackers on one host are judged apart.
 func TestTrackerRefusalsPerEndpoint(t *testing.T) {
-	h, refusal := metainfo.Hash{1}, errors.New(refusedError+": unregistered torrent")
+	h := metainfo.Hash{1}
 	r := refuses(h)
 	one, two := endpointOf("http://t.example:1/announce"), endpointOf("http://t.example:2/announce")
 	for range refusalsToReport - 1 {
-		r.record(h, one, refusal)
-		r.record(h, two, refusal)
+		r.record(h, one, errRefused)
+		r.record(h, two, errRefused)
 	}
-	if r.refused(h, every) {
+	if r.any(h) {
 		t.Error("the refusals of two trackers were added up")
-	}
-	r.record(h, one, refusal)
-	r.record(h, two, refusal)
-	if !r.refused(h, every) {
-		t.Error("both refuse the torrent")
 	}
 }
 
 // The client announces a dropped torrent once more ("stopped").
 func TestTrackerRefusalsIgnoreADroppedTorrent(t *testing.T) {
 	h, failed, a := metainfo.Hash{1}, metainfo.Hash{2}, endpointOf("http://t.example/announce")
-	refusal := errors.New(refusedError + ": unregistered torrent")
 	r := refuses(h, failed)
 	for range refusalsToReport {
-		r.record(h, a, refusal)
+		r.record(h, a, errRefused)
 	}
 	r.watch(h) // adding a running torrent again changes nothing
 	r.forgetExcept(func(x metainfo.Hash) bool { return x == h })
-	if !r.refused(h, every) || len(r.counts) != 1 {
-		t.Errorf("counts = %v, want the running torrent's only", r.counts)
+	if !r.any(h) || len(r.torrents) != 1 {
+		t.Errorf("torrents = %v, want the running one only", r.torrents)
+	}
+	r.forgetExcept(func(x metainfo.Hash) bool { r.watch(x); return false })
+	if len(r.torrents) != 1 {
+		t.Error("a torrent added during the sweep was forgotten")
 	}
 	r.forget(h)
-	r.record(h, a, refusal)
-	if r.refused(h, every) || len(r.counts) != 0 {
+	r.record(h, a, errRefused)
+	if r.any(h) || r.refused(h, []endpoint{a}) || len(r.torrents) != 0 {
 		t.Error("the refusals outlived the torrent")
 	}
 	var none *trackerRefusals // a Streamer without a client
 	none.watch(h)
 	none.forget(h)
 	none.forgetExcept(func(metainfo.Hash) bool { return false })
-	if none.refused(h, every) {
+	if none.any(h) {
 		t.Error("no client, no refusals")
 	}
 }
@@ -289,6 +317,8 @@ func TestRefusalKind(t *testing.T) {
 		"Your client is not allowed":                         "client not allowed",
 		"Your account was disabled":                          "account blocked",
 		"Too many clients, try later":                        "",
+		"Too many requests for this account, not now":        "",
+		"Your passkey was used from another address":         "",
 	} {
 		if got := refusalKind(reason); got != want {
 			t.Errorf("%q = %q, want %q", reason, got, want)

@@ -487,7 +487,7 @@ func New(cfg Config) (*Streamer, error) {
 	// Reduce log noise
 	tcfg.Logger = tcfg.Logger.WithFilterLevel(alog.Critical)
 	refusals := &trackerRefusals{}
-	tcfg.Slogger = slog.New(announceHandler{Handler: tcfg.Logger.SlogHandler(), refusals: refusals})
+	tcfg.Slogger = slog.New(announceHandler{refusals: refusals})
 
 	// Peer/CPU tuning: only overrides when configured (>0), otherwise keeps the
 	// library's sensible default. Read only here — changing it requires a process restart.
