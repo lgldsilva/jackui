@@ -33,7 +33,7 @@ func managerHiddenFilter(deps ManagerFilesDeps, c *gin.Context, userID int) hidd
 }
 
 // managerLocalItems renders one download row as manager items.
-func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta) []ManagerFile {
+func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta, hidden *managerCurtain) []ManagerFile {
 	// Seed-only rows exist to seed a Drive copy the drive source already
 	// lists; archived rows are invisible everywhere else too.
 	if d.KeepSeeding || d.Archived() {
@@ -43,6 +43,7 @@ func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta) []ManagerF
 	switch {
 	case d.FileIndex == downloads.FileIndexWholeTorrent:
 		if files, ok := managerFilesOf(meta, hash); ok {
+			files = hidden.visibleFiles(d, files)
 			out := make([]ManagerFile, 0, len(files))
 			id := d.ID
 			for _, f := range files {

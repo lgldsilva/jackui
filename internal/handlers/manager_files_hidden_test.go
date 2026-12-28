@@ -1,0 +1,125 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/publicationdrive"
+	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/streamer"
+)
+
+type managerDestsFake struct{ err error }
+
+func (f managerDestsFake) Destinations(context.Context) ([]publicationdrive.Destination, error) {
+	return []publicationdrive.Destination{{AccountID: "acc", LogicalID: "movies", SeedPath: "/mnt/drive/Movies"}, {AccountID: "acc", LogicalID: "unmounted"}}, f.err
+}
+
+func mgrIntent(id, hash, index, dir, name string) publicationintent.Intent {
+	return publicationintent.Intent{ID: id, OwnerID: 1, SourcePath: "swarm/" + hash + "/" + index, AssetVersion: hash,
+		TargetAccountID: "acc", DestinationID: "movies", State: publicationintent.RemoteVerified, RemoteDir: dir, DisplayName: name}
+}
+
+// mgrIDs lists the ids shown under the given curtain.
+func mgrIDs(t *testing.T, deps ManagerFilesDeps, filter hiddenDownloadFilter) []string {
+	t.Helper()
+	deps.Hidden = func(*gin.Context, int) hiddenDownloadFilter { return filter }
+	w := managerGet(managerTestRouter(deps, &auth.Claims{UserID: 1, Role: auth.RoleUser}), "?limit=200")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
+	items, _, total := managerDecode(t, w)
+	ids := []string{}
+	for _, it := range items {
+		ids = append(ids, managerStr(it, "id"))
+	}
+	if int(total) != len(ids) {
+		t.Errorf("total = %v for %d items: the count tells about hidden ones", total, len(ids))
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// Drive copies used to skip the curtain altogether.
+func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
+	const packA = "Pack [aaaaaaaa]"
+	pack := []publicationintent.Intent{
+		mgrIntent("p1", mgrHashA, "0", packA, "one.mkv"),
+		mgrIntent("p2", mgrHashA, "1", packA+"/Extras", "two.mkv"),
+		mgrIntent("p3", mgrHashB, "0", "", "Other.mkv"),
+	}
+	whole := downloads.Download{ID: 1, UserID: 1, InfoHash: mgrHashA, FileIndex: downloads.FileIndexWholeTorrent, Name: "Pack", FilePath: "/data/Pack", Status: downloads.StatusCompleted}
+	one := downloads.Download{ID: 2, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Pack", FilePath: "/data/secret/one.mkv", Status: downloads.StatusCompleted}
+	auto := downloads.Download{ID: 3, UserID: 1, InfoHash: mgrHashB, FileIndex: downloads.FileIndexAuto, Name: "Other", FilePath: "/data/secret/Other.mkv", Status: downloads.StatusCompleted}
+	names := func(n string) hiddenDownloadFilter {
+		return hiddenDownloadFilter{curtain: streamer.HiddenCurtain{Names: map[string]bool{n: true}}}
+	}
+	paths := func(p string) hiddenDownloadFilter { return hiddenDownloadFilter{prefixes: []string{p}} }
+
+	cases := []struct {
+		name    string
+		rows    []downloads.Download
+		intents []publicationintent.Intent
+		filter  hiddenDownloadFilter
+		want    []string
+	}{
+		{name: "open curtain", intents: pack, want: []string{"drive:p1", "drive:p2", "drive:p3"}},
+		{name: "torrent by hash", intents: pack, filter: hiddenDownloadFilter{curtain: streamer.HiddenCurtain{Hashes: map[string]bool{mgrHashA: true}}}, want: []string{"drive:p3"}},
+		{name: "torrent by name", intents: pack, filter: names("pack"), want: []string{"drive:p3"}},
+		{name: "file by name", intents: pack, filter: names("other.mkv"), want: []string{"drive:p1", "drive:p2"}},
+		{name: "local copy of one file", rows: []downloads.Download{one}, intents: pack, filter: paths("/data/secret"), want: []string{"drive:p2", "drive:p3"}},
+		{name: "local copy, file picked by the server", rows: []downloads.Download{auto}, intents: pack, filter: paths("/data/secret"), want: []string{"drive:p1", "drive:p2"}},
+		{name: "local folder of the whole torrent", rows: []downloads.Download{whole}, intents: pack, filter: paths("/data/Pack"), want: []string{"drive:p3"}},
+		{name: "local sub-folder, torrent not live", rows: []downloads.Download{whole}, intents: pack, filter: paths("/data/Pack/Extras"), want: []string{"drive:p1", "drive:p3", "local:1"}},
+		{name: "folder of the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/" + packA + "/Extras"), want: []string{"drive:p1", "drive:p3"}},
+		{name: "loose file on the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/Other.mkv"), want: []string{"drive:p1", "drive:p2"}},
+		{name: "folder with a longer name", intents: pack, filter: paths("/mnt/drive/Mov"), want: []string{"drive:p1", "drive:p2", "drive:p3"}},
+		{name: "pack under a user's folder", rows: []downloads.Download{whole}, filter: paths("/data/Pack/Extras"),
+			intents: []publicationintent.Intent{mgrIntent("u1", mgrHashA, "1", "ana/"+packA+"/Extras", "two.mkv")}, want: []string{"local:1"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mgrIDs(t, ManagerFilesDeps{Downloads: &managerRowsFake{rows: tc.rows}, Intents: &managerIntentsFake{rows: tc.intents}, Destinations: managerDestsFake{}}, tc.filter)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("shown = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The files of a whole torrent are listed one by one, but only the torrent's
+// own folder used to be judged. The Drive copy of a dropped file goes with it.
+func TestManagerFiles_WholeTorrentHiddenSubfolder(t *testing.T) {
+	rows := []downloads.Download{{ID: 1, UserID: 1, InfoHash: mgrHashA, FileIndex: downloads.FileIndexWholeTorrent,
+		Name: "Pack", FilePath: "/data/Renamed", Status: downloads.StatusCompleted}}
+	meta := &managerMetaFake{byHash: map[string]*streamer.TorrentInfo{mgrHashA: managerTorrent(mgrHashA, "Pack", "seeding", []streamer.FileInfo{
+		mgrFiles(0, "Pack/one.mkv", 1, 1, 1), mgrFiles(1, "Pack/Secret/two.mkv", 1, 1, 1), mgrFiles(2, "Pack/Secrets/three.mkv", 1, 1, 1)})}}
+	// A cleaned name on Drive: only the index ties it to the local file.
+	intents := []publicationintent.Intent{mgrIntent("d1", mgrHashA, "1", "Pack [aaaaaaaa]/Secret_", "two.mkv")}
+	deps := ManagerFilesDeps{Downloads: &managerRowsFake{rows: rows}, Meta: meta, Intents: &managerIntentsFake{rows: intents}}
+
+	got := mgrIDs(t, deps, hiddenDownloadFilter{prefixes: []string{"/data/Renamed/Secret"}})
+	if want := []string{"local:1:0", "local:1:2"}; !slices.Equal(got, want) {
+		t.Errorf("shown = %v, want %v", got, want)
+	}
+	if got := mgrIDs(t, deps, hiddenDownloadFilter{}); len(got) != 4 {
+		t.Errorf("open curtain shows %v, want all 4", got)
+	}
+}
+
+// Unable to tell where the destinations are mounted: no list rather than one
+// that may show a hidden file.
+func TestManagerFiles_DestinationsUnknownFailsClosed(t *testing.T) {
+	deps := ManagerFilesDeps{Destinations: managerDestsFake{err: errors.New("db down")},
+		Hidden: func(*gin.Context, int) hiddenDownloadFilter { return hiddenDownloadFilter{prefixes: []string{"/x"}} }}
+	if w := managerGet(managerTestRouter(deps, &auth.Claims{UserID: 1, Role: auth.RoleUser}), ""); w.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", w.Code)
+	}
+}

@@ -681,6 +681,9 @@ func managerFilesDepsOf(deps *appDeps) handlers.ManagerFilesDeps {
 	if deps.publication != nil && deps.publication.intents != nil {
 		d.Intents = deps.publication.intents
 		d.Progress = deps.publication.userProgress()
+		if deps.publication.registry != nil {
+			d.Destinations = deps.publication.registry
+		}
 	}
 	return d
 }

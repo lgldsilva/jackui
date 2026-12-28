@@ -134,6 +134,9 @@ type ManagerFilesDeps struct {
 	// Hidden assembles the hidden-curtain filter for local rows (nil = no
 	// curtain is applied; the curtain sources already scope per user).
 	Hidden func(*gin.Context, int) hiddenDownloadFilter
+	// Destinations tells where the Drive destinations are mounted, so a folder
+	// hidden on the mount hides its Drive copies too (nil = not judged).
+	Destinations ManagerDriveDestinations
 }
 
 // ManagerDownloadRows pages download rows: rows with ID > afterID, at most
@@ -212,7 +215,10 @@ func managerCollect(ctx context.Context, c *gin.Context, deps ManagerFilesDeps, 
 	// One curtain assembly per request (shared by the local rows and the
 	// stream favourites; the favourites listing already honours hidden
 	// folders itself, this adds the identity curtain by hash/torrent name).
-	hidden := managerHiddenFilter(deps, c, userID)
+	hidden, err := newManagerCurtain(ctx, managerHiddenFilter(deps, c, userID), deps.Destinations)
+	if err != nil {
+		return nil, err
+	}
 	// This route is classified "downloads", but two of its sources mirror
 	// routes with their own permission. Both answers come from the decision
 	// the access middleware already published for this request — no extra
@@ -230,7 +236,7 @@ func managerCollect(ctx context.Context, c *gin.Context, deps ManagerFilesDeps, 
 		items = append(items, local...)
 	}
 	if deps.Intents != nil && driveOK {
-		drive, err := managerCollectIntents(ctx, int64(userID), deps.Intents, deps.Progress, represented)
+		drive, err := managerCollectIntents(ctx, int64(userID), deps.Intents, deps.Progress, represented, hidden)
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +260,7 @@ func managerCollect(ctx context.Context, c *gin.Context, deps ManagerFilesDeps, 
 // or the same torrent would come back as a stream favourite, and a partial
 // row's hash must stay represented so the stream expansion cannot leak the
 // files the user did not select.
-func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userID int, meta ManagerTorrentMeta, represented map[string]bool, hidden hiddenDownloadFilter) ([]ManagerFile, error) {
+func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userID int, meta ManagerTorrentMeta, represented map[string]bool, hidden *managerCurtain) ([]ManagerFile, error) {
 	var items []ManagerFile
 	var after int64
 	for {
@@ -272,10 +278,10 @@ func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userI
 		for _, d := range page {
 			after = int64(d.ID)
 			represented[strings.ToLower(d.InfoHash)] = true
-			if hidden.hides(d) {
+			if hidden.hidesRow(d) {
 				continue
 			}
-			items = append(items, managerLocalItems(d, meta)...)
+			items = append(items, managerLocalItems(d, meta, hidden)...)
 		}
 		if len(page) < managerDownloadsPageSize {
 			return items, nil
@@ -289,8 +295,9 @@ func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userI
 
 // managerCollectIntents pages the user's publication intents to exhaustion
 // (archived rows are skipped here as well as in the store query: defence in
-// depth).
-func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRows, progress PublicationProgress, represented map[string]bool) ([]ManagerFile, error) {
+// depth). The curtain needs the download rows, so it runs after them; a hidden
+// intent still marks its hash as represented, like a hidden row does.
+func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRows, progress PublicationProgress, represented map[string]bool, hidden *managerCurtain) ([]ManagerFile, error) {
 	var items []ManagerFile
 	var after string
 	for {
@@ -311,6 +318,9 @@ func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRo
 				continue // archived publications are invisible everywhere else too
 			}
 			represented[strings.ToLower(in.AssetVersion)] = true
+			if hidden.hidesIntent(in) {
+				continue
+			}
 			items = append(items, managerDriveItem(in, progress))
 		}
 		if len(page) < managerIntentsPageSize {

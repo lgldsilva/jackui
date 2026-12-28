@@ -76,11 +76,13 @@ func (h hiddenDownloadFilter) hides(d downloads.Download) bool {
 	if curtainHidden(d.InfoHash, d.Name, h.curtain) {
 		return true
 	}
-	if d.FilePath == "" {
-		return false
-	}
+	return d.FilePath != "" && h.hidesPath(d.FilePath)
+}
+
+// hidesPath reports whether path is, or sits under, a hidden local path.
+func (h hiddenDownloadFilter) hidesPath(path string) bool {
 	for _, p := range h.prefixes {
-		if pathUnder(d.FilePath, p) {
+		if pathUnder(path, p) {
 			return true
 		}
 	}
