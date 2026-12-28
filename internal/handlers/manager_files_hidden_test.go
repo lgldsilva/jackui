@@ -119,6 +119,8 @@ func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
 			rows:    []downloads.Download{{ID: 4, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Pack", FilePath: "/data/one.mkv", Status: downloads.StatusCompleted}},
 			intents: []publicationintent.Intent{mgrIntent("o1", mgrHashA, "0", "", "one.mkv"), mgrIntent("o2", mgrHashA, "1", "", "two.mkv")}, want: []string{}},
 		{name: "a file named like another torrent's favourite", intents: pack, filter: names("one.mkv"), want: []string{"drive:p1", "drive:p2", "drive:p3"}},
+		{name: "a Drive seed named like another torrent's favourite", intents: pack, filter: names("one.mkv"), want: []string{"drive:p1", "drive:p2", "drive:p3"},
+			rows: []downloads.Download{{ID: 5, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "one.mkv", KeepSeeding: true, FilePath: "/mnt/drive/Movies/one.mkv", Status: downloads.StatusCompleted}}},
 		{name: "folder of the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/" + packA + "/Extras"), want: []string{"drive:p1", "drive:p3"}},
 		{name: "loose file on the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/Other.mkv"), want: []string{"drive:p1", "drive:p2"}},
 		{name: "folder with a longer name", intents: pack, filter: paths("/mnt/drive/Mov"), want: []string{"drive:p1", "drive:p2", "drive:p3"}},

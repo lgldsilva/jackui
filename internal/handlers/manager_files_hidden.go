@@ -20,7 +20,7 @@ type ManagerDriveDestinations interface {
 }
 
 // ManagerKnownTorrents answers what is on record about torrents that need not be
-// live (streamer.MetadataCache implements it).
+// live (see ManagerKnown).
 type ManagerKnownTorrents interface {
 	Names(ctx context.Context, hashes []string) (map[string]string, error)
 	GetBatch(ctx context.Context, hashes []string) map[string]*streamer.CachedMeta
@@ -70,6 +70,9 @@ func newManagerCurtain(ctx context.Context, filter hiddenDownloadFilter, dests M
 // file sits hides that file's.
 func (m *managerCurtain) hidesRow(d downloads.Download) bool {
 	hash := strings.ToLower(d.InfoHash)
+	if d.KeepSeeding {
+		d.Name = "" // a Drive seed is named after its file, not the torrent
+	}
 	switch {
 	case !m.hides(d):
 		if d.FileIndex == downloads.FileIndexWholeTorrent && m.hidesBelow(d.FilePath) {

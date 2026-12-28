@@ -673,7 +673,7 @@ func subtitlesAutoDep(deps *appDeps) handlers.SubtitleAutoFetcher {
 // interface: the handler's nil checks would never fire).
 func managerFilesDepsOf(deps *appDeps) handlers.ManagerFilesDeps {
 	favs, meta := handlers.ManagerStreamerSources(deps.streamSrv)
-	d := handlers.ManagerFilesDeps{Favorites: favs, Meta: meta,
+	d := handlers.ManagerFilesDeps{Favorites: favs, Meta: meta, Known: handlers.ManagerKnown(deps.streamSrv),
 		Hidden: handlers.ManagerHiddenCurtain(deps.streamSrv, deps.localBrowser, deps.authStore)}
 	if deps.downloadsStore != nil {
 		d.Downloads = deps.downloadsStore
@@ -684,9 +684,6 @@ func managerFilesDepsOf(deps *appDeps) handlers.ManagerFilesDeps {
 		if deps.publication.registry != nil {
 			d.Destinations = deps.publication.registry
 		}
-	}
-	if deps.streamSrv != nil && deps.streamSrv.MetadataCache() != nil {
-		d.Known = deps.streamSrv.MetadataCache()
 	}
 	return d
 }
