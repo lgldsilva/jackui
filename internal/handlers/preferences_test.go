@@ -114,6 +114,7 @@ func TestPreferences_PatchChangesOnlyTheKeysSent(t *testing.T) {
 		"maxConcurrentVerify": "4", "stallThresholdMin": "11", "maxStalls": "5", "agingStepMin": "12", "agingCap": "13",
 		"rotationEnabled": "true", "autoPromoteArr": "true", "transferConcurrencyMode": `"serial"`, "readaheadMB": "48",
 		"storageBackend": `"mmap"`, "pieceHashers": "6", "maxCacheGB": "9", "hlsMediaRenditions": "true",
+		"cacheTTLDays": "30", "cacheTTLFavorites": "true",
 	}
 	if len(want) != len(preferences) {
 		t.Fatalf("%d keys covered, registry has %d", len(want), len(preferences))

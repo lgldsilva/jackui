@@ -2,6 +2,7 @@ package streamer
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -23,5 +24,9 @@ func dbCtx() (context.Context, context.CancelFunc) {
 func (s *Streamer) isFavoriteBG(name string) bool {
 	ctx, cancel := dbCtx()
 	defer cancel()
-	return s.favs.IsFavorite(ctx, name)
+	if s.favs.IsFavorite(ctx, name) {
+		return true
+	}
+	stripped := strings.TrimSuffix(name, partSuffix)
+	return stripped != name && s.favs.IsFavorite(ctx, stripped)
 }

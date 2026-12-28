@@ -147,7 +147,7 @@ func (s *Streamer) graceDropVictim(hash metainfo.Hash, e *entry, gen uint64) (*t
 	// from s.active: Stop on the already-fired timer is a harmless no-op, the
 	// generation bump is what obsoletes any other stale callback holding e.
 	// The LRU stamp is read HERE, under s.mu, before the entry is gone.
-	stamp := accessStamp{name: e.t.Name(), at: e.lastAccess}
+	stamp := s.lastUseLocked(e, e.lastAccess)
 	s.dropIdleTimerLocked(e)
 	delete(s.active, hash)
 	s.forgetRelocatedLocked(hash)

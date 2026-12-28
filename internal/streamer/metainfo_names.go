@@ -62,6 +62,28 @@ func (s *Streamer) augmentNameToHashFromMetainfo(nameToHash map[string]string) {
 	s.miNames.prune(seen)
 }
 
+// hashesNamed returns every cached torrent stored on disk under name (or under
+// name without ".part"): different releases can share one. It answers from the
+// last Stats pass.
+func (c *metainfoNameCache) hashesNamed(name string) []string {
+	stripped := strings.TrimSuffix(name, partSuffix)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for file, e := range c.entries {
+		if e.name == "" || (e.name != name && e.name != stripped) {
+			continue
+		}
+		out = append(out, e.hash)
+		// The file is named after the hash the app knows the torrent by, which
+		// for a v2-only one is not the v1 hash of its info.
+		if known := strings.TrimSuffix(file, ".torrent"); known != e.hash {
+			out = append(out, known)
+		}
+	}
+	return out
+}
+
 // prune drops entries whose .torrent is gone from disk. Caller holds c.mu.
 func (c *metainfoNameCache) prune(seen map[string]struct{}) {
 	for fn := range c.entries {
@@ -98,8 +120,8 @@ func parseMetainfoName(path string) (name, hash string) {
 		return "", ""
 	}
 	info, err := mi.UnmarshalInfo()
-	if err != nil || info.Name == "" {
+	if err != nil || info.BestName() == "" {
 		return "", ""
 	}
-	return info.Name, mi.HashInfoBytes().HexString()
+	return info.BestName(), mi.HashInfoBytes().HexString()
 }

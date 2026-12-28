@@ -51,6 +51,11 @@ type preference struct {
 	primaryOnly bool
 }
 
+func applyCacheTTL(cfg *config.Config, s *streamer.Streamer) {
+	st := cfg.StreamSnapshot()
+	s.SetCacheTTL(st.CacheTTLDays, st.CacheTTLFavorites)
+}
+
 func applyBandwidth(cfg *config.Config, s *streamer.Streamer) { s.ApplyBandwidth(cfg, time.Now()) }
 
 // preferences lists the keys in the order they are validated. Names match the
@@ -131,6 +136,11 @@ var preferences = []preference{
 	{key: "maxCacheGB", group: prefGroupAdvanced, def: int64(0), restart: true,
 		field: func(c *config.Config) any { return &c.Stream.MaxCacheGB },
 		env:   "JACKUI_STREAM_MAX_GB", envManaged: config.EnvIntManaged},
+	{key: "cacheTTLDays", group: prefGroupAdvanced, def: int64(0), max: streamer.MaxCacheTTLDays,
+		field: func(c *config.Config) any { return &c.Stream.CacheTTLDays }, apply: applyCacheTTL,
+		env: "JACKUI_CACHE_TTL_DAYS", envManaged: config.EnvIntManaged},
+	{key: "cacheTTLFavorites", group: prefGroupAdvanced, def: false,
+		field: func(c *config.Config) any { return &c.Stream.CacheTTLFavorites }, apply: applyCacheTTL},
 	{key: "hlsMediaRenditions", group: prefGroupAdvanced, def: false,
 		field: func(c *config.Config) any { return &c.Stream.HLSMediaRenditions },
 		env:   "JACKUI_HLS_MEDIA_RENDITIONS", envManaged: config.EnvHLSRenditionsManaged},

@@ -99,6 +99,8 @@ func (s *Streamer) gcTick(now time.Time) {
 	}
 	s.restoreLimits(now)
 	s.retryLimits()
+	s.stampReads()
+	s.expiryTick(now)
 	// Then enforce cache size cap (LRU over inactive entries)
 	s.enforceCacheLimit()
 	// After the eviction, which may have made room for a stream that
@@ -133,6 +135,8 @@ func (s *Streamer) applyAccessStamps(stamps []accessStamp) {
 	for _, st := range stamps {
 		p := filepath.Join(s.cfg.DataDir, st.name)
 		_ = os.Chtimes(p, st.at, st.at) // best-effort: entry dir may be gone
+		// An unfinished single-file torrent is "<name>.part" on disk.
+		_ = os.Chtimes(p+partSuffix, st.at, st.at)
 	}
 }
 
@@ -177,7 +181,7 @@ func (s *Streamer) dropIdleTorrents(now time.Time) []metainfo.Hash {
 			continue
 		}
 		log.Printf("streamer: dropping idle torrent %q (%s)", e.t.Name(), h.HexString()[:8])
-		stamps = append(stamps, accessStamp{e.t.Name(), e.lastAccess})
+		stamps = append(stamps, s.lastUseLocked(e, e.lastAccess))
 		s.dropIdleTimerLocked(e)
 		delete(s.active, h)
 		s.forgetRelocatedLocked(h)

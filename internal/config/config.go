@@ -292,6 +292,10 @@ type StreamConfig struct {
 	// override is ignored and reported, leaving the file value (or default).
 	StopAfterSeconds int `yaml:"stop_after_seconds"`
 	MaxCacheGB       int `yaml:"max_cache_gb"` // total cache size cap; 0 = unlimited
+	// CacheTTLDays removes cached torrents nobody used for that many days (0 =
+	// never). Favourites are kept unless CacheTTLFavorites. Both apply live.
+	CacheTTLDays      int  `yaml:"cache_ttl_days"`
+	CacheTTLFavorites bool `yaml:"cache_ttl_favorites"`
 	// MaxConcurrentTransfers caps simultaneous file move/copy operations (post-
 	// download move, Local-tab move); the rest queue FIFO. 0 = default (3). Higher
 	// helps cloud/rclone destinations; lower (1-2) is better for a single HDD.

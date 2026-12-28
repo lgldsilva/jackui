@@ -73,6 +73,9 @@ type entry struct {
 	// seedPersisted is set once the entry's seed record was written, so the
 	// gc tick does not upsert it again every minute (tickSeeds).
 	seedPersisted bool
+	// stampedAt is the last use already written to the cache entry's mtime
+	// while the torrent was open (stampReads).
+	stampedAt time.Time
 	// noDataTicks counts gc ticks in a row this seed-tracker torrent showed no
 	// data; ghost is set once it reached ghostTicks (see tickSeeds).
 	noDataTicks int

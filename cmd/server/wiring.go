@@ -162,6 +162,11 @@ func prepareStreamConfig(cfg *config.Config, restart chan<- struct{}) streamer.C
 	return sc
 }
 
+// downloadsInCache reports whether finished downloads stay among the cache entries.
+func downloadsInCache(downloadDir, dataDir string) bool {
+	return downloadDir == "" || filepath.Clean(downloadDir) == filepath.Clean(dataDir)
+}
+
 func initStreamer(deps *appDeps) {
 	s, err := streamer.New(deps.streamCfg)
 	if err != nil {
@@ -172,6 +177,9 @@ func initStreamer(deps *appDeps) {
 	deps.addCleanup(func() { s.Close() })
 	// Piece-hash concurrency (disk) is independent of max_active (peer downloads).
 	s.SetVerifyConcurrency(deps.cfg.DownloadsQueue.MaxConcurrentVerify)
+	// An edge runs no download queue: whatever its cache holds was streamed.
+	s.SetCacheHolds(streamer.NewCacheHolds(deps.db), !deps.cfg.IsEdge() && downloadsInCache(deps.cfg.Stream.DownloadDir, deps.streamCfg.DataDir))
+	s.SetCacheTTL(deps.cfg.Stream.CacheTTLDays, deps.cfg.Stream.CacheTTLFavorites)
 	log.Printf("Streamer ready: %s (idle=%s, metadata=%s, verifyConcurrency=%d)",
 		deps.streamCfg.DataDir, deps.streamCfg.IdleTimeout, deps.streamCfg.MetadataWait,
 		s.VerifyConcurrency())

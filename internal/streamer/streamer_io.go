@@ -223,11 +223,18 @@ func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 		s.mu.Unlock()
 		return errRecentlyRead
 	}
+	// Stopping it is using it: a torrent that only seeded has no recent read.
+	used := e.lastAccess
+	if explicit {
+		used = time.Now()
+	}
+	stamp := s.lastUseLocked(e, used)
 	s.dropIdleTimerLocked(e)
 	delete(s.active, hash)
 	s.forgetRelocatedLocked(hash)
 	s.mu.Unlock()
 	e.t.Drop()
+	s.applyAccessStamps([]accessStamp{stamp})
 	s.purgeVerifiedFiles(hash)
 	return nil
 }

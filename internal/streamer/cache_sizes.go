@@ -3,6 +3,7 @@ package streamer
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -134,7 +135,7 @@ func (s *Streamer) favoriteLookup() func(name string) bool {
 	if err != nil {
 		return func(string) bool { return true }
 	}
-	return func(name string) bool { return names[name] }
+	return func(name string) bool { return names[name] || names[strings.TrimSuffix(name, partSuffix)] }
 }
 
 // dirSizeAndMTime returns the *physical* bytes allocated on disk under a path

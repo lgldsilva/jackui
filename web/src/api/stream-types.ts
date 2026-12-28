@@ -70,6 +70,9 @@ export type StreamCacheStats = {
   evictedCount: number
   evictedBytes: number
   lastEvictionAt?: string
+  /** Why the expiry by days removes nothing right now. */
+  expiryBlocked?: 'downloads_in_cache' | 'favorites'
+  expiryBlockedBy?: number
 }
 
 export type StorageBackend = 'file' | 'mmap'
@@ -84,6 +87,8 @@ export type StreamSettings = {
   peersHighWater: number
   pieceHashers: number
   maxCacheGB: number
+  cacheTTLDays: number
+  cacheTTLFavorites: boolean
   seedTrackers: string[]
   hlsMediaRenditions: boolean
 }
