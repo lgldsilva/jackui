@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"context"
+	"sync"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/lgldsilva/jackui/internal/auth"
@@ -45,6 +48,87 @@ func (m managerStreamerMeta) Info(infoHash string) (*streamer.TorrentInfo, bool)
 		info.Status = status
 	}
 	return info, true
+}
+
+// ManagerKnown answers names and files of torrents that need not be live: from
+// the shared metadata table, else from the .torrent cached on this node, all
+// there is of a torrent that was only ever published to Drive.
+func ManagerKnown(s *streamer.Streamer) ManagerKnownTorrents {
+	if s == nil {
+		return nil
+	}
+	return &managerKnown{s: s, names: map[string]string{}}
+}
+
+type managerKnown struct {
+	s  *streamer.Streamer
+	mu sync.Mutex
+	// names remembers those read from a .torrent (a hash never changes name):
+	// the listing is polled.
+	names map[string]string
+}
+
+func (k *managerKnown) Names(ctx context.Context, hashes []string) (map[string]string, error) {
+	out, err := k.s.MetadataCache().Names(ctx, hashes)
+	if err != nil {
+		return nil, err
+	}
+	for _, hash := range hashes {
+		if _, ok := out[hash]; ok {
+			continue
+		}
+		if name := k.cachedName(hash); name != "" {
+			out[hash] = name
+		}
+	}
+	return out, nil
+}
+
+func (k *managerKnown) cachedName(hash string) string {
+	k.mu.Lock()
+	name := k.names[hash]
+	k.mu.Unlock()
+	if name != "" {
+		return name
+	}
+	meta := k.cachedMeta(hash)
+	if meta == nil {
+		return ""
+	}
+	k.mu.Lock()
+	k.names[hash] = meta.Name
+	k.mu.Unlock()
+	return meta.Name
+}
+
+func (k *managerKnown) GetBatch(ctx context.Context, hashes []string) map[string]*streamer.CachedMeta {
+	out := k.s.MetadataCache().GetBatch(ctx, hashes)
+	for _, hash := range hashes {
+		if out[hash] != nil {
+			continue
+		}
+		if meta := k.cachedMeta(hash); meta != nil {
+			out[hash] = meta
+		}
+	}
+	return out
+}
+
+// cachedMeta reads the .torrent cached on this node; nil when there is none.
+func (k *managerKnown) cachedMeta(hash string) *streamer.CachedMeta {
+	h, err := parseHash(hash)
+	if err != nil {
+		return nil
+	}
+	layout, ok := k.s.MetainfoLayout(h)
+	if !ok {
+		return nil
+	}
+	meta := &streamer.CachedMeta{InfoHash: hash, Name: layout.Name, Files: make([]streamer.CachedFile, len(layout.Files))}
+	for i, f := range layout.Files {
+		meta.Files[i] = streamer.CachedFile{Index: i, Path: f.Path, Size: f.Length}
+	}
+	return meta
 }
 
 // ManagerHiddenCurtain returns the hidden-curtain hook for the manager's

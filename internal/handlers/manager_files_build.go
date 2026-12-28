@@ -33,7 +33,7 @@ func managerHiddenFilter(deps ManagerFilesDeps, c *gin.Context, userID int) hidd
 }
 
 // managerLocalItems renders one download row as manager items.
-func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta) []ManagerFile {
+func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta, hidden *managerCurtain) []ManagerFile {
 	// Seed-only rows exist to seed a Drive copy the drive source already
 	// lists; archived rows are invisible everywhere else too.
 	if d.KeepSeeding || d.Archived() {
@@ -42,7 +42,8 @@ func managerLocalItems(d downloads.Download, meta ManagerTorrentMeta) []ManagerF
 	hash := strings.ToLower(d.InfoHash)
 	switch {
 	case d.FileIndex == downloads.FileIndexWholeTorrent:
-		if files, ok := managerFilesOf(meta, hash); ok {
+		if info, ok := managerTorrentOf(meta, hash); ok && len(info.Files) > 0 {
+			files := hidden.visibleFiles(hash, info)
 			out := make([]ManagerFile, 0, len(files))
 			id := d.ID
 			for _, f := range files {
@@ -177,18 +178,6 @@ func (m *managerMetaCache) Info(infoHash string) (*streamer.TorrentInfo, bool) {
 	}
 	m.resolved[key] = v
 	return v, v != nil
-}
-
-// managerFilesOf returns the live file list of hash (nil meta = not live).
-func managerFilesOf(meta ManagerTorrentMeta, hash string) ([]streamer.FileInfo, bool) {
-	if meta == nil {
-		return nil, false
-	}
-	info, ok := meta.Info(hash)
-	if !ok || info == nil || len(info.Files) == 0 {
-		return nil, false
-	}
-	return info.Files, true
 }
 
 // managerTorrentOf returns the live torrent info of hash (nil meta = not live).

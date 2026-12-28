@@ -158,6 +158,32 @@ func (m *MetadataCache) GetBatch(ctx context.Context, hashes []string) map[strin
 	return out
 }
 
+// Names returns the names on record for many hashes in one query, without
+// reading their file lists. Hashes with no name on record are omitted.
+func (m *MetadataCache) Names(ctx context.Context, hashes []string) (map[string]string, error) {
+	out := make(map[string]string, len(hashes))
+	if m == nil || len(hashes) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(hashes))
+	for i, h := range hashes {
+		args[i] = h
+	}
+	rows, err := m.db.QueryContext(ctx, `SELECT info_hash, name FROM metadata WHERE name <> '' AND info_hash IN (?`+strings.Repeat(",?", len(hashes)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var hash, name string
+		if err := rows.Scan(&hash, &name); err != nil {
+			return nil, err
+		}
+		out[hash] = name
+	}
+	return out, rows.Err()
+}
+
 // Set saves a snapshot. Called by Streamer.Add() once anacrolix delivers
 // metadata, so subsequent opens of the same hash hit the cache.
 func (m *MetadataCache) Set(ctx context.Context, info *TorrentInfo) error {

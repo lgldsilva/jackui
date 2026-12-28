@@ -134,6 +134,12 @@ type ManagerFilesDeps struct {
 	// Hidden assembles the hidden-curtain filter for local rows (nil = no
 	// curtain is applied; the curtain sources already scope per user).
 	Hidden func(*gin.Context, int) hiddenDownloadFilter
+	// Destinations tells where the Drive destinations are mounted, so a folder
+	// hidden on the mount hides its Drive copies too (nil = not judged).
+	Destinations ManagerDriveDestinations
+	// Known answers names and files of torrents that are not live, for the
+	// curtain over Drive copies.
+	Known ManagerKnownTorrents
 }
 
 // ManagerDownloadRows pages download rows: rows with ID > afterID, at most
@@ -212,7 +218,6 @@ func managerCollect(ctx context.Context, c *gin.Context, deps ManagerFilesDeps, 
 	// One curtain assembly per request (shared by the local rows and the
 	// stream favourites; the favourites listing already honours hidden
 	// folders itself, this adds the identity curtain by hash/torrent name).
-	hidden := managerHiddenFilter(deps, c, userID)
 	// This route is classified "downloads", but two of its sources mirror
 	// routes with their own permission. Both answers come from the decision
 	// the access middleware already published for this request — no extra
@@ -222,6 +227,14 @@ func managerCollect(ctx context.Context, c *gin.Context, deps ManagerFilesDeps, 
 	claims, _ := auth.ClaimsFromCtx(c)
 	driveOK := (claims == nil || claims.AMR != auth.AMRDevice) && managerPermAllows(c, access.Drive)
 	listsOK := managerPermAllows(c, access.Lists)
+	dests := deps.Destinations
+	if deps.Intents == nil || !driveOK {
+		dests = nil // no Drive copy to judge: its registry must not fail this list
+	}
+	hidden, err := newManagerCurtain(ctx, managerHiddenFilter(deps, c, userID), dests, deps.Known)
+	if err != nil {
+		return nil, err
+	}
 	if deps.Downloads != nil {
 		local, err := managerCollectDownloads(ctx, deps.Downloads, userID, meta, represented, hidden)
 		if err != nil {
@@ -230,7 +243,7 @@ func managerCollect(ctx context.Context, c *gin.Context, deps ManagerFilesDeps, 
 		items = append(items, local...)
 	}
 	if deps.Intents != nil && driveOK {
-		drive, err := managerCollectIntents(ctx, int64(userID), deps.Intents, deps.Progress, represented)
+		drive, err := managerCollectIntents(ctx, int64(userID), deps.Intents, deps.Progress, represented, hidden)
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +267,7 @@ func managerCollect(ctx context.Context, c *gin.Context, deps ManagerFilesDeps, 
 // or the same torrent would come back as a stream favourite, and a partial
 // row's hash must stay represented so the stream expansion cannot leak the
 // files the user did not select.
-func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userID int, meta ManagerTorrentMeta, represented map[string]bool, hidden hiddenDownloadFilter) ([]ManagerFile, error) {
+func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userID int, meta ManagerTorrentMeta, represented map[string]bool, hidden *managerCurtain) ([]ManagerFile, error) {
 	var items []ManagerFile
 	var after int64
 	for {
@@ -272,10 +285,10 @@ func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userI
 		for _, d := range page {
 			after = int64(d.ID)
 			represented[strings.ToLower(d.InfoHash)] = true
-			if hidden.hides(d) {
+			if hidden.hidesRow(d) {
 				continue
 			}
-			items = append(items, managerLocalItems(d, meta)...)
+			items = append(items, managerLocalItems(d, meta, hidden)...)
 		}
 		if len(page) < managerDownloadsPageSize {
 			return items, nil
@@ -289,8 +302,9 @@ func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userI
 
 // managerCollectIntents pages the user's publication intents to exhaustion
 // (archived rows are skipped here as well as in the store query: defence in
-// depth).
-func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRows, progress PublicationProgress, represented map[string]bool) ([]ManagerFile, error) {
+// depth). The curtain needs the download rows, so it runs after them; a hidden
+// intent still marks its hash as represented, like a hidden row does.
+func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRows, progress PublicationProgress, represented map[string]bool, hidden *managerCurtain) ([]ManagerFile, error) {
 	var items []ManagerFile
 	var after string
 	for {
@@ -305,14 +319,11 @@ func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRo
 			return items, nil
 		}
 		prev := after
-		for _, in := range page {
-			after = in.ID
-			if in.Archived() {
-				continue // archived publications are invisible everywhere else too
-			}
-			represented[strings.ToLower(in.AssetVersion)] = true
-			items = append(items, managerDriveItem(in, progress))
+		after = page[len(page)-1].ID
+		if err := hidden.learn(ctx, page); err != nil {
+			return nil, err
 		}
+		items = append(items, managerDriveItems(page, progress, represented, hidden)...)
 		if len(page) < managerIntentsPageSize {
 			return items, nil
 		}
@@ -320,6 +331,20 @@ func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRo
 			return nil, errManagerPagingStuck
 		}
 	}
+}
+
+func managerDriveItems(page []publicationintent.Intent, progress PublicationProgress, represented map[string]bool, hidden *managerCurtain) []ManagerFile {
+	var items []ManagerFile
+	for _, in := range page {
+		if in.Archived() {
+			continue // archived publications are invisible everywhere else too
+		}
+		represented[strings.ToLower(in.AssetVersion)] = true
+		if !hidden.hidesIntent(in) {
+			items = append(items, managerDriveItem(in, progress))
+		}
+	}
+	return items
 }
 
 // managerCollectStreams renders the user's LIVE favourites: hash-less ones
