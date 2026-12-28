@@ -27,3 +27,11 @@ You can also open **View episodes** on a TV title in Discover or on a search res
 ## Multi-node rollout
 
 Upgrade the primary API and download worker before serving the new UI on edges. Older workers and APIs may ignore the duplicate protection flag, refuse priority and top of the queue for a series, or ignore the Drive sub-folder. Drive uploads run on the picked node, or the one serving the page: an edge may not find the metadata of a source that exists only as a private link on the primary. Series catalog, preview searches and metainfo confirmation run on the primary. Ordinary searches stay local.
+
+## Routes behind the page
+
+All need a login and answer for the caller only. The queue route, `POST /api/downloads/batch`, is in `docs/api/openapi.yaml`.
+
+- `POST /api/downloads/lookup` `{infoHashes}` (1 to 1000) answers `[{infoHash, fileIndex}]`: every file of those torrents in the caller's downloads, archived included.
+- `POST /api/publication/files/lookup` `{infoHashes}` (1 to 1000) answers `[{assetId: "torrent:<hash>:<index>", state}]`: every file of those torrents published to Drive, cancelled and archived included.
+- `POST /api/publication/direct/batch` takes `subdir`, a relative folder under the destination for the new files. A file already published there keeps its folder. The job (`GET /api/publication/direct/batch/:id`) lists in `files` those it did not create, as `{index, status: failed | existing | skipped, error?, folder?}`; the list is absent above 1000 files.

@@ -81,8 +81,10 @@ it('puts a retried episode behind the earlier ones only', async () => {
   expect(mocks.add.mock.calls.map(([p]) => [p.name, p.queueTopAfter])).toEqual([['b', ['a'.repeat(40)]]])
   expect(retry.sent.size).toBe(3)
 })
-it('keeps the order when an answer is lost', async () => {
-  mocks.add.mockRejectedValueOnce({ isAxiosError: true }).mockImplementation(p => Promise.resolve({ created: p.files }))
+it.each([
+  ['lost', () => Promise.reject({ isAxiosError: true })], ['incomplete', () => Promise.resolve({ created: [] })],
+])('keeps the order when an answer is %s', async (_, answer) => {
+  mocks.add.mockImplementationOnce(answer).mockImplementation(p => Promise.resolve({ created: p.files }))
   const report = await send(job({ start: 'top' }, { groups: groupsFor(show, new Map([[0, 0], [2, 0]])) }))
   expect(mocks.add.mock.calls[1][0].queueTopAfter).toEqual(['a'.repeat(40)])
   expect([...report.failures.keys()]).toEqual([0])

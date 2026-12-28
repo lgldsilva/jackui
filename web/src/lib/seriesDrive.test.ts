@@ -79,15 +79,11 @@ it('sends nothing else once it loses sight of a job', async () => {
   expect(m.post).not.toHaveBeenCalled()
   expect([...report.failures.keys()]).toEqual([0, 1])
 })
-it('asks again when the answer is lost, then stops the rest', async () => {
-  const lost = { isAxiosError: true }
-  m.start.mockRejectedValueOnce(lost).mockResolvedValueOnce(job())
-  expect((await publish([choice('a', 1, 1)])).created).toBe(1)
-  m.start.mockReset()
-  m.start.mockRejectedValue({ isAxiosError: true, response: { status: 504 } })
+it.each([{ isAxiosError: true }, refused(504)])('stops at a lost answer, without asking again (%o)', async lost => {
+  m.start.mockRejectedValue(lost)
   const report = await publish([choice('a', 1, 1), choice('b', 1, 2)])
-  expect(m.start.mock.calls.map(([p]) => p.infoHash[0])).toEqual(['a', 'a', 'a'])
-  expect([...report.failures.keys()]).toEqual([0, 1])
+  expect(m.start).toHaveBeenCalledTimes(1)
+  expect([...report.reasons.values()]).toEqual(Array(2).fill('publication.direct.batchDetached'))
 })
 it('keeps the folder of a torrent when only one of its seasons is retried', async () => {
   m.start.mockResolvedValueOnce(job({ total: 2, failed: 1, files: [{ index: 9, status: 'failed', error: 'x' }] })).mockResolvedValueOnce(job())

@@ -12,8 +12,6 @@ const BUSY_WAIT_MS = 5_000
 const BUSY_TRIES = 24
 // The server names each file of a batch up to this size.
 const MAX_BATCH = 1000
-// A lost answer costs more tries than a busy server: asking again finds the job.
-const LOST_COST = 8
 
 export type DriveSeriesOptions = {
   readonly t: TFunction
@@ -59,13 +57,12 @@ async function start(ctx: Context, input: DirectBatchInput, tries = BUSY_TRIES):
   try {
     return await publishDirectBatch(input)
   } catch (e) {
-    const lost = uncertain(e)
-    if (!lost && failureOf(e).status !== 429) throw e
-    const left = tries - (lost ? LOST_COST : 1)
-    if (left <= 0) throw lost ? new Detached() : e
+    // Never asked again unasked: the user may have cancelled what it started.
+    if (uncertain(e)) throw new Detached()
+    if (tries <= 1 || failureOf(e).status !== 429) throw e
     await ctx.sleep(BUSY_WAIT_MS)
     ctx.signal.throwIfAborted()
-    return start(ctx, input, left)
+    return start(ctx, input, tries - 1)
   }
 }
 
