@@ -630,7 +630,7 @@ func Test_hgA_DownloadsPromotePreview_NoSharedDir(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := hgAStore(t)
 	router := gin.New()
-	router.POST("/api/downloads/promote/preview", DownloadsPromotePreview(store, nil, nil, "", nil))
+	router.POST("/api/downloads/promote/preview", DownloadsPromotePreview(PromoteDeps{Store: store}))
 
 	w := hgADo(router, "POST", "/api/downloads/promote/preview", []byte("{}"))
 	if w.Code != http.StatusConflict {
@@ -642,7 +642,7 @@ func Test_hgA_DownloadsPromotePreview_BadBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := hgAStore(t)
 	router := gin.New()
-	router.POST("/api/downloads/promote/preview", DownloadsPromotePreview(store, nil, nil, t.TempDir(), nil))
+	router.POST("/api/downloads/promote/preview", DownloadsPromotePreview(PromoteDeps{Store: store, SharedDir: t.TempDir()}))
 
 	w := hgADo(router, "POST", "/api/downloads/promote/preview", []byte("not json"))
 	if w.Code != http.StatusBadRequest {
@@ -654,7 +654,7 @@ func Test_hgA_DownloadsPromotePreview_EmptyIDs(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := hgAStore(t)
 	router := gin.New()
-	router.POST("/api/downloads/promote/preview", DownloadsPromotePreview(store, nil, nil, t.TempDir(), nil))
+	router.POST("/api/downloads/promote/preview", DownloadsPromotePreview(PromoteDeps{Store: store, SharedDir: t.TempDir()}))
 
 	body, _ := json.Marshal(promoteReq{IDs: []int{}})
 	w := hgADo(router, "POST", "/api/downloads/promote/preview", body)
@@ -667,7 +667,7 @@ func Test_hgA_DownloadsPromotePreview_BadBase(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := hgAStore(t)
 	router := gin.New()
-	router.POST("/api/downloads/promote/preview", DownloadsPromotePreview(store, nil, nil, t.TempDir(), nil))
+	router.POST("/api/downloads/promote/preview", DownloadsPromotePreview(PromoteDeps{Store: store, SharedDir: t.TempDir()}))
 
 	body, _ := json.Marshal(promoteReq{IDs: []int{1}, TargetBase: "/bad"})
 	w := hgADo(router, "POST", "/api/downloads/promote/preview", body)
