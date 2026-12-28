@@ -129,3 +129,36 @@ describe('PromoteModal — behaviour preserved by the move to Sheet', () => {
     await waitFor(() => expect(api.downloadPromoteBrowse).toHaveBeenCalled())
   })
 })
+
+import { GoalContext } from '../lib/seedGoals'
+
+it('checks goals before closing or promoting without reseeding', async () => {
+  const user = userEvent.setup()
+  const onClose = vi.fn()
+  const warning = vi.fn(async () => '31 h')
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    render(<GoalContext.Provider value={{ warning } as never}><Host onClose={onClose} onPromoted={vi.fn()} /></GoalContext.Provider>)
+    await user.click(screen.getByRole('checkbox', { name: /Keep seeding/ }))
+    await user.click(screen.getByRole('button', { name: 'Promote' }))
+    expect(confirm).toHaveBeenCalledWith('31 h')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(api.downloadPromoteBatch).not.toHaveBeenCalled()
+  } finally { confirm.mockRestore() }
+})
+
+it('locks and abandons a pending goal check when dismissed', async () => {
+  let finish!: (text: string) => void
+  const pending = new Promise<string>(resolve => { finish = resolve })
+  const user = userEvent.setup()
+  const warning = vi.fn(() => pending)
+  render(<GoalContext.Provider value={{ warning, invalidate: vi.fn() } as never}><Host onClose={vi.fn()} onPromoted={vi.fn()} /></GoalContext.Provider>)
+  await user.click(screen.getByRole('checkbox', { name: /Keep seeding/ }))
+  const submit = screen.getByRole('button', { name: 'Promote' })
+  await user.dblClick(submit)
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  finish('')
+  await pending
+  expect(warning).toHaveBeenCalledOnce()
+  expect(api.downloadPromoteBatch).not.toHaveBeenCalled()
+})

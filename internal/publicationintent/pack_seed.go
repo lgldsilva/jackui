@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 type packOrder struct {
@@ -113,6 +115,9 @@ func (o packOrder) change(ctx context.Context, tx *sql.Tx, start bool) (int64, e
 	}
 	n, err := result.RowsAffected()
 	if err != nil {
+		return 0, err
+	}
+	if err := seedgoal.Drive(ctx, tx, seedgoal.Key{Owner: o.Owner, Hash: o.InfoHash}, nil); err != nil {
 		return 0, err
 	}
 	return n, tx.Commit()

@@ -158,11 +158,22 @@ const maxFeedPerUser = 200
 // AddNotification appends to the in-app feed, trimming the oldest entries past
 // maxFeedPerUser so the table can't grow unbounded.
 func (s *Store) AddNotification(ctx context.Context, userID int, title, body, magnet string) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO notifications(user_id, title, body, magnet) VALUES(?, ?, ?, ?)`,
+	return addNotification(ctx, s.db, userID, title, body, magnet)
+}
+func AddNotificationTx(ctx context.Context, tx *sql.Tx, userID int, title, body string) error {
+	return addNotification(ctx, &dbutil.Tx{Tx: tx}, userID, title, body, "")
+}
+
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func addNotification(ctx context.Context, db executor, userID int, title, body, magnet string) error {
+	if _, err := db.ExecContext(ctx, `INSERT INTO notifications(user_id, title, body, magnet) VALUES(?, ?, ?, ?)`,
 		userID, title, body, magnet); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 		DELETE FROM notifications WHERE user_id=? AND id NOT IN (
 			SELECT id FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT ?
 		)`, userID, userID, maxFeedPerUser)

@@ -1,3 +1,4 @@
+import { useGoals } from '../../lib/seedGoals'
 import { DriveTorrentDetails } from './DriveTorrentDetails'
 import { amigos } from '../../lib/trackerScope'
 import axios from 'axios'
@@ -44,8 +45,16 @@ function usePackAction(pack: PublicationPack, onChanged: () => unknown) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState<PackAction | null>(null)
   const [error, setError] = useState('')
-  const run = (action: PackAction) => {
-    if ((action === 'stopAll' || action === 'cancel') && pack.trackerDomains?.some(amigos) && !window.confirm(t('downloads.page.hrWarning'))) return
+  const goals = useGoals()
+  const run = async (action: PackAction) => {
+    if (action === 'stopAll' || action === 'cancel') {
+      const risk = pack.trackerDomains?.some(amigos)
+      const target = { infoHash: pack.infoHash, name: pack.folder, risk }
+      let warning: string | null
+      if (goals) warning = await goals.warning([target])
+      else warning = risk ? t('downloads.page.hrWarning') : ''
+      if (warning === null || (warning && !window.confirm(warning))) return
+    }
     setBusy(action)
     setError('')
     const call = {
@@ -57,7 +66,7 @@ function usePackAction(pack: PublicationPack, onChanged: () => unknown) {
       // say so instead of nothing happening.
       .then(n => { if (n === 0 && (action === 'cancel' || action === 'resume')) setError(t(`publication.pack.nothingTo.${action}`)) })
       .catch(e => setError(t(`publication.pack.${action}Failed`, { reason: batchReason(t, serverText(e)) })))
-      .finally(() => { setBusy(null); onChanged() })
+      .finally(() => { goals?.invalidate(); setBusy(null); onChanged() })
   }
   return { busy, error, run }
 }

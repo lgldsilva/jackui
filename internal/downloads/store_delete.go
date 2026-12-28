@@ -72,6 +72,9 @@ func (s *Store) deleteRow(ctx context.Context, row *Download) (*Download, error)
 	if err := dropUnusedPrefs(ctx, tx, row.UserID, row.InfoHash); err != nil {
 		return nil, err
 	}
+	if err := recordGoals(ctx, tx, []Download{*gone}, true); err != nil {
+		return nil, err
+	}
 	return gone, tx.Commit()
 }
 

@@ -696,6 +696,7 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 		return
 	}
 	api.GET("/downloads", handlers.DownloadsList(deps.downloadsStore, deps.streamSrv, deps.localBrowser, deps.authStore, deps.cfg.Stream.DownloadDir, deps.torrentTotals))
+	api.GET("/downloads/seed-goals", handlers.SeedGoals(seedGoalWatch(deps), deps.streamSrv, deps.localBrowser, deps.authStore))
 	api.GET("/downloads/filtered", handlers.DownloadsListFiltered(deps.downloadsStore, deps.streamSrv, deps.localBrowser, deps.authStore))
 	api.GET("/downloads/trackers", handlers.DownloadsTrackers(deps.downloadsStore))
 	api.GET("/downloads/categories", handlers.DownloadsCategories(deps.downloadsStore))

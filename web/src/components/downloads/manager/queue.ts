@@ -1,3 +1,4 @@
+import type { GoalTarget } from '../../../lib/seedGoals'
 import type { ComponentProps } from 'react'
 import type { DownloadEntry, TorrentInfo } from '../../../api/client'
 import type { TorrentStats } from '../../../api/downloads'
@@ -10,7 +11,7 @@ import type { trackerScope } from '../../../lib/trackerScope'
 import type { DownloadsTabContent } from '../DownloadsTabContent'
 
 export type Content = ComponentProps<typeof DownloadsTabContent>
-export type Scope = ReturnType<typeof trackerScope>
+export type Scope = ReturnType<typeof trackerScope> & { streamRisk?: (hash: string) => boolean }
 export type Row = {
   id: string
   name: string
@@ -31,6 +32,10 @@ export type Row = {
   nodes?: string[]
   seedNode?: string
   risk?: boolean
+}
+
+export function rowTargets(rows: Row[]): GoalTarget[] {
+  return rows.flatMap<GoalTarget>(r => r.files.length ? r.files : [{ infoHash: r.hash, name: r.name, risk: r.risk, stream: !r.nodes }])
 }
 
 export function visibleSelection(rows: Row[], selected: Set<string>) {
@@ -137,6 +142,12 @@ function remaining(r: Row) {
   if (rate && rate > 0 && r.size && r.progress < 100) return Math.ceil(r.size * (1-r.progress/100) / rate)
 }
 
+function rowRisk(r: Row, scope: Scope) {
+  if (r.files.length) return r.files.some(scope.risk)
+  if (!r.nodes && scope.streamRisk) return scope.streamRisk(r.hash)
+  return scope.atRisk(r.hash)
+}
+
 export function queue(content: Content, scope: Scope, destinations: readonly PublicationDestination[]): Row[] {
   const tab = content.activeTab
   const swarms = new Map(scope.torrents.map(t => [t.infoHash, t]))
@@ -169,7 +180,7 @@ export function queue(content: Content, scope: Scope, destinations: readonly Pub
   return rows.map(r => ({
     ...r, eta: tab === 'archived' ? undefined : remaining(r), state: tab === 'archived' ? 'archived' : r.state,
     progress: Math.max(0, Math.min(100, r.progress || 0)),
-    risk: tab !== 'archived' && (r.files.length ? r.files.some(scope.risk) : scope.atRisk(r.hash)),
+    risk: rowRisk(r, scope),
   }))
 }
 

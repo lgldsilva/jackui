@@ -199,7 +199,13 @@ func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view
 		}
 		c.JSON(http.StatusOK, out)
 	})
-	p.POST("/packs/:hash/cancel", func(c *gin.Context) { packUpdate(c, false, nil, packs.CancelPack, "cancelled") })
+	cancel := packs.CancelPack
+	if store, ok := packs.(*publicationintent.Store); ok && deps.PrimaryProgress != nil {
+		cancel = func(ctx context.Context, owner int64, k publicationintent.PackKey) (int64, error) {
+			return store.CancelPackSample(ctx, owner, k, deps.PrimaryProgress.BytesRead)
+		}
+	}
+	p.POST("/packs/:hash/cancel", func(c *gin.Context) { packUpdate(c, false, nil, cancel, "cancelled") })
 	// Resuming stages uploads again: like asking again for one file, only
 	// while the caller still holds a grant on the destination.
 	p.POST("/packs/:hash/resume", func(c *gin.Context) { packUpdate(c, true, deps.Destinations, packs.RestagePack, "resumed") })

@@ -443,7 +443,11 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 		return
 	}
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
-	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{Publisher: deps.publication.requests,
+	var primary handlers.PublicationProgress
+	if !deps.cfg.IsEdge() && deps.publication.progress != nil {
+		primary = deps.publication.progress
+	}
+	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{PrimaryProgress: primary, Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.userProgress(),
 		Seeds: deps.publication.seeds, Archive: limitsArchive{deps.publication.intents, deps.downloadsStore}, UserOf: publicationUser, Files: deps.publication.files,
 		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID,

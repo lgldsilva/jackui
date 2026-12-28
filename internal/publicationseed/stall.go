@@ -70,6 +70,8 @@ type StallNotifier interface {
 // check that saw the stall, so a restart starts over; the feed itself keeps a
 // restart from repeating an alert.
 type StallWatch struct {
+	Commit func(context.Context, []Stalled, int) ([]Stalled, error)
+	Push   func(context.Context, int, string, string, string, string) error
 	List   func(ctx context.Context) ([]Stalled, error)
 	Notify StallNotifier
 	// HostsMatch tells whether any host belongs to a seed tracker.
@@ -148,7 +150,32 @@ func (w *StallWatch) tell(ctx context.Context, now time.Time, owner int, due []S
 	if len(due) == 0 {
 		return
 	}
-	title, body := alertFor(due, int(orDefault(w.After, DefaultStallAfter).Hours()))
+	hours := int(orDefault(w.After, DefaultStallAfter).Hours())
+	if w.Commit != nil {
+		sent, err := w.Commit(ctx, due, hours)
+		if err != nil {
+			return
+		}
+		kept := map[string]bool{}
+		for _, x := range sent {
+			kept[x.key()] = true
+		}
+		for _, s := range due {
+			if !kept[s.key()] {
+				delete(w.since, s.key())
+				delete(w.told, s.key())
+			}
+		}
+		if len(sent) > 0 {
+			w.markTold(now, sent)
+			title, body := alertFor(sent, hours)
+			if w.Push != nil {
+				_ = w.Push(ctx, owner, title, body, "", stallURL)
+			}
+		}
+		return
+	}
+	title, body := alertFor(due, hours)
 	slog.Warn("publicationseed: seeds stalled", "owner", owner, "torrents", len(due), "first", due[0].InfoHash, "reason", due[0].Reason)
 	if err := w.Notify.NotifyUserAt(ctx, owner, title, body, stallURL); err != nil {
 		slog.Error("publicationseed: notify a stalled seed", "err", err)

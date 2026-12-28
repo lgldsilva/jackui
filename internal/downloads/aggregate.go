@@ -255,6 +255,7 @@ func (w *Worker) sampleGroup(g Group, state groupState) {
 		completed int64
 	}
 	samples := make([]sample, 0, len(g.Members))
+	var evidence goalEvidence
 	updates := make([]ProgressUpdate, 0, len(g.Members))
 	for _, m := range g.Members {
 		td := state.tracked[m.ID]
@@ -266,6 +267,7 @@ func (w *Worker) sampleGroup(g Group, state groupState) {
 			continue
 		}
 		if completed > m.BytesDownloaded {
+			evidence.sample(m, td)
 			updates = append(updates, ProgressUpdate{UserID: m.UserID, ID: m.ID, Bytes: completed})
 		}
 		samples = append(samples, sample{td: td, member: m, completed: completed})
@@ -281,7 +283,7 @@ func (w *Worker) sampleGroup(g Group, state groupState) {
 		}
 	}
 	w.mu.Unlock()
-	if err := w.store.UpdateProgressBatch(w.writeCtx(), updates); err != nil {
+	if err := w.store.updateProgress(w.writeCtx(), updates, evidence); err != nil {
 		log.Printf("downloads: batch progress for group %s: %v", g.Key, err)
 	}
 }

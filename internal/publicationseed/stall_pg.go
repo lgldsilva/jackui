@@ -3,11 +3,14 @@ package publicationseed
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/push"
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 // qStalled: torrents asked to seed with a recorded reason for not seeding. A
@@ -46,7 +49,8 @@ const qStalled = `WITH own AS (
 	  COALESCE((SELECT string_agg(tr.domain, ',' ORDER BY tr.domain) FROM publication_tracker_domains tr
 	    WHERE tr.owner_id = g.owner_id AND tr.info_hash = g.hash), '')
 	 FROM g
-	 WHERE g.reason IS NOT NULL AND g.uploading = 0 AND g.archived = 0
+	 WHERE NOT EXISTS (SELECT 1 FROM seed_goals goal WHERE goal.user_id=g.owner_id AND goal.info_hash=g.hash AND goal.eligible>0 AND goal.met_at IS NULL)
+ AND g.reason IS NOT NULL AND g.uploading = 0 AND g.archived = 0
 	  AND NOT EXISTS (SELECT 1 FROM g o WHERE o.owner_id = g.owner_id AND o.hash = g.hash
 	    AND o.linked > 0 AND NOT o.shares_bad AND o.reason IS NULL AND o.archived = 0)
 	  AND NOT g.owned AND NOT EXISTS (SELECT 1 FROM own WHERE own.user_id = g.owner_id AND own.hash = g.hash AND own.idx = $2::text)
@@ -82,4 +86,50 @@ func (s *PGIntents) Stalled(ctx context.Context) ([]Stalled, error) {
 		out = append(out, st)
 	}
 	return out, rows.Err()
+}
+
+// CommitStall serializes the last ownership check with feed insertion.
+func (s *PGIntents) CommitStall(ctx context.Context, due []Stalled, hours int) ([]Stalled, error) {
+	if len(due) == 0 {
+		return nil, nil
+	}
+	owner := due[0].OwnerID
+	hashes := make([]string, 0, len(due))
+	for _, d := range due {
+		hashes = append(hashes, d.InfoHash)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := seedgoal.Lock(ctx, tx, hashes); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT info_hash FROM seed_goals WHERE user_id=$1 AND info_hash=ANY($2)
+ AND eligible>0 AND met_at IS NULL ORDER BY info_hash FOR UPDATE`, owner, hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	owned := map[string]bool{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		owned[h] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	send := slices.DeleteFunc(slices.Clone(due), func(d Stalled) bool { return d.OwnerID != owner || owned[d.InfoHash] })
+	if len(send) == 0 {
+		return nil, nil
+	}
+	title, body := alertFor(send, hours)
+	if err := push.AddNotificationTx(ctx, tx, int(owner), title, body); err != nil {
+		return nil, err
+	}
+	return send, tx.Commit()
 }

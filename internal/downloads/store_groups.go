@@ -82,6 +82,12 @@ func (s *Store) txGuardedStatus(ctx context.Context, ids []int, fromStatus, quer
 			changed = append(changed, id)
 		}
 	}
+	if newStatus == StatusCompleted {
+		if err := changedGoals(ctx, tx, changed); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

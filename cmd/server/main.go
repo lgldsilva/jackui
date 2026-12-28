@@ -282,6 +282,7 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := setupRouter(deps)
 	startDrivePlayback(deps)
+	startSeedGoals(deps) // setupRouter installs the private-copy guard.
 	distFS := mustGetDistFS()
 	router.NoRoute(spaFallback(distFS, http.FileServer(http.FS(distFS))))
 

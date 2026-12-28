@@ -31,3 +31,18 @@ func TestLoadedTorrentsAndCounters(t *testing.T) {
 		t.Error("a torrent without metadata is not complete")
 	}
 }
+
+func TestHeldPieceBytes(t *testing.T) {
+	// Two 100-byte pieces and a 7-byte tail.
+	for _, tc := range []struct {
+		have int
+		tail bool
+		want int64
+	}{
+		{0, false, 0}, {1, false, 100}, {1, true, 7}, {2, true, 107}, {3, true, 207},
+	} {
+		if got := heldPieceBytes(tc.have, 100, 207, tc.tail); got != tc.want {
+			t.Errorf("have=%d tail=%v: got %d, want %d", tc.have, tc.tail, got, tc.want)
+		}
+	}
+}

@@ -27,7 +27,9 @@ func (w *Worker) sampleProgress(d Download, td *trackedDL) {
 		log.Printf("downloads: ignoring transient regression #%d %q completed %d → %d (keeping DB) — peers=%d",
 			d.ID, td.name, d.BytesDownloaded, completed, peerCount(td.torrent))
 	} else if completed != d.BytesDownloaded {
-		if err := w.store.UpdateProgress(w.writeCtx(), d.UserID, d.ID, completed); err != nil {
+		var evidence goalEvidence
+		evidence.sample(d, td)
+		if err := w.store.updateProgress(w.writeCtx(), []ProgressUpdate{{d.UserID, d.ID, completed}}, evidence); err != nil {
 			log.Printf("downloads: failed to update progress for download %d: %v", d.ID, err)
 		}
 	}

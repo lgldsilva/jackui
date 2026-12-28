@@ -123,3 +123,20 @@ it('says "torrent" only when a chosen file belongs to a whole-torrent download',
   view.rerender(bar([single, child(1)]))
   expect(labels()).toEqual(['Retomar torrent', 'Pausar torrent', 'Semear torrent'])
 })
+
+import { GoalContext } from '../../../lib/seedGoals'
+
+it('checks only effective file parents and streams before executing any job', async () => {
+  const warning = vi.fn(async () => '31 h')
+  const stream = { ...child(0), id: 'live', files: [], kind: 'stream' as const, hash: 'live', live: { status: 'seeding' } as never }
+  const ignored = { ...stream, id: 'edge', hash: 'edge', live: undefined }
+  confirm.mockResolvedValueOnce(false)
+  render(<GoalContext.Provider value={{ warning } as never}>
+    <FilesActions rows={[child(0), child(1), stream, ignored]} scope={scope} content={content} disabled={false} refresh={vi.fn()} />
+  </GoalContext.Provider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Pausar torrent' }))
+  await waitFor(() => expect(confirm.mock.calls[0]?.[0].message).toContain('31 h'))
+  expect(warning).toHaveBeenCalledWith([whole, expect.objectContaining({ infoHash: 'live' })])
+  expect(downloadBatchPause).not.toHaveBeenCalled()
+  expect(streamPause).not.toHaveBeenCalled()
+})

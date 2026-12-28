@@ -63,6 +63,7 @@ func TestCompletionMoveRenamesOnlyUnplacedVideo(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dataDir, c.file), []byte("movie"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			startFixtureMove(t, w.store, d.ID)
 			w.runCompletionMove(*d, c.file, []string{c.file}, false, 5, w.tracker.Start(c.file, "download-move", 1, 5))
 			got, err := store.Get(t.Context(), 1, d.ID)
 			if err != nil {

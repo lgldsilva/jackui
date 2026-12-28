@@ -170,3 +170,12 @@ func TestCompleteGroup_FailedHandOffRegistersNothing(t *testing.T) {
 		t.Error("the rows must stay tracked and unowned by any move")
 	}
 }
+
+func startFixtureMove(t *testing.T, s *Store, ids ...int) {
+	t.Helper()
+	for _, id := range ids {
+		if ok, err := s.StartMove(t.Context(), 1, id); err != nil || !ok {
+			t.Fatalf("start move #%d: %v, %v", id, ok, err)
+		}
+	}
+}

@@ -177,3 +177,21 @@ describe('DrivePublicationList', () => {
     expect(screen.queryByText('Movie.mkv')).toBeNull()
   })
 })
+
+import { GoalContext } from '../../lib/seedGoals'
+
+it.each(['publication.cancel', 'publication.seed.stop', 'archive.archive'])('refreshes before %s without tracker metadata', async key => {
+  const warning = vi.fn(async () => '31 h')
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const state = key === 'publication.cancel' ? 'publishing' : 'remote_verified'
+  vi.mocked(pubApi.listPublications).mockResolvedValue([pub({ state, seedRequested: true })])
+  try {
+    render(<GoalContext.Provider value={{ warning } as never}><PublicationProvider><Harness tab="all" /></PublicationProvider></GoalContext.Provider>)
+    await userEvent.setup().click(await btn(key))
+    expect(warning).toHaveBeenCalledWith([expect.objectContaining({ infoHash: hash })])
+    expect(confirm).toHaveBeenCalledWith('31 h')
+    expect(pubApi.cancelPublication).not.toHaveBeenCalled()
+    expect(pubApi.stopPublicationSeed).not.toHaveBeenCalled()
+    expect(pubApi.archivePublication).not.toHaveBeenCalled()
+  } finally { confirm.mockRestore() }
+})

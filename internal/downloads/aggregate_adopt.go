@@ -75,6 +75,7 @@ func (w *Worker) adoptSiblings(ctx context.Context, g Group, t *torrent.Torrent)
 	if !w.admitFiles(ctx, hash, g.Members, files) {
 		return
 	}
+	w.activateGoals(g.Members, t)
 	for _, m := range g.Members {
 		if !w.adoptionLive(ctx, m.ID) {
 			continue

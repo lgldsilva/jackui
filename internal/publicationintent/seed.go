@@ -2,8 +2,11 @@ package publicationintent
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 var (
@@ -44,8 +47,27 @@ func (s *Store) StopSeed(ctx context.Context, owner int64, id string) (Intent, e
 	if !s.valid() || ctx == nil || owner <= 0 || id == "" {
 		return Intent{}, ErrInvalid
 	}
-	out, err := scanIntent(s.db.QueryRowContext(ctx, qStopSeed, id, owner))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Intent{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	out, err := scanIntent(tx.QueryRowContext(ctx, qStopSeed, id, owner))
+	if err == nil {
+		err = recordGoal(ctx, tx, out, nil)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	return s.withArchive(ctx, out, NodeFenced(err))
+}
+
+func recordGoal(ctx context.Context, tx *sql.Tx, in Intent, read func(string) (int64, bool)) error {
+	if !strings.HasPrefix(in.SourcePath, swarmSourcePrefix) {
+		return nil
+	}
+	hash, _, _ := strings.Cut(strings.TrimPrefix(in.SourcePath, swarmSourcePrefix), "/")
+	return seedgoal.Drive(ctx, tx, seedgoal.Key{Owner: in.OwnerID, Hash: hash}, read)
 }
 
 // whyNotSeedable explains a RequestSeed that matched no row.

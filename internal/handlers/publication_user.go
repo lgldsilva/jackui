@@ -27,8 +27,9 @@ type PublicationUserDeps struct {
 	}
 	// Progress reports the bytes this node has read for a source being
 	// published (nil: no progress is reported).
-	Progress     PublicationProgress
-	Destinations interface {
+	PrimaryProgress PublicationProgress
+	Progress        PublicationProgress
+	Destinations    interface {
 		GrantedTo(ctx context.Context, userID int64) ([]publicationdrive.UserDestination, error)
 	}
 	// Seeds turns seeding from Drive on and off (nil: the seed routes are
@@ -107,29 +108,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		}
 		c.JSON(http.StatusOK, list)
 	})
-	p.GET("/intents", func(c *gin.Context) {
-		list, err := ownerIntents(c, deps)
-		if err != nil {
-			publicationInternal(c, err)
-			return
-		}
-		hashes := make([]string, 0, len(list))
-		for _, in := range list {
-			hashes = append(hashes, in.AssetVersion)
-		}
-		domains, err := deps.domains(c, hashes)
-		if err != nil {
-			publicationInternal(c, err)
-			return
-		}
-		out := make([]publicationView, 0, len(list))
-		for _, in := range list {
-			v := view(in)
-			v.TrackerDomains = domains[in.AssetVersion]
-			out = append(out, v)
-		}
-		c.JSON(http.StatusOK, out)
-	})
+	p.GET("/intents", func(c *gin.Context) { listPublicationIntents(c, deps) })
 	p.POST("/intents", func(c *gin.Context) {
 		var req struct {
 			DownloadID int    `json:"downloadId"`
@@ -170,7 +149,15 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		registerPublicationFiles(p, *deps.Files)
 	}
 	p.DELETE("/intents/:id", func(c *gin.Context) {
-		in, err := deps.Intents.Cancel(c.Request.Context(), c.GetInt64(publicationUserKey), c.Param("id"))
+		ctx, owner, id := c.Request.Context(), c.GetInt64(publicationUserKey), c.Param("id")
+		var in publicationintent.Intent
+		var err error
+		if store, ok := deps.Intents.(*publicationintent.Store); ok && deps.PrimaryProgress != nil {
+			n, _ := deps.PrimaryProgress.BytesRead(id)
+			in, err = store.CancelSample(ctx, owner, id, n)
+		} else {
+			in, err = deps.Intents.Cancel(ctx, owner, id)
+		}
 		switch {
 		case errors.Is(err, publicationintent.ErrNotFound):
 			httpshared.RespondErrorMessage(c, http.StatusNotFound, "publication not found")
@@ -182,6 +169,30 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 			c.JSON(http.StatusOK, view(in))
 		}
 	})
+}
+
+func listPublicationIntents(c *gin.Context, deps PublicationUserDeps) {
+	list, err := ownerIntents(c, deps)
+	if err != nil {
+		publicationInternal(c, err)
+		return
+	}
+	hashes := make([]string, 0, len(list))
+	for _, in := range list {
+		hashes = append(hashes, in.AssetVersion)
+	}
+	domains, err := deps.domains(c, hashes)
+	if err != nil {
+		publicationInternal(c, err)
+		return
+	}
+	out := make([]publicationView, 0, len(list))
+	for _, in := range list {
+		v := viewOf(in, deps.Progress)
+		v.TrackerDomains = domains[in.AssetVersion]
+		out = append(out, v)
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // ownerIntents lists the caller's publications; ?standalone=1 leaves the

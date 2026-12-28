@@ -33,6 +33,7 @@ export function DownloadsTabContent(props: {
   readonly onTorrentPriority: (h: string, p: StreamPriority) => void
   readonly onTorrentDelete: (h: string) => void
   readonly onTorrentPlay: (t: TorrentInfo) => void
+  readonly onPauseMany?: (files: DownloadEntry[]) => void
   readonly onPause: (id: number) => void
   readonly onResume: (id: number) => void
   readonly onDelete: (id: number) => void
@@ -122,6 +123,7 @@ export function DownloadsTabContent(props: {
             onPause={onPause}
             onResume={onResume}
             onDelete={onDelete}
+            onPauseMany={props.onPauseMany}
             onPromote={onPromote}
             onStopSeed={onStopSeed}
             onPromoteMany={onPromoteMany}

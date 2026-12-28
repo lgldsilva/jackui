@@ -129,6 +129,9 @@ func (s *Store) RemoveTorrents(ctx context.Context, userID int, ids []int, agree
 			return nil, nil, err
 		}
 	}
+	if err := recordGoals(ctx, tx, removed, true); err != nil {
+		return nil, nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}

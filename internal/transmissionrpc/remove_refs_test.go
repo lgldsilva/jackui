@@ -374,9 +374,11 @@ func TestRemoveRefs_FileBeingPublished(t *testing.T) {
 	f.remove(row())
 	f.wantKept(film)
 
-	f.exec(`ALTER TABLE publication_intents RENAME TO publication_intents_away`)
-	f.remove(row())
-	f.exec(`ALTER TABLE publication_intents_away RENAME TO publication_intents`)
+	func() {
+		f.exec(`ALTER TABLE publication_intents RENAME TO publication_intents_away`)
+		defer f.exec(`ALTER TABLE publication_intents_away RENAME TO publication_intents`)
+		f.remove(row())
+	}()
 	f.wantKept(film)
 
 	f.exec(`UPDATE publication_intents SET state='failed', failure='cancelled'`)

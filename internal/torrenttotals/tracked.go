@@ -104,7 +104,8 @@ func (t *tracked) measure(l look) {
 	t.lastAt = l.at
 	if l.running {
 		t.active += elapsed
-		if l.counters.Complete() || t.row.Finished {
+		selected := t.row.SelectedBytes
+		if l.counters.Complete() || (t.row.Finished && selected > 0 && l.counters.HeldBytes >= selected) {
 			t.seeding += elapsed
 		}
 	}

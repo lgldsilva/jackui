@@ -178,6 +178,7 @@ func TestRunCompletionMove_RenamesBeforeReseed(t *testing.T) {
 	}
 
 	job := tr.Start(name, "download-move", 1, 5)
+	startFixtureMove(t, w.store, d.ID)
 	w.runCompletionMove(*d, name, []string{name}, false, 5, job)
 
 	got, _ := store.Get(context.Background(), 1, d.ID)

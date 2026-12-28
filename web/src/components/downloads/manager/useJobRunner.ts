@@ -5,7 +5,9 @@ import { useConfirm } from '../../ConfirmDialog'
 import { rowActions, type ActionId } from './rowActions'
 import type { Job } from './rowJobs'
 import { countRows } from './filters'
-import type { Row } from './queue'
+import { useGoals } from '../../../lib/seedGoals'
+import { jobTargets } from '../TrackerBar'
+import { rowTargets, type Row } from './queue'
 
 /** toolbar: the rows may be scrolled out of sight, so it always asks first,
  * and the selection is cleared once done. filter: the sidebar entry the rows
@@ -21,16 +23,17 @@ export type Outcome = { text: string; links?: ResultLink[] }
 export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
   const { t } = useTranslation()
   const confirm = useConfirm()
+  const goals = useGoals()
   const [running, setRunning] = useState(0)
   const [outcome, setOutcome] = useState<Outcome>({ text: '' })
   const setResult = (text: string) => setOutcome({ text })
 
-  function question(id: ActionId, rows: Row[], jobs: number, stops: boolean, filter?: string) {
+  function question(id: ActionId, rows: Row[], jobs: number, warning: string, filter?: string) {
     return [
       filter ? t('manager.filterMenu.question', { filter, total: countRows(rows) }) : t('manager.jobs', { total: rows.length, jobs }),
       id === 'verify' && t('manager.menu.verifyNote'),
       id === 'pause' && rows.some(r => r.nodes) && t('manager.pauseDrive'),
-      stops && rows.some(r => r.risk) && t('downloads.page.hrSummary') + '. ' + t('downloads.page.hrWarning'),
+      warning,
     ].filter(Boolean).join(' ')
   }
 
@@ -48,12 +51,20 @@ export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
     const action = rowActions.find(a => a.id === id)
     const stops = action?.stops === true
     const title = t(action?.label ?? '')
-    const ask = toolbar || id === 'verify' || (stops && (rows.length > 1 || rows.some(r => r.risk)))
-    if (ask && !await confirm({ title, message: question(id, rows, jobs.length, stops, filter), destructive: stops, confirmLabel: title })) return
+    let warning: string | null = ''
+    if (stops) {
+      const targets = id === 'pause' || id === 'seedStop' ? jobTargets(jobs) : rowTargets(rows)
+      if (goals) warning = await goals.warning(targets)
+      else if (rows.some(r => r.risk)) warning = t('downloads.page.hrSummary') + '.' + t('downloads.page.hrWarning')
+    }
+    if (warning === null) return
+    const ask = toolbar || id === 'verify' || (stops && (rows.length > 1 || warning))
+    if (ask && !await confirm({ title, message: question(id, rows, jobs.length, warning, filter), destructive: stops, confirmLabel: title })) return
     setRunning(n => n + 1)
     try {
       await runAll(jobs, title)
       if (toolbar) clear()
+      goals?.invalidate()
       await refresh()
     } finally { setRunning(n => n - 1) }
   }
@@ -65,6 +76,7 @@ export function useJobRunner(refresh: () => Promise<void>, clear: () => void) {
     try {
       setOutcome(await work())
       if (toolbar) clear()
+      goals?.invalidate()
       await refresh()
     } finally { setRunning(n => n - 1) }
   }

@@ -89,6 +89,7 @@ func (w *Worker) initGroup(ctx context.Context, g Group) {
 		w.failOrRetryGroup(ctx, g, loadFailure(errDestinationDenied))
 		return
 	}
+	w.activateGoals(g.Members, t)
 	w.applyFilePriorities(ctx, g, hash, t)
 }
 

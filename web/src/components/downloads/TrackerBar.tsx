@@ -4,8 +4,9 @@ import { useConfirm } from '../ConfirmDialog'
 import { usePublication } from '../publication/PublicationContext'
 import { downloadStartSeed, downloadBatchPause, downloadBatchResume, streamPause, streamResume } from '../../api/client'
 import { requestPublicationSeed, setPackSeed, stopPublicationSeed, type PublicationDestination } from '../../api/publication'
-import { isSeedableDestination, seedAction } from '../../lib/drivePublications'
-import { amigos, type trackerScope } from '../../lib/trackerScope'
+import { hashOfAsset, isSeedableDestination, seedAction } from '../../lib/drivePublications'
+import { useGoals, type GoalTarget } from '../../lib/seedGoals'
+import { targetRisk, type trackerScope } from '../../lib/trackerScope'
 
 type Scope = ReturnType<typeof trackerScope>
 type Action = 'pause' | 'resume' | 'seed'
@@ -14,15 +15,24 @@ const actionKeys: Record<Action, string> = {
   resume: 'downloads.page.trackerActions.resume',
   seed: 'downloads.page.trackerActions.seed',
 }
-type Command = () => Promise<unknown>
+export type Command = (() => Promise<unknown>) & { targets?: GoalTarget[] }
+
+export function guarded(call: Command, targets: GoalTarget[]): Command {
+  return Object.assign(call, { targets })
+}
+
+export function jobTargets(jobs: Command[]) {
+  return jobs.flatMap(job => job.targets ?? [])
+}
 
 export function commands(scope: Scope, dests: readonly PublicationDestination[], action: Action) {
   const jobs: Command[] = []
   const pause = action === 'pause'
   const start = action === 'seed'
   const local = scope.items.filter(d => !d.keepSeeding && !d.archivedAt)
-  const ids = local.filter(d => pause ? ['downloading', 'queued'].includes(d.status) : d.status === 'paused').map(d => d.id)
-  if (!start && ids.length) jobs.push(() => pause ? downloadBatchPause(ids) : downloadBatchResume(ids))
+  const batch = local.filter(d => pause ? ['downloading', 'queued'].includes(d.status) : d.status === 'paused')
+  const ids = batch.map(d => d.id)
+  if (!start && ids.length) jobs.push(pause ? guarded(() => downloadBatchPause(ids), batch) : () => downloadBatchResume(ids))
   jobs.push(...connectionCommands(scope, action))
   if (action !== 'resume') jobs.push(...driveCommands(scope, dests, action))
   return jobs
@@ -33,11 +43,18 @@ function connectionCommands(scope: Scope, action: Action) {
   const local = scope.items.filter(d => !d.keepSeeding && !d.archivedAt)
   if (action === 'seed') return localSeedCommands(scope)
   const resuming = new Set(local.filter(d => d.status === 'paused').map(d => d.infoHash))
-  const complete = new Set(local.filter(d => d.status === 'completed').map(d => d.infoHash))
+  const complete = new Map<string, GoalTarget[]>()
+  for (const d of local) {
+    if (d.status !== 'completed') continue
+    const targets = complete.get(d.infoHash) ?? []
+    targets.push(d)
+    complete.set(d.infoHash, targets)
+  }
   for (const t of scope.torrents) {
     if (action === 'resume' && t.status === 'paused' && (resuming.has(t.infoHash) || complete.has(t.infoHash))) jobs.push(() => streamResume(t.infoHash))
-    if (!complete.has(t.infoHash)) continue
-    if (action === 'pause' && t.status !== 'paused') jobs.push(() => streamPause(t.infoHash))
+    const targets = complete.get(t.infoHash)
+    if (!targets) continue
+    if (action === 'pause' && t.status !== 'paused') jobs.push(guarded(() => streamPause(t.infoHash), targets))
   }
   return jobs
 }
@@ -62,11 +79,11 @@ function driveCommands(scope: Scope, dests: readonly PublicationDestination[], a
   for (const p of scope.drive.items) {
     const allowed = seedAction(p, isSeedableDestination(dests, p))
     if (allowed === 'start' && start) jobs.push(() => requestPublicationSeed(p.id))
-    if (allowed === 'stop' && pause) jobs.push(() => stopPublicationSeed(p.id))
+    if (allowed === 'stop' && pause) jobs.push(guarded(() => stopPublicationSeed(p.id), [{ infoHash: hashOfAsset(p.assetId), name: p.name }]))
   }
   for (const p of scope.drive.packs) {
     if (start ? isSeedableDestination(dests, p) && p.archived < p.total : p.seedRequested > 0 || p.waiting + p.running > 0) {
-      jobs.push(() => setPackSeed(p, start))
+      jobs.push(guarded(() => setPackSeed(p, start), [{ infoHash: p.infoHash, name: p.folder }]))
     }
   }
   return jobs
@@ -81,6 +98,7 @@ export function TrackerBar({ domain, change, scope, disabled, refresh }: {
 }) {
   const { t } = useTranslation()
   const confirm = useConfirm()
+  const goals = useGoals()
   const dests = usePublication()?.destinations ?? []
   const seedNode = dests.find(d => d.seedNode)?.seedNode
   const [busy, setBusy] = useState(false)
@@ -88,9 +106,13 @@ export function TrackerBar({ domain, change, scope, disabled, refresh }: {
   if (!domain && !scope.domains.length) return null
   async function run(action: Action, jobs: Command[]) {
     const title = t(actionKeys[action])
-    const risk = scope.items.some(scope.risk) || scope.drive.packs.some(p => scope.atRisk(p.infoHash))
-      || scope.drive.items.some(p => p.trackerDomains?.some(amigos))
-    const warning = action === 'pause' && risk ? t('downloads.page.hrWarning') : ''
+    let warning: string | null = ''
+    if (action === 'pause') {
+      const targets = jobTargets(jobs)
+      if (goals) warning = await goals.warning(targets)
+      else if (targets.some(target => targetRisk(scope, target))) warning = t('downloads.page.hrWarning')
+    }
+    if (warning === null) return
     if (!await confirm({ title, message: t('downloads.page.trackerConfirm', { domain, count: jobs.length }) + warning, confirmLabel: title, destructive: action === 'pause' })) return
     setBusy(true)
     let failed = 0
@@ -99,6 +121,7 @@ export function TrackerBar({ domain, change, scope, disabled, refresh }: {
         try { await job() } catch { failed++ }
       }
       setResult(t('downloads.page.trackerResult', { count: jobs.length, failed }))
+      goals?.invalidate()
       await refresh()
     } finally { setBusy(false) }
   }

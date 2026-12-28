@@ -54,9 +54,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/publicationverify"
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 // RecordObservedVerification closes a torrent_v1_pieces intent as
@@ -109,6 +111,9 @@ func (s *Store) RecordObservedVerification(ctx context.Context, lease Lease, rea
 	}
 	out, err := closeObservedVerified(ctx, tx, lease, observed)
 	if err != nil {
+		return Intent{}, err
+	}
+	if err := recordVerifiedGoal(ctx, tx, out); err != nil {
 		return Intent{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -256,4 +261,20 @@ func latestJournaledForOrigin(ctx context.Context, tx *sql.Tx, intentID string) 
 		return JournaledDigest{}, false, err
 	}
 	return j, true, nil
+}
+
+func recordVerifiedGoal(ctx context.Context, tx *sql.Tx, in Intent) error {
+	path, ok := strings.CutPrefix(in.SourcePath, swarmSourcePrefix)
+	if !ok {
+		return nil
+	}
+	hash, index, _ := strings.Cut(path, "/")
+	i, err := strconv.Atoi(index)
+	if err != nil {
+		return nil
+	}
+	return seedgoal.VerifyDrive(ctx, tx, seedgoal.Source{
+		Key: seedgoal.Key{Owner: in.OwnerID, Hash: hash}, Index: i,
+		Drive: true, Done: true, Requested: in.SeedRequested, Completed: &in.Verification.VerifiedAt,
+	})
 }

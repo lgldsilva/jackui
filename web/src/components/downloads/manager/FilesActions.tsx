@@ -1,3 +1,5 @@
+import { useGoals } from '../../../lib/seedGoals'
+import { jobTargets } from '../TrackerBar'
 import { useState } from 'react'
 import { Pause, Play, Upload } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -42,12 +44,12 @@ function confirmMessage(
   // behind the named files — warn for BOTH directions.
   const streamNote = streams.length ? t('manager.streamNote', { total: streams.length }) : '' // pause AND resume
   const driveNote = action === 'pause' && rows.some(r => r.kind === 'drive' || r.nodes?.length) ? t('manager.pauseDrive') : ''
-  const warning = action === 'pause' && rows.some(r => r.risk) ? t('downloads.page.hrSummary') + '. ' + t('downloads.page.hrWarning') : ''
-  return [t('manager.jobs', { total: rows.length, jobs }), groupNote, streamNote, driveNote, warning].filter(Boolean).join(' ')
+  return [t('manager.jobs', { total: rows.length, jobs }), groupNote, streamNote, driveNote].filter(Boolean).join(' ')
 }
 
 export function FilesActions(p: Readonly<Props>) {
   const { t } = useTranslation()
+  const goals = useGoals()
   const contextConfirm = useConfirm()
   // Real destinations from the publication context — Drive seeding needs them.
   const destinations = usePublication()?.destinations ?? []
@@ -60,7 +62,14 @@ export function FilesActions(p: Readonly<Props>) {
   async function run(action: Action) {
     const { jobs, groups, streams } = planFileJobs(p.rows, p.scope, destinations, action)
     const title = label(action, streams)
-    const message = confirmMessage(p.rows, jobs.length, groups, streams, action, t as never)
+    let message = confirmMessage(p.rows, jobs.length, groups, streams, action, t as never)
+    if (action === 'pause') {
+      if (goals) {
+        const warning = await goals.warning(jobTargets(jobs))
+        if (warning === null) return
+        message += warning
+      } else if (p.rows.some(r => r.risk)) message += ' ' + t('downloads.page.hrSummary') + '.' + t('downloads.page.hrWarning')
+    }
     if (!await confirm({ title, message, destructive: action === 'pause', confirmLabel: title })) return
     setBusy(true)
     let failed = 0
@@ -69,6 +78,7 @@ export function FilesActions(p: Readonly<Props>) {
         try { await job() } catch { failed++ }
       }
       setResult(t('downloads.page.trackerResult', { count: jobs.length, failed }))
+      goals?.invalidate()
       await p.refresh()
     } finally { setBusy(false) }
   }

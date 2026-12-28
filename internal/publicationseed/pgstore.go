@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
 // maxBatch bounds one tick's scan of the pending requests.
@@ -70,7 +71,7 @@ const (
 	 WHERE id = $1 AND seed_requested AND seed_download_id IS NULL`
 	qUnlink = `UPDATE publication_intents SET seed_download_id = NULL WHERE id = $1 AND seed_download_id = $2`
 	qForget = `UPDATE publication_intents SET seed_download_id = NULL, seed_requested = false, seed_error = $3
-	 WHERE id = $1 AND seed_download_id = $2`
+	 WHERE id = $1 AND seed_download_id = $2 RETURNING owner_id,split_part(source_path,'/',2)`
 	// qOrphans: kept rows no intent links. The grace period skips a row
 	// another reconciler (an overlapping primary) is creating and linking.
 	qOrphans = `SELECT d.id, d.user_id, lower(d.info_hash) FROM downloads d
@@ -163,8 +164,23 @@ func (s *PGIntents) Unlink(ctx context.Context, intentID string, downloadID int6
 }
 
 func (s *PGIntents) Forget(ctx context.Context, intentID string, downloadID int64, reason string) error {
-	_, err := s.db.ExecContext(ctx, qForget, intentID, downloadID, truncateError(reason))
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var k seedgoal.Key
+	err = tx.QueryRowContext(ctx, qForget, intentID, downloadID, truncateError(reason)).Scan(&k.Owner, &k.Hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := seedgoal.Drive(ctx, tx, k, nil); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *PGIntents) OrphanSeeds(ctx context.Context) ([]downloads.Download, error) {

@@ -106,6 +106,7 @@ func TestDownloadMetrics_SingleCompletionMove(t *testing.T) {
 	}
 	ok, _ := store.Create(context.Background(), Download{UserID: 1, InfoHash: "okm", FileIndex: 0, Magnet: "magnet:?xt=urn:btih:okm", Name: "Ok", FileSize: 4})
 	before := completions(events.DownloadKindSingle)
+	startFixtureMove(t, w.store, ok.ID)
 	w.runCompletionMove(*ok, "Ok", []string{"Ok/f.mkv"}, false, 4, w.tracker.Start("Ok", "download-move", 1, 4))
 	if got := completions(events.DownloadKindSingle) - before; got != 1 {
 		t.Errorf("completions{single} delta = %v, want 1", got)
@@ -113,6 +114,7 @@ func TestDownloadMetrics_SingleCompletionMove(t *testing.T) {
 
 	bad, _ := store.Create(context.Background(), Download{UserID: 1, InfoHash: "badm", FileIndex: 0, Magnet: "magnet:?xt=urn:btih:badm", Name: "Bad", FileSize: 4})
 	beforeFail := moveFailures(events.DownloadKindSingle)
+	startFixtureMove(t, w.store, bad.ID)
 	w.runCompletionMove(*bad, "Bad", []string{"Bad/missing.mkv"}, false, 4, w.tracker.Start("Bad", "download-move", 1, 4))
 	if got := moveFailures(events.DownloadKindSingle) - beforeFail; got != 1 {
 		t.Errorf("move_failures{single} delta = %v, want 1", got)
@@ -130,6 +132,7 @@ func TestDownloadMetrics_GroupCompletionMove(t *testing.T) {
 	g := Group{Key: "1|grpm", UserID: 1, Members: []Download{*a, *b}}
 	movers := []groupMover{{row: *a, relPath: "G/a.mkv", length: 1}, {row: *b, relPath: "G/b.mkv", length: 1}}
 
+	startFixtureMove(t, store, a.ID, b.ID)
 	before := completions(events.DownloadKindGroup)
 	w.runGroupCompletionMove(g, "G", movers, 2, w.tracker.Start("G", "download-move", 2, 2))
 	if got := completions(events.DownloadKindGroup) - before; got != 1 {

@@ -15,7 +15,7 @@ import { ArchivedGroupActions } from './ArchiveActions'
 // Sub-divided by lifecycle: Baixando agora / Na fila / Semeando / No disco / Pausados.
 export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter, torrentsLoaded, busyHash, busyID,
   onTorrentPause, onTorrentResume, onTorrentPriority, onTorrentDelete, onTorrentPlay,
-  onPause, onResume, onDelete, onPromote, onStopSeed, onSetPriority,
+  onPause, onPauseMany, onResume, onDelete, onPromote, onStopSeed, onSetPriority,
   onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany,
   selected, onToggleSelected, onPlay, onInspect, openLocalFor, loading, extraItems = 0,
   onArchiveMany, archivedView = false,
@@ -39,6 +39,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   readonly onTorrentPriority: (h: string, p: StreamPriority) => void
   readonly onTorrentDelete: (h: string) => void
   readonly onTorrentPlay: (t: TorrentInfo) => void
+  readonly onPauseMany?: (files: DownloadEntry[]) => void
   readonly onPause: (id: number) => void
   readonly onResume: (id: number) => void
   readonly onDelete: (id: number) => void
@@ -144,7 +145,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
     return groupShell(g, (
       <ActiveGroupActions
         paused={allPaused}
-        onPause={() => g.files.forEach(f => onPause(f.id))}
+        onPause={() => onPauseMany?.(g.files)}
         onResume={() => g.files.forEach(f => onResume(f.id))}
         onRetryFailed={hasFailed ? () => onRetryMany(g.files) : undefined}
         onArchive={onArchiveMany ? () => onArchiveMany(g.files, true) : undefined}
