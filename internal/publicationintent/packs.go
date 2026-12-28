@@ -87,13 +87,13 @@ const (
 	 min(i.created_at), max(i.updated_at)
 	 FROM publication_intents i LEFT JOIN publication_intent_archives a ON a.intent_id = i.id
 	 WHERE i.owner_id = $1 AND i.source_path LIKE 'swarm/%' AND i.remote_dir <> ''
-	  AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) w(id) WHERE w.id = i.id)
+	  AND ($3::text[] IS NULL OR i.id IN (SELECT unnest($3::text[])))
 	 GROUP BY 1, 2, 3 ORDER BY max(i.updated_at) DESC, 1, 2, 3 LIMIT $2`
 	// qPackPage orders a pack's files by what needs attention: the ones
 	// running, then refused, then queued, then cancelled, then published.
 	qPackPage = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents
 	 WHERE id IN (SELECT i.id FROM publication_intents i WHERE ` + packMember + ` AND (` + packFilters + `)
-	  AND NOT EXISTS (SELECT 1 FROM unnest($8::text[]) w(id) WHERE w.id = i.id))
+	  AND ($8::text[] IS NULL OR i.id IN (SELECT unnest($8::text[]))))
 	 ORDER BY CASE
 	  WHEN state IN ('staged','publishing','remote_created') AND lease_expires_at > clock_timestamp() THEN 0
 	  WHEN state = 'failed' AND failure IS DISTINCT FROM 'cancelled' THEN 1
@@ -120,7 +120,7 @@ const (
 	qIntentsByOwnerStandalone = `SELECT ` + intentColumns + `, ` + archivedAtOfIntent + ` FROM publication_intents
 	 WHERE id IN (SELECT p.id FROM publication_intents p WHERE p.owner_id = $1
 	  AND NOT (p.source_path LIKE 'swarm/%' AND p.remote_dir <> '')
-	  AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) w(id) WHERE w.id = p.id)
+	  AND ($3::text[] IS NULL OR p.id IN (SELECT unnest($3::text[])))
 	  ORDER BY (p.state IN ('staged','publishing','remote_created')) DESC, p.created_at DESC, p.id DESC LIMIT $2)
 	 ORDER BY created_at DESC, id DESC`
 )
@@ -140,14 +140,14 @@ func ValidPackFilter(f PackFilter) bool {
 	return f == PackAll || f == PackActive || f == PackFailed || f == PackDone
 }
 
-// Packs lists an owner's packs, most recently changed first. The intents named
-// in without are left out of every count and sum, and a pack left with no file is
-// not listed.
-func (s *Store) Packs(ctx context.Context, owner int64, limit int, without ...string) ([]PackSummary, error) {
+// Packs lists an owner's packs, most recently changed first. With only, every count
+// and sum is of those intents alone (nil: all), and a pack with none is not
+// listed.
+func (s *Store) Packs(ctx context.Context, owner int64, limit int, only []string) ([]PackSummary, error) {
 	if !s.valid() || ctx == nil || owner <= 0 || limit <= 0 || limit > MaxPacks {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qPacks, owner, limit, idList(without)) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
+	rows, err := s.db.QueryContext(ctx, qPacks, owner, limit, only) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
@@ -184,12 +184,12 @@ func splitList(s string) []string {
 }
 
 // PackPage lists one page of a pack's files (see qPackPage for the order),
-// skipping the intents named in without.
-func (s *Store) PackPage(ctx context.Context, owner int64, k PackKey, f PackFilter, offset, limit int, without ...string) ([]Intent, error) {
+// of the intents in only (nil: all).
+func (s *Store) PackPage(ctx context.Context, owner int64, k PackKey, f PackFilter, offset, limit int, only []string) ([]Intent, error) {
 	if !s.valid() || ctx == nil || owner <= 0 || !k.valid() || !ValidPackFilter(f) || offset < 0 || limit <= 0 || limit > MaxPackPage {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qPackPage, owner, strings.ToLower(k.InfoHash), k.AccountID, k.LogicalID, string(f), offset, limit, idList(without)) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
+	rows, err := s.db.QueryContext(ctx, qPackPage, owner, strings.ToLower(k.InfoHash), k.AccountID, k.LogicalID, string(f), offset, limit, only) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}
@@ -257,11 +257,11 @@ func (s *Store) packUpdate(ctx context.Context, q string, owner int64, k PackKey
 // ForOwnerStandalone is ForOwner without the intents that belong to a pack
 // (listed by Packs instead), so a pack of thousands of files never crowds
 // the owner's other publications out of the page.
-func (s *Store) ForOwnerStandalone(ctx context.Context, owner int64, limit int, without ...string) ([]Intent, error) {
+func (s *Store) ForOwnerStandalone(ctx context.Context, owner int64, limit int, only []string) ([]Intent, error) {
 	if !s.valid() || ctx == nil || limit <= 0 || limit > MaxOwnerList {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qIntentsByOwnerStandalone, owner, limit, idList(without)) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
+	rows, err := s.db.QueryContext(ctx, qIntentsByOwnerStandalone, owner, limit, only) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
 	if err != nil {
 		return nil, err
 	}

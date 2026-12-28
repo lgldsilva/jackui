@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// The intents a listing is told to leave out are missing from its counts and
-// pages, and do not use up its limit.
-func TestListingsLeaveOutNamedIntents(t *testing.T) {
+// A listing told which intents it may show counts and pages those alone; the rest
+// does not use up its limit, and an empty list is not "all".
+func TestListingsOfNamedIntents(t *testing.T) {
 	store := newPackStore(t)
 	ctx := context.Background()
 	var ids []string
@@ -37,19 +37,19 @@ func TestListingsLeaveOutNamedIntents(t *testing.T) {
 		t.Fatal("owner 0 accepted")
 	}
 
-	packs, err := store.Packs(ctx, 5, MaxPacks, ids[0], ids[1])
+	packs, err := store.Packs(ctx, 5, MaxPacks, ids[2:])
 	if err != nil || len(packs) != 1 || packs[0].Total != 2 || packs[0].Archived != 0 {
 		t.Fatalf("packs = %+v, %v", packs, err)
 	}
-	if packs, err := store.Packs(ctx, 5, MaxPacks, ids...); err != nil || len(packs) != 0 {
+	if packs, err := store.Packs(ctx, 5, MaxPacks, []string{}); err != nil || len(packs) != 0 {
 		t.Fatalf("emptied pack still listed: %+v, %v", packs, err)
 	}
 	key := PackKey{InfoHash: packHash, AccountID: "a", LogicalID: "l"}
-	page, err := store.PackPage(ctx, 5, key, PackAll, 0, 2, ids[0], ids[1])
+	page, err := store.PackPage(ctx, 5, key, PackAll, 0, 2, ids[2:])
 	if err != nil || len(page) != 2 || page[0].ID == ids[0] || page[1].ID == ids[1] {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
-	if all, err := store.ForOwner(ctx, 5, 1, ids[1:]...); err != nil || len(all) != 1 || all[0].ID != ids[0] {
+	if all, err := store.ForOwner(ctx, 5, 1, ids[:1]); err != nil || len(all) != 1 || all[0].ID != ids[0] {
 		t.Fatalf("list = %+v, %v", all, err)
 	}
 }

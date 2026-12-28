@@ -28,12 +28,12 @@ type PublicationThrottles interface {
 // publications of one multi-file torrent to one destination, shown and
 // handled as one unit (publicationintent.Store).
 type PublicationPacks interface {
-	Packs(ctx context.Context, owner int64, limit int, without ...string) ([]publicationintent.PackSummary, error)
-	PackPage(ctx context.Context, owner int64, k publicationintent.PackKey, f publicationintent.PackFilter, offset, limit int, without ...string) ([]publicationintent.Intent, error)
+	Packs(ctx context.Context, owner int64, limit int, only []string) ([]publicationintent.PackSummary, error)
+	PackPage(ctx context.Context, owner int64, k publicationintent.PackKey, f publicationintent.PackFilter, offset, limit int, only []string) ([]publicationintent.Intent, error)
 	CancelPack(ctx context.Context, owner int64, k publicationintent.PackKey) (int64, error)
 	RestagePack(ctx context.Context, owner int64, k publicationintent.PackKey) (int64, error)
 	FilesOf(ctx context.Context, owner int64, hashes []string) ([]publicationintent.FileState, error)
-	ForOwnerStandalone(ctx context.Context, owner int64, limit int, without ...string) ([]publicationintent.Intent, error)
+	ForOwnerStandalone(ctx context.Context, owner int64, limit int, only []string) ([]publicationintent.Intent, error)
 }
 
 // publicationPackView is what a user sees of a pack.
@@ -154,12 +154,12 @@ func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view
 	packs := deps.Packs
 	p.POST("/files/lookup", func(c *gin.Context) { lookupPublishedFiles(c, packs) })
 	p.GET("/packs", func(c *gin.Context) {
-		hidden, err := deps.Curtain.hiddenIntents(c, "")
+		visible, err := deps.Curtain.visibleIntents(c, "")
 		if err != nil {
 			publicationInternal(c, err)
 			return
 		}
-		list, err := packs.Packs(c.Request.Context(), c.GetInt64(publicationUserKey), publicationintent.MaxPacks, hidden...)
+		list, err := packs.Packs(c.Request.Context(), c.GetInt64(publicationUserKey), publicationintent.MaxPacks, visible)
 		if err != nil {
 			publicationInternal(c, err)
 			return
@@ -192,12 +192,12 @@ func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPack)
 			return
 		}
-		hidden, err := deps.Curtain.hiddenIntents(c, key.InfoHash)
+		visible, err := deps.Curtain.visibleIntents(c, key.InfoHash)
 		if err != nil {
 			publicationInternal(c, err)
 			return
 		}
-		list, err := packs.PackPage(c.Request.Context(), c.GetInt64(publicationUserKey), key, filter, offset, limit, hidden...)
+		list, err := packs.PackPage(c.Request.Context(), c.GetInt64(publicationUserKey), key, filter, offset, limit, visible)
 		if errors.Is(err, publicationintent.ErrInvalid) {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, errInvalidPack)
 			return

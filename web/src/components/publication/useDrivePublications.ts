@@ -37,26 +37,28 @@ export function useDrivePublications(enabled: boolean, version: number, poll = t
   const [packs, setPacks] = useState<PublicationPack[]>([])
   const lastPacks = useRef<PublicationPack[] | null | undefined>(undefined)
   const [reveal] = useRevealHidden()
-  const view = useRef(reveal)
+  const shown = useRef(reveal)
+  const turn = useRef(0) // counts the times the curtain moved
   const mountedRef = useMountedRef()
 
   const reload = useCallback(async () => {
     // An answer asked for before the curtain moved must not land after it.
-    const asked = view.current
+    const asked = turn.current
     const nextPacks = await loadPacks(lastPacks.current)
-    if (view.current !== asked) return
+    if (turn.current !== asked) return
     lastPacks.current = nextPacks
     try {
       const list = await listPublications(nextPacks !== null)
-      if (!mountedRef.current || view.current !== asked) return
+      if (!mountedRef.current || turn.current !== asked) return
       setItems(list)
       setPacks(nextPacks ?? [])
     } catch { /* keep the last list; the next poll retries */ }
   }, [mountedRef])
 
   useEffect(() => {
-    if (view.current === reveal) return
-    view.current = reveal
+    if (shown.current === reveal) return
+    shown.current = reveal
+    turn.current++
     lastPacks.current = undefined
     setItems([])
     setPacks([])

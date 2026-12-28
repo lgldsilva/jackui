@@ -121,4 +121,19 @@ describe('useDrivePublications', () => {
     await act(async () => { closed([pub('public')]) })
     expect(result.current.items).toEqual([pub('public')])
   })
+
+  it('ignores an old answer after the curtain moved twice', async () => {
+    act(() => setRevealHidden(true))
+    let late: (list: pubApi.Publication[]) => void = () => {}
+    vi.mocked(pubApi.listPublications).mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+    const { result } = renderHook(() => useDrivePublications(true, 0))
+    await advance(0)
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub('new')])
+    act(() => setRevealHidden(false))
+    act(() => setRevealHidden(true))
+    await advance(0)
+    await act(async () => { late([pub('old')]) })
+    expect(result.current.items).toEqual([pub('new')])
+    act(() => setRevealHidden(false))
+  })
 })

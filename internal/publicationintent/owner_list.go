@@ -14,12 +14,12 @@ const MaxOwnerList = 500
 // verified one with a seed change pending is not prioritised: it is no longer
 // uploading and stays reachable on Drive); the page is still returned newest
 // first. Origin is not hydrated (Get does); nothing here is evidence or a
-// claim. The intents named in without are skipped.
-func (s *Store) ForOwner(ctx context.Context, owner int64, limit int, without ...string) ([]Intent, error) {
+// claim. Of the intents in only, when it is not nil.
+func (s *Store) ForOwner(ctx context.Context, owner int64, limit int, only []string) ([]Intent, error) {
 	if !s.valid() || ctx == nil || limit <= 0 || limit > MaxOwnerList {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, qIntentsByOwner, owner, limit, idList(without))
+	rows, err := s.db.QueryContext(ctx, qIntentsByOwner, owner, limit, only)
 	if err != nil {
 		return nil, err
 	}

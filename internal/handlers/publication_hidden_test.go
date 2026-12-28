@@ -182,3 +182,32 @@ func stagePublication(t *testing.T, store *publicationintent.Store, in publicati
 		t.Fatal(err)
 	}
 }
+
+// createsAfter is the store, with one more hidden file published right after the
+// curtain looked at what there is.
+type createsAfter struct {
+	*publicationintent.Store
+	then func()
+}
+
+func (s createsAfter) OwnerIdentities(ctx context.Context, owner int64, hash string) ([]publicationintent.Intent, error) {
+	list, err := s.Store.OwnerIdentities(ctx, owner, hash)
+	s.then()
+	return list, err
+}
+
+func TestPublicationCreatedWhileListingStaysOut(t *testing.T) {
+	filter := hiddenDownloadFilter{curtain: streamer.HiddenCurtain{Hashes: map[string]bool{mgrHashA: true}}}
+	for _, path := range []string{"/api/publication/packs", "/api/publication/packs/" + mgrHashA + "/intents?accountId=acc&logicalId=movies", "/api/publication/intents"} {
+		store, err := publicationintent.NewPostgresStore(dbtest.NewIsolatedDB(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := curtainRouter(PublicationUserDeps{Intents: store, Packs: store, Curtain: PublicationCurtain{Intents: createsAfter{store, func() {
+			stagePublication(t, store, mgrIntent("late", mgrHashA, "0", "Pack [aaaaaaaa]", "one.mkv"))
+		}}}}, filter)
+		if list := getList(t, r, path); len(list) != 0 {
+			t.Errorf("%s shows %v", path, list)
+		}
+	}
+}

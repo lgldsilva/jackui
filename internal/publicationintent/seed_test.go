@@ -69,7 +69,7 @@ func TestRequestSeedOnASeedableDirectPublication(t *testing.T) {
 	if stopped.SeedRequested || stopped.SeedDownloadID == nil || *stopped.SeedDownloadID != 42 {
 		t.Fatalf("stopped: %+v, want not requested and the link left to the reconciler", stopped)
 	}
-	got, err := store.ForOwner(ctx, in.OwnerID, 10)
+	got, err := store.ForOwner(ctx, in.OwnerID, 10, nil)
 	if err != nil || len(got) != 1 || got[0].SeedDownloadID == nil {
 		t.Fatalf("ForOwner = %+v, %v", got, err)
 	}

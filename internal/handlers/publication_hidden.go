@@ -26,11 +26,12 @@ type PublicationIdentities interface {
 	OwnerIdentities(ctx context.Context, owner int64, infoHash string) ([]publicationintent.Intent, error)
 }
 
-// hiddenIntents names the caller's publications to leave out of a listing, of
-// one torrent or of all (infoHash ""). The listing's own query leaves them out,
-// so its counts, sums and pages do not tell about them either. An error means it
-// cannot be told: the listing must fail, not show them.
-func (p PublicationCurtain) hiddenIntents(c *gin.Context, infoHash string) ([]string, error) {
+// visibleIntents names the caller's publications a listing may show, of one
+// torrent or of all (infoHash ""); nil, unlike an empty list, means every one.
+// The listing's own query is held to them, so its counts, sums and pages do not
+// tell about the others, nor about one created since. An error means it cannot
+// be told: the listing must fail, not show them.
+func (p PublicationCurtain) visibleIntents(c *gin.Context, infoHash string) ([]string, error) {
 	if p.Hidden == nil || p.Intents == nil {
 		return nil, nil
 	}
@@ -40,8 +41,12 @@ func (p PublicationCurtain) hiddenIntents(c *gin.Context, infoHash string) ([]st
 		return nil, nil
 	}
 	intents, err := p.Intents.OwnerIdentities(ctx, owner, infoHash)
-	if err != nil || len(intents) == 0 {
+	if err != nil {
 		return nil, err
+	}
+	visible := make([]string, 0, len(intents))
+	if len(intents) == 0 {
+		return visible, nil
 	}
 	curtain, err := newManagerCurtain(ctx, filter, p.Destinations, p.Known)
 	if err != nil {
@@ -50,18 +55,17 @@ func (p PublicationCurtain) hiddenIntents(c *gin.Context, infoHash string) ([]st
 	if err := curtain.seeDownloads(ctx, p.Downloads, int(owner)); err != nil {
 		return nil, err
 	}
-	var hidden []string
 	for part := range slices.Chunk(intents, managerIntentsPageSize) {
 		if err := curtain.learn(ctx, part); err != nil {
 			return nil, err
 		}
 		for _, in := range part {
-			if curtain.hidesIntent(in) {
-				hidden = append(hidden, in.ID)
+			if !curtain.hidesIntent(in) {
+				visible = append(visible, in.ID)
 			}
 		}
 	}
-	return hidden, nil
+	return visible, nil
 }
 
 // seeDownloads shows the curtain every download row of the user, which

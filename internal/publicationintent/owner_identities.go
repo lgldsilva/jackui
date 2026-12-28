@@ -32,11 +32,3 @@ func (s *Store) OwnerIdentities(ctx context.Context, owner int64, infoHash strin
 	}
 	return out, rows.Err()
 }
-
-// idList is ids as a query parameter: never NULL.
-func idList(ids []string) []string {
-	if ids == nil {
-		return []string{}
-	}
-	return ids
-}

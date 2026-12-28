@@ -22,7 +22,7 @@ type PublicationUserDeps struct {
 		PublishDirect(ctx context.Context, userID int64, r publicationrequest.DirectRequest) (publicationintent.Intent, error)
 	}
 	Intents interface {
-		ForOwner(ctx context.Context, owner int64, limit int, without ...string) ([]publicationintent.Intent, error)
+		ForOwner(ctx context.Context, owner int64, limit int, only []string) ([]publicationintent.Intent, error)
 		Cancel(ctx context.Context, owner int64, id string) (publicationintent.Intent, error)
 	}
 	// Progress reports the bytes this node has read for a source being
@@ -201,14 +201,14 @@ func listPublicationIntents(c *gin.Context, deps PublicationUserDeps) {
 // pack files out (the page lists packs through /packs).
 func ownerIntents(c *gin.Context, deps PublicationUserDeps) ([]publicationintent.Intent, error) {
 	user := c.GetInt64(publicationUserKey)
-	hidden, err := deps.Curtain.hiddenIntents(c, "")
+	visible, err := deps.Curtain.visibleIntents(c, "")
 	if err != nil {
 		return nil, err
 	}
 	if deps.Packs != nil && c.Query("standalone") == "1" {
-		return deps.Packs.ForOwnerStandalone(c.Request.Context(), user, publicationintent.MaxOwnerList, hidden...)
+		return deps.Packs.ForOwnerStandalone(c.Request.Context(), user, publicationintent.MaxOwnerList, visible)
 	}
-	return deps.Intents.ForOwner(c.Request.Context(), user, publicationintent.MaxOwnerList, hidden...)
+	return deps.Intents.ForOwner(c.Request.Context(), user, publicationintent.MaxOwnerList, visible)
 }
 
 func publishDirect(c *gin.Context, deps PublicationUserDeps, view func(publicationintent.Intent) publicationView) {
