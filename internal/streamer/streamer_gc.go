@@ -110,6 +110,10 @@ func (s *Streamer) gcTick(now time.Time) {
 	// Persist seed-tracker torrents that got data; forget persisted
 	// seeds with none on this node.
 	s.tickSeeds()
+	s.refusals.forgetExcept(func(h metainfo.Hash) bool {
+		_, running := s.client.Torrent(h)
+		return running
+	})
 	s.hideUnselected(now)
 }
 

@@ -471,7 +471,6 @@ func New(cfg Config) (*Streamer, error) {
 		cfg.ListenPort = DefaultPeerPort
 	}
 
-	s := new(Streamer)
 	tcfg := torrent.NewDefaultClientConfig()
 	tcfg.DataDir = cfg.DataDir
 	// Tracker announces are dialed through the netguard SSRF guard (#350):
@@ -487,7 +486,7 @@ func New(cfg Config) (*Streamer, error) {
 	tcfg.Callbacks.CompletedHandshake = inbound.note
 	// Reduce log noise
 	tcfg.Logger = tcfg.Logger.WithFilterLevel(alog.Critical)
-	refusals := &trackerRefusals{active: s.isActive}
+	refusals := &trackerRefusals{}
 	tcfg.Slogger = slog.New(announceHandler{Handler: tcfg.Logger.SlogHandler(), refusals: refusals})
 
 	// Peer/CPU tuning: only overrides when configured (>0), otherwise keeps the
@@ -504,6 +503,7 @@ func New(cfg Config) (*Streamer, error) {
 
 	dlLimiter, upLimiter := newRateLimiters(tcfg, cfg.MaxDownloadRate, cfg.MaxUploadRate)
 
+	s := new(Streamer)
 	tcfg.MetainfoSourcesMerger = s.mergeSourceMetainfo
 	client, err := torrent.NewClient(tcfg)
 	if err != nil {

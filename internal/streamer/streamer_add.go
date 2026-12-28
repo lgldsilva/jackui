@@ -225,11 +225,13 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	}
 	s.addGate.RLock()
 	defer s.addGate.RUnlock()
+	s.refusals.watch(specHashes(spec)...)
 	err = s.withTrackers(specHashes(spec), spec.Trackers, func() (aerr error) {
 		t, isNew, aerr = s.client.AddTorrentSpec(spec)
 		return aerr
 	})
 	if err == nil {
+		s.refusals.watch(t.InfoHash()) // again: a gc tick may have run before the add
 		// Reserve before releasing addGate. Even an Add that has not entered
 		// finishAdd yet owns this handle and must be visible to cleanup.
 		s.beginAddWait(t.InfoHash())
