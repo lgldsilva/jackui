@@ -33,7 +33,8 @@ type ManagerKnownTorrents interface {
 type managerCurtain struct {
 	hiddenDownloadFilter
 	known ManagerKnownTorrents
-	// hashes are torrents hidden whole; files are single ones ("<hash>:<index>").
+	// hashes are torrents hidden whole; files are single ones ("<hash>:<index>"),
+	// false when judged visible.
 	hashes, files map[string]bool
 	// roots are the folders of the owner's whole torrents holding a hidden
 	// folder whose files were not judged yet (the torrent is not live).
@@ -132,11 +133,9 @@ func (m *managerCurtain) visibleFiles(hash string, info *streamer.TorrentInfo) [
 // One with no valid place there is hidden: it cannot be told.
 func (m *managerCurtain) judgeFile(key, root, torrentName, path string) bool {
 	onDisk, err := downloads.TorrentFilePath(root, torrentName, path)
-	if err == nil && !m.hidesPath(onDisk) {
-		return false
-	}
-	m.files[key] = true
-	return true
+	hidden := err != nil || m.hidesPath(onDisk)
+	m.files[key] = m.files[key] || hidden // another row may hide it already
+	return hidden
 }
 
 // learn looks up, once per torrent, what hidesIntent needs and the publications
@@ -163,7 +162,8 @@ func (m *managerCurtain) learn(ctx context.Context, page []publicationintent.Int
 	names, err := m.known.Names(ctx, fresh)
 	for hash, name := range names {
 		m.named[hash] = true
-		if curtainHidden(hash, name, m.curtain) {
+		// "": there is a record, but it cannot be read.
+		if name == "" || curtainHidden(hash, name, m.curtain) {
 			m.hashes[hash] = true
 		}
 	}
@@ -198,8 +198,9 @@ func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
 	}
 	// "swarm/<hash>/<index>" or "torrent/<hash>/<index>".
 	index := in.SourcePath[strings.LastIndex(in.SourcePath, "/")+1:]
-	if m.files[hash+":"+index] {
-		return true
+	hidden, judged := m.files[hash+":"+index]
+	if hidden || (!judged && m.roots[hash] != "") {
+		return true // or its torrent holds a hidden folder and it was not found there
 	}
 	mount := m.mounts[managerDestination{in.TargetAccountID, in.DestinationID}]
 	return mount != "" && m.hidesPath(filepath.Join(mount, filepath.FromSlash(in.RemoteDir), in.DisplayName))

@@ -2,6 +2,9 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
 	"sync"
 
 	"github.com/gin-gonic/gin"
@@ -68,6 +71,8 @@ type managerKnown struct {
 	names map[string]string
 }
 
+// Names leaves out a torrent that is not on record. One whose .torrent is there
+// but cannot be read has the name "".
 func (k *managerKnown) Names(ctx context.Context, hashes []string) (map[string]string, error) {
 	out, err := k.s.MetadataCache().Names(ctx, hashes)
 	if err != nil {
@@ -77,7 +82,7 @@ func (k *managerKnown) Names(ctx context.Context, hashes []string) (map[string]s
 		if _, ok := out[hash]; ok {
 			continue
 		}
-		if name := k.cachedName(hash); name != "" {
+		if name := k.cachedName(hash); name != "" || k.unreadable(hash) {
 			out[hash] = name
 		}
 	}
@@ -99,6 +104,17 @@ func (k *managerKnown) cachedName(hash string) string {
 	k.names[hash] = meta.Name
 	k.mu.Unlock()
 	return meta.Name
+}
+
+// unreadable reports whether hash has a .torrent on this node that gives no
+// layout, as opposed to having none.
+func (k *managerKnown) unreadable(hash string) bool {
+	h, err := parseHash(hash)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(k.s.MetainfoPath(h))
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 func (k *managerKnown) GetBatch(ctx context.Context, hashes []string) map[string]*streamer.CachedMeta {
