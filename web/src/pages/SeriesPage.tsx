@@ -3,13 +3,13 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Download, Loader2 } from 'lucide-react'
 import { seriesCatalog, type SeriesCatalog } from '../api/tmdb'
-import { downloadsList, type DownloadEntry } from '../api/downloads'
 import { findSeriesSources, type SeriesPlan } from '../lib/seriesSources'
+import { ownedFiles, type Owned } from '../lib/seriesOwned'
 import { usePermissions } from '../auth/permissions'
 import NavHeader from '../components/NavHeader'
 import SeriesPreview from '../components/SeriesPreview'
 
-type Preview = { plan: SeriesPlan; existing: DownloadEntry[] }
+type Preview = { plan: SeriesPlan; owned: Owned }
 
 function usePreview() {
   const [preview, setPreview] = useState<Preview>()
@@ -32,8 +32,8 @@ function usePreview() {
     try {
       const plan = await findSeriesSources(catalog, task.signal, (n, total) => setProgress(`${n}/${total}`))
       task.signal.throwIfAborted()
-      const existing = await downloadsList()
-      if (!task.signal.aborted) setPreview({ plan, existing })
+      const owned = await ownedFiles(plan)
+      if (!task.signal.aborted) setPreview({ plan, owned })
     } catch {
       if (!task.signal.aborted) setError(true)
     } finally {
@@ -51,7 +51,7 @@ function CatalogView({ catalog }: { readonly catalog: SeriesCatalog }) {
   return <>
     <h1 className="text-3xl font-bold break-words">{catalog.title}</h1>
     <p className="text-sm text-text-secondary">{t('seriesDownload.summary', { seasons, count })}</p>
-    {preview ? <SeriesPreview {...preview} close={cancel} /> : <section className="bg-surface-secondary border border-default rounded-xl p-5 space-y-4">
+    {preview ? <SeriesPreview {...preview} catalog={catalog} close={cancel} /> : <section className="bg-surface-secondary border border-default rounded-xl p-5 space-y-4">
       <p>{t(count ? 'seriesDownload.intro' : 'seriesDownload.empty')}</p>
       {error && <p role="alert">{t('seriesDownload.error')}</p>}
       {!!count && (progress ? <div className="flex items-center gap-3 flex-wrap">

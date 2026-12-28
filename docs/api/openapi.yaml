@@ -1091,7 +1091,17 @@ paths:
                         Skip repeated file indexes and existing rows, including archived downloads.
                         Existing whole-torrent or automatic selections cover the entire torrent.
                         Request -1 or -2 only as a single row on an empty torrent.
-                        This mode does not requeue files or change queue position, torrent priority or rate limits.
+                        This mode does not requeue files and refuses rate limits. priority and queueTop apply only
+                        when the caller has no row of the torrent (see optionsIgnored). New files of a known torrent
+                        go to the folder its unfinished rows use; when all finished in several folders, name one or get a 409.
+                    destChosen:
+                      type: boolean
+                      description: Only with onlyNew. An empty destination answers a 409, rather than being left out.
+                    queueTopAfter:
+                      type: array
+                      maxItems: 5000
+                      items: { type: string }
+                      description: Only with queueTop. Info hashes this same action already put at the top; this torrent does not take their place.
                     files:
                       type: array
                       minItems: 1
@@ -1111,9 +1121,29 @@ paths:
                     items: { $ref: '#/components/schemas/Download' }
                   requeued: { type: integer, description: How many of them already existed. }
                   skipped: { type: integer, minimum: 0, description: Files omitted in onlyNew mode. }
+                  optionsIgnored:
+                    type: boolean
+                    description: Only in onlyNew mode. The torrent was already there and kept its priority and place in the queue.
         '400': { $ref: '#/components/responses/DownloadAddRefused' }
         '401': { $ref: '#/components/responses/DownloadAddRefused' }
         '403': { $ref: '#/components/responses/DownloadAddRefused' }
+        '409':
+          description: Only in onlyNew mode. The torrent's finished rows are in several folders and the request named none of them.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, destinations]
+                properties:
+                  error: { type: string }
+                  destinations:
+                    type: array
+                    items:
+                      type: object
+                      required: [destBase, destSubdir]
+                      properties:
+                        destBase: { type: string, description: Empty for the default destination. }
+                        destSubdir: { type: string }
 
   /api/downloads/{id}/details:
     get:

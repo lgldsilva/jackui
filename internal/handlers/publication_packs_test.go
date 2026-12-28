@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -53,6 +54,11 @@ func (f *fakePacks) PackPage(_ context.Context, owner int64, k publicationintent
 	}
 	return []publicationintent.Intent{{ID: "pub-1", OwnerID: owner, State: publicationintent.Staged, SourcePath: "swarm/x/1",
 		Remote: &publicationintent.RemoteObject{ObjectID: "secret-drive-id"}}}, f.err
+}
+
+func (f *fakePacks) FilesOf(_ context.Context, owner int64, hashes []string) ([]publicationintent.FileState, error) {
+	f.log(fmt.Sprintf("files %d %d", owner, len(hashes)))
+	return []publicationintent.FileState{{AssetID: "torrent:" + packTestHash + ":3", State: publicationintent.Failed}}, f.err
 }
 
 func (f *fakePacks) CancelPack(_ context.Context, owner int64, k publicationintent.PackKey) (int64, error) {
@@ -171,6 +177,32 @@ func TestPackRoutesRefuseBadRequests(t *testing.T) {
 	}
 }
 
+func TestLookupPublishedFiles(t *testing.T) {
+	const path = "/api/publication/files/lookup"
+	good := `{"infoHashes":["` + packTestHash + `"]}`
+	for _, tc := range []struct {
+		body string
+		err  error
+		code int
+		want string
+	}{
+		{good, nil, http.StatusOK, `[{"assetId":"torrent:` + packTestHash + `:3","state":"failed"}]`},
+		{`{}`, nil, http.StatusBadRequest, ""},
+		{`{"infoHashes":["nope"]}`, nil, http.StatusBadRequest, ""},
+		{good, publicationintent.ErrInvalid, http.StatusBadRequest, ""},
+		{good, errors.New("db down"), http.StatusInternalServerError, ""},
+	} {
+		packs := &fakePacks{err: tc.err}
+		code, body := call(t, packsRouter(5, packs, PublicationBatches{}, nil), http.MethodPost, path, tc.body)
+		if code != tc.code || (tc.want != "" && strings.TrimSpace(body) != tc.want) || strings.Contains(body, "db down") {
+			t.Errorf("%s (%v): %d %s", tc.body, tc.err, code, body)
+		}
+		if tc.code == http.StatusOK && !slices.Equal(packs.calls, []string{"files 5 1"}) {
+			t.Errorf("calls %v", packs.calls)
+		}
+	}
+}
+
 type failingGrants struct{}
 
 func (failingGrants) GrantedTo(context.Context, int64) ([]publicationdrive.UserDestination, error) {
@@ -197,6 +229,8 @@ func (b fakeBatch) Run(_ context.Context, report func(publicationrequest.BatchPr
 		if i == 1 {
 			p.Failed++
 			p.FirstError = publicationrequest.ErrOtherNode
+			p.Files = append(p.Files, publicationrequest.FileResult{Index: i, Err: publicationrequest.ErrOtherNode},
+				publicationrequest.FileResult{Index: 9, Folder: "Show/Season 01"}, publicationrequest.FileResult{Index: 8, Err: errors.New("pq: secret")})
 		} else {
 			p.Created++
 			if each != nil {
@@ -225,11 +259,11 @@ func TestBatchRouteRunsTheRequestInTheBackground(t *testing.T) {
 		return fakeBatch{key: "k", n: 4}, nil
 	}, seeds)
 	code, body := call(t, r, http.MethodPost, "/api/publication/direct/batch",
-		`{"infoHash":"`+packTestHash+`","all":true,"accountId":"a","logicalId":"l","seed":true,"targetNodeId":"oci-ampere-1"}`)
+		`{"infoHash":"`+packTestHash+`","all":true,"accountId":"a","logicalId":"l","seed":true,"targetNodeId":"oci-ampere-1","subdir":"Show/Season 02"}`)
 	if code != http.StatusAccepted {
 		t.Fatalf("batch: %d %s", code, body)
 	}
-	if !got.All || got.InfoHash != packTestHash || got.Account != "a" || got.Logical != "l" || got.TargetNode != "oci-ampere-1" {
+	if !got.All || got.InfoHash != packTestHash || got.Account != "a" || got.Logical != "l" || got.TargetNode != "oci-ampere-1" || got.Subdir != "Show/Season 02" {
 		t.Fatalf("prepared %+v", got)
 	}
 	var job batchView
@@ -241,6 +275,11 @@ func TestBatchRouteRunsTheRequestInTheBackground(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &job); code != http.StatusOK || err != nil || job.Status != publicationbatch.Finished ||
 		job.Created != 3 || job.Failed != 1 || job.Total != 4 || job.FirstError != "this file is already being published on another node" {
 		t.Fatalf("job: %d %s", code, body)
+	}
+	wantFiles := []batchFileView{{Index: 1, Status: "failed", Error: job.FirstError},
+		{Index: 9, Status: "existing", Folder: "Show/Season 01"}, {Index: 8, Status: "failed", Error: genericBatchError}}
+	if !slices.Equal(job.Files, wantFiles) {
+		t.Fatalf("files = %+v, want %+v", job.Files, wantFiles)
 	}
 	if len(seeds.calls) != 3 {
 		t.Fatalf("seed calls %v, want one per created file", seeds.calls)

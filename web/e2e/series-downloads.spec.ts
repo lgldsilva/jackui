@@ -23,6 +23,8 @@ test('review released episodes from Discover before queuing distinct files', asy
       '/api/tmdb/tv/7/episodes': { ...show, id: 7, episodes },
       '/api/search': [torrent],
       '/api/stream/metadata/batch': { results: { [hash]: { infoHash: hash, files } } },
+      '/api/downloads/lookup': [],
+      '/api/downloads/destinations': [{ name: 'Midia', path: '/media' }],
       '/api/downloads/batch': { created: files, skipped: 0, requeued: 0 },
     }
     if (path === '/api/downloads/batch' || path === '/api/stream/add') submitted.push(route.request().postDataJSON())
@@ -35,9 +37,14 @@ test('review released episodes from Discover before queuing distinct files', asy
   await expect(page.getByText('Total estimado · 2 GB')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(submitted).toEqual([])
+  await page.locator('#series-dest').selectOption('/media')
+  await page.getByLabel('Início').selectOption('paused')
+  await page.getByLabel('Prioridade').selectOption('high')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: 'Confirmar downloads' }).click()
   await expect(page.getByText(/Na fila 2/)).toBeVisible()
-  expect(submitted).toMatchObject([{ onlyNew: true, infoHash: hash, files: [{ fileIndex: 3 }, { fileIndex: 4 }] }])
+  expect(submitted).toMatchObject([{ onlyNew: true, infoHash: hash, paused: true, priority: 'high',
+    destBase: '/media', destSubdir: 'Mar Azul (2024)/Season 01', files: [{ fileIndex: 3 }, { fileIndex: 4 }] }])
 })
 
 test('find a show that is not trending and open its episodes', async ({ page }) => {

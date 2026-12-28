@@ -64,6 +64,15 @@ export const listPublications = async (standalone = false): Promise<Publication[
   return data || []
 }
 
+export type PublishedFile = Pick<Publication, 'assetId' | 'state'>
+
+// Every file the user publishes of these torrents (up to 1000), archived and
+// cancelled ones included: unlike the lists, it leaves nothing out.
+export const lookupPublishedFiles = async (infoHashes: readonly string[]): Promise<PublishedFile[]> => {
+  const { data } = await api.post<PublishedFile[]>('/publication/files/lookup', { infoHashes })
+  return data || []
+}
+
 export const publishDownload = async (downloadId: number, dest: DestinationRef): Promise<Publication> => {
   const { data } = await api.post<Publication>('/publication/intents', { downloadId, accountId: dest.accountId, logicalId: dest.logicalId })
   return data
@@ -151,7 +160,12 @@ export type DirectBatchInput = {
   logicalId: string
   seed?: boolean
   targetNodeId?: string
+  // Folder under the destination; a file already published keeps its own.
+  subdir?: string
 }
+
+// A file a batch did not create: refused, or published before (in folder).
+export type BatchFileResult = { index: number; status: 'failed' | 'existing' | 'skipped'; error?: string; folder?: string }
 
 // A batch job: the server creates one publication per file, on its own (the
 // tab may close). total is 0 until the torrent's metadata is known.
@@ -165,6 +179,8 @@ export type BatchJob = {
   skipped: number
   failed: number
   firstError?: string
+  // Absent for a batch too big to list, or an older server.
+  files?: BatchFileResult[]
   error?: string
   startedAt: string
   finishedAt?: string

@@ -4,7 +4,15 @@ To download any show, type its name in the field of the Discover page and pick i
 
 You can also open **View episodes** on a TV title in Discover or on a search result matched to TMDB. The page requires search, streaming, playback and download permissions.
 
-**Download all** looks up sources. It does not submit a download. Review each episode, switch sources or clear its checkbox, then choose **Confirm downloads**. JackUI uses the usual download destination and queue settings. Missing sources are reported and left out. If a submission fails, retry sends only the failed groups.
+**Download all** looks up sources. It does not submit a download. Review each episode, switch sources or clear its checkbox, then choose **Confirm downloads**. The options below apply to the whole show. Missing sources are reported and left out. If a submission fails, retry sends only the failed groups.
+
+## Options
+
+- **Destination**: a homelab folder or a Google Drive destination granted to the account. With a chosen folder or Drive, each torrent goes to `Show (Year)/Season NN`, or `Show (Year)` when its selected episodes span seasons, and keeps its own layout inside. The default destination keeps the usual per-user layout, without a folder for the show.
+- **Start**: now, at the top of the queue (episodes stay in order, ahead of the user's other downloads of the same priority) or paused. **Priority** and **keep seeding** apply to the queue too.
+- A torrent already in the queue keeps its priority, place and folder: only the missing files are added. When its files go to several folders, the page asks for one before a retry.
+- **Google Drive** has no priority or paused start. Torrents are registered one at a time, so the page must stay open until it finishes. An episode found without a file list gets one first; if that fails it is reported and the torrent is never sent whole. A file already on Drive stays in its folder, and the result names it.
+- Episodes already in downloads or on Drive, archived ones included, cannot be ticked again. A cancelled or failed Drive upload starts unticked.
 
 ## What the preview covers
 
@@ -18,4 +26,12 @@ You can also open **View episodes** on a TV title in Discover or on a search res
 
 ## Multi-node rollout
 
-Upgrade the primary API and download worker before serving the new UI on edges. Older workers and APIs may ignore the duplicate protection flag. Series catalog, preview searches and metainfo confirmation run on the primary. Ordinary searches stay local.
+Upgrade the primary API and download worker before serving the new UI on edges. Older workers and APIs may ignore the duplicate protection flag, refuse priority and top of the queue for a series, or ignore the Drive sub-folder. Drive uploads run on the picked node, or the one serving the page: an edge may not find the metadata of a source that exists only as a private link on the primary. Series catalog, preview searches and metainfo confirmation run on the primary. Ordinary searches stay local.
+
+## Routes behind the page
+
+All need a login and answer for the caller only. The queue route, `POST /api/downloads/batch`, is in `docs/api/openapi.yaml`.
+
+- `POST /api/downloads/lookup` `{infoHashes}` (1 to 1000) answers `[{infoHash, fileIndex}]`: every file of those torrents in the caller's downloads, archived included.
+- `POST /api/publication/files/lookup` `{infoHashes}` (1 to 1000) answers `[{assetId: "torrent:<hash>:<index>", state}]`: every file of those torrents published to Drive, cancelled and archived included.
+- `POST /api/publication/direct/batch` takes `subdir`, a relative folder under the destination for the new files. A file already published there keeps its folder. The job (`GET /api/publication/direct/batch/:id`) lists in `files` those it did not create, as `{index, status: failed | existing | skipped, error?, folder?}`; the list is absent above 1000 files.

@@ -130,11 +130,16 @@ export const WHOLE_TORRENT_FILE_INDEX = -2
 export type DownloadAddOptions = {
   paused?: boolean
   queueTop?: boolean // before the user's other waiting torrents; not with paused
+  destChosen?: boolean // batch only: an empty destination was picked, not left out
+  queueTopAfter?: string[] // batch only: info hashes queueTop must not overtake
   priority?: DownloadPriority
   seedAfter?: boolean
   downLimit?: number // bytes per second, 0 = no limit
   upLimit?: number
 }
+
+// A destination folder and the sub-folder under it ('' = the default one).
+export type DownloadDest = { destBase: string; destSubdir: string }
 
 export type DownloadCreateParams = DownloadAddOptions & {
   infoHash: string
@@ -239,6 +244,13 @@ export const downloadsList = async (): Promise<DownloadEntry[]> => {
   return data || []
 }
 
+// Every file the user has of these torrents (up to 1000), archived included:
+// unlike the list, it leaves nothing out.
+export const lookupDownloads = async (infoHashes: readonly string[]): Promise<Pick<DownloadEntry, 'infoHash' | 'fileIndex'>[]> => {
+  const { data } = await api.post<DownloadEntry[]>('/downloads/lookup', { infoHashes })
+  return data || []
+}
+
 export const downloadCreate = async (params: DownloadCreateParams): Promise<DownloadEntry> => {
   const { data } = await api.post<DownloadEntry>('/downloads', params)
   return data
@@ -266,6 +278,8 @@ export type DownloadBatchCreateParams = DownloadAddOptions & {
 
 export type DownloadBatchCreateResult = {
   skipped?: number
+  // onlyNew: the torrent was already there and kept its priority and place.
+  optionsIgnored?: boolean
   created: DownloadEntry[]
   requeued: number
 }

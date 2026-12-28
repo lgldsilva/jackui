@@ -32,6 +32,7 @@ type PublicationPacks interface {
 	PackPage(ctx context.Context, owner int64, k publicationintent.PackKey, f publicationintent.PackFilter, offset, limit int) ([]publicationintent.Intent, error)
 	CancelPack(ctx context.Context, owner int64, k publicationintent.PackKey) (int64, error)
 	RestagePack(ctx context.Context, owner int64, k publicationintent.PackKey) (int64, error)
+	FilesOf(ctx context.Context, owner int64, hashes []string) ([]publicationintent.FileState, error)
 	ForOwnerStandalone(ctx context.Context, owner int64, limit int) ([]publicationintent.Intent, error)
 }
 
@@ -144,12 +145,14 @@ const packPageLimit = 50
 // registerPublicationPacks mounts (the pack is named by its torrent in the
 // path and its destination in the query or body):
 //
+//	POST /publication/files/lookup                {infoHashes}: every file of these torrents the caller publishes
 //	GET  /publication/packs                       the caller's packs
 //	GET  /publication/packs/:hash/intents         ?accountId&logicalId&filter&offset&limit: one page of its files
 //	POST /publication/packs/:hash/cancel          {accountId, logicalId}: cancel every file still pending
 //	POST /publication/packs/:hash/resume          {accountId, logicalId}: stage every cancelled file again
 func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view func(publicationintent.Intent) publicationView) {
 	packs := deps.Packs
+	p.POST("/files/lookup", func(c *gin.Context) { lookupPublishedFiles(c, packs) })
 	p.GET("/packs", func(c *gin.Context) {
 		list, err := packs.Packs(c.Request.Context(), c.GetInt64(publicationUserKey), publicationintent.MaxPacks)
 		if err != nil {

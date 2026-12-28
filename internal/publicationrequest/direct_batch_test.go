@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -92,7 +93,7 @@ func TestDirectBatchCreatesWhatPublishDirectWould(t *testing.T) {
 	if p.Total != 40 || p.Done != 40 || p.Created != 38 || p.Skipped != 2 || p.Failed != 0 || p.Existing != 0 {
 		t.Fatalf("progress %+v, want 38 created + 2 skipped", p)
 	}
-	if len(reports) != 41 || reports[0].Total != 40 || reports[0].Done != 0 || reports[40] != p {
+	if len(reports) != 41 || reports[0].Total != 40 || reports[0].Done != 0 || !reflect.DeepEqual(reports[40], p) {
 		t.Fatalf("reports: %d (first %+v), want the total first then one per file", len(reports), reports[0])
 	}
 	for i := 1; i < len(reports); i++ {

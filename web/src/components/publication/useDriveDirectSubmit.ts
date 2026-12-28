@@ -1,5 +1,4 @@
 import { useCallback } from 'react'
-import axios from 'axios'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { streamAdd, type SearchResult, type StreamFile } from '../../api/client'
@@ -10,7 +9,7 @@ import {
   batchReason, buildDirectRequests, checkDirectSelection, failureReason,
   summariseDirectResults, type DirectResult, type DirectSource, type DirectSummary,
 } from '../../lib/driveDirect'
-import { queuedOf, watchBatch } from '../../lib/driveBatch'
+import { failureOf, queuedOf, watchBatch } from '../../lib/driveBatch'
 import { usePublication } from './PublicationContext'
 import { useMountedRef } from '../../lib/useMountedRef'
 
@@ -113,14 +112,6 @@ async function submitBatch({ t, destLabel, source, indices, all, dest, seed = fa
     ? t('publication.direct.batchAborted', { done: job.done, total: job.total || indices.length, reason })
     : failureText(t, summary, reason)
   return { created, failed: job.failed, destLabel, error, reason }
-}
-
-function failureOf(e: unknown): { status?: number; message?: string } {
-  const status = axios.isAxiosError(e) ? e.response?.status : undefined
-  const data: unknown = axios.isAxiosError(e) ? e.response?.data : undefined
-  const message = typeof data === 'object' && data !== null && typeof (data as { error?: unknown }).error === 'string'
-    ? (data as { error: string }).error : undefined
-  return { status, message }
 }
 
 // useDriveDirectSubmit returns the modal's submit for a Drive destination:
