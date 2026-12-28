@@ -2,7 +2,9 @@ package streamer
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -10,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/tracker/udp"
 )
 
 // refusalsToReport: a tracker that turns a torrent down this many times in a
@@ -50,41 +53,76 @@ func refusalKind(reason string) string {
 	return "other"
 }
 
-// trackerRefusals counts, per torrent and tracker host, the announces refused
-// in a row. Only trackers that answered are here.
-type trackerRefusals struct {
-	mu     sync.Mutex
-	counts map[metainfo.Hash]map[string]int
+// refusalOf is what the tracker itself said when it turned the announce down.
+// A network, protocol or HTTP failure is not a refusal, nor is a UDP tracker
+// asking for a new connection.
+func refusalOf(err error) (reason string, refused bool) {
+	if err == nil {
+		return "", false
+	}
+	var answer udp.ErrorResponse
+	if errors.As(err, &answer) {
+		return answer.Message, !strings.HasPrefix(strings.ToLower(answer.Message), "connection id")
+	}
+	reason = err.Error()
+	return reason, strings.HasPrefix(reason, refusedError)
 }
 
-// record notes one announce outcome. A network or HTTP failure says nothing
-// about the torrent and changes nothing.
-func (r *trackerRefusals) record(h metainfo.Hash, host string, err error) {
-	refused := err != nil && strings.HasPrefix(err.Error(), refusedError)
-	if err != nil && !refused {
+// endpoint is one tracker URL: its host, to tell the seed-trackers, and a
+// digest of the whole of it (two trackers may share a host). The URL itself,
+// the host too, may carry the passkey: neither is ever logged.
+type endpoint struct {
+	host string
+	id   [8]byte
+}
+
+func endpointOf(raw string) endpoint {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return endpoint{}
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return endpoint{host: strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), id: [8]byte(sum[:8])}
+}
+
+// trackerRefusals counts, per torrent and tracker, the announces refused in a
+// row. Only trackers that answered are here.
+type trackerRefusals struct {
+	// active: the torrent runs. The client still announces that a torrent
+	// stopped after it was dropped, which says nothing of a later activation.
+	active func(metainfo.Hash) bool
+
+	mu     sync.Mutex
+	counts map[metainfo.Hash]map[endpoint]int
+}
+
+// record notes the outcome of one announce.
+func (r *trackerRefusals) record(h metainfo.Hash, tracker endpoint, err error) {
+	reason, refused := refusalOf(err)
+	if (err != nil && !refused) || !r.active(h) {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	hosts := r.counts[h]
-	before := hosts[host]
-	if hosts == nil {
-		hosts = map[string]int{}
-		if r.counts == nil {
-			r.counts = map[metainfo.Hash]map[string]int{}
-		}
-		r.counts[h] = hosts
+	if r.counts == nil {
+		r.counts = map[metainfo.Hash]map[endpoint]int{}
 	}
+	trackers := r.counts[h]
+	if trackers == nil {
+		trackers = map[endpoint]int{}
+		r.counts[h] = trackers
+	}
+	before := trackers[tracker]
 	if !refused {
-		hosts[host] = 0
+		trackers[tracker] = 0
 		if before >= refusalsToReport {
-			slog.Info("tracker accepts the torrent again", "torrent", h.HexString()[:8], "tracker", host)
+			slog.Info("a tracker accepts the torrent again", "torrent", h.HexString()[:8])
 		}
 		return
 	}
-	hosts[host] = min(before+1, refusalsToReport)
+	trackers[tracker] = min(before+1, refusalsToReport)
 	if before == refusalsToReport-1 {
-		slog.Warn("tracker refuses the torrent", "torrent", h.HexString()[:8], "tracker", host, "reason", refusalKind(err.Error()))
+		slog.Warn("a tracker refuses the torrent", "torrent", h.HexString()[:8], "reason", refusalKind(reason))
 	}
 }
 
@@ -106,8 +144,8 @@ func (r *trackerRefusals) refused(h metainfo.Hash, wanted func(host string) bool
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	found := false
-	for host, n := range r.counts[h] {
-		if !wanted(host) {
+	for tracker, n := range r.counts[h] {
+		if !wanted(tracker.host) {
 			continue
 		}
 		if n < refusalsToReport {
@@ -123,13 +161,15 @@ func (r *trackerRefusals) refused(h metainfo.Hash, wanted func(host string) bool
 func (s *Streamer) TrackerRefused(hash metainfo.Hash) bool {
 	s.mu.Lock()
 	trackers := s.seedTrackers
-	_, active := s.active[hash]
 	s.mu.Unlock()
-	if !active {
-		s.refusals.forget(hash) // a last announce may have come in after the drop
-		return false
-	}
 	return s.refusals.refused(hash, func(host string) bool { return seedHostAllowed(host, trackers) })
+}
+
+func (s *Streamer) isActive(hash metainfo.Hash) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.active[hash]
+	return ok
 }
 
 // announceHandler is the torrent client's slog handler: silent like the
@@ -139,10 +179,10 @@ type announceHandler struct {
 	slog.Handler
 	refusals *trackerRefusals
 	hash     metainfo.Hash
-	host     string
+	tracker  endpoint
 }
 
-func (h announceHandler) announce() bool { return h.host != "" && !h.hash.IsZero() }
+func (h announceHandler) announce() bool { return h.tracker.host != "" && !h.hash.IsZero() }
 
 func (h announceHandler) Enabled(ctx context.Context, l slog.Level) bool {
 	return h.announce() || h.Handler.Enabled(ctx, l)
@@ -158,9 +198,7 @@ func (h announceHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 				copy(h.hash[:], b)
 			}
 		case announceURLAttr:
-			if u, err := url.Parse(fmt.Sprint(a.Value.Resolve())); err == nil {
-				h.host = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-			}
+			h.tracker = endpointOf(fmt.Sprint(a.Value.Resolve()))
 		}
 	}
 	return h
@@ -178,7 +216,7 @@ func (h announceHandler) Handle(ctx context.Context, rec slog.Record) error {
 				return true
 			}
 			err, _ := a.Value.Any().(error)
-			h.refusals.record(h.hash, h.host, err)
+			h.refusals.record(h.hash, h.tracker, err)
 			return false
 		})
 	}
