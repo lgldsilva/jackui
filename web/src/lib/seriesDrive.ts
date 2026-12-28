@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import { getBatchJob, publishDirectBatch, type BatchJob, type DirectBatchInput } from '../api/publication'
 import type { DestinationRef } from './publication'
-import { failureOf, watchBatch } from './driveBatch'
+import { failureOf, uncertain, watchBatch } from './driveBatch'
 import { batchReason, failureReason } from './driveDirect'
 import { seriesFolder } from './seriesOptions'
 import { emptyReport, pinnedMagnet, type Picked, type QueueReport, type SeriesJob } from './seriesQueue'
@@ -12,6 +12,8 @@ const BUSY_WAIT_MS = 5_000
 const BUSY_TRIES = 24
 // The server names each file of a batch up to this size.
 const MAX_BATCH = 1000
+// A lost answer costs more tries than a busy server: asking again finds the job.
+const LOST_COST = 8
 
 export type DriveSeriesOptions = {
   readonly t: TFunction
@@ -57,17 +59,23 @@ async function start(ctx: Context, input: DirectBatchInput, tries = BUSY_TRIES):
   try {
     return await publishDirectBatch(input)
   } catch (e) {
-    if (tries <= 1 || failureOf(e).status !== 429) throw e
+    const lost = uncertain(e)
+    if (!lost && failureOf(e).status !== 429) throw e
+    const left = tries - (lost ? LOST_COST : 1)
+    if (left <= 0) throw lost ? new Detached() : e
     await ctx.sleep(BUSY_WAIT_MS)
     ctx.signal.throwIfAborted()
-    return start(ctx, input, tries - 1)
+    return start(ctx, input, left)
   }
 }
 
 // Whether the job accounts for every file: those it does not name were created.
-function accounted({ total, created, failed, existing, skipped, files = [] }: BatchJob, sent: number) {
+function accounted({ total, done, created, failed, existing, skipped, files = [] }: BatchJob, group: readonly Picked[]) {
+  const sent = new Set(group.map(p => p.source.file.index))
+  const named = new Set(files.map(f => f.index))
+  if (done !== total || named.size !== files.length || [...named].some(i => !sent.has(i))) return false
   const count = (status: string) => files.filter(f => f.status === status).length
-  return total === sent && created === sent - files.length && count('failed') === failed
+  return total === sent.size && created === total - files.length && count('failed') === failed
     && count('existing') === existing && count('skipped') === skipped
 }
 
@@ -75,7 +83,7 @@ function accounted({ total, created, failed, existing, skipped, files = [] }: Ba
 // does not account for every file, fails whole: sending it again is safe.
 function settle({ report, t }: Context, group: readonly Picked[], job: BatchJob) {
   const results = new Map(job.files?.map(f => [f.index, f]))
-  if (job.status === 'aborted' || !accounted(job, group.length)) {
+  if (job.status === 'aborted' || !accounted(job, group)) {
     return fail(report, group, batchReason(t, job.error || job.firstError || 'publication unavailable'))
   }
   for (const p of group) {

@@ -12,7 +12,8 @@ it.each([
 ])('names the folder of %o', (catalog, seasons, want) => {
   expect(seriesFolder(catalog, seasons)).toBe(want)
 })
-it('bounds a long title without splitting a character', () => {
-  const name = seriesFolder({ id: 1, title: '😀'.repeat(300) }, [])
-  expect([...name]).toHaveLength(120)
+it('fits a long title in a folder name, year included, without splitting a character', () => {
+  const name = seriesFolder({ id: 1, title: '😀'.repeat(300), year: 2024 }, [])
+  expect(name).toBe('😀'.repeat(60) + ' (2024)')
+  expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255)
 })

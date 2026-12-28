@@ -38,7 +38,9 @@ func (l *lockedRows) onlyNewOptions(p *AddParams) (ignored bool, err error) {
 // finished ones may the owner choose.
 func (l *lockedRows) keepDestination(p *AddParams) error {
 	have := l.folders()
-	if slices.Contains(have, Dest{p.DestBase, p.DestSubdir}) {
+	asked := Dest{p.DestBase, p.DestSubdir}
+	leftOut := len(have) > 1 && asked == Dest{} && !p.DestChosen
+	if slices.Contains(have, asked) && !leftOut {
 		return nil
 	}
 	if len(have) > 1 {

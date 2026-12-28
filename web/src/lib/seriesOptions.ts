@@ -18,13 +18,22 @@ export const DEFAULT_OPTIONS: SeriesOptions = {
   start: 'now', priority: 'normal', seedAfter: false,
 }
 
-const MAX_TITLE = 120
+// A file system takes 255 bytes in a name; the rest is for the year.
+const MAX_TITLE_BYTES = 240
 
 // A title as one folder name: no separators or control characters, and never
 // a name that hides the folder or climbs out of it.
 function folderName(title: string): string {
   const clean = title.replaceAll(/\p{Cc}/gu, '').replaceAll(/[/\\]+/g, '-').replace(/^[.\s]+/, '')
-  return [...clean].slice(0, MAX_TITLE).join('').trim()
+  const encoder = new TextEncoder()
+  let name = ''
+  let bytes = 0
+  for (const char of clean) {
+    bytes += encoder.encode(char).length
+    if (bytes > MAX_TITLE_BYTES) break
+    name += char
+  }
+  return name.trim()
 }
 
 // seriesFolder is where a torrent's episodes go: the show, and the season when

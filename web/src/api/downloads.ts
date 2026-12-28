@@ -130,6 +130,7 @@ export const WHOLE_TORRENT_FILE_INDEX = -2
 export type DownloadAddOptions = {
   paused?: boolean
   queueTop?: boolean // before the user's other waiting torrents; not with paused
+  destChosen?: boolean // batch only: an empty destination was picked, not left out
   queueTopAfter?: string[] // batch only: info hashes queueTop must not overtake
   priority?: DownloadPriority
   seedAfter?: boolean

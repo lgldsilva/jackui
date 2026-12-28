@@ -34,6 +34,7 @@ type downloadAddRequest struct {
 
 	onlyNewFiles bool     // opt-in for the batch endpoint only
 	topAfter     []string // idem
+	destChosen   bool     // idem
 	pendingAddOptions
 }
 
@@ -67,7 +68,7 @@ func (r downloadAddRequest) params(userID int, files []downloads.AddFile) downlo
 	return downloads.AddParams{
 		UserID: userID, InfoHash: r.InfoHash, Magnet: r.Magnet, Name: r.Name,
 		Tracker: r.Tracker, Category: r.Category, Files: files,
-		OnlyNewFiles: r.onlyNewFiles, TopAfter: r.topAfter,
+		OnlyNewFiles: r.onlyNewFiles, TopAfter: r.topAfter, DestChosen: r.destChosen,
 		Paused: r.Paused, QueueTop: r.QueueTop, Priority: r.Priority,
 		SeedAfter: r.SeedAfter, DownLimit: r.DownLimit, UpLimit: r.UpLimit,
 	}
@@ -181,6 +182,7 @@ func DownloadsBatchCreate(store *downloads.Store, dests *DestinationService) gin
 			downloadAddRequest
 			OnlyNew       bool     `json:"onlyNew"`
 			QueueTopAfter []string `json:"queueTopAfter"`
+			DestChosen    bool     `json:"destChosen"`
 			Files         []struct {
 				downloadAddFile
 				Priority any `json:"priority"`
@@ -198,7 +200,7 @@ func DownloadsBatchCreate(store *downloads.Store, dests *DestinationService) gin
 			}
 			files = append(files, f.file())
 		}
-		req.onlyNewFiles, req.topAfter = req.OnlyNew, req.QueueTopAfter
+		req.onlyNewFiles, req.topAfter, req.destChosen = req.OnlyNew, req.QueueTopAfter, req.DestChosen
 		if res := addDownloads(c, store, dests, req.downloadAddRequest, files); res != nil {
 			body := gin.H{"created": res.Rows, "requeued": res.Requeued}
 			if req.OnlyNew {

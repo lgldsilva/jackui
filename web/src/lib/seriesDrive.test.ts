@@ -20,7 +20,7 @@ function choice(letter: string, season: number, episode: number, index = episode
     info: { infoHash, files: [] }, result: { title: 'Blue S01E01' }, source: 'magnet:?xt=urn:btih:' + infoHash,
     file: { index, size: 5, path: '' } } as unknown as SeriesSource] }
 }
-const job = (over: Partial<BatchJob> = {}): BatchJob => ({ id: 'j', status: 'finished', total: 1, done: 1, created: 1, existing: 0,
+const job = (over: Partial<BatchJob> = {}): BatchJob => ({ id: 'j', status: 'finished', total: 1, done: over.total ?? 1, created: 1, existing: 0,
   skipped: 0, failed: 0, startedAt: '', ...over })
 const sleep = vi.fn(async () => {})
 const t = ((key: string) => key) as unknown as TFunction
@@ -56,7 +56,9 @@ it('waits while the server is busy, then gives up on that torrent only', async (
 })
 it('fails the whole torrent when the job was cut short or names no file', async () => {
   const two = [choice('a', 1, 1), choice('a', 1, 2)]
-  for (const over of [{ status: 'aborted' as const, error: 'the batch was interrupted' }, { failed: 1, firstError: 'odd' }, { failed: 1 }, { total: 2, created: 0, existing: 2 }, { total: 2, created: 0, skipped: 2 }, {}]) {
+  for (const over of [{ status: 'aborted' as const, error: 'the batch was interrupted' }, { failed: 1, firstError: 'odd' }, { failed: 1 }, { total: 2, created: 0, existing: 2 }, { total: 2, created: 0, skipped: 2 }, {},
+    { total: 2, done: 1, created: 2 }, { total: 2, created: 1, failed: 1, files: [{ index: 77, status: 'failed' as const }] },
+    { total: 2, created: 0, existing: 2, files: [{ index: 1, status: 'existing' as const }, { index: 1, status: 'existing' as const }] }]) {
     m.start.mockResolvedValueOnce(job(over))
     expect((await publish(two)).failures.size).toBe(2)
   }
@@ -75,6 +77,16 @@ it('sends nothing else once it loses sight of a job', async () => {
   const report = await publish([choice('a', 1, 1), choice('b', 1, 2, -1)])
   expect(m.start).toHaveBeenCalledTimes(1)
   expect(m.post).not.toHaveBeenCalled()
+  expect([...report.failures.keys()]).toEqual([0, 1])
+})
+it('asks again when the answer is lost, then stops the rest', async () => {
+  const lost = { isAxiosError: true }
+  m.start.mockRejectedValueOnce(lost).mockResolvedValueOnce(job())
+  expect((await publish([choice('a', 1, 1)])).created).toBe(1)
+  m.start.mockReset()
+  m.start.mockRejectedValue({ isAxiosError: true, response: { status: 504 } })
+  const report = await publish([choice('a', 1, 1), choice('b', 1, 2)])
+  expect(m.start.mock.calls.map(([p]) => p.infoHash[0])).toEqual(['a', 'a', 'a'])
   expect([...report.failures.keys()]).toEqual([0, 1])
 })
 it('keeps the folder of a torrent when only one of its seasons is retried', async () => {

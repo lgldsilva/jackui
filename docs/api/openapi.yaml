@@ -1095,6 +1095,9 @@ paths:
                         This mode does not requeue files and refuses rate limits. priority and queueTop apply only
                         when the caller has no row of the torrent (see optionsIgnored). New files of a known torrent
                         go to the folder its unfinished rows use; when all finished in several folders, name one or get a 409.
+                    destChosen:
+                      type: boolean
+                      description: Only with onlyNew. An empty destination answers a 409, rather than being left out.
                     queueTopAfter:
                       type: array
                       maxItems: 5000

@@ -3,6 +3,7 @@ import { api } from '../api/http'
 import { buildBatchFiles, downloadBatchCreate, type DownloadAddOptions, type DownloadDest } from '../api/downloads'
 import type { SeriesCatalog, SeriesEpisode } from '../api/tmdb'
 import { seriesFolder, type SeriesOptions } from './seriesOptions'
+import { uncertain } from './driveBatch'
 import { covers, type Owned } from './seriesOwned'
 import type { SeriesChoice, SeriesSource } from './seriesSources'
 
@@ -98,9 +99,9 @@ function addOptions({ start, priority, seedAfter }: SeriesOptions, sent: readonl
 }
 
 // The default destination has no sub-folders: the server files those by user.
-function destination(job: SeriesJob, group: Picked[]): Partial<DownloadDest> {
+function destination(job: SeriesJob, group: Picked[]): Partial<DownloadDest> & Pick<DownloadAddOptions, 'destChosen'> {
   const chosen = job.folders.get(group[0].source.info.infoHash)
-  if (chosen) return chosen
+  if (chosen) return { ...chosen, destChosen: true }
   const { destBase, destSubdir } = job.options.dest
   if (!destBase) return {}
   const folder = seriesFolder(job.catalog, group.map(p => p.episode.season))
@@ -141,6 +142,8 @@ export async function queueSeries(job: SeriesJob, signal: AbortSignal, progress:
       if (result.optionsIgnored) report.kept++
       else report.sent.set(group[0].source.info.infoHash, group[0].index)
     } catch (e) {
+      // The answer was lost: it may be in the queue, so what follows waits for it.
+      if (uncertain(e)) report.sent.set(group[0].source.info.infoHash, group[0].index)
       group.forEach(p => report.failures.set(p.index, p.option))
       const conflict = conflictOf(e, group[0].source)
       if (conflict) report.conflicts.push(conflict)

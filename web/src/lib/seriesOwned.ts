@@ -35,7 +35,10 @@ function fileOf(p: PublishedFile): OwnedFile | undefined {
 
 async function inParts<T>(hashes: readonly string[], lookup: (part: readonly string[]) => Promise<T[]>): Promise<T[]> {
   const out: T[] = []
-  for (let i = 0; i < hashes.length; i += PAGE) out.push(...await lookup(hashes.slice(i, i + PAGE)))
+  for (let i = 0; i < hashes.length; i += PAGE) {
+    // Not spread: a few big packs are more files than a call takes arguments.
+    for (const file of await lookup(hashes.slice(i, i + PAGE))) out.push(file)
+  }
   return out
 }
 

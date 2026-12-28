@@ -81,6 +81,12 @@ it('puts a retried episode behind the earlier ones only', async () => {
   expect(mocks.add.mock.calls.map(([p]) => [p.name, p.queueTopAfter])).toEqual([['b', ['a'.repeat(40)]]])
   expect(retry.sent.size).toBe(3)
 })
+it('keeps the order when an answer is lost', async () => {
+  mocks.add.mockRejectedValueOnce({ isAxiosError: true }).mockImplementation(p => Promise.resolve({ created: p.files }))
+  const report = await send(job({ start: 'top' }, { groups: groupsFor(show, new Map([[0, 0], [2, 0]])) }))
+  expect(mocks.add.mock.calls[1][0].queueTopAfter).toEqual(['a'.repeat(40)])
+  expect([...report.failures.keys()]).toEqual([0])
+})
 it.each([['now', undefined, undefined], ['paused', true, undefined], ['top', undefined, true]] as const)('starts %s', async (start, paused, queueTop) => {
   mocks.add.mockResolvedValue({ created: [{}] })
   await send(job({ start }, { groups: [groupsFor(show, new Map([[4, 0]]))[0]] }))
@@ -97,7 +103,7 @@ it('asks which folder to use when the torrent has several, then sends the choice
   expect(report.failures.size).toBe(1)
   mocks.add.mockResolvedValueOnce({ created: [{}] })
   await send(job({ dest }, { groups: one, folders: new Map([[hash, folders[1]]]) }))
-  expect(mocks.add.mock.calls[1][0]).toMatchObject(folders[1])
+  expect(mocks.add.mock.calls[1][0]).toMatchObject({ ...folders[1], destChosen: true })
   mocks.add.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: {} } })
   expect((await send(job({}, { groups: one }))).conflicts).toEqual([])
 })

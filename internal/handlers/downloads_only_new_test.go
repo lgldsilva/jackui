@@ -16,7 +16,11 @@ import (
 func newBatchSender(t *testing.T) func(string, string) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	store := newDownloadsStore(t)
+	return batchSender(t, newDownloadsStore(t))
+}
+
+func batchSender(t *testing.T, store *downloads.Store) func(string, string) *httptest.ResponseRecorder {
+	t.Helper()
 	router := gin.New()
 	router.POST("/api/downloads/batch", DownloadsBatchCreate(store, nil))
 	return func(opts, files string) *httptest.ResponseRecorder {
@@ -86,6 +90,27 @@ func TestDownloadsBatchCreateOnlyNewReportsIgnoredOptions(t *testing.T) {
 	}
 	if w := send(opts, `{"fileIndex":2}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"optionsIgnored":true`) {
 		t.Fatalf("known torrent: %d %s", w.Code, w.Body)
+	}
+}
+
+// Leaving the destination out is not choosing the default one.
+func TestDownloadsBatchCreateOnlyNewAsksForTheFolder(t *testing.T) {
+	store := newDownloadsStore(t)
+	send := batchSender(t, store)
+	for i, base := range []string{"", "/media"} {
+		row, err := store.Create(t.Context(), downloads.Download{InfoHash: "abc", FileIndex: i, Magnet: "m", Name: "n", DestBase: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetStatus(t.Context(), 0, row.ID, downloads.StatusCompleted); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := send(`"onlyNew":true,`, `{"fileIndex":5}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "destinations") {
+		t.Fatalf("no destination: %d %s", w.Code, w.Body)
+	}
+	if w := send(`"onlyNew":true,"destChosen":true,`, `{"fileIndex":5}`); w.Code != http.StatusOK {
+		t.Fatalf("the default one was chosen: %d %s", w.Code, w.Body)
 	}
 }
 

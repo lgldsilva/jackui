@@ -122,7 +122,7 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
       </button>}
     </div>
     <fieldset disabled={busy || !!report} className="min-w-0">
-      <SeriesOptionsPanel catalog={catalog} value={options} onChange={setOptions} />
+      <SeriesOptionsPanel catalog={catalog} season={files[0]?.episode.season ?? 1} value={options} onChange={setOptions} />
     </fieldset>
     {large.info && <DriveLargeWarning info={large.info} confirmed={large.confirmed} onConfirm={large.setConfirmed} />}
     <p className="text-sm text-text-secondary">{t('seriesDownload.legend')}</p>

@@ -42,3 +42,8 @@ it('stops instead of guessing when Drive cannot be read', async () => {
   disk.mockRejectedValue(refused(403))
   await expect(ownedFiles(plan)).rejects.toBeTruthy()
 })
+it('reads more files than a call takes arguments', async () => {
+  disk.mockResolvedValue(Array.from({ length: 300_000 }, (_, fileIndex) => ({ infoHash: a, fileIndex })))
+  lookup.mockResolvedValue([])
+  expect((await ownedFiles(plan)).files).toHaveLength(300_000)
+})

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DownloadPriority } from '../api/downloads'
 import type { SeriesCatalog } from '../api/tmdb'
@@ -7,6 +7,8 @@ import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPic
 
 type Props = {
   readonly catalog: SeriesCatalog
+  // One of those picked, for the example.
+  readonly season: number
   readonly value: SeriesOptions
   readonly onChange: (update: (prev: SeriesOptions) => SeriesOptions) => void
 }
@@ -16,9 +18,8 @@ const PRIORITIES: readonly DownloadPriority[] = ['high', 'normal', 'low']
 
 // Where the whole show goes and how it enters the queue. Drive uploads have no
 // queue options: they are shown disabled, with the reason.
-export default function SeriesOptionsPanel({ catalog, value, onChange }: Props) {
+export default function SeriesOptionsPanel({ catalog, season, value, onChange }: Props) {
   const { t } = useTranslation()
-  const [firstSeason] = useState(() => catalog.episodes[0]?.season ?? 1)
   const setDest = useCallback((dest: Picked) => onChange(prev => ({ ...prev, dest })), [onChange])
   const { dest, start, priority, seedAfter } = value
   const onDrive = dest.drive !== null
@@ -27,7 +28,7 @@ export default function SeriesOptionsPanel({ catalog, value, onChange }: Props) 
     <h3 id="series-options" className="font-semibold">{t('seriesDownload.options')}</h3>
     <DownloadDestinationPicker id="series-dest" onChange={setDest} />
     <p className="text-sm text-text-secondary break-words">{grouped
-      ? t('seriesDownload.folder', { folder: seriesFolder(catalog, [firstSeason]), show: seriesFolder(catalog, []) })
+      ? t('seriesDownload.folder', { folder: seriesFolder(catalog, [season]), show: seriesFolder(catalog, []) })
       : t('seriesDownload.defaultFolder')}</p>
     <fieldset disabled={onDrive} className="grid gap-4 sm:grid-cols-2 min-w-0 disabled:opacity-60">
       <label className="text-sm font-medium">{t('seriesDownload.start')}

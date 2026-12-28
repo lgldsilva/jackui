@@ -49,6 +49,9 @@ type AddParams struct {
 	// the owner has no row of: AddResult.OptionsIgnored says they did not. Its
 	// new files go where the rows it has go (see keepDestination).
 	OnlyNewFiles bool
+	// DestChosen says an empty destination was picked among the folders the
+	// torrent has, not merely left out.
+	DestChosen bool
 	// TopAfter are torrents QueueTop must not overtake: the ones the same
 	// request already put there. Adding a series episode by episode then keeps
 	// their order, whatever starts in between.

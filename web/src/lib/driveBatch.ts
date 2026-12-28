@@ -56,6 +56,13 @@ export function queuedOf(job: BatchJob): number {
   return job.created + job.existing
 }
 
+// Whether a request may have worked although it failed here: no answer came,
+// or only the proxy's.
+export function uncertain(e: unknown): boolean {
+  if (!axios.isAxiosError(e)) return false
+  return !e.response || [502, 504].includes(e.response.status)
+}
+
 // failureOf reads the status and the server's text out of a refused request.
 export function failureOf(e: unknown): { status?: number; message?: string } {
   const status = axios.isAxiosError(e) ? e.response?.status : undefined
