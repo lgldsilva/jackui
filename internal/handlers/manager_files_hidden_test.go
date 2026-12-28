@@ -140,6 +140,8 @@ func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
 			intents: []publicationintent.Intent{mgrIntent("k1", mgrHashA, "0", "", "one.mkv")}},
 		{name: "local sub-folder, record without that file", rows: []downloads.Download{whole}, filter: paths("/data/Pack/Extras"), want: []string{"drive:p1", "drive:p3", "local:1"}, intents: pack,
 			known: &knownFake{metas: map[string]*streamer.CachedMeta{mgrHashA: {Name: "Pack", Files: []streamer.CachedFile{{Index: 0, Path: "Pack/one.mkv"}}}}}},
+		{name: "local sub-folder, record without the torrent's name", rows: []downloads.Download{whole}, filter: paths("/data/Pack/Extras"), want: []string{"drive:p3", "local:1"}, intents: pack,
+			known: &knownFake{metas: map[string]*streamer.CachedMeta{mgrHashA: {Files: []streamer.CachedFile{{Index: 0, Path: "Pack/one.mkv"}, {Index: 1, Path: "Pack/Extras/two.mkv"}}}}}},
 		{name: "torrent by name, record cannot be read", filter: names("pack"), want: []string{"drive:n2"}, known: &knownFake{metas: map[string]*streamer.CachedMeta{mgrHashA: {}}},
 			intents: []publicationintent.Intent{mgrIntent("n1", mgrHashA, "0", "", "one.mkv"), mgrIntent("n2", mgrHashB, "0", "", "Other.mkv")}},
 		{name: "folder of the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/" + packA + "/Extras"), want: []string{"drive:p1", "drive:p3"}},

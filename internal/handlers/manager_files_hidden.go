@@ -179,7 +179,7 @@ func (m *managerCurtain) learnFiles(ctx context.Context, hashes []string) {
 	}
 	for _, hash := range hashes {
 		meta := metas[hash]
-		if meta == nil {
+		if meta == nil || meta.Name == "" { // the paths cannot be told without the name
 			m.hashes[hash] = true
 			continue
 		}
