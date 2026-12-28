@@ -39,9 +39,14 @@ CREATE TABLE seed_selection_fences (
  PRIMARY KEY (user_id, info_hash)
 );
 
+-- S1192: the swarm path pattern lives here so triggers and the fence function
+-- reference one definition instead of repeating the literal.
+CREATE FUNCTION seed_source_is_swarm(path text) RETURNS boolean
+ LANGUAGE sql IMMUTABLE PARALLEL SAFE RETURNS NULL ON NULL INPUT
+ AS $$ SELECT path LIKE 'swarm/%' $$;
+
 CREATE FUNCTION seed_selection_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
- swarm_pattern CONSTANT text := 'swarm/%';
  uid bigint;
  h text;
 BEGIN
@@ -53,7 +58,7 @@ BEGIN
    h := split_part(NEW.source_path,'/',2);
  ELSE
    SELECT owner_id,split_part(source_path,'/',2) INTO uid,h
-   FROM publication_intents WHERE id=NEW.intent_id AND source_path LIKE swarm_pattern;
+   FROM publication_intents WHERE id=NEW.intent_id AND seed_source_is_swarm(source_path);
  END IF;
  IF uid IS NOT NULL AND h ~ '^[0-9a-f]{40}$' THEN
    INSERT INTO seed_selection_fences(user_id,info_hash) VALUES(uid,h)
@@ -65,9 +70,9 @@ END $$;
 CREATE TRIGGER seed_selection_local AFTER INSERT OR UPDATE OF user_id,info_hash,file_index,keep_seeding ON downloads
  FOR EACH ROW EXECUTE FUNCTION seed_selection_changed();
 CREATE TRIGGER seed_selection_drive AFTER INSERT OR UPDATE OF owner_id,source_path ON publication_intents
- FOR EACH ROW WHEN (NEW.source_path LIKE 'swarm/%') EXECUTE FUNCTION seed_selection_changed();
+ FOR EACH ROW WHEN (seed_source_is_swarm(NEW.source_path)) EXECUTE FUNCTION seed_selection_changed();
 CREATE TRIGGER seed_selection_restage AFTER UPDATE OF state ON publication_intents
- FOR EACH ROW WHEN (NEW.source_path LIKE 'swarm/%' AND OLD.state='failed' AND NEW.state<>'failed')
+ FOR EACH ROW WHEN (seed_source_is_swarm(NEW.source_path) AND OLD.state='failed' AND NEW.state<>'failed')
  EXECUTE FUNCTION seed_selection_changed();
 CREATE TRIGGER seed_selection_archive AFTER INSERT ON publication_intent_archives
  FOR EACH ROW EXECUTE FUNCTION seed_selection_changed();
