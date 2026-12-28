@@ -123,6 +123,17 @@ it('offers retry for catalog failure and does not enqueue on unavailable list', 
   expect(m.enqueue).not.toHaveBeenCalled()
 })
 
+it('shows an error and offers another try when no search answered', async () => {
+  m.find.mockRejectedValueOnce(new Error('No search answered'))
+  page()
+  fireEvent.click(await screen.findByText('Baixar todos'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Falha ao consultar fontes')
+  expect(screen.queryByText('Revisar downloads')).toBeNull()
+  fireEvent.click(await screen.findByText('Baixar todos'))
+  await screen.findByText('Revisar downloads')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 it('only links series and honours every required permission', () => {
   const match = { kind: 'tv', tmdbId: 7, title: 'Blue' } as TmdbMatch
   const view = render(<SeriesLink match={match} />)
