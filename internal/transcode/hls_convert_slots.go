@@ -10,7 +10,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/metrics/events"
 )
 
-// convertLimits bounds the conversion of local files on a node whose processor
+// convertLimits bounds the conversion of video on a node whose processor
 // cannot keep up with many. The zero value limits nothing.
 type convertLimits struct {
 	height int // output lines; smaller sources keep their size
@@ -29,10 +29,23 @@ func (m *HLSSessionManager) SetConvertLimits(height, slots int) {
 func (m *HLSSessionManager) convertHeight(opts HLSStartOpts) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if opts.Variant.Height > 0 || opts.ConvertCost <= 0 {
-		return opts.Variant.Height
+	asked := opts.Variant.Height
+	if opts.ConvertCost <= 0 || m.convert.height <= 0 || (asked > 0 && asked < m.convert.height) {
+		return asked
 	}
 	return m.convert.height
+}
+
+// SingleRendition reports that this node has no capacity for a master playlist:
+// every quality and every separate audio track of one is another encoder, and the
+// player would be refused the second by its own first.
+func (m *HLSSessionManager) SingleRendition() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.convert.slots > 0
 }
 
 // conversion is one session's hold on the slots, from before its encoder starts

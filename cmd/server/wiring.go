@@ -474,7 +474,7 @@ func initHLSManager(deps *appDeps) {
 	hlsMgr.SetVODMode(transcode.ParseVODMode(deps.cfg.Stream.HLSVODMode))
 	if deps.cfg.IsEdge() {
 		// The ARM edge encodes on 1.5 cores: 480 lines keep up with playback, and
-		// two conversions at once only when both are cheap (see convertCost).
+		// two conversions at once only when both are cheap (see streamer.ConvertCost).
 		hlsMgr.SetConvertLimits(480, 2)
 	}
 	deps.hlsMgr = hlsMgr

@@ -21,6 +21,7 @@ type playbackIntent struct {
 
 type pendingPlayback struct {
 	id     string
+	height int // ABR rung being built, 0 = none
 	cancel context.CancelFunc
 }
 
@@ -261,20 +262,45 @@ func (m *HLSSessionManager) reserveBuildLocked(ctx context.Context, key string, 
 		m.pending = make(map[string]pendingPlayback)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	m.pending[key] = pendingPlayback{id: opts.Playback, cancel: cancel}
+	m.pending[key] = pendingPlayback{id: opts.Playback, height: opts.Variant.Height, cancel: cancel}
 	return ctx
 }
 
 // Legacy per-owner eviction must not remove a priority-managed session.
 // Managed requests use intent order exclusively, never LastAccess.
-func (m *HLSSessionManager) admitIntentLocked(owner string, p *playbackIntent) (*HLSSession, error) {
+func (m *HLSSessionManager) admitIntentLocked(opts HLSStartOpts, p *playbackIntent) (*HLSSession, error) {
+	owner := opts.Owner
 	if p == nil {
 		return m.admitLocked(owner)
 	}
 	if (m.maxSessions > 0 && len(m.sess)+len(m.starting) >= m.maxSessions) || (m.maxPerOwner > 0 && m.ownerCountLocked(owner) >= m.maxPerOwner) {
-		p.busy = true
+		if !m.hasOtherRungLocked(opts) {
+			p.busy = true
+		}
 		events.HLSAdmissionEvent(events.HLSAdmitRejectedCap)
 		return nil, ErrTooManySessions
 	}
 	return nil, nil
+}
+
+// hasOtherRungLocked reports that opts only asks for one more quality of a
+// playback that already has another. Safari tries the rungs of a master while it
+// plays the first: refusing one must not end the video on screen. A refused audio
+// track still counts as busy, because without it the playback is silent.
+func (m *HLSSessionManager) hasOtherRungLocked(opts HLSStartOpts) bool {
+	want := opts.Variant.Height
+	if want <= 0 || opts.AudioOnly {
+		return false
+	}
+	for _, s := range m.sess {
+		if s.playback == opts.Playback && s.spec != nil && s.spec.variantHeight > 0 && s.spec.variantHeight != want {
+			return true
+		}
+	}
+	for _, b := range m.pending {
+		if b.id == opts.Playback && b.height > 0 && b.height != want {
+			return true
+		}
+	}
+	return false
 }

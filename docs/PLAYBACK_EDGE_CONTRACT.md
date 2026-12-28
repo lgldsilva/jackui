@@ -52,7 +52,7 @@ Only the points above or below the requested path are checked, so one broken rem
 
 To go back, turn the flag off **on the edge**. Do that before returning the primary to a version without this feature: such a primary no longer updates `edge_libraries` (and drops `playback_library_id` on the next save), so an edge left on would keep serving the last audience it published, revoked accounts included.
 
-Known limits: a file moved, renamed or deleted through the primary may take about a minute to change on the edge (rclone's `--poll-interval`). Local transcodes share the edge's `JACKUI_HLS_MAX_SESSIONS` with torrents.
+Known limits: a file moved, renamed or deleted through the primary may take about a minute to change on the edge (rclone's `--poll-interval`). Local transcodes share the edge's `JACKUI_HLS_MAX_SESSIONS` with torrents. The two conversion slots of the edge already bound what its processor encodes, so leave that variable at its default there: at 1, changing the audio track of a playing video, or a second viewer whose file only needs repackaging, is refused.
 
 ### Private Drive folders
 

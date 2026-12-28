@@ -186,3 +186,80 @@ func TestPriorityExplicitBeforeLaterPassiveManifest(t *testing.T) {
 		t.Fatal("passive playback won")
 	}
 }
+
+func TestPriorityRefusedRungKeepsPlayback(t *testing.T) {
+	stubCaps(t)
+	rung := func(id, key string, height int) HLSStartOpts {
+		return HLSStartOpts{Owner: "u1", Playback: id, Key: key, KnownDurationSec: 60, Variant: Variant{Height: height}, Source: &fakeSource{}}
+	}
+	for name, c := range map[string]struct {
+		next HLSStartOpts
+		want string
+	}{
+		"another quality":           {rung("p1-play", "v1", 720), "active"},
+		"another track, same rung":  {rung("p1-play", "v0-a2", 1080), "busy"},
+		"audio rendition":           {HLSStartOpts{Owner: "u1", Playback: "p1-play", Key: "ao1", AudioOnly: true, Source: &fakeSource{}}, "busy"},
+		"quality of another player": {rung("p1-other", "v1", 720), "busy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := lifecycleManager(t)
+			defer m.Stop()
+			m.SetSessionLimits(1, 0)
+			m.RegisterPlayback("u1", "p1-other") // older, so it may not displace p1-play
+			m.RegisterPlayback("u1", "p1-play")
+			if _, err := m.GetOrStart(t.Context(), rung("p1-play", "v0", 1080)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.GetOrStart(t.Context(), c.next); !errors.Is(err, ErrTooManySessions) {
+				t.Fatalf("admission err=%v", err)
+			}
+			if got := m.PlaybackStatus("u1", c.next.Playback); got != c.want {
+				t.Fatalf("status %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestPriorityRungRefusedWhileFirstIsStarting(t *testing.T) {
+	m := lifecycleManager(t)
+	defer m.Stop()
+	m.SetSessionLimits(1, 0)
+	m.RegisterPlayback("u1", "p1-play")
+	first := HLSStartOpts{Owner: "u1", Playback: "p1-play", Key: "v0", Variant: Variant{Height: 1080}}
+	m.mu.Lock()
+	m.reserveBuildLocked(t.Context(), first.Key, first)
+	m.mu.Unlock()
+	second := HLSStartOpts{Owner: "u1", Playback: "p1-play", Key: "v1", Variant: Variant{Height: 720}, Source: &fakeSource{}}
+	if _, err := m.GetOrStart(t.Context(), second); !errors.Is(err, ErrTooManySessions) {
+		t.Fatalf("admission err=%v", err)
+	}
+	if got := m.PlaybackStatus("u1", "p1-play"); got != "starting" {
+		t.Fatalf("status %q", got)
+	}
+	if _, err := m.finishBuild(first.Key, first, nil, errors.New("gone")); err == nil {
+		t.Fatal("build must fail")
+	}
+}
+
+func TestPriorityRefusedRungKeepsEarlierAudioRefusal(t *testing.T) {
+	stubCaps(t)
+	m := lifecycleManager(t)
+	defer m.Stop()
+	m.SetSessionLimits(1, 0)
+	m.RegisterPlayback("u1", "p1-play")
+	opts := HLSStartOpts{Owner: "u1", Playback: "p1-play", Key: "v0", KnownDurationSec: 60, Variant: Variant{Height: 1080}, Source: &fakeSource{}}
+	if _, err := m.GetOrStart(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range []HLSStartOpts{
+		{Owner: "u1", Playback: "p1-play", Key: "ao1", AudioOnly: true, Source: &fakeSource{}},
+		{Owner: "u1", Playback: "p1-play", Key: "v1", Variant: Variant{Height: 720}, Source: &fakeSource{}},
+	} {
+		if _, err := m.GetOrStart(t.Context(), refused); !errors.Is(err, ErrTooManySessions) {
+			t.Fatalf("%s: %v", refused.Key, err)
+		}
+		if got := m.PlaybackStatus("u1", "p1-play"); got != "busy" {
+			t.Fatalf("after %s: %q", refused.Key, got)
+		}
+	}
+}

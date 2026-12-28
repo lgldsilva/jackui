@@ -93,9 +93,9 @@ func TestConversionSlotsAreSharedByCost(t *testing.T) {
 func TestOnlyConversionsWithACostAreLimited(t *testing.T) {
 	r := newConvertRig(t)
 	r.must("u1", "a", 2)
-	s := r.must("u2", "torrent", 0)
+	s := r.must("u2", "uncounted", 0)
 	if s.spec.scaleHeight() != 1080 {
-		t.Fatalf("a torrent was capped at %d", s.spec.scaleHeight())
+		t.Fatalf("a session without a cost was capped at %d", s.spec.scaleHeight())
 	}
 	r.m.RegisterPlayback("u3", "p1-music")
 	if _, err := r.m.GetOrStart(t.Context(), HLSStartOpts{Owner: "u3", Playback: "p1-music", Key: "m", KnownDurationSec: 60,
@@ -484,5 +484,22 @@ func TestFailedCopyThatWaitedHasItsDirectory(t *testing.T) {
 		}
 	case <-time.After(40 * time.Second):
 		t.Fatal("stuck")
+	}
+}
+
+func TestConvertHeightCapsARequestedQuality(t *testing.T) {
+	r := newConvertRig(t)
+	if !r.m.SingleRendition() || newTestManager(t).SingleRendition() || (*HLSSessionManager)(nil).SingleRendition() {
+		t.Fatal("only a node with conversion slots is limited to one rendition")
+	}
+	for _, c := range []struct{ asked, cost, want int }{
+		{0, 1, 480}, {1080, 1, 480}, {480, 1, 480}, {360, 1, 360}, {1080, 0, 1080}, {0, 0, 0},
+	} {
+		if got := r.m.convertHeight(HLSStartOpts{ConvertCost: c.cost, Variant: Variant{Height: c.asked}}); got != c.want {
+			t.Errorf("asked %d, cost %d: %d, want %d", c.asked, c.cost, got, c.want)
+		}
+	}
+	if got := newTestManager(t).convertHeight(HLSStartOpts{ConvertCost: 2, Variant: Variant{Height: 720}}); got != 720 {
+		t.Errorf("a node without limits: %d", got)
 	}
 }

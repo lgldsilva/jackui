@@ -79,7 +79,7 @@ func (m *HLSSessionManager) claimSession(ctx context.Context, key string, opts H
 	if m.draining != nil {
 		return sessionClaim{wait: m.draining}, nil
 	}
-	cleanup, err := m.prepareSlotLocked(opts.Owner, p)
+	cleanup, err := m.prepareSlotLocked(opts, p)
 	if err != nil {
 		return sessionClaim{}, err
 	}
@@ -100,12 +100,12 @@ func (m *HLSSessionManager) claimExistingLocked(opts HLSStartOpts, s *HLSSession
 	return sessionClaim{hit: s}, nil
 }
 
-func (m *HLSSessionManager) prepareSlotLocked(owner string, p *playbackIntent) (func(), error) {
+func (m *HLSSessionManager) prepareSlotLocked(opts HLSStartOpts, p *playbackIntent) (func(), error) {
 	if id := m.replacementLocked(p); id != "" {
 		events.HLSAdmissionEvent(events.HLSAdmitReplaced)
 		return m.retireLocked(id), nil
 	}
-	victim, err := m.admitIntentLocked(owner, p)
+	victim, err := m.admitIntentLocked(opts, p)
 	if victim != nil {
 		return victim.stop, nil
 	}
