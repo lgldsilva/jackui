@@ -135,8 +135,20 @@ func TestPromote_HiddenDownloadIsNotFound(t *testing.T) {
 		t.Errorf("the hidden file must stay where it is: %v", err)
 	}
 
-	if w := f.post("/promote", f.ids(f.visible), false); !strings.Contains(w.Body.String(), `"failed":[]`) || f.aiCalls.Load() == 0 {
-		t.Errorf("visible: body = %s, AI calls = %d", w.Body.String(), f.aiCalls.Load())
+	// A hidden one does not stop the visible ones after it.
+	var mixed struct {
+		Promoted []downloads.Download `json:"promoted"`
+		Failed   []struct{ ID int }   `json:"failed"`
+	}
+	w := f.post("/promote", f.ids(f.hidden, f.visible), false)
+	if err := json.Unmarshal(w.Body.Bytes(), &mixed); err != nil {
+		t.Fatal(err)
+	}
+	if len(mixed.Promoted) != 1 || mixed.Promoted[0].ID != f.visible.ID || len(mixed.Failed) != 1 || mixed.Failed[0].ID != f.hidden.ID {
+		t.Errorf("mixed: body = %s", w.Body.String())
+	}
+	if n := f.aiCalls.Load(); n != 1 {
+		t.Errorf("AI calls = %d, want 1 for the visible download", n)
 	}
 }
 
