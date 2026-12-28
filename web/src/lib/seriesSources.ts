@@ -147,6 +147,18 @@ async function resolve(item: Candidate, cache: Map<string, Metadata>, signal: Ab
   return { info, source, result }
 }
 
+// Reads the file list of a source found without one and returns the source with
+// the episode's own file. Drive needs it: there is no worker to pick later.
+export async function locateFile(catalog: SeriesCatalog, episode: SeriesEpisode, source: SeriesSource, signal: AbortSignal): Promise<SeriesSource> {
+  const { info, result } = source
+  const meta = await readMetadata(/^https?:/i.test(source.source) ? { url: source.source } : { magnet: source.source }, signal)
+  if (canonicalInfoHash(meta.infoHash) !== info.infoHash) throw new Error('Inconsistent torrent identity')
+  const key = episodeKey(episode)
+  const found = picks(catalog, { result, source: source.source, info: { ...info, files: meta.files ?? [] } }, key).get(key)
+  if (!found) throw new Error('Episode not found in the torrent')
+  return found
+}
+
 function picks(catalog: SeriesCatalog, resolved: Omit<SeriesSource, 'file'>, single: string) {
   const { info, result } = resolved
   const found = new Map<string, SeriesSource>()

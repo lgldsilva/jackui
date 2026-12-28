@@ -1,6 +1,7 @@
 // Following a server-side Drive batch (POST /publication/direct/batch): the
 // server creates one publication per file on its own, so the page only
 // watches the job. Closing the page stops nothing.
+import axios from 'axios'
 import type { BatchJob } from '../api/publication'
 
 export const BATCH_POLL_MS = 1_000
@@ -53,4 +54,13 @@ export async function watchBatch(
 // publications and the ones that already existed (asked for again).
 export function queuedOf(job: BatchJob): number {
   return job.created + job.existing
+}
+
+// failureOf reads the status and the server's text out of a refused request.
+export function failureOf(e: unknown): { status?: number; message?: string } {
+  const status = axios.isAxiosError(e) ? e.response?.status : undefined
+  const data: unknown = axios.isAxiosError(e) ? e.response?.data : undefined
+  const message = typeof data === 'object' && data !== null && typeof (data as { error?: unknown }).error === 'string'
+    ? (data as { error: string }).error : undefined
+  return { status, message }
 }

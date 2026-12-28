@@ -44,7 +44,18 @@ type AddParams struct {
 	OnlyNew bool
 	// OnlyNewFiles fills gaps in a file selection without re-adding existing
 	// rows, including archived ones. A sentinel overlaps the entire selection.
+	//
+	// The torrent options (Priority, QueueTop) then apply only to a torrent
+	// the owner has no row of: AddResult.OptionsIgnored says they did not. Its
+	// new files go where the rows it has go (see keepDestination).
 	OnlyNewFiles bool
+	// TopAfter are torrents QueueTop must not overtake: the ones the same
+	// request already put there. Adding a series episode by episode then keeps
+	// their order, whatever starts in between.
+	TopAfter []string
+	// AllowDest judges a destination taken from the existing rows, which the
+	// caller could not check beforehand. Nil allows any.
+	AllowDest func(base, subdir string) error
 	// Then runs in the same transaction right after the rows are written, unless
 	// OnlyNew found the torrent. An error undoes everything.
 	Then AfterEnqueue
@@ -70,6 +81,8 @@ type AddResult struct {
 	Rows     []*Download
 	Created  int // new rows
 	Requeued int // rows that already existed
+	// OptionsIgnored: see AddParams.OnlyNewFiles.
+	OptionsIgnored bool
 }
 
 // InvalidAddError is a request Add refuses whatever the state of the queue.
@@ -90,6 +103,9 @@ func (p AddParams) Validate() error {
 	case p.Paused && p.QueueTop:
 		// Resuming sends a row to the end of the queue: the place would be lost.
 		return InvalidAddError("a paused torrent has no place in the queue")
+	}
+	if len(p.TopAfter) > maxTopAfter || (len(p.TopAfter) > 0 && !p.QueueTop) {
+		return InvalidAddError("invalid torrents to queue after")
 	}
 	if p.OnlyNewFiles {
 		if err := p.validateOnlyNewFiles(); err != nil {

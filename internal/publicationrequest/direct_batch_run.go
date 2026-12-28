@@ -57,8 +57,11 @@ func (r *batchRun) packMembers(ctx context.Context) map[string]publicationintent
 }
 
 // record counts one file's outcome and reports the progress.
-func (r *batchRun) record(in publicationintent.Intent, o outcome, err error) {
+func (r *batchRun) record(index int, in publicationintent.Intent, o outcome, err error) {
 	r.p.count(o, err)
+	if r.p.Total <= MaxFileResults && (o == outcomeFailed || o == outcomeExisting) {
+		r.p.Files = append(r.p.Files, FileResult{Index: index, Folder: in.RemoteDir, Err: err})
+	}
 	if r.each != nil && (o == outcomeCreated || o == outcomeExisting) {
 		if in.RemoteDir != "" || r.pack.NumFiles() > 1 {
 			in.BatchOrder = r.b.seedOrder
@@ -76,10 +79,11 @@ func (r *batchRun) chunk(ctx context.Context, indices []int) {
 		in, o, err := r.intent(index)
 		switch {
 		case o != outcomeCreated:
-			r.record(in, o, err)
+			r.record(index, in, o, err)
 		default:
 			if have, ok := r.known[in.ID]; ok {
-				r.record(r.resolveKnown(ctx, in, have))
+				got, o, err := r.resolveKnown(ctx, in, have)
+				r.record(index, got, o, err)
 				continue
 			}
 			fresh = append(fresh, in)
@@ -142,9 +146,10 @@ func (r *batchRun) create(ctx context.Context, fresh []publicationintent.Intent)
 		if created, err := bulk.CreateMany(ctx, fresh); err == nil {
 			for _, in := range fresh {
 				if out, ok := created[in.ID]; ok {
-					r.record(out, outcomeCreated, nil)
+					r.record(in.Origin.FileIndex, out, outcomeCreated, nil)
 				} else {
-					r.record(r.existing(ctx, in.ID))
+					got, o, err := r.existing(ctx, in.ID)
+					r.record(in.Origin.FileIndex, got, o, err)
 				}
 			}
 			return
@@ -154,7 +159,8 @@ func (r *batchRun) create(ctx context.Context, fresh []publicationintent.Intent)
 		if ctx.Err() != nil {
 			return
 		}
-		r.record(r.createOne(ctx, in))
+		got, o, err := r.createOne(ctx, in)
+		r.record(in.Origin.FileIndex, got, o, err)
 	}
 }
 

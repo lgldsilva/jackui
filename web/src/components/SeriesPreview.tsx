@@ -1,9 +1,15 @@
-import { memo, useCallback, useMemo, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
-import type { DownloadEntry } from '../api/downloads'
+import type { DownloadDest } from '../api/downloads'
+import type { SeriesCatalog } from '../api/tmdb'
 import type { SeriesChoice, SeriesPlan, SeriesSource } from '../lib/seriesSources'
-import { existingFiles, groupsFor, initialSelection, queueSeries, type QueueReport, type Selection } from '../lib/seriesQueue'
+import { DEFAULT_OPTIONS } from '../lib/seriesOptions'
+import { covers, type Owned } from '../lib/seriesOwned'
+import { initialSelection } from '../lib/seriesQueue'
+import { useSeriesSubmit } from '../lib/useSeriesSubmit'
+import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLargeWarning'
+import SeriesOptionsPanel from './SeriesOptionsPanel'
+import SeriesReport from './SeriesReport'
 import { formatBytesOrDash } from '../lib/format'
 
 function sourceLabel({ result, file }: SeriesSource, unknown: string, automatic: string) {
@@ -19,11 +25,13 @@ type RowProps = {
   readonly choice: SeriesChoice
   readonly selected?: number
   readonly saved: boolean
+  readonly dropped: boolean
+  readonly reason?: string
   readonly index: number
   readonly change: (i: number, n: number) => void
 }
 
-const EpisodeRow = memo(function EpisodeRow({ choice: { episode, sources }, selected, saved, change, index }: RowProps) {
+const EpisodeRow = memo(function EpisodeRow({ choice: { episode, sources }, selected, saved, dropped, reason, change, index }: RowProps) {
   const { t } = useTranslation()
   const title = `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')} · ${episode.name}`
   const unavailableKey = saved ? 'seriesDownload.exists' : 'seriesDownload.missing'
@@ -40,56 +48,44 @@ const EpisodeRow = memo(function EpisodeRow({ choice: { episode, sources }, sele
           value={selected ?? 0} onChange={e => change(index, Number(e.target.value))}>
           {sources.map((s, i) => <option key={`${s.info.infoHash}:${s.file.index}`} value={i}>{label(s)}</option>)}
         </select>}
-      {!saved && selected !== undefined && <p className="break-all mt-1 text-xs">{sources[selected].file.path || sources[selected].result.title}</p>}
+      {dropped && !saved && <p className="mt-1 text-xs">{t('seriesDownload.dropped')}</p>}
+      {reason && <p role="alert" className="mt-1 text-xs text-amber-700 dark:text-amber-300">{reason}</p>}
+      {!saved && selected !== undefined && <p className="break-all mt-1 text-xs">{sources[selected]?.file.path || sources[selected]?.result.title}</p>}
     </div>
   </li>
 })
 
-type Props = { readonly plan: SeriesPlan; readonly existing: DownloadEntry[]; readonly close: () => void }
-function useSubmit(initial: Selection, plan: SeriesPlan) {
-  const [selected, setSelected] = useState(initial)
-  const [report, setReport] = useState<QueueReport>()
-  const [done, setDone] = useState<number>()
-  const job = useRef<AbortController | null>(null)
-  useEffect(() => () => job.current?.abort(), [])
-  const groups = useMemo(() => groupsFor(plan.choices, selected), [plan.choices, selected])
-  async function submit() {
-    if (job.current || !groups.length) return
-    const controller = new AbortController()
-    job.current = controller
-    setDone(0)
-    try {
-      const result = await queueSeries(groups, controller.signal, setDone)
-      if (!controller.signal.aborted) {
-        setReport(prev => ({ ...result, created: result.created + (prev?.created ?? 0), skipped: result.skipped + (prev?.skipped ?? 0) }))
-        setSelected(result.failures)
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) throw error
-    } finally {
-      job.current = null
-      setDone(undefined)
-    }
-  }
-  return { groups, report, selected, setSelected, done, submit }
+type Entry = { readonly choice: SeriesChoice; readonly i: number }
+
+function bySeason(choices: readonly SeriesChoice[]) {
+  const seasons = new Map<number, Entry[]>()
+  choices.forEach((choice, i) => {
+    const { season } = choice.episode
+    seasons.set(season, [...seasons.get(season) ?? [], { choice, i }])
+  })
+  return [...seasons]
 }
 
-export default function SeriesPreview({ plan, existing, close }: Props) {
+type Props = { readonly plan: SeriesPlan; readonly catalog: SeriesCatalog; readonly owned: Owned; readonly close: () => void }
+
+export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
   const { t } = useTranslation()
-  const [initial] = useState(() => initialSelection(plan.choices, existing))
-  const { groups, report, selected, setSelected, done, submit } = useSubmit(initial, plan)
-  const saved = useMemo(() => existingFiles(existing), [existing])
+  const [missing] = useState(() => initialSelection(plan.choices, owned))
+  const [available] = useState(() => initialSelection(plan.choices, owned, true))
+  const { groups, report, selected, setSelected, done, submit } = useSeriesSubmit(missing, plan, catalog)
+  const [options, setOptions] = useState(DEFAULT_OPTIONS)
+  const [folders, setFolders] = useState<ReadonlyMap<string, DownloadDest>>(new Map())
+  const saved = useMemo(() => covers(owned.files), [owned])
+  const dropped = useMemo(() => covers(owned.dropped), [owned])
+  const seasons = useMemo(() => bySeason(plan.choices), [plan.choices])
   const files = groups.flat()
   const bytes = files.reduce((sum, p) => sum + (p.source.file.size || 0), 0)
-  const seasons = new Map<number, { choice: SeriesChoice; i: number }[]>()
-  plan.choices.forEach((choice, i) => {
-    const season = choice.episode.season
-    if (!seasons.has(season)) seasons.set(season, [])
-    seasons.get(season)?.push({ choice, i })
-  })
+  const { drive } = options.dest
+  const large = useLargeDriveConfirm(drive ? { count: files.length, bytes } : null)
   const actionKey = report ? 'seriesDownload.retry' : 'seriesDownload.confirm'
   const busy = done !== undefined
-  const missing = plan.choices.filter(c => !c.sources.length).length
+  const undecided = !!report?.conflicts.some(c => !folders.has(c.hash))
+  const gaps = plan.choices.filter(c => !c.sources.length).length
   const change = useCallback((index: number, value: number) => {
     setSelected(current => {
       const next = new Map(current)
@@ -98,34 +94,52 @@ export default function SeriesPreview({ plan, existing, close }: Props) {
       return next
     })
   }, [setSelected])
+  // Ticks what is missing of one season, or clears it when nothing is.
+  const toggleSeason = (rows: readonly Entry[]) => setSelected(current => {
+    const next = new Map(current)
+    const add = rows.filter(({ i }) => available.has(i) && !next.has(i))
+    if (add.length) add.forEach(({ i }) => next.set(i, 0))
+    else rows.forEach(({ i }) => next.delete(i))
+    return next
+  })
   return <section className="space-y-4">
     <h2 className="font-semibold text-xl">{t('seriesDownload.preview')}</h2>
-    {missing > 0 && <p>{t('seriesDownload.gaps', { count: missing })}</p>}
+    {gaps > 0 && <p>{t('seriesDownload.gaps', { count: gaps })}</p>}
     {!!(plan.failedMetadata || plan.failedSearches) && <p role="alert" className="text-amber-700 dark:text-amber-300">
       {t('seriesDownload.partial', { search: plan.failedSearches, metadata: plan.failedMetadata })}
     </p>}
-    {report && <p role="status">{t('seriesDownload.result', { added: report.created, skipped: report.skipped, failed: report.failures.size })}
-      {' '}<Link className="underline" to="/downloads">{t('seriesDownload.queue')}</Link></p>}
+    {report && <SeriesReport report={report} folders={folders} choose={(hash, dest) => setFolders(prev => new Map(prev).set(hash, dest))} />}
     <div className="sticky top-0 z-10 border border-default bg-surface-secondary p-3 rounded-xl flex gap-3 flex-wrap items-center">
       <div className="flex-1 min-w-40">
         <p className="font-semibold">{t('seriesDownload.picked', { count: files.length, total: plan.choices.length })}</p>
         <p className="text-sm text-text-secondary">{t('seriesDownload.estimate', { size: formatBytesOrDash(bytes) })}</p>
+        {busy && drive && <p role="status" className="text-sm">{t('seriesDownload.keepOpen')}</p>}
       </div>
       <button disabled={busy} onClick={close} className="px-2 py-2 underline">{t('seriesDownload.back')}</button>
-      {!!selected.size && <button disabled={busy} onClick={() => void submit()} className="bg-emerald-700 text-white rounded-lg px-4 py-3 font-semibold disabled:opacity-60">
+      {!!selected.size && <button disabled={busy || undecided || !large.confirmed} onClick={() => void submit(options, folders)}
+        className="bg-emerald-700 text-white rounded-lg px-4 py-3 font-semibold disabled:opacity-60">
         {busy ? `${done}/${groups.length}` : t(actionKey)}
       </button>}
     </div>
+    <fieldset disabled={busy || !!report} className="min-w-0">
+      <SeriesOptionsPanel catalog={catalog} value={options} onChange={setOptions} />
+    </fieldset>
+    {large.info && <DriveLargeWarning info={large.info} confirmed={large.confirmed} onConfirm={large.setConfirmed} />}
     <p className="text-sm text-text-secondary">{t('seriesDownload.legend')}</p>
-    {files.some(p => p.source.file.index < 0) && <p className="text-sm">{t('seriesDownload.autoHint')}</p>}
+    {!drive && files.some(p => p.source.file.index < 0) && <p className="text-sm">{t('seriesDownload.autoHint')}</p>}
     <fieldset disabled={busy || !!report} className="min-w-0 space-y-3">
-      {!report && <button className="underline" onClick={() => setSelected(selected.size ? new Map() : initial)}>
-        {t(selected.size ? 'seriesDownload.none' : 'seriesDownload.select')}
-      </button>}
-      {[...seasons].map(([season, rows]) => <details key={season} open className="rounded-xl px-4 bg-surface-secondary border border-default">
+      {!report && <div className="flex gap-4 flex-wrap">
+        <button className="underline" onClick={() => setSelected(available)}>{t('seriesDownload.select')}</button>
+        {available.size > missing.size && <button className="underline" onClick={() => setSelected(missing)}>{t('seriesDownload.onlyMissing')}</button>}
+        <button className="underline" onClick={() => setSelected(new Map())}>{t('seriesDownload.none')}</button>
+      </div>}
+      {seasons.map(([season, rows]) => <details key={season} open className="rounded-xl px-4 bg-surface-secondary border border-default">
         <summary className="cursor-pointer py-3 font-semibold">{t('seriesDownload.season', { season, count: rows.length })}</summary>
+        {!report && rows.some(({ i }) => available.has(i)) && <button className="underline text-sm pb-3" onClick={() => toggleSeason(rows)}>
+          {t('seriesDownload.toggleSeason', { season })}
+        </button>}
         <ul>{rows.map(({ choice, i }) => <EpisodeRow key={choice.episode.episode} choice={choice} selected={selected.get(i)}
-          saved={choice.sources.some(source => saved(source))} index={i} change={change} />)}</ul>
+          saved={choice.sources.some(saved)} dropped={choice.sources.some(dropped)} reason={report?.reasons.get(i)} index={i} change={change} />)}</ul>
       </details>)}
     </fieldset>
   </section>

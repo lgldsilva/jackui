@@ -151,7 +151,12 @@ export type DirectBatchInput = {
   logicalId: string
   seed?: boolean
   targetNodeId?: string
+  // Folder under the destination; a file already published keeps its own.
+  subdir?: string
 }
+
+// A file a batch did not create: refused, or published before (in folder).
+export type BatchFileResult = { index: number; status: 'failed' | 'existing'; error?: string; folder?: string }
 
 // A batch job: the server creates one publication per file, on its own (the
 // tab may close). total is 0 until the torrent's metadata is known.
@@ -165,6 +170,8 @@ export type BatchJob = {
   skipped: number
   failed: number
   firstError?: string
+  // Absent for a batch too big to list, or an older server.
+  files?: BatchFileResult[]
   error?: string
   startedAt: string
   finishedAt?: string

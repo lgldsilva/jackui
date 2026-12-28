@@ -67,10 +67,14 @@ func (s *Store) addIn(ctx context.Context, tx *dbutil.Tx, p AddParams) (*AddResu
 	if len(have.torrent) > 0 && p.OnlyNew {
 		return foundRow(have.torrent[0]), nil
 	}
+	ignored := false
 	if p.OnlyNewFiles {
 		p.Files = have.missingFiles(p.Files)
 		if len(p.Files) == 0 {
 			return &AddResult{Rows: []*Download{}}, nil
+		}
+		if ignored, err = have.onlyNewOptions(&p); err != nil {
+			return nil, err
 		}
 	}
 	if err := savePrefs(ctx, tx, p, len(have.torrent) == 0); err != nil {
@@ -80,7 +84,9 @@ func (s *Store) addIn(ctx context.Context, tx *dbutil.Tx, p AddParams) (*AddResu
 	if err != nil {
 		return nil, err
 	}
+	res.OptionsIgnored = ignored
 	if p.QueueTop {
+		have.overtakes(p.TopAfter)
 		if err := s.moveToTop(ctx, tx, have, res.Rows); err != nil {
 			return nil, err
 		}

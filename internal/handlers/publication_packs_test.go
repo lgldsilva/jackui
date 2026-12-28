@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -197,6 +198,8 @@ func (b fakeBatch) Run(_ context.Context, report func(publicationrequest.BatchPr
 		if i == 1 {
 			p.Failed++
 			p.FirstError = publicationrequest.ErrOtherNode
+			p.Files = append(p.Files, publicationrequest.FileResult{Index: i, Err: publicationrequest.ErrOtherNode},
+				publicationrequest.FileResult{Index: 9, Folder: "Show/Season 01"}, publicationrequest.FileResult{Index: 8, Err: errors.New("pq: secret")})
 		} else {
 			p.Created++
 			if each != nil {
@@ -225,11 +228,11 @@ func TestBatchRouteRunsTheRequestInTheBackground(t *testing.T) {
 		return fakeBatch{key: "k", n: 4}, nil
 	}, seeds)
 	code, body := call(t, r, http.MethodPost, "/api/publication/direct/batch",
-		`{"infoHash":"`+packTestHash+`","all":true,"accountId":"a","logicalId":"l","seed":true,"targetNodeId":"oci-ampere-1"}`)
+		`{"infoHash":"`+packTestHash+`","all":true,"accountId":"a","logicalId":"l","seed":true,"targetNodeId":"oci-ampere-1","subdir":"Show/Season 02"}`)
 	if code != http.StatusAccepted {
 		t.Fatalf("batch: %d %s", code, body)
 	}
-	if !got.All || got.InfoHash != packTestHash || got.Account != "a" || got.Logical != "l" || got.TargetNode != "oci-ampere-1" {
+	if !got.All || got.InfoHash != packTestHash || got.Account != "a" || got.Logical != "l" || got.TargetNode != "oci-ampere-1" || got.Subdir != "Show/Season 02" {
 		t.Fatalf("prepared %+v", got)
 	}
 	var job batchView
@@ -241,6 +244,11 @@ func TestBatchRouteRunsTheRequestInTheBackground(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &job); code != http.StatusOK || err != nil || job.Status != publicationbatch.Finished ||
 		job.Created != 3 || job.Failed != 1 || job.Total != 4 || job.FirstError != "this file is already being published on another node" {
 		t.Fatalf("job: %d %s", code, body)
+	}
+	wantFiles := []batchFileView{{Index: 1, Status: "failed", Error: job.FirstError},
+		{Index: 9, Status: "existing", Folder: "Show/Season 01"}, {Index: 8, Status: "failed", Error: genericBatchError}}
+	if !slices.Equal(job.Files, wantFiles) {
+		t.Fatalf("files = %+v, want %+v", job.Files, wantFiles)
 	}
 	if len(seeds.calls) != 3 {
 		t.Fatalf("seed calls %v, want one per created file", seeds.calls)

@@ -130,11 +130,15 @@ export const WHOLE_TORRENT_FILE_INDEX = -2
 export type DownloadAddOptions = {
   paused?: boolean
   queueTop?: boolean // before the user's other waiting torrents; not with paused
+  queueTopAfter?: string[] // batch only: info hashes queueTop must not overtake
   priority?: DownloadPriority
   seedAfter?: boolean
   downLimit?: number // bytes per second, 0 = no limit
   upLimit?: number
 }
+
+// A destination folder and the sub-folder under it ('' = the default one).
+export type DownloadDest = { destBase: string; destSubdir: string }
 
 export type DownloadCreateParams = DownloadAddOptions & {
   infoHash: string
@@ -266,6 +270,8 @@ export type DownloadBatchCreateParams = DownloadAddOptions & {
 
 export type DownloadBatchCreateResult = {
   skipped?: number
+  // onlyNew: the torrent was already there and kept its priority and place.
+  optionsIgnored?: boolean
   created: DownloadEntry[]
   requeued: number
 }

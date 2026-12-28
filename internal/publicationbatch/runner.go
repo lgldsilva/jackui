@@ -30,6 +30,17 @@ type Progress struct {
 	Total, Done, Created, Existing, Skipped, Failed int
 	// FirstError is the user-facing reason of the first refused file.
 	FirstError string
+	// Files are the files refused or already published (nil when the batch is
+	// too big to list them). Append-only: snapshots share it.
+	Files []File
+}
+
+// File is the outcome of one file that was not created.
+type File struct {
+	Index int
+	// Error is the user-facing reason of a refusal; "" = already published,
+	// in Folder.
+	Error, Folder string
 }
 
 // Status of a job.
