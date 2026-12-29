@@ -5,7 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"sync"
 	"time"
 
@@ -49,8 +49,9 @@ type cacheTTL struct {
 	unidentified     int // favourites that blocked the last pass
 	// dropped is when a torrent that left the active set was last used, for a
 	// pass running before that reaches the entry's mtime.
-	dropped map[string]time.Time
-	// emptying serializes the deletion of expiredDir.
+	dropped  map[string]time.Time
+	reserved func() []string // configured folders, wherever they are
+	// emptying serializes the use of expiredDir.
 	emptying sync.Mutex
 }
 
@@ -77,6 +78,15 @@ func (s *Streamer) SetCacheHolds(h *CacheHolds, downloadsInCache bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ttl.holds, s.ttl.downloadsInCache = h, downloadsInCache
+	s.ttl.changes++
+}
+
+// SetCacheReserved wires the folders this node is configured to use: an entry
+// that is, or contains, one of them never expires.
+func (s *Streamer) SetCacheReserved(folders func() []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ttl.reserved = folders
 	s.ttl.changes++
 }
 
@@ -143,14 +153,6 @@ func (s *Streamer) expiryTick(now time.Time) {
 		s.expireStaleCache(now)
 	}
 	go s.emptyExpired()
-}
-
-func (s *Streamer) emptyExpired() {
-	s.ttl.emptying.Lock()
-	defer s.ttl.emptying.Unlock()
-	if err := os.RemoveAll(filepath.Join(s.cfg.DataDir, expiredDir)); err != nil {
-		log.Printf("streamer: delete expired cache entries: %v", err)
-	}
 }
 
 // staleEntry is a cache entry unused since the cutoff and the torrents it may be of.
@@ -222,6 +224,9 @@ func (s *Streamer) withoutHeld(from []staleEntry, all []CacheEntry, holds *Cache
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), expiryReadTimeout)
 	defer cancel()
+	s.mu.Lock()
+	folders := s.ttl.reserved
+	s.mu.Unlock()
 	held, err := holds.load(ctx, cutoff, keepFavorites)
 	if err != nil {
 		log.Printf("streamer: cache expiry skipped: %v", err)
@@ -235,11 +240,31 @@ func (s *Streamer) withoutHeld(from []staleEntry, all []CacheEntry, holds *Cache
 	}
 	var out []staleEntry
 	for _, e := range from {
-		if !held.holds(s.cfg.DataDir, e.Path, e.hashes) {
+		if !held.holds(e.Path, e.hashes) {
 			out = append(out, e)
 		}
 	}
-	return out
+	return s.withoutReserved(out, held, folders)
+}
+
+func (s *Streamer) withoutReserved(from []staleEntry, held *heldTorrents, folders func() []string) []staleEntry {
+	if len(from) == 0 {
+		return nil
+	}
+	paths := held.paths
+	if folders != nil {
+		paths = append(paths, folders()...)
+	}
+	names := make([]string, len(from))
+	for i, e := range from {
+		names[i] = e.Path
+	}
+	reserved, err := reservedEntries(s.cfg.DataDir, paths, held.onDrive, names)
+	if err != nil {
+		log.Printf("streamer: cache expiry skipped: %v", err)
+		return nil
+	}
+	return slices.DeleteFunc(from, func(e staleEntry) bool { return reserved[e.Path] })
 }
 
 func (s *Streamer) setUnidentified(n int) {
@@ -251,14 +276,20 @@ func (s *Streamer) setUnidentified(n int) {
 // moveExpired renames the entries still unused into expiredDir. Caller holds
 // addGate (HoldAdds).
 func (s *Streamer) moveExpired(victims []staleEntry, cutoff time.Time) {
-	// A folder per pass: a leftover of the same name would refuse the rename.
-	dir := filepath.Join(s.cfg.DataDir, expiredDir, strconv.FormatInt(time.Now().UnixNano(), 10))
+	if !s.ttl.emptying.TryLock() {
+		return // still deleting: the next pass takes them
+	}
+	defer s.ttl.emptying.Unlock()
+	dir := ""
 	for _, e := range victims {
 		full := filepath.Join(s.cfg.DataDir, e.Path)
 		if s.usedSince(e, full, cutoff) {
 			continue
 		}
-		err := os.MkdirAll(dir, 0o700)
+		var err error
+		if dir == "" {
+			dir, err = newTrash(s.cfg.DataDir)
+		}
 		if err == nil {
 			err = os.Rename(full, filepath.Join(dir, e.Path))
 		}
