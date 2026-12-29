@@ -210,19 +210,7 @@ func (s *Streamer) ClearEntry(name string) error {
 	if s.favs != nil && s.isFavoriteBG(clean) {
 		return fmt.Errorf("entry %q is a favorite — unfavorite it before removing", clean)
 	}
-	if _, err := os.Lstat(filepath.Join(s.cfg.DataDir, clean)); err == nil {
-		if err := s.entryFree(clean); err != nil {
-			return err
-		}
-	}
-	if err := s.dropEntryTorrent(clean); err != nil {
-		return err
-	}
-	if s.evictionBlocked(clean) {
-		return fmt.Errorf("entry %q is protected by an active download", clean)
-	}
-	name = clean
-	full := filepath.Join(s.cfg.DataDir, filepath.Clean(name))
+	full := filepath.Join(s.cfg.DataDir, clean)
 	// Safety: refuse to delete outside DataDir. Strict prefix only — an entry
 	// EQUAL to DataDir itself is never a valid target.
 	abs, err := filepath.Abs(full)
@@ -236,7 +224,18 @@ func (s *Streamer) ClearEntry(name string) error {
 	if !strings.HasPrefix(abs, dirAbs+string(os.PathSeparator)) {
 		return fmt.Errorf("invalid path")
 	}
-	return os.RemoveAll(full)
+	if _, err := os.Lstat(abs); err == nil {
+		if err := s.entryFree(clean); err != nil {
+			return err
+		}
+	}
+	if err := s.dropEntryTorrent(clean); err != nil {
+		return err
+	}
+	if s.evictionBlocked(clean) {
+		return fmt.Errorf("entry %q is protected by an active download", clean)
+	}
+	return os.RemoveAll(abs)
 }
 
 // entryFree is nil when nobody keeps anything in the entry.
