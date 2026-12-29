@@ -13,9 +13,7 @@ import {
   isLocalHash,
   withToken,
 } from '../../api/client'
-import type Hls from 'hls.js'
-import type { ErrorData } from 'hls.js'
-import { hlsFatalAction, startGapNudgeTarget } from './playerHooks'
+import { startGapNudgeTarget } from './playerHooks'
 import { canPlayNativeHls } from './playerFormat'
 
 export type MediaUrlInput = {
@@ -233,30 +231,6 @@ export function computeMediaUrls(input: MediaUrlInput) {
   return { streamURL, subtitleVttURL, vlcURL, iinaURL, infuseURL, directURL: absoluteDirectURL, encoderLabel, isTranscoded, burnSubFileId }
 }
 
-// recoverHlsFatal handles hls.js FATAL errors outside the component (keeps
-// VideoPlayerElement's cognitive complexity low). The DECISION is pure
-// (hlsFatalAction, testable); here we only apply the effect to the Hls object.
-// Returns true when the instance was destroyed, so the owner can drop every
-// reference to it (a destroyed Hls must not be reused by menus/audio switching).
-export function recoverHlsFatal(hls: Hls, data: ErrorData): boolean {
-  if (!data.fatal) return false
-  // Capacity and revocation belong to the playback control plane. Replaying
-  // the manifest from this instance cannot recover either condition.
-  if (data.response?.code === 410 || data.response?.code === 429) {
-    hls.destroy()
-    return true
-  }
-  const errorTypes = (hls.constructor as typeof Hls).ErrorTypes ?? {
-    NETWORK_ERROR: 'networkError',
-    MEDIA_ERROR: 'mediaError',
-  }
-  switch (hlsFatalAction(data.type, errorTypes)) {
-    case 'startLoad': hls.startLoad(); return false
-    case 'recoverMedia': hls.recoverMediaError(); return false
-    default: hls.destroy(); return true
-  }
-}
-
 // tryAutoplayMutedFallback: iOS/Safari ignores the autoPlay attribute when there's
 // an audio track (Apple's auto-play policy — only plays by itself muted, without sound
 // or after a gesture). Tries play() with sound; if the policy blocks it (NotAllowed without
@@ -264,8 +238,9 @@ export function recoverHlsFatal(hls: Hls, data: ErrorData): boolean {
 // desktop, where autoplay with sound is allowed, the first play() already succeeds and the
 // video does NOT stay muted. Used both on hls.js (desktop) and the native <video>.
 export function tryAutoplayMutedFallback(v: HTMLVideoElement) {
-  v.play().catch(() => {
-    v.muted = true
+  v.play().catch((err: unknown) => {
+    // AbortError: the source was swapped meanwhile, not the policy.
+    if ((err as Error | undefined)?.name !== 'AbortError') v.muted = true
     v.play().catch(() => {})
   })
 }

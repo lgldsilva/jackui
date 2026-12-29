@@ -75,7 +75,7 @@ vi.mock('./player/useCast', async () => {
   const actual = await vi.importActual<typeof import('./player/useCast')>('./player/useCast')
   return { useCast: (args: Parameters<typeof actual.useCast>[0]) => { tv.onReturn = args.onReturn; return actual.useCast(args) } }
 })
-vi.mock('./player/useVideoFallback', () => ({ useVideoFallback: () => ({ videoDiagnostic: null, handleVideoError: () => {} }) }))
+vi.mock('./player/useVideoFallback', () => ({ useVideoFallback: () => ({ videoDiagnostic: () => ({ isTranscoded: true }), handleVideoError: () => {} }) }))
 vi.mock('./player/usePlayerShellFocus', async () => {
   const { useRef } = await vi.importActual<typeof import('react')>('react')
   return { usePlayerShellFocus: () => useRef<HTMLDivElement>(null) }
@@ -96,6 +96,10 @@ type ViewProps = {
   videoRef: { current: Partial<HTMLVideoElement> | null }
   progressStore: { getSnapshot: () => { currentTime: number } }
   onVideoError: () => void
+  onPlaybackFailure: (failure: { reason: string }) => void
+  onVideoCanPlay: () => void
+  videoError: boolean
+  renderVideoError: () => { props: { lastErrorDiag: unknown; onRetry: () => void } }
 }
 const view = vi.hoisted(() => ({ props: null as unknown }))
 vi.mock('./player/ActiveStreamView', () => ({ ActiveStreamView: (props: unknown) => { view.props = props; return null } }))
@@ -273,4 +277,22 @@ describe('PlayerModal watched accumulator', () => {
     expect(seen().lastTickRef.current).toBe(0)
     expect(consoleErrors).toEqual([])
   })
+})
+
+it('explains a source that hls.js gave up on and tries again from the same position', async () => {
+  render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+  act(() => { session.open({ infoHash: 'a', name: 'a', files: [] }) })
+  const props = () => view.props as ViewProps
+  props().videoRef.current = { currentTime: 73 }
+  await act(async () => { props().onPlaybackFailure({ reason: 'no_seeds' }) })
+  expect(props().videoError).toBe(true)
+  const screen = props().renderVideoError()
+  expect(screen.props.lastErrorDiag).toEqual({ isTranscoded: true, failure: { reason: 'no_seeds' } })
+
+  act(() => { screen.props.onRetry() })
+  expect(props().videoError).toBe(false)
+  const fresh = { currentTime: 0 }
+  props().videoRef.current = fresh
+  act(() => { props().onVideoCanPlay() })
+  expect(fresh.currentTime).toBe(73)
 })

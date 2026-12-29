@@ -4,37 +4,6 @@ import {
   libraryUpdateResume,
 } from '../../api/client'
 import { isLocalHash } from '../../api/local'
-import { formatRate } from '../../lib/format'
-
-export function buildErrorInfo(peers: number, starving: boolean, info: TorrentInfo | null, transcodeFailed = false): { title: string; detail: string } {
-  if (peers === 0) {
-    return {
-      title: 'No seeds available',
-      detail: 'Nobody is sharing this torrent right now. There is nowhere to download the data to play it.',
-    }
-  }
-  if (starving) {
-    const suffix = peers === 1 ? '' : 's'
-    return {
-      title: 'Download too slow for streaming',
-      detail: `Downloading at ${formatRate(info?.downRate ?? 0)} from ${peers} peer${suffix} — too slow to watch in real time (4K needs ~3.7 MB/s). Download the full file before watching.`,
-    }
-  }
-  if (transcodeFailed) {
-    // The failing source was already the transcoded HLS stream — blaming the
-    // browser codec here sent users (and agents) down the wrong path while the
-    // real cause was an encoder failure server-side (e.g. NVENC rejecting an
-    // invalid -level:v).
-    return {
-      title: 'Server transcode failed',
-      detail: 'The stream was routed to the server transcoder but never became playable — the encoder failed to start. Check the server logs (filter "hls"/ffmpeg); this is not a browser codec issue.',
-    }
-  }
-  return {
-    title: 'Format not supported by the browser',
-    detail: 'Incompatible codec or container (probably HEVC/x265 or MKV). Use the "Open in VLC" link below to play locally.',
-  }
-}
 
 export function tryPrefetchNext(props: {
   v: HTMLVideoElement

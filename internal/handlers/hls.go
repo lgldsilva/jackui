@@ -178,7 +178,7 @@ func serveHLSMediaPlaylist(hc *hlsCtx) {
 	if err != nil {
 		return
 	}
-	if !waitForMasterPlaylist(hc, sess) {
+	if !waitForMasterPlaylist(hc, sess, complete) {
 		return
 	}
 	serveHLSPlaylist(hc.c, sess)
@@ -443,9 +443,24 @@ func openCompletedFile(hc *hlsCtx) (io.ReadSeekCloser, int64, bool) {
 	return f, stat.Size(), true
 }
 
+// hlsStallCode names what kept the first segment from being ready. A complete
+// source is read from disk, so the swarm is never the reason.
+func hlsStallCode(complete bool, peers int, downloaded int64) string {
+	switch {
+	case complete:
+		return "transcode_failed"
+	case peers == 0:
+		return "no_seeds"
+	case downloaded < 30<<20:
+		return "slow_download"
+	default:
+		return "transcode_failed"
+	}
+}
+
 // waitForMasterPlaylist blocks until the first HLS segment is ready. On failure
-// it classifies the reason (no_seeds, slow_download) and responds with 503.
-func waitForMasterPlaylist(hc *hlsCtx, sess *transcode.HLSSession) bool {
+// it responds with 503 and the reason (see hlsStallCode).
+func waitForMasterPlaylist(hc *hlsCtx, sess *transcode.HLSSession, complete bool) bool {
 	ctx := hc.c.Request.Context()
 	if err := sess.WaitForMaster(ctx, 2*time.Minute); err != nil {
 		if ctx.Err() != nil {
@@ -457,13 +472,7 @@ func waitForMasterPlaylist(hc *hlsCtx, sess *transcode.HLSSession) bool {
 			resp["peers"] = info.Peers
 			if hc.fileIdx >= 0 && hc.fileIdx < len(info.Files) {
 				resp["fileProgress"] = info.Files[hc.fileIdx].Progress
-				downloaded := info.Files[hc.fileIdx].Downloaded
-				switch {
-				case info.Peers == 0:
-					resp["code"] = "no_seeds"
-				case downloaded < 30<<20:
-					resp["code"] = "slow_download"
-				}
+				resp["code"] = hlsStallCode(complete, info.Peers, info.Files[hc.fileIdx].Downloaded)
 			}
 		}
 		httpshared.RespondErrorFields(hc.c, http.StatusServiceUnavailable, err, resp)
