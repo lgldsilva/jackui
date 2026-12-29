@@ -26,7 +26,7 @@ func newFavAPI(t *testing.T) favAPI {
 	gin.SetMode(gin.TestMode)
 	s := newStreamerWithFavs(t)
 	r := gin.New()
-	r.Use(middleware.RevealHidden())
+	r.Use(middleware.RevealHidden(), middleware.Incognito())
 	r.POST("/favorite", StreamFavorite(s))
 	r.DELETE("/favorite/:name", StreamUnfavorite(s))
 	r.PATCH("/favorite/:name/folder", FavoriteMoveToFolder(s))
@@ -164,5 +164,27 @@ func TestBatchMatchesNamesByteForByte(t *testing.T) {
 	a.do("POST", "/batch/remove", fmt.Sprintf(`{"names":[%s]}`, quoted), false)
 	if a.folderOf(name) != -1 {
 		t.Error("favorite not removed")
+	}
+}
+
+// Regression: watching for five minutes in incognito left the title in the favorites.
+func TestStreamFavoriteRefusesAutomaticInIncognito(t *testing.T) {
+	a := newFavAPI(t)
+	for _, tc := range []struct {
+		name, reason, incognito string
+		code                    int
+	}{
+		{"watched in incognito", "auto-5min", "1", http.StatusForbidden},
+		{"picked in incognito", "manual", "1", http.StatusOK},
+		{"picked, old client", "", "1", http.StatusOK},
+		{"watched", "auto-5min", "", http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/favorite", bytes.NewBufferString(fmt.Sprintf(`{"name":%q,"reason":%q}`, tc.name, tc.reason)))
+		req.Header.Set("X-JackUI-Incognito", tc.incognito)
+		w := httptest.NewRecorder()
+		a.router.ServeHTTP(w, req)
+		if kept := a.folderOf(tc.name) == 0; w.Code != tc.code || kept != (tc.code == http.StatusOK) {
+			t.Errorf("%s: %d, kept %v, want %d", tc.name, w.Code, kept, tc.code)
+		}
 	}
 }
