@@ -116,6 +116,11 @@ func (s *Service) existingDirect(ctx context.Context, userID int64, id string, a
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
+	if existing.State == publicationintent.Failed {
+		if err := at.mayRestage(existing); err != nil {
+			return publicationintent.Intent{}, err
+		}
+	}
 	if !IsSwarmSource(existing.SourcePath) {
 		if at.remote && existing.State != publicationintent.RemoteVerified {
 			return publicationintent.Intent{}, ErrOtherNode
@@ -128,9 +133,6 @@ func (s *Service) existingDirect(ctx context.Context, userID int64, id string, a
 		return s.existingIntent(ctx, userID, id, at)
 	}
 	if existing.State == publicationintent.Failed {
-		if err := at.mayRestage(existing); err != nil {
-			return publicationintent.Intent{}, err
-		}
 		again, rerr := s.cfg.Intents.RestageOn(ctx, userID, id, at.intentPlacement())
 		if !errors.Is(rerr, publicationintent.ErrConflict) {
 			return again, rerr

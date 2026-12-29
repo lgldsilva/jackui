@@ -228,12 +228,21 @@ func TestExistingDirectKeepsOneCancelledMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc.cfg.Intents = &cancelsOnRead{Store: e.store}
-	for range 2 { // the first read still finds it active
-		_, _ = e.svc.existingDirect(ctx, 5, in.ID, placement{node: "node-pub", keepCancelled: true})
+	// The same file at another destination, from a completed download.
+	in.ID, in.DestinationID, in.SourcePath = "local-one", "l2", "torrent/"+hash.HexString()+"/0"
+	if in, err = e.store.Create(ctx, in); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := e.svc.existingIntent(ctx, 5, in.ID, placement{keepCancelled: true}); !errors.Is(err, errKeptCancelled) {
-		t.Errorf("err = %v, want it kept", err)
+	racing := &cancelsOnRead{Store: e.store}
+	e.svc.cfg.Intents = racing
+	at := placement{node: "node-pub", keepCancelled: true}
+	if _, err := e.svc.existingDirect(ctx, 5, in.ID, at); !racing.done || !errors.Is(err, errKeptCancelled) {
+		t.Errorf("cancelled between the reads: %v, want it kept", err)
+	}
+	// Asked for on another node, it is kept as well: that is not a failure.
+	at = placement{node: "other", picked: true, remote: true, keepCancelled: true}
+	if _, err := e.svc.existingDirect(ctx, 5, in.ID, at); !errors.Is(err, errKeptCancelled) {
+		t.Errorf("on another node: %v, want it kept", err)
 	}
 	if got, err := e.store.Get(ctx, in.ID); err != nil || got.State != publicationintent.Failed {
 		t.Errorf("state = %s, %v; want it still cancelled", got.State, err)

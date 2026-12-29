@@ -57,8 +57,8 @@ type recCacheEntry struct {
 	items   []recItem
 }
 
-// recCurtain is what a request must not see, read ONCE: the list is built and
-// cached with the same reading, or one built while a title was briefly shown
+// recCurtain is what a request must not see: the list is built at least as closed
+// as the reading it is cached with, or one built while a title was briefly shown
 // would be served after it was hidden again.
 type recCurtain struct {
 	open    bool // the request reveals hidden items
@@ -112,6 +112,16 @@ func (r recCurtain) visible(c *gin.Context, entries []library.Entry) []library.E
 		entries = slices.DeleteFunc(entries, isLocalEntry)
 	}
 	return dropUnderHiddenPaths(filterLocalLibrary(c, dropHiddenLibrary(entries, r.curtain)), r.paths)
+}
+
+// closed is visible, by this reading and by a new one: what was hidden since counts
+// too, what was shown since does not.
+func (r recCurtain) closed(c *gin.Context, s *streamer.Streamer, userID int, entries []library.Entry) ([]library.Entry, error) {
+	now, err := readRecCurtain(c, s, userID)
+	if err != nil {
+		return nil, err
+	}
+	return now.visible(c, r.visible(c, entries)), nil
 }
 
 // recCacheGet returns the memoized result only when it's fresh AND was built with
@@ -208,7 +218,9 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 		// local hidden paths, mirroring what /api/library drops. Without the
 		// local pass a watched file under a hidden local folder still seeded
 		// recs and surfaced its title via BecauseOf.
-		entries = hidden.visible(ctx, entries)
+		if entries, err = hidden.closed(ctx, s, userID, entries); abortIfNoCurtain(ctx, err) {
+			return
+		}
 		// Favorites first, audio dropped, capped — see seedCandidates.
 		candidates := seedCandidates(favoriteSeedEntries(ctx.Request.Context(), s, userID, hidden), entries)
 

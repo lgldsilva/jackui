@@ -210,6 +210,23 @@ func TestRecommendations_OneReadingOfWhatIsHidden(t *testing.T) {
 	}
 }
 
+// A watched title hidden after the request's first reading must not seed either.
+func TestRecommendations_TitleHiddenWhileTheListIsBuilt(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s, fav := recStreamer(t)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/recommendations", nil)
+	before, err := readRecCurtain(c, s, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hideFavourite(t, fav, 0, "hiddenhash", "Secret Movie")
+	got, err := before.closed(c, s, 0, []library.Entry{{Name: "Watched", InfoHash: "hiddenhash"}, {Name: "Seen", InfoHash: "seenhash"}})
+	if err != nil || len(got) != 1 || got[0].Name != "Seen" {
+		t.Errorf("watched = %+v, %v; want the title just hidden left out", got, err)
+	}
+}
+
 func TestDismissRecommendation_PersistsAndScopesPerUser(t *testing.T) {
 	lib := newRecLib(t)
 
