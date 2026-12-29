@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -78,16 +79,83 @@ func (s *Streamer) writeCleanTemp(mi *metainfo.MetaInfo) (*os.File, error) {
 // texts were cleaned is answered with a cleaned copy that nobody else sees: the
 // cached file, which an add may be replacing right now, is not touched.
 func (s *Streamer) OpenCleanMetainfo(ctx context.Context, h metainfo.Hash) (*os.File, error) {
+	return s.openMetainfo(ctx, h, func(mi *metainfo.MetaInfo) *metainfo.MetaInfo { return mi })
+}
+
+// OpenMetainfoWithTrackers is OpenCleanMetainfo for a caller who may not see
+// what is cached: the cache is shared, and an announce, a web seed or a comment
+// may carry the passkey of whoever added the torrent, in a form nobody can
+// recognise. The copy has the caller's own trackers and, unless the torrent is
+// private, the well-known public ones among the cached.
+func (s *Streamer) OpenMetainfoWithTrackers(ctx context.Context, h metainfo.Hash, trackers []string) (*os.File, error) {
+	return s.openMetainfo(ctx, h, func(mi *metainfo.MetaInfo) *metainfo.MetaInfo {
+		out := metainfo.MetaInfo{InfoBytes: mi.InfoBytes, PieceLayers: provenLayers(mi)}
+		for _, tr := range append(slices.Clone(trackers), sharedTrackers(mi)...) {
+			if !slices.ContainsFunc(out.AnnounceList, func(tier []string) bool { return tier[0] == tr }) {
+				out.AnnounceList = append(out.AnnounceList, []string{tr})
+			}
+		}
+		if len(out.AnnounceList) > 0 {
+			out.Announce = out.AnnounceList[0][0]
+		}
+		return &out
+	})
+}
+
+// sharedTrackers is the trackers of a cached torrent that anyone may see: none
+// for a private one, else the public ones JackUI itself knows. No other URL is
+// known to be the same for everybody.
+func sharedTrackers(mi *metainfo.MetaInfo) (shared []string) {
+	cached := append([][]string{{mi.Announce}}, mi.AnnounceList...)
+	if privateInfoBytes(mi.InfoBytes) || protectedAnnounces(cached) {
+		return nil
+	}
+	for _, tr := range slices.Concat(cached...) {
+		if slices.ContainsFunc(publicTrackers, func(tier []string) bool { return slices.Contains(tier, tr) }) {
+			shared = append(shared, tr)
+		}
+	}
+	return shared
+}
+
+// provenLayers is the piece layers (BitTorrent v2) that the info itself vouches
+// for, nil when it does not: any other entry is free text.
+func provenLayers(mi *metainfo.MetaInfo) map[string]string {
+	if len(mi.PieceLayers) == 0 {
+		return nil
+	}
+	info, err := mi.UnmarshalInfo()
+	if err != nil || metainfo.ValidatePieceLayers(mi.PieceLayers, &info.FileTree, info.PieceLength) != nil {
+		return nil
+	}
+	proven := map[string]string{}
+	info.FileTree.Walk(nil, func(_ []string, f *metainfo.FileTree) {
+		if f.IsDir() {
+			return
+		}
+		if root := f.PiecesRootAsByteArray(); root.Ok {
+			if layer, ok := mi.PieceLayers[string(root.Value[:])]; ok {
+				proven[string(root.Value[:])] = layer
+			}
+		}
+	})
+	return proven
+}
+
+// openMetainfo serves h's cached file itself when edit and the cleaning leave
+// it alone, a private copy otherwise.
+func (s *Streamer) openMetainfo(ctx context.Context, h metainfo.Hash, edit func(*metainfo.MetaInfo) *metainfo.MetaInfo) (*os.File, error) {
 	cached, err := os.Open(s.metainfoPath(h))
 	if err != nil {
 		return nil, err
 	}
 	serve := cached
 	err = parseInTurn(ctx, cached, func(mi *metainfo.MetaInfo) error {
-		if c := cleanMetainfo(mi); c.Comment == mi.Comment && c.CreatedBy == mi.CreatedBy {
+		out := edit(mi)
+		if c := cleanMetainfo(out); out == mi && c.Comment == mi.Comment && c.CreatedBy == mi.CreatedBy {
 			return nil
 		}
-		copied, err := s.writeCleanTemp(mi)
+		copied, err := s.writeCleanTemp(out)
 		if err != nil {
 			return err
 		}
