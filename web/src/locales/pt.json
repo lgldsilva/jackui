@@ -1163,7 +1163,8 @@
       "pauseTorrentTitle": "Pausa o torrent (retomável; o que já baixou fica no cache)",
       "stopStreamingTitle": "Encerra e remove o torrent do streaming (diferente de Pausar; o cache já baixado não é apagado)",
       "etaRemaining": "~{{time}} restantes",
-      "statusMoving": "Movendo"
+      "statusMoving": "Movendo",
+      "priorityApply": "Aplicar"
     },
     "queueCard": {
       "live": "ao vivo",
@@ -1907,7 +1908,9 @@
     "sortSize": "Tamanho",
     "sortBy": "Ordenar por",
     "sortDirAscTitle": "Crescente — clique p/ decrescente",
-    "sortDirDescTitle": "Decrescente — clique p/ crescente"
+    "sortDirDescTitle": "Decrescente — clique p/ crescente",
+    "moveConfirm": "Mover",
+    "moveCount": "Mover {{count}}"
   },
   "local": {
     "cancel": "Cancelar",
@@ -1928,7 +1931,7 @@
     "uploadButton": "Upload",
     "uploadTitle": "Enviar arquivo para esta pasta",
     "duplicatesButton": "Duplicados",
-    "duplicatesTitle": "Encontrar arquivos com conteúdo idêntico (nomes diferentes) e apagar as cópias",
+    "duplicatesTitle": "Encontrar arquivos que parecem idênticos (nomes diferentes) e apagar as cópias confirmadas",
     "reclassifyButton": "Reclassificar pasta",
     "reclassifyTitle": "Reclassificar e organizar esta pasta via IA (estilo Plex), mantendo o vínculo com o torrent",
     "searchPlaceholder": "Buscar arquivo...",
@@ -2028,19 +2031,35 @@
     "duplicates": {
       "title": "Limpar duplicados",
       "fetchError": "Erro ao buscar duplicados",
-      "deleteError": "Erro ao apagar duplicados",
       "selectionSummary": "{{count}} selecionado(s) · libera {{size}}",
       "noneSelected": "Nenhum selecionado",
-      "deleteSelected": "Apagar selecionados",
-      "comparing": "Comparando conteúdo dos arquivos…",
-      "comparingHint": "Em mounts de rede (rclone) isto pode demorar.",
+      "deleteSelected": "Conferir e apagar",
+      "comparing": "Procurando arquivos parecidos…",
+      "comparingHint": "Compara o tamanho, o começo e o fim de cada arquivo. Em mounts de rede (rclone) isto pode demorar.",
       "empty": "Nenhum arquivo duplicado encontrado nesta pasta.",
-      "groupsCount": "{{count}} grupo(s) de duplicados (mesmo conteúdo, nomes diferentes)",
+      "groupsCount": "{{count}} grupo(s) de possíveis duplicados. O conteúdo inteiro é conferido antes de apagar.",
       "markExtras": "Marcar extras (manter 1 por grupo)",
       "copiesEach": "{{count}} cópias · {{size}} cada",
       "selectCopy": "Selecionar cópia {{name}}",
       "removedNotice": "{{count}} duplicado(s) removido(s).",
-      "noneRemoved": "Nenhum arquivo removido."
+      "noneRemoved": "Nenhum arquivo removido.",
+      "checking": "Conferindo o conteúdo: {{current}} de {{total}}…",
+      "keptNotice": "{{count}} arquivo(s) não apagado(s):",
+      "remoteNotice": "Esta pasta fica em um disco remoto (Drive ou rede). Aqui a lista é só informativa: conferir o conteúdo baixaria os arquivos inteiros, e um atalho parece uma cópia. Nada será apagado por esta tela.",
+      "reason": {
+        "denied": "você não pode apagar este arquivo.",
+        "not_file": "o arquivo não existe mais ou é um atalho.",
+        "no_copy": "nenhuma outra cópia do grupo ficaria. Deixe pelo menos uma desmarcada.",
+        "different": "o conteúdo é diferente do arquivo que fica. Um dos dois pode estar incompleto.",
+        "same_file": "é o mesmo arquivo do disco com outro nome. Apagar não liberaria espaço.",
+        "remote": "está em um disco remoto, onde não dá para conferir o conteúdo com segurança.",
+        "downloading": "ele ou a cópia que fica ainda faz parte de um download ou de uma movimentação em andamento.",
+        "changed": "um dos arquivos mudou durante a conferência.",
+        "unreadable": "não foi possível ler o arquivo inteiro.",
+        "cancelled": "a conferência foi interrompida antes dele.",
+        "no_answer": "o servidor não respondeu. Veja na pasta se ele ainda está lá.",
+        "failed": "o servidor não conseguiu apagar."
+      }
     },
     "move": {
       "error": "Erro ao mover",

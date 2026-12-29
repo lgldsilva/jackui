@@ -1163,7 +1163,8 @@
       "pauseTorrentTitle": "Pauses the torrent (resumable; what's downloaded stays in cache)",
       "stopStreamingTitle": "Ends and removes the torrent from streaming (different from Pause; the downloaded cache is not deleted)",
       "etaRemaining": "~{{time}} remaining",
-      "statusMoving": "Moving"
+      "statusMoving": "Moving",
+      "priorityApply": "Apply"
     },
     "queueCard": {
       "live": "live",
@@ -1907,7 +1908,9 @@
     "sortSize": "Size",
     "sortBy": "Sort by",
     "sortDirAscTitle": "Ascending — click for descending",
-    "sortDirDescTitle": "Descending — click for ascending"
+    "sortDirDescTitle": "Descending — click for ascending",
+    "moveConfirm": "Move",
+    "moveCount": "Move {{count}}"
   },
   "local": {
     "cancel": "Cancel",
@@ -1928,7 +1931,7 @@
     "uploadButton": "Upload",
     "uploadTitle": "Upload a file to this folder",
     "duplicatesButton": "Duplicates",
-    "duplicatesTitle": "Find files with identical content (different names) and delete the copies",
+    "duplicatesTitle": "Find files that look identical (different names) and delete the confirmed copies",
     "reclassifyButton": "Reclassify folder",
     "reclassifyTitle": "Reclassify and organize this folder via AI (Plex-style), keeping the torrent link",
     "searchPlaceholder": "Search file...",
@@ -2028,19 +2031,35 @@
     "duplicates": {
       "title": "Clean duplicates",
       "fetchError": "Error fetching duplicates",
-      "deleteError": "Error deleting duplicates",
       "selectionSummary": "{{count}} selected · frees {{size}}",
       "noneSelected": "None selected",
-      "deleteSelected": "Delete selected",
-      "comparing": "Comparing file contents…",
-      "comparingHint": "On network mounts (rclone) this can take a while.",
+      "deleteSelected": "Check and delete",
+      "comparing": "Looking for similar files…",
+      "comparingHint": "Compares the size, start and end of each file. On network mounts (rclone) this can take a while.",
       "empty": "No duplicate files found in this folder.",
-      "groupsCount": "{{count}} duplicate group(s) (same content, different names)",
+      "groupsCount": "{{count}} group(s) of possible duplicates. The whole content is checked before deleting.",
       "markExtras": "Mark extras (keep 1 per group)",
       "copiesEach": "{{count}} copies · {{size}} each",
       "selectCopy": "Select copy {{name}}",
       "removedNotice": "{{count}} duplicate(s) removed.",
-      "noneRemoved": "No files removed."
+      "noneRemoved": "No files removed.",
+      "checking": "Checking the content: {{current}} of {{total}}…",
+      "keptNotice": "{{count}} file(s) not deleted:",
+      "remoteNotice": "This folder is on a remote disk (Drive or network). Here the list is for information only: checking the content would download the whole files, and a shortcut looks like a copy. Nothing will be deleted from this screen.",
+      "reason": {
+        "denied": "you may not delete this file.",
+        "not_file": "the file is gone or is a shortcut.",
+        "no_copy": "no other copy of the group would remain. Leave at least one unchecked.",
+        "different": "its content differs from the file that stays. One of the two may be incomplete.",
+        "same_file": "it is the same file on disk under another name. Deleting it would free no space.",
+        "remote": "it is on a remote disk, where the content cannot be checked safely.",
+        "downloading": "it or the copy that stays still belongs to a download or a move in progress.",
+        "changed": "one of the files changed during the check.",
+        "unreadable": "the whole file could not be read.",
+        "cancelled": "the check stopped before reaching it.",
+        "no_answer": "the server did not answer. Look in the folder to see if it is still there.",
+        "failed": "the server could not delete it."
+      }
     },
     "move": {
       "error": "Error moving",
