@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, cleanup } from '@testing-library/react'
 import { AuthProvider, useAuth, purgeUserScopedUiKeys } from './AuthContext'
+import { receiveMagnet, takeIncoming } from '../lib/incomingQueue'
 import { save } from '../lib/storage'
 
 // ── direct: the purge itself ────────────────────────────────────────────────
@@ -121,8 +122,13 @@ describe('logout sweeps user-scoped UI keys', () => {
     )
     await waitFor(() => expect(screen.getByText('anon')).toBeInTheDocument())
 
+    const link = 'magnet:?xt=urn:btih:' + 'a'.repeat(40)
+    receiveMagnet(link)
     await user.click(screen.getByRole('button', { name: 'login' }))
     await waitFor(() => expect(screen.getByText('alice')).toBeInTheDocument())
+
+    expect(takeIncoming()).toEqual([link]) // a link from before sign-in
+    receiveMagnet(link)
 
     // User-scoped UI state accumulated during the session…
     save('pinnedSearches', ['arch'])
@@ -140,5 +146,7 @@ describe('logout sweeps user-scoped UI keys', () => {
     expect(localStorage.getItem('jackui:library.filter')).toBeNull()
     expect(localStorage.getItem('jackui:downloads.completedFilter')).toBeNull()
     expect(localStorage.getItem('jackui:mediaModePref')).toBe('"audio"')
+    expect(sessionStorage.getItem('jackui.incomingMagnets')).toBeNull()
+    expect(takeIncoming()).toEqual([])
   })
 })

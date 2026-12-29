@@ -8,6 +8,7 @@ import { getSWRSessionGeneration, invalidateSWR } from '../lib/swrCache'
 import { isIncognito, resetIncognitoFlag, clearIncognitoData } from '../lib/incognito'
 import { setRevealHidden } from '../lib/reveal'
 import { releasePushOnSignOut, syncPush } from '../lib/push'
+import { setIncomingSession } from '../lib/incomingQueue'
 import { forgetReturnPath } from '../lib/returnPath'
 import { clearPlaylistSnapshot } from '../components/player/playlistSnapshot'
 import { REFRESH_MAX_ATTEMPTS, httpStatusOf, isAuthRejection, refreshBackoffMs, shouldAttemptRefresh, shouldBootstrapRefresh } from './refreshPolicy'
@@ -174,6 +175,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setUser(null)
       setSessionVersion((v) => v + 1)
       const access = load<string>(ACCESS_KEY, '')
+      setIncomingSession(access ? getActiveTabEpoch() : null)
       if (!access) {
         forgetReturnPath() // each tab keeps its own
         setLoading(false)
@@ -208,6 +210,9 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     const restore = async () => {
       const restoreEpoch = getActiveTabEpoch()
       const access = load<string>(ACCESS_KEY, '')
+      // Bind incoming desktop links before waiting for /me: another tab
+      // can switch accounts while the restore is in flight.
+      setIncomingSession(access ? restoreEpoch : null)
       const cfgPromise = api.get<{ enabled: boolean }>('/auth/config')
       const mePromise = access ? api.get<AuthUser>('/auth/me').then(
         res => ({ ok: true as const, data: res.data }),
@@ -259,7 +264,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     remove(REFRESH_KEY)
     clearMediaToken()
     invalidateSWR()
-    advanceSessionEpoch()
+    setIncomingSession(advanceSessionEpoch())
     setUser(nextUser)
     setLoading(false)
   }, [])
@@ -503,6 +508,7 @@ function clearTokens() {
   // Private-session hygiene: do not leave the next browser user with the
   // previous session's playlist, open curtain, or inherited incognito toggle.
   clearPlaylistSnapshot()
+  setIncomingSession(null)
   resetIncognitoFlag()
   setRevealHidden(false)
   // User-scoped UI state must not leak into the next session either.

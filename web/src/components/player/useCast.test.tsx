@@ -6,12 +6,13 @@ import i18n from '../../lib/i18n'
 import { CastBar } from './CastBar'
 import { CastMenu } from './CastMenu'
 import { castSubtitle, type SubtitleChoice } from './castSubtitle'
+import { useResumePlayback } from './useResumePlayback'
 import { useCast } from './useCast'
 import { useState } from 'react'
 
-const m = vi.hoisted(() => ({ devices: vi.fn(), start: vi.fn(), get: vi.fn(), command: vi.fn(), stop: vi.fn(), resume: vi.fn() }))
+const m = vi.hoisted(() => ({ library: vi.fn(), devices: vi.fn(), start: vi.fn(), get: vi.fn(), command: vi.fn(), stop: vi.fn(), resume: vi.fn() }))
 vi.mock('../../api/cast', () => ({ castDevices: m.devices, castStart: m.start, castGet: m.get, castCommand: m.command, castStop: m.stop }))
-vi.mock('../../api/client', async original => ({ ...await original<object>(), libraryUpdateResume: m.resume }))
+vi.mock('../../api/client', async original => ({ ...await original<object>(), libraryUpdateResume: m.resume, libraryGetByHash: m.library }))
 
 const HASH = 'a'.repeat(40)
 const info = {
@@ -55,7 +56,56 @@ beforeEach(async () => {
 })
 afterEach(() => { cleanup(); video.remove(); vi.useRealTimers() })
 
+function LibraryPlayer({ file, hash = HASH }: { file: number; hash?: string }) {
+  const [position, setPosition] = useState<number | null>(null)
+  const [id, setId] = useState<number | null>(null)
+  const torrent = { ...info, infoHash: hash }
+  useResumePlayback({
+    info: torrent, selectedFile: file, videoRef: { current: video }, libraryEntryID: id, incognito: false,
+    audioMode: false, blessed: true, resumePosition: position, setLibraryEntryID: setId,
+    setResumePosition: setPosition, setShowResumePrompt: () => {},
+  })
+  return <><span data-testid="local">{id}/{position}</span>
+    <Harness info={torrent} selectedFile={file} resumePosition={position} libraryEntryID={id} /></>
+}
+
 describe('play on TV', () => {
+  const entry = { id: 7, infoHash: HASH.toUpperCase(), lastFileIndex: 0, primaryFileIndex: 1, resumeSeconds: 1200, durationSeconds: 3600 }
+  it.each([[0, 0, 1200], [1, 0, 0], [0, -1, 0], [1, -1, 1200]])('matches file %i to library file %i before resuming here or on TV', async (file, lastFileIndex, position) => {
+    m.library.mockResolvedValue({ ...entry, lastFileIndex })
+    await openLibrary(file)
+    expect(screen.getByTestId('local').textContent).toBe('7/' + (position || ''))
+    await click('Play on TV')
+    await click(/Sala/, 'menuitem')
+    expect(m.start).toHaveBeenCalledWith(expect.objectContaining({ fileIndex: file, position }))
+  })
+
+  async function openLibrary(file: number) {
+    const player = render(<LibraryPlayer file={file} />)
+    await flush()
+    return player
+  }
+
+  it('drops the local prompt after the saved episode changes', async () => {
+    m.library.mockResolvedValue(entry)
+    const { rerender } = await openLibrary(0)
+    expect(screen.getByTestId('local').textContent).toBe('7/1200')
+    rerender(<LibraryPlayer file={1} />)
+    expect(screen.getByTestId('local').textContent).toBe('7/')
+  })
+
+  it.each(['file', 'torrent'])('ignores a late resume after changing the %s', async change => {
+    let reply!: (v: typeof entry) => void
+    m.library.mockReturnValueOnce(new Promise(resolve => { reply = resolve })).mockResolvedValue(null)
+    const { rerender } = await openLibrary(0)
+    rerender(change === 'file' ? <LibraryPlayer file={1} /> : <LibraryPlayer file={0} hash={'b'.repeat(40)} />)
+    await act(async () => reply(entry))
+    expect(screen.getByTestId('local').textContent).toBe(change === 'file' ? '7/' : '/')
+    await click('Play on TV')
+    await click(/Sala/, 'menuitem')
+    expect(m.start).toHaveBeenCalledWith(expect.objectContaining({ position: 0 }))
+  })
+
   it('starts at the current position, pauses here and follows the TV', async () => {
     video.currentTime = 40
     await open({ subtitle: { ...noSub, subActive: '123' } })
