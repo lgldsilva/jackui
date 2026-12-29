@@ -47,7 +47,7 @@ func (f *fakeContent) Stat(context.Context, int, string, int) (File, error) {
 	}
 	return File{Name: "Pasta/" + f.name, Size: int64(len(f.data))}, nil
 }
-func (f *fakeContent) Open(ctx context.Context, _ int, _ string, _ int) (io.ReadSeekCloser, error) {
+func (f *fakeContent) Open(ctx context.Context, _ int, _ string, _ int, _ File) (io.ReadSeekCloser, error) {
 	if f.open != nil {
 		return f.open(ctx)
 	}

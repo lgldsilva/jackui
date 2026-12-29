@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 
@@ -147,7 +148,7 @@ func TestCastAsksAboutPrivateDriveCopies(t *testing.T) {
 	e.until(id, "ended")
 	e.want(403, "forbidden", "ana", "POST", "/sessions", body(tv, ""))
 	ctx := t.Context()
-	if _, err := e.api.Content.Open(ctx, e.ids["ana"], castHash, 0); !errors.Is(err, errCastForbidden) {
+	if _, err := e.api.Content.Open(ctx, e.ids["ana"], castHash, 0, cast.File{}); !errors.Is(err, errCastForbidden) {
 		t.Errorf("open: %v, want refused", err)
 	}
 	if _, err := e.api.Content.Stat(ctx, e.ids["ana"], castHash, 0); !errors.Is(err, errCastForbidden) {
@@ -156,14 +157,18 @@ func TestCastAsksAboutPrivateDriveCopies(t *testing.T) {
 	if _, err := e.api.Content.mayPlay(ctx, 1, "x", 0, false); err == nil {
 		t.Error("a bad hash was accepted")
 	}
+	allowed, err := e.api.Content.Stat(ctx, e.ids["ana"], castHash, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
 	policy.err = errors.New("no database")
 	if _, err := e.api.Content.Stat(ctx, e.ids["ana"], castHash, 0); !errors.Is(err, policy.err) {
 		t.Errorf("stat without a database: %v", err)
 	}
-	if _, err := e.api.Content.open(ctx, e.ids["ana"], castHash, 1, true); !errors.Is(err, policy.err) {
+	if _, err := e.api.Content.open(ctx, e.ids["ana"], castHash, 1); !errors.Is(err, policy.err) {
 		t.Errorf("a new session read its subtitle without a database: %v", err)
 	}
-	if f, err := e.api.Content.Open(ctx, e.ids["ana"], castHash, 0); err != nil {
+	if f, err := e.api.Content.Open(ctx, e.ids["ana"], castHash, 3, allowed); err != nil {
 		t.Errorf("a session already allowed stops at once: %v", err)
 	} else {
 		_ = f.Close()
@@ -461,7 +466,7 @@ func TestCastContentFromTheSwarm(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	r, err := c.Open(ctx, 5, h.HexString(), 0)
+	r, err := c.Open(ctx, 5, h.HexString(), 0, cast.File{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,12 +487,123 @@ func TestCastContentFromTheSwarm(t *testing.T) {
 	if _, err := c.Stat(t.Context(), 5, "bad", 0); err == nil {
 		t.Fatal("bad hash")
 	}
-	if _, err := c.Open(t.Context(), 5, "bad", 0); err == nil {
+	if _, err := c.Open(t.Context(), 5, "bad", 0, cast.File{}); err == nil {
 		t.Fatal("bad hash")
 	}
 	var absent metainfo.Hash
 	absent[0] = 1
-	if _, err := c.Open(t.Context(), 5, absent.HexString(), 0); err == nil {
+	if _, err := c.Open(t.Context(), 5, absent.HexString(), 0, cast.File{}); err == nil {
 		t.Fatal("inactive torrent")
 	}
+}
+
+// While nobody can say what the account may play, a session goes on from the
+// copy it was allowed, and never moves to another one.
+func TestCastStaysOnItsCopyWhenNobodyCanTell(t *testing.T) {
+	policy := &drivePolicy{refused: map[int]bool{}, asked: map[driveQuestion]bool{}}
+	var e *castEnv
+	outages := map[string]func(){
+		"no answer about the Drive": func() { policy.err = errors.New("no database") },
+		"no answer about the download": func() {
+			if err := e.db.Close(); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, fail := range outages {
+		t.Run(name, func(t *testing.T) {
+			policy.err = nil
+			dir := t.TempDir()
+			e = newCastEnv(t, func(c *CastContent) { c.Drive, c.Streamer = policy, activeTorrent(t, dir) })
+			hash := activeHash(t)
+			own := filepath.Join(dir, "own.mkv")
+			if err := os.WriteFile(own, []byte("own"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			read := func(user string, stated cast.File) string {
+				f, err := e.api.Content.Open(t.Context(), e.ids[user], hash, 0, stated)
+				if err != nil {
+					return "refused"
+				}
+				defer func() { _ = f.Close() }()
+				got, err := io.ReadAll(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(got)
+			}
+			e.exec(`INSERT INTO downloads(user_id, info_hash, file_index, file_path, file_size, name, magnet, status) VALUES($1,$2,0,$3,3,'x','m','completed')`, e.ids["ana"], hash, own)
+			state := map[string]cast.File{}
+			for _, who := range []string{"ana", "bia"} {
+				f, err := e.api.Content.Stat(t.Context(), e.ids[who], hash, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				state[who] = f
+			}
+			fail()
+			if _, err := e.api.Content.Stat(t.Context(), e.ids["ana"], hash, 0); !errors.Is(err, errCastUnsure) {
+				t.Errorf("a new session: %v", err)
+			}
+			for what, got := range map[string]string{
+				"own": read("ana", state["ana"]), "swarm": read("bia", state["bia"]),
+				"refused": read("bia", cast.File{Source: "disk:/drive/of/ana.mkv"}), "refused ": read("bia", cast.File{}),
+			} {
+				if got != strings.TrimSpace(what) {
+					t.Errorf("read %q, want %q", got, what)
+				}
+			}
+			if err := os.Remove(own); err != nil { // the torrent has another copy
+				t.Fatal(err)
+			}
+			if got := read("ana", state["ana"]); got != "refused" {
+				t.Errorf("read %q after its copy went", got)
+			}
+		})
+	}
+}
+
+func activeInfo(t *testing.T) (*metainfo.MetaInfo, string) {
+	t.Helper()
+	piece := metainfo.HashBytes([]byte("swarm"))
+	raw, err := bencode.Marshal(metainfo.Info{Name: "film.mkv", PieceLength: 1 << 14, Length: 5, Pieces: piece[:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi := &metainfo.MetaInfo{InfoBytes: raw}
+	return mi, mi.HashInfoBytes().HexString()
+}
+
+func activeHash(t *testing.T) string {
+	_, hash := activeInfo(t)
+	return hash
+}
+
+// activeTorrent runs a torrent of one file, already in the cache folder.
+func activeTorrent(t *testing.T, dir string) *streamer.Streamer {
+	t.Helper()
+	mi, hash := activeInfo(t)
+	s, err := streamer.NewOfflineForTesting(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	out, err := os.Create(filepath.Join(dir, ".metainfo", hash+".torrent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = out.Close() }()
+	if err := mi.Write(out); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "film.mkv"), []byte("swarm"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnsureActive(t.Context(), "magnet:?xt=urn:btih:"+hash); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecheckAllFiles(t.Context(), metainfo.NewHashFromHex(hash)); err != nil {
+		t.Fatal(err)
+	}
+	return s
 }

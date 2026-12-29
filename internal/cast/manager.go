@@ -28,6 +28,9 @@ var (
 type File struct {
 	Name string
 	Size int64
+	// Source tells the copy Stat read, for Open to stay on it while nobody can
+	// say whether another one is allowed. Only Content reads it.
+	Source string
 }
 
 // Content gives access to the torrent files.
@@ -38,8 +41,8 @@ type Content interface {
 	Release(userID int, hash, session string)
 	// Stat fails when the file is neither downloaded nor active.
 	Stat(ctx context.Context, userID int, hash string, file int) (File, error)
-	// Open's reads end with ctx.
-	Open(ctx context.Context, userID int, hash string, file int) (io.ReadSeekCloser, error)
+	// Open opens the file stated is about. Its reads end with ctx.
+	Open(ctx context.Context, userID int, hash string, file int, stated File) (io.ReadSeekCloser, error)
 }
 
 // Allowed answers whether the account may still play these files of hash on the device. An

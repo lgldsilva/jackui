@@ -56,7 +56,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(out, r, "", time.Time{}, strings.NewReader(string(s.req.Subtitle)))
 		return
 	}
-	body, err := m.cfg.Content.Open(ctx, s.req.Claims.UserID, s.req.Hash, s.req.File)
+	body, err := m.cfg.Content.Open(ctx, s.req.Claims.UserID, s.req.Hash, s.req.File, s.file)
 	if err != nil {
 		http.NotFound(w, r)
 		return
