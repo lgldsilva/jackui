@@ -39,6 +39,9 @@ type castDeviceBody struct {
 	// on another port since the client read it.
 	Location string `json:"location"`
 	Users    []int  `json:"users"`
+	// Version is the one the edited registration came with. Without it (an
+	// older page) nobody can tell what the edit is based on: refused.
+	Version string `json:"version"`
 	// Verify reads the TV again, approving what is at its address; the TV
 	// already approved is looked for on the other ports first.
 	Verify bool `json:"verify"`
@@ -73,6 +76,9 @@ func (h *Cast) saveDevice(ctx context.Context, id int64, body castDeviceBody) (c
 	if id != 0 {
 		if before, err = h.Store.GetWithUsers(ctx, id); err != nil {
 			return cast.Device{}, err
+		}
+		if body.Version != before.Version { // Update holds it to before
+			return cast.Device{}, cast.ErrChanged
 		}
 	}
 	location := cmp.Or(strings.TrimSpace(body.Location), before.Location)

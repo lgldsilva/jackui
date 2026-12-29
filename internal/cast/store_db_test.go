@@ -150,6 +150,7 @@ func TestStoreUpdateRefusesWhatChangedMeanwhile(t *testing.T) {
 			} else {
 				mine.Location = c.want
 			}
+			mine.Version = mine.version()
 			if errors.Is(err, ErrChanged) != (c.want == "") || !reflect.DeepEqual(got, mine) {
 				t.Fatalf("%v; saved %+v, want %+v", err, got, mine)
 			}

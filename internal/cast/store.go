@@ -2,10 +2,12 @@ package cast
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
-	"sort"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -26,6 +28,16 @@ type Device struct {
 	Host     string `json:"host"`
 	UDN      string `json:"udn"`
 	Users    []int  `json:"users"` // who may use it, besides administrators
+	// Version changes with everything here but the port, which the server may
+	// find by itself. An editor sends back the one it read.
+	Version string `json:"version"`
+}
+
+// version sums up what an edit is based on.
+func (d Device) version() string {
+	raw, _ := json.Marshal([]any{d.Name, d.Host, d.UDN, d.Users}) // plain values never fail
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:16])
 }
 
 // Store keeps the registered TVs and who may use them.
@@ -69,6 +81,7 @@ func (s *Store) List(ctx context.Context) ([]Device, error) {
 		if u := users[list[i].ID]; u != nil {
 			list[i].Users = u
 		}
+		list[i].Version = list[i].version()
 	}
 	return list, nil
 }
@@ -121,6 +134,7 @@ func (s *Store) GetWithUsers(ctx context.Context, id int64) (Device, error) {
 	if d.ID == 0 {
 		return d, ErrNoDevice
 	}
+	d.Version = d.version()
 	return d, nil
 }
 
@@ -144,7 +158,7 @@ func (s *Store) Create(ctx context.Context, d Device) (Device, error) {
 	if err != nil {
 		return d, saveError(err)
 	}
-	if err := setUsers(ctx, tx, d); err != nil {
+	if err := setUsers(ctx, tx, &d); err != nil {
 		return d, err
 	}
 	return d, tx.Commit()
@@ -178,7 +192,7 @@ func (s *Store) Update(ctx context.Context, before, d Device) (Device, error) {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM cast_device_grants WHERE device_id = $1`, d.ID); err != nil {
 		return d, err
 	}
-	if err := setUsers(ctx, tx, d); err != nil {
+	if err := setUsers(ctx, tx, &d); err != nil {
 		return d, err
 	}
 	return d, tx.Commit()
@@ -187,9 +201,8 @@ func (s *Store) Update(ctx context.Context, before, d Device) (Device, error) {
 // settleLocation returns the address to save, or ErrChanged when what is
 // registered now is not what d was made from.
 func settleLocation(now, before, d Device) (string, error) {
-	same := now.Name == before.Name && now.Host == before.Host && now.UDN == before.UDN && slices.Equal(now.Users, before.Users)
 	switch {
-	case !same:
+	case now.version() != before.version():
 		return "", ErrChanged
 	case now.Location == before.Location || now.Location == d.Location:
 		return d.Location, nil
@@ -199,8 +212,12 @@ func settleLocation(now, before, d Device) (string, error) {
 	return "", ErrChanged
 }
 
-func setUsers(ctx context.Context, tx *sql.Tx, d Device) error {
-	sort.Ints(d.Users)
+// setUsers writes the users of a TV that has none, and completes d.
+func setUsers(ctx context.Context, tx *sql.Tx, d *Device) error {
+	users := append([]int{}, d.Users...)
+	slices.Sort(users)
+	d.Users = slices.Compact(users)
+	d.Version = d.version()
 	for _, uid := range d.Users {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO cast_device_grants (device_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, d.ID, uid); err != nil {
 			return saveError(err)

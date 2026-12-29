@@ -48,16 +48,17 @@ export const castStop = async (id: string): Promise<void> => {
   await api.delete(`/cast/sessions/${id}`)
 }
 
-export type CastAdminDevice = { id: number; name: string; location: string; host: string; udn: string; users: number[] }
+export type CastAdminDevice = { id: number; name: string; location: string; host: string; udn: string; users: number[]; version: string }
 
 export const castAdminList = async (): Promise<{ enabled: boolean; devices: CastAdminDevice[] }> => {
   const { data } = await api.get<{ enabled: boolean; devices: CastAdminDevice[] | null }>('/admin/cast/devices')
   return { enabled: data.enabled, devices: data.devices ?? [] }
 }
 
-/** Without a location the TV keeps the address the server has. */
-export const castAdminSave = async (d: Pick<CastAdminDevice, 'id' | 'name' | 'users'> & { location?: string }, verify = false): Promise<CastAdminDevice> => {
-  const body = { name: d.name, location: d.location, users: d.users, verify }
+/** Without a location the TV keeps the address the server has. The version is
+ * the one the edited TV was read with: the server refuses an edit of an older one. */
+export const castAdminSave = async (d: Pick<CastAdminDevice, 'id' | 'name' | 'users'> & { location?: string; version?: string }, verify = false): Promise<CastAdminDevice> => {
+  const body = { name: d.name, location: d.location, users: d.users, version: d.version, verify }
   const { data } = d.id
     ? await api.put<CastAdminDevice>(`/admin/cast/devices/${d.id}`, body)
     : await api.post<CastAdminDevice>('/admin/cast/devices', body)

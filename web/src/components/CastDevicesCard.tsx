@@ -6,7 +6,7 @@ import { castAdminDelete, castAdminList, castAdminSave, type CastAdminDevice } f
 import { castError } from '../lib/castError'
 import { UserAccessPicker } from './ExternalMountsCard'
 
-type Draft = Pick<CastAdminDevice, 'id' | 'name' | 'location' | 'users'>
+type Draft = Pick<CastAdminDevice, 'id' | 'name' | 'location' | 'users'> & { version?: string }
 
 function DeviceForm({ device, users, onSaved, onRemoved }: Readonly<{
   device: Draft
