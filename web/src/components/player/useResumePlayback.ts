@@ -61,9 +61,19 @@ export function useResumePlayback(deps: {
 
   // The entry ID belongs to the whole torrent, the position to just one file.
   const hash = info?.infoHash?.toLowerCase()
+  // A title that played in incognito here stays out of the library until it is opened
+  // again: turning incognito off, in this tab or another, must not write that position
+  // over the normal record. Without the entry ID nothing is saved.
+  const privateHash = useRef<string>(undefined)
   useEffect(() => {
     setSaved(null)
-    if (!hash || incognito) return
+    if (!hash) return
+    if (incognito) {
+      privateHash.current = hash
+      setLibraryEntryID(null)
+      return
+    }
+    if (privateHash.current === hash) return
     let current = true
     libraryGetByHash(hash).then(entry => {
       if (!current || !entry || entry.infoHash.toLowerCase() !== hash) return
