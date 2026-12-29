@@ -34,21 +34,26 @@ type Watch struct {
 	previous     map[Key]sample
 }
 
-// A detached obligation is not permission to inspect another owner's handle.
-// Scope before discovery as even announce membership and sizes are evidence.
-func (w *Watch) proofs(ctx context.Context, b *batch) (map[Key]Proof, error) {
-	if w.Observe == nil {
-		return nil, nil
-	}
+// heldHashes lists, per owner, the torrents some row still refers to.
+func (b *batch) heldHashes() map[int64][]string {
 	owners := map[int64][]string{}
 	for k, rows := range b.sources {
 		if slices.ContainsFunc(rows, func(r Source) bool { return !r.Gone }) {
 			owners[k.Owner] = append(owners[k.Owner], k.Hash)
 		}
 	}
+	return owners
+}
+
+// A detached obligation is not permission to inspect another owner's handle.
+// Scope before discovery as even announce membership and sizes are evidence.
+func (w *Watch) proofs(ctx context.Context, b *batch) (map[Key]Proof, error) {
+	if w.Observe == nil {
+		return nil, nil
+	}
 	wanted := map[string]bool{}
 	out := map[Key]Proof{}
-	for owner, hashes := range owners {
+	for owner, hashes := range b.heldHashes() {
 		var hidden map[string]bool
 		if w.HiddenActive != nil {
 			var err error
