@@ -29,6 +29,9 @@ var (
 type File struct {
 	Name string
 	Size int64
+	// Source tells the copy Stat read, for Open to stay on it while nobody can
+	// say whether another one is allowed. Only Content reads it.
+	Source string
 }
 
 // Content gives access to the torrent files.
@@ -39,13 +42,13 @@ type Content interface {
 	Release(userID int, hash, session string)
 	// Stat fails when the file is neither downloaded nor active.
 	Stat(ctx context.Context, userID int, hash string, file int) (File, error)
-	// Open's reads end with ctx.
-	Open(ctx context.Context, userID int, hash string, file int) (io.ReadSeekCloser, error)
+	// Open opens the file stated is about. Its reads end with ctx.
+	Open(ctx context.Context, userID int, hash string, file int, stated File) (io.ReadSeekCloser, error)
 }
 
-// Allowed answers whether the account may still play hash on the device. An
+// Allowed answers whether the account may still play these files of hash on the device. An
 // error means the answer could not be read, which is not a refusal.
-type Allowed func(ctx context.Context, claims *auth.Claims, device int64, hash string) (bool, error)
+type Allowed func(ctx context.Context, claims *auth.Claims, device int64, hash string, files []int) (bool, error)
 
 // Config wires a Manager.
 type Config struct {
@@ -89,6 +92,15 @@ type Request struct {
 	File         int
 	Position     float64
 	Subtitle     []byte // SRT, or nil
+	Sidecar      *int   // the file of the torrent Subtitle is, if it is one
+}
+
+// files are those the account must still be allowed to play.
+func (r Request) files() []int {
+	if r.Sidecar == nil {
+		return []int{r.File}
+	}
+	return []int{r.File, *r.Sidecar}
 }
 
 func randomID(n int) string {
@@ -149,7 +161,7 @@ func (s *session) checkReservation(ctx context.Context) error {
 			return ErrNoDevice
 		}
 	}
-	ok, err := s.m.cfg.Allowed(ctx, r.Claims, r.Device.ID, r.Hash)
+	ok, err := s.m.cfg.Allowed(ctx, r.Claims, r.Device.ID, r.Hash, r.files())
 	if err != nil {
 		return err
 	}

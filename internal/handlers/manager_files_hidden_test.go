@@ -60,7 +60,7 @@ func mgrIntent(id, hash, index, dir, name string) publicationintent.Intent {
 // mgrIDs lists the ids shown under the given curtain.
 func mgrIDs(t *testing.T, deps ManagerFilesDeps, filter hiddenDownloadFilter) []string {
 	t.Helper()
-	deps.Hidden = func(*gin.Context, int) hiddenDownloadFilter { return filter }
+	deps.Hidden = func(*gin.Context, int) (hiddenDownloadFilter, error) { return filter, nil }
 	w := managerGet(managerTestRouter(deps, &auth.Claims{UserID: 1, Role: auth.RoleUser}), "?limit=200")
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
@@ -127,6 +127,27 @@ func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
 		{name: "a file named like a favourite, torrent named by its download", known: &knownFake{}, filter: names("one.mkv"), want: []string{"drive:k1", "local:7:0"},
 			rows:    []downloads.Download{{ID: 7, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Pack", FilePath: "/data/one.mkv", Status: downloads.StatusCompleted}},
 			intents: []publicationintent.Intent{mgrIntent("k1", mgrHashA, "0", "", "one.mkv")}},
+		{name: "a label like a favourite, real name on record", filter: names("secret"), want: []string{"drive:p1", "drive:p2", "drive:p3"}, intents: pack,
+			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Secret", Status: downloads.StatusPaused}}},
+		{name: "a label like a favourite, real name unknown", known: &knownFake{}, filter: names("secret"), want: []string{"drive:p3"}, intents: pack,
+			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Secret", Status: downloads.StatusPaused}}},
+		{name: "a label like a favourite on a linked row", filter: names("secret"), want: []string{"drive:p1", "drive:p2", "drive:p3"}, intents: pack,
+			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Secret", FilePath: "/data/one.mkv", Linked: true, Status: downloads.StatusCompleted}}},
+		{name: "a linked row in a hidden folder", filter: hiddenDownloadFilter{curtain: names("secret").curtain, prefixes: []string{"/data/x"}}, want: []string{"drive:p2", "drive:p3"}, intents: pack,
+			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Secret", FilePath: "/data/x/one.mkv", Linked: true, Status: downloads.StatusCompleted}}},
+		{name: "a file named like a favourite, torrent still downloading", known: &knownFake{}, filter: names("one.mkv"), want: []string{"drive:k1", "local:9:0"},
+			rows:    []downloads.Download{{ID: 9, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Pack", FilePath: "/cache/Pack/one.mkv", Status: downloads.StatusDownloading}},
+			intents: []publicationintent.Intent{mgrIntent("k1", mgrHashA, "0", "", "one.mkv")}},
+		{name: "torrent by a name Drive does not take", known: &knownFake{}, filter: names(`pa/c\k`), want: []string{},
+			intents: []publicationintent.Intent{mgrIntent("d1", mgrHashA, "0", "Pa_c_k ["+mgrHashA[:8]+"]", "one.mkv"), mgrIntent("d2", mgrHashB, "0", "", `pa_c\k`)}},
+		{name: "torrent by name, path and label sent with the request", known: &knownFake{}, filter: names("pack"), want: []string{"drive:p3", "local:8:0"}, intents: pack,
+			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Show S01E01", FilePath: "Pack/one.mkv", Status: downloads.StatusPaused}}},
+		{name: "local sub-folder, record without that file", rows: []downloads.Download{whole}, filter: paths("/data/Pack/Extras"), want: []string{"drive:p1", "drive:p3", "local:1"}, intents: pack,
+			known: &knownFake{metas: map[string]*streamer.CachedMeta{mgrHashA: {Name: "Pack", Files: []streamer.CachedFile{{Index: 0, Path: "Pack/one.mkv"}}}}}},
+		{name: "local sub-folder, record without the torrent's name", rows: []downloads.Download{whole}, filter: paths("/data/Pack/Extras"), want: []string{"drive:p3", "local:1"}, intents: pack,
+			known: &knownFake{metas: map[string]*streamer.CachedMeta{mgrHashA: {Files: []streamer.CachedFile{{Index: 0, Path: "Pack/one.mkv"}, {Index: 1, Path: "Pack/Extras/two.mkv"}}}}}},
+		{name: "torrent by name, record cannot be read", filter: names("pack"), want: []string{"drive:n2"}, known: &knownFake{metas: map[string]*streamer.CachedMeta{mgrHashA: {}}},
+			intents: []publicationintent.Intent{mgrIntent("n1", mgrHashA, "0", "", "one.mkv"), mgrIntent("n2", mgrHashB, "0", "", "Other.mkv")}},
 		{name: "folder of the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/" + packA + "/Extras"), want: []string{"drive:p1", "drive:p3"}},
 		{name: "loose file on the Drive mount", intents: pack, filter: paths("/mnt/drive/Movies/Other.mkv"), want: []string{"drive:p1", "drive:p2"}},
 		{name: "folder with a longer name", intents: pack, filter: paths("/mnt/drive/Mov"), want: []string{"drive:p1", "drive:p2", "drive:p3"}},
@@ -195,8 +216,8 @@ func TestManagerFiles_WholeTorrentHiddenSubfolder(t *testing.T) {
 // What the curtain needs is unknown: no list rather than one that may show a
 // hidden file. An account without Drive copies does not depend on it.
 func TestManagerFiles_CurtainLookupFailure(t *testing.T) {
-	filter := func(*gin.Context, int) hiddenDownloadFilter {
-		return hiddenDownloadFilter{prefixes: []string{"/x"}, curtain: streamer.HiddenCurtain{Names: map[string]bool{"x": true}}}
+	filter := func(*gin.Context, int) (hiddenDownloadFilter, error) {
+		return hiddenDownloadFilter{prefixes: []string{"/x"}, curtain: streamer.HiddenCurtain{Names: map[string]bool{"x": true}}}, nil
 	}
 	down := errors.New("db down")
 	intents := &managerIntentsFake{rows: []publicationintent.Intent{mgrIntent("p1", mgrHashA, "0", "", "one.mkv")}}

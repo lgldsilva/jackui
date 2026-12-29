@@ -21,7 +21,7 @@ func TestCastRechecksReservation(t *testing.T) {
 	for _, edit := range []bool{false, true} {
 		req := Request{Claims: ana, Device: Device{ID: 7, Host: "old"}, Hash: testHash}
 		content := &fakeContent{name: "film.mkv"}
-		m := New(Config{Client: &Client{}, Allowed: func(context.Context, *auth.Claims, int64, string) (bool, error) {
+		m := New(Config{Client: &Client{}, Allowed: func(context.Context, *auth.Claims, int64, string, []int) (bool, error) {
 			return edit, nil
 		}})
 		m.cfg.Content = changingContent{content, func() {
@@ -44,7 +44,7 @@ func TestCastEditedBeforeReservation(t *testing.T) {
 		{ID: 7, Host: "old", Location: "changed", UDN: "tv"},
 	} {
 		content := &fakeContent{name: "film.mkv"}
-		m := New(Config{Content: content, Client: &Client{}, Allowed: func(context.Context, *auth.Claims, int64, string) (bool, error) {
+		m := New(Config{Content: content, Client: &Client{}, Allowed: func(context.Context, *auth.Claims, int64, string, []int) (bool, error) {
 			return true, nil // the grant survived the edit
 		}})
 		req := Request{Claims: ana, Device: Device{ID: 7, Host: "old", Location: "url", UDN: "tv"}, Hash: testHash,

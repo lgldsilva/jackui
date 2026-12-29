@@ -34,20 +34,17 @@ func TestCurtainReads_CancelledRequest_StillFilter(t *testing.T) {
 	}
 
 	c := cancelledGinCtx(uid)
-	curtain := hiddenCurtain(c, s, uid, false)
-	if !curtain.Hashes[cancelHash] || !curtain.Names[lowerFav()] {
+	curtain, err := hiddenCurtain(c, s, uid, false)
+	if err != nil || !curtain.Hashes[cancelHash] || !curtain.Names[lowerFav()] {
 		t.Errorf("hiddenCurtain with a cancelled ctx lost the hidden set: %+v", curtain)
 	}
-	f := buildHiddenDownloadFilter(cancelledGinCtx(uid), s, nil, nil, uid, false)
-	if !f.curtain.Hashes[cancelHash] {
+	f, err := buildHiddenDownloadFilter(cancelledGinCtx(uid), s, nil, nil, uid, false)
+	if err != nil || !f.curtain.Hashes[cancelHash] {
 		t.Errorf("buildHiddenDownloadFilter with a cancelled ctx lost the hidden set: %+v", f.curtain)
 	}
 	owned, err := collectHiddenLocalPaths(cancelledGinCtx(uid).Request.Context(), s, uid, false)
 	if err != nil || len(owned) != 1 || owned[0].Path != "secret" {
 		t.Errorf("collectHiddenLocalPaths with a cancelled ctx = %+v; want the hidden path (err %v)", owned, err)
-	}
-	if got := recHiddenCurtain(cancelledGinCtx(uid).Request.Context(), s, uid); !got.Hashes[cancelHash] {
-		t.Errorf("recHiddenCurtain with a cancelled ctx lost the hidden set: %+v", got)
 	}
 	e := buildEnricher(cancelledGinCtx(uid).Request.Context(), s.Favorites(), nil, uid, false, false)
 	if e.favHashes[cancelHash] {

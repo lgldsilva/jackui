@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import { useGoals } from '../../../lib/seedGoals'
-import { trackerHosts } from '../../../lib/trackerHosts'
+import { liveTrackerHosts, trackerHosts } from '../../../lib/trackerHosts'
 import { formatBytes } from '../../../lib/format'
 import { usePersistedState } from '../../../lib/storage'
 import PeersTab from '../../downloadInspect/PeersTab'
@@ -91,10 +91,11 @@ export function Details({ row, content, scope, readonly, refresh, onKnownFiles, 
       before?.focus({ preventScroll: true })
     }
   }, [overlay])
-  const hosts = new Set([
-    ...trackerHosts(row.live?.trackers), ...row.files.flatMap(f => trackerHosts([],f.magnet)),
+  const own = [
+    ...row.files.flatMap(f => trackerHosts([],f.magnet)),
     ...(row.pack?.trackerDomains ?? row.pub?.trackerDomains ?? []),
-  ])
+  ]
+  const hosts = new Set([...own, ...liveTrackerHosts(row.live?.trackers, own)])
   const defaultFraction = panel === 'files' && (!row.pack || readonly) ? 0.4 : 0.3
   return <section ref={section} tabIndex={-1} className="dm-detail"
     style={detailHeight > 0 ? ({ '--dm-detail-h': `${detailHeight}px` } as CSSProperties) : undefined}>

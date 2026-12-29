@@ -15,7 +15,7 @@ vi.mock('./http', () => ({
   MAGNET_PREFIX: 'magnet:?xt=urn:btih:',
 }))
 
-import { favoriteRemoveBatch, favoriteSetFolderBatch } from './stream-favorites'
+import { favoriteRemove, favoriteRemoveBatch, favoriteSetFolder, favoriteSetFolderBatch } from './stream-favorites'
 
 describe('favoriteRemoveBatch', () => {
   beforeEach(() => {
@@ -64,5 +64,36 @@ describe('favoriteSetFolderBatch', () => {
     await favoriteSetFolderBatch(['Alpha'], null)
     const [, body] = postMock.mock.calls[0] as [string, Record<string, unknown>]
     expect(body).toEqual({ names: ['Alpha'], toRoot: true })
+  })
+})
+
+describe('the torrent each name was of', () => {
+  beforeEach(() => {
+    for (const m of [postMock, deleteMock, patchMock]) m.mockReset()
+    postMock.mockResolvedValue({ status: 200, data: { affected: 1, total: 1, failed: [] } })
+  })
+
+  it('goes with the batch, only for the names asked about and known', async () => {
+    const hashes = { Alpha: 'aa', Beta: '', Gamma: 'cc' }
+    await favoriteRemoveBatch(['Alpha', 'Beta', 'constructor'], hashes)
+    await favoriteSetFolderBatch(['Alpha'], 5, hashes)
+    await favoriteSetFolderBatch(['Beta'], null, hashes)
+    expect(postMock.mock.calls.map(c => c[1])).toEqual([
+      { names: ['Alpha', 'Beta', 'constructor'], hashes: { Alpha: 'aa' } },
+      { names: ['Alpha'], folderId: 5, hashes: { Alpha: 'aa' } },
+      { names: ['Beta'], toRoot: true },
+    ])
+  })
+
+  it('goes with a single removal and move', async () => {
+    await favoriteRemove('Alpha', 'aa', true)
+    await favoriteRemove('Alpha', 'aa')
+    await favoriteRemove('Alpha', '', true)
+    expect(deleteMock.mock.calls.map(c => c[1])).toEqual([
+      { params: { infoHash: 'aa', single: 1 } }, { params: { infoHash: 'aa' } }, { params: {} },
+    ])
+    await favoriteSetFolder('Alpha', 5, 'aa')
+    await favoriteSetFolder('Alpha', null)
+    expect(patchMock.mock.calls.map(c => c[1])).toEqual([{ folderId: 5, infoHash: 'aa' }, { toRoot: true }])
   })
 })

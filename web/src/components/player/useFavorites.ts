@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   SearchResult,
+  StreamFavorite,
   TorrentInfo,
   pickTorrentSource,
   favoriteAdd,
@@ -13,7 +14,19 @@ import { notify, notifyError } from '../Toast'
 import { isRevealHidden, useRevealHidden } from '../../lib/reveal'
 
 /** One saved favorite of the playing torrent. folderId undefined = not known yet. */
-type Saved = { name: string; folderId?: number | null }
+type Saved = { stored: Stored; folderId?: number | null }
+/** The name to act on, shared by every state derived from one save: the server
+ * picks it, and it is undefined after a save that failed. */
+type Stored = { name?: string }
+
+const namesOf = (saved: Saved[]) => saved.flatMap(s => s.stored.name ?? [])
+
+/** Another torrent may have the same name: that decides only when one of the two
+ * has no hash. */
+function isOf(f: StreamFavorite, infoHash: string, name: string) {
+  const hash = f.infoHash?.toLowerCase() // the server also reads it from the magnet
+  return infoHash && hash ? hash === infoHash : f.name === name
+}
 
 // The (i) sheet's category values → the labels used as folder names.
 const CATEGORY_LABELS: Record<string, string> = {
@@ -25,7 +38,7 @@ export type PlayerFavorites = ReturnType<typeof useFavorites>
 
 // Favorite state for the currently-playing torrent. The search card saves the
 // result title and the player saves `info.name`, so one torrent may have several
-// favorites: they are matched by infoHash (name as a fallback) and moved/removed
+// favorites: they are matched by infoHash (name only when a hash is missing) and moved/removed
 // together, under their stored names.
 //
 // Writes run one at a time, so a folder pick can never overtake the
@@ -68,8 +81,8 @@ export function useFavorites(info: TorrentInfo | null, result: SearchResult | nu
       if (!key) return
       const list = await favoritesList(isRevealHidden())
       if (generation.current !== asked) return
-      const mine = list.filter(f => (infoHash && f.infoHash?.toLowerCase() === infoHash) || f.name === infoName)
-      setSaved(key, mine.map(({ name, folderId }) => ({ name, folderId })))
+      const mine = list.filter(f => isOf(f, infoHash, infoName))
+      setSaved(key, mine.map(({ name, folderId }) => ({ stored: { name }, folderId })))
     })
   }, [key, infoHash, infoName, enqueue, setSaved])
 
@@ -105,17 +118,23 @@ export function useFavorites(info: TorrentInfo | null, result: SearchResult | nu
     const bare = hash ? `magnet:?xt=urn:btih:${hash}` : ''
     // The result's own source carries trackers; the bare magnet is the fallback.
     const magnet = (reason === 'manual' && own && pickTorrentSource(own)) || bare
-    const undo = applyNow([{ name, folderId: folder?.id }])
+    const stored: Stored = { name }
+    const undo = applyNow([{ stored, folderId: folder?.id }])
     return enqueue(async () => {
       try {
         const res = await favoriteAdd({ name, infoHash: hash, magnet, reason, category, folder })
+        if (res?.name) stored.name = res.name
         if (res?.folderKept) notify(t('favorites.folderKept'), 'info')
       } catch (e) {
+        stored.name = undefined // whoever has that name is another torrent
         undo()
         if (reason === 'manual') notifyError(e)
       }
     })
   }
+
+  // Every one of them is this torrent's, or was when listed.
+  const hashesOf = (names: string[]) => Object.fromEntries(names.map(n => [n, infoHash]))
 
   const remove = () => {
     const before = savedRef.current
@@ -123,7 +142,9 @@ export function useFavorites(info: TorrentInfo | null, result: SearchResult | nu
     const undo = applyNow([])
     return enqueue(async () => {
       try {
-        const { failed } = await favoriteRemoveBatch(before.map(s => s.name))
+        const names = namesOf(before)
+        if (names.length === 0) return
+        const { failed } = await favoriteRemoveBatch(names, hashesOf(names))
         if (failed.length > 0) throw new Error(failed.join(', '))
       } catch (e) {
         undo()
@@ -139,8 +160,10 @@ export function useFavorites(info: TorrentInfo | null, result: SearchResult | nu
     if (before.length === 0) return add('manual', { id })
     const undo = applyNow(before.map(s => ({ ...s, folderId: id })))
     return enqueue(async () => {
+      const names = namesOf(before)
+      if (names.length === 0) { undo(); return }
       try {
-        const res = await favoriteSetFolderBatch(before.map(s => s.name), id)
+        const res = await favoriteSetFolderBatch(names, id, hashesOf(names))
         if (res.failed.length > 0) throw new Error(res.failed.join(', '))
         if (res.folderKept) notify(t('favorites.folderKept'), 'info')
       } catch (e) {

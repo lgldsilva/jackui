@@ -128,8 +128,21 @@ describe('incoming route and bridge', () => {
 
 // Last: a fresh module registry also reloads React for the tests after it.
 describe('stored magnets', () => {
+  it('does not restore a previous session after a reload, even before React mounts', async () => {
+    const { getActiveTabEpoch, advanceSessionEpoch } = await import('../auth/sessionLock')
+    const epoch = getActiveTabEpoch()
+    sessionStorage.setItem(KEY, JSON.stringify({ owner: epoch, magnets: [M] }))
+    advanceSessionEpoch()
+    vi.resetModules()
+    expect((await import('./incomingQueue')).takeIncoming()).toEqual([])
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+    sessionStorage.setItem(KEY, JSON.stringify([M])) // legacy, no proof of ownership
+    vi.resetModules()
+    expect((await import('./incomingQueue')).takeIncoming()).toEqual([])
+  })
+
   it('survives a full page load, revalidating what was stored', async () => {
-    sessionStorage.setItem(KEY, JSON.stringify([M, 'https://evil.example', 3]))
+    sessionStorage.setItem(KEY, JSON.stringify({ owner: null, magnets: [M, 'https://evil.example', 3] }))
     vi.resetModules()
     expect((await import('./incomingQueue')).takeIncoming()).toEqual([M])
     sessionStorage.setItem(KEY, '{broken')

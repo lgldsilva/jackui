@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SlidersHorizontal, Loader2, Save, AlertTriangle, Zap } from 'lucide-react'
 import {
@@ -134,6 +134,7 @@ export default function StreamSettingsCard() {
   const [form, setForm] = useState<Form | null>(null)
   const [defaults, setDefaults] = useState<StreamSettingsDefaults | null>(null)
   const [limits, setLimits] = useState<StreamLimits | null>(null)
+  const saved = useRef<StreamSettings | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -142,7 +143,9 @@ export default function StreamSettingsCard() {
   useEffect(() => {
     getStreamSettings()
       .then((s) => {
-        setForm(toForm(s))
+        const initial = toForm(s)
+        saved.current = toPayload(initial)
+        setForm(initial)
         setDefaults(s.defaults)
         setLimits(s.rateLimits)
       })
@@ -154,7 +157,7 @@ export default function StreamSettingsCard() {
     setForm((f) => (f ? { ...f, [key]: val } : f))
 
   const handleSave = async () => {
-    if (!form) return
+    if (!form || !saved.current) return
     setError('')
     setNotice('')
     const payload = toPayload(form)
@@ -164,7 +167,13 @@ export default function StreamSettingsCard() {
     }
     setSaving(true)
     try {
-      const { restartRequired, rateLimits } = await updateStreamSettings(payload)
+      // Compare normalized values (including the list of trackers) against
+      // the last successful save. Other tabs may have changed omitted fields.
+      const previous = saved.current
+      const patch = Object.fromEntries(Object.entries(payload).filter(([key, value]) =>
+        JSON.stringify(value) !== JSON.stringify(previous[key as keyof StreamSettings])))
+      const { restartRequired, rateLimits } = await updateStreamSettings(patch)
+      saved.current = payload
       setLimits(rateLimits)
       setNotice(
         restartRequired

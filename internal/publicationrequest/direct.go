@@ -241,12 +241,17 @@ func packDir(info *metainfo.Info, hash metainfo.Hash, index int) string {
 // packFolderName is the pack's top folder: its cleaned name, cut so the
 // infohash suffix always fits one component.
 func packFolderName(name string, hash metainfo.Hash) string {
-	suffix := " [" + hash.HexString()[:8] + "]"
+	return RemoteNames(name)[0] + " [" + hash.HexString()[:8] + "]"
+}
+
+// RemoteNames are the names name takes on Drive: as a pack's top folder (without
+// its infohash suffix) and as a file ("" when nothing usable is left).
+func RemoteNames(name string) [2]string {
 	top := []rune(folderComponent(name))
-	if limit := publicationintent.MaxDisplayName - len(suffix); len(top) > limit {
+	if limit := publicationintent.MaxDisplayName - len(" [01234567]"); len(top) > limit {
 		top = []rune(strings.TrimSpace(string(top[:limit])))
 	}
-	return string(top) + suffix
+	return [2]string{string(top), cleanDisplayName(name)}
 }
 
 // folderComponent cleans one folder name. A backslash also becomes "_": the

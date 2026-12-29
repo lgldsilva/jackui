@@ -34,6 +34,7 @@ var (
 	errOwnDownload       = errors.New("you already have this file downloaded; seed it from Downloads")
 	errRecordSeed        = errors.New("could not record the seed")
 	errInUse             = errors.New("the torrent is in use; seeding from Drive starts when it is released")
+	errTrackerRefused    = errors.New("the tracker refused this torrent; it may need its new .torrent file")
 	errSeedRemoved       = errors.New("the seed's download was removed")
 	errSeedStopped       = errors.New("the seed was stopped from Downloads")
 )
