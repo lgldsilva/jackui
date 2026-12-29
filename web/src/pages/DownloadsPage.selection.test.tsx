@@ -87,14 +87,32 @@ it('files the filter inside the torrent hides leave the selection', async () => 
 
 // Regression: the list was filtered twice, by two rules: the cards were there and
 // their checkboxes did nothing.
-it('every card on the page can be picked under the "seeding" filter', async () => {
+it('the "on disk" filter leaves its cards, and only them, for the batch', async () => {
+  m.streams.mockResolvedValue([{ infoHash: 'c'.repeat(40), status: 'seeding', name: 'Live', progress: 1, files: [], trackers: [] }])
+  m.list.mockResolvedValue([row(4, 'b', 'Alone', 'paused'), row(5, 'd', 'Kept', 'completed')])
+  await open('Alone')
+  pick('Alone')
+  await counted(1)
+  toggleAll()
+  await counted(2)
+  fireEvent.click(await screen.findByRole('button', { name: 'No disco (1)' }))
+  await counted(1)
+  expect(screen.queryByText('Alone')).toBeNull()
+  expect(box('Kept')).toBeChecked()
+  pick('Kept')
+  await waitFor(() => expect(screen.queryByText(/^\d+ selected$/)).toBeNull())
+  pick('Kept')
+  await counted(1)
+})
+
+it('the "seeding" filter leaves no download to pick', async () => {
   m.streams.mockResolvedValue([{ infoHash: 'c'.repeat(40), status: 'seeding', name: 'Live', progress: 1, files: [], trackers: [] }])
   await open('Alone')
+  pick('Alone')
+  await counted(1)
   fireEvent.click(await screen.findByRole('button', { name: 'Semeando (1)' }))
   expect(await screen.findByText('Live')).toBeInTheDocument()
-  for (const b of document.querySelectorAll('input[type=checkbox]')) {
-    fireEvent.click(b)
-    expect(b).toBeChecked()
-  }
   expect(screen.queryByText('Alone')).toBeNull()
+  expect(document.querySelectorAll('input[type=checkbox]')).toHaveLength(0)
+  expect(screen.queryByText(/^\d+ selected$/)).toBeNull()
 })

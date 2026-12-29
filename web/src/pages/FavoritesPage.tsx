@@ -373,8 +373,10 @@ export default function FavoritesPage() {
 
   // ─── Multi-select (move several favorites to a folder at once) ─────────────
   const [picked, setSelected] = useState<Set<string>>(new Set())
-  // What is on the screen: what is only further down cannot be picked for a batch.
-  const shown = useMemo(() => filteredFavs.slice(0, visible), [filteredFavs, visible])
+  // What is on the screen: neither what is only further down nor the last list, behind
+  // a reload or its error, can be picked for a batch.
+  const hidden = loading || !!error
+  const shown = useMemo(() => hidden ? [] : filteredFavs.slice(0, visible), [hidden, filteredFavs, visible])
   const listedNames = useMemo(() => shown.map(f => f.name), [shown])
   const selected = useVisibleSelection(picked, setSelected, listedNames)
   const allSelected = allListedSelected(selected, listedNames)
@@ -534,7 +536,8 @@ export default function FavoritesPage() {
                   setSelected(new Set(listedNames))
                 }
               }}
-              className="flex items-center gap-1.5 text-xs bg-surface-tertiary hover:bg-surface-tertiary text-text-primary px-3 py-2 rounded-lg transition-colors flex-shrink-0"
+              disabled={listedNames.length === 0}
+              className="disabled:opacity-50 flex items-center gap-1.5 text-xs bg-surface-tertiary hover:bg-surface-tertiary text-text-primary px-3 py-2 rounded-lg transition-colors flex-shrink-0"
               title={allSelected ? t('favorites.deselectAll') : t('favorites.selectAll')}
             >
               {allSelected ? <Square className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}

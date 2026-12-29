@@ -356,3 +356,26 @@ it('"select all" takes only the favorites already on the page', async () => {
   cleanup()
   vi.unstubAllGlobals()
 })
+
+// Regression: a reload that fails puts its error over the cards, and the batch still
+// reached the favorites that had been there.
+it.each(['loading', 'failed'])('with the list hidden by a reload (%s), nothing can be picked', async how => {
+  vi.clearAllMocks()
+  m.favorites.mockResolvedValue([fav('A'), fav('B')])
+  m.folders.mockResolvedValue([])
+  render(<MemoryRouter><FavoritesPage /></MemoryRouter>)
+  await waitFor(() => expect(favNames()).toHaveLength(2))
+  await click('select A')
+  expect(screen.getByText('1 selected')).toBeInTheDocument()
+  if (how === 'failed') m.favorites.mockRejectedValue(new Error('db down'))
+  else m.favorites.mockReturnValue(new Promise(() => {}))
+  await act(async () => { setRevealHidden(true) })
+  await flush()
+  expect(favNames()).toEqual([])
+  expect(screen.queryByText(/ selected$/)).toBeNull()
+  expect(screen.getByTitle('Select all')).toBeDisabled()
+  fireEvent.click(screen.getByTitle('Select all'))
+  expect(screen.queryByText(/ selected$/)).toBeNull()
+  cleanup()
+  setRevealHidden(false)
+})
