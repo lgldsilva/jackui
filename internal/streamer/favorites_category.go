@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -115,6 +116,19 @@ func freeName(ctx context.Context, tx *dbutil.Tx, a FavoriteAdd) (string, error)
 			return free, nil
 		}
 	}
+}
+
+// tellingSuffix is what freeName adds to a name.
+var tellingSuffix = regexp.MustCompile(`^(.+) \[([0-9a-f]{8,})\](?: \(\d+\))?$`)
+
+// plainName is the name before freeName told it apart, "" when it did not: on
+// disk the torrent goes by that one.
+func plainName(name, hash string) string {
+	m := tellingSuffix.FindStringSubmatch(name)
+	if m == nil || !strings.HasPrefix(hash, m[2]) {
+		return ""
+	}
+	return m[1]
 }
 
 type owner int
@@ -494,42 +508,94 @@ func (f *FavoritesStore) CheckFolder(ctx context.Context, userID int, id *int) e
 	return err
 }
 
+// ErrFavoriteChanged: the name now belongs to a favorite of another torrent.
+var ErrFavoriteChanged = errors.New("the favorite is of another torrent now")
+
+// FavoriteRef names a favorite. A name may pass to another torrent between the
+// listing and the write: InfoHash, when known, is the torrent it was of.
+type FavoriteRef struct{ Name, InfoHash string }
+
+// writeAs runs write on the favorites called fav.Name, locked, whose torrent is
+// still fav's (or untold), giving it their owners. Without any it does nothing.
+func (f *FavoritesStore) writeAs(ctx context.Context, fav FavoriteRef, userID int, everyone bool, write func(tx *dbutil.Tx, owners []int) error) error {
+	tx, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	owners, others, err := lockFavorites(ctx, tx, fav, userID, everyone)
+	switch {
+	case err != nil:
+		return err
+	case len(owners) == 0 && others:
+		return ErrFavoriteChanged
+	case len(owners) == 0:
+		return nil
+	}
+	if err := write(tx, owners); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// lockFavorites: others tells that some of that name is of another torrent.
+func lockFavorites(ctx context.Context, tx *dbutil.Tx, fav FavoriteRef, userID int, everyone bool) (owners []int, others bool, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT user_id, COALESCE(info_hash, ''), COALESCE(magnet, '') FROM favorites
+		WHERE name = ? AND (user_id = ? OR ?) ORDER BY user_id FOR UPDATE`, fav.Name, userID, everyone)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var owner int
+		var hash, magnet string
+		if err := rows.Scan(&owner, &hash, &magnet); err != nil {
+			return nil, false, err
+		}
+		hash = favoriteHash(hash, magnet)
+		if fav.InfoHash != "" && hash != "" && !strings.EqualFold(hash, fav.InfoHash) {
+			others = true
+			continue
+		}
+		owners = append(owners, owner)
+	}
+	return owners, others, rows.Err()
+}
+
 // MoveFavorite reassigns a favorite to a folder (nil = root). While the curtain
 // is closed a favorite behind it stays put and kept is true.
-func (f *FavoritesStore) MoveFavorite(ctx context.Context, userID int, name string, folder *int, reveal bool) (kept bool, err error) {
+func (f *FavoritesStore) MoveFavorite(ctx context.Context, userID int, fav FavoriteRef, folder *int, reveal bool) (kept bool, err error) {
 	if f == nil {
 		return false, nil
 	}
 	if err := f.CheckFolder(ctx, userID, folder); err != nil {
 		return false, err
 	}
-	veil, vargs := curtainCond(userID, false, reveal)
-	res, err := f.db.ExecContext(ctx, `UPDATE favorites SET folder_id = ? WHERE name = ? AND user_id = ?`+veil,
-		append([]any{folder, name, userID}, vargs...)...)
-	if err != nil {
-		return false, err
-	}
-	if n, err := res.RowsAffected(); err != nil || n > 0 || reveal {
-		return false, err
-	}
-	var exists bool
-	err = f.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM favorites WHERE name = ? AND user_id = ?)`, name, userID).Scan(&exists)
-	return exists, err
+	err = f.writeAs(ctx, fav, userID, false, func(tx *dbutil.Tx, owners []int) error {
+		veil, vargs := curtainCond(userID, false, reveal)
+		res, err := tx.ExecContext(ctx, `UPDATE favorites SET folder_id = ? WHERE name = ? AND user_id = ANY(?)`+veil,
+			append([]any{folder, fav.Name, owners}, vargs...)...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		kept = n == 0 && !reveal
+		return err
+	})
+	return kept && err == nil, err
 }
 
 // RemoveFavorite is Remove for a user's request: while the curtain is closed it
 // leaves favorites behind it alone, silently.
-func (f *FavoritesStore) RemoveFavorite(ctx context.Context, name string, userID int, includeAll, reveal bool) error {
+func (f *FavoritesStore) RemoveFavorite(ctx context.Context, fav FavoriteRef, userID int, includeAll, reveal bool) error {
 	if f == nil {
 		return nil
 	}
-	q, args := `DELETE FROM favorites WHERE name = ?`, []any{name}
-	if !includeAll {
-		q, args = q+` AND user_id = ?`, append(args, userID)
-	}
-	veil, vargs := curtainCond(userID, includeAll, reveal)
-	_, err := f.db.ExecContext(ctx, q+veil, append(args, vargs...)...)
-	return err
+	return f.writeAs(ctx, fav, userID, includeAll, func(tx *dbutil.Tx, owners []int) error {
+		veil, vargs := curtainCond(userID, includeAll, reveal)
+		_, err := tx.ExecContext(ctx, `DELETE FROM favorites WHERE name = ? AND user_id = ANY(?)`+veil, append([]any{fav.Name, owners}, vargs...)...)
+		return err
+	})
 }
 
 // curtainCond is the AND condition that leaves out favorites behind the curtain.

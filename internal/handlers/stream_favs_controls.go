@@ -282,8 +282,9 @@ func StreamUnfavorite(s *streamer.Streamer) gin.HandlerFunc {
 		includeAll := isAdmin && queryBool(c, "all")
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		names := []string{name}
-		if hash := c.Query("infoHash"); hash != "" {
+		names, hash := []string{name}, c.Query("infoHash")
+		if hash != "" && !queryBool(c, "single") { // single: only the favorite of that name
+
 			var err error
 			if names, err = favs.NamesOfTorrent(wctx, userID, hash, name); err != nil {
 				httpshared.RespondError(c, http.StatusInternalServerError, err)
@@ -292,8 +293,8 @@ func StreamUnfavorite(s *streamer.Streamer) gin.HandlerFunc {
 			includeAll = false
 		}
 		for _, name := range names {
-			if err := favs.RemoveFavorite(wctx, name, userID, includeAll, middleware.IsRevealHidden(c)); err != nil {
-				httpshared.RespondError(c, http.StatusInternalServerError, err)
+			if err := favs.RemoveFavorite(wctx, streamer.FavoriteRef{Name: name, InfoHash: hash}, userID, includeAll, middleware.IsRevealHidden(c)); err != nil {
+				httpshared.RespondError(c, favoriteFolderStatus(err), err)
 				return
 			}
 		}

@@ -153,13 +153,10 @@ func (f *FavoritesStore) IsFavorite(ctx context.Context, name string) bool {
 	if f == nil {
 		return false
 	}
-	var n int
-	if err := f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM favorites WHERE name = ?", name).Scan(&n); err != nil {
-		// Fail-closed: on a transient DB error (e.g. SQLITE_BUSY) assume favorite,
-		// so eviction / ClearAll don't delete protected content on a fluke.
-		return true
-	}
-	return n > 0
+	names, err := f.Names(ctx)
+	// Fail-closed: on a transient DB error assume favorite, so eviction /
+	// ClearAll don't delete protected content on a fluke.
+	return err != nil || names[name]
 }
 
 // IsFavoriteOf reports whether the given name is favorited specifically by a user.
@@ -586,6 +583,6 @@ func (f *FavoritesStore) DeleteFolder(ctx context.Context, userID, id int) error
 // MoveFavoriteToFolder reassigns a favorite to a folder (nil = root), whether or
 // not it is behind the curtain. User requests go through MoveFavorite.
 func (f *FavoritesStore) MoveFavoriteToFolder(ctx context.Context, userID int, name string, folderID *int) error {
-	_, err := f.MoveFavorite(ctx, userID, name, folderID, true)
+	_, err := f.MoveFavorite(ctx, userID, FavoriteRef{Name: name}, folderID, true)
 	return err
 }

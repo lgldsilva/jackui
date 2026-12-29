@@ -133,6 +133,9 @@ export function useFavorites(info: TorrentInfo | null, result: SearchResult | nu
     })
   }
 
+  // Every one of them is this torrent's, or was when listed.
+  const hashesOf = (names: string[]) => Object.fromEntries(names.map(n => [n, infoHash]))
+
   const remove = () => {
     const before = savedRef.current
     autoDone.current.add(autoKey)
@@ -141,7 +144,7 @@ export function useFavorites(info: TorrentInfo | null, result: SearchResult | nu
       try {
         const names = namesOf(before)
         if (names.length === 0) return
-        const { failed } = await favoriteRemoveBatch(names)
+        const { failed } = await favoriteRemoveBatch(names, hashesOf(names))
         if (failed.length > 0) throw new Error(failed.join(', '))
       } catch (e) {
         undo()
@@ -160,7 +163,7 @@ export function useFavorites(info: TorrentInfo | null, result: SearchResult | nu
       const names = namesOf(before)
       if (names.length === 0) { undo(); return }
       try {
-        const res = await favoriteSetFolderBatch(names, id)
+        const res = await favoriteSetFolderBatch(names, id, hashesOf(names))
         if (res.failed.length > 0) throw new Error(res.failed.join(', '))
         if (res.folderKept) notify(t('favorites.folderKept'), 'info')
       } catch (e) {

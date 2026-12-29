@@ -36,9 +36,10 @@ export const favoriteAdd = async (req: FavoriteAddRequest): Promise<FavoriteAdde
   return data
 }
 
-/** infoHash: the favorites of that torrent, whatever they are called. */
-export const favoriteRemove = async (name: string, infoHash?: string): Promise<void> => {
-  await api.delete(`/stream/favorite/${encodeURIComponent(name)}`, { params: { infoHash: infoHash || undefined } })
+/** infoHash: the favorites of that torrent, whatever they are called; with
+ * single, only the one called name, if it still is of that torrent. */
+export const favoriteRemove = async (name: string, infoHash?: string, single = false): Promise<void> => {
+  await api.delete(`/stream/favorite/${encodeURIComponent(name)}`, { params: { infoHash: infoHash || undefined, single: single && infoHash ? 1 : undefined } })
 }
 
 /** Result of favorites batch remove/folder (Perf #9). */
@@ -50,10 +51,19 @@ export type FavoriteBatchResult = {
   folderKept?: boolean
 }
 
+/** The torrent each name was of when listed: the server refuses (failed) one that
+ * passed to another torrent since. */
+export type FavoriteHashes = Record<string, string>
+
+const hashesFor = (names: string[], hashes?: FavoriteHashes) => {
+  const known = names.filter(n => hashes && Object.hasOwn(hashes, n) && hashes[n]).map(n => [n, hashes![n]])
+  return known.length > 0 ? { hashes: Object.fromEntries(known) as FavoriteHashes } : {}
+}
+
 /** Remove many favorites in ONE call (Perf #9 — no N DELETE /stream/favorite/:name). */
-export const favoriteRemoveBatch = async (names: string[]): Promise<FavoriteBatchResult> =>
+export const favoriteRemoveBatch = async (names: string[], hashes?: FavoriteHashes): Promise<FavoriteBatchResult> =>
   runChunked(names, BATCH_CAPS.favorites, async chunk => {
-    const { data } = await api.post<FavoriteBatchResult>('/stream/favorites/batch/remove', { names: chunk })
+    const { data } = await api.post<FavoriteBatchResult>('/stream/favorites/batch/remove', { names: chunk, ...hashesFor(chunk, hashes) })
     return data
   }, mergeFavBatch, emptyFavBatch)
 
@@ -105,21 +115,23 @@ export const folderDelete = async (id: number): Promise<void> => {
   await api.delete(`/stream/favorites/folders/${id}`)
 }
 
-export const favoriteSetFolder = async (name: string, folderID: number | null): Promise<void> => {
+export const favoriteSetFolder = async (name: string, folderID: number | null, infoHash?: string): Promise<void> => {
+  const expected = infoHash ? { infoHash } : {}
   await api.patch(`/stream/favorite/${encodeURIComponent(name)}/folder`, folderID === null
-    ? { toRoot: true }
-    : { folderId: folderID })
+    ? { toRoot: true, ...expected }
+    : { folderId: folderID, ...expected })
 }
 
 /** Move many favorites into a folder (or root) in ONE call (Perf #9). */
 export const favoriteSetFolderBatch = async (
   names: string[],
   folderID: number | null,
+  hashes?: FavoriteHashes,
 ): Promise<FavoriteBatchResult> =>
   runChunked(names, BATCH_CAPS.favorites, async chunk => {
     const body = folderID === null
       ? { names: chunk, toRoot: true as const }
       : { names: chunk, folderId: folderID }
-    const { data } = await api.post<FavoriteBatchResult>('/stream/favorites/batch/folder', body)
+    const { data } = await api.post<FavoriteBatchResult>('/stream/favorites/batch/folder', { ...body, ...hashesFor(chunk, hashes) })
     return data
   }, mergeFavBatch, emptyFavBatch)
