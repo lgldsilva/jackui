@@ -132,11 +132,16 @@ function isBackKey(e: KeyboardEvent, target: Element | null): boolean {
   return e.key === 'Backspace' && (target === null || !isTypingTarget(target))
 }
 
+/** A <select> marked with TV_SELECT_ATTR "ok". */
+export function isConfirmedSelect(el: EventTarget | null): boolean {
+  return el instanceof HTMLSelectElement && el.getAttribute(TV_SELECT_ATTR) === 'ok'
+}
+
 // A closed <select>: OK opens it, Left/Right step its value (works without
 // showPicker on older TV engines), Up/Down leave it.
 function selectAction(el: HTMLSelectElement, key: string, dir: Direction | null): TvKeyAction | null {
   if (key === 'Enter') return { kind: 'open' }
-  if (el.getAttribute(TV_SELECT_ATTR) === 'ok') return null
+  if (isConfirmedSelect(el)) return null
   if (dir === 'left' || dir === 'right') return { kind: 'cycle', delta: dir === 'right' ? 1 : -1 }
   return null
 }

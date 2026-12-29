@@ -6,7 +6,7 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { noteGamepadSeen, useTvMode } from '../lib/tv/tvMode'
 import { startGamepadLoop, type PadCommand } from '../lib/tv/gamepad'
-import { activateFocused, cycleSelect, dispatchArrow, goBack, interpretTvKey, moveFocus, openFocusedSelect } from '../lib/tv/tvNavigation'
+import { activateFocused, cycleSelect, dispatchArrow, goBack, interpretTvKey, isConfirmedSelect, moveFocus, openFocusedSelect } from '../lib/tv/tvNavigation'
 import { adjustVolume, openMenu, switchSection } from '../lib/tv/padActions'
 import { notify } from './Toast'
 
@@ -28,8 +28,9 @@ export function handleTvKeyDown(e: KeyboardEvent): void {
     if (e.target instanceof HTMLSelectElement) cycleSelect(e.target, action.delta)
     return
   }
-  // Nothing that way: leave the key alone so the page can still scroll.
-  if (moveFocus(action.dir)) e.preventDefault()
+  // Nothing that way: leave the key alone so the page can still scroll, unless the
+  // browser would change the value of a select that acts at once.
+  if (moveFocus(action.dir) || isConfirmedSelect(e.target)) e.preventDefault()
 }
 
 export function runPadCommand(cmd: PadCommand): void {
