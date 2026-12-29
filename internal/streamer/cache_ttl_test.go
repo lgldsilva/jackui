@@ -354,8 +354,7 @@ func TestCacheTTL_RenameFailureKeepsTheEntry(t *testing.T) {
 func TestCacheTTL_Schedule(t *testing.T) {
 	f := newTTLFixture(t)
 	f.entry("old.mkv", 90*day)
-	leftover := filepath.Join(f.dir, expiredDir, "1", "x")
-	if err := os.MkdirAll(leftover, 0o700); err != nil {
+	if _, err := newTrash(f.dir); err != nil {
 		t.Fatal(err)
 	}
 	gone := func(p string) {

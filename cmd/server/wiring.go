@@ -164,7 +164,22 @@ func prepareStreamConfig(cfg *config.Config, restart chan<- struct{}) streamer.C
 
 // downloadsInCache reports whether finished downloads stay among the cache entries.
 func downloadsInCache(downloadDir, dataDir string) bool {
-	return downloadDir == "" || filepath.Clean(downloadDir) == filepath.Clean(dataDir)
+	if downloadDir == "" || filepath.Clean(downloadDir) == filepath.Clean(dataDir) {
+		return true
+	}
+	a, errA := os.Stat(downloadDir)
+	b, errB := os.Stat(dataDir)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// reservedFolders is every folder this node is configured to keep files in. The
+// cache must not expire an entry that leads to one.
+func reservedFolders(cfg *config.Config, dataDir string) []string {
+	out := []string{cfg.Stream.DownloadDir, cfg.Stream.SharedDir, cfg.Publication.CacheDir, cfg.Watch.Root, cfg.Subtitles.CacheDir, filepath.Join(dataDir, "local-cache")}
+	for _, m := range cfg.MountsSnapshot() {
+		out = append(out, m.Path)
+	}
+	return out
 }
 
 func initStreamer(deps *appDeps) {
@@ -179,6 +194,7 @@ func initStreamer(deps *appDeps) {
 	s.SetVerifyConcurrency(deps.cfg.DownloadsQueue.MaxConcurrentVerify)
 	// An edge runs no download queue: whatever its cache holds was streamed.
 	s.SetCacheHolds(streamer.NewCacheHolds(deps.db), !deps.cfg.IsEdge() && downloadsInCache(deps.cfg.Stream.DownloadDir, deps.streamCfg.DataDir))
+	s.SetCacheReserved(func() []string { return reservedFolders(deps.cfg, deps.streamCfg.DataDir) })
 	s.SetCacheTTL(deps.cfg.Stream.CacheTTLDays, deps.cfg.Stream.CacheTTLFavorites)
 	log.Printf("Streamer ready: %s (idle=%s, metadata=%s, verifyConcurrency=%d)",
 		deps.streamCfg.DataDir, deps.streamCfg.IdleTimeout, deps.streamCfg.MetadataWait,

@@ -3,7 +3,6 @@ package streamer
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -41,23 +40,32 @@ const sqlHeldTorrents = `
 // heldTorrents is one reading of the holds.
 type heldTorrents struct {
 	hashes, names map[string]bool
-	paths         []string // both ends of the file moves not finished yet
+	entries       map[string]bool // those with a path the database names in them
 	favNames      map[string]bool
 	// nameless are the favourites no hash identifies, by normalized name.
 	nameless []string
 }
 
-func (c *CacheHolds) load(ctx context.Context, since time.Time, favorites bool) (*heldTorrents, error) {
-	h := &heldTorrents{hashes: map[string]bool{}, names: map[string]bool{}, favNames: map[string]bool{}}
+// sqlHeldPaths are the files and folders others keep: a finished download may be
+// under an entry of any name, both ends of the moves not finished yet, and
+// where a Drive destination is mounted.
+const sqlHeldPaths = `
+	SELECT COALESCE(file_path, ''), '' FROM downloads WHERE file_path <> ''
+	UNION ALL SELECT src, dst FROM pending_transfers
+	UNION ALL SELECT seed_path, '' FROM publication_drive_destinations WHERE seed_path <> ''`
+
+func (c *CacheHolds) load(ctx context.Context, dataDir string, since time.Time, favorites bool) (*heldTorrents, error) {
+	h := &heldTorrents{entries: map[string]bool{}, hashes: map[string]bool{}, names: map[string]bool{}, favNames: map[string]bool{}}
 	err := c.eachPair(ctx, func(hash, name string) {
 		h.hashes[hash], h.names[name] = true, true
 	}, sqlHeldTorrents, since)
 	if err != nil {
 		return nil, err
 	}
-	err = c.eachPair(ctx, func(src, dst string) {
-		h.paths = append(h.paths, filepath.Clean(src), filepath.Clean(dst))
-	}, `SELECT src, dst FROM pending_transfers`)
+	roots := cacheRoots(dataDir)
+	err = c.eachPair(ctx, func(a, b string) {
+		h.entries[entryOf(roots, a)], h.entries[entryOf(roots, b)] = true, true
+	}, sqlHeldPaths)
 	if err != nil || !favorites {
 		return h, err
 	}
@@ -120,22 +128,13 @@ func (h *heldTorrents) unidentified(entries []CacheEntry) int {
 }
 
 // holds reports whether the entry called name, of any of these torrents, must stay.
-func (h *heldTorrents) holds(dataDir, name string, hashes []string) bool {
+func (h *heldTorrents) holds(name string, hashes []string) bool {
 	for _, hash := range hashes {
 		if h.hashes[hash] {
 			return true
 		}
 	}
-	if h.names[name] || h.names[strings.TrimSuffix(name, partSuffix)] || h.favNames[normalizeEntryName(name)] {
-		return true
-	}
-	full := filepath.Join(dataDir, name)
-	for _, p := range h.paths {
-		if p == full || strings.HasPrefix(p, full+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
+	return h.entries[name] || h.names[name] || h.names[strings.TrimSuffix(name, partSuffix)] || h.favNames[normalizeEntryName(name)]
 }
 
 // normalizeEntryName reduces a title to its letters and digits, of any script,
