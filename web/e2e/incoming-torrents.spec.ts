@@ -47,7 +47,8 @@ test('a magnet opened while logged out waits for the login', async ({ page }) =>
   await mockApi(page, true)
   await page.goto(`/incoming?magnet=${encodeURIComponent(MAGNET)}`)
   await expect(page).toHaveURL(/\/login$/)
-  expect(await page.evaluate(() => sessionStorage.getItem('jackui.incomingMagnets'))).toBe(JSON.stringify([MAGNET]))
+  // No owner yet: whoever signs in next in this tab gets it.
+  expect(await page.evaluate(() => sessionStorage.getItem('jackui.incomingMagnets'))).toBe(JSON.stringify({ owner: null, magnets: [MAGNET] }))
 })
 
 test('paste and drop on Downloads', async ({ page }) => {
