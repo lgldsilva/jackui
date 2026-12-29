@@ -95,8 +95,23 @@ func endpointOf(raw string) endpoint {
 	if err != nil {
 		return endpoint{}
 	}
-	sum := sha256.Sum256([]byte(raw))
+	sum := sha256.Sum256([]byte(u.String())) // as the client writes it
 	return endpoint{host: strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), id: [8]byte(sum[:8])}
+}
+
+// announcersOf lists the endpoints the client announces a tracker of the
+// torrent to: a udp:// one twice, over IPv4 and IPv6, each with its own outcome.
+func announcersOf(raw string) []endpoint {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "udp" {
+		return []endpoint{endpointOf(raw)}
+	}
+	var out []endpoint
+	for _, family := range []string{"udp4", "udp6"} {
+		u.Scheme = family
+		out = append(out, endpointOf(u.String()))
+	}
+	return out
 }
 
 // standing is what one tracker answered about one torrent.
@@ -222,7 +237,9 @@ func (r *trackerRefusals) any(h metainfo.Hash) bool {
 	return false
 }
 
-// refused: some of these trackers answered, and every one that did refuses.
+// refused: some of these trackers answered, and every one that did refuses. A
+// UDP tracker accepting over one of IPv4 and IPv6 accepts; a family without an
+// answer (no route) says nothing.
 func (r *trackerRefusals) refused(h metainfo.Hash, among []endpoint) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -257,8 +274,8 @@ func (s *Streamer) TrackerRefused(hash metainfo.Hash) bool {
 	mi := t.Metainfo()
 	for _, tier := range mi.AnnounceList {
 		for _, raw := range tier {
-			if e := endpointOf(raw); seedHostAllowed(e.host, allowed) {
-				among = append(among, e)
+			if e := announcersOf(raw); seedHostAllowed(e[0].host, allowed) {
+				among = append(among, e...)
 			}
 		}
 	}

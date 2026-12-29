@@ -121,6 +121,38 @@ func TestTrackerRefusalOfAUDPTracker(t *testing.T) {
 	if got := outcome(t, s, h); got != 1 {
 		t.Errorf("refusals = %d, want 1", got)
 	}
+	// The other two are of the endpoint the real client recorded, not of the URL
+	// in the torrent: the client writes udp4:// there.
+	s.refusals.mu.Lock()
+	var v4 endpoint
+	for v4 = range s.refusals.torrents[h].trackers {
+	}
+	s.refusals.mu.Unlock()
+	if s.TrackerRefused(h) {
+		t.Error("one refusal is not enough")
+	}
+	for range refusalsToReport - 1 {
+		s.refusals.record(h, v4, errRefused)
+	}
+	if !s.TrackerRefused(h) {
+		t.Error("a UDP tracker that refuses the torrent is not reported")
+	}
+	v6 := announcersOf("udp://" + pc.LocalAddr().String() + "/announce")[1]
+	s.refusals.record(h, v6, errors.New("no route to host"))
+	if !s.TrackerRefused(h) {
+		t.Error("a family without a route hides the refusal")
+	}
+	s.refusals.record(h, v6, nil)
+	if s.TrackerRefused(h) {
+		t.Error("it accepts over IPv6")
+	}
+	for range refusalsToReport {
+		s.refusals.record(h, v6, errRefused)
+	}
+	s.refusals.record(h, v4, nil)
+	if s.TrackerRefused(h) {
+		t.Error("it accepts the torrent again")
+	}
 }
 
 // A UDP tracker that refuses the connection said nothing about the torrent.
