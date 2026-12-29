@@ -159,6 +159,16 @@ func TestCastAsksAboutPrivateDriveCopies(t *testing.T) {
 	e.want(500, "internal", "ana", "POST", "/sessions", body(tv, ""))
 }
 
+// The subtitle of a session may be a private copy too, and go on its own.
+func TestCastEndsWhenOnlyTheSubtitleIsRevoked(t *testing.T) {
+	policy := &drivePolicy{refused: map[int]bool{}}
+	e := newCastEnv(t, func(c *CastContent) { c.Drive = policy })
+	id := e.want(202, "", "ana", "POST", "/sessions", body(e.register("ana"), `,"sidecarIndex":1`))["id"].(string)
+	e.until(id, "playing")
+	policy.refuse(1)
+	e.until(id, "ended")
+}
+
 func (e *castEnv) exec(q string, args ...any) {
 	e.t.Helper()
 	if _, err := e.db.ExecContext(e.t.Context(), q, args...); err != nil {

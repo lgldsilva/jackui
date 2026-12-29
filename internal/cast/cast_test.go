@@ -84,7 +84,7 @@ func newFixture(t *testing.T, change ...func(*Timing)) *fixture {
 	f.m = New(Config{
 		Client:   NewClient(netip.MustParsePrefix("127.0.0.0/8"), netip.MustParseAddr("127.0.0.1")),
 		MediaURL: f.media.URL + "/", Content: f.content, Timing: timing,
-		Allowed: func(context.Context, *auth.Claims, int64, string, int) (bool, error) {
+		Allowed: func(context.Context, *auth.Claims, int64, string, []int) (bool, error) {
 			return f.allow.Load().(func() (bool, error))()
 		},
 	})

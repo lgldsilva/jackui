@@ -143,10 +143,14 @@ func (s *session) videoURL() string { return s.mediaURL("video" + s.ext) }
 // delay a revocation.
 func (s *session) watchPermission() {
 	t := s.m.cfg.Timing
+	files := []int{s.req.File}
+	if s.req.Sidecar != nil {
+		files = append(files, *s.req.Sidecar)
+	}
 	last := time.Now()
 	for s.sleep(t.Poll) {
 		ctx, cancel := context.WithTimeout(s.ctx, t.Poll)
-		ok, err := s.m.cfg.Allowed(ctx, s.req.Claims, s.req.Device.ID, s.req.Hash, s.req.File)
+		ok, err := s.m.cfg.Allowed(ctx, s.req.Claims, s.req.Device.ID, s.req.Hash, files)
 		cancel()
 		switch {
 		case s.ctx.Err() != nil:
