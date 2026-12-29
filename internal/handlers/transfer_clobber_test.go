@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
@@ -52,11 +51,15 @@ func (m pendingMove) queue(t *testing.T, mode string, allowed func() bool) (rele
 	if err != nil {
 		t.Fatal(err)
 	}
+	d, err := m.store.Get(context.Background(), 0, 1) // the plan carries the row, as in promotePreparePlan
+	if err != nil {
+		t.Fatal(err)
+	}
 	tr := transfer.New(1)
 	release = blockQueue(t, tr)
 	o := &promoteOpts{store: m.store, pending: m.pending, concMode: mode,
 		allowed: func(context.Context, int) (bool, error) { return allowed(), nil }}
-	submitPromotePlans(o, tr, []*promotePlan{{d: &downloads.Download{ID: 1, Name: "movie.mkv"}, src: m.src, dst: m.dst, srcInfo: info, files: 1, bytes: info.Size()}})
+	submitPromotePlans(o, tr, []*promotePlan{{d: d, src: m.src, dst: m.dst, srcInfo: info, files: 1, bytes: info.Size()}})
 	return release
 }
 
