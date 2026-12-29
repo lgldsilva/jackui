@@ -35,7 +35,7 @@ func newIncoAPI(t *testing.T) incoAPI {
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set("auth.claims", &auth.Claims{UserID: 1, Role: auth.RoleUser}) }, middleware.Incognito())
 	r.POST("/play", func(c *gin.Context) { // what StreamAdd does once the torrent is in
-		persistStreamLibrary(c, lib, streamAddReq{Magnet: library.MagnetPrefix + incoHash, Kind: "video"},
+		persistStreamLibrary(c, lib, streamAddReq{Magnet: library.MagnetPrefix + incoHash, Kind: c.DefaultQuery("kind", "video")},
 			&streamer.TorrentInfo{InfoHash: incoHash, Name: c.Query("name")})
 	})
 	r.PUT("/progress", LibraryProgress(lib))
@@ -127,19 +127,27 @@ func TestIncognito_ProgressByHash(t *testing.T) {
 	}
 }
 
-// The normal session takes the title over, with none of what incognito watched,
-// and the cleanup that follows must not take it away.
+// The normal session takes the title over as if nobody had opened it before: no trace
+// of the incognito one is left, and the cleanup that follows must not take it away.
 func TestIncognito_NormalPlaybackTakesOver(t *testing.T) {
-	for name, tc := range map[string]struct {
-		method, path, body string
-		want               library.Entry
-	}{
-		"opening it":       {http.MethodPost, "/play?name=Normal", "", library.Entry{LastFileIndex: -1}},
-		"native heartbeat": {http.MethodPut, "/progress", `{"infoHash":"` + incoHash + `","position":50}`, library.Entry{LastFileIndex: -1, ResumeSeconds: 50}},
+	for name, tc := range map[string]struct{ method, path, body string }{
+		"opening it":                 {http.MethodPost, "/play?name=Normal", ""},
+		"opening it, kind not known": {http.MethodPost, "/play?name=Normal&kind=", ""},
+		"native heartbeat":           {http.MethodPut, "/progress", `{"infoHash":"` + incoHash + `","position":50}`},
+		"native heartbeat of a file": {http.MethodPut, "/progress", `{"infoHash":"` + incoHash + `","fileIndex":3,"position":50}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newIncoAPI(t)
-			a.do(true, http.MethodPost, "/play?name=Secret", "")
+			a.do(false, tc.method, tc.path, tc.body) // nothing there before
+			want := *a.entry(true)
+			if err := a.lib.Delete(t.Context(), want.ID, 1, false); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := a.lib.Upsert(t.Context(), library.UpsertInput{UserID: 1, InfoHash: incoHash, Name: "Secret", Kind: "audio",
+				Magnet: library.MagnetPrefix + incoHash + "&dn=Secret", PrimaryFile: 9, TotalSize: 4321, Incognito: true}); err != nil {
+				t.Fatal(err)
+			}
 			a.do(true, http.MethodPut, "/progress", progressOf)
 			secret := a.entry(false)
 
@@ -149,9 +157,13 @@ func TestIncognito_NormalPlaybackTakesOver(t *testing.T) {
 			if e == nil {
 				t.Fatal("the normal record was purged with the incognito one")
 			}
-			got := library.Entry{LastFileIndex: e.LastFileIndex, ResumeSeconds: e.ResumeSeconds, DurationSeconds: e.DurationSeconds, Watched: e.Watched}
-			if got != tc.want || !e.AddedAt.After(secret.AddedAt) {
-				t.Fatalf("%+v kept what incognito watched, want %+v", e, tc.want)
+			if !e.AddedAt.After(secret.AddedAt) {
+				t.Errorf("added at %v, incognito at %v", e.AddedAt, secret.AddedAt)
+			}
+			got := *e
+			got.ID, got.AddedAt, got.LastPlayedAt = want.ID, want.AddedAt, want.LastPlayedAt
+			if got != want {
+				t.Fatalf("kept what incognito left:\n%+v, want\n%+v", got, want)
 			}
 		})
 	}

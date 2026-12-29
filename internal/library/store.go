@@ -148,7 +148,7 @@ func (s *Store) Upsert(ctx context.Context, in UpsertInput) (*Entry, error) {
 			name               = excluded.name,
 			primary_file_index = excluded.primary_file_index,
 			total_size         = excluded.total_size,
-			kind               = CASE WHEN excluded.kind != '' THEN excluded.kind ELSE library.kind END,
+			kind               = CASE WHEN excluded.kind != '' OR `+leavingIncognito+` THEN excluded.kind ELSE library.kind END,
 			resume_seconds     = CASE WHEN `+leavingIncognito+` THEN 0 ELSE library.resume_seconds END,
 			duration_seconds   = CASE WHEN `+leavingIncognito+` THEN 0 ELSE library.duration_seconds END,
 			last_file_index    = CASE WHEN `+leavingIncognito+` THEN -1 ELSE library.last_file_index END,
@@ -386,7 +386,8 @@ func IsWatched(position, duration float64) bool {
 // a negative FileIndex never clobbers the stored values. The watched flag
 // mirrors the LATEST heartbeat (position/duration ≥ 90%), so rewatching from
 // the start clears it. An incognito heartbeat only ever writes an incognito
-// row: over a normal one it is dropped.
+// row: over a normal one it is dropped. A normal one over an incognito row leaves
+// nothing of it, as if the row had just been created.
 func (s *Store) UpdateProgressByHash(ctx context.Context, userID int, in ProgressInput) error {
 	hash := strings.TrimSpace(in.InfoHash)
 	if hash == "" {
@@ -415,6 +416,12 @@ func (s *Store) UpdateProgressByHash(ctx context.Context, userID int, in Progres
 			last_file_index  = CASE WHEN EXCLUDED.last_file_index >= 0 OR `+leavingIncognito+`
 			                    THEN EXCLUDED.last_file_index ELSE library.last_file_index END,
 			watched          = EXCLUDED.watched,
+			magnet           = CASE WHEN `+leavingIncognito+` THEN EXCLUDED.magnet ELSE library.magnet END,
+			name             = CASE WHEN `+leavingIncognito+` THEN EXCLUDED.name ELSE library.name END,
+			primary_file_index = CASE WHEN `+leavingIncognito+`
+			                    THEN EXCLUDED.primary_file_index ELSE library.primary_file_index END,
+			total_size       = CASE WHEN `+leavingIncognito+` THEN EXCLUDED.total_size ELSE library.total_size END,
+			kind             = CASE WHEN `+leavingIncognito+` THEN EXCLUDED.kind ELSE library.kind END,
 			added_at         = CASE WHEN `+leavingIncognito+` THEN CURRENT_TIMESTAMP ELSE library.added_at END,
 			incognito        = EXCLUDED.incognito,
 			last_played_at   = CURRENT_TIMESTAMP
