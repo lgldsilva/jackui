@@ -2746,6 +2746,23 @@
       }
     },
     "pack": {
+      "replace": {
+        "button": "Trocar .torrent",
+        "pick": "Escolher o novo arquivo .torrent",
+        "hint": "Use quando o tracker reemitiu o .torrent destes mesmos arquivos. Nada é baixado nem enviado de novo.",
+        "done": "Novo .torrent aceito. O seed com ele começa em até um minuto.",
+        "undone": "Voltou ao .torrent original.",
+        "failed": "O .torrent não foi trocado: {{reason}}",
+        "reasons": {
+          "noOriginal": "o .torrent original não está neste servidor.",
+          "mismatch": "ele não descreve os mesmos arquivos deste pacote.",
+          "tracker": "ele não tem nenhum dos trackers de seed das configurações.",
+          "active": "o torrent novo já está aberto no JackUI; remova-o primeiro.",
+          "taken": "outro usuário já trocou o .torrent deste pacote.",
+          "elsewhere": "faça a troca no servidor principal; este nó não semeia do Drive.",
+          "invalid": "o arquivo não é um .torrent válido."
+        }
+      },
       "seedAll": "Semear tudo",
       "stopAll": "Parar seed de tudo",
       "requested": "Seed solicitado em {{count}}",

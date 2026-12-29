@@ -1,0 +1,371 @@
+package streamer
+
+import (
+	"bytes"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
+)
+
+const twinOwner = 7
+
+// twinFixture is a pack seeding from its Drive folder in a real client, whose
+// tracker refuses it and accepts the same files under a new info hash.
+type twinFixture struct {
+	packFixture
+	s        *Streamer
+	layout   map[int]string
+	old      metainfo.Hash
+	again    *metainfo.MetaInfo
+	announce string
+
+	mu   sync.Mutex
+	seen map[metainfo.Hash]int
+}
+
+func (f *twinFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var h metainfo.Hash
+	copy(h[:], r.URL.Query().Get("info_hash"))
+	f.mu.Lock()
+	f.seen[h]++
+	f.mu.Unlock()
+	answer := map[string]any{"interval": 1800, "peers": ""}
+	if h == f.old {
+		answer = map[string]any{"failure reason": "Torrent não registrado neste tracker. " + refusalTestKey}
+	}
+	_ = bencode.NewEncoder(w).Encode(answer)
+}
+
+func (f *twinFixture) announces(h metainfo.Hash) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.seen[h]
+}
+
+// reissue is the pack's .torrent as the tracker issued it again, changed by edit.
+func (f *twinFixture) reissue(t *testing.T, edit func(*metainfo.Info)) *metainfo.MetaInfo {
+	t.Helper()
+	info := *f.info
+	info.Files = append([]metainfo.FileInfo(nil), f.info.Files...)
+	private := true
+	info.Private, info.Source = &private, "tracker"
+	if edit != nil {
+		edit(&info)
+	}
+	raw, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &metainfo.MetaInfo{InfoBytes: raw, AnnounceList: [][]string{{f.announce}, {"http://other.test/announce"}}}
+}
+
+func newTwinFixture(t *testing.T) *twinFixture {
+	t.Helper()
+	f := &twinFixture{packFixture: newPackFixture(t), seen: map[metainfo.Hash]int{}}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	f.announce = srv.URL + "/announce/" + refusalTestKey
+	f.old = f.mi.HashInfoBytes()
+	f.mi.AnnounceList = [][]string{{f.announce}}
+	f.layout = f.driveLayout(t, nil, nil)
+	s, err := newTestStreamer(t, Config{DataDir: t.TempDir(), TrustedFetchAddrs: []string{strings.TrimPrefix(srv.URL, "http://")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	s.SetSeedTrackers([]string{"127.0.0.1"})
+	s.SetFileLayoutResolver(func(h metainfo.Hash, _ []string) map[int]string {
+		out := map[int]string{}
+		if h == f.old { // no row is about the new hash
+			for i, p := range f.layout {
+				out[i] = p
+			}
+		}
+		return out
+	})
+	f.s = s
+	if err := s.writeCachedMetainfo(f.old, f.mi); err != nil {
+		t.Fatal(err)
+	}
+	if !s.StartLocalSeed(f.old, -2, func() bool { return true }) {
+		t.Fatal("the pack does not seed")
+	}
+	tor, _ := s.client.Torrent(f.old)
+	tor.VerifyData()
+	waitComplete(tor)
+	f.again = f.reissue(t, nil)
+	return f
+}
+
+func (f *twinFixture) save(t *testing.T) {
+	t.Helper()
+	if undone, err := f.s.SaveReplacement(f.old, twinOwner, f.again); err != nil || undone {
+		t.Fatalf("save: %v %v", undone, err)
+	}
+}
+
+func (f *twinFixture) sync(owners ...int64) {
+	f.s.SyncTwins(map[metainfo.Hash][]int64{f.old: owners})
+}
+
+// running is the new torrent's handle, nil when it is not open.
+func (f *twinFixture) running() *torrent.Torrent {
+	t, _ := f.s.client.Torrent(f.again.HashInfoBytes())
+	return t
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal("never happened: " + what)
+}
+
+// The whole point: a peer that only knows the new torrent gets the files from
+// where the old one has them, and the tracker that refused the old one is told.
+func TestATwinSeedsTheReissuedTorrentFromTheSameFiles(t *testing.T) {
+	f := newTwinFixture(t)
+	for range refusalsToReport {
+		f.s.refusals.record(f.old, endpointOf(f.announce), errRefused)
+	}
+	if !f.s.TrackerRefused(f.old) {
+		t.Fatal("the tracker refuses the old torrent")
+	}
+	f.save(t)
+	f.sync(twinOwner)
+	if f.running() == nil {
+		t.Fatal("the new torrent does not run")
+	}
+	if f.s.TrackerRefused(f.old) {
+		t.Error("the refusal of the old .torrent is still reported")
+	}
+	eventually(t, "the new hash is announced", func() bool { return f.announces(f.again.HashInfoBytes()) > 0 })
+	if got := announcesOf(f.running()); len(got) != 1 || got[0] != f.announce {
+		t.Errorf("announces to %d trackers, want the seed tracker only", len(got))
+	}
+
+	cfg := torrent.NewDefaultClientConfig()
+	cfg.DataDir = t.TempDir()
+	cfg.NoDHT, cfg.DisableTrackers, cfg.ListenPort = true, true, 0
+	peer, err := torrent.NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	got, err := peer.AddTorrent(&metainfo.MetaInfo{InfoBytes: f.again.InfoBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.AddClientPeer(f.s.client)
+	got.DownloadAll()
+	waitComplete(got)
+	for i, file := range got.Files() {
+		data, err := os.ReadFile(filepath.Join(cfg.DataDir, file.Path()))
+		if err != nil || !bytes.Equal(data, f.content[i]) {
+			t.Errorf("file %d arrived as %q (%v)", i, data, err)
+		}
+	}
+	want := map[int][]byte{0: f.content[0], 1: f.content[1], 2: f.content[2]}
+	assertUnchanged(t, f.layout, want)
+	if !f.s.IsRelocated(f.old) {
+		t.Error("the old torrent stopped")
+	}
+	if len(f.s.ActiveList()) != 1 {
+		t.Error("the twin shows up as a torrent of its own")
+	}
+	if f.s.loadCachedMetainfo(f.again.HashInfoBytes()) != nil {
+		t.Error("the new .torrent reached the shared cache")
+	}
+}
+
+// Terabytes on Drive are not read again: what the old hash proved counts. The
+// files are spoiled first, so a new check would fail.
+func TestATwinReadsNoFileToStart(t *testing.T) {
+	f := newTwinFixture(t)
+	for i, p := range f.layout {
+		if err := os.WriteFile(p, make([]byte, len(f.content[i])), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.save(t)
+	f.sync(twinOwner)
+	tw := f.running()
+	if tw == nil {
+		t.Fatal("not running")
+	}
+	<-tw.GotInfo()
+	if missing := tw.BytesMissing(); missing != 0 {
+		t.Errorf("%d bytes would be read again", missing)
+	}
+}
+
+func TestATwinRunsOnlyWhileItsSeedDoes(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	f.sync(twinOwner + 1)
+	if f.running() != nil {
+		t.Fatal("runs for a user who did not upload it")
+	}
+	f.sync(twinOwner)
+	first := f.running()
+	f.sync(twinOwner)
+	if first == nil || f.running() != first {
+		t.Fatal("a second pass opened it again")
+	}
+	f.s.watchOrphans()
+	if f.s.orphanStrikes != 0 {
+		t.Error("taken for a leaked handle")
+	}
+	f.sync() // archived, revoked or withdrawn
+	if f.running() != nil {
+		t.Fatal("runs after the seed was withdrawn")
+	}
+	f.sync(twinOwner)
+	if err := f.s.DropSeed(f.old); err != nil {
+		t.Fatal(err)
+	}
+	if f.running() != nil {
+		t.Fatal("outlives its seed")
+	}
+	f.sync(twinOwner)
+	if f.running() != nil {
+		t.Fatal("runs with its seed stopped")
+	}
+}
+
+// A tracker removed from the settings is announced to no more.
+func TestATwinStopsWithItsTracker(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	f.sync(twinOwner)
+	f.s.SetSeedTrackers([]string{"elsewhere.test"})
+	f.sync(twinOwner)
+	if f.running() != nil {
+		t.Fatal("still running")
+	}
+}
+
+// Somebody who downloads the new torrent gets a torrent of their own: it must
+// not read, or later move, the files on Drive.
+func TestATwinGivesWayToADownloadOfTheSameTorrent(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	f.sync(twinOwner)
+	twin := f.running()
+	own, isNew, err := f.s.addSpec(torrent.TorrentSpecFromMetaInfo(f.again))
+	if err != nil || !isNew || own == twin {
+		t.Fatalf("got the twin: new %v, %v", isNew, err)
+	}
+	f.sync(twinOwner)
+	if f.running() != own || f.s.twinOf(f.old) != nil {
+		t.Fatal("the twin took the download's place")
+	}
+	if own.BytesCompleted() != 0 {
+		t.Error("the download reads the Drive files")
+	}
+}
+
+func TestOnlyTheSameFilesReplaceATorrent(t *testing.T) {
+	f := newTwinFixture(t)
+	other := f.reissue(t, nil)
+	other.AnnounceList = [][]string{{"http://other.test/announce/" + refusalTestKey}}
+	for name, tc := range map[string]struct {
+		mi   *metainfo.MetaInfo
+		want error
+	}{
+		"other data":         {f.reissue(t, func(i *metainfo.Info) { i.Pieces = append([]byte{i.Pieces[0] + 1}, i.Pieces[1:]...) }), ErrReplacementMismatch},
+		"other piece length": {f.reissue(t, func(i *metainfo.Info) { i.PieceLength = 32 }), ErrReplacementMismatch},
+		"other file sizes":   {f.reissue(t, func(i *metainfo.Info) { i.Files[0].Length--; i.Files[1].Length++ }), ErrReplacementMismatch},
+		"a file less":        {f.reissue(t, func(i *metainfo.Info) { i.Files = i.Files[:2] }), ErrReplacementMismatch},
+		"no torrent":         {&metainfo.MetaInfo{InfoBytes: []byte("x")}, ErrReplacementMismatch},
+		"another tracker":    {other, ErrReplacementTracker},
+		"other names":        {f.reissue(t, func(i *metainfo.Info) { i.Name = "Renamed" }), nil},
+	} {
+		if _, err := f.s.SaveReplacement(f.old, twinOwner, tc.mi); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		} else if err != nil && strings.Contains(err.Error(), refusalTestKey) {
+			t.Errorf("%s: the error carries the passkey", name)
+		}
+	}
+	if _, err := f.s.SaveReplacement(metainfo.Hash{1}, twinOwner, f.again); !errors.Is(err, ErrReplacementNoOriginal) {
+		t.Errorf("unknown original: %v", err)
+	}
+	if _, err := f.s.SaveReplacement(f.old, twinOwner+1, f.again); !errors.Is(err, ErrReplacementTaken) {
+		t.Errorf("another owner: %v", err)
+	}
+}
+
+func TestAReplacementIsPrivateReplaceableAndUndone(t *testing.T) {
+	logs := captureSlog(t)
+	f := newTwinFixture(t)
+	f.save(t)
+	f.sync(twinOwner)
+	f.save(t) // the running twin is not "already open"
+	dir := filepath.Join(f.s.cfg.DataDir, replacementDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("saved %d files (%v)", len(entries), err)
+	}
+	if st, _ := entries[0].Info(); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v: the file holds a passkey", st.Mode())
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x.y.torrent"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	first := f.again
+	f.again = f.reissue(t, func(i *metainfo.Info) { i.Source = "third" })
+	f.save(t)
+	f.sync(twinOwner)
+	if _, ok := f.s.client.Torrent(first.HashInfoBytes()); ok || f.running() == nil {
+		t.Fatal("the newer .torrent did not take over")
+	}
+
+	if undone, err := f.s.SaveReplacement(f.old, twinOwner, f.mi); err != nil || !undone {
+		t.Fatalf("undo: %v %v", undone, err)
+	}
+	f.sync(twinOwner)
+	if f.running() != nil {
+		t.Fatal("still running after the original came back")
+	}
+	if strings.Contains(logs.String(), refusalTestKey) {
+		t.Error("the passkey was logged")
+	}
+}
+
+func TestAnUploadIsRefusedWhileTheNewTorrentIsOpen(t *testing.T) {
+	f := newTwinFixture(t)
+	if _, _, err := f.s.addSpec(torrent.TorrentSpecFromMetaInfo(f.again)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SaveReplacement(f.old, twinOwner, f.again); !errors.Is(err, ErrReplacementActive) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A replacement spoiled on disk stops nothing else.
+func TestAnUnreadableReplacementIsSkipped(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	if err := os.WriteFile(f.s.replacements()[f.old].path, []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(twinOwner)
+	if f.s.twinCount() != 0 || !f.s.IsRelocated(f.old) {
+		t.Fatal("a spoiled file was used, or stopped the seed")
+	}
+	new(Streamer).SyncTwins(nil)
+}

@@ -16,6 +16,9 @@ type layoutCompletion struct {
 	durable storage.PieceCompletion
 	session storage.PieceCompletion
 	settled []bool // by piece: wholly relocated
+	// as is the hash the verdicts are filed under: a twin shares those of the
+	// seed whose files it reads.
+	as metainfo.Hash
 }
 
 func newLayoutCompletion(info *metainfo.Info, relocated *fileIndexSet, durable storage.PieceCompletion) layoutCompletion {
@@ -33,7 +36,16 @@ func (c layoutCompletion) of(k metainfo.PieceKey) storage.PieceCompletion {
 	return c.session
 }
 
-func (c layoutCompletion) Get(k metainfo.PieceKey) (storage.Completion, error) { return c.of(k).Get(k) }
+func (c layoutCompletion) Get(k metainfo.PieceKey) (storage.Completion, error) {
+	return c.of(k).Get(c.key(k))
+}
+
+func (c layoutCompletion) key(k metainfo.PieceKey) metainfo.PieceKey {
+	if !c.as.IsZero() {
+		k.InfoHash = c.as
+	}
+	return k
+}
 
 // Set saves a verdict at once. The shared database holds a completed piece in
 // memory until a Checkpoint, and a killed process would read a whole Drive pack
@@ -41,6 +53,7 @@ func (c layoutCompletion) Get(k metainfo.PieceKey) (storage.Completion, error) {
 // piece's files before each one (see Persistent).
 func (c layoutCompletion) Set(k metainfo.PieceKey, complete g.Option[bool]) error {
 	store := c.of(k)
+	k = c.key(k)
 	if err := store.Set(k, complete); err != nil {
 		return err
 	}

@@ -216,7 +216,17 @@ var errZeroInfoHash = errors.New("invalid torrent: zero info hash")
 // 500 with an empty body; as an error the callers answer their normal 404.
 // isNew is false when the client already held the torrent: the spec's storage
 // was then ignored and the existing handle came back.
+//
+// A twin of the same torrent gives way: it reads files the caller does not own.
 func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew bool, err error) {
+	s.twinMu.Lock()
+	defer s.twinMu.Unlock()
+	s.yieldTwinLocked(specHashes(spec))
+	return s.openSpec(spec)
+}
+
+// openSpec is addSpec for a caller that holds twinMu.
+func (s *Streamer) openSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew bool, err error) {
 	if spec.InfoHash.IsZero() && !spec.InfoHashV2.Ok {
 		return nil, false, errZeroInfoHash
 	}

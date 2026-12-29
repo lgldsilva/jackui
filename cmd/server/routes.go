@@ -970,12 +970,15 @@ func torrentControlGuard(deps *appDeps) gin.HandlerFunc {
 // body cap and bound their bodies themselves: /api/local/upload
 // (cfg.External.MaxUploadMB); /api/stream/add-file and /api/stream/import take
 // .torrent files that legitimately exceed 2MB (internal/torrentcap; import
-// re-applies the JSON cap to a JSON body). Stream/preview/HLS routes are
+// re-applies the JSON cap to a JSON body), and so does
+// /api/publication/packs/:hash/torrent. Stream/preview/HLS routes are
 // GET-only (no request body), so the cap doesn't touch them.
 func bodyLimitExempt(path string) bool {
 	switch path {
 	case "/api/local/upload", "/api/stream/add-file", "/api/stream/import":
 		return true
 	}
-	return false
+	hash, isPack := strings.CutPrefix(path, "/api/publication/packs/")
+	hash, isTorrent := strings.CutSuffix(hash, "/torrent")
+	return isPack && isTorrent && !strings.Contains(hash, "/")
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/anacrolix/torrent/metainfo"
 
@@ -61,6 +62,7 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 	if !ok {
 		return // a row could not be read: decide nothing this tick
 	}
+	r.Seeder.SyncTwins(twinsWanted(states, lv))
 	released := map[int64]bool{}
 	refused := map[packKey]bool{}
 	for _, st := range states {
@@ -86,6 +88,17 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 		}
 	}
 	r.sweepOrphans(ctx, lv)
+}
+
+// twinsWanted lists, by torrent, the owners with a live Drive seed of it.
+func twinsWanted(states []linkState, lv live) map[metainfo.Hash][]int64 {
+	out := map[metainfo.Hash][]int64{}
+	for _, st := range states {
+		if lv.wanted(st) && st.row.KeepSeeding && !slices.Contains(out[st.hash], st.OwnerID) {
+			out[st.hash] = append(out[st.hash], st.OwnerID)
+		}
+	}
+	return out
 }
 
 func (r *Reconciler) loadLinks(ctx context.Context, links []Link, owners map[int64]error) ([]linkState, live, bool) {

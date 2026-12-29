@@ -38,6 +38,8 @@ func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) sto
 	return nil
 }
 
+// storageFromLayout: hash is whose selection and piece verdicts count, the
+// torrent being opened or the one it is a twin of.
 func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, layout map[int]string) storage.ClientImpl {
 	relocated := newFileIndexSet()
 	for i, p := range layout {
@@ -46,6 +48,8 @@ func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, la
 		}
 	}
 	active, _ := s.activeFiles(hash)
+	completion := newLayoutCompletion(info, relocated, s.relocatedPieceCompletion())
+	completion.as = hash
 	return readOnlyClient{relocated: relocated, layout: layout, gate: newSeedGate(info, layout, active), inner: storage.NewFileOpts(storage.NewFileClientOpts{
 		// ClientBaseDir only roots the FilePathMaker fallback below.
 		ClientBaseDir: s.cfg.DataDir,
@@ -57,7 +61,7 @@ func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, la
 		// default client's Bolt, so no lock clash), so only the first activation
 		// hashes the bulk file; later boots/reseeds reuse the verdict. Pieces with
 		// bytes in the piece cache are checked again on every activation.
-		PieceCompletion: newLayoutCompletion(info, relocated, s.relocatedPieceCompletion()),
+		PieceCompletion: completion,
 		UsePartFiles:    g.Some(false),
 		// These files may live on a Drive mount. A page fault on a mapped file
 		// keeps its scheduler slot (P) while the network answers, a read call

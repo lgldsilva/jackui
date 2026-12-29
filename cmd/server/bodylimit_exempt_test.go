@@ -23,6 +23,11 @@ func TestBodyLimitExempt(t *testing.T) {
 		"/api/stream/add":        false,
 		"/api/stream/favorite":   false,
 		"/api/stream/add-file/x": false,
+
+		"/api/publication/packs/abc/torrent":   true,
+		"/api/publication/packs/abc/seed":      false,
+		"/api/publication/packs/a/b/torrent":   false,
+		"/api/publication/intents/abc/torrent": false,
 	}
 	for path, want := range cases {
 		if got := bodyLimitExempt(path); got != want {

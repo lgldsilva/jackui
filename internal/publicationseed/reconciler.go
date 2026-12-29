@@ -128,6 +128,9 @@ type Seeder interface {
 	MatchesSeedTrackerCached(metainfo.Hash) bool
 	// TrackerRefused: the torrent runs, but its seed-trackers turn it down.
 	TrackerRefused(metainfo.Hash) bool
+	// SyncTwins runs the replacement .torrent files of the seeds wanted now,
+	// by torrent, with their owners, and stops the others.
+	SyncTwins(map[metainfo.Hash][]int64)
 }
 
 // Locker makes one reconciler act at a time across nodes (two primaries
