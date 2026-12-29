@@ -10,6 +10,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/library"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -157,13 +158,17 @@ func LibraryUpdateResume(lib *library.Store) gin.HandlerFunc {
 		}
 		// Incognito entries still track resume progress — the entry is already
 		// flagged incognito=1 and excluded from normal listings; saving position
-		// allows the user to resume within their incognito session.
+		// allows the user to resume within their incognito session. A normal
+		// entry is out of reach from there (ResumeInput.Incognito).
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)
 		// Detached: the player PATCHes on unmount, so a hard tab close must not
 		// drop the last position.
 		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		if err := lib.UpdateResume(ctx, id, userID, req.ResumeSeconds, req.DurationSeconds, fileIndex, isAdmin); err != nil {
+		if err := lib.UpdateResume(ctx, library.ResumeInput{
+			ID: id, UserID: userID, Position: req.ResumeSeconds, Duration: req.DurationSeconds,
+			FileIndex: fileIndex, IncludeAll: isAdmin, Incognito: middleware.IsIncognito(c),
+		}); err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
@@ -223,7 +228,7 @@ func progressRequest(c *gin.Context) (library.ProgressInput, bool) {
 	if req.FileIndex != nil {
 		fileIndex = *req.FileIndex
 	}
-	return library.ProgressInput{InfoHash: req.InfoHash, FileIndex: fileIndex, Position: req.Position, Duration: req.Duration}, true
+	return library.ProgressInput{InfoHash: req.InfoHash, FileIndex: fileIndex, Position: req.Position, Duration: req.Duration, Incognito: middleware.IsIncognito(c)}, true
 }
 
 // LibraryDeleteAll handles DELETE /api/library — clears the caller's whole

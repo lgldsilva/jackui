@@ -24,6 +24,14 @@ const MagnetPrefix = "magnet:?xt=urn:btih:"
 // owned by the caller. Handlers map it to HTTP 404 (sweep e2e 2026-11-06).
 var ErrNotFound = errors.New("entry not found or not owned")
 
+// The two sessions share one row per (user, info_hash), so every upsert carries
+// these rules. An incognito write never touches a normal row; a normal write
+// takes over an incognito one without inheriting what was watched in it.
+const (
+	incognitoMayWrite = `(library.incognito = 1 OR excluded.incognito = 0)`
+	leavingIncognito  = `library.incognito > excluded.incognito`
+)
+
 // UpsertInput groups the parameters for Upsert.
 type UpsertInput struct {
 	UserID      int
@@ -120,7 +128,10 @@ func DismissKey(kind string, tmdbID int) string {
 // Upsert inserts a fresh row OR updates an existing (user, info_hash) tuple,
 // refreshing last_played_at to now. Used on every /stream/add call.
 // When incognito=true the row is written with incognito=1 so it is excluded from
-// normal queries and deleted when the user ends their incognito session.
+// normal queries and deleted when the user ends their incognito session. A title
+// the normal session already tracks is left exactly as it is, and the result is
+// a nil entry: flagging it would hide it and the cleanup would then delete it,
+// and handing out its ID would let the incognito session overwrite its progress.
 func (s *Store) Upsert(ctx context.Context, in UpsertInput) (*Entry, error) {
 	if in.InfoHash == "" || in.Magnet == "" {
 		return nil, errors.New("info_hash and magnet are required")
@@ -129,7 +140,7 @@ func (s *Store) Upsert(ctx context.Context, in UpsertInput) (*Entry, error) {
 	if in.Incognito {
 		incognitoVal = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO library(user_id, info_hash, magnet, name, primary_file_index, total_size, kind, incognito, last_played_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(user_id, info_hash) DO UPDATE SET
@@ -138,10 +149,19 @@ func (s *Store) Upsert(ctx context.Context, in UpsertInput) (*Entry, error) {
 			primary_file_index = excluded.primary_file_index,
 			total_size         = excluded.total_size,
 			kind               = CASE WHEN excluded.kind != '' THEN excluded.kind ELSE library.kind END,
+			resume_seconds     = CASE WHEN `+leavingIncognito+` THEN 0 ELSE library.resume_seconds END,
+			duration_seconds   = CASE WHEN `+leavingIncognito+` THEN 0 ELSE library.duration_seconds END,
+			last_file_index    = CASE WHEN `+leavingIncognito+` THEN -1 ELSE library.last_file_index END,
+			watched            = CASE WHEN `+leavingIncognito+` THEN 0 ELSE library.watched END,
+			added_at           = CASE WHEN `+leavingIncognito+` THEN CURRENT_TIMESTAMP ELSE library.added_at END,
 			incognito          = excluded.incognito,
 			last_played_at     = CURRENT_TIMESTAMP
+		WHERE `+incognitoMayWrite+`
 	`, in.UserID, in.InfoHash, in.Magnet, in.Name, in.PrimaryFile, in.TotalSize, in.Kind, incognitoVal)
 	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return nil, err
 	}
 	return s.GetByHash(ctx, in.UserID, in.InfoHash)
@@ -295,26 +315,41 @@ func (s *Store) RefreshStalePrimary(ctx context.Context, lookup PrimaryFileLooku
 	return updated, nil
 }
 
+// ResumeInput groups the parameters for UpdateResume.
+type ResumeInput struct {
+	ID, UserID int
+	// Position and Duration are in seconds; a Duration of 0 keeps the stored one.
+	Position, Duration float64
+	FileIndex          int  // -1 means "unknown, keep current"
+	IncludeAll         bool // admin: any user's entry
+	Incognito          bool // the request came from an incognito session
+}
+
 // UpdateResume saves the current playback position. Called periodically by the player.
 // Optionally updates duration if not yet known.
-func (s *Store) UpdateResume(ctx context.Context, id, userID int, resumeSeconds, durationSeconds float64, fileIndex int, includeAll bool) error {
+func (s *Store) UpdateResume(ctx context.Context, in ResumeInput) error {
 	q := `UPDATE library SET resume_seconds = ?, last_played_at = CURRENT_TIMESTAMP`
-	args := []any{resumeSeconds}
-	if durationSeconds > 0 {
+	args := []any{in.Position}
+	if in.Duration > 0 {
 		q += `, duration_seconds = ?`
-		args = append(args, durationSeconds)
+		args = append(args, in.Duration)
 	}
 	// Track the actually-watched file so reopening a multi-file torrent resumes
 	// the same episode. -1 means the caller didn't know it — leave it untouched.
-	if fileIndex >= 0 {
+	if in.FileIndex >= 0 {
 		q += `, last_file_index = ?`
-		args = append(args, fileIndex)
+		args = append(args, in.FileIndex)
 	}
 	q += " WHERE id = ?"
-	args = append(args, id)
-	if !includeAll {
+	args = append(args, in.ID)
+	if !in.IncludeAll {
 		q += sqlAndUserID
-		args = append(args, userID)
+		args = append(args, in.UserID)
+	}
+	// A player opened before incognito was switched on still holds the normal
+	// entry's ID: its heartbeats must not move that progress.
+	if in.Incognito {
+		q += " AND incognito = 1"
 	}
 	// Deliberately tolerant: this endpoint is the player's resume heartbeat.
 	// A 0-row UPDATE (entry deleted mid-playback, or an incognito-only session)
@@ -332,6 +367,7 @@ type ProgressInput struct {
 	FileIndex int
 	Position  float64
 	Duration  float64
+	Incognito bool // the request came from an incognito session
 }
 
 // watchedRatio is the position/duration fraction at which a title counts as
@@ -349,7 +385,8 @@ func IsWatched(position, duration float64) bool {
 // hash, name = hash); an existing row keeps its identity. A zero Duration or
 // a negative FileIndex never clobbers the stored values. The watched flag
 // mirrors the LATEST heartbeat (position/duration ≥ 90%), so rewatching from
-// the start clears it.
+// the start clears it. An incognito heartbeat only ever writes an incognito
+// row: over a normal one it is dropped.
 func (s *Store) UpdateProgressByHash(ctx context.Context, userID int, in ProgressInput) error {
 	hash := strings.TrimSpace(in.InfoHash)
 	if hash == "" {
@@ -359,23 +396,30 @@ func (s *Store) UpdateProgressByHash(ctx context.Context, userID int, in Progres
 	if IsWatched(in.Position, in.Duration) {
 		watched = 1
 	}
+	incognitoVal := 0
+	if in.Incognito {
+		incognitoVal = 1
+	}
 	fileIndex := in.FileIndex
 	if fileIndex < 0 {
 		fileIndex = -1
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO library (user_id, info_hash, magnet, name, primary_file_index, total_size,
-		                     resume_seconds, duration_seconds, kind, last_file_index, watched)
-		VALUES (?, ?, ?, ?, ?, 0, ?, ?, '', ?, ?)
+		                     resume_seconds, duration_seconds, kind, last_file_index, watched, incognito)
+		VALUES (?, ?, ?, ?, ?, 0, ?, ?, '', ?, ?, ?)
 		ON CONFLICT (user_id, info_hash) DO UPDATE SET
 			resume_seconds   = EXCLUDED.resume_seconds,
-			duration_seconds = CASE WHEN EXCLUDED.duration_seconds > 0
+			duration_seconds = CASE WHEN EXCLUDED.duration_seconds > 0 OR `+leavingIncognito+`
 			                    THEN EXCLUDED.duration_seconds ELSE library.duration_seconds END,
-			last_file_index  = CASE WHEN EXCLUDED.last_file_index >= 0
+			last_file_index  = CASE WHEN EXCLUDED.last_file_index >= 0 OR `+leavingIncognito+`
 			                    THEN EXCLUDED.last_file_index ELSE library.last_file_index END,
 			watched          = EXCLUDED.watched,
+			added_at         = CASE WHEN `+leavingIncognito+` THEN CURRENT_TIMESTAMP ELSE library.added_at END,
+			incognito        = EXCLUDED.incognito,
 			last_played_at   = CURRENT_TIMESTAMP
-	`, userID, hash, MagnetPrefix+hash, hash, max(fileIndex, 0), in.Position, in.Duration, fileIndex, watched)
+		WHERE `+incognitoMayWrite+`
+	`, userID, hash, MagnetPrefix+hash, hash, max(fileIndex, 0), in.Position, in.Duration, fileIndex, watched, incognitoVal)
 	return err
 }
 
