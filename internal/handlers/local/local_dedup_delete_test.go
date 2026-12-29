@@ -3,8 +3,8 @@ package local
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,11 +13,14 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/lgldsilva/jackui/internal/config"
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/middleware"
@@ -46,9 +49,31 @@ func dedupBody(t *testing.T, paths, keep []string) string {
 func postDedup(t *testing.T, b *lb.Browser, dls *downloads.Store, paths, keep []string) dedupResult {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	w := invokeDedup(t, LocalDuplicatesDelete(b, dls, streamer.NewForTesting()), http.MethodPost,
-		"/api/local/duplicates/delete", dedupBody(t, paths, keep))
-	return dedupAnswer(t, w)
+	return postDedupWith(t, b, dedupPurger(t, dls), streamer.NewForTesting(), paths, keep)
+}
+
+func postDedupWith(t *testing.T, b *lb.Browser, p *downloadpurge.Purger, s *streamer.Streamer, paths, keep []string) dedupResult {
+	t.Helper()
+	return dedupAnswer(t, invokeDedup(t, LocalDuplicatesDelete(b, p, s), http.MethodPost,
+		"/api/local/duplicates/delete", dedupBody(t, paths, keep)))
+}
+
+// dedupPurger works on dls, or on an empty list of downloads.
+func dedupPurger(t *testing.T, dls *downloads.Store) *downloadpurge.Purger {
+	t.Helper()
+	if dls == nil {
+		dls = dedupStore(t, seededPool(t))
+	}
+	return downloadpurge.New(downloadpurge.Config{Store: dls, Streamer: streamer.NewForTesting()})
+}
+
+func dedupStore(t *testing.T, pool *sql.DB) *downloads.Store {
+	t.Helper()
+	dls, err := downloads.New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dls
 }
 
 func dedupAnswer(t *testing.T, w *httptest.ResponseRecorder) dedupResult {
@@ -167,9 +192,7 @@ func TestDedupDelete_RejectsBadPaths(t *testing.T) {
 
 // A whole read of a remote file downloads it, and a shortcut looks like a copy.
 func TestDedup_RemoteMount(t *testing.T) {
-	prev := isRemoteFS
-	isRemoteFS = func(string) bool { return true }
-	t.Cleanup(func() { isRemoteFS = prev })
+	fakeRemoteFS(t, true, nil)
 	b, dir := testDedupBrowser(t)
 	writeFile(t, filepath.Join(dir, "a.mkv"), media(false))
 	writeFile(t, filepath.Join(dir, "b.mkv"), media(false))
@@ -181,6 +204,26 @@ func TestDedup_RemoteMount(t *testing.T) {
 	}
 }
 
+func fakeRemoteFS(t *testing.T, remote bool, err error) {
+	t.Helper()
+	prev := statRemoteFS
+	statRemoteFS = func(string) (bool, error) { return remote, err }
+	t.Cleanup(func() { statRemoteFS = prev })
+}
+
+// Regression: a disk that does not say what it is was taken for a local one.
+func TestDedupDelete_DiskThatDoesNotAnswer(t *testing.T) {
+	fakeRemoteFS(t, false, syscall.EIO)
+	b, dir := testDedupBrowser(t)
+	writeFile(t, filepath.Join(dir, "a.mkv"), media(false))
+	writeFile(t, filepath.Join(dir, "b.mkv"), media(false))
+	wantRefused(t, postDedup(t, b, nil, []string{"b.mkv"}, []string{"a.mkv"}), dedupRefusal{"b.mkv", refusedRemote})
+	wantOnDisk(t, dir, "a.mkv", "b.mkv")
+	if isRemoteFS(dir) {
+		t.Error("elsewhere it still counts as local")
+	}
+}
+
 // Two preallocated downloads are equal byte by byte: both are still all zeros.
 func TestDedupDelete_UnfinishedDownload(t *testing.T) {
 	for _, tc := range []struct {
@@ -188,7 +231,7 @@ func TestDedupDelete_UnfinishedDownload(t *testing.T) {
 		refused                      bool
 	}{
 		{"the file itself, paused", downloads.StatusPaused, "pack/a.mkv", "", true},
-		{"its folder, downloading", downloads.StatusDownloading, "pack", "", true},
+		{"its folder, downloading", downloads.StatusDownloading, "", "pack", true},
 		{"its destination, failed", downloads.StatusFailed, "", "pack", true},
 		{"through a symlinked folder", downloads.StatusQueued, "alias/a.mkv", "", true},
 		{"a neighbour", downloads.StatusDownloading, "pack/a.mkv.other", "", false},
@@ -249,9 +292,9 @@ func TestDedupDelete_CopyOnlyInTheCache(t *testing.T) {
 		VALUES(1,'h',0,$1,1000,'Movie.mkv','m','completed')`, filepath.Join(dir, "library/Movie.mkv")); err != nil {
 		t.Fatal(err)
 	}
+	p := downloadpurge.New(downloadpurge.Config{Store: dls, Streamer: s, DataDir: filepath.Join(dir, "cache")})
 	post := func(path, keep string) dedupResult {
-		return dedupAnswer(t, invokeDedup(t, LocalDuplicatesDelete(b, dls, s), http.MethodPost,
-			"/api/local/duplicates/delete", dedupBody(t, []string{path}, []string{keep})))
+		return postDedupWith(t, b, p, s, []string{path}, []string{keep})
 	}
 	wantRefused(t, post("library/Movie.mkv", "cache/Movie.mkv"), dedupRefusal{"library/Movie.mkv", refusedCache})
 	wantOnDisk(t, dir, "library/Movie.mkv", "cache/Movie.mkv")
@@ -276,22 +319,28 @@ func TestDedupDelete_FileBeingMoved(t *testing.T) {
 	wantRefused(t, postDedup(t, b, dls, []string{"b.mkv"}, []string{"a.mkv"}), dedupRefusal{"b.mkv", refusedDownload})
 }
 
-func testDeleter(b *lb.Browser, dir string, dls *downloads.Store) dedupDeleter {
-	return dedupDeleter{b: b, purge: linkedPurge{dls: dls, s: streamer.NewForTesting()}, mount: "Downloads", baseAbs: dir}
+func execSQL(t *testing.T, pool *sql.DB, query string) {
+	t.Helper()
+	if _, err := pool.Exec(query); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// A failed lookup must stop the delete BEFORE it happens: reading it as "nothing
-// linked" would remove the file and leave its download rows dangling.
+func testDeleter(t *testing.T, b *lb.Browser, dir string) dedupDeleter {
+	t.Helper()
+	s := streamer.NewForTesting()
+	return dedupDeleter{b: b, copies: dedupPurger(t, nil), purge: linkedPurge{s: s}, mount: "Downloads", baseAbs: dir}
+}
+
+// Not knowing which downloads there are is not the same as there being none.
 func TestDedupDelete_FailedLookupKeepsFile(t *testing.T) {
 	b, dir := testDedupBrowser(t)
 	writeFile(t, filepath.Join(dir, "a.mkv"), media(false))
 	writeFile(t, filepath.Join(dir, "b.mkv"), media(false))
 	pool := seededPool(t)
-	dls, err := downloads.New(pool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = pool.Close()
+	dls := dedupStore(t, pool)
+	execSQL(t, pool, `ALTER TABLE downloads RENAME TO downloads_gone`) // the rest of the database answers
+	t.Cleanup(func() { execSQL(t, pool, `ALTER TABLE downloads_gone RENAME TO downloads`) })
 	wantRefused(t, postDedup(t, b, dls, []string{"b.mkv"}, []string{"a.mkv"}), dedupRefusal{"b.mkv", refusedFailed})
 	wantOnDisk(t, dir, "a.mkv", "b.mkv")
 }
@@ -302,7 +351,7 @@ func TestDedupDelete_CancelledRequest(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "b.mkv"), media(false))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	res := testDeleter(b, dir, nil).run(ctx, []string{"b.mkv"}, []string{"a.mkv"})
+	res := testDeleter(t, b, dir).run(ctx, []string{"b.mkv"}, []string{"a.mkv"})
 	wantRefused(t, res, dedupRefusal{"b.mkv", refusedCancelled})
 	wantOnDisk(t, dir, "a.mkv", "b.mkv")
 }
@@ -366,7 +415,8 @@ func TestDedupCommit_RefusesWhatChangedSinceTheComparison(t *testing.T) {
 					t.Fatal(reason)
 				}
 				change(t, filepath.Join(dir, changed))
-				if _, got := testDeleter(b, dir, nil).commit(t.Context(), target, kept); got != refusedChanged {
+				_, err := testDeleter(t, b, dir).copies.RemoveCopy(t.Context(), target.copy(), kept.copy())
+				if got := refusalOf(t.Context(), target, err); err == nil || got != refusedChanged {
 					t.Fatalf("reason %q, want %q", got, refusedChanged)
 				}
 			})
@@ -380,7 +430,7 @@ func TestDedupDelete_CrossedRequestsLeaveOne(t *testing.T) {
 		b, dir := testDedupBrowser(t)
 		writeFile(t, filepath.Join(dir, "a.mkv"), media(false))
 		writeFile(t, filepath.Join(dir, "b.mkv"), media(false))
-		d := testDeleter(b, dir, nil)
+		d := testDeleter(t, b, dir)
 		var wg sync.WaitGroup
 		for _, pair := range [][2]string{{"a.mkv", "b.mkv"}, {"b.mkv", "a.mkv"}} {
 			wg.Go(func() { d.run(context.Background(), []string{pair[0]}, []string{pair[1]}) })
@@ -431,7 +481,7 @@ func TestSameContent(t *testing.T) {
 // tell what is in it.
 func TestDedupDelete_CopyTheCallerMayNotRead(t *testing.T) {
 	r, s, root := localPolicyFixture(t)
-	r.POST("/dedup", LocalDuplicatesDelete(s.Browser, nil, nil))
+	r.POST("/dedup", LocalDuplicatesDelete(s.Browser, dedupPurger(t, nil), nil))
 	denyPath(t, s, "movies/restricted.mp3", "play")
 	w := postJSON(t, r, "/dedup", gin.H{"mount": "Test", "paths": []string{"movies/ok.mp3"}, "keep": []string{"movies/restricted.mp3"}})
 	wantRefused(t, dedupAnswer(t, w), dedupRefusal{"movies/ok.mp3", refusedNoCopy})
@@ -473,16 +523,67 @@ func TestKeepResponseAlive(t *testing.T) {
 	}
 }
 
-func TestHoldsPath(t *testing.T) {
-	for _, tc := range []struct {
-		owner, path string
-		want        bool
-	}{
-		{"/m/pack", "/m/pack", true}, {"/m/pack", "/m/pack/a", true},
-		{"/m/pack", "/m/pack2", false}, {"/m/pack/a", "/m/pack", false},
-	} {
-		if got := holdsPath(tc.owner, tc.path); got != tc.want {
-			t.Errorf("%s", fmt.Sprintf("holdsPath(%q, %q) = %v", tc.owner, tc.path, got))
+// Regression: the scan compared a hidden folder with the path inside the user's own
+// folder, the delete with the whole one, so a hidden file could be deleted, or be
+// the copy whose content the answer gives away.
+func TestDedupDelete_HiddenFolderOfAUser(t *testing.T) {
+	root := t.TempDir()
+	b := lb.NewBrowser([]config.ExternalMount{{Name: "Downloads", Path: root, UserSubpath: true}})
+	for _, n := range []string{"admin/secret/a.mkv", "admin/b.mkv"} {
+		writeFile(t, filepath.Join(root, n), media(false))
+	}
+	pool := seededPool(t)
+	favs, err := streamer.NewFavorites(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := favs.SetLocalPathHidden(t.Context(), 1, "Downloads", "secret", true); err != nil {
+		t.Fatal(err)
+	}
+	s := streamer.NewForTesting()
+	s.SetFavorites(favs)
+	p := dedupPurger(t, dedupStore(t, pool))
+	post := func(path, keep string) *httptest.ResponseRecorder {
+		return invokeDedup(t, LocalDuplicatesDelete(b, p, s), http.MethodPost, "/api/local/duplicates/delete", dedupBody(t, []string{path}, []string{keep}))
+	}
+	for _, hidden := range []string{"admin/secret/a.mkv", "./admin//secret/a.mkv"} {
+		if w := post(hidden, "admin/b.mkv"); w.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d: %s", hidden, w.Code, w.Body.String())
 		}
 	}
+	wantRefused(t, dedupAnswer(t, post("admin/b.mkv", "admin/secret/a.mkv")), dedupRefusal{"admin/b.mkv", refusedNoCopy})
+	wantOnDisk(t, root, "admin/secret/a.mkv", "admin/b.mkv")
+}
+
+// Regression: with the file gone and its download still listed the answer was that
+// all went well.
+func TestDedupDelete_DownloadStaysListed(t *testing.T) {
+	b, dir := testDedupBrowser(t)
+	writeFile(t, filepath.Join(dir, "a.mkv"), media(false))
+	writeFile(t, filepath.Join(dir, "b.mkv"), media(false))
+	pool := seededPool(t)
+	dls := dedupStore(t, pool)
+	if _, err := pool.Exec(`INSERT INTO downloads(user_id,info_hash,file_index,file_path,file_size,name,magnet,status) VALUES(1,'h',0,$1,1,'a','m','completed')`,
+		filepath.Join(dir, "b.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, pool, `CREATE FUNCTION refuse() RETURNS trigger AS 'BEGIN RAISE EXCEPTION ''no''; END' LANGUAGE plpgsql`)
+	t.Cleanup(func() { execSQL(t, pool, `DROP FUNCTION refuse CASCADE`) })
+	execSQL(t, pool, `CREATE TRIGGER refuse BEFORE DELETE ON downloads FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	res := postDedup(t, b, dls, []string{"b.mkv"}, []string{"a.mkv"})
+	if !reflect.DeepEqual(res.DeletedPaths, []string{"b.mkv"}) || !reflect.DeepEqual(res.Unlisted, []string{"b.mkv"}) {
+		t.Fatalf("got %+v", res)
+	}
+	wantOnDisk(t, dir, "a.mkv")
+}
+
+func TestDedupDelete_WithoutDownloads(t *testing.T) {
+	b, dir := testDedupBrowser(t)
+	writeFile(t, filepath.Join(dir, "a.mkv"), media(false))
+	writeFile(t, filepath.Join(dir, "b.mkv"), media(false))
+	w := invokeDedup(t, LocalDuplicatesDelete(b, nil, nil), http.MethodPost, "/", dedupBody(t, []string{"b.mkv"}, []string{"a.mkv"}))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("status %d", w.Code)
+	}
+	wantOnDisk(t, dir, "a.mkv", "b.mkv")
 }

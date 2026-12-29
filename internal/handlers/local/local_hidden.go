@@ -114,10 +114,7 @@ func filterHiddenLocalScoped(c *gin.Context, s *streamer.Streamer, b *lb.Browser
 	if len(set) == 0 {
 		return entries
 	}
-	prefix := ""
-	if b.IsUserSubpath(mount) && username != "" {
-		prefix = username + "/"
-	}
+	prefix := userFolder(b, mount, username)
 	out := entries[:0]
 	for _, e := range entries {
 		if !localPathHidden(strings.TrimPrefix(e.Path, prefix), set) {
@@ -125,6 +122,15 @@ func filterHiddenLocalScoped(c *gin.Context, s *streamer.Streamer, b *lb.Browser
 		}
 	}
 	return out
+}
+
+// userFolder is what a path of the user's starts with on a mount that gives each
+// user a folder, "" on the others.
+func userFolder(b *lb.Browser, mount, username string) string {
+	if b.IsUserSubpath(mount) && username != "" {
+		return username + "/"
+	}
+	return ""
 }
 
 // localPathHidden reports whether `path` — or any ancestor folder of it — is in

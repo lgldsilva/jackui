@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 )
 
 const compareChunk = 1 << 20
@@ -25,8 +27,8 @@ func openCompared(abs string) (*comparedFile, string) {
 	if err != nil || !st.Mode().IsRegular() {
 		return nil, refusedNotFile
 	}
-	if isRemoteFS(abs) {
-		return nil, refusedRemote
+	if remote, err := statRemoteFS(abs); remote || err != nil {
+		return nil, refusedRemote // or nothing tells that it is not
 	}
 	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard)
 	f, err := os.Open(abs)
@@ -41,12 +43,8 @@ func openCompared(abs string) (*comparedFile, string) {
 	return &comparedFile{File: f, abs: abs, info: info}, ""
 }
 
-// untouched tells whether the path still holds the file that was opened, with
-// the size and modification time it had then.
-func (f *comparedFile) untouched() bool {
-	now, err := os.Lstat(f.abs)
-	return err == nil && os.SameFile(now, f.info) &&
-		now.Size() == f.info.Size() && now.ModTime().Equal(f.info.ModTime())
+func (f *comparedFile) copy() downloadpurge.Copy {
+	return downloadpurge.Copy{Path: f.abs, Info: f.info}
 }
 
 // sameContent reads both files whole, side by side, up to the first difference.

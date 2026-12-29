@@ -29,25 +29,28 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
   const [error, setError] = useState('')
   const [remote, setRemote] = useState(false)
   const [report, setReport] = useState<CleanupReport | null>(null)
+  const [round, setRound] = useState(0)
   const { progress, run } = useDuplicateCleanup(mount, done => {
     const gone = new Set(done.deleted.map(f => f.path))
     setGroups(prev => prev.map(g => ({ ...g, files: g.files.filter(f => !gone.has(f.path)) })).filter(g => g.files.length > 1))
     setSelected(new Set())
     setReport(done)
-    onDeleted(done.deleted.length, done.refused.some(r => r.reason === 'no_answer'))
+    const unsure = done.refused.some(r => r.reason === 'no_answer')
+    if (unsure) setRound(n => n + 1) // this list may name a file that is gone
+    onDeleted(done.deleted.length, unsure)
   })
 
+  useEffect(() => { setReport(null) }, [mount, path])
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError('')
-    setReport(null)
     localDuplicates(mount, path)
       .then(g => { if (!cancelled) { setGroups(g.groups); setRemote(g.remote) } })
       .catch(e => { if (!cancelled) setError(e?.response?.data?.error || e?.message || t('local.duplicates.fetchError')) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [mount, path])
+  }, [mount, path, round])
 
   const toggle = (p: string) => setSelected(prev => {
     const next = new Set(prev)

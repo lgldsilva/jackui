@@ -85,11 +85,37 @@ it('an answer with an error keeps going; no answer stops and says it is unknown'
   pick('e.mkv')
   post.mockRejectedValueOnce({ response: { status: 500 } }).mockRejectedValueOnce(new Error('Network Error'))
   remove()
-  const list = (await screen.findByText('3 file(s) not deleted:')).parentElement
+  const list = (await screen.findByText('2 file(s) not deleted:')).parentElement
   expect(list).toHaveTextContent('b.mkv — the server could not delete it')
-  expect(list).toHaveTextContent('c.mkv — the server did not answer')
   expect(list).toHaveTextContent('e.mkv — the check stopped before')
+  expect(screen.getByText(/^1 file\(s\) without an answer/).parentElement).toHaveTextContent('c.mkv — the server did not answer')
   expect(post).toHaveBeenCalledTimes(2)
+})
+
+// Regression: a proxy that gave up waiting read as "could not delete it", with the
+// file, already gone, still on the list.
+it.each([502, 504, 524])('a %i from the proxy is an unknown result, and the list is read again', async status => {
+  await open()
+  pick('b.mkv')
+  pick('e.mkv')
+  get.mockResolvedValue({ data: { groups: [groups[1]], remote: false } })
+  post.mockRejectedValueOnce({ response: { status } })
+  remove()
+  expect((await screen.findByText(/^1 file\(s\) without an answer/)).parentElement).toHaveTextContent('b.mkv')
+  expect(post).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: /e\.mkv/ })).toBeInTheDocument())
+  expect(screen.queryByRole('checkbox', { name: /b\.mkv/ })).toBeNull()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(onDeleted).toHaveBeenCalledWith(0, true)
+})
+
+it('tells that a deleted file left its download on the list', async () => {
+  await open()
+  pick('b.mkv')
+  post.mockResolvedValueOnce({ data: { deletedPaths: ['b.mkv'], refused: [], unlisted: ['b.mkv'] } })
+  remove()
+  expect(await screen.findByText('1 duplicate(s) removed.')).toBeInTheDocument()
+  expect(screen.getByText(/the download is still listed/).parentElement).toHaveTextContent('b.mkv')
 })
 
 it('a reason this page does not know still reads as a refusal', async () => {

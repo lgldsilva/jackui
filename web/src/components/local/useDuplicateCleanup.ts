@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { localDeleteDuplicate, type DuplicateFile, type DuplicateGroup, type DuplicateRefusal } from '../../api/client'
 
-export type CleanupReport = { deleted: DuplicateFile[]; refused: DuplicateRefusal[] }
+export type CleanupReport = {
+  deleted: DuplicateFile[]
+  refused: DuplicateRefusal[]
+  /** Of the deleted ones, those whose download is still listed. */
+  unlisted: string[]
+}
 type Job = { file: DuplicateFile; keep: string[] }
 
 /** One job per selected file, with the copies of its group that stay. */
@@ -12,7 +17,12 @@ export function cleanupJobs(groups: readonly DuplicateGroup[], selected: Readonl
   })
 }
 
-const answered = (e: unknown) => (e as { response?: unknown } | null)?.response !== undefined
+/** Without an answer of the server nobody knows whether the file went. A 502, 504 or
+ * 52x comes from the proxy in front of it, which gave up waiting. */
+function noAnswer(e: unknown): boolean {
+  const status = (e as { response?: { status?: number } } | null)?.response?.status
+  return status === undefined || status === 502 || status === 504 || status >= 520
+}
 
 /**
  * Deletes the selected files one request at a time: each is a whole comparison on
@@ -28,7 +38,7 @@ export function useDuplicateCleanup(mount: string, onDone: (report: CleanupRepor
     if (running.current || jobs.length === 0) return
     const abort = new AbortController()
     running.current = abort
-    const report: CleanupReport = { deleted: [], refused: [] }
+    const report: CleanupReport = { deleted: [], refused: [], unlisted: [] }
     let lost = false
     for (const [i, { file, keep }] of jobs.entries()) {
       if (lost || abort.signal.aborted) {
@@ -37,12 +47,13 @@ export function useDuplicateCleanup(mount: string, onDone: (report: CleanupRepor
       }
       setProgress({ current: i + 1, total: jobs.length })
       try {
-        const { deletedPaths, refused } = await localDeleteDuplicate(mount, file.path, keep, abort.signal)
+        const { deletedPaths, refused, unlisted } = await localDeleteDuplicate(mount, file.path, keep, abort.signal)
         if (deletedPaths.includes(file.path)) report.deleted.push(file)
         else report.refused.push(refused.find(r => r.path === file.path) ?? { path: file.path, reason: 'failed' })
+        report.unlisted.push(...unlisted ?? [])
       } catch (e) {
-        // Without an answer nobody knows whether this one went: say so, and stop.
-        lost = !answered(e)
+        // Say so, and stop.
+        lost = noAnswer(e)
         report.refused.push({ path: file.path, reason: lost ? 'no_answer' : 'failed' })
       }
     }

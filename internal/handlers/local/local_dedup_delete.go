@@ -2,6 +2,9 @@ package local
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,7 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/access"
-	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -26,10 +29,13 @@ const (
 	refusedDifferent  = "different"   // the contents are not the same
 	refusedSameFile   = "same_file"   // one file on disk under two names
 	refusedRemote     = "remote"      // cannot be compared safely, see below
-	refusedDownload   = "downloading" // a download still writes to it, or to the copy
+	refusedDownload   = "downloading" // a download, seed, move or publication uses it, or the copy
 	refusedCache      = "cache"       // the copy that stays is only in the temporary cache
 	refusedChanged    = "changed"     // one of the two changed meanwhile
 	refusedUnreadable = "unreadable"  // a read failed
+	refusedHardLink   = "hard_link"   // one of the two has another name on the disk
+	refusedRemoving   = "removing"    // downloads are being removed right now
+	refusedUnknown    = "unknown_use" // whether a download needs one of them is not known
 	refusedCancelled  = "cancelled"   // the request ended first
 	refusedFailed     = "failed"      // the lookup or the removal itself failed
 )
@@ -56,6 +62,14 @@ type dedupResult struct {
 	Deleted      int            `json:"deleted"`
 	DeletedPaths []string       `json:"deletedPaths"`
 	Refused      []dedupRefusal `json:"refused"`
+	// Unlisted are the deleted files whose download could not be taken off the lists.
+	Unlisted []string `json:"unlisted"`
+}
+
+// copyRemover deletes a file proven to be a copy (downloadpurge.Purger).
+type copyRemover interface {
+	CheckCopy(target, kept downloadpurge.Copy) error
+	RemoveCopy(ctx context.Context, target, kept downloadpurge.Copy) (downloadpurge.CopyRemoval, error)
 }
 
 // LocalDuplicatesDelete handles POST /api/local/duplicates/delete — removes the
@@ -63,7 +77,7 @@ type dedupResult struct {
 // delete (writable mount or admin) and every path is re-checked to live inside
 // the caller's scoped root, so a non-admin can't delete another user's file by
 // passing a crafted path.
-func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.HandlerFunc {
+func LocalDuplicatesDelete(b *lb.Browser, p *downloadpurge.Purger, s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		req, ok := bindDedupDeleteReq(c)
 		if !ok {
@@ -72,7 +86,7 @@ func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Stre
 		if !mayDeleteDups(b, c, req) {
 			return
 		}
-		visible := filterVisibleDedupPaths(c, s, req.Mount, req.Paths)
+		visible := filterVisibleDedupPaths(c, s, b, req.Mount, req.Paths)
 		if len(visible) == 0 {
 			c.Abort()
 			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
@@ -83,8 +97,12 @@ func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Stre
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 			return
 		}
-		d := dedupDeleter{b: b, purge: newLinkedPurge(c, dls, s), mount: req.Mount, baseAbs: baseAbs}
-		keep := readableCopies(c, s, req.Mount, req.Keep)
+		if p == nil { // no store tells which downloads use the files
+			httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "duplicates cannot be deleted on this node")
+			return
+		}
+		d := dedupDeleter{b: b, copies: p, purge: newLinkedPurge(c, nil, s), mount: req.Mount, baseAbs: baseAbs}
+		keep := readableCopies(c, s, b, req)
 		stop := keepResponseAlive(c)
 		res := d.run(c.Request.Context(), visible, keep)
 		stop()
@@ -137,22 +155,23 @@ func dedupAllowed(c *gin.Context, mount, path, action string) bool {
 
 // readableCopies drops the copies the caller may not read or see: comparing with
 // them would tell their contents.
-func readableCopies(c *gin.Context, s *streamer.Streamer, mount string, keep []string) []string {
-	out := make([]string, 0, len(keep))
-	for _, p := range keep {
-		if dedupAllowed(c, mount, p, access.Play) {
+func readableCopies(c *gin.Context, s *streamer.Streamer, b *lb.Browser, req dedupDeleteReq) []string {
+	out := make([]string, 0, len(req.Keep))
+	for _, p := range req.Keep {
+		if dedupAllowed(c, req.Mount, p, access.Play) {
 			out = append(out, p)
 		}
 	}
-	return filterVisibleDedupPaths(c, s, mount, out)
+	return filterVisibleDedupPaths(c, s, b, req.Mount, out)
 }
 
 // filterVisibleDedupPaths drops paths behind the closed curtain so bulk-delete
-// cannot reach hidden folders via a crafted path list.
-func filterVisibleDedupPaths(c *gin.Context, s *streamer.Streamer, mount string, paths []string) []string {
-	out := make([]string, 0, len(paths))
+// cannot reach hidden folders via a crafted path list. Hidden folders are stored
+// without the user's own folder, which the scan leaves in the paths it returns.
+func filterVisibleDedupPaths(c *gin.Context, s *streamer.Streamer, b *lb.Browser, mount string, paths []string) []string {
+	out, own := make([]string, 0, len(paths)), userFolder(b, mount, scopeUser(c))
 	for _, p := range paths {
-		if IsLocalPathHidden(c, s, mount, p) {
+		if IsLocalPathHidden(c, s, mount, strings.TrimPrefix(normLocalRel(p), own)) {
 			continue
 		}
 		out = append(out, p)
@@ -188,16 +207,13 @@ func keepResponseAlive(c *gin.Context) (stop func()) {
 
 type dedupDeleter struct {
 	b              *lb.Browser
+	copies         copyRemover
 	purge          linkedPurge
 	mount, baseAbs string
 }
 
-// dedupCommit makes the last check and the removal one step: two requests, each
-// keeping the file the other deletes, would otherwise lose both.
-var dedupCommit sync.Mutex
-
 func (d dedupDeleter) run(ctx context.Context, paths, keep []string) dedupResult {
-	res := dedupResult{DeletedPaths: []string{}, Refused: []dedupRefusal{}}
+	res := dedupResult{DeletedPaths: []string{}, Refused: []dedupRefusal{}, Unlisted: []string{}}
 	going := make(map[string]bool, len(paths))
 	for _, p := range paths {
 		going[filepath.Clean(p)] = true
@@ -209,11 +225,15 @@ func (d dedupDeleter) run(ctx context.Context, paths, keep []string) dedupResult
 		}
 	}
 	for _, p := range paths {
-		if reason := d.remove(ctx, p, copies); reason != "" {
+		unlisted, reason := d.remove(ctx, p, copies)
+		if reason != "" {
 			res.Refused = append(res.Refused, dedupRefusal{Path: p, Reason: reason})
 			continue
 		}
 		res.DeletedPaths = append(res.DeletedPaths, p)
+		if unlisted {
+			res.Unlisted = append(res.Unlisted, p)
+		}
 	}
 	res.Deleted = len(res.DeletedPaths)
 	return res
@@ -225,86 +245,78 @@ func (d dedupDeleter) resolve(p string) (string, bool) {
 }
 
 // remove deletes p when one of the copies equals it, and says why it did not.
-func (d dedupDeleter) remove(ctx context.Context, p string, copies []string) string {
+// unlisted: it did, but its download is still in the lists.
+func (d dedupDeleter) remove(ctx context.Context, p string, copies []string) (unlisted bool, reason string) {
 	abs, ok := d.resolve(p)
 	if !ok {
-		return refusedDenied
+		return false, refusedDenied
 	}
 	target, reason := openCompared(abs)
 	if reason != "" {
-		return reason
+		return false, reason
 	}
 	defer target.Close()
-	if reason := d.busy(ctx, abs); reason != "" {
-		return reason
-	}
 	refused := refusedNoCopy
 	for _, other := range copies {
-		reason := d.removeCopyOf(ctx, target, other)
+		unlisted, reason := d.removeCopyOf(ctx, target, other)
 		if reason == "" || reason == refusedCancelled {
-			return reason
+			return unlisted, reason
 		}
 		if reason != refusedNotFile { // the copy is gone: as if not named
 			refused = reason
 		}
 	}
-	return refused
+	return false, refused
 }
 
-func (d dedupDeleter) removeCopyOf(ctx context.Context, target *comparedFile, other string) string {
+func (d dedupDeleter) removeCopyOf(ctx context.Context, target *comparedFile, other string) (unlisted bool, reason string) {
 	kept, reason := openCompared(other)
 	if reason != "" {
-		return reason
+		return false, reason
 	}
 	defer kept.Close()
 	if os.SameFile(target.info, kept.info) {
-		return refusedSameFile
+		return false, refusedSameFile
 	}
-	// Evicted later, or wiped below with the torrent of the deleted file.
-	if d.purge.s.InCache(other) {
-		return refusedCache
-	}
-	if reason := d.busy(ctx, other); reason != "" {
-		return reason
+	// Asked again by RemoveCopy; here it saves reading two large files for nothing.
+	if err := d.copies.CheckCopy(target.copy(), kept.copy()); err != nil {
+		return false, refusalOf(ctx, target, err)
 	}
 	if reason := sameContent(ctx, target, kept); reason != "" {
-		return reason
+		return false, reason
 	}
-	linked, reason := d.commit(ctx, target, kept)
-	if reason == "" {
-		d.purge.run(linked)
-	}
-	return reason
-}
-
-// commit removes target if nothing changed since the comparison, which may have
-// taken minutes: the same two files are still at their paths, untouched, and no
-// download took one of them over. It returns the downloads the file belonged to.
-func (d dedupDeleter) commit(ctx context.Context, target, kept *comparedFile) ([]downloads.Download, string) {
-	dedupCommit.Lock()
-	defer dedupCommit.Unlock()
-	if reason := d.busy(ctx, target.abs, kept.abs); reason != "" {
-		return nil, reason
-	}
-	var linked []downloads.Download
-	if d.purge.dls != nil {
-		var err error
-		if linked, err = d.purge.dls.FindByPathPrefix(ctx, target.abs); err != nil {
-			// Never delete on a failed lookup (it would orphan the rows).
-			return nil, refusedFailed
-		}
-	}
-	if ctx.Err() != nil {
-		return nil, refusedCancelled
-	}
-	if !target.untouched() || !kept.untouched() {
-		return nil, refusedChanged
-	}
-	if err := os.Remove(target.abs); err != nil {
-		return nil, refusedFailed
+	gone, err := d.copies.RemoveCopy(ctx, target.copy(), kept.copy())
+	if err != nil {
+		return false, refusalOf(ctx, target, err)
 	}
 	d.b.InvalidatePath(target.abs)
-	return linked, ""
+	if err := errors.Join(gone.RowErr, d.purge.forgetTorrent(gone)); err != nil {
+		log.Printf("local: duplicate %q deleted, its download is still listed: %v", target.abs, err)
+		return true, ""
+	}
+	return false, ""
+}
+
+var purgeRefusals = map[downloadpurge.Reason]string{
+	downloadpurge.ReasonInUse: refusedDownload, downloadpurge.ReasonActive: refusedDownload, downloadpurge.ReasonMoving: refusedDownload,
+	downloadpurge.ReasonPublishing: refusedDownload, downloadpurge.ReasonDriveCopy: refusedDownload,
+	downloadpurge.ReasonCacheOnly: refusedCache, downloadpurge.ReasonHardLink: refusedHardLink, downloadpurge.ReasonRemoving: refusedRemoving,
+	downloadpurge.ReasonOtherFile: refusedChanged, downloadpurge.ReasonUnknownUse: refusedUnknown, downloadpurge.ReasonDriveBlind: refusedUnknown,
+}
+
+// refusalOf translates why the file was left alone.
+func refusalOf(ctx context.Context, target *comparedFile, err error) string {
+	if ctx.Err() != nil {
+		return refusedCancelled
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return refusedChanged
+	}
+	if reason := purgeRefusals[downloadpurge.ReasonOf(err)]; reason != "" {
+		return reason
+	}
+	log.Printf("local: duplicate %q kept: %v", target.abs, err)
+	return refusedFailed
 }
 
 // withinBase reports whether abs sits strictly inside baseAbs (not the base

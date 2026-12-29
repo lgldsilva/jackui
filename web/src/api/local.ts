@@ -226,9 +226,11 @@ export type DuplicateRefusal = { path: string; reason: string }
 
 // localDeleteDuplicate removes one duplicate file if the server finds it equal,
 // byte by byte, to one of `keep`. It reads both whole, which takes minutes for
-// large files; aborting cancels it. Writable mount / admin only.
-export const localDeleteDuplicate = async (mount: string, path: string, keep: string[], signal?: AbortSignal): Promise<{ deletedPaths: string[]; refused: DuplicateRefusal[] }> => {
-  const { data } = await api.post<{ deletedPaths: string[]; refused: DuplicateRefusal[] }>(
+// large files; aborting cancels it. Writable mount / admin only. `unlisted`: files
+// it deleted without being able to take their download off the list.
+type DuplicateDeletion = { deletedPaths: string[]; refused: DuplicateRefusal[]; unlisted?: string[] }
+export const localDeleteDuplicate = async (mount: string, path: string, keep: string[], signal?: AbortSignal): Promise<DuplicateDeletion> => {
+  const { data } = await api.post<DuplicateDeletion>(
     withViewAs('/local/duplicates/delete'), { mount, paths: [path], keep }, { signal })
   return data
 }

@@ -66,7 +66,7 @@ func newFavDeleteFixture(t *testing.T, as int) *favDeleteFixture {
 		}
 	})
 	f.r.DELETE("/file", LocalDelete(b, dls, s))
-	f.r.POST("/dups", LocalDuplicatesDelete(b, dls, s))
+	f.r.POST("/dups", LocalDuplicatesDelete(b, dedupPurger(t, dls), s))
 	return f
 }
 
