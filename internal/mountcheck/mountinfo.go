@@ -29,6 +29,7 @@ var (
 type Mount struct {
 	ID       int
 	ParentID int
+	Device   string // major:minor of the filesystem
 	Root     string
 	Point    string
 	FSType   string
@@ -203,7 +204,7 @@ func parseMountFields(fields []string) (Mount, error) {
 	if err != nil || !cleanAbsolute(point) {
 		return Mount{}, errors.New("invalid mount point")
 	}
-	return Mount{ID: id, ParentID: parent, Root: root, Point: point}, nil
+	return Mount{ID: id, ParentID: parent, Device: fields[2], Root: root, Point: point}, nil
 }
 
 func validDeviceNumber(value string) bool {

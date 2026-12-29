@@ -54,6 +54,7 @@ func Confirmed(selection string) func([]downloads.Download) error {
 // error leaves every row and file, a crash later leaves files without a row, never
 // a row whose files are gone, and the report counts only what was unlinked.
 func (p *Purger) RemoveOwned(req Request) (Report, error) {
+	defer Begin()()
 	rep := Report{Skipped: []int{}, Torrents: []Torrent{}}
 	removed, remaining, err := p.store.RemoveTorrents(callCtx(), req.Owner, req.IDs, Confirmed(req.Selection))
 	if err != nil {

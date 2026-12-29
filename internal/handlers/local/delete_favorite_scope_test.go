@@ -38,8 +38,10 @@ func newFavDeleteFixture(t *testing.T, as int) *favDeleteFixture {
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "a.mkv")
-	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{file, filepath.Join(dir, "copy.mkv")} {
+		if err := os.WriteFile(name, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	pool := seededPool(t, alice, boss)
 	favs, err := streamer.NewFavorites(pool)
@@ -64,7 +66,7 @@ func newFavDeleteFixture(t *testing.T, as int) *favDeleteFixture {
 		}
 	})
 	f.r.DELETE("/file", LocalDelete(b, dls, s))
-	f.r.POST("/dups", LocalDuplicatesDelete(b, dls, s))
+	f.r.POST("/dups", LocalDuplicatesDelete(b, dedupPurger(t, dls), s))
 	return f
 }
 
@@ -79,7 +81,7 @@ func (f *favDeleteFixture) delete(t *testing.T, bulk bool) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodDelete, "/file?mount=Meus+downloads&path=a.mkv", nil)
 	if bulk {
-		req = httptest.NewRequest(http.MethodPost, "/dups", strings.NewReader(`{"mount":"Meus downloads","paths":["a.mkv"]}`))
+		req = httptest.NewRequest(http.MethodPost, "/dups", strings.NewReader(`{"mount":"Meus downloads","paths":["a.mkv"],"keep":["copy.mkv"]}`))
 	}
 	w := httptest.NewRecorder()
 	f.r.ServeHTTP(w, req)

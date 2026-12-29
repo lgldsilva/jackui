@@ -22,6 +22,13 @@ import (
 // without a real FUSE/NAS mount.
 var isRemoteFS = detectRemoteFS
 
+// detectRemoteFS takes a path nothing is known about for a local one: there is no
+// point in offering to cache it.
+func detectRemoteFS(abs string) bool {
+	remote, err := statRemoteFS(abs)
+	return err == nil && remote
+}
+
 // DetectRemoteFS reports whether abs lives on a remote/FUSE mount (rclone, NFS,
 // CIFS/SMB). Exported wrapper for cross-package use — cross-torrent dedup (#23)
 // flags cloud candidates so they're matched by cheap fingerprint, never a full
