@@ -94,7 +94,7 @@ func localMoveHandler(c *gin.Context, b *lb.Browser, dls *downloads.Store, s *st
 			job.Fail(fs.ErrPermission)
 			return
 		}
-		if err := MovePathJob(srcAbs, dstAbs, srcStat, job, files, total); err != nil {
+		if err := MoveNewPathJob(srcAbs, dstAbs, srcStat, job, files, total); err != nil {
 			job.Fail(err)
 			return
 		}
@@ -358,22 +358,26 @@ var movingSources sync.Map
 // ErrMoveSourceChanged means the path no longer identifies the planned file.
 var ErrMoveSourceChanged = errors.New("move source changed")
 
+// ErrMoveDestTaken: something is at the destination; nothing was moved.
+var ErrMoveDestTaken = errors.New("destination already exists")
+
+// ErrMoveCanceled: the job was canceled before anything was moved by this call.
+var ErrMoveCanceled = errors.New("move canceled")
+
 // MovePathJob is movePath with transfer-progress reporting. files/bytes are the
 // item's precomputed totals, reported in one shot for the instant same-fs rename;
 // the cross-device copy fallback meters itself, so those counts are ignored there.
+// What is at dst when it starts is taken for an earlier run of the same move and
+// may be replaced; with nothing there it is MoveNewPathJob.
 func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int, bytes int64) error {
-	key := filepath.Clean(src)
-	if _, busy := movingSources.LoadOrStore(key, struct{}{}); busy {
-		return errors.New("source is already moving")
+	if absent(dst) == nil {
+		return MoveNewPathJob(src, dst, stat, job, files, bytes)
 	}
-	defer movingSources.Delete(key)
-	current, err := os.Lstat(src)
+	release, err := holdSource(src, stat, job)
 	if err != nil {
 		return err
 	}
-	if stat == nil || current.Mode()&os.ModeSymlink != 0 || !os.SameFile(stat, current) {
-		return ErrMoveSourceChanged
-	}
+	defer release()
 	if err := os.Rename(src, dst); err == nil {
 		reportInstantMove(job, files, bytes)
 		return nil
@@ -383,4 +387,74 @@ func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int
 		return copyDirAndRemoveJob(src, dst, stat, job)
 	}
 	return copyFileAndRemoveJob(src, dst, stat, job)
+}
+
+// MoveNewPathJob is MovePathJob for a move that never started: whatever is at dst,
+// however late it got there, belongs to someone else (ErrMoveDestTaken).
+func MoveNewPathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int, bytes int64) error {
+	release, err := holdSource(src, stat, job)
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = renameNew(src, dst)
+	switch {
+	case err == nil:
+		reportInstantMove(job, files, bytes)
+		return nil
+	case errors.Is(err, fs.ErrExist):
+		return ErrMoveDestTaken
+	}
+	return copyNew(src, dst, stat, job)
+}
+
+// copyNew copies to a destination that must be free, and removes the source.
+func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
+	c := crossCopy{job: job}
+	if !stat.IsDir() {
+		return taken(c.file(src, dst, stat))
+	}
+	if err := os.Mkdir(dst, stat.Mode()); err != nil {
+		return taken(err)
+	}
+	return c.dir(src, dst, stat)
+}
+
+func taken(err error) error {
+	if errors.Is(err, fs.ErrExist) {
+		return ErrMoveDestTaken
+	}
+	return err
+}
+
+// renameAbsent looks before it renames: not atomic, for where renameNew cannot be.
+func renameAbsent(src, dst string) error {
+	if err := absent(dst); err != nil {
+		return err
+	}
+	return os.Rename(src, dst)
+}
+
+// holdSource keeps src from being moved twice at once, and checks that it is still
+// the planned file and that the job was not canceled: the last thing before the
+// move.
+func holdSource(src string, stat os.FileInfo, job *transfer.Job) (func(), error) {
+	key := filepath.Clean(src)
+	if _, busy := movingSources.LoadOrStore(key, struct{}{}); busy {
+		return nil, errors.New("source is already moving")
+	}
+	release := func() { movingSources.Delete(key) }
+	current, err := os.Lstat(src)
+	switch {
+	case err != nil:
+	case stat == nil || current.Mode()&os.ModeSymlink != 0 || !os.SameFile(stat, current):
+		err = ErrMoveSourceChanged
+	case job.Canceled():
+		err = ErrMoveCanceled
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }

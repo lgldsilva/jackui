@@ -88,9 +88,11 @@ function settle({ report, t }: Context, group: readonly Picked[], job: BatchJob)
     const result = results.get(p.source.file.index)
     if (result?.status === 'failed') {
       fail(report, [p], batchReason(t, result.error || 'publication unavailable'))
-    } else if (result) {
+    } else if (result?.status === 'existing') {
       report.skipped++
-      if (result.status === 'existing') report.folders.add(result.folder || '/')
+      report.folders.add(result.folder || '/')
+    } else if (result) {
+      report.notSent++
     } else {
       report.created++
     }

@@ -13,7 +13,7 @@ import type { SeriesPlan } from './seriesSources'
 function merged(last: QueueReport, prev?: QueueReport): QueueReport {
   if (!prev) return last
   return {
-    ...last, created: last.created + prev.created, skipped: last.skipped + prev.skipped, kept: last.kept + prev.kept,
+    ...last, created: last.created + prev.created, skipped: last.skipped + prev.skipped, notSent: last.notSent + prev.notSent, kept: last.kept + prev.kept,
     folders: new Set([...prev.folders, ...last.folders]),
   }
 }

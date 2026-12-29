@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lgldsilva/jackui/internal/dbtest"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/transfer"
@@ -112,6 +113,81 @@ func TestPromote_StartedMoveIsFinishedThoughHidden(t *testing.T) {
 	}
 	if err := o.stillVisible(&promotePlan{src: "/d/Pack"}, d); err == nil {
 		t.Error("a move not begun went on")
+	}
+}
+
+// The hidden paths cannot be read for a moment: the promotion waits, it is not
+// taken for one of a hidden download.
+func TestPromote_UnreadableHiddenPathsKeepTheEntry(t *testing.T) {
+	f := newDLHiddenFixture(t)
+	pool := dbtest.NewIsolatedDB(t)
+	fav, err := streamer.NewFavorites(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(t.Context(), "DROP TABLE hidden_local_paths"); err != nil {
+		t.Fatal(err)
+	}
+	f.s.SetFavorites(fav)
+	o := &promoteOpts{userID: f.alice, hiddenNow: HiddenNow(f.s, f.browser, f.authSt)}
+	for path, want := range map[string]error{filepath.Join(f.mount, "movie.mkv"): errCurtainUnavailable, filepath.Join(t.TempDir(), "movie.mkv"): nil} {
+		if err := o.stillVisible(&promotePlan{src: path}, &downloads.Download{Name: "Movie", FilePath: path}); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", path, err, want)
+		}
+	}
+	m := newPendingMove(t)
+	list, err := m.pending.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&promoteOpts{pending: m.pending}).dropSettled(list[0].ID, errCurtainUnavailable)
+	if m.kept(t) != 1 {
+		t.Error("the entry was dropped")
+	}
+}
+
+// While the curtain is read again the user cancels, or something else takes the
+// destination: nothing is moved, nothing is replaced.
+func TestPromote_ChangesDuringTheLastCheck(t *testing.T) {
+	for _, what := range []string{"canceled", "destination taken"} {
+		t.Run(what, func(t *testing.T) {
+			m := newPendingMove(t)
+			ctx := t.Context()
+			if err := os.WriteFile(m.src, []byte("mine"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(m.store.SetFilePath(ctx, 0, 1, m.src), m.store.SetStatus(ctx, 0, 1, downloads.StatusCompleted)); err != nil {
+				t.Fatal(err)
+			}
+			d, err := m.store.Get(ctx, 0, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(m.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr := transfer.New()
+			job := tr.StartFor(0, "movie.mkv", "promote", 1, 4)
+			o := &promoteOpts{store: m.store, s: streamer.NewForTesting(), hiddenNow: func(context.Context, int) (hiddenDownloadFilter, error) {
+				if what == "canceled" {
+					tr.Cancel(job.ID(), 0, true)
+				} else if err := os.WriteFile(m.dst, []byte("them"), 0o644); err != nil {
+					t.Error(err)
+				}
+				return hiddenDownloadFilter{}, nil
+			}}
+			want := map[string]error{"canceled": errPromoteCanceled, "destination taken": errPromoteDestTaken}[what]
+			if err := runPromotePlan(o, &promotePlan{d: d, src: m.src, dst: m.dst, srcInfo: info, files: 1, bytes: 4}, job); !errors.Is(err, want) {
+				t.Errorf("err = %v, want %v", err, want)
+			}
+			if got, err := os.ReadFile(m.src); err != nil || string(got) != "mine" {
+				t.Errorf("source = %q, %v", got, err)
+			}
+			if got, _ := os.ReadFile(m.dst); string(got) == "mine" {
+				t.Error("the destination was written")
+			}
+		})
 	}
 }
 

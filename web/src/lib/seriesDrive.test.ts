@@ -49,7 +49,7 @@ it('sends again only the cancelled files the user was shown', async () => {
   m.start.mockResolvedValueOnce(job({ total: 2, created: 0, existing: 1, skipped: 1, files: [{ index: 1, status: 'skipped' }, { index: 2, status: 'existing', folder: 'Blue' }] }))
   const report = await publish([choice('a', 1, 1), choice('a', 1, 2)], undefined, {}, undefined, [{ infoHash: hashOf('A'), fileIndex: 2, ...drive }, { infoHash: hashOf('A'), fileIndex: 1, accountId: 'acc', logicalId: 'other' }])
   expect(m.start.mock.calls[0][0].restage).toEqual([2])
-  expect(report).toMatchObject({ created: 0, skipped: 2 })
+  expect(report).toMatchObject({ created: 0, skipped: 1, notSent: 1 })
   expect([...report.folders]).toEqual(['Blue'])
 })
 it('waits while the server is busy, then gives up on that torrent only', async () => {
@@ -77,7 +77,7 @@ it('fails the whole torrent when the job was cut short or names no file', async 
 it('says an empty file was left out', async () => {
   m.start.mockResolvedValueOnce(job({ created: 0, skipped: 1, files: [{ index: 1, status: 'skipped' }] }))
   const report = await publish([choice('a', 1, 1)])
-  expect([report.created, report.skipped, report.folders.size]).toEqual([0, 1, 0])
+  expect([report.created, report.skipped, report.notSent, report.folders.size]).toEqual([0, 0, 1, 0])
 })
 it('sends nothing else once it loses sight of a job', async () => {
   m.start.mockResolvedValue(job({ status: 'running' }))

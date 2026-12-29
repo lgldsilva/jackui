@@ -115,13 +115,14 @@ func (r recCurtain) visible(c *gin.Context, entries []library.Entry) []library.E
 }
 
 // closed is visible, by this reading and by a new one: what was hidden since counts
-// too, what was shown since does not.
-func (r recCurtain) closed(c *gin.Context, s *streamer.Streamer, userID int, entries []library.Entry) ([]library.Entry, error) {
+// too, what was shown since does not. same tells that both agree: only then is the
+// result the one this reading's key stands for.
+func (r recCurtain) closed(c *gin.Context, s *streamer.Streamer, userID int, entries []library.Entry) (visible []library.Entry, same bool, err error) {
 	now, err := readRecCurtain(c, s, userID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return now.visible(c, r.visible(c, entries)), nil
+	return now.visible(c, r.visible(c, entries)), now.key() == r.key(), nil
 }
 
 // recCacheGet returns the memoized result only when it's fresh AND was built with
@@ -218,7 +219,8 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 		// local hidden paths, mirroring what /api/library drops. Without the
 		// local pass a watched file under a hidden local folder still seeded
 		// recs and surfaced its title via BecauseOf.
-		if entries, err = hidden.closed(ctx, s, userID, entries); abortIfNoCurtain(ctx, err) {
+		entries, same, err := hidden.closed(ctx, s, userID, entries)
+		if abortIfNoCurtain(ctx, err) {
 			return
 		}
 		// Favorites first, audio dropped, capped — see seedCandidates.
@@ -235,7 +237,9 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 			httpshared.RespondErrorMessage(ctx, http.StatusServiceUnavailable, ErrTMDBDisabled)
 			return
 		}
-		recCachePutIfCurrent(userID, curtain, out, now, generation)
+		if same {
+			recCachePutIfCurrent(userID, curtain, out, now, generation)
+		}
 		ctx.JSON(http.StatusOK, out)
 	}
 }

@@ -221,7 +221,18 @@ func TestRecommendations_TitleHiddenWhileTheListIsBuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	hideFavourite(t, fav, 0, "hiddenhash", "Secret Movie")
-	got, err := before.closed(c, s, 0, []library.Entry{{Name: "Watched", InfoHash: "hiddenhash"}, {Name: "Seen", InfoHash: "seenhash"}})
+	watched := func() []library.Entry {
+		return []library.Entry{{Name: "Watched", InfoHash: "hiddenhash"}, {Name: "Seen", InfoHash: "seenhash"}}
+	}
+	got, same, err := before.closed(c, s, 0, watched())
+	if same {
+		t.Error("what is hidden changed, and the list would be cached as if it had not")
+	}
+	if now, err := readRecCurtain(c, s, 0); err != nil {
+		t.Fatal(err)
+	} else if _, same, err := now.closed(c, s, 0, watched()); err != nil || !same {
+		t.Errorf("nothing changed: same = %v, %v", same, err)
+	}
 	if err != nil || len(got) != 1 || got[0].Name != "Seen" {
 		t.Errorf("watched = %+v, %v; want the title just hidden left out", got, err)
 	}

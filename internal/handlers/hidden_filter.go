@@ -73,6 +73,8 @@ func curtainHidden(infoHash, name string, curtain streamer.HiddenCurtain) bool {
 type hiddenDownloadFilter struct {
 	curtain  streamer.HiddenCurtain // identity curtain: favourite hashes + names
 	prefixes []string               // absolute on-disk path prefixes (hidden local paths)
+	// widened: a lookup failed, so prefixes hide more than the user did.
+	widened bool
 }
 
 // empty reports whether the filter would drop nothing (so callers can skip the
@@ -137,8 +139,8 @@ func closedDownloadFilter(ctx context.Context, s *streamer.Streamer, b *local.Br
 	if err != nil {
 		return hiddenDownloadFilter{}, err
 	}
-	return hiddenDownloadFilter{curtain: curtain,
-		prefixes: hiddenLocalPrefixes(ctx, s, b, authStore, userID, includeAll)}, nil
+	prefixes, widened := resolveHiddenPrefixes(ctx, s, b, authStore, userID, includeAll)
+	return hiddenDownloadFilter{curtain: curtain, prefixes: prefixes, widened: widened}, nil
 }
 
 // HiddenNow reads what an account hides, for work that outlives its request.

@@ -72,6 +72,8 @@ func (o *promoteOpts) stillVisible(p *promotePlan, d *downloads.Download) error 
 	switch {
 	case err != nil:
 		return err
+	case hidden.widened && (hidden.hides(*d) || hidden.hidesBelow(p.src)):
+		return errCurtainUnavailable // it cannot be told: the entry is kept
 	case hidden.hides(*d):
 		return errPromoteNotFound
 	case hidden.hidesBelow(p.src):

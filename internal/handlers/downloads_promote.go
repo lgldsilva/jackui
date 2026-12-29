@@ -579,12 +579,9 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 		o.releaseDestination(p)
 		return err
 	}
-	if err := lh.MovePathJob(p.src, p.dst, p.srcInfo, job, p.files, p.bytes); err != nil {
+	if err := p.move(job); err != nil {
 		o.releaseDestination(p)
-		if errors.Is(err, lh.ErrMoveSourceChanged) {
-			return errPromoteStale
-		}
-		return errors.New("move file: " + err.Error())
+		return err
 	}
 	ctx, cancel := httpshared.AfterMoveCtx()
 	defer cancel()
@@ -596,6 +593,27 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 		applySeedingAfterPromote(o, p.d)
 	}
 	return err
+}
+
+// move moves the files: a fresh one never replaces what reached the destination
+// since it was claimed.
+func (p *promotePlan) move(job *transfer.Job) error {
+	run := lh.MoveNewPathJob
+	if p.resume {
+		run = lh.MovePathJob
+	}
+	err := run(p.src, p.dst, p.srcInfo, job, p.files, p.bytes)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, lh.ErrMoveSourceChanged):
+		return errPromoteStale
+	case errors.Is(err, lh.ErrMoveDestTaken):
+		return fmt.Errorf("%w: %s", errPromoteDestTaken, p.dst)
+	case errors.Is(err, lh.ErrMoveCanceled):
+		return canceledWhileQueued(p)
+	}
+	return errors.New("move file: " + err.Error())
 }
 
 // submitPromotePlans copies the validated plans in the background. The strategy
