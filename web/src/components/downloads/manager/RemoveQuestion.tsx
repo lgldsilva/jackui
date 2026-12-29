@@ -21,6 +21,7 @@ export function RemoveQuestion({ warning, rows, preview, leftOut, withFiles = fa
   const localSize = preview?.size ?? sizeOf(local)
   const archived = preview?.archived ?? local.flatMap(r => r.files).filter(isArchived).length
   const archivedStay = preview?.archivedLeft === undefined ? leftOut : preview.archivedLeft > 0
+  const mixed = archived > 0 && (preview?.archivedLeft ?? 0) > 0 // each note alone would contradict the other
   const size = formatBytesOrDash(localSize + sizeOf(rows.filter(r => !r.files.length)))
   return <div className="space-y-3">
     <p className="break-words">{rows.length === 1
@@ -38,7 +39,9 @@ export function RemoveQuestion({ warning, rows, preview, leftOut, withFiles = fa
         {t('manager.remove.scope', { count: preview.torrents, size: formatBytesOrDash(localSize) })}
       </p>
     </> : <p className="text-text-secondary">{t('manager.remove.noPreview')}</p>}
-    {preview && archived > 0 && <p className="text-text-secondary">{t('manager.remove.archivedNote')}</p>}
-    {archivedStay && <p className="text-text-secondary">{t('manager.remove.archivedLeft')}</p>}
+    {mixed ? <p className="text-text-secondary">{t('manager.remove.archivedMixed', { gone: archived, kept: preview?.archivedLeft })}</p> : <>
+      {preview && archived > 0 && <p className="text-text-secondary">{t('manager.remove.archivedNote')}</p>}
+      {archivedStay && <p className="text-text-secondary">{t('manager.remove.archivedLeft')}</p>}
+    </>}
   </div>
 }

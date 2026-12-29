@@ -275,6 +275,16 @@ it('checks expanded files and streams before offering either removal mode', asyn
   expect(dropStreams).not.toHaveBeenCalled()
 })
 
+it('tells how many archived go and how many stay when there are both', async () => {
+  preview.mockResolvedValue({ rows: 2, torrents: 1, size: 2048, selection: 'sel', archived: 2, archivedLeft: 3 })
+  await open(row('a', [1]))
+  const dialog = screen.getByRole('dialog')
+  expect(dialog).toHaveTextContent('2 included')
+  expect(dialog).toHaveTextContent('3 left out')
+  expect(dialog).not.toHaveTextContent('Archived downloads are included')
+  expect(dialog).not.toHaveTextContent('Archived items of these torrents are left out')
+})
+
 it.each([
   [{ archived: 2, archivedLeft: 0 }, true, false],
   [{ archived: 0, archivedLeft: 1 }, false, true],
