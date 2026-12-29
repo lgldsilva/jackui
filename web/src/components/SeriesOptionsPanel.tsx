@@ -6,6 +6,7 @@ import { seriesFolder, type SeriesOptions, type SeriesStart } from '../lib/serie
 import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
 
 type Props = {
+  readonly correctingDestination?: boolean
   readonly catalog: SeriesCatalog
   // One of those picked, for the example.
   readonly season: number
@@ -18,7 +19,7 @@ const PRIORITIES: readonly DownloadPriority[] = ['high', 'normal', 'low']
 
 // Where the whole show goes and how it enters the queue. Drive uploads have no
 // queue options: they are shown disabled, with the reason.
-export default function SeriesOptionsPanel({ catalog, season, value, onChange }: Props) {
+export default function SeriesOptionsPanel({ catalog, season, value, onChange, correctingDestination }: Props) {
   const { t } = useTranslation()
   const setDest = useCallback((dest: Picked) => onChange(prev => ({ ...prev, dest })), [onChange])
   const { dest, start, priority, seedAfter } = value
@@ -26,11 +27,11 @@ export default function SeriesOptionsPanel({ catalog, season, value, onChange }:
   const grouped = onDrive || !!dest.destBase
   return <section aria-labelledby="series-options" className="bg-surface-secondary border border-default rounded-xl p-4 space-y-4">
     <h3 id="series-options" className="font-semibold">{t('seriesDownload.options')}</h3>
-    <DownloadDestinationPicker id="series-dest" onChange={setDest} />
+    <DownloadDestinationPicker id="series-dest" onChange={setDest} localOnly={correctingDestination} />
     <p className="text-sm text-text-secondary break-words">{grouped
       ? t('seriesDownload.folder', { folder: seriesFolder(catalog, [season]), show: seriesFolder(catalog, []) })
       : t('seriesDownload.defaultFolder')}</p>
-    <fieldset disabled={onDrive} className="grid gap-4 sm:grid-cols-2 min-w-0 disabled:opacity-60">
+    <fieldset disabled={onDrive || correctingDestination} className="grid gap-4 sm:grid-cols-2 min-w-0 disabled:opacity-60">
       <label className="text-sm font-medium">{t('seriesDownload.start')}
         <select className="input-field mt-1.5" value={start} onChange={e => {
           const next = e.target.value as SeriesStart

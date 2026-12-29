@@ -92,6 +92,21 @@ it('a whole -2 without live.files expands through downloadDetails(id), identity-
   expect(get).toHaveBeenCalledTimes(1) // ONE parent-scoped request, never the global queue
 })
 
+it('accepts slow details without starting an overlapping request and keeps polling', async () => {
+  vi.useFakeTimers()
+  get.mockImplementation(async () => {
+    await new Promise(resolve => setTimeout(resolve, 6000))
+    return { data: { download: wholeEntry(), torrent: liveWith([30, 10]) } }
+  })
+  render(<Hook downloaded={[]} noLiveFiles/>)
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(get).toHaveBeenCalledTimes(1)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+  expect(rows()).toHaveLength(2)
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(get).toHaveBeenCalledTimes(2)
+})
+
 it('a details answer for another hash is discarded (identity check)', async () => {
   get.mockResolvedValue({ data: { download: { id: 9, infoHash: hash2, fileIndex: -2, name: 'Other', status: 'downloading', fileSize: 100, bytesDownloaded: 5, progress: 0.05 },
     file: { apparent: 100, onDisk: 5, exists: true }, torrent: detailsTorrent([{ index: 0, downloaded: 5 }, { index: 1, downloaded: 5 }]) } })

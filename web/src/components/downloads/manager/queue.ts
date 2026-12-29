@@ -4,7 +4,7 @@ import type { DownloadEntry, TorrentInfo } from '../../../api/client'
 import type { TorrentStats } from '../../../api/downloads'
 import type { Publication, PublicationPack, PublicationDestination } from '../../../api/publication'
 import { groupByHash, groupProgress } from '../../../lib/downloadGroups'
-import { packKey, packPercent, packsForTab, packTab } from '../../../lib/drivePacks'
+import { packDoneBytes, packKey, packPercent, packsForTab, packTab } from '../../../lib/drivePacks'
 import { publicationsForTab, hashOfAsset } from '../../../lib/drivePublications'
 import { destinationKey, publicationTone } from '../../../lib/publication'
 import type { trackerScope } from '../../../lib/trackerScope'
@@ -139,7 +139,9 @@ function remaining(r: Row) {
   if (r.state !== 'downloading' && r.state !== 'uploading') return
   if (r.files.length === 1 && r.files[0].eta && r.files[0].eta > 0) return r.files[0].eta
   const rate = r.nodes ? r.pack?.rateBps ?? r.pub?.rateBps : r.down
-  if (rate && rate > 0 && r.size && r.progress < 100) return Math.ceil(r.size * (1-r.progress/100) / rate)
+  if (!rate || rate <= 0 || !r.size || r.progress >= 100) return
+  const left = r.pack ? r.size - packDoneBytes(r.pack) : r.size * (1 - r.progress / 100)
+  return Math.ceil(left / rate)
 }
 
 function rowRisk(r: Row, scope: Scope) {

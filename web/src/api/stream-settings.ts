@@ -24,7 +24,7 @@ export const getStreamSettings = async (): Promise<StreamSettingsResponse> => {
 }
 
 export const updateStreamSettings = async (
-  s: StreamSettings,
+  s: Partial<StreamSettings>,
 ): Promise<{ restartRequired: boolean; rateLimits: StreamLimits }> => {
   const { data } = await api.put<{ restartRequired: boolean; rateLimits: StreamLimits }>('/stream/settings', s)
   return data
