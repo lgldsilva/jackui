@@ -62,6 +62,30 @@ func TestAddFiled_KeepsAnotherTorrentOfTheSameName(t *testing.T) {
 	}
 }
 
+func TestAddNamed_NeverTakesAnotherTorrentsName(t *testing.T) {
+	f, ctx := newTestFavorites(t), context.Background()
+	near := strings.Repeat("b", 8) + strings.Repeat("c", 32) // the same first letters as filingHash2
+	for i, tc := range []struct{ name, hash, magnet, want string }{
+		{"Film", "", "magnet:?xt=urn:btih:" + filingHash, "Film"}, // an old row: the hash is only in the magnet
+		{"Film", filingHash2, "", "Film [bbbbbbbb]"},
+		{"Film", near, "", "Film [" + near + "]"},
+		{"Film", near, "", "Film [" + near + "]"},
+		{"Film", filingHash, "", "Film"},
+		{"Other", filingHash, "", "Other"},
+		{"Other [bbbbbbbb]", filingHash, "", "Other [bbbbbbbb]"},
+		{"Other [" + filingHash2 + "]", filingHash, "", "Other [" + filingHash2 + "]"},
+		{"Other", filingHash2, "", "Other [" + filingHash2 + "] (2)"},
+	} {
+		got, err := f.AddNamed(ctx, FavoriteAdd{Name: tc.name, InfoHash: tc.hash, Magnet: tc.magnet, UserID: 1})
+		if err != nil || got != tc.want {
+			t.Errorf("%d: %q, %v, want %q", i, got, err, tc.want)
+		}
+	}
+	if list, err := f.List(ctx, 1, false, true); err != nil || len(list) != 7 {
+		t.Errorf("%d favorites, %v, want 7", len(list), err)
+	}
+}
+
 // folderNameOf returns the name of the favorite's folder, "" for the root.
 func folderNameOf(t *testing.T, f *FavoritesStore, user int, name string) string {
 	t.Helper()

@@ -75,18 +75,7 @@ func (f *FavoritesStore) Close() {
 // user's Add/Remove can never steal or delete another user's favorite).
 // userID=0 means "no auth/legacy". magnet may be empty if unknown.
 func (f *FavoritesStore) Add(ctx context.Context, name, infoHash, magnet, reason string, userID int) error {
-	if f == nil {
-		return nil
-	}
-	_, err := f.db.ExecContext(ctx, `
-		INSERT INTO favorites(name, info_hash, magnet, reason, user_id) VALUES(?, ?, ?, ?, ?)
-		ON CONFLICT (user_id, name) DO UPDATE SET
-			info_hash    = CASE WHEN excluded.info_hash != '' THEN excluded.info_hash ELSE favorites.info_hash END,
-			magnet       = CASE WHEN excluded.magnet != '' THEN excluded.magnet ELSE favorites.magnet END,
-			reason       = excluded.reason,
-			user_id      = excluded.user_id,
-			favorited_at = CURRENT_TIMESTAMP
-	`, name, infoHash, magnet, reason, userID)
+	_, err := f.AddNamed(ctx, FavoriteAdd{Name: name, InfoHash: infoHash, Magnet: magnet, Reason: reason, UserID: userID})
 	return err
 }
 

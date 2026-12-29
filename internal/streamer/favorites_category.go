@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"unicode"
 
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/dbutil"
 )
 
@@ -75,15 +77,7 @@ func (f *FavoritesStore) AddFiled(ctx context.Context, a FavoriteAdd) (saved Fav
 	if err != nil {
 		return saved, err
 	}
-	// folder_id is absent from DO UPDATE on purpose: re-adding never moves a row.
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO favorites(name, info_hash, magnet, reason, user_id, folder_id) VALUES(?, ?, ?, ?, ?, ?)
-		ON CONFLICT (user_id, name) DO UPDATE SET
-			info_hash    = CASE WHEN excluded.info_hash != '' THEN excluded.info_hash ELSE favorites.info_hash END,
-			magnet       = CASE WHEN excluded.magnet != '' THEN excluded.magnet ELSE favorites.magnet END,
-			reason       = excluded.reason,
-			favorited_at = CURRENT_TIMESTAMP
-	`, a.Name, a.InfoHash, a.Magnet, a.Reason, a.UserID, folder); err != nil {
+	if err := upsertFavorite(ctx, tx, a, folder); err != nil {
 		return saved, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -94,19 +88,78 @@ func (f *FavoritesStore) AddFiled(ctx context.Context, a FavoriteAdd) (saved Fav
 
 // freeName is the name to save a under. A user has one favorite per name, so
 // one of ANOTHER torrent already called that would be overwritten and lost: the
-// new one is told apart by its hash.
+// new one is told apart by its hash. Without a hash the name is all there is.
 func freeName(ctx context.Context, tx *dbutil.Tx, a FavoriteAdd) (string, error) {
-	var hash string
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(info_hash, '') FROM favorites WHERE user_id = ? AND name = ?`, a.UserID, a.Name).Scan(&hash)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return a.Name, nil
-	case err != nil:
-		return "", err
-	case hash == "" || len(a.InfoHash) < 8 || strings.EqualFold(hash, a.InfoHash):
+	hash := favoriteHash(a.InfoHash, a.Magnet)
+	name := a.Name
+	for try := 1; ; try++ {
+		var other, magnet string
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(info_hash, ''), COALESCE(magnet, '') FROM favorites WHERE user_id = ? AND name = ?`, a.UserID, name).Scan(&other, &magnet)
+		if errors.Is(err, sql.ErrNoRows) {
+			return name, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if other = favoriteHash(other, magnet); hash == "" || other == "" || other == hash {
+			return name, nil
+		}
+		switch try {
+		case 1:
+			name = a.Name + " [" + hash[:min(8, len(hash))] + "]"
+		case 2:
+			name = a.Name + " [" + hash + "]"
+		default:
+			name = fmt.Sprintf("%s [%s] (%d)", a.Name, hash, try-1)
+		}
+	}
+}
+
+// favoriteHash is the torrent of a favorite, "" when nothing tells: old rows
+// may have it only in the magnet.
+func favoriteHash(infoHash, magnet string) string {
+	if infoHash != "" {
+		return strings.ToLower(infoHash)
+	}
+	if m, err := metainfo.ParseMagnetUri(magnet); err == nil && !m.InfoHash.IsZero() {
+		return m.InfoHash.HexString()
+	}
+	return ""
+}
+
+// AddNamed is Add, and returns the name it was stored under: see freeName.
+func (f *FavoritesStore) AddNamed(ctx context.Context, a FavoriteAdd) (string, error) {
+	if f == nil {
 		return a.Name, nil
 	}
-	return a.Name + " [" + strings.ToLower(a.InfoHash[:8]) + "]", nil
+	tx, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, favoriteFilingLockSQL, a.UserID); err != nil {
+		return "", err
+	}
+	if a.Name, err = freeName(ctx, tx, a); err != nil {
+		return "", err
+	}
+	if err := upsertFavorite(ctx, tx, a, nil); err != nil {
+		return "", err
+	}
+	return a.Name, tx.Commit()
+}
+
+// upsertFavorite: folder is of a new row only; re-adding never moves one.
+func upsertFavorite(ctx context.Context, tx *dbutil.Tx, a FavoriteAdd, folder *int) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO favorites(name, info_hash, magnet, reason, user_id, folder_id) VALUES(?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id, name) DO UPDATE SET
+			info_hash    = CASE WHEN excluded.info_hash != '' THEN excluded.info_hash ELSE favorites.info_hash END,
+			magnet       = CASE WHEN excluded.magnet != '' THEN excluded.magnet ELSE favorites.magnet END,
+			reason       = excluded.reason,
+			favorited_at = CURRENT_TIMESTAMP
+	`, a.Name, a.InfoHash, a.Magnet, a.Reason, a.UserID, folder)
+	return err
 }
 
 // fileFavorite returns the folder the favorite is (or will be) in.
