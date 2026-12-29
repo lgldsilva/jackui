@@ -75,18 +75,7 @@ func (f *FavoritesStore) Close() {
 // user's Add/Remove can never steal or delete another user's favorite).
 // userID=0 means "no auth/legacy". magnet may be empty if unknown.
 func (f *FavoritesStore) Add(ctx context.Context, name, infoHash, magnet, reason string, userID int) error {
-	if f == nil {
-		return nil
-	}
-	_, err := f.db.ExecContext(ctx, `
-		INSERT INTO favorites(name, info_hash, magnet, reason, user_id) VALUES(?, ?, ?, ?, ?)
-		ON CONFLICT (user_id, name) DO UPDATE SET
-			info_hash    = CASE WHEN excluded.info_hash != '' THEN excluded.info_hash ELSE favorites.info_hash END,
-			magnet       = CASE WHEN excluded.magnet != '' THEN excluded.magnet ELSE favorites.magnet END,
-			reason       = excluded.reason,
-			user_id      = excluded.user_id,
-			favorited_at = CURRENT_TIMESTAMP
-	`, name, infoHash, magnet, reason, userID)
+	_, err := f.AddNamed(ctx, FavoriteAdd{Name: name, InfoHash: infoHash, Magnet: magnet, Reason: reason, UserID: userID})
 	return err
 }
 
@@ -132,6 +121,31 @@ func (f *FavoritesStore) RemoveTorrent(ctx context.Context, name, infoHash strin
 	return err
 }
 
+// NamesOfTorrent lists the user's favorites of one torrent, under any name, and
+// the one called name if nothing tells its torrent.
+func (f *FavoritesStore) NamesOfTorrent(ctx context.Context, userID int, infoHash, name string) ([]string, error) {
+	if f == nil {
+		return nil, nil
+	}
+	rows, err := f.db.QueryContext(ctx, `SELECT name, COALESCE(info_hash, ''), COALESCE(magnet, '') FROM favorites
+		WHERE user_id = ? AND (LOWER(info_hash) = ? OR name = ?) ORDER BY name`, userID, strings.ToLower(infoHash), name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var n, hash, magnet string
+		if err := rows.Scan(&n, &hash, &magnet); err != nil {
+			return nil, err
+		}
+		if hash = favoriteHash(hash, magnet); hash == "" || strings.EqualFold(hash, infoHash) {
+			out = append(out, n)
+		}
+	}
+	return out, rows.Err()
+}
+
 // IsFavorite reports whether the given on-disk name is favorited (by any user).
 // Used by Streamer cache eviction logic: favorites of all users are deferred to
 // the LAST eviction tier (never the first).
@@ -139,13 +153,10 @@ func (f *FavoritesStore) IsFavorite(ctx context.Context, name string) bool {
 	if f == nil {
 		return false
 	}
-	var n int
-	if err := f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM favorites WHERE name = ?", name).Scan(&n); err != nil {
-		// Fail-closed: on a transient DB error (e.g. SQLITE_BUSY) assume favorite,
-		// so eviction / ClearAll don't delete protected content on a fluke.
-		return true
-	}
-	return n > 0
+	names, err := f.Names(ctx)
+	// Fail-closed: on a transient DB error assume favorite, so eviction /
+	// ClearAll don't delete protected content on a fluke.
+	return err != nil || names[name]
 }
 
 // IsFavoriteOf reports whether the given name is favorited specifically by a user.
@@ -399,6 +410,7 @@ func (f *FavoritesStore) List(ctx context.Context, userID int, includeAll, inclu
 			v := int(folderID.Int64)
 			fav.FolderID = &v
 		}
+		fav.InfoHash = favoriteHash(fav.InfoHash, fav.Magnet) // old rows may have it only in the magnet
 		out = append(out, fav)
 	}
 	return out, rows.Err()
@@ -571,6 +583,6 @@ func (f *FavoritesStore) DeleteFolder(ctx context.Context, userID, id int) error
 // MoveFavoriteToFolder reassigns a favorite to a folder (nil = root), whether or
 // not it is behind the curtain. User requests go through MoveFavorite.
 func (f *FavoritesStore) MoveFavoriteToFolder(ctx context.Context, userID int, name string, folderID *int) error {
-	_, err := f.MoveFavorite(ctx, userID, name, folderID, true)
+	_, err := f.MoveFavorite(ctx, userID, FavoriteRef{Name: name}, folderID, true)
 	return err
 }

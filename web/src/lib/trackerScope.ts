@@ -2,7 +2,7 @@ import type { DownloadEntry, TorrentInfo } from '../api/client'
 import type { DriveTabPublications } from '../components/publication/useDrivePublications'
 import { hashOfAsset } from './drivePublications'
 import type { GoalTarget } from './seedGoals'
-import { trackerHosts } from './trackerHosts'
+import { liveTrackerHosts, trackerHosts } from './trackerHosts'
 
 export function amigos(host: string) {
   return host === 'amigos-share.club' || host.endsWith('.amigos-share.club')
@@ -35,7 +35,7 @@ export function trackerScope(rows: DownloadEntry[], live: TorrentInfo[], drive: 
   drive.packs.forEach(p => register(p.infoHash, p.trackerDomains ?? []))
   drive.items.forEach(p => register(hashOfAsset(p.assetId), p.trackerDomains ?? []))
   rows.forEach(d => register(d.infoHash, trackerHosts([], d.magnet)))
-  live.forEach(t => register(t.infoHash, trackerHosts(t.trackers)))
+  live.forEach(t => register(t.infoHash, liveTrackerHosts(t.trackers, index.get(t.infoHash.toLowerCase()))))
   const domains = [...new Set([...index.values()].flatMap(set => [...set]))].sort((a, b) => a.localeCompare(b))
   // Tracker hosts of a torrent, never the announce URLs.
   const hosts = (hash: string): ReadonlySet<string> => index.get(hash.toLowerCase()) ?? new Set()

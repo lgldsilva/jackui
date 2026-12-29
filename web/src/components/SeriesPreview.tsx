@@ -5,7 +5,7 @@ import type { SeriesCatalog } from '../api/tmdb'
 import type { SeriesChoice, SeriesPlan, SeriesSource } from '../lib/seriesSources'
 import { DEFAULT_OPTIONS } from '../lib/seriesOptions'
 import { covers, type Owned } from '../lib/seriesOwned'
-import { initialSelection } from '../lib/seriesQueue'
+import { initialSelection, sameDestination } from '../lib/seriesQueue'
 import { useSeriesSubmit } from '../lib/useSeriesSubmit'
 import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLargeWarning'
 import SeriesOptionsPanel from './SeriesOptionsPanel'
@@ -84,7 +84,20 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
   const large = useLargeDriveConfirm(drive ? { count: files.length, bytes } : null)
   const actionKey = report ? 'seriesDownload.retry' : 'seriesDownload.confirm'
   const busy = done !== undefined
-  const undecided = !!report?.conflicts.some(c => !folders.has(c.hash))
+  const rejected = report?.rejectedDest
+  const unchanged = rejected && sameDestination(rejected, options.dest)
+  const undecided = !!report?.conflicts.some(c => {
+    const chosen = folders.get(c.hash)
+    return !chosen || !c.folders.some(d => sameDestination(d, chosen))
+  })
+  const send = () => {
+    if (!rejected) return submit(options, folders)
+    // A transient failure on another torrent must keep its chosen folder.
+    const choices = new Map(folders)
+    for (const hash of rejected.hashes) choices.delete(hash)
+    setFolders(choices)
+    return submit(options, choices)
+  }
   const gaps = plan.choices.filter(c => !c.sources.length).length
   const change = useCallback((index: number, value: number) => {
     setSelected(current => {
@@ -116,13 +129,14 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
         {busy && drive && <p role="status" className="text-sm">{t('seriesDownload.keepOpen')}</p>}
       </div>
       <button disabled={busy} onClick={close} className="px-2 py-2 underline">{t('seriesDownload.back')}</button>
-      {!!selected.size && <button disabled={busy || undecided || !large.confirmed} onClick={() => void submit(options, folders)}
+      {!!selected.size && <button disabled={busy || unchanged || undecided || !large.confirmed} onClick={() => void send()}
         className="bg-emerald-700 text-white rounded-lg px-4 py-3 font-semibold disabled:opacity-60">
         {busy ? `${done}/${groups.length}` : t(actionKey)}
       </button>}
     </div>
-    <fieldset disabled={busy || !!report} className="min-w-0">
-      <SeriesOptionsPanel catalog={catalog} season={files[0]?.episode.season ?? 1} value={options} onChange={setOptions} />
+    <fieldset disabled={busy || (!!report && !rejected)} className="min-w-0">
+      <SeriesOptionsPanel catalog={catalog} season={files[0]?.episode.season ?? 1} value={options} onChange={setOptions}
+        correctingDestination={!!rejected} />
     </fieldset>
     {large.info && <DriveLargeWarning info={large.info} confirmed={large.confirmed} onConfirm={large.setConfirmed} />}
     <p className="text-sm text-text-secondary">{t('seriesDownload.legend')}</p>

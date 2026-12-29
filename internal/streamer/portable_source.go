@@ -3,7 +3,10 @@ package streamer
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -20,14 +23,15 @@ func IsHTTPSource(src string) bool {
 }
 
 // PortableSource returns a source any node can play for src: a magnet with the
-// info_hash, the name and the torrent's own tracker list (passkeys included,
-// as the .torrent had them). An indexer link is node-local — a favorite saved
-// on the edge keeps the edge's Jackett address, which the homelab can't
-// resolve — and expires, while a bare info_hash magnet leans on the DHT, which
-// private torrents don't use. A magnet comes back unchanged.
+// info_hash, the name and the tracker list src itself answers with (passkeys
+// included). An indexer link is node-local — a favorite saved on the edge keeps
+// the edge's Jackett address, which the homelab can't resolve — and expires,
+// while a bare info_hash magnet leans on the DHT, which private torrents don't
+// use. A magnet comes back unchanged.
 //
-// The cheapest answer wins: the live torrent, then this node's metainfo cache,
-// and only then a fetch of the link (through the same SSRF guard as Add).
+// The trackers come from src only: the live torrent and the metainfo cache are
+// shared, so theirs may carry the passkey of another account. When src does not
+// answer (any more), what this node holds is used only if everybody may see it.
 // wantHash, when it is a valid 40-hex hash, must match the resolved torrent.
 func (s *Streamer) PortableSource(ctx context.Context, src, wantHash string) (string, error) {
 	src = cleanSource(src)
@@ -35,34 +39,78 @@ func (s *Streamer) PortableSource(ctx context.Context, src, wantHash string) (st
 		return src, nil
 	}
 	want, hasWant := parseHex40(wantHash)
-	if hasWant {
-		if m, ok := s.localPortableMagnet(want); ok {
-			return m, nil
+	magnet, ok := s.links.get(src)
+	if !ok {
+		got, err := s.fetchTorrentURL(ctx, src)
+		if err != nil {
+			if m, ok := s.publicMagnet(want); hasWant && ok {
+				return m, nil
+			}
+			return "", err
 		}
+		magnet = got.portable()
 	}
-	got, err := s.fetchTorrentURL(ctx, src)
-	if err != nil {
-		return "", err
-	}
-	if got.magnet != "" {
-		return portableFromCapturedMagnet(got.magnet, want, hasWant)
-	}
-	h := got.mi.HashInfoBytes()
-	if hasWant && h != want {
-		return "", ErrSourceMismatch
-	}
-	return magnetFromMetainfo(h, "", got.mi), nil
+	return portableFromCapturedMagnet(magnet, want, hasWant)
 }
 
-// localPortableMagnet builds the magnet from what this node already holds.
-func (s *Streamer) localPortableMagnet(h metainfo.Hash) (string, bool) {
-	if e := s.activeEntry(h); e != nil && e.t != nil {
-		return magnetFromTorrent(e.t), true
+// portable is the magnet of what the link answered.
+func (f fetchedTorrent) portable() string {
+	if f.magnet != "" {
+		return f.magnet
 	}
-	if mi := s.loadCachedMetainfo(h); mi != nil {
-		return magnetFromMetainfo(h, "", mi), true
+	return magnetFromMetainfo(f.mi.HashInfoBytes(), "", f.mi)
+}
+
+// publicMagnet is the magnet of a torrent this node holds, only when each of its
+// trackers is a well-known public one: any other may be somebody's own.
+func (s *Streamer) publicMagnet(h metainfo.Hash) (string, bool) {
+	mi := s.loadCachedMetainfo(h)
+	if mi == nil {
+		return "", false
 	}
-	return "", false
+	shared := sharedTrackers(mi)
+	for _, tier := range mi.UpvertedAnnounceList() {
+		for _, tr := range tier {
+			if !slices.Contains(shared, tr) {
+				return "", false
+			}
+		}
+	}
+	return magnetFromMetainfo(h, "", mi), len(shared) > 0
+}
+
+const (
+	linkMagnetTTL = 10 * time.Minute
+	linkMagnetMax = 64
+)
+
+// linkMagnets remembers what the links fetched lately answered, so that the
+// source of a torrent just added from a link needs no second fetch. The key is
+// the link: only who holds it gets the answer. The zero value is ready.
+type linkMagnets struct {
+	mu   sync.Mutex
+	held map[string]linkMagnet
+}
+
+type linkMagnet struct {
+	magnet string
+	at     time.Time
+}
+
+func (l *linkMagnets) put(link, magnet string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.held == nil || len(l.held) >= linkMagnetMax {
+		l.held = map[string]linkMagnet{}
+	}
+	l.held[link] = linkMagnet{magnet, time.Now()}
+}
+
+func (l *linkMagnets) get(link string) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m, ok := l.held[link]
+	return m.magnet, ok && time.Since(m.at) < linkMagnetTTL
 }
 
 func portableFromCapturedMagnet(magnet string, want metainfo.Hash, hasWant bool) (string, error) {

@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next'
 import { Cloud, File, Folder, ShieldAlert } from 'lucide-react'
 import type { TorrentStats } from '../../../api/downloads'
 import { formatBytes, formatDateTime, formatDurationShort, formatRate } from '../../../lib/format'
+import { packDoneBytes } from '../../../lib/drivePacks'
 import { trackerHosts } from '../../../lib/trackerHosts'
 import { categoryOf } from './filters'
 import { StateLabel } from './StateLabel'
@@ -76,7 +77,10 @@ function swarm(id: 'seeds' | 'peers', connected: (r: Row) => number | undefined,
   } }
 }
 
-const done = (r: Row) => r.size > 0 ? Math.round(r.size * r.progress / 100) : undefined
+function done(r: Row) {
+  if (r.size <= 0) return undefined
+  return r.pack ? packDoneBytes(r.pack) : Math.round(r.size * r.progress / 100)
+}
 const queuePosition = (r: Row) => {
   const ranks = r.files.map(f => f.queuePosition ?? 0).filter(n => n > 0)
   return ranks.length ? Math.min(...ranks) : undefined

@@ -42,6 +42,15 @@ export function getPersistedSessionEpoch(): string {
   return load<string>(SESSION_EPOCH_KEY, '')
 }
 
+// A desktop link can arrive before the tab has restored its session.
+// Check for a saved sign-in without reading the access token or pinning
+// the tab to an epoch that might change before React mounts.
+export function storedAccountEpoch(): string | null {
+  try {
+    return ACCESS_STORAGE_KEY in localStorage ? getPersistedSessionEpoch() || getActiveTabEpoch() : null
+  } catch { return null }
+}
+
 export function getActiveTabEpoch(): string {
   if (activeTabEpoch === null) {
     const persisted = getPersistedSessionEpoch()

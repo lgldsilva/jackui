@@ -23,6 +23,9 @@ func favoriteFolderStatus(err error) int {
 	if errors.Is(err, streamer.ErrFavoriteFolderNotFound) {
 		return http.StatusBadRequest
 	}
+	if errors.Is(err, streamer.ErrFavoriteChanged) {
+		return http.StatusConflict
+	}
 	return http.StatusInternalServerError
 }
 
@@ -184,8 +187,9 @@ func FavoriteMoveToFolder(s *streamer.Streamer) gin.HandlerFunc {
 		}
 		name := c.Param("name")
 		var body struct {
-			FolderID *int `json:"folderId"`
-			ToRoot   bool `json:"toRoot"` // explicit null move (vs unset)
+			FolderID *int   `json:"folderId"`
+			ToRoot   bool   `json:"toRoot"`   // explicit null move (vs unset)
+			InfoHash string `json:"infoHash"` // the torrent the favorite is expected to be of
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
@@ -198,7 +202,7 @@ func FavoriteMoveToFolder(s *streamer.Streamer) gin.HandlerFunc {
 		}
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		kept, err := fs.MoveFavorite(wctx, userID, name, folder, middleware.IsRevealHidden(c))
+		kept, err := fs.MoveFavorite(wctx, userID, streamer.FavoriteRef{Name: name, InfoHash: body.InfoHash}, folder, middleware.IsRevealHidden(c))
 		if err != nil {
 			httpshared.RespondError(c, favoriteFolderStatus(err), err)
 			return

@@ -26,7 +26,11 @@ func DownloadsList(store *downloads.Store, streamer *streamer.Streamer, browser 
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
-		list = dropHiddenDownloads(list, buildHiddenDownloadFilter(c, streamer, browser, authStore, userID, false))
+		hidden, err := buildHiddenDownloadFilter(c, streamer, browser, authStore, userID, false)
+		if abortIfNoCurtain(c, err) {
+			return
+		}
+		list = dropHiddenDownloads(list, hidden)
 		live := enrichETAList(list, streamer)
 		enrichTorrentStats(c.Request.Context(), list, live, streamer, totals)
 		enrichDisplayState(list, store, streamer)
@@ -65,7 +69,11 @@ func DownloadsListFiltered(store *downloads.Store, streamer *streamer.Streamer, 
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
-		list = dropHiddenDownloads(list, buildHiddenDownloadFilter(c, streamer, browser, authStore, userID, false))
+		hidden, err := buildHiddenDownloadFilter(c, streamer, browser, authStore, userID, false)
+		if abortIfNoCurtain(c, err) {
+			return
+		}
+		list = dropHiddenDownloads(list, hidden)
 		enrichETAList(list, streamer)
 		downloads.AssignQueuePositions(list)
 		c.JSON(http.StatusOK, list)
@@ -102,7 +110,11 @@ func DownloadsListAll(dlStore *downloads.Store, authStore *auth.Store, streamer 
 			return
 		}
 
-		list = dropHiddenDownloads(list, buildHiddenDownloadFilter(c, streamer, browser, authStore, 0, true))
+		hidden, err := buildHiddenDownloadFilter(c, streamer, browser, authStore, 0, true)
+		if abortIfNoCurtain(c, err) {
+			return
+		}
+		list = dropHiddenDownloads(list, hidden)
 		uc := userCache{}
 		for i := range list {
 			list[i].Username = uc.get(c.Request.Context(), authStore, list[i].UserID)

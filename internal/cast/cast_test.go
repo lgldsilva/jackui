@@ -47,7 +47,7 @@ func (f *fakeContent) Stat(context.Context, int, string, int) (File, error) {
 	}
 	return File{Name: "Pasta/" + f.name, Size: int64(len(f.data))}, nil
 }
-func (f *fakeContent) Open(ctx context.Context, _ int, _ string, _ int) (io.ReadSeekCloser, error) {
+func (f *fakeContent) Open(ctx context.Context, _ int, _ string, _ int, _ File) (io.ReadSeekCloser, error) {
 	if f.open != nil {
 		return f.open(ctx)
 	}
@@ -84,7 +84,7 @@ func newFixture(t *testing.T, change ...func(*Timing)) *fixture {
 	f.m = New(Config{
 		Client:   NewClient(netip.MustParsePrefix("127.0.0.0/8"), netip.MustParseAddr("127.0.0.1")),
 		MediaURL: f.media.URL + "/", Content: f.content, Timing: timing,
-		Allowed: func(context.Context, *auth.Claims, int64, string) (bool, error) {
+		Allowed: func(context.Context, *auth.Claims, int64, string, []int) (bool, error) {
 			return f.allow.Load().(func() (bool, error))()
 		},
 	})

@@ -126,6 +126,8 @@ type Seeder interface {
 	IsRelocated(metainfo.Hash) bool
 	IsSeedPinned(metainfo.Hash) bool
 	MatchesSeedTrackerCached(metainfo.Hash) bool
+	// TrackerRefused: the torrent runs, but its seed-trackers turn it down.
+	TrackerRefused(metainfo.Hash) bool
 }
 
 // Locker makes one reconciler act at a time across nodes (two primaries

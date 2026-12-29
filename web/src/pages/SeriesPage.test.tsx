@@ -92,6 +92,27 @@ it('retries only failed groups and reports a concurrent skip', async () => {
   expect(m.enqueue.mock.calls.map(([p]) => p.infoHash)).toEqual(['a', 'b', 'a'])
 })
 
+it('explains a rejected destination and requires a new local one only for failed episodes', async () => {
+  m.enqueue.mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { error: 'download destination not permitted' } } })
+  m.drives.mockResolvedValue([{ logicalId: 'Movies', accountId: 'drive' }])
+  await preview()
+  const picker = (await screen.findByRole('option', { name: 'Mídia' })).closest('select')!
+  fireEvent.click(screen.getByText('Confirmar downloads'))
+  await screen.findByText(/Falhas 2/)
+  expect(screen.getAllByText('Destino recusado. Escolha outra pasta.')).toHaveLength(2)
+  expect(screen.queryByText(/download destination not permitted/)).toBeNull()
+  const retry = screen.getByText('Tentar novamente')
+  expect(retry).toBeDisabled()
+  expect(picker).toBeEnabled()
+  expect(picker.querySelector('option[title="drive"]')).toBeNull()
+  expect(screen.getByLabelText('Prioridade')).toBeDisabled()
+  fireEvent.change(picker, { target: { value: '/media' } })
+  fireEvent.click(retry)
+  await screen.findByText(/Na fila 3/)
+  expect(m.enqueue.mock.calls.map(([p]) => p.infoHash)).toEqual(['a', 'b', 'a'])
+  expect(m.enqueue.mock.calls[2][0]).toMatchObject({ onlyNew: true, destBase: '/media', destSubdir: 'Blue/Season 01' })
+})
+
 it('allows cancelling a source lookup before queueing', async () => {
   m.find.mockImplementation((_catalog, _signal, progress) => {
     progress(1, 3)
@@ -215,6 +236,72 @@ it('asks for a folder before retrying a torrent that has several', async () => {
   await screen.findByText(/manteve a prioridade/)
   expect(m.enqueue.mock.calls[2][0]).toMatchObject(destinations[0])
 })
+it('offers the default from the conflict when the other folder is refused', async () => {
+  m.dests.mockResolvedValue([])
+  const destinations = [{ destBase: '/gone', destSubdir: 'x' }, { destBase: '', destSubdir: '' }]
+  m.enqueue.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { destinations } } })
+  await preview()
+  fireEvent.click(screen.getByText('Confirmar downloads'))
+  const choose = () => screen.getByLabelText(/já baixa para mais de uma pasta/)
+  await screen.findByLabelText(/já baixa para mais de uma pasta/)
+  fireEvent.change(choose(), { target: { value: '0' } })
+  m.enqueue.mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { error: 'download destination not permitted' } } })
+  fireEvent.click(screen.getByText('Tentar novamente'))
+  await screen.findAllByText('Destino recusado. Escolha outra pasta.')
+  expect(screen.getByText('Tentar novamente')).toBeDisabled()
+  expect(choose()).not.toHaveTextContent('/gone/x')
+  fireEvent.change(choose(), { target: { value: '0' } })
+  fireEvent.click(screen.getByText('Tentar novamente'))
+  await screen.findByText(/Na fila 3/)
+  expect(m.enqueue.mock.calls[3][0]).toMatchObject({ ...destinations[1], onlyNew: true, destChosen: true })
+})
+
+it('does not restore a rejected folder choice on a later transient retry', async () => {
+  const destinations = [{ destBase: '/media', destSubdir: 'x' }, { destBase: '/media', destSubdir: 'Blue/Season 01' }]
+  m.enqueue.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { destinations } } })
+  await preview()
+  fireEvent.click(screen.getByText('Confirmar downloads'))
+  const pick = await screen.findByLabelText(/já baixa para mais de uma pasta/)
+  fireEvent.change(pick, { target: { value: '0' } })
+  m.enqueue.mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { error: 'download destination not permitted' } } })
+  fireEvent.click(screen.getByText('Tentar novamente'))
+  await screen.findAllByText('Destino recusado. Escolha outra pasta.')
+  const alternative = screen.getByRole('option', { name: '/media/Blue/Season 01' }).closest('select')!
+  fireEvent.change(alternative, { target: { value: '0' } })
+  m.enqueue.mockRejectedValueOnce({ isAxiosError: true, response: { status: 503, data: { error: 'download destination could not be checked' } } })
+  fireEvent.click(screen.getByText('Tentar novamente'))
+  await screen.findAllByText(/Não foi possível verificar o destino/)
+  fireEvent.click(screen.getByText('Tentar novamente'))
+  await screen.findByText(/Na fila 3/)
+  for (const [body] of m.enqueue.mock.calls.slice(3)) {
+    expect(body).toMatchObject({ onlyNew: true, destChosen: true, destBase: '/media', destSubdir: 'Blue/Season 01' })
+  }
+})
+
+it('preserves another torrent’s explicit folder when only one destination is rejected', async () => {
+  const destinations = [{ destBase: '/media', destSubdir: 'x' }, { destBase: '/media', destSubdir: 'Blue/Season 02' }]
+  const conflict = { isAxiosError: true, response: { status: 409, data: { destinations } } }
+  m.enqueue.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict)
+  await preview()
+  fireEvent.click(screen.getByText('Confirmar downloads'))
+  const picks = await screen.findAllByLabelText(/já baixa para mais de uma pasta/)
+  expect(picks).toHaveLength(2)
+  for (const pick of picks) fireEvent.change(pick, { target: { value: '0' } })
+  m.enqueue.mockRejectedValueOnce({ isAxiosError: true, response: { status: 503 } })
+    .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { error: 'download destination not permitted' } } })
+  fireEvent.click(screen.getByText('Tentar novamente'))
+  await screen.findByText('Destino recusado. Escolha outra pasta.')
+  const [kept, alternative] = screen.getAllByLabelText(/já baixa para mais de uma pasta/)
+  expect(kept).toHaveValue('0')
+  expect(alternative).toHaveValue('-1')
+  expect(alternative).toHaveTextContent('/media/Blue/Season 02')
+  fireEvent.change(alternative, { target: { value: '0' } })
+  fireEvent.click(screen.getByText('Tentar novamente'))
+  await screen.findByText(/Na fila 3/)
+  expect(m.enqueue.mock.calls[4][0]).toMatchObject({ infoHash: 'a', destChosen: true, destSubdir: 'x' })
+  expect(m.enqueue.mock.calls[5][0]).toMatchObject({ infoHash: 'b', destChosen: true, destSubdir: 'Blue/Season 02' })
+})
+
 it('uploads to Drive, without queue options, and leaves cancelled uploads unticked', async () => {
   const [a, b] = ['a'.repeat(40), 'b'.repeat(40)]
   m.find.mockResolvedValue({ failedSearches: 0, failedMetadata: 0, choices: [

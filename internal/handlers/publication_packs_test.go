@@ -37,7 +37,7 @@ func (f *fakePacks) log(s string) {
 	f.calls = append(f.calls, s)
 }
 
-func (f *fakePacks) Packs(_ context.Context, owner int64, limit int) ([]publicationintent.PackSummary, error) {
+func (f *fakePacks) Packs(_ context.Context, owner int64, limit int, _ []string) ([]publicationintent.PackSummary, error) {
 	f.log(fmt.Sprintf("packs %d %d", owner, limit))
 	if f.err != nil {
 		return nil, f.err
@@ -47,7 +47,7 @@ func (f *fakePacks) Packs(_ context.Context, owner int64, limit int) ([]publicat
 		Nodes: []string{"oci-ampere-1"}, RunningIDs: []string{"pub-run", "pub-elsewhere"}}}, nil
 }
 
-func (f *fakePacks) PackPage(_ context.Context, owner int64, k publicationintent.PackKey, flt publicationintent.PackFilter, offset, limit int) ([]publicationintent.Intent, error) {
+func (f *fakePacks) PackPage(_ context.Context, owner int64, k publicationintent.PackKey, flt publicationintent.PackFilter, offset, limit int, _ []string) ([]publicationintent.Intent, error) {
 	f.log(fmt.Sprintf("page %d %s %s %s %s %d %d", owner, k.InfoHash, k.AccountID, k.LogicalID, flt, offset, limit))
 	if !publicationintent.ValidPackFilter(flt) || limit > publicationintent.MaxPackPage {
 		return nil, publicationintent.ErrInvalid
@@ -56,7 +56,7 @@ func (f *fakePacks) PackPage(_ context.Context, owner int64, k publicationintent
 		Remote: &publicationintent.RemoteObject{ObjectID: "secret-drive-id"}}}, f.err
 }
 
-func (f *fakePacks) FilesOf(_ context.Context, owner int64, hashes []string) ([]publicationintent.FileState, error) {
+func (f *fakePacks) FilesOf(_ context.Context, owner int64, hashes, _ []string) ([]publicationintent.FileState, error) {
 	f.log(fmt.Sprintf("files %d %d", owner, len(hashes)))
 	return []publicationintent.FileState{{AssetID: "torrent:" + packTestHash + ":3", State: publicationintent.Failed}}, f.err
 }
@@ -71,7 +71,7 @@ func (f *fakePacks) RestagePack(_ context.Context, owner int64, k publicationint
 	return 3, f.err
 }
 
-func (f *fakePacks) ForOwnerStandalone(_ context.Context, owner int64, limit int) ([]publicationintent.Intent, error) {
+func (f *fakePacks) ForOwnerStandalone(_ context.Context, owner int64, limit int, _ []string) ([]publicationintent.Intent, error) {
 	f.log(fmt.Sprintf("standalone %d %d", owner, limit))
 	return []publicationintent.Intent{{ID: "pub-alone", OwnerID: owner}}, nil
 }

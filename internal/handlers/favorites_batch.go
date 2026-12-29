@@ -17,9 +17,10 @@ import (
 const favoritesBatchMax = 500
 
 // FavoritesBatchRemove handles POST /api/stream/favorites/batch/remove
-// {names:[]} → {affected,total,failed} — removes MANY favorites in ONE call so
+// {names:[], hashes?} → {affected,total,failed} — removes MANY favorites in ONE call so
 // multi-select delete on FavoritesPage does not fire N DELETE /stream/favorite/:name
-// (Perf #9). Empty/whitespace names land in failed; store errors too. Auth is
+// (Perf #9). Empty/whitespace names land in failed; store errors too, and names
+// that are of another torrent now. Auth is
 // user-scoped (same as the singular DELETE); admin ?all=1 expands scope.
 func FavoritesBatchRemove(s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -29,7 +30,8 @@ func FavoritesBatchRemove(s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		var req struct {
-			Names []string `json:"names"`
+			Names  []string          `json:"names"`
+			Hashes map[string]string `json:"hashes"` // name → the torrent it is expected to be of
 		}
 		if err := c.ShouldBindJSON(&req); err != nil || len(req.Names) == 0 {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "names is required")
@@ -42,7 +44,7 @@ func FavoritesBatchRemove(s *streamer.Streamer) gin.HandlerFunc {
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)
 		includeAll, reveal := isAdmin && queryBool(c, "all"), middleware.IsRevealHidden(c)
 		affected, failed := batchApplyFavorites(c.Request.Context(), req.Names, func(ctx context.Context, name string) error {
-			return favs.RemoveFavorite(ctx, name, userID, includeAll, reveal)
+			return favs.RemoveFavorite(ctx, streamer.FavoriteRef{Name: name, InfoHash: req.Hashes[name]}, userID, includeAll, reveal)
 		})
 		c.JSON(http.StatusOK, gin.H{
 			"affected": affected,
@@ -82,7 +84,7 @@ func batchApplyFavorites(parent context.Context, names []string, apply func(cont
 }
 
 // FavoritesBatchSetFolder handles POST /api/stream/favorites/batch/folder
-// {names:[], folderId?, toRoot?} → {affected,total,failed} — moves MANY
+// {names:[], hashes?, folderId?, toRoot?} → {affected,total,failed} — moves MANY
 // favorites into a folder (or root) in ONE call so multi-select move does not
 // fire N PATCH /stream/favorite/:name/folder (Perf #9). Same toRoot semantics
 // as the singular move endpoint.
@@ -94,9 +96,10 @@ func FavoritesBatchSetFolder(s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		var req struct {
-			Names    []string `json:"names"`
-			FolderID *int     `json:"folderId"`
-			ToRoot   bool     `json:"toRoot"`
+			Names    []string          `json:"names"`
+			Hashes   map[string]string `json:"hashes"`
+			FolderID *int              `json:"folderId"`
+			ToRoot   bool              `json:"toRoot"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil || len(req.Names) == 0 {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "names is required")
@@ -119,7 +122,7 @@ func FavoritesBatchSetFolder(s *streamer.Streamer) gin.HandlerFunc {
 		}
 		anyKept, reveal := false, middleware.IsRevealHidden(c)
 		affected, failed := batchApplyFavorites(c.Request.Context(), req.Names, func(ctx context.Context, name string) error {
-			kept, err := favs.MoveFavorite(ctx, userID, name, folder, reveal)
+			kept, err := favs.MoveFavorite(ctx, userID, streamer.FavoriteRef{Name: name, InfoHash: req.Hashes[name]}, folder, reveal)
 			anyKept = anyKept || kept
 			return err
 		})

@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { act, render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import ResultCard, { audioFlagBadgeList } from './ResultCard'
@@ -263,5 +263,19 @@ describe('ResultCard — quick favorite', () => {
     expect(favoriteAdd).toHaveBeenCalledWith(expect.objectContaining({
       name: 'Test.Movie.2024.2160p.WEB.h265-GROUP', reason: 'manual', category: 'Movies/HD',
     }))
+  })
+
+  it('removes the favorite of its own torrent, not the one that has its title', async () => {
+    const { favoriteAdd, favoriteRemove } = await import('../api/client')
+    let answer: (v: { name: string }) => void = () => {}
+    vi.mocked(favoriteAdd).mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    render(<ResultCard result={makeResult({ title: 'Film', infoHash: 'b'.repeat(40) })} onDownload={vi.fn()} />)
+    const heart = screen.getByRole('button', { name: /favorite/i })
+    await userEvent.click(heart)
+    await userEvent.click(heart)
+    expect(favoriteRemove).not.toHaveBeenCalled()
+    await act(async () => { answer({ name: 'Film [bbbbbbbb]' }) })
+    await userEvent.click(heart)
+    expect(favoriteRemove).toHaveBeenCalledWith('Film [bbbbbbbb]', 'b'.repeat(40))
   })
 })

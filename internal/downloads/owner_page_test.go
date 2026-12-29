@@ -58,3 +58,21 @@ func TestOwnerRowsAfterPagesEveryRowOfOneOwner(t *testing.T) {
 		t.Fatalf("non-positive limit must answer empty: rows=%d err=%v", len(got), err)
 	}
 }
+
+// A row that cannot be read fails the page. Skipped, it would also shorten it,
+// and a caller stops at a short page: a curtain would miss every row after it.
+func TestOwnerRowsAfterFailsOnUnreadableRow(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.Create(ctx, Download{UserID: 1, InfoHash: "aaaa", Name: "x", Magnet: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"ALTER TABLE downloads ALTER COLUMN name DROP NOT NULL", "UPDATE downloads SET name = NULL"} {
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.OwnerRowsAfter(ctx, 1, 0, 10); err == nil {
+		t.Fatalf("page = %v, want an error", got)
+	}
+}

@@ -24,7 +24,7 @@ func TestPacksNameUnderSubfolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	packs, err := store.Packs(ctx, 5, MaxPacks)
+	packs, err := store.Packs(ctx, 5, MaxPacks, nil)
 	if err != nil || len(packs) != 2 {
 		t.Fatalf("packs %+v err=%v", packs, err)
 	}
@@ -35,7 +35,7 @@ func TestPacksNameUnderSubfolders(t *testing.T) {
 	if names[packHash] != "Big Pack [abcdefab]" || names[other] != "movie.mkv" {
 		t.Fatalf("pack names %v", names)
 	}
-	if got, err := store.ForOwnerStandalone(ctx, 5, MaxOwnerList); err != nil || len(got) != 0 {
+	if got, err := store.ForOwnerStandalone(ctx, 5, MaxOwnerList, nil); err != nil || len(got) != 0 {
 		t.Fatalf("a sub-folder item is a pack, not standalone: %+v %v", got, err)
 	}
 }

@@ -23,7 +23,8 @@ export type Picked = { destBase: string; destSubdir: string; drive: DestinationR
 // When Drive publication is on, the same select also lists Google Drive
 // destinations (the node uploads the chosen files straight to Drive).
 // `id` keeps the label bound to the select when two modals mount the picker.
-export default function DownloadDestinationPicker({ onChange, id = 'dl-dest-base' }: {
+export default function DownloadDestinationPicker({ onChange, id = 'dl-dest-base', localOnly }: {
+  readonly localOnly?: boolean
   readonly onChange: (v: Picked) => void
   readonly id?: string
 }) {
@@ -90,7 +91,7 @@ export default function DownloadDestinationPicker({ onChange, id = 'dl-dest-base
             <option key={d.path} value={d.path}>{d.name}</option>
           ))}
         </optgroup>
-        {drives.length > 0 && (
+        {!localOnly && drives.length > 0 && (
           <optgroup label={t('downloads.dest.driveGroup')}>
             {drives.map((d) => (
               <option key={driveOptionValue(d)} value={driveOptionValue(d)} title={d.accountId}>

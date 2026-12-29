@@ -138,7 +138,7 @@ type appDeps struct {
 	subtitleAutoMeta subtitles.TorrentMeta
 	authStore        *auth.Store
 	access           *access.Service      // nil when auth is off; see internal/access
-	drivePlayback    *driveplayback.Guard // set by setupRouter; nil when auth is off
+	drivePlayback    *driveplayback.Guard // see drivePlayback; nil when auth is off
 	tokenMgr         *auth.TokenManager
 	waManager        *auth.WAManager
 	loginLockout     *auth.Lockout

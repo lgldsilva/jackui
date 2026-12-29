@@ -17,9 +17,9 @@ const portableSourceTimeout = 60 * time.Second
 var runFavoriteSourceAsync = func(f func()) { go f() }
 
 // portableAfterAdd is the source StreamAdd keeps for a torrent it just added:
-// an http(s) link becomes the live torrent's magnet (no network: the torrent
-// is active), so the library — and the user's favorites still holding that
-// link — stop depending on a node-local, expiring indexer URL. On any failure
+// an http(s) link becomes the magnet of what that link answered (no network: the
+// add has just fetched it), so the library — and the user's favorites still
+// holding that link — stop depending on a node-local, expiring indexer URL. On any failure
 // the source is returned unchanged.
 func portableAfterAdd(ctx context.Context, s *streamer.Streamer, original, used, infoHash string, userID int) string {
 	if !streamer.IsHTTPSource(original) {
