@@ -750,9 +750,11 @@ func ensureTargetDir(targetDir string) error {
 }
 
 // seededByOthers reports whether another user seeds d's torrent. A failed read
-// says yes: stopping someone else's seed is the worse mistake.
-func seededByOthers(o *promoteOpts, d *downloads.Download) bool {
-	if o.store == nil {
+// says yes: stopping someone else's seed is the worse mistake. A finished row
+// alone is no seed: public torrents are dropped when they complete.
+func seededByOthers(o *promoteOpts, d *downloads.Download, h metainfo.Hash) bool {
+	seeds := o.s.IsSeedPinned(h) || o.s.MatchesSeedTrackerCached(h)
+	if o.store == nil || !seeds {
 		return false
 	}
 	other, err := o.store.OtherUserSeeds(pendingCtx(), d.InfoHash, d.UserID)
@@ -786,7 +788,7 @@ func applySeedingAfterPromote(o *promoteOpts, d *downloads.Download) {
 		if d.Status == downloads.StatusCompleted {
 			_ = o.store.StopSeed(pendingCtx(), d.UserID, d.ID)
 		}
-		if !seededByOthers(o, d) {
+		if !seededByOthers(o, d, h) {
 			_ = o.s.DropSeed(h)
 			return
 		}

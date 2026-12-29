@@ -48,7 +48,14 @@ func TestPromoteWithoutSeedingKeepsTheSeedOfAnotherUser(t *testing.T) {
 			}
 			d.Status = downloads.StatusCompleted
 			s.PinSeed(h)
-			applySeedingAfterPromote(&promoteOpts{s: s, store: store}, &d)
+			opts := &promoteOpts{s: s, store: store}
+			if got := seededByOthers(opts, &d, h); got != tc.pinned {
+				t.Errorf("seeded by others = %v, want %v", got, tc.pinned)
+			}
+			if seededByOthers(&promoteOpts{s: streamer.NewForTesting(), store: store}, &d, h) {
+				t.Error("a finished torrent nobody seeds counts as a seed")
+			}
+			applySeedingAfterPromote(opts, &d)
 			if got := s.IsSeedPinned(h); got != tc.pinned {
 				t.Errorf("seed kept = %v, want %v", got, tc.pinned)
 			}
