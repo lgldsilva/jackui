@@ -34,8 +34,9 @@ func LibraryList(lib *library.Store, s *streamer.Streamer) gin.HandlerFunc {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
-		list = dropHiddenLibrary(list, hiddenCurtain(c, s, userID, includeAll))
-		list = dropHiddenLocalLibrary(c, s, list, userID)
+		if list, err = dropHiddenEntries(c, s, list, userID, includeAll); abortIfNoCurtain(c, err) {
+			return
+		}
 		c.JSON(http.StatusOK, list)
 	}
 }
@@ -60,7 +61,11 @@ func LibraryGetByHash(lib *library.Store, s *streamer.Streamer) gin.HandlerFunc 
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
-		if visibleLibraryEntry(c, s, userID, entry) == nil {
+		entry, err = visibleLibraryEntry(c, s, userID, entry)
+		if abortIfNoCurtain(c, err) {
+			return
+		}
+		if entry == nil {
 			httpshared.RespondErrorMessage(c, http.StatusNotFound, ErrNotFound)
 			return
 		}
@@ -74,17 +79,24 @@ func LibraryGetByHash(lib *library.Store, s *streamer.Streamer) gin.HandlerFunc 
 // includeAll is always false: this helper is the player's own-user resume
 // lookup. Passing isAdmin here used to union every user's hidden-folder
 // hashes, so an admin 404'd their own resume when anyone else hid the torrent.
-func visibleLibraryEntry(c *gin.Context, s *streamer.Streamer, userID int, entry *library.Entry) *library.Entry {
+func visibleLibraryEntry(c *gin.Context, s *streamer.Streamer, userID int, entry *library.Entry) (*library.Entry, error) {
 	if entry == nil {
-		return nil
+		return nil, nil
 	}
-	list := []library.Entry{*entry}
-	list = dropHiddenLibrary(list, hiddenCurtain(c, s, userID, false))
-	list = dropHiddenLocalLibrary(c, s, list, userID)
-	if len(list) == 0 {
-		return nil
+	list, err := dropHiddenEntries(c, s, []library.Entry{*entry}, userID, false)
+	if err != nil || len(list) == 0 {
+		return nil, err
 	}
-	return &list[0]
+	return &list[0], nil
+}
+
+// dropHiddenEntries applies both curtains, the favourites' and the local paths'.
+func dropHiddenEntries(c *gin.Context, s *streamer.Streamer, list []library.Entry, userID int, includeAll bool) ([]library.Entry, error) {
+	curtain, err := hiddenCurtain(c, s, userID, includeAll)
+	if err != nil {
+		return nil, err
+	}
+	return dropHiddenLocalLibrary(c, s, dropHiddenLibrary(list, curtain), userID)
 }
 
 // LibraryGet handles GET /api/library/:id — same visibility as LibraryGetByHash:
@@ -105,7 +117,10 @@ func LibraryGet(lib *library.Store, s *streamer.Streamer) gin.HandlerFunc {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
-		entry = visibleLibraryEntry(c, s, userID, entry)
+		entry, err = visibleLibraryEntry(c, s, userID, entry)
+		if abortIfNoCurtain(c, err) {
+			return
+		}
 		if entry == nil {
 			httpshared.RespondErrorMessage(c, http.StatusNotFound, ErrNotFound)
 			return

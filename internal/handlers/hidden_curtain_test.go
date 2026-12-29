@@ -95,7 +95,10 @@ func TestDropHiddenLocalLibrary(t *testing.T) {
 
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("GET", "/api/library", nil)
-	got := dropHiddenLocalLibrary(c, s, list, uid)
+	got, err := dropHiddenLocalLibrary(c, s, list, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 2 {
 		t.Fatalf("closed curtain: want 2 (pub+torrent), got %d %+v", len(got), got)
 	}
@@ -110,7 +113,10 @@ func TestDropHiddenLocalLibrary(t *testing.T) {
 	if !middleware.IsRevealHidden(c) {
 		t.Fatal("setup: reveal flag not set")
 	}
-	gotOpen := dropHiddenLocalLibrary(c, s, list, uid)
+	gotOpen, err := dropHiddenLocalLibrary(c, s, list, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(gotOpen) != 3 {
 		t.Fatalf("open curtain: want 3, got %d", len(gotOpen))
 	}
