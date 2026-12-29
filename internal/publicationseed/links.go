@@ -62,6 +62,7 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 		return // a row could not be read: decide nothing this tick
 	}
 	released := map[int64]bool{}
+	refused := map[packKey]bool{}
 	for _, st := range states {
 		switch {
 		case !st.Requested:
@@ -81,7 +82,7 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 		case !lv.wanted(st):
 			r.forget(ctx, st, lv)
 		default:
-			r.keepHealthy(ctx, st)
+			r.keepHealthy(ctx, st, refused)
 		}
 	}
 	r.sweepOrphans(ctx, lv)
@@ -163,8 +164,11 @@ func (r *Reconciler) loadLink(ctx context.Context, l Link) (*linkState, error) {
 
 // keepHealthy re-pins a wanted seed and checks it still reads its Drive
 // copy: a missing copy is reported, a torrent not active on the relocated
-// storage (dropped, restarted while the mount was down) is re-activated.
-func (r *Reconciler) keepHealthy(ctx context.Context, st linkState) {
+// storage (dropped, restarted while the mount was down) is re-activated. A
+// torrent its tracker refuses keeps running and is reported on one link of the
+// pack (told holds the packs already reported this tick): one reason is enough
+// to stop it counting as seeded, and a pack may have thousands of files.
+func (r *Reconciler) keepHealthy(ctx context.Context, st linkState, told map[packKey]bool) {
 	r.unpark(st.hash)
 	r.Seeder.PinSeed(st.hash)
 	if !st.row.KeepSeeding {
@@ -178,7 +182,12 @@ func (r *Reconciler) keepHealthy(ctx context.Context, st linkState) {
 		r.reactivate(ctx, st)
 		return
 	}
-	r.setError(ctx, st.IntentID, st.SeedError, "")
+	reason := ""
+	if key := keyOf(st); !told[key] && r.Seeder.TrackerRefused(st.hash) {
+		told[key] = true
+		reason = errTrackerRefused.Error()
+	}
+	r.setError(ctx, st.IntentID, st.SeedError, reason)
 }
 
 // forget drops a request whose row the user removed or stopped: that is

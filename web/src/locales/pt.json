@@ -2726,6 +2726,7 @@
         "notAllowed": "esta conta não pode mais publicar no Drive",
         "ownDownload": "você já baixou este arquivo; semeie pela aba Downloads",
         "inUse": "o torrent está em uso; o seed começa quando for liberado",
+        "trackerRefused": "o tracker recusou este torrent; talvez ele precise do .torrent novo do site",
         "archived": "o seed deste arquivo está arquivado; desarquive para semear"
       },
       "errors": {

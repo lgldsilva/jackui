@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,6 +206,8 @@ type Streamer struct {
 	filePathResolver FilePathResolver
 	// fileLayoutResolver resolves a whole torrent at once (see seedlayout.go).
 	fileLayoutResolver FileLayoutResolver
+	// refusals: the announces trackers turned down (tracker_status.go).
+	refusals *trackerRefusals
 	// dlPieceCompletion is a shared, persistent (Bolt) piece-completion DB used by
 	// the download-to-bulk storage (downloadStorage). Persistent so a restart
 	// doesn't re-hash huge files sitting on the slow bulk disk. Shared across all
@@ -486,6 +489,8 @@ func New(cfg Config) (*Streamer, error) {
 	tcfg.Callbacks.CompletedHandshake = inbound.note
 	// Reduce log noise
 	tcfg.Logger = tcfg.Logger.WithFilterLevel(alog.Critical)
+	refusals := &trackerRefusals{}
+	tcfg.Slogger = slog.New(announceHandler{refusals: refusals})
 
 	// Peer/CPU tuning: only overrides when configured (>0), otherwise keeps the
 	// library's sensible default. Read only here — changing it requires a process restart.
@@ -548,6 +553,7 @@ func New(cfg Config) (*Streamer, error) {
 		readahead:         cfg.Readahead,
 		seedTrackers:      normalizeSeedTrackers(cfg.SeedTrackers),
 		dlPieceCompletion: dlPieceCompletion,
+		refusals:          refusals,
 	}
 
 	go s.gcLoop()
