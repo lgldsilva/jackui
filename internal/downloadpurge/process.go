@@ -126,36 +126,42 @@ func (p *Purger) take(items []item, refs *dataRefs) {
 // wait in the database, moves of this process in the tracker, torrents in the
 // client; always claimed in this order.
 func (p *Purger) claim(items []item, refs *dataRefs) (release func(), err error) {
-	var releases []func()
-	letGo, claimed := func() {
-		for _, r := range slices.Backward(releases) {
-			r()
-		}
-	}, false
+	h, claimed := &held{}, false
+	release = func() { h.letGo(); refs.claim = nil }
 	defer func() {
 		if !claimed { // also when something panics
-			letGo()
+			release()
 		}
 	}()
-	if refs.claim, err = p.store.ClaimFiles(callCtx()); err != nil {
-		return nil, err
-	}
-	releases = append(releases, func() { refs.claim.Release(); refs.claim = nil })
-	if p.moves != nil {
-		releases = append(releases, p.moves.Freeze())
-	}
-	if p.streamer != nil {
-		let, ok := p.streamer.HoldAdds(holdWait)
-		if !ok {
-			return nil, errBusy
-		}
-		releases = append(releases, let)
-	}
-	if err := refs.refresh(items); err != nil {
+	if err := p.claimInto(h, items, refs); err != nil {
 		return nil, err
 	}
 	claimed = true
-	return letGo, nil
+	return release, nil
+}
+
+func (p *Purger) claimInto(h *held, items []item, refs *dataRefs) error {
+	claim, err := p.store.ClaimFiles(refs.limited())
+	if err != nil {
+		return err
+	}
+	if !h.add(claim.Release) {
+		return errTooLong
+	}
+	refs.claim = claim
+	if p.moves != nil && !h.add(p.moves.Freeze()) {
+		return errTooLong
+	}
+	if p.streamer != nil {
+		release, ok := p.streamer.HoldAdds(holdWait)
+		if !ok {
+			return errBusy
+		}
+		if !h.add(release) {
+			return errTooLong
+		}
+	}
+	return refs.refresh(items)
 }
 
 // removeFile deletes an examined file if it is still the one examined and nothing
@@ -196,14 +202,23 @@ func (p *Purger) removeFile(it item, refs *dataRefs) error {
 // reads is the ctx of one read: through the claim while there is one.
 func (r *dataRefs) reads() context.Context {
 	if r.claim != nil {
-		return r.claim.Reads(callCtx())
+		return r.claim.Reads(r.limited())
 	}
-	return callCtx()
+	return r.limited()
+}
+
+func (r *dataRefs) limited() context.Context {
+	if r.until.IsZero() {
+		return callCtx()
+	}
+	ctx, cancel := context.WithDeadline(callCtx(), r.until)
+	_ = cancel // as in callCtx
+	return ctx
 }
 
 // stillClaimed asks the database: with the connection the claim is gone too.
 func (r *dataRefs) stillClaimed() error {
-	ctx, cancel := context.WithTimeout(context.Background(), heldWait)
+	ctx, cancel := context.WithTimeout(r.limited(), heldWait)
 	defer cancel()
 	return r.claim.Held(ctx)
 }

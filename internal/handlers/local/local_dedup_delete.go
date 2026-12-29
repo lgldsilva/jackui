@@ -62,7 +62,8 @@ type dedupResult struct {
 	Deleted      int            `json:"deleted"`
 	DeletedPaths []string       `json:"deletedPaths"`
 	Refused      []dedupRefusal `json:"refused"`
-	// Unlisted are the deleted files whose download could not be taken off the lists.
+	// Unlisted are the deleted files whose download could not be taken off the lists,
+	// or whose torrent may still run.
 	Unlisted []string `json:"unlisted"`
 }
 
@@ -292,7 +293,7 @@ func (d dedupDeleter) removeCopyOf(ctx context.Context, target *comparedFile, ot
 	d.b.InvalidatePath(target.abs)
 	d.purge.forgetTorrent(gone)
 	if gone.RowErr != nil {
-		log.Printf("local: duplicate %q deleted, its download is still listed: %v", target.abs, gone.RowErr)
+		log.Printf("local: duplicate %q deleted, its download is not settled: %v", target.abs, gone.RowErr)
 		return true, ""
 	}
 	return false, ""

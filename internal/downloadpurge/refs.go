@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -51,6 +52,7 @@ type dataRefs struct {
 	records    map[string][]bool     // pieces the engine verified, by torrent
 	favorite   map[string]bool       // somebody else's favourites, by row
 	claim      *downloads.FilesClaim // held while files are deleted
+	until      time.Time             // ends every read, unless zero
 	shared     map[sharedKey]sharedPiece
 	readBytes  int64
 

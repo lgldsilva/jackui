@@ -2,29 +2,13 @@ package downloadpurge
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 )
-
-// removing keeps RemoveCopy and the removals of files apart: a removal takes its
-// rows first, and until its files are gone nothing tells that they are going, so
-// RemoveCopy could trust one of them as the copy that stays. Removals share it.
-var removing sync.RWMutex
-
-// copying makes two RemoveCopy calls wait for each other: each could delete the
-// file the other one keeps.
-var copying sync.Mutex
-
-// HoldCopies tells RemoveCopy that rows are about to go and their files after them; end
-// when the last file is gone. RemoveOwned does it on its own.
-func HoldCopies() (end func()) {
-	removing.RLock()
-	return removing.RUnlock
-}
 
 // Copy is a file as it was when the caller read it. Path is absolute.
 type Copy struct {
@@ -34,9 +18,9 @@ type Copy struct {
 
 // CopyRemoval is what became of a deleted copy's record.
 type CopyRemoval struct {
-	Row    *downloads.Download // the finished download the file was; nil: none
+	Row    *downloads.Download // the finished download the file was; nil: none any more
 	Last   bool                // nobody else has a download of Row's torrent
-	RowErr error               // the file is gone, its download still listed
+	RowErr error               // the file is gone, but its download is still listed or its torrent may still run
 }
 
 // ReasonOf returns the code of an error of CheckCopy or RemoveCopy.
@@ -51,50 +35,43 @@ func (p *Purger) CheckCopy(target, kept Copy) error {
 
 // RemoveCopy deletes target, which the caller found equal to kept, with its finished
 // download. Neither may be in use by anything else, by whatever name, and in doubt
-// target stays: see copyFile.free. An error means it was not deleted.
+// target stays: see copyFile.free. An error means it was not deleted. Looking at every
+// download takes as long as the disks do, so only the last look, at what changed since,
+// keeps removals of files waiting (see alone).
 func (p *Purger) RemoveCopy(ctx context.Context, target, kept Copy) (CopyRemoval, error) {
-	copying.Lock()
-	defer copying.Unlock()
-	if !removing.TryLock() {
-		return CopyRemoval{}, errRemoving
-	}
-	defer removing.Unlock()
 	pair, err := p.examineCopies(target, kept)
 	if err != nil {
 		return CopyRemoval{}, err
 	}
-	if err := pair.unlink(ctx); err != nil {
-		return CopyRemoval{}, err
+	if err := alone(func(s *section) error { return pair.unlink(ctx, s) }); err != nil {
+		return CopyRemoval{}, err // pair may still be in use
 	}
 	if pair.own == nil {
 		return CopyRemoval{}, nil
 	}
-	out := CopyRemoval{Row: pair.own}
-	out.Last, out.RowErr = p.forget(*pair.own)
-	return out, nil
+	return p.forget(*pair.own), nil
 }
 
 // forget deletes the row of a file that is gone, and stops its torrent when no
-// other row has it. An error means the row is still there.
-func (p *Purger) forget(d downloads.Download) (last bool, err error) {
-	rows, err := p.store.ListAllStrict(callCtx())
+// other row has it. A row that is something else by now stays as it is.
+func (p *Purger) forget(d downloads.Download) CopyRemoval {
+	gone, err := p.store.DeleteUnchanged(callCtx(), d)
 	if err != nil {
-		return false, err
+		return CopyRemoval{Row: &d, RowErr: err}
 	}
-	if _, err := p.store.DeleteScoped(callCtx(), d.UserID, d.ID, false); err != nil {
-		return false, err
+	if gone == nil {
+		return CopyRemoval{}
 	}
-	if now, err := p.store.ListAllStrict(callCtx()); err == nil {
-		rows = now // with what was added meanwhile
+	rows, err := p.store.ListAllStrict(callCtx()) // with what was added meanwhile
+	if err != nil {
+		return CopyRemoval{Row: &d, RowErr: fmt.Errorf("its torrent was left as it is: %w", err)}
 	}
 	refs := &dataRefs{hashes: map[string]bool{}}
 	for _, o := range rows {
-		if o.ID != d.ID {
-			refs.hashes[strings.ToLower(o.InfoHash)] = true
-		}
+		refs.hashes[strings.ToLower(o.InfoHash)] = true
 	}
 	p.stopTorrents([]downloads.Download{d}, refs)
-	return !refs.hashes[strings.ToLower(d.InfoHash)], nil
+	return CopyRemoval{Row: &d, Last: !refs.hashes[strings.ToLower(d.InfoHash)]}
 }
 
 // copyPair is what one CheckCopy or RemoveCopy works on.
@@ -153,17 +130,21 @@ func (c *copyPair) items() (out []item) {
 	return out
 }
 
-// unlink looks at everything once more while nothing can change, and deletes target.
-func (c *copyPair) unlink(ctx context.Context) error {
-	release, err := c.p.claim(c.items(), c.refs)
+// unlink looks at both files once more while nothing can change, with every row
+// that is not as it was, and deletes target.
+func (c *copyPair) unlink(ctx context.Context, s *section) error {
+	c.refs.until = s.until
+	if err := c.p.claimInto(&s.held, c.items(), c.refs); err != nil {
+		return err
+	}
+	rows, err := c.p.store.ListAllStrict(c.refs.reads())
 	if err != nil {
 		return err
 	}
-	defer release()
-	if err := c.free(); err != nil {
-		return err
+	for _, d := range rows {
+		c.refs.add(d)
 	}
-	if err := c.refs.stillClaimed(); err != nil {
+	if err := c.free(); err != nil {
 		return err
 	}
 	folder, err := os.OpenRoot(filepath.Dir(c.target.real))
@@ -171,7 +152,12 @@ func (c *copyPair) unlink(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = folder.Close() }()
-	return c.p.unlink(ctx, folder, filepath.Base(c.target.real), c.target.Info)
+	return c.p.unlinkIf(ctx, place{folder, filepath.Base(c.target.real), c.target.Info}, func() error {
+		if err := c.refs.stillClaimed(); err != nil {
+			return err
+		}
+		return s.commit()
+	})
 }
 
 // free returns why the pair must stay as it is. Of target's rows only a finished
@@ -196,20 +182,21 @@ func (c *copyPair) free() error {
 func finished(d downloads.Download) bool { return d.Status == downloads.StatusCompleted }
 
 // ownRow returns the finished download that is target itself, nil for none. With
-// two of them the file is somebody else's too.
+// two of them the file is somebody else's too, and so is one that only has a name of
+// it: what the row really is, its path did not tell.
 func (c *copyPair) ownRow() (own *downloads.Download, err error) {
-	rows := c.refs.at[idOf(c.target.Info)]
-	for _, name := range c.target.names {
-		rows = append(rows[:len(rows):len(rows)], c.refs.byPath[name]...)
-	}
-	for _, d := range rows {
-		switch {
-		case !finished(d):
-			return nil, inUseBy(d.ID)
-		case own != nil && own.ID != d.ID:
+	for _, d := range c.refs.at[idOf(c.target.Info)] {
+		if !finished(d) || (own != nil && own.ID != d.ID) {
 			return nil, inUseBy(d.ID)
 		}
 		own = &d
+	}
+	for _, name := range c.target.names {
+		for _, d := range c.refs.byPath[name] {
+			if own == nil || own.ID != d.ID {
+				return nil, inUseBy(d.ID)
+			}
+		}
 	}
 	return own, nil
 }

@@ -37,6 +37,7 @@ var (
 	errHardLink       = errors.New("the file has other names on the disk")
 	errCacheOnly      = errors.New("the copy that stays may be in the piece cache")
 	errRemoving       = errors.New("downloads are being removed right now")
+	errTooLong        = errors.New("whether something uses the file took too long to tell")
 )
 
 // Reason is a stable code for why files stayed; it carries no path.
@@ -79,7 +80,7 @@ var reasons = []struct {
 	{errDiffers, ReasonDiffers}, {errUnverified, ReasonUnverified}, {errNotOurs, ReasonOtherFile}, {errUnresolved, ReasonUnresolved},
 	{errDriveUnknown, ReasonDriveBlind}, {errInterrupted, ReasonStopped}, {errDrivePath, ReasonDriveCopy}, {errThroughSymlink, ReasonSymlink}, {errOtherFile, ReasonOtherFile},
 	{errReplaced, ReasonOtherFile}, {errPromoted, ReasonPromoted}, {errLive, ReasonActive}, {errDataInUse, ReasonInUse},
-	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse},
+	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse}, {errTooLong, ReasonUnknownUse},
 	{errFavorite, ReasonFavorite}, {errBusy, ReasonActive}, {errOffline, ReasonOffline}, {boundedfs.ErrTimeout, ReasonOffline}, {syscall.ENOTCONN, ReasonOffline}, {syscall.ESTALE, ReasonOffline},
 	{errHardLink, ReasonHardLink}, {errCacheOnly, ReasonCacheOnly}, {errRemoving, ReasonRemoving},
 	{syscall.EROFS, ReasonReadOnly}, {os.ErrPermission, ReasonReadOnly},

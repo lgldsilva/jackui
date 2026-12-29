@@ -13,6 +13,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 func (f *fixture) copyOf(path string) Copy {
@@ -138,6 +139,13 @@ func TestRemoveCopy_InUse(t *testing.T) {
 			f.done(me, h, whole, filepath.Dir(used))
 			f.activate(h)
 		}, ReasonInUse, ReasonActive},
+		"a pack being checked there, its row still without a place": {func(f *fixture, used string) {
+			dir := filepath.Dir(used)
+			h := f.torrent(filepath.Base(dir), filepath.Base(used), "x.nfo")
+			f.row(me, h, whole, "", downloads.StatusDownloading)
+			_, err := f.s.EnsureActiveForDownload(f.t.Context(), "magnet:?xt=urn:btih:"+h, streamer.DownloadStorageSpec{BaseDir: filepath.Dir(dir)})
+			f.must(err)
+		}, ReasonActive, ""},
 		"a publication reads it": {func(f *fixture, used string) {
 			h := f.film("film")
 			f.done(me, h, 0, used)
@@ -289,21 +297,27 @@ func TestRemoveCopy_WhileDownloadsAreRemoved(t *testing.T) {
 	}
 }
 
-// And the other way round: a removal that starts waits for the cleanup.
+// And the other way round: a removal that starts waits for the cleanup. Without that
+// both files go, each one because of the other.
 func TestRemoveCopy_RemovalWaits(t *testing.T) {
 	f := newFixture(t)
-	a, b := f.pair()
+	a, b := f.file("a/film.mkv"), f.file("a/copy.mkv")
 	d := f.done(me, f.film("copy"), 0, b)
-	started, removed := make(chan struct{}), make(chan struct{})
+	removed := make(chan Report)
 	p := New(f.cfg)
 	p.renamed = func() {
-		go func() {
-			close(started)
-			f.remove(d)
-			close(removed)
-		}()
-		<-started
-		time.Sleep(50 * time.Millisecond)
+		go func() { removed <- f.remove(d) }()
+		for removing.TryRLock() { // fails as soon as the cleanup has it to itself
+			removing.RUnlock()
+			t.Error("removals do not wait")
+			break
+		}
+		select {
+		case <-removed:
+			t.Error("the removal ended while its file was the copy to stay")
+		case <-time.After(200 * time.Millisecond):
+		}
+		f.want(true, b)
 		if !f.hasRow(d) {
 			t.Error("the row went while its file was the copy to stay")
 		}
@@ -311,6 +325,7 @@ func TestRemoveCopy_RemovalWaits(t *testing.T) {
 	_, err := p.RemoveCopy(t.Context(), f.copyOf(a), f.copyOf(b))
 	f.must(err)
 	<-removed
+	f.want(false, a, b) // both were asked for, one after the other
 	if f.hasRow(d) {
 		t.Error("the removal never happened")
 	}

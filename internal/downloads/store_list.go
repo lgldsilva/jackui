@@ -140,7 +140,7 @@ func (s *Store) ListAll(ctx context.Context) ([]Download, error) {
 // ListAllStrict is ListAll for callers about to destroy data: a row it cannot
 // read is an error, not a gap in the list.
 func (s *Store) ListAllStrict(ctx context.Context) ([]Download, error) {
-	return listStrict(ctx, s.db, "ORDER BY id")
+	return listStrict(ctx, dbutil.ReaderFrom(ctx, s.db), "ORDER BY id")
 }
 
 // ListTouching returns the rows that may concern the data of ds since a snapshot

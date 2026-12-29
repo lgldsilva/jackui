@@ -42,23 +42,33 @@ func (s *Store) deleteScoped(ctx context.Context, id, userID int, isAdmin bool) 
 	if row == nil {
 		return nil, nil // already gone — idempotent no-op
 	}
-	return s.deleteRow(ctx, row, false)
+	return s.deleteRow(ctx, row, sqlDeleteRow, row.ID, row.UserID)
 }
 
 // DeleteArrByHash rechecks the RPC selection under the queue lock. A numeric
 // id deliberately keeps DeleteScoped semantics.
 func (s *Store) DeleteArrByHash(ctx context.Context, selected Download) (*Download, error) {
-	return s.deleteRow(ctx, &selected, true)
+	return s.deleteRow(ctx, &selected, sqlDeleteArrByHash, selected.ID, selected.UserID, selected.InfoHash)
+}
+
+// DeleteUnchanged deletes a row only while it is still the download the caller saw,
+// at the same place: nil when it is gone or was made into another one.
+func (s *Store) DeleteUnchanged(ctx context.Context, seen Download) (*Download, error) {
+	return s.deleteRow(ctx, &seen, sqlDeleteUnchanged,
+		seen.ID, seen.UserID, seen.InfoHash, seen.FileIndex, seen.Status, seen.FilePath, seen.Linked)
 }
 
 const sqlDeleteArrByHash = `DELETE FROM downloads WHERE id=? AND user_id=? AND lower(info_hash)=? AND source='arr'
 	AND archived_at IS NULL AND NOT keep_seeding AND NOT seed_after RETURNING ` + dlColumns
 
+const sqlDeleteUnchanged = `DELETE FROM downloads WHERE id=? AND user_id=? AND lower(info_hash)=? AND file_index=?
+	AND status=? AND file_path=? AND (linked=1)=? RETURNING ` + dlColumns
+
 const sqlDeleteRow = `DELETE FROM downloads WHERE id=? AND user_id=? RETURNING ` + dlColumns
 
-// deleteRow deletes row and, with the last one of the torrent, its preferences. It
+// deleteRow runs query, which deletes row, and, with the last one of the torrent, its preferences. It
 // returns the row as it was then, or nil when somebody else deleted it first.
-func (s *Store) deleteRow(ctx context.Context, row *Download, byHash bool) (*Download, error) {
+func (s *Store) deleteRow(ctx context.Context, row *Download, query string, args ...any) (*Download, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -67,13 +77,7 @@ func (s *Store) deleteRow(ctx context.Context, row *Download, byHash bool) (*Dow
 	if err := lockQueue(ctx, tx, row.UserID); err != nil {
 		return nil, err
 	}
-	var deleted *sql.Row
-	if byHash {
-		deleted = tx.QueryRowContext(ctx, sqlDeleteArrByHash, row.ID, row.UserID, row.InfoHash)
-	} else {
-		deleted = tx.QueryRowContext(ctx, sqlDeleteRow, row.ID, row.UserID)
-	}
-	gone, err := scanRow(deleted)
+	gone, err := scanRow(tx.QueryRowContext(ctx, query, args...)) // NOSONAR: go:S2077 — the callers pass constants
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
