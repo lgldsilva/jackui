@@ -19,11 +19,12 @@ export function ConfirmSelect({ value, onConfirm, confirmLabel, label, title, cl
   instant?: string
   children: ReactNode
 }>) {
-  const [draft, setDraft] = useState<string | null>(null)
+  const [picked, setDraft] = useState<string | null>(null)
+  const draft = picked === value ? null : picked // it may have changed elsewhere
   const select = useRef<HTMLSelectElement>(null)
   const pick = (next: string) => {
     if (next === instant) { setDraft(null); onConfirm(next); return }
-    setDraft(next === value ? null : next)
+    setDraft(next)
   }
   const confirm = () => {
     if (draft === null) return
@@ -32,9 +33,12 @@ export function ConfirmSelect({ value, onConfirm, confirmLabel, label, title, cl
     onConfirm(draft)
   }
   const leave = (e: FocusEvent) => {
-    // Without a next target nothing was navigated to: Safari reports a click on
-    // the button this way.
-    if (e.relatedTarget !== null && !e.currentTarget.contains(e.relatedTarget)) setDraft(null)
+    // Safari does not focus a clicked button: the focus goes to whatever holds it
+    // (<main>, a dialog) or to nothing. Dropping the proposal then would take the
+    // button away before the click.
+    const next = e.relatedTarget
+    if (next === null || next.contains(e.currentTarget) || e.currentTarget.contains(next)) return
+    setDraft(null)
   }
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 min-w-0 max-w-full" onBlur={leave}>

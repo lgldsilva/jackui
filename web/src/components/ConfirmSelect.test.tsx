@@ -5,14 +5,15 @@ import { runPadCommand } from './TvNavigation'
 import { ConfirmSelect } from './ConfirmSelect'
 
 const onConfirm = vi.fn()
-const setup = () => render(
-  <>
-    <ConfirmSelect value="a" onConfirm={onConfirm} confirmLabel="Move" label="folder" instant="new">
+const ui = (value = 'a') => (
+  <main tabIndex={-1}>
+    <ConfirmSelect value={value} onConfirm={onConfirm} confirmLabel="Move" label="folder" instant="new">
       <option value="a">A</option><option value="b">B</option><option value="new">New</option>
     </ConfirmSelect>
     <button>next</button>
-  </>,
+  </main>
 )
+const setup = () => render(ui())
 const select = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'folder' })
 const choose = (value: string) => fireEvent.change(select(), { target: { value } })
 
@@ -38,6 +39,13 @@ it('choosing the current value again leaves nothing to confirm', () => {
   expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
 })
 
+it('there is nothing to confirm once the value got there by itself', () => {
+  const view = setup()
+  choose('b')
+  view.rerender(ui('b'))
+  expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
+})
+
 it('moving on drops the proposal; going to its button does not', async () => {
   setup()
   select().focus()
@@ -51,10 +59,11 @@ it('moving on drops the proposal; going to its button does not', async () => {
   expect(onConfirm).not.toHaveBeenCalled()
 })
 
-it('losing focus to nothing (Safari, another window) keeps it', () => {
+// Safari: pressing a button focuses what holds it, if anything, not the button.
+it.each([['nothing', () => null], ['the page around it', () => screen.getByRole('main')]])('losing focus to %s keeps it', (_, next) => {
   setup()
   choose('b')
-  fireEvent.blur(select(), { relatedTarget: null })
+  fireEvent.blur(select(), { relatedTarget: next() })
   expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument()
 })
 
