@@ -82,18 +82,31 @@ func hashOf(d downloads.Download) (hash metainfo.Hash, err error) {
 // may have placed it since the listing; one somebody else removed first is in
 // neither list, and its files stay.
 func (p *Purger) DeleteRows(all []downloads.Download, chosen func(downloads.Download) bool) (removed, remaining []downloads.Download, err error) {
+	return p.DeleteSelected(all, chosen, nil)
+}
+
+// DeleteSelected rechecks hash-selected RPC rows at deletion. An explicit id
+// takes precedence when a request names a row both ways.
+func (p *Purger) DeleteSelected(all []downloads.Download, chosen func(downloads.Download) bool, numeric map[int]bool) (removed, remaining []downloads.Download, err error) {
 	for _, d := range all {
 		if err != nil || !chosen(d) {
 			remaining = append(remaining, d)
 			continue
 		}
 		var row *downloads.Download
-		row, err = p.store.DeleteScoped(callCtx(), d.UserID, d.ID, false)
+		byHash := numeric != nil && !numeric[d.ID]
+		if byHash {
+			row, err = p.store.DeleteArrByHash(callCtx(), d)
+		} else {
+			row, err = p.store.DeleteScoped(callCtx(), d.UserID, d.ID, false)
+		}
 		switch {
 		case err != nil:
 			remaining = append(remaining, d)
 		case row != nil:
 			removed = append(removed, *row)
+		case byHash:
+			remaining = append(remaining, d)
 		}
 	}
 	return removed, remaining, err

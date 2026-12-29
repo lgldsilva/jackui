@@ -44,7 +44,7 @@ func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIden
 	}
 	chosen := ids.removable(h.pickRows(all, ids, ident))
 	purger := h.purger()
-	removed, remaining, err := purger.DeleteRows(all, func(d downloads.Download) bool { return chosen[d.ID] })
+	removed, remaining, err := purger.DeleteSelected(all, func(d downloads.Download) bool { return chosen[d.ID] }, ids.rows)
 	if deleteLocal && len(removed) > 0 {
 		logPurge(purger.Purge(removed, remaining))
 	}

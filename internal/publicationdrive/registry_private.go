@@ -30,6 +30,38 @@ func destinationRefused(err error) error {
 	return err
 }
 
+// DestinationPatch leaves omitted fields unchanged.
+type DestinationPatch struct {
+	Enabled  *bool   `json:"enabled"`
+	SeedPath *string `json:"seedPath"`
+	PerUser  *bool   `json:"perUser"`
+}
+
+// PatchDestination lets the privacy trigger judge the final row in one write.
+func (r *Registry) PatchDestination(ctx context.Context, account, logical string, patch DestinationPatch) error {
+	if !validKey(account, logical) {
+		return ErrRegistryInvalid
+	}
+	if patch.SeedPath == nil && patch.PerUser == nil {
+		if patch.Enabled == nil {
+			return ErrRegistryInvalid
+		}
+		return r.SetDestinationEnabled(ctx, account, logical, *patch.Enabled)
+	}
+	if patch.SeedPath != nil {
+		clean, ok := cleanSeedPath(*patch.SeedPath)
+		if !ok {
+			return ErrRegistryInvalid
+		}
+		patch.SeedPath = &clean
+	}
+	err := affected(r.db.ExecContext(ctx, `UPDATE publication_drive_destinations
+	 SET seed_path = COALESCE($3, seed_path), per_user = COALESCE($4, per_user),
+	     enabled = COALESCE($5, enabled)
+	 WHERE account_id = $1 AND logical_id = $2`, account, logical, patch.SeedPath, patch.PerUser, patch.Enabled))
+	return r.privacyChanged(ctx, destinationRefused(err))
+}
+
 // SetDestinationPerUser splits a destination by user, or stops doing so.
 func (r *Registry) SetDestinationPerUser(ctx context.Context, account, logical string, perUser bool) error {
 	if !validKey(account, logical) {

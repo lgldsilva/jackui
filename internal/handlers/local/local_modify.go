@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 
 	"github.com/gin-gonic/gin"
-	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
@@ -161,8 +160,7 @@ func respondFolderLockErr(c *gin.Context, err error) {
 }
 
 func canModifyMount(c *gin.Context, mount string) bool {
-	claims, _ := auth.ClaimsFromCtx(c)
-	if mayModifyMount(claims != nil && claims.Role == auth.RoleAdmin, mount) {
+	if mayModifyMount(isAdminCtx(c), mount) {
 		return true
 	}
 	httpshared.RespondErrorMessage(c, http.StatusForbidden, errOnlyMeusDownloads)

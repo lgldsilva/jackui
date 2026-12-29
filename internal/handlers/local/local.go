@@ -48,8 +48,8 @@ func CheckMountAccess(b *lb.Browser, c *gin.Context, mountName string) bool {
 
 // isAdminCtx reports whether the request is authenticated as an admin.
 func isAdminCtx(c *gin.Context) bool {
-	_, isAdmin, _ := auth.UserIDFromCtx(c)
-	return isAdmin
+	claims, _ := auth.ClaimsFromCtx(c)
+	return claims.InteractiveAdmin()
 }
 
 // scopeUser returns the username whose per-user subdir the request operates on.

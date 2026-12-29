@@ -1,12 +1,14 @@
 package local
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
@@ -132,8 +134,7 @@ func resolveMoveEndpoints(b *lb.Browser, c *gin.Context, req *moveEntryReq) (str
 }
 
 func isAdminMove(c *gin.Context) bool {
-	claims, _ := auth.ClaimsFromCtx(c)
-	if claims == nil || claims.Role != auth.RoleAdmin {
+	if !isAdminCtx(c) {
 		httpshared.RespondErrorMessage(c, http.StatusForbidden, "only admins can move between mounts")
 		return false
 	}
@@ -352,10 +353,27 @@ func movePath(src, dst string, stat os.FileInfo) error {
 	return MovePathJob(src, dst, stat, nil, 0, 0)
 }
 
+var movingSources sync.Map
+
+// ErrMoveSourceChanged means the path no longer identifies the planned file.
+var ErrMoveSourceChanged = errors.New("move source changed")
+
 // MovePathJob is movePath with transfer-progress reporting. files/bytes are the
 // item's precomputed totals, reported in one shot for the instant same-fs rename;
 // the cross-device copy fallback meters itself, so those counts are ignored there.
 func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int, bytes int64) error {
+	key := filepath.Clean(src)
+	if _, busy := movingSources.LoadOrStore(key, struct{}{}); busy {
+		return errors.New("source is already moving")
+	}
+	defer movingSources.Delete(key)
+	current, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if stat == nil || current.Mode()&os.ModeSymlink != 0 || !os.SameFile(stat, current) {
+		return ErrMoveSourceChanged
+	}
 	if err := os.Rename(src, dst); err == nil {
 		reportInstantMove(job, files, bytes)
 		return nil

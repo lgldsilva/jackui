@@ -1,8 +1,10 @@
 package publicationseed
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -276,5 +278,48 @@ func TestStallWatchFeedRowCountsWhenThePushFails(t *testing.T) {
 	r.run(5 * time.Hour)
 	if len(r.feed.sent) != 1 {
 		t.Fatalf("sent %d times", len(r.feed.sent))
+	}
+}
+
+func TestStallDeliveryErrors(t *testing.T) {
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(old)
+	r := newStallRig()
+	w := r.watch
+	w.Commit = func(context.Context, []Stalled, int) ([]Stalled, error) { return nil, errors.New("commit failed") }
+	w.tell(t.Context(), r.now, 7, r.list)
+	if !strings.Contains(out.String(), "commit failed") || w.toldLately(r.now, r.list[0]) {
+		t.Errorf("commit failure: %s", out.String())
+	}
+	out.Reset()
+	w.Commit = func(context.Context, []Stalled, int) ([]Stalled, error) { return r.list, nil }
+	w.Push = func(context.Context, int, string, string, string, string) error {
+		return errors.New("subscriptions unavailable")
+	}
+	w.tell(t.Context(), r.now, 7, r.list)
+	if !strings.Contains(out.String(), "subscriptions unavailable") || !w.toldLately(r.now, r.list[0]) {
+		t.Errorf("committed push failure: %s", out.String())
+	}
+}
+
+func TestStallRetryCommittedPushOnly(t *testing.T) {
+	r := newStallRig()
+	var commits, pushes int
+	r.watch.Commit = func(context.Context, []Stalled, int) ([]Stalled, error) {
+		commits++
+		return r.list, nil
+	}
+	r.watch.Push = func(context.Context, int, string, string, string, string) error {
+		pushes++
+		if pushes == 1 {
+			return errors.New("subscriptions unavailable")
+		}
+		return nil
+	}
+	r.watch.tell(t.Context(), r.now, 7, r.list)
+	if commits != 1 || pushes != 2 {
+		t.Fatalf("commits=%d pushes=%d, want one feed write and a retried lookup", commits, pushes)
 	}
 }

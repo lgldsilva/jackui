@@ -45,12 +45,17 @@ func MountFingerprint(browser *local.Browser, mount string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return MountFingerprintOf(root, browser.IsUserSubpath(mount), info)
+}
+
+// MountFingerprintOf reuses a bounded stat on a potentially remote mount.
+func MountFingerprintOf(root string, userSubpath bool, info os.FileInfo) (string, error) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() {
 		return "", ErrUnavailable
 	}
 	// A replacement filesystem may appear at the very same configured path.
-	return resourceHash(fmt.Sprintf("%s\x00%t\x00%d:%d", root, browser.IsUserSubpath(mount), st.Dev, st.Ino)), nil
+	return resourceHash(fmt.Sprintf("%s\x00%t\x00%d:%d", root, userSubpath, st.Dev, st.Ino)), nil
 }
 
 const accountRulesQuery = `SELECT id,owner_id,user_id,mount,path,array_to_json(actions),deny,mount_key

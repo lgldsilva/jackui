@@ -400,3 +400,46 @@ func TestCopyFileAndRemoveJob_PreservesModeAndMtime(t *testing.T) {
 		t.Fatalf("dst mtime = %v, want %v", got.ModTime(), old)
 	}
 }
+
+func TestMovePathRejectsReplacement(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(src, []byte("A"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(src, src+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("B"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MovePathJob(src, src+".new", st, nil, 1, 1); err == nil {
+		t.Fatal("moved replacement")
+	}
+	if b, err := os.ReadFile(src); err != nil || string(b) != "B" {
+		t.Fatal(string(b), err)
+	}
+}
+
+func TestMovePathRejectsLinkToOriginal(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(src, []byte("A"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(src, src+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(src+".old", src); err != nil {
+		t.Fatal(err)
+	}
+	if err := MovePathJob(src, src+".new", st, nil, 1, 1); err != ErrMoveSourceChanged {
+		t.Fatalf("moved link in place of the original: %v", err)
+	}
+}

@@ -234,6 +234,11 @@ func (s *Store) UserStats(ctx context.Context, userID int) (total, completed int
 
 // Get returns one download owned by userID.
 func (s *Store) Get(ctx context.Context, userID, id int) (*Download, error) {
+	// Publication admission re-reads the source in its own transaction.
+	// Keep that row stable through the journal write.
+	if tx, ok := dbutil.ReaderFrom(ctx, s.db).(*dbutil.Tx); ok {
+		return scanRow(tx.QueryRowContext(ctx, dlSelect+"WHERE id=? AND user_id=? FOR SHARE", id, userID))
+	}
 	return s.getWith(ctx, s.db, userID, id)
 }
 

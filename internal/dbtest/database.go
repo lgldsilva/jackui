@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Every test process works in a database of its own. Advisory locks span a whole
@@ -145,6 +147,20 @@ func withDatabase(base, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// pgx applies both spellings after the path. Never migrate a database
+	// selected by a query parameter of the shared URL.
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "", err
+	}
+	q.Del("dbname")
+	q.Del("database")
+	u.RawQuery = q.Encode()
 	u.Path = "/" + name
-	return u.String(), nil
+	dsn := u.String()
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || cfg.Database != name {
+		return "", fmt.Errorf("test database selection failed")
+	}
+	return dsn, nil
 }

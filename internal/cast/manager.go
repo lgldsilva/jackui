@@ -227,7 +227,7 @@ func (m *Manager) find(id string, claims *auth.Claims) (*session, error) {
 	m.mu.Lock()
 	s := m.sessions[id]
 	m.mu.Unlock()
-	if s == nil || claims == nil || (s.req.Claims.UserID != claims.UserID && claims.Role != auth.RoleAdmin) {
+	if s == nil || claims == nil || (s.req.Claims.UserID != claims.UserID && !claims.InteractiveAdmin()) {
 		return nil, ErrNoSession
 	}
 	return s, nil
@@ -285,7 +285,7 @@ func (m *Manager) Busy(host string, claims *auth.Claims) (busy bool, playing *Vi
 	}
 	v := s.snapshot()
 	mine = s.req.Claims.UserID == claims.UserID
-	if v.State == StateEnded || !mine && claims.Role != auth.RoleAdmin {
+	if v.State == StateEnded || !mine && !claims.InteractiveAdmin() {
 		return true, nil, false
 	}
 	return true, &v, mine

@@ -166,3 +166,63 @@ func TestSendOne_LogHidesTheEndpoint(t *testing.T) {
 		})
 	}
 }
+
+type redirectTransport struct{ requests int }
+
+func (rt *redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.requests++
+	resp := &http.Response{StatusCode: http.StatusCreated, Header: make(http.Header), Body: http.NoBody, Request: req}
+	if rt.requests == 1 {
+		resp.StatusCode = http.StatusTemporaryRedirect
+		resp.Header.Set("Location", "https://other.invalid/next")
+	}
+	return resp, nil
+}
+
+func TestPushTransport(t *testing.T) {
+	priv, pub, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, auth := browserKeys(t)
+	fake := &redirectTransport{}
+	prev := http.DefaultTransport
+	http.DefaultTransport = fake
+	defer func() { http.DefaultTransport = prev }()
+	s := &Sender{publicKey: pub, privateKey: priv}
+	sub := Subscription{Endpoint: "https://push.invalid/test", P256dh: key, Auth: auth}
+	s.sendOne(t.Context(), sub, []byte("{}"))
+	if fake.requests != 1 {
+		t.Errorf("followed redirect: %d requests", fake.requests)
+	}
+	fake.requests = 0
+	// A successful preflight must not let the default transport choose the connection.
+	s.endpointGuard = func(string) error { return nil }
+	sub.Endpoint = "https://127.0.0.1/test"
+	s.sendOne(t.Context(), sub, []byte("{}"))
+	if fake.requests != 0 {
+		t.Errorf("unguarded transport used after preflight")
+	}
+}
+
+func TestCommittedPushOwnershipError(t *testing.T) {
+	const endpoint = "https://example.invalid/private-subscription"
+	db := dbtest.NewFailRowsDBQueries(t,
+		dbtest.QueryResult{Match: "SELECT user_id, endpoint", Rows: [][]any{{7, endpoint, "", ""}}},
+		dbtest.QueryResult{Match: "SELECT EXISTS", Err: errors.New("lookup unavailable")})
+	store, err := New(db.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(prev)
+	s := Sender{store: store}
+	if err := s.SendCommitted(t.Context(), 7, "title", "body", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "ownership") || strings.Contains(out.String(), endpoint) {
+		t.Fatalf("missing or unsafe ownership diagnostic: %q", out.String())
+	}
+}

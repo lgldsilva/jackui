@@ -110,6 +110,11 @@ func mediaTokenAllowed(c *gin.Context) bool {
 	}
 }
 
+// InteractiveAdmin excludes paired devices even when the access policy is off.
+func (c *Claims) InteractiveAdmin() bool {
+	return c != nil && c.Role == RoleAdmin && c.AMR != AMRDevice
+}
+
 // AdminOnly aborts with 403 unless the request was authenticated as an admin
 // through an interactive login — a paired-device token (amr=device) never
 // reaches the admin surface, even for an admin account.
@@ -117,7 +122,7 @@ func mediaTokenAllowed(c *gin.Context) bool {
 func AdminOnly() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims, ok := ClaimsFromCtx(c)
-		if !ok || claims.Role != RoleAdmin || claims.AMR == AMRDevice {
+		if !ok || !claims.InteractiveAdmin() {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "admin only"})
 			return
 		}

@@ -607,3 +607,16 @@ func activeTorrent(t *testing.T, dir string) *streamer.Streamer {
 	}
 	return s
 }
+
+func TestDeviceAdminCastList(t *testing.T) {
+	db := dbtest.NewFailRowsDBQueries(t, dbtest.QueryResult{Match: "FROM cast_devices", Rows: [][]any{{1, "other TV", "", "a", ""}, {2, "my TV", "", "b", ""}}},
+		dbtest.QueryResult{Match: "FROM cast_device_grants", Rows: [][]any{{2, 7}}})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/", nil)
+	c.Set("auth.claims", &auth.Claims{UserID: 7, Role: auth.RoleAdmin, AMR: auth.AMRDevice})
+	CastDevices(&Cast{Store: cast.NewStore(db.DB), Manager: &cast.Manager{}})(c)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "other TV") || !strings.Contains(w.Body.String(), "my TV") {
+		t.Fatal(w.Body.String())
+	}
+}

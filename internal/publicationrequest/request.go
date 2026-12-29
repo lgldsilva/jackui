@@ -160,6 +160,18 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	if err != nil {
 		return publicationintent.Intent{}, err
 	}
+	// Create and a subsequent Restage both run this check under the shared
+	// file lock, on the journal transaction's connection.
+	ctx = publicationintent.WithEffectAuthorization(ctx, func(ctx context.Context) error {
+		current, err := s.completedDownload(ctx, userID, downloadID)
+		if err != nil {
+			return err
+		}
+		if current.InfoHash != dl.InfoHash || current.FileIndex != dl.FileIndex || current.FilePath != dl.FilePath || current.FileSize != dl.FileSize {
+			return ErrNotReady
+		}
+		return nil
+	})
 	created, err := s.cfg.Intents.Create(ctx, in)
 	if errors.Is(err, publicationintent.ErrConflict) {
 		return s.existingIntent(ctx, userID, in.ID)

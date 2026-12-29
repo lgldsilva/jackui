@@ -166,3 +166,19 @@ func (r *failRows) Next(dest []driver.Value) error {
 	r.i++
 	return nil
 }
+
+// These transactions only simulate statement order, not isolation.
+func (c failRowsConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if opts.ReadOnly || opts.Isolation != 0 && opts.Isolation != driver.IsolationLevel(sql.LevelReadCommitted) {
+		return nil, driver.ErrSkip
+	}
+	return c.Begin()
+}
+
+// pgx accepts string arrays (e.g. name = ANY($1)).
+func (failRowsStmt) CheckNamedValue(v *driver.NamedValue) error {
+	if _, ok := v.Value.([]string); ok {
+		return nil
+	}
+	return driver.ErrSkip
+}

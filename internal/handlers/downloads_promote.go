@@ -43,6 +43,8 @@ var errPromoteDriveSeed = errors.New("this download seeds a Drive publication; s
 // would go along to a destination other people see.
 var errPromoteNotWhole = errors.New("this folder cannot be promoted as a whole")
 
+var errPromoteLinked = errors.New("linked files cannot be promoted")
+
 // errPromoteRevoked: the account lost the right to promote while the copy
 // waited. Nothing is moved, and the pending entry is kept.
 var errPromoteRevoked = errors.New("this account may no longer promote")
@@ -162,7 +164,7 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 			switch {
 			case errors.Is(err, errPromoteNotFound):
 				status = http.StatusNotFound
-			case errors.Is(err, errPromoteDriveSeed):
+			case errors.Is(err, errPromoteDriveSeed), errors.Is(err, errPromoteLinked):
 				status = http.StatusConflict
 			}
 			httpshared.RespondError(c, status, err)
@@ -440,9 +442,10 @@ func shouldSerialize(mode, dst string) bool {
 // promotePayload is the kind-specific JSON stored with a pending promote, so the
 // boot reconciler can finish the copy AND re-point the download row + re-seed.
 type promotePayload struct {
-	DownloadID  int  `json:"downloadID"`
-	UserID      int  `json:"userID"`
-	KeepSeeding bool `json:"keepSeeding"`
+	SourceID    string `json:"sourceID,omitempty"`
+	DownloadID  int    `json:"downloadID"`
+	UserID      int    `json:"userID"`
+	KeepSeeding bool   `json:"keepSeeding"`
 	// Queued: the copy has created nothing at the destination, so the entry
 	// does not own whatever is there. Absent in entries written before this
 	// field, which are read as started.
@@ -484,6 +487,9 @@ func promotePreparePlan(o *promoteOpts) (plan *promotePlan, err error) {
 	}
 	if d.KeepSeeding {
 		return nil, errPromoteDriveSeed
+	}
+	if d.Linked {
+		return nil, errPromoteLinked
 	}
 	if d.FilePath == "" {
 		return nil, errors.New("file_path empty — nothing to promote")
@@ -546,6 +552,9 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 	if p.d != nil && p.d.KeepSeeding {
 		return errPromoteDriveSeed // never move a Drive copy, even on a resumed plan
 	}
+	if p.d != nil && p.d.Linked {
+		return errPromoteLinked
+	}
 	if job.Canceled() {
 		return canceledWhileQueued(p)
 	}
@@ -557,13 +566,20 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 		return err
 	}
 	defer release()
+	if err := o.checkSource(p); err != nil {
+		o.releaseDestination(p)
+		return err
+	}
 	if err := lh.MovePathJob(p.src, p.dst, p.srcInfo, job, p.files, p.bytes); err != nil {
 		o.releaseDestination(p)
+		if errors.Is(err, lh.ErrMoveSourceChanged) {
+			return errPromoteStale
+		}
 		return errors.New("move file: " + err.Error())
 	}
 	ctx, cancel := httpshared.AfterMoveCtx()
 	defer cancel()
-	if err = o.store.SetFilePath(ctx, o.userID, p.d.ID, p.dst); err != nil {
+	if err = o.store.SetPromotedPath(ctx, *p.d, p.dst); err != nil {
 		// The entry stays, and the next start records it.
 		err = fmt.Errorf("the files moved, but the download could not be updated; it is on the next start: %w", err)
 	}

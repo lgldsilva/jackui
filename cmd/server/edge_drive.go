@@ -277,9 +277,10 @@ func mountKeyOf(deps *appDeps) func(string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if info, err := fs.Stat(root); err != nil || !info.IsDir() {
+		info, err := fs.Stat(root)
+		if err != nil || !info.IsDir() {
 			return "", errors.Join(access.ErrUnavailable, err)
 		}
-		return access.MountFingerprint(deps.localBrowser, mount)
+		return access.MountFingerprintOf(root, deps.localBrowser.IsUserSubpath(mount), info)
 	}
 }

@@ -29,27 +29,33 @@ type rangeDrive struct {
 
 func newRangeProvider(t *testing.T, d *rangeDrive) *Provider {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/about":
-			_, _ = io.WriteString(w, `{"user":{"emailAddress":"acct"}}`)
-		case r.URL.Path == "/files/file-1":
-			_, _ = fmt.Fprintf(w, `{"id":"file-1","size":"%d","headRevisionId":"r1","parents":["folder-id"]}`, len(d.object))
-		case r.URL.Path == "/files/file-1/revisions/r1" && r.URL.Query().Get("alt") == "media":
-			d.ranges = append(d.ranges, r.Header.Get("Range"))
-			if d.answer != nil {
-				d.answer(w, r)
-				return
-			}
-			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(d.object))
-		case r.URL.Path == "/files/file-1/revisions/r1":
-			_, _ = fmt.Fprintf(w, `{"id":"r1","size":"%d","keepForever":true}`, len(d.object))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+	srv := httptest.NewServer(d)
 	t.Cleanup(srv.Close)
-	return &Provider{Client: srv.Client(), BaseURL: srv.URL, Token: "t", AllowLoopbackHTTP: true, DestinationGuard: fixtureDestinationGuard{},
+	return rangeProvider(srv.Client(), srv.URL)
+}
+
+func (d *rangeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/about":
+		_, _ = io.WriteString(w, `{"user":{"emailAddress":"acct"}}`)
+	case r.URL.Path == "/files/file-1":
+		_, _ = fmt.Fprintf(w, `{"id":"file-1","size":"%d","headRevisionId":"r1","parents":["folder-id"]}`, len(d.object))
+	case r.URL.Path == "/files/file-1/revisions/r1" && r.URL.Query().Get("alt") == "media":
+		d.ranges = append(d.ranges, r.Header.Get("Range"))
+		if d.answer != nil {
+			d.answer(w, r)
+			return
+		}
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(d.object))
+	case r.URL.Path == "/files/file-1/revisions/r1":
+		_, _ = fmt.Fprintf(w, `{"id":"r1","size":"%d","keepForever":true}`, len(d.object))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func rangeProvider(client *http.Client, base string) *Provider {
+	return &Provider{Client: client, BaseURL: base, Token: "t", AllowLoopbackHTTP: true, DestinationGuard: fixtureDestinationGuard{},
 		State: &memoryState{destinations: map[string]string{"acct\x00file-1": "dest"}}}
 }
 
@@ -260,5 +266,31 @@ func TestAStalledDownloadGoesOnWhereItStopped(t *testing.T) {
 				t.Fatalf("never resumed: ranges %q", d.ranges)
 			}
 		})
+	}
+}
+
+// Recreating the destination as plain must not make the old sealed revision
+// look like a successful download truncated to the publication's original size.
+func TestRecreatedPlainDestination(t *testing.T) {
+	const size = 100
+	d := &rangeDrive{object: append([]byte(cryptMagic), randomBytes(int(drivecrypt.EncryptedSize(size))-len(cryptMagic))...)}
+	client := &http.Client{Timeout: time.Second, Transport: observedRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, req)
+		return w.Result(), nil
+	})}
+	p := &CryptProvider{UploadProvider: rangeProvider(client, "http://127.0.0.1"), Encrypted: encryptedDest(false)}
+	for _, off := range []int64{0, 1, 60} {
+		r := ResumingReader{Ctx: t.Context(), Size: size, Authorize: func(context.Context) error { return nil },
+			Open: func(ctx context.Context, offset int64) (io.ReadCloser, error) {
+				return p.OpenPlainAt(ctx, published, offset)
+			}}
+		if _, err := r.Seek(off, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Start(); !errors.Is(err, drivecrypt.ErrCorrupt) {
+			t.Errorf("offset %d: open = %v, want format mismatch before response", off, err)
+		}
+		_ = r.Close()
 	}
 }
