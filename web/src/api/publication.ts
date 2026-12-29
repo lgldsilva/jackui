@@ -64,7 +64,7 @@ export const listPublications = async (standalone = false): Promise<Publication[
   return data || []
 }
 
-export type PublishedFile = Pick<Publication, 'assetId' | 'state'>
+export type PublishedFile = Pick<Publication, 'assetId' | 'state'> & DestinationRef
 
 // Every file the user publishes of these torrents (up to 1000), archived and
 // cancelled ones included: unlike the lists, it leaves nothing out.
@@ -162,6 +162,9 @@ export type DirectBatchInput = {
   targetNodeId?: string
   // Folder under the destination; a file already published keeps its own.
   subdir?: string
+  // The only files to send again if their upload was cancelled; the others
+  // stay cancelled and come back as skipped. Absent: every one is sent again.
+  restage?: number[]
 }
 
 // A file a batch did not create: refused, or published before (in folder).

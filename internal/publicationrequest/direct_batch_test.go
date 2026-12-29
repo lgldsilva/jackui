@@ -154,6 +154,104 @@ func TestDirectBatchIsIdempotentAndResumesCancelled(t *testing.T) {
 	}
 }
 
+// Only the cancelled files named are staged again: the caller was not told about
+// the others, hidden ones among them. With and without the bulk reads.
+func TestDirectBatchKeepsCancelledOnesNotNamed(t *testing.T) {
+	doc, hash, _ := syntheticPack(t, 4)
+	e := newBatchEnv(t, doc, hash, false)
+	ctx := context.Background()
+	req := DirectBatchRequest{InfoHash: hash.HexString(), All: true, Account: "a", Logical: "l"}
+	_, _, made := runBatch(t, e.svc, 5, req)
+	for _, in := range made[:2] {
+		if _, err := e.store.Cancel(ctx, 5, in.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	states := func() (out []publicationintent.State) {
+		for _, in := range made {
+			got, err := e.store.Get(ctx, in.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, got.State)
+		}
+		return out
+	}
+	const failed, staged = publicationintent.Failed, publicationintent.Staged
+	req.Restage = &[]int{}
+	p, _, each := runBatch(t, e.svc, 5, req)
+	if p.Existing != 2 || p.Skipped != 2 || p.Failed != 0 || len(each) != 2 || !reflect.DeepEqual(states(), []publicationintent.State{failed, failed, staged, staged}) {
+		t.Fatalf("none named: %+v, states %v", p, states())
+	}
+	for _, f := range p.Files {
+		if f.Skipped && f.Folder != "" {
+			t.Errorf("file %d tells the folder of its cancelled copy: %q", f.Index, f.Folder)
+		}
+	}
+	req.Restage = &[]int{made[1].Origin.FileIndex}
+	if p, _, _ = runBatch(t, e.svc, 5, req); p.Existing != 3 || p.Skipped != 1 || !reflect.DeepEqual(states(), []publicationintent.State{failed, staged, staged, staged}) {
+		t.Fatalf("one named: %+v, states %v", p, states())
+	}
+	named, err := e.svc.PrepareDirectBatch(ctx, 5, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Restage = nil
+	all, err := e.svc.PrepareDirectBatch(ctx, 5, req)
+	if err != nil || all.Key() == named.Key() {
+		t.Fatalf("the same job for two different requests (%v)", err)
+	}
+}
+
+// cancelsOnRead cancels a publication right after its first read.
+type cancelsOnRead struct {
+	*publicationintent.Store
+	done bool
+}
+
+func (c *cancelsOnRead) Get(ctx context.Context, id string) (publicationintent.Intent, error) {
+	in, err := c.Store.Get(ctx, id)
+	if !c.done && err == nil {
+		c.done = true
+		_, err = c.Cancel(ctx, in.OwnerID, id)
+	}
+	return in, err
+}
+
+// Cancelled between two reads of the same request, a local publication (read
+// twice) must stay cancelled as well.
+func TestExistingDirectKeepsOneCancelledMeanwhile(t *testing.T) {
+	doc, hash, _ := syntheticPack(t, 2)
+	e := newBatchEnv(t, doc, hash, false)
+	ctx := context.Background()
+	in, err := e.svc.PublishDirect(ctx, 5, DirectRequest{InfoHash: hash.HexString(), Account: "a", Logical: "l"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same file at another destination, from a completed download.
+	in.ID, in.DestinationID, in.SourcePath = "local-one", "l2", "torrent/"+hash.HexString()+"/0"
+	if in, err = e.store.Create(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	racing := &cancelsOnRead{Store: e.store}
+	e.svc.cfg.Intents = racing
+	at := placement{node: "node-pub", keepCancelled: true}
+	if _, err := e.svc.existingDirect(ctx, 5, in.ID, at); !racing.done || !errors.Is(err, errKeptCancelled) {
+		t.Errorf("cancelled between the reads: %v, want it kept", err)
+	}
+	// Asked for on another node, it is kept as well: that is not a failure.
+	at = placement{node: "other", picked: true, remote: true, keepCancelled: true}
+	if _, err := e.svc.existingDirect(ctx, 5, in.ID, at); !errors.Is(err, errKeptCancelled) {
+		t.Errorf("on another node: %v, want it kept", err)
+	}
+	if got, err := e.store.Get(ctx, in.ID); err != nil || got.State != publicationintent.Failed {
+		t.Errorf("state = %s, %v; want it still cancelled", got.State, err)
+	}
+	if err := (placement{keepCancelled: true}).mayRestage(publicationintent.Intent{Failure: "other"}); !errors.Is(err, ErrFinal) {
+		t.Errorf("another failure: %v, want final", err)
+	}
+}
+
 // A file the torrent does not have is counted as failed (the first reason
 // kept); the others still go through.
 func TestDirectBatchCountsRefusedFiles(t *testing.T) {

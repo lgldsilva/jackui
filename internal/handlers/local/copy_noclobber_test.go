@@ -45,7 +45,7 @@ func TestCopyNeverReplacesAFileThatAppeared(t *testing.T) {
 	if _, err := os.Lstat(src); err != nil {
 		t.Errorf("source: %v", err)
 	}
-	if _, err := os.Stat(dst + ".partial"); !os.IsNotExist(err) {
+	if _, err := os.Stat(scratchPath(src, dst)); !os.IsNotExist(err) {
 		t.Errorf("scratch file left behind: %v", err)
 	}
 }

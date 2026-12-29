@@ -73,17 +73,25 @@ func (p PublicationCurtain) visibleIntents(c *gin.Context, infoHash string) ([]s
 	if err := curtain.seeDownloads(ctx, p.Downloads, int(owner)); err != nil {
 		return nil, err
 	}
-	for part := range slices.Chunk(intents, managerIntentsPageSize) {
-		if err := curtain.learn(ctx, part); err != nil {
-			return nil, err
-		}
-		for _, in := range part {
-			if !curtain.hidesIntent(in) {
-				visible = append(visible, in.ID)
-			}
+	if err := curtain.learnAll(ctx, intents); err != nil {
+		return nil, err
+	}
+	for _, in := range intents {
+		if !curtain.hidesIntent(in) {
+			visible = append(visible, in.ID)
 		}
 	}
 	return visible, nil
+}
+
+// learnAll is learn for all of the owner's publications, a page at a time.
+func (m *managerCurtain) learnAll(ctx context.Context, intents []publicationintent.Intent) error {
+	for part := range slices.Chunk(intents, managerIntentsPageSize) {
+		if err := m.learn(ctx, part); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // seeDownloads shows the curtain every download row of the user, which

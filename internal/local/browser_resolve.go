@@ -148,6 +148,21 @@ func checkSymlinkContainment(abs, mountAbs string) error {
 	return nil
 }
 
+// StaysInside returns path, cleaned, once it is known to be root or below it, also
+// after its links are followed, as ResolvePathFor does for the mounts; "" with the
+// error otherwise. Write only to what it returns: it is a CodeQL barrier
+// (.github/codeql/extensions/barriers.yml).
+func StaysInside(path, root string) (string, error) {
+	root = filepath.Clean(root)
+	if path = filepath.Clean(path); !isUnderDir(path, root) {
+		return "", fmt.Errorf("path traversal rejected")
+	}
+	if err := checkSymlinkContainment(path, root); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
 func hasPathTraversal(relPath string) bool {
 	if relPath == "" {
 		return false

@@ -31,7 +31,7 @@ func SeedGoals(w *seedgoal.Watch, s *streamer.Streamer, b *local.Browser, a *aut
 				c.AbortWithStatus(http.StatusServiceUnavailable)
 				return
 			}
-			filter = hiddenDownloadFilter{curtain, hiddenLocalPrefixes(ctx, s, b, a, id, false)}
+			filter = hiddenDownloadFilter{curtain: curtain, prefixes: hiddenLocalPrefixes(ctx, s, b, a, id, false)}
 		}
 		goals, err := w.List(ctx, int64(id), filter.hidesGoal)
 		if err != nil {

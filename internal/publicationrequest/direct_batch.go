@@ -34,11 +34,21 @@ type DirectBatchRequest struct {
 	// into (ValidSubdir); "" keeps the default layout. A file already
 	// published to the destination stays in the folder it has.
 	Subdir string
+	// Restage, when set, names the only files a cancelled publication is staged
+	// again for; the others stay cancelled and count as Skipped. The caller may
+	// not know that they were cancelled: hidden ones are left out of what it is
+	// told. Nil stages every one again.
+	Restage *[]int
+}
+
+// keepsCancelled tells whether a cancelled publication of the file stays so.
+func (r DirectBatchRequest) keepsCancelled(index int) bool {
+	return r.Restage != nil && !slices.Contains(*r.Restage, index)
 }
 
 // BatchProgress counts a batch's files as it goes: Created (new intents),
 // Existing (already asked for; a cancelled one is staged again), Skipped
-// (empty files: nothing to publish) and Failed (refused, FirstError says
+// (empty files, or cancelled ones left so) and Failed (refused, FirstError says
 // why). Total is known once the torrent's metainfo is.
 type BatchProgress struct {
 	Total, Done, Created, Existing, Skipped, Failed int
@@ -57,7 +67,7 @@ const MaxFileResults = 1000
 type FileResult struct {
 	Index  int
 	Folder string
-	// Skipped: an empty file, with nothing to publish.
+	// Skipped: an empty file, or a cancelled one left as it is.
 	Skipped bool
 	Err     error
 }
@@ -83,7 +93,8 @@ func (s *Service) PrepareDirectBatch(ctx context.Context, userID int64, r Direct
 		return nil, ErrUnsupported
 	}
 	if ctx == nil || userID <= 0 || strings.TrimSpace(r.Account) == "" || strings.TrimSpace(r.Logical) == "" ||
-		r.All == (len(r.FileIndices) > 0) || len(r.FileIndices) > MaxBatchFiles || !ValidSubdir(r.Subdir) {
+		r.All == (len(r.FileIndices) > 0) || len(r.FileIndices) > MaxBatchFiles || !ValidSubdir(r.Subdir) ||
+		r.Restage != nil && len(*r.Restage) > MaxBatchFiles {
 		return nil, ErrInvalid
 	}
 	indices := slices.Clone(r.FileIndices)
@@ -126,7 +137,17 @@ func (s *Service) PrepareDirectBatch(ctx context.Context, userID int64, r Direct
 // so a second one only follows the first; another selection of the same
 // torrent is another batch.
 func (b *DirectBatch) Key() string {
-	return strings.Join([]string{b.hash.HexString(), b.req.Account, b.req.Logical, b.at.node, b.selection(), b.req.Subdir}, "\x00")
+	return strings.Join([]string{b.hash.HexString(), b.req.Account, b.req.Logical, b.at.node, b.selection(), b.req.Subdir, b.restaged()}, "\x00")
+}
+
+// restaged names the files that may be staged again: "" when all may.
+func (b *DirectBatch) restaged() string {
+	if b.req.Restage == nil {
+		return ""
+	}
+	indices := slices.Clone(*b.req.Restage)
+	slices.Sort(indices)
+	return digest(slices.Compact(indices))
 }
 
 // selection names the files picked: "all", or a digest of the indices.
@@ -134,9 +155,13 @@ func (b *DirectBatch) selection() string {
 	if b.req.All {
 		return "all"
 	}
+	return digest(b.indices)
+}
+
+func digest(indices []int) string {
 	h := sha256.New()
 	var buf [8]byte
-	for _, i := range b.indices {
+	for _, i := range indices {
 		binary.BigEndian.PutUint64(buf[:], uint64(i))
 		h.Write(buf[:])
 	}

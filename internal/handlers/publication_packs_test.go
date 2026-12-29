@@ -58,7 +58,7 @@ func (f *fakePacks) PackPage(_ context.Context, owner int64, k publicationintent
 
 func (f *fakePacks) FilesOf(_ context.Context, owner int64, hashes, _ []string) ([]publicationintent.FileState, error) {
 	f.log(fmt.Sprintf("files %d %d", owner, len(hashes)))
-	return []publicationintent.FileState{{AssetID: "torrent:" + packTestHash + ":3", State: publicationintent.Failed}}, f.err
+	return []publicationintent.FileState{{AssetID: "torrent:" + packTestHash + ":3", State: publicationintent.Failed, AccountID: "a", LogicalID: "l"}}, f.err
 }
 
 func (f *fakePacks) CancelPack(_ context.Context, owner int64, k publicationintent.PackKey) (int64, error) {
@@ -186,7 +186,7 @@ func TestLookupPublishedFiles(t *testing.T) {
 		code int
 		want string
 	}{
-		{good, nil, http.StatusOK, `[{"assetId":"torrent:` + packTestHash + `:3","state":"failed"}]`},
+		{good, nil, http.StatusOK, `[{"assetId":"torrent:` + packTestHash + `:3","state":"failed","accountId":"a","logicalId":"l"}]`},
 		{`{}`, nil, http.StatusBadRequest, ""},
 		{`{"infoHashes":["nope"]}`, nil, http.StatusBadRequest, ""},
 		{good, publicationintent.ErrInvalid, http.StatusBadRequest, ""},

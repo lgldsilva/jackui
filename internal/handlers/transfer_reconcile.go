@@ -67,6 +67,33 @@ type TransferResume struct {
 	// run it: the request that was checked is long gone. nil allows everything
 	// (authentication off); an error means "could not tell".
 	Allowed func(ctx context.Context, userID int) (bool, error)
+	// HiddenNow is PromoteDeps.HiddenNow.
+	HiddenNow func(ctx context.Context, userID int) (hiddenDownloadFilter, error)
+	// Bases are the destination roots there are now, for the entries that did not
+	// record theirs; nil leaves those unchecked.
+	Bases []httpshared.PromoteDest
+}
+
+var errPromoteNoBase = errors.New("its destination is in no configured folder")
+
+// baseOf is the root an entry's destination has to stay in: the recorded one, or
+// the closest configured one that holds it.
+func (r TransferResume) baseOf(pt transfer.Pending) (string, error) {
+	base := decodePromote(pt).Base
+	if base != "" || r.Bases == nil {
+		return base, nil
+	}
+	for _, d := range r.Bases {
+		root := filepath.Clean(d.Path)
+		rel, err := filepath.Rel(root, pt.Dst)
+		if d.Path != "" && err == nil && filepath.IsLocal(rel) && len(root) > len(base) {
+			base = root
+		}
+	}
+	if base == "" {
+		return "", errPromoteNoBase
+	}
+	return base, nil
 }
 
 // permitted reports whether a pending promote may go on. A refused or
@@ -201,22 +228,34 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
 		return
 	}
+	base, err := r.baseOf(pt)
+	if err != nil {
+		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+		return
+	}
+	o := &promoteOpts{allowed: r.Allowed, hiddenNow: r.HiddenNow, revealed: pl.Revealed, store: store, s: s, sharedDir: base, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
+	dst, err := o.staysInside(pt.Dst)
+	if err != nil {
+		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+		return
+	}
 	// Guarantees the destination directory (in the normal flow ensureTargetDir
 	// handles this in the preparation phase; here we re-submit the copy directly).
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
-	if err := os.MkdirAll(filepath.Dir(pt.Dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		log.Printf("transfer reconcile: mkdir dst for #%d failed: %v", pl.DownloadID, err)
 		return
 	}
 	files, bytes := lh.CountTree(pt.Src)
-	o := &promoteOpts{allowed: r.Allowed, store: store, s: s, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
-	p := &promotePlan{d: d, src: pt.Src, dst: pt.Dst, srcInfo: info, files: files, bytes: bytes, pid: pt.ID, resume: resume}
+	p := &promotePlan{d: d, src: pt.Src, dst: dst, srcInfo: info, files: files, bytes: bytes, pid: pt.ID, resume: resume}
 	label := safeBaseName(pt.Src, d.Name)
 	tr.SubmitFor(pl.UserID, label, "promote", files, bytes, func(job *transfer.Job) {
 		// The queue may have been long.
 		_, err := promoteOwner(store, pt)
 		if err == nil {
 			err = runPromotePlan(o, p, job)
+		} else {
+			err = unlessCanceled(p, job, err)
 		}
 		o.settleResumed(p, err)
 		if err != nil {

@@ -21,6 +21,8 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	lb "github.com/lgldsilva/jackui/internal/local"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/renamer"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/tmdb"
@@ -102,6 +104,9 @@ type PromoteDeps struct {
 	// hides is not found here either, so its name is never sent to the AI
 	// provider or TMDB; nil hides nothing.
 	Hidden func(c *gin.Context, userID int) (hiddenDownloadFilter, error)
+	// HiddenNow reads the curtain again when a queued copy starts, unless the
+	// request revealed hidden items; nil hides nothing.
+	HiddenNow func(ctx context.Context, userID int) (hiddenDownloadFilter, error)
 }
 
 // hidden is the caller's curtain; false once the request was refused because it
@@ -157,7 +162,7 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		o := &promoteOpts{allowed: d.Allowed, hidden: hidden, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
+		o := &promoteOpts{allowed: d.Allowed, hidden: hidden, hiddenNow: d.HiddenNow, revealed: middleware.IsRevealHidden(c), reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
 		plan, err := promotePreparePlan(o)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -206,7 +211,7 @@ func DownloadsPromoteBatch(d PromoteDeps) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, hidden: hidden, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
+		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, hidden: hidden, hiddenNow: d.HiddenNow, revealed: middleware.IsRevealHidden(c), reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
 		c.JSON(http.StatusOK, gin.H{"promoted": promoted, "failed": failed})
 	}
 }
@@ -391,6 +396,9 @@ type promoteOpts struct {
 	// starts; nil allows everything (authentication off).
 	allowed func(ctx context.Context, userID int) (bool, error)
 	hidden  hiddenDownloadFilter
+	// hiddenNow and revealed: see PromoteDeps.HiddenNow.
+	hiddenNow func(ctx context.Context, userID int) (hiddenDownloadFilter, error)
+	revealed  bool
 	// reqCtx is the request ctx, used ONLY for the synchronous validation reads
 	// (a dead client may abort those). The follow-ups that run after the file is
 	// moved (SetFilePath, StopSeed) have a ctx of their own and never inherit it. Nil
@@ -452,6 +460,11 @@ type promotePayload struct {
 	Queued bool `json:"queued,omitempty"`
 	// Refused: a resume found other content at the destination (settleResumed).
 	Refused bool `json:"refused,omitempty"`
+	// Revealed: the request had hidden items revealed, so it may move them.
+	Revealed bool `json:"revealed,omitempty"`
+	// Base is the destination root, which no link may lead out of. Absent in
+	// entries written before this field (TransferResume.baseOf finds theirs).
+	Base string `json:"base,omitempty"`
 }
 
 // promotePlan is a validated promote ready to copy. Validation is synchronous
@@ -522,6 +535,9 @@ func (o *promoteOpts) planMove(d *downloads.Download) (*promotePlan, error) {
 	if src == dst {
 		return nil, nil // already in place
 	}
+	if dst, err = lb.StaysInside(dst, o.sharedDir); err != nil {
+		return nil, err
+	}
 	// Destination-collision policy: a FRESH promote must never clobber an
 	// existing item (the move's rename overwrites it) and must never mistake an
 	// unrelated same-size decoy for "already copied" — the copy helper would
@@ -538,7 +554,7 @@ func (o *promoteOpts) planMove(d *downloads.Download) (*promotePlan, error) {
 	if statErr != nil {
 		return nil, errors.New("source file does not exist: " + statErr.Error())
 	}
-	if err := ensureTargetDir(targetDir); err != nil {
+	if err := ensureTargetDir(filepath.Dir(dst)); err != nil {
 		return nil, err
 	}
 	files, bytes := lh.CountTree(src)
@@ -559,23 +575,20 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 		return canceledWhileQueued(p)
 	}
 	if err := o.stillAllowed(); err != nil {
-		return err
+		return unlessCanceled(p, job, err)
 	}
 	release, err := o.claimDestination(p)
 	if err != nil {
-		return err
+		return unlessCanceled(p, job, err)
 	}
 	defer release()
 	if err := o.checkSource(p); err != nil {
 		o.releaseDestination(p)
-		return err
+		return unlessCanceled(p, job, err)
 	}
-	if err := lh.MovePathJob(p.src, p.dst, p.srcInfo, job, p.files, p.bytes); err != nil {
+	if err := p.move(job); err != nil {
 		o.releaseDestination(p)
-		if errors.Is(err, lh.ErrMoveSourceChanged) {
-			return errPromoteStale
-		}
-		return errors.New("move file: " + err.Error())
+		return err
 	}
 	ctx, cancel := httpshared.AfterMoveCtx()
 	defer cancel()
@@ -587,6 +600,27 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 		applySeedingAfterPromote(o, p.d)
 	}
 	return err
+}
+
+// move moves the files: a fresh one never replaces what reached the destination
+// since it was claimed.
+func (p *promotePlan) move(job *transfer.Job) error {
+	run := lh.MoveNewPathJob
+	if p.resume {
+		run = lh.MovePathJob
+	}
+	err := run(p.src, p.dst, p.srcInfo, job, p.files, p.bytes)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, lh.ErrMoveSourceChanged):
+		return errPromoteStale
+	case errors.Is(err, lh.ErrMoveDestTaken):
+		return fmt.Errorf("%w: %s", errPromoteDestTaken, p.dst)
+	case errors.Is(err, lh.ErrMoveCanceled):
+		return canceledWhileQueued(p)
+	}
+	return errors.New("move file: " + err.Error())
 }
 
 // submitPromotePlans copies the validated plans in the background. The strategy

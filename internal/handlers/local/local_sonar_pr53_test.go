@@ -359,8 +359,8 @@ func TestLocalPromoteDestIsFile(t *testing.T) {
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusUnprocessableEntity, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "create destination") {
-		t.Fatalf("mkdir error missing from body: %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "not a directory") {
+		t.Fatalf("refusal missing from body: %s", w.Body.String())
 	}
 }
 

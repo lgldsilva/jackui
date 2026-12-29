@@ -92,6 +92,9 @@ func visibleLibraryEntry(c *gin.Context, s *streamer.Streamer, userID int, entry
 
 // dropHiddenEntries applies both curtains, the favourites' and the local paths'.
 func dropHiddenEntries(c *gin.Context, s *streamer.Streamer, list []library.Entry, userID int, includeAll bool) ([]library.Entry, error) {
+	if len(list) == 0 {
+		return list, nil // nothing to hide: whether it can be told does not matter
+	}
 	curtain, err := hiddenCurtain(c, s, userID, includeAll)
 	if err != nil {
 		return nil, err

@@ -63,6 +63,7 @@
     "driveNoFiles": "Não foi possível obter a lista de arquivos deste torrent. O episódio não foi enviado.",
     "kept_one": "{{count}} torrent já estava na fila e manteve a prioridade e a posição.",
     "kept_other": "{{count}} torrents já estavam na fila e mantiveram a prioridade e a posição.",
+    "notSent": "Não enviados · {{total}}",
     "driveFolders": "Os já existentes no Drive continuam em: {{folders}}",
     "conflict": "“{{title}}” já baixa para mais de uma pasta. Escolha uma:",
     "pick": "Escolher pasta",

@@ -53,31 +53,76 @@ var (
 
 type recCacheEntry struct {
 	at      time.Time
-	curtain string // what was hidden when this result was built (see recCurtainKey)
+	curtain string // what was hidden when this result was built (see recCurtain)
 	items   []recItem
 }
 
-// recCurtainKey names what the request must not see: the cache answers only while
-// it stays the same, so a title just hidden stops surfacing at once.
-func recCurtainKey(c *gin.Context, s *streamer.Streamer, userID int) (string, error) {
+// recCurtain is what a request must not see: the list is built at least as closed
+// as the reading it is cached with, or one built while a title was briefly shown
+// would be served after it was hidden again.
+type recCurtain struct {
+	open    bool // the request reveals hidden items
+	curtain streamer.HiddenCurtain
+	paths   []streamer.HiddenLocalPath
+	// noLocal: the local paths could not be read, so no local file is told about.
+	noLocal bool
+}
+
+func readRecCurtain(c *gin.Context, s *streamer.Streamer, userID int) (recCurtain, error) {
 	if middleware.IsRevealHidden(c) {
-		return "open", nil
+		return recCurtain{open: true}, nil
 	}
 	curtain, err := hiddenCurtain(c, s, userID, false)
 	if err != nil || s == nil || s.Favorites() == nil {
-		return "", err
+		return recCurtain{}, err
 	}
-	paths, err := collectHiddenLocalPaths(c.Request.Context(), s, userID, false)
+	r := recCurtain{curtain: curtain}
+	owned, err := collectHiddenLocalPaths(c.Request.Context(), s, userID, false)
 	if err != nil {
-		log.Printf("hidden curtain: local paths query failed (failing closed): %v", err)
-		return "", errCurtainUnavailable
+		log.Printf("hidden curtain: local paths query failed (leaving local files out): %v", err)
+		r.noLocal = true
 	}
-	local := make([]string, 0, len(paths))
-	for _, p := range paths {
+	for _, p := range owned {
+		r.paths = append(r.paths, streamer.HiddenLocalPath{Mount: p.Mount, Path: p.Path})
+	}
+	return r, nil
+}
+
+// key names the reading: the cache answers only while it stays the same, so a
+// title just hidden stops surfacing at once.
+func (r recCurtain) key() string {
+	if r.open {
+		return "open"
+	}
+	local := make([]string, 0, len(r.paths))
+	for _, p := range r.paths {
 		local = append(local, fmt.Sprintf("%q/%q", p.Mount, p.Path))
 	}
 	slices.Sort(local)
-	return fmt.Sprintf("%q %q %q", slices.Sorted(maps.Keys(curtain.Hashes)), slices.Sorted(maps.Keys(curtain.Names)), local), nil
+	return fmt.Sprintf("%q %q %q %t", slices.Sorted(maps.Keys(r.curtain.Hashes)), slices.Sorted(maps.Keys(r.curtain.Names)), local, r.noLocal)
+}
+
+// visible drops the watched titles behind either curtain, the favourites' and the
+// local paths', as /api/library does.
+func (r recCurtain) visible(c *gin.Context, entries []library.Entry) []library.Entry {
+	if r.open {
+		return entries
+	}
+	if r.noLocal {
+		entries = slices.DeleteFunc(entries, isLocalEntry)
+	}
+	return dropUnderHiddenPaths(filterLocalLibrary(c, dropHiddenLibrary(entries, r.curtain)), r.paths)
+}
+
+// closed is visible, by this reading and by a new one: what was hidden since counts
+// too, what was shown since does not. same tells that both agree: only then is the
+// result the one this reading's key stands for.
+func (r recCurtain) closed(c *gin.Context, s *streamer.Streamer, userID int, entries []library.Entry) (visible []library.Entry, same bool, err error) {
+	now, err := readRecCurtain(c, s, userID)
+	if err != nil {
+		return nil, false, err
+	}
+	return now.visible(c, r.visible(c, entries)), now.key() == r.key(), nil
 }
 
 // recCacheGet returns the memoized result only when it's fresh AND was built with
@@ -150,12 +195,12 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 			return
 		}
 		userID, _, _ := auth.UserIDFromCtx(ctx)
-		reveal := middleware.IsRevealHidden(ctx)
 
-		curtain, err := recCurtainKey(ctx, s, userID)
+		hidden, err := readRecCurtain(ctx, s, userID)
 		if abortIfNoCurtain(ctx, err) {
 			return
 		}
+		curtain := hidden.key()
 
 		now := time.Now()
 		generation := recCacheGeneration()
@@ -174,13 +219,12 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 		// local hidden paths, mirroring what /api/library drops. Without the
 		// local pass a watched file under a hidden local folder still seeded
 		// recs and surfaced its title via BecauseOf.
-		if !reveal {
-			if entries, err = dropHiddenEntries(ctx, s, entries, userID, false); abortIfNoCurtain(ctx, err) {
-				return
-			}
+		entries, same, err := hidden.closed(ctx, s, userID, entries)
+		if abortIfNoCurtain(ctx, err) {
+			return
 		}
 		// Favorites first, audio dropped, capped — see seedCandidates.
-		candidates := seedCandidates(favoriteSeedEntries(ctx.Request.Context(), s, userID, reveal), entries)
+		candidates := seedCandidates(favoriteSeedEntries(ctx.Request.Context(), s, userID, hidden), entries)
 
 		dismissed, derr := dismissedSet(ctx.Request.Context(), lib, userID)
 		if derr != nil {
@@ -193,27 +237,31 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 			httpshared.RespondErrorMessage(ctx, http.StatusServiceUnavailable, ErrTMDBDisabled)
 			return
 		}
-		recCachePutIfCurrent(userID, curtain, out, now, generation)
+		if same {
+			recCachePutIfCurrent(userID, curtain, out, now, generation)
+		}
 		ctx.JSON(http.StatusOK, out)
 	}
 }
 
 // favoriteSeedEntries turns the user's favourites into seed candidates (Name is
-// enough — buildSeeds resolves it via TMDB). Reveal-aware: hidden-folder favs are
-// included only when the curtain is open. Best-effort: a nil store / error → no
+// enough — buildSeeds resolves it via TMDB). Left out are those hidden
+// by now and those hidden in the caller's reading. Best-effort: a nil store / error → no
 // favourite seeds (recs fall back to the watched library). Kind is left empty so
 // buildSeeds' audio skip doesn't apply — a music favourite simply fails to match.
-func favoriteSeedEntries(ctx context.Context, s *streamer.Streamer, userID int, reveal bool) []library.Entry {
+func favoriteSeedEntries(ctx context.Context, s *streamer.Streamer, userID int, hidden recCurtain) []library.Entry {
 	if s == nil || s.Favorites() == nil {
 		return nil
 	}
-	favs, err := s.Favorites().List(ctx, userID, false, reveal)
+	favs, err := s.Favorites().List(ctx, userID, false, hidden.open)
 	if err != nil {
 		return nil
 	}
 	out := make([]library.Entry, 0, len(favs))
 	for _, f := range favs {
-		out = append(out, library.Entry{Name: f.Name})
+		if !curtainHidden(f.InfoHash, f.Name, hidden.curtain) {
+			out = append(out, library.Entry{Name: f.Name})
+		}
 	}
 	return out
 }

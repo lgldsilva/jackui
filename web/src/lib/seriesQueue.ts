@@ -16,6 +16,8 @@ export type FolderConflict = { readonly hash: string; readonly title: string; re
 export type QueueReport = {
   created: number
   skipped: number
+  // Left out by the server without being there: empty, or cancelled before.
+  notSent: number
   failures: Selection
   // Why an episode failed, when the server said so.
   reasons: Map<number, string>
@@ -33,7 +35,7 @@ export type QueueReport = {
 }
 
 export function emptyReport(): QueueReport {
-  return { created: 0, skipped: 0, failures: new Map(), reasons: new Map(), conflicts: [], sent: new Map(), placed: new Map(), kept: 0, folders: new Set() }
+  return { created: 0, skipped: 0, notSent: 0, failures: new Map(), reasons: new Map(), conflicts: [], sent: new Map(), placed: new Map(), kept: 0, folders: new Set() }
 }
 
 // Everything with a source the user does not have. An upload they cancelled
@@ -87,6 +89,8 @@ export type SeriesJob = {
   readonly options: SeriesOptions
   // The folder chosen for each torrent of a FolderConflict, by hash.
   readonly folders: ReadonlyMap<string, DownloadDest>
+  // The cancelled uploads the user was shown: picking one sends it again.
+  readonly dropped: Owned['dropped']
   // What earlier attempts already sent, and where.
   readonly last?: Pick<QueueReport, 'sent' | 'placed' | 'conflicts'>
 }
