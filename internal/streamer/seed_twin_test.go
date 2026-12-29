@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
@@ -433,5 +434,62 @@ func TestATwinFollowsTheAllowedTrackers(t *testing.T) {
 	f.sync(twinOwner)
 	if got := announcesOf(f.running()); len(got) != 1 || got[0] != f.announce {
 		t.Fatalf("%d trackers, want the one still allowed", len(got))
+	}
+}
+
+// A replacement that cannot run does not hold back another owner's.
+func TestAnotherOwnersReplacementRunsWhenTheFirstCannot(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	if _, err := f.s.SaveReplacement(f.old, twinOwner+1, f.again); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.s.replacementPath(f.old, twinOwner), []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(twinOwner, twinOwner+1)
+	if tw := f.s.twinOf(f.old); tw == nil || tw.from.owner != twinOwner+1 {
+		t.Fatal("no twin runs")
+	}
+}
+
+// While the seed is still being checked, a twin would read the same files too.
+func TestATwinWaitsForItsSeedToBeChecked(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	tor, _ := f.s.client.Torrent(f.old)
+	key := metainfo.PieceKey{InfoHash: f.old, Index: 0}
+	if err := f.s.dlPieceCompletion.Set(key, g.None[bool]()); err != nil {
+		t.Fatal(err)
+	}
+	tor.Piece(0).UpdateCompletion()
+	f.sync(twinOwner)
+	if f.running() != nil {
+		t.Fatal("opened before the seed was checked")
+	}
+	tor.VerifyData()
+	f.sync(twinOwner)
+	if f.running() == nil {
+		t.Fatal("does not open once it was")
+	}
+	db := f.s.dlPieceCompletion
+	f.s.dlPieceCompletion = nil
+	if f.s.verdictsKnown(tor) {
+		t.Error("nothing shares the verdicts without the database")
+	}
+	f.s.dlPieceCompletion = db
+}
+
+// The idle reaper stops a seed nobody pins any more: its twin goes with it.
+func TestTheIdleReaperTakesTheTwinToo(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	f.sync(twinOwner)
+	f.s.SetSeedTrackers(nil) // unpins it and nothing else protects it
+	if dropped := f.s.dropIdleTorrents(time.Now().Add(1000 * time.Hour)); len(dropped) != 1 {
+		t.Fatalf("dropped %d", len(dropped))
+	}
+	if f.running() != nil {
+		t.Fatal("the twin outlives its seed")
 	}
 }

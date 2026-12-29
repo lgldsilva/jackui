@@ -73,6 +73,7 @@ func (s *Streamer) dropIfStillIdle(hash metainfo.Hash, e *entry, gen uint64) {
 		return
 	}
 	log.Printf("streamer: dropping stream-only torrent %q (%s) — no viewers", victim.Name(), hash.HexString()[:8])
+	s.closeTwin(hash)
 	victim.Drop()
 	// Mirror the idle reaper's exit order: watched torrents leave through this
 	// timer, so without the stamp their directories keep an old mtime and the

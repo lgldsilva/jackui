@@ -1,6 +1,7 @@
 package streamer
 
 import (
+	"cmp"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -39,8 +40,10 @@ func (s *Streamer) SyncTwins(wanted map[metainfo.Hash][]int64) {
 	saved := s.replacements()
 	keep := map[metainfo.Hash]bool{}
 	for old, of := range saved {
-		if r, ok := s.replacementFor(old, of, wanted[old]); ok {
-			keep[old] = s.keepTwin(old, r)
+		for _, r := range s.usable(old, of, wanted[old]) {
+			if keep[old] = s.keepTwin(old, r); keep[old] {
+				break
+			}
 		}
 	}
 	s.twinMu.Lock()
@@ -52,22 +55,23 @@ func (s *Streamer) SyncTwins(wanted map[metainfo.Hash][]int64) {
 	}
 }
 
-// replacementFor picks whose replacement runs, of the owners who seed old now.
-// They hold the same torrent, which one client opens once: the one running goes
-// on.
-func (s *Streamer) replacementFor(old metainfo.Hash, saved []replacement, owners []int64) (replacement, bool) {
+// usable orders the replacements of the owners who seed old now. They hold the
+// same torrent, which one client opens once: the one running goes first.
+func (s *Streamer) usable(old metainfo.Hash, saved []replacement, owners []int64) []replacement {
 	saved = slices.DeleteFunc(saved, func(r replacement) bool { return !slices.Contains(owners, r.owner) })
-	if len(saved) == 0 {
-		return replacement{}, false
-	}
 	if tw := s.twinOf(old); tw != nil {
-		for _, r := range saved {
-			if r.owner == tw.from.owner {
-				return r, true
-			}
-		}
+		slices.SortStableFunc(saved, func(a, b replacement) int {
+			return cmp.Compare(rank(a, tw), rank(b, tw))
+		})
 	}
-	return saved[0], true
+	return saved
+}
+
+func rank(r replacement, running *seedTwin) int {
+	if r.owner == running.from.owner {
+		return 0
+	}
+	return 1
 }
 
 // keepTwin reports whether old's twin runs, opening it when needed.
@@ -83,6 +87,9 @@ func (s *Streamer) keepTwin(old metainfo.Hash, r replacement) bool {
 			}
 		}
 		return true
+	}
+	if !s.verdictsKnown(seed) {
+		return false
 	}
 	mi, err := r.load()
 	if err != nil {
@@ -132,6 +139,10 @@ func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaIn
 	}
 	tw.t, tw.gate = t, gateOf(st)
 	s.twins[old] = tw
+	if !reflect.DeepEqual(s.seedTiers(tw.tiers), tw.announced) {
+		s.closeTwinLocked(old) // the settings changed meanwhile
+		return false
+	}
 	slog.Info("streamer: seeding through the replacement .torrent", "torrent", old.HexString()[:8], "replacement", spec.InfoHash.HexString()[:8])
 	return true
 }
@@ -146,6 +157,16 @@ func (s *Streamer) relocatedSeed(hash metainfo.Hash) (*torrent.Torrent, map[int]
 		return nil, nil
 	}
 	return e.t, s.relocatedLayouts[hash]
+}
+
+// verdictsKnown: every piece of the seed was judged, and where a twin finds it.
+// One opened earlier would read the files from Drive a second time.
+func (s *Streamer) verdictsKnown(seed *torrent.Torrent) bool {
+	if s.dlPieceCompletion == nil {
+		slog.Warn("streamer: no piece database, replacement torrents stay closed")
+		return false
+	}
+	return !slices.ContainsFunc(seed.PieceStateRuns(), func(r torrent.PieceStateRun) bool { return !r.Ok || r.Checking })
 }
 
 func coversFiles(info *metainfo.Info, layout map[int]string) bool {
