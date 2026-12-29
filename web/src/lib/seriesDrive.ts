@@ -5,6 +5,7 @@ import { failureOf, uncertain, watchBatch } from './driveBatch'
 import { batchReason, failureReason } from './driveDirect'
 import { seriesFolder } from './seriesOptions'
 import { emptyReport, pinnedMagnet, type Picked, type QueueReport, type SeriesJob } from './seriesQueue'
+import { covers } from './seriesOwned'
 import { locateFile } from './seriesSources'
 
 // The server prepares a few batches at a time and answers 429 past that.
@@ -101,9 +102,12 @@ async function sendGroup(ctx: Context, group: readonly Picked[], folder: string)
   const { source } = group[0]
   const { seed, node } = job.options.dest
   const magnet = await pinnedMagnet(source, signal)
+  // One that was not shown as cancelled (it is hidden) is not sent again.
+  const shown = covers(job.dropped)
   const first = await start(ctx, {
     magnet, infoHash: source.info.infoHash, accountId: drive.accountId, logicalId: drive.logicalId,
     fileIndices: group.map(p => p.source.file.index), subdir: folder,
+    restage: group.filter(p => shown(p.source)).map(p => p.source.file.index),
     ...(seed ? { seed: true } : {}), ...(node ? { targetNodeId: node } : {}),
   })
   const { job: last, detached } = await watchBatch(first, getBatchJob, { stopped: () => signal.aborted, sleep: ctx.sleep })

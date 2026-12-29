@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,11 +135,11 @@ func TestRecommendations_HidingATitleDropsTheCachedList(t *testing.T) {
 	} {
 		recCacheInvalidate(0)
 		c, _ := request()
-		key, err := recCurtainKey(c, s, 0)
+		hidden, err := readRecCurtain(c, s, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		recCachePutIfCurrent(0, key, []recItem{{BecauseOf: "Secret Movie"}}, time.Now(), recCacheGeneration())
+		recCachePutIfCurrent(0, hidden.key(), []recItem{{BecauseOf: "Secret Movie"}}, time.Now(), recCacheGeneration())
 		if got := get(); !strings.Contains(got, "Secret Movie") {
 			t.Fatalf("%s: the cache did not answer: %s", what, got)
 		}
@@ -145,6 +147,47 @@ func TestRecommendations_HidingATitleDropsTheCachedList(t *testing.T) {
 		if got := get(); strings.Contains(got, "Secret Movie") {
 			t.Errorf("%s hidden, still told: %s", what, got)
 		}
+	}
+}
+
+// A title shown for a moment while the list is built must not enter one cached as
+// built with it hidden.
+func TestRecommendations_OneReadingOfWhatIsHidden(t *testing.T) {
+	s, fav := recStreamer(t)
+	hideFavourite(t, fav, 0, "hiddenhash", "Secret Movie")
+	if err := fav.SetLocalPathHidden(t.Context(), 0, "Movies", "secret", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := fav.Add(t.Context(), "Public Movie", "publichash", "", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/recommendations", nil)
+	before, err := readRecCurtain(c, s, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(fav.MoveFavoriteToFolder(t.Context(), 0, "Secret Movie", nil), fav.SetLocalPathHidden(t.Context(), 0, "Movies", "secret", false)); err != nil {
+		t.Fatal(err)
+	}
+	names := func(r recCurtain) string {
+		watched := []library.Entry{{Name: "Seen", InfoHash: "seenhash"}, {Name: "Watched", InfoHash: "hiddenhash"}, {Name: "Local", InfoHash: localLibHash("Movies", "secret/a.mkv")}}
+		var out []string
+		for _, e := range append(favoriteSeedEntries(t.Context(), s, 0, r), r.visible(c, watched)...) {
+			out = append(out, e.Name)
+		}
+		slices.Sort(out)
+		return strings.Join(out, ",")
+	}
+	if got := names(before); got != "Public Movie,Seen" {
+		t.Errorf("seeds = %s, want only what was visible when the reading was made", got)
+	}
+	after, err := readRecCurtain(c, s, 0)
+	if err != nil || after.key() == before.key() {
+		t.Fatalf("the reading did not change: %v", err)
+	}
+	if got := names(after); got != "Local,Public Movie,Secret Movie,Seen,Watched" {
+		t.Errorf("once shown: seeds = %s", got)
 	}
 }
 

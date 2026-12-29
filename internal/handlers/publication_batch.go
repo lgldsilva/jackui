@@ -42,6 +42,8 @@ type batchRequest struct {
 	Seed         bool   `json:"seed"`
 	TargetNodeID string `json:"targetNodeId"`
 	Subdir       string `json:"subdir"` // folder under the destination
+	// Restage names the only files to stage again if cancelled (absent: all).
+	Restage *[]int `json:"restage"`
 }
 
 // batchView is what the page polls of a batch job.
@@ -62,7 +64,7 @@ type batchView struct {
 }
 
 // batchFileView is a file the batch did not create: "failed" with the reason,
-// "skipped" (empty) or "existing" with the folder it is published in.
+// "skipped" (empty, or cancelled and left so) or "existing" with the folder it is published in.
 type batchFileView struct {
 	Index  int    `json:"index"`
 	Status string `json:"status"`
@@ -92,7 +94,7 @@ func batchViewOf(s publicationbatch.Snapshot) batchView {
 
 // registerPublicationBatch mounts:
 //
-//	POST /publication/direct/batch       {magnet, infoHash, fileIndices | all, accountId, logicalId, seed?, targetNodeId?, subdir?} → 202 job
+//	POST /publication/direct/batch       {magnet, infoHash, fileIndices | all, accountId, logicalId, seed?, targetNodeId?, subdir?, restage?} → 202 job
 //	GET  /publication/direct/batch/:id   the job's progress (its owner only)
 //
 // The request is checked (grant, node, shape) before the 202; the job then
@@ -110,7 +112,7 @@ func registerPublicationBatch(p *gin.RouterGroup, deps PublicationUserDeps) {
 		user := c.GetInt64(publicationUserKey)
 		prepared, err := b.Validate(c.Request.Context(), user, publicationrequest.DirectBatchRequest{
 			Magnet: req.Magnet, InfoHash: req.InfoHash, FileIndices: req.FileIndices, All: req.All,
-			Account: req.AccountID, Logical: req.LogicalID, TargetNode: req.TargetNodeID, Subdir: req.Subdir})
+			Account: req.AccountID, Logical: req.LogicalID, TargetNode: req.TargetNodeID, Subdir: req.Subdir, Restage: req.Restage})
 		if err != nil {
 			respondPublication(c, err)
 			return

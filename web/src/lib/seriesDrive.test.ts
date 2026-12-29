@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { BatchJob } from '../api/publication'
 import type { SeriesCatalog } from '../api/tmdb'
 import { publishSeries } from './seriesDrive'
+import type { OwnedFile } from './seriesOwned'
 import { DEFAULT_OPTIONS } from './seriesOptions'
 import { groupsFor, type QueueReport } from './seriesQueue'
 import type { SeriesChoice, SeriesSource } from './seriesSources'
@@ -24,10 +25,10 @@ const job = (over: Partial<BatchJob> = {}): BatchJob => ({ id: 'j', status: 'fin
   skipped: 0, failed: 0, startedAt: '', ...over })
 const sleep = vi.fn(async () => {})
 const t = ((key: string) => key) as unknown as TFunction
-function publish(choices: SeriesChoice[], signal = new AbortController().signal, dest = {}, last?: QueueReport) {
+function publish(choices: SeriesChoice[], signal = new AbortController().signal, dest = {}, last?: QueueReport, dropped: OwnedFile[] = []) {
   const groups = groupsFor(choices, new Map(choices.map((_, i) => [i, 0])))
   const options = { ...DEFAULT_OPTIONS, dest: { ...DEFAULT_OPTIONS.dest, drive, ...dest } }
-  return publishSeries({ catalog, groups, options, folders: new Map(), last }, drive, { t, signal, sleep, progress: vi.fn() })
+  return publishSeries({ catalog, groups, options, folders: new Map(), dropped, last }, drive, { t, signal, sleep, progress: vi.fn() })
 }
 const refused = (status: number) => ({ isAxiosError: true, response: { status, data: {} } })
 beforeEach(() => vi.resetAllMocks())
@@ -43,6 +44,13 @@ it('sends one batch per torrent, waits for each and reads each file\'s outcome',
   expect([...report.failures.keys()]).toEqual([2])
   expect(report.reasons.get(2)).toBe('publication.direct.errors.notAllowed')
   expect([...report.folders]).toEqual(['Old/Season 1'])
+})
+it('sends again only the cancelled files the user was shown', async () => {
+  m.start.mockResolvedValueOnce(job({ total: 2, created: 0, existing: 1, skipped: 1, files: [{ index: 1, status: 'skipped' }, { index: 2, status: 'existing', folder: 'Blue' }] }))
+  const report = await publish([choice('a', 1, 1), choice('a', 1, 2)], undefined, {}, undefined, [{ infoHash: hashOf('A'), fileIndex: 2 }])
+  expect(m.start.mock.calls[0][0].restage).toEqual([2])
+  expect(report).toMatchObject({ created: 0, skipped: 2 })
+  expect([...report.folders]).toEqual(['Blue'])
 })
 it('waits while the server is busy, then gives up on that torrent only', async () => {
   m.start.mockRejectedValueOnce(refused(429)).mockResolvedValueOnce(job())

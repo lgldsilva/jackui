@@ -124,11 +124,20 @@ func (r *batchRun) resolveKnown(ctx context.Context, in, have publicationintent.
 		(!at.picked || have.SourceNodeID == at.node || have.State == publicationintent.RemoteVerified) {
 		return have, outcomeExisting, nil
 	}
-	return r.existing(ctx, in.ID)
+	return r.existing(ctx, in)
 }
 
-func (r *batchRun) existing(ctx context.Context, id string) (publicationintent.Intent, outcome, error) {
-	got, err := r.b.s.existingDirect(ctx, r.b.userID, id, r.b.at)
+func (r *batchRun) existing(ctx context.Context, in publicationintent.Intent) (publicationintent.Intent, outcome, error) {
+	if r.b.req.keepsCancelled(in.Origin.FileIndex) {
+		have, err := r.b.s.cfg.Intents.Get(ctx, in.ID)
+		if err != nil {
+			return publicationintent.Intent{}, outcomeFailed, err
+		}
+		if have.OwnerID == r.b.userID && have.State == publicationintent.Failed && have.Failure == publicationintent.CancelledFailure {
+			return publicationintent.Intent{}, outcomeSkipped, nil
+		}
+	}
+	got, err := r.b.s.existingDirect(ctx, r.b.userID, in.ID, r.b.at)
 	if err != nil {
 		return publicationintent.Intent{}, outcomeFailed, err
 	}
@@ -148,7 +157,7 @@ func (r *batchRun) create(ctx context.Context, fresh []publicationintent.Intent)
 				if out, ok := created[in.ID]; ok {
 					r.record(in.Origin.FileIndex, out, outcomeCreated, nil)
 				} else {
-					got, o, err := r.existing(ctx, in.ID)
+					got, o, err := r.existing(ctx, in)
 					r.record(in.Origin.FileIndex, got, o, err)
 				}
 			}
@@ -168,7 +177,7 @@ func (r *batchRun) createOne(ctx context.Context, in publicationintent.Intent) (
 	created, err := r.b.s.cfg.Intents.Create(ctx, in)
 	switch {
 	case errors.Is(err, publicationintent.ErrConflict):
-		return r.existing(ctx, in.ID)
+		return r.existing(ctx, in)
 	case err != nil:
 		return publicationintent.Intent{}, outcomeFailed, folderRefused(err)
 	}

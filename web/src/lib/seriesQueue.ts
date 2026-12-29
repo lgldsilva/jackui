@@ -87,6 +87,8 @@ export type SeriesJob = {
   readonly options: SeriesOptions
   // The folder chosen for each torrent of a FolderConflict, by hash.
   readonly folders: ReadonlyMap<string, DownloadDest>
+  // The cancelled uploads the user was shown: picking one sends it again.
+  readonly dropped: Owned['dropped']
   // What earlier attempts already sent, and where.
   readonly last?: Pick<QueueReport, 'sent' | 'placed' | 'conflicts'>
 }

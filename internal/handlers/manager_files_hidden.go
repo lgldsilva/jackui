@@ -62,7 +62,6 @@ func newManagerCurtain(ctx context.Context, filter hiddenDownloadFilter, dests M
 		}
 	}
 	delete(m.remote, "")
-	delete(m.remote, "_") // the stand-in for a name with nothing usable
 	if dests == nil || len(filter.prefixes) == 0 {
 		return m, nil
 	}
@@ -86,10 +85,10 @@ func (m *managerCurtain) hidesRow(d downloads.Download) bool {
 	if d.KeepSeeding {
 		d.Name = "" // a Drive seed is named after its file, not the torrent
 	}
-	// The server records an absolute path together with the torrent's real name; a
-	// relative one came with the request, like the label. A row linked to a file
-	// that was already there may keep its label too.
-	resolved := !d.Linked && (filepath.IsAbs(d.FilePath) || d.Status == downloads.StatusCompleted)
+	// The label a download was added with becomes the torrent's real name on the
+	// way to completion. An absolute path proves nothing: clients used to send
+	// them. A row linked to a file that was already there may keep its label too.
+	resolved := !d.Linked && d.Status == downloads.StatusCompleted
 	switch {
 	case d.Name != "" && resolved:
 		m.named[hash] = true
@@ -146,11 +145,16 @@ func (m *managerCurtain) judgeFile(key, root, torrentName, path string) bool {
 // learn looks up, once per torrent, what hidesIntent needs and the publications
 // do not carry: the torrent's name, for a favourite hidden by name alone, and
 // its files, for a hidden folder inside a torrent that is not live. A Drive
-// folder cannot tell: names are cleaned there and deep paths shortened.
+// folder cannot clear one: names are cleaned there and deep paths shortened. A
+// pack folder with a hidden name does tell, about every copy of the torrent, so
+// all of the owner's publications are learned before any is judged.
 func (m *managerCurtain) learn(ctx context.Context, page []publicationintent.Intent) error {
 	var fresh, inside []string
 	for _, in := range page {
 		hash := strings.ToLower(in.AssetVersion)
+		if m.hiddenPackFolder(hash, in.RemoteDir) {
+			m.hashes[hash] = true
+		}
 		if m.learned[hash] {
 			continue
 		}
@@ -195,10 +199,10 @@ func (m *managerCurtain) learnFiles(ctx context.Context, hashes []string) {
 }
 
 // hidesIntent judges a Drive copy, after every download row was seen and learn
-// ran for it.
+// ran for all of the owner's.
 func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
 	hash := strings.ToLower(in.AssetVersion)
-	if m.hashes[hash] || m.curtain.Hashes[hash] || (!m.named[hash] && (m.labelled[hash] || m.hidesByRemoteName(hash, in))) {
+	if m.hashes[hash] || m.curtain.Hashes[hash] || (!m.named[hash] && (m.labelled[hash] || m.hidesByFileName(hash, in))) {
 		return true
 	}
 	// "swarm/<hash>/<index>" or "torrent/<hash>/<index>".
@@ -211,17 +215,19 @@ func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
 	return mount != "" && m.hidesPath(filepath.Join(mount, filepath.FromSlash(in.RemoteDir), in.DisplayName))
 }
 
-// hidesByRemoteName judges the names on Drive, all there is to go by when the
-// torrent's own is not on record: the file's, which is also the torrent's when it
-// has a single one, and the pack folder's, "<torrent name> [<hash8>]".
-func (m *managerCurtain) hidesByRemoteName(hash string, in publicationintent.Intent) bool {
-	if m.remote[strings.ToLower(in.DisplayName)] || curtainHidden(hash, in.DisplayName, m.curtain) {
-		return true
-	}
-	if len(hash) < 8 {
+// hidesByFileName judges the file's name on Drive, which is also the torrent's
+// when it has a single one: it counts while the torrent's own is not on record.
+func (m *managerCurtain) hidesByFileName(hash string, in publicationintent.Intent) bool {
+	return m.remote[strings.ToLower(in.DisplayName)] || curtainHidden(hash, in.DisplayName, m.curtain)
+}
+
+// hiddenPackFolder tells a pack folder, "<torrent name> [<hash8>]", with a hidden
+// name. The server made it from the torrent's real name.
+func (m *managerCurtain) hiddenPackFolder(hash, dir string) bool {
+	if len(hash) < 8 || len(m.curtain.Names) == 0 {
 		return false
 	}
-	for part := range strings.SplitSeq(in.RemoteDir, "/") {
+	for part := range strings.SplitSeq(dir, "/") {
 		if name, ok := strings.CutSuffix(part, " ["+hash[:8]+"]"); ok {
 			return m.remote[strings.ToLower(name)] || curtainHidden(hash, name, m.curtain)
 		}

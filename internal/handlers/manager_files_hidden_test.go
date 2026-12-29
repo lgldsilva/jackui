@@ -135,13 +135,21 @@ func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
 			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Secret", FilePath: "/data/one.mkv", Linked: true, Status: downloads.StatusCompleted}}},
 		{name: "a linked row in a hidden folder", filter: hiddenDownloadFilter{curtain: names("secret").curtain, prefixes: []string{"/data/x"}}, want: []string{"drive:p2", "drive:p3"}, intents: pack,
 			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Secret", FilePath: "/data/x/one.mkv", Linked: true, Status: downloads.StatusCompleted}}},
-		{name: "a file named like a favourite, torrent still downloading", known: &knownFake{}, filter: names("one.mkv"), want: []string{"drive:k1", "local:9:0"},
+		{name: "a file named like a favourite, torrent still downloading", known: &knownFake{}, filter: names("one.mkv"), want: []string{"local:9:0"}, // which of the two it names is not known yet
 			rows:    []downloads.Download{{ID: 9, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Pack", FilePath: "/cache/Pack/one.mkv", Status: downloads.StatusDownloading}},
 			intents: []publicationintent.Intent{mgrIntent("k1", mgrHashA, "0", "", "one.mkv")}},
 		{name: "torrent by a name Drive does not take", known: &knownFake{}, filter: names(`pa/c\k`), want: []string{},
 			intents: []publicationintent.Intent{mgrIntent("d1", mgrHashA, "0", "Pa_c_k ["+mgrHashA[:8]+"]", "one.mkv"), mgrIntent("d2", mgrHashB, "0", "", `pa_c\k`)}},
 		{name: "torrent by name, path and label sent with the request", known: &knownFake{}, filter: names("pack"), want: []string{"drive:p3", "local:8:0"}, intents: pack,
 			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Show S01E01", FilePath: "Pack/one.mkv", Status: downloads.StatusPaused}}},
+		{name: "torrent by name, absolute path and label from an old client", known: &knownFake{}, filter: names("pack"), want: []string{"drive:p3", "local:8:0"}, intents: pack,
+			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Other", FilePath: "/data/x.mkv", Status: downloads.StatusPaused}}},
+		{name: "torrent by name, its finished download was renamed", known: &knownFake{}, filter: names("pack"), want: []string{"drive:p3", "local:8:0"}, intents: pack,
+			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Clean", FilePath: "/data/x.mkv", Status: downloads.StatusCompleted}}},
+		{name: "torrent by name, only the last copy tells it", known: &knownFake{}, filter: names("pack"), want: []string{"drive:p3"},
+			intents: []publicationintent.Intent{mgrIntent("a1", mgrHashA, "0", "", "one.mkv"), mgrIntent("p3", mgrHashB, "0", "", "Other.mkv"), elsewhere(mgrIntent("z1", mgrHashA, "0", packA, "one.mkv"))}},
+		{name: "torrent by a name with nothing usable", known: &knownFake{}, filter: names(".."), want: []string{"drive:p3"},
+			intents: []publicationintent.Intent{mgrIntent("d1", mgrHashA, "0", "_ ["+mgrHashA[:8]+"]", "one.mkv"), mgrIntent("p3", mgrHashB, "0", "", "Other.mkv")}},
 		{name: "local sub-folder, record without that file", rows: []downloads.Download{whole}, filter: paths("/data/Pack/Extras"), want: []string{"drive:p1", "drive:p3", "local:1"}, intents: pack,
 			known: &knownFake{metas: map[string]*streamer.CachedMeta{mgrHashA: {Name: "Pack", Files: []streamer.CachedFile{{Index: 0, Path: "Pack/one.mkv"}}}}}},
 		{name: "local sub-folder, record without the torrent's name", rows: []downloads.Download{whole}, filter: paths("/data/Pack/Extras"), want: []string{"drive:p3", "local:1"}, intents: pack,
@@ -164,6 +172,17 @@ func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
 				t.Errorf("shown = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The only copy that tells the torrent's name may be archived: not in this list,
+// but the others are hidden all the same.
+func TestManagerFiles_ArchivedCopyTellsTheTorrent(t *testing.T) {
+	intents := &managerIntentsFake{rows: []publicationintent.Intent{mgrIntent("a1", mgrHashA, "0", "", "one.mkv")},
+		archived: []publicationintent.Intent{mgrIntent("a2", mgrHashA, "0", "Pack [aaaaaaaa]", "one.mkv")}}
+	filter := hiddenDownloadFilter{curtain: streamer.HiddenCurtain{Names: map[string]bool{"pack": true}}}
+	if got := mgrIDs(t, ManagerFilesDeps{Intents: intents, Known: &knownFake{}}, filter); len(got) != 0 {
+		t.Errorf("shown = %v, want none", got)
 	}
 }
 

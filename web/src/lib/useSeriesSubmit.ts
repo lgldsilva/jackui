@@ -5,6 +5,7 @@ import type { SeriesCatalog } from '../api/tmdb'
 import { usePublication } from '../components/publication/PublicationContext'
 import { publishSeries } from './seriesDrive'
 import type { SeriesOptions } from './seriesOptions'
+import type { Owned } from './seriesOwned'
 import { groupsFor, queueSeries, type QueueReport, type Selection, type SeriesJob } from './seriesQueue'
 import type { SeriesPlan } from './seriesSources'
 
@@ -17,7 +18,7 @@ function merged(last: QueueReport, prev?: QueueReport): QueueReport {
   }
 }
 
-export function useSeriesSubmit(initial: Selection, plan: SeriesPlan, catalog: SeriesCatalog) {
+export function useSeriesSubmit(initial: Selection, plan: SeriesPlan, catalog: SeriesCatalog, dropped: Owned['dropped']) {
   const { t } = useTranslation()
   const publications = usePublication()
   const [selected, setSelected] = useState(initial)
@@ -34,7 +35,7 @@ export function useSeriesSubmit(initial: Selection, plan: SeriesPlan, catalog: S
     running.current = controller
     setDone(0)
     try {
-      const job: SeriesJob = { catalog, groups, options, folders, last: report }
+      const job: SeriesJob = { catalog, groups, options, folders, dropped, last: report }
       const { drive } = options.dest
       const last = await (drive ? publishSeries(job, drive, { t, signal, progress: setDone }) : queueSeries(job, signal, setDone))
       if (signal.aborted) return

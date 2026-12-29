@@ -198,7 +198,8 @@ func resumePendingTransfers(deps *appDeps, d *downloads.Store) {
 		return
 	}
 	deps.pendingTransfers = ts
-	resume := handlers.TransferResume{Pending: ts, Tracker: deps.transferTracker, Downloads: d, Streamer: deps.streamSrv}
+	resume := handlers.TransferResume{Pending: ts, Tracker: deps.transferTracker, Downloads: d, Streamer: deps.streamSrv,
+		HiddenNow: handlers.HiddenNow(deps.streamSrv, deps.localBrowser, deps.authStore)}
 	if deps.access != nil {
 		resume.Allowed = deps.access.TransferAllowed
 	}

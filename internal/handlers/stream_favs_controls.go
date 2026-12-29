@@ -488,12 +488,24 @@ func StreamActive(s *streamer.Streamer, hidden ActiveFilter) gin.HandlerFunc {
 		if hidden != nil {
 			list = dropPrivateActive(list, func(hashes []string) map[string]bool { return hidden(c.Request.Context(), userID, hashes) })
 		}
-		curtain, err := hiddenCurtain(c, s, userID, false)
+		list, err := visibleActive(c, s, list, userID)
 		if abortIfNoCurtain(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, dropHiddenActive(list, curtain))
+		c.JSON(http.StatusOK, list)
 	}
+}
+
+// visibleActive applies the favourites' curtain; an empty list needs none.
+func visibleActive(c *gin.Context, s *streamer.Streamer, list []*streamer.TorrentInfo, userID int) ([]*streamer.TorrentInfo, error) {
+	if len(list) == 0 {
+		return list, nil
+	}
+	curtain, err := hiddenCurtain(c, s, userID, false)
+	if err != nil {
+		return nil, err
+	}
+	return dropHiddenActive(list, curtain), nil
 }
 
 // ActiveFilter returns which of these active torrents an account must not see.

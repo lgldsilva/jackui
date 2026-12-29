@@ -20,7 +20,7 @@ const catalog = { id: 7, title: 'Blue', year: 2024 } as SeriesCatalog
 const selected = new Map([[0, 0]])
 const groups = groupsFor([choice], selected)
 const job = (options: Partial<SeriesOptions> = {}, more: Partial<SeriesJob> = {}): SeriesJob =>
-  ({ catalog, groups, options: { ...DEFAULT_OPTIONS, ...options }, folders: new Map(), ...more })
+  ({ catalog, groups, options: { ...DEFAULT_OPTIONS, ...options }, folders: new Map(), dropped: [], ...more })
 const send = (j = job()) => queueSeries(j, new AbortController().signal, vi.fn())
 beforeEach(() => vi.resetAllMocks())
 

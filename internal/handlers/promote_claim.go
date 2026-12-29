@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -57,6 +58,25 @@ func (o *promoteOpts) checkSource(p *promotePlan) error {
 	if d.FilePath != p.src || d.KeepSeeding || d.Linked || d.Status != p.d.Status {
 		return errPromoteStale
 	}
+	return o.stillVisible(p, d)
+}
+
+// stillVisible judges the curtain again: something may have been hidden while the
+// copy waited, and the destination is one other people see. A move already
+// begun is finished: leaving it split would hide nothing.
+func (o *promoteOpts) stillVisible(p *promotePlan, d *downloads.Download) error {
+	if o.hiddenNow == nil || o.revealed || p.resume {
+		return nil
+	}
+	hidden, err := o.hiddenNow(pendingCtx(), o.userID)
+	switch {
+	case err != nil:
+		return err
+	case hidden.hides(*d):
+		return errPromoteNotFound
+	case hidden.hidesBelow(p.src):
+		return errPromoteNotWhole
+	}
 	return nil
 }
 
@@ -97,7 +117,7 @@ func promoteSourceID(info os.FileInfo) string {
 }
 
 func (o *promoteOpts) payload(p *promotePlan, queued bool) string {
-	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued, Revealed: o.revealed})
 	return string(raw)
 }
 
@@ -170,14 +190,15 @@ func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
 		o.dropSettled(p.pid, err)
 		return
 	}
-	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true, Revealed: o.revealed})
 	_ = o.pending.SetPayload(pendingCtx(), p.pid, string(raw))
 }
 
 // dropSettled removes the pending entry of a move that finished, or that can
 // no longer happen.
 func (o *promoteOpts) dropSettled(pid int64, err error) {
-	if err == nil || errors.Is(err, errPromoteDestTaken) || errors.Is(err, errPromoteCanceled) || errors.Is(err, errPromoteStale) {
+	if err == nil || slices.ContainsFunc([]error{errPromoteDestTaken, errPromoteCanceled, errPromoteStale, errPromoteNotFound, errPromoteNotWhole},
+		func(final error) bool { return errors.Is(err, final) }) {
 		_ = o.pending.Remove(pendingCtx(), pid)
 	}
 }

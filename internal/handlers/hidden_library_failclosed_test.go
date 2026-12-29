@@ -40,13 +40,31 @@ func TestLibraryCurtainReadErrorFailsClosed(t *testing.T) {
 	r.GET("/active", StreamActive(s, nil))
 	r.GET("/trackers/:hash", StreamTrackers(s, lib))
 	r.GET("/recommendations", Recommendations(lib, s, &tmdb.Client{}))
-	for _, path := range []string{"/library", "/library/hash/" + hashSecret, "/active", "/trackers/" + hashSecret, "/recommendations"} {
+	for _, path := range []string{"/library", "/library/hash/" + hashSecret, "/trackers/" + hashSecret, "/recommendations"} {
 		if code, body := call(t, r, http.MethodGet, path, ""); code != http.StatusServiceUnavailable || !strings.Contains(body, errCurtainUnavailable.Error()) {
 			t.Errorf("GET %s = %d %s, want 503 for the curtain", path, code, body)
 		}
 	}
-	// The local paths alone cannot be read either.
-	if _, err := dropHiddenLocalLibrary(cancelledGinCtx(uid), s, []library.Entry{*entry}, uid); err == nil {
+	// With nothing to hide, whether it could be told does not matter.
+	r.GET("/none", func(c *gin.Context) {
+		list, err := dropHiddenEntries(c, s, nil, uid, false)
+		c.JSON(http.StatusOK, gin.H{"n": len(list), "ok": err == nil})
+	})
+	if code, body := call(t, r, http.MethodGet, "/none", ""); code != http.StatusOK || !strings.Contains(body, `"ok":true`) {
+		t.Errorf("empty library = %d %s", code, body)
+	}
+	if code, body := call(t, r, http.MethodGet, "/active", ""); code != http.StatusOK || strings.TrimSpace(body) != "[]" {
+		t.Errorf("no active torrent = %d %s, want an empty list", code, body)
+	}
+	c := cancelledGinCtx(uid)
+	if _, err := visibleActive(c, s, []*streamer.TorrentInfo{{InfoHash: hashSecret}}, uid); err == nil {
+		t.Error("an active torrent was shown although the hidden ones could not be read")
+	}
+	// The local paths concern local files only.
+	if got, err := dropHiddenLocalLibrary(c, s, []library.Entry{*entry}, uid); err != nil || len(got) != 1 {
+		t.Errorf("torrents alone: %d, %v", len(got), err)
+	}
+	if _, err := dropHiddenLocalLibrary(c, s, []library.Entry{*entry, {InfoHash: localLibHash("Movies", "a.mkv")}}, uid); err == nil {
 		t.Error("the hidden local paths could not be read, and nothing said so")
 	}
 }

@@ -81,6 +81,8 @@ func TestPublicationListingsHonourTheCurtain(t *testing.T) {
 			packs: map[string]int{packA: 2}, files: []string{"a0", "a1"}, alone: []string{}, all: 2},
 		{name: "one file of a pack, by its local copy", filter: hiddenDownloadFilter{prefixes: []string{"/data/secret"}}, rows: extras,
 			packs: map[string]int{packA: 1, packB: 2}, files: []string{"a0"}, alone: []string{"s0"}, all: 4},
+		{name: "torrent by name, download under another label", filter: names("pack"), packs: map[string]int{packB: 2}, files: []string{}, alone: []string{"s0"}, all: 3,
+			rows: []downloads.Download{{ID: 1, UserID: 5, InfoHash: mgrHashA, FileIndex: 0, Name: "Label", FilePath: "/old/one.mkv", Status: downloads.StatusPaused}}},
 		{name: "folder on the Drive mount", filter: hiddenDownloadFilter{prefixes: []string{"/mnt/drive/Movies/" + packA}},
 			packs: map[string]int{packB: 2}, files: []string{}, alone: []string{"s0"}, all: 3},
 		{name: "loose file on the Drive mount", filter: hiddenDownloadFilter{prefixes: []string{"/mnt/drive/Movies/Alone.mkv"}},

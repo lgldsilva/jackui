@@ -21,6 +21,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/renamer"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/tmdb"
@@ -102,6 +103,9 @@ type PromoteDeps struct {
 	// hides is not found here either, so its name is never sent to the AI
 	// provider or TMDB; nil hides nothing.
 	Hidden func(c *gin.Context, userID int) (hiddenDownloadFilter, error)
+	// HiddenNow reads the curtain again when a queued copy starts, unless the
+	// request revealed hidden items; nil hides nothing.
+	HiddenNow func(ctx context.Context, userID int) (hiddenDownloadFilter, error)
 }
 
 // hidden is the caller's curtain; false once the request was refused because it
@@ -157,7 +161,7 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		o := &promoteOpts{allowed: d.Allowed, hidden: hidden, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
+		o := &promoteOpts{allowed: d.Allowed, hidden: hidden, hiddenNow: d.HiddenNow, revealed: middleware.IsRevealHidden(c), reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
 		plan, err := promotePreparePlan(o)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -206,7 +210,7 @@ func DownloadsPromoteBatch(d PromoteDeps) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, hidden: hidden, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
+		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, hidden: hidden, hiddenNow: d.HiddenNow, revealed: middleware.IsRevealHidden(c), reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
 		c.JSON(http.StatusOK, gin.H{"promoted": promoted, "failed": failed})
 	}
 }
@@ -391,6 +395,9 @@ type promoteOpts struct {
 	// starts; nil allows everything (authentication off).
 	allowed func(ctx context.Context, userID int) (bool, error)
 	hidden  hiddenDownloadFilter
+	// hiddenNow and revealed: see PromoteDeps.HiddenNow.
+	hiddenNow func(ctx context.Context, userID int) (hiddenDownloadFilter, error)
+	revealed  bool
 	// reqCtx is the request ctx, used ONLY for the synchronous validation reads
 	// (a dead client may abort those). The follow-ups that run after the file is
 	// moved (SetFilePath, StopSeed) have a ctx of their own and never inherit it. Nil
@@ -452,6 +459,8 @@ type promotePayload struct {
 	Queued bool `json:"queued,omitempty"`
 	// Refused: a resume found other content at the destination (settleResumed).
 	Refused bool `json:"refused,omitempty"`
+	// Revealed: the request had hidden items revealed, so it may move them.
+	Revealed bool `json:"revealed,omitempty"`
 }
 
 // promotePlan is a validated promote ready to copy. Validation is synchronous

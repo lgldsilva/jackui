@@ -67,6 +67,8 @@ type TransferResume struct {
 	// run it: the request that was checked is long gone. nil allows everything
 	// (authentication off); an error means "could not tell".
 	Allowed func(ctx context.Context, userID int) (bool, error)
+	// HiddenNow is PromoteDeps.HiddenNow.
+	HiddenNow func(ctx context.Context, userID int) (hiddenDownloadFilter, error)
 }
 
 // permitted reports whether a pending promote may go on. A refused or
@@ -209,7 +211,7 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 		return
 	}
 	files, bytes := lh.CountTree(pt.Src)
-	o := &promoteOpts{allowed: r.Allowed, store: store, s: s, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
+	o := &promoteOpts{allowed: r.Allowed, hiddenNow: r.HiddenNow, revealed: pl.Revealed, store: store, s: s, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
 	p := &promotePlan{d: d, src: pt.Src, dst: pt.Dst, srcInfo: info, files: files, bytes: bytes, pid: pt.ID, resume: resume}
 	label := safeBaseName(pt.Src, d.Name)
 	tr.SubmitFor(pl.UserID, label, "promote", files, bytes, func(job *transfer.Job) {

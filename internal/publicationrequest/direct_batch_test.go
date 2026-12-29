@@ -154,6 +154,55 @@ func TestDirectBatchIsIdempotentAndResumesCancelled(t *testing.T) {
 	}
 }
 
+// Only the cancelled files named are staged again: the caller was not told about
+// the others, hidden ones among them. With and without the bulk reads.
+func TestDirectBatchKeepsCancelledOnesNotNamed(t *testing.T) {
+	doc, hash, _ := syntheticPack(t, 4)
+	e := newBatchEnv(t, doc, hash, false)
+	ctx := context.Background()
+	req := DirectBatchRequest{InfoHash: hash.HexString(), All: true, Account: "a", Logical: "l"}
+	_, _, made := runBatch(t, e.svc, 5, req)
+	for _, in := range made[:2] {
+		if _, err := e.store.Cancel(ctx, 5, in.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	states := func() (out []publicationintent.State) {
+		for _, in := range made {
+			got, err := e.store.Get(ctx, in.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, got.State)
+		}
+		return out
+	}
+	const failed, staged = publicationintent.Failed, publicationintent.Staged
+	req.Restage = &[]int{}
+	p, _, each := runBatch(t, e.svc, 5, req)
+	if p.Existing != 2 || p.Skipped != 2 || p.Failed != 0 || len(each) != 2 || !reflect.DeepEqual(states(), []publicationintent.State{failed, failed, staged, staged}) {
+		t.Fatalf("none named: %+v, states %v", p, states())
+	}
+	for _, f := range p.Files {
+		if f.Skipped && f.Folder != "" {
+			t.Errorf("file %d tells the folder of its cancelled copy: %q", f.Index, f.Folder)
+		}
+	}
+	req.Restage = &[]int{made[1].Origin.FileIndex}
+	if p, _, _ = runBatch(t, e.svc, 5, req); p.Existing != 3 || p.Skipped != 1 || !reflect.DeepEqual(states(), []publicationintent.State{failed, staged, staged, staged}) {
+		t.Fatalf("one named: %+v, states %v", p, states())
+	}
+	named, err := e.svc.PrepareDirectBatch(ctx, 5, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Restage = nil
+	all, err := e.svc.PrepareDirectBatch(ctx, 5, req)
+	if err != nil || all.Key() == named.Key() {
+		t.Fatalf("the same job for two different requests (%v)", err)
+	}
+}
+
 // A file the torrent does not have is counted as failed (the first reason
 // kept); the others still go through.
 func TestDirectBatchCountsRefusedFiles(t *testing.T) {

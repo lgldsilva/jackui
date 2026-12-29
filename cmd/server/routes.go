@@ -744,6 +744,7 @@ func registerDownloadRoutes(api *gin.RouterGroup, deps *appDeps) {
 		Pending:    deps.pendingTransfers,
 		Cfg:        deps.cfg,
 		Hidden:     handlers.ManagerHiddenCurtain(deps.streamSrv, deps.localBrowser, deps.authStore),
+		HiddenNow:  handlers.HiddenNow(deps.streamSrv, deps.localBrowser, deps.authStore),
 	}
 	if deps.access != nil {
 		promoteDeps.Allowed = deps.access.TransferAllowed

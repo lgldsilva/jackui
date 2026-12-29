@@ -158,6 +158,9 @@ type ManagerFavoriteRows interface {
 // rows never returned). publicationintent.Store implements it via
 // OwnerRowsAfter.
 type ManagerIntentRows interface {
+	// OwnerIdentities lists every one of them, archived ones included: a copy
+	// may tell that another of the same torrent is hidden.
+	PublicationIdentities
 	OwnerRowsAfter(ctx context.Context, owner int64, afterID string, limit int) ([]publicationintent.Intent, error)
 }
 
@@ -310,6 +313,15 @@ func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userI
 // intent still marks its hash as represented, like a hidden row does.
 func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRows, progress PublicationProgress, represented map[string]bool, hidden *managerCurtain) ([]ManagerFile, error) {
 	var items []ManagerFile
+	if !hidden.empty() {
+		all, err := src.OwnerIdentities(ctx, owner, "")
+		if err != nil {
+			return nil, err
+		}
+		if err := hidden.learnAll(ctx, all); err != nil {
+			return nil, err
+		}
+	}
 	var after string
 	for {
 		if err := ctx.Err(); err != nil {

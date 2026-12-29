@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,9 +60,10 @@ func (f *managerRowsFake) OwnerRowsAfter(ctx context.Context, userID int, afterI
 
 // managerIntentsFake pages intents like publicationintent.OwnerRowsAfter.
 type managerIntentsFake struct {
-	rows   []publicationintent.Intent
-	owners []int64
-	err    error
+	archived []publicationintent.Intent // told by OwnerIdentities alone
+	rows     []publicationintent.Intent
+	owners   []int64
+	err      error
 	// stuck simulates a source whose keyset never advances.
 	stuck bool
 }
@@ -88,6 +90,10 @@ func (f *managerIntentsFake) OwnerRowsAfter(ctx context.Context, owner int64, af
 		}
 	}
 	return out, nil
+}
+
+func (f *managerIntentsFake) OwnerIdentities(context.Context, int64, string) ([]publicationintent.Intent, error) {
+	return slices.Concat(f.rows, f.archived), f.err
 }
 
 // managerFavoritesFake is the favorites listing the manager consumes.
