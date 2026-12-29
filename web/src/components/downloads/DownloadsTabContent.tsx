@@ -4,6 +4,7 @@ import { ActiveTab } from './ActiveTab'
 import { SeedingTab } from './SeedingTab'
 import { NetworkTab } from './NetworkTab'
 import type { Tab, TabDownloads, TabTorrents } from './tabs'
+import type { ConfirmedRemoval } from './useDownloadActions'
 import { DrivePublicationList } from '../publication/DrivePublicationList'
 import type { DriveTabPublications } from '../publication/useDrivePublications'
 import { publicationsForTab } from '../../lib/drivePublications'
@@ -45,7 +46,7 @@ export function DownloadsTabContent(props: {
   readonly onPromoteMany: (ds: DownloadEntry[]) => void
   /** hashes: live torrents without a download row, removed in the same go. */
   /** confirmed: the caller already asked, about whole torrents. */
-  readonly onDeleteMany: (ds: DownloadEntry[], hashes?: readonly string[], confirmed?: boolean) => void
+  readonly onDeleteMany: (ds: DownloadEntry[], hashes?: readonly string[], confirmed?: ConfirmedRemoval) => void
   readonly onStopSeedMany: (ds: DownloadEntry[]) => void
   readonly onRetryMany: (ds: DownloadEntry[]) => void
   readonly onSetPriority: (id: number, p: DownloadPriority) => void

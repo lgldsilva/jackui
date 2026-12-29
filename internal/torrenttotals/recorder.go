@@ -33,6 +33,7 @@ const (
 // Handle is one opening of a torrent (streamer.TorrentHandle). Comparable.
 type Handle interface {
 	Counters() streamer.TransferCounters
+	CoversSelection([][]int) bool
 }
 
 // Loaded is a torrent the client holds right now.
@@ -74,10 +75,11 @@ type Recorder struct {
 
 	// mu guards torrents. Never held while reading counters (client lock) or
 	// using the database.
-	mu       sync.Mutex
-	torrents map[string]*tracked
-	lookedAt time.Time // when the source was last listed
-	failing  bool
+	mu        sync.Mutex
+	flushDone chan struct{} // latest write, closed after memory catches up
+	torrents  map[string]*tracked
+	lookedAt  time.Time // when the source was last listed
+	failing   bool
 }
 
 // processStart: no torrent of this process was open before it.
@@ -123,7 +125,7 @@ type reading struct {
 // look reads the counters of the loaded torrents, and one last time of those
 // dropped or opened anew since the previous look. Unless all, it leaves out
 // those that a sample is enough for.
-func (r *Recorder) look(all bool) {
+func (r *Recorder) look(all bool) []reading {
 	at := r.now()
 	loaded := r.source()
 	known, measuring := r.handles()
@@ -153,6 +155,7 @@ func (r *Recorder) look(all bool) {
 		t.see(s.look)
 	}
 	r.lookedAt = at
+	return seen
 }
 
 // handles returns the open handles, and which torrents are being measured.
@@ -171,8 +174,15 @@ func (r *Recorder) handles() (open map[string]Handle, measuring map[string]bool)
 
 // sample measures every torrent some download row refers to.
 func (r *Recorder) sample(ctx context.Context) {
-	r.look(true)
+	seen := r.look(true)
 	rows, err := r.rows(ctx)
+	covered := make(map[string]bool)
+	for _, s := range seen {
+		row := rows[s.hash]
+		if s.look.running && !s.look.counters.Complete() && row.Finished && row.SelectedBytes > 0 && s.look.counters.HeldBytes >= row.SelectedBytes {
+			covered[s.hash] = s.handle.CoversSelection(row.Selections)
+		}
+	}
 	now := r.now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -185,6 +195,11 @@ func (r *Recorder) sample(ctx context.Context) {
 			continue
 		}
 		row, found := rows[h]
+		// The proof only belongs to this look, never to a previous opening.
+		if covered[h] {
+			t.trail[len(t.trail)-1].covered = true
+		}
+		row.Selections = nil
 		t.settle(row, found, now)
 		if t.handle == nil && !found {
 			delete(r.torrents, h)
@@ -209,6 +224,11 @@ func (r *Recorder) rows(ctx context.Context) (map[string]Row, error) {
 func (r *Recorder) flush(ctx context.Context, all bool) {
 	deltas := r.pending(all)
 	if all || len(deltas) > 0 {
+		done := make(chan struct{})
+		r.mu.Lock()
+		r.flushDone = done
+		r.mu.Unlock()
+		defer close(done)
 		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 		err := r.store.Add(wctx, deltas)
 		cancel()

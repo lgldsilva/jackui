@@ -46,6 +46,15 @@ var selNames = []string{"a.mkv", "b.mkv", "c.mkv", "d.mkv"}
 
 func newSelFixture(t *testing.T, selected ...int) *selFixture {
 	t.Helper()
+	return selectionFixture(t, newLoopbackClient, selected...)
+}
+
+func newLoopbackClient(dir string) (*Streamer, error) {
+	return newWithClientForTesting(dir, loopbackConfig(dir))
+}
+
+func selectionFixture(t *testing.T, client func(string) (*Streamer, error), selected ...int) *selFixture {
+	t.Helper()
 	f := &selFixture{cache: t.TempDir(), bulk: t.TempDir(), layout: map[int]string{}, stopped: map[int]bool{}}
 	src := filepath.Join(t.TempDir(), "Pack")
 	rng := rand.NewChaCha8([32]byte{7})
@@ -69,7 +78,7 @@ func newSelFixture(t *testing.T, selected ...int) *selFixture {
 		f.layout[i] = filepath.Join(f.bulk, "renamed-"+selNames[i])
 		selWrite(t, f.layout[i], f.content[i])
 	}
-	if f.s, err = newWithClientForTesting(f.cache, loopbackConfig(f.cache)); err != nil {
+	if f.s, err = client(f.cache); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.s.Client().Close() })

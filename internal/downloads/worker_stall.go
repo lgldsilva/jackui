@@ -62,13 +62,19 @@ func (w *Worker) demoteStalledGroup(victims []*trackedDL, qs QueueSettings) {
 	if err != nil || len(demoted) == 0 {
 		return
 	}
+	released := releasedFiles{}
 	w.mu.Lock()
 	for _, td := range victims {
+		if td.whole != nil {
+			released.whole(td.hash)
+		}
+		released.add(td.hash, td.file)
 		delete(w.tracked, td.id)
 		w.retries.forget(td.id)
 		w.unregisterLocked(td)
 	}
 	w.mu.Unlock()
+	w.reconcileReleased(released)
 	rep := victims[0]
 	stalls := w.maxStallCount(demoted, rep.userID)
 	log.Printf("downloads: torrent %q stalled (no seed for %dm) → %d row(s) requeued (stall #%d)",

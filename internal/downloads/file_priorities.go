@@ -15,7 +15,7 @@ import (
 // therefore derived from the UNION of rows that want a file — tracked rows
 // plus in-flight inits that already claimed theirs.
 //
-// Whole-torrent rows are deliberately absent from the union: DownloadAll
+// Whole-torrent rows are counted separately: DownloadAll
 // raises PIECE priorities, and anacrolix takes the max of piece and file
 // priority (Piece.purePriority), so lowering a file never stops a
 // whole-torrent row.
@@ -23,19 +23,22 @@ import (
 // wantedPathsLocked returns the torrent-relative paths wanted by any row of
 // hash. Paths (not *torrent.File pointers) so a row tracked against an older
 // handle of the same torrent still counts. Caller holds w.mu.
-func (w *Worker) wantedPathsLocked(hash metainfo.Hash) map[string]bool {
+func (w *Worker) wantedPathsLocked(hash metainfo.Hash) (map[string]bool, bool) {
+	whole := false
 	out := make(map[string]bool)
 	for _, td := range w.tracked {
+		whole = whole || (td.hash == hash && td.whole != nil)
 		if td.hash == hash && td.file != nil {
 			out[td.file.Path()] = true
 		}
 	}
 	for id, f := range w.pendingWant {
-		if w.pendingHash[id] == hash {
+		whole = whole || (w.pendingHash[id] == hash && f == nil)
+		if w.pendingHash[id] == hash && f != nil {
 			out[f.Path()] = true
 		}
 	}
-	return out
+	return out, whole
 }
 
 // reconcileFilePriorities brings the given files of hash in line with the
@@ -44,17 +47,20 @@ func (w *Worker) wantedPathsLocked(hash metainfo.Hash) map[string]bool {
 // removed/paused row released, or every file after a group init), so files
 // nobody asked about keep whatever priority they had.
 func (w *Worker) reconcileFilePriorities(hash metainfo.Hash, files []*torrent.File) {
-	if len(files) == 0 {
-		return
-	}
 	// prioMu makes "read the union, then apply it" atomic against a concurrent
 	// claim; without it a reconcile that read the union before another init's
 	// claim could cancel that init's file right after it was marked wanted.
 	w.prioMu.Lock()
 	defer w.prioMu.Unlock()
 	w.mu.Lock()
-	wanted := w.wantedPathsLocked(hash)
+	wanted, whole := w.wantedPathsLocked(hash)
 	w.mu.Unlock()
+	// A label applied while DownloadAll was active raised every file too.
+	if !whole && w.streamer != nil {
+		if t := w.streamer.CancelWholeDownload(hash); t != nil {
+			files = t.Files()
+		}
+	}
 	for _, f := range files {
 		if f == nil {
 			continue
@@ -105,6 +111,13 @@ func (r releasedFiles) add(hash metainfo.Hash, f *torrent.File) {
 		return
 	}
 	r[hash] = append(r[hash], f)
+}
+
+// whole schedules reconciliation even when no individual file was released.
+func (r releasedFiles) whole(hash metainfo.Hash) {
+	if _, ok := r[hash]; !ok && hash != (metainfo.Hash{}) {
+		r[hash] = nil
+	}
 }
 
 // reconcileReleased re-derives the priority of every released file.

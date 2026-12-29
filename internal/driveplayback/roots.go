@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/lgldsilva/jackui/internal/dbutil"
 )
 
 // destination is a Drive destination and where it is mounted ("" = nowhere).
@@ -132,7 +134,7 @@ func closest(all []destination, path string) []destination {
 	return out
 }
 
-func queryAll[T any](ctx context.Context, db *sql.DB, query string, scan func(*sql.Rows) (T, error), args ...any) ([]T, error) {
+func queryAll[T any](ctx context.Context, db dbutil.Reader, query string, scan func(*sql.Rows) (T, error), args ...any) ([]T, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

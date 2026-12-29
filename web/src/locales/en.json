@@ -66,6 +66,11 @@
     "driveFolders": "Those already on Drive stay in: {{folders}}",
     "conflict": "“{{title}}” already downloads to more than one folder. Choose one:",
     "pick": "Choose a folder",
+    "sourceFailed": "Could not verify this episode’s source.",
+    "destinationRefused": "Destination refused. Choose another folder.",
+    "destinationUnavailable": "The destination could not be checked. Try again later.",
+    "queueRefused": "The server refused this download. Review the source and options.",
+    "queueUnavailable": "Could not confirm the download. Try again.",
     "defaultDest": "Default destination"
   },
   "manager": {
@@ -187,6 +192,9 @@
       "scope_other": "If ticked, the files of {{count}} local downloads ({{size}}) are deleted for good, with no trash. Streams and Google Drive copies are not included.",
       "archivedNote": "Archived downloads are included: if ticked, their files are deleted too.",
       "archivedLeft": "Archived items of these torrents are left out: they stay in the Archived tab, with their files.",
+      "archivedMixed": "Archived downloads: {{gone}} included (if ticked, their files are deleted too) and {{kept}} left out (they stay in the Archived tab, with their files).",
+      "streamsStayed": "Download removed, but the stream of {{count}} torrent could not be ended (it may be in use).",
+      "streamsStayed_other": "Downloads removed, but the streams of {{count}} torrents could not be ended (they may be in use).",
       "open": "Open in Local",
       "openNamed": "Open “{{name}}” in Local",
       "running": "Removing and deleting files…",
@@ -1102,6 +1110,7 @@
       "removeDownloadsMessage": "Stop and remove {{count}} torrent from the list? Streaming/transcode sessions opened by Play are also ended.",
       "removeDownloadsMessage_other": "Stop and remove {{count}} torrents ({{fileCount}} files) from the list? Streaming/transcode sessions opened by Play are also ended.",
       "removeFailed": "Failed to remove {{count}} torrent (#{{ids}}).",
+      "removeFailedRows": "Failed to remove download entries (#{{ids}}).",
       "removeFailed_other": "Failed to remove {{count}} torrents (#{{ids}}).",
       "promoteResult": "{{promoted}} promoted, {{failed}} failed: {{details}}",
       "stopSeedTitle": "Stop and remove from list?",
@@ -2726,6 +2735,7 @@
         "notAllowed": "this account may no longer publish to Drive",
         "ownDownload": "you already have this file downloaded; seed it from Downloads",
         "inUse": "the torrent is in use; seeding starts when it is released",
+        "trackerRefused": "the tracker refused this torrent; it may need the new .torrent file from the site",
         "archived": "this file's seed is archived; unarchive it to seed"
       },
       "errors": {

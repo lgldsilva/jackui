@@ -193,13 +193,17 @@ func TestAdd_PreservesExistingLinkage(t *testing.T) {
 		t.Fatalf("empty re-favourite must not unlink: %+v", favs)
 	}
 
-	// Re-favourite with a NEW hash → the newer linkage wins.
+	// The same name with ANOTHER hash is another torrent: both stay.
 	if err := f.Add(context.Background(), "Movie", h2, "magnet:two", "manual", 1); err != nil {
 		t.Fatal(err)
 	}
 	favs, _ = f.List(context.Background(), 1, false, true)
-	if len(favs) != 1 || favs[0].InfoHash != h2 || favs[0].Magnet != "magnet:two" {
-		t.Fatalf("non-empty re-favourite must relink: %+v", favs)
+	magnets := map[string]string{}
+	for _, fav := range favs {
+		magnets[fav.InfoHash] = fav.Magnet
+	}
+	if len(favs) != 2 || magnets[h1] != "magnet:one" || magnets[h2] != "magnet:two" {
+		t.Fatalf("a torrent of the same name must not replace the other: %+v", favs)
 	}
 }
 

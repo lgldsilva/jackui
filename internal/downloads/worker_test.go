@@ -291,6 +291,7 @@ func TestWorker_FailOrRetryAtMax(t *testing.T) {
 		DataDir:  t.TempDir(),
 	})
 
+	setDownloading(t, store, *d)
 	w.mu.Lock()
 	w.pending[d.ID] = func() {}
 	setInitFailures(w, d.ID, maxInitRetries-1)

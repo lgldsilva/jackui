@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/types"
 )
@@ -100,6 +101,24 @@ func (s *Streamer) SetWholeWanted(hash metainfo.Hash, wanted bool) {
 	if wanted && t != nil && t.Info() != nil {
 		s.offerPieces(t, pieceSpan{0, t.NumPieces()})()
 	}
+}
+
+// CancelWholeDownload releases only the handle marked by SetWholeWanted.
+// The worker restores the remaining per-file selections on that handle.
+func (s *Streamer) CancelWholeDownload(hash metainfo.Hash) *torrent.Torrent {
+	s.prioMu.Lock()
+	defer s.prioMu.Unlock()
+	s.mu.Lock()
+	e := s.active[hash]
+	if e == nil || e.t == nil || e.wholeWanted != e.t {
+		s.mu.Unlock()
+		return nil
+	}
+	t := e.t
+	e.wholeWanted = nil
+	s.mu.Unlock()
+	t.CancelPieces(0, t.NumPieces())
+	return t
 }
 
 // ActiveList returns a snapshot of every torrent currently loaded by the

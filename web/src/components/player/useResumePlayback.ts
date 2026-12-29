@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TorrentInfo, libraryGetByHash, libraryUpdateResume, isIOS } from '../../api/client'
 import { clientLog } from '../../lib/diag'
 import type { CastPosition } from './useCast'
@@ -30,13 +30,7 @@ export function useResumePlayback(deps: {
     libraryEntryID, resumePosition, setLibraryEntryID, setResumePosition, setShowResumePrompt, castPositionRef,
   } = deps
 
-  const applyLibraryEntry = (entry: { id: number; resumeSeconds: number; durationSeconds: number } | null) => {
-    if (!entry) return
-    setLibraryEntryID(entry.id)
-    if (entry.resumeSeconds > 30 && entry.durationSeconds > 0 && entry.resumeSeconds < entry.durationSeconds - 30) {
-      setResumePosition(entry.resumeSeconds)
-    }
-  }
+  const [saved, setSaved] = useState<{ hash: string; file: number; seconds: number } | null>(null)
 
   // Mirror the values the unmount cleanup needs into a ref, refreshed every
   // render. This lets the cleanup run ONLY on real unmount (deps: []) while
@@ -65,13 +59,26 @@ export function useResumePlayback(deps: {
     }
   }, [])
 
-  // After torrent metadata loads, fetch the library entry to know if we have a saved resume position
+  // The entry ID belongs to the whole torrent, the position to just one file.
+  const hash = info?.infoHash?.toLowerCase()
   useEffect(() => {
-    if (!info?.infoHash || incognito) return
-    const hash = info.infoHash
-    libraryGetByHash(hash).then(applyLibraryEntry).catch(() => {})
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [info?.infoHash])
+    setSaved(null)
+    if (!hash || incognito) return
+    let current = true
+    libraryGetByHash(hash).then(entry => {
+      if (!current || !entry || entry.infoHash.toLowerCase() !== hash) return
+      setLibraryEntryID(entry.id)
+      const { resumeSeconds: seconds, durationSeconds, lastFileIndex, primaryFileIndex } = entry
+      const file = lastFileIndex >= 0 ? lastFileIndex : primaryFileIndex
+      if (file >= 0 && seconds > 30 && seconds < durationSeconds - 30) setSaved({ hash, file, seconds })
+    }).catch(() => {})
+    return () => { current = false }
+  }, [hash, incognito, setLibraryEntryID])
+
+  useEffect(() => {
+    const matches = saved && saved.hash === hash && saved.file === selectedFile
+    setResumePosition(matches ? saved.seconds : null)
+  }, [hash, selectedFile, saved, setResumePosition])
 
   // One-shot guard for the URL-supplied seek. Without it we'd re-apply the
   // initial seek every time `canplay` fires (which happens on each format

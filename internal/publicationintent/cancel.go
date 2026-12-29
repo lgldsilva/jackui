@@ -97,8 +97,10 @@ func (s *Store) whyNotOwned(ctx context.Context, owner int64, id string) error {
 // useFiles waits for a removal of downloaded files that is under way: the
 // publication is then either seen by it or finds the file gone.
 func useFiles(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, dbutil.FilesUseLockSQL)
-	return err
+	if _, err := tx.ExecContext(ctx, dbutil.FilesUseLockSQL); err != nil {
+		return err
+	}
+	return AuthorizeEffect(dbutil.WithReader(ctx, &dbutil.Tx{Tx: tx}))
 }
 
 // CancelPackSample captures primary counters before the cancellation fences the readers.

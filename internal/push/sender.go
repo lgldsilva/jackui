@@ -14,6 +14,7 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 
 	"github.com/lgldsilva/jackui/internal/httpretry"
+	"github.com/lgldsilva/jackui/internal/netguard"
 )
 
 // Sender fans a notification out to the user's in-app feed and every Web Push
@@ -50,15 +51,6 @@ func NewSender(store *Store) (*Sender, error) {
 // PublicKey exposes the VAPID public key for PushManager.subscribe.
 func (s *Sender) PublicKey() string { return s.publicKey }
 
-// isBlockedPushIP mirrors isBlockedFetchIP (internal/streamer/ssrf.go — unexported
-// there, and pushing must not import the streamer): loopback, private
-// RFC1918/ULA, link-local and unspecified addresses are off-limits for
-// server-side POSTs.
-func isBlockedPushIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified()
-}
-
 // resolveEndpointHost is the DNS hook ValidateEndpoint uses; tests stub it so
 // they never touch the network.
 var resolveEndpointHost = func(ctx context.Context, host string) ([]net.IPAddr, error) {
@@ -69,9 +61,7 @@ var resolveEndpointHost = func(ctx context.Context, host string) ([]net.IPAddr, 
 // POSTs to them with the VAPID Authorization header attached, so an
 // attacker-chosen endpoint is an authenticated SSRF probe of the homelab /
 // cloud-metadata network. Require https:// and a resolvable, public host.
-// Residual note: between this resolve-and-check and webpush's own dial a DNS
-// rebinding window remains; the send-time re-check narrows it (fully closing it
-// would mean dialing the validated IPs, as streamer's ssrfDialContext does).
+// The sender also validates every dial, including after a DNS change.
 func ValidateEndpoint(endpoint string) error {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
@@ -79,7 +69,7 @@ func ValidateEndpoint(endpoint string) error {
 	}
 	host := u.Hostname()
 	if ip := net.ParseIP(host); ip != nil {
-		if isBlockedPushIP(ip) {
+		if netguard.IsBlockedIP(ip) {
 			return fmt.Errorf("push endpoint host %s is not a public address", host)
 		}
 		return nil
@@ -91,7 +81,7 @@ func ValidateEndpoint(endpoint string) error {
 		return fmt.Errorf("push endpoint host %q does not resolve", host)
 	}
 	for _, ia := range ips {
-		if isBlockedPushIP(ia.IP) {
+		if netguard.IsBlockedIP(ia.IP) {
 			return fmt.Errorf("push endpoint host %s is not a public address", host)
 		}
 	}
@@ -142,7 +132,13 @@ func (s *Sender) SendCommitted(ctx context.Context, userID int, title, body, mag
 		// Sends are sequential and slow (10s each at worst): the browser may have
 		// signed out or changed hands since the list was read. Unsure = not sent;
 		// the feed already has the notification.
-		if owns, err := s.store.Owns(ctx, userID, sub.Endpoint); err != nil || !owns {
+		owns, err := s.store.Owns(ctx, userID, sub.Endpoint)
+		if err != nil {
+			// Keep the capability URL out of logs, including database errors.
+			log.Printf("push: subscription ownership check failed for user %d (%T)", userID, err)
+			continue
+		}
+		if !owns {
 			continue
 		}
 		s.sendOne(ctx, sub, msg)
@@ -157,6 +153,19 @@ func payloadFor(title, body, magnet, url string) []byte {
 	}
 	msg, _ := json.Marshal(payload{Title: title, Body: body, Magnet: magnet, URL: url}) // plain strings: cannot fail
 	return msg
+}
+
+var pushTransport = netguard.NewTransport()
+
+func (s *Sender) pushClient() *http.Client {
+	client := &http.Client{
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if s.endpointGuard != nil {
+		client.Transport = pushTransport
+	}
+	return client
 }
 
 func (s *Sender) sendOne(ctx context.Context, sub Subscription, msg []byte) {
@@ -178,7 +187,7 @@ func (s *Sender) sendOne(ctx context.Context, sub Subscription, msg []byte) {
 		Subscriber:      s.subscriber,
 		VAPIDPublicKey:  s.publicKey,
 		VAPIDPrivateKey: s.privateKey,
-		HTTPClient:      &http.Client{Timeout: 10 * time.Second},
+		HTTPClient:      s.pushClient(),
 	})
 	if err != nil {
 		log.Printf("push: send to %s failed: %v", httpretry.HostOnly(sub.Endpoint), httpretry.RedactURL(err))

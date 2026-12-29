@@ -110,7 +110,16 @@ func (w *Worker) startWhole(ctx context.Context, d Download, hash metainfo.Hash,
 	}
 	w.prioMu.Lock()
 	defer w.prioMu.Unlock()
-	if len(w.liveRows(ctx, rows)) == 0 {
+	w.mu.Lock()
+	live := w.initLiveLocked(ctx, d.ID)
+	if live && w.ownsPendingLocked(d.ID, initGen(ctx)) {
+		if w.pendingWant == nil {
+			w.pendingWant = make(map[int]*torrent.File)
+		}
+		w.pendingWant[d.ID], w.pendingHash[d.ID] = nil, hash
+	}
+	w.mu.Unlock()
+	if !live {
 		return false
 	}
 	w.streamer.SetWholeWanted(hash, true)

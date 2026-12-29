@@ -23,7 +23,7 @@ func TestForOwnerListsOnlyTheOwnersIntentsNewestFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := store.ForOwner(ctx, 7, 10)
+	got, err := store.ForOwner(ctx, 7, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,16 +35,16 @@ func TestForOwnerListsOnlyTheOwnersIntentsNewestFirst(t *testing.T) {
 			t.Fatalf("listed another owner's intent %+v", in)
 		}
 	}
-	if got, err := store.ForOwner(ctx, 7, 2); err != nil || len(got) != 2 {
+	if got, err := store.ForOwner(ctx, 7, 2, nil); err != nil || len(got) != 2 {
 		t.Fatalf("limit 2: %d err=%v", len(got), err)
 	}
-	if got, err := store.ForOwner(ctx, 99, 10); err != nil || len(got) != 0 {
+	if got, err := store.ForOwner(ctx, 99, 10, nil); err != nil || len(got) != 0 {
 		t.Fatalf("owner without intents: %d err=%v", len(got), err)
 	}
 	for name, call := range map[string]func() error{
-		"zero limit": func() error { _, err := store.ForOwner(ctx, 7, 0); return err },
-		"huge limit": func() error { _, err := store.ForOwner(ctx, 7, MaxOwnerList+1); return err },
-		"nil store":  func() error { _, err := (*Store)(nil).ForOwner(ctx, 7, 1); return err },
+		"zero limit": func() error { _, err := store.ForOwner(ctx, 7, 0, nil); return err },
+		"huge limit": func() error { _, err := store.ForOwner(ctx, 7, MaxOwnerList+1, nil); return err },
+		"nil store":  func() error { _, err := (*Store)(nil).ForOwner(ctx, 7, 1, nil); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s: err=%v, want ErrInvalid", name, err)
@@ -80,14 +80,14 @@ func TestForOwnerKeepsUnfinishedIntentsPastTheLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := store.ForOwner(ctx, 7, 2)
+	got, err := store.ForOwner(ctx, 7, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].ID != "backlog-d" || got[1].ID != "backlog-a" || got[1].State != Staged {
 		t.Fatalf("limit 2: %v, want backlog-d then the staged backlog-a", ids(intentsAsCandidates(got)))
 	}
-	all, err := store.ForOwner(ctx, 7, MaxOwnerList)
+	all, err := store.ForOwner(ctx, 7, MaxOwnerList, nil)
 	if err != nil || len(all) != 4 || all[0].ID != "backlog-d" || all[3].ID != "backlog-a" {
 		t.Fatalf("full page: %v err=%v, want d, c, b, a", ids(intentsAsCandidates(all)), err)
 	}

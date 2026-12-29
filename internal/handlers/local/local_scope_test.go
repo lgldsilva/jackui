@@ -132,3 +132,22 @@ func TestLocalUserScopeIsolation(t *testing.T) {
 		assertNotLeaked(t, w, secret)
 	})
 }
+
+func TestDeviceAdminLocalScope(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("DELETE", "/?user=other", nil)
+	c.Set("auth.claims", &auth.Claims{UserID: 1, Username: "mine", Role: auth.RoleAdmin, AMR: auth.AMRDevice})
+	if got := scopeUser(c); got != "mine" {
+		t.Errorf("scope = %q", got)
+	}
+	if isAdminMove(c) {
+		t.Error("move allowed")
+	}
+	if canModifyMount(c, "shared") {
+		t.Error("modification allowed")
+	}
+	r := NewDeleteRule(c, nil, nil, nil)
+	if !r.Refresh(t.Context()) || r.admin {
+		t.Error("background deletion retained admin")
+	}
+}

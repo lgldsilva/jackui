@@ -59,7 +59,7 @@ func (m *HLSSessionManager) admitLocked(owner string) (*HLSSession, error) {
 		}
 		delete(m.sess, victim.Key)
 	}
-	if m.maxSessions > 0 && len(m.sess)+len(m.starting) >= m.maxSessions {
+	if m.maxSessions > 0 && m.sessionCountLocked() >= m.maxSessions {
 		if victim != nil {
 			m.sess[victim.Key] = victim // undo: refusing anyway, keep it alive
 		}
@@ -72,6 +72,22 @@ func (m *HLSSessionManager) admitLocked(owner string) (*HLSSession, error) {
 	return victim, nil
 }
 
+// A switch holds one session slot even while the old track is still live.
+func (m *HLSSessionManager) switchingLocked(key string) bool {
+	old := m.pending[key].previous
+	return old != nil && m.sess[old.Key] == old
+}
+
+func (m *HLSSessionManager) sessionCountLocked() int {
+	n := len(m.sess)
+	for key := range m.starting {
+		if !m.switchingLocked(key) {
+			n++
+		}
+	}
+	return n
+}
+
 func (m *HLSSessionManager) ownerCountLocked(owner string) int {
 	n := 0
 	for _, s := range m.sess {
@@ -79,8 +95,8 @@ func (m *HLSSessionManager) ownerCountLocked(owner string) int {
 			n++
 		}
 	}
-	for _, o := range m.startingOwner {
-		if o == owner {
+	for key, o := range m.startingOwner {
+		if o == owner && !m.switchingLocked(key) {
 			n++
 		}
 	}

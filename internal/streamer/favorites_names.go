@@ -9,17 +9,20 @@ func (f *FavoritesStore) Names(ctx context.Context) (map[string]bool, error) {
 	if f == nil {
 		return names, nil
 	}
-	rows, err := f.db.QueryContext(ctx, "SELECT DISTINCT name FROM favorites")
+	rows, err := f.db.QueryContext(ctx, `SELECT name, COALESCE(info_hash, ''), COALESCE(magnet, '') FROM favorites`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var name, hash, magnet string
+		if err := rows.Scan(&name, &hash, &magnet); err != nil {
 			return nil, err
 		}
 		names[name] = true
+		if plain := plainName(name, favoriteHash(hash, magnet)); plain != "" {
+			names[plain] = true
+		}
 	}
 	return names, rows.Err()
 }

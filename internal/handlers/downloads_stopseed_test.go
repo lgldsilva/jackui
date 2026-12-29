@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -128,5 +130,53 @@ func TestDownloadsBatchStopSeed_RemovesRows(t *testing.T) {
 	}
 	if len(remover.ids) != 2 {
 		t.Errorf("worker must tear down both rows, got %v", remover.ids)
+	}
+}
+
+// The torrent is shared: stopping one row must not stop the seed another user
+// keeps, with or without a worker on this node.
+func TestDownloadsStopSeed_KeepsTheSeedOfAnotherUser(t *testing.T) {
+	var h metainfo.Hash
+	if err := h.FromHexString(hgAValidHash); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ shared, batch, pinned bool }{
+		"shared":        {shared: true, pinned: true},
+		"shared, batch": {shared: true, batch: true, pinned: true},
+		"alone":         {},
+		"alone, batch":  {batch: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, s := hgAStore(t), streamer.NewForTesting()
+			d := mustCreateDownload(t, store, hgAValidHash, downloads.StatusCompleted)
+			if tc.shared {
+				other, err := store.Create(t.Context(), downloads.Download{UserID: 7, InfoHash: hgAValidHash, Magnet: "m"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := store.SetStatus(t.Context(), 7, other.ID, downloads.StatusCompleted); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.PinSeed(h)
+			var w *httptest.ResponseRecorder
+			if tc.batch {
+				body := `{"ids":[` + strconv.Itoa(d.ID) + `]}`
+				w = invokeCoverageHandler(t, DownloadsBatchStopSeed(store, s, nil), http.MethodPost, "/stop", body)
+			} else {
+				router := gin.New()
+				router.POST("/:id", DownloadsStopSeed(store, s, nil))
+				w = hgADo(router, "POST", "/"+strconv.Itoa(d.ID), nil)
+			}
+			if w.Code >= 300 {
+				t.Fatalf("status = %d: %s", w.Code, w.Body)
+			}
+			if _, err := store.Get(t.Context(), d.UserID, d.ID); err == nil {
+				t.Error("the stopped row stayed in the list")
+			}
+			if got := s.IsSeedPinned(h); got != tc.pinned {
+				t.Errorf("seed kept = %v, want %v", got, tc.pinned)
+			}
+		})
 	}
 }

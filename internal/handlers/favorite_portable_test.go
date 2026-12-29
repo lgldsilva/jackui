@@ -58,14 +58,19 @@ func favoriteMagnet(t *testing.T, favs *streamer.FavoritesStore, userID int, nam
 	return ""
 }
 
-func favTorrentServer(t *testing.T, s *streamer.Streamer) (link string, h metainfo.Hash) {
+func favMetainfo(t *testing.T) *metainfo.MetaInfo {
 	t.Helper()
 	piece := metainfo.HashBytes([]byte("zzzz"))
 	infoBytes, err := bencode.Marshal(metainfo.Info{Name: "Fav.mkv", PieceLength: 1 << 14, Pieces: piece[:], Length: 4})
 	if err != nil {
 		t.Fatalf("bencode.Marshal: %v", err)
 	}
-	mi := &metainfo.MetaInfo{InfoBytes: infoBytes, Announce: favTracker}
+	return &metainfo.MetaInfo{InfoBytes: infoBytes, Announce: favTracker}
+}
+
+func favTorrentServer(t *testing.T, s *streamer.Streamer) (link string, h metainfo.Hash) {
+	t.Helper()
+	mi := favMetainfo(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = mi.Write(w) }))
 	t.Cleanup(srv.Close)
 	s.UpdateJackett(srv.URL, "KEY")
@@ -152,6 +157,36 @@ func TestStreamAdd_HealsFavoriteHoldingADeadLink(t *testing.T) {
 	if got := favoriteMagnet(t, favs, 2, "Fav"); got != dead {
 		t.Errorf("another user's favorite changed to %q", got)
 	}
+}
+
+// Two accounts, one torrent, each with its own private tracker address: what the
+// first one added is active when the second one saves and plays its own link.
+func TestFavoriteNeverGetsAnotherAccountsTrackers(t *testing.T) {
+	syncFavoriteSource(t)
+	s, _ := realStreamerEnv(t)
+	defer s.Close()
+	favs := attachFavorites(t, s)
+	link, h := favTorrentServer(t, s)
+	const theirs = "https://tracker.example/announce?passkey=THEIRS"
+	mi := favMetainfo(t)
+	mi.Announce = theirs
+	if _, err := s.AddMetainfo(t.Context(), mi); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+
+	postFavorite(t, s, 2, map[string]string{"name": "Saved", "infoHash": h.HexString(), "magnet": link})
+	assertPortable(t, favoriteMagnet(t, favs, 2, "Saved"), h, true)
+
+	if err := favs.Add(t.Context(), "Played", h.HexString(), link, "manual", 1); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	raw, _ := json.Marshal(map[string]string{"magnet": link, "infoHash": h.HexString()})
+	claims := &auth.Claims{UserID: 1, Username: "u", Role: auth.RoleUser}
+	w := invokeCoverageHandlerWithClaims(t, StreamAdd(s, nil), http.MethodPost, "/api/stream/add", string(raw), nil, claims)
+	if w.Code != http.StatusOK {
+		t.Fatalf("stream add: status %d body %s", w.Code, w.Body.String())
+	}
+	assertPortable(t, favoriteMagnet(t, favs, 1, "Played"), h, true)
 }
 
 func TestPortableAfterAdd_MagnetSourceUntouched(t *testing.T) {

@@ -25,9 +25,9 @@ import (
 // "local:<downloadId>" (fallback) or "local:<downloadId>:<fileIndex>".
 const managerLocalIDPrefix = "local:"
 
-func managerHiddenFilter(deps ManagerFilesDeps, c *gin.Context, userID int) hiddenDownloadFilter {
+func managerHiddenFilter(deps ManagerFilesDeps, c *gin.Context, userID int) (hiddenDownloadFilter, error) {
 	if deps.Hidden == nil {
-		return hiddenDownloadFilter{}
+		return hiddenDownloadFilter{}, nil
 	}
 	return deps.Hidden(c, userID)
 }

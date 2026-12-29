@@ -175,7 +175,7 @@ describe('FavoritesPage — hidden curtain stays closed (#223)', () => {
     await settle(calls[0], WITH_HIDDEN)
     fireEvent.click(screen.getByText('remove Public movie'))
     await act(async () => { await Promise.resolve() })
-    expect(m.remove).toHaveBeenCalledWith('Public movie')
+    expect(m.remove).toHaveBeenCalledWith('Public movie', 'Public movie', true)
 
     await closeCurtain()
     await settle(calls[calls.length - 1], VISIBLE)

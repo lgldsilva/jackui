@@ -30,7 +30,7 @@ func (w *Worker) Remove(id int, infoHash string) {
 	// Removing ONE file of a multi-file torrent: keep the torrent leeching the
 	// rest and stop fetching this file — unless another row (any user) still
 	// wants it, which only the union of rows can tell.
-	if rm.siblingKeepsTorrent {
+	if rm.siblingKeepsTorrent || (rm.haveHash && w.otherRowNeeds(Download{ID: id, InfoHash: rm.hash.HexString()})) {
 		w.reconcileFilePriorities(rm.hash, rm.files)
 		return
 	}
@@ -41,7 +41,9 @@ func (w *Worker) Remove(id int, infoHash string) {
 		// dropTorrentSeed (not the plain drop) because Remove is an explicit user
 		// removal: the persisted auto-seed must go too, or resumeSeeding brings
 		// the torrent back as a live "Seeding" card on the next boot.
-		w.dropTorrentSeed(rm.hash)
+		if !w.dropTorrentSeed(rm.hash) {
+			w.reconcileFilePriorities(rm.hash, rm.files)
+		}
 	}
 }
 
@@ -53,6 +55,16 @@ type removal struct {
 	// and/or an in-flight init's claim).
 	files               []*torrent.File
 	siblingKeepsTorrent bool
+}
+
+// note records what the row was using; both may be unknown.
+func (rm *removal) note(hash metainfo.Hash, f *torrent.File) {
+	if hash != (metainfo.Hash{}) {
+		rm.hash, rm.haveHash = hash, true
+	}
+	if f != nil {
+		rm.files = append(rm.files, f)
+	}
 }
 
 // removeState tears down a row's in-memory state. tombstone=true (a delete)
@@ -78,18 +90,13 @@ func (w *Worker) removeState(id int, infoHash string, tombstone bool) removal {
 	}
 	if cancel := w.pending[id]; cancel != nil {
 		cancel()
-		if f := w.pendingWant[id]; f != nil {
-			rm.files = append(rm.files, f)
+		if f, claimed := w.pendingWant[id]; claimed {
+			rm.note(w.pendingHash[id], f)
 		}
 		w.clearPendingLocked(id)
 	}
 	if removed := w.tracked[id]; removed != nil {
-		if removed.hash != (metainfo.Hash{}) {
-			rm.hash, rm.haveHash = removed.hash, true
-		}
-		if removed.file != nil {
-			rm.files = append(rm.files, removed.file)
-		}
+		rm.note(removed.hash, removed.file)
 		delete(w.tracked, id)
 		w.unregisterLocked(removed) // drops streamer protection unless a sibling shares the name
 	}
@@ -133,10 +140,11 @@ func (w *Worker) dropTorrent(h metainfo.Hash) {
 // dropTorrentSeed drops a torrent AND its persisted auto-seed via the injected
 // seam (nil-safe; falls back to the plain drop when only that is wired, e.g.
 // in unit tests that override `drop` directly).
-func (w *Worker) dropTorrentSeed(h metainfo.Hash) {
+// A false result means the streamer refused the drop (e.g. a viewer lease).
+func (w *Worker) dropTorrentSeed(h metainfo.Hash) bool {
 	if w.dropSeed != nil {
-		_ = w.dropSeed(h)
-		return
+		return w.dropSeed(h) == nil
 	}
 	w.dropTorrent(h)
+	return true
 }

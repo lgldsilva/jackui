@@ -75,7 +75,7 @@ func ManagerFilesList(deps ManagerFilesDeps) gin.HandlerFunc {
 		ctx := c.Request.Context()
 		items, err := managerCollect(ctx, c, deps, userID)
 		if err != nil {
-			if httpshared.AbortIfClientGone(c, err) {
+			if httpshared.AbortIfClientGone(c, err) || abortIfNoCurtain(c, err) {
 				return
 			}
 			slog.ErrorContext(ctx, "manager: listing sources failed", "err", err)
@@ -133,7 +133,7 @@ type ManagerFilesDeps struct {
 	Meta ManagerTorrentMeta
 	// Hidden assembles the hidden-curtain filter for local rows (nil = no
 	// curtain is applied; the curtain sources already scope per user).
-	Hidden func(*gin.Context, int) hiddenDownloadFilter
+	Hidden func(*gin.Context, int) (hiddenDownloadFilter, error)
 	// Destinations tells where the Drive destinations are mounted, so a folder
 	// hidden on the mount hides its Drive copies too (nil = not judged).
 	Destinations ManagerDriveDestinations
@@ -231,7 +231,11 @@ func managerCollect(ctx context.Context, c *gin.Context, deps ManagerFilesDeps, 
 	if deps.Intents == nil || !driveOK {
 		dests = nil // no Drive copy to judge: its registry must not fail this list
 	}
-	hidden, err := newManagerCurtain(ctx, managerHiddenFilter(deps, c, userID), dests, deps.Known)
+	filter, err := managerHiddenFilter(deps, c, userID)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := newManagerCurtain(ctx, filter, dests, deps.Known)
 	if err != nil {
 		return nil, err
 	}

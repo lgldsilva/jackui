@@ -326,10 +326,10 @@ func (lk dedupLinker) link(ctx context.Context, it dedupLinkItem) error {
 	if st.Size() != want {
 		return fmt.Errorf("%s: size %d does not match torrent file size %d", it.RelPath, st.Size(), want)
 	}
-	_, err = lk.dls.CreateLinked(ctx, downloads.Download{
+	_, err = lk.dls.CreateLinkedFile(ctx, downloads.Download{
 		UserID: lk.userID, InfoHash: lk.hash.HexString(), FileIndex: it.FileIndex,
 		Magnet: lk.req.Magnet, Name: lk.req.Name,
-	}, abs, st.Size())
+	}, abs, st)
 	return err
 }
 

@@ -43,6 +43,7 @@ func TestDownloadMetrics_InitFailures(t *testing.T) {
 		t.Errorf("retry delta = %v, want 1", got)
 	}
 
+	setDownloading(t, store, *d)
 	w.mu.Lock()
 	w.pending[d.ID] = func() {}
 	setInitFailures(w, d.ID, maxInitRetries-1)
@@ -175,6 +176,7 @@ func TestDownloadMetrics_GroupInitFailureCountsOncePerTorrent(t *testing.T) {
 		t.Errorf("group retry delta = %v, want 1 (one torrent)", got)
 	}
 
+	setDownloading(t, store, members...)
 	w.mu.Lock()
 	for _, m := range members {
 		w.pending[m.ID] = func() {}

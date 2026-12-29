@@ -68,12 +68,41 @@ func (p *Publisher) Publish(ctx context.Context) error {
 		if m.PlaybackLibraryID == "" {
 			continue
 		}
-		key, err := p.Key(m.Name)
-		if err != nil {
-			key = ""
-		}
 		libs = append(libs, Library{Name: m.Name, LibraryID: m.PlaybackLibraryID, Path: m.Path,
-			AllowedUsers: m.AllowedUsers, Restricted: m.Restricted, UserSubpath: m.UserSubpath, MountKey: key})
+			AllowedUsers: m.AllowedUsers, Restricted: m.Restricted, UserSubpath: m.UserSubpath})
 	}
+	p.mountKeys(ctx, libs)
 	return p.Store.Replace(ctx, libs)
+}
+
+// Probe independently, reserving a third of the deadline for Replace. The
+// store keeps the last key of an unchanged mount when the probe times out.
+func (p *Publisher) mountKeys(ctx context.Context, libs []Library) {
+	type result struct {
+		index int
+		key   string
+	}
+	results := make(chan result, len(libs))
+	deadline, _ := ctx.Deadline()
+	timer := time.NewTimer(time.Until(deadline) * 2 / 3)
+	defer timer.Stop()
+	for i, lib := range libs {
+		go func() {
+			key, err := p.Key(lib.Name)
+			if err != nil {
+				key = ""
+			}
+			results <- result{i, key}
+		}()
+	}
+	for range libs {
+		select {
+		case r := <-results:
+			libs[r.index].MountKey = r.key
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			return
+		}
+	}
 }

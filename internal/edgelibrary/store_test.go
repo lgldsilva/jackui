@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/config"
@@ -121,4 +122,37 @@ func TestPublisherRunPublishesAgainWhenKicked(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestPublisherReservesWriteTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db := dbtest.NewFailRowsDB(t, nil, nil)
+		s, err := NewStore(db.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), publishTimeout)
+		defer cancel()
+		healthy := make(chan struct{})
+		p := NewPublisher(s, func() []config.ExternalMount {
+			return []config.ExternalMount{
+				{Name: "dead", PlaybackLibraryID: "a"}, {Name: "live", PlaybackLibraryID: "b"},
+			}
+		}, func(name string) (string, error) {
+			if name == "dead" {
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
+			close(healthy)
+			return "ok", nil
+		})
+		if err := p.Publish(ctx); err != nil || db.Execs() != 3 {
+			t.Fatalf("publish = %v, writes = %d, want both mounts before deadline", err, db.Execs())
+		}
+		select {
+		case <-healthy:
+		default:
+			t.Fatal("healthy mount skipped")
+		}
+	})
 }

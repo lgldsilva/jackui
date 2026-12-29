@@ -88,17 +88,21 @@ function useTmdbMatch(title: string) {
   return { tmdb, cardRef }
 }
 
+/** How the last save of this card was stored. */
+type StoredFavorite = { name?: string; infoHash?: string }
+
 async function handleToggleFavorite(
   result: SearchResult,
   isFavorited: boolean,
   setFavOpt: (fav: boolean | null) => void,
   setFavResolving: (r: boolean) => void,
+  stored: StoredFavorite,
 ) {
   const wasFavorited = isFavorited
   setFavOpt(!wasFavorited)
   try {
     if (wasFavorited) {
-      await favoriteRemove(result.title)
+      await favoriteRemove(stored.name ?? result.title, stored.infoHash || result.infoHash)
       return
     }
     // Quick-favorite must link magnet/infoHash like the full open-card flow,
@@ -106,12 +110,7 @@ async function handleToggleFavorite(
     // History rows from private trackers often carry only the .torrent link, so
     // this may hit the backend converter — hence the spinner on the heart.
     setFavResolving(true)
-    let payload
-    try {
-      payload = await buildFavoritePayload(result, convertTorrentToMagnet)
-    } finally {
-      setFavResolving(false)
-    }
+    const payload = await buildFavoritePayload(result, convertTorrentToMagnet)
     if (payload.source === 'none') {
       // Nothing to link (no magnet, no infoHash, no .torrent link): saving would
       // create an inert favorite that can never Play. Revert + tell the user
@@ -127,11 +126,15 @@ async function handleToggleFavorite(
       result.magnetUri = payload.magnet
       result.infoHash = payload.infoHash
     }
-    await favoriteAdd({
+    const saved = await favoriteAdd({
       name: result.title, infoHash: payload.infoHash, magnet: payload.magnet, reason: 'manual', category: result.category,
     })
+    stored.name = saved?.name // another torrent may have the title
+    stored.infoHash = payload.infoHash
   } catch {
     setFavOpt(wasFavorited)
+  } finally {
+    setFavResolving(false) // until it is stored, nobody knows what to remove
   }
 }
 
@@ -487,12 +490,13 @@ function useResultCardActions(result: SearchResult) {
   const [resolvingTorrent, setResolvingTorrent] = useState(false)
   const [favOpt, setFavOpt] = useState<boolean | null>(null)
   const [favResolving, setFavResolving] = useState(false)
+  const stored = useRef<StoredFavorite>({})
   const isFavorited = favOpt ?? (result.isFavorited ?? false)
 
   const toggleFavorite = (e: React.MouseEvent) => {
     swallowClick(e)
     if (favResolving) return
-    handleToggleFavorite(result, isFavorited, setFavOpt, setFavResolving).catch(() => { /* optimistic UI reverts on error */ })
+    handleToggleFavorite(result, isFavorited, setFavOpt, setFavResolving, stored.current).catch(() => { /* optimistic UI reverts on error */ })
   }
   const handleCopyMagnet = async () => {
     const magnet = await resolveMagnetIfNeeded(result, setResolvingMagnet)

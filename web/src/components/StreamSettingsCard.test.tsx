@@ -30,8 +30,28 @@ describe('StreamSettingsCard bandwidth', () => {
     fireEvent.change(await screen.findByLabelText(/^Upload/), { target: { value: '100' } })
     save()
     await waitFor(() => expect(m.put).toHaveBeenCalled())
-    expect(m.put.mock.calls[0][0]).toMatchObject({ maxDownloadRate: 300001, maxUploadRate: 102400 })
+    const patch = m.put.mock.calls[0][0]
+    expect(patch).toEqual({ maxUploadRate: 102400 })
+    expect({ ...await m.get.mock.results[0].value, ...patch }).toMatchObject({ maxDownloadRate: 300001, maxUploadRate: 102400 })
     expect(await screen.findByText(/window 08:00-18:00 is active now: download 1 KiB\/s/)).toBeInTheDocument()
+  })
+
+  it('patches only edits confirmed by each save, keeping edits made in flight and retrying failures', async () => {
+    let finish!: (value: unknown) => void
+    m.put.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    render(<StreamSettingsCard />)
+    fireEvent.change(await screen.findByLabelText(/^Read-ahead per stream/), { target: { value: '16' } })
+    save()
+    expect(m.put.mock.calls[0][0]).toEqual({ readaheadMB: 16 })
+    fireEvent.change(screen.getByLabelText(/^Upload/), { target: { value: '20' } })
+    finish({ restartRequired: false, rateLimits: windowed })
+    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled())
+    m.put.mockRejectedValueOnce(new Error('offline'))
+    save()
+    await screen.findByText('offline')
+    save()
+    await waitFor(() => expect(m.put).toHaveBeenCalledTimes(3))
+    expect(m.put.mock.calls.slice(1)).toEqual([[{ maxUploadRate: 20480 }], [{ maxUploadRate: 20480 }]])
   })
 
   it('refuses an invalid rate without saving', async () => {
@@ -51,12 +71,17 @@ describe('StreamSettingsCard cache expiry', () => {
     fireEvent.change(screen.getByLabelText(/^Delete after days/), { target: { value: '30' } })
     save()
     await waitFor(() => expect(m.put).toHaveBeenCalledTimes(1))
-    expect(m.put.mock.calls[0][0]).toMatchObject({ cacheTTLDays: 30, cacheTTLFavorites: false })
+    const first = m.put.mock.calls[0][0]
+    expect(first).toEqual({ cacheTTLDays: 30 })
+    const saved = { ...await m.get.mock.results[0].value, ...first }
+    expect(saved).toMatchObject({ cacheTTLDays: 30, cacheTTLFavorites: false })
     await waitFor(() => expect(screen.getByRole('button')).toBeEnabled())
     fireEvent.click(keep)
     save()
     await waitFor(() => expect(m.put).toHaveBeenCalledTimes(2))
-    expect(m.put.mock.calls[1][0]).toMatchObject({ cacheTTLDays: 30, cacheTTLFavorites: true })
+    const second = m.put.mock.calls[1][0]
+    expect(second).toEqual({ cacheTTLFavorites: true })
+    expect({ ...saved, ...second }).toMatchObject({ cacheTTLDays: 30, cacheTTLFavorites: true })
   })
 })
 

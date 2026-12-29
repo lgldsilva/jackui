@@ -66,6 +66,11 @@
     "driveFolders": "Os já existentes no Drive continuam em: {{folders}}",
     "conflict": "“{{title}}” já baixa para mais de uma pasta. Escolha uma:",
     "pick": "Escolher pasta",
+    "sourceFailed": "Não foi possível verificar a fonte do episódio.",
+    "destinationRefused": "Destino recusado. Escolha outra pasta.",
+    "destinationUnavailable": "Não foi possível verificar o destino. Tente novamente mais tarde.",
+    "queueRefused": "O servidor recusou o download. Revise a fonte e as opções.",
+    "queueUnavailable": "Não foi possível confirmar o download. Tente novamente.",
     "defaultDest": "Destino padrão"
   },
   "manager": {
@@ -187,6 +192,9 @@
       "scope_other": "Se marcado, os arquivos de {{count}} downloads locais ({{size}}) são apagados definitivamente, sem lixeira. Streams e cópias no Google Drive não entram.",
       "archivedNote": "Inclui downloads arquivados: se marcado, os arquivos deles também são apagados.",
       "archivedLeft": "Os itens arquivados destes torrents não entram: continuam na aba Arquivados, com seus arquivos.",
+      "archivedMixed": "Downloads arquivados: {{gone}} incluídos (se marcado, os arquivos deles também são apagados) e {{kept}} de fora (continuam na aba Arquivados, com seus arquivos).",
+      "streamsStayed": "Download removido, mas a transmissão de {{count}} torrent não pôde ser encerrada (pode estar em uso).",
+      "streamsStayed_other": "Downloads removidos, mas a transmissão de {{count}} torrents não pôde ser encerrada (podem estar em uso).",
       "open": "Abrir na tela Local",
       "openNamed": "Abrir “{{name}}” na tela Local",
       "running": "Removendo e apagando arquivos…",
@@ -1102,6 +1110,7 @@
       "removeDownloadsMessage": "Parar e remover {{count}} torrent da lista? Sessões de streaming/transcode abertas pelo Play também são encerradas.",
       "removeDownloadsMessage_other": "Parar e remover {{count}} torrents ({{fileCount}} arquivos) da lista? Sessões de streaming/transcode abertas pelo Play também são encerradas.",
       "removeFailed": "Falha ao remover {{count}} torrent (#{{ids}}).",
+      "removeFailedRows": "Falha ao remover registros de download (#{{ids}}).",
       "removeFailed_other": "Falha ao remover {{count}} torrents (#{{ids}}).",
       "promoteResult": "{{promoted}} promovido(s), {{failed}} falha(s): {{details}}",
       "stopSeedTitle": "Parar e remover da lista?",
@@ -2726,6 +2735,7 @@
         "notAllowed": "esta conta não pode mais publicar no Drive",
         "ownDownload": "você já baixou este arquivo; semeie pela aba Downloads",
         "inUse": "o torrent está em uso; o seed começa quando for liberado",
+        "trackerRefused": "o tracker recusou este torrent; talvez ele precise do .torrent novo do site",
         "archived": "o seed deste arquivo está arquivado; desarquive para semear"
       },
       "errors": {

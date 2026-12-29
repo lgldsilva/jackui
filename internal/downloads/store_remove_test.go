@@ -143,3 +143,20 @@ func TestLinkIf_FileChangedMeanwhile(t *testing.T) {
 		t.Errorf("rows = %v, %v", all, err)
 	}
 }
+
+func TestDeleteArrByHashAfterArchive(t *testing.T) {
+	s, ctx := newTestStore(t), t.Context()
+	d, err := s.Create(ctx, Download{UserID: 1, InfoHash: strings.Repeat("ab", 20), Magnet: "m", Source: SourceArr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row, err := s.SetArchivedScoped(ctx, d.UserID, d.ID, false, true); err != nil || row == nil {
+		t.Fatal(row, err)
+	}
+	if row, err := s.DeleteArrByHash(ctx, *d); err != nil || row != nil {
+		t.Fatalf("stale hash selection: %v, %v", row, err)
+	}
+	if row, err := s.DeleteScoped(ctx, d.UserID, d.ID, false); err != nil || row == nil || row.ArchivedAt == nil {
+		t.Fatalf("explicit ID: %v, %v", row, err)
+	}
+}

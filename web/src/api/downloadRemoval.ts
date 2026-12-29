@@ -14,8 +14,9 @@ type Answer = RemovalReport | { done: false; removal: string }
 type Failure = { response?: { status: number; data?: { done?: boolean; error?: string } } }
 
 /** What the server would remove for some rows: their torrents whole, also what
- * this page has not loaded. selection ties the removal to this answer. */
-export type RemovalPreview = { rows: number; torrents: number; size: number; selection: string }
+ * this page has not loaded. selection ties the removal to this answer. archived and
+ * archivedLeft: the archived rows that go and that stay (an older server does not say). */
+export type RemovalPreview = { rows: number; torrents: number; size: number; selection: string; archived?: number; archivedLeft?: number }
 
 /** Undefined when the server did not say. */
 export async function downloadRemovalPreview(ids: number[]): Promise<RemovalPreview | undefined> {

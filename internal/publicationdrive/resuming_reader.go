@@ -9,6 +9,13 @@ import (
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 )
 
+// revisionBody is the raw pinned revision. Decryption replaces this wrapper
+// with a plaintext reader; a plain destination must match the original size.
+type revisionBody struct {
+	io.ReadCloser
+	size int64
+}
+
 // maxReopens is how many times in a row a body is opened again without a
 // single byte coming through.
 const maxReopens = 3
@@ -56,6 +63,10 @@ func (r *ResumingReader) Start() error {
 		return err
 	}
 	body, err := r.Open(r.Ctx, r.pos)
+	if raw, ok := body.(*revisionBody); ok && raw.size != r.Size {
+		_ = raw.Close()
+		return drivecrypt.ErrCorrupt
+	}
 	r.body = body
 	return err
 }

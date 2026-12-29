@@ -152,7 +152,11 @@ func recordPromote(store *downloads.Store, pt transfer.Pending) error {
 	if err != nil || gone {
 		return err
 	}
-	return store.SetFilePath(pendingCtx(), pl.UserID, pl.DownloadID, pt.Dst)
+	err = store.SetPromotedPath(pendingCtx(), downloads.Download{ID: pl.DownloadID, UserID: pl.UserID, FilePath: pt.Src}, pt.Dst)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} // removed, already recorded, or moved elsewhere
+	return err
 }
 
 // resumePromote resumes the entry if its account still may. It owns what is at
@@ -181,11 +185,17 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 	pending, tr, store, s := r.Pending, r.Tracker, r.Downloads, r.Streamer
 	pl := decodePromote(pt)
 
-	info, statErr := os.Stat(pt.Src)
+	info, statErr := os.Lstat(pt.Src)
 	if statErr != nil {
 		return // changed since settlePromote looked: the next start decides
 	}
 
+	// Old entries have no source ID. Never adopt a replacement as the
+	// reference file for a new entry, even if the row has not changed.
+	if info.Mode()&os.ModeSymlink != 0 || pl.SourceID != "" && pl.SourceID != promoteSourceID(info) {
+		log.Printf("transfer reconcile: pending entry #%d kept: source changed", pt.ID)
+		return
+	}
 	d, err := promoteOwner(store, pt)
 	if err != nil {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)

@@ -22,7 +22,7 @@ type PublicationUserDeps struct {
 		PublishDirect(ctx context.Context, userID int64, r publicationrequest.DirectRequest) (publicationintent.Intent, error)
 	}
 	Intents interface {
-		ForOwner(ctx context.Context, owner int64, limit int) ([]publicationintent.Intent, error)
+		ForOwner(ctx context.Context, owner int64, limit int, only []string) ([]publicationintent.Intent, error)
 		Cancel(ctx context.Context, owner int64, id string) (publicationintent.Intent, error)
 	}
 	// Progress reports the bytes this node has read for a source being
@@ -52,6 +52,8 @@ type PublicationUserDeps struct {
 	// Files hands published files back to their owner (nil: the file and
 	// google routes are not mounted).
 	Files *PublicationFiles
+	// Curtain keeps what the caller hid out of the listings.
+	Curtain PublicationCurtain
 	// NodeID is this node: the one "automatic" runs a direct publication on.
 	NodeID string
 	// UserOf returns the authenticated caller (auth.UserIDFromCtx).
@@ -108,7 +110,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		}
 		c.JSON(http.StatusOK, list)
 	})
-	p.GET("/intents", func(c *gin.Context) { listPublicationIntents(c, deps) })
+	p.GET("/intents", deps.Curtain.judge, func(c *gin.Context) { listPublicationIntents(c, deps) })
 	p.POST("/intents", func(c *gin.Context) {
 		var req struct {
 			DownloadID int    `json:"downloadId"`
@@ -199,10 +201,14 @@ func listPublicationIntents(c *gin.Context, deps PublicationUserDeps) {
 // pack files out (the page lists packs through /packs).
 func ownerIntents(c *gin.Context, deps PublicationUserDeps) ([]publicationintent.Intent, error) {
 	user := c.GetInt64(publicationUserKey)
-	if deps.Packs != nil && c.Query("standalone") == "1" {
-		return deps.Packs.ForOwnerStandalone(c.Request.Context(), user, publicationintent.MaxOwnerList)
+	visible, err := deps.Curtain.visibleIntents(c, "")
+	if err != nil {
+		return nil, err
 	}
-	return deps.Intents.ForOwner(c.Request.Context(), user, publicationintent.MaxOwnerList)
+	if deps.Packs != nil && c.Query("standalone") == "1" {
+		return deps.Packs.ForOwnerStandalone(c.Request.Context(), user, publicationintent.MaxOwnerList, visible)
+	}
+	return deps.Intents.ForOwner(c.Request.Context(), user, publicationintent.MaxOwnerList, visible)
 }
 
 func publishDirect(c *gin.Context, deps PublicationUserDeps, view func(publicationintent.Intent) publicationView) {
@@ -350,6 +356,9 @@ func publicationErrorMessage(err error) (int, string, bool) {
 }
 
 func publicationInternal(c *gin.Context, err error) {
+	if abortIfNoCurtain(c, err) {
+		return
+	}
 	slog.ErrorContext(c.Request.Context(), "publication request failed", "err", err)
 	httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "publication unavailable")
 }

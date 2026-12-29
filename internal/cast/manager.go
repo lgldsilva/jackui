@@ -15,6 +15,7 @@ import (
 )
 
 var (
+	ErrForbidden    = errors.New("permission denied")
 	ErrBusy         = errors.New("the TV is in use")
 	ErrFormat       = errors.New("the TV cannot play this container (only mp4, m4v and mkv)")
 	ErrContent      = errors.New("the file is neither active nor downloaded here")
@@ -28,6 +29,9 @@ var (
 type File struct {
 	Name string
 	Size int64
+	// Source tells the copy Stat read, for Open to stay on it while nobody can
+	// say whether another one is allowed. Only Content reads it.
+	Source string
 }
 
 // Content gives access to the torrent files.
@@ -38,13 +42,13 @@ type Content interface {
 	Release(userID int, hash, session string)
 	// Stat fails when the file is neither downloaded nor active.
 	Stat(ctx context.Context, userID int, hash string, file int) (File, error)
-	// Open's reads end with ctx.
-	Open(ctx context.Context, userID int, hash string, file int) (io.ReadSeekCloser, error)
+	// Open opens the file stated is about. Its reads end with ctx.
+	Open(ctx context.Context, userID int, hash string, file int, stated File) (io.ReadSeekCloser, error)
 }
 
-// Allowed answers whether the account may still play hash on the device. An
+// Allowed answers whether the account may still play these files of hash on the device. An
 // error means the answer could not be read, which is not a refusal.
-type Allowed func(ctx context.Context, claims *auth.Claims, device int64, hash string) (bool, error)
+type Allowed func(ctx context.Context, claims *auth.Claims, device int64, hash string, files []int) (bool, error)
 
 // Config wires a Manager.
 type Config struct {
@@ -83,12 +87,22 @@ func New(cfg Config) *Manager {
 
 // Request is what a user asked to play.
 type Request struct {
-	Claims   *auth.Claims
-	Device   Device
-	Hash     string
-	File     int
-	Position float64
-	Subtitle []byte // SRT, or nil
+	LookupDevice func(context.Context, int64) (Device, error) // reload the registration after reserving the TV
+	Claims       *auth.Claims
+	Device       Device
+	Hash         string
+	File         int
+	Position     float64
+	Subtitle     []byte // SRT, or nil
+	Sidecar      *int   // the file of the torrent Subtitle is, if it is one
+}
+
+// files are those the account must still be allowed to play.
+func (r Request) files() []int {
+	if r.Sidecar == nil {
+		return []int{r.File}
+	}
+	return []int{r.File, *r.Sidecar}
 }
 
 func randomID(n int) string {
@@ -113,18 +127,50 @@ func (m *Manager) Start(ctx context.Context, req Request) (View, error) {
 		return View{}, err
 	}
 	m.cfg.Content.Hold(req.Claims.UserID, req.Hash, s.id)
-	if err := s.load(ctx); err != nil {
+	err := s.load(ctx)
+	if err == nil {
+		err = s.checkReservation(ctx)
+	}
+	m.mu.Lock()
+	if err == nil && s.ctx.Err() != nil {
+		err = ErrNoDevice
+	}
+	if err == nil {
+		m.tokens[s.token] = s
+	}
+	m.mu.Unlock()
+	if err != nil {
 		s.cancel(err)
 		m.cfg.Content.Release(req.Claims.UserID, req.Hash, s.id)
 		m.forget(s)
 		m.wg.Done()
 		return View{}, err
 	}
-	m.mu.Lock()
-	m.tokens[s.token] = s
-	m.mu.Unlock()
 	go m.run(s)
 	return s.snapshot(), nil
+}
+
+// EndDevice cannot cancel a request still preparing subtitles. Once reserved,
+// check the registration again before publishing a token or commanding the TV.
+func (s *session) checkReservation(ctx context.Context) error {
+	r := s.req
+	if r.LookupDevice != nil {
+		d, err := r.LookupDevice(ctx, r.Device.ID)
+		if err != nil {
+			return err
+		}
+		if d.ID != r.Device.ID || d.Host != r.Device.Host || d.UDN != r.Device.UDN || d.Location != r.Device.Location {
+			return ErrNoDevice
+		}
+	}
+	ok, err := s.m.cfg.Allowed(ctx, r.Claims, r.Device.ID, r.Hash, r.files())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrForbidden
+	}
+	return nil
 }
 
 // reserve takes the TV and drops what ended long ago.
@@ -183,7 +229,7 @@ func (m *Manager) find(id string, claims *auth.Claims) (*session, error) {
 	m.mu.Lock()
 	s := m.sessions[id]
 	m.mu.Unlock()
-	if s == nil || claims == nil || (s.req.Claims.UserID != claims.UserID && claims.Role != auth.RoleAdmin) {
+	if s == nil || claims == nil || (s.req.Claims.UserID != claims.UserID && !claims.InteractiveAdmin()) {
 		return nil, ErrNoSession
 	}
 	return s, nil
@@ -241,7 +287,7 @@ func (m *Manager) Busy(host string, claims *auth.Claims) (busy bool, playing *Vi
 	}
 	v := s.snapshot()
 	mine = s.req.Claims.UserID == claims.UserID
-	if v.State == StateEnded || !mine && claims.Role != auth.RoleAdmin {
+	if v.State == StateEnded || !mine && !claims.InteractiveAdmin() {
 		return true, nil, false
 	}
 	return true, &v, mine

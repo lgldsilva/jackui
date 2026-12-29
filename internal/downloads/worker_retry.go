@@ -127,14 +127,19 @@ func (w *Worker) failInit(ctx context.Context, rows []Download, f initFailure) i
 		w.reportInitWait(waiting[0], f)
 	}
 	for _, d := range failed {
-		log.Printf("downloads: init #%d (%s) failed %d times, giving up: %s", d.ID, d.InfoHash, maxInitRetries, f.msg)
-		if err := w.store.SetError(w.writeCtx(), d.UserID, d.ID, f.msg); err != nil {
+		changed, err := w.store.failDownloading(w.writeCtx(), d, f.msg)
+		if err != nil {
 			log.Printf("downloads: failed to set error for download %d: %v", d.ID, err)
+			continue
 		}
-	}
-	if len(failed) > 0 {
-		outcome = initOutcomeFailed
-		go w.sendNtfy(context.Background(), "Download failed: "+rowLabel(failed[0]), f.msg, "x,torrent")
+		if !changed {
+			continue
+		}
+		log.Printf("downloads: init #%d (%s) failed %d times, giving up: %s", d.ID, d.InfoHash, maxInitRetries, f.msg)
+		if outcome != initOutcomeFailed {
+			go w.sendNtfy(context.WithoutCancel(ctx), "Download failed: "+rowLabel(d), f.msg, "x,torrent")
+			outcome = initOutcomeFailed
+		}
 	}
 	return outcome
 }

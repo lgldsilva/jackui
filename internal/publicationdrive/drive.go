@@ -909,7 +909,11 @@ func (p *Provider) OpenVersionAt(ctx context.Context, accountID, objectID, revis
 	}
 	// The verifier supplies the exact revision ID persisted as Remote.Version.
 	u := base + "/files/" + url.PathEscape(objectID) + "/revisions/" + url.PathEscape(revisionID) + "?alt=media&supportsAllDrives=true"
-	return p.openMedia(ctx, c, u, offset)
+	body, err := p.openMedia(ctx, c, u, offset)
+	if err != nil {
+		return nil, err
+	}
+	return &revisionBody{body, revision.Size}, nil
 }
 
 // streamWatch cancels its context when no body progress happens for `idle`.

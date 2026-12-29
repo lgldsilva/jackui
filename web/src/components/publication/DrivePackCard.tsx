@@ -6,7 +6,7 @@ import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Clock, FolderOpen, Loader2, Play, Radio, Square, Server, X } from 'lucide-react'
 import { cancelPack, resumePack, setPackSeed, type PublicationPack } from '../../api/publication'
-import { packActive, packFilterFor, packPercent, packTab, type PackThrottle } from '../../lib/drivePacks'
+import { packActive, packDoneBytes, packFilterFor, packPercent, packTab, type PackThrottle } from '../../lib/drivePacks'
 import type { Tab } from '../downloads/tabs'
 import { formatBytes } from '../../lib/format'
 import { errMessage } from '../../lib/errMessage'
@@ -31,11 +31,6 @@ function packTone(p: PublicationPack): CardTone {
   if (tab === 'failed') return 'failed'
   if (tab === 'archived') return 'paused'
   return 'active'
-}
-
-// packDoneBytes is what already reached Drive plus what uploads now.
-function packDoneBytes(p: PublicationPack): number {
-  return Math.min(p.totalBytes, p.verifiedBytes + (p.progressBytes ?? 0))
 }
 
 type PackAction = 'cancel' | 'resume' | 'seedAll' | 'stopAll'
@@ -146,7 +141,7 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
       </div>
       <Counts pack={pack} />
       {active > 0 && <RateChips up={pack.rateBps ?? 0} upTitle={t('publication.card.uploadRate')} />}
-      <CardProgress tone={packTone(pack)} done={packDoneBytes(pack)} total={pack.totalBytes} pct={packPercent(pack)}
+      <CardProgress tone={packTone(pack)} done={packDoneBytes(pack)} total={pack.totalBytes} pct={Math.floor(packPercent(pack) * 10) / 10}
         eta={active > 0 ? uploadEta(t, packDoneBytes(pack), pack.totalBytes, pack.rateBps) : undefined}
         ariaLabel={active > 0 ? t('publication.progressAria', { name }) : undefined} />
       </>}

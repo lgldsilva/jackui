@@ -23,19 +23,19 @@ func TestFilesOfLeavesNothingOut(t *testing.T) {
 	if _, err := store.CancelPack(ctx, 5, PackKey{InfoHash: hashes[0], AccountID: "a", LogicalID: "l"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.FilesOf(ctx, 5, hashes)
+	got, err := store.FilesOf(ctx, 5, hashes, nil)
 	if err != nil || len(got) != len(hashes) {
 		t.Fatalf("%d files, %v; want %d", len(got), err, len(hashes))
 	}
-	one, err := store.FilesOf(ctx, 5, []string{strings.ToUpper(hashes[0])})
+	one, err := store.FilesOf(ctx, 5, []string{strings.ToUpper(hashes[0])}, nil)
 	if err != nil || len(one) != 1 || one[0].State != Failed || !slices.Contains(got, one[0]) {
 		t.Fatalf("cancelled file = %+v, %v", one, err)
 	}
-	if got, err := store.FilesOf(ctx, 6, hashes); err != nil || len(got) != 0 {
+	if got, err := store.FilesOf(ctx, 6, hashes, nil); err != nil || len(got) != 0 {
 		t.Fatalf("another owner sees %d files, %v", len(got), err)
 	}
 	for _, bad := range [][]string{nil, make([]string, MaxFilesLookup+1)} {
-		if _, err := store.FilesOf(ctx, 5, bad); !errors.Is(err, ErrInvalid) {
+		if _, err := store.FilesOf(ctx, 5, bad, nil); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%d hashes: %v", len(bad), err)
 		}
 	}

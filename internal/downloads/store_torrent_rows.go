@@ -25,15 +25,10 @@ const (
 // whatever its status. Archived rows join only when a row asked for is archived
 // too: from the other lists nobody sees them. A row that seeds a Drive publication
 // belongs to that publication, so it joins only when it was asked for. Ids that are
-// not userID's are left out.
-func (s *Store) TorrentRows(ctx context.Context, userID int, ids []int) ([]Download, error) {
+// not userID's are left out. archivedLeft counts the archived rows of those torrents
+// that did not join.
+func (s *Store) TorrentRows(ctx context.Context, userID int, ids []int) (rows []Download, archivedLeft int, err error) {
 	return torrentRows(ctx, s.db, userID, ids, "")
-}
-
-// TorrentRowIDs is TorrentRows, ids only.
-func (s *Store) TorrentRowIDs(ctx context.Context, userID int, ids []int) ([]int, error) {
-	rows, err := s.TorrentRows(ctx, userID, ids)
-	return idsOf(rows), err
 }
 
 func idsOf(rows []Download) (ids []int) {
@@ -43,17 +38,17 @@ func idsOf(rows []Download) (ids []int) {
 	return ids
 }
 
-func torrentRows(ctx context.Context, x queryer, userID int, ids []int, lock string) ([]Download, error) {
+func torrentRows(ctx context.Context, x queryer, userID int, ids []int, lock string) (rows []Download, archivedLeft int, err error) {
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	hashes, err := hashesOf(ctx, x, userID, ids)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	all, err := listStrict(ctx, x, sqlTorrents+lock, userID, ids, hashes)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	asked, fromArchive := func(d Download) bool { return slices.Contains(ids, d.ID) }, map[string]bool{}
 	for _, d := range all {
@@ -61,9 +56,14 @@ func torrentRows(ctx context.Context, x queryer, userID int, ids []int, lock str
 			fromArchive[d.InfoHash] = true
 		}
 	}
-	return slices.DeleteFunc(all, func(d Download) bool {
-		return !asked(d) && (d.KeepSeeding || (d.Archived() && !fromArchive[d.InfoHash]))
-	}), nil
+	rows = slices.DeleteFunc(all, func(d Download) bool {
+		out := !asked(d) && (d.KeepSeeding || (d.Archived() && !fromArchive[d.InfoHash]))
+		if out && d.Archived() {
+			archivedLeft++
+		}
+		return out
+	})
+	return rows, archivedLeft, nil
 }
 
 // hashesOf returns the torrents of the rows, in both spellings.
@@ -106,7 +106,7 @@ func (s *Store) RemoveTorrents(ctx context.Context, userID int, ids []int, agree
 	if err := lockQueue(ctx, tx, userID); err != nil {
 		return nil, nil, err
 	}
-	chosen, err := torrentRows(ctx, tx, userID, ids, " FOR UPDATE")
+	chosen, _, err := torrentRows(ctx, tx, userID, ids, " FOR UPDATE")
 	if err == nil {
 		err = agreed(chosen)
 	}

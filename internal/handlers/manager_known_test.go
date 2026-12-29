@@ -51,6 +51,14 @@ func TestManagerKnown_TableThenCachedTorrent(t *testing.T) {
 		t.Errorf("GetBatch = %+v", metas[onDisk])
 	}
 
+	// There but unreadable is not the same as not there.
+	if err := os.WriteFile(dir+"/.metainfo/"+mgrHashB+".torrent", []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := known.Names(ctx, []string{mgrHashB}); err != nil || len(names) != 1 || names[mgrHashB] != "" {
+		t.Errorf("unreadable .torrent = %v, err = %v", names, err)
+	}
+
 	// The listing is polled: a name read once is not read from disk again.
 	if err := os.RemoveAll(dir + "/.metainfo"); err != nil {
 		t.Fatal(err)

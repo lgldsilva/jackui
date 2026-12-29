@@ -141,14 +141,17 @@ func (g *seedGate) show(t *torrent.Torrent, span pieceSpan) (unchecked []int, re
 			unchecked = append(unchecked, i)
 		}
 	}
-	return unchecked, sync.OnceFunc(func() { g.release(span) })
+	return unchecked, sync.OnceFunc(func() { g.release(span, true) })
 }
 
-func (g *seedGate) release(span pieceSpan) {
+func (g *seedGate) release(span pieceSpan, renew bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.open[span]--; g.open[span] <= 0 {
 		delete(g.open, span)
+	}
+	if !renew {
+		return
 	}
 	now := time.Now()
 	for i := span.begin; i < span.end; i++ {

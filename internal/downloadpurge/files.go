@@ -53,6 +53,9 @@ func (p *Purger) finishedFiles(d downloads.Download, own string, meta *torrentMe
 		own = "" // moved since: renamed or promoted
 	}
 	index, recorded := meta.resolve(d.FileIndex), own != ""
+	if meta != nil && index >= 0 && meta.files[index].Pad {
+		return nil, "", errNotOurs
+	}
 	info, err := refs.roots.lstat(path)
 	switch {
 	case err != nil && !missing(err):

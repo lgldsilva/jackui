@@ -65,7 +65,7 @@ func (w *Worker) archiveLocked(d Download) {
 	_, quiet := w.arch.quiet[h]
 	w.mu.Unlock()
 	if quiet && !w.loaded(h) {
-		w.removeState(d.ID, d.InfoHash, false)
+		w.releaseArchived(d, h)
 		w.markQuiesced([]Download{d}, h, true, false)
 		return
 	}
@@ -78,21 +78,16 @@ func (w *Worker) archiveLocked(d Download) {
 // A drop a viewer refuses leaves the rows un-quiesced, so the sweep retries.
 func (w *Worker) quiesceGroup(group []Download) {
 	d := group[0]
-	var files []*torrent.File
-	haveHash := false
-	for _, r := range group {
-		rm := w.removeState(r.ID, r.InfoHash, false)
-		files = append(files, rm.files...)
-		haveHash = haveHash || rm.haveHash
-	}
 	h := parseHash(d.InfoHash)
+	var files []*torrent.File
+	for _, r := range group {
+		files = append(files, w.releaseArchived(r, h)...)
+	}
 	switch {
-	case !haveHash:
+	case h == (metainfo.Hash{}):
 		w.markQuiesced(group, h, true, false)
-	case w.hashTracked(h):
+	case w.hashTracked(h) || w.otherRowNeeds(d):
 		w.reconcileFilePriorities(h, files)
-		w.markQuiesced(group, h, true, true)
-	case w.otherRowNeeds(d):
 		w.markQuiesced(group, h, true, true)
 	default:
 		for _, name := range distinctNames(group) {
@@ -100,6 +95,17 @@ func (w *Worker) quiesceGroup(group []Download) {
 		}
 		w.markQuiesced(group, h, w.stopArchivedTorrent(d, h, files), false)
 	}
+}
+
+// A rotated row may have claimed a different torrent. Release its priorities
+// on the actual handle, keeping the archive sweep grouped by the stored hash.
+func (w *Worker) releaseArchived(d Download, stored metainfo.Hash) []*torrent.File {
+	rm := w.removeState(d.ID, d.InfoHash, false)
+	if rm.haveHash && rm.hash != stored {
+		w.reconcileFilePriorities(rm.hash, rm.files)
+		return nil
+	}
+	return rm.files
 }
 
 // markQuiesced records the outcome of quiescing a torrent's archived rows.
@@ -251,7 +257,7 @@ func (w *Worker) otherRowNeeds(d Download) bool {
 	}
 	other, err := w.liveRowCheck(w.readCtx(), d.InfoHash, d.ID)
 	if err != nil {
-		log.Printf("downloads: archive #%d: check other rows: %v", d.ID, err)
+		log.Printf("downloads: #%d: check other rows: %v", d.ID, err)
 		return true
 	}
 	return other

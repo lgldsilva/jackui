@@ -45,7 +45,7 @@ func initCast(deps *appDeps) {
 	}
 	api := &handlers.Cast{
 		Store: cast.NewStore(deps.db), Client: cast.NewClient(network.Subnet, network.Self), Access: deps.access,
-		Content: handlers.CastContent{Streamer: deps.streamSrv, Downloads: deps.downloadsStore, HLS: deps.hlsMgr},
+		Content: handlers.CastContent{Streamer: deps.streamSrv, Downloads: deps.downloadsStore, HLS: deps.hlsMgr, Drive: drivePlayback(deps)},
 	}
 	if deps.subtitlesAuto != nil {
 		api.Content.Fetcher = deps.subtitlesAuto // never a typed-nil interface

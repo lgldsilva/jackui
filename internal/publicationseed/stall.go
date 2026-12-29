@@ -154,6 +154,7 @@ func (w *StallWatch) tell(ctx context.Context, now time.Time, owner int, due []S
 	if w.Commit != nil {
 		sent, err := w.Commit(ctx, due, hours)
 		if err != nil {
+			slog.ErrorContext(ctx, "publicationseed: commit stalled seed alert", "owner", owner, "err", err)
 			return
 		}
 		kept := map[string]bool{}
@@ -169,9 +170,7 @@ func (w *StallWatch) tell(ctx context.Context, now time.Time, owner int, due []S
 		if len(sent) > 0 {
 			w.markTold(now, sent)
 			title, body := alertFor(sent, hours)
-			if w.Push != nil {
-				_ = w.Push(ctx, owner, title, body, "", stallURL)
-			}
+			w.pushCommitted(ctx, owner, title, body)
 		}
 		return
 	}
@@ -182,6 +181,24 @@ func (w *StallWatch) tell(ctx context.Context, now time.Time, owner int, due []S
 		return
 	}
 	w.markTold(now, due)
+}
+
+// SendCommitted returns an error only if listing subscriptions failed before
+// any delivery. Retry that lookup once within the same check's deadline.
+func (w *StallWatch) pushCommitted(ctx context.Context, owner int, title, body string) {
+	if w.Push == nil {
+		return
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		err := w.Push(ctx, owner, title, body, "", stallURL)
+		if err == nil {
+			return
+		}
+		slog.ErrorContext(ctx, "publicationseed: push committed stalled seed alert", "owner", owner, "attempt", attempt, "err", err)
+		if ctx.Err() != nil {
+			return
+		}
+	}
 }
 
 func (w *StallWatch) markTold(now time.Time, due []Stalled) {

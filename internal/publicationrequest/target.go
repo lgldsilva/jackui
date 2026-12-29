@@ -2,11 +2,14 @@ package publicationrequest
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
 	"github.com/anacrolix/torrent/metainfo"
 
+	"github.com/lgldsilva/jackui/internal/dbutil"
+	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/nodelease"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 )
@@ -90,9 +93,20 @@ func (s *Service) share(ctx context.Context, at placement, t target) error {
 // one, or a non-swarm one asked for automatically, is returned as is.
 func (s *Service) existingDirect(ctx context.Context, userID int64, id string, at placement) (publicationintent.Intent, error) {
 	existing, err := s.cfg.Intents.Get(ctx, id)
-	if err != nil || existing.OwnerID != userID || !IsSwarmSource(existing.SourcePath) {
-		if err == nil && existing.OwnerID == userID && at.remote && existing.State != publicationintent.RemoteVerified {
+	if errors.Is(err, publicationintent.ErrNotFound) || err == nil && existing.OwnerID != userID {
+		return publicationintent.Intent{}, ErrDuplicate
+	}
+	if err != nil {
+		return publicationintent.Intent{}, err
+	}
+	if !IsSwarmSource(existing.SourcePath) {
+		if at.remote && existing.State != publicationintent.RemoteVerified {
 			return publicationintent.Intent{}, ErrOtherNode
+		}
+		if hash, index, local := LocalSource(existing.SourcePath); local {
+			ctx = publicationintent.WithEffectAuthorization(ctx, func(ctx context.Context) error {
+				return lockLocalSource(ctx, userID, hash, index)
+			})
 		}
 		return s.existingIntent(ctx, userID, id)
 	}
@@ -107,4 +121,22 @@ func (s *Service) existingDirect(ctx context.Context, userID int64, id string, a
 		return publicationintent.Intent{}, ErrOtherNode
 	}
 	return existing, nil
+}
+
+// A direct request can collide with a cancelled local publication. Its source
+// records the file, but no download ID. Lock a matching completed row before
+// restarting that local intent. A single-file torrent may be stored whole.
+func lockLocalSource(ctx context.Context, owner int64, hash string, index int) error {
+	tx, ok := dbutil.ReaderFrom(ctx, nil).(*dbutil.Tx)
+	if !ok {
+		return ErrNotReady
+	}
+	var id int
+	err := tx.QueryRowContext(ctx, `SELECT id FROM downloads WHERE user_id=? AND lower(info_hash)=?
+		AND (file_index=? OR (?=0 AND file_index=?)) AND status='completed' AND file_path<>''
+		ORDER BY id LIMIT 1 FOR SHARE`, owner, strings.ToLower(hash), index, index, downloads.FileIndexWholeTorrent).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
 }

@@ -95,17 +95,10 @@ func (w *Worker) preemptActive(d Download) {
 // in-flight init, retry counter), releasing eviction protection unless a sibling
 // still needs it. The DB transition is the caller's responsibility.
 func (w *Worker) preemptTeardown(d Download) {
-	w.mu.Lock()
-	if td := w.tracked[d.ID]; td != nil {
-		delete(w.tracked, d.ID)
-		w.unregisterLocked(td)
+	rm := w.removeState(d.ID, d.InfoHash, false)
+	if rm.haveHash {
+		w.reconcileFilePriorities(rm.hash, rm.files)
 	}
-	if cancel := w.pending[d.ID]; cancel != nil {
-		cancel()
-		w.clearPendingLocked(d.ID)
-	}
-	w.retries.forget(d.ID)
-	w.mu.Unlock()
 	log.Printf("downloads: preempted #%d %q → queued (over limit / lower priority)", d.ID, d.Name)
 }
 

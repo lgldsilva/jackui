@@ -312,19 +312,19 @@ func TestRemove_MemberInInitKeepsSharedTorrent(t *testing.T) {
 	w.mu.Unlock()
 
 	// Remove the MIDDLE member while it's still only pending (the item-1 scenario).
-	w.Remove(d1.ID, testHashHex)
+	deleteAndRemove(t, w, store, d1)
 	if calls := rec.calls(); len(calls) != 0 {
 		t.Fatalf("removing a member still in init must NOT drop the shared torrent, got %v", calls)
 	}
 
 	// Remove d0 too — d2 still pending → still no drop.
-	w.Remove(d0.ID, testHashHex)
+	deleteAndRemove(t, w, store, d0)
 	if calls := rec.calls(); len(calls) != 0 {
 		t.Fatalf("torrent must survive while any sibling is still pending, got %v", calls)
 	}
 
 	// Remove the LAST member: nothing tracked, nothing pending → drop.
-	w.Remove(d2.ID, testHashHex)
+	deleteAndRemove(t, w, store, d2)
 	calls := rec.calls()
 	if len(calls) != 1 || calls[0] != hash {
 		t.Fatalf("removing the last member must drop the torrent once, got %v", calls)
@@ -432,7 +432,7 @@ func TestRemove_OneFileKeepsTorrentLastDrops(t *testing.T) {
 	w.mu.Unlock()
 
 	// Remove the FIRST file: the torrent must stay alive (sibling d1 remains).
-	w.Remove(d0.ID, testHashHex)
+	deleteAndRemove(t, w, store, d0)
 	if calls := rec.calls(); len(calls) != 0 {
 		t.Fatalf("removing one file must NOT drop the torrent, got %v", calls)
 	}
@@ -447,7 +447,7 @@ func TestRemove_OneFileKeepsTorrentLastDrops(t *testing.T) {
 	}
 
 	// Remove the LAST file: now the torrent drops.
-	w.Remove(d1.ID, testHashHex)
+	deleteAndRemove(t, w, store, d1)
 	calls := rec.calls()
 	if len(calls) != 1 || calls[0] != hash {
 		t.Fatalf("removing the last file must drop the torrent once, got %v", calls)
@@ -545,4 +545,13 @@ func TestGroupTransitions_PreserveStatusGuard(t *testing.T) {
 			t.Errorf("#%d after demote: status=%q stalls=%d", id, got.Status, got.Stalls)
 		}
 	}
+}
+
+// deleteAndRemove does what the handlers do: the row goes first.
+func deleteAndRemove(t *testing.T, w *Worker, store *Store, d *Download) {
+	t.Helper()
+	if err := store.Delete(context.Background(), d.UserID, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.Remove(d.ID, d.InfoHash)
 }

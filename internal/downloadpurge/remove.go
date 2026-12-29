@@ -39,18 +39,23 @@ type Request struct {
 // ErrSelectionChanged: the torrents are not what the user confirmed any more.
 var ErrSelectionChanged = errors.New("the downloads changed since they were confirmed")
 
+// Confirmed refuses rows that are not the selection; empty: any.
+func Confirmed(selection string) func([]downloads.Download) error {
+	return func(rows []downloads.Download) error {
+		if selection != "" && selection != downloads.SelectionOf(rows) {
+			return ErrSelectionChanged
+		}
+		return nil
+	}
+}
+
 // RemoveOwned removes the torrents that Owner has among the rows IDs, whole (see
 // downloads.TorrentRows), then their files. The rows go first, all or none: an
 // error leaves every row and file, a crash later leaves files without a row, never
 // a row whose files are gone, and the report counts only what was unlinked.
 func (p *Purger) RemoveOwned(req Request) (Report, error) {
 	rep := Report{Skipped: []int{}, Torrents: []Torrent{}}
-	removed, remaining, err := p.store.RemoveTorrents(callCtx(), req.Owner, req.IDs, func(rows []downloads.Download) error {
-		if req.Selection != "" && req.Selection != downloads.SelectionOf(rows) {
-			return ErrSelectionChanged
-		}
-		return nil
-	})
+	removed, remaining, err := p.store.RemoveTorrents(callCtx(), req.Owner, req.IDs, Confirmed(req.Selection))
 	if err != nil {
 		return rep, err
 	}

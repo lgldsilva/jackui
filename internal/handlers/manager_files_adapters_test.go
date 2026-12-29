@@ -155,7 +155,10 @@ func TestManagerHiddenCurtain_HidesByHashAndName(t *testing.T) {
 	s := newAdapterCurtainFixture(t)
 	curtain := ManagerHiddenCurtain(s, nil, nil) // no local browser → local curtain empty
 
-	f := curtain(adapterCurtainRequest(t, false), 4)
+	f, err := curtain(adapterCurtainRequest(t, false), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if f.empty() {
 		t.Fatal("closed curtain over a hidden favourite must not be empty")
 	}
@@ -183,7 +186,10 @@ func TestManagerHiddenCurtain_UserScope(t *testing.T) {
 	s := newAdapterCurtainFixture(t)
 	curtain := ManagerHiddenCurtain(s, nil, nil)
 
-	f := curtain(adapterCurtainRequest(t, false), 5)
+	f, err := curtain(adapterCurtainRequest(t, false), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !f.empty() {
 		t.Fatal("another user's hidden favourite must not curtain someone else")
 	}
@@ -197,7 +203,10 @@ func TestManagerHiddenCurtain_RevealOpens(t *testing.T) {
 	s := newAdapterCurtainFixture(t)
 	curtain := ManagerHiddenCurtain(s, nil, nil)
 
-	f := curtain(adapterCurtainRequest(t, true), 4)
+	f, err := curtain(adapterCurtainRequest(t, true), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !f.empty() {
 		t.Fatalf("revealed curtain must be empty, got %+v", f)
 	}
@@ -211,7 +220,10 @@ func TestManagerHiddenCurtain_NoFavoritesStore(t *testing.T) {
 	s := streamer.NewForTesting()
 	curtain := ManagerHiddenCurtain(s, nil, nil)
 
-	f := curtain(adapterCurtainRequest(t, false), 4)
+	f, err := curtain(adapterCurtainRequest(t, false), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !f.empty() {
 		t.Fatal("store-less streamer must yield an empty curtain")
 	}

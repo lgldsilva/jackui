@@ -42,18 +42,23 @@ func (s *Store) deleteScoped(ctx context.Context, id, userID int, isAdmin bool) 
 	if row == nil {
 		return nil, nil // already gone — idempotent no-op
 	}
-	if row, err = s.deleteRow(ctx, row); err != nil || row == nil {
-		return nil, err
-	}
-	s.limitsChanged(row.InfoHash)
-	return row, nil
+	return s.deleteRow(ctx, row, false)
 }
+
+// DeleteArrByHash rechecks the RPC selection under the queue lock. A numeric
+// id deliberately keeps DeleteScoped semantics.
+func (s *Store) DeleteArrByHash(ctx context.Context, selected Download) (*Download, error) {
+	return s.deleteRow(ctx, &selected, true)
+}
+
+const sqlDeleteArrByHash = `DELETE FROM downloads WHERE id=? AND user_id=? AND lower(info_hash)=? AND source='arr'
+	AND archived_at IS NULL AND NOT keep_seeding AND NOT seed_after RETURNING ` + dlColumns
 
 const sqlDeleteRow = `DELETE FROM downloads WHERE id=? AND user_id=? RETURNING ` + dlColumns
 
 // deleteRow deletes row and, with the last one of the torrent, its preferences. It
 // returns the row as it was then, or nil when somebody else deleted it first.
-func (s *Store) deleteRow(ctx context.Context, row *Download) (*Download, error) {
+func (s *Store) deleteRow(ctx context.Context, row *Download, byHash bool) (*Download, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -62,20 +67,30 @@ func (s *Store) deleteRow(ctx context.Context, row *Download) (*Download, error)
 	if err := lockQueue(ctx, tx, row.UserID); err != nil {
 		return nil, err
 	}
-	gone, err := scanRow(tx.QueryRowContext(ctx, sqlDeleteRow, row.ID, row.UserID)) // NOSONAR: go:S2077 — compile-time constant query, every value is a bind parameter
+	var deleted *sql.Row
+	if byHash {
+		deleted = tx.QueryRowContext(ctx, sqlDeleteArrByHash, row.ID, row.UserID, row.InfoHash)
+	} else {
+		deleted = tx.QueryRowContext(ctx, sqlDeleteRow, row.ID, row.UserID)
+	}
+	gone, err := scanRow(deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := dropUnusedPrefs(ctx, tx, row.UserID, row.InfoHash); err != nil {
+	if err := dropUnusedPrefs(ctx, tx, gone.UserID, gone.InfoHash); err != nil {
 		return nil, err
 	}
 	if err := recordGoals(ctx, tx, []Download{*gone}, true); err != nil {
 		return nil, err
 	}
-	return gone, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.limitsChanged(gone.InfoHash)
+	return gone, nil
 }
 
 // lookupForDelete fetches the row a delete is about to remove, honoring the
