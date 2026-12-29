@@ -13,6 +13,7 @@ import {
   withAuthCookieLock,
 } from './sessionLock'
 import { api } from '../api/http'
+import { receiveMagnet, setIncomingSession, takeIncoming } from '../lib/incomingQueue'
 import { invalidateSWR } from '../lib/swrCache'
 
 type AuthHandle = ReturnType<typeof useAuth>
@@ -27,6 +28,7 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   invalidateSWR()
+  setIncomingSession(null)
   resetSessionLockStateForTests()
   vi.restoreAllMocks()
 })
@@ -466,6 +468,7 @@ describe('AuthProvider cross-tab & lock coordination', () => {
     try {
       const { findByText } = render(<AuthProvider><MountedProbe /></AuthProvider>)
       expect(await findByText('alice')).toBeInTheDocument()
+      receiveMagnet('magnet:?xt=urn:btih:' + 'a'.repeat(40))
       const mountsBefore = mounts
 
       localStorage.setItem('jackui:auth.access', JSON.stringify('token-b'))
@@ -476,6 +479,47 @@ describe('AuthProvider cross-tab & lock coordination', () => {
 
       expect(await findByText('bob')).toBeInTheDocument()
       expect(mounts).toBeGreaterThan(mountsBefore)
+      expect(takeIncoming()).toEqual([])
+      expect(sessionStorage.getItem('jackui.incomingMagnets')).toBeNull()
+    } finally {
+      api.defaults.adapter = originalAdapter
+    }
+  })
+
+  it('binds desktop links received before React mounts to the session at receipt', async () => {
+    localStorage.setItem('jackui:auth.access', JSON.stringify('token-a'))
+    localStorage.setItem('jackui:auth.epoch', JSON.stringify('epoch-a'))
+    receiveMagnet('magnet:?xt=urn:btih:' + 'a'.repeat(40))
+    localStorage.setItem('jackui:auth.access', JSON.stringify('token-b'))
+    localStorage.setItem('jackui:auth.epoch', JSON.stringify('epoch-b'))
+    const originalAdapter = api.defaults.adapter
+    api.defaults.adapter = async config => ({
+      data: config.url === '/auth/config' ? { enabled: true } : { id: 2, username: 'bob', role: 'user' },
+      status: 200, statusText: 'OK', headers: {}, config,
+    })
+    try {
+      const { findByText } = render(<AuthProvider><CaptureAuth onReady={() => {}} /></AuthProvider>)
+      expect(await findByText('bob')).toBeInTheDocument()
+      expect(takeIncoming()).toEqual([])
+    } finally {
+      api.defaults.adapter = originalAdapter
+    }
+  })
+
+  it('isolates desktop links arriving while the signed-in user is still being restored', async () => {
+    const link = 'magnet:?xt=urn:btih:' + 'a'.repeat(40)
+    localStorage.setItem('jackui:auth.access', JSON.stringify('token-a'))
+    const originalAdapter = api.defaults.adapter
+    api.defaults.adapter = async config => {
+      if (config.url === '/auth/me') return new Promise(() => {})
+      return { data: { enabled: true }, status: 200, statusText: 'OK', headers: {}, config }
+    }
+    try {
+      render(<AuthProvider><span /></AuthProvider>)
+      receiveMagnet(link)
+      localStorage.setItem('jackui:auth.epoch', JSON.stringify('epoch-other'))
+      act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'jackui:auth.epoch' })) })
+      expect(takeIncoming()).toEqual([])
     } finally {
       api.defaults.adapter = originalAdapter
     }

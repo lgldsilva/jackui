@@ -23,7 +23,7 @@ func TestPublishDownloadRefusesProtectedOnlyAfterAuthorization(t *testing.T) {
 			t.Errorf("user %d: %v, want %v", tc.user, err, tc.want)
 		}
 	}
-	if list, err := e.store.ForOwner(t.Context(), 5, 10); err != nil || len(list) != 0 {
+	if list, err := e.store.ForOwner(t.Context(), 5, 10, nil); err != nil || len(list) != 0 {
 		t.Fatalf("intents=%d err=%v, want no local publications", len(list), err)
 	}
 }

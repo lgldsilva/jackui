@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { listPackPublications, type PackFilter, type PackRef, type Publication } from '../../api/publication'
+import { useRevealHidden } from '../../lib/reveal'
 import { useFilePages } from '../downloads/manager/useFilePages'
 
 type Result = { key: string; list: Publication[] }
@@ -28,7 +29,8 @@ function serialize(fetchPage: () => Promise<void>) {
 // immediately, even when the request for that list is still in flight.
 export function usePackPage(pack: PackRef, filter: PackFilter, total: number, version = '') {
   const { infoHash, accountId, logicalId } = pack
-  const scope = JSON.stringify([infoHash, accountId, logicalId, filter])
+  const [reveal] = useRevealHidden()
+  const scope = JSON.stringify([infoHash, accountId, logicalId, filter, reveal])
   const paging = useFilePages(total, scope)
   const { offset, pageSize, page, onPage } = paging
   const key = scope + ':' + offset + ':' + pageSize

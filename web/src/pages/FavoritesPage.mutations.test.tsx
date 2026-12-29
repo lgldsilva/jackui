@@ -124,7 +124,7 @@ describe('FavoritesPage — mutations', () => {
     it('removes one favorite', async () => {
       m.remove.mockResolvedValue(undefined)
       await click('remove A')
-      expect(m.remove).toHaveBeenCalledWith('A')
+      expect(m.remove).toHaveBeenCalledWith('A', 'A', true)
       expect(favNames()).toEqual(['B@root'])
       expect(m.favorites).toHaveBeenCalledTimes(1)
     })
@@ -132,7 +132,7 @@ describe('FavoritesPage — mutations', () => {
     it('moves one favorite into a folder', async () => {
       m.setFolder.mockResolvedValue(undefined)
       await click('file A')
-      expect(m.setFolder).toHaveBeenCalledWith('A', 5)
+      expect(m.setFolder).toHaveBeenCalledWith('A', 5, 'A')
       expect(favNames()).toEqual(['A@5', 'B@root'])
     })
 
@@ -198,7 +198,7 @@ describe('FavoritesPage — mutations', () => {
       await click('select B')
       expect(screen.getByText('2 selected')).toBeInTheDocument()
       await click('file selected')
-      expect(m.setFolderBatch).toHaveBeenCalledWith(['A', 'B'], 5)
+      expect(m.setFolderBatch).toHaveBeenCalledWith(['A', 'B'], 5, { A: 'A', B: 'B' })
       expect(favNames()).toEqual(['A@5', 'B@root'])
       expect(m.notify).toHaveBeenCalledWith('1 favorite(s) could not be updated.', 'error')
       expect(screen.queryByText(/selected$/)).not.toBeInTheDocument()
@@ -217,7 +217,7 @@ describe('FavoritesPage — mutations', () => {
       await click('select A')
       await click('select B')
       await click('delete selected')
-      expect(m.removeBatch).toHaveBeenCalledWith(['A', 'B'])
+      expect(m.removeBatch).toHaveBeenCalledWith(['A', 'B'], { A: 'A', B: 'B' })
       expect(favNames()).toEqual(['B@root'])
       expect(m.notify).toHaveBeenCalledWith('1 favorite(s) could not be updated.', 'error')
     })

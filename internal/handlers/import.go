@@ -66,7 +66,8 @@ func streamImportHandler(c *gin.Context, s *streamer.Streamer) {
 	// block, so an import is never left without its folder or without the row.
 	wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 	defer cancel()
-	if err := favs.Add(wctx, name, hash, magnet, "import", userID); err != nil {
+	name, err = favs.AddNamed(wctx, streamer.FavoriteAdd{Name: name, InfoHash: hash, Magnet: magnet, Reason: "import", UserID: userID})
+	if err != nil {
 		httpshared.RespondError(c, http.StatusInternalServerError, err)
 		return
 	}

@@ -48,6 +48,24 @@ describe('cells', () => {
   })
 })
 
+it('uses the exact transferred bytes for Drive pack columns and ETA below one percent', () => {
+  const mib = 1024 ** 2
+  const pack = { infoHash: 'h', folder: 'Show', running: 1, waiting: 0, totalBytes: 102400 * mib,
+    verifiedBytes: 800 * mib, progressBytes: 100 * mib, rateBps: mib }
+  const content = { activeTab: 'all', tabDownloads: { all: [] }, tabTorrents: { all: [] } } as unknown as Content
+  const scope = { torrents: [], drive: { packs: [pack], items: [] }, atRisk: () => false } as unknown as Scope
+  const [r] = queue(content, scope, [])
+  expect(columnOf('done').value(r)).toBe(900 * mib)
+  expect(columnOf('remaining').value(r)).toBe(101500 * mib)
+  expect(r.eta).toBe(101500)
+  expect(cell('progress', r)).toBe('0.8%')
+  pack.progressBytes = pack.totalBytes
+  const [full] = queue(content, scope, [])
+  expect(columnOf('done').value(full)).toBe(pack.totalBytes)
+  expect(columnOf('remaining').value(full)).toBe(0)
+  expect(full.eta).toBeUndefined()
+})
+
 it('finds the stats of a torrent on a row listed under another tab, only for the same user', () => {
   const f = (id: number, userId: number, status: string, torrentStats?: object) =>
     ({ id, userId, status, infoHash: 'h' + userId, name: 'n', magnet: '', fileSize: 1, progress: 1, torrentStats }) as unknown as DownloadEntry

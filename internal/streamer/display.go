@@ -5,11 +5,11 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"strings"
 )
 
 // Keep announce credentials for internal use only. API clients receive
-// origins, never the passkey, userinfo, path, query or fragment.
+// origins, never the passkey, userinfo, path, query or fragment, nor a
+// subdomain that may be one (sharedHost).
 func (t TorrentInfo) MarshalJSON() ([]byte, error) {
 	type wire TorrentInfo
 	out := wire(t)
@@ -22,7 +22,7 @@ func (t TorrentInfo) MarshalJSON() ([]byte, error) {
 		}
 		switch u.Scheme {
 		case "http", "https", "udp", "udp4", "udp6":
-			origin := u.Scheme + "://" + strings.ToLower(u.Host)
+			origin := u.Scheme + "://" + sharedHost(u)
 			if !seen[origin] {
 				out.Trackers = append(out.Trackers, origin)
 				seen[origin] = true

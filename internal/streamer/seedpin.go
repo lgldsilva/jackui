@@ -63,6 +63,7 @@ func (s *Streamer) forgetRelocatedLocked(hash metainfo.Hash) {
 	delete(s.relocatedTorrents, hash)
 	delete(s.relocatedFiles, hash)
 	delete(s.seedGates, hash)
+	s.refusals.forget(hash)
 	s.sources.forget(hash)
 }
 

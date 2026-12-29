@@ -71,6 +71,31 @@ it('sends episodes in order, however they were ticked, each behind the ones befo
   expect(calls.map(p => p.destSubdir)).toEqual(['TV/Blue (2024)/Season 01', 'TV/Blue (2024)', 'TV/Blue (2024)/Season 02'])
   expect(report).toMatchObject({ created: 5, kept: 1 })
 })
+it.each([400, 403, 503])('gives each failed episode a safe reason for status %i', async status => {
+  mocks.add.mockRejectedValue({ isAxiosError: true, response: { status, data: { error: 'invalid destination: /private' } } })
+  const report = await send(job({ dest }, { groups: groupsFor(show, new Map([[0, 0], [1, 0]])) }))
+  expect(report.reasons.size).toBe(2)
+  expect(report.reasons.get(0)).toBeTruthy()
+  expect(report.reasons.get(1)).toBe(report.reasons.get(0))
+  expect(report.reasons.get(0)).not.toContain('/private')
+  expect(!!report.rejectedDest).toBe(status !== 503)
+})
+
+it('does not ask for a different destination when downloads themselves are forbidden', async () => {
+  mocks.add.mockRejectedValue({ isAxiosError: true, response: { status: 403, data: { error: 'permission denied' } } })
+  const report = await send(job({}, { groups: groupsFor(show, selected) }))
+  expect(report.rejectedDest).toBeUndefined()
+  expect(report.reasons.get(0)).toBeTruthy()
+})
+
+it('does not mistake refused source metadata for a destination error', async () => {
+  mocks.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { error: 'source refused' } } })
+  const report = await send()
+  expect(report.rejectedDest).toBeUndefined()
+  expect(report.reasons.get(0)).toBeTruthy()
+  expect(mocks.add).not.toHaveBeenCalled()
+})
+
 it('puts a retried episode behind the earlier ones only', async () => {
   mocks.add.mockImplementation(p => p.name === 'b' ? Promise.reject(new Error()) : Promise.resolve({ created: p.files }))
   const all = groupsFor(show, new Map(show.map((_, i) => [i, 0])))

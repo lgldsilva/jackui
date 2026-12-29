@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -162,8 +163,10 @@ type downloadAddFile struct {
 	FileSize  int64  `json:"fileSize"`
 }
 
+// file keeps the path relative: an absolute one means that the server resolved
+// where the file is, and with it the torrent's real name (see managerCurtain).
 func (f downloadAddFile) file() downloads.AddFile {
-	return downloads.AddFile{Index: f.FileIndex, Path: f.FilePath, Size: f.FileSize}
+	return downloads.AddFile{Index: f.FileIndex, Path: strings.TrimLeft(f.FilePath, "/"), Size: f.FileSize}
 }
 
 // DownloadsBatchCreate handles POST /api/downloads/batch — enqueues every selected

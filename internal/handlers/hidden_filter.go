@@ -3,9 +3,12 @@ package handlers
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"log"
+	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -21,24 +24,22 @@ import (
 // favourites in a hidden folder that should therefore be dropped from default
 // listings (Continue Watching, downloads, the active swarm view). Returns the
 // zero curtain — meaning "filter nothing" — when the request opened the curtain
-// (easter egg → X-JackUI-Reveal-Hidden) or favourites is unavailable. A DB
-// error also fails open (the listing query hits the same database, so a real
-// outage fails the endpoint anyway) but is LOGGED: the old silent swallow made
-// a curtain failure indistinguishable from "nothing is hidden".
-func hiddenCurtain(c *gin.Context, s *streamer.Streamer, userID int, includeAll bool) streamer.HiddenCurtain {
+// (easter egg → X-JackUI-Reveal-Hidden) or there is no favourites store, and
+// errCurtainUnavailable when what is hidden cannot be read.
+func hiddenCurtain(c *gin.Context, s *streamer.Streamer, userID int, includeAll bool) (streamer.HiddenCurtain, error) {
 	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil {
-		return streamer.HiddenCurtain{}
+		return streamer.HiddenCurtain{}, nil
 	}
 	// Detached: whether the curtain holds must not depend on the request staying
 	// connected (a cancelled read used to read as "nothing hidden").
-	dctx, dcancel := httpshared.DetachedCtx(c.Request.Context())
-	defer dcancel()
-	curtain, err := s.Favorites().HiddenFavorites(dctx, userID, includeAll)
+	ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+	defer cancel()
+	curtain, err := s.Favorites().HiddenFavorites(ctx, userID, includeAll)
 	if err != nil {
-		log.Printf("hidden curtain: favourites query failed (failing open): %v", err)
-		return streamer.HiddenCurtain{}
+		log.Printf("hidden curtain: favourites query failed (failing closed): %v", err)
+		return streamer.HiddenCurtain{}, errCurtainUnavailable
 	}
-	return curtain
+	return curtain, nil
 }
 
 // curtainHidden reports whether an (info_hash, name) pair sits behind the
@@ -89,6 +90,11 @@ func (h hiddenDownloadFilter) hidesPath(path string) bool {
 	return false
 }
 
+// hidesBelow reports whether a hidden path sits inside root.
+func (h hiddenDownloadFilter) hidesBelow(root string) bool {
+	return slices.ContainsFunc(h.prefixes, func(p string) bool { return pathUnder(p, root) })
+}
+
 // pathUnder reports whether filePath is prefix itself or sits beneath it. The
 // trailing-separator guard avoids "/a/movies" matching "/a/movies-extra"
 // (same pattern as downloads.Store path-prefix matching and markPromoted).
@@ -103,23 +109,51 @@ func pathUnder(filePath, prefix string) bool {
 // buildHiddenDownloadFilter assembles the hidden filter from all sources,
 // scoped to the requesting user (includeAll=true spans every user, for the
 // admin "all downloads" view). Returns an empty filter (no-op) when the request
-// opened the curtain (X-JackUI-Reveal-Hidden) or favourites is unavailable.
-func buildHiddenDownloadFilter(c *gin.Context, s *streamer.Streamer, b *local.Browser, authStore *auth.Store, userID int, includeAll bool) hiddenDownloadFilter {
+// opened the curtain (X-JackUI-Reveal-Hidden) or there is no favourites store.
+// When what is hidden cannot be read it fails with errCurtainUnavailable: an
+// empty filter would mean that nothing is.
+func buildHiddenDownloadFilter(c *gin.Context, s *streamer.Streamer, b *local.Browser, authStore *auth.Store, userID int, includeAll bool) (hiddenDownloadFilter, error) {
 	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil {
-		return hiddenDownloadFilter{}
+		return hiddenDownloadFilter{}, nil
 	}
-	f := hiddenDownloadFilter{}
-	// Detached: whether the curtain holds must not depend on the request staying
-	// connected (a cancelled read used to read as "nothing hidden").
-	dctx, dcancel := httpshared.DetachedCtx(c.Request.Context())
-	defer dcancel()
-	if curtain, err := s.Favorites().HiddenFavorites(dctx, userID, includeAll); err == nil {
-		f.curtain = curtain
-	} else {
-		log.Printf("hidden curtain: favourites query failed (failing open): %v", err)
+	curtain, err := hiddenCurtain(c, s, userID, includeAll)
+	if err != nil {
+		return hiddenDownloadFilter{}, err
 	}
-	f.prefixes = hiddenLocalPrefixes(c.Request.Context(), s, b, authStore, userID, includeAll)
-	return f
+	return hiddenDownloadFilter{curtain: curtain,
+		prefixes: hiddenLocalPrefixes(c.Request.Context(), s, b, authStore, userID, includeAll)}, nil
+}
+
+// HidesAnything tells whether the closed curtain has anything at all to hide from
+// the user, on whatever node it is.
+func HidesAnything(s *streamer.Streamer) func(*gin.Context, int) (bool, error) {
+	return func(c *gin.Context, userID int) (bool, error) {
+		if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil {
+			return false, nil
+		}
+		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+		defer cancel()
+		curtain, err := s.Favorites().HiddenFavorites(ctx, userID, false)
+		if err != nil || !curtain.Empty() {
+			return true, err
+		}
+		paths, err := s.Favorites().HiddenLocalPaths(ctx, userID)
+		return len(paths) > 0, err
+	}
+}
+
+// errCurtainUnavailable: what the user hid could not be read, so a listing
+// cannot tell what to leave out.
+var errCurtainUnavailable = errors.New("hidden items could not be checked")
+
+// abortIfNoCurtain answers 503 when err is errCurtainUnavailable.
+func abortIfNoCurtain(c *gin.Context, err error) bool {
+	if !errors.Is(err, errCurtainUnavailable) {
+		return false
+	}
+	httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, errCurtainUnavailable.Error())
+	c.Abort()
+	return true
 }
 
 // dropHiddenDownloads removes downloads hidden by any curtain source (favourite
@@ -162,17 +196,21 @@ func dropHiddenLibrary(list []library.Entry, curtain streamer.HiddenCurtain) []l
 // stores local plays as `local-<base64url(json{mount,path})>` info hashes —
 // the favourite-folder curtain never matches those by hash, so without this
 // pass a hidden local folder still leaked into the home "Continue Watching"
-// strip.
-func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library.Entry, userID int) []library.Entry {
+// strip. Fails with errCurtainUnavailable when those paths cannot be read.
+func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library.Entry, userID int) ([]library.Entry, error) {
 	list = filterLocalLibrary(c, list)
 	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil || len(list) == 0 {
-		return list
+		return list, nil
 	}
 	dctx, dcancel := httpshared.DetachedCtx(c.Request.Context())
 	defer dcancel()
 	paths, err := s.Favorites().HiddenLocalPaths(dctx, userID)
-	if err != nil || len(paths) == 0 {
-		return list
+	if err != nil {
+		log.Printf("hidden curtain: local paths query failed (failing closed): %v", err)
+		return nil, errCurtainUnavailable
+	}
+	if len(paths) == 0 {
+		return list, nil
 	}
 	byMount := hiddenLocalByMount(paths)
 	out := list[:0]
@@ -182,7 +220,7 @@ func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library
 		}
 		out = append(out, e)
 	}
-	return out
+	return out, nil
 }
 
 // hiddenLocalByMount groups hidden rows as mount → set of hidden relative

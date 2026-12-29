@@ -74,6 +74,13 @@ describe('Drive pack card', () => {
     expect(pubApi.listPackPublications).not.toHaveBeenCalled()
   })
 
+  it('does not round an unfinished pack up to 100 percent', async () => {
+    vi.mocked(pubApi.listPublicationPacks).mockResolvedValue([pack({ totalBytes: 10000, verifiedBytes: 9999 })])
+    renderList()
+    await screen.findByText('Big Pack [cccccccc]')
+    expect(screen.getByText(/99\.9%/)).toBeInTheDocument()
+  })
+
   it('cancels and resumes the whole pack', async () => {
     vi.mocked(pubApi.cancelPack).mockResolvedValue(14_001)
     const user = userEvent.setup()

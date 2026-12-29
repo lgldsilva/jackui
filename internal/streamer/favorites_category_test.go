@@ -1,8 +1,13 @@
 package streamer
 
 import (
+	"bytes"
 	"context"
+	"encoding/base32"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,11 +34,101 @@ func mustAddFiled(t *testing.T, f *FavoritesStore, a FavoriteAdd) bool {
 		a.UserID = 1
 	}
 	a.Reason = "manual"
-	kept, err := f.AddFiled(context.Background(), a)
+	saved, err := f.AddFiled(context.Background(), a)
 	if err != nil {
 		t.Fatalf("AddFiled(%+v): %v", a, err)
 	}
-	return kept
+	return saved.FolderKept
+}
+
+// Two torrents may be called the same: saving one never replaces the other.
+func TestAddFiled_KeepsAnotherTorrentOfTheSameName(t *testing.T) {
+	f := newTestFavorites(t)
+	ctx := context.Background()
+	for i, tc := range []struct{ hash, want string }{
+		{"", "Film"}, {filingHash, "Film"}, {strings.ToUpper(filingHash), "Film"},
+		{filingHash2, "Film [bbbbbbbb]"}, {filingHash2, "Film [bbbbbbbb]"}, {"", "Film"},
+	} {
+		saved, err := f.AddFiled(ctx, FavoriteAdd{Name: "Film", InfoHash: tc.hash, UserID: 1})
+		if err != nil || saved.Name != tc.want {
+			t.Errorf("%d: saved %+v, %v, want %q", i, saved, err, tc.want)
+		}
+	}
+	list, err := f.List(ctx, 1, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, fav := range list {
+		got[fav.Name] = strings.ToLower(fav.InfoHash)
+	}
+	if len(got) != 2 || got["Film"] != filingHash || got["Film [bbbbbbbb]"] != filingHash2 {
+		t.Errorf("favorites = %v", got)
+	}
+}
+
+func TestAddNamed_NeverTakesAnotherTorrentsName(t *testing.T) {
+	f, ctx := newTestFavorites(t), context.Background()
+	near := strings.Repeat("b", 8) + strings.Repeat("c", 32) // the same first letters as filingHash2
+	for i, tc := range []struct{ name, hash, magnet, want string }{
+		{"Film", "", "magnet:?xt=urn:btih:" + filingHash, "Film"}, // an old row: the hash is only in the magnet
+		{"Film", filingHash2, "", "Film [bbbbbbbb]"},
+		{"Film", near, "", "Film [" + near + "]"},
+		{"Film", near, "", "Film [" + near + "]"},
+		{"Film", filingHash, "", "Film"},
+		{"Other", filingHash, "", "Other"},
+		{"Other [bbbbbbbb]", filingHash, "", "Other [bbbbbbbb]"},
+		{"Other [" + filingHash2 + "]", filingHash, "", "Other [" + filingHash2 + "]"},
+		{"Other", filingHash2, "", "Other [" + filingHash2 + "] (2)"},
+		{"Other", filingHash2, "", "Other [" + filingHash2 + "] (2)"},
+		{"Other", "", "https://x.example/b.torrent", "Other (2)"}, // nobody could resolve it: not Other's magnet
+		{"Other", "", "https://x.example/b.torrent", "Other (2)"},
+		{"Link", filingHash, "https://x.example/c.torrent", "Link"},
+		{"Link", filingHash2, "https://x.example/c.torrent", "Link [bbbbbbbb]"},
+	} {
+		got, err := f.AddNamed(ctx, FavoriteAdd{Name: tc.name, InfoHash: tc.hash, Magnet: tc.magnet, UserID: 1})
+		if err != nil || got != tc.want {
+			t.Errorf("%d: %q, %v, want %q", i, got, err, tc.want)
+		}
+	}
+	if list, err := f.List(ctx, 1, false, true); err != nil || len(list) != 10 {
+		t.Errorf("%d favorites, %v, want 10", len(list), err)
+	}
+	// The one that has the plain name goes: the other is still found under its own.
+	if err := f.Remove(ctx, "Film", 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.AddNamed(ctx, FavoriteAdd{Name: "Film", InfoHash: filingHash2, UserID: 1}); err != nil || got != "Film [bbbbbbbb]" {
+		t.Errorf("saved again as %q, %v", got, err)
+	}
+	b32 := base32.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xaa}, 20))
+	if _, err := f.AddNamed(ctx, FavoriteAdd{Name: "Old", Magnet: "magnet:?xt=urn:btih:" + b32, UserID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := f.List(ctx, 2, false, true); err != nil || len(list) != 1 || list[0].InfoHash != filingHash {
+		t.Errorf("%+v, %v, want the hash the magnet has", list, err)
+	}
+	if err := f.Remove(ctx, "Link [bbbbbbbb]", 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fillMagnet(ctx, "Old", filingHash2, "magnet:?x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.AddNamed(ctx, FavoriteAdd{Name: "Known", InfoHash: filingHash, UserID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fillMagnet(ctx, "Known", filingHash2, "magnet:?x"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := f.List(ctx, 2, false, true); err != nil || len(list) != 2 || list[0].InfoHash != filingHash || list[1].InfoHash != filingHash {
+		t.Errorf("recovery replaced a known torrent: %+v, %v", list, err)
+	}
+	for name, want := range map[string][]string{"Film [bbbbbbbb]": {"Film [bbbbbbbb]", "Other [" + filingHash2 + "] (2)"}, "Other (2)": {"Film [bbbbbbbb]", "Other (2)", "Other [" + filingHash2 + "] (2)"}, "Other": {"Film [bbbbbbbb]", "Other [" + filingHash2 + "] (2)"}} {
+		got, err := f.NamesOfTorrent(ctx, 1, strings.ToUpper(filingHash2), name)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %q, %v, want %q", name, got, err, want)
+		}
+	}
 }
 
 // folderNameOf returns the name of the favorite's folder, "" for the root.
@@ -130,7 +225,7 @@ func TestForeignFolderRefused(t *testing.T) {
 	own := mustFolder(t, f, 1, "Mine", nil, false)
 	mustAddFiled(t, f, FavoriteAdd{Name: "kept"})
 	_, addErr := f.AddFiled(ctx, FavoriteAdd{Name: "x", UserID: 1, Folder: &FolderChoice{ID: &foreign}})
-	_, moveErr := f.MoveFavorite(ctx, 1, "kept", &foreign, false)
+	_, moveErr := f.MoveFavorite(ctx, 1, FavoriteRef{Name: "kept"}, &foreign, false)
 	_, createErr := f.CreateFolder(ctx, 1, "sub", &foreign, false)
 	for op, err := range map[string]error{
 		"add": addErr, "move": moveErr, "create": createErr,
@@ -185,10 +280,10 @@ func TestCurtainKeepsVeiledFavorites(t *testing.T) {
 			t.Errorf("%q: pick must be reported as kept", n)
 		}
 		wantFolder(t, f, n, "Sub")
-		if kept, err := f.MoveFavorite(ctx, 1, n, &open, false); err != nil || !kept {
+		if kept, err := f.MoveFavorite(ctx, 1, FavoriteRef{Name: n}, &open, false); err != nil || !kept {
 			t.Errorf("move %q = %v, %v; want kept", n, kept, err)
 		}
-		if err := f.RemoveFavorite(ctx, n, 1, false, false); err != nil {
+		if err := f.RemoveFavorite(ctx, FavoriteRef{Name: n}, 1, false, false); err != nil {
 			t.Fatal(err)
 		}
 		wantFolder(t, f, n, "Sub") // still there
@@ -200,20 +295,20 @@ func TestCurtainKeepsVeiledFavorites(t *testing.T) {
 	}
 	mustAddFiled(t, f, FavoriteAdd{Name: "fourth", InfoHash: filingHash, Reveal: true})
 	wantFolder(t, f, "fourth", "Sub") // a veiled sibling beats a newer visible one
-	if kept, err := f.MoveFavorite(ctx, 1, "secret", &open, true); err != nil || kept {
+	if kept, err := f.MoveFavorite(ctx, 1, FavoriteRef{Name: "secret"}, &open, true); err != nil || kept {
 		t.Errorf("revealed move = %v, %v", kept, err)
 	}
 	wantFolder(t, f, "secret", "Open")
-	if err := f.RemoveFavorite(ctx, "fourth", 1, true, true); err != nil {
+	if err := f.RemoveFavorite(ctx, FavoriteRef{Name: "fourth"}, 1, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.RemoveFavorite(ctx, "secret", 1, false, false); err != nil {
+	if err := f.RemoveFavorite(ctx, FavoriteRef{Name: "secret"}, 1, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := f.List(ctx, 1, false, true); len(list) != 2 {
 		t.Errorf("left = %v, want 2", list)
 	}
-	if kept, err := f.MoveFavorite(ctx, 1, "missing", nil, false); err != nil || kept {
+	if kept, err := f.MoveFavorite(ctx, 1, FavoriteRef{Name: "missing"}, nil, false); err != nil || kept {
 		t.Errorf("missing favorite = %v, %v", kept, err)
 	}
 
@@ -228,7 +323,7 @@ func TestRemoveAllUsersRespectsEveryCurtain(t *testing.T) {
 	vault := mustFolder(t, f, 2, "Vault", nil, true)
 	mustAddFiled(t, f, FavoriteAdd{Name: "same", UserID: 1})
 	mustAddFiled(t, f, FavoriteAdd{Name: "same", UserID: 2, Reveal: true, Folder: &FolderChoice{ID: &vault}})
-	if err := f.RemoveFavorite(ctx, "same", 1, true, false); err != nil {
+	if err := f.RemoveFavorite(ctx, FavoriteRef{Name: "same"}, 1, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := f.List(ctx, 0, true, true); len(list) != 1 || list[0].UserID != 2 {
@@ -318,10 +413,10 @@ func TestFilingNilStoreAndDeadContext(t *testing.T) {
 	if _, err := none.AddFiled(ctx, FavoriteAdd{}); err != nil {
 		t.Error(err)
 	}
-	if _, err := none.MoveFavorite(ctx, 1, "x", nil, false); err != nil {
+	if _, err := none.MoveFavorite(ctx, 1, FavoriteRef{Name: "x"}, nil, false); err != nil {
 		t.Error(err)
 	}
-	if err := none.RemoveFavorite(ctx, "x", 1, false, false); err != nil {
+	if err := none.RemoveFavorite(ctx, FavoriteRef{Name: "x"}, 1, false, false); err != nil {
 		t.Error(err)
 	}
 	f := newTestFavorites(t)
@@ -330,7 +425,7 @@ func TestFilingNilStoreAndDeadContext(t *testing.T) {
 	if _, err := f.AddFiled(dead, FavoriteAdd{Name: "x", UserID: 1}); err == nil {
 		t.Error("AddFiled on a dead context must fail")
 	}
-	if _, err := f.MoveFavorite(dead, 1, "x", nil, false); err == nil {
+	if _, err := f.MoveFavorite(dead, 1, FavoriteRef{Name: "x"}, nil, false); err == nil {
 		t.Error("MoveFavorite on a dead context must fail")
 	}
 }
@@ -346,5 +441,75 @@ func TestCategoryFolderNameProperties(t *testing.T) {
 	}
 	if got := CategoryFolderName(strings.Repeat("é", 150)); len([]rune(got)) != maxCategoryFolderRunes {
 		t.Errorf("long name kept %d runes", len([]rune(got)))
+	}
+}
+
+// Between the listing and the write the name may pass to another torrent.
+func TestFavoriteWritesCheckTheTorrentOfTheName(t *testing.T) {
+	f, ctx := newTestFavorites(t), t.Context()
+	box := mustFolder(t, f, 1, "Box", nil, false)
+	mustAddFiled(t, f, FavoriteAdd{Name: "Movie", Magnet: "magnet:?xt=urn:btih:" + filingHash2})
+	mustAddFiled(t, f, FavoriteAdd{Name: "untold"})
+	stale := FavoriteRef{Name: "Movie", InfoHash: filingHash}
+	if _, err := f.MoveFavorite(ctx, 1, stale, &box, false); !errors.Is(err, ErrFavoriteChanged) {
+		t.Errorf("move: %v", err)
+	}
+	for _, everyone := range []bool{false, true} {
+		if err := f.RemoveFavorite(ctx, stale, 1, everyone, false); !errors.Is(err, ErrFavoriteChanged) {
+			t.Errorf("remove: %v", err)
+		}
+	}
+	wantFolder(t, f, "Movie", "")
+	for _, ref := range []FavoriteRef{{"Movie", strings.ToUpper(filingHash2)}, {"untold", filingHash}} {
+		if _, err := f.MoveFavorite(ctx, 1, ref, &box, false); err != nil {
+			t.Fatal(err)
+		}
+		wantFolder(t, f, ref.Name, "Box")
+		for range 2 { // the second time it is gone already
+			if err := f.RemoveFavorite(ctx, ref, 1, false, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if list, err := f.List(ctx, 1, false, true); err != nil || len(list) != 0 {
+		t.Errorf("left %+v, %v", list, err)
+	}
+}
+
+// The files of a favorite told apart by its hash go by the plain name on disk.
+func TestNames_ProtectsTheFilesOfAFavoriteToldApart(t *testing.T) {
+	f, ctx := newTestFavorites(t), t.Context()
+	mustAddFiled(t, f, FavoriteAdd{Name: "Movie", InfoHash: filingHash})
+	mustAddFiled(t, f, FavoriteAdd{Name: "Movie", InfoHash: filingHash2})
+	mustAddFiled(t, f, FavoriteAdd{Name: "Other [0a0b0c0d]", InfoHash: filingHash}) // its own name
+	if err := f.RemoveFavorite(ctx, FavoriteRef{Name: "Movie", InfoHash: filingHash}, 1, false, false); err != nil {
+		t.Fatal(err)
+	}
+	s := NewForTesting()
+	s.cfg.DataDir = t.TempDir()
+	s.SetFavorites(f)
+	for _, name := range []string{"Movie", "Other"} {
+		if err := os.WriteFile(filepath.Join(s.cfg.DataDir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ClearAll(); err != nil {
+		t.Fatal(err)
+	}
+	_, movie := os.Stat(filepath.Join(s.cfg.DataDir, "Movie"))
+	_, other := os.Stat(filepath.Join(s.cfg.DataDir, "Other"))
+	if movie != nil || !errors.Is(other, os.ErrNotExist) {
+		t.Errorf("Movie: %v, Other: %v; want only Movie kept", movie, other)
+	}
+	if fav := s.favoriteLookup(); !fav("Movie") || fav("Other") {
+		t.Error("the size cap tells it differently")
+	}
+	for name, want := range map[string]string{
+		"Movie [" + filingHash[:8] + "]": "Movie", "Movie [" + filingHash + "]": "Movie", "Movie [" + filingHash + "] (2)": "Movie",
+		"Movie": "", "Movie [ffffffff]": "",
+	} {
+		if got := plainName(name, filingHash); got != want {
+			t.Errorf("plainName(%q) = %q, want %q", name, got, want)
+		}
 	}
 }

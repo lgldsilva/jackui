@@ -13,8 +13,15 @@ import (
 // drivePathsEvery is how often the guard relearns where the Drive is mounted.
 const drivePathsEvery = time.Minute
 
-// newDrivePlayback guards what this node plays from a Drive copy, whether or
-// not it publishes itself: the seeds are in the shared database.
+// drivePlayback guards what this node plays from a Drive copy, whether or not it
+// publishes itself: the seeds are in the shared database. The router and the TV share one guard: it remembers what is being played.
+func drivePlayback(deps *appDeps) *driveplayback.Guard {
+	if deps.drivePlayback == nil {
+		deps.drivePlayback = newDrivePlayback(deps)
+	}
+	return deps.drivePlayback
+}
+
 func newDrivePlayback(deps *appDeps) *driveplayback.Guard {
 	if deps.db == nil || deps.streamSrv == nil {
 		return nil // no torrent route is registered, or a test without a database

@@ -417,7 +417,11 @@ func StreamTrackers(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 				httpshared.RespondError(c, http.StatusInternalServerError, err)
 				return
 			}
-			if visibleLibraryEntry(c, s, user, entry) != nil {
+			entry, err = visibleLibraryEntry(c, s, user, entry)
+			if abortIfNoCurtain(c, err) {
+				return
+			}
+			if entry != nil {
 				stats = s.TrackerStats(ctx, h, entry.Magnet)
 			}
 		}

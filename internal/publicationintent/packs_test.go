@@ -164,7 +164,7 @@ func packFixture(t *testing.T) (*Store, PackKey, []Intent) {
 func TestPacksAggregateAnOwnersPacks(t *testing.T) {
 	store, key, ins := packFixture(t)
 	ctx := context.Background()
-	packs, err := store.Packs(ctx, 5, MaxPacks)
+	packs, err := store.Packs(ctx, 5, MaxPacks, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,13 +186,13 @@ func TestPacksAggregateAnOwnersPacks(t *testing.T) {
 	if p.CreatedAt.IsZero() || p.UpdatedAt.Before(p.CreatedAt) {
 		t.Fatalf("times %v %v", p.CreatedAt, p.UpdatedAt)
 	}
-	if others, err := store.Packs(ctx, 9, 10); err != nil || len(others) != 1 || others[0].Total != 1 {
+	if others, err := store.Packs(ctx, 9, 10, nil); err != nil || len(others) != 1 || others[0].Total != 1 {
 		t.Fatalf("owner 9: %+v err=%v", others, err)
 	}
 	for name, call := range map[string]func() error{
-		"owner 0":    func() error { _, err := store.Packs(ctx, 0, 1); return err },
-		"limit 0":    func() error { _, err := store.Packs(ctx, 5, 0); return err },
-		"over limit": func() error { _, err := store.Packs(ctx, 5, MaxPacks+1); return err },
+		"owner 0":    func() error { _, err := store.Packs(ctx, 0, 1, nil); return err },
+		"limit 0":    func() error { _, err := store.Packs(ctx, 5, 0, nil); return err },
+		"over limit": func() error { _, err := store.Packs(ctx, 5, MaxPacks+1, nil); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s: %v", name, err)
@@ -203,7 +203,7 @@ func TestPacksAggregateAnOwnersPacks(t *testing.T) {
 func TestPackPageOrdersFiltersAndPages(t *testing.T) {
 	store, key, ins := packFixture(t)
 	ctx := context.Background()
-	page, err := store.PackPage(ctx, 5, key, PackAll, 0, MaxPackPage)
+	page, err := store.PackPage(ctx, 5, key, PackAll, 0, MaxPackPage, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,32 +225,32 @@ func TestPackPageOrdersFiltersAndPages(t *testing.T) {
 		t.Fatalf("archived marks %d, want 1", archived)
 	}
 	for f, want := range map[PackFilter]int{PackActive: 3, PackFailed: 3, PackDone: 0} {
-		got, err := store.PackPage(ctx, 5, key, f, 0, 10)
+		got, err := store.PackPage(ctx, 5, key, f, 0, 10, nil)
 		if err != nil || len(got) != want {
 			t.Fatalf("filter %s: %d err=%v, want %d", f, len(got), err, want)
 		}
 	}
-	second, err := store.PackPage(ctx, 5, key, PackAll, 4, 10)
+	second, err := store.PackPage(ctx, 5, key, PackAll, 4, 10, nil)
 	if err != nil || len(second) != 2 || second[0].ID != page[4].ID {
 		t.Fatalf("offset 4: %d err=%v", len(second), err)
 	}
-	if got, err := store.PackPage(ctx, 9, key, PackAll, 0, 10); err != nil || len(got) != 1 {
+	if got, err := store.PackPage(ctx, 9, key, PackAll, 0, 10, nil); err != nil || len(got) != 1 {
 		t.Fatalf("owner 9 sees %d err=%v, want only their own file", len(got), err)
 	}
 	bad := key
 	bad.InfoHash = "zz"
 	for name, call := range map[string]func() error{
-		"bad hash":   func() error { _, err := store.PackPage(ctx, 5, bad, PackAll, 0, 1); return err },
-		"bad filter": func() error { _, err := store.PackPage(ctx, 5, key, "x", 0, 1); return err },
-		"neg offset": func() error { _, err := store.PackPage(ctx, 5, key, PackAll, -1, 1); return err },
-		"over limit": func() error { _, err := store.PackPage(ctx, 5, key, PackAll, 0, MaxPackPage+1); return err },
+		"bad hash":   func() error { _, err := store.PackPage(ctx, 5, bad, PackAll, 0, 1, nil); return err },
+		"bad filter": func() error { _, err := store.PackPage(ctx, 5, key, "x", 0, 1, nil); return err },
+		"neg offset": func() error { _, err := store.PackPage(ctx, 5, key, PackAll, -1, 1, nil); return err },
+		"over limit": func() error { _, err := store.PackPage(ctx, 5, key, PackAll, 0, MaxPackPage+1, nil); return err },
 		"no account": func() error {
-			_, err := store.PackPage(ctx, 5, PackKey{InfoHash: packHash, LogicalID: "l"}, PackAll, 0, 1)
+			_, err := store.PackPage(ctx, 5, PackKey{InfoHash: packHash, LogicalID: "l"}, PackAll, 0, 1, nil)
 			return err
 		},
 		"members bad":  func() error { _, err := store.PackMembers(ctx, 5, bad); return err },
 		"cancel bad":   func() error { _, err := store.CancelPack(ctx, 0, key); return err },
-		"standalone 0": func() error { _, err := store.ForOwnerStandalone(ctx, 5, 0); return err },
+		"standalone 0": func() error { _, err := store.ForOwnerStandalone(ctx, 5, 0, nil); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s: %v", name, err)
@@ -291,7 +291,7 @@ func TestCancelAndRestagePack(t *testing.T) {
 
 func TestForOwnerStandaloneLeavesPacksOut(t *testing.T) {
 	store, _, _ := packFixture(t)
-	got, err := store.ForOwnerStandalone(context.Background(), 5, MaxOwnerList)
+	got, err := store.ForOwnerStandalone(context.Background(), 5, MaxOwnerList, nil)
 	if err != nil || len(got) != 1 || got[0].ID != "standalone" {
 		t.Fatalf("standalone list %+v err=%v", got, err)
 	}
@@ -304,7 +304,7 @@ func TestPacksTellWhyTheyDoNotSeed(t *testing.T) {
 	ctx := context.Background()
 	summary := func() PackSummary {
 		t.Helper()
-		packs, err := store.Packs(ctx, 5, MaxPacks)
+		packs, err := store.Packs(ctx, 5, MaxPacks, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

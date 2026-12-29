@@ -2,11 +2,16 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"path/filepath"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
+	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -29,24 +34,48 @@ func breakFavorites(t *testing.T, f *dlHiddenFixture) {
 	f.s.SetFavorites(fav)
 }
 
-// When the hidden-path list can't be read, downloads under ANY mount must be
-// held back (fail closed); downloads outside every mount stay visible.
-func TestDownloadsList_HiddenPathsReadErrorFailsClosed(t *testing.T) {
+// When what is hidden can't be read, every route the curtain covers refuses (fail
+// closed) instead of answering as if nothing were hidden; the paths alone widen
+// to every mount root. An open curtain needs no lookup.
+func TestCurtainReadErrorFailsClosed(t *testing.T) {
 	f := newDLHiddenFixture(t)
-	if err := f.fav.SetLocalPathHidden(context.Background(), f.alice, "Movies", "secret", true); err != nil {
-		t.Fatalf("SetLocalPathHidden: %v", err)
-	}
 	f.createDL(t, f.alice, hashSecret, "Secret", filepath.Join(f.mount, "secret", "movie.mkv"))
-	f.createDL(t, f.alice, hashOutside, "Outside", "/dl/pub.mkv")
 	breakFavorites(t, f)
+	if got := hiddenLocalPrefixes(context.Background(), f.s, f.browser, f.authSt, f.alice, false); len(got) == 0 {
+		t.Error("no prefix hides the mounts when the hidden paths cannot be read")
+	}
 
-	for name, list := range map[string][]downloads.Download{"user": f.listFor(t, f.alice, false), "admin": f.listAll(t, false)} {
-		if containsHash(list, hashSecret) {
-			t.Errorf("%s view: hidden download leaked when the hidden list could not be read", name)
+	hidden := ManagerHiddenCurtain(f.s, f.browser, f.authSt)
+	promote := PromoteDeps{Store: f.dl, Streamer: f.s, SharedDir: t.TempDir(), Tracker: hgADrainedTracker(t), Hidden: hidden}
+	r := gin.New()
+	r.Use(middleware.RevealHidden(), func(c *gin.Context) {
+		c.Set("auth.claims", &auth.Claims{UserID: f.alice, Username: "alice", Role: auth.RoleUser})
+	})
+	r.GET("/list", DownloadsList(f.dl, f.s, f.browser, f.authSt, "", nil))
+	r.GET("/filtered", DownloadsListFiltered(f.dl, f.s, f.browser, f.authSt))
+	r.GET("/all", DownloadsListAll(f.dl, f.authSt, f.s, f.browser))
+	r.POST("/lookup", DownloadsLookup(f.dl, f.s, f.browser, f.authSt))
+	r.GET("/files", ManagerFilesList(ManagerFilesDeps{Downloads: f.dl, Hidden: hidden}))
+	r.POST("/preview", DownloadsPromotePreview(promote))
+	r.POST("/promote", DownloadsPromoteBatch(promote))
+	r.POST("/promote/:id", DownloadsPromote(promote))
+	RegisterPublicationUser(r.Group("/api"), PublicationUserDeps{Publisher: &fakePublisher{}, Destinations: fakeGranted{},
+		Intents: &fakeOwnerIntents{}, Packs: &fakePacks{}, Curtain: PublicationCurtain{Hidden: hidden, Intents: &identitiesFake{}},
+		UserOf: func(*gin.Context) (int64, bool) { return int64(f.alice), true }})
+
+	hashes := `{"infoHashes":["` + hashSecret + `"]}`
+	for _, q := range []struct{ method, path, body string }{
+		{"GET", "/list", ""}, {"GET", "/filtered", ""}, {"GET", "/all", ""}, {"GET", "/files", ""}, {"POST", "/lookup", hashes},
+		{"POST", "/preview", `{"ids":[1]}`}, {"POST", "/promote", `{"ids":[1]}`}, {"POST", "/promote/1", `{}`},
+		{"GET", "/api/publication/packs", ""}, {"GET", "/api/publication/intents", ""}, {"POST", "/api/publication/files/lookup", hashes},
+		{"GET", "/api/publication/packs/" + hashSecret + "/intents?accountId=a&logicalId=l", ""},
+	} {
+		if code, body := call(t, r, q.method, q.path, q.body); code != http.StatusServiceUnavailable {
+			t.Errorf("%s %s = %d %s, want 503", q.method, q.path, code, body)
 		}
-		if !containsHash(list, hashOutside) {
-			t.Errorf("%s view: download outside every mount was dropped", name)
-		}
+	}
+	if got := f.listFor(t, f.alice, true); !containsHash(got, hashSecret) {
+		t.Error("an open curtain must not depend on the hidden list")
 	}
 }
 
@@ -115,18 +144,18 @@ func TestDownloadsListAll_OwnerLookupFailureScope(t *testing.T) {
 
 // The fail-closed set must include restricted mounts (AllowedUsers), which the
 // public mount listing omits.
-func TestDownloadsList_HiddenPathsReadErrorCoversRestrictedMounts(t *testing.T) {
+func TestHiddenPathsReadErrorCoversRestrictedMounts(t *testing.T) {
 	f := newDLHiddenFixture(t)
 	vault := t.TempDir()
 	f.browser.SetMounts(append(f.browser.Config(), config.ExternalMount{Name: "Vault", Path: vault, AllowedUsers: []string{"alice"}}))
 	if err := f.fav.SetLocalPathHidden(context.Background(), f.alice, "Vault", "secret", true); err != nil {
 		t.Fatalf("SetLocalPathHidden: %v", err)
 	}
-	f.createDL(t, f.alice, hashSecret, "VaultSecret", filepath.Join(vault, "secret", "movie.mkv"))
 	breakFavorites(t, f)
 
-	if containsHash(f.listFor(t, f.alice, false), hashSecret) {
-		t.Errorf("hidden download on a restricted mount leaked when the hidden list could not be read")
+	filter := hiddenDownloadFilter{prefixes: hiddenLocalPrefixes(context.Background(), f.s, f.browser, f.authSt, f.alice, false)}
+	if !filter.hides(downloads.Download{InfoHash: hashSecret, FilePath: filepath.Join(vault, "secret", "movie.mkv")}) {
+		t.Errorf("a restricted mount stays open when the hidden list cannot be read")
 	}
 }
 
