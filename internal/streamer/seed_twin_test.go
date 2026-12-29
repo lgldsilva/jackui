@@ -493,3 +493,27 @@ func TestTheIdleReaperTakesTheTwinToo(t *testing.T) {
 		t.Fatal("the twin outlives its seed")
 	}
 }
+
+// The settings may change between choosing the trackers and opening the torrent.
+func TestATrackerRemovedWhileATwinOpensIsNotAnnounced(t *testing.T) {
+	f := newTwinFixture(t)
+	open := func(left ...string) (*torrent.Torrent, error) {
+		f.s.SetSeedTrackers([]string{"127.0.0.1", "other.test"})
+		spec := torrent.TorrentSpecFromMetaInfo(f.again)
+		tor, _, err := f.s.openSpec(spec, func() error {
+			f.s.installSeedTrackers(left) // what a save does, holding the same lock
+			return f.s.keepAllowed(spec)
+		})
+		return tor, err
+	}
+	if _, err := open(); !errors.Is(err, ErrReplacementTracker) || f.running() != nil {
+		t.Fatalf("opened with no tracker left (%v)", err)
+	}
+	tor, err := open("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := announcesOf(tor); len(got) != 1 || got[0] != f.announce {
+		t.Fatalf("%d trackers, want the one still allowed", len(got))
+	}
+}

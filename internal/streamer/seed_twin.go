@@ -111,8 +111,7 @@ func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaIn
 		return false
 	}
 	spec := torrent.TorrentSpecFromMetaInfo(mi)
-	tw.announced = s.seedTiers(tw.tiers)
-	spec.Trackers = tw.announced
+	spec.Trackers = s.seedTiers(tw.tiers)
 	spec.Webseeds, spec.DhtNodes = nil, nil
 	st := s.storageFromLayout(&info, old, layout)
 	spec.Storage = st
@@ -128,7 +127,7 @@ func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaIn
 	if seed, _ := s.relocatedSeed(old); seed != tw.seed {
 		return false
 	}
-	t, _, err := s.openSpec(spec)
+	t, _, err := s.openSpec(spec, func() error { return s.keepAllowed(spec) })
 	if err != nil {
 		slog.Warn("streamer: open a replacement torrent", "torrent", old.HexString()[:8], "err", err)
 		return false
@@ -137,14 +136,18 @@ func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaIn
 	if s.twins == nil {
 		s.twins = map[metainfo.Hash]*seedTwin{}
 	}
-	tw.t, tw.gate = t, gateOf(st)
+	tw.t, tw.gate, tw.announced = t, gateOf(st), spec.Trackers
 	s.twins[old] = tw
-	if !reflect.DeepEqual(s.seedTiers(tw.tiers), tw.announced) {
-		s.closeTwinLocked(old) // the settings changed meanwhile
-		return false
-	}
 	slog.Info("streamer: seeding through the replacement .torrent", "torrent", old.HexString()[:8], "replacement", spec.InfoHash.HexString()[:8])
 	return true
+}
+
+// keepAllowed leaves out the trackers that left the settings since spec was made.
+func (s *Streamer) keepAllowed(spec *torrent.TorrentSpec) error {
+	if spec.Trackers = s.seedTiers(spec.Trackers); len(spec.Trackers) == 0 {
+		return ErrReplacementTracker
+	}
+	return nil
 }
 
 // relocatedSeed is the running handle of hash that reads its files from their
