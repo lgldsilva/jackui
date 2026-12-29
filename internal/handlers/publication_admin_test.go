@@ -136,3 +136,43 @@ func TestPublicationAdminGrantsLifecycle(t *testing.T) {
 }
 
 func itoa64(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestPatchDestinationSingleWrite(t *testing.T) {
+	db := dbtest.NewFailRowsDB(t, nil, nil)
+	reg, err := publicationdrive.NewRegistry(db.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	RegisterPublicationAdmin(r.Group("/api"), reg)
+	code, body := call(t, r, http.MethodPatch, "/api/publication/drive/destinations/a/l", `{"enabled":false,"seedPath":"/mnt/new","perUser":true}`)
+	if code != http.StatusNoContent || db.Execs() != 1 {
+		t.Fatalf("%d %s, writes = %d, want one atomic update", code, body, db.Execs())
+	}
+}
+
+func TestConflictingPatchKeepsDestination(t *testing.T) {
+	r, _ := publicationAdminRouter(t)
+	const base = "/api/publication/drive/destinations"
+	for _, body := range []string{
+		`{"accountId":"a","logicalId":"first","folderId":"f","enabled":true,"seedPath":"/old"}`,
+		`{"accountId":"a","logicalId":"second","folderId":"f","enabled":true}`,
+	} {
+		if code, resp := call(t, r, http.MethodPost, base, body); code != http.StatusCreated {
+			t.Fatal(code, resp)
+		}
+	}
+	if code, resp := call(t, r, http.MethodPatch, base+"/a/first", `{"enabled":false,"seedPath":"/new","perUser":true}`); code != http.StatusConflict {
+		t.Fatal(code, resp)
+	}
+	code, resp := call(t, r, http.MethodGet, base, "")
+	var list []publicationdrive.Destination
+	if code != http.StatusOK || json.Unmarshal([]byte(resp), &list) != nil || len(list) != 2 {
+		t.Fatal(code, resp)
+	}
+	for _, d := range list {
+		if d.LogicalID == "first" && (!d.Enabled || d.PerUser || d.SeedPath != "/old") {
+			t.Errorf("partial change: %+v", d)
+		}
+	}
+}

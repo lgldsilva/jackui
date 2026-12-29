@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -41,6 +42,24 @@ func promoteOwner(store *downloads.Store, pt transfer.Pending) (*downloads.Downl
 	return d, err
 }
 
+// checkSource runs inside the job, after any queue wait and destination claim.
+func (o *promoteOpts) checkSource(p *promotePlan) error {
+	if o.store == nil {
+		return nil
+	}
+	d, err := o.store.Get(pendingCtx(), o.userID, p.d.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errPromoteStale
+	}
+	if err != nil {
+		return err
+	}
+	if d.FilePath != p.src || d.KeepSeeding || d.Linked || d.Status != p.d.Status {
+		return errPromoteStale
+	}
+	return nil
+}
+
 // canceledWhileQueued: this job touched nothing, but a resumed move may already
 // be split between both sides. Its entry only goes when the destination is
 // still vacant; otherwise the next start finishes it.
@@ -67,8 +86,18 @@ func decodePromote(pt transfer.Pending) promotePayload {
 	return pl
 }
 
+// Keep the identity across a restart, including for partially moved folders.
+func promoteSourceID(info os.FileInfo) string {
+	if info != nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			return fmt.Sprintf("%d:%d", st.Dev, st.Ino)
+		}
+	}
+	return ""
+}
+
 func (o *promoteOpts) payload(p *promotePlan, queued bool) string {
-	raw, _ := json.Marshal(promotePayload{DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued})
 	return string(raw)
 }
 
@@ -141,7 +170,7 @@ func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
 		o.dropSettled(p.pid, err)
 		return
 	}
-	raw, _ := json.Marshal(promotePayload{DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true})
 	_ = o.pending.SetPayload(pendingCtx(), p.pid, string(raw))
 }
 

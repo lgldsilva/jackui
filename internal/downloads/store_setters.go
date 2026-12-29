@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -101,6 +102,31 @@ func (s *Store) SetActiveMagnet(ctx context.Context, userID, id int, magnet stri
 // to the download directory. Scoped by user_id (worker passes the row's own UserID).
 func (s *Store) SetFilePath(ctx context.Context, userID, id int, path string) error {
 	return s.updatePath(ctx, `UPDATE downloads SET file_path=? WHERE id=? AND user_id=?`, path, id, userID)
+}
+
+// SetPromotedPath never repoints a row another move already changed.
+func (s *Store) SetPromotedPath(ctx context.Context, d Download, dst string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := useFiles(ctx, tx); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE downloads SET file_path=? WHERE id=? AND user_id=? AND file_path=?
+		AND NOT keep_seeding AND COALESCE(linked,0)=0`, dst, d.ID, d.UserID, d.FilePath)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
 }
 
 // Repath follows files that moved from one place to another: every row, of any user,

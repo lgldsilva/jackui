@@ -67,7 +67,7 @@ func CastDevices(h *Cast) gin.HandlerFunc {
 		}
 		list := []castDevice{}
 		for _, d := range all {
-			if claims.Role != auth.RoleAdmin && !slices.Contains(d.Users, claims.UserID) {
+			if !claims.InteractiveAdmin() && !slices.Contains(d.Users, claims.UserID) {
 				continue
 			}
 			v := castDevice{ID: d.ID, Name: d.Name}

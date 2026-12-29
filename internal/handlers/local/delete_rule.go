@@ -75,7 +75,7 @@ func NewDeleteRule(c *gin.Context, b *lb.Browser, s *streamer.Streamer, policy *
 		policy = who.service
 	}
 	return &DeleteRule{b: b, s: s, policy: policy, who: who, reveal: middleware.IsRevealHidden(c),
-		role:   claims != nil && claims.Role == auth.RoleAdmin,
+		role:   claims.InteractiveAdmin(),
 		device: claims != nil && claims.AMR == auth.AMRDevice}
 }
 
@@ -100,7 +100,7 @@ func (r *DeleteRule) Refresh(ctx context.Context) bool {
 	default:
 		// The role may have changed since the token was made: the lower of both counts.
 		r.who.service = nil
-		r.admin = r.role && view.Role == auth.RoleAdmin
+		r.admin = r.role && view.Permissions[access.Admin]
 		r.allowed = view.Permissions[access.Files]
 	}
 	return err == nil && view.Permissions[access.Downloads]

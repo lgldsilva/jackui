@@ -97,10 +97,11 @@ func (g *Guard) Run(ctx context.Context, interval time.Duration) {
 
 // target is the content a request asks for.
 type target struct {
-	hash metainfo.Hash
-	file int
-	art  bool // the picture of the whole torrent; file is meaningless
-	hls  bool
+	hash   metainfo.Hash
+	file   int
+	art    bool // the picture of the whole torrent; file is meaningless
+	hls    bool
+	export bool
 }
 
 // Middleware refuses what the caller may not play, and keeps asking while the
@@ -108,6 +109,10 @@ type target struct {
 func (g *Guard) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		t, ok := targetOf(c)
+		if !ok && c.FullPath() == fileRoute && c.Query("download") == "1" {
+			t, ok = contentTarget(c)
+			t.export = true
+		}
 		if !ok || t.art && g.artFromWeb(c.Request.Context(), t.hash) {
 			c.Next()
 			return
@@ -119,6 +124,13 @@ func (g *Guard) Middleware() gin.HandlerFunc {
 // targetOf reads the request the way the handlers do. A parameter they refuse
 // is left to them.
 func targetOf(c *gin.Context) (target, bool) {
+	if c.FullPath() == fileRoute && c.Query("download") == "1" {
+		return target{}, false // exports need the destination grant itself
+	}
+	return contentTarget(c)
+}
+
+func contentTarget(c *gin.Context) (target, bool) {
 	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
 		return target{}, false
 	}
@@ -128,8 +140,6 @@ func targetOf(c *gin.Context) (target, bool) {
 	case strings.HasPrefix(route, "/api/preview/"):
 		// A preview with both sources reads the torrent, not the mount.
 		hash, file = c.Query("hash"), c.Query("idx")
-	case route == fileRoute && c.Query("download") == "1":
-		return target{}, false // saving has its own, stricter rule
 	case !strings.HasPrefix(route, "/api/stream/") && !strings.HasPrefix(route, "/api/subtitles/auto/"):
 		return target{}, false
 	}
@@ -159,7 +169,13 @@ func (g *Guard) serve(c *gin.Context, t target) {
 		return
 	}
 	ctx := c.Request.Context()
-	copies, err := g.copiesOf(ctx, t)
+	var copies []driveCopy
+	var err error
+	if t.export {
+		copies, err = g.exportCopies(ctx, t, claims.UserID)
+	} else {
+		copies, err = g.copiesOf(ctx, t)
+	}
 	if err != nil {
 		unavailable(c, err)
 		return
@@ -199,7 +215,7 @@ func (g *Guard) recheck(q question) func(context.Context) bool {
 			first = false
 			return true // just answered
 		}
-		allowed, err := g.allowed(ctx, q, false)
+		allowed, err := g.allowed(ctx, q, !g.Edge)
 		if err != nil {
 			outages++
 			return outages <= outageGrace

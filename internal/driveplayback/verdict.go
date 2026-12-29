@@ -22,6 +22,17 @@ type question struct {
 // finished download of one's own. onDisk also asks for that download's file. An
 // error means nobody could tell; it never hides a yes.
 func (g *Guard) allowed(ctx context.Context, q question, onDisk bool) (bool, error) {
+	if q.target.export {
+		// Neither admin playback nor another copy grants a file export.
+		for _, copy := range q.copies {
+			one := q
+			one.copies = []driveCopy{copy}
+			if ok, err := g.granted(ctx, one); !ok {
+				return false, err
+			}
+		}
+		return true, nil
+	}
 	ok, grantErr := g.granted(ctx, q)
 	if ok {
 		return true, nil
@@ -68,7 +79,7 @@ func (g *Guard) granted(ctx context.Context, q question) (bool, error) {
 			}
 		}
 	}
-	if private {
+	if private && !q.target.export {
 		ok, err := g.published(ctx, q)
 		return ok, errors.Join(outage, err)
 	}
@@ -94,8 +105,7 @@ func (g *Guard) admin(ctx context.Context, user int) (bool, error) {
 	return err == nil && role == auth.RoleAdmin && (status == auth.StatusActive || status == auth.StatusLegacyActive), err
 }
 
-// owns: the row is enough on an edge, whose downloads live on the primary, and
-// during a response.
+// owns: the row is enough on an edge, whose downloads live on the primary.
 func (g *Guard) owns(ctx context.Context, q question, onDisk bool) (bool, error) {
 	rows, err := g.rows(ctx, q.target)
 	if err != nil {

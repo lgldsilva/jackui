@@ -61,8 +61,9 @@ func (h *Handler) methodTorrentGet(args map[string]interface{}, ident rpcIdentit
 	for _, d := range rows {
 		si := activeHashes[d.InfoHash]
 		to := activeTorrentObjs[d.InfoHash]
-		t := h.buildTorrent(d, si, to, fieldSet)
-		torrents = append(torrents, t)
+		v := h.newTorrentView(d, si, to)
+		v.admin = ident.admin
+		torrents = append(torrents, v.fields(fieldSet))
 	}
 
 	return successResp(map[string]interface{}{"torrents": torrents})
@@ -167,6 +168,7 @@ type torrentView struct {
 
 	// Torrent object from anacrolix (may be nil when not active).
 	// Used for pieces, peers, trackerStats that need deeper access.
+	admin      bool
 	torrentObj *torrent.Torrent
 }
 
@@ -236,7 +238,10 @@ func (h *Handler) newTorrentView(d downloads.Download, si *streamer.TorrentInfo,
 }
 
 func (h *Handler) buildTorrent(d downloads.Download, si *streamer.TorrentInfo, to *torrent.Torrent, fields map[string]bool) map[string]interface{} {
-	v := h.newTorrentView(d, si, to)
+	return h.newTorrentView(d, si, to).fields(fields)
+}
+
+func (v torrentView) fields(fields map[string]bool) map[string]interface{} {
 	t := make(map[string]interface{})
 	for field := range fields {
 		if coreTorrentField(t, field, v) {

@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"os"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func openPool(t *testing.T, dsn string) *sql.DB {
@@ -189,5 +191,21 @@ func TestRoleWithoutCreateDB(t *testing.T) {
 	u.User = url.UserPassword(role, "x")
 	if conn, name, err := createDatabase(t.Context(), u.String()); err == nil || conn != nil || name != "" {
 		t.Fatalf("got %v, %q, %v", conn, name, err)
+	}
+}
+
+func TestOwnedDatabaseAliases(t *testing.T) {
+	for _, key := range []string{"dbname", "database", "%64bname"} {
+		dsn, err := withDatabase("postgres://localhost/shared?sslmode=disable&"+key+"=shared", "owned")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Database != "owned" || cfg.TLSConfig != nil {
+			t.Errorf("%s: database %q, want owned with sslmode preserved", key, cfg.Database)
+		}
 	}
 }

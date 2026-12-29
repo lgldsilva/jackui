@@ -19,6 +19,9 @@ func buildPeers(v torrentView) []interface{} {
 			addr := ""
 			if p.Addr != nil {
 				addr = p.Addr.String()
+				if !v.admin {
+					addr = streamer.PeerNetwork(addr)
+				}
 			}
 			peers = append(peers, map[string]interface{}{
 				"address":            addr,
@@ -174,6 +177,12 @@ func buildTrackers(d downloads.Download, si *streamer.TorrentInfo) (trackers, tr
 		trackerURLs = si.Trackers
 	} else if strings.Contains(d.Tracker, "://") {
 		trackerURLs = []string{d.Tracker}
+	}
+	origins := streamer.TrackerOrigins(trackerURLs)
+	// The exact conventional /announce URL round-trips through *arr. Never
+	// preserve an arbitrary path, query, userinfo or fragment.
+	if len(origins) != 1 || len(trackerURLs) != 1 || trackerURLs[0] != origins[0]+"/announce" {
+		trackerURLs = origins
 	}
 	trackerList = strings.Join(trackerURLs, "\n\n")
 	for i, tr := range trackerURLs {
