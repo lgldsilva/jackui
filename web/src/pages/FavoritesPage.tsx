@@ -373,7 +373,9 @@ export default function FavoritesPage() {
 
   // ─── Multi-select (move several favorites to a folder at once) ─────────────
   const [picked, setSelected] = useState<Set<string>>(new Set())
-  const listedNames = useMemo(() => filteredFavs.map(f => f.name), [filteredFavs])
+  // What is on the screen: what is only further down cannot be picked for a batch.
+  const shown = useMemo(() => filteredFavs.slice(0, visible), [filteredFavs, visible])
+  const listedNames = useMemo(() => shown.map(f => f.name), [shown])
   const selected = useVisibleSelection(picked, setSelected, listedNames)
   const allSelected = allListedSelected(selected, listedNames)
   const toggleSelected = (name: string) => {
@@ -543,7 +545,6 @@ export default function FavoritesPage() {
           {(() => {
             const fallback = renderFavsContent(loading, error, filteredFavs, viewMode, ALL_VIEW, folders, t)
             if (fallback) return fallback
-            const shown = filteredFavs.slice(0, visible)
             return <>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {shown.map(fav => (

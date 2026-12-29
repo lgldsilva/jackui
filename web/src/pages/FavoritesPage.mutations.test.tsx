@@ -338,3 +338,21 @@ describe('FavoritesPage — mutations', () => {
     })
   })
 })
+
+// Regression: "select all" also took the favorites further down, not on the page yet.
+it('"select all" takes only the favorites already on the page', async () => {
+  vi.clearAllMocks()
+  vi.stubGlobal('IntersectionObserver', class { observe = vi.fn(); disconnect = vi.fn() })
+  m.favorites.mockResolvedValue(Array.from({ length: 55 }, (_, i) => fav(`F${String(i).padStart(2, '0')}`)))
+  m.folders.mockResolvedValue([])
+  m.removeBatch.mockResolvedValue({ failed: [] })
+  render(<MemoryRouter><FavoritesPage /></MemoryRouter>)
+  await waitFor(() => expect(favNames()).toHaveLength(40))
+  const shown = favNames().map(n => n?.replace('@root', ''))
+  fireEvent.click(screen.getByTitle('Select all'))
+  expect(screen.getByText('40 selected')).toBeInTheDocument()
+  await click('delete selected')
+  expect(m.removeBatch.mock.calls[0][0]).toEqual(shown)
+  cleanup()
+  vi.unstubAllGlobals()
+})

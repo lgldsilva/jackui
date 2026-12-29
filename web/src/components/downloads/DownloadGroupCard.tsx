@@ -1,9 +1,8 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Pause, Play, Trash2, ArrowUpCircle, ChevronDown, ChevronRight, Folder, RotateCcw } from 'lucide-react'
 import type { DownloadEntry } from '../../api/client'
 import { formatBytesPair } from '../../lib/format'
-import { viewGroupFiles, groupStatusCounts, type GroupFileStatusFilter, type GroupFileSortKey, type GroupFileSortDir } from '../../lib/groupFileView'
+import { groupStatusCounts, type GroupFileSortKey, type GroupView } from '../../lib/groupFileView'
 import { groupProgress, type CompletedGroup } from '../../lib/downloadGroups'
 import DownloadGroupFilterBar from '../DownloadGroupFilterBar'
 import { ArchiveIconButton } from './ArchiveActions'
@@ -79,27 +78,25 @@ export function ActiveGroupActions({ paused, onPause, onResume, onRetryFailed, o
 // whole-torrent groups render their lone card directly (no wrapper). Children are
 // the per-file DownloadCards (shown when expanded).
 export function DownloadGroupCard({
-  group, expanded, onToggle, actions, renderFile,
+  group, files, expanded, onToggle, view, onView, actions, renderFile,
 }: {
   readonly group: CompletedGroup
+  /** The ones view leaves (shownFiles). */
+  readonly files: DownloadEntry[]
   readonly expanded: boolean
   readonly onToggle: () => void
+  readonly view: GroupView
+  readonly onView: (v: GroupView) => void
   readonly actions: React.ReactNode
   readonly renderFile: (d: DownloadEntry) => React.ReactNode
 }) {
   const { t } = useTranslation()
-  // Torrent-internal filter/sorting (only multi-file reaches here). Default
-  // 'all' + name asc preserves the previous behavior (natural order by name).
-  const [statusFilter, setStatusFilter] = useState<GroupFileStatusFilter>('all')
-  const [sortKey, setSortKey] = useState<GroupFileSortKey>('name')
-  const [sortDir, setSortDir] = useState<GroupFileSortDir>('asc')
   // Clicking the already-active key flips the direction; switching keys restarts at asc.
   const onSort = (key: GroupFileSortKey) => {
-    if (key === sortKey) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
-    else { setSortKey(key); setSortDir('asc') }
+    const flipped = key === view.sortKey && view.sortDir === 'asc'
+    onView({ ...view, sortKey: key, sortDir: flipped ? 'desc' : 'asc' })
   }
   const counts = groupStatusCounts(group.files)
-  const view = viewGroupFiles(group.files, statusFilter, sortKey, sortDir)
 
   const prog = groupProgress(group)
   const showBar = !group.files.every(f => f.status === 'completed')
@@ -133,16 +130,16 @@ export function DownloadGroupCard({
         <div className="px-3 pb-3 pl-6 border-l-2 border-default/50 ml-3">
           <DownloadGroupFilterBar
             counts={counts}
-            statusFilter={statusFilter}
-            onStatusFilter={setStatusFilter}
-            sortKey={sortKey}
-            sortDir={sortDir}
+            statusFilter={view.status}
+            onStatusFilter={status => onView({ ...view, status })}
+            sortKey={view.sortKey}
+            sortDir={view.sortDir}
             onSort={onSort}
           />
-          {view.length === 0 ? (
+          {files.length === 0 ? (
             <p className="text-xs text-text-muted text-center py-3">{t('downloads.page.noFilesFilter')}</p>
           ) : (
-            <div className="flex flex-col gap-2">{view.map(renderFile)}</div>
+            <div className="flex flex-col gap-2">{files.map(renderFile)}</div>
           )}
         </div>
       )}

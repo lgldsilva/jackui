@@ -45,7 +45,8 @@ import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
 import { PublicationProvider } from '../components/publication/PublicationContext'
 import { useDriveTabPublications } from '../components/publication/useDrivePublications'
 import { addPublicationCounts, driveTorrentHashes, promotable } from '../lib/drivePublications'
-import { listedDownloads } from '../lib/downloadGroups'
+import { downloadSections, filterSections, groupByHash, shownDownloads, shownFiles } from '../lib/downloadGroups'
+import { useGroupViews } from '../components/downloads/useGroupViews'
 import { allListedSelected, useVisibleSelection } from '../lib/useVisibleSelection'
 import { addPackCounts } from '../lib/drivePacks'
 import { GlobalActionToolbar } from '../components/downloads/GlobalActionToolbar'
@@ -294,7 +295,11 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     seedingCountForTab, onDiskCountForTab, hasCompletedForTab, effectiveCompletedFilter,
   } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId: showAllUsers ? user?.id : undefined, driveHashes })
 
-  const listed = listedDownloads(tabDownloads[activeTab], tabTorrents[activeTab], effectiveCompletedFilter)
+  // The very cards SeedingTab renders; a batch reaches nothing else.
+  const groupViews = useGroupViews()
+  const listed = activeTab === 'archived'
+    ? groupByHash(tabDownloads.archived, []).flatMap(g => shownFiles('archived', g, groupViews))
+    : shownDownloads(filterSections(downloadSections(tabDownloads[activeTab], tabTorrents[activeTab]), effectiveCompletedFilter), groupViews)
   const selected = useVisibleSelection(picked, setSelected, listed.map(d => d.id))
 
   // ─── Actions ──────────────────────────────────────────────────────────────
@@ -360,6 +365,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     drive,
     onArchiveMany: allowSelection ? archiveMany : undefined,
     onSetPriority,
+    groupViews,
     totalDown,
     totalUp,
     totalPeers,

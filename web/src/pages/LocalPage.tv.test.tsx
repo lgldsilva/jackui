@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,12 +20,14 @@ vi.mock('../lib/transfers', () => ({
 }))
 const mockLocalMounts = vi.fn()
 const mockLocalList = vi.fn()
+const deleted = vi.fn()
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
   return {
     ...actual,
     localMounts: () => mockLocalMounts(),
     localList: (...args: unknown[]) => mockLocalList(...args),
+    localDelete: async (...args: unknown[]) => { deleted(...args) },
     adminListUsers: () => Promise.resolve([]),
     localHiddenList: () => Promise.resolve([]),
   }
@@ -210,4 +212,21 @@ describe('LocalPage in TV mode', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(playSingle).not.toHaveBeenCalled()
   })
+})
+
+// Regression: "select all" also took the entries further down that were not on the
+// page yet, and the batch deletes, moves or promotes them.
+it('"select all" takes only the entries already on the page', async () => {
+  resetTvMode()
+  const names = Array.from({ length: 130 }, (_, i) => `f${String(i).padStart(3, '0')}.txt`)
+  mockLocalList.mockResolvedValue(names.map(file))
+  render(<MemoryRouter><ConfirmProvider><LocalPage /></ConfirmProvider></MemoryRouter>)
+  await screen.findByText('f000.txt')
+  expect(screen.queryByText('f100.txt')).toBeNull()
+  fireEvent.click(rowButton('f000.txt'), { ctrlKey: true })
+  fireEvent.click(await screen.findByRole('button', { name: 'downloads.selectAll.selectAll' }))
+  fireEvent.click(screen.getByText('downloads.batchBar.delete'))
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'local.delete.confirm' }))
+  await waitFor(() => expect(deleted).toHaveBeenCalledTimes(100))
+  expect(deleted).not.toHaveBeenCalledWith('Media', 'f100.txt')
 })

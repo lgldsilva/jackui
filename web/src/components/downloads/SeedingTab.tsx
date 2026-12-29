@@ -1,8 +1,7 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2, Pause, Clock, ArrowUpCircle, HardDrive, Archive } from 'lucide-react'
 import type { TorrentInfo, DownloadEntry, DownloadPriority, StreamPriority } from '../../api/client'
-import { groupByHash, groupCompleted, type CompletedGroup } from '../../lib/downloadGroups'
+import { downloadSections, filterSections, groupByHash, groupViewId, shownFiles, type CompletedGroup, type GroupViews } from '../../lib/downloadGroups'
 import { type CompletedFilterKey } from './CompletedFilterChips'
 import { GroupHeader } from './GroupHeader'
 import { EmptyState } from '../EmptyState'
@@ -18,7 +17,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   onPause, onPauseMany, onResume, onDelete, onPromote, onStopSeed, onSetPriority,
   onPromoteMany, onDeleteMany, onStopSeedMany, onRetryMany,
   selected, onToggleSelected, onPlay, onInspect, openLocalFor, loading, extraItems = 0,
-  onArchiveMany, archivedView = false,
+  onArchiveMany, archivedView = false, groupViews,
 }: {
   /** Torrents rendered as standalone TorrentCards in this tab. */
   readonly torrents: TorrentInfo[]
@@ -63,15 +62,10 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   /** The "Archived" tab: every row is archived, grouped per torrent, offering
       only unarchive / details / remove. */
   readonly archivedView?: boolean
+  readonly groupViews: GroupViews
 }) {
   const { t } = useTranslation()
   const live = liveTorrents ?? torrents
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
-  const toggleGroup = (key: string) => setExpandedGroups(prev => {
-    const next = new Set(prev)
-    if (next.has(key)) next.delete(key); else next.add(key)
-    return next
-  })
   const empty = torrents.length === 0 && downloads.length === 0 && extraItems === 0 && !loading
 
   // How many downloads share each infoHash → distinguishes multi-file torrent
@@ -107,14 +101,18 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   // groupShell wraps a multi-file group in the collapsible card; a group of one
   // (single-file OR whole-torrent -2) renders its lone card with no wrapper, so
   // the torrent stays the unit without doubling chrome.
-  const groupShell = (g: CompletedGroup, actions: React.ReactNode) => {
+  const groupShell = (section: string, g: CompletedGroup, actions: React.ReactNode) => {
     if (g.files.length === 1) return renderDownloadCard(g.files[0])
+    const id = groupViewId(section, g)
     return (
       <DownloadGroupCard
         key={g.key}
         group={g}
-        expanded={expandedGroups.has(g.key)}
-        onToggle={() => toggleGroup(g.key)}
+        files={shownFiles(section, g, groupViews)}
+        expanded={groupViews.isOpen(g.key)}
+        onToggle={() => groupViews.toggle(g.key)}
+        view={groupViews.view(id)}
+        onView={v => groupViews.setView(id, v)}
         actions={actions}
         renderFile={renderDownloadCard}
       />
@@ -126,7 +124,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   // backend deletes the row on stop-seed, this is the "take it off the list but
   // keep the files on disk" action, and gating it on `g.seeding` left on-disk
   // torrents stuck in the list with no way out.
-  const renderCompletedGroup = (g: CompletedGroup) => groupShell(g, (
+  const renderCompletedGroup = (section: string) => (g: CompletedGroup) => groupShell(section, g, (
     <CompletedGroupActions
       onPromote={() => onPromoteMany(g.files)}
       onStopSeed={() => onStopSeedMany(g.files)}
@@ -139,10 +137,10 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   // In-progress group (Baixando/Fila/Pausados/Erro): pause/resume/retry the whole
   // torrent; remove drops every file row. onRetryFailed appears only when some files
   // are in the failed state — batch-requeues them in one request.
-  const renderActiveGroup = (g: CompletedGroup) => {
+  const renderActiveGroup = (section: string) => (g: CompletedGroup) => {
     const allPaused = g.files.every(f => f.status === 'paused')
     const hasFailed = g.files.some(f => f.status === 'failed')
-    return groupShell(g, (
+    return groupShell(section, g, (
       <ActiveGroupActions
         paused={allPaused}
         onPause={() => onPauseMany?.(g.files)}
@@ -156,7 +154,7 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   }
 
   if (archivedView) {
-    const renderArchivedGroup = (g: CompletedGroup) => groupShell(g, (
+    const renderArchivedGroup = (g: CompletedGroup) => groupShell('archived', g, (
       <ArchivedGroupActions
         onUnarchive={() => onArchiveMany?.(g.files, false)}
         onDelete={() => onDeleteMany(g.files)}
@@ -180,28 +178,16 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
   // Each lifecycle section is grouped per torrent (infoHash): a multi-file torrent
   // is ONE card, a single-file / whole-torrent (-2) item a card of one. Counts and
   // headers count GROUPS (torrents), not file rows.
-  const downloadingGroups = groupByHash(downloads.filter(d => d.status === 'downloading'), live)
-  const queuedGroups = groupByHash(downloads.filter(d => d.status === 'queued'), live)
-  const otherGroups = groupByHash(downloads.filter(d => d.status === 'paused' || d.status === 'failed'), live)
-  const completed = downloads.filter(d => d.status === 'completed')
-  const completedGroups = groupCompleted(completed, live)
-  const seedingGroups = completedGroups.filter(g => g.seeding)
-  const onDiskGroups = completedGroups.filter(g => !g.seeding)
+  const all = downloadSections(downloads, live)
+  const shown = filterSections(all, completedFilter)
   // Streaming torrents that aren't backed by a completed download row.
-  const streamingOnly = torrents.filter(t => !completed.some(d => d.infoHash === t.infoHash))
-  const seedingCount = streamingOnly.length + seedingGroups.length
+  const streamingOnly = torrents.filter(t => !downloads.some(d => d.status === 'completed' && d.infoHash === t.infoHash))
+  const seedingCount = streamingOnly.length + all.seeding.length
 
-  const sectionCount = [downloadingGroups.length, queuedGroups.length, seedingCount, onDiskGroups.length, otherGroups.length]
+  const sectionCount = [all.downloading.length, all.queued.length, seedingCount, all.onDisk.length, all.other.length]
     .filter(n => n > 0).length
   const showHeaders = sectionCount > 1
-  // Seeding/On-disk filter: 'seeding' isolates what's live-seeding,
-  // 'ondisk' what's parked on disk, 'all' shows everything (including downloading/queue/paused).
-  const hasCompleted = seedingCount > 0 || onDiskGroups.length > 0
-  // Without completed items, the filter doesn't apply (doesn't hide downloading/queue/paused).
-  const cf = hasCompleted ? completedFilter : 'all'
-  const showSeeding = cf !== 'ondisk'
-  const showOnDisk = cf !== 'seeding'
-  const showOthers = cf === 'all'
+  const showSeeding = completedFilter !== 'ondisk'
 
   return (
     <div className="flex flex-col gap-4">
@@ -221,21 +207,21 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
       )}
 
       {/* Moving files cannot be paused as a group. */}
-      {showOthers && downloads.filter(d => d.status === 'moving').map(renderDownloadCard)}
+      {shown.moving.map(renderDownloadCard)}
 
       {/* Baixando agora */}
-      {showOthers && downloadingGroups.length > 0 && (
+      {shown.downloading.length > 0 && (
         <>
-          {showHeaders && <GroupHeader icon={<Loader2 className="w-3.5 h-3.5" />} label={t('downloads.page.sectionDownloadingNow', { count: downloadingGroups.length })} color="text-cyan-400" />}
-          {downloadingGroups.map(renderActiveGroup)}
+          {showHeaders && <GroupHeader icon={<Loader2 className="w-3.5 h-3.5" />} label={t('downloads.page.sectionDownloadingNow', { count: shown.downloading.length })} color="text-cyan-400" />}
+          {shown.downloading.map(renderActiveGroup('downloading'))}
         </>
       )}
 
       {/* Na fila */}
-      {showOthers && queuedGroups.length > 0 && (
+      {shown.queued.length > 0 && (
         <>
-          {showHeaders && <GroupHeader icon={<Clock className="w-3.5 h-3.5" />} label={t('downloads.page.sectionQueued', { count: queuedGroups.length })} color="text-text-muted" />}
-          {queuedGroups.map(renderActiveGroup)}
+          {showHeaders && <GroupHeader icon={<Clock className="w-3.5 h-3.5" />} label={t('downloads.page.sectionQueued', { count: shown.queued.length })} color="text-text-muted" />}
+          {shown.queued.map(renderActiveGroup('queued'))}
         </>
       )}
 
@@ -255,23 +241,23 @@ export function SeedingTab({ torrents, liveTorrents, downloads, completedFilter,
               onPlay={() => onTorrentPlay(t)}
             />
           ))}
-          {seedingGroups.map(renderCompletedGroup)}
+          {shown.seeding.map(renderCompletedGroup('seeding'))}
         </>
       )}
 
       {/* On disk (completed, seed stopped) */}
-      {showOnDisk && onDiskGroups.length > 0 && (
+      {shown.onDisk.length > 0 && (
         <>
           {showHeaders && <GroupHeader icon={<HardDrive className="w-3.5 h-3.5" />} label={t('downloads.page.onDisk')} color="text-text-muted" />}
-          {onDiskGroups.map(renderCompletedGroup)}
+          {shown.onDisk.map(renderCompletedGroup('onDisk'))}
         </>
       )}
 
       {/* Pausados / falhos */}
-      {showOthers && otherGroups.length > 0 && (
+      {shown.other.length > 0 && (
         <>
-          {showHeaders && <GroupHeader icon={<Pause className="w-3.5 h-3.5" />} label={t('downloads.page.sectionPausedError', { count: otherGroups.length })} color="text-text-muted" />}
-          {otherGroups.map(renderActiveGroup)}
+          {showHeaders && <GroupHeader icon={<Pause className="w-3.5 h-3.5" />} label={t('downloads.page.sectionPausedError', { count: shown.other.length })} color="text-text-muted" />}
+          {shown.other.map(renderActiveGroup('other'))}
         </>
       )}
     </div>

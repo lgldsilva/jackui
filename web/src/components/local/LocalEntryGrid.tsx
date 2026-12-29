@@ -7,7 +7,9 @@ import { ThumbSize } from './localViewTypes'
 import { EntryCard } from './EntryCard'
 
 type Props = {
-  readonly visible: LocalEntry[]
+  readonly shown: LocalEntry[]
+  /** With the ones still to be revealed. */
+  readonly total: number
   readonly reveal: IncrementalReveal
   readonly activeMount: string
   readonly thumbSize: ThumbSize
@@ -33,7 +35,8 @@ const MIN_CARD_PX: Record<ThumbSize, number> = {
 }
 
 export function LocalEntryGrid({
-  visible,
+  shown,
+  total,
   reveal,
   activeMount,
   thumbSize,
@@ -85,7 +88,7 @@ export function LocalEntryGrid({
         className="grid gap-3 min-h-full content-start"
         style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minPx}px, 1fr))` }}
       >
-        {visible.slice(0, reveal.visible).map((e) => (
+        {shown.map((e) => (
           <EntryCard
             key={e.path}
             entry={e}
@@ -112,7 +115,7 @@ export function LocalEntryGrid({
             className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-surface-tertiary/60 py-2 text-xs text-text-secondary hover:text-text-primary transition-colors"
           >
             <ChevronDown className="w-3.5 h-3.5" />
-            {t('player.files.showMore', { count: reveal.remaining, total: visible.length })}
+            {t('player.files.showMore', { count: reveal.remaining, total })}
           </button>
         </div>
       )}

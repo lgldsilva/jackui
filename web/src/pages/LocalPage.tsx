@@ -183,6 +183,8 @@ export default function LocalPage() {
     visible.length,
     `${activeMount}|${path}|${kind}|${statusFilter}|${sortKey}|${sortDir}|${search}|${viewMode}`,
   )
+  // What is on the screen: what is only further down cannot be picked for a batch.
+  const shown = useMemo(() => visible.slice(0, reveal.visible), [visible, reveal.visible])
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
@@ -231,7 +233,7 @@ export default function LocalPage() {
     batchRunning, batchMoveOpen, setBatchMoveOpen,
     clearSelection, toggleSelect, enterSelect, selectAllVisible, setSelected,
     runBatchDelete, runBatchPromote,
-  } = useLocalSelection(entries, visible, activeMount, path, refresh, setError, setPromoteEntries)
+  } = useLocalSelection(entries, shown, activeMount, path, refresh, setError, setPromoteEntries)
 
   const openPreview = useCallback((entry: LocalEntry, startEdit = false) => {
     setPreviewStartEdit(startEdit)
@@ -251,7 +253,7 @@ export default function LocalPage() {
   )
 
   const { focusedPath, setFocusedPath, focusedEntry, handleModifierClick } = useLocalKeyboardNav({
-    visible,
+    visible: shown,
     viewMode,
     gridCols,
     enabled: !modalOpen && !ctxMenu,
@@ -544,7 +546,8 @@ export default function LocalPage() {
 
           {!loading && visible.length > 0 && viewMode === 'grid' && (
             <LocalEntryGrid
-              visible={visible}
+              shown={shown}
+              total={visible.length}
               reveal={reveal}
               activeMount={activeMount}
               thumbSize={thumbSize}
@@ -565,7 +568,8 @@ export default function LocalPage() {
 
           {!loading && visible.length > 0 && viewMode !== 'grid' && (
             <LocalEntryList
-              visible={visible}
+              shown={shown}
+              total={visible.length}
               reveal={reveal}
               activeMount={activeMount}
               compact={viewMode === 'compact'}
