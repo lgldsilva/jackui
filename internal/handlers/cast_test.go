@@ -74,7 +74,7 @@ func newCastEnv(t *testing.T) *castEnv {
 		Content: CastContent{Streamer: streamer.NewForTesting(), Downloads: store}, Access: access.New(e.db, nil),
 	}
 	e.api.Manager = cast.New(cast.Config{
-		Client: e.api.Client, MediaURL: "http://" + media.Listener.Addr().String(), Content: e.api.Content, Allowed: e.api.Allowed,
+		Client: e.api.Client, MediaURL: "http://" + media.Listener.Addr().String(), Content: e.api.Content, Allowed: e.api.Allowed, Moved: e.api.Store.Relocate,
 		Timing: cast.Timing{Poll: 10 * time.Millisecond, Start: time.Second, Quarantine: time.Millisecond},
 	})
 	media.Start()
@@ -322,6 +322,32 @@ func TestCastAdmin(t *testing.T) {
 	}
 	if code, _ := e.do("root", "DELETE", "/admin/"+id, ""); code != 204 {
 		t.Fatalf("delete: %d", code)
+	}
+}
+
+// A TV may come back on another port: playing on it, or checking it,
+// finds it there and saves the new address without touching who may use it.
+func TestCastFollowsATVThatMoved(t *testing.T) {
+	saved := func(e *castEnv) map[string]any {
+		return e.want(200, "", "root", "GET", "/admin", "")["devices"].([]any)[0].(map[string]any)
+	}
+	for name, find := range map[string]func(e *castEnv, id string){
+		"playing": func(e *castEnv, id string) {
+			e.until(e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string), "playing")
+		},
+		"checking": func(e *castEnv, id string) {
+			e.want(200, "", "root", "PUT", "/admin/"+id, `{"verify":true,"location":"`+e.tv.Location+`","users":[`+strconv.Itoa(e.ids["ana"])+`]}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCastEnv(t)
+			id := e.register("ana")
+			where := e.tv.Move(t)
+			find(e, id)
+			if d := saved(e); d["location"] != where || d["udn"] != "uuid:tv" || len(d["users"].([]any)) != 1 {
+				t.Fatalf("saved %v, the TV is at %s", d, where)
+			}
+		})
 	}
 }
 

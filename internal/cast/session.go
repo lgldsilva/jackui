@@ -3,6 +3,7 @@ package cast
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"path"
 	"strings"
@@ -200,12 +201,15 @@ func (s *session) begin() (reading, error) {
 	c, t := s.m.cfg.Client, s.m.cfg.Timing
 	ctx, cancel := context.WithTimeout(s.ctx, t.Start)
 	defer cancel()
-	ep, err := c.Describe(ctx, s.req.Device.Location)
+	ep, location, err := c.Find(ctx, s.req.Device)
 	if err != nil {
 		return reading{}, errNoAnswer
 	}
 	if ep.UDN != s.req.Device.UDN {
 		return reading{}, errIdentity
+	}
+	if location != s.req.Device.Location {
+		s.remember(ctx, location)
 	}
 	s.control = ep.ControlURL
 	meta := metadata{title: s.snapshot().Title, mime: mimeByExt[s.ext], uri: s.videoURL(), size: s.file.Size}
@@ -217,6 +221,19 @@ func (s *session) begin() (reading, error) {
 	}
 	_ = s.order(c.play(ctx, s.control))
 	return s.awaitPicture(ctx)
+}
+
+// remember keeps the TV's new address for the next time. Failing that, this
+// session plays all the same.
+func (s *session) remember(ctx context.Context, location string) {
+	d := s.req.Device
+	slog.Info("cast: the TV moved to another port", "device", d.ID, "from", d.Location, "to", location)
+	if s.m.cfg.Moved == nil {
+		return
+	}
+	if err := s.m.cfg.Moved(ctx, d, location); err != nil {
+		slog.Warn("cast: the TV's new address was not saved", "device", d.ID, "err", err)
+	}
 }
 
 // awaitPicture waits for PLAYING with an advancing position: a TV that cannot

@@ -53,6 +53,13 @@ approves the device found there (a replaced TV). Changing only the name or the
 people works with the TV off.
 
 There is no discovery: JackUI only contacts the addresses registered here.
+The **port** may change, though: an LG webOS was found on another one the next
+day. When the registered port refuses the connection, or something else
+answers there, JackUI asks for the same description on ports 1024-4999 of that
+same IP address, accepts only the approved identity (UDN) and saves the new
+address. This happens when somebody plays on the TV and on **Check the TV
+again**. A TV that is off is not searched, and a new IP address is not found:
+that is what the reservation in the router is for.
 
 ## Security
 

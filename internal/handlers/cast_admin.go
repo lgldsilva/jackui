@@ -37,7 +37,8 @@ type castDeviceBody struct {
 	Name     string `json:"name"`
 	Location string `json:"location"`
 	Users    []int  `json:"users"`
-	// Verify reads the TV again at the same address, approving what is there.
+	// Verify reads the TV again, approving what is at its address; the TV
+	// already approved is looked for on the other ports first.
 	Verify bool `json:"verify"`
 }
 
@@ -82,7 +83,12 @@ func (h *Cast) saveDevice(ctx context.Context, id int64, body castDeviceBody) (c
 	if err != nil {
 		return cast.Device{}, err
 	}
-	found, err := h.Client.Describe(ctx, location)
+	var found cast.Endpoint
+	if id != 0 && location == before.Location {
+		found, location, err = h.Client.Find(ctx, before) // it may only have changed ports
+	} else {
+		found, err = h.Client.Describe(ctx, location)
+	}
 	if err != nil {
 		return cast.Device{}, err
 	}

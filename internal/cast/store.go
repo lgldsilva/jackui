@@ -131,6 +131,14 @@ func (s *Store) Save(ctx context.Context, d Device) (Device, error) {
 	return d, tx.Commit()
 }
 
+// Relocate saves where a TV was found, unless its registration changed since d
+// was read: an administrator's edit wins.
+func (s *Store) Relocate(ctx context.Context, d Device, location string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE cast_devices SET location = $1 WHERE id = $2 AND location = $3 AND udn = $4`,
+		location, d.ID, d.Location, d.UDN)
+	return err
+}
+
 func saveError(err error) error {
 	var pg *pgconn.PgError
 	switch {

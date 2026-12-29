@@ -53,6 +53,8 @@ type Config struct {
 	Content  Content
 	Allowed  Allowed
 	Timing   Timing
+	// Moved saves the address where a registered TV was found; may be nil.
+	Moved func(ctx context.Context, d Device, location string) error
 }
 
 // Manager owns the playback sessions: at most one per TV. Sessions live in

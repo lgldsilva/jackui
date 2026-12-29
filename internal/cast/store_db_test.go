@@ -75,6 +75,31 @@ func TestStoreDevicesAndGrants(t *testing.T) {
 	}
 }
 
+// A search that ends after an administrator's edit does not undo it.
+func TestStoreRelocateOnlyWhatWasRead(t *testing.T) {
+	s := NewStore(dbtest.NewDB(t))
+	ctx := t.Context()
+	read, err := s.Save(ctx, Device{Name: "Sala", Location: "http://127.0.0.2:1921/", Host: "127.0.0.2", UDN: "u"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		from     Device
+		to, want string
+	}{
+		{read, "http://127.0.0.2:1873/", "http://127.0.0.2:1873/"},
+		{read, "http://127.0.0.2:1500/", "http://127.0.0.2:1873/"},
+		{Device{ID: read.ID, Location: "http://127.0.0.2:1873/", UDN: "v"}, "http://127.0.0.2:1500/", "http://127.0.0.2:1873/"},
+	} {
+		if err := s.Relocate(ctx, c.from, c.to); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Get(ctx, read.ID); err != nil || got.Location != c.want || got.Name != "Sala" {
+			t.Fatalf("%+v: %+v %v", c, got, err)
+		}
+	}
+}
+
 func TestStoreReportsDatabaseFailures(t *testing.T) {
 	db := dbtest.NewDB(t)
 	_ = db.Close()
@@ -85,7 +110,7 @@ func TestStoreReportsDatabaseFailures(t *testing.T) {
 	_, granted := s.Granted(ctx, 1, 1, false)
 	_, save := s.Save(ctx, Device{})
 	_, grants := s.grants(ctx)
-	for name, err := range map[string]error{"list": list, "get": get, "granted": granted, "save": save, "delete": s.Delete(ctx, 1), "grants": grants} {
+	for name, err := range map[string]error{"list": list, "get": get, "granted": granted, "save": save, "delete": s.Delete(ctx, 1), "relocate": s.Relocate(ctx, Device{}, ""), "grants": grants} {
 		if err == nil || errors.Is(err, ErrNoDevice) {
 			t.Errorf("%s: %v", name, err)
 		}

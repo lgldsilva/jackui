@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -73,6 +74,30 @@ func NewTV(t *testing.T, host string) *TV {
 	t.Cleanup(tv.srv.Close)
 	tv.Location = tv.srv.URL + "/desc.xml"
 	return tv
+}
+
+// movedPorts is where Move goes: the range the server searches.
+const movedPorts, lastMovedPort = 1300, 2000
+
+// Move takes the TV to another port, as an LG was seen to do.
+// Nothing listens at the old one, which stays in Location.
+func (tv *TV) Move(t *testing.T) (location string) {
+	t.Helper()
+	tv.srv.Close()
+	for port := movedPorts; port <= lastMovedPort; port++ {
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort(tv.Host, strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		tv.srv = httptest.NewUnstartedServer(http.HandlerFunc(tv.serve))
+		_ = tv.srv.Listener.Close()
+		tv.srv.Listener = ln
+		tv.srv.Start()
+		t.Cleanup(tv.srv.Close)
+		return tv.srv.URL + "/desc.xml"
+	}
+	t.Fatal("no free port to move the TV to")
+	return ""
 }
 
 // Do changes the TV under its lock.
