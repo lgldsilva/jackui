@@ -138,7 +138,12 @@ func nameOwner(ctx context.Context, tx *dbutil.Tx, a FavoriteAdd, hash, name str
 	}
 	other = favoriteHash(other, magnet)
 	switch {
-	case hash != "" && other == hash, a.Magnet != "" && a.Magnet == magnet:
+	case hash != "" && other != "":
+		if hash == other {
+			return nameOurs, nil
+		}
+		return nameTaken, nil // even with the same link: what it serves may change
+	case a.Magnet != "" && a.Magnet == magnet:
 		return nameOurs, nil
 	case other == "", hash == "" && a.Magnet == "":
 		return nameUntold, nil

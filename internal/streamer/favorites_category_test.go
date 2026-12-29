@@ -81,14 +81,16 @@ func TestAddNamed_NeverTakesAnotherTorrentsName(t *testing.T) {
 		{"Other", filingHash2, "", "Other [" + filingHash2 + "] (2)"},
 		{"Other", "", "https://x.example/b.torrent", "Other (2)"}, // nobody could resolve it: not Other's magnet
 		{"Other", "", "https://x.example/b.torrent", "Other (2)"},
+		{"Link", filingHash, "https://x.example/c.torrent", "Link"},
+		{"Link", filingHash2, "https://x.example/c.torrent", "Link [bbbbbbbb]"},
 	} {
 		got, err := f.AddNamed(ctx, FavoriteAdd{Name: tc.name, InfoHash: tc.hash, Magnet: tc.magnet, UserID: 1})
 		if err != nil || got != tc.want {
 			t.Errorf("%d: %q, %v, want %q", i, got, err, tc.want)
 		}
 	}
-	if list, err := f.List(ctx, 1, false, true); err != nil || len(list) != 8 {
-		t.Errorf("%d favorites, %v, want 8", len(list), err)
+	if list, err := f.List(ctx, 1, false, true); err != nil || len(list) != 10 {
+		t.Errorf("%d favorites, %v, want 10", len(list), err)
 	}
 	// The one that has the plain name goes: the other is still found under its own.
 	if err := f.Remove(ctx, "Film", 1, false); err != nil {
@@ -103,6 +105,21 @@ func TestAddNamed_NeverTakesAnotherTorrentsName(t *testing.T) {
 	}
 	if list, err := f.List(ctx, 2, false, true); err != nil || len(list) != 1 || list[0].InfoHash != filingHash {
 		t.Errorf("%+v, %v, want the hash the magnet has", list, err)
+	}
+	if err := f.Remove(ctx, "Link [bbbbbbbb]", 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fillMagnet(ctx, "Old", filingHash2, "magnet:?x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.AddNamed(ctx, FavoriteAdd{Name: "Known", InfoHash: filingHash, UserID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fillMagnet(ctx, "Known", filingHash2, "magnet:?x"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := f.List(ctx, 2, false, true); err != nil || len(list) != 2 || list[0].InfoHash != filingHash || list[1].InfoHash != filingHash {
+		t.Errorf("recovery replaced a known torrent: %+v, %v", list, err)
 	}
 	for name, want := range map[string][]string{"Film [bbbbbbbb]": {"Film [bbbbbbbb]", "Other [" + filingHash2 + "] (2)"}, "Other (2)": {"Film [bbbbbbbb]", "Other (2)", "Other [" + filingHash2 + "] (2)"}, "Other": {"Film [bbbbbbbb]", "Other [" + filingHash2 + "] (2)"}} {
 		got, err := f.NamesOfTorrent(ctx, 1, strings.ToUpper(filingHash2), name)
