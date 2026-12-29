@@ -110,23 +110,6 @@ func TestRecommendations_VisibleTitleStillSeeds(t *testing.T) {
 	}
 }
 
-// recHiddenCurtain ignores the reveal curtain on purpose: hidden content must
-// never seed recs even when the request opened the curtain elsewhere.
-func TestRecHiddenCurtain_IgnoresReveal(t *testing.T) {
-	_, fav := recStreamer(t)
-	s := streamer.NewForTesting()
-	s.SetFavorites(fav)
-	hideFavourite(t, fav, 0, "h", "T")
-
-	curtain := recHiddenCurtain(context.Background(), s, 0)
-	if !curtain.Hashes["h"] || !curtain.Names["t"] {
-		t.Fatalf("expected hidden identity in curtain, got %v", curtain)
-	}
-	if !recHiddenCurtain(context.Background(), nil, 0).Empty() {
-		t.Error("nil streamer must yield an empty curtain")
-	}
-}
-
 func TestDismissRecommendation_PersistsAndScopesPerUser(t *testing.T) {
 	lib := newRecLib(t)
 

@@ -31,7 +31,10 @@ func TestLibraryFolderPermissionIsIndependentOfCurtain(t *testing.T) {
 	auth.SetClaims(c, &auth.Claims{UserID: uid, Username: "ana"})
 	c.Set("access.service", access.New(db, local.NewBrowser([]config.ExternalMount{{Name: "Films", Path: t.TempDir()}})))
 	entries := []library.Entry{{InfoHash: "torrent"}, {InfoHash: localLibHash("Films", "allowed/a.mp4")}, {InfoHash: localLibHash("Films", "blocked/b.mp4")}, {InfoHash: localLibHash("Missing", "other")}, {InfoHash: "local-malformed"}}
-	result := dropHiddenLocalLibrary(c, nil, entries, uid)
+	result, err := dropHiddenLocalLibrary(c, nil, entries, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(result) != 2 || result[0].InfoHash != "torrent" || result[1].InfoHash != localLibHash("Films", "allowed/a.mp4") {
 		t.Fatalf("%+v", result)
 	}

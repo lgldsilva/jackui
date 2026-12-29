@@ -452,7 +452,10 @@ func StreamActive(s *streamer.Streamer, hidden ActiveFilter) gin.HandlerFunc {
 		if hidden != nil {
 			list = dropPrivateActive(list, func(hashes []string) map[string]bool { return hidden(c.Request.Context(), userID, hashes) })
 		}
-		curtain := hiddenCurtain(c, s, userID, false)
+		curtain, err := hiddenCurtain(c, s, userID, false)
+		if abortIfNoCurtain(c, err) {
+			return
+		}
 		c.JSON(http.StatusOK, dropHiddenActive(list, curtain))
 	}
 }

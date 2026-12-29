@@ -39,6 +39,10 @@ var errPromoteNotFound = errors.New(errDownloadNotFound)
 // its file IS the copy on the rclone mount, and the move would delete it.
 var errPromoteDriveSeed = errors.New("this download seeds a Drive publication; stop the seed first")
 
+// errPromoteNotWhole refuses to move a folder that holds a hidden one: that one
+// would go along to a destination other people see.
+var errPromoteNotWhole = errors.New("this folder cannot be promoted as a whole")
+
 // errPromoteRevoked: the account lost the right to promote while the copy
 // waited. Nothing is moved, and the pending entry is kept.
 var errPromoteRevoked = errors.New("this account may no longer promote")
@@ -305,6 +309,9 @@ func previewOneDownload(d *previewDeps, id int) gin.H {
 	if dl.FilePath == "" {
 		return gin.H{"id": id, httpshared.ErrorField: "file_path empty"}
 	}
+	if d.hidden.hidesBelow(dl.FilePath) {
+		return gin.H{"id": id, httpshared.ErrorField: errPromoteNotWhole.Error()}
+	}
 	rawName := filepath.Base(dl.FilePath)
 	if rawName == "" || rawName == "." || rawName == "/" {
 		rawName = dl.Name
@@ -480,6 +487,9 @@ func promotePreparePlan(o *promoteOpts) (plan *promotePlan, err error) {
 	}
 	if d.FilePath == "" {
 		return nil, errors.New("file_path empty — nothing to promote")
+	}
+	if o.hidden.hidesBelow(d.FilePath) {
+		return nil, errPromoteNotWhole
 	}
 	// Naming the destination may ask the AI, which takes its time.
 	unhold := o.tracker.Hold(d.FilePath)

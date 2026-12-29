@@ -38,7 +38,10 @@ func TestDropHiddenLocalLibrary_NormalisesStoredPaths(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("GET", "/api/library", nil)
 
-	got := dropHiddenLocalLibrary(c, s, list, uid)
+	got, err := dropHiddenLocalLibrary(c, s, list, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	names := map[string]bool{}
 	for _, e := range got {

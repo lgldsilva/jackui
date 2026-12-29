@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -106,11 +105,6 @@ func (m *managerCurtain) hidesRow(d downloads.Download) bool {
 		m.hashes[hash] = true
 	}
 	return true
-}
-
-// hidesBelow reports whether a hidden path sits inside root.
-func (m *managerCurtain) hidesBelow(root string) bool {
-	return slices.ContainsFunc(m.prefixes, func(p string) bool { return pathUnder(p, root) })
 }
 
 // visibleFiles drops the files of a whole-torrent row that sit in a hidden

@@ -364,7 +364,7 @@ func TestHgELibraryGetByHash_EmptyHash(t *testing.T) {
 }
 
 func TestVisibleLibraryEntry_Nil(t *testing.T) {
-	if visibleLibraryEntry(nil, nil, 1, nil) != nil {
+	if got, err := visibleLibraryEntry(nil, nil, 1, nil); err != nil || got != nil {
 		t.Fatal("nil entry should stay nil")
 	}
 }
@@ -376,7 +376,7 @@ func TestVisibleLibraryEntry_DropsHiddenHash(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/library/hash/h1", nil)
 	entry := &library.Entry{InfoHash: "h1", Name: "Hidden"}
 	// nil streamer → hiddenHashSet is a no-op, entry stays visible.
-	if visibleLibraryEntry(c, nil, 1, entry) == nil {
+	if got, err := visibleLibraryEntry(c, nil, 1, entry); err != nil || got == nil {
 		t.Fatal("nil streamer should not hide the row")
 	}
 }

@@ -166,3 +166,49 @@ func TestPromoteDeps_HiddenUsesTheDownloadsCurtain(t *testing.T) {
 		t.Error("revealed or not wired: nothing is hidden")
 	}
 }
+
+// A visible torrent folder with a hidden one inside: moving it whole would take
+// that one along to the shared library.
+func TestPromote_FolderHoldingAHiddenOneStays(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store, shared := hgAStore(t), t.TempDir()
+	pack := filepath.Join(t.TempDir(), "Pack")
+	extras := filepath.Join(pack, "Extras")
+	if err := os.MkdirAll(extras, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extras, "secret.mkv"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	d, err := store.Create(ctx, downloads.Download{InfoHash: mgrHashA, Name: "Pack", Magnet: MagnetPrefix + mgrHashA, FileIndex: downloads.FileIndexWholeTorrent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(store.SetFilePath(ctx, 0, d.ID, pack), store.SetStatus(ctx, 0, d.ID, downloads.StatusCompleted)); err != nil {
+		t.Fatal(err)
+	}
+	deps := PromoteDeps{Store: store, Streamer: streamer.NewForTesting(), SharedDir: shared, Tracker: hgADrainedTracker(t),
+		Hidden: func(c *gin.Context, _ int) (hiddenDownloadFilter, error) {
+			if c.GetHeader("X-JackUI-Reveal-Hidden") == "1" {
+				return hiddenDownloadFilter{}, nil
+			}
+			return hiddenDownloadFilter{prefixes: []string{extras}}, nil
+		}}
+	f := promoteHiddenFixture{router: gin.New()}
+	f.router.POST("/preview", DownloadsPromotePreview(deps))
+	f.router.POST("/promote", DownloadsPromoteBatch(deps))
+	f.router.POST("/promote/:id", DownloadsPromote(deps))
+
+	for path, body := range map[string]string{"/preview": f.ids(d), "/promote": f.ids(d), "/promote/" + strconv.Itoa(d.ID): `{}`} {
+		if got := f.post(path, body, false).Body.String(); !strings.Contains(got, errPromoteNotWhole.Error()) || strings.Contains(got, "Extras") {
+			t.Errorf("%s = %s, want only %q", path, got, errPromoteNotWhole)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(extras, "secret.mkv")); err != nil {
+		t.Errorf("the hidden file must stay where it is: %v", err)
+	}
+	if got := f.post("/preview", f.ids(d), true).Body.String(); strings.Contains(got, errPromoteNotWhole.Error()) {
+		t.Errorf("revealed: %s", got)
+	}
+}
