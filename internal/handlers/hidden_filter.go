@@ -125,6 +125,24 @@ func buildHiddenDownloadFilter(c *gin.Context, s *streamer.Streamer, b *local.Br
 		prefixes: hiddenLocalPrefixes(c.Request.Context(), s, b, authStore, userID, includeAll)}, nil
 }
 
+// HidesAnything tells whether the closed curtain has anything at all to hide from
+// the user, on whatever node it is.
+func HidesAnything(s *streamer.Streamer) func(*gin.Context, int) (bool, error) {
+	return func(c *gin.Context, userID int) (bool, error) {
+		if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil {
+			return false, nil
+		}
+		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+		defer cancel()
+		curtain, err := s.Favorites().HiddenFavorites(ctx, userID, false)
+		if err != nil || !curtain.Empty() {
+			return true, err
+		}
+		paths, err := s.Favorites().HiddenLocalPaths(ctx, userID)
+		return len(paths) > 0, err
+	}
+}
+
 // errCurtainUnavailable: what the user hid could not be read, so a listing
 // cannot tell what to leave out.
 var errCurtainUnavailable = errors.New("hidden items could not be checked")

@@ -110,7 +110,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 		}
 		c.JSON(http.StatusOK, list)
 	})
-	p.GET("/intents", func(c *gin.Context) { listPublicationIntents(c, deps) })
+	p.GET("/intents", deps.Curtain.judge, func(c *gin.Context) { listPublicationIntents(c, deps) })
 	p.POST("/intents", func(c *gin.Context) {
 		var req struct {
 			DownloadID int    `json:"downloadId"`

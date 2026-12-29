@@ -152,8 +152,8 @@ const packPageLimit = 50
 //	POST /publication/packs/:hash/resume          {accountId, logicalId}: stage every cancelled file again
 func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view func(publicationintent.Intent) publicationView) {
 	packs := deps.Packs
-	p.POST("/files/lookup", func(c *gin.Context) { lookupPublishedFiles(c, packs, deps.Curtain) })
-	p.GET("/packs", func(c *gin.Context) {
+	p.POST("/files/lookup", deps.Curtain.judge, func(c *gin.Context) { lookupPublishedFiles(c, packs, deps.Curtain) })
+	p.GET("/packs", deps.Curtain.judge, func(c *gin.Context) {
 		visible, err := deps.Curtain.visibleIntents(c, "")
 		if err != nil {
 			publicationInternal(c, err)
@@ -183,7 +183,7 @@ func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view
 		}
 		c.JSON(http.StatusOK, out)
 	})
-	p.GET("/packs/:hash/intents", func(c *gin.Context) {
+	p.GET("/packs/:hash/intents", deps.Curtain.judge, func(c *gin.Context) {
 		key := publicationintent.PackKey{InfoHash: strings.ToLower(c.Param("hash")), AccountID: c.Query("accountId"), LogicalID: c.Query("logicalId")}
 		filter := publicationintent.PackFilter(c.DefaultQuery("filter", string(publicationintent.PackAll)))
 		offset, okOffset := queryInt(c, "offset", 0)

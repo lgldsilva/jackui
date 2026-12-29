@@ -18,6 +18,24 @@ type PublicationCurtain struct {
 	Intents      PublicationIdentities
 	Destinations ManagerDriveDestinations
 	Known        ManagerKnownTorrents
+	// On a node that cannot judge by itself (an edge: the hidden folders, the
+	// downloads and the torrents' records are the primary's), Relay answers the
+	// listings of a caller with anything hidden, which HidesAny tells. Nil Relay:
+	// judged here.
+	Relay    gin.HandlerFunc
+	HidesAny func(*gin.Context, int) (bool, error)
+}
+
+// judge guards a listing: relayed when this node cannot tell what is hidden, or
+// whether anything is.
+func (p PublicationCurtain) judge(c *gin.Context) {
+	if p.Relay == nil {
+		return
+	}
+	if hides, err := p.HidesAny(c, int(c.GetInt64(publicationUserKey))); hides || err != nil {
+		p.Relay(c)
+		c.Abort()
+	}
 }
 
 // PublicationIdentities lists what an owner's publications are, of one torrent

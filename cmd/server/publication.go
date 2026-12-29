@@ -460,7 +460,7 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 func publicationCurtainOf(deps *appDeps) handlers.PublicationCurtain {
 	m := managerFilesDepsOf(deps)
 	return handlers.PublicationCurtain{Hidden: m.Hidden, Downloads: m.Downloads, Intents: deps.publication.intents,
-		Destinations: m.Destinations, Known: m.Known}
+		Destinations: m.Destinations, Known: m.Known, Relay: deps.edgeRelay, HidesAny: handlers.HidesAnything(deps.streamSrv)}
 }
 
 // userProgress is what the user routes report: every node's progress when
