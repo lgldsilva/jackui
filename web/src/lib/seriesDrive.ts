@@ -5,6 +5,7 @@ import { failureOf, uncertain, watchBatch } from './driveBatch'
 import { batchReason, failureReason } from './driveDirect'
 import { seriesFolder } from './seriesOptions'
 import { emptyReport, pinnedMagnet, type Picked, type QueueReport, type SeriesJob } from './seriesQueue'
+import { covers } from './seriesOwned'
 import { locateFile } from './seriesSources'
 
 // The server prepares a few batches at a time and answers 429 past that.
@@ -87,9 +88,11 @@ function settle({ report, t }: Context, group: readonly Picked[], job: BatchJob)
     const result = results.get(p.source.file.index)
     if (result?.status === 'failed') {
       fail(report, [p], batchReason(t, result.error || 'publication unavailable'))
-    } else if (result) {
+    } else if (result?.status === 'existing') {
       report.skipped++
-      if (result.status === 'existing') report.folders.add(result.folder || '/')
+      report.folders.add(result.folder || '/')
+    } else if (result) {
+      report.notSent++
     } else {
       report.created++
     }
@@ -101,9 +104,12 @@ async function sendGroup(ctx: Context, group: readonly Picked[], folder: string)
   const { source } = group[0]
   const { seed, node } = job.options.dest
   const magnet = await pinnedMagnet(source, signal)
+  // One not shown as cancelled at this destination (it is hidden) is not sent again.
+  const shown = covers(job.dropped.filter(d => d.accountId === drive.accountId && d.logicalId === drive.logicalId))
   const first = await start(ctx, {
     magnet, infoHash: source.info.infoHash, accountId: drive.accountId, logicalId: drive.logicalId,
     fileIndices: group.map(p => p.source.file.index), subdir: folder,
+    restage: group.filter(p => shown(p.source)).map(p => p.source.file.index),
     ...(seed ? { seed: true } : {}), ...(node ? { targetNodeId: node } : {}),
   })
   const { job: last, detached } = await watchBatch(first, getBatchJob, { stopped: () => signal.aborted, sleep: ctx.sleep })

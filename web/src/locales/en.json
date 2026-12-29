@@ -63,6 +63,7 @@
     "driveNoFiles": "Could not get this torrent's file list. The episode was not sent.",
     "kept_one": "{{count}} torrent was already queued and kept its priority and place.",
     "kept_other": "{{count}} torrents were already queued and kept their priority and place.",
+    "notSent": "Not sent · {{total}}",
     "driveFolders": "Those already on Drive stay in: {{folders}}",
     "conflict": "“{{title}}” already downloads to more than one folder. Choose one:",
     "pick": "Choose a folder",

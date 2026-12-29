@@ -258,10 +258,6 @@ func TestResolveRenameDest_InvalidName(t *testing.T) {
 // never fsynced before removing the source — a kill -9 / power loss mid-copy
 // could leave a truncated destination while the complete source was gone.
 
-// partialPath is the scratch name the atomic copy writes before the final
-// rename (kept in sync with copyFileAndRemoveJob).
-func partialPath(dst string) string { return dst + ".partial" }
-
 // A stale scratch file from a copy killed mid-flight (the atomic scheme's
 // crash signature: scratch present, no dst) must not wedge the next attempt —
 // the move completes, consumes the scratch file and only then removes the src.
@@ -274,7 +270,7 @@ func TestCopyFileAndRemoveJob_StalePartialFromCrashIsRecovered(t *testing.T) {
 	}
 	dst := filepath.Join(dir, "copy.mkv")
 	// What a kill -9 mid-copy leaves: scratch file, no final destination.
-	if err := os.WriteFile(partialPath(dst), []byte("garbage"), 0o644); err != nil {
+	if err := os.WriteFile(scratchPath(src, dst), []byte("garbage"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -295,8 +291,8 @@ func TestCopyFileAndRemoveJob_StalePartialFromCrashIsRecovered(t *testing.T) {
 	if _, err := os.Stat(src); !os.IsNotExist(err) {
 		t.Errorf("src should be removed after the copy completed, stat err=%v", err)
 	}
-	if _, err := os.Stat(partialPath(dst)); !os.IsNotExist(err) {
-		t.Errorf("scratch copy %s must be consumed by the final rename", partialPath(dst))
+	if _, err := os.Stat(scratchPath(src, dst)); !os.IsNotExist(err) {
+		t.Errorf("scratch copy %s must be consumed by the final rename", scratchPath(src, dst))
 	}
 }
 

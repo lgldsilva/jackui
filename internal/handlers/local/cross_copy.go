@@ -1,12 +1,15 @@
 package local
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/lgldsilva/jackui/internal/transfer"
@@ -79,7 +82,11 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	// name. A kill -9 / power loss mid-copy can only ever leave the scratch file,
 	// never a truncated dst that a later same-size resume check could pass off as
 	// "already copied" while the source is deleted.
-	partial := dst + ".partial"
+	partial := scratchPath(src, dst)
+	if _, busy := scratchInUse.LoadOrStore(partial, struct{}{}); busy {
+		return errors.New("source is already moving")
+	}
+	defer scratchInUse.Delete(partial)
 	if err := c.writeScratch(src, partial, stat); err != nil {
 		return err
 	}
@@ -93,6 +100,16 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
 	c.job.FileDone()
 	return os.Remove(src)
+}
+
+var scratchInUse sync.Map
+
+// scratchPath names the scratch file of one copy, next to dst. The name depends
+// on both paths: no other copy and no file of a user has it, and what a crash left
+// is found by the next try.
+func scratchPath(src, dst string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(src) + "\x00" + filepath.Clean(dst)))
+	return filepath.Join(filepath.Dir(dst), fmt.Sprintf(".jackui-%x.partial", sum[:16]))
 }
 
 // absent is nil when nothing has the name yet.
@@ -116,11 +133,12 @@ func (c crossCopy) writeScratch(src, partial string, stat os.FileInfo) error {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	if info, err := os.Lstat(partial); err == nil && !info.Mode().IsRegular() {
-		return fs.ErrPermission
+	// Left by the same copy, cut off before: unlinked, never written through.
+	if err := os.Remove(partial); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config
-	out, err := os.OpenFile(partial, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, stat.Mode())
+	out, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, stat.Mode())
 	if err != nil {
 		return err
 	}

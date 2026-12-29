@@ -72,7 +72,7 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
   const { t } = useTranslation()
   const [missing] = useState(() => initialSelection(plan.choices, owned))
   const [available] = useState(() => initialSelection(plan.choices, owned, true))
-  const { groups, report, selected, setSelected, done, submit } = useSeriesSubmit(missing, plan, catalog)
+  const { groups, report, selected, setSelected, done, submit } = useSeriesSubmit(missing, plan, catalog, owned.dropped)
   const [options, setOptions] = useState(DEFAULT_OPTIONS)
   const [folders, setFolders] = useState<ReadonlyMap<string, DownloadDest>>(new Map())
   const saved = useMemo(() => covers(owned.files), [owned])

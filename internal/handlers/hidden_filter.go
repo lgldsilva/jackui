@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,12 +28,20 @@ import (
 // (easter egg → X-JackUI-Reveal-Hidden) or there is no favourites store, and
 // errCurtainUnavailable when what is hidden cannot be read.
 func hiddenCurtain(c *gin.Context, s *streamer.Streamer, userID int, includeAll bool) (streamer.HiddenCurtain, error) {
-	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil {
+	if middleware.IsRevealHidden(c) {
+		return streamer.HiddenCurtain{}, nil
+	}
+	return closedCurtain(c.Request.Context(), s, userID, includeAll)
+}
+
+// closedCurtain is hiddenCurtain whatever the request reveals.
+func closedCurtain(parent context.Context, s *streamer.Streamer, userID int, includeAll bool) (streamer.HiddenCurtain, error) {
+	if s == nil || s.Favorites() == nil {
 		return streamer.HiddenCurtain{}, nil
 	}
 	// Detached: whether the curtain holds must not depend on the request staying
 	// connected (a cancelled read used to read as "nothing hidden").
-	ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+	ctx, cancel := httpshared.DetachedCtx(parent)
 	defer cancel()
 	curtain, err := s.Favorites().HiddenFavorites(ctx, userID, includeAll)
 	if err != nil {
@@ -64,6 +73,8 @@ func curtainHidden(infoHash, name string, curtain streamer.HiddenCurtain) bool {
 type hiddenDownloadFilter struct {
 	curtain  streamer.HiddenCurtain // identity curtain: favourite hashes + names
 	prefixes []string               // absolute on-disk path prefixes (hidden local paths)
+	// widened: a lookup failed, so prefixes hide more than the user did.
+	widened bool
 }
 
 // empty reports whether the filter would drop nothing (so callers can skip the
@@ -113,15 +124,30 @@ func pathUnder(filePath, prefix string) bool {
 // When what is hidden cannot be read it fails with errCurtainUnavailable: an
 // empty filter would mean that nothing is.
 func buildHiddenDownloadFilter(c *gin.Context, s *streamer.Streamer, b *local.Browser, authStore *auth.Store, userID int, includeAll bool) (hiddenDownloadFilter, error) {
-	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil {
+	if middleware.IsRevealHidden(c) {
 		return hiddenDownloadFilter{}, nil
 	}
-	curtain, err := hiddenCurtain(c, s, userID, includeAll)
+	return closedDownloadFilter(c.Request.Context(), s, b, authStore, userID, includeAll)
+}
+
+// closedDownloadFilter is buildHiddenDownloadFilter whatever the request reveals.
+func closedDownloadFilter(ctx context.Context, s *streamer.Streamer, b *local.Browser, authStore *auth.Store, userID int, includeAll bool) (hiddenDownloadFilter, error) {
+	if s == nil || s.Favorites() == nil {
+		return hiddenDownloadFilter{}, nil
+	}
+	curtain, err := closedCurtain(ctx, s, userID, includeAll)
 	if err != nil {
 		return hiddenDownloadFilter{}, err
 	}
-	return hiddenDownloadFilter{curtain: curtain,
-		prefixes: hiddenLocalPrefixes(c.Request.Context(), s, b, authStore, userID, includeAll)}, nil
+	prefixes, widened := resolveHiddenPrefixes(ctx, s, b, authStore, userID, includeAll)
+	return hiddenDownloadFilter{curtain: curtain, prefixes: prefixes, widened: widened}, nil
+}
+
+// HiddenNow reads what an account hides, for work that outlives its request.
+func HiddenNow(s *streamer.Streamer, b *local.Browser, authStore *auth.Store) func(context.Context, int) (hiddenDownloadFilter, error) {
+	return func(ctx context.Context, userID int) (hiddenDownloadFilter, error) {
+		return closedDownloadFilter(ctx, s, b, authStore, userID, false)
+	}
 }
 
 // HidesAnything tells whether the closed curtain has anything at all to hide from
@@ -199,7 +225,7 @@ func dropHiddenLibrary(list []library.Entry, curtain streamer.HiddenCurtain) []l
 // strip. Fails with errCurtainUnavailable when those paths cannot be read.
 func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library.Entry, userID int) ([]library.Entry, error) {
 	list = filterLocalLibrary(c, list)
-	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil || len(list) == 0 {
+	if middleware.IsRevealHidden(c) || s == nil || s.Favorites() == nil || !slices.ContainsFunc(list, isLocalEntry) {
 		return list, nil
 	}
 	dctx, dcancel := httpshared.DetachedCtx(c.Request.Context())
@@ -209,8 +235,17 @@ func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library
 		log.Printf("hidden curtain: local paths query failed (failing closed): %v", err)
 		return nil, errCurtainUnavailable
 	}
+	return dropUnderHiddenPaths(list, paths), nil
+}
+
+func isLocalEntry(e library.Entry) bool {
+	_, _, ok := parseLocalInfoHash(e.InfoHash)
+	return ok
+}
+
+func dropUnderHiddenPaths(list []library.Entry, paths []streamer.HiddenLocalPath) []library.Entry {
 	if len(paths) == 0 {
-		return list, nil
+		return list
 	}
 	byMount := hiddenLocalByMount(paths)
 	out := list[:0]
@@ -220,7 +255,7 @@ func dropHiddenLocalLibrary(c *gin.Context, s *streamer.Streamer, list []library
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	return out
 }
 
 // hiddenLocalByMount groups hidden rows as mount → set of hidden relative

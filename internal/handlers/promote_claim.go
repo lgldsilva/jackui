@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -57,6 +60,27 @@ func (o *promoteOpts) checkSource(p *promotePlan) error {
 	if d.FilePath != p.src || d.KeepSeeding || d.Linked || d.Status != p.d.Status {
 		return errPromoteStale
 	}
+	return o.stillVisible(p, d)
+}
+
+// stillVisible judges the curtain again: something may have been hidden while the
+// copy waited, and the destination is one other people see. A move already
+// begun is finished: leaving it split would hide nothing.
+func (o *promoteOpts) stillVisible(p *promotePlan, d *downloads.Download) error {
+	if o.hiddenNow == nil || o.revealed || p.resume {
+		return nil
+	}
+	hidden, err := o.hiddenNow(pendingCtx(), o.userID)
+	switch {
+	case err != nil:
+		return err
+	case hidden.widened && (hidden.hides(*d) || hidden.hidesBelow(p.src)):
+		return errCurtainUnavailable // it cannot be told: the entry is kept
+	case hidden.hides(*d):
+		return errPromoteNotFound
+	case hidden.hidesBelow(p.src):
+		return errPromoteNotWhole
+	}
 	return nil
 }
 
@@ -68,6 +92,18 @@ func canceledWhileQueued(p *promotePlan) error {
 		return errors.New("canceled; the files already moved are finished on the next start")
 	}
 	return errPromoteCanceled
+}
+
+// unlessCanceled is err, which stopped a move before it touched anything. When the
+// user canceled meanwhile it is that: an error worth another try would keep the
+// entry, and the next start would run what was canceled.
+func unlessCanceled(p *promotePlan, job *transfer.Job, err error) error {
+	if job.Canceled() {
+		if canceled := canceledWhileQueued(p); errors.Is(canceled, errPromoteCanceled) {
+			return canceled
+		}
+	}
+	return err
 }
 
 // vacant reports that nothing is at a destination. An error means that cannot
@@ -97,7 +133,7 @@ func promoteSourceID(info os.FileInfo) string {
 }
 
 func (o *promoteOpts) payload(p *promotePlan, queued bool) string {
-	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued, Revealed: o.revealed, Base: o.sharedDir})
 	return string(raw)
 }
 
@@ -120,7 +156,11 @@ func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
 		return nil, fmt.Errorf("%w: %s", errPromoteDestBusy, p.dst)
 	}
 	release := func() { promoteDestinations.Delete(key) }
-	err := destinationUsable(p)
+	dst, err := o.staysInside(p.dst)
+	if err == nil {
+		p.dst = dst
+		err = destinationUsable(p)
+	}
 	if err == nil {
 		if err = o.pending.SetPayload(pendingCtx(), p.pid, o.payload(p, false)); err != nil {
 			err = fmt.Errorf("record the copy: %w", err)
@@ -133,6 +173,14 @@ func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
 	return release, nil
 }
 
+// staysInside: no link takes the destination out of the root that was chosen.
+func (o *promoteOpts) staysInside(dst string) (string, error) {
+	if o.sharedDir == "" {
+		return dst, nil // only an entry resumed without TransferResume.Bases
+	}
+	return lb.StaysInside(dst, o.sharedDir)
+}
+
 // destinationUsable: a fresh move needs an empty destination, a resumed one
 // must find nothing there that differs from its source.
 func destinationUsable(p *promotePlan) error {
@@ -141,7 +189,7 @@ func destinationUsable(p *promotePlan) error {
 	}
 	check := func() (bool, error) { return vacant(p.dst) }
 	if p.resume {
-		check = func() (bool, error) { return resumable(p.src, p.dst) }
+		check = func() (bool, error) { return lh.Resumable(p.src, p.dst) }
 	}
 	usable, err := check()
 	if err != nil {
@@ -170,14 +218,15 @@ func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
 		o.dropSettled(p.pid, err)
 		return
 	}
-	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true, Revealed: o.revealed, Base: o.sharedDir})
 	_ = o.pending.SetPayload(pendingCtx(), p.pid, string(raw))
 }
 
 // dropSettled removes the pending entry of a move that finished, or that can
 // no longer happen.
 func (o *promoteOpts) dropSettled(pid int64, err error) {
-	if err == nil || errors.Is(err, errPromoteDestTaken) || errors.Is(err, errPromoteCanceled) || errors.Is(err, errPromoteStale) {
+	if err == nil || slices.ContainsFunc([]error{errPromoteDestTaken, errPromoteCanceled, errPromoteStale, errPromoteNotFound, errPromoteNotWhole},
+		func(final error) bool { return errors.Is(err, final) }) {
 		_ = o.pending.Remove(pendingCtx(), pid)
 	}
 }

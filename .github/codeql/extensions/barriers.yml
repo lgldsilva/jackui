@@ -24,6 +24,7 @@ extensions:
       - ["github.com/lgldsilva/jackui/internal/handlers/httpshared", "", True, "SanitizeSubdir", "", "", "ReturnValue", "path-injection", "manual"]
       - ["github.com/lgldsilva/jackui/internal/local", "Browser", True, "ResolvePath", "", "", "ReturnValue", "path-injection", "manual"]
       - ["github.com/lgldsilva/jackui/internal/local", "Browser", True, "ResolvePathFor", "", "", "ReturnValue", "path-injection", "manual"]
+      - ["github.com/lgldsilva/jackui/internal/local", "", True, "StaysInside", "", "", "ReturnValue", "path-injection", "manual"]
       - ["github.com/lgldsilva/jackui/internal/handlers/local", "", True, "sanitizeSidecarName", "", "", "ReturnValue", "path-injection", "manual"]
       - ["github.com/lgldsilva/jackui/internal/handlers/local", "", True, "sanitizeRenameName", "", "", "ReturnValue", "path-injection", "manual"]
       - ["github.com/lgldsilva/jackui/internal/handlers/local", "", True, "clampPromoteDst", "", "", "ReturnValue", "path-injection", "manual"]

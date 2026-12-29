@@ -20,8 +20,15 @@ import (
 // Every failure fails CLOSED by widening to a mount root: over-hiding until the
 // next request is preferable to leaking a hidden folder.
 func hiddenLocalPrefixes(ctx context.Context, s *streamer.Streamer, b *local.Browser, authStore *auth.Store, userID int, includeAll bool) []string {
+	prefixes, _ := resolveHiddenPrefixes(ctx, s, b, authStore, userID, includeAll)
+	return prefixes
+}
+
+// resolveHiddenPrefixes is hiddenLocalPrefixes, telling too whether a failure
+// widened them: fine for a listing, no reason to give up on a queued move.
+func resolveHiddenPrefixes(ctx context.Context, s *streamer.Streamer, b *local.Browser, authStore *auth.Store, userID int, includeAll bool) (prefixes []string, widened bool) {
 	if b == nil {
-		return nil
+		return nil, false
 	}
 	// Detached: whether the curtain holds must not depend on the request staying
 	// connected (a cancelled read used to read as "nothing hidden").
@@ -30,7 +37,7 @@ func hiddenLocalPrefixes(ctx context.Context, s *streamer.Streamer, b *local.Bro
 	owned, err := collectHiddenLocalPaths(dctx, s, userID, includeAll)
 	if err != nil {
 		log.Printf("hidden curtain: hidden local paths query failed (failing closed: hiding every mount): %v", err)
-		return allMountRoots(b)
+		return allMountRoots(b), true
 	}
 	r := prefixResolver{ctx: dctx, b: b, store: authStore, names: map[int]string{}, failed: map[int]bool{}}
 	out := make([]string, 0, len(owned))
@@ -39,7 +46,7 @@ func hiddenLocalPrefixes(ctx context.Context, s *streamer.Streamer, b *local.Bro
 			out = append(out, abs)
 		}
 	}
-	return out
+	return out, r.widened
 }
 
 // collectHiddenLocalPaths fetches the hidden local paths for a single user, or
@@ -90,6 +97,8 @@ type prefixResolver struct {
 	store  *auth.Store
 	names  map[int]string
 	failed map[int]bool
+	// widened: some entry stands as its whole mount.
+	widened bool
 }
 
 func (r *prefixResolver) prefix(hp streamer.HiddenLocalPathOwned) (string, bool) {
@@ -114,6 +123,7 @@ func (r *prefixResolver) prefix(hp streamer.HiddenLocalPathOwned) (string, bool)
 	if !known && r.b.IsUserSubpath(hp.Mount) {
 		// Without the owner, "<mount>/<path>" would point at the wrong
 		// directory and let the real one leak.
+		r.widened = true
 		return root, true
 	}
 	// Lexical join, not ResolvePathFor: a resolve error (dead FUSE mount,
@@ -121,6 +131,7 @@ func (r *prefixResolver) prefix(hp streamer.HiddenLocalPathOwned) (string, bool)
 	abs, err := r.b.MatchPathFor(hp.Mount, rel, username)
 	if err != nil || abs == "" {
 		log.Printf("hidden curtain: cannot join hidden path %q on mount %q (failing closed to the mount root): %v", hp.Path, hp.Mount, err)
+		r.widened = true
 		return root, true
 	}
 	return abs, true

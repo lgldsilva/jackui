@@ -8,7 +8,7 @@ vi.mock('../api/publication', () => ({ lookupPublishedFiles: lookup }))
 const a = 'a'.repeat(40)
 const plan = { choices: [{ sources: [{ info: { infoHash: a.toUpperCase() } }] }] } as SeriesPlan
 const rows = [{ infoHash: 'x', fileIndex: 3 }]
-const pub = (index: number, state = 'remote_verified', hash = a) => ({ assetId: `torrent:${hash}:${index}`, state })
+const pub = (index: number, state = 'remote_verified', hash = a) => ({ assetId: `torrent:${hash}:${index}`, state, accountId: 'acc', logicalId: 'tv' })
 const refused = (status: number) => ({ isAxiosError: true, response: { status } })
 beforeEach(() => {
   vi.resetAllMocks()
@@ -20,7 +20,7 @@ it('adds every Drive upload of the show and sets cancelled ones apart', async ()
   const owned = await ownedFiles(plan)
   expect(lookup.mock.calls).toEqual([[[a]]])
   expect(owned.files).toEqual([...rows, { infoHash: a, fileIndex: 0 }, { infoHash: a, fileIndex: 1 }])
-  expect(owned.dropped).toEqual([{ infoHash: a, fileIndex: 2 }])
+  expect(owned.dropped).toEqual([{ infoHash: a, fileIndex: 2, accountId: 'acc', logicalId: 'tv' }])
 })
 it('asks for many torrents in parts, and for none at all', async () => {
   lookup.mockResolvedValue([])

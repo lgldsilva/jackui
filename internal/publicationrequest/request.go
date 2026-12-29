@@ -174,7 +174,7 @@ func (s *Service) PublishDownload(ctx context.Context, userID int64, downloadID 
 	})
 	created, err := s.cfg.Intents.Create(ctx, in)
 	if errors.Is(err, publicationintent.ErrConflict) {
-		return s.existingIntent(ctx, userID, in.ID)
+		return s.existingIntent(ctx, userID, in.ID, placement{})
 	}
 	return created, folderRefused(err)
 }
@@ -226,27 +226,16 @@ func (s *Service) completedDownload(ctx context.Context, userID int64, downloadI
 // existingIntent resolves a Create conflict: the user's own intent with that
 // id is returned (staged again when the user had cancelled it); anything
 // else is a duplicate publication.
-func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (publicationintent.Intent, error) {
+func (s *Service) existingIntent(ctx context.Context, userID int64, id string, at placement) (publicationintent.Intent, error) {
 	existing, gerr := s.cfg.Intents.Get(ctx, id)
 	if gerr == nil && existing.OwnerID == userID {
 		if existing.State != publicationintent.Failed {
 			return existing, nil
 		}
-		if hash, _, local := LocalSource(existing.SourcePath); local {
-			if err := s.checkLocal(ctx, userID, hash); err != nil {
-				return publicationintent.Intent{}, err
-			}
+		if err := at.mayRestage(existing); err != nil {
+			return publicationintent.Intent{}, err
 		}
-		// Asked again after a cancellation or an early failure: run it again.
-		again, err := s.cfg.Intents.Restage(ctx, userID, id)
-		if !errors.Is(err, publicationintent.ErrConflict) {
-			return again, err
-		}
-		// A concurrent request may have restaged it first.
-		if now, gerr := s.cfg.Intents.Get(ctx, id); gerr == nil && now.State != publicationintent.Failed {
-			return now, nil
-		}
-		return publicationintent.Intent{}, ErrFinal
+		return s.runAgain(ctx, existing)
 	}
 	if gerr != nil && !errors.Is(gerr, publicationintent.ErrNotFound) {
 		return publicationintent.Intent{}, gerr
@@ -254,6 +243,25 @@ func (s *Service) existingIntent(ctx context.Context, userID int64, id string) (
 	// Not this request's intent: the journal's one-intent-per
 	// (owner, logical destination, asset) rule matched another one.
 	return publicationintent.Intent{}, ErrDuplicate
+}
+
+// runAgain stages a failed intent again, asked after a cancellation or an early
+// failure.
+func (s *Service) runAgain(ctx context.Context, existing publicationintent.Intent) (publicationintent.Intent, error) {
+	if hash, _, local := LocalSource(existing.SourcePath); local {
+		if err := s.checkLocal(ctx, existing.OwnerID, hash); err != nil {
+			return publicationintent.Intent{}, err
+		}
+	}
+	again, err := s.cfg.Intents.Restage(ctx, existing.OwnerID, existing.ID)
+	if !errors.Is(err, publicationintent.ErrConflict) {
+		return again, err
+	}
+	// A concurrent request may have restaged it first.
+	if now, gerr := s.cfg.Intents.Get(ctx, existing.ID); gerr == nil && now.State != publicationintent.Failed {
+		return now, nil
+	}
+	return publicationintent.Intent{}, ErrFinal
 }
 
 // intentFor admits the download's file in the cached .torrent and builds

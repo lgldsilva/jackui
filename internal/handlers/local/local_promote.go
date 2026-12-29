@@ -190,10 +190,6 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	}
 	baseName := filepath.Base(src)
 	dst, _ := computePromoteDst(deps, baseName, scopedRel, targetDir)
-	// dir ≡ Dir(dst) in every branch of computePromoteDst; deriving from the already
-	// clamped dst (path-injection barrier) keeps the MkdirAll out of the tainted
-	// flow — the model covers the first return, not the second.
-	dir := filepath.Dir(dst)
 	if src == dst {
 		return nil
 	}
@@ -201,25 +197,48 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	if privateroots.Default.Above(src) {
 		refused = httpshared.ErrPrivateFolder
 	}
+	if refused == nil {
+		dst, refused = lb.StaysInside(dst, deps.base)
+	}
 	if refused != nil {
 		return gin.H{"path": scopedRel, httpshared.ErrorField: refused.Error()}
 	}
 	deps.job.Moves(dst)
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return gin.H{"path": scopedRel, httpshared.ErrorField: "create destination: " + err.Error()}
 	}
 	files, bytes := CountTree(src)
-	if err := MovePathJob(src, dst, stat, deps.job, files, bytes); err != nil {
+	if err := promoteMove(src, dst, stat, deps.job, files, bytes); err != nil {
 		// Remove the empty dir we created if the move failed — avoids orphan dirs
-		// (e.g. FUSE mounts that reject cross-device writes).
-		_ = diskutil.RemoveEmptyDir(filepath.Dir(dst))
+		// (e.g. FUSE mounts that reject cross-device writes). Never the root itself.
+		if dir := filepath.Dir(dst); dir != filepath.Clean(deps.base) {
+			_ = diskutil.RemoveEmptyDir(dir)
+		}
 		return gin.H{"path": scopedRel, httpshared.ErrorField: "move file: " + err.Error()}
 	}
 	b.InvalidatePath(src)
 	b.InvalidatePath(dst)
 	relinkMovedTorrents(deps.dls, deps.s, src, dst)
 	return nil
+}
+
+// promoteMove moves to a free place, or finishes a move cut off before: one whose
+// destination holds nothing that differs from the source. Another item of the same
+// name is refused.
+func promoteMove(src, dst string, stat os.FileInfo, job *transfer.Job, files int, bytes int64) error {
+	err := MoveNewPathJob(src, dst, stat, job, files, bytes)
+	if !errors.Is(err, ErrMoveDestTaken) {
+		return err
+	}
+	same, readErr := Resumable(src, dst)
+	if readErr != nil {
+		return readErr
+	}
+	if !same {
+		return err
+	}
+	return MovePathJob(src, dst, stat, job, files, bytes)
 }
 
 // computePromoteDst decides where a file lands. Precedence:

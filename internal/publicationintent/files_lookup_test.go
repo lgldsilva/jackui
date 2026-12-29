@@ -28,7 +28,7 @@ func TestFilesOfLeavesNothingOut(t *testing.T) {
 		t.Fatalf("%d files, %v; want %d", len(got), err, len(hashes))
 	}
 	one, err := store.FilesOf(ctx, 5, []string{strings.ToUpper(hashes[0])}, nil)
-	if err != nil || len(one) != 1 || one[0].State != Failed || !slices.Contains(got, one[0]) {
+	if err != nil || len(one) != 1 || one[0].State != Failed || one[0].AccountID != "a" || one[0].LogicalID != "l" || !slices.Contains(got, one[0]) {
 		t.Fatalf("cancelled file = %+v, %v", one, err)
 	}
 	if got, err := store.FilesOf(ctx, 6, hashes, nil); err != nil || len(got) != 0 {

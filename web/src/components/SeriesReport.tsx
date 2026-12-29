@@ -16,6 +16,7 @@ export default function SeriesReport({ report, folders, choose }: Props) {
   return <div className="space-y-2">
     <p role="status">{t('seriesDownload.result', { added: report.created, skipped: report.skipped, failed: report.failures.size })}
       {' '}<Link className="underline" to="/downloads">{t('seriesDownload.queue')}</Link></p>
+    {report.notSent > 0 && <p className="text-sm">{t('seriesDownload.notSent', { total: report.notSent })}</p>}
     {report.kept > 0 && <p className="text-sm">{t('seriesDownload.kept', { count: report.kept })}</p>}
     {report.folders.size > 0 && <p className="text-sm break-words">{t('seriesDownload.driveFolders', { folders: [...report.folders].join(', ') })}</p>}
     {report.conflicts.map(({ hash, title, folders: options }) => {
