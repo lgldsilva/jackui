@@ -3,6 +3,7 @@ package streamer
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -176,8 +177,14 @@ func TestATwinSeedsTheReissuedTorrentFromTheSameFiles(t *testing.T) {
 	got.AddClientPeer(f.s.client)
 	got.DownloadAll()
 	waitComplete(got)
+	if missing := got.BytesMissing(); missing != 0 {
+		t.Fatalf("%d bytes never arrived", missing)
+	}
 	for i, file := range got.Files() {
-		data, err := os.ReadFile(filepath.Join(cfg.DataDir, file.Path()))
+		// Not from disk: the file loses its .part name some time later.
+		r := file.NewReader()
+		data, err := io.ReadAll(r)
+		_ = r.Close()
 		if err != nil || !bytes.Equal(data, f.content[i]) {
 			t.Errorf("file %d arrived as %q (%v)", i, data, err)
 		}
