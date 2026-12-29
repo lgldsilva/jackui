@@ -231,6 +231,8 @@ type Streamer struct {
 	// metainfoDir holds serialized .torrent files keyed by info_hash so that
 	// re-opening a previously-seen magnet skips the DHT metadata round-trip.
 	metainfoDir string
+	// relocatedLayouts is where each file of a relocatedTorrents handle is.
+	relocatedLayouts map[metainfo.Hash]map[int]string
 	// twins are the replacement torrents running next to the seed they stand
 	// for, by its hash (seed_twin.go). twinMu comes before every other lock.
 	twinMu sync.Mutex

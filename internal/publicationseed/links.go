@@ -196,7 +196,7 @@ func (r *Reconciler) keepHealthy(ctx context.Context, st linkState, told map[pac
 		return
 	}
 	reason := ""
-	if key := keyOf(st); !told[key] && r.Seeder.TrackerRefused(st.hash) {
+	if key := keyOf(st); !told[key] && r.Seeder.TrackerRefused(st.hash, st.OwnerID) {
 		told[key] = true
 		reason = errTrackerRefused.Error()
 	}

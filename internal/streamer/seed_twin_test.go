@@ -141,7 +141,7 @@ func TestATwinSeedsTheReissuedTorrentFromTheSameFiles(t *testing.T) {
 	for range refusalsToReport {
 		f.s.refusals.record(f.old, endpointOf(f.announce), errRefused)
 	}
-	if !f.s.TrackerRefused(f.old) {
+	if !f.s.TrackerRefused(f.old, twinOwner) {
 		t.Fatal("the tracker refuses the old torrent")
 	}
 	f.save(t)
@@ -149,8 +149,11 @@ func TestATwinSeedsTheReissuedTorrentFromTheSameFiles(t *testing.T) {
 	if f.running() == nil {
 		t.Fatal("the new torrent does not run")
 	}
-	if f.s.TrackerRefused(f.old) {
+	if f.s.TrackerRefused(f.old, twinOwner) {
 		t.Error("the refusal of the old .torrent is still reported")
+	}
+	if !f.s.TrackerRefused(f.old, twinOwner+1) {
+		t.Error("another owner, still on the old .torrent, is told it is fine")
 	}
 	eventually(t, "the new hash is announced", func() bool { return f.announces(f.again.HashInfoBytes()) > 0 })
 	if got := announcesOf(f.running()); len(got) != 1 || got[0] != f.announce {
@@ -303,9 +306,6 @@ func TestOnlyTheSameFilesReplaceATorrent(t *testing.T) {
 	if _, err := f.s.SaveReplacement(metainfo.Hash{1}, twinOwner, f.again); !errors.Is(err, ErrReplacementNoOriginal) {
 		t.Errorf("unknown original: %v", err)
 	}
-	if _, err := f.s.SaveReplacement(f.old, twinOwner+1, f.again); !errors.Is(err, ErrReplacementTaken) {
-		t.Errorf("another owner: %v", err)
-	}
 }
 
 func TestAReplacementIsPrivateReplaceableAndUndone(t *testing.T) {
@@ -360,7 +360,7 @@ func TestAnUploadIsRefusedWhileTheNewTorrentIsOpen(t *testing.T) {
 func TestAnUnreadableReplacementIsSkipped(t *testing.T) {
 	f := newTwinFixture(t)
 	f.save(t)
-	if err := os.WriteFile(f.s.replacements()[f.old].path, []byte("junk"), 0o600); err != nil {
+	if err := os.WriteFile(f.s.replacementPath(f.old, twinOwner), []byte("junk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.sync(twinOwner)
@@ -368,4 +368,70 @@ func TestAnUnreadableReplacementIsSkipped(t *testing.T) {
 		t.Fatal("a spoiled file was used, or stopped the seed")
 	}
 	new(Streamer).SyncTwins(nil)
+}
+
+// Each owner has a replacement of their own: one who no longer seeds the pack
+// does not stand in the way of the other.
+func TestEveryOwnerMayReplaceTheTorrent(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	if _, err := f.s.SaveReplacement(f.old, twinOwner+1, f.again); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		owners []int64
+		runs   int64
+	}{{[]int64{twinOwner + 1}, twinOwner + 1}, {[]int64{twinOwner, twinOwner + 1}, twinOwner + 1}, {[]int64{twinOwner}, twinOwner}} {
+		f.sync(step.owners...)
+		if tw := f.s.twinOf(f.old); tw == nil || tw.from.owner != step.runs {
+			t.Fatalf("owners %v: twin %v, want of %d", step.owners, tw, step.runs)
+		}
+	}
+}
+
+// The seed may stop, or miss files, between being looked at and the twin opening.
+func TestATwinDoesNotOpenOverAStoppedOrPartialSeed(t *testing.T) {
+	f := newTwinFixture(t)
+	seed, layout := f.s.relocatedSeed(f.old)
+	open := func(layout map[int]string) bool {
+		tw := &seedTwin{seed: seed, tiers: f.again.UpvertedAnnounceList(), from: replacement{owner: twinOwner}}
+		return f.s.openTwin(f.old, tw, f.again, layout)
+	}
+	if open(map[int]string{0: layout[0]}) {
+		t.Error("opened with files missing")
+	}
+	if err := f.s.DropSeed(f.old); err != nil {
+		t.Fatal(err)
+	}
+	if open(layout) || f.running() != nil {
+		t.Error("opened after its seed stopped")
+	}
+}
+
+// The mount or database may answer nothing for a while: the running seed already
+// knows where its files are.
+func TestATwinReadsWhereItsSeedDoes(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	f.s.SetFileLayoutResolver(func(metainfo.Hash, []string) map[int]string { return nil })
+	f.sync(twinOwner)
+	if tw := f.running(); tw == nil || tw.BytesMissing() != 0 {
+		t.Fatal("the twin lost the files of its seed")
+	}
+}
+
+// Of two allowed trackers, the one that leaves the settings hears no more.
+func TestATwinFollowsTheAllowedTrackers(t *testing.T) {
+	f := newTwinFixture(t)
+	f.s.SetSeedTrackers([]string{"127.0.0.1", "other.test"})
+	f.save(t)
+	f.sync(twinOwner)
+	if n := len(announcesOf(f.running())); n != 2 {
+		t.Fatalf("%d trackers, want 2", n)
+	}
+	f.s.SetSeedTrackers([]string{"127.0.0.1"})
+	f.sync(twinOwner)
+	if got := announcesOf(f.running()); len(got) != 1 || got[0] != f.announce {
+		t.Fatalf("%d trackers, want the one still allowed", len(got))
+	}
 }

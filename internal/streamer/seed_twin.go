@@ -2,6 +2,7 @@ package streamer
 
 import (
 	"log/slog"
+	"reflect"
 	"slices"
 
 	"github.com/anacrolix/torrent"
@@ -19,10 +20,14 @@ import (
 // the new torrent (addSpec): a download must not find itself complete in files
 // it does not own.
 type seedTwin struct {
-	t     *torrent.Torrent
-	gate  *seedGate
-	tiers [][]string
-	from  replacement
+	t    *torrent.Torrent
+	gate *seedGate
+	// seed is the handle it stands next to: its files are read, and one opened
+	// again may have found them elsewhere.
+	seed *torrent.Torrent
+	// tiers is what the .torrent lists, announced the part of it in use.
+	tiers, announced [][]string
+	from             replacement
 }
 
 // SyncTwins runs the uploaded replacements (SaveReplacement) of the seeds in
@@ -33,8 +38,8 @@ func (s *Streamer) SyncTwins(wanted map[metainfo.Hash][]int64) {
 	}
 	saved := s.replacements()
 	keep := map[metainfo.Hash]bool{}
-	for old, r := range saved {
-		if slices.Contains(wanted[old], r.owner) && s.IsRelocated(old) {
+	for old, of := range saved {
+		if r, ok := s.replacementFor(old, of, wanted[old]); ok {
 			keep[old] = s.keepTwin(old, r)
 		}
 	}
@@ -47,12 +52,31 @@ func (s *Streamer) SyncTwins(wanted map[metainfo.Hash][]int64) {
 	}
 }
 
+// replacementFor picks whose replacement runs, of the owners who seed old now.
+// They hold the same torrent, which one client opens once: the one running goes
+// on.
+func (s *Streamer) replacementFor(old metainfo.Hash, saved []replacement, owners []int64) (replacement, bool) {
+	saved = slices.DeleteFunc(saved, func(r replacement) bool { return !slices.Contains(owners, r.owner) })
+	if len(saved) == 0 {
+		return replacement{}, false
+	}
+	if tw := s.twinOf(old); tw != nil {
+		for _, r := range saved {
+			if r.owner == tw.from.owner {
+				return r, true
+			}
+		}
+	}
+	return saved[0], true
+}
+
 // keepTwin reports whether old's twin runs, opening it when needed.
 func (s *Streamer) keepTwin(old metainfo.Hash, r replacement) bool {
-	if tw := s.twinOf(old); tw != nil && tw.from == r && !isClosed(tw.t) {
-		if len(s.seedTiers(tw.tiers)) == 0 {
-			return false // its tracker left the settings
-		}
+	seed, layout := s.relocatedSeed(old)
+	if seed == nil {
+		return false
+	}
+	if tw := s.twinOf(old); tw != nil && tw.from == r && tw.seed == seed && !isClosed(tw.t) && reflect.DeepEqual(s.seedTiers(tw.tiers), tw.announced) {
 		if active, ok := s.activeFiles(old); ok {
 			if unchecked := tw.gate.reselect(tw.t, active); len(unchecked) > 0 {
 				go s.checkPieces(tw.t, unchecked)
@@ -65,23 +89,25 @@ func (s *Streamer) keepTwin(old metainfo.Hash, r replacement) bool {
 		slog.Error("streamer: read a replacement .torrent", "torrent", old.HexString()[:8], "err", err)
 		return false
 	}
-	return s.openTwin(old, r, mi)
+	tw := &seedTwin{seed: seed, tiers: mi.UpvertedAnnounceList(), from: r}
+	return s.openTwin(old, tw, mi, layout)
 }
 
-func (s *Streamer) openTwin(old metainfo.Hash, r replacement, mi *metainfo.MetaInfo) bool {
+func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaInfo, layout map[int]string) bool {
 	// Again: the .torrent of the old hash may have changed on disk since.
 	if err := s.checkReplacement(old, mi); err != nil {
 		slog.Warn("streamer: a replacement .torrent is not usable", "torrent", old.HexString()[:8], "err", err)
 		return false
 	}
 	info, err := mi.UnmarshalInfo()
-	if err != nil {
+	if err != nil || !coversFiles(&info, layout) {
 		return false
 	}
 	spec := torrent.TorrentSpecFromMetaInfo(mi)
-	spec.Trackers = s.seedTiers(spec.Trackers)
+	tw.announced = s.seedTiers(tw.tiers)
+	spec.Trackers = tw.announced
 	spec.Webseeds, spec.DhtNodes = nil, nil
-	st := s.storageFromLayout(&info, old, s.relocatedLayout(&info, old))
+	st := s.storageFromLayout(&info, old, layout)
 	spec.Storage = st
 
 	s.twinMu.Lock()
@@ -89,6 +115,11 @@ func (s *Streamer) openTwin(old metainfo.Hash, r replacement, mi *metainfo.MetaI
 	s.closeTwinLocked(old)
 	if s.inClient(spec.InfoHash) {
 		return false // somebody opened the new torrent by itself
+	}
+	// A stop closes the twin after the seed (drop): one opened from here on is
+	// seen by it, and a seed already stopped by this.
+	if seed, _ := s.relocatedSeed(old); seed != tw.seed {
+		return false
 	}
 	t, _, err := s.openSpec(spec)
 	if err != nil {
@@ -99,8 +130,30 @@ func (s *Streamer) openTwin(old metainfo.Hash, r replacement, mi *metainfo.MetaI
 	if s.twins == nil {
 		s.twins = map[metainfo.Hash]*seedTwin{}
 	}
-	s.twins[old] = &seedTwin{t: t, gate: gateOf(st), tiers: spec.Trackers, from: r}
+	tw.t, tw.gate = t, gateOf(st)
+	s.twins[old] = tw
 	slog.Info("streamer: seeding through the replacement .torrent", "torrent", old.HexString()[:8], "replacement", spec.InfoHash.HexString()[:8])
+	return true
+}
+
+// relocatedSeed is the running handle of hash that reads its files from their
+// final place, and where each is; nil when there is none.
+func (s *Streamer) relocatedSeed(hash metainfo.Hash) (*torrent.Torrent, map[int]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.active[hash]
+	if e == nil || e.t == nil || s.relocatedTorrents[hash] != e.t {
+		return nil, nil
+	}
+	return e.t, s.relocatedLayouts[hash]
+}
+
+func coversFiles(info *metainfo.Info, layout map[int]string) bool {
+	for i, f := range info.UpvertedFiles() {
+		if f.Length > 0 && layout[i] == "" {
+			return false
+		}
+	}
 	return true
 }
 

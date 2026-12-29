@@ -100,7 +100,7 @@ func respondReplacement(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, streamer.ErrReplacementMismatch), errors.Is(err, streamer.ErrReplacementTracker):
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, err.Error())
-	case errors.Is(err, streamer.ErrReplacementNoOriginal), errors.Is(err, streamer.ErrReplacementActive), errors.Is(err, streamer.ErrReplacementTaken):
+	case errors.Is(err, streamer.ErrReplacementNoOriginal), errors.Is(err, streamer.ErrReplacementActive):
 		httpshared.RespondErrorMessage(c, http.StatusConflict, err.Error())
 	default:
 		publicationInternal(c, err)

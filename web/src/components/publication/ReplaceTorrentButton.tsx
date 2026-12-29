@@ -10,7 +10,6 @@ const refusals: ReadonlyMap<string, string> = new Map(Object.entries({
   'this .torrent does not describe the same files': 'mismatch',
   'this .torrent has none of the seed trackers in the settings': 'tracker',
   'the new torrent is already open on this server; remove it first': 'active',
-  'another user already replaced this .torrent': 'taken',
   'replace the .torrent on the main server: this node does not seed from Drive': 'elsewhere',
   'invalid .torrent file': 'invalid',
 }))

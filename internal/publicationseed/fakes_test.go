@@ -304,7 +304,7 @@ func (f *fakeSeeder) IsRelocated(h metainfo.Hash) bool {
 func (f *fakeSeeder) SyncTwins(wanted map[metainfo.Hash][]int64) {
 	f.twins = append(f.twins, wanted)
 }
-func (f *fakeSeeder) TrackerRefused(metainfo.Hash) bool           { return f.refused }
+func (f *fakeSeeder) TrackerRefused(metainfo.Hash, int64) bool    { return f.refused }
 func (f *fakeSeeder) MatchesSeedTrackerCached(metainfo.Hash) bool { return f.tracker }
 
 func (f *fakeSeeder) counts() (resolves, drops, ensured int) {

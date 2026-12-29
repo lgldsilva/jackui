@@ -23,7 +23,6 @@ var (
 	ErrReplacementMismatch   = errors.New("this .torrent does not describe the same files")
 	ErrReplacementTracker    = errors.New("this .torrent has none of the seed trackers in the settings")
 	ErrReplacementActive     = errors.New("the new torrent is already open on this server; remove it first")
-	ErrReplacementTaken      = errors.New("another user already replaced this .torrent")
 )
 
 // replacementDir holds the replacements, <old hash>.<owner>.torrent. They carry
@@ -47,14 +46,14 @@ func (r replacement) load() (*metainfo.MetaInfo, error) {
 	return torrentcap.Load(context.Background(), f)
 }
 
-// replacements lists the saved ones by the hash they stand for.
-func (s *Streamer) replacements() map[metainfo.Hash]replacement {
+// replacements lists the saved ones by the hash they stand for: one per owner.
+func (s *Streamer) replacements() map[metainfo.Hash][]replacement {
 	dir := filepath.Join(s.cfg.DataDir, replacementDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil // none was ever saved
 	}
-	out := map[metainfo.Hash]replacement{}
+	out := map[metainfo.Hash][]replacement{}
 	for _, e := range entries {
 		parts := strings.Split(e.Name(), ".")
 		if len(parts) != 3 || parts[2] != "torrent" {
@@ -69,7 +68,7 @@ func (s *Streamer) replacements() map[metainfo.Hash]replacement {
 		if err != nil {
 			continue // removed just now
 		}
-		out[h] = replacement{owner: owner, path: filepath.Join(dir, e.Name()), saved: st.ModTime().UnixNano()}
+		out[h] = append(out[h], replacement{owner: owner, path: filepath.Join(dir, e.Name()), saved: st.ModTime().UnixNano()})
 	}
 	return out
 }
@@ -79,15 +78,11 @@ func (s *Streamer) replacements() map[metainfo.Hash]replacement {
 func (s *Streamer) SaveReplacement(old metainfo.Hash, owner int64, mi *metainfo.MetaInfo) (undone bool, err error) {
 	s.replaceMu.Lock()
 	defer s.replaceMu.Unlock()
-	before, exists := s.replacements()[old]
-	if exists && before.owner != owner {
-		return false, ErrReplacementTaken
-	}
 	if mi.HashInfoBytes() == old {
-		if exists {
-			err = os.Remove(before.path)
+		if err := os.Remove(s.replacementPath(old, owner)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
 		}
-		return true, err
+		return true, nil
 	}
 	if err := s.checkReplacement(old, mi); err != nil {
 		return false, err
@@ -96,6 +91,10 @@ func (s *Streamer) SaveReplacement(old metainfo.Hash, owner int64, mi *metainfo.
 		return false, ErrReplacementActive
 	}
 	return false, s.writeReplacement(old, owner, mi)
+}
+
+func (s *Streamer) replacementPath(old metainfo.Hash, owner int64) string {
+	return filepath.Join(s.cfg.DataDir, replacementDir, fmt.Sprintf("%s.%d.torrent", old.HexString(), owner))
 }
 
 func (s *Streamer) isTwin(old, hash metainfo.Hash) bool {
@@ -116,7 +115,7 @@ func (s *Streamer) writeReplacement(old metainfo.Hash, owner int64, mi *metainfo
 	if err := errors.Join(mi.Write(f), f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, fmt.Sprintf("%s.%d.torrent", old.HexString(), owner)))
+	return os.Rename(f.Name(), s.replacementPath(old, owner))
 }
 
 // checkReplacement: mi must describe the bytes of old, piece by piece and file

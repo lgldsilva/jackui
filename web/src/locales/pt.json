@@ -2758,7 +2758,6 @@
           "mismatch": "ele não descreve os mesmos arquivos deste pacote.",
           "tracker": "ele não tem nenhum dos trackers de seed das configurações.",
           "active": "o torrent novo já está aberto no JackUI; remova-o primeiro.",
-          "taken": "outro usuário já trocou o .torrent deste pacote.",
           "elsewhere": "faça a troca no servidor principal; este nó não semeia do Drive.",
           "invalid": "o arquivo não é um .torrent válido."
         }

@@ -126,8 +126,9 @@ type Seeder interface {
 	IsRelocated(metainfo.Hash) bool
 	IsSeedPinned(metainfo.Hash) bool
 	MatchesSeedTrackerCached(metainfo.Hash) bool
-	// TrackerRefused: the torrent runs, but its seed-trackers turn it down.
-	TrackerRefused(metainfo.Hash) bool
+	// TrackerRefused: the torrent runs, but the seed-trackers turn down the
+	// .torrent owner seeds it with.
+	TrackerRefused(hash metainfo.Hash, owner int64) bool
 	// SyncTwins runs the replacement .torrent files of the seeds wanted now,
 	// by torrent, with their owners, and stops the others.
 	SyncTwins(map[metainfo.Hash][]int64)

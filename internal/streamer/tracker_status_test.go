@@ -91,19 +91,19 @@ func TestTrackerRefusalOfARealClient(t *testing.T) {
 			if got := outcome(t, s, h); got != tc.want {
 				t.Errorf("refusals = %d, want %d", got, tc.want)
 			}
-			if s.TrackerRefused(h) {
+			if s.TrackerRefused(h, 1) {
 				t.Error("one refusal is not enough")
 			}
 			for range refusalsToReport {
 				s.refusals.record(h, endpointOf(srv.URL+"/announce/"+refusalTestKey), errRefused)
 			}
-			if !s.TrackerRefused(h) {
+			if !s.TrackerRefused(h, 1) {
 				t.Error("the torrent's tracker refuses it")
 			}
 			if err := s.EditTrackers(h, [][]string{{srv.URL + "/announce/another"}}, true); err != nil {
 				t.Fatal(err)
 			}
-			if s.TrackerRefused(h) {
+			if s.TrackerRefused(h, 1) {
 				t.Error("a replaced tracker still counts")
 			}
 		})
@@ -128,29 +128,29 @@ func TestTrackerRefusalOfAUDPTracker(t *testing.T) {
 	for v4 = range s.refusals.torrents[h].trackers {
 	}
 	s.refusals.mu.Unlock()
-	if s.TrackerRefused(h) {
+	if s.TrackerRefused(h, 1) {
 		t.Error("one refusal is not enough")
 	}
 	for range refusalsToReport - 1 {
 		s.refusals.record(h, v4, errRefused)
 	}
-	if !s.TrackerRefused(h) {
+	if !s.TrackerRefused(h, 1) {
 		t.Error("a UDP tracker that refuses the torrent is not reported")
 	}
 	v6 := announcersOf("udp://" + pc.LocalAddr().String() + "/announce")[1]
 	s.refusals.record(h, v6, errors.New("no route to host"))
-	if !s.TrackerRefused(h) {
+	if !s.TrackerRefused(h, 1) {
 		t.Error("a family without a route hides the refusal")
 	}
 	s.refusals.record(h, v6, nil)
-	if s.TrackerRefused(h) {
+	if s.TrackerRefused(h, 1) {
 		t.Error("it accepts over IPv6")
 	}
 	for range refusalsToReport {
 		s.refusals.record(h, v6, errRefused)
 	}
 	s.refusals.record(h, v4, nil)
-	if s.TrackerRefused(h) {
+	if s.TrackerRefused(h, 1) {
 		t.Error("it accepts the torrent again")
 	}
 }
