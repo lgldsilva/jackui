@@ -279,12 +279,12 @@ describe('PlayerModal watched accumulator', () => {
   })
 })
 
-it('explains a source that hls.js gave up on and tries again from the same position', () => {
+it('explains a source that hls.js gave up on and tries again from the same position', async () => {
   render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
   act(() => { session.open({ infoHash: 'a', name: 'a', files: [] }) })
   const props = () => view.props as ViewProps
   props().videoRef.current = { currentTime: 73 }
-  act(() => { props().onPlaybackFailure({ reason: 'no_seeds' }) })
+  await act(async () => { props().onPlaybackFailure({ reason: 'no_seeds' }) })
   expect(props().videoError).toBe(true)
   const screen = props().renderVideoError()
   expect(screen.props.lastErrorDiag).toEqual({ isTranscoded: true, failure: { reason: 'no_seeds' } })

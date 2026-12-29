@@ -48,14 +48,16 @@ export function attachHlsJs(video: HTMLVideoElement, streamURL: string, options:
   }
   const recovery = createHlsRecovery({
     hls, streamURL, fileProgress,
-    onGiveUp: failure => { release(); onFailure(failure) },
+    // Releasing puts the element back at zero: the page reads the position first.
+    onGiveUp: failure => { onFailure(failure); release() },
   })
   hls.on(HlsCtor.Events.ERROR, (_evt, data) => {
     if (released) return
     // Capacity and revocation belong to the playback control plane. Replaying
     // the manifest from this instance cannot recover either condition.
     const code = data.response?.code
-    if (data.fatal && (code === 410 || code === 429)) {
+    if (code === 410 || code === 429) {
+      if (!data.fatal) return
       release()
       const playback = new URL(streamURL, document.baseURI).searchParams.get('playback')
       if (playback) {

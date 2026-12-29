@@ -23,6 +23,7 @@ import { usePlaylistTracks } from './usePlaylistTracks'
 import { usePlayerDownloads } from './usePlayerDownloads'
 import type { PlaylistMeta } from './playerTypes'
 import type { PlaybackFailure } from './playbackFailure'
+import { usePlaybackRate } from './usePlaybackRate'
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 
@@ -136,6 +137,7 @@ export function ActiveStreamView(props: Readonly<{
     playFile, onToggleShuffle, onCycleRepeat, onPlaylistJump,
   } = props
   const { t } = useTranslation()
+  usePlaybackRate(videoRef, playbackSpeed, videoError)
   const [defaultProgressStore] = useState(createPlaybackProgressStore)
   const snapshot = usePlaybackProgressSnapshot(progressStore ?? defaultProgressStore)
   const { currentTime, duration, bufferedEnd, bufferedRanges } = progressStore ? snapshot : {

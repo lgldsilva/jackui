@@ -43,6 +43,8 @@ import { emptyWatched } from './player/watchedAccumulator'
 import { useResumePlayback } from './player/useResumePlayback'
 import { useCast } from './player/useCast'
 import { useVideoFallback } from './player/useVideoFallback'
+import { useTokenRenewal } from './player/useTokenRenewal'
+import type { PlaybackFailure } from './player/playbackFailure'
 import { useFullscreen } from './player/useFullscreen'
 import { useFavorites } from './player/useFavorites'
 import { usePlayerTransport } from './player/usePlayerTransport'
@@ -394,6 +396,9 @@ export default function PlayerModal({
   const videoUrls = computeMediaUrls({ preference, info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, subActive, sidecarIdx, embeddedSub, customSubURL, localEmbeddedVttURL, autoSub: subs.autoSub, burnDefault: subtitleSettings?.burn_default === true, burnFailed, caps, authEnabled, probe, playbackID: intent.id })
   if (source && videoUrls.isTranscoded && !videoUrls.burnSubFileId && (!intent.id || intent.blocked)) videoUrls.streamURL = ''
   const { streamURL, isTranscoded, burnSubFileId } = videoUrls
+  const latestURL = useRef(streamURL)
+  latestURL.current = streamURL
+  const renewToken = useTokenRenewal(mediaToken, setMediaToken)
   const encoderLabel = intent.encoder || videoUrls.encoderLabel
 
   // Phase 8: unified audio selection. When the master exposes >1 rendition, the switch
@@ -455,9 +460,20 @@ export default function PlayerModal({
   const disableNativeAutoplay = isIOS() && !blessed
 
   // The error screen replaced the <video>: the new one starts where that stopped.
+  // One that failed before getting there leaves the position still to restore.
+  const keepRetryPosition = () => { retryPosition.current ||= progressStore.getSnapshot().currentTime }
   const retryHere = () => {
-    retryPosition.current = progressStore.getSnapshot().currentTime
+    keepRetryPosition()
     setVideoError(false)
+  }
+  const handlePlaybackFailure = async (failure: PlaybackFailure) => {
+    keepPosition()
+    keepRetryPosition()
+    const diag = { ...videoDiagnostic(), failure }
+    const failedSource = latestURL.current
+    if (await renewToken(failure) || latestURL.current !== failedSource) return
+    setLastErrorDiag(diag)
+    setVideoError(true)
   }
 
   const renderVideoError = () => intent.blocked ? (
@@ -611,11 +627,7 @@ export default function PlayerModal({
                 if (isTranscoded && videoRef.current?.error?.code === 3 && streamURL.includes('smart=1')) setCopyFailure(mediaKey)
                 handleVideoError()
               }}
-              onPlaybackFailure={failure => {
-                keepPosition()
-                setLastErrorDiag({ ...videoDiagnostic(), failure })
-                setVideoError(true)
-              }}
+              onPlaybackFailure={handlePlaybackFailure}
               onTimeUpdate={handleTimeUpdate}
               onVideoEnded={handleVideoEnded}
               onVideoCanPlay={() => {

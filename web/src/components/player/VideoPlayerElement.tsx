@@ -246,10 +246,10 @@ export function VideoPlayerElement({
     fileProgress: info?.files[selectedFile]?.progress ?? 0, onFailure: onPlaybackFailure,
   })
 
-  useSeamlessAudio({ videoRef, hlsRef, engineActive, useHlsJs: viaHlsJs, streamURL, seamlessAudioIndex, probeAudioTracks, onHlsAudioCount })
+  useSeamlessAudio({ videoRef, hlsRef, hlsInstance, elementGone: videoError, engineActive, useHlsJs: viaHlsJs, streamURL, seamlessAudioIndex, probeAudioTracks, onHlsAudioCount })
   // Restore mute/volume onto this element — a new one is mounted on every
   // file/mode switch (see the `key` below), which used to reset both.
-  usePersistedVolume({ mediaRef: videoRef, forceMuted: engineActive, elementKey: audioElementKey(audioMode, isTranscoded) })
+  usePersistedVolume({ mediaRef: videoRef, forceMuted: engineActive, elementKey: `${audioElementKey(audioMode, isTranscoded)}:${videoError}` })
   const airplay = useAirPlay(videoRef, streamURL)
 
   const suppressNudge = disableNativeAutoplay && !isTranscoded

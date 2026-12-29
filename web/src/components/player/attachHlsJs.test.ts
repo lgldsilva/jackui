@@ -48,7 +48,7 @@ describe('attachHlsJs', () => {
     const blocked = vi.fn()
     parent.addEventListener('playback-blocked', blocked)
     const err = { type: FakeHls.ErrorTypes.NETWORK_ERROR, response: { code } }
-    hls.emit(FakeHls.Events.ERROR, { ...err, fatal: false })
+    hls.emit(FakeHls.Events.ERROR, { ...err, details: 'levelLoadError', fatal: false })
     expect(blocked).not.toHaveBeenCalled()
     hls.emit(FakeHls.Events.ERROR, { ...err, fatal: true })
     hls.emit(FakeHls.Events.ERROR, { ...err, fatal: true })
@@ -208,6 +208,89 @@ describe('attachHlsJs when the source does not come', () => {
     const { hls, onFailure } = setup()
     hls.emit(FakeHls.Events.ERROR, { fatal: true, type: NETWORK, details: 'manifestLoadError', response: { code: 429 } })
     expect(onFailure).toHaveBeenCalledWith({ reason: 'server', status: 429, detail: 'manifestLoadError' })
+  })
+
+  it('lets hls.js run out of qualities before counting refusals', () => {
+    const { hls, onFailure } = setup()
+    const refused = { ...answered('transcode_failed'), details: 'levelLoadError' }
+    for (let i = 0; i < 5; i++) failAfter(hls, SECOND, { ...refused, fatal: false })
+    expect(onFailure).not.toHaveBeenCalled()
+    for (let i = 0; i < 3; i++) failAfter(hls, SECOND, refused)
+    expect(onFailure).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([410, 429])('a rendition refused with %i never ends as a network failure', code => {
+    const { hls, onFailure } = setup()
+    const refused = { fatal: false, type: NETWORK, details: 'levelLoadError', response: { code } }
+    for (let i = 0; i < 20; i++) failAfter(hls, 20 * SECOND, refused)
+    expect(onFailure).not.toHaveBeenCalled()
+  })
+
+  it('a torrent that delivers in bursts is not given up between them', () => {
+    const { hls, torrent, onFailure } = setup()
+    torrent.progress = 0.1
+    for (let i = 0; i < 40; i++) {
+      if (i % 8 === 0) torrent.progress += 0.001 // one burst every ~72 s
+      failAfter(hls, SECOND, answered('slow_download'))
+      expect(onFailure).not.toHaveBeenCalled()
+    }
+    for (let i = 0; i < 12; i++) failAfter(hls, SECOND, answered('slow_download'))
+    expect(onFailure).toHaveBeenCalledTimes(1)
+  })
+
+  it('an encoder that keeps quitting ends sooner, however much is downloaded', () => {
+    const { hls, torrent, onFailure } = setup()
+    for (let i = 1; i <= 7; i++) {
+      expect(onFailure).not.toHaveBeenCalled()
+      torrent.progress = i / 100
+      failAfter(hls, SECOND, answered('transcode_failed'))
+    }
+    expect(onFailure).toHaveBeenCalledTimes(1)
+  })
+
+  it('a late segment does not cancel the pending recovery', () => {
+    const { hls } = setup()
+    hls.emit(FakeHls.Events.LEVEL_LOADED, {})
+    hls.emit(FakeHls.Events.ERROR, { fatal: true, type: NETWORK, details: 'fragLoadError', response: { code: 404 } })
+    hls.emit(FakeHls.Events.FRAG_BUFFERED, { frag: { type: 'main' } })
+    vi.advanceTimersByTime(8 * SECOND)
+    expect(hls.startLoad).toHaveBeenCalledTimes(1)
+  })
+
+  it('time in a background tab does not count, and coming back tries at once', () => {
+    const { hls, onFailure } = setup()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const turn = (value: boolean) => { hidden.mockReturnValue(value); document.dispatchEvent(new Event('visibilitychange')) }
+    const noAnswer = { fatal: true, type: NETWORK, details: 'manifestLoadTimeOut' }
+    try {
+      turn(true)
+      vi.advanceTimersByTime(20 * MINUTE)
+      hls.emit(FakeHls.Events.ERROR, noAnswer)
+      const before = hls.loadSource.mock.calls.length
+      turn(false)
+      vi.advanceTimersByTime(0)
+      expect(hls.loadSource).toHaveBeenCalledTimes(before + 1)
+      failAfter(hls, 30 * SECOND, noAnswer)
+      expect(onFailure).not.toHaveBeenCalled()
+      failAfter(hls, 90 * SECOND, noAnswer)
+      expect(onFailure).toHaveBeenCalledTimes(1)
+    } finally {
+      hidden.mockRestore()
+    }
+  })
+
+  it('hands a refused token over at once', () => {
+    const { hls, onFailure } = setup()
+    hls.emit(FakeHls.Events.ERROR, { fatal: false, type: NETWORK, details: 'fragLoadError', response: { code: 401 } })
+    expect(onFailure).toHaveBeenCalledWith({ reason: 'server', status: 401, detail: 'fragLoadError' })
+  })
+
+  it('reports the failure while the element still holds its position', () => {
+    const { hls, onFailure } = setup()
+    onFailure.mockImplementation(() => { expect(hls.destroy).not.toHaveBeenCalled() })
+    hls.emit(FakeHls.Events.ERROR, { fatal: true, type: 'other', details: 'internalException' })
+    expect(onFailure).toHaveBeenCalledTimes(1)
+    expect(hls.destroy).toHaveBeenCalledTimes(1)
   })
 
   it('leaving the player cancels the pending retry', () => {
