@@ -201,6 +201,9 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	if privateroots.Default.Above(src) {
 		refused = httpshared.ErrPrivateFolder
 	}
+	if refused == nil {
+		refused = lb.StaysInside(dst, deps.base)
+	}
 	if refused != nil {
 		return gin.H{"path": scopedRel, httpshared.ErrorField: refused.Error()}
 	}
@@ -210,7 +213,7 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 		return gin.H{"path": scopedRel, httpshared.ErrorField: "create destination: " + err.Error()}
 	}
 	files, bytes := CountTree(src)
-	if err := MovePathJob(src, dst, stat, deps.job, files, bytes); err != nil {
+	if err := promoteMove(src, dst, stat, deps.job, files, bytes); err != nil {
 		// Remove the empty dir we created if the move failed — avoids orphan dirs
 		// (e.g. FUSE mounts that reject cross-device writes).
 		_ = diskutil.RemoveEmptyDir(filepath.Dir(dst))
@@ -220,6 +223,24 @@ func promoteOnePath(b *lb.Browser, deps *promoteDstDeps, mount, scopedRel, targe
 	b.InvalidatePath(dst)
 	relinkMovedTorrents(deps.dls, deps.s, src, dst)
 	return nil
+}
+
+// promoteMove moves to a free place, or finishes a move cut off before: one whose
+// destination holds nothing that differs from the source. Another item of the same
+// name is refused.
+func promoteMove(src, dst string, stat os.FileInfo, job *transfer.Job, files int, bytes int64) error {
+	err := MoveNewPathJob(src, dst, stat, job, files, bytes)
+	if !errors.Is(err, ErrMoveDestTaken) {
+		return err
+	}
+	same, readErr := Resumable(src, dst)
+	if readErr != nil {
+		return readErr
+	}
+	if !same {
+		return err
+	}
+	return MovePathJob(src, dst, stat, job, files, bytes)
 }
 
 // computePromoteDst decides where a file lands. Precedence:

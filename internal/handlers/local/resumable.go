@@ -1,4 +1,4 @@
-package handlers
+package local
 
 import (
 	"bytes"
@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 )
 
-// resumable reports that nothing at dst differs from src: each file of src is
+// Resumable reports that nothing at dst differs from src: each file of src is
 // either absent there or byte-identical. Going on then neither overwrites other
 // content nor deletes a source that was never copied. It reads both copies, but
 // only when a resumed move finds its destination occupied.
-func resumable(src, dst string) (bool, error) {
+func Resumable(src, dst string) (bool, error) {
 	same := true
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

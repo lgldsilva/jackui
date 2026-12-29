@@ -148,6 +148,16 @@ func checkSymlinkContainment(abs, mountAbs string) error {
 	return nil
 }
 
+// StaysInside refuses a destination that a link would take out of root, as
+// ResolvePathFor does for the mounts.
+func StaysInside(path, root string) error {
+	root = filepath.Clean(root)
+	if path = filepath.Clean(path); !isUnderDir(path, root) {
+		return fmt.Errorf("path traversal rejected")
+	}
+	return checkSymlinkContainment(path, root)
+}
+
 func hasPathTraversal(relPath string) bool {
 	if relPath == "" {
 		return false

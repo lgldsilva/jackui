@@ -239,7 +239,10 @@ func LocalRename(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		if !ok {
 			return
 		}
-		if err := movePath(srcAbs, dstAbs, stat); err != nil {
+		if err := movePath(srcAbs, dstAbs, stat); errors.Is(err, ErrMoveDestTaken) {
+			httpshared.RespondErrorMessage(c, http.StatusConflict, "an item with this name already exists")
+			return
+		} else if err != nil {
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "renomear: "+err.Error())
 			return
 		}
@@ -348,9 +351,9 @@ func sanitizeRenameName(name string) (string, bool) {
 	return name, true
 }
 
-// movePath handles moving files and directories, even across different filesystems/mounts.
+// movePath moves a file or folder to a free place, even on another filesystem.
 func movePath(src, dst string, stat os.FileInfo) error {
-	return MovePathJob(src, dst, stat, nil, 0, 0)
+	return MoveNewPathJob(src, dst, stat, nil, 0, 0)
 }
 
 var movingSources sync.Map
@@ -368,7 +371,8 @@ var ErrMoveCanceled = errors.New("move canceled")
 // item's precomputed totals, reported in one shot for the instant same-fs rename;
 // the cross-device copy fallback meters itself, so those counts are ignored there.
 // What is at dst when it starts is taken for an earlier run of the same move and
-// may be replaced; with nothing there it is MoveNewPathJob.
+// may be replaced, so the caller proves it first (Resumable); with nothing there
+// it is MoveNewPathJob.
 func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int, bytes int64) error {
 	if absent(dst) == nil {
 		return MoveNewPathJob(src, dst, stat, job, files, bytes)

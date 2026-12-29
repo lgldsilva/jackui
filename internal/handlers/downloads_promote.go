@@ -21,6 +21,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/renamer"
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -461,6 +462,9 @@ type promotePayload struct {
 	Refused bool `json:"refused,omitempty"`
 	// Revealed: the request had hidden items revealed, so it may move them.
 	Revealed bool `json:"revealed,omitempty"`
+	// Base is the destination root, which no link may lead out of. Absent in
+	// entries written before this field, which are not held to it.
+	Base string `json:"base,omitempty"`
 }
 
 // promotePlan is a validated promote ready to copy. Validation is synchronous
@@ -531,6 +535,9 @@ func (o *promoteOpts) planMove(d *downloads.Download) (*promotePlan, error) {
 	if src == dst {
 		return nil, nil // already in place
 	}
+	if err := lb.StaysInside(dst, o.sharedDir); err != nil {
+		return nil, err
+	}
 	// Destination-collision policy: a FRESH promote must never clobber an
 	// existing item (the move's rename overwrites it) and must never mistake an
 	// unrelated same-size decoy for "already copied" — the copy helper would
@@ -568,16 +575,16 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 		return canceledWhileQueued(p)
 	}
 	if err := o.stillAllowed(); err != nil {
-		return err
+		return unlessCanceled(p, job, err)
 	}
 	release, err := o.claimDestination(p)
 	if err != nil {
-		return err
+		return unlessCanceled(p, job, err)
 	}
 	defer release()
 	if err := o.checkSource(p); err != nil {
 		o.releaseDestination(p)
-		return err
+		return unlessCanceled(p, job, err)
 	}
 	if err := p.move(job); err != nil {
 		o.releaseDestination(p)

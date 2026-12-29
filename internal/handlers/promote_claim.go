@@ -13,6 +13,8 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
@@ -92,6 +94,18 @@ func canceledWhileQueued(p *promotePlan) error {
 	return errPromoteCanceled
 }
 
+// unlessCanceled is err, which stopped a move before it touched anything. When the
+// user canceled meanwhile it is that: an error worth another try would keep the
+// entry, and the next start would run what was canceled.
+func unlessCanceled(p *promotePlan, job *transfer.Job, err error) error {
+	if job.Canceled() {
+		if canceled := canceledWhileQueued(p); errors.Is(canceled, errPromoteCanceled) {
+			return canceled
+		}
+	}
+	return err
+}
+
 // vacant reports that nothing is at a destination. An error means that cannot
 // be told.
 func vacant(path string) (bool, error) {
@@ -119,7 +133,7 @@ func promoteSourceID(info os.FileInfo) string {
 }
 
 func (o *promoteOpts) payload(p *promotePlan, queued bool) string {
-	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued, Revealed: o.revealed})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued, Revealed: o.revealed, Base: o.sharedDir})
 	return string(raw)
 }
 
@@ -142,7 +156,10 @@ func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
 		return nil, fmt.Errorf("%w: %s", errPromoteDestBusy, p.dst)
 	}
 	release := func() { promoteDestinations.Delete(key) }
-	err := destinationUsable(p)
+	err := o.staysInside(p.dst)
+	if err == nil {
+		err = destinationUsable(p)
+	}
 	if err == nil {
 		if err = o.pending.SetPayload(pendingCtx(), p.pid, o.payload(p, false)); err != nil {
 			err = fmt.Errorf("record the copy: %w", err)
@@ -155,6 +172,14 @@ func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
 	return release, nil
 }
 
+// staysInside: no link takes the destination out of the root that was chosen.
+func (o *promoteOpts) staysInside(dst string) error {
+	if o.sharedDir == "" {
+		return nil
+	}
+	return lb.StaysInside(dst, o.sharedDir)
+}
+
 // destinationUsable: a fresh move needs an empty destination, a resumed one
 // must find nothing there that differs from its source.
 func destinationUsable(p *promotePlan) error {
@@ -163,7 +188,7 @@ func destinationUsable(p *promotePlan) error {
 	}
 	check := func() (bool, error) { return vacant(p.dst) }
 	if p.resume {
-		check = func() (bool, error) { return resumable(p.src, p.dst) }
+		check = func() (bool, error) { return lh.Resumable(p.src, p.dst) }
 	}
 	usable, err := check()
 	if err != nil {
@@ -192,7 +217,7 @@ func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
 		o.dropSettled(p.pid, err)
 		return
 	}
-	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true, Revealed: o.revealed})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true, Revealed: o.revealed, Base: o.sharedDir})
 	_ = o.pending.SetPayload(pendingCtx(), p.pid, string(raw))
 }
 

@@ -203,6 +203,11 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
 		return
 	}
+	o := &promoteOpts{allowed: r.Allowed, hiddenNow: r.HiddenNow, revealed: pl.Revealed, store: store, s: s, sharedDir: pl.Base, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
+	if err := o.staysInside(pt.Dst); err != nil {
+		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+		return
+	}
 	// Guarantees the destination directory (in the normal flow ensureTargetDir
 	// handles this in the preparation phase; here we re-submit the copy directly).
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it
@@ -211,7 +216,6 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 		return
 	}
 	files, bytes := lh.CountTree(pt.Src)
-	o := &promoteOpts{allowed: r.Allowed, hiddenNow: r.HiddenNow, revealed: pl.Revealed, store: store, s: s, userID: pl.UserID, keepSeeding: pl.KeepSeeding, tracker: tr, pending: pending}
 	p := &promotePlan{d: d, src: pt.Src, dst: pt.Dst, srcInfo: info, files: files, bytes: bytes, pid: pt.ID, resume: resume}
 	label := safeBaseName(pt.Src, d.Name)
 	tr.SubmitFor(pl.UserID, label, "promote", files, bytes, func(job *transfer.Job) {
@@ -219,6 +223,8 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 		_, err := promoteOwner(store, pt)
 		if err == nil {
 			err = runPromotePlan(o, p, job)
+		} else {
+			err = unlessCanceled(p, job, err)
 		}
 		o.settleResumed(p, err)
 		if err != nil {

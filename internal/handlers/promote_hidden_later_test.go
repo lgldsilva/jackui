@@ -191,6 +191,43 @@ func TestPromote_ChangesDuringTheLastCheck(t *testing.T) {
 	}
 }
 
+// Canceled while what is hidden could not be read: the move is over, it does not
+// come back with the next start.
+func TestPromote_CanceledWhileUnreadableIsNotResumed(t *testing.T) {
+	m := newPendingMove(t)
+	ctx := t.Context()
+	if err := os.WriteFile(m.src, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(m.store.SetFilePath(ctx, 0, 1, m.src), m.store.SetStatus(ctx, 0, 1, downloads.StatusCompleted)); err != nil {
+		t.Fatal(err)
+	}
+	tr := hgADrainedTracker(t)
+	resume := TransferResume{Pending: m.pending, Tracker: tr, Downloads: m.store, Streamer: streamer.NewForTesting()}
+	resume.HiddenNow = func(context.Context, int) (hiddenDownloadFilter, error) {
+		for _, j := range tr.List(0, true) {
+			tr.Cancel(j.ID, 0, true)
+		}
+		return hiddenDownloadFilter{}, errCurtainUnavailable
+	}
+	wait := func() {
+		if !tr.WaitIdle(ctx) {
+			t.Fatal("still running")
+		}
+	}
+	ReconcilePendingTransfers(resume)
+	wait()
+	if m.kept(t) != 0 {
+		t.Error("the canceled move waits for the next start")
+	}
+	resume.HiddenNow = nil
+	ReconcilePendingTransfers(resume)
+	wait()
+	if got, err := os.ReadFile(m.src); err != nil || string(got) != "mine" {
+		t.Errorf("source = %q, %v: the canceled move ran", got, err)
+	}
+}
+
 // The reveal of the request survives in the entry a restart reads.
 func TestPromotePayload_KeepsTheReveal(t *testing.T) {
 	o := &promoteOpts{revealed: true}
