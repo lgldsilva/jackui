@@ -99,11 +99,12 @@ func (f *FavoritesStore) magnetlessFavorites(ctx context.Context) ([]string, err
 
 // fillMagnet links a magnet/info_hash onto an existing favorite WITHOUT touching
 // its user_id, folder, or timestamp — unlike Add (which upserts by name and would
-// overwrite the owner). Only fills rows that are still magnet-less.
+// overwrite the owner). Only fills rows that nothing
+// identifies yet: another user's of the same name may be another torrent.
 func (f *FavoritesStore) fillMagnet(ctx context.Context, name, infoHash, magnet string) error {
 	_, err := f.db.ExecContext(ctx, `
 		UPDATE favorites SET info_hash = ?, magnet = ?
-		WHERE name = ? AND (magnet IS NULL OR magnet = '')`, infoHash, magnet, name)
+		WHERE name = ? AND (magnet IS NULL OR magnet = '') AND (info_hash IS NULL OR info_hash = '')`, infoHash, magnet, name)
 	return err
 }
 

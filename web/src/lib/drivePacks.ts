@@ -49,12 +49,17 @@ export function packFilterFor(tab: Tab): PackFilter {
   return 'all'
 }
 
+type PackBytes = Pick<PublicationPack, 'totalBytes' | 'verifiedBytes' | 'progressBytes'>
+
+export function packDoneBytes(p: PackBytes): number {
+  return Math.max(0, Math.min(p.totalBytes, p.verifiedBytes + (p.progressBytes ?? 0)))
+}
+
 // packPercent is how much of the pack's bytes reached Drive (including the
 // bytes read so far of the files uploading now), 0-100.
-export function packPercent(p: Pick<PublicationPack, 'totalBytes' | 'verifiedBytes' | 'progressBytes'>): number {
+export function packPercent(p: PackBytes): number {
   if (p.totalBytes <= 0) return 0
-  const done = Math.min(p.totalBytes, p.verifiedBytes + (p.progressBytes ?? 0))
-  return Math.floor((done / p.totalBytes) * 100)
+  return packDoneBytes(p) * 100 / p.totalBytes
 }
 
 // kind: a rate limit (minutes), the daily upload quota (resets by itself) or

@@ -119,7 +119,7 @@ func TestPublishDownloadCreatesAPiecesIntentOnce(t *testing.T) {
 	if err != nil || again.ID != in.ID {
 		t.Fatalf("second request: id=%s err=%v, want the same intent %s", again.ID, err, in.ID)
 	}
-	if list, _ := e.store.ForOwner(ctx, 5, 10); len(list) != 1 {
+	if list, _ := e.store.ForOwner(ctx, 5, 10, nil); len(list) != 1 {
 		t.Fatalf("intents=%d, want one", len(list))
 	}
 	other, err := e.svc.PublishDownload(ctx, 5, 1, "acct@example.com", "archive")
@@ -155,7 +155,7 @@ func TestPublishDownloadRefusals(t *testing.T) {
 	if _, err := e.svc.PublishDownload(ctx, 0, 1, "acct", "library"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("anonymous user: err=%v, want ErrInvalid", err)
 	}
-	if list, _ := e.store.ForOwner(ctx, 5, 10); len(list) != 0 {
+	if list, _ := e.store.ForOwner(ctx, 5, 10, nil); len(list) != 0 {
 		t.Fatalf("a refusal created %d intents", len(list))
 	}
 }
@@ -168,7 +168,7 @@ func TestPublishDownloadRequiresTheGrant(t *testing.T) {
 	if !errors.Is(err, ErrNotAllowed) || !errors.Is(err, refusal) {
 		t.Fatalf("err=%v, want ErrNotAllowed carrying the authorizer's refusal", err)
 	}
-	if list, _ := e.store.ForOwner(context.Background(), 5, 10); len(list) != 0 {
+	if list, _ := e.store.ForOwner(context.Background(), 5, 10, nil); len(list) != 0 {
 		t.Fatalf("created %d intents without a grant", len(list))
 	}
 }
@@ -302,7 +302,7 @@ func TestPublishDownloadAsksAboutTheSourceFile(t *testing.T) {
 			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || (tc.err != nil && (!errors.Is(err, tc.err) || errors.Is(err, ErrNotAllowed))) {
 				t.Fatalf("err = %v", err)
 			}
-			if list, _ := e.store.ForOwner(context.Background(), 5, 10); len(list) != 0 {
+			if list, _ := e.store.ForOwner(context.Background(), 5, 10, nil); len(list) != 0 {
 				t.Fatalf("created %d intents for a source that was not allowed", len(list))
 			}
 		})

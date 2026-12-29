@@ -34,6 +34,7 @@ func (e *driveEnv) edge(has bool) *driveEnv {
 	node := routerDeps(e.t, config.NodeConfig{Role: config.NodeRoleEdge, PrimaryURL: e.activeEnv.url})
 	node.cfg.Auth.Enabled = true
 	deps.cfg, deps.hlsMgr, deps.publication = node.cfg, node.hlsMgr, nil
+	deps.drivePlayback = nil // the copy came with the primary's guard; a node makes its own
 	deps.access = access.New(deps.db, deps.localBrowser)
 	deps.access.RelayLocal = func(*gin.Context) bool { return true }
 	out := *e

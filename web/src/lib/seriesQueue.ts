@@ -3,7 +3,8 @@ import { api } from '../api/http'
 import { buildBatchFiles, downloadBatchCreate, type DownloadAddOptions, type DownloadDest } from '../api/downloads'
 import type { SeriesCatalog, SeriesEpisode } from '../api/tmdb'
 import { seriesFolder, type SeriesOptions } from './seriesOptions'
-import { uncertain } from './driveBatch'
+import i18n from './i18n'
+import { failureOf, uncertain } from './driveBatch'
 import { covers, type Owned } from './seriesOwned'
 import type { SeriesChoice, SeriesSource } from './seriesSources'
 
@@ -18,6 +19,7 @@ export type QueueReport = {
   failures: Selection
   // Why an episode failed, when the server said so.
   reasons: Map<number, string>
+  rejectedDest?: DownloadDest & { hashes: Set<string> }
   conflicts: FolderConflict[]
   // Every torrent put at its place in the queue, by hash, with its first episode: a retry
   // starting at the top goes behind the earlier ones only.
@@ -86,7 +88,7 @@ export type SeriesJob = {
   // The folder chosen for each torrent of a FolderConflict, by hash.
   readonly folders: ReadonlyMap<string, DownloadDest>
   // What earlier attempts already sent, and where.
-  readonly last?: Pick<QueueReport, 'sent' | 'placed'>
+  readonly last?: Pick<QueueReport, 'sent' | 'placed' | 'conflicts'>
 }
 
 function addOptions({ start, priority, seedAfter }: SeriesOptions, sent: readonly string[]): DownloadAddOptions {
@@ -108,9 +110,8 @@ function destination(job: SeriesJob, group: Picked[]): Partial<DownloadDest> & P
   return { destBase, destSubdir: destSubdir ? `${destSubdir}/${folder}` : folder }
 }
 
-async function addGroup(job: SeriesJob, group: Picked[], sent: readonly string[], signal: AbortSignal) {
+async function addGroup(job: SeriesJob, group: Picked[], sent: readonly string[], magnet: string) {
   const { result, info } = group[0].source
-  const magnet = await pinnedMagnet(group[0].source, signal)
   return downloadBatchCreate({
     onlyNew: true, infoHash: info.infoHash, magnet, name: result.title,
     tracker: result.tracker || undefined, category: result.category || undefined,
@@ -125,6 +126,57 @@ function conflictOf(e: unknown, { info, result }: SeriesSource): FolderConflict 
   return folders?.length ? { hash: info.infoHash, title: result.title, folders } : undefined
 }
 
+export function sameDestination(a: DownloadDest, b: DownloadDest): boolean {
+  return a.destBase === b.destBase && a.destSubdir === b.destSubdir
+}
+
+function keepFolderChoices(job: SeriesJob, report: QueueReport, hash: string, refused: boolean) {
+  const chosen = job.folders.get(hash)
+  const previous = job.last?.conflicts.find(c => c.hash === hash)
+  if (!chosen || !previous) return false
+  const folders = previous.folders.filter(d => !refused || !sameDestination(d, chosen))
+  if (!folders.length) return false
+  report.conflicts.push({ ...previous, folders })
+  return true
+}
+
+// Do not echo server text: a destination error may contain a private path.
+function localFailure(e: unknown, job: SeriesJob, report: QueueReport, hash: string) {
+  const { status, message } = failureOf(e)
+  const invalid = message?.startsWith('invalid destination:') || message?.startsWith('subdir cannot')
+  const denied = status === 403 && (!message || message === 'download destination not permitted')
+  const refused = denied || (!!invalid && (status === 400 || status === 403))
+  const hasChoices = keepFolderChoices(job, report, hash, refused)
+  if (refused && !hasChoices) {
+    report.rejectedDest ??= { ...job.options.dest, hashes: new Set() }
+    report.rejectedDest.hashes.add(hash)
+  }
+  if (refused) return i18n.t('seriesDownload.destinationRefused')
+  if (status === 503 && message === 'download destination could not be checked') return i18n.t('seriesDownload.destinationUnavailable')
+  if (status && status < 500 && status !== 429) return i18n.t('seriesDownload.queueRefused')
+  return i18n.t('seriesDownload.queueUnavailable')
+}
+
+function recordFailure(job: SeriesJob, report: QueueReport, group: Picked[], failure: { error: unknown; resolved: boolean }) {
+  const { error, resolved } = failure
+  const { source, index } = group[0]
+  // The answer was lost: it may be in the queue, so what follows waits for it.
+  if (uncertain(error)) report.sent.set(source.info.infoHash, index)
+  const conflict = resolved && conflictOf(error, source)
+  let reason: string
+  if (conflict) {
+    report.conflicts.push(conflict)
+    reason = i18n.t('seriesDownload.pick')
+  } else {
+    if (!resolved) keepFolderChoices(job, report, source.info.infoHash, false)
+    reason = resolved ? localFailure(error, job, report, source.info.infoHash) : i18n.t('seriesDownload.sourceFailed')
+  }
+  for (const p of group) {
+    report.failures.set(p.index, p.option)
+    report.reasons.set(p.index, reason)
+  }
+}
+
 // Never requeue an existing row (including a user's paused/archived file).
 // Each hash is atomic. A lost response can safely be retried with onlyNew.
 export async function queueSeries(job: SeriesJob, signal: AbortSignal, progress: (n: number) => void) {
@@ -133,20 +185,18 @@ export async function queueSeries(job: SeriesJob, signal: AbortSignal, progress:
   let done = 0
   for (const group of job.groups) {
     signal.throwIfAborted()
+    let magnet: string | undefined
     try {
-      const result = await addGroup(job, group, [...report.sent].filter(([, first]) => first < group[0].index).map(([hash]) => hash), signal)
+      magnet = await pinnedMagnet(group[0].source, signal)
+      const result = await addGroup(job, group, [...report.sent].filter(([, first]) => first < group[0].index).map(([hash]) => hash), magnet)
       const count = result.created.length
       if (count + (result.skipped ?? 0) !== group.length) throw new Error('Incomplete download response')
       report.created += count
       report.skipped += result.skipped ?? 0
       if (result.optionsIgnored) report.kept++
       else report.sent.set(group[0].source.info.infoHash, group[0].index)
-    } catch (e) {
-      // The answer was lost: it may be in the queue, so what follows waits for it.
-      if (uncertain(e)) report.sent.set(group[0].source.info.infoHash, group[0].index)
-      group.forEach(p => report.failures.set(p.index, p.option))
-      const conflict = conflictOf(e, group[0].source)
-      if (conflict) report.conflicts.push(conflict)
+    } catch (error) {
+      recordFailure(job, report, group, { error, resolved: magnet !== undefined })
     }
     progress(++done)
   }

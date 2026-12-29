@@ -44,7 +44,7 @@ describe('useFavorites', () => {
     expect(h.result.current.isFavorite).toBe(true)
 
     await act(async () => { await h.result.current.toggleFavorite() })
-    expect(favoriteRemoveBatch).toHaveBeenCalledWith(['name-a'])
+    expect(favoriteRemoveBatch).toHaveBeenCalledWith(['name-a'], { 'name-a': 'a' })
     h.rerender({ i: info('b'), r: result('b') })
     await act(async () => { h.result.current.autoFavorite(); h.result.current.autoFavorite() })
     expect(favoriteAdd).toHaveBeenCalledTimes(2)
@@ -73,10 +73,41 @@ describe('useFavorites', () => {
     const h = await mount({ i: info('a'), r: null })
     expect(h.result.current.folderId).toBe(3)
     await act(async () => { await h.result.current.setFolder(5) })
-    expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['Card / Title', 'name-a'], 5)
+    expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['Card / Title', 'name-a'], 5, { 'Card / Title': 'a', 'name-a': 'a' })
     expect(h.result.current.folderId).toBe(5)
     await act(async () => { await h.result.current.toggleFavorite() })
-    expect(favoriteRemoveBatch).toHaveBeenCalledWith(['Card / Title', 'name-a'])
+    expect(favoriteRemoveBatch).toHaveBeenCalledWith(['Card / Title', 'name-a'], { 'Card / Title': 'a', 'name-a': 'a' })
+    expect(h.result.current.isFavorite).toBe(false)
+  })
+
+  it('never touches another torrent of the same name', async () => {
+    vi.mocked(favoritesList).mockResolvedValue([
+      fav('Card / Title', 'a', 3), fav('name-a', 'b', 9),
+    ])
+    const h = await mount({ i: info('a'), r: null })
+    await act(async () => { await h.result.current.setFolder(5) })
+    expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['Card / Title'], 5, { 'Card / Title': 'a' })
+    await act(async () => { await h.result.current.toggleFavorite() })
+    expect(favoriteRemoveBatch).toHaveBeenCalledWith(['Card / Title'], { 'Card / Title': 'a' })
+  })
+
+  it('acts on the name the server stored, also when queued behind the save', async () => {
+    const h = await mount({ i: info('a'), r: result('a') })
+    vi.mocked(favoriteAdd).mockResolvedValueOnce({ name: 'name-a [aaaaaaaa]' })
+    await act(async () => {
+      void h.result.current.toggleFavorite()
+      void h.result.current.setFolder(5)
+      await h.result.current.toggleFavorite()
+    })
+    expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['name-a [aaaaaaaa]'], 5, { 'name-a [aaaaaaaa]': 'a' })
+    expect(favoriteRemoveBatch).toHaveBeenCalledWith(['name-a [aaaaaaaa]'], { 'name-a [aaaaaaaa]': 'a' })
+  })
+
+  it('a removal queued behind a failed save removes nothing', async () => {
+    const h = await mount({ i: info('a'), r: result('a') })
+    vi.mocked(favoriteAdd).mockRejectedValueOnce(new Error('x'))
+    await act(async () => { void h.result.current.toggleFavorite(); await h.result.current.toggleFavorite() })
+    expect(favoriteRemoveBatch).not.toHaveBeenCalled()
     expect(h.result.current.isFavorite).toBe(false)
   })
 
@@ -134,7 +165,7 @@ describe('useFavorites', () => {
     h.rerender({ i: info('b'), r: result('b') })
     vi.mocked(favoriteSetFolderBatch).mockRejectedValueOnce(new Error('x'))
     await act(async () => { finish({}) })
-    await waitFor(() => expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['name-a'], 5))
+    await waitFor(() => expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['name-a'], 5, { 'name-a': 'a' }))
     await waitFor(() => expect(notifyError).toHaveBeenCalled())
     expect(h.result.current.isFavorite).toBe(false)
   })
@@ -183,7 +214,7 @@ describe('useFavorites', () => {
     await act(async () => { await h.result.current.toggleFavorite() })
     await act(async () => { await h.result.current.refresh() })
     await act(async () => { await h.result.current.setFolder(5) })
-    expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['y'], 5)
+    expect(favoriteSetFolderBatch).toHaveBeenCalledWith(['y'], 5, { 'y': 'a' })
   })
 
   it('a pick that resolves after the video changed does not move the next one', async () => {

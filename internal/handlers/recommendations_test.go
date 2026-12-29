@@ -165,7 +165,7 @@ func TestRecCache_PutSweepsExpired(t *testing.T) {
 	recCacheMu.Unlock()
 
 	// A later Put (past TTL) must sweep the stale entry while keeping the new one.
-	recCachePutIfCurrent(91002, false, []recItem{{Match: m(1, "X", 1)}}, base.Add(recTTL+time.Minute), recCacheGeneration())
+	recCachePutIfCurrent(91002, "", []recItem{{Match: m(1, "X", 1)}}, base.Add(recTTL+time.Minute), recCacheGeneration())
 
 	recCacheMu.Lock()
 	_, oldThere := recCache[91001]
@@ -181,25 +181,25 @@ func TestRecCache_PutSweepsExpired(t *testing.T) {
 
 func TestRecCache_HitAndExpiry(t *testing.T) {
 	base := time.Now()
-	recCachePutIfCurrent(4242, false, []recItem{{Match: m(1, "X", 1)}}, base, recCacheGeneration())
+	recCachePutIfCurrent(4242, "", []recItem{{Match: m(1, "X", 1)}}, base, recCacheGeneration())
 
-	if _, ok := recCacheGet(4242, false, base.Add(time.Minute)); !ok {
+	if _, ok := recCacheGet(4242, "", base.Add(time.Minute)); !ok {
 		t.Error("expected cache hit within TTL")
 	}
-	if _, ok := recCacheGet(4242, false, base.Add(recTTL+time.Minute)); ok {
+	if _, ok := recCacheGet(4242, "", base.Add(recTTL+time.Minute)); ok {
 		t.Error("expected cache miss after TTL")
 	}
 }
 
 func TestRecCacheGet_RevealMismatchIsMiss(t *testing.T) {
 	now := time.Now()
-	recCachePutIfCurrent(91010, true, []recItem{{Match: m(1, "X", 1)}}, now, recCacheGeneration())
+	recCachePutIfCurrent(91010, "open", []recItem{{Match: m(1, "X", 1)}}, now, recCacheGeneration())
 	defer func() { recCacheMu.Lock(); delete(recCache, 91010); recCacheMu.Unlock() }()
 
-	if _, ok := recCacheGet(91010, true, now); !ok {
+	if _, ok := recCacheGet(91010, "open", now); !ok {
 		t.Error("same reveal state should hit")
 	}
-	if _, ok := recCacheGet(91010, false, now); ok {
+	if _, ok := recCacheGet(91010, "", now); ok {
 		t.Error("a different reveal state must miss — the seed set differs")
 	}
 }
@@ -263,8 +263,8 @@ func TestRecCacheRejectsBuildStartedBeforeDismissal(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("dismiss status: %d", recorder.Code)
 	}
-	recCachePutIfCurrent(userID, false, []recItem{{Match: m(10, "Dismissed", 1)}}, time.Now(), generation)
-	if _, ok := recCacheGet(userID, false, time.Now()); ok {
+	recCachePutIfCurrent(userID, "", []recItem{{Match: m(10, "Dismissed", 1)}}, time.Now(), generation)
+	if _, ok := recCacheGet(userID, "", time.Now()); ok {
 		t.Fatal("stale build repopulated cache after dismissal")
 	}
 }

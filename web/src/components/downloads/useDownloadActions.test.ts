@@ -176,6 +176,13 @@ describe('useDownloadActions', () => {
     expect([...state.pendingDeletesRef.current.ids]).toEqual([1])
   })
 
+  it('reports a whole-torrent failure outside the loaded rows without guessing a torrent count', async () => {
+    const { result } = setup()
+    mocks.downloadBatchDelete.mockResolvedValueOnce({ failed: [5001] })
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 1 })], [], true) })
+    expect(notifyMock).toHaveBeenCalledWith(expect.stringContaining('#5001'), 'error')
+  })
+
   it('removes streams only, without touching the download queue', async () => {
     const { result, state } = setup({ riskHash: h => h === 's2' })
     await act(async () => { await result.current.onDeleteMany([], ['s1', 's2']) })

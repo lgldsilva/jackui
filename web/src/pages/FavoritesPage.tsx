@@ -273,10 +273,14 @@ export default function FavoritesPage() {
     await load()
   }
 
+  /** The torrents these names have on screen. */
+  const hashesOf = (names: string[]) => Object.fromEntries(favs.filter(f => names.includes(f.name)).map(f => [f.name, f.infoHash]))
+
   const handleRemove = async (name: string) => {
+    const hash = hashesOf([name])[name] // as asked about, whatever the list says later
     const ok = await confirm({ title: t('favorites.removeTitle'), message: t('favorites.removeMessage', { name }), confirmLabel: t('favorites.removeConfirm'), destructive: true })
     if (!ok) return
-    await mutate(() => favoriteRemove(name), () => setFavs(prev => prev.filter(f => f.name !== name)))
+    await mutate(() => favoriteRemove(name, hash, true), () => setFavs(prev => prev.filter(f => f.name !== name)))
   }
 
   // favToResult builds the SearchResult shape the player/contents modal expect.
@@ -351,7 +355,7 @@ export default function FavoritesPage() {
 
   const handleDropOnFolder = async (folderId: number | null, favoriteName: string) => {
     setDropOnRoot(false)
-    await mutate(() => favoriteSetFolder(favoriteName, folderId), () => setFavs(prev => prev.map(f => f.name === favoriteName ? { ...f, folderId } : f)))
+    await mutate(() => favoriteSetFolder(favoriteName, folderId, hashesOf([favoriteName])[favoriteName]), () => setFavs(prev => prev.map(f => f.name === favoriteName ? { ...f, folderId } : f)))
   }
 
   // Prompt-based versions for the mobile sheet (without the desktop's sidebar/inline
@@ -387,7 +391,7 @@ export default function FavoritesPage() {
     // `failed` list means some did — only reflect the ones that actually moved
     // and surface the rest instead of silently reporting success.
     const failed = await mutate(
-      async () => new Set<string>((await favoriteSetFolderBatch(names, folderId).catch(() => null))?.failed ?? names),
+      async () => new Set<string>((await favoriteSetFolderBatch(names, folderId, hashesOf(names)).catch(() => null))?.failed ?? names),
       bad => setFavs(prev => prev.map(f => (selected.has(f.name) && !bad.has(f.name)) ? { ...f, folderId } : f)),
     )
     if (failed.size > 0) notify(t('favorites.batchPartialFailed', { count: failed.size }), 'error')
@@ -395,10 +399,11 @@ export default function FavoritesPage() {
   }
   const deleteSelected = async () => {
     const names = [...selected]
+    const hashes = hashesOf(names)
     const ok = await confirm({ title: t('favorites.deleteSelectedTitle'), message: t('favorites.deleteSelectedMessage', { count: names.length }), confirmLabel: t('favorites.delete'), destructive: true })
     if (!ok) return
     const failed = await mutate(
-      async () => new Set<string>((await favoriteRemoveBatch(names).catch(() => null))?.failed ?? names),
+      async () => new Set<string>((await favoriteRemoveBatch(names, hashes).catch(() => null))?.failed ?? names),
       bad => setFavs(prev => prev.filter(f => !(selected.has(f.name) && !bad.has(f.name)))),
     )
     if (failed.size > 0) notify(t('favorites.batchPartialFailed', { count: failed.size }), 'error')

@@ -220,6 +220,7 @@ type fakeSeeder struct {
 	relocated map[metainfo.Hash]bool
 	relocate  bool // EnsureActive opens on the relocated storage
 	tracker   bool // MatchesSeedTrackerCached
+	refused   bool // TrackerRefused
 	// ensureErr fails EnsureActive; ensureBlock/ensureEntered gate it so a
 	// test can hold one activation in flight.
 	ensureErr     error
@@ -299,6 +300,7 @@ func (f *fakeSeeder) IsRelocated(h metainfo.Hash) bool {
 	}
 	return relocated
 }
+func (f *fakeSeeder) TrackerRefused(metainfo.Hash) bool           { return f.refused }
 func (f *fakeSeeder) MatchesSeedTrackerCached(metainfo.Hash) bool { return f.tracker }
 
 func (f *fakeSeeder) counts() (resolves, drops, ensured int) {

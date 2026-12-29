@@ -14,12 +14,13 @@ type FileState struct {
 	State   State
 }
 
-const qFilesOf = `SELECT asset_id, state FROM publication_intents WHERE owner_id=$1 AND asset_version = ANY($2) ORDER BY id`
+const qFilesOf = `SELECT asset_id, state FROM publication_intents WHERE owner_id=$1 AND asset_version = ANY($2)
+ AND ($3::text[] IS NULL OR id IN (SELECT unnest($3::text[]))) ORDER BY id`
 
 // FilesOf lists every file the owner publishes of the given torrents, to any
 // destination, archived and cancelled ones included. Unlike the listings for
-// display it is not cut short: it answers what must not be sent twice.
-func (s *Store) FilesOf(ctx context.Context, owner int64, hashes []string) ([]FileState, error) {
+// display it is not cut short. Of the intents in only, when it is not nil.
+func (s *Store) FilesOf(ctx context.Context, owner int64, hashes, only []string) ([]FileState, error) {
 	if !s.valid() || ctx == nil || owner <= 0 || len(hashes) == 0 || len(hashes) > MaxFilesLookup {
 		return nil, ErrInvalid
 	}
@@ -27,7 +28,7 @@ func (s *Store) FilesOf(ctx context.Context, owner int64, hashes []string) ([]Fi
 	for i, h := range hashes {
 		lower[i] = strings.ToLower(h)
 	}
-	rows, err := s.db.QueryContext(ctx, qFilesOf, owner, lower)
+	rows, err := s.db.QueryContext(ctx, qFilesOf, owner, lower, only)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/library"
@@ -110,20 +111,40 @@ func TestRecommendations_VisibleTitleStillSeeds(t *testing.T) {
 	}
 }
 
-// recHiddenCurtain ignores the reveal curtain on purpose: hidden content must
-// never seed recs even when the request opened the curtain elsewhere.
-func TestRecHiddenCurtain_IgnoresReveal(t *testing.T) {
-	_, fav := recStreamer(t)
-	s := streamer.NewForTesting()
-	s.SetFavorites(fav)
-	hideFavourite(t, fav, 0, "h", "T")
-
-	curtain := recHiddenCurtain(context.Background(), s, 0)
-	if !curtain.Hashes["h"] || !curtain.Names["t"] {
-		t.Fatalf("expected hidden identity in curtain, got %v", curtain)
+// A cached list built before its title was hidden must not go on telling about it.
+func TestRecommendations_HidingATitleDropsTheCachedList(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	lib := newRecLib(t)
+	s, fav := recStreamer(t)
+	request := func() (*gin.Context, *httptest.ResponseRecorder) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/recommendations", nil)
+		return c, w
 	}
-	if !recHiddenCurtain(context.Background(), nil, 0).Empty() {
-		t.Error("nil streamer must yield an empty curtain")
+	get := func() string {
+		c, w := request()
+		Recommendations(lib, s, &tmdb.Client{})(c)
+		return w.Body.String()
+	}
+	for what, hide := range map[string]func(){
+		"favourite":    func() { hideFavourite(t, fav, 0, "hiddenhash", "Secret Movie") },
+		"local folder": func() { _ = fav.SetLocalPathHidden(t.Context(), 0, "Movies", "secret", true) },
+	} {
+		recCacheInvalidate(0)
+		c, _ := request()
+		key, err := recCurtainKey(c, s, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recCachePutIfCurrent(0, key, []recItem{{BecauseOf: "Secret Movie"}}, time.Now(), recCacheGeneration())
+		if got := get(); !strings.Contains(got, "Secret Movie") {
+			t.Fatalf("%s: the cache did not answer: %s", what, got)
+		}
+		hide()
+		if got := get(); strings.Contains(got, "Secret Movie") {
+			t.Errorf("%s hidden, still told: %s", what, got)
+		}
 	}
 }
 

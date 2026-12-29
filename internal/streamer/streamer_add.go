@@ -225,11 +225,13 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	}
 	s.addGate.RLock()
 	defer s.addGate.RUnlock()
+	s.refusals.watch(specHashes(spec)...)
 	err = s.withTrackers(specHashes(spec), spec.Trackers, func() (aerr error) {
 		t, isNew, aerr = s.client.AddTorrentSpec(spec)
 		return aerr
 	})
 	if err == nil {
+		s.refusals.watch(t.InfoHash()) // again: a gc tick may have run before the add
 		// Reserve before releasing addGate. Even an Add that has not entered
 		// finishAdd yet owns this handle and must be visible to cleanup.
 		s.beginAddWait(t.InfoHash())
@@ -426,6 +428,7 @@ type fetchedTorrent struct {
 // ErrTorrentFetch and name the host only.
 func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetchedTorrent, error) {
 	var capturedMagnet string
+	link := torrentURL
 
 	torrentURL = s.injectJackettAPIKey(torrentURL)
 	httpClient := newSSRFGuardedClient(s.TrustedFetchAddrs(), &capturedMagnet)
@@ -446,6 +449,7 @@ func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetc
 	defer resp.Body.Close()
 
 	if capturedMagnet != "" {
+		s.links.put(link, capturedMagnet)
 		return fetchedTorrent{magnet: capturedMagnet}, nil
 	}
 	host := responseHost(resp)
@@ -456,5 +460,7 @@ func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetc
 	if err != nil {
 		return fetchedTorrent{}, fmt.Errorf("%w from %s: parse: %w", ErrTorrentFetch, host, err)
 	}
-	return fetchedTorrent{mi: mi, host: host}, nil
+	got := fetchedTorrent{mi: mi, host: host}
+	s.links.put(link, got.portable())
+	return got, nil
 }

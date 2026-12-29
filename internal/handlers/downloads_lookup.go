@@ -47,7 +47,11 @@ func DownloadsLookup(store *downloads.Store, s *streamer.Streamer, browser *loca
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
-		list = dropHiddenDownloads(list, buildHiddenDownloadFilter(c, s, browser, authStore, userID, false))
+		hidden, err := buildHiddenDownloadFilter(c, s, browser, authStore, userID, false)
+		if abortIfNoCurtain(c, err) {
+			return
+		}
+		list = dropHiddenDownloads(list, hidden)
 		out := make([]ownedFileView, 0, len(list))
 		for _, d := range list {
 			out = append(out, ownedFileView{InfoHash: d.InfoHash, FileIndex: d.FileIndex})

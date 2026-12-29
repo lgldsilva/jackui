@@ -55,6 +55,7 @@ describe('polling, filters and progress', () => {
     expect(packFilterFor('all')).toBe('all')
   })
   it('counts the bytes on Drive and the ones uploading, capped at 100', () => {
+    expect(packPercent(pack({ totalBytes: 100, verifiedBytes: 29, progressBytes: 0 }))).toBe(29)
     expect(packPercent(pack({ verifiedBytes: 250, progressBytes: 250 }))).toBe(50)
     expect(packPercent(pack({ verifiedBytes: 900, progressBytes: 500 }))).toBe(100)
     expect(packPercent(pack({ totalBytes: 0 }))).toBe(0)

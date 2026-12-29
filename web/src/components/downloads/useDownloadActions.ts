@@ -190,8 +190,14 @@ export function useDownloadActions(deps: {
       const failed = res.failed ?? []
       await dropStreamsOfRemoved(targets)
       clearDeleted(pendingDeletesRef.current, failed) // let the survivors come back into view
-      const count = refused + countTorrents(targets.filter(d => failed.includes(d.id)))
-      if (refused > 0) notify(t('manager.menu.removeFailed', { count }), 'error')
+      const failedIDs = new Set(failed)
+      const known = targets.filter(d => failedIDs.has(d.id))
+      const count = refused + countTorrents(known)
+      if (known.length < failedIDs.size) {
+        // Expanded rows have no local hash, so we cannot count their torrents.
+        const rows = t('downloads.page.removeFailedRows', { ids: failed.join(', #') })
+        notify(refused ? t('manager.menu.removeFailed', { count: refused }) + ' ' + rows : rows, 'error')
+      } else if (refused > 0) notify(t('manager.menu.removeFailed', { count }), 'error')
       else if (count > 0) notify(t('downloads.page.removeFailed', { count, ids: failed.join(', #') }), 'error')
       await reload(); await loadTorrents()
       setSelected(new Set())

@@ -42,19 +42,24 @@ function useParentMeta(row: Row, whole: DownloadEntry | undefined, needDetails: 
     metaFor.current = row.id
     setMeta(undefined)
   }
+  const fetching = useRef(false)
   const [tick, setTick] = useState(0)
   useEffect(() => {
     if (!needDetails && !needStreamInfo) return
     let cancelled = false
+    fetching.current = true
     void (async () => {
       try {
         const found = await fetchParentFiles(needDetails, whole?.id, row.hash)
         if (!cancelled) setMeta(found) // superseded answers never land
       } catch { /* metadata unavailable: the parent keeps its own fields */ }
+      finally { if (!cancelled) fetching.current = false }
     })()
-    return () => { cancelled = true }
+    return () => { cancelled = true; fetching.current = false }
   }, [row.id, row.hash, needDetails, needStreamInfo, whole?.id, tick])
-  useVisiblePolling(() => setTick((t: number) => t + 1), POLL_MS, needDetails || needStreamInfo)
+  useVisiblePolling(() => {
+    if (!fetching.current) setTick(t => t + 1)
+  }, POLL_MS, needDetails || needStreamInfo)
   return meta
 }
 

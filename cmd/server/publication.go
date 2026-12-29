@@ -450,9 +450,17 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	handlers.RegisterPublicationUser(api, handlers.PublicationUserDeps{PrimaryProgress: primary, Publisher: deps.publication.requests,
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.userProgress(),
 		Seeds: deps.publication.seeds, Archive: limitsArchive{deps.publication.intents, deps.downloadsStore}, UserOf: publicationUser, Files: deps.publication.files,
-		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID,
+		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID, Curtain: publicationCurtainOf(deps),
 		Packs: deps.publication.intents, Throttles: publicationThrottlesOf(deps.publication.nodes),
 		Batches: publicationBatches(deps.publication.requests, deps.publication.batches)})
+}
+
+// publicationCurtainOf is the curtain over the Drive listings: the one the file
+// manager applies to the same publications.
+func publicationCurtainOf(deps *appDeps) handlers.PublicationCurtain {
+	m := managerFilesDepsOf(deps)
+	return handlers.PublicationCurtain{Hidden: m.Hidden, Downloads: m.Downloads, Intents: deps.publication.intents,
+		Destinations: m.Destinations, Known: m.Known, Relay: deps.edgeRelay, HidesAny: handlers.HidesAnything(deps.streamSrv)}
 }
 
 // userProgress is what the user routes report: every node's progress when

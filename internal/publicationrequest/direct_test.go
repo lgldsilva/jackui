@@ -181,7 +181,7 @@ func TestPublishDirectRefusals(t *testing.T) {
 			if _, err := e.svc.PublishDirect(ctx, 5, r); !errors.Is(err, tc.want) {
 				t.Fatalf("err=%v, want %v", err, tc.want)
 			}
-			if list, _ := e.store.ForOwner(ctx, 5, 10); len(list) != 0 {
+			if list, _ := e.store.ForOwner(ctx, 5, 10, nil); len(list) != 0 {
 				t.Fatalf("a refused request created %d intents", len(list))
 			}
 		})
