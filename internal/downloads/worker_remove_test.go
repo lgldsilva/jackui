@@ -290,3 +290,25 @@ func TestWorkerRemove_StopAfterRemove(t *testing.T) {
 		t.Fatal("Start/Stop deadlocked after Remove")
 	}
 }
+
+func TestWorkerRemove_RespectUntrackedOwners(t *testing.T) {
+	for _, tc := range []struct {
+		needed    bool
+		err       error
+		wantDrops int
+	}{{true, nil, 0}, {false, context.Canceled, 0}, {false, nil, 1}} {
+		w := &Worker{removed: make(map[int]struct{})}
+		rec := &dropRecorder{}
+		w.dropSeed = rec.dropSeed
+		w.liveRowCheck = func(_ context.Context, hash string, except int) (bool, error) {
+			if hash != testHashHex || except != 42 {
+				t.Errorf("checking %q except %d", hash, except)
+			}
+			return tc.needed, tc.err
+		}
+		w.Remove(42, testHashHex)
+		if got := len(rec.calls()); got != tc.wantDrops {
+			t.Errorf("other owner %v, err %v: %d drops, want %d", tc.needed, tc.err, got, tc.wantDrops)
+		}
+	}
+}

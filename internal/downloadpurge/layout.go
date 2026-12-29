@@ -126,7 +126,7 @@ func (m *torrentMeta) filesIn(in folder, index int) (out []dataFile) {
 		return nil
 	}
 	for i := range m.files {
-		if index != downloads.FileIndexWholeTorrent && i != index {
+		if m.files[i].Pad || (index != downloads.FileIndexWholeTorrent && i != index) {
 			continue
 		}
 		paths := m.pathsIn(in.path, i)
@@ -144,7 +144,7 @@ func (m *torrentMeta) filesIn(in folder, index int) (out []dataFile) {
 // layout. Hidden names at its top are the streamer's state.
 func (m *torrentMeta) cachedFiles(dataDir string, index int) (out []dataFile) {
 	for i, f := range m.files {
-		if (index != downloads.FileIndexWholeTorrent && i != index) || !filepath.IsLocal(f.Path) || strings.HasPrefix(f.Path, ".") {
+		if f.Pad || (index != downloads.FileIndexWholeTorrent && i != index) || !filepath.IsLocal(f.Path) || strings.HasPrefix(f.Path, ".") {
 			continue
 		}
 		out = withPart(out, dataFile{path: filepath.Join(dataDir, f.Path), hash: m.hash, index: i, size: f.Length,

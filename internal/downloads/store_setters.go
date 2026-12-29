@@ -80,6 +80,13 @@ func (s *Store) SetStatusByIDs(ctx context.Context, userID int, ids []int, statu
 	return res.RowsAffected()
 }
 
+// failDownloading records a terminal init failure only while the row is active.
+func (s *Store) failDownloading(ctx context.Context, d Download, msg string) (bool, error) {
+	return changedRow(s.db.ExecContext(ctx, `UPDATE downloads SET status=?, error=?
+		WHERE id=? AND user_id=? AND status=? AND archived_at IS NULL`,
+		StatusFailed, msg, d.ID, d.UserID, StatusDownloading))
+}
+
 // SetError flips a download into `failed` with a captured error message. Scoped
 // by user_id (the worker passes the row's own UserID).
 func (s *Store) SetError(ctx context.Context, userID, id int, msg string) error {

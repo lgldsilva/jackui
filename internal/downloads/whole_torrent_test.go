@@ -379,6 +379,7 @@ func TestCheckCompletion_WholeCompleteMovesAndFinishes(t *testing.T) {
 	td := &trackedDL{id: d.ID, userID: 1, name: "Pack2", whole: fake}
 	w.moveBackoff = time.Millisecond
 	w.tracked[d.ID] = td
+	setDownloading(t, store, *d)
 	w.checkCompletion(*d, td)
 	// checkCompletion untracks synchronously and runs the move off the tick.
 	w.mu.Lock()
@@ -476,6 +477,7 @@ func TestCheckCompletion_WholeMoveErrorMarksFailed(t *testing.T) {
 	td := &trackedDL{id: d.ID, userID: 1, name: "PackErr", whole: fake}
 	w.moveBackoff = time.Millisecond
 	w.tracked[d.ID] = td
+	setDownloading(t, store, *d)
 	w.checkCompletion(*d, td)
 	waitForStatus(t, store, 1, d.ID, StatusFailed, 2*time.Second)
 	got, _ := store.Get(context.Background(), 1, d.ID)

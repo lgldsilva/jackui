@@ -5,11 +5,11 @@ import (
 	"database/sql"
 )
 
-// StartMove flips a row to `moving`; false when it was deleted meanwhile, so
-// the caller dispatches no move for it.
+// StartMove dispatches only rows still active after the tick read them.
 func (s *Store) StartMove(ctx context.Context, userID, id int) (bool, error) {
 	return changedRow(s.db.ExecContext(ctx,
-		`UPDATE downloads SET status=? WHERE id=? AND user_id=?`, StatusMoving, id, userID))
+		`UPDATE downloads SET status=? WHERE id=? AND user_id=? AND status=? AND archived_at IS NULL`,
+		StatusMoving, id, userID, StatusDownloading))
 }
 
 // FinishMove reports only a committed transition. A pause or deletion wins.

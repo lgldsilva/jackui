@@ -792,7 +792,7 @@ func DownloadsStopSeed(store *downloads.Store, s *streamer.Streamer, worker Down
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, ErrInvalidID)
 			return
 		}
-		// One detached block: Get → DropSeed (persisted, irreversible) → delete row.
+		// One detached block: Get → delete row → stop the seed (persisted, irreversible).
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)
@@ -800,15 +800,6 @@ func DownloadsStopSeed(store *downloads.Store, s *streamer.Streamer, worker Down
 		if err != nil || d == nil {
 			httpshared.RespondErrorMessage(c, http.StatusNotFound, errDownloadNotFound)
 			return
-		}
-		if d.InfoHash != "" {
-			var h metainfo.Hash
-			if err := h.FromHexString(d.InfoHash); err == nil {
-				// "Stop seeding" is explicit → DropSeed also clears the persisted
-				// auto-seed so the next boot does not reactivate the torrent.
-				// Best-effort: the row is deleted right after regardless.
-				_ = s.DropSeed(h)
-			}
 		}
 		// Any status (completed, paused, …): the row leaves the list. The old
 		// status='completed' guard made the pause→stop flow have no effect at all
@@ -821,7 +812,7 @@ func DownloadsStopSeed(store *downloads.Store, s *streamer.Streamer, worker Down
 		if row != nil {
 			log.Printf("downloads: stopSeed user=%d id=%d infoHash=%s name=%q admin=%v", userID, row.ID, httpshared.SanitizeForLog(row.InfoHash), httpshared.SanitizeForLog(row.Name), isAdmin)
 		}
-		notifyRemoved(worker, row)
+		stopSeedOf(wctx, store, s, worker, row)
 		c.Status(http.StatusNoContent)
 	}
 }

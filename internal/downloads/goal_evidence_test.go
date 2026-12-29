@@ -20,6 +20,7 @@ func goalRow(t *testing.T, s *Store, index int) *Download {
 	if err != nil {
 		t.Fatal(err)
 	}
+	setDownloading(t, s, *d)
 	return d
 }
 

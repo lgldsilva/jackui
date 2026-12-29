@@ -109,7 +109,7 @@ type Worker struct {
 	pendingGen map[int]uint64
 	pendingSeq uint64
 	// pendingWant is the file an in-flight init already marked wanted, by
-	// download.ID (see file_priorities.go). Cleared with the pending entry.
+	// download.ID. A present nil claims the whole torrent. Cleared with the pending entry.
 	pendingWant map[int]*torrent.File
 	// prioMu serializes file-priority changes derived from tracked/pendingWant.
 	// Lock order: prioMu before mu; never take prioMu while holding mu.

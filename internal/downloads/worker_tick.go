@@ -109,14 +109,20 @@ func (w *Worker) untrackVanished(wantIDs map[int]bool, stillWanted map[metainfo.
 		} else if td.hash != (metainfo.Hash{}) {
 			toDrop = append(toDrop, td.hash)
 		}
+		if td.whole != nil {
+			released.whole(td.hash)
+		}
 	}
 	for id, cancel := range w.pending {
 		if wantIDs[id] {
 			continue
 		}
 		cancel()
-		if h := w.pendingHash[id]; stillWanted[h] {
-			released.add(h, w.pendingWant[id])
+		h := w.pendingHash[id]
+		if f, claimed := w.pendingWant[id]; claimed && f == nil {
+			released.whole(h)
+		} else if stillWanted[h] {
+			released.add(h, f)
 		}
 		w.clearPendingLocked(id)
 	}

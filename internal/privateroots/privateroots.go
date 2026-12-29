@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -163,10 +164,37 @@ func (s *Set) Stays(path string) (bool, error) {
 // Above reports whether a root lies strictly below path: moving or deleting
 // path would take everyone's private files with it.
 func (s *Set) Above(path string) bool {
+	if s.Empty() {
+		return false
+	}
 	path = filepath.Clean(path)
+	if s.above(path) {
+		return true
+	}
+	resolved, err := s.links.resolve(path)
+	if os.IsNotExist(err) {
+		resolved, err = s.links.follow(path)
+	}
+	return err != nil || s.above(resolved)
+}
+
+func (s *Set) above(path string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return slices.ContainsFunc(s.roots, func(r string) bool { return r != path && within(path, r) })
+}
+
+// SkipRoot keeps recursive walks out of private roots even through a mount
+// alias. Descendants reached through their own user-scoped mount stay visible.
+func (s *Set) SkipRoot(path string) bool {
+	if s.Empty() {
+		return false
+	}
+	if s.Is(path) {
+		return true
+	}
+	resolved, err := s.links.resolve(path)
+	return err != nil || s.Is(resolved)
 }
 
 func within(dir, path string) bool {
