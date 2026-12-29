@@ -27,6 +27,7 @@ const (
 	refusedSameFile   = "same_file"   // one file on disk under two names
 	refusedRemote     = "remote"      // cannot be compared safely, see below
 	refusedDownload   = "downloading" // a download still writes to it, or to the copy
+	refusedCache      = "cache"       // the copy that stays is only in the temporary cache
 	refusedChanged    = "changed"     // one of the two changed meanwhile
 	refusedUnreadable = "unreadable"  // a read failed
 	refusedCancelled  = "cancelled"   // the request ended first
@@ -246,6 +247,10 @@ func (d dedupDeleter) removeCopyOf(ctx context.Context, target *comparedFile, ot
 	if os.SameFile(target.info, kept.info) {
 		return refusedSameFile
 	}
+	// Evicted later, or wiped below with the torrent of the deleted file.
+	if d.purge.s.InCache(other) {
+		return refusedCache
+	}
 	if reason := d.busy(ctx, other); reason != "" {
 		return reason
 	}
@@ -261,10 +266,8 @@ func (d dedupDeleter) removeCopyOf(ctx context.Context, target *comparedFile, ot
 func (d dedupDeleter) commit(ctx context.Context, target, kept *comparedFile) string {
 	dedupCommit.Lock()
 	defer dedupCommit.Unlock()
-	for _, f := range []*comparedFile{target, kept} {
-		if reason := d.busy(ctx, f.abs); reason != "" {
-			return reason
-		}
+	if reason := d.busy(ctx, target.abs, kept.abs); reason != "" {
+		return reason
 	}
 	var linked []downloads.Download
 	if d.purge.dls != nil {
@@ -286,40 +289,6 @@ func (d dedupDeleter) commit(ctx context.Context, target, kept *comparedFile) st
 	d.b.InvalidatePath(target.abs)
 	d.purge.run(linked)
 	return ""
-}
-
-// busy refuses a file that an unfinished download owns. Two of them can be equal
-// just because both are still empty, and the bytes of either may yet change.
-func (d dedupDeleter) busy(ctx context.Context, abs string) string {
-	if d.purge.dls == nil {
-		return ""
-	}
-	writing, err := d.purge.dls.UnfinishedPaths(ctx)
-	if err != nil {
-		return refusedFailed
-	}
-	for _, p := range writing {
-		if holdsPath(p, abs) {
-			return refusedDownload
-		}
-	}
-	return ""
-}
-
-func holdsPath(owner, abs string) bool {
-	if owner == abs || withinBase(owner, abs) {
-		return true
-	}
-	// The same place reached through a symlinked folder.
-	owner, abs = realPath(owner), realPath(abs)
-	return owner == abs || withinBase(owner, abs)
-}
-
-func realPath(p string) string {
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return real
-	}
-	return p
 }
 
 // withinBase reports whether abs sits strictly inside baseAbs (not the base

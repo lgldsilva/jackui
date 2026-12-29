@@ -2044,6 +2044,7 @@
       "removedNotice": "{{count}} duplicate(s) removed.",
       "noneRemoved": "No files removed.",
       "checking": "Checking the content: {{current}} of {{total}}…",
+      "interrupted": "The check was interrupted. Look in the folder to see if a file was deleted.",
       "keptNotice": "{{count}} file(s) not deleted:",
       "remoteNotice": "This folder is on a remote disk (Drive or network). Here the list is for information only: checking the content would download the whole files, and a shortcut looks like a copy. Nothing will be deleted from this screen.",
       "reason": {
@@ -2054,6 +2055,7 @@
         "same_file": "it is the same file on disk under another name. Deleting it would free no space.",
         "remote": "it is on a remote disk, where the content cannot be checked safely.",
         "downloading": "it or the copy that stays still belongs to a download or a move in progress.",
+        "cache": "the copy that would stay is only in the temporary cache of JackUI, which empties itself.",
         "changed": "one of the files changed during the check.",
         "unreadable": "the whole file could not be read.",
         "cancelled": "the check stopped before reaching it.",

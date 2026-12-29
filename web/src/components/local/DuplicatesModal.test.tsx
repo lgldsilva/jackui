@@ -49,7 +49,7 @@ it('tells what was deleted and what was refused, with the reason', async () => {
     { mount: 'M', paths: ['c.mkv'], keep: ['a.mkv'] },
   ])
   expect(onClose).not.toHaveBeenCalled()
-  expect(onDeleted).toHaveBeenCalledWith(1)
+  expect(onDeleted).toHaveBeenCalledWith(1, false)
   expect(screen.queryByRole('checkbox', { name: /b\.mkv/ })).toBeNull()
   expect(screen.getByRole('checkbox', { name: /c\.mkv/ })).not.toBeChecked()
 })
@@ -113,6 +113,7 @@ it('closing the dialog cancels the check and sends nothing else', async () => {
   view.unmount()
   expect(signal.aborted).toBe(true)
   await act(async () => { first.reject(new Error('canceled')) })
+  expect(onDeleted).toHaveBeenCalledWith(0, true)
   expect(post).toHaveBeenCalledTimes(1)
 })
 

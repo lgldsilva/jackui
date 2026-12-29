@@ -229,6 +229,38 @@ func TestDedupDelete_UnfinishedDownload(t *testing.T) {
 	}
 }
 
+// Regression: deleting a finished download wipes its torrent's cache entry, where
+// the "copy that stays" was, so both were lost.
+func TestDedupDelete_CopyOnlyInTheCache(t *testing.T) {
+	b, dir := testDedupBrowser(t)
+	writeFile(t, filepath.Join(dir, "cache/Movie.mkv"), media(false))
+	writeFile(t, filepath.Join(dir, "library/Movie.mkv"), media(false))
+	s, err := streamer.New(streamer.Config{DataDir: filepath.Join(dir, "cache"), ListenPort: freePort(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	pool := seededPool(t)
+	dls, err := downloads.New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(`INSERT INTO downloads(user_id,info_hash,file_index,file_path,file_size,name,magnet,status)
+		VALUES(1,'h',0,$1,1000,'Movie.mkv','m','completed')`, filepath.Join(dir, "library/Movie.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, keep string) dedupResult {
+		return dedupAnswer(t, invokeDedup(t, LocalDuplicatesDelete(b, dls, s), http.MethodPost,
+			"/api/local/duplicates/delete", dedupBody(t, []string{path}, []string{keep})))
+	}
+	wantRefused(t, post("library/Movie.mkv", "cache/Movie.mkv"), dedupRefusal{"library/Movie.mkv", refusedCache})
+	wantOnDisk(t, dir, "library/Movie.mkv", "cache/Movie.mkv")
+	if res := post("cache/Movie.mkv", "library/Movie.mkv"); res.Deleted != 1 {
+		t.Fatalf("the cached one may go: %+v", res)
+	}
+	wantOnDisk(t, dir, "library/Movie.mkv")
+}
+
 func TestDedupDelete_FileBeingMoved(t *testing.T) {
 	b, dir := testDedupBrowser(t)
 	writeFile(t, filepath.Join(dir, "a.mkv"), media(false))

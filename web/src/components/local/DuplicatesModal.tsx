@@ -11,7 +11,8 @@ type DuplicatesModalProps = {
   readonly mount: string
   readonly path: string
   readonly onClose: () => void
-  readonly onDeleted: (deleted: number) => void
+  /** unsure: a request got no answer, so more may have been deleted. */
+  readonly onDeleted: (deleted: number, unsure: boolean) => void
 }
 
 // DuplicatesModal lists groups of files that look identical (different names,
@@ -33,7 +34,7 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
     setGroups(prev => prev.map(g => ({ ...g, files: g.files.filter(f => !gone.has(f.path)) })).filter(g => g.files.length > 1))
     setSelected(new Set())
     setReport(done)
-    onDeleted(done.deleted.length)
+    onDeleted(done.deleted.length, done.refused.some(r => r.reason === 'no_answer'))
   })
 
   useEffect(() => {

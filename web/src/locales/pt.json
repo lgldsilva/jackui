@@ -2044,6 +2044,7 @@
       "removedNotice": "{{count}} duplicado(s) removido(s).",
       "noneRemoved": "Nenhum arquivo removido.",
       "checking": "Conferindo o conteúdo: {{current}} de {{total}}…",
+      "interrupted": "A conferência foi interrompida. Veja na pasta se algum arquivo foi apagado.",
       "keptNotice": "{{count}} arquivo(s) não apagado(s):",
       "remoteNotice": "Esta pasta fica em um disco remoto (Drive ou rede). Aqui a lista é só informativa: conferir o conteúdo baixaria os arquivos inteiros, e um atalho parece uma cópia. Nada será apagado por esta tela.",
       "reason": {
@@ -2054,6 +2055,7 @@
         "same_file": "é o mesmo arquivo do disco com outro nome. Apagar não liberaria espaço.",
         "remote": "está em um disco remoto, onde não dá para conferir o conteúdo com segurança.",
         "downloading": "ele ou a cópia que fica ainda faz parte de um download ou de uma movimentação em andamento.",
+        "cache": "a cópia que ficaria está só no cache temporário do JackUI, que é apagado sozinho.",
         "changed": "um dos arquivos mudou durante a conferência.",
         "unreadable": "não foi possível ler o arquivo inteiro.",
         "cancelled": "a conferência foi interrompida antes dele.",

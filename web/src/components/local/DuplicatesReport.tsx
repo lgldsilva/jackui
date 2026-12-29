@@ -3,7 +3,7 @@ import type { CleanupReport } from './useDuplicateCleanup'
 
 const REASONS = new Set([
   'denied', 'not_file', 'no_copy', 'different', 'same_file', 'remote', 'downloading',
-  'changed', 'unreadable', 'cancelled', 'no_answer',
+  'cache', 'changed', 'unreadable', 'cancelled', 'no_answer',
 ])
 
 /** What the last cleanup deleted, and what it did not with the reason. */
