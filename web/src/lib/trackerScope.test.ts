@@ -21,6 +21,11 @@ describe('tracker scope', () => {
       expect(commands(scope, [], 'pause')).toHaveLength(1)
     }
   })
+  it('counts a tracker once when the live torrent names only its registered domain', () => {
+    const live = { ...torrent, trackers: ['https://amigos-share.club', 'udp://other.test:80'] }
+    expect(trackerScope([row], [live], drive, '').domains).toEqual(['other.test', 'tr.amigos-share.club'])
+    expect(trackerScope([], [live], drive, '').atRisk(infoHash)).toBe(true)
+  })
   it('never widens an unavailable selection to all torrents', () => {
     const scope = trackerScope([row], [torrent], drive, 'missing')
     expect(commands(scope, [], 'pause')).toEqual([])
