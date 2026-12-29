@@ -2043,7 +2043,7 @@
       "checking": "Conferindo o conteúdo: {{current}} de {{total}}…",
       "interrupted": "A conferência foi interrompida. Veja na pasta se algum arquivo foi apagado.",
       "keptNotice": "{{count}} arquivo(s) não apagado(s):",
-      "unknownNotice": "{{count}} arquivo(s) sem resposta, que podem ter sido apagados. A lista abaixo foi atualizada:",
+      "unknownNotice": "{{count}} arquivo(s) sem resposta, que podem ter sido apagados. Confira na pasta:",
       "unlistedNotice": "{{count}} arquivo(s) apagado(s), mas o download continua na lista. Remova-o na tela Downloads:",
       "remoteNotice": "Esta pasta fica em um disco remoto (Drive ou rede). Aqui a lista é só informativa: conferir o conteúdo baixaria os arquivos inteiros, e um atalho parece uma cópia. Nada será apagado por esta tela.",
       "reason": {
@@ -2061,7 +2061,7 @@
         "changed": "um dos arquivos mudou durante a conferência.",
         "unreadable": "não foi possível ler o arquivo inteiro.",
         "cancelled": "a conferência foi interrompida antes dele.",
-        "no_answer": "o servidor não respondeu. Se ele ainda estiver na lista abaixo, não foi apagado.",
+        "no_answer": "o servidor não respondeu. Confira se ele ainda está na pasta.",
         "failed": "o servidor não conseguiu apagar."
       }
     },

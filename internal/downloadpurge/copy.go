@@ -75,18 +75,20 @@ func (p *Purger) RemoveCopy(ctx context.Context, target, kept Copy) (CopyRemoval
 }
 
 // forget deletes the row of a file that is gone, and stops its torrent when no
-// other row has it.
+// other row has it. An error means the row is still there.
 func (p *Purger) forget(d downloads.Download) (last bool, err error) {
-	if _, err := p.store.DeleteScoped(callCtx(), d.UserID, d.ID, false); err != nil {
-		return false, err
-	}
-	left, err := p.store.ListAllStrict(callCtx())
+	rows, err := p.store.ListAllStrict(callCtx())
 	if err != nil {
 		return false, err
 	}
+	if _, err := p.store.DeleteScoped(callCtx(), d.UserID, d.ID, false); err != nil {
+		return false, err
+	}
 	refs := &dataRefs{hashes: map[string]bool{}}
-	for _, o := range left {
-		refs.hashes[strings.ToLower(o.InfoHash)] = true
+	for _, o := range rows {
+		if o.ID != d.ID {
+			refs.hashes[strings.ToLower(o.InfoHash)] = true
+		}
 	}
 	p.stopTorrents([]downloads.Download{d}, refs)
 	return !refs.hashes[strings.ToLower(d.InfoHash)], nil
@@ -171,7 +173,8 @@ func (c *copyPair) unlink(ctx context.Context) error {
 
 // free returns why the pair must stay as it is. Of target's rows only a finished
 // download of this very file is no obstacle: a folder that is a download would be
-// left with a hole. What stays may be part of any finished download.
+// left with a hole (files picked one by one have a row each, and go like on the
+// Downloads page). What stays may be part of any finished download.
 func (c *copyPair) free() error {
 	own, err := c.ownRow()
 	if err != nil {

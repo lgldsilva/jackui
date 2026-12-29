@@ -2043,7 +2043,7 @@
       "checking": "Checking the content: {{current}} of {{total}}…",
       "interrupted": "The check was interrupted. Look in the folder to see if a file was deleted.",
       "keptNotice": "{{count}} file(s) not deleted:",
-      "unknownNotice": "{{count}} file(s) without an answer, which may have been deleted. The list below was refreshed:",
+      "unknownNotice": "{{count}} file(s) without an answer, which may have been deleted. Look in the folder:",
       "unlistedNotice": "{{count}} file(s) deleted, but the download is still listed. Remove it on the Downloads page:",
       "remoteNotice": "This folder is on a remote disk (Drive or network). Here the list is for information only: checking the content would download the whole files, and a shortcut looks like a copy. Nothing will be deleted from this screen.",
       "reason": {
@@ -2061,7 +2061,7 @@
         "changed": "one of the files changed during the check.",
         "unreadable": "the whole file could not be read.",
         "cancelled": "the check stopped before reaching it.",
-        "no_answer": "the server did not answer. If it is still in the list below, it was not deleted.",
+        "no_answer": "the server did not answer. Look in the folder to see if it is still there.",
         "failed": "the server could not delete it."
       }
     },

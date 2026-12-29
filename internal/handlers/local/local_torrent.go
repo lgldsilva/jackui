@@ -68,19 +68,20 @@ func dropTorrentFromStreamer(ctx context.Context, s *streamer.Streamer, d downlo
 	}
 }
 
-// forgetTorrent clears what the caller had of a deleted copy's torrent, unless
-// somebody still has a download of it.
-func (p linkedPurge) forgetTorrent(gone downloadpurge.CopyRemoval) error {
+// forgetTorrent takes the caller's favorite of a deleted copy's torrent, unless
+// somebody still has a download of it. What the cache has under its name is left to
+// eviction: it may be another torrent's unfinished download.
+func (p linkedPurge) forgetTorrent(gone downloadpurge.CopyRemoval) {
 	if gone.Row == nil || !gone.Last || p.s == nil || gone.Row.Name == "" {
-		return nil
+		return
 	}
 	ctx, cancel := postOpCtx()
 	defer cancel()
-	_ = p.s.ClearEntry(gone.Row.Name) // refused for a favourite; evicted later anyway
 	if favs := p.s.Favorites(); favs != nil {
-		return favs.RemoveTorrent(ctx, gone.Row.Name, gone.Row.InfoHash, p.by)
+		if err := favs.RemoveTorrent(ctx, gone.Row.Name, gone.Row.InfoHash, p.by); err != nil {
+			log.Printf("local: the favorite of the deleted duplicate %q is left: %v", gone.Row.Name, err)
+		}
 	}
-	return nil
 }
 
 // relinkMovedTorrents keeps the torrent↔file link intact after a local file or

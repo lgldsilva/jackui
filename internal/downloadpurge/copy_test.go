@@ -119,6 +119,15 @@ func TestRemoveCopy_InUse(t *testing.T) {
 			f.done(me, h, 0, used)
 			f.activate(h)
 		}, ReasonActive, ""},
+		"seeding by a path with a symlink": {func(f *fixture, used string) {
+			f.must(os.Symlink(filepath.Dir(used), filepath.Join(f.dl, "alias")))
+			h := f.film(strings.TrimSuffix(filepath.Base(used), ".mkv"))
+			d := f.done(me, h, 0, filepath.Join(f.dl, "alias", filepath.Base(used)))
+			resolve := func(metainfo.Hash, []string) map[int]string { return map[int]string{0: d.FilePath} }
+			f.s.SetFileLayoutResolver(resolve)
+			f.s.SetFilePathResolver(func(metainfo.Hash, int) (string, bool) { return d.FilePath, true })
+			f.activate(h)
+		}, ReasonActive, ""},
 		"seeding, its hash in capitals": {func(f *fixture, used string) {
 			h := f.film("film")
 			f.done(me, strings.ToUpper(h), 0, used)

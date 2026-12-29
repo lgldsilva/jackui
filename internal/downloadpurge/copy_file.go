@@ -111,9 +111,11 @@ func (f *copyFile) idle(p *Purger, refs *dataRefs) (err error) {
 			if id := refs.claimed(d, file); id != 0 {
 				return inUseBy(id)
 			}
-			if p.isLive(d, file, refs.roots.cacheName(name)) {
-				return errLive
-			}
+		}
+		// The torrent may read the file by a name with a symlink, not in names: as good
+		// as in the cache, any file of a running one is in use.
+		if p.isLive(d, dataFile{path: d.FilePath, cached: true}, "") {
+			return errLive
 		}
 	}
 	return nil

@@ -290,8 +290,9 @@ func (d dedupDeleter) removeCopyOf(ctx context.Context, target *comparedFile, ot
 		return false, refusalOf(ctx, target, err)
 	}
 	d.b.InvalidatePath(target.abs)
-	if err := errors.Join(gone.RowErr, d.purge.forgetTorrent(gone)); err != nil {
-		log.Printf("local: duplicate %q deleted, its download is still listed: %v", target.abs, err)
+	d.purge.forgetTorrent(gone)
+	if gone.RowErr != nil {
+		log.Printf("local: duplicate %q deleted, its download is still listed: %v", target.abs, gone.RowErr)
 		return true, ""
 	}
 	return false, ""
