@@ -89,3 +89,15 @@ export function completedViewCounts(
     onDisk: groups.filter(g => !g.seeding).length,
   }
 }
+
+/** The rows the cards of a tab show under the completed-view filter (`filter` is
+ * the effective one: 'all' when the tab has nothing completed). */
+export function listedDownloads(
+  downloads: DownloadEntry[],
+  torrents: readonly TorrentInfo[],
+  filter: 'all' | 'seeding' | 'ondisk',
+): DownloadEntry[] {
+  if (filter === 'all') return downloads
+  const live = new Set(torrents.map(t => t.infoHash))
+  return downloads.filter(d => d.status === 'completed' && live.has(d.infoHash) === (filter === 'seeding'))
+}

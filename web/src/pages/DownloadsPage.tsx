@@ -44,7 +44,9 @@ import { WatchHeldSection } from '../components/downloads/WatchHeldSection'
 import { DownloadsSummary } from '../components/downloads/DownloadsSummary'
 import { PublicationProvider } from '../components/publication/PublicationContext'
 import { useDriveTabPublications } from '../components/publication/useDrivePublications'
-import { addPublicationCounts, driveTorrentHashes } from '../lib/drivePublications'
+import { addPublicationCounts, driveTorrentHashes, promotable } from '../lib/drivePublications'
+import { listedDownloads } from '../lib/downloadGroups'
+import { allListedSelected, useVisibleSelection } from '../lib/useVisibleSelection'
 import { addPackCounts } from '../lib/drivePacks'
 import { GlobalActionToolbar } from '../components/downloads/GlobalActionToolbar'
 import { DownloadsFiltersBar } from '../components/downloads/DownloadsFiltersBar'
@@ -67,7 +69,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
 }>) {
   const [rows, setRows] = useState<DownloadEntry[]>([])
   // Multi-select of completed downloads for batch promote. Set of IDs.
-  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [picked, setSelected] = useState<Set<number>>(new Set())
   // Items passed to the promote modal (null = closed). Single = [d], batch = [d1, d2, ...]
   const [promoteTargets, setPromoteTargets] = useState<DownloadEntry[] | null>(null)
   // Download being inspected: the ID lives in the URL (?inspect=) to survive
@@ -292,6 +294,9 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
     seedingCountForTab, onDiskCountForTab, hasCompletedForTab, effectiveCompletedFilter,
   } = useDownloadsView({ items, torrents, sortCol, sortDir, maxActive, activeTab, completedFilter, allUsersViewerId: showAllUsers ? user?.id : undefined, driveHashes })
 
+  const listed = listedDownloads(tabDownloads[activeTab], tabTorrents[activeTab], effectiveCompletedFilter)
+  const selected = useVisibleSelection(picked, setSelected, listed.map(d => d.id))
+
   // ─── Actions ──────────────────────────────────────────────────────────────
 
   const {
@@ -309,7 +314,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
       if (!all || !streams || all.length >= 5000) return undefined
       return globalPauseTargets(all, streams)
     },
-    items, setItems: setRows, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
+    items, listed, setItems: setRows, selected, setSelected, setBusyID, setBusyHash, setBulkBusy, setPromoteTargets,
     pendingDeletesRef, reloadDownloadsRef, loadTorrents,
     completedDownloads, downloadsByStatus, queuedDownloads,
   })
@@ -540,7 +545,7 @@ function DownloadsPageContent({ availableUsers, setAvailableUsers }: Readonly<{
       {allowSelection && !manager && selected.size > 0 && (
         <BulkActionBar
           selectedCount={selected.size}
-          allSelected={items.length > 0 && selected.size === items.length}
+          allSelected={allListedSelected(selected, promotable(listed).map(d => d.id))}
           bulkBusy={bulkBusy}
           onBatchPause={onBatchPause}
           onBatchResume={onBatchResume}

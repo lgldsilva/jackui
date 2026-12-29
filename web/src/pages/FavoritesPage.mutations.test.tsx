@@ -62,6 +62,7 @@ vi.mock('../components/favorites/FolderSidebar', () => ({
     tree: Node[]; newFolderInput: RefObject<HTMLInputElement>
     onCreateRoot: () => void; onRename: (id: number, name: string) => void
     onDeleteFolder: (id: number) => void; onCreateSub: (id: number) => void
+    setSelectedFolderId: (id: number) => void; setViewMode: (id: number) => void
   }) => (
     <div>
       <input aria-label="new folder name" ref={p.newFolderInput} />
@@ -69,6 +70,7 @@ vi.mock('../components/favorites/FolderSidebar', () => ({
       {flat(p.tree).map(f => (
         <div key={f.id}>
           <span data-testid="folder">{f.name}</span>
+          <button onClick={() => { p.setSelectedFolderId(f.id); p.setViewMode(f.id) }}>open {f.name}</button>
           <button onClick={() => p.onRename(f.id, ' Renamed ')}>rename {f.name}</button>
           <button onClick={() => p.onRename(f.id, '  ')}>blank {f.name}</button>
           <button onClick={() => p.onDeleteFolder(f.id)}>delete {f.name}</button>
@@ -229,6 +231,45 @@ describe('FavoritesPage — mutations', () => {
       await click('delete selected')
       expect(favNames()).toEqual([])
       expect(m.notify).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the selection covers only what is listed', () => {
+    const start = async (...list: ReturnType<typeof fav>[]) => {
+      cleanup()
+      m.favorites.mockResolvedValue(list)
+      m.removeBatch.mockResolvedValue({ affected: 1, total: 1, failed: [] })
+      render(<MemoryRouter><FavoritesPage /></MemoryRouter>)
+      await waitFor(() => expect(favNames()).toHaveLength(list.length))
+    }
+    const search = async (text: string) => {
+      fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: text } })
+      await flush()
+    }
+
+    // Regression: the favorite picked before the search was deleted along.
+    it('a search takes the hidden ones out for good', async () => {
+      await start(fav('Alpha'), fav('Beta'))
+      await click('select Alpha')
+      await click('select Beta')
+      await search('beta')
+      await waitFor(() => expect(favNames()).toEqual(['Beta@root']))
+      expect(screen.getByText('1 selected')).toBeInTheDocument()
+      await search('')
+      await waitFor(() => expect(favNames()).toHaveLength(2))
+      await click('delete selected')
+      expect(m.removeBatch.mock.calls[0][0]).toEqual(['Beta'])
+    })
+
+    it('changing folder does the same, and "select all" selects this folder', async () => {
+      await start(fav('A'), fav('B', 5))
+      await click('select A')
+      await click('open Films')
+      expect(favNames()).toEqual(['B@5'])
+      expect(screen.queryByText(/ selected$/)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByTitle('Select all'))
+      await click('delete selected')
+      expect(m.removeBatch.mock.calls[0][0]).toEqual(['B'])
     })
   })
 

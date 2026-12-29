@@ -4,6 +4,7 @@ import { LocalEntry, localDelete, localWalk } from '../../api/client'
 import { useConfirm } from '../ConfirmDialog'
 import { mergePromoteFiles } from '../../pages/localPromote'
 import { errMessage } from '../../lib/errMessage'
+import { allListedSelected, useVisibleSelection } from '../../lib/useVisibleSelection'
 import { formatCount } from './entryFormat'
 
 type Setter = React.Dispatch<React.SetStateAction<string>>
@@ -22,7 +23,10 @@ export function useLocalSelection(
   const { t } = useTranslation()
   const confirm = useConfirm()
   const [selectMode, setSelectMode] = useState(false)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [picked, setSelected] = useState<Set<string>>(new Set())
+  const visiblePaths = useMemo(() => visible.map((e) => e.path), [visible])
+  const selected = useVisibleSelection(picked, setSelected, visiblePaths)
+  const allSelected = allListedSelected(selected, visiblePaths)
   const [batchRunning, setBatchRunning] = useState(false)
   const [batchMoveOpen, setBatchMoveOpen] = useState(false)
 
@@ -47,7 +51,7 @@ export function useLocalSelection(
   }), [])
   const enterSelect = useCallback((e: LocalEntry) => { setSelectMode(true); setSelected(new Set([e.path])) }, [])
   // "Select all" acts on the visible list (respects the current filter/search).
-  const selectAllVisible = () => setSelected(new Set(visible.map((e) => e.path)))
+  const selectAllVisible = () => setSelected(new Set(visiblePaths))
 
   const runBatchDelete = async () => {
     if (selectedEntries.length === 0) return
@@ -117,7 +121,7 @@ export function useLocalSelection(
   }
 
   return {
-    selectMode, setSelectMode, selected, setSelected, selectedEntries,
+    selectMode, setSelectMode, selected, allSelected, setSelected, selectedEntries,
     batchRunning, batchMoveOpen, setBatchMoveOpen,
     clearSelection, toggleSelect, enterSelect, selectAllVisible,
     runBatchDelete, runBatchPromote,

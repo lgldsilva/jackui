@@ -26,6 +26,7 @@ import { useRevealHidden } from '../lib/reveal'
 import { useFavoritesData } from '../lib/useFavoritesData'
 import { SortKey, SortDir, sortFavorites } from '../lib/favSort'
 import { errMessage } from '../lib/errMessage'
+import { allListedSelected, useVisibleSelection } from '../lib/useVisibleSelection'
 import { buildTree, uploadTorrentFiles, buildImportMsg } from '../lib/favoritesTree'
 import FolderSidebar from '../components/favorites/FolderSidebar'
 import FavoriteCard from '../components/favorites/FavoriteCard'
@@ -371,7 +372,10 @@ export default function FavoritesPage() {
   }
 
   // ─── Multi-select (move several favorites to a folder at once) ─────────────
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [picked, setSelected] = useState<Set<string>>(new Set())
+  const listedNames = useMemo(() => filteredFavs.map(f => f.name), [filteredFavs])
+  const selected = useVisibleSelection(picked, setSelected, listedNames)
+  const allSelected = allListedSelected(selected, listedNames)
   const toggleSelected = (name: string) => {
     setSelected(prev => {
       const next = new Set(prev)
@@ -522,17 +526,17 @@ export default function FavoritesPage() {
             />
             <button
               onClick={() => {
-                if (selected.size === filteredFavs.length) {
+                if (allSelected) {
                   clearSelection()
                 } else {
-                  setSelected(new Set(filteredFavs.map(f => f.name)))
+                  setSelected(new Set(listedNames))
                 }
               }}
               className="flex items-center gap-1.5 text-xs bg-surface-tertiary hover:bg-surface-tertiary text-text-primary px-3 py-2 rounded-lg transition-colors flex-shrink-0"
-              title={selected.size === filteredFavs.length ? t('favorites.deselectAll') : t('favorites.selectAll')}
+              title={allSelected ? t('favorites.deselectAll') : t('favorites.selectAll')}
             >
-              {selected.size === filteredFavs.length ? <Square className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
-              {selected.size === filteredFavs.length ? t('favorites.clear') : t('favorites.select')}
+              {allSelected ? <Square className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
+              {allSelected ? t('favorites.clear') : t('favorites.select')}
             </button>
           </div>
 

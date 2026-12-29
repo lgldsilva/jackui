@@ -227,7 +227,7 @@ export default function LocalPage() {
   const { upload, uploadError, setUploadError, uploadAbortRef, fileInputRef, handleUploadPick } =
     useLocalUpload(activeMount, path, viewAsUser, refresh)
   const {
-    selectMode, setSelectMode, selected, selectedEntries,
+    selectMode, setSelectMode, selected, allSelected, selectedEntries,
     batchRunning, batchMoveOpen, setBatchMoveOpen,
     clearSelection, toggleSelect, enterSelect, selectAllVisible, setSelected,
     runBatchDelete, runBatchPromote,
@@ -723,8 +723,8 @@ export default function LocalPage() {
         <BatchActionBar
           count={selected.size}
           onCancel={clearSelection}
-          allSelected={visible.length > 0 && selected.size === visible.length}
-          onSelectAll={selected.size === visible.length ? () => setSelected(new Set()) : selectAllVisible}
+          allSelected={allSelected}
+          onSelectAll={allSelected ? () => setSelected(new Set()) : selectAllVisible}
           canMove={isAdmin}
           canPromote={canModify}
           onDelete={runBatchDelete}
