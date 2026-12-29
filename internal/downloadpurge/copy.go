@@ -84,6 +84,9 @@ func (p *Purger) forget(d downloads.Download) (last bool, err error) {
 	if _, err := p.store.DeleteScoped(callCtx(), d.UserID, d.ID, false); err != nil {
 		return false, err
 	}
+	if now, err := p.store.ListAllStrict(callCtx()); err == nil {
+		rows = now // with what was added meanwhile
+	}
 	refs := &dataRefs{hashes: map[string]bool{}}
 	for _, o := range rows {
 		if o.ID != d.ID {
