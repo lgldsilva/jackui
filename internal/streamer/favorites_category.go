@@ -44,27 +44,36 @@ type filingFolder struct {
 	concealed bool // hidden itself or under a hidden folder
 }
 
+// FavoriteSaved is how AddFiled stored a favorite.
+type FavoriteSaved struct {
+	Name       string // not always the one asked for: see freeName
+	FolderKept bool   // an explicit Folder was not applied
+}
+
 // AddFiled saves a favorite and picks its folder. A favorite that already
-// exists keeps its folder. kept reports that an explicit Folder was not applied.
+// exists keeps its folder.
 //
 // Only failures of the automatic category lookup fall back to the root: a
 // failure to read the folders fails the call, since filing blindly could expose
 // a title that belongs behind the curtain.
-func (f *FavoritesStore) AddFiled(ctx context.Context, a FavoriteAdd) (kept bool, err error) {
+func (f *FavoritesStore) AddFiled(ctx context.Context, a FavoriteAdd) (saved FavoriteSaved, err error) {
 	if f == nil {
-		return false, nil
+		return saved, nil
 	}
 	tx, err := f.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return saved, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, favoriteFilingLockSQL, a.UserID); err != nil {
-		return false, err
+		return saved, err
+	}
+	if a.Name, err = freeName(ctx, tx, a); err != nil {
+		return saved, err
 	}
 	folder, err := fileFavorite(ctx, tx, a)
 	if err != nil {
-		return false, err
+		return saved, err
 	}
 	// folder_id is absent from DO UPDATE on purpose: re-adding never moves a row.
 	if _, err := tx.ExecContext(ctx, `
@@ -75,12 +84,29 @@ func (f *FavoritesStore) AddFiled(ctx context.Context, a FavoriteAdd) (kept bool
 			reason       = excluded.reason,
 			favorited_at = CURRENT_TIMESTAMP
 	`, a.Name, a.InfoHash, a.Magnet, a.Reason, a.UserID, folder); err != nil {
-		return false, err
+		return saved, err
 	}
 	if err := tx.Commit(); err != nil {
-		return false, err
+		return saved, err
 	}
-	return a.Folder != nil && !sameFolder(folder, a.Folder.ID), nil
+	return FavoriteSaved{Name: a.Name, FolderKept: a.Folder != nil && !sameFolder(folder, a.Folder.ID)}, nil
+}
+
+// freeName is the name to save a under. A user has one favorite per name, so
+// one of ANOTHER torrent already called that would be overwritten and lost: the
+// new one is told apart by its hash.
+func freeName(ctx context.Context, tx *dbutil.Tx, a FavoriteAdd) (string, error) {
+	var hash string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(info_hash, '') FROM favorites WHERE user_id = ? AND name = ?`, a.UserID, a.Name).Scan(&hash)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return a.Name, nil
+	case err != nil:
+		return "", err
+	case hash == "" || len(a.InfoHash) < 8 || strings.EqualFold(hash, a.InfoHash):
+		return a.Name, nil
+	}
+	return a.Name + " [" + strings.ToLower(a.InfoHash[:8]) + "]", nil
 }
 
 // fileFavorite returns the folder the favorite is (or will be) in.

@@ -29,11 +29,37 @@ func mustAddFiled(t *testing.T, f *FavoritesStore, a FavoriteAdd) bool {
 		a.UserID = 1
 	}
 	a.Reason = "manual"
-	kept, err := f.AddFiled(context.Background(), a)
+	saved, err := f.AddFiled(context.Background(), a)
 	if err != nil {
 		t.Fatalf("AddFiled(%+v): %v", a, err)
 	}
-	return kept
+	return saved.FolderKept
+}
+
+// Two torrents may be called the same: saving one never replaces the other.
+func TestAddFiled_KeepsAnotherTorrentOfTheSameName(t *testing.T) {
+	f := newTestFavorites(t)
+	ctx := context.Background()
+	for i, tc := range []struct{ hash, want string }{
+		{"", "Film"}, {filingHash, "Film"}, {strings.ToUpper(filingHash), "Film"},
+		{filingHash2, "Film [bbbbbbbb]"}, {filingHash2, "Film [bbbbbbbb]"}, {"", "Film"},
+	} {
+		saved, err := f.AddFiled(ctx, FavoriteAdd{Name: "Film", InfoHash: tc.hash, UserID: 1})
+		if err != nil || saved.Name != tc.want {
+			t.Errorf("%d: saved %+v, %v, want %q", i, saved, err, tc.want)
+		}
+	}
+	list, err := f.List(ctx, 1, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, fav := range list {
+		got[fav.Name] = strings.ToLower(fav.InfoHash)
+	}
+	if len(got) != 2 || got["Film"] != filingHash || got["Film [bbbbbbbb]"] != filingHash2 {
+		t.Errorf("favorites = %v", got)
+	}
 }
 
 // folderNameOf returns the name of the favorite's folder, "" for the root.

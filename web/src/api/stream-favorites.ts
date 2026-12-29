@@ -28,8 +28,11 @@ export type FavoriteAddRequest = {
 }
 
 /** folderKept: the explicit folder was not applied; the favorite stayed where it was. */
-export const favoriteAdd = async (req: FavoriteAddRequest): Promise<{ folderKept?: boolean }> => {
-  const { data } = await api.post<{ folderKept?: boolean }>('/stream/favorite', req)
+/** name: how it was stored; another torrent may already have the one asked for. */
+type FavoriteAdded = { folderKept?: boolean; name?: string }
+
+export const favoriteAdd = async (req: FavoriteAddRequest): Promise<FavoriteAdded> => {
+  const { data } = await api.post<FavoriteAdded>('/stream/favorite', req)
   return data
 }
 

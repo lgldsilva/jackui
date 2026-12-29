@@ -254,7 +254,7 @@ func StreamFavorite(s *streamer.Streamer) gin.HandlerFunc {
 		// even if the client hangs up (a dropped Add leaves the pieces evictable).
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		kept, err := favs.AddFiled(wctx, streamer.FavoriteAdd{
+		saved, err := favs.AddFiled(wctx, streamer.FavoriteAdd{
 			Name: req.Name, InfoHash: req.InfoHash, Magnet: req.Magnet, Reason: req.Reason, UserID: userID,
 			Category: req.Category, Folder: req.Folder, Reveal: middleware.IsRevealHidden(c),
 		})
@@ -263,7 +263,7 @@ func StreamFavorite(s *streamer.Streamer) gin.HandlerFunc {
 			return
 		}
 		makeFavoritePortable(s, userID, req.InfoHash, req.Magnet)
-		c.JSON(http.StatusOK, gin.H{"message": "favorited", "folderKept": kept})
+		c.JSON(http.StatusOK, gin.H{"message": "favorited", "folderKept": saved.FolderKept, "name": saved.Name})
 	}
 }
 
