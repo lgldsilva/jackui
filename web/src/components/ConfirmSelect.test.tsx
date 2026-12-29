@@ -80,3 +80,12 @@ it('gamepad A without a picker only steps the proposal', () => {
   expect(onConfirm).not.toHaveBeenCalled()
   expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument()
 })
+
+it('going back to the current value proposes nothing, even if it changes later', () => {
+  const view = setup()
+  choose('b')
+  choose('a')
+  view.rerender(ui('b'))
+  expect(select().value).toBe('b')
+  expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
+})

@@ -24,7 +24,7 @@ export function ConfirmSelect({ value, onConfirm, confirmLabel, label, title, cl
   const select = useRef<HTMLSelectElement>(null)
   const pick = (next: string) => {
     if (next === instant) { setDraft(null); onConfirm(next); return }
-    setDraft(next)
+    setDraft(next === value ? null : next)
   }
   const confirm = () => {
     if (draft === null) return
