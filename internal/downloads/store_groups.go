@@ -41,7 +41,7 @@ func (s *Store) DemoteGroup(ctx context.Context, ids []int) ([]int, error) {
 // actually transitioned — the completion move should relocate only those.
 func (s *Store) MoveGroup(ctx context.Context, ids []int) ([]int, error) {
 	return s.txGuardedStatus(ctx, ids, StatusDownloading,
-		`UPDATE downloads SET status=? WHERE id=? AND status=?`, StatusMoving)
+		`UPDATE downloads SET status=? WHERE id=? AND status=? AND archived_at IS NULL`, StatusMoving)
 }
 
 // CompleteGroup flips every `moving` row of a group into `completed` (with

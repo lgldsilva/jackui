@@ -98,11 +98,15 @@ var ErrLinkGone = errors.New("the file is no longer there")
 // sameFileAt returns a check that path still leads to the file it does now.
 func sameFileAt(path string) func() error {
 	first, err := os.Stat(path)
+	return checkFileAt(path, first, err)
+}
+
+func checkFileAt(path string, first os.FileInfo, err error) func() error {
 	return func() error {
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrLinkGone, err)
 		}
-		if now, err := os.Stat(path); err != nil || !os.SameFile(first, now) {
+		if now, err := os.Stat(path); err != nil || !os.SameFile(first, now) || first.Size() != now.Size() || !first.ModTime().Equal(now.ModTime()) {
 			return ErrLinkGone
 		}
 		return nil

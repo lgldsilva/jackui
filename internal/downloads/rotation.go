@@ -94,16 +94,11 @@ func (w *Worker) activateSource(td *trackedDL, d Download, next Source) bool {
 	if err := w.store.ActivateSource(w.writeCtx(), d.ID, next.ID, next.Magnet); err != nil {
 		return false
 	}
-	w.mu.Lock()
-	delete(w.tracked, td.id)
-	w.retries.forget(td.id)
-	if cancel := w.pending[td.id]; cancel != nil {
-		cancel()
+	rm := w.removeState(td.id, td.hash.HexString(), false)
+	w.reconcileFilePriorities(td.hash, rm.files)
+	if !rm.siblingKeepsTorrent {
+		w.streamer.Drop(td.hash)
 	}
-	w.clearPendingLocked(td.id) // drop pending + pendingHash in lockstep (no orphan)
-	w.unregisterLocked(td)
-	w.mu.Unlock()
-	w.streamer.Drop(td.hash)
 	hashHint := next.InfoHash
 	if len(hashHint) > 8 {
 		hashHint = hashHint[:8]

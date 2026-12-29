@@ -144,7 +144,8 @@ func (s *Store) ListAllStrict(ctx context.Context) ([]Download, error) {
 }
 
 // ListTouching returns the rows that may concern the data of ds since a snapshot
-// whose highest id was lastID: newer rows, rows of the same torrents, and rows
+// whose highest id was lastID: newer rows, links (an old row can adopt an
+// alias of the same inode), rows of the same torrents, and rows
 // at, under, above or headed for their paths. One pass over the table for all.
 func (s *Store) ListTouching(ctx context.Context, lastID int, ds ...Download) ([]Download, error) {
 	if len(ds) == 0 {
@@ -163,7 +164,7 @@ func (s *Store) ListTouching(ctx context.Context, lastID int, ds ...Download) ([
 	}
 	distinct := func(list []string) []string { slices.Sort(list); return slices.Compact(list) }
 	names, below = distinct(names), distinct(below)
-	return listStrict(ctx, dbutil.ReaderFrom(ctx, s.db), `WHERE id > ? OR info_hash = ANY(?)
+	return listStrict(ctx, dbutil.ReaderFrom(ctx, s.db), `WHERE id > ? OR linked=1 OR info_hash = ANY(?)
 		OR rtrim(file_path, '/') = ANY(?) OR rtrim(completion_dest, '/') = ANY(?)
 		OR EXISTS (SELECT 1 FROM unnest(?::text[]) dir WHERE starts_with(file_path, dir) OR starts_with(completion_dest, dir))`,
 		lastID, distinct(hashes), names, names, below)

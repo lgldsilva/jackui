@@ -1,6 +1,8 @@
 package downloads
 
 import (
+	"database/sql"
+	"errors"
 	"log"
 	"strings"
 
@@ -15,7 +17,7 @@ import (
 // is EXACT — the candidate is re-hashed against this torrent's own v1 piece
 // hashes (contentid.VerifyInteriorPieces), so a size collision with different
 // content never links. v2-only torrents (no v1 hashes) and any read/DB error
-// fall through to a normal download. Returns true when it linked.
+// fall through to a normal download. Returns true when init must stop (linked or no longer active).
 func (w *Worker) tryLinkExisting(d *Download, hash metainfo.Hash, fileIdx int, f *torrent.File) bool {
 	if w.store == nil || w.streamer == nil {
 		return false
@@ -31,7 +33,7 @@ func (w *Worker) tryLinkExisting(d *Download, hash metainfo.Hash, fileIdx int, f
 // byte-identical to pc (the testable core of tryLinkExisting). The size is a
 // free pre-filter; the match is verified against the torrent's own v1 piece
 // hashes (every piece fully inside the file). Skips placeholders and this
-// torrent's own files. Returns true when it linked.
+// torrent's own files. Returns true when init must stop (linked or no longer active).
 //
 // Certainty caveat: in a MULTI-FILE torrent the file's first/last pieces are
 // shared with its neighbours, so the <2-piece-length region at each boundary is
@@ -42,6 +44,9 @@ func (w *Worker) tryLinkExisting(d *Download, hash metainfo.Hash, fileIdx int, f
 // the link is a logical pointer (no bytes touched, fully reversible), so a wrong
 // guess just plays the wrong file, recoverable by removing the download.
 func (w *Worker) linkMatch(d *Download, size int64, pc contentid.PieceCheck) bool {
+	if d.ID == 0 {
+		return false
+	}
 	candidates, err := w.store.CompletedBySize(w.readCtx(), d.UserID, size)
 	if err != nil || len(candidates) == 0 {
 		return false
@@ -55,6 +60,9 @@ func (w *Worker) linkMatch(d *Download, size int64, pc contentid.PieceCheck) boo
 			continue
 		}
 		if _, err := w.store.linkIf(w.writeCtx(), *d, cand.FilePath, size, still); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return true // the row no longer belongs to this init
+			}
 			log.Printf("downloads: dedup link failed for #%d: %v", d.ID, err)
 			return false
 		}

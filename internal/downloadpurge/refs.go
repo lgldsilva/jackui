@@ -86,7 +86,7 @@ func (p *Purger) newDataRefs(remaining []downloads.Download) *dataRefs {
 }
 
 func (r *dataRefs) add(d downloads.Download) {
-	key := fmt.Sprintf("%d|%s|%s|%s", d.ID, d.Status, d.FilePath, d.CompletionDest)
+	key := fmt.Sprintf("%d|%t|%s|%s|%s", d.ID, d.Linked, d.Status, d.FilePath, d.CompletionDest)
 	if r.seen[key] {
 		return
 	}

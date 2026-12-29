@@ -174,6 +174,9 @@ func TestCompleteGroup_FailedHandOffRegistersNothing(t *testing.T) {
 func startFixtureMove(t *testing.T, s *Store, ids ...int) {
 	t.Helper()
 	for _, id := range ids {
+		if _, err := s.PromoteToDownloading(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
 		if ok, err := s.StartMove(t.Context(), 1, id); err != nil || !ok {
 			t.Fatalf("start move #%d: %v, %v", id, ok, err)
 		}

@@ -204,3 +204,17 @@ func TestRootNotCreatedYetBehindALink(t *testing.T) {
 		t.Error("the real path must be private before the folder exists")
 	}
 }
+
+func TestAboveRefusesInconclusiveResolution(t *testing.T) {
+	s := &Set{}
+	s.Replace([]string{t.TempDir()})
+	s.links.eval = func(path string) (string, error) {
+		if path == "/alias/media" {
+			return "", os.ErrPermission
+		}
+		return path, nil
+	}
+	if !s.Above("/alias/media") {
+		t.Error("cannot rule out a private descendant")
+	}
+}

@@ -53,7 +53,7 @@ func collectWalkEntry(out *[]Entry, mountAbs, path string, d fs.DirEntry, walkEr
 		return nil
 	}
 	if d.IsDir() {
-		if strings.HasPrefix(d.Name(), ".") || privateroots.Default.Is(path) {
+		if strings.HasPrefix(d.Name(), ".") || privateroots.Default.SkipRoot(path) {
 			return filepath.SkipDir
 		}
 		return nil
@@ -186,7 +186,7 @@ func collectCleanupDir(dirs *[]string, root, path string, d fs.DirEntry, walkErr
 	if walkErr != nil || !d.IsDir() {
 		return nil
 	}
-	if path != root && (strings.HasPrefix(d.Name(), ".") || privateroots.Default.Is(path)) {
+	if path != root && (strings.HasPrefix(d.Name(), ".") || privateroots.Default.SkipRoot(path)) {
 		return filepath.SkipDir // never descend into / remove internal dotdirs
 	}
 	*dirs = append(*dirs, path)

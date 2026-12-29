@@ -78,7 +78,11 @@ func TestLinkMatch_LinksByteIdenticalCandidate(t *testing.T) {
 	}
 
 	w := &Worker{store: s}
-	newDL := &Download{UserID: 1, InfoHash: "newhash", FileIndex: 0, Magnet: "magnet:newhash", Name: "New"}
+	newDL, err := s.Create(t.Context(), Download{UserID: 1, InfoHash: "newhash", FileIndex: 0, Magnet: "magnet:newhash", Name: "New"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setDownloading(t, s, *newDL)
 	if !w.linkMatch(newDL, size, pieceCheckOver(data, 1024)) {
 		t.Fatal("a byte-identical candidate must be linked")
 	}
@@ -106,7 +110,12 @@ func TestLinkMatch_SkipsSameTorrentAndMismatch(t *testing.T) {
 	if _, err := s.CreateLinked(context.Background(), Download{UserID: 2, InfoHash: "h", FileIndex: 0, Magnet: "m"}, writeTmp(t, data), size); err != nil {
 		t.Fatalf("seed same-torrent: %v", err)
 	}
-	if w.linkMatch(&Download{UserID: 2, InfoHash: "h", FileIndex: 0}, size, pc) {
+	row, err := s.Create(t.Context(), Download{UserID: 2, InfoHash: "h", FileIndex: 1, Magnet: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setDownloading(t, s, *row)
+	if w.linkMatch(row, size, pc) {
 		t.Fatal("a candidate from the same torrent must be skipped")
 	}
 
@@ -116,12 +125,22 @@ func TestLinkMatch_SkipsSameTorrentAndMismatch(t *testing.T) {
 	if _, err := s.CreateLinked(context.Background(), Download{UserID: 3, InfoHash: "orig", FileIndex: 0, Magnet: "m"}, writeTmp(t, diff), size); err != nil {
 		t.Fatalf("seed mismatch: %v", err)
 	}
-	if w.linkMatch(&Download{UserID: 3, InfoHash: "newhash", FileIndex: 0, Magnet: "m"}, size, pc) {
+	row, err = s.Create(t.Context(), Download{UserID: 3, InfoHash: "newhash", FileIndex: 0, Magnet: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setDownloading(t, s, *row)
+	if w.linkMatch(row, size, pc) {
 		t.Fatal("a same-size but different-content candidate must not link")
 	}
 
 	// Empty: no candidate of this size for user 9 → false.
-	if w.linkMatch(&Download{UserID: 9, InfoHash: "x", FileIndex: 0}, size, pc) {
+	row, err = s.Create(t.Context(), Download{UserID: 9, InfoHash: "x", FileIndex: 1, Magnet: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setDownloading(t, s, *row)
+	if w.linkMatch(row, size, pc) {
 		t.Fatal("no candidate must mean no link")
 	}
 }

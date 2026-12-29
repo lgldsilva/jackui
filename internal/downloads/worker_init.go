@@ -204,8 +204,7 @@ func (w *Worker) initTarget(ctx context.Context, d *Download, hash metainfo.Hash
 	f := files[fileIdx]
 	// Cross-torrent dedup (#23): if this exact file is already on disk from another
 	// completed download, adopt it (link) instead of re-downloading from the swarm.
-	// ok=false makes the caller return without tracking; the row is already a
-	// completed link, and the idle torrent (no piece wanted) is evicted normally.
+	// Stop without tracking if the row was linked or ceased to be active.
 	if w.tryLinkExisting(d, hash, fileIdx, f) {
 		return nil, nil, false
 	}

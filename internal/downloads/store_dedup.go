@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -14,7 +15,14 @@ import (
 // (user, info_hash, file_index) key: an existing row is converted to the
 // linked/completed state instead of duplicated.
 func (s *Store) CreateLinked(ctx context.Context, d Download, externalPath string, fileSize int64) (*Download, error) {
+	d.ID = 0 // manual link by key
 	return s.linkIf(ctx, d, externalPath, fileSize, func() error { return nil })
+}
+
+// CreateLinkedFile rechecks the file examined by the caller under the files claim.
+func (s *Store) CreateLinkedFile(ctx context.Context, d Download, path string, info os.FileInfo) (*Download, error) {
+	d.ID = 0
+	return s.linkIf(ctx, d, path, info.Size(), checkFileAt(path, info, nil))
 }
 
 // linkIf is CreateLinked, given up when still fails. It is asked while no removal
@@ -47,6 +55,18 @@ func (s *Store) linkIf(ctx context.Context, d Download, externalPath string, fil
 }
 
 func (s *Store) linkRow(ctx context.Context, x execer, d Download, externalPath string, fileSize int64) (id int, err error) {
+	// A worker can only convert the very row whose init checked the file.
+	// A delete, re-add or pause during that read wins.
+	if d.ID != 0 {
+		lower, upper := hashSpellings(d.InfoHash)
+		err = x.QueryRowContext(ctx, `
+			UPDATE downloads SET status=?, file_path=?, file_size=?, bytes_downloaded=?,
+				linked=1, error='', completed_at=CURRENT_TIMESTAMP
+			WHERE id=? AND user_id=? AND info_hash IN (?, ?) AND file_index=?
+				AND status=? AND archived_at IS NULL RETURNING id`,
+			StatusCompleted, externalPath, fileSize, fileSize, d.ID, d.UserID, lower, upper, d.FileIndex, StatusDownloading).Scan(&id)
+		return id, err
+	}
 	if existing, _ := s.getByKeyWith(ctx, x, d.UserID, d.InfoHash, d.FileIndex); existing != nil {
 		_, err := x.ExecContext(ctx, `
 			UPDATE downloads SET status=?, file_path=?, file_size=?, bytes_downloaded=?,

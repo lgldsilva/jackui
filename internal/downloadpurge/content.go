@@ -60,6 +60,9 @@ func (r *dataRefs) verify(f dataFile, root dataRoot, rel string) (os.FileInfo, e
 	if meta == nil {
 		return nil, errNoMetainfo
 	}
+	if f.index >= 0 && f.index < len(meta.files) && meta.files[f.index].Pad {
+		return nil, errNotOurs
+	}
 	info, err := r.prove(meta, f, reader{root: root, rel: rel, f: f, meta: meta, dataDir: filepath.Clean(r.p.dataDir)})
 	if (errors.Is(err, errUnverified) || errors.Is(err, errDiffers) || errors.Is(err, errOtherFile)) && f.part && !f.recorded {
 		return nil, errNotOurs // its name was a guess

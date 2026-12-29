@@ -102,6 +102,19 @@ func (s *Store) markTried(ctx context.Context, watchlistID int, infoHash string)
 	return err
 }
 
+// stillPending checks one release just before dispatch. An edit can empty the
+// backlog and re-enable the same search while the previous enqueue runs.
+func (s *Store) stillPending(ctx context.Context, wl *Watchlist, hash string) (bool, error) {
+	var pending bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM watchlist_backlog b JOIN watchlists w ON w.id=b.watchlist_id
+		WHERE b.watchlist_id=? AND b.info_hash=? AND w.user_id=? AND w.auto_download<>0
+		  AND w.query=b.query AND w.category=b.category AND w.query=? AND w.category=?
+		  AND w.min_seeders=? AND w.min_resolution=? AND w.max_size_bytes=? AND w.codec=?
+	)`, wl.ID, hash, wl.UserID, wl.Query, wl.Category, wl.MinSeeders, wl.MinResolution, wl.MaxSizeBytes, wl.Codec).Scan(&pending)
+	return pending, err
+}
+
 // autoPass is what one pass has done with a watch's backlog so far.
 type autoPass struct {
 	tried  map[string]bool
@@ -136,6 +149,14 @@ func (w *Worker) drainBacklog(ctx context.Context, wl *Watchlist, p *autoPass) {
 			return
 		}
 		if p.tried[r.InfoHash] {
+			continue
+		}
+		pending, err := w.store.stillPending(ctx, wl, r.InfoHash)
+		if err != nil {
+			log.Printf("watchlist[%d]: checking a waiting release failed: %v", wl.ID, err)
+			return
+		}
+		if !pending {
 			continue
 		}
 		p.tried[r.InfoHash] = true
