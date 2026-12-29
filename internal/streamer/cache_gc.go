@@ -145,6 +145,13 @@ func (s *Streamer) buildActiveMaps() (map[string]bool, map[string]string, int) {
 // ClearAll drops every active torrent and wipes the DataDir, *except* favorites.
 // Favorites are preserved on disk; their active torrent is dropped but files remain.
 func (s *Streamer) ClearAll() error {
+	keeps, err := s.newCacheKeeper() // before anything stops: it may refuse
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil // no cache folder: the listing below finds nothing
+	}
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	hashes := make([]metainfo.Hash, 0, len(s.active))
 	for h := range s.active {
@@ -182,6 +189,11 @@ func (s *Streamer) ClearAll() error {
 		if s.evictionBlocked(name) {
 			continue
 		}
+		if held, err := keeps(name); err != nil {
+			return err
+		} else if held {
+			continue
+		}
 		_ = os.RemoveAll(filepath.Join(s.cfg.DataDir, name))
 	}
 	return nil
@@ -197,6 +209,11 @@ func (s *Streamer) ClearEntry(name string) error {
 	}
 	if s.favs != nil && s.isFavoriteBG(clean) {
 		return fmt.Errorf("entry %q is a favorite — unfavorite it before removing", clean)
+	}
+	if _, err := os.Lstat(filepath.Join(s.cfg.DataDir, clean)); err == nil {
+		if err := s.entryFree(clean); err != nil {
+			return err
+		}
 	}
 	if err := s.dropEntryTorrent(clean); err != nil {
 		return err
@@ -222,6 +239,19 @@ func (s *Streamer) ClearEntry(name string) error {
 	return os.RemoveAll(full)
 }
 
+// entryFree is nil when nobody keeps anything in the entry.
+func (s *Streamer) entryFree(name string) error {
+	keeps, err := s.newCacheKeeper()
+	if err != nil {
+		return err
+	}
+	held, err := keeps(name)
+	if err == nil && held {
+		err = fmt.Errorf("entry %q holds finished downloads or a configured folder", name)
+	}
+	return err
+}
+
 // enforceCacheLimit evicts oldest inactive entries until total size <= maxSize.
 // Only inactive entries are touched — active torrents are protected.
 // Two-tier LRU: plain entries go first; favorites are only touched when the
@@ -237,6 +267,12 @@ func (s *Streamer) enforceCacheLimit() {
 		return
 	}
 	if stats.TotalSize <= s.cfg.MaxCacheSize {
+		return
+	}
+
+	keeps, err := s.newCacheKeeper()
+	if err != nil {
+		log.Printf("streamer: cache over its limit but not cleaned: %v", err)
 		return
 	}
 
@@ -261,7 +297,7 @@ func (s *Streamer) enforceCacheLimit() {
 		return plain[i].ModTime.Before(plain[j].ModTime)
 	})
 
-	remaining := s.evictCandidates(plain, stats.TotalSize)
+	remaining := s.evictCandidates(plain, stats.TotalSize, keeps)
 	if remaining <= s.cfg.MaxCacheSize {
 		return
 	}
@@ -272,7 +308,7 @@ func (s *Streamer) enforceCacheLimit() {
 	sort.Slice(favorited, func(i, j int) bool {
 		return favorited[i].ModTime.Before(favorited[j].ModTime)
 	})
-	s.evictCandidates(favorited, remaining)
+	s.evictCandidates(favorited, remaining, keeps)
 }
 
 // evictCandidates deletes entries oldest-first until total size drops to/below
@@ -280,7 +316,7 @@ func (s *Streamer) enforceCacheLimit() {
 // time; each is re-checked with evictionBlocked under the lock right before
 // removal, so one that became active in the gap is skipped instead of deleted.
 // Returns the total size left after eviction so callers can chain a second tier.
-func (s *Streamer) evictCandidates(candidates []CacheEntry, total int64) int64 {
+func (s *Streamer) evictCandidates(candidates []CacheEntry, total int64, keeps cacheKeeper) int64 {
 	current := total
 	for _, e := range candidates {
 		if current <= s.cfg.MaxCacheSize {
@@ -290,6 +326,14 @@ func (s *Streamer) evictCandidates(candidates []CacheEntry, total int64) int64 {
 		// snapshot and now, loading this entry into s.active. Deleting it then
 		// would kill the file out from under an active HLS transcode.
 		if s.evictionBlocked(e.Path) {
+			continue
+		}
+		held, err := keeps(e.Path)
+		if err != nil {
+			log.Printf("streamer: cache over its limit but not cleaned: %v", err)
+			break
+		}
+		if held {
 			continue
 		}
 		log.Printf("streamer: cache over %s, evicting %s (%s, mtime=%s)",

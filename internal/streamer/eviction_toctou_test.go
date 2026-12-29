@@ -84,7 +84,7 @@ func Test_evictCandidates_SkipsBlocked(t *testing.T) {
 		{Path: "keep-me", Size: 64 * 1024},
 		{Path: "evict-me", Size: 64 * 1024},
 	}
-	s.evictCandidates(candidates, 128*1024)
+	s.evictCandidates(candidates, 128*1024, nobodyKeeps)
 
 	if _, err := os.Stat(filepath.Join(dir, "keep-me")); os.IsNotExist(err) {
 		t.Error("blocked candidate was evicted; the re-check should have skipped it")
@@ -113,7 +113,7 @@ func Test_evictCandidates_StopsAtLimit(t *testing.T) {
 	s.evictCandidates([]CacheEntry{
 		{Path: "old", Size: 64 * 1024},
 		{Path: "newer", Size: 64 * 1024},
-	}, 128*1024)
+	}, 128*1024, nobodyKeeps)
 
 	if _, err := os.Stat(filepath.Join(dir, "old")); !os.IsNotExist(err) {
 		t.Error("oldest candidate should have been evicted")
@@ -164,3 +164,5 @@ func Test_EnforceCacheLimit_RaceWithViewerChurn(t *testing.T) {
 	s.AcquireViewer(h)
 	<-done
 }
+
+func nobodyKeeps(string) (bool, error) { return false, nil }

@@ -24,31 +24,68 @@ const reservedTimeout = 10 * time.Second
 // onDrive are known by name only.
 func reservedEntries(dataDir string, paths, onDrive, entries []string) (map[string]bool, error) {
 	return boundedfs.Do(reservedTimeout, func(ctx context.Context) (map[string]bool, error) {
-		r := reservedSearch{ctx: ctx, seen: map[string]bool{}, same: map[uint64][]os.FileInfo{}, named: map[string]bool{}}
-		r.roots = []string{filepath.Clean(dataDir)}
-		if real, err := filepath.EvalSymlinks(dataDir); err != nil {
+		r, err := newReservedSearch(ctx, dataDir, paths, onDrive)
+		if err != nil {
 			return nil, err
-		} else if real != r.roots[0] {
-			r.roots = append(r.roots, real)
-		}
-		for _, p := range paths {
-			if err := r.add(p); err != nil {
-				return nil, err
-			}
-		}
-		for _, p := range onDrive {
-			r.named[entryOf(r.roots, p)] = true
 		}
 		out := map[string]bool{}
 		for _, name := range entries {
-			held, err := r.leadsThere(filepath.Join(dataDir, name))
-			if err != nil {
+			if out[name], err = r.holds(ctx, name); err != nil {
 				return nil, err
 			}
-			out[name] = held || r.named[name]
 		}
 		return out, nil
 	})
+}
+
+func newReservedSearch(ctx context.Context, dataDir string, paths, onDrive []string) (*reservedSearch, error) {
+	r := &reservedSearch{seen: map[string]bool{}, same: map[uint64][]os.FileInfo{}, named: map[string]bool{}}
+	r.roots = []string{filepath.Clean(dataDir)}
+	if real, err := filepath.EvalSymlinks(dataDir); err != nil {
+		return nil, err
+	} else if real != r.roots[0] {
+		r.roots = append(r.roots, real)
+	}
+	for _, p := range paths {
+		if err := r.add(ctx, p); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range onDrive {
+		r.named[entryOf(r.roots, p)] = true
+	}
+	return r, nil
+}
+
+// cacheKeeper tells whether an entry holds what others keep, whatever its name:
+// asked before every deletion that does not go through the TTL. In doubt it
+// fails, and nothing more may be deleted.
+type cacheKeeper func(entry string) (bool, error)
+
+// newCacheKeeper reads the finished downloads, the seeds and the configured
+// folders once.
+func (s *Streamer) newCacheKeeper() (cacheKeeper, error) {
+	s.mu.Lock()
+	holds, folders := s.ttl.holds, s.ttl.reserved
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), expiryReadTimeout)
+	defer cancel()
+	paths, onDrive, err := holds.loadPaths(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	if folders != nil {
+		paths = append(paths, folders()...)
+	}
+	r, err := boundedfs.Do(reservedTimeout, func(ctx context.Context) (*reservedSearch, error) {
+		return newReservedSearch(ctx, s.cfg.DataDir, paths, onDrive)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func(entry string) (bool, error) {
+		return boundedfs.Do(reservedTimeout, func(ctx context.Context) (bool, error) { return r.holds(ctx, entry) })
+	}, nil
 }
 
 // missing: nothing can be at a path that goes through a file either.
@@ -57,7 +94,6 @@ func missing(err error) bool {
 }
 
 type reservedSearch struct {
-	ctx   context.Context
 	roots []string // the cache folder, as configured and as it really is
 	named map[string]bool
 	seen  map[string]bool
@@ -66,7 +102,7 @@ type reservedSearch struct {
 	same map[uint64][]os.FileInfo
 }
 
-func (r *reservedSearch) add(p string) error {
+func (r *reservedSearch) add(ctx context.Context, p string) error {
 	if p == "" {
 		return nil
 	}
@@ -83,7 +119,7 @@ func (r *reservedSearch) add(p string) error {
 			return err
 		}
 	}
-	return r.ctx.Err()
+	return ctx.Err()
 }
 
 func (r *reservedSearch) addChain(p string) error {
@@ -110,9 +146,16 @@ func (r *reservedSearch) known(fi os.FileInfo) bool {
 	return false
 }
 
+func (r *reservedSearch) holds(ctx context.Context, entry string) (bool, error) {
+	if r.named[entry] {
+		return true, nil
+	}
+	return r.leadsThere(ctx, filepath.Join(r.roots[0], entry))
+}
+
 // leadsThere looks at the entry and at everything in it: a single file may be
 // mounted elsewhere too.
-func (r *reservedSearch) leadsThere(entry string) (bool, error) {
+func (r *reservedSearch) leadsThere(ctx context.Context, entry string) (bool, error) {
 	fi, err := os.Stat(entry)
 	if err != nil || r.known(fi) {
 		return true, nil // gone or a broken link: not ours to expire now
@@ -120,7 +163,7 @@ func (r *reservedSearch) leadsThere(entry string) (bool, error) {
 	found := false
 	err = filepath.WalkDir(entry, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil {
-			err = r.ctx.Err()
+			err = ctx.Err()
 		}
 		if err != nil {
 			return err

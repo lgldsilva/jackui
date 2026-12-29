@@ -28,8 +28,9 @@ func TestReservedFolders(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Stream.DownloadDir, cfg.Stream.SharedDir = "/dl", "/shared"
 	cfg.External.Mounts = []config.ExternalMount{{Name: "NAS", Path: "/nas"}}
+	cfg.Stream.PromoteDirs = []config.PromoteDir{{Name: "Filmes", Path: "/films"}}
 	got := reservedFolders(cfg, "/data")
-	for _, want := range []string{"/dl", "/shared", "/nas", "/data/local-cache"} {
+	for _, want := range []string{"/dl", "/shared", "/nas", "/films", "/data/local-cache"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("%q is not reserved: %q", want, got)
 		}
