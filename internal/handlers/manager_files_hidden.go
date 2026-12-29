@@ -9,6 +9,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/publicationdrive"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/publicationrequest"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -44,6 +45,8 @@ type managerCurtain struct {
 	// labelled are torrents whose download carries a hidden name that is still
 	// the label it was added with: it counts only until the real one is known.
 	labelled map[string]bool
+	// remote are the hidden names as Drive has them, cleaned and shortened.
+	remote map[string]bool
 	// mounts are the destinations' folders on disk.
 	mounts map[managerDestination]string
 }
@@ -52,7 +55,14 @@ type managerDestination struct{ account, logical string }
 
 func newManagerCurtain(ctx context.Context, filter hiddenDownloadFilter, dests ManagerDriveDestinations, known ManagerKnownTorrents) (*managerCurtain, error) {
 	m := &managerCurtain{hiddenDownloadFilter: filter, known: known, hashes: map[string]bool{}, files: map[string]bool{},
-		roots: map[string]string{}, learned: map[string]bool{}, named: map[string]bool{}, labelled: map[string]bool{}, mounts: map[managerDestination]string{}}
+		roots: map[string]string{}, learned: map[string]bool{}, named: map[string]bool{}, labelled: map[string]bool{}, mounts: map[managerDestination]string{}, remote: map[string]bool{}}
+	for name := range filter.curtain.Names {
+		for _, n := range publicationrequest.RemoteNames(name) {
+			m.remote[strings.ToLower(n)] = true
+		}
+	}
+	delete(m.remote, "")
+	delete(m.remote, "_") // the stand-in for a name with nothing usable
 	if dests == nil || len(filter.prefixes) == 0 {
 		return m, nil
 	}
@@ -205,7 +215,7 @@ func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
 // torrent's own is not on record: the file's, which is also the torrent's when it
 // has a single one, and the pack folder's, "<torrent name> [<hash8>]".
 func (m *managerCurtain) hidesByRemoteName(hash string, in publicationintent.Intent) bool {
-	if curtainHidden(hash, in.DisplayName, m.curtain) {
+	if m.remote[strings.ToLower(in.DisplayName)] || curtainHidden(hash, in.DisplayName, m.curtain) {
 		return true
 	}
 	if len(hash) < 8 {
@@ -213,7 +223,7 @@ func (m *managerCurtain) hidesByRemoteName(hash string, in publicationintent.Int
 	}
 	for part := range strings.SplitSeq(in.RemoteDir, "/") {
 		if name, ok := strings.CutSuffix(part, " ["+hash[:8]+"]"); ok {
-			return curtainHidden(hash, name, m.curtain)
+			return m.remote[strings.ToLower(name)] || curtainHidden(hash, name, m.curtain)
 		}
 	}
 	return false

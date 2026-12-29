@@ -138,6 +138,8 @@ func TestManagerFiles_DriveCopiesHonourTheCurtain(t *testing.T) {
 		{name: "a file named like a favourite, torrent still downloading", known: &knownFake{}, filter: names("one.mkv"), want: []string{"drive:k1", "local:9:0"},
 			rows:    []downloads.Download{{ID: 9, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Pack", FilePath: "/cache/Pack/one.mkv", Status: downloads.StatusDownloading}},
 			intents: []publicationintent.Intent{mgrIntent("k1", mgrHashA, "0", "", "one.mkv")}},
+		{name: "torrent by a name Drive does not take", known: &knownFake{}, filter: names(`pa/c\k`), want: []string{},
+			intents: []publicationintent.Intent{mgrIntent("d1", mgrHashA, "0", "Pa_c_k ["+mgrHashA[:8]+"]", "one.mkv"), mgrIntent("d2", mgrHashB, "0", "", `pa_c\k`)}},
 		{name: "torrent by name, path and label sent with the request", known: &knownFake{}, filter: names("pack"), want: []string{"drive:p3", "local:8:0"}, intents: pack,
 			rows: []downloads.Download{{ID: 8, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "Show S01E01", FilePath: "Pack/one.mkv", Status: downloads.StatusPaused}}},
 		{name: "local sub-folder, record without that file", rows: []downloads.Download{whole}, filter: paths("/data/Pack/Extras"), want: []string{"drive:p1", "drive:p3", "local:1"}, intents: pack,

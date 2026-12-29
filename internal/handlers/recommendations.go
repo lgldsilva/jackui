@@ -3,7 +3,11 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -48,19 +52,42 @@ var (
 )
 
 type recCacheEntry struct {
-	at     time.Time
-	reveal bool // the curtain state this result was built under (see Recommendations)
-	items  []recItem
+	at      time.Time
+	curtain string // what was hidden when this result was built (see recCurtainKey)
+	items   []recItem
 }
 
-// recCacheGet returns the memoized result only when it's fresh AND was built
-// under the same reveal-curtain state — flipping the easter egg changes the seed
-// set, so a mismatched entry is a miss (rebuilt with the new state).
-func recCacheGet(userID int, reveal bool, now time.Time) ([]recItem, bool) {
+// recCurtainKey names what the request must not see: the cache answers only while
+// it stays the same, so a title just hidden stops surfacing at once.
+func recCurtainKey(c *gin.Context, s *streamer.Streamer, userID int) (string, error) {
+	if middleware.IsRevealHidden(c) {
+		return "open", nil
+	}
+	curtain, err := hiddenCurtain(c, s, userID, false)
+	if err != nil || s == nil || s.Favorites() == nil {
+		return "", err
+	}
+	paths, err := collectHiddenLocalPaths(c.Request.Context(), s, userID, false)
+	if err != nil {
+		log.Printf("hidden curtain: local paths query failed (failing closed): %v", err)
+		return "", errCurtainUnavailable
+	}
+	local := make([]string, 0, len(paths))
+	for _, p := range paths {
+		local = append(local, fmt.Sprintf("%q/%q", p.Mount, p.Path))
+	}
+	slices.Sort(local)
+	return fmt.Sprintf("%q %q %q", slices.Sorted(maps.Keys(curtain.Hashes)), slices.Sorted(maps.Keys(curtain.Names)), local), nil
+}
+
+// recCacheGet returns the memoized result only when it's fresh AND was built with
+// the same things hidden — they change the seed set, so a mismatched entry is a
+// miss (rebuilt with the new state).
+func recCacheGet(userID int, curtain string, now time.Time) ([]recItem, bool) {
 	recCacheMu.Lock()
 	defer recCacheMu.Unlock()
 	e, ok := recCache[userID]
-	if !ok || now.Sub(e.at) > recTTL || e.reveal != reveal {
+	if !ok || now.Sub(e.at) > recTTL || e.curtain != curtain {
 		return nil, false
 	}
 	return e.items, true
@@ -72,7 +99,7 @@ func recCacheGeneration() uint64 {
 	return recCacheEpoch
 }
 
-func recCachePutIfCurrent(userID int, reveal bool, items []recItem, now time.Time, generation uint64) {
+func recCachePutIfCurrent(userID int, curtain string, items []recItem, now time.Time, generation uint64) {
 	recCacheMu.Lock()
 	defer recCacheMu.Unlock()
 	if generation != recCacheEpoch {
@@ -85,7 +112,7 @@ func recCachePutIfCurrent(userID int, reveal bool, items []recItem, now time.Tim
 			delete(recCache, uid)
 		}
 	}
-	recCache[userID] = recCacheEntry{at: now, reveal: reveal, items: items}
+	recCache[userID] = recCacheEntry{at: now, curtain: curtain, items: items}
 }
 
 // recCacheInvalidate drops the user's memoized result so the next GET rebuilds
@@ -113,7 +140,7 @@ func recCacheInvalidate(userID int) {
 // Hidden content & the reveal curtain: hidden-folder titles are reveal-AWARE.
 // With the easter egg closed they're dropped before seeding (no "Because you watched
 // <hidden>" leak); with it open they DO seed, like every other hidden listing.
-// The result cache is keyed by that curtain state so flipping it rebuilds.
+// The result cache is keyed by what is hidden, so any change to it rebuilds.
 // The user can also explicitly dismiss a recommendation; dismissed titles are
 // excluded so a rebuild never resurfaces them.
 func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) gin.HandlerFunc {
@@ -125,9 +152,14 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 		userID, _, _ := auth.UserIDFromCtx(ctx)
 		reveal := middleware.IsRevealHidden(ctx)
 
+		curtain, err := recCurtainKey(ctx, s, userID)
+		if abortIfNoCurtain(ctx, err) {
+			return
+		}
+
 		now := time.Now()
 		generation := recCacheGeneration()
-		if cached, ok := recCacheGet(userID, reveal, now); ok {
+		if cached, ok := recCacheGet(userID, curtain, now); ok {
 			ctx.JSON(http.StatusOK, cached)
 			return
 		}
@@ -161,7 +193,7 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 			httpshared.RespondErrorMessage(ctx, http.StatusServiceUnavailable, ErrTMDBDisabled)
 			return
 		}
-		recCachePutIfCurrent(userID, reveal, out, now, generation)
+		recCachePutIfCurrent(userID, curtain, out, now, generation)
 		ctx.JSON(http.StatusOK, out)
 	}
 }
