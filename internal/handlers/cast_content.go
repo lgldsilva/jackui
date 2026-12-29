@@ -128,7 +128,11 @@ func (c CastContent) Stat(ctx context.Context, userID int, hash string, file int
 // database that fails does not stop it: the session ends if that lasts. Reads
 // that wait for the swarm end with ctx.
 func (c CastContent) Open(ctx context.Context, userID int, hash string, file int) (io.ReadSeekCloser, error) {
-	h, err := c.guarded(ctx, userID, hash, file, false)
+	return c.open(ctx, userID, hash, file, false)
+}
+
+func (c CastContent) open(ctx context.Context, userID int, hash string, file int, sure bool) (io.ReadSeekCloser, error) {
+	h, err := c.guarded(ctx, userID, hash, file, sure)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +160,7 @@ func (c CastContent) castSidecar(ctx context.Context, userID int, hash string, f
 	if ext := lowerExt(f.Name); ext != ".srt" && ext != ".vtt" || f.Size > maxCastSubtitle {
 		return nil, errCastSubtitle
 	}
-	r, err := c.Open(ctx, userID, hash, file)
+	r, err := c.open(ctx, userID, hash, file, true)
 	if err != nil {
 		return nil, err
 	}

@@ -160,6 +160,9 @@ func TestCastAsksAboutPrivateDriveCopies(t *testing.T) {
 	if _, err := e.api.Content.Stat(ctx, e.ids["ana"], castHash, 0); !errors.Is(err, policy.err) {
 		t.Errorf("stat without a database: %v", err)
 	}
+	if _, err := e.api.Content.open(ctx, e.ids["ana"], castHash, 1, true); !errors.Is(err, policy.err) {
+		t.Errorf("a new session read its subtitle without a database: %v", err)
+	}
 	if f, err := e.api.Content.Open(ctx, e.ids["ana"], castHash, 0); err != nil {
 		t.Errorf("a session already allowed stops at once: %v", err)
 	} else {
