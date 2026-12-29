@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const playSingle = vi.fn()
-const m = vi.hoisted(() => ({ favorites: vi.fn(), folders: vi.fn(), remove: vi.fn() }))
+const m = vi.hoisted(() => ({ favorites: vi.fn(), folders: vi.fn(), remove: vi.fn(), setFolder: vi.fn(), setFolderBatch: vi.fn() }))
 
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
@@ -16,6 +16,8 @@ vi.mock('../api/client', async () => {
     folderList: (...a: unknown[]) => m.folders(...a),
     downloadsList: vi.fn().mockResolvedValue([]),
     favoriteRemove: (...a: unknown[]) => m.remove(...a),
+    favoriteSetFolder: (...a: unknown[]) => m.setFolder(...a),
+    favoriteSetFolderBatch: (...a: unknown[]) => m.setFolderBatch(...a),
   }
 })
 vi.mock('../auth/AuthContext', async () => {
@@ -104,6 +106,47 @@ describe('FavoritesPage in TV mode', () => {
     expect(m.remove).not.toHaveBeenCalled()
     expect(historyBack).not.toHaveBeenCalled()
     expect(screen.getByText('Alpha')).toBeInTheDocument()
+  })
+
+  describe('folder selects', () => {
+    const folders = ['Films', 'Shows'].map((name, i) => ({ id: i + 1, userId: 1, name, parentId: null, position: i, createdAt: '' }))
+    beforeEach(() => {
+      m.folders.mockResolvedValue(folders)
+      m.setFolder.mockResolvedValue(undefined)
+      m.setFolderBatch.mockResolvedValue({ affected: 1, total: 1, failed: [] })
+    })
+
+    // Regression: Left/Right on the way through moved the favorite each time.
+    it('passing over the one of a card moves nothing; choosing and confirming does', async () => {
+      const user = userEvent.setup()
+      await renderFavorites()
+      const select = await within(card('Alpha')).findByRole('combobox')
+      select.focus()
+      for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowRight']) pressKey(key, select)
+      expect(m.setFolder).not.toHaveBeenCalled()
+
+      select.focus()
+      fireEvent.change(select, { target: { value: '2' } }) // picked in the list OK opens
+      expect(m.setFolder).not.toHaveBeenCalled()
+      pressKey('ArrowDown')
+      expect(within(card('Alpha')).getByRole('button', { name: 'Move' })).toHaveFocus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(m.setFolder.mock.calls.map(c => c.slice(0, 2))).toEqual([['Alpha', 2]]))
+      expect(playSingle).not.toHaveBeenCalled()
+    })
+
+    it('neither does the one of the selection bar', async () => {
+      await renderFavorites()
+      fireEvent.click(within(card('Alpha')).getByRole('checkbox'))
+      const select = await screen.findByRole('combobox', { name: 'Move to…' })
+      select.focus()
+      for (const key of ['ArrowRight', 'ArrowLeft']) pressKey(key, select)
+      expect(m.setFolderBatch).not.toHaveBeenCalled()
+
+      fireEvent.change(select, { target: { value: 'root' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Move 1' }))
+      await waitFor(() => expect(m.setFolderBatch.mock.calls.map(c => c.slice(0, 2))).toEqual([[['Alpha'], null]]))
+    })
   })
 
   it('does not move focus with the arrows when TV mode is off', async () => {

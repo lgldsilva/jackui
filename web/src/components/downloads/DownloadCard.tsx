@@ -20,6 +20,7 @@ import { DriveBadge } from '../publication/DrivePublicationCard'
 import { SaveDownloadButton } from './SaveFileButtons'
 import { ArchiveButton } from './ArchiveActions'
 import { CardProgress, CardShell, RateChips, cardToneOf } from './CardParts'
+import { ConfirmSelect } from '../ConfirmSelect'
 
 function computeETA(d: DownloadEntry, t: TFunction): string {
   // Prefer backend-computed ETA (more accurate — uses live swarm rate)
@@ -217,19 +218,21 @@ export const DownloadCard = memo(function DownloadCard({ d, live, busy, selected
           <ActionButton onClick={onResume} disabled={busy} variant="info" icon={<Play className="w-3.5 h-3.5" />} label={isFailed ? t('downloads.page.retry') : t('downloads.page.resumeAction')} />
         )}
         {!isGuest && !archived && isActive && onSetPriority && (
-          <label className="flex items-center gap-1.5 text-xs text-text-secondary">
+          <div className="flex items-center gap-1.5 text-xs text-text-secondary">
             <span className="text-text-muted">{t('downloads.page.priority')}</span>
-            <select
+            <ConfirmSelect
               value={d.priority || 'normal'}
-              onChange={e => onSetPriority(e.target.value as DownloadPriority)}
+              label={t('downloads.page.priority')}
+              confirmLabel={t('downloads.page.priorityApply')}
+              onConfirm={v => onSetPriority(v as DownloadPriority)}
               disabled={busy}
               className="bg-surface-secondary border border-default rounded-lg px-2 py-1 text-text-primary text-xs disabled:opacity-50 focus:outline-none focus:border-cyan-500 transition-colors cursor-pointer"
             >
               <option value="low">{t('downloads.page.priorityLow')}</option>
               <option value="normal">{t('downloads.page.priorityNormal')}</option>
               <option value="high">{t('downloads.page.priorityHigh')}</option>
-            </select>
-          </label>
+            </ConfirmSelect>
+          </div>
         )}
         {!isGuest && !archived && isCompleted && onPromote && !d.keepSeeding && (
           <ActionButton

@@ -7,6 +7,7 @@ import { formatRate, formatBytesPair, formatDurationShort } from '../../lib/form
 import { KindBadge } from './KindBadge'
 import { TorrentStatusBadge } from './TorrentStatusBadge'
 import { ActionButton } from './ActionButton'
+import { ConfirmSelect } from '../ConfirmSelect'
 
 function computeTorrentETA(t: TorrentInfo): string {
   if (!t.totalSize || !t.downRate || t.downRate <= 0) return ''
@@ -151,19 +152,21 @@ export const TorrentCard = memo(function TorrentCard({ t: torrent, busy, onPause
           <ActionButton onClick={onPause} disabled={busy || isComplete} variant="neutral" icon={<Pause className="w-3.5 h-3.5" />} label={t('downloads.page.pause')} title={t('downloads.page.pauseTorrentTitle')} />
         )}
 
-        <label className="flex items-center gap-1.5 text-xs text-text-secondary">
+        <div className="flex items-center gap-1.5 text-xs text-text-secondary">
           <span className="text-text-muted">{t('downloads.page.priority')}</span>
-          <select
+          <ConfirmSelect
             value={priority}
-            onChange={e => onPriority(e.target.value as StreamPriority)}
+            label={t('downloads.page.priority')}
+            confirmLabel={t('downloads.page.priorityApply')}
+            onConfirm={v => onPriority(v as StreamPriority)}
             disabled={busy}
             className="bg-surface-secondary border border-default rounded-lg px-2 py-1 text-text-primary text-xs disabled:opacity-50 focus:outline-none focus:border-emerald-500 transition-colors cursor-pointer"
           >
             <option value="low">{t('downloads.page.priorityLow')}</option>
             <option value="normal">{t('downloads.page.priorityNormal')}</option>
             <option value="high">{t('downloads.page.priorityHigh')}</option>
-          </select>
-        </label>
+          </ConfirmSelect>
+        </div>
 
         {busy && <Loader2 className="w-3.5 h-3.5 animate-spin text-text-muted" />}
         {/* The global drop endpoint is admin-only (shared swarm — a non-admin
