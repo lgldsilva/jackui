@@ -218,3 +218,32 @@ func TestAboveRefusesInconclusiveResolution(t *testing.T) {
 		t.Error("cannot rule out a private descendant")
 	}
 }
+
+func TestSkipRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "privado")
+	if err := os.MkdirAll(filepath.Join(root, "ana"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	s := &Set{}
+	if s.SkipRoot(root) {
+		t.Error("nothing is private yet")
+	}
+	s.Replace([]string{root})
+	for path, want := range map[string]bool{
+		root:                        true,
+		alias:                       true,
+		filepath.Join(base, "gone"): true, // nobody can tell
+		base:                        false,
+		filepath.Join(root, "ana"):  false, // reached through its own mount
+		filepath.Join(alias, "ana"): false,
+	} {
+		if got := s.SkipRoot(path); got != want {
+			t.Errorf("SkipRoot(%q) = %v, want %v", path, got, want)
+		}
+	}
+}

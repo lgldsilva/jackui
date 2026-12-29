@@ -171,11 +171,11 @@ func (s *Set) Above(path string) bool {
 	if s.above(path) {
 		return true
 	}
-	real, err := s.links.resolve(path)
+	resolved, err := s.links.resolve(path)
 	if os.IsNotExist(err) {
-		real, err = s.links.follow(path)
+		resolved, err = s.links.follow(path)
 	}
-	return err != nil || s.above(real)
+	return err != nil || s.above(resolved)
 }
 
 func (s *Set) above(path string) bool {
@@ -193,8 +193,8 @@ func (s *Set) SkipRoot(path string) bool {
 	if s.Is(path) {
 		return true
 	}
-	real, err := s.links.resolve(path)
-	return err != nil || s.Is(real)
+	resolved, err := s.links.resolve(path)
+	return err != nil || s.Is(resolved)
 }
 
 func within(dir, path string) bool {

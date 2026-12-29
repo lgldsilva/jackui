@@ -137,7 +137,7 @@ func (w *Worker) failInit(ctx context.Context, rows []Download, f initFailure) i
 		}
 		log.Printf("downloads: init #%d (%s) failed %d times, giving up: %s", d.ID, d.InfoHash, maxInitRetries, f.msg)
 		if outcome != initOutcomeFailed {
-			go w.sendNtfy(context.Background(), "Download failed: "+rowLabel(d), f.msg, "x,torrent")
+			go w.sendNtfy(context.WithoutCancel(ctx), "Download failed: "+rowLabel(d), f.msg, "x,torrent")
 			outcome = initOutcomeFailed
 		}
 	}

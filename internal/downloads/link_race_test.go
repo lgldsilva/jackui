@@ -54,3 +54,34 @@ func TestListTouchingIncludesOlderLinkAtAlias(t *testing.T) {
 		t.Fatalf("old linked row not refreshed: %+v, %v", rows, err)
 	}
 }
+
+// The row was paused while its init looked for an identical file: the init must
+// stop there, and the row stays as the user left it.
+func TestLinkMatchStopsForARowNoLongerActive(t *testing.T) {
+	s, ctx := newTestStore(t), t.Context()
+	data := make([]byte, 4*1024)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+	size := int64(len(data))
+	if _, err := s.CreateLinked(ctx, Download{UserID: 1, InfoHash: "orig", Magnet: "m"}, writeTmp(t, data), size); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Create(ctx, Download{UserID: 1, InfoHash: "new", Magnet: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetStatus(ctx, 1, d.ID, StatusPaused); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{store: s}
+	if !w.linkMatch(d, size, pieceCheckOver(data, 1024)) {
+		t.Error("the init must not go on with a paused row")
+	}
+	if got := wantRow(t, s, *d, StatusPaused); got.Linked || got.FilePath != "" {
+		t.Errorf("a paused row was linked: %+v", got)
+	}
+	if w.linkMatch(&Download{UserID: 1, InfoHash: "new"}, size, pieceCheckOver(data, 1024)) {
+		t.Error("a row without an id cannot be linked")
+	}
+}

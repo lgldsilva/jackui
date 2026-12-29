@@ -57,6 +57,16 @@ type removal struct {
 	siblingKeepsTorrent bool
 }
 
+// note records what the row was using; both may be unknown.
+func (rm *removal) note(hash metainfo.Hash, f *torrent.File) {
+	if hash != (metainfo.Hash{}) {
+		rm.hash, rm.haveHash = hash, true
+	}
+	if f != nil {
+		rm.files = append(rm.files, f)
+	}
+}
+
 // removeState tears down a row's in-memory state. tombstone=true (a delete)
 // also records the id in `removed`, so a late init never re-promotes it; an
 // archive passes false — the row lives on and must start clean on unarchive
@@ -81,22 +91,12 @@ func (w *Worker) removeState(id int, infoHash string, tombstone bool) removal {
 	if cancel := w.pending[id]; cancel != nil {
 		cancel()
 		if f, claimed := w.pendingWant[id]; claimed {
-			if h := w.pendingHash[id]; h != (metainfo.Hash{}) {
-				rm.hash, rm.haveHash = h, true
-			}
-			if f != nil {
-				rm.files = append(rm.files, f)
-			}
+			rm.note(w.pendingHash[id], f)
 		}
 		w.clearPendingLocked(id)
 	}
 	if removed := w.tracked[id]; removed != nil {
-		if removed.hash != (metainfo.Hash{}) {
-			rm.hash, rm.haveHash = removed.hash, true
-		}
-		if removed.file != nil {
-			rm.files = append(rm.files, removed.file)
-		}
+		rm.note(removed.hash, removed.file)
 		delete(w.tracked, id)
 		w.unregisterLocked(removed) // drops streamer protection unless a sibling shares the name
 	}
