@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +53,35 @@ func TestActiveUses(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/bulk/a": true, "/bulk/b": false, "/cache/" + name: true, "/cache/" + name + "/x": true,
 		"/cache/" + name + ".part": true, "/cache/other": false, "/elsewhere/" + name: false,
+	} {
+		if got := s.ActiveUses(path); got != want {
+			t.Errorf("ActiveUses(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// Regression: a pack written straight to its destination is checked there before any
+// row says where it is, and its files looked like nobody's meanwhile.
+func TestActiveUses_WrittenInItsDestination(t *testing.T) {
+	f := newPackFixture(t)
+	s, dir := newRealStreamer(t)
+	h := f.cacheMetainfo(t, dir)
+	base, alias := t.TempDir(), filepath.Join(t.TempDir(), "alias")
+	f.writeUnder(t, filepath.Join(base, "pack"))
+	if err := os.Symlink(base, alias); err != nil {
+		t.Fatal(err)
+	}
+	spec := DownloadStorageSpec{BaseDir: base, Sanitize: strings.ToLower}
+	if _, err := s.EnsureActiveForDownload(t.Context(), packMagnet(h), spec); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		filepath.Join(base, "pack", "sub", "b.srt"):        true,
+		filepath.Join(base, "pack", "a.mkv.part"):          true,
+		filepath.Join(alias, "pack", "a.mkv"):              true,
+		filepath.Join(base, "pack", "other.mkv"):           false,
+		filepath.Join(base, "other", "a.mkv"):              false,
+		filepath.Join(t.TempDir(), "pack", "sub", "b.srt"): false,
 	} {
 		if got := s.ActiveUses(path); got != want {
 			t.Errorf("ActiveUses(%q) = %v, want %v", path, got, want)

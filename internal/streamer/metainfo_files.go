@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 )
 
@@ -106,8 +107,9 @@ func (s *Streamer) LiveFiles(hash metainfo.Hash) (active bool, outside map[strin
 }
 
 // ActiveUses reports whether any active torrent may use the file at path: it
-// reads it from outside the cache, or path is in the cache under the torrent's
-// name, which different torrents can share.
+// reads it from outside the cache, it writes or verifies it straight in its
+// destination (which no download row tells before the check is over), or path is
+// in the cache under the torrent's name, which different torrents can share.
 func (s *Streamer) ActiveUses(path string) bool {
 	top := ""
 	if rel, err := filepath.Rel(s.cfg.DataDir, path); err == nil && filepath.IsLocal(rel) {
@@ -117,9 +119,17 @@ func (s *Streamer) ActiveUses(path string) bool {
 		return true
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	handles := make([]*torrent.Torrent, 0, len(s.active))
 	for hash, e := range s.active {
 		if s.relocatedFiles[hash][path] || (top != "" && (e.t.Name() == top || e.t.Name()+".part" == top)) {
+			s.mu.Unlock()
+			return true
+		}
+		handles = append(handles, e.t)
+	}
+	s.mu.Unlock()
+	for _, t := range handles {
+		if src, ok := s.sources.get(t); ok && src.root != nil && src.root.holds(t.Info(), path) {
 			return true
 		}
 	}

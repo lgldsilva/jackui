@@ -3,7 +3,9 @@ package streamer
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
@@ -69,6 +71,45 @@ func downloadTorrentDir(baseDir, name string, sanitize func(string) string) stri
 		seg = sanitize(name)
 	}
 	return filepath.Join(baseDir, seg)
+}
+
+func rootOf(st storage.ClientImpl) *rootedStorage {
+	if r, ok := st.(rootedStorage); ok {
+		return &r
+	}
+	return nil
+}
+
+// holds reports whether path is one of the torrent's files, whatever name its
+// folder is reached by. False before the metadata: nothing was opened yet.
+func (r *rootedStorage) holds(info *metainfo.Info, path string) bool {
+	if info == nil {
+		return false
+	}
+	path = strings.TrimSuffix(path, ".part")
+	top := downloadTorrentDir("/", info.BestName(), r.sanitize)
+	if !strings.Contains(path, top+string(filepath.Separator)) {
+		return false
+	}
+	for _, f := range info.UpvertedFiles() {
+		rel := filepath.Join(top, downloadFileRelPath(storage.FilePathMakerOpts{Info: info, File: &f}))
+		if dir, ok := strings.CutSuffix(path, rel); ok && isSameDir(dir, r.dir) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
 }
 
 // EnsureActiveForDownload is EnsureActive for the download-to-bulk path: it adds
