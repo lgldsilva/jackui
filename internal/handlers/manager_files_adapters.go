@@ -151,8 +151,8 @@ func (k *managerKnown) cachedMeta(hash string) *streamer.CachedMeta {
 // local rows: the same curtain GET /api/downloads honours (favourite hidden
 // folders by hash/name plus hidden local paths), scoped to the requesting
 // user.
-func ManagerHiddenCurtain(s *streamer.Streamer, b *local.Browser, authStore *auth.Store) func(*gin.Context, int) hiddenDownloadFilter {
-	return func(c *gin.Context, userID int) hiddenDownloadFilter {
+func ManagerHiddenCurtain(s *streamer.Streamer, b *local.Browser, authStore *auth.Store) func(*gin.Context, int) (hiddenDownloadFilter, error) {
+	return func(c *gin.Context, userID int) (hiddenDownloadFilter, error) {
 		return buildHiddenDownloadFilter(c, s, b, authStore, userID, false)
 	}
 }

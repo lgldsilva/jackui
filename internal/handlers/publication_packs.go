@@ -32,7 +32,7 @@ type PublicationPacks interface {
 	PackPage(ctx context.Context, owner int64, k publicationintent.PackKey, f publicationintent.PackFilter, offset, limit int, only []string) ([]publicationintent.Intent, error)
 	CancelPack(ctx context.Context, owner int64, k publicationintent.PackKey) (int64, error)
 	RestagePack(ctx context.Context, owner int64, k publicationintent.PackKey) (int64, error)
-	FilesOf(ctx context.Context, owner int64, hashes []string) ([]publicationintent.FileState, error)
+	FilesOf(ctx context.Context, owner int64, hashes, only []string) ([]publicationintent.FileState, error)
 	ForOwnerStandalone(ctx context.Context, owner int64, limit int, only []string) ([]publicationintent.Intent, error)
 }
 
@@ -152,7 +152,7 @@ const packPageLimit = 50
 //	POST /publication/packs/:hash/resume          {accountId, logicalId}: stage every cancelled file again
 func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view func(publicationintent.Intent) publicationView) {
 	packs := deps.Packs
-	p.POST("/files/lookup", func(c *gin.Context) { lookupPublishedFiles(c, packs) })
+	p.POST("/files/lookup", func(c *gin.Context) { lookupPublishedFiles(c, packs, deps.Curtain) })
 	p.GET("/packs", func(c *gin.Context) {
 		visible, err := deps.Curtain.visibleIntents(c, "")
 		if err != nil {

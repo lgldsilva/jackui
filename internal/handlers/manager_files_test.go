@@ -501,8 +501,8 @@ func TestManagerFiles_LocalHonoursTheHiddenCurtain(t *testing.T) {
 		{ID: 31, UserID: 1, InfoHash: mgrHashA, FileIndex: 0, Name: "visible.mkv", FileSize: 1, Status: downloads.StatusCompleted},
 		{ID: 32, UserID: 1, InfoHash: mgrHashB, FileIndex: 0, Name: "secret.mkv", FileSize: 1, Status: downloads.StatusCompleted},
 	}
-	hidden := func(*gin.Context, int) hiddenDownloadFilter {
-		return hiddenDownloadFilter{curtain: streamer.HiddenCurtain{Hashes: map[string]bool{mgrHashB: true}}}
+	hidden := func(*gin.Context, int) (hiddenDownloadFilter, error) {
+		return hiddenDownloadFilter{curtain: streamer.HiddenCurtain{Hashes: map[string]bool{mgrHashB: true}}}, nil
 	}
 	r := managerTestRouter(ManagerFilesDeps{Downloads: &managerRowsFake{rows: rows}, Hidden: hidden},
 		&auth.Claims{UserID: 1, Role: auth.RoleUser})
@@ -526,8 +526,8 @@ func TestManagerFiles_HiddenRowFilteredBeforeExpansionAndDedupePreserved(t *test
 	meta := &managerMetaFake{byHash: map[string]*streamer.TorrentInfo{
 		mgrHashA: managerTorrent(mgrHashA, "Hidden Pack", "seeding", []streamer.FileInfo{mgrFiles(0, "Hidden Pack/one.mkv", 100, 100, 1)}),
 	}}
-	hidden := func(*gin.Context, int) hiddenDownloadFilter {
-		return hiddenDownloadFilter{prefixes: []string{"/mnt/secret"}}
+	hidden := func(*gin.Context, int) (hiddenDownloadFilter, error) {
+		return hiddenDownloadFilter{prefixes: []string{"/mnt/secret"}}, nil
 	}
 	r := managerTestRouter(ManagerFilesDeps{Downloads: &managerRowsFake{rows: rows}, Favorites: &managerFavoritesFake{rows: favs}, Meta: meta, Hidden: hidden},
 		&auth.Claims{UserID: 1, Role: auth.RoleUser})
@@ -609,8 +609,8 @@ func TestManagerFiles_StreamCurtainHidesByName(t *testing.T) {
 		mgrHashA: managerTorrent(mgrHashA, "Public Pack", "seeding", []streamer.FileInfo{mgrFiles(0, "Public Pack/one.mkv", 10, 10, 1)}),
 		mgrHashB: managerTorrent(mgrHashB, "Hidden Torrent", "seeding", []streamer.FileInfo{mgrFiles(0, "Hidden Torrent/one.mkv", 10, 10, 1)}),
 	}}
-	hidden := func(*gin.Context, int) hiddenDownloadFilter {
-		return hiddenDownloadFilter{curtain: streamer.HiddenCurtain{Names: map[string]bool{"hidden torrent": true, "hidden nohash": true}}}
+	hidden := func(*gin.Context, int) (hiddenDownloadFilter, error) {
+		return hiddenDownloadFilter{curtain: streamer.HiddenCurtain{Names: map[string]bool{"hidden torrent": true, "hidden nohash": true}}}, nil
 	}
 	r := managerTestRouter(ManagerFilesDeps{Favorites: &managerFavoritesFake{rows: favs}, Meta: meta, Hidden: hidden},
 		&auth.Claims{UserID: 1, Role: auth.RoleUser})

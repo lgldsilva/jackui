@@ -356,6 +356,9 @@ func publicationErrorMessage(err error) (int, string, bool) {
 }
 
 func publicationInternal(c *gin.Context, err error) {
+	if abortIfNoCurtain(c, err) {
+		return
+	}
 	slog.ErrorContext(c.Request.Context(), "publication request failed", "err", err)
 	httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "publication unavailable")
 }

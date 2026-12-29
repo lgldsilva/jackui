@@ -77,9 +77,10 @@ func (m *managerCurtain) hidesRow(d downloads.Download) bool {
 	if d.KeepSeeding {
 		d.Name = "" // a Drive seed is named after its file, not the torrent
 	}
-	// The path is recorded together with the torrent's real name, except on a row
-	// linked to a file that was already there: it may keep the label it came with.
-	resolved := !d.Linked && (d.FilePath != "" || d.Status == downloads.StatusCompleted)
+	// The server records an absolute path together with the torrent's real name; a
+	// relative one came with the request, like the label. A row linked to a file
+	// that was already there may keep its label too.
+	resolved := !d.Linked && (filepath.IsAbs(d.FilePath) || d.Status == downloads.StatusCompleted)
 	switch {
 	case d.Name != "" && resolved:
 		m.named[hash] = true

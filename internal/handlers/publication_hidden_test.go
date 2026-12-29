@@ -41,7 +41,7 @@ func curtainRouter(d PublicationUserDeps, filter hiddenDownloadFilter) *gin.Engi
 	r := gin.New()
 	d.Publisher, d.Destinations = &fakePublisher{}, fakeGranted{}
 	d.UserOf = func(*gin.Context) (int64, bool) { return 5, true }
-	d.Curtain.Hidden = func(*gin.Context, int) hiddenDownloadFilter { return filter }
+	d.Curtain.Hidden = func(*gin.Context, int) (hiddenDownloadFilter, error) { return filter, nil }
 	RegisterPublicationUser(r.Group("/api"), d)
 	return r
 }
@@ -106,6 +106,10 @@ func TestPublicationListingsHonourTheCurtain(t *testing.T) {
 			}
 			if ids := idsOf(getList(t, r, "/api/publication/intents?standalone=1")); !slices.Equal(ids, tc.alone) {
 				t.Errorf("standalone = %v, want %v", ids, tc.alone)
+			}
+			code, body := call(t, r, http.MethodPost, "/api/publication/files/lookup", `{"infoHashes":["`+mgrHashA+`","`+mgrHashB+`"]}`)
+			if n := strings.Count(body, "assetId"); code != http.StatusOK || n != tc.all {
+				t.Errorf("lookup = %d with %d files, want %d", code, n, tc.all)
 			}
 			if n := len(getList(t, r, "/api/publication/intents")); n != tc.all {
 				t.Errorf("all = %d, want %d", n, tc.all)

@@ -56,7 +56,7 @@ func (f *fakePacks) PackPage(_ context.Context, owner int64, k publicationintent
 		Remote: &publicationintent.RemoteObject{ObjectID: "secret-drive-id"}}}, f.err
 }
 
-func (f *fakePacks) FilesOf(_ context.Context, owner int64, hashes []string) ([]publicationintent.FileState, error) {
+func (f *fakePacks) FilesOf(_ context.Context, owner int64, hashes, _ []string) ([]publicationintent.FileState, error) {
 	f.log(fmt.Sprintf("files %d %d", owner, len(hashes)))
 	return []publicationintent.FileState{{AssetID: "torrent:" + packTestHash + ":3", State: publicationintent.Failed}}, f.err
 }

@@ -13,7 +13,7 @@ import (
 // hidden curtain, judged as the file manager does (managerCurtain).
 type PublicationCurtain struct {
 	// Hidden assembles the caller's curtain (nil: nothing is ever hidden).
-	Hidden       func(*gin.Context, int) hiddenDownloadFilter
+	Hidden       func(*gin.Context, int) (hiddenDownloadFilter, error)
 	Downloads    ManagerDownloadRows
 	Intents      PublicationIdentities
 	Destinations ManagerDriveDestinations
@@ -36,9 +36,9 @@ func (p PublicationCurtain) visibleIntents(c *gin.Context, infoHash string) ([]s
 		return nil, nil
 	}
 	ctx, owner := c.Request.Context(), c.GetInt64(publicationUserKey)
-	filter := p.Hidden(c, int(owner))
-	if filter.empty() {
-		return nil, nil
+	filter, err := p.Hidden(c, int(owner))
+	if err != nil || filter.empty() {
+		return nil, err
 	}
 	intents, err := p.Intents.OwnerIdentities(ctx, owner, infoHash)
 	if err != nil {

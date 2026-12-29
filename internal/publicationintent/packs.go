@@ -160,7 +160,10 @@ func (s *Store) Packs(ctx context.Context, owner int64, limit int, only []string
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.addBlocked(ctx, owner, out, only)
 }
 
 func scanPack(rows *sql.Rows) (PackSummary, error) {
