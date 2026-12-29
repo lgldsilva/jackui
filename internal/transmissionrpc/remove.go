@@ -37,7 +37,7 @@ func (h *Handler) methodTorrentRemove(args map[string]interface{}, ident rpcIden
 		// What remains decides which files go, so every row must be readable
 		// before the first one is deleted.
 		list = h.store.ListAllStrict
-		defer downloadpurge.Begin()()
+		defer downloadpurge.HoldCopies()()
 	}
 	all, err := list(rpcCtx())
 	if err != nil {

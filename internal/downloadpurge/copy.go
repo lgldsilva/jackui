@@ -19,9 +19,9 @@ var removing sync.RWMutex
 // file the other one keeps.
 var copying sync.Mutex
 
-// Begin tells RemoveCopy that rows are about to go and their files after them; end
+// HoldCopies tells RemoveCopy that rows are about to go and their files after them; end
 // when the last file is gone. RemoveOwned does it on its own.
-func Begin() (end func()) {
+func HoldCopies() (end func()) {
 	removing.RLock()
 	return removing.RUnlock
 }
