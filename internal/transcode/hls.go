@@ -46,6 +46,7 @@ type HLSSessionManager struct {
 	// spawned two ffmpegs writing into the SAME segment dir, and the session
 	// that lost the map insert leaked its encoder forever.
 	starting map[string]chan struct{}
+	retiring map[string]chan struct{} // a replaced copy still owns its directory
 	// startingOwner mirrors starting with the owner of each in-flight build so
 	// the per-owner cap counts sessions that are still launching.
 	startingOwner map[string]string
@@ -320,6 +321,7 @@ func (m *HLSSessionManager) gcLoop() {
 // fails on MP4 with `moov` at end of file because pipe input is non-seekable
 // — ffmpeg can't walk past a multi-GB mdat box to read the metadata.
 type HLSStartOpts struct {
+	Segment             bool          // a missing segment may recover its track, never select a different one
 	Playback            string        // optional, isolated client playback identifier
 	Key                 string        // raw content key, e.g. `${hash}-${fileIdx}`; EffectiveKey may add a mode suffix
 	Source              io.ReadSeeker // seekable input — wrapped by an internal HTTP server

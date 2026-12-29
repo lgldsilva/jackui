@@ -15,6 +15,7 @@ type look struct {
 	at       time.Time
 	counters streamer.TransferCounters
 	running  bool
+	covered  bool // all pieces of at least one finished selection were present
 	// opened marks the first look at an opening of the torrent, which was not
 	// there yet at absentAt: its counters started at 0 after that.
 	opened   bool
@@ -105,7 +106,7 @@ func (t *tracked) measure(l look) {
 	if l.running {
 		t.active += elapsed
 		selected := t.row.SelectedBytes
-		if l.counters.Complete() || (t.row.Finished && selected > 0 && l.counters.HeldBytes >= selected) {
+		if l.counters.Complete() || (l.covered && t.row.Finished && selected > 0 && l.counters.HeldBytes >= selected) {
 			t.seeding += elapsed
 		}
 	}

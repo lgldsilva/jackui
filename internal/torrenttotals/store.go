@@ -8,6 +8,7 @@ package torrenttotals
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -35,6 +36,7 @@ type Row struct {
 	// suffices; the smallest one sets the threshold for held bytes.
 	Finished      bool
 	SelectedBytes int64
+	Selections    [][]int // file indexes per finished owner
 }
 
 // Totals is what is known about one torrent since it was first downloaded here.
@@ -203,17 +205,19 @@ func (s *Store) Get(ctx context.Context, asked []Asked) (map[Asked]Stored, error
 // Group by file first: repeated hashes and identical upper/lower spellings
 // must not multiply file sizes. Archived rows still establish the oldest row.
 const qRows = `WITH files AS (
- SELECT u.h, dl.user_id, min(dl.created_at) AS born,
+ SELECT u.h, dl.user_id, dl.file_index, min(dl.created_at) AS born,
    bool_and(dl.status = 'completed') FILTER (WHERE dl.archived_at IS NULL) AS done,
    max(dl.file_size) FILTER (WHERE dl.archived_at IS NULL) AS size
  ` + joinRows + `, dl.user_id, dl.file_index
 ), owners AS (
- SELECT h, min(born) AS born, bool_and(done) AS finished, sum(size) AS selected
+ SELECT h, min(born) AS born, bool_and(done) AS finished, sum(size) AS selected,
+   array_agg(file_index ORDER BY file_index) FILTER (WHERE done) AS files
  FROM files GROUP BY h, user_id
 )
  SELECT h, min(born), EXTRACT(EPOCH FROM clock_timestamp() - min(born))::float8,
    COALESCE(bool_or(finished), false),
-   COALESCE(min(selected) FILTER (WHERE finished AND selected > 0), 0)::bigint
+   COALESCE(min(selected) FILTER (WHERE finished AND selected > 0), 0)::bigint,
+   COALESCE(json_agg(files) FILTER (WHERE finished AND selected > 0), '[]'::json)
  FROM owners GROUP BY h`
 
 // Rows returns the Row of each given torrent that has a download row.
@@ -231,7 +235,11 @@ func (s *Store) Rows(ctx context.Context, hashes []string) (map[string]Row, erro
 		var h string
 		var r Row
 		var age float64
-		if err := rows.Scan(&h, &r.Since, &age, &r.Finished, &r.SelectedBytes); err != nil {
+		var selections []byte
+		if err := rows.Scan(&h, &r.Since, &age, &r.Finished, &r.SelectedBytes, &selections); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(selections, &r.Selections); err != nil {
 			return nil, err
 		}
 		r.Age = time.Duration(age * float64(time.Second))

@@ -47,8 +47,8 @@ type SeedSelection func(hash metainfo.Hash) (active func(fileIndex int) bool, er
 // seeded. Wire it before SetFilePathResolver, like the layout resolver.
 func (s *Streamer) SetSeedSelection(f SeedSelection) { s.seedSelection = f }
 
-// activeFiles is hash's selection. When it cannot be read nothing is known to be
-// stopped, and ok is false.
+// activeFiles is hash's selection. A failed lookup starts a new seed empty.
+// Refreshes keep the last known selection until a lookup succeeds.
 func (s *Streamer) activeFiles(hash metainfo.Hash) (active func(int) bool, ok bool) {
 	all := func(int) bool { return true }
 	if s.seedSelection == nil {
@@ -57,7 +57,7 @@ func (s *Streamer) activeFiles(hash metainfo.Hash) (active func(int) bool, ok bo
 	active, err := s.seedSelection(hash)
 	if err != nil {
 		log.Printf("streamer: seed selection of %s not read: %v", hash.HexString()[:8], err)
-		return all, false
+		return func(int) bool { return false }, false
 	}
 	return active, true
 }
@@ -87,13 +87,11 @@ func (s *Streamer) ShowFile(f *torrent.File) {
 // selection, until release is called: a publication reads a finished file through
 // a loopback peer, also when its seed was stopped or archived.
 func (s *Streamer) OfferFile(hash metainfo.Hash, index int) (release func()) {
-	s.mu.Lock()
-	e := s.active[hash]
-	s.mu.Unlock()
-	if e == nil || e.t == nil || e.t.Info() == nil || index < 0 || index >= len(e.t.Files()) {
+	t := s.activeHandle(hash)
+	if t == nil || t.Info() == nil || index < 0 || index >= len(t.Files()) {
 		return func() {}
 	}
-	return s.offerPieces(e.t, spanOf(e.t.Files()[index]))
+	return s.offerPieces(t, spanOf(t.Files()[index]))
 }
 
 // offerPieces is holdPieces for data somebody waits for: what was never checked

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lgldsilva/jackui/internal/dbutil"
 )
 
 type View struct {
@@ -27,16 +29,16 @@ type Watch struct {
 	DB           *sql.DB
 	Started      time.Time
 	Observe      func(map[string]bool) map[string]Proof
-	HiddenActive func(context.Context, int, []string) map[string]bool
+	HiddenActive func(context.Context, int, []string) (map[string]bool, error)
 	Read         func(string) (int64, bool)
 	previous     map[Key]sample
 }
 
 // A detached obligation is not permission to inspect another owner's handle.
 // Scope before discovery as even announce membership and sizes are evidence.
-func (w *Watch) proofs(ctx context.Context, b *batch) map[Key]Proof {
+func (w *Watch) proofs(ctx context.Context, b *batch) (map[Key]Proof, error) {
 	if w.Observe == nil {
-		return nil
+		return nil, nil
 	}
 	owners := map[int64][]string{}
 	for k, rows := range b.sources {
@@ -49,7 +51,11 @@ func (w *Watch) proofs(ctx context.Context, b *batch) map[Key]Proof {
 	for owner, hashes := range owners {
 		var hidden map[string]bool
 		if w.HiddenActive != nil {
-			hidden = w.HiddenActive(ctx, int(owner), hashes)
+			var err error
+			hidden, err = w.HiddenActive(ctx, int(owner), hashes)
+			if err != nil {
+				return nil, err
+			}
 		}
 		for _, hash := range hashes {
 			if !hidden[hash] {
@@ -59,13 +65,13 @@ func (w *Watch) proofs(ctx context.Context, b *batch) map[Key]Proof {
 		}
 	}
 	if len(wanted) == 0 {
-		return nil
+		return nil, nil
 	}
 	observed := w.Observe(wanted)
 	for k := range out {
 		out[k] = observed[k.Hash]
 	}
-	return out
+	return out, nil
 }
 
 func (g *goal) view(state string) View {
@@ -151,7 +157,10 @@ func (w *Watch) List(ctx context.Context, owner int64, hidden func(string, []Sou
 	}
 	now := time.Now()
 	b.discardExpired(now)
-	proofs := w.proofs(ctx, &b)
+	proofs, err := w.proofs(ctx, &b)
+	if err != nil {
+		return nil, err
+	}
 	b.include(proofs)
 	out := []View{}
 	for k, g := range b.goals {
@@ -176,6 +185,9 @@ func expired(g *goal, now time.Time) bool {
 }
 
 func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
+	// Bound the database work to less than the interval between ticks.
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
 	// An aborted tick breaks continuity even if the next one is nearby.
 	var committed map[Key]sample
 	defer func() { w.previous = committed }()
@@ -184,12 +196,22 @@ func (w *Watch) Tick(ctx context.Context, now time.Time) ([]Notice, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// The election and visibility checks must fit on the transaction's one
+	// connection, including when the pool is already saturated.
+	var elected bool
+	if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtext($1))", "jackui.seedgoal").Scan(&elected); err != nil || !elected {
+		return nil, err
+	}
+	ctx = dbutil.WithReader(ctx, tx)
 	b := batch{read: w.Read}
 	if err := b.load(ctx, tx, true); err != nil {
 		return nil, err
 	}
 	b.discardExpired(now)
-	proofs := w.proofs(ctx, &b)
+	proofs, err := w.proofs(ctx, &b)
+	if err != nil {
+		return nil, err
+	}
 	b.include(proofs)
 	next, due := w.evaluate(&b, proofs, now)
 	if err := save(ctx, tx, b.goals); err != nil {

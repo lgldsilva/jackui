@@ -12,7 +12,11 @@ import (
 // ErrPlaybackReplaced is terminal. A fresh explicit Play must use a new ID.
 var ErrPlaybackReplaced = errors.New("hls: playback has ended")
 
+// ErrTrackReplaced refuses a late segment without ending the playback.
+var ErrTrackReplaced = errors.New("session replaced by another track")
+
 type playbackIntent struct {
+	track                             string // desired effective key on a single-rendition node
 	owner                             string
 	order                             uint64
 	at                                time.Time
@@ -20,9 +24,10 @@ type playbackIntent struct {
 }
 
 type pendingPlayback struct {
-	id     string
-	height int // ABR rung being built, 0 = none
-	cancel context.CancelFunc
+	previous *HLSSession
+	id       string
+	height   int // ABR rung being built, 0 = none
+	cancel   context.CancelFunc
 }
 
 // Unknown IDs in the managed namespace are never implicitly admitted, even
@@ -206,7 +211,7 @@ func (m *HLSSessionManager) replacementLocked(p *playbackIntent) string {
 	if p == nil || p.admitted || p.busy {
 		return ""
 	}
-	total, owned := len(m.sess)+len(m.starting), m.ownerCountLocked(p.owner)
+	total, owned := m.sessionCountLocked(), m.ownerCountLocked(p.owner)
 	// Live limits may have been lowered. Do not evict a group if the node
 	// already exceeds its quota.
 	if (m.maxSessions > 0 && total > m.maxSessions) || (m.maxPerOwner > 0 && owned > m.maxPerOwner) {
@@ -254,7 +259,14 @@ func (m *HLSSessionManager) reserveBuildLocked(ctx context.Context, key string, 
 	if m.startingOwner != nil {
 		m.startingOwner[key] = opts.Owner
 	}
+	var previous *HLSSession
 	if p := m.intents[opts.Playback]; p != nil {
+		if m.singleTrackLocked(opts) && !opts.Segment {
+			if old := m.sess[p.track]; old != nil && old.matchesPlayback(opts.Owner, opts.Playback) {
+				previous = old
+			}
+			p.track = key
+		}
 		p.admitted = true
 		p.busy = false
 	}
@@ -262,8 +274,12 @@ func (m *HLSSessionManager) reserveBuildLocked(ctx context.Context, key string, 
 		m.pending = make(map[string]pendingPlayback)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	m.pending[key] = pendingPlayback{id: opts.Playback, height: opts.Variant.Height, cancel: cancel}
+	m.pending[key] = pendingPlayback{id: opts.Playback, height: opts.Variant.Height, cancel: cancel, previous: previous}
 	return ctx
+}
+
+func (m *HLSSessionManager) singleTrackLocked(opts HLSStartOpts) bool {
+	return m.convert.slots > 0 && opts.ConvertCost > 0 && !opts.AudioOnly
 }
 
 // Legacy per-owner eviction must not remove a priority-managed session.
@@ -273,7 +289,14 @@ func (m *HLSSessionManager) admitIntentLocked(opts HLSStartOpts, p *playbackInte
 	if p == nil {
 		return m.admitLocked(owner)
 	}
-	if (m.maxSessions > 0 && len(m.sess)+len(m.starting) >= m.maxSessions) || (m.maxPerOwner > 0 && m.ownerCountLocked(owner) >= m.maxPerOwner) {
+	// One outstanding build per playback, so only this switch can claim
+	// the current track's slot. Conversion capacity is checked separately.
+	if m.singleTrackLocked(opts) && !opts.Segment {
+		if old := m.sess[p.track]; old != nil && old.matchesPlayback(owner, opts.Playback) {
+			return nil, nil
+		}
+	}
+	if (m.maxSessions > 0 && m.sessionCountLocked() >= m.maxSessions) || (m.maxPerOwner > 0 && m.ownerCountLocked(owner) >= m.maxPerOwner) {
 		if !m.hasOtherRungLocked(opts) {
 			p.busy = true
 		}

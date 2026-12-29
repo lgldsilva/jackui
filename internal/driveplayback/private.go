@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lgldsilva/jackui/internal/dbutil"
 	"github.com/lgldsilva/jackui/internal/privateroots"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 )
@@ -80,15 +81,21 @@ const sqlActiveRows = `SELECT DISTINCT lower(info_hash), user_id,
 // must not learn about: they are here only as private copies of others. When
 // that cannot be told, all of them.
 func (g *Guard) HiddenActive(ctx context.Context, user int, hashes []string) map[string]bool {
+	hidden, err := g.CheckHiddenActive(ctx, user, hashes)
+	if err != nil {
+		slog.WarnContext(ctx, "drive playback: active torrents not checked, hiding them", "err", err)
+	}
+	return hidden
+}
+
+// CheckHiddenActive also reports lookup failures: a measurement must abort
+// instead of treating an unavailable visibility check as a stopped seed.
+func (g *Guard) CheckHiddenActive(ctx context.Context, user int, hashes []string) (map[string]bool, error) {
 	if len(hashes) == 0 || privateroots.Default.Empty() {
-		return nil
+		return nil, nil
 	}
 	hidden := map[string]bool{}
 	known, err := g.activePrivate(ctx, hashes)
-	if err != nil {
-		slog.WarnContext(ctx, "drive playback: active torrents not checked, hiding them", "err", err)
-		known = nil
-	}
 	for _, h := range hashes {
 		p, ok := known[strings.ToLower(h)]
 		if !ok || p.only && !p.owners[user] {
@@ -96,20 +103,34 @@ func (g *Guard) HiddenActive(ctx context.Context, user int, hashes []string) map
 		}
 	}
 	if len(hidden) == 0 {
-		return nil
+		return nil, err
 	}
-	if ok, _ := g.admin(ctx, user); ok {
-		return nil
+	ok, adminErr := g.admin(ctx, user)
+	if ok {
+		return nil, err
 	}
-	return hidden
+	return hidden, errors.Join(err, adminErr)
 }
 
 func (g *Guard) activePrivate(ctx context.Context, hashes []string) (map[string]privateOnly, error) {
+	// A transaction must not wait on a cache refill that needs its connection,
+	// or expose its snapshot through the shared cache.
+	if dbutil.ReaderFrom(ctx, g.DB) != g.DB {
+		return g.readActivePrivate(ctx, hashes)
+	}
 	g.active.mu.Lock()
 	defer g.active.mu.Unlock()
 	if g.active.covers(hashes) {
 		return g.active.known, nil
 	}
+	known, err := g.readActivePrivate(ctx, hashes)
+	if err == nil {
+		g.active.known, g.active.until = known, time.Now().Add(activeFor)
+	}
+	return known, err
+}
+
+func (g *Guard) readActivePrivate(ctx context.Context, hashes []string) (map[string]privateOnly, error) {
 	known := make(map[string]privateOnly, len(hashes))
 	spelled := make([]string, 0, 2*len(hashes))
 	for _, h := range hashes {
@@ -121,7 +142,7 @@ func (g *Guard) activePrivate(ctx context.Context, hashes []string) (map[string]
 		hash, dir string
 		user      int
 	}
-	rows, err := queryAll(ctx, g.DB, sqlActiveRows, func(r *sql.Rows) (x holder, err error) {
+	rows, err := queryAll(ctx, dbutil.ReaderFrom(ctx, g.DB), sqlActiveRows, func(r *sql.Rows) (x holder, err error) {
 		return x, r.Scan(&x.hash, &x.user, &x.dir)
 	}, spelled)
 	if err != nil {
@@ -137,7 +158,6 @@ func (g *Guard) activePrivate(ctx context.Context, hashes []string) (map[string]
 		p.only = !shared[x.hash]
 		known[x.hash] = p
 	}
-	g.active.known, g.active.until = known, time.Now().Add(activeFor)
 	return known, nil
 }
 

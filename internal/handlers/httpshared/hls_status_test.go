@@ -10,6 +10,9 @@ import (
 )
 
 func TestHLSStartStatus(t *testing.T) {
+	if got := HLSStartStatus(transcode.ErrTrackReplaced); got != http.StatusNotFound {
+		t.Errorf("old track = %d, want 404", got)
+	}
 	if got := HLSStartStatus(fmt.Errorf("x: %w", transcode.ErrTooManySessions)); got != http.StatusTooManyRequests {
 		t.Errorf("cap error = %d, want 429", got)
 	}

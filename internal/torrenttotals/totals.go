@@ -17,21 +17,41 @@ type Live struct {
 }
 
 // Totals returns the totals asked for: what every node wrote plus what this one
-// measured and has not written yet. One query, whatever the number of torrents.
+// measured and has not written yet. One query per snapshot, regardless of torrent count.
 // Absent: a torrent never measured, and one whose totals began before that
 // user's own first download of it, as they tell what others did with it.
 //
-// The memory is read after the database, so a write finishing in between makes
-// one answer miss those bytes rather than count them twice.
+// A commit can already be visible to Get while its delta is still in memory.
+// Wait for that flush, and retry if another started during the query.
 func (r *Recorder) Totals(ctx context.Context, live map[Asked]Live) (map[Asked]Totals, error) {
-	stored, err := r.store.Get(ctx, slices.Collect(maps.Keys(live)))
-	if err != nil {
-		return nil, err
+	asked := slices.Collect(maps.Keys(live))
+	for {
+		r.mu.Lock()
+		done := r.flushDone
+		r.mu.Unlock()
+		if done != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-done:
+			}
+		}
+		stored, err := r.store.Get(ctx, asked)
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		if done == r.flushDone {
+			defer r.mu.Unlock()
+			return r.totalsLocked(live, stored), nil
+		}
+		r.mu.Unlock()
 	}
+}
+
+func (r *Recorder) totalsLocked(live map[Asked]Live, stored map[Asked]Stored) map[Asked]Totals {
 	now := r.now()
 	out := make(map[Asked]Totals, len(stored))
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	for a, s := range stored {
 		tot, known := s.Totals, s.Written
 		// What was measured under rows deleted since is nobody's.
@@ -43,7 +63,7 @@ func (r *Recorder) Totals(ctx context.Context, live map[Asked]Live) (map[Asked]T
 			out[a] = tot
 		}
 	}
-	return out, nil
+	return out
 }
 
 // addUnwritten adds what t, a copy, measured and what l moved since. The first

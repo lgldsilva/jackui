@@ -147,18 +147,17 @@ func (d FileDownloadDeps) fromDisk(ctx context.Context, userID int, hash metainf
 // cache is nobody's; any other folder is somebody's download, so it is served
 // only to the one user who has the torrent.
 func (d FileDownloadDeps) fromTorrent(ctx context.Context, userID int, hash metainfo.Hash, index int) (*savedFile, error) {
-	file, err := d.Streamer.CompleteFile(hash, index)
+	file, err := d.Streamer.CompleteFileFor(hash, index, func(path string) error {
+		return d.mayRead(ctx, userID, hash, path)
+	})
 	if errors.Is(err, streamer.ErrFileIncomplete) {
 		return nil, errFileUnfinished
 	}
-	if err != nil {
+	if errors.Is(err, streamer.ErrTorrentNotActive) || errors.Is(err, streamer.ErrSourceUnknown) {
 		return nil, errNotHere
 	}
-	if file.Path != "" {
-		if err := d.mayRead(ctx, userID, hash, file.Path); err != nil {
-			_ = file.Close()
-			return nil, err
-		}
+	if err != nil {
+		return nil, err
 	}
 	return &savedFile{ReadSeeker: file, close: file.Close, name: file.Name,
 		etag: fmt.Sprintf("%s-%d", hash.HexString(), index)}, nil

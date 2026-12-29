@@ -15,6 +15,7 @@ import (
 )
 
 var (
+	ErrForbidden    = errors.New("permission denied")
 	ErrBusy         = errors.New("the TV is in use")
 	ErrFormat       = errors.New("the TV cannot play this container (only mp4, m4v and mkv)")
 	ErrContent      = errors.New("the file is neither active nor downloaded here")
@@ -81,12 +82,13 @@ func New(cfg Config) *Manager {
 
 // Request is what a user asked to play.
 type Request struct {
-	Claims   *auth.Claims
-	Device   Device
-	Hash     string
-	File     int
-	Position float64
-	Subtitle []byte // SRT, or nil
+	LookupDevice func(context.Context, int64) (Device, error) // reload the registration after reserving the TV
+	Claims       *auth.Claims
+	Device       Device
+	Hash         string
+	File         int
+	Position     float64
+	Subtitle     []byte // SRT, or nil
 }
 
 func randomID(n int) string {
@@ -111,18 +113,50 @@ func (m *Manager) Start(ctx context.Context, req Request) (View, error) {
 		return View{}, err
 	}
 	m.cfg.Content.Hold(req.Claims.UserID, req.Hash, s.id)
-	if err := s.load(ctx); err != nil {
+	err := s.load(ctx)
+	if err == nil {
+		err = s.checkReservation(ctx)
+	}
+	m.mu.Lock()
+	if err == nil && s.ctx.Err() != nil {
+		err = ErrNoDevice
+	}
+	if err == nil {
+		m.tokens[s.token] = s
+	}
+	m.mu.Unlock()
+	if err != nil {
 		s.cancel(err)
 		m.cfg.Content.Release(req.Claims.UserID, req.Hash, s.id)
 		m.forget(s)
 		m.wg.Done()
 		return View{}, err
 	}
-	m.mu.Lock()
-	m.tokens[s.token] = s
-	m.mu.Unlock()
 	go m.run(s)
 	return s.snapshot(), nil
+}
+
+// EndDevice cannot cancel a request still preparing subtitles. Once reserved,
+// check the registration again before publishing a token or commanding the TV.
+func (s *session) checkReservation(ctx context.Context) error {
+	r := s.req
+	if r.LookupDevice != nil {
+		d, err := r.LookupDevice(ctx, r.Device.ID)
+		if err != nil {
+			return err
+		}
+		if d.ID != r.Device.ID || d.Host != r.Device.Host || d.UDN != r.Device.UDN || d.Location != r.Device.Location {
+			return ErrNoDevice
+		}
+	}
+	ok, err := s.m.cfg.Allowed(ctx, r.Claims, r.Device.ID, r.Hash)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrForbidden
+	}
+	return nil
 }
 
 // reserve takes the TV and drops what ended long ago.

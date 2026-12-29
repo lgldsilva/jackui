@@ -132,7 +132,7 @@ func CastStart(h *Cast) gin.HandlerFunc {
 	}
 }
 
-var errCastForbidden = errors.New("permission denied")
+var errCastForbidden = cast.ErrForbidden
 
 // request checks both permissions and gathers what the session needs.
 func (h *Cast) request(ctx context.Context, c *gin.Context, body castStartBody, hash string) (cast.Request, error) {
@@ -157,7 +157,7 @@ func (h *Cast) request(ctx context.Context, c *gin.Context, body castStartBody, 
 		return cast.Request{}, errCastSubtitle
 	}
 	owner := *claims
-	return cast.Request{Claims: &owner, Device: device, Hash: hash, File: body.FileIndex, Position: body.Position, Subtitle: sub}, nil
+	return cast.Request{Claims: &owner, Device: device, LookupDevice: h.Store.Get, Hash: hash, File: body.FileIndex, Position: body.Position, Subtitle: sub}, nil
 }
 
 var openSubtitlesID = regexp.MustCompile(`^\d{1,20}$`)

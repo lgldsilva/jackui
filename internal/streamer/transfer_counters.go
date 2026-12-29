@@ -61,6 +61,29 @@ func heldPieceBytes(have int, pieceLength, length int64, shortTailHeld bool) int
 	return int64(have) * pieceLength
 }
 
+// CoversSelection checks whole piece spans, including shared boundary pieces.
+// Only the periodic recorder needs this walk, never the live counters.
+func (h TorrentHandle) CoversSelection(selections [][]int) bool {
+	info := h.t.Info()
+	if info == nil || info.PieceLength <= 0 || len(selections) == 0 {
+		return false
+	}
+	_, valid := goalCoverage(info, h.t.PieceStateRuns(), nil)
+	for _, files := range selections {
+		whole := len(files) > 0
+		for _, index := range files {
+			if !valid[index] {
+				whole = false
+				break
+			}
+		}
+		if whole {
+			return true
+		}
+	}
+	return false
+}
+
 // LoadedTorrent is a torrent the client holds right now.
 type LoadedTorrent struct {
 	Handle TorrentHandle
