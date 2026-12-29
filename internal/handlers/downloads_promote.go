@@ -463,7 +463,7 @@ type promotePayload struct {
 	// Revealed: the request had hidden items revealed, so it may move them.
 	Revealed bool `json:"revealed,omitempty"`
 	// Base is the destination root, which no link may lead out of. Absent in
-	// entries written before this field, which are not held to it.
+	// entries written before this field (TransferResume.baseOf finds theirs).
 	Base string `json:"base,omitempty"`
 }
 
@@ -535,7 +535,7 @@ func (o *promoteOpts) planMove(d *downloads.Download) (*promotePlan, error) {
 	if src == dst {
 		return nil, nil // already in place
 	}
-	if err := lb.StaysInside(dst, o.sharedDir); err != nil {
+	if dst, err = lb.StaysInside(dst, o.sharedDir); err != nil {
 		return nil, err
 	}
 	// Destination-collision policy: a FRESH promote must never clobber an
@@ -554,7 +554,7 @@ func (o *promoteOpts) planMove(d *downloads.Download) (*promotePlan, error) {
 	if statErr != nil {
 		return nil, errors.New("source file does not exist: " + statErr.Error())
 	}
-	if err := ensureTargetDir(targetDir); err != nil {
+	if err := ensureTargetDir(filepath.Dir(dst)); err != nil {
 		return nil, err
 	}
 	files, bytes := lh.CountTree(src)

@@ -6,7 +6,9 @@ import (
 	"testing"
 )
 
-// A link within the root, or the root being one itself, is no way out.
+// The guarantee behind the CodeQL barrier: what is returned is below the root, links
+// followed, and a refusal returns nothing. A link within the root, or the root being
+// one itself, is no way out.
 func TestStaysInside(t *testing.T) {
 	root := t.TempDir()
 	real, outside, alias := filepath.Join(root, "real"), filepath.Join(root, "outside"), filepath.Join(root, "alias")
@@ -22,8 +24,12 @@ func TestStaysInside(t *testing.T) {
 	}
 	for path, ok := range map[string]bool{"new/x": true, "in/x": true, "out/x": false, "../outside/x": false} {
 		for _, base := range []string{real, alias + "/"} {
-			if err := StaysInside(filepath.Join(base, path), base); (err == nil) != ok {
-				t.Errorf("%s below %s: %v", path, base, err)
+			asked, want := base+"/./"+path, ""
+			if ok {
+				want = filepath.Join(base, path)
+			}
+			if got, err := StaysInside(asked, base); got != want || (err == nil) != ok {
+				t.Errorf("%s = %q, %v; want %q", asked, got, err, want)
 			}
 		}
 	}

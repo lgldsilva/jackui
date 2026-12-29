@@ -88,100 +88,163 @@ func TestCopy_LeavesTheUsersPartialFileAlone(t *testing.T) {
 	}
 }
 
-// An ordinary user cannot place, rename or take a file outside the folders the
-// server was given, whatever is typed.
-func TestMoves_OrdinaryUserStaysInside(t *testing.T) {
-	const mount = "Meus downloads"
-	type fixture struct{ root, src, shared, outside string }
-	link := func(t *testing.T, target, name string) {
-		t.Helper()
-		if err := os.Symlink(target, name); err != nil {
+// otherDisk is a folder on another filesystem than the test's, or a skipped test.
+func otherDisk(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/dev/shm", "jackui-test-")
+	if err != nil {
+		t.Skipf("no second filesystem: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	probe := filepath.Join(t.TempDir(), "probe")
+	writeFile(t, probe, nil)
+	if err := os.Rename(probe, filepath.Join(dir, "probe")); err == nil {
+		t.Skip("/dev/shm is on the same filesystem")
+	}
+	return dir
+}
+
+const ownMount = "Meus downloads"
+
+// moveFixture has a file beside each root that must stay as it is: from (what the
+// user has) and to (the library) are the only places anything may change in.
+type moveFixture struct{ from, fromOut, to, toOut string }
+
+type moveCase struct {
+	link   func(f moveFixture) (target, name string)
+	path   string // route
+	body   func(f moveFixture) any
+	status int
+	lands  func(f moveFixture) string // the file that must be there afterwards
+}
+
+func promoteCase(status int, lands string, req localPromoteReq) moveCase {
+	req.Mount = ownMount
+	if req.Paths == nil {
+		req.Paths = []string{"movie.mkv"}
+	}
+	return moveCase{path: "/promote", status: status, body: func(moveFixture) any { return req }, lands: func(f moveFixture) string {
+		if lands == "" {
+			return filepath.Join(f.from, "movie.mkv")
+		}
+		return filepath.Join(f.to, lands)
+	}}
+}
+
+func renameCase(status int, lands, path, to string) moveCase {
+	return moveCase{path: "/rename", status: status, body: func(moveFixture) any { return renameEntryReq{Mount: ownMount, Path: path, NewName: to} },
+		lands: func(f moveFixture) string { return filepath.Join(f.from, lands) }}
+}
+
+func (c moveCase) withLink(link func(f moveFixture) (target, name string)) moveCase {
+	c.link = link
+	return c
+}
+
+func insideCases() map[string]moveCase {
+	override := func(to string) localPromoteReq {
+		return localPromoteReq{Overrides: map[string]string{"movie.mkv": to}}
+	}
+	fromLink := func(f moveFixture) (string, string) { return f.fromOut, filepath.Join(f.from, "l") }
+	toLink := func(f moveFixture) (string, string) { return f.toOut, filepath.Join(f.to, "l") }
+	ownBase := promoteCase(http.StatusBadRequest, "", localPromoteReq{})
+	ownBase.body = func(f moveFixture) any {
+		return localPromoteReq{Mount: ownMount, Paths: []string{"movie.mkv"}, TargetBase: f.toOut}
+	}
+	return map[string]moveCase{
+		"promote":                        promoteCase(http.StatusOK, "new/movie.mkv", localPromoteReq{TargetSubdir: "new"}),
+		"promote a folder":               promoteCase(http.StatusOK, "new/show/1.mkv", localPromoteReq{Paths: []string{"show"}, TargetSubdir: "new"}),
+		"promote, override ..":           promoteCase(http.StatusOK, "movie.mkv", override("../outside/x.mkv")),
+		"promote, override .*.":          promoteCase(http.StatusOK, "movie.mkv", override(".*./outside/x.mkv")),
+		"promote, override deep .?.":     promoteCase(http.StatusOK, "movie.mkv", override("a/.?./.<./outside/x.mkv")),
+		"promote, override backslash":    promoteCase(http.StatusOK, "movie.mkv", override(`..\outside\x.mkv`)),
+		"promote, subfolder ..":          promoteCase(http.StatusBadRequest, "", localPromoteReq{TargetSubdir: "../outside"}),
+		"promote, subfolder hidden ..":   promoteCase(http.StatusBadRequest, "", localPromoteReq{TargetSubdir: "a/../../outside"}),
+		"promote, source ..":             promoteCase(http.StatusUnprocessableEntity, "", localPromoteReq{Paths: []string{"../outside/secret.mkv"}}),
+		"promote, base of one's choice":  ownBase,
+		"promote, source through a link": promoteCase(http.StatusUnprocessableEntity, "", localPromoteReq{Paths: []string{"l/secret.mkv"}}).withLink(fromLink),
+		"promote, source is a link": promoteCase(http.StatusUnprocessableEntity, "", localPromoteReq{Paths: []string{"l.mkv"}}).withLink(func(f moveFixture) (string, string) {
+			return filepath.Join(f.fromOut, "secret.mkv"), filepath.Join(f.from, "l.mkv")
+		}),
+		"promote a link to one's own file": promoteCase(http.StatusUnprocessableEntity, "", localPromoteReq{Paths: []string{"l.mkv"}}).withLink(func(f moveFixture) (string, string) {
+			return filepath.Join(f.from, "movie.mkv"), filepath.Join(f.from, "l.mkv")
+		}),
+		"promote, link in the destination":   promoteCase(http.StatusUnprocessableEntity, "", localPromoteReq{TargetSubdir: "l"}).withLink(toLink),
+		"promote, new folder behind a link":  promoteCase(http.StatusUnprocessableEntity, "", localPromoteReq{TargetSubdir: "l/new"}).withLink(toLink),
+		"promote a folder, link on the way":  promoteCase(http.StatusUnprocessableEntity, "", localPromoteReq{Paths: []string{"show"}, TargetSubdir: "l"}).withLink(toLink),
+		"promote, override through a link":   promoteCase(http.StatusUnprocessableEntity, "", override("l/x.mkv")).withLink(toLink),
+		"rename":                             renameCase(http.StatusOK, "x.mkv", "movie.mkv", "x.mkv"),
+		"rename to ../":                      renameCase(http.StatusBadRequest, "movie.mkv", "movie.mkv", "../outside/x.mkv"),
+		"rename to a parent":                 renameCase(http.StatusBadRequest, "movie.mkv", "movie.mkv", ".."),
+		"rename, source ..":                  renameCase(http.StatusBadRequest, "movie.mkv", "../outside/secret.mkv", "x.mkv"),
+		"rename to .*./x.mkv":                renameCase(http.StatusBadRequest, "movie.mkv", "movie.mkv", ".*./x.mkv"),
+		"rename to .*., a name like another": renameCase(http.StatusOK, ".*.", "movie.mkv", ".*."),
+		"rename through a link":              renameCase(http.StatusBadRequest, "movie.mkv", "l/secret.mkv", "x.mkv").withLink(fromLink),
+		"rename onto a link": renameCase(http.StatusConflict, "movie.mkv", "movie.mkv", "l.mkv").withLink(func(f moveFixture) (string, string) {
+			return filepath.Join(f.fromOut, "x.mkv"), filepath.Join(f.from, "l.mkv")
+		}),
+	}
+}
+
+func (c moveCase) run(t *testing.T, f moveFixture, mount config.ExternalMount) {
+	writeFile(t, filepath.Join(f.from, "movie.mkv"), []byte("mine"))
+	writeFile(t, filepath.Join(f.from, "show", "1.mkv"), []byte("mine"))
+	kept := map[string]string{filepath.Join(f.fromOut, "secret.mkv"): "secret", filepath.Join(f.toOut, "secret.mkv"): "secret"}
+	for path, body := range kept {
+		writeFile(t, path, []byte(body))
+	}
+	if err := os.MkdirAll(f.to, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if c.link != nil {
+		if err := os.Symlink(c.link(f)); err != nil {
 			t.Skipf("no links here: %v", err)
 		}
 	}
-	promote := func(req localPromoteReq) func(*testing.T, fixture) (string, any) {
-		return func(*testing.T, fixture) (string, any) { return "/promote", req }
+	b := lb.NewBrowser([]config.ExternalMount{mount})
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) { setAuth(c, 1, false) })
+	r.POST("/promote", LocalPromote(LocalPromoteDeps{Browser: b, SharedDir: f.to}))
+	r.POST("/rename", LocalRename(b, nil, nil))
+	if w := postJSON(t, r, c.path, c.body(f)); w.Code != c.status {
+		t.Errorf("status = %d, want %d: %s", w.Code, c.status, w.Body.String())
 	}
-	override := func(to string) func(*testing.T, fixture) (string, any) {
-		return promote(localPromoteReq{Paths: []string{"movie.mkv"}, Overrides: map[string]string{"movie.mkv": to}})
-	}
-	rename := func(path, to string) func(*testing.T, fixture) (string, any) {
-		return func(*testing.T, fixture) (string, any) {
-			return "/rename", renameEntryReq{Mount: mount, Path: path, NewName: to}
+	kept[c.lands(f)] = "mine"
+	readAll(t, kept)
+	for _, dir := range []string{f.fromOut, f.toOut, filepath.Dir(f.from), filepath.Dir(f.to)} {
+		want := 2 // the root and the folder beside it
+		if dir == f.fromOut || dir == f.toOut {
+			want = 1
+		}
+		if got, err := os.ReadDir(dir); err != nil || len(got) != want {
+			t.Errorf("%s holds %v, %v", dir, got, err)
 		}
 	}
-	for name, ask := range map[string]func(*testing.T, fixture) (string, any){
-		"promote, override ..":         override("../outside/x.mkv"),
-		"promote, override .*.":        override(".*./outside/x.mkv"),
-		"promote, override deep .?.":   override("a/.?./.<./outside/x.mkv"),
-		"promote, override backslash":  override(`..\outside\x.mkv`),
-		"promote, subfolder ..":        promote(localPromoteReq{Paths: []string{"movie.mkv"}, TargetSubdir: "../outside"}),
-		"promote, subfolder hidden ..": promote(localPromoteReq{Paths: []string{"movie.mkv"}, TargetSubdir: "a/../../outside"}),
-		"promote, source ..":           promote(localPromoteReq{Paths: []string{"../outside/secret.mkv"}}),
-		"promote, base of one's choice": func(_ *testing.T, f fixture) (string, any) {
-			return "/promote", localPromoteReq{Paths: []string{"movie.mkv"}, TargetBase: f.outside}
-		},
-		"promote, source through a link": func(t *testing.T, f fixture) (string, any) {
-			link(t, f.outside, filepath.Join(f.src, "l"))
-			return "/promote", localPromoteReq{Paths: []string{"l/secret.mkv"}}
-		},
-		"promote, source is a link": func(t *testing.T, f fixture) (string, any) {
-			link(t, filepath.Join(f.outside, "secret.mkv"), filepath.Join(f.src, "l.mkv"))
-			return "/promote", localPromoteReq{Paths: []string{"l.mkv"}}
-		},
-		"promote, link in the destination": func(t *testing.T, f fixture) (string, any) {
-			link(t, f.outside, filepath.Join(f.shared, "l"))
-			return "/promote", localPromoteReq{Paths: []string{"movie.mkv"}, TargetSubdir: "l"}
-		},
-		"promote, override through a link": func(t *testing.T, f fixture) (string, any) {
-			link(t, f.outside, filepath.Join(f.shared, "l"))
-			return "/promote", localPromoteReq{Paths: []string{"movie.mkv"}, Overrides: map[string]string{"movie.mkv": "l/x.mkv"}}
-		},
-		"rename to ..":        rename("movie.mkv", "../outside/x.mkv"),
-		"rename to a parent":  rename("movie.mkv", ".."),
-		"rename, source ..":   rename("../outside/secret.mkv", "x.mkv"),
-		"rename to .*./x.mkv": rename("movie.mkv", ".*./x.mkv"),
-		"rename to .*.":       rename("movie.mkv", ".*."),
-		"rename through a link": func(t *testing.T, f fixture) (string, any) {
-			link(t, f.outside, filepath.Join(f.src, "l"))
-			return "/rename", renameEntryReq{Mount: mount, Path: "l/secret.mkv", NewName: "x.mkv"}
-		},
-		"rename onto a link": func(t *testing.T, f fixture) (string, any) {
-			link(t, filepath.Join(f.outside, "x.mkv"), filepath.Join(f.src, "l.mkv"))
-			return "/rename", renameEntryReq{Mount: mount, Path: "movie.mkv", NewName: "l.mkv"}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			f := fixture{root, filepath.Join(root, "src"), filepath.Join(root, "shared"), filepath.Join(root, "outside")}
-			secret := filepath.Join(f.outside, "secret.mkv")
-			writeFile(t, filepath.Join(f.src, "movie.mkv"), []byte("mine"))
-			writeFile(t, secret, []byte("secret"))
-			if err := os.Mkdir(f.shared, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			b := lb.NewBrowser([]config.ExternalMount{{Name: mount, Path: f.src}})
-			gin.SetMode(gin.TestMode)
-			r := gin.New()
-			r.Use(func(c *gin.Context) { setAuth(c, 1, false) })
-			r.POST("/promote", LocalPromote(LocalPromoteDeps{Browser: b, SharedDir: f.shared}))
-			r.POST("/rename", LocalRename(b, nil, nil))
-			path, body := ask(t, f)
-			if p, ok := body.(localPromoteReq); ok {
-				p.Mount = mount
-				body = p
-			}
-			w := postJSON(t, r, path, body)
-			t.Logf("%d %s", w.Code, w.Body.String())
-			readAll(t, map[string]string{secret: "secret"})
-			for dir, want := range map[string]int{f.outside: 1, f.root: 3} {
-				if got, err := os.ReadDir(dir); err != nil || len(got) != want {
-					t.Errorf("%s holds %v, %v", dir, got, err)
+}
+
+// An ordinary user cannot place, rename or take a file outside the folders the
+// server was given, whatever is typed: in a shared mount, in one split by user (the
+// folder beside is another user's) and with the library on another disk.
+func TestMoves_OrdinaryUserStaysInside(t *testing.T) {
+	for name, c := range insideCases() {
+		for _, where := range []string{"shared mount", "mount split by user", "another disk"} {
+			t.Run(where+"/"+name, func(t *testing.T) {
+				from, to := t.TempDir(), t.TempDir()
+				if where == "another disk" {
+					to = otherDisk(t)
 				}
-			}
-			if _, err := os.Stat(filepath.Join(f.shared, "secret.mkv")); err == nil {
-				t.Error("a file from outside was brought in")
-			}
-		})
+				f := moveFixture{from: filepath.Join(from, "src"), fromOut: filepath.Join(from, "outside"), to: filepath.Join(to, "shared"), toOut: filepath.Join(to, "outside")}
+				mount := config.ExternalMount{Name: ownMount, Path: f.from}
+				if where == "mount split by user" {
+					// "test" is the user's name, and "outside" in the mount another user's.
+					mount.UserSubpath = true
+					writeFile(t, filepath.Join(f.from, "outside", "secret.mkv"), []byte("secret"))
+					defer readAll(t, map[string]string{filepath.Join(f.from, "outside", "secret.mkv"): "secret"})
+					f.from = filepath.Join(f.from, "test")
+				}
+				c.run(t, f, mount)
+			})
+		}
 	}
 }

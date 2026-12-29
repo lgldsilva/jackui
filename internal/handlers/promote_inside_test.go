@@ -17,19 +17,31 @@ import (
 )
 
 // The promotion of a download by an ordinary user never writes outside the
-// library, neither when asked nor when a restart resumes it.
+// library, neither when asked nor when a restart resumes it. An entry of an older
+// version, which did not record its library, is held to the configured ones.
 func TestPromote_OrdinaryUserStaysInside(t *testing.T) {
+	const none = ""
 	for name, tc := range map[string]struct {
 		subdir, base string
-		link, boot   bool
+		link         bool
+		status       int    // of the request; 0 = resumed by a restart
+		recorded     bool   // the entry says its library
+		dst          string // of the entry
+		lands        string // below the test's root; none = stays at the source
 	}{
-		"..":                           {subdir: "../outside"},
-		"hidden ..":                    {subdir: "a/../../outside"},
-		".*. is a name":                {subdir: ".*./outside"},
-		"base of one's choice":         {base: "outside"},
-		"link in the library":          {subdir: "l", link: true},
-		"new folder behind a link":     {subdir: "l/new", link: true},
-		"restart, link in the library": {link: true, boot: true},
+		"allowed":                       {subdir: "new", status: 200, lands: "shared/new/movie.mkv"},
+		"..":                            {subdir: "../outside", status: 400},
+		"hidden ..":                     {subdir: "a/../../outside", status: 400},
+		".*. is a name":                 {subdir: ".*./outside", status: 200, lands: "shared/.*./outside/movie.mkv"},
+		"base of one's choice":          {base: "outside", status: 400},
+		"link in the library":           {subdir: "l", link: true, status: 400},
+		"new folder behind a link":      {subdir: "l/new", link: true, status: 400},
+		"restart":                       {dst: "shared/new/movie.mkv", recorded: true, lands: "shared/new/movie.mkv"},
+		"restart, link":                 {dst: "shared/l/movie.mkv", link: true, recorded: true},
+		"restart, old entry":            {dst: "shared/new/movie.mkv", lands: "shared/new/movie.mkv"},
+		"restart, old entry, link":      {dst: "shared/l/movie.mkv", link: true},
+		"restart, old entry, elsewhere": {dst: "outside/movie.mkv"},
+		"restart, old entry, similar":   {dst: "shared2/movie.mkv"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newPendingMove(t)
@@ -51,42 +63,62 @@ func TestPromote_OrdinaryUserStaysInside(t *testing.T) {
 			if err := m.pending.Remove(ctx, list[0].ID); err != nil {
 				t.Fatal(err)
 			}
-			tr := hgADrainedTracker(t)
-			if tc.boot {
-				entry := list[0]
-				entry.Dst = filepath.Join(shared, "l", "movie.mkv")
-				payload, _ := json.Marshal(promotePayload{DownloadID: 1, Queued: true, Base: shared})
-				entry.Payload = string(payload)
+			tr, waiting := hgADrainedTracker(t), 0
+			if tc.status == 0 {
+				entry, payload := list[0], promotePayload{DownloadID: 1, Queued: true}
+				entry.Dst = filepath.Join(root, tc.dst)
+				if tc.recorded {
+					payload.Base = shared
+				}
+				raw, _ := json.Marshal(payload)
+				entry.Payload = string(raw)
 				if _, err := m.pending.Add(ctx, entry); err != nil {
 					t.Fatal(err)
 				}
-				ReconcilePendingTransfers(TransferResume{Pending: m.pending, Tracker: tr, Downloads: m.store, Streamer: streamer.NewForTesting()})
-			} else {
-				if tc.base != "" {
-					tc.base = filepath.Join(root, tc.base)
+				ReconcilePendingTransfers(TransferResume{Pending: m.pending, Tracker: tr, Downloads: m.store, Streamer: streamer.NewForTesting(), Bases: BuildPromoteDests(shared, nil)})
+				if tc.lands == none {
+					waiting = 1 // refused, for somebody to look at
 				}
-				gin.SetMode(gin.TestMode)
-				r := gin.New()
-				r.Use(func(c *gin.Context) {
-					c.Set("auth.claims", &auth.Claims{UserID: 0, Username: "alice", Role: auth.RoleUser})
-				})
-				r.POST("/:id", DownloadsPromote(PromoteDeps{Store: m.store, Streamer: streamer.NewForTesting(), SharedDir: shared, Tracker: tr, Pending: m.pending}))
-				body, _ := json.Marshal(map[string]string{"targetSubdir": tc.subdir, "targetBase": tc.base})
-				req := httptest.NewRequest("POST", "/1", bytes.NewReader(body))
-				req.Header.Set("Content-Type", "application/json")
-				w := httptest.NewRecorder()
-				r.ServeHTTP(w, req)
-				t.Logf("%d %s", w.Code, w.Body.String())
+			} else if got := askPromote(t, PromoteDeps{Store: m.store, Streamer: streamer.NewForTesting(), SharedDir: shared, Tracker: tr, Pending: m.pending}, tc.subdir, tc.base, root); got.Code != tc.status {
+				t.Errorf("status = %d, want %d: %s", got.Code, tc.status, got.Body.String())
 			}
 			if !tr.WaitIdle(ctx) {
 				t.Fatal("still running")
 			}
-			if got, err := os.ReadDir(outside); err != nil || len(got) != 0 {
-				t.Errorf("written outside: %v, %v", got, err)
+			at := m.src
+			if tc.lands != none {
+				at = filepath.Join(root, tc.lands)
 			}
-			if got, err := os.ReadDir(root); err != nil || len(got) != 2 {
-				t.Errorf("root holds %v, %v", got, err)
+			if got, err := os.ReadFile(at); err != nil || string(got) != "mine" {
+				t.Errorf("%s = %q, %v", at, got, err)
+			}
+			if got := m.kept(t); got != waiting {
+				t.Errorf("pending entries = %d, want %d", got, waiting)
+			}
+			for dir, want := range map[string]int{outside: 0, root: 2} {
+				if got, err := os.ReadDir(dir); err != nil || len(got) != want {
+					t.Errorf("%s holds %v, %v", dir, got, err)
+				}
 			}
 		})
 	}
+}
+
+func askPromote(t *testing.T, d PromoteDeps, subdir, base, root string) *httptest.ResponseRecorder {
+	t.Helper()
+	if base != "" {
+		base = filepath.Join(root, base)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("auth.claims", &auth.Claims{UserID: 0, Username: "alice", Role: auth.RoleUser})
+	})
+	r.POST("/:id", DownloadsPromote(d))
+	body, _ := json.Marshal(map[string]string{"targetSubdir": subdir, "targetBase": base})
+	req := httptest.NewRequest("POST", "/1", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
 }

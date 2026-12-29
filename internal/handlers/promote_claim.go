@@ -156,8 +156,9 @@ func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
 		return nil, fmt.Errorf("%w: %s", errPromoteDestBusy, p.dst)
 	}
 	release := func() { promoteDestinations.Delete(key) }
-	err := o.staysInside(p.dst)
+	dst, err := o.staysInside(p.dst)
 	if err == nil {
+		p.dst = dst
 		err = destinationUsable(p)
 	}
 	if err == nil {
@@ -173,9 +174,9 @@ func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
 }
 
 // staysInside: no link takes the destination out of the root that was chosen.
-func (o *promoteOpts) staysInside(dst string) error {
+func (o *promoteOpts) staysInside(dst string) (string, error) {
 	if o.sharedDir == "" {
-		return nil
+		return dst, nil // only an entry resumed without TransferResume.Bases
 	}
 	return lb.StaysInside(dst, o.sharedDir)
 }
