@@ -53,7 +53,7 @@ func initCast(deps *appDeps) {
 	if deps.subtitleClient != nil {
 		api.Subtitle = deps.subtitleClient.Download
 	}
-	api.Manager = cast.New(cast.Config{Client: api.Client, MediaURL: network.MediaURL, Content: api.Content, Allowed: api.Allowed})
+	api.Manager = cast.New(cast.Config{Client: api.Client, MediaURL: network.MediaURL, Content: api.Content, Allowed: api.Allowed, Moved: api.Store.Relocate})
 	srv := &http.Server{Handler: api.Manager, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
 	go func() { _ = srv.Serve(ln) }() // ends with the cleanup's Close
 	deps.addCleanup(func() {

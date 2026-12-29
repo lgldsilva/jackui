@@ -79,7 +79,7 @@ func newCastEnv(t *testing.T, with ...func(*CastContent)) *castEnv {
 		set(&e.api.Content)
 	}
 	e.api.Manager = cast.New(cast.Config{
-		Client: e.api.Client, MediaURL: "http://" + media.Listener.Addr().String(), Content: e.api.Content, Allowed: e.api.Allowed,
+		Client: e.api.Client, MediaURL: "http://" + media.Listener.Addr().String(), Content: e.api.Content, Allowed: e.api.Allowed, Moved: e.api.Store.Relocate,
 		Timing: cast.Timing{Poll: 10 * time.Millisecond, Start: time.Second, Quarantine: time.Millisecond},
 	})
 	media.Start()
@@ -87,6 +87,25 @@ func newCastEnv(t *testing.T, with ...func(*CastContent)) *castEnv {
 	t.Cleanup(e.api.Manager.Close)
 	e.router = castRouter(e, e.api)
 	return e
+}
+
+// edit saves a TV as somebody who has just read it.
+func (e *castEnv) edit(status int, code, id, body string) map[string]any {
+	e.t.Helper()
+	return e.want(status, code, "root", "PUT", "/admin/"+id, e.read(id, body))
+}
+
+// read returns body as an edit of the registration as it is now.
+func (e *castEnv) read(id, body string) string {
+	e.t.Helper()
+	for _, d := range e.want(200, "", "root", "GET", "/admin", "")["devices"].([]any) {
+		if d := d.(map[string]any); strconv.Itoa(int(d["id"].(float64))) == id {
+			version, _ := d["version"].(string)
+			return `{"version":"` + version + `",` + strings.TrimPrefix(body, "{")
+		}
+	}
+	e.t.Fatalf("no TV %s", id)
+	return ""
 }
 
 func castRouter(e *castEnv, h *Cast) *gin.Engine {
@@ -369,7 +388,7 @@ func TestCastAdmin(t *testing.T) {
 	e.want(400, "bad_request", "root", "POST", "/admin", `{`)
 	e.want(400, "bad_request", "root", "POST", "/admin", `{"name":"`+strings.Repeat("a", maxCastName+1)+`"}`)
 	e.want(400, "address", "root", "POST", "/admin", `{"location":"http://8.8.8.8/x"}`)
-	e.want(400, "user", "root", "PUT", "/admin/"+id, `{"location":"`+e.tv.Location+`","users":[4040]}`)
+	e.edit(400, "user", id, `{"location":"`+e.tv.Location+`","users":[4040]}`)
 	e.want(400, "bad_request", "root", "PUT", "/admin/x", good)
 	e.want(400, "bad_request", "root", "DELETE", "/admin/0", "")
 	e.want(404, "device", "root", "PUT", "/admin/999", good)
@@ -378,10 +397,10 @@ func TestCastAdmin(t *testing.T) {
 	v := e.want(202, "", "ana", "POST", "/sessions", body(id, ""))
 	e.until(v["id"].(string), "playing")
 	verify := strings.Replace(good, "{", `{"verify":true,`, 1)
-	if out := e.want(200, "", "root", "PUT", "/admin/"+id, good); out["name"] != "Sala" {
+	if out := e.edit(200, "", id, good); out["name"] != "Sala" {
 		t.Fatalf("an empty name keeps the one saved: %v", out)
 	}
-	if out := e.want(200, "", "root", "PUT", "/admin/"+id, verify); out["name"] != "TV & sala" {
+	if out := e.edit(200, "", id, verify); out["name"] != "TV & sala" {
 		t.Fatalf("an empty name takes the TV's: %v", out)
 	}
 	// The admin finds and may stop another user's session, told apart from own.
@@ -394,24 +413,165 @@ func TestCastAdmin(t *testing.T) {
 	// Another identity at the address: only an explicit check approves it, and
 	// what played there was started on another TV.
 	e.tv.Do(func(s *casttest.State) { s.UDN = "uuid:new" })
-	if out := e.want(200, "", "root", "PUT", "/admin/"+id, good); out["udn"] != "uuid:tv" {
+	if out := e.edit(200, "", id, good); out["udn"] != "uuid:tv" {
 		t.Fatalf("a plain save approved another TV: %v", out)
 	}
-	e.want(200, "", "root", "PUT", "/admin/"+id, verify)
+	e.edit(200, "", id, verify)
 	if v := e.until(v["id"].(string), "ended"); v["reason"] != "not_allowed" {
 		t.Fatalf("%v", v)
 	}
 	e.tv.Do(func(s *casttest.State) { s.Description = "<root/>" })
-	e.want(422, "not_renderer", "root", "PUT", "/admin/"+id, verify)
+	e.edit(422, "not_renderer", id, verify)
 	e.tv.Do(func(s *casttest.State) { s.Off = true })
-	e.want(502, "unreachable", "root", "PUT", "/admin/"+id, verify)
+	e.edit(502, "unreachable", id, verify)
 	revoked := `{"location":"` + e.tv.Location + `","users":[]}`
-	if out := e.want(200, "", "root", "PUT", "/admin/"+id, revoked); len(out["users"].([]any)) != 0 || len(e.devices("ana")) != 0 {
+	if out := e.edit(200, "", id, revoked); len(out["users"].([]any)) != 0 || len(e.devices("ana")) != 0 {
 		t.Fatalf("access is taken away with the TV off: %v", out)
 	}
 	if code, _ := e.do("root", "DELETE", "/admin/"+id, ""); code != 204 {
 		t.Fatalf("delete: %d", code)
 	}
+}
+
+// A TV may come back on another port: playing on it, or checking it,
+// finds it there and saves the new address without touching who may use it.
+func TestCastFollowsATVThatMoved(t *testing.T) {
+	saved := func(e *castEnv) map[string]any {
+		return e.want(200, "", "root", "GET", "/admin", "")["devices"].([]any)[0].(map[string]any)
+	}
+	for name, find := range map[string]func(e *castEnv, id string){
+		"playing": func(e *castEnv, id string) {
+			e.until(e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string), "playing")
+		},
+		"checking": func(e *castEnv, id string) {
+			e.edit(200, "", id, `{"verify":true,"location":"`+e.tv.Location+`","users":[`+strconv.Itoa(e.ids["ana"])+`]}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCastEnv(t)
+			id := e.register("ana")
+			where := e.tv.Move(t)
+			find(e, id)
+			if d := saved(e); d["location"] != where || d["udn"] != "uuid:tv" || len(d["users"].([]any)) != 1 {
+				t.Fatalf("saved %v, the TV is at %s", d, where)
+			}
+		})
+	}
+}
+
+// The form was loaded before the TV was found on another port. It leaves out the
+// address nobody edited, and the TV may even be off by then.
+func TestCastUsersAreSavedAfterTheTVMoved(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	where := e.tv.Move(t)
+	e.until(e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string), "playing")
+	e.tv.Do(func(s *casttest.State) { s.Off = true })
+	out := e.edit(200, "", id, `{"name":"Quarto","users":[]}`)
+	if out["location"] != where || out["name"] != "Quarto" || len(out["users"].([]any)) != 0 {
+		t.Fatalf("saved %v, the TV is at %s", out, where)
+	}
+	e.want(400, "address", "root", "POST", "/admin", `{"users":[]}`)
+}
+
+// Somebody takes ana's access away while another administrator's check waits for
+// the TV: the check may not give it back.
+func TestCastCheckDoesNotUndoAnotherEdit(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	var once sync.Once
+	e.tv.Do(func(s *casttest.State) {
+		s.Described = func() {
+			once.Do(func() { e.edit(200, "", id, `{"location":"`+e.tv.Location+`","users":[]}`) })
+		}
+	})
+	e.edit(409, "changed", id, `{"verify":true,"location":"`+e.tv.Location+`","users":[`+strconv.Itoa(e.ids["ana"])+`]}`)
+	if len(e.devices("ana")) != 0 {
+		t.Fatal("the check gave the access back")
+	}
+}
+
+// The film goes on being commanded, and stopped, where the check found the TV.
+func TestCastCheckTakesTheSessionAlong(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	v := e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string)
+	e.until(v, "playing")
+	e.tv.Move(t)
+	e.edit(200, "", id, `{"verify":true,"location":"`+e.tv.Location+`","users":[`+strconv.Itoa(e.ids["ana"])+`]}`)
+	e.want(202, "", "ana", "POST", "/sessions/"+v+"/command", `{"action":"pause"}`)
+	e.until(v, "paused")
+	e.want(202, "", "ana", "DELETE", "/sessions/"+v, "")
+	for deadline := time.Now().Add(5 * time.Second); e.devices("ana")[0].(map[string]any)["busy"] == true; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the TV stays reserved")
+		}
+	}
+	if s := e.tv.Now(); s.Transport != "STOPPED" {
+		t.Fatalf("TV left %s", s.Transport)
+	}
+}
+
+// The registration passes to another TV while the session on the first one is
+// still trying to tell it to stop: checking the new TV must not send it there.
+func TestCastOldSessionNeverCommandsTheNewTV(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	next := casttest.NewTV(t, "127.0.0.3")
+	v := e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string)
+	e.until(v, "playing")
+	e.tv.Do(func(s *casttest.State) { s.Off = true })
+	replaced := `{"location":"` + next.Location + `","users":[]`
+	e.edit(200, "", id, replaced+`}`)
+	e.until(v, "ended")
+	e.edit(200, "", id, replaced+`,"verify":true}`)
+	time.Sleep(200 * time.Millisecond) // twenty readings
+	if got := next.Now().Actions; len(got) != 0 {
+		t.Fatalf("the new TV was sent %v", got)
+	}
+}
+
+// Pages loaded before somebody else's edit, and saved after it.
+func TestCastOldPageUndoesNothing(t *testing.T) {
+	for name, meanwhile := range map[string]func(e *castEnv, id string){
+		"access taken away": func(e *castEnv, id string) {
+			e.edit(200, "", id, `{"users":[]}`)
+		},
+		"TV replaced": func(e *castEnv, id string) {
+			next := casttest.NewTV(e.t, "127.0.0.3")
+			e.edit(200, "", id, `{"location":"`+next.Location+`","users":[]}`)
+		},
+	} {
+		for _, verify := range []string{"false", "true"} {
+			t.Run(name+", verify "+verify, func(t *testing.T) {
+				e := newCastEnv(t)
+				id := e.register("ana")
+				page := `{"name":"Quarto","verify":` + verify + `,"users":[` + strconv.Itoa(e.ids["ana"]) + `]}`
+				old := e.read(id, page)
+				meanwhile(e, id)
+				e.want(409, "changed", "root", "PUT", "/admin/"+id, old)
+				e.want(409, "changed", "root", "PUT", "/admin/"+id, page) // a page that knows no versions
+				if len(e.devices("ana")) != 0 {
+					t.Fatal("the old page gave the access back")
+				}
+			})
+		}
+	}
+}
+
+// Only the port changed since the page was loaded: that is no conflict.
+func TestCastOldPageIsSavedWhenOnlyThePortChanged(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	old := e.read(id, `{"users":[]}`)
+	where := e.tv.Move(t)
+	e.until(e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string), "playing")
+	out := e.want(200, "", "root", "PUT", "/admin/"+id, old)
+	if out["location"] != where || len(out["users"].([]any)) != 0 {
+		t.Fatalf("saved %v, the TV is at %s", out, where)
+	}
+	// The answer's version serves the next edit.
+	e.want(200, "", "root", "PUT", "/admin/"+id, `{"version":"`+out["version"].(string)+`","name":"Quarto"}`)
 }
 
 func TestCastGrantTakenAwayEndsTheSession(t *testing.T) {

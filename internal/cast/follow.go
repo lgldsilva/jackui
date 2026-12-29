@@ -33,7 +33,7 @@ func (s *session) follow() error {
 			continue
 		case <-tick.C:
 		}
-		r, err := c.read(s.ctx, s.control)
+		r, err := c.read(s.ctx, s.controlURL())
 		if err == nil && r.uri == s.videoURL() {
 			s.observe(r)
 		}
@@ -48,12 +48,12 @@ func (s *session) obey(cmd command) {
 	c := s.m.cfg.Client
 	switch cmd.action {
 	case ActionPause:
-		_ = s.order(c.pause(s.ctx, s.control))
+		_ = s.order(c.pause(s.ctx, s.controlURL()))
 	case ActionResume:
-		_ = s.order(c.play(s.ctx, s.control))
+		_ = s.order(c.play(s.ctx, s.controlURL()))
 	case ActionSeek:
 		s.update(func(v *View) { v.Notice = "" })
-		_ = s.order(c.seek(s.ctx, s.control, cmd.position))
+		_ = s.order(c.seek(s.ctx, s.controlURL(), cmd.position))
 	}
 }
 
