@@ -17,8 +17,9 @@ import (
 // path may be on a mount that hangs, and torrents may be waiting to open.
 const reservedTimeout = 10 * time.Second
 
-// reservedEntries tells which of these cache entries are, contain or are in one
-// of paths, by name, through a link or a bind mount. It fails when it cannot
+// reservedEntries tells which of these cache entries are, contain or are above
+// one of paths, by name, through a link or a bind mount. One UNDER a path is not
+// held: a mount that shows the whole cache folder must not turn expiry off. It fails when it cannot
 // tell, except for a path that does not exist.
 func reservedEntries(dataDir string, paths, entries []string) (map[string]bool, error) {
 	return boundedfs.Do(reservedTimeout, func(ctx context.Context) (map[string]bool, error) {
@@ -105,7 +106,8 @@ func (r *reservedSearch) known(fi os.FileInfo) bool {
 	return false
 }
 
-// leadsThere looks at the entry and at every folder in it.
+// leadsThere looks at the entry and at everything in it: a single file may be
+// mounted elsewhere too.
 func (r *reservedSearch) leadsThere(entry string) (bool, error) {
 	fi, err := os.Stat(entry)
 	if err != nil || r.known(fi) {
@@ -116,7 +118,7 @@ func (r *reservedSearch) leadsThere(entry string) (bool, error) {
 		if err == nil {
 			err = r.ctx.Err()
 		}
-		if err != nil || !d.IsDir() {
+		if err != nil {
 			return err
 		}
 		fi, err := d.Info()

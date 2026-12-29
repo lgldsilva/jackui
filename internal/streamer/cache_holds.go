@@ -69,7 +69,8 @@ func (c *CacheHolds) load(ctx context.Context, since time.Time, favorites bool) 
 	drives := boundedfs.NewScoped(nil, nil)
 	var seeds []string
 	err = c.eachPair(ctx, func(path, kind string) {
-		// Not each of the thousands of files on a Drive: its folder says it all.
+		// Not each of the thousands of files on a Drive, which would take hours
+			// of requests: its folder is enough, as a Drive has no links out of it.
 		if kind == "seed" {
 			seeds = append(seeds, path)
 			drives.SetRoots(seeds)

@@ -34,10 +34,10 @@ func (f *ttlFixture) folder(name string, files ...string) {
 // else also uses, keeps everything that is not marked.
 func TestEmptyExpired_DeletesOnlyWhatJackUIPutThere(t *testing.T) {
 	f := newTTLFixture(t)
-	f.folder(expiredDir, "film.mkv", "1/x.mkv", "2/y.mkv", "2"+trashMark, "notes"+trashMark, "-/z")
+	f.folder(expiredDir, "film.mkv", "1/x.mkv", "2/y.mkv", "2"+trashMark, "notes"+trashMark, "-/z", "4"+trashMark)
 	f.folder(expiredDir+"/3"+trashMark, "a folder, not a mark")
 	f.s.emptyExpired()
-	for _, kept := range []string{"film.mkv", "1/x.mkv", "2/y.mkv", "2" + trashMark, "notes" + trashMark, "-/z", "3" + trashMark} {
+	for _, kept := range []string{"film.mkv", "1/x.mkv", "2/y.mkv", "2" + trashMark, "notes" + trashMark, "-/z", "3" + trashMark, "4" + trashMark} {
 		f.want(filepath.Join(expiredDir, kept), true)
 	}
 	f.entry("old.mkv", 90*day)
@@ -45,8 +45,8 @@ func TestEmptyExpired_DeletesOnlyWhatJackUIPutThere(t *testing.T) {
 	f.want("old.mkv", false)
 	f.s.emptyExpired()
 	left, err := os.ReadDir(filepath.Join(f.dir, expiredDir))
-	if err != nil || len(left) != 7 {
-		t.Errorf("left %v, %v, want the seven foreign entries", left, err)
+	if err != nil || len(left) != 8 {
+		t.Errorf("left %v, %v, want the eight foreign entries", left, err)
 	}
 }
 
@@ -135,6 +135,17 @@ func TestReservedSearch_KnowsAFolderInsideAnEntry(t *testing.T) {
 	r := reservedSearch{ctx: t.Context(), same: map[uint64][]os.FileInfo{inodeOf(fi): {fi}}}
 	if held, err := r.leadsThere(filepath.Join(dir, "Serie")); err != nil || !held {
 		t.Errorf("held = %v, %v", held, err)
+	}
+	film := filepath.Join(inner, "film.mkv")
+	if err := os.WriteFile(film, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err = os.Stat(film); err != nil {
+		t.Fatal(err)
+	}
+	r.same = map[uint64][]os.FileInfo{inodeOf(fi): {fi}}
+	if held, err := r.leadsThere(filepath.Join(dir, "Serie")); err != nil || !held {
+		t.Errorf("a file: held = %v, %v", held, err)
 	}
 	r.same = nil
 	if held, err := r.leadsThere(filepath.Join(dir, "Serie")); err != nil || held {

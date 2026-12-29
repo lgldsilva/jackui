@@ -65,7 +65,10 @@ func newTrash(dataDir string) (string, error) {
 		return "", err
 	}
 	_, err = mark.WriteString(strconv.FormatUint(inodeOf(fi), 10))
-	return filepath.Join(dataDir, expiredDir, name), errors.Join(err, mark.Close())
+	if err := errors.Join(err, mark.Close()); err != nil {
+		return "", err // nothing may be moved in: it would never be deleted
+	}
+	return filepath.Join(dataDir, expiredDir, name), nil
 }
 
 // madeHere reports whether the folder name is the one its mark was written for.
@@ -75,9 +78,6 @@ func madeHere(root *os.Root, name string) bool {
 		return false
 	}
 	fi, err := root.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return true // deleted, but not its mark
-	}
 	return err == nil && fi.IsDir() && inodeOf(fi) != 0 && string(mark) == strconv.FormatUint(inodeOf(fi), 10)
 }
 
