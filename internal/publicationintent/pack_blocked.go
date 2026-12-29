@@ -2,13 +2,13 @@ package publicationintent
 
 import "context"
 
-// qPackBlocked is why packs do not seed, from the files left out of $2. A reason
-// that may name a path is not told.
+// qPackBlocked is why packs do not seed, from the files left out of $2; $3 is the
+// reason that stops nothing. One that may name a path is not told.
 const qPackBlocked = `SELECT i.asset_version, i.target_account_id, i.destination_id,
  COALESCE(mode() WITHIN GROUP (ORDER BY i.seed_error) FILTER (WHERE strpos(i.seed_error, '/') = 0), '')
  FROM publication_intents i
  WHERE i.owner_id = $1 AND i.source_path LIKE 'swarm/%' AND i.remote_dir <> ''
-  AND i.seed_requested AND i.seed_error NOT IN ('', '` + SeedErrorEmptyFile + `')
+  AND i.seed_requested AND i.seed_error NOT IN ('', $3)
   AND i.id NOT IN (SELECT unnest($2::text[]))
   AND NOT EXISTS (SELECT 1 FROM publication_intent_archives a WHERE a.intent_id = i.id)
  GROUP BY 1, 2, 3`
@@ -27,7 +27,7 @@ func (s *Store) addBlocked(ctx context.Context, owner int64, packs []PackSummary
 	if only == nil || len(quiet) == 0 {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, qPackBlocked, owner, only)
+	rows, err := s.db.QueryContext(ctx, qPackBlocked, owner, only, SeedErrorEmptyFile)
 	if err != nil {
 		return err
 	}
