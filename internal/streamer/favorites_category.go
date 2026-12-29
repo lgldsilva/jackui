@@ -88,31 +88,62 @@ func (f *FavoritesStore) AddFiled(ctx context.Context, a FavoriteAdd) (saved Fav
 
 // freeName is the name to save a under. A user has one favorite per name, so
 // one of ANOTHER torrent already called that would be overwritten and lost: the
-// new one is told apart by its hash. Without a hash the name is all there is.
+// new one is told apart by its hash, and found again under that name even when
+// the plain one is free by then.
 func freeName(ctx context.Context, tx *dbutil.Tx, a FavoriteAdd) (string, error) {
 	hash := favoriteHash(a.InfoHash, a.Magnet)
-	name := a.Name
-	for try := 1; ; try++ {
-		var other, magnet string
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(info_hash, ''), COALESCE(magnet, '') FROM favorites WHERE user_id = ? AND name = ?`, a.UserID, name).Scan(&other, &magnet)
-		if errors.Is(err, sql.ErrNoRows) {
-			return name, nil
+	names := []string{a.Name}
+	if hash != "" {
+		names = append(names, a.Name+" ["+hash[:min(8, len(hash))]+"]", a.Name+" ["+hash+"]")
+	}
+	free := ""
+	for try := 0; ; try++ {
+		name := fmt.Sprintf("%s (%d)", names[len(names)-1], try-len(names)+2)
+		if try < len(names) {
+			name = names[try]
 		}
-		if err != nil {
+		row, err := nameOwner(ctx, tx, a, hash, name)
+		switch {
+		case err != nil:
 			return "", err
-		}
-		if other = favoriteHash(other, magnet); hash == "" || other == "" || other == hash {
+		case row == nameOurs || row == nameUntold && free == "" && try == 0:
 			return name, nil
+		case row == nameFree && free == "":
+			free = name
 		}
-		switch try {
-		case 1:
-			name = a.Name + " [" + hash[:min(8, len(hash))] + "]"
-		case 2:
-			name = a.Name + " [" + hash + "]"
-		default:
-			name = fmt.Sprintf("%s [%s] (%d)", a.Name, hash, try-1)
+		if free != "" && try >= len(names)-1 {
+			return free, nil
 		}
 	}
+}
+
+type owner int
+
+const (
+	nameFree owner = iota
+	nameOurs
+	nameUntold // the row, or the new favorite, has nothing that tells its torrent
+	nameTaken
+)
+
+// nameOwner tells whose the favorite called name is.
+func nameOwner(ctx context.Context, tx *dbutil.Tx, a FavoriteAdd, hash, name string) (owner, error) {
+	var other, magnet string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(info_hash, ''), COALESCE(magnet, '') FROM favorites WHERE user_id = ? AND name = ?`, a.UserID, name).Scan(&other, &magnet)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nameFree, nil
+	}
+	if err != nil {
+		return nameFree, err
+	}
+	other = favoriteHash(other, magnet)
+	switch {
+	case hash != "" && other == hash, a.Magnet != "" && a.Magnet == magnet:
+		return nameOurs, nil
+	case other == "", hash == "" && a.Magnet == "":
+		return nameUntold, nil
+	}
+	return nameTaken, nil // also by a link nobody could resolve: it must not replace a known torrent's
 }
 
 // favoriteHash is the torrent of a favorite, "" when nothing tells: old rows

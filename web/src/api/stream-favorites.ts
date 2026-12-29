@@ -36,8 +36,9 @@ export const favoriteAdd = async (req: FavoriteAddRequest): Promise<FavoriteAdde
   return data
 }
 
-export const favoriteRemove = async (name: string): Promise<void> => {
-  await api.delete(`/stream/favorite/${encodeURIComponent(name)}`)
+/** infoHash: the favorites of that torrent, whatever they are called. */
+export const favoriteRemove = async (name: string, infoHash?: string): Promise<void> => {
+  await api.delete(`/stream/favorite/${encodeURIComponent(name)}`, { params: { infoHash: infoHash || undefined } })
 }
 
 /** Result of favorites batch remove/folder (Perf #9). */

@@ -267,7 +267,9 @@ func StreamFavorite(s *streamer.Streamer) gin.HandlerFunc {
 	}
 }
 
-// StreamUnfavorite handles DELETE /api/stream/favorite/:name
+// StreamUnfavorite handles DELETE /api/stream/favorite/:name. With ?infoHash=
+// it is the caller's favorites of that torrent, whatever they are called: another
+// torrent may have the name.
 func StreamUnfavorite(s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		name := c.Param("name")
@@ -280,9 +282,20 @@ func StreamUnfavorite(s *streamer.Streamer) gin.HandlerFunc {
 		includeAll := isAdmin && queryBool(c, "all")
 		wctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		if err := favs.RemoveFavorite(wctx, name, userID, includeAll, middleware.IsRevealHidden(c)); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
-			return
+		names := []string{name}
+		if hash := c.Query("infoHash"); hash != "" {
+			var err error
+			if names, err = favs.NamesOfTorrent(wctx, userID, hash, name); err != nil {
+				httpshared.RespondError(c, http.StatusInternalServerError, err)
+				return
+			}
+			includeAll = false
+		}
+		for _, name := range names {
+			if err := favs.RemoveFavorite(wctx, name, userID, includeAll, middleware.IsRevealHidden(c)); err != nil {
+				httpshared.RespondError(c, http.StatusInternalServerError, err)
+				return
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{"message": "unfavorited"})
 	}

@@ -121,6 +121,31 @@ func (f *FavoritesStore) RemoveTorrent(ctx context.Context, name, infoHash strin
 	return err
 }
 
+// NamesOfTorrent lists the user's favorites of one torrent, under any name, and
+// the one called name if nothing tells its torrent.
+func (f *FavoritesStore) NamesOfTorrent(ctx context.Context, userID int, infoHash, name string) ([]string, error) {
+	if f == nil {
+		return nil, nil
+	}
+	rows, err := f.db.QueryContext(ctx, `SELECT name, COALESCE(info_hash, ''), COALESCE(magnet, '') FROM favorites
+		WHERE user_id = ? AND (LOWER(info_hash) = ? OR name = ?) ORDER BY name`, userID, strings.ToLower(infoHash), name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var n, hash, magnet string
+		if err := rows.Scan(&n, &hash, &magnet); err != nil {
+			return nil, err
+		}
+		if hash = favoriteHash(hash, magnet); hash == "" || strings.EqualFold(hash, infoHash) {
+			out = append(out, n)
+		}
+	}
+	return out, rows.Err()
+}
+
 // IsFavorite reports whether the given on-disk name is favorited (by any user).
 // Used by Streamer cache eviction logic: favorites of all users are deferred to
 // the LAST eviction tier (never the first).
@@ -388,6 +413,7 @@ func (f *FavoritesStore) List(ctx context.Context, userID int, includeAll, inclu
 			v := int(folderID.Int64)
 			fav.FolderID = &v
 		}
+		fav.InfoHash = favoriteHash(fav.InfoHash, fav.Magnet) // old rows may have it only in the magnet
 		out = append(out, fav)
 	}
 	return out, rows.Err()

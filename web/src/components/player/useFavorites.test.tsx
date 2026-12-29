@@ -83,7 +83,6 @@ describe('useFavorites', () => {
   it('never touches another torrent of the same name', async () => {
     vi.mocked(favoritesList).mockResolvedValue([
       fav('Card / Title', 'a', 3), fav('name-a', 'b', 9),
-      { ...fav('name-a', '', 9), magnet: `magnet:?xt=urn:btih:${'c'.repeat(40)}` },
     ])
     const h = await mount({ i: info('a'), r: null })
     await act(async () => { await h.result.current.setFolder(5) })

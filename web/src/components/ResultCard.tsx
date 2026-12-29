@@ -93,12 +93,13 @@ async function handleToggleFavorite(
   isFavorited: boolean,
   setFavOpt: (fav: boolean | null) => void,
   setFavResolving: (r: boolean) => void,
+  stored: { name?: string },
 ) {
   const wasFavorited = isFavorited
   setFavOpt(!wasFavorited)
   try {
     if (wasFavorited) {
-      await favoriteRemove(result.title)
+      await favoriteRemove(stored.name ?? result.title, result.infoHash)
       return
     }
     // Quick-favorite must link magnet/infoHash like the full open-card flow,
@@ -127,9 +128,10 @@ async function handleToggleFavorite(
       result.magnetUri = payload.magnet
       result.infoHash = payload.infoHash
     }
-    await favoriteAdd({
+    const saved = await favoriteAdd({
       name: result.title, infoHash: payload.infoHash, magnet: payload.magnet, reason: 'manual', category: result.category,
     })
+    stored.name = saved?.name // another torrent may have the title
   } catch {
     setFavOpt(wasFavorited)
   }
@@ -487,12 +489,13 @@ function useResultCardActions(result: SearchResult) {
   const [resolvingTorrent, setResolvingTorrent] = useState(false)
   const [favOpt, setFavOpt] = useState<boolean | null>(null)
   const [favResolving, setFavResolving] = useState(false)
+  const stored = useRef<{ name?: string }>({})
   const isFavorited = favOpt ?? (result.isFavorited ?? false)
 
   const toggleFavorite = (e: React.MouseEvent) => {
     swallowClick(e)
     if (favResolving) return
-    handleToggleFavorite(result, isFavorited, setFavOpt, setFavResolving).catch(() => { /* optimistic UI reverts on error */ })
+    handleToggleFavorite(result, isFavorited, setFavOpt, setFavResolving, stored.current).catch(() => { /* optimistic UI reverts on error */ })
   }
   const handleCopyMagnet = async () => {
     const magnet = await resolveMagnetIfNeeded(result, setResolvingMagnet)

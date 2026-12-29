@@ -264,4 +264,13 @@ describe('ResultCard — quick favorite', () => {
       name: 'Test.Movie.2024.2160p.WEB.h265-GROUP', reason: 'manual', category: 'Movies/HD',
     }))
   })
+
+  it('removes the favorite of its own torrent, not the one that has its title', async () => {
+    const { favoriteAdd, favoriteRemove } = await import('../api/client')
+    vi.mocked(favoriteAdd).mockResolvedValueOnce({ name: 'Film [bbbbbbbb]' })
+    render(<ResultCard result={makeResult({ title: 'Film', infoHash: 'b'.repeat(40) })} onDownload={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: /favorite/i }))
+    await userEvent.click(screen.getByRole('button', { name: /favorite/i }))
+    expect(favoriteRemove).toHaveBeenCalledWith('Film [bbbbbbbb]', 'b'.repeat(40))
+  })
 })

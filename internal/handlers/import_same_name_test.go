@@ -27,6 +27,7 @@ func TestStreamImport_SameNameKeepsTheOther(t *testing.T) {
 			t.Fatalf("%d %s, want %q", w.Code, w.Body.String(), want)
 		}
 	}
+	r.DELETE("/favorite/:name", StreamUnfavorite(s))
 	add("a", "", "Film")
 	add("b", `,"folderId":`+strconv.Itoa(folder.ID), "Film [bbbbbbbb]")
 	list, err := s.Favorites().List(t.Context(), 0, false, true)
@@ -37,5 +38,12 @@ func TestStreamImport_SameNameKeepsTheOther(t *testing.T) {
 		if filed := f.FolderID != nil; filed != (f.InfoHash == strings.Repeat("b", 40)) {
 			t.Errorf("%s filed = %v", f.Name, filed)
 		}
+	}
+	// The search card knows the title and the hash, not the stored name.
+	if w := hgADo(r, "DELETE", "/favorite/Film?infoHash="+strings.Repeat("b", 40), nil); w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	if list, err = s.Favorites().List(t.Context(), 0, false, true); err != nil || len(list) != 1 || list[0].Name != "Film" {
+		t.Errorf("left %+v, %v", list, err)
 	}
 }

@@ -21,12 +21,10 @@ type Stored = { name?: string }
 
 const namesOf = (saved: Saved[]) => saved.flatMap(s => s.stored.name ?? [])
 
-const hashOf = (f: StreamFavorite) => (f.infoHash || /btih:([0-9a-f]{40})/i.exec(f.magnet ?? '')?.[1] || '').toLowerCase()
-
 /** Another torrent may have the same name: that decides only when one of the two
  * has no hash. */
 function isOf(f: StreamFavorite, infoHash: string, name: string) {
-  const hash = hashOf(f)
+  const hash = f.infoHash?.toLowerCase() // the server also reads it from the magnet
   return infoHash && hash ? hash === infoHash : f.name === name
 }
 
