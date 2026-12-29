@@ -144,8 +144,8 @@ func StreamAdd(s *streamer.Streamer, lib *library.Store) gin.HandlerFunc {
 			respondAddError(c, http.StatusBadGateway, err)
 			return
 		}
-		// An indexer link is node-local and expires: keep the live torrent's
-		// magnet instead (library + this user's favorites holding the link).
+		// An indexer link is node-local and expires: keep the magnet of what it
+		// answered instead (library + this user's favorites holding the link).
 		userID, _, _ := auth.UserIDFromCtx(c)
 		pctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		req.Magnet = portableAfterAdd(pctx, s, req.Magnet, used, info.InfoHash, userID)
