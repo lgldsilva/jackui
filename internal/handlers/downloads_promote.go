@@ -785,11 +785,17 @@ func applySeedingAfterPromote(o *promoteOpts, d *downloads.Download) {
 		// persisted auto-seed and mark the completed row as seed-stopped so the
 		// next boot does not reactivate the torrent. Best-effort: the promote
 		// outcome does not depend on the seed teardown.
+		var stopErr error
 		if d.Status == downloads.StatusCompleted {
-			_ = o.store.StopSeed(pendingCtx(), d.UserID, d.ID)
+			stopErr = o.store.StopSeed(pendingCtx(), d.UserID, d.ID)
 		}
 		if !seededByOthers(o, d, h) {
 			_ = o.s.DropSeed(h)
+			return
+		}
+		if stopErr != nil {
+			// Reopening now would seed the promoted file too: its row still says so.
+			log.Printf("promote: #%d: torrent not reopened, its seed could not be stopped: %v", d.ID, stopErr)
 			return
 		}
 		// Someone else still seeds it: only reopen it below, so it
