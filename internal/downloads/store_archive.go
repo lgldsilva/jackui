@@ -109,6 +109,18 @@ func (s *Store) OtherLiveRow(ctx context.Context, infoHash string, exceptID int)
 	return found, err
 }
 
+// OtherUserSeeds reports whether a user other than userID seeds the torrent: a
+// completed row, neither archived nor stopped. An unfinished one does not count:
+// the streamer itself refuses to drop a torrent that is downloading.
+func (s *Store) OtherUserSeeds(ctx context.Context, infoHash string, userID int) (bool, error) {
+	var found bool
+	lower, upper := hashSpellings(infoHash)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
+		WHERE info_hash IN (?, ?) AND user_id <> ? AND archived_at IS NULL
+		  AND status = ? AND seed_stopped_at IS NULL)`, lower, upper, userID, StatusCompleted).Scan(&found)
+	return found, err
+}
+
 // ListArchivedBrief returns every archived row (any owner) for the worker's
 // archive sweep — only what the sweep reads (id, owner, hash, name, status),
 // grouped by torrent (ordered by info_hash).

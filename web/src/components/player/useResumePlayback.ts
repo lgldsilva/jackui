@@ -80,6 +80,18 @@ export function useResumePlayback(deps: {
     setResumePosition(matches ? saved.seconds : null)
   }, [hash, selectedFile, saved, setResumePosition])
 
+  // The offer is taken back while its file is still selected (start over, or a
+  // link with a time): coming back to this file must not offer it again.
+  const offeredRef = useRef<typeof saved>(null)
+  useEffect(() => {
+    if (!saved || saved.hash !== hash || saved.file !== selectedFile) {
+      offeredRef.current = null // on the way back it is offered anew
+      return
+    }
+    if (resumePosition === saved.seconds) offeredRef.current = saved
+    else if (resumePosition === null && offeredRef.current === saved) setSaved(null)
+  }, [hash, selectedFile, saved, resumePosition])
+
   // One-shot guard for the URL-supplied seek. Without it we'd re-apply the
   // initial seek every time `canplay` fires (which happens on each format
   // negotiation, transcode fallback, etc.), making it impossible to scrub away.
