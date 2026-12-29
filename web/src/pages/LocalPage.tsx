@@ -671,8 +671,9 @@ export default function LocalPage() {
               path={path}
               onClose={() => setShowDuplicates(false)}
               onDeleted={(n, unsure) => {
-                const none = unsure ? t('local.duplicates.interrupted') : t('local.duplicates.noneRemoved')
-                setNotice(n > 0 ? t('local.duplicates.removedNotice', { count: n }) : none)
+                const count = n > 0 ? t('local.duplicates.removedNotice', { count: n }) : ''
+                const rest = unsure ? t('local.duplicates.interrupted') : ''
+                setNotice([count, rest].filter(Boolean).join(' ') || t('local.duplicates.noneRemoved'))
                 refresh()
               }}
             />

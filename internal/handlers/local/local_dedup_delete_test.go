@@ -366,7 +366,7 @@ func TestDedupCommit_RefusesWhatChangedSinceTheComparison(t *testing.T) {
 					t.Fatal(reason)
 				}
 				change(t, filepath.Join(dir, changed))
-				if got := testDeleter(b, dir, nil).commit(t.Context(), target, kept); got != refusedChanged {
+				if _, got := testDeleter(b, dir, nil).commit(t.Context(), target, kept); got != refusedChanged {
 					t.Fatalf("reason %q, want %q", got, refusedChanged)
 				}
 			})

@@ -257,38 +257,41 @@ func (d dedupDeleter) removeCopyOf(ctx context.Context, target *comparedFile, ot
 	if reason := sameContent(ctx, target, kept); reason != "" {
 		return reason
 	}
-	return d.commit(ctx, target, kept)
+	linked, reason := d.commit(ctx, target, kept)
+	if reason == "" {
+		d.purge.run(linked)
+	}
+	return reason
 }
 
 // commit removes target if nothing changed since the comparison, which may have
 // taken minutes: the same two files are still at their paths, untouched, and no
-// download took one of them over.
-func (d dedupDeleter) commit(ctx context.Context, target, kept *comparedFile) string {
+// download took one of them over. It returns the downloads the file belonged to.
+func (d dedupDeleter) commit(ctx context.Context, target, kept *comparedFile) ([]downloads.Download, string) {
 	dedupCommit.Lock()
 	defer dedupCommit.Unlock()
 	if reason := d.busy(ctx, target.abs, kept.abs); reason != "" {
-		return reason
+		return nil, reason
 	}
 	var linked []downloads.Download
 	if d.purge.dls != nil {
 		var err error
 		if linked, err = d.purge.dls.FindByPathPrefix(ctx, target.abs); err != nil {
 			// Never delete on a failed lookup (it would orphan the rows).
-			return refusedFailed
+			return nil, refusedFailed
 		}
 	}
 	if ctx.Err() != nil {
-		return refusedCancelled
+		return nil, refusedCancelled
 	}
 	if !target.untouched() || !kept.untouched() {
-		return refusedChanged
+		return nil, refusedChanged
 	}
 	if err := os.Remove(target.abs); err != nil {
-		return refusedFailed
+		return nil, refusedFailed
 	}
 	d.b.InvalidatePath(target.abs)
-	d.purge.run(linked)
-	return ""
+	return linked, ""
 }
 
 // withinBase reports whether abs sits strictly inside baseAbs (not the base
