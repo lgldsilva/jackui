@@ -22,6 +22,7 @@ import { useTrackOrder } from './useTrackOrder'
 import { usePlaylistTracks } from './usePlaylistTracks'
 import { usePlayerDownloads } from './usePlayerDownloads'
 import type { PlaylistMeta } from './playerTypes'
+import type { PlaybackFailure } from './playbackFailure'
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 
@@ -100,6 +101,7 @@ export function ActiveStreamView(props: Readonly<{
   renderVideoError: () => React.ReactNode
   videoDiagnostic: () => Record<string, unknown>
   onVideoError: () => void
+  onPlaybackFailure?: (failure: PlaybackFailure) => void
   onTimeUpdate: () => void
   onVideoEnded: () => void
   onVideoCanPlay: () => void
@@ -246,6 +248,7 @@ export function ActiveStreamView(props: Readonly<{
           renderVideoError={renderVideoError}
           formatTime={formatTime}
           onVideoError={onVideoError}
+          onPlaybackFailure={props.onPlaybackFailure}
           onTimeUpdate={onTimeUpdate}
           onVideoEnded={onVideoEnded}
           onVideoCanPlay={onVideoCanPlay}

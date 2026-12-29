@@ -1500,6 +1500,36 @@
     "controlUnavailable": "Could not register playback. Please retry.",
     "capacityBusy": "The server is already converting or playing as many videos as it can. Try again when another playback ends.",
     "replaced": "Another video on your account took this playback slot.",
+    "failure": {
+      "noSeeds": {
+        "title": "No seeds available",
+        "detail": "Nobody is sharing this torrent right now, so there is nowhere to download the video from."
+      },
+      "tooSlow": {
+        "title": "Download too slow to watch now",
+        "detail": "The torrent is not delivering the video fast enough (speed now: {{rate}}, connected peers: {{peers}}). Try again in a while, or download the whole file before watching."
+      },
+      "conversion": {
+        "title": "The server could not convert this video",
+        "detail": "This file has to be converted to play here, and the conversion produced no video. Try again, or use the \"VLC\" option below."
+      },
+      "noAnswer": {
+        "title": "The server did not deliver the video",
+        "detail": "The server is unreachable or answered with an error. Check the connection and try again."
+      },
+      "unsupportedBrowser": {
+        "title": "This browser cannot play this video",
+        "detail": "It does not support the technology used for converted videos. Use another browser or the \"VLC\" option below."
+      },
+      "playback": {
+        "title": "The browser could not play this video",
+        "detail": "The video arrived, but the browser failed to process it. Try again, or use the \"VLC\" option below."
+      },
+      "format": {
+        "title": "Format not supported by the browser",
+        "detail": "Incompatible codec or container (probably HEVC/x265 or MKV). Use the \"VLC\" option below to play locally."
+      }
+    },
     "resumeHere": "Resume here",
     "loadErrorTitle": "The player could not be opened",
     "view_list": "List view",

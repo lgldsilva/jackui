@@ -1500,6 +1500,36 @@
     "controlUnavailable": "Não foi possível reservar a reprodução. Tente novamente.",
     "capacityBusy": "O servidor já está no limite de vídeos que consegue converter ou reproduzir ao mesmo tempo. Tente de novo quando outra reprodução terminar.",
     "replaced": "Outro vídeo da sua conta assumiu esta reprodução.",
+    "failure": {
+      "noSeeds": {
+        "title": "Nenhum seed disponível",
+        "detail": "Ninguém está compartilhando este torrent agora, então não há de onde baixar o vídeo."
+      },
+      "tooSlow": {
+        "title": "Download lento demais para assistir agora",
+        "detail": "O torrent não está entregando o vídeo com a velocidade necessária (velocidade agora: {{rate}}, peers conectados: {{peers}}). Tente de novo daqui a pouco ou baixe o arquivo inteiro antes de assistir."
+      },
+      "conversion": {
+        "title": "O servidor não conseguiu converter este vídeo",
+        "detail": "Este arquivo precisa ser convertido para tocar aqui, e a conversão não gerou vídeo. Tente de novo ou use a opção \"VLC\" abaixo."
+      },
+      "noAnswer": {
+        "title": "O servidor não entregou o vídeo",
+        "detail": "O servidor está fora de alcance ou respondeu com erro. Confira a conexão e tente de novo."
+      },
+      "unsupportedBrowser": {
+        "title": "Este navegador não consegue tocar este vídeo",
+        "detail": "Ele não tem suporte à tecnologia usada nos vídeos convertidos. Use outro navegador ou a opção \"VLC\" abaixo."
+      },
+      "playback": {
+        "title": "O navegador não conseguiu tocar este vídeo",
+        "detail": "O vídeo chegou, mas o navegador falhou ao processá-lo. Tente de novo ou use a opção \"VLC\" abaixo."
+      },
+      "format": {
+        "title": "Formato não suportado pelo navegador",
+        "detail": "Codec ou contêiner incompatível (provavelmente HEVC/x265 ou MKV). Use a opção \"VLC\" abaixo para tocar no seu aparelho."
+      }
+    },
     "resumeHere": "Retomar aqui",
     "loadErrorTitle": "Não foi possível abrir o player",
     "view_list": "Lista",

@@ -454,10 +454,16 @@ export default function PlayerModal({
   // playback (blessed). The <video> on iOS suffers the same block as audio.
   const disableNativeAutoplay = isIOS() && !blessed
 
+  // The error screen replaced the <video>: the new one starts where that stopped.
+  const retryHere = () => {
+    retryPosition.current = progressStore.getSnapshot().currentTime
+    setVideoError(false)
+  }
+
   const renderVideoError = () => intent.blocked ? (
     <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/85 text-white p-6 text-center">
       <p>{t(intent.status === 'unavailable' ? 'player.controlUnavailable' : intent.status === 'busy' ? 'player.capacityBusy' : 'player.replaced')}</p>
-      <button className="rounded-lg bg-green-700 px-4 py-2" onClick={() => { retryPosition.current = progressStore.getSnapshot().currentTime; setVideoError(false); intent.resume() }}>{t('player.resumeHere')}</button>
+      <button className="rounded-lg bg-green-700 px-4 py-2" onClick={() => { retryHere(); intent.resume() }}>{t('player.resumeHere')}</button>
     </div>
   ) : (
     <VideoErrorOverlay
@@ -465,7 +471,7 @@ export default function PlayerModal({
       selectedFile={selectedFile}
       lastErrorDiag={lastErrorDiag}
       videoDiagnostic={videoDiagnostic}
-      onRetry={() => setVideoError(false)}
+      onRetry={retryHere}
     />
   )
 
@@ -604,6 +610,11 @@ export default function PlayerModal({
                 keepPosition()
                 if (isTranscoded && videoRef.current?.error?.code === 3 && streamURL.includes('smart=1')) setCopyFailure(mediaKey)
                 handleVideoError()
+              }}
+              onPlaybackFailure={failure => {
+                keepPosition()
+                setLastErrorDiag({ ...videoDiagnostic(), failure })
+                setVideoError(true)
               }}
               onTimeUpdate={handleTimeUpdate}
               onVideoEnded={handleVideoEnded}
