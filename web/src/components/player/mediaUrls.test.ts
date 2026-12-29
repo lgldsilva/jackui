@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { buildLocalHash, streamFileURL, streamHLSMasterURL, subtitleDownloadURL, type TorrentInfo } from '../../api/client'
-import { burnSubTranscodeURL, computeIsTranscoded, computeMediaUrls } from './mediaUrls'
+import { burnSubTranscodeURL, computeIsTranscoded, computeMediaUrls, tryAutoplayMutedFallback } from './mediaUrls'
 
 function localInfo(kind: 'direct' | 'hls', path = 'Movies/My Film 4K.mp4'): TorrentInfo {
   return {
@@ -239,5 +239,17 @@ describe('burnsub routing (auto subtitle + burn_default)', () => {
     expect(out.infuseURL).toContain('infuse://')
     expect(out.directURL).toContain(streamFileURL(HASH, 0, 'tok'))
     expect(out.iinaURL).toContain(encodeURIComponent(streamFileURL(HASH, 0, 'tok')))
+  })
+})
+
+describe('tryAutoplayMutedFallback', () => {
+  // A play() dropped because the source was swapped (a retry) is not the
+  // autoplay policy: muting then would also be saved as the user's choice.
+  it.each([['NotAllowedError', true], ['AbortError', false]])('%s: muted = %s', async (name, muted) => {
+    const v = document.createElement('video')
+    const play = vi.spyOn(v, 'play').mockRejectedValueOnce(new DOMException('', name)).mockResolvedValue()
+    tryAutoplayMutedFallback(v)
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(2))
+    expect(v.muted).toBe(muted)
   })
 })
