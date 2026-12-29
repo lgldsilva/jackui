@@ -21,7 +21,8 @@ const reservedTimeout = 10 * time.Second
 // one of paths, by name, through a link or a bind mount. One UNDER a path is not
 // held: a mount that shows the whole cache folder must not turn expiry off. It fails when it cannot
 // tell, except for a path that does not exist.
-func reservedEntries(dataDir string, paths, entries []string) (map[string]bool, error) {
+// onDrive are known by name only.
+func reservedEntries(dataDir string, paths, onDrive, entries []string) (map[string]bool, error) {
 	return boundedfs.Do(reservedTimeout, func(ctx context.Context) (map[string]bool, error) {
 		r := reservedSearch{ctx: ctx, seen: map[string]bool{}, same: map[uint64][]os.FileInfo{}, named: map[string]bool{}}
 		r.roots = []string{filepath.Clean(dataDir)}
@@ -34,6 +35,9 @@ func reservedEntries(dataDir string, paths, entries []string) (map[string]bool, 
 			if err := r.add(p); err != nil {
 				return nil, err
 			}
+		}
+		for _, p := range onDrive {
+			r.named[entryOf(r.roots, p)] = true
 		}
 		out := map[string]bool{}
 		for _, name := range entries {

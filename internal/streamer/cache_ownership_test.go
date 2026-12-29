@@ -50,6 +50,18 @@ func TestEmptyExpired_DeletesOnlyWhatJackUIPutThere(t *testing.T) {
 	}
 }
 
+func (f *ttlFixture) trashEmpty() bool {
+	left, err := os.ReadDir(filepath.Join(f.dir, expiredDir))
+	return err == nil && len(left) == 0
+}
+
+func (f *ttlFixture) wantTrashEmpty() {
+	f.t.Helper()
+	if !f.trashEmpty() {
+		f.t.Error("the trash is not empty")
+	}
+}
+
 func TestEmptyExpired_NeverFollowsALink(t *testing.T) {
 	f := newTTLFixture(t)
 	outside := t.TempDir()
@@ -87,6 +99,11 @@ func TestCacheTTL_KeepsAnEntryThatLeadsToOtherFiles(t *testing.T) {
 				f.t.Fatal(err)
 			}
 			f.s.SetCacheReserved(func() []string { return []string{link} })
+		},
+		"a finished download, on a Drive mounted over the cache": func(f *ttlFixture) {
+			f.sql(`INSERT INTO publication_drive_destinations (account_id, logical_id, folder_id, seed_path) VALUES ('a','l','f',$1)`, f.dir)
+			f.sql(`INSERT INTO downloads(user_id, info_hash, file_index, file_size, file_path, name, magnet, status) VALUES(1,'x',0,1,$1,'other','m','completed')`,
+				filepath.Join(f.dir, "downloads", "ana", "Film", "film.mkv"))
 		},
 		"a finished download, by a link": func(f *ttlFixture) {
 			link := filepath.Join(f.t.TempDir(), "link")

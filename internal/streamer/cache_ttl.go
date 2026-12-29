@@ -244,13 +244,14 @@ func (s *Streamer) withoutHeld(from []staleEntry, all []CacheEntry, holds *Cache
 			out = append(out, e)
 		}
 	}
-	return s.withoutReserved(out, held.paths, folders)
+	return s.withoutReserved(out, held, folders)
 }
 
-func (s *Streamer) withoutReserved(from []staleEntry, paths []string, folders func() []string) []staleEntry {
+func (s *Streamer) withoutReserved(from []staleEntry, held *heldTorrents, folders func() []string) []staleEntry {
 	if len(from) == 0 {
 		return nil
 	}
+	paths := held.paths
 	if folders != nil {
 		paths = append(paths, folders()...)
 	}
@@ -258,7 +259,7 @@ func (s *Streamer) withoutReserved(from []staleEntry, paths []string, folders fu
 	for i, e := range from {
 		names[i] = e.Path
 	}
-	reserved, err := reservedEntries(s.cfg.DataDir, paths, names)
+	reserved, err := reservedEntries(s.cfg.DataDir, paths, held.onDrive, names)
 	if err != nil {
 		log.Printf("streamer: cache expiry skipped: %v", err)
 		return nil

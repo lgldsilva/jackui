@@ -18,6 +18,8 @@ import (
 // what has no valid one stays, as a torrent or the user may use these names.
 const trashMark = ".jackui-expired"
 
+const maxMark = 20 // digits of an inode
+
 // openTrash opens the real folder expiredDir: what is deleted through it is in
 // there even if the name is replaced by a link meanwhile.
 func openTrash(dataDir string) (*os.Root, error) {
@@ -60,6 +62,9 @@ func newTrash(dataDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if inodeOf(fi) == 0 {
+		return "", errors.New("the file system does not identify folders")
+	}
 	mark, err := root.OpenFile(name+trashMark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
@@ -73,6 +78,9 @@ func newTrash(dataDir string) (string, error) {
 
 // madeHere reports whether the folder name is the one its mark was written for.
 func madeHere(root *os.Root, name string) bool {
+	if fi, err := root.Lstat(name + trashMark); err != nil || fi.Size() > maxMark {
+		return false
+	}
 	mark, err := root.ReadFile(name + trashMark)
 	if err != nil {
 		return false
@@ -81,7 +89,8 @@ func madeHere(root *os.Root, name string) bool {
 	return err == nil && fi.IsDir() && inodeOf(fi) != 0 && string(mark) == strconv.FormatUint(inodeOf(fi), 10)
 }
 
-// emptyExpired deletes the marked folders, those a crash left included.
+// emptyExpired deletes the marked folders, those a crash left included. The
+// folder they are in stays: it may be somebody else's.
 func (s *Streamer) emptyExpired() {
 	s.ttl.emptying.Lock()
 	defer s.ttl.emptying.Unlock()
@@ -95,7 +104,6 @@ func (s *Streamer) emptyExpired() {
 		log.Printf("streamer: read expired cache entries: %v", err)
 		return
 	}
-	emptied := false
 	for _, e := range entries {
 		name, marked := strings.CutSuffix(e.Name(), trashMark)
 		if _, err := strconv.ParseInt(name, 10, 64); !marked || err != nil || !e.Type().IsRegular() || !madeHere(root, name) {
@@ -107,11 +115,6 @@ func (s *Streamer) emptyExpired() {
 		}
 		if err != nil {
 			log.Printf("streamer: delete expired cache entries: %v", err)
-			continue
 		}
-		emptied = true
-	}
-	if emptied {
-		_ = os.Remove(filepath.Join(s.cfg.DataDir, expiredDir)) // only when nothing else is in it
 	}
 }

@@ -120,7 +120,7 @@ func TestCacheTTL_RemovesOnlyWhatIsStaleAndKnown(t *testing.T) {
 		t.Fatalf("stats = %+v, %v", st, err)
 	}
 	f.s.emptyExpired()
-	f.want(expiredDir, false)
+	f.wantTrashEmpty()
 }
 
 func TestCacheTTL_OffRemovesNothing(t *testing.T) {
@@ -357,22 +357,19 @@ func TestCacheTTL_Schedule(t *testing.T) {
 	if _, err := newTrash(f.dir); err != nil {
 		t.Fatal(err)
 	}
-	gone := func(p string) {
+	emptied := func() {
 		t.Helper()
-		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-			if _, err := os.Lstat(p); os.IsNotExist(err) {
-				return
-			}
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && !f.trashEmpty(); time.Sleep(5 * time.Millisecond) {
 		}
-		t.Fatalf("%s is still there", p)
+		f.wantTrashEmpty()
 	}
 	f.s.gcTick(f.now)
-	gone(filepath.Join(f.dir, expiredDir))
+	emptied()
 	f.s.gcTick(f.now.Add(59 * time.Minute))
 	f.want("old.mkv", true)
 	f.s.gcTick(f.now.Add(61 * time.Minute))
 	f.want("old.mkv", false)
-	gone(filepath.Join(f.dir, expiredDir))
+	emptied()
 }
 
 func TestNormalizeEntryName(t *testing.T) {
