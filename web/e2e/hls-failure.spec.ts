@@ -39,6 +39,17 @@ type Answer = { status?: number; json?: unknown; body?: string | Buffer; content
 const m3u8 = (body: string): Answer => ({ contentType: 'application/vnd.apple.mpegurl', body })
 const failed: Answer = { status: 503, json: { error: 'hls session ended before producing playlist', code: 'transcode_failed' } }
 
+// A TV that answers what a test tells it to.
+const cast = { state: '', reason: '', position: 0 }
+test.beforeEach(() => { cast.state = '' })
+function tv(path: string, method: string) {
+  if (method === 'POST') cast.state = 'playing'
+  if (method === 'DELETE') cast.state = 'ended'
+  if (path === '/api/cast/devices') return { enabled: true, devices: [{ id: 1, name: 'Sala', busy: false }] }
+  return { id: 's1', deviceId: 1, device: 'Sala', infoHash: hash, fileIndex: 0, title: 'Filme', duration: 40,
+    state: cast.state, position: cast.position, reason: cast.state === 'ended' ? cast.reason : undefined }
+}
+
 // Opens the player; `stream` answers the playlists and segments.
 async function open(page: Page, stream: (url: URL) => Answer, native = false) {
   if (!native) await page.addInitScript(() => {
@@ -60,6 +71,7 @@ async function open(page: Page, stream: (url: URL) => Answer, native = false) {
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url())
     if (/\.(m3u8|ts)$/.test(url.pathname)) return route.fulfill(stream(url))
+    if (url.pathname.startsWith('/api/cast/')) return route.fulfill({ json: tv(url.pathname, route.request().method()) })
     if (url.pathname === '/api/auth/media-token') return route.fulfill({ json: { token: 't' + ++tokens } })
     return route.fulfill({ json: fixtures[url.pathname] ?? [] })
   })
@@ -130,4 +142,43 @@ test('an expired media token is renewed without interrupting the user', async ({
   await watchFrom30(page)
   await expect.poll(() => time(page), { timeout: 15_000 }).toBeGreaterThan(30.5)
   await expect(tryAgain(page)).toHaveCount(0)
+})
+
+for (const [reason, position, from] of [['stopped_here', 12, 12], ['finished', 40, 0]] as const)
+  test(`trying again after the TV (${reason}) starts where the TV left off`, async ({ page }) => {
+    let broken = true
+    Object.assign(cast, { reason, position })
+    await openGuarded(page, () => !broken)
+    await watchFrom30(page)
+    await expect(tryAgain(page)).toBeVisible({ timeout: 15_000 })
+
+    await page.getByRole('button', { name: 'Tocar na TV' }).click()
+    await page.getByRole('menuitem', { name: /Sala/ }).click()
+    const bar = page.getByRole('region', { name: 'Tocar na TV' })
+    await expect(bar.getByRole('status')).toHaveText(/Tocando em Sala/)
+    await bar.getByRole('button', { name: 'Continuar aqui' }).click()
+    await expect(bar.getByRole('status')).toHaveText(/Terminou em/)
+
+    broken = false
+    await tryAgain(page).click()
+    await expect.poll(() => time(page), { timeout: 15_000 }).toBeGreaterThan(from + 0.5)
+    expect(await time(page)).toBeLessThan(from + 10)
+  })
+
+test('repeated decoding errors are recovered at the same position', async ({ page }) => {
+  await page.addInitScript(() => {
+    const append = SourceBuffer.prototype.appendBuffer
+    const w = window as unknown as { failAppends: number }
+    w.failAppends = 0
+    SourceBuffer.prototype.appendBuffer = function (data) {
+      if (w.failAppends > 0) { w.failAppends--; throw new Error('refused') }
+      append.call(this, data)
+    }
+  })
+  await openGuarded(page, () => true)
+  await expect.poll(() => time(page), { timeout: 10_000 }).toBeGreaterThan(0)
+  await page.evaluate(() => { (window as unknown as { failAppends: number }).failAppends = 3 })
+  await page.locator('video').evaluate((v: HTMLVideoElement) => { v.currentTime = 30 })
+  await expect.poll(() => time(page), { timeout: 15_000 }).toBeGreaterThan(30.5)
+  expect(await page.evaluate(() => (window as unknown as { failAppends: number }).failAppends)).toBe(0)
 })

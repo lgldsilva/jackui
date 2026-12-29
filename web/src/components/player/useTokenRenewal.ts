@@ -10,14 +10,21 @@ const RENEWAL_GAP_MS = 60_000
 // failure has to be shown.
 export function useTokenRenewal(mediaToken: string, setMediaToken: (token: string) => void) {
   const renewedAt = useRef(-Infinity)
+  const renewing = useRef<Promise<boolean> | null>(null)
   const current = useRef(mediaToken)
   current.current = mediaToken
-  return async (failure: PlaybackFailure): Promise<boolean> => {
-    if (failure.status !== 401 || Date.now() - renewedAt.current < RENEWAL_GAP_MS) return false
-    renewedAt.current = Date.now()
+  const renew = async () => {
     const token = await fetchMediaToken().catch(() => '')
     if (!token || token === current.current) return false
+    renewedAt.current = Date.now()
     setMediaToken(token)
     return true
+  }
+  return async (failure: PlaybackFailure): Promise<boolean> => {
+    if (failure.status !== 401) return false
+    if (renewing.current) return renewing.current
+    if (Date.now() - renewedAt.current < RENEWAL_GAP_MS) return false
+    renewing.current = renew().finally(() => { renewing.current = null })
+    return renewing.current
   }
 }

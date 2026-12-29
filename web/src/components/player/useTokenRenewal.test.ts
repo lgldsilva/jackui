@@ -35,3 +35,19 @@ it('leaves other failures alone', async () => {
   expect(await setup()({ reason: 'no_seeds', status: 503 })).toBe(false)
   expect(fetchMediaToken).not.toHaveBeenCalled()
 })
+
+it('a renewal that failed can be tried again at once', async () => {
+  fetchMediaToken.mockRejectedValueOnce(new Error('offline')).mockResolvedValue('new')
+  const renew = setup()
+  expect(await renew(refused)).toBe(false)
+  expect(await renew(refused)).toBe(true)
+  expect(setToken).toHaveBeenCalledWith('new')
+})
+
+it('asks once for failures that arrive together', async () => {
+  fetchMediaToken.mockResolvedValue('new')
+  const renew = setup()
+  expect(await Promise.all([renew(refused), renew(refused)])).toEqual([true, true])
+  expect(fetchMediaToken).toHaveBeenCalledTimes(1)
+  expect(setToken).toHaveBeenCalledTimes(1)
+})

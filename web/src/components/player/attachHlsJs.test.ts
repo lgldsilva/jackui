@@ -279,6 +279,53 @@ describe('attachHlsJs when the source does not come', () => {
     }
   })
 
+  it.each([false, true])('stops asking from a background tab until it is shown again (played: %s)', played => {
+    const { hls, onFailure } = setup()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const asked = () => hls.loadSource.mock.calls.length + hls.startLoad.mock.calls.length
+    const refused = answered('transcode_failed')
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      if (played) {
+        hls.emit(FakeHls.Events.LEVEL_LOADED, {})
+        hls.emit(FakeHls.Events.FRAG_BUFFERED, { frag: { type: 'main' } })
+      }
+      const before = asked()
+      for (let i = 0; i < 40; i++) {
+        const last = asked()
+        hls.emit(FakeHls.Events.ERROR, refused)
+        vi.advanceTimersByTime(MINUTE)
+        if (asked() === last) break
+      }
+      expect(asked() - before).toBe(6)
+      vi.advanceTimersByTime(60 * MINUTE)
+      expect(asked() - before).toBe(6)
+      expect(onFailure).not.toHaveBeenCalled()
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      vi.advanceTimersByTime(0)
+      expect(asked() - before).toBe(7)
+    } finally {
+      hidden.mockRestore()
+    }
+  })
+
+  it('a background tab that keeps recovering is not limited', () => {
+    const { hls } = setup()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    try {
+      hls.emit(FakeHls.Events.LEVEL_LOADED, {})
+      for (let i = 0; i < 20; i++) {
+        hls.emit(FakeHls.Events.FRAG_BUFFERED, { frag: { type: 'main' } })
+        hls.emit(FakeHls.Events.ERROR, { fatal: true, type: NETWORK, details: 'fragLoadError', response: { code: 404 } })
+        vi.advanceTimersByTime(MINUTE)
+      }
+      expect(hls.startLoad).toHaveBeenCalledTimes(20)
+    } finally {
+      hidden.mockRestore()
+    }
+  })
+
   it('hands a refused token over at once', () => {
     const { hls, onFailure } = setup()
     hls.emit(FakeHls.Events.ERROR, { fatal: false, type: NETWORK, details: 'fragLoadError', response: { code: 401 } })

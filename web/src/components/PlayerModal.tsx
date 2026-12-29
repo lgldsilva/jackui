@@ -124,6 +124,8 @@ export default function PlayerModal({
   const [libraryEntryID, setLibraryEntryID] = useState<number | null>(null)
   const [resumePosition, setResumePosition] = useState<number | null>(null)
   const resumeFromTVRef = useRef(false)
+  // Where a new <video> starts after an error; 0 when there is nothing to restore.
+  const retryPosition = useRef(0)
   // When a saved resume point exists, ask on play whether to continue or restart.
   const [showResumePrompt, setShowResumePrompt] = useState(false)
   const lastResumeSaveRef = useRef(0)
@@ -338,7 +340,11 @@ export default function PlayerModal({
     onReturn: position => {
       resumeFromTVRef.current = position !== null
       setResumePosition(position)
-      if (position !== null) setCurrentTime(position)
+      // The video here failed: trying again goes on from the TV, or from the
+      // beginning when the TV reached the end.
+      const failedHere = videoError || retryPosition.current > 0
+      if (failedHere) retryPosition.current = position ?? 0
+      if (position !== null || failedHere) setCurrentTime(position ?? 0)
     },
     subtitle: { subActive: subActive ?? subs.autoSub?.id ?? null, sidecarIdx, embeddedSub, customSubURL, sidecars: subs.sidecars },
   })
@@ -386,7 +392,6 @@ export default function PlayerModal({
   const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
   const keepPosition = useCallback(() => savePlayhead(videoRef.current, setCurrentTime), [setCurrentTime])
   useCopyFallback(intent.status, mediaKey, keepPosition, setCopyFailure, setForceH264)
-  const retryPosition = useRef(0)
   const lastMedia = useRef(mediaKey)
   useEffect(() => {
     setVideoError(false)

@@ -21,7 +21,10 @@ const MAX_FAST_CONVERSIONS = 7
 const MAX_MEDIA_RECOVERIES = 3
 const MEDIA_WINDOW_MS = 30_000
 
+// In a background tab nobody is waiting: a few spaced attempts, enough for a
+// video still being listened to, then none until the tab is shown again.
 const HIDDEN_RETRY_MS = 30_000
+const MAX_HIDDEN = 6
 
 const retryDelay = (n: number) => document.hidden ? HIDDEN_RETRY_MS : Math.min(2000 * 2 ** n, 8000)
 
@@ -41,7 +44,7 @@ export const hlsPlaylistPolicies: Partial<HlsConfig> = {
 
 // What went wrong since the last time video arrived. since and progressAt count
 // only the time the page was visible; lastAt is wall time.
-type Trouble = { since: number; progressAt: number; lastAt: number; progress: number; grew: boolean; fast: number; retries: number }
+type Trouble = { since: number; progressAt: number; lastAt: number; progress: number; grew: boolean; fast: number; retries: number; hidden: number }
 
 // visibleClock stands still while the tab is hidden: the browser suspends it,
 // and the page stops hearing about the torrent.
@@ -82,10 +85,13 @@ export function createHlsRecovery({ hls, streamURL, fileProgress, onGiveUp }: {
   readonly fileProgress: () => number
   readonly onGiveUp: (failure: PlaybackFailure) => void
 }) {
-  const clock = visibleClock(() => { if (pending) schedule(0) })
+  const clock = visibleClock(() => {
+    if (trouble) trouble.hidden = 0
+    if (pending) schedule(0)
+  })
   const begin = (): Trouble => {
     const at = clock.now()
-    return { since: at, progressAt: at, lastAt: Date.now(), progress: fileProgress(), grew: false, fast: 0, retries: 0 }
+    return { since: at, progressAt: at, lastAt: Date.now(), progress: fileProgress(), grew: false, fast: 0, retries: 0, hidden: 0 }
   }
   let trouble: Trouble | null = begin()
   let levelLoaded = false
@@ -134,6 +140,10 @@ export function createHlsRecovery({ hls, streamURL, fileProgress, onGiveUp }: {
   }
 
   const retryNetwork = () => {
+    if (document.hidden && ++trouble!.hidden > MAX_HIDDEN) {
+      pending = true
+      return
+    }
     const n = trouble!.retries++
     schedule(started && n === 0 ? 0 : retryDelay(n))
   }

@@ -238,8 +238,9 @@ export function computeMediaUrls(input: MediaUrlInput) {
 // desktop, where autoplay with sound is allowed, the first play() already succeeds and the
 // video does NOT stay muted. Used both on hls.js (desktop) and the native <video>.
 export function tryAutoplayMutedFallback(v: HTMLVideoElement) {
-  v.play().catch(() => {
-    v.muted = true
+  v.play().catch((err: unknown) => {
+    // AbortError: the source was swapped meanwhile, not the policy.
+    if ((err as Error | undefined)?.name !== 'AbortError') v.muted = true
     v.play().catch(() => {})
   })
 }
