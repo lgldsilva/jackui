@@ -90,6 +90,14 @@ type Request struct {
 	Sidecar  *int   // the file of the torrent Subtitle is, if it is one
 }
 
+// files are those the account must still be allowed to play.
+func (r Request) files() []int {
+	if r.Sidecar == nil {
+		return []int{r.File}
+	}
+	return []int{r.File, *r.Sidecar}
+}
+
 func randomID(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b) // never fails (crypto/rand aborts the process instead)

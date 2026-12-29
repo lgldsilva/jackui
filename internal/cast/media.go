@@ -47,6 +47,11 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out := &liveWriter{ResponseWriter: w, ctx: s.ctx}
 	if name == subtitleName {
+		// It is kept in memory: nothing else would ask. Not telling is the watch's.
+		if ok, err := m.cfg.Allowed(ctx, s.req.Claims, s.req.Device.ID, s.req.Hash, s.req.files()); err == nil && !ok {
+			http.NotFound(w, r)
+			return
+		}
 		h.Set("Content-Type", "text/srt; charset=utf-8")
 		http.ServeContent(out, r, "", time.Time{}, strings.NewReader(string(s.req.Subtitle)))
 		return

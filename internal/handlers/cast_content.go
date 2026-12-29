@@ -44,17 +44,21 @@ func (c CastContent) mayPlay(ctx context.Context, userID int, hash string, file 
 	return c.Drive.Allowed(ctx, userID, h, file, onDisk)
 }
 
-// guarded is the torrent of a file the account may play now.
-func (c CastContent) guarded(ctx context.Context, userID int, hash string, file int) (metainfo.Hash, error) {
+// guarded is the torrent of a file, and an error when the account may not play
+// it or, with sure, when nobody could tell.
+func (c CastContent) guarded(ctx context.Context, userID int, hash string, file int, sure bool) (metainfo.Hash, error) {
 	h, err := parseHash(hash)
 	if err != nil {
 		return h, err
 	}
 	ok, err := c.mayPlay(ctx, userID, hash, file, true)
-	if err == nil && !ok {
-		err = errCastForbidden
+	if err != nil && sure {
+		return h, err
 	}
-	return h, err
+	if err == nil && !ok {
+		return h, errCastForbidden
+	}
+	return h, nil
 }
 
 func castOwner(userID int, session string) string {
@@ -105,7 +109,7 @@ func (c CastContent) completed(ctx context.Context, userID int, h metainfo.Hash,
 
 // Stat names and sizes the file, or fails when it cannot be served.
 func (c CastContent) Stat(ctx context.Context, userID int, hash string, file int) (cast.File, error) {
-	h, err := c.guarded(ctx, userID, hash, file)
+	h, err := c.guarded(ctx, userID, hash, file, true)
 	if err != nil {
 		return cast.File{}, err
 	}
@@ -120,9 +124,11 @@ func (c CastContent) Stat(ctx context.Context, userID int, hash string, file int
 	return cast.File{Name: f.DisplayPath(), Size: f.Length()}, nil
 }
 
-// Open opens the file; reads that wait for the swarm end with ctx.
+// Open opens a file Stat allowed. The TV asks for it again all the time, so a
+// database that fails does not stop it: the session ends if that lasts. Reads
+// that wait for the swarm end with ctx.
 func (c CastContent) Open(ctx context.Context, userID int, hash string, file int) (io.ReadSeekCloser, error) {
-	h, err := c.guarded(ctx, userID, hash, file)
+	h, err := c.guarded(ctx, userID, hash, file, false)
 	if err != nil {
 		return nil, err
 	}

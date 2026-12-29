@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,18 +109,23 @@ func castRouter(e *castEnv, h *Cast) *gin.Engine {
 	return r
 }
 
+type driveQuestion struct {
+	file   int
+	onDisk bool
+}
+
 // drivePolicy refuses the files in it; the error, if any, is every answer's.
 type drivePolicy struct {
 	mu      sync.Mutex
 	refused map[int]bool
 	err     error
-	asked   []bool // onDisk of each question
+	asked   map[driveQuestion]bool
 }
 
 func (d *drivePolicy) Allowed(_ context.Context, _ int, _ metainfo.Hash, file int, onDisk bool) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.asked = append(d.asked, onDisk)
+	d.asked[driveQuestion{file, onDisk}] = true
 	return !d.refused[file] && d.err == nil, d.err
 }
 
@@ -132,7 +136,7 @@ func (d *drivePolicy) refuse(file int) {
 }
 
 func TestCastAsksAboutPrivateDriveCopies(t *testing.T) {
-	policy := &drivePolicy{refused: map[int]bool{}}
+	policy := &drivePolicy{refused: map[int]bool{}, asked: map[driveQuestion]bool{}}
 	e := newCastEnv(t, func(c *CastContent) { c.Drive = policy })
 	tv := e.register("ana")
 	policy.refuse(1)
@@ -152,21 +156,34 @@ func TestCastAsksAboutPrivateDriveCopies(t *testing.T) {
 	if _, err := e.api.Content.mayPlay(ctx, 1, "x", 0, false); err == nil {
 		t.Error("a bad hash was accepted")
 	}
-	if !slices.Contains(policy.asked, true) || !slices.Contains(policy.asked, false) {
-		t.Error("opening asks for the file on disk, watching does not")
-	}
 	policy.err = errors.New("no database")
+	if _, err := e.api.Content.Stat(ctx, e.ids["ana"], castHash, 0); !errors.Is(err, policy.err) {
+		t.Errorf("stat without a database: %v", err)
+	}
+	if f, err := e.api.Content.Open(ctx, e.ids["ana"], castHash, 0); err != nil {
+		t.Errorf("a session already allowed stops at once: %v", err)
+	} else {
+		_ = f.Close()
+	}
 	e.want(500, "internal", "ana", "POST", "/sessions", body(tv, ""))
 }
 
 // The subtitle of a session may be a private copy too, and go on its own.
 func TestCastEndsWhenOnlyTheSubtitleIsRevoked(t *testing.T) {
-	policy := &drivePolicy{refused: map[int]bool{}}
+	policy := &drivePolicy{refused: map[int]bool{}, asked: map[driveQuestion]bool{}}
 	e := newCastEnv(t, func(c *CastContent) { c.Drive = policy })
 	id := e.want(202, "", "ana", "POST", "/sessions", body(e.register("ana"), `,"sidecarIndex":1`))["id"].(string)
 	e.until(id, "playing")
+	policy.mu.Lock()
+	policy.asked = map[driveQuestion]bool{}
+	policy.mu.Unlock()
 	policy.refuse(1)
 	e.until(id, "ended")
+	policy.mu.Lock()
+	defer policy.mu.Unlock()
+	if !policy.asked[driveQuestion{0, false}] || !policy.asked[driveQuestion{1, false}] || policy.asked[driveQuestion{1, true}] {
+		t.Errorf("watching asked %v", policy.asked)
+	}
 }
 
 func (e *castEnv) exec(q string, args ...any) {
