@@ -174,8 +174,8 @@ func stopSeedBatch(ctx context.Context, store *downloads.Store, s *streamer.Stre
 	return affected, failed, len(seen)
 }
 
-// stopSeedOne loads a download row, DropSeeds its info_hash if not yet seen and
-// deletes the row (any status) so the item leaves the downloads list.
+// stopSeedOne deletes a download row (any status), so the item leaves the
+// downloads list, and stops its seed.
 // Returns false when the row is missing (caller records failed).
 func stopSeedOne(ctx context.Context, store *downloads.Store, s *streamer.Streamer, worker DownloadRemover, userID int, isAdmin bool, id int, seen map[string]struct{}) bool {
 	d, err := store.Get(ctx, userID, id)
@@ -183,23 +183,40 @@ func stopSeedOne(ctx context.Context, store *downloads.Store, s *streamer.Stream
 		return false
 	}
 	if d.InfoHash != "" {
-		if _, ok := seen[d.InfoHash]; !ok {
-			seen[d.InfoHash] = struct{}{}
-			var h metainfo.Hash
-			if err := h.FromHexString(d.InfoHash); err == nil {
-				// Explicit stop-seed also clears persisted auto-seed (same as
-				// the singular POST /downloads/:id/stop-seed). Best-effort: the
-				// row is deleted right after regardless.
-				_ = s.DropSeed(h)
-			}
-		}
+		seen[d.InfoHash] = struct{}{}
 	}
 	row, err := store.DeleteScoped(ctx, userID, id, isAdmin)
 	if err != nil {
 		return false
 	}
-	notifyRemoved(worker, row)
+	stopSeedOf(ctx, store, s, worker, row)
 	return true
+}
+
+// stopSeedOf stops the seed of a row just deleted, and clears the persisted
+// auto-seed so the next boot does not bring it back. The torrent is shared: it
+// stays while another row, of any user, still needs it. The worker decides that
+// on its own; a node without one asks here.
+func stopSeedOf(ctx context.Context, store *downloads.Store, s *streamer.Streamer, worker DownloadRemover, row *downloads.Download) {
+	if row == nil {
+		return
+	}
+	if worker != nil {
+		notifyRemoved(worker, row)
+		return
+	}
+	var h metainfo.Hash
+	if err := h.FromHexString(row.InfoHash); err != nil {
+		return
+	}
+	other, err := store.OtherLiveRow(ctx, row.InfoHash, row.ID)
+	if err != nil {
+		log.Printf("downloads: stopSeed id=%d: seed kept, other rows unknown: %v", row.ID, err)
+		return
+	}
+	if !other {
+		_ = s.DropSeed(h) // best-effort: a viewer may still hold it
+	}
 }
 
 // DownloadsRecheck handles POST /api/downloads/:id/recheck — forces a
