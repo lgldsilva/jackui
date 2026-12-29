@@ -749,6 +749,20 @@ func ensureTargetDir(targetDir string) error {
 	return os.MkdirAll(targetDir, 0755)
 }
 
+// neededByOthers reports whether another user's row needs d's torrent. A failed
+// read says yes: stopping someone else's transfer is the worse mistake.
+func neededByOthers(o *promoteOpts, d *downloads.Download) bool {
+	if o.store == nil {
+		return false
+	}
+	other, err := o.store.OtherUserLiveRow(pendingCtx(), d.InfoHash, d.UserID)
+	if err != nil {
+		log.Printf("promote: #%d: seed kept, other rows unknown: %v", d.ID, err)
+		return true
+	}
+	return other
+}
+
 // applySeedingAfterPromote re-points or stops the torrent after its file was
 // moved to the promote destination. keepSeeding=false → Drop (stop seeding).
 // keepSeeding=true → Drop + re-add so anacrolix picks up the relocatedStorage at
@@ -769,11 +783,15 @@ func applySeedingAfterPromote(o *promoteOpts, d *downloads.Download) {
 		// persisted auto-seed and mark the completed row as seed-stopped so the
 		// next boot does not reactivate the torrent. Best-effort: the promote
 		// outcome does not depend on the seed teardown.
-		_ = o.s.DropSeed(h)
 		if d.Status == downloads.StatusCompleted {
 			_ = o.store.StopSeed(pendingCtx(), d.UserID, d.ID)
 		}
-		return
+		if !neededByOthers(o, d) {
+			_ = o.s.DropSeed(h)
+			return
+		}
+		// Someone else still seeds or downloads it: only reopen it below, so it
+		// stops reading the file at its old place.
 	}
 	o.s.Drop(h)
 	// file_path was just updated to the new destination, so EnsureActive's

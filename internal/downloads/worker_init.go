@@ -221,6 +221,11 @@ func (w *Worker) initTarget(ctx context.Context, d *Download, hash metainfo.Hash
 	return f, nil, true
 }
 
+const (
+	errFileAlreadyListed = "this file is already in your downloads"
+	errSetStatusLog      = "downloads: failed to set error status for download %d: %v"
+)
+
 // resolveFileIndex resolves the target file index in a torrent. If index is out of bounds,
 // it auto-picks the best file. Returns the resolved index and true on success.
 func (w *Worker) resolveFileIndex(d *Download, files []*torrent.File) (int, bool) {
@@ -233,7 +238,7 @@ func (w *Worker) resolveFileIndex(d *Download, files []*torrent.File) (int, bool
 	fileIdx = pickBestFile(files)
 	if fileIdx < 0 {
 		if err := w.store.SetError(w.writeCtx(), d.UserID, d.ID, "no files in torrent"); err != nil {
-			log.Printf("downloads: failed to set error status for download %d: %v", d.ID, err)
+			log.Printf(errSetStatusLog, d.ID, err)
 		}
 		return -1, false
 	}
@@ -241,6 +246,15 @@ func (w *Worker) resolveFileIndex(d *Download, files []*torrent.File) (int, bool
 	if d.FileIndex != fileIdx {
 		if err := w.store.SetFileIndex(w.writeCtx(), d.UserID, d.ID, fileIdx); err != nil {
 			log.Printf("downloads: failed to set file index for download %d: %v", d.ID, err)
+			if isUniqueViolation(err) {
+				// The owner already has this very file in another row. Keeping the
+				// index only in memory made every later write miss the row, which
+				// then started over for ever.
+				if serr := w.store.SetError(w.writeCtx(), d.UserID, d.ID, errFileAlreadyListed); serr != nil {
+					log.Printf(errSetStatusLog, d.ID, serr)
+				}
+				return -1, false
+			}
 		}
 		d.FileIndex = fileIdx
 	}

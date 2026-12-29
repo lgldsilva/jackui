@@ -109,6 +109,17 @@ func (s *Store) OtherLiveRow(ctx context.Context, infoHash string, exceptID int)
 	return found, err
 }
 
+// OtherUserLiveRow is OtherLiveRow counting only rows userID does not own.
+func (s *Store) OtherUserLiveRow(ctx context.Context, infoHash string, userID int) (bool, error) {
+	var found bool
+	lower, upper := hashSpellings(infoHash)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM downloads
+		WHERE info_hash IN (?, ?) AND user_id <> ? AND archived_at IS NULL
+		  AND (status IN (?, ?, ?) OR (status = ? AND seed_stopped_at IS NULL)))`,
+		lower, upper, userID, StatusQueued, StatusDownloading, StatusMoving, StatusCompleted).Scan(&found)
+	return found, err
+}
+
 // ListArchivedBrief returns every archived row (any owner) for the worker's
 // archive sweep — only what the sweep reads (id, owner, hash, name, status),
 // grouped by torrent (ordered by info_hash).
