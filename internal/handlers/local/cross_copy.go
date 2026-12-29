@@ -4,8 +4,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lgldsilva/jackui/internal/transfer"
 )
@@ -171,8 +173,18 @@ func (c crossCopy) dir(src, dst string, stat os.FileInfo) error {
 	}
 	// Preserve the directory's mtime too (see file).
 	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
-	// After recursive copying, remove the source directory completely
-	return os.RemoveAll(src)
+	return removeEmptied(src)
+}
+
+// removeEmptied removes a folder whose entries were all moved. What reached it
+// meanwhile (a download that finished there) was never copied, so it stays.
+func removeEmptied(dir string) error {
+	err := os.Remove(dir)
+	if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, fs.ErrExist) {
+		log.Printf("local: folder kept after its move: new files arrived in it")
+		return nil
+	}
+	return err
 }
 
 // entry moves one directory entry of src into dst. Symlinks are refused: they
