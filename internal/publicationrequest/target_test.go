@@ -90,7 +90,7 @@ func TestPublishDirectRefusesABadTargetNode(t *testing.T) {
 			if e.resolver.calls != 0 {
 				t.Fatal("a refused target still resolved the metainfo")
 			}
-			if list, _ := e.store.ForOwner(ctx, 5, 10); len(list) != 0 {
+			if list, _ := e.store.ForOwner(ctx, 5, 10, nil); len(list) != 0 {
 				t.Fatalf("a refused target created %d intents", len(list))
 			}
 		})
@@ -142,7 +142,7 @@ func TestPublishDirectSharesTheTorrentWithThePickedNode(t *testing.T) {
 	if _, err := e.svc.PublishDirect(ctx, 5, r); !errors.Is(err, boom) {
 		t.Fatalf("failed share err=%v, want %v", err, boom)
 	}
-	if list, _ := e.store.ForOwner(ctx, 5, 10); len(list) != 0 {
+	if list, _ := e.store.ForOwner(ctx, 5, 10, nil); len(list) != 0 {
 		t.Fatalf("a failed share created %d intents", len(list))
 	}
 }

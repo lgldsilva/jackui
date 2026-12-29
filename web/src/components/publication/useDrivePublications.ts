@@ -5,6 +5,7 @@ import { packsNeedPolling } from '../../lib/drivePacks'
 import type { Tab } from '../downloads/tabs'
 import { usePublication } from './PublicationContext'
 import { useMountedRef } from '../../lib/useMountedRef'
+import { useRevealHidden } from '../../lib/reveal'
 import { useVisiblePolling } from '../../lib/useVisiblePolling'
 
 // Fast while something moves; slow otherwise, so a publication started from
@@ -28,28 +29,44 @@ async function loadPacks(last: PublicationPack[] | null | undefined): Promise<Pu
 // whenever `version` changes) and keeps polling while the tab is visible:
 // fast while something can still change (an upload in flight or a requested
 // seed start/stop not applied yet), slowly otherwise. poll=false loads only.
+// Opening or closing the hidden curtain drops the lists and asks again at once.
 // The files of a pack (a multi-file torrent sent to Drive) come as ONE pack
 // summary each, so thousands of files never mean thousands of cards.
 export function useDrivePublications(enabled: boolean, version: number, poll = true) {
   const [items, setItems] = useState<Publication[]>([])
   const [packs, setPacks] = useState<PublicationPack[]>([])
   const lastPacks = useRef<PublicationPack[] | null | undefined>(undefined)
+  const [reveal] = useRevealHidden()
+  const shown = useRef(reveal)
+  const turn = useRef(0) // counts the times the curtain moved
   const mountedRef = useMountedRef()
 
   const reload = useCallback(async () => {
+    // An answer asked for before the curtain moved must not land after it.
+    const asked = turn.current
     const nextPacks = await loadPacks(lastPacks.current)
+    if (turn.current !== asked) return
     lastPacks.current = nextPacks
     try {
       const list = await listPublications(nextPacks !== null)
-      if (!mountedRef.current) return
+      if (!mountedRef.current || turn.current !== asked) return
       setItems(list)
       setPacks(nextPacks ?? [])
     } catch { /* keep the last list; the next poll retries */ }
   }, [mountedRef])
 
   useEffect(() => {
+    if (shown.current === reveal) return
+    shown.current = reveal
+    turn.current++
+    lastPacks.current = undefined
+    setItems([])
+    setPacks([])
+  }, [reveal])
+
+  useEffect(() => {
     if (enabled) void reload()
-  }, [enabled, version, reload])
+  }, [enabled, version, reveal, reload])
 
   const busy = needsPolling(items) || packsNeedPolling(packs)
   useVisiblePolling(reload, busy ? ACTIVE_POLL_MS : IDLE_POLL_MS, enabled && poll)

@@ -95,14 +95,17 @@ type PromoteDeps struct {
 	// Hidden assembles the curtain GET /api/downloads honours. A download it
 	// hides is not found here either, so its name is never sent to the AI
 	// provider or TMDB; nil hides nothing.
-	Hidden func(c *gin.Context, userID int) hiddenDownloadFilter
+	Hidden func(c *gin.Context, userID int) (hiddenDownloadFilter, error)
 }
 
-func (d PromoteDeps) hidden(c *gin.Context, userID int) hiddenDownloadFilter {
+// hidden is the caller's curtain; false once the request was refused because it
+// could not be read.
+func (d PromoteDeps) hidden(c *gin.Context, userID int) (hiddenDownloadFilter, bool) {
 	if d.Hidden == nil {
-		return hiddenDownloadFilter{}
+		return hiddenDownloadFilter{}, true
 	}
-	return d.Hidden(c, userID)
+	filter, err := d.Hidden(c, userID)
+	return filter, !abortIfNoCurtain(c, err)
 }
 
 // BuildPromoteDests returns the full list of promote destinations: sharedDir
@@ -144,7 +147,11 @@ func DownloadsPromote(d PromoteDeps) gin.HandlerFunc {
 		}
 
 		userID, _, _ := auth.UserIDFromCtx(c)
-		o := &promoteOpts{allowed: d.Allowed, hidden: d.hidden(c, userID), reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
+		hidden, ok := d.hidden(c, userID)
+		if !ok {
+			return
+		}
+		o := &promoteOpts{allowed: d.Allowed, hidden: hidden, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, id: id, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}
 		plan, err := promotePreparePlan(o)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -189,7 +196,11 @@ func DownloadsPromoteBatch(d PromoteDeps) gin.HandlerFunc {
 			return
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
-		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, hidden: d.hidden(c, userID), reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
+		hidden, ok := d.hidden(c, userID)
+		if !ok {
+			return
+		}
+		promoted, failed := promoteBatchItems(&promoteOpts{allowed: d.Allowed, hidden: hidden, reqCtx: c.Request.Context(), store: d.Store, s: d.Streamer, aiClient: d.AIClient, tmdbClient: d.TMDBClient, sharedDir: base, userID: userID, targetSubdir: req.TargetSubdir, keepSeeding: req.KeepSeeding, renameIA: req.RenameIA, tracker: d.Tracker, pending: d.Pending, concMode: transferMode(d.Cfg)}, req, d.Tracker)
 		c.JSON(http.StatusOK, gin.H{"promoted": promoted, "failed": failed})
 	}
 }
@@ -269,7 +280,11 @@ func DownloadsPromotePreview(d PromoteDeps) gin.HandlerFunc {
 			return
 		}
 		userID, _, _ := auth.UserIDFromCtx(c)
-		previews := buildDownloadPreviews(&previewDeps{ctx: c.Request.Context(), hidden: d.hidden(c, userID), store: d.Store, aiClient: d.AIClient, tmdbClient: d.TMDBClient, userID: userID, base: base}, req.IDs)
+		hidden, ok := d.hidden(c, userID)
+		if !ok {
+			return
+		}
+		previews := buildDownloadPreviews(&previewDeps{ctx: c.Request.Context(), hidden: hidden, store: d.Store, aiClient: d.AIClient, tmdbClient: d.TMDBClient, userID: userID, base: base}, req.IDs)
 		c.JSON(http.StatusOK, gin.H{"previews": previews})
 	}
 }

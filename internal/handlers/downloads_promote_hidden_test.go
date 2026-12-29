@@ -43,11 +43,11 @@ func newPromoteHiddenFixture(t *testing.T) promoteHiddenFixture {
 	deps := PromoteDeps{Store: store, Streamer: streamer.NewForTesting(), SharedDir: t.TempDir(), Tracker: hgADrainedTracker(t),
 		AIClient: aiClientFor(t, provider.URL),
 		// Closed unless the request reveals it, like buildHiddenDownloadFilter.
-		Hidden: func(c *gin.Context, _ int) hiddenDownloadFilter {
+		Hidden: func(c *gin.Context, _ int) (hiddenDownloadFilter, error) {
 			if c.GetHeader("X-JackUI-Reveal-Hidden") == "1" {
-				return hiddenDownloadFilter{}
+				return hiddenDownloadFilter{}, nil
 			}
-			return hiddenDownloadFilter{prefixes: []string{secretDir}}
+			return hiddenDownloadFilter{prefixes: []string{secretDir}}, nil
 		}}
 	f.router.POST("/preview", DownloadsPromotePreview(deps))
 	f.router.POST("/promote", DownloadsPromoteBatch(deps))
@@ -155,11 +155,14 @@ func TestPromote_HiddenDownloadIsNotFound(t *testing.T) {
 // The curtain the server wires hides by favourite too, per account.
 func TestPromoteDeps_HiddenUsesTheDownloadsCurtain(t *testing.T) {
 	deps := PromoteDeps{Hidden: ManagerHiddenCurtain(newAdapterCurtainFixture(t), nil, nil)}
-	secret := downloads.Download{Name: "Secret Movie"}
-	if !deps.hidden(adapterCurtainRequest(t, false), 4).hides(secret) {
+	hides := func(d PromoteDeps, reveal bool) bool {
+		filter, ok := d.hidden(adapterCurtainRequest(t, reveal), 4)
+		return ok && filter.hides(downloads.Download{Name: "Secret Movie"})
+	}
+	if !hides(deps, false) {
 		t.Error("the owner's hidden favourite must hide the download")
 	}
-	if deps.hidden(adapterCurtainRequest(t, true), 4).hides(secret) || (PromoteDeps{}).hidden(adapterCurtainRequest(t, false), 4).hides(secret) {
+	if hides(deps, true) || hides(PromoteDeps{}, false) {
 		t.Error("revealed or not wired: nothing is hidden")
 	}
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { act, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import * as pubApi from '../../api/publication'
+import { setRevealHidden } from '../../lib/reveal'
 import { useDrivePublications } from './useDrivePublications'
 
 vi.mock('../../api/publication', () => ({ listPublications: vi.fn(), listPublicationPacks: vi.fn(async () => []) }))
@@ -16,7 +17,10 @@ beforeEach(() => {
   vi.mocked(pubApi.listPublications).mockReset()
   vi.mocked(pubApi.listPublicationPacks).mockReset().mockResolvedValue([])
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 describe('useDrivePublications', () => {
   it('polls fast while an upload is in flight and slowly once settled', async () => {
@@ -94,5 +98,42 @@ describe('useDrivePublications', () => {
     renderHook(() => useDrivePublications(true, 0))
     await advance(0)
     expect(pubApi.listPublications).toHaveBeenLastCalledWith(false)
+  })
+
+  it('drops the lists as the curtain closes, and ignores an answer asked for before', async () => {
+    act(() => setRevealHidden(true))
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub('secret')])
+    const { result } = renderHook(() => useDrivePublications(true, 0))
+    await advance(0)
+    expect(result.current.items).toHaveLength(1)
+
+    let late: (list: pubApi.Publication[]) => void = () => {}
+    vi.mocked(pubApi.listPublications).mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+    act(() => { void result.current.reload() })
+    await advance(0)
+    let closed: (list: pubApi.Publication[]) => void = () => {}
+    vi.mocked(pubApi.listPublications).mockImplementationOnce(() => new Promise(resolve => { closed = resolve }))
+    act(() => setRevealHidden(false))
+    expect(result.current.items).toEqual([])
+    await advance(0)
+    await act(async () => { late([pub('secret')]) })
+    expect(result.current.items).toEqual([])
+    await act(async () => { closed([pub('public')]) })
+    expect(result.current.items).toEqual([pub('public')])
+  })
+
+  it('ignores an old answer after the curtain moved twice', async () => {
+    act(() => setRevealHidden(true))
+    let late: (list: pubApi.Publication[]) => void = () => {}
+    vi.mocked(pubApi.listPublications).mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+    const { result } = renderHook(() => useDrivePublications(true, 0))
+    await advance(0)
+    vi.mocked(pubApi.listPublications).mockResolvedValue([pub('new')])
+    act(() => setRevealHidden(false))
+    act(() => setRevealHidden(true))
+    await advance(0)
+    await act(async () => { late([pub('old')]) })
+    expect(result.current.items).toEqual([pub('new')])
+    act(() => setRevealHidden(false))
   })
 })

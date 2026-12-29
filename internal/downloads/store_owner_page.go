@@ -16,10 +16,5 @@ func (s *Store) OwnerRowsAfter(ctx context.Context, userID int, afterID int64, l
 	if limit > ListMaxResults {
 		limit = ListMaxResults
 	}
-	rows, err := s.db.QueryContext(ctx, dlSelect+"WHERE user_id=? AND id>? ORDER BY id LIMIT ?", userID, afterID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanSlice(rows)
+	return queryStrict(ctx, s.db, dlSelect+"WHERE user_id=? AND id>? ORDER BY id LIMIT ?", userID, afterID, limit)
 }

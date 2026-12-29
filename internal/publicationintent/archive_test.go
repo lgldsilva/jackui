@@ -68,7 +68,7 @@ func TestArchiveIntent(t *testing.T) {
 	if err != nil || !again.ArchivedAt.Equal(*out.ArchivedAt) {
 		t.Fatalf("re-archive = %+v, %v; want the first archived_at kept", again.ArchivedAt, err)
 	}
-	list, err := store.ForOwner(ctx, in.OwnerID, 10)
+	list, err := store.ForOwner(ctx, in.OwnerID, 10, nil)
 	if err != nil || len(list) != 1 || !list[0].Archived() {
 		t.Fatalf("ForOwner = %+v, %v", list, err)
 	}

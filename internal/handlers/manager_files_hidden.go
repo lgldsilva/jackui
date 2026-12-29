@@ -10,6 +10,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/publicationdrive"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
+	"github.com/lgldsilva/jackui/internal/publicationrequest"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -33,7 +34,8 @@ type ManagerKnownTorrents interface {
 type managerCurtain struct {
 	hiddenDownloadFilter
 	known ManagerKnownTorrents
-	// hashes are torrents hidden whole; files are single ones ("<hash>:<index>").
+	// hashes are torrents hidden whole; files are single ones ("<hash>:<index>"),
+	// false when judged visible.
 	hashes, files map[string]bool
 	// roots are the folders of the owner's whole torrents holding a hidden
 	// folder whose files were not judged yet (the torrent is not live).
@@ -41,6 +43,11 @@ type managerCurtain struct {
 	// learned are the hashes learn already looked up; named those whose name is
 	// on record, already judged by it.
 	learned, named map[string]bool
+	// labelled are torrents whose download carries a hidden name that is still
+	// the label it was added with: it counts only until the real one is known.
+	labelled map[string]bool
+	// remote are the hidden names as Drive has them, cleaned and shortened.
+	remote map[string]bool
 	// mounts are the destinations' folders on disk.
 	mounts map[managerDestination]string
 }
@@ -49,7 +56,14 @@ type managerDestination struct{ account, logical string }
 
 func newManagerCurtain(ctx context.Context, filter hiddenDownloadFilter, dests ManagerDriveDestinations, known ManagerKnownTorrents) (*managerCurtain, error) {
 	m := &managerCurtain{hiddenDownloadFilter: filter, known: known, hashes: map[string]bool{}, files: map[string]bool{},
-		roots: map[string]string{}, learned: map[string]bool{}, named: map[string]bool{}, mounts: map[managerDestination]string{}}
+		roots: map[string]string{}, learned: map[string]bool{}, named: map[string]bool{}, labelled: map[string]bool{}, mounts: map[managerDestination]string{}, remote: map[string]bool{}}
+	for name := range filter.curtain.Names {
+		for _, n := range publicationrequest.RemoteNames(name) {
+			m.remote[strings.ToLower(n)] = true
+		}
+	}
+	delete(m.remote, "")
+	delete(m.remote, "_") // the stand-in for a name with nothing usable
 	if dests == nil || len(filter.prefixes) == 0 {
 		return m, nil
 	}
@@ -73,8 +87,19 @@ func (m *managerCurtain) hidesRow(d downloads.Download) bool {
 	if d.KeepSeeding {
 		d.Name = "" // a Drive seed is named after its file, not the torrent
 	}
-	if d.Name != "" && d.Status == downloads.StatusCompleted {
-		m.named[hash] = true // finished: the row carries the torrent's real name
+	// The server records an absolute path together with the torrent's real name; a
+	// relative one came with the request, like the label. A row linked to a file
+	// that was already there may keep its label too.
+	resolved := !d.Linked && (filepath.IsAbs(d.FilePath) || d.Status == downloads.StatusCompleted)
+	switch {
+	case d.Name != "" && resolved:
+		m.named[hash] = true
+	case curtainHidden("", d.Name, m.curtain):
+		m.labelled[hash] = true
+		d.Name = ""
+		if !m.hides(d) {
+			return true
+		}
 	}
 	switch {
 	case !m.hides(d):
@@ -119,11 +144,9 @@ func (m *managerCurtain) visibleFiles(hash string, info *streamer.TorrentInfo) [
 // One with no valid place there is hidden: it cannot be told.
 func (m *managerCurtain) judgeFile(key, root, torrentName, path string) bool {
 	onDisk, err := downloads.TorrentFilePath(root, torrentName, path)
-	if err == nil && !m.hidesPath(onDisk) {
-		return false
-	}
-	m.files[key] = true
-	return true
+	hidden := err != nil || m.hidesPath(onDisk)
+	m.files[key] = m.files[key] || hidden // another row may hide it already
+	return hidden
 }
 
 // learn looks up, once per torrent, what hidesIntent needs and the publications
@@ -150,7 +173,8 @@ func (m *managerCurtain) learn(ctx context.Context, page []publicationintent.Int
 	names, err := m.known.Names(ctx, fresh)
 	for hash, name := range names {
 		m.named[hash] = true
-		if curtainHidden(hash, name, m.curtain) {
+		// "": there is a record, but it cannot be read.
+		if name == "" || curtainHidden(hash, name, m.curtain) {
 			m.hashes[hash] = true
 		}
 	}
@@ -166,7 +190,7 @@ func (m *managerCurtain) learnFiles(ctx context.Context, hashes []string) {
 	}
 	for _, hash := range hashes {
 		meta := metas[hash]
-		if meta == nil {
+		if meta == nil || meta.Name == "" { // the paths cannot be told without the name
 			m.hashes[hash] = true
 			continue
 		}
@@ -180,13 +204,14 @@ func (m *managerCurtain) learnFiles(ctx context.Context, hashes []string) {
 // ran for it.
 func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
 	hash := strings.ToLower(in.AssetVersion)
-	if m.hashes[hash] || m.curtain.Hashes[hash] || (!m.named[hash] && m.hidesByRemoteName(hash, in)) {
+	if m.hashes[hash] || m.curtain.Hashes[hash] || (!m.named[hash] && (m.labelled[hash] || m.hidesByRemoteName(hash, in))) {
 		return true
 	}
 	// "swarm/<hash>/<index>" or "torrent/<hash>/<index>".
 	index := in.SourcePath[strings.LastIndex(in.SourcePath, "/")+1:]
-	if m.files[hash+":"+index] {
-		return true
+	hidden, judged := m.files[hash+":"+index]
+	if hidden || (!judged && m.roots[hash] != "") {
+		return true // or its torrent holds a hidden folder and it was not found there
 	}
 	mount := m.mounts[managerDestination{in.TargetAccountID, in.DestinationID}]
 	return mount != "" && m.hidesPath(filepath.Join(mount, filepath.FromSlash(in.RemoteDir), in.DisplayName))
@@ -196,7 +221,7 @@ func (m *managerCurtain) hidesIntent(in publicationintent.Intent) bool {
 // torrent's own is not on record: the file's, which is also the torrent's when it
 // has a single one, and the pack folder's, "<torrent name> [<hash8>]".
 func (m *managerCurtain) hidesByRemoteName(hash string, in publicationintent.Intent) bool {
-	if curtainHidden(hash, in.DisplayName, m.curtain) {
+	if m.remote[strings.ToLower(in.DisplayName)] || curtainHidden(hash, in.DisplayName, m.curtain) {
 		return true
 	}
 	if len(hash) < 8 {
@@ -204,7 +229,7 @@ func (m *managerCurtain) hidesByRemoteName(hash string, in publicationintent.Int
 	}
 	for part := range strings.SplitSeq(in.RemoteDir, "/") {
 		if name, ok := strings.CutSuffix(part, " ["+hash[:8]+"]"); ok {
-			return curtainHidden(hash, name, m.curtain)
+			return m.remote[strings.ToLower(name)] || curtainHidden(hash, name, m.curtain)
 		}
 	}
 	return false

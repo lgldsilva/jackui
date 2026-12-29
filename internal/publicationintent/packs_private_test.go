@@ -29,7 +29,7 @@ func TestPrivatePackReasonIsItsOwners(t *testing.T) {
 		}
 	}
 	for owner, reason := range reasons {
-		packs, err := store.Packs(ctx, owner, MaxPacks)
+		packs, err := store.Packs(ctx, owner, MaxPacks, nil)
 		if err != nil || len(packs) != 1 {
 			t.Fatalf("owner %d: packs = %+v, %v", owner, packs, err)
 		}
@@ -37,7 +37,7 @@ func TestPrivatePackReasonIsItsOwners(t *testing.T) {
 			t.Errorf("owner %d: pack = %+v", owner, p)
 		}
 	}
-	if packs, err := store.Packs(ctx, 7, MaxPacks); err != nil || len(packs) != 0 {
+	if packs, err := store.Packs(ctx, 7, MaxPacks, nil); err != nil || len(packs) != 0 {
 		t.Fatalf("a user with no pack sees %+v, %v", packs, err)
 	}
 }

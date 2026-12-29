@@ -38,8 +38,8 @@ func TestCurtainReads_CancelledRequest_StillFilter(t *testing.T) {
 	if !curtain.Hashes[cancelHash] || !curtain.Names[lowerFav()] {
 		t.Errorf("hiddenCurtain with a cancelled ctx lost the hidden set: %+v", curtain)
 	}
-	f := buildHiddenDownloadFilter(cancelledGinCtx(uid), s, nil, nil, uid, false)
-	if !f.curtain.Hashes[cancelHash] {
+	f, err := buildHiddenDownloadFilter(cancelledGinCtx(uid), s, nil, nil, uid, false)
+	if err != nil || !f.curtain.Hashes[cancelHash] {
 		t.Errorf("buildHiddenDownloadFilter with a cancelled ctx lost the hidden set: %+v", f.curtain)
 	}
 	owned, err := collectHiddenLocalPaths(cancelledGinCtx(uid).Request.Context(), s, uid, false)

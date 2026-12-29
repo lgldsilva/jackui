@@ -59,7 +59,7 @@ func TestTargetNodeIsClaimedOnlyByThatNode(t *testing.T) {
 	if _, err := store.Claim(ctx, auto.ID, homelab, "homelab-publisher", time.Minute); err != nil {
 		t.Fatalf("homelab claiming its automatic intent: %v", err)
 	}
-	list, err := store.ForOwner(ctx, 7, 10)
+	list, err := store.ForOwner(ctx, 7, 10, nil)
 	if err != nil || len(list) != 2 {
 		t.Fatalf("ForOwner = %d, %v", len(list), err)
 	}
