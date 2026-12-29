@@ -5,6 +5,14 @@ import type { CastPosition } from './useCast'
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 
+// A title that played in incognito stays out of the library until it is opened again:
+// turning incognito off, in this tab or another, must not write that position over the
+// normal record. Without the entry ID nothing is saved. Out here because the player
+// remounts between its video and music modes and goes on from the same position; when
+// it closes, nothing mounts right after and the title is forgotten.
+let privateHash: string | undefined
+let forgetTimer: ReturnType<typeof setTimeout> | undefined
+
 // Resume-position plumbing: loads the per-user library entry, persists the final
 // position on real unmount, and drives the seek/auto-resume/autoplay decision on
 // canplay. State (libraryEntryID/resumePosition/showResumePrompt) is owned by the
@@ -61,19 +69,20 @@ export function useResumePlayback(deps: {
 
   // The entry ID belongs to the whole torrent, the position to just one file.
   const hash = info?.infoHash?.toLowerCase()
-  // A title that played in incognito here stays out of the library until it is opened
-  // again: turning incognito off, in this tab or another, must not write that position
-  // over the normal record. Without the entry ID nothing is saved.
-  const privateHash = useRef<string>(undefined)
+  useEffect(() => {
+    clearTimeout(forgetTimer)
+    return () => { forgetTimer = setTimeout(() => { privateHash = undefined }) }
+  }, [])
   useEffect(() => {
     setSaved(null)
     if (!hash) return
     if (incognito) {
-      privateHash.current = hash
+      privateHash = hash
       setLibraryEntryID(null)
       return
     }
-    if (privateHash.current === hash) return
+    if (privateHash === hash) return
+    privateHash = undefined
     let current = true
     libraryGetByHash(hash).then(entry => {
       if (!current || !entry || entry.infoHash.toLowerCase() !== hash) return
