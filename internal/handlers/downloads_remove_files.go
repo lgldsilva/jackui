@@ -253,7 +253,8 @@ func respondRemoval(c *gin.Context, job *removal) {
 // DownloadsRemovalPreview handles POST /api/downloads/removals/preview {ids}: what
 // removing the torrents of these rows would take from the caller's list, which the
 // page may show only in part. selection goes back with the confirmed removal, and a
-// different one by then removes nothing.
+// different one by then removes nothing. archived and archivedLeft count the
+// archived rows that go and that stay: the page may not have seen them archived.
 func DownloadsRemovalPreview(store *downloads.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -264,16 +265,19 @@ func DownloadsRemovalPreview(store *downloads.Store) gin.HandlerFunc {
 			return
 		}
 		owner, _, _ := auth.UserIDFromCtx(c)
-		rows, err := store.TorrentRows(c.Request.Context(), owner, req.IDs)
+		rows, archivedLeft, err := store.TorrentRows(c.Request.Context(), owner, req.IDs)
 		if err != nil {
 			httpshared.RespondError(c, http.StatusInternalServerError, err)
 			return
 		}
-		size, torrents := int64(0), map[string]bool{}
+		size, archived, torrents := int64(0), 0, map[string]bool{}
 		for _, d := range rows {
 			size += d.FileSize
 			torrents[d.InfoHash] = true
+			if d.Archived() {
+				archived++
+			}
 		}
-		c.JSON(http.StatusOK, gin.H{"rows": len(rows), "torrents": len(torrents), "size": size, "selection": downloads.SelectionOf(rows)})
+		c.JSON(http.StatusOK, gin.H{"rows": len(rows), "torrents": len(torrents), "size": size, "archived": archived, "archivedLeft": archivedLeft, "selection": downloads.SelectionOf(rows)})
 	}
 }

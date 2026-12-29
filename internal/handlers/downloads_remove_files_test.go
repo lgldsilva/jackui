@@ -308,6 +308,16 @@ func TestRemovalPreview(t *testing.T) {
 	if code, res := send(t, r, "POST", deletePath, fmt.Sprintf(`{%s,"deleteFiles":true,"selection":%q}`, ids, out["selection"])); code != http.StatusOK || res["deleted"] != 3.0 {
 		t.Errorf("as confirmed: %d %v", code, res)
 	}
+	// Archived in another tab while the page still shows them all as they were.
+	one, two := add(5, "b", 0), add(5, "b", 1)
+	for i, want := range []struct{ archived, left float64 }{{0, 1}, {2, 0}} {
+		if _, err := store.SetArchivedScoped(t.Context(), 5, []int{two, one}[i], false, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, out := send(t, r, "POST", path, fmt.Sprintf(`{"ids":[%d]}`, one)); out["archived"] != want.archived || out["archivedLeft"] != want.left {
+			t.Errorf("archived %d: %v, want %v", i+1, out, want)
+		}
+	}
 	if code, _ := send(t, r, "POST", path, `{"ids":[]}`); code != http.StatusBadRequest {
 		t.Errorf("no ids: %d", code)
 	}

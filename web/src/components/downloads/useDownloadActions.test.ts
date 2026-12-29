@@ -272,13 +272,14 @@ describe('useDownloadActions', () => {
     expect(notifyErrorMock).toHaveBeenCalled()
   })
 
-  it('runBatchDelete chama batch pause, streamDropBatch e delete', async () => {
+  it('runBatchDelete chama batch pause, delete e só então streamDropBatch', async () => {
     const { result, state } = setup({ selected: new Set([1]) })
     await act(async () => { await result.current.onBatchDelete() })
 
     expect(mocks.downloadBatchPause).toHaveBeenCalledWith([1])
-    expect(mocks.streamDropBatch).toHaveBeenCalledWith(['a'])
+    expect(mocks.streamDropBatch).toHaveBeenCalledWith(['a'], true)
     expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1])
+    expect(mocks.downloadBatchDelete.mock.invocationCallOrder[0]).toBeLessThan(mocks.streamDropBatch.mock.invocationCallOrder[0])
     expect(state.setSelected).toHaveBeenCalledWith(new Set())
   })
 

@@ -9,11 +9,11 @@ import { useJobRunner } from './useJobRunner'
 import { useRemoveRows } from './useRemoveRows'
 
 // The question in the real confirmation dialog.
-const { remove, preview, dropStreams, dropStreamsForEntries } = vi.hoisted(() => ({ remove: vi.fn(), preview: vi.fn(), dropStreams: vi.fn(), dropStreamsForEntries: vi.fn() }))
+const { remove, preview, dropStreams, dropStreamsOfRemoved } = vi.hoisted(() => ({ remove: vi.fn(), preview: vi.fn(), dropStreams: vi.fn(), dropStreamsOfRemoved: vi.fn() }))
 vi.mock('../../../api/downloadRemoval', () => ({
   downloadRemoveWithFiles: remove, downloadRemovalPreview: preview, RemovalUnconfirmed: class extends Error {}, removalChanged: (e: Error) => e.message === '409',
 }))
-vi.mock('../streamDrops', () => ({ dropStreams, dropStreamsForEntries }))
+vi.mock('../streamDrops', () => ({ dropStreams, dropStreamsOfRemoved }))
 
 const { RemovalUnconfirmed } = await import('../../../api/downloadRemoval')
 const openLocal = vi.fn()
@@ -101,7 +101,7 @@ it('says what the tick covers in a mixed selection, and drops the streams too', 
   await waitFor(() => expect(said()).toBe('2 files deleted · Failed to remove 1 item(s).'))
   expect(dropStreams).toHaveBeenCalledWith(['s'])
   // The dialog says open Play sessions end: those of the downloads too.
-  expect(dropStreamsForEntries).toHaveBeenCalledWith([1, 2].map(id => expect.objectContaining({ id })))
+  expect(dropStreamsOfRemoved).toHaveBeenCalledWith([1, 2].map(id => expect.objectContaining({ id })))
 })
 
 it('hands a mixed selection to the page when the files stay', async () => {
@@ -211,7 +211,7 @@ it('leaves the streams alone when the removal was refused', async () => {
   await user.click(accept())
   await waitFor(() => expect(said()).toContain('Nothing was removed'))
   expect(dropStreams).not.toHaveBeenCalled()
-  expect(dropStreamsForEntries).not.toHaveBeenCalled()
+  expect(dropStreamsOfRemoved).not.toHaveBeenCalled()
 })
 
 it('confirms again only what the server says by then', async () => {
@@ -273,4 +273,16 @@ it('checks expanded files and streams before offering either removal mode', asyn
   expect(remove).not.toHaveBeenCalled()
   expect(page.onDeleteMany).not.toHaveBeenCalled()
   expect(dropStreams).not.toHaveBeenCalled()
+})
+
+it.each([
+  [{ archived: 2, archivedLeft: 0 }, true, false],
+  [{ archived: 0, archivedLeft: 1 }, false, true],
+])('goes by the server on what is archived, not by what the page loaded: %o', async (counts, included, left) => {
+  page.tabDownloads.archived = [entry(4, 'a', { archivedAt: 'x' })]
+  preview.mockResolvedValue({ rows: 2, torrents: 1, size: 2048, selection: 'sel', ...counts })
+  await open(row('a', [1]))
+  const said = screen.getByRole('dialog').textContent
+  expect(said?.includes('Archived downloads are included')).toBe(included)
+  expect(said?.includes('Archived items of these torrents are left out')).toBe(left)
 })

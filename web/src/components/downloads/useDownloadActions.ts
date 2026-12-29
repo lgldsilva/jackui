@@ -12,7 +12,7 @@ import {
   streamDrop,
 } from '../../api/client'
 import { markDeleted, clearDeleted, type PendingDeletes } from '../../lib/downloadsReconcile'
-import { dropStreams, dropStreamsForEntries } from './streamDrops'
+import { dropStreams, dropStreamsOfRemoved } from './streamDrops'
 import { countTorrents } from '../../lib/downloadGroups'
 import { isRevealHidden } from '../../lib/reveal'
 import { mayOweSeed } from '../../lib/trackerScope'
@@ -177,7 +177,7 @@ export function useDownloadActions(deps: {
   }
 
   // runBatchDelete is the shared optimistic-delete flow for batch + per-torrent
-  // removal: hide the rows, pause + drop stream sessions, fire the batch DELETE,
+  // removal: hide the rows, pause, fire the batch DELETE, drop stream sessions,
   // then surface any IDs the backend reported as failed (instead of letting the
   // poll silently re-show them). refused: live torrents the caller failed to
   // drop just before, so a mixed removal still reports once.
@@ -186,10 +186,9 @@ export function useDownloadActions(deps: {
     setItems(prev => prev.filter(x => !ids.includes(x.id)))
     try {
       await downloadBatchPause(ids).catch(() => {}) // pause all before removing
-      // Ends the stream/transcode sessions opened by Play — 1 batch (Perf #7).
-      await dropStreamsForEntries(targets)
       const res = await downloadBatchDelete(ids)
       const failed = res.failed ?? []
+      await dropStreamsOfRemoved(targets)
       clearDeleted(pendingDeletesRef.current, failed) // let the survivors come back into view
       const count = refused + countTorrents(targets.filter(d => failed.includes(d.id)))
       if (refused > 0) notify(t('manager.menu.removeFailed', { count }), 'error')
@@ -210,7 +209,7 @@ export function useDownloadActions(deps: {
     setItems(prev => prev.filter(x => !ids.includes(x.id)))
     try {
       await downloadBatchDelete(ids, selection)
-      await dropStreamsForEntries(targets)
+      await dropStreamsOfRemoved(targets)
       const refused = await dropStreams(hashes)
       if (refused > 0) notify(t('manager.menu.removeFailed', { count: refused }), 'error')
       await reload(); await loadTorrents()

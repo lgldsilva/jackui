@@ -36,19 +36,22 @@ func TestTorrentRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, tc := range map[string]struct{ ids, want []int }{
-		"every state":             {[]int{done}, []int{done, running, old}},
-		"by the old spelling":     {[]int{old}, []int{done, running, old}},
-		"from the archive":        {[]int{archived}, []int{done, running, old, archived}},
-		"several":                 {[]int{running, other}, []int{done, running, old, other}},
-		"a publication's seed":    {[]int{seed}, []int{done, running, old, seed}},
-		"another user's, unknown": {[]int{theirs, 999999}, nil},
-		"nothing asked, no query": {nil, nil},
+	for name, tc := range map[string]struct {
+		ids, want []int
+		left      int
+	}{
+		"every state":             {[]int{done}, []int{done, running, old}, 1},
+		"by the old spelling":     {[]int{old}, []int{done, running, old}, 1},
+		"from the archive":        {[]int{archived}, []int{done, running, old, archived}, 0},
+		"several":                 {[]int{running, other}, []int{done, running, old, other}, 1},
+		"a publication's seed":    {[]int{seed}, []int{done, running, old, seed}, 1},
+		"another user's, unknown": {[]int{theirs, 999999}, nil, 0},
+		"nothing asked, no query": {nil, nil, 0},
 	} {
-		rows, err := s.TorrentRows(ctx, 1, tc.ids)
+		rows, left, err := s.TorrentRows(ctx, 1, tc.ids)
 		got := idsOf(rows)
-		if err != nil || !slices.Equal(got, tc.want) {
-			t.Errorf("%s: %v %v, want %v", name, got, err, tc.want)
+		if err != nil || !slices.Equal(got, tc.want) || left != tc.left {
+			t.Errorf("%s: %v %v, %d archived left; want %v, %d", name, got, err, left, tc.want, tc.left)
 		}
 	}
 }

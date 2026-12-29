@@ -15,7 +15,7 @@ vi.mock('../../../api/client', () => ({}))
 vi.mock('../../../api/downloadRemoval', () => ({
   downloadRemoveWithFiles: remove, downloadRemovalPreview: preview, RemovalUnconfirmed: class extends Error {}, removalChanged: () => false,
 }))
-vi.mock('../streamDrops', () => ({ dropStreams: async () => 0, dropStreamsForEntries: async () => {} }))
+vi.mock('../streamDrops', () => ({ dropStreams: async () => 0, dropStreamsOfRemoved: async () => {} }))
 vi.mock('../../publication/PublicationContext', () => ({ usePublication: () => undefined }))
 vi.mock('./tree/FileTree', () => ({ FileTree: () => <p>File rows</p> }))
 

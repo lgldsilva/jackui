@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -203,5 +204,58 @@ func TestStreamDropBatch_SeedStoppedOnlyForDroppedRows(t *testing.T) {
 	}
 	if gotWatched.SeedStoppedAt != nil {
 		t.Fatalf("REFUSED hash's row must not be seed-stopped (torrent still alive): %v", gotWatched.SeedStoppedAt)
+	}
+}
+
+// After a removal the drop ends what the removed rows left running. The rows
+// that stayed were not part of it.
+func TestStreamDropBatch_AfterARemovalLeavesTheOtherRowsAlone(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := seededPool(t)
+	store, err := downloads.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := streamer.NewForTesting()
+	router := gin.New()
+	router.POST("/api/stream/drop/batch", StreamDropBatch(s, nil, store))
+	ctx := t.Context()
+	open := func(name string) metainfo.Hash {
+		h, cleanup := s.SeedActiveForTesting(name, time.Now().Add(-2*time.Hour))
+		t.Cleanup(cleanup)
+		return h
+	}
+	gone, archived, seeding := open("gone"), open("archived"), open("seeding")
+	kept := mustCreateDownload(t, store, archived.HexString(), downloads.StatusCompleted)
+	if _, err := store.SetArchivedScoped(ctx, kept.UserID, kept.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	seed := mustCreateDownload(t, store, seeding.HexString(), downloads.StatusCompleted)
+	drop := func() {
+		t.Helper()
+		body := `{"removed":true,"hashes":["` + gone.HexString() + `","` + archived.HexString() + `","` + seeding.HexString() + `"]}`
+		if w := postDropBatch(t, router, body); w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+	}
+	drop()
+	for _, row := range []downloads.Download{kept, seed} {
+		got, err := store.Get(ctx, row.UserID, row.ID)
+		if err != nil || got.SeedStoppedAt != nil {
+			t.Errorf("a row that stayed was marked: %+v, %v", got, err)
+		}
+	}
+	for h, want := range map[metainfo.Hash]bool{gone: false, archived: false, seeding: true} {
+		if _, active := s.LastAccessForTesting(h); active != want {
+			t.Errorf("%s active = %v, want %v", h.HexString()[:8], active, want)
+		}
+	}
+	// Nobody can tell whose the torrent is: it goes on.
+	_ = db.Close()
+	again := open("again")
+	gone = again
+	drop()
+	if _, active := s.LastAccessForTesting(again); !active {
+		t.Error("dropped without knowing who uses it")
 	}
 }

@@ -1,10 +1,11 @@
 import { streamDrop, streamDropBatch, type DownloadEntry } from '../../api/client'
 
-/** Unique non-empty infoHashes → one streamDropBatch (Perf #7). */
-export async function dropStreamsForEntries(entries: readonly DownloadEntry[]): Promise<void> {
+/** Ends the streams and transcodes of downloads that were just removed, in one
+ * call (Perf #7). Only after the removal: before it their rows still use them. */
+export async function dropStreamsOfRemoved(entries: readonly DownloadEntry[]): Promise<void> {
   const hashes = [...new Set(entries.map(d => d.infoHash).filter((h): h is string => Boolean(h)))]
   if (hashes.length === 0) return
-  await streamDropBatch(hashes).catch(() => {})
+  await streamDropBatch(hashes, true).catch(() => {})
 }
 
 /** Drops live torrents one by one and returns how many the server refused

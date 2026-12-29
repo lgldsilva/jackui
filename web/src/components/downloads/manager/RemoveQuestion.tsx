@@ -11,13 +11,16 @@ const sizeOf = (rows: readonly Row[]) => rows.reduce((sum, r) => sum + r.size, 0
  * removal was asked with the files (Shift+Delete): it is chosen for these
  * torrents, never remembered, and offered only with the
  * server's word on what goes: the page may not have loaded it all. leftOut: some of them also have
- * archived items, which this removal does not reach. */
+ * archived items, which this removal does not reach, as far as the page knows: the server's
+ * count wins, since they may have been archived elsewhere. */
 export function RemoveQuestion({ warning, rows, preview, leftOut, withFiles = false, onFiles }: Readonly<{ warning?: string; rows: readonly Row[]; preview?: RemovalPreview; leftOut?: boolean; withFiles?: boolean; onFiles: (v: boolean) => void }>) {
   const { t } = useTranslation()
   const [files, setFiles] = useState(withFiles)
   const id = useId()
   const local = rows.filter(r => r.files.length > 0)
   const localSize = preview?.size ?? sizeOf(local)
+  const archived = preview?.archived ?? local.flatMap(r => r.files).filter(isArchived).length
+  const archivedStay = preview?.archivedLeft === undefined ? leftOut : preview.archivedLeft > 0
   const size = formatBytesOrDash(localSize + sizeOf(rows.filter(r => !r.files.length)))
   return <div className="space-y-3">
     <p className="break-words">{rows.length === 1
@@ -35,7 +38,7 @@ export function RemoveQuestion({ warning, rows, preview, leftOut, withFiles = fa
         {t('manager.remove.scope', { count: preview.torrents, size: formatBytesOrDash(localSize) })}
       </p>
     </> : <p className="text-text-secondary">{t('manager.remove.noPreview')}</p>}
-    {preview && local.some(r => r.files.some(isArchived)) && <p className="text-text-secondary">{t('manager.remove.archivedNote')}</p>}
-    {leftOut && <p className="text-text-secondary">{t('manager.remove.archivedLeft')}</p>}
+    {preview && archived > 0 && <p className="text-text-secondary">{t('manager.remove.archivedNote')}</p>}
+    {archivedStay && <p className="text-text-secondary">{t('manager.remove.archivedLeft')}</p>}
   </div>
 }
