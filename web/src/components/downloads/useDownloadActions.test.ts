@@ -179,7 +179,7 @@ describe('useDownloadActions', () => {
   it('reports a whole-torrent failure outside the loaded rows without guessing a torrent count', async () => {
     const { result } = setup()
     mocks.downloadBatchDelete.mockResolvedValueOnce({ failed: [5001] })
-    await act(async () => { await result.current.onDeleteMany([dl({ id: 1 })], [], true) })
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 1 })], [], {}) })
     expect(notifyMock).toHaveBeenCalledWith(expect.stringContaining('#5001'), 'error')
   })
 
