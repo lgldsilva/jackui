@@ -322,6 +322,14 @@ func scanSlice(rows *sql.Rows) ([]Download, error) {
 	return out, rows.Err()
 }
 
+// HasLiveRow tells whether anybody has a row of the torrent that is not archived.
+func (s *Store) HasLiveRow(ctx context.Context, infoHash string) (bool, error) {
+	var found bool
+	lower, upper := hashSpellings(infoHash)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM downloads WHERE info_hash IN (?, ?) AND archived_at IS NULL)`, lower, upper).Scan(&found)
+	return found, err
+}
+
 const sqlHashOwners = `SELECT DISTINCT user_id FROM downloads WHERE info_hash IN (?, ?)`
 
 // HashOwnerIDs returns the set of users holding ANY download row (any status)

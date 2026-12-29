@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import { useDownloadActions } from './useDownloadActions'
+import i18n from '../../lib/i18n'
 import { newPendingDeletes } from '../../lib/downloadsReconcile'
 import type { DownloadEntry } from '../../api/client'
 
@@ -169,7 +170,7 @@ describe('useDownloadActions', () => {
     expect(confirmMock).toHaveBeenCalledTimes(1)
     expect(confirmMock.mock.calls[0][0].message).toContain('4')
     expect(mocks.streamDrop.mock.calls).toEqual([['s1'], ['s2']])
-    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1, 2], false)
+    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1, 2])
     expect(notifyMock).toHaveBeenCalledTimes(1)
     expect(notifyMock.mock.calls[0][0]).toContain('2')
     expect([...state.pendingDeletesRef.current.ids]).toEqual([1])
@@ -178,7 +179,7 @@ describe('useDownloadActions', () => {
   it('reports a whole-torrent failure outside the loaded rows without guessing a torrent count', async () => {
     const { result } = setup()
     mocks.downloadBatchDelete.mockResolvedValueOnce({ failed: [5001] })
-    await act(async () => { await result.current.onDeleteMany([dl({ id: 1 })], [], true) })
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 1 })], [], {}) })
     expect(notifyMock).toHaveBeenCalledWith(expect.stringContaining('#5001'), 'error')
   })
 
@@ -199,9 +200,33 @@ describe('useDownloadActions', () => {
 
   it('does not ask again when the caller already did, about whole torrents', async () => {
     const { result } = setup()
-    await act(async () => { await result.current.onDeleteMany([dl({ id: 2 })], [], true) })
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 2 })], ['s'], { selection: 'sel' }) })
     expect(confirmMock).not.toHaveBeenCalled()
-    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([2], true)
+    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([2], 'sel')
+    expect(mocks.streamDrop).toHaveBeenCalledWith('s')
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 3 })], [], {}) })
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(mocks.downloadBatchDelete).toHaveBeenLastCalledWith([3])
+  })
+
+  it('touches nothing when the torrents are not what was confirmed any more', async () => {
+    const { result, state } = setup()
+    mocks.downloadBatchDelete.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 2 })], ['s'], { selection: 'sel' }) })
+    for (const command of [mocks.downloadBatchPause, mocks.streamDropBatch, mocks.streamDrop]) expect(command).not.toHaveBeenCalled()
+    expect(state.pendingDeletesRef.current.ids.has(2)).toBe(false)
+    expect(state.reloadDownloadsRef.current).toHaveBeenCalled()
+    expect(notifyMock.mock.calls[0][0]).toContain(i18n.t('manager.remove.changed'))
+    mocks.downloadBatchDelete.mockRejectedValueOnce(new Error('offline'))
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 2 })], [], { selection: 'sel' }) })
+    expect(notifyErrorMock).toHaveBeenCalled()
+  })
+
+  it('says how many streams refused to go with the torrents', async () => {
+    const { result } = setup()
+    mocks.streamDrop.mockRejectedValueOnce(new Error('watched'))
+    await act(async () => { await result.current.onDeleteMany([dl({ id: 2 })], ['s'], { selection: 'sel' }) })
+    expect(notifyMock.mock.calls[0][0]).toContain('1')
   })
 
   it('names torrents, not "this torrent", when a removal spans several', async () => {
@@ -254,13 +279,14 @@ describe('useDownloadActions', () => {
     expect(notifyErrorMock).toHaveBeenCalled()
   })
 
-  it('runBatchDelete chama batch pause, streamDropBatch e delete', async () => {
+  it('runBatchDelete chama batch pause, delete e só então streamDropBatch', async () => {
     const { result, state } = setup({ selected: new Set([1]) })
     await act(async () => { await result.current.onBatchDelete() })
 
     expect(mocks.downloadBatchPause).toHaveBeenCalledWith([1])
-    expect(mocks.streamDropBatch).toHaveBeenCalledWith(['a'])
-    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1], false)
+    expect(mocks.streamDropBatch).toHaveBeenCalledWith(['a'], true)
+    expect(mocks.downloadBatchDelete).toHaveBeenCalledWith([1])
+    expect(mocks.downloadBatchDelete.mock.invocationCallOrder[0]).toBeLessThan(mocks.streamDropBatch.mock.invocationCallOrder[0])
     expect(state.setSelected).toHaveBeenCalledWith(new Set())
   })
 

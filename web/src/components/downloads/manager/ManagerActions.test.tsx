@@ -117,7 +117,7 @@ describe('one row', () => {
   })
 
   it.each([
-    ['Active', ['Remove'], page.onDeleteMany, [[expect.objectContaining({ id: 1 })], [], true]], ['Stream e', ['Remove'], page.onTorrentDelete, ['e'.repeat(40)]],
+    ['Active', ['Remove'], page.onDeleteMany, [[expect.objectContaining({ id: 1 })], [], { selection: undefined }]], ['Stream e', ['Remove'], page.onTorrentDelete, ['e'.repeat(40)]],
     ['Done', ['Stop & remove'], page.onStopSeed, [3, 'Done']], ['Done', ['Promote'], page.onPromoteMany, [[expect.objectContaining({ id: 3 })]]],
     ['Active', ['Play'], page.onPlay, [expect.objectContaining({ id: 1 })]], ['Stream e', ['Play'], page.onTorrentPlay, [expect.objectContaining({ name: 'Stream e' })]],
     ['Done', ['Open in local'], openLocal, []], ['Done', ['Publish to Drive'], ui.open, [expect.objectContaining({ id: 3 })]],
@@ -216,7 +216,7 @@ describe('selection', () => {
     show()
     check('Active', 'Done', 'Broken', 'Stream e')
     menu('Done', 'Remove (4)')
-    await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([1, 3, 4].map(id => expect.objectContaining({ id })), ['e'.repeat(40)], true))
+    await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([1, 3, 4].map(id => expect.objectContaining({ id })), ['e'.repeat(40)], { selection: undefined }))
     expect(ui.confirm).toHaveBeenCalledTimes(1)
     menu('Done', 'Copy (4)', 'Name')
     expect(ui.copy).toHaveBeenCalledWith('Active\nDone\nBroken\nStream e')
@@ -251,7 +251,7 @@ describe('toolbar', () => {
     check('Done', 'Pub')
     expect(tool('Promote')).toBeEnabled()
     fireEvent.click(tool('Remove'))
-    await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 3 })], [], true))
+    await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 3 })], [], { selection: 'sel' }))
     ui.confirm.mockClear()
     fireEvent.click(tool('Archive'))
     await settle(refresh)

@@ -83,7 +83,7 @@ it('asks before it removes, and never touches Drive uploads', async () => {
   fireEvent.click(entry('Actions for Downloading'))
   expect(items().map(b => b.textContent)).toEqual(['Pause (2)', 'Remove (2)'])
   choose('Remove (2)')
-  await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith([1, 2, 4].map(id => expect.objectContaining({ id })), [], true))
+  await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith([1, 2, 4].map(id => expect.objectContaining({ id })), [], { selection: undefined }))
   expect(mocks.confirm).toHaveBeenCalledTimes(1)
   fireEvent.click(entry('Actions for Downloading'))
   choose('Pause (2)')

@@ -308,6 +308,16 @@ func TestRemovalPreview(t *testing.T) {
 	if code, res := send(t, r, "POST", deletePath, fmt.Sprintf(`{%s,"deleteFiles":true,"selection":%q}`, ids, out["selection"])); code != http.StatusOK || res["deleted"] != 3.0 {
 		t.Errorf("as confirmed: %d %v", code, res)
 	}
+	// Archived in another tab while the page still shows them all as they were.
+	one, two := add(5, "b", 0), add(5, "b", 1)
+	for i, want := range []struct{ archived, left float64 }{{0, 1}, {2, 0}} {
+		if _, err := store.SetArchivedScoped(t.Context(), 5, []int{two, one}[i], false, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, out := send(t, r, "POST", path, fmt.Sprintf(`{"ids":[%d]}`, one)); out["archived"] != want.archived || out["archivedLeft"] != want.left {
+			t.Errorf("archived %d: %v, want %v", i+1, out, want)
+		}
+	}
 	if code, _ := send(t, r, "POST", path, `{"ids":[]}`); code != http.StatusBadRequest {
 		t.Errorf("no ids: %d", code)
 	}
@@ -330,7 +340,11 @@ func TestRemoveFiles_ClientGone(t *testing.T) {
 }
 
 func TestRemoveDownloads_WholeTorrent(t *testing.T) {
-	store := newDownloadsStore(t)
+	db := seededPool(t)
+	store, err := downloads.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	add := func(owner int, hash string, index int) int {
 		d, err := store.Create(t.Context(), downloads.Download{UserID: owner, InfoHash: strings.Repeat(hash, 40), FileIndex: index, Magnet: "m"})
 		if err != nil {
@@ -352,15 +366,38 @@ func TestRemoveDownloads_WholeTorrent(t *testing.T) {
 	}
 	r := removalRouter(store, nil, &auth.Claims{UserID: 5, Role: auth.RoleAdmin})
 	code, out := send(t, r, "POST", deletePath, fmt.Sprintf(`{"ids":[%d,%d],"wholeTorrent":true}`, first, theirs))
+	if code != http.StatusBadRequest || len(left()) != 4 {
+		t.Errorf("without a selection: %d %v, left %v", code, out, left())
+	}
+	// Archived in another tab between the question and the answer: the archived
+	// sibling, which the question left out, would go too.
+	archive := func(id int, at string) {
+		if _, err := db.ExecContext(t.Context(), `UPDATE downloads SET archived_at=`+at+` WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole := func(selection string) (int, map[string]any) {
+		return send(t, r, "POST", deletePath, fmt.Sprintf(`{"ids":[%d,%d],"wholeTorrent":true,"selection":%q}`, first, theirs, selection))
+	}
+	ids := []string{strconv.Itoa(first), strconv.Itoa(theirs)}
+	archive(second, "now()")
+	confirmed := selectionOf(t, r, ids...)
+	archive(first, "now()")
+	if code, out = whole(confirmed); code != http.StatusConflict || len(left()) != 4 {
+		t.Errorf("changed since the question: %d %v, left %v", code, out, left())
+	}
+	archive(first, "NULL")
+	archive(second, "NULL")
+	code, out = whole(selectionOf(t, r, ids...))
 	if code != http.StatusOK || out["deleted"] != 2.0 || !slices.Equal(left(), []int{theirs, other}) {
 		t.Errorf("whole torrent: %d %v, left %v (second was %d)", code, out, left(), second)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", deletePath, strings.NewReader(fmt.Sprintf(`{"ids":[%d],"wholeTorrent":true}`, other))))
-	if w.Code != http.StatusInternalServerError || len(left()) != 2 {
-		t.Errorf("rows unreadable: %d, left %v", w.Code, left())
+	r.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", deletePath, strings.NewReader(fmt.Sprintf(`{"ids":[%d],"wholeTorrent":true,"selection":%q}`, other, selectionOf(t, r, strconv.Itoa(other))))))
+	if w.Code != http.StatusOK || !slices.Equal(left(), []int{theirs}) {
+		t.Errorf("the client hung up: %d, left %v; a removal that began ends", w.Code, left())
 	}
 }
 

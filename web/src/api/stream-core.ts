@@ -112,9 +112,11 @@ export type StreamDropBatchResult = {
   total: number
   failed?: string[]
 }
-export const streamDropBatch = async (hashes: string[]): Promise<StreamDropBatchResult> =>
+/** removed: their downloads were just removed; the server leaves alone the rows
+ * that stayed and a torrent they still use. */
+export const streamDropBatch = async (hashes: string[], removed = false): Promise<StreamDropBatchResult> =>
   runChunked(hashes, BATCH_CAPS.streamDrop, async chunk => {
-    const { data } = await api.post<StreamDropBatchResult>('/stream/drop/batch', { hashes: chunk })
+    const { data } = await api.post<StreamDropBatchResult>('/stream/drop/batch', removed ? { hashes: chunk, removed } : { hashes: chunk })
     return data
   }, (a, b) => ({
     dropped: a.dropped + b.dropped,

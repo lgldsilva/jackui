@@ -34,5 +34,7 @@ describe('streamDropBatch', () => {
     expect(url).toBe('/stream/drop/batch')
     expect(body).toEqual({ hashes: ['aaa', 'bbb'] })
     expect(res.dropped).toBe(2)
+    await streamDropBatch(['aaa'], true)
+    expect(postMock).toHaveBeenLastCalledWith('/stream/drop/batch', { hashes: ['aaa'], removed: true })
   })
 })
