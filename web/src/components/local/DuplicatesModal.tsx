@@ -2,55 +2,38 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CopyCheck, Loader2, Trash2, AlertCircle } from 'lucide-react'
 import { Sheet } from '../Sheet'
-import { localDuplicates, DuplicateGroup } from '../../api/client'
+import { localDuplicates, localDeleteDuplicates, DuplicateGroup } from '../../api/client'
 import { formatSize } from '../player/playerFormat'
-import { DuplicatesReport } from './DuplicatesReport'
-import { cleanupJobs, useDuplicateCleanup, type CleanupReport } from './useDuplicateCleanup'
 
 type DuplicatesModalProps = {
   readonly mount: string
   readonly path: string
   readonly onClose: () => void
-  /** unsure: a request got no answer, so more may have been deleted. */
-  readonly onDeleted: (deleted: number, unsure: boolean) => void
+  readonly onDeleted: (deleted: number) => void
 }
 
-// DuplicatesModal lists groups of files that look identical (different names,
-// same size, start and end) under the current folder and lets the user pick which
-// ones to delete. Manual selection by design — nothing is pre-checked — with a
-// helper that marks every copy except the first in each group ("keep one"). The
-// server compares each one whole before deleting it; the report says what it
-// deleted and what it refused.
+// DuplicatesModal lists groups of byte-identical files (different names, same
+// content) under the current folder and lets the user pick which copies to
+// delete. Manual selection by design — nothing is pre-checked — with a helper
+// that marks every copy except the first in each group ("keep one").
 export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesModalProps) {
   const { t } = useTranslation()
   const [loading, setLoading] = useState(true)
   const [groups, setGroups] = useState<DuplicateGroup[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
-  const [remote, setRemote] = useState(false)
-  const [report, setReport] = useState<CleanupReport | null>(null)
-  const [round, setRound] = useState(0)
-  const { progress, run } = useDuplicateCleanup(mount, done => {
-    const gone = new Set(done.deleted.map(f => f.path))
-    setGroups(prev => prev.map(g => ({ ...g, files: g.files.filter(f => !gone.has(f.path)) })).filter(g => g.files.length > 1))
-    setSelected(new Set())
-    setReport(done)
-    const unsure = done.refused.some(r => r.reason === 'no_answer')
-    if (unsure) setRound(n => n + 1) // this list may name a file that is gone
-    onDeleted(done.deleted.length, unsure)
-  })
+  const [deleting, setDeleting] = useState(false)
 
-  useEffect(() => { setReport(null) }, [mount, path])
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError('')
     localDuplicates(mount, path)
-      .then(g => { if (!cancelled) { setGroups(g.groups); setRemote(g.remote) } })
+      .then(g => { if (!cancelled) setGroups(g) })
       .catch(e => { if (!cancelled) setError(e?.response?.data?.error || e?.message || t('local.duplicates.fetchError')) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [mount, path, round])
+  }, [mount, path])
 
   const toggle = (p: string) => setSelected(prev => {
     const next = new Set(prev)
@@ -74,9 +57,18 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
     ? t('local.duplicates.selectionSummary', { count: selected.size, size: formatSize(reclaimable) })
     : t('local.duplicates.noneSelected')
 
-  const doDelete = () => {
-    setReport(null)
-    void run(cleanupJobs(groups, selected))
+  const doDelete = async () => {
+    if (selected.size === 0) return
+    setDeleting(true)
+    setError('')
+    try {
+      const { deleted } = await localDeleteDuplicates(mount, [...selected])
+      onDeleted(deleted)
+      onClose()
+    } catch (e: any) {
+      setError(e?.response?.data?.error || e?.message || t('local.duplicates.deleteError'))
+      setDeleting(false)
+    }
   }
 
   return (
@@ -89,14 +81,14 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
       footer={
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-text-secondary">
-            {progress ? t('local.duplicates.checking', progress) : selectionSummary}
+            {selectionSummary}
           </span>
           <button
             onClick={doDelete}
-            disabled={remote || selected.size === 0 || progress !== null}
+            disabled={selected.size === 0 || deleting}
             className="inline-flex items-center gap-1.5 text-sm bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg transition-colors font-medium"
           >
-            {progress ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+            {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
             {t('local.duplicates.deleteSelected')}
           </button>
         </div>
@@ -110,21 +102,13 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
         </div>
       )}
 
-      {report && <DuplicatesReport report={report} />}
-
-      {!loading && remote && groups.length > 0 && (
-        <p className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-300 mb-4">
-          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />{t('local.duplicates.remoteNotice')}
-        </p>
-      )}
-
       {!loading && error && (
         <div className="flex items-center gap-2 text-sm text-red-400 py-6">
           <AlertCircle className="w-4 h-4 flex-shrink-0" />{error}
         </div>
       )}
 
-      {!loading && !error && !report && groups.length === 0 && (
+      {!loading && !error && groups.length === 0 && (
         <div className="text-center py-12 text-text-secondary text-sm">
           {t('local.duplicates.empty')}
         </div>
@@ -138,14 +122,13 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
             </span>
             <button
               onClick={selectExtras}
-              disabled={progress !== null}
               className="text-xs bg-surface-tertiary/60 hover:bg-surface-tertiary text-text-primary border border-strong px-2.5 py-1 rounded-lg transition-colors"
             >
               {t('local.duplicates.markExtras')}
             </button>
           </div>
           {groups.map(g => (
-            <GroupCard key={g.hash} group={g} selected={selected} disabled={progress !== null} onToggle={toggle} />
+            <GroupCard key={g.hash} group={g} selected={selected} onToggle={toggle} />
           ))}
         </div>
       )}
@@ -156,10 +139,9 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
 // GroupCard renders one duplicate group (the files that share a fingerprint)
 // with a checkbox per copy. Split out of DuplicatesModal to keep that component
 // simple (the nested map/ternary lived here).
-function GroupCard({ group, selected, disabled, onToggle }: {
+function GroupCard({ group, selected, onToggle }: {
   readonly group: DuplicateGroup
   readonly selected: Set<string>
-  readonly disabled: boolean
   readonly onToggle: (path: string) => void
 }) {
   const { t } = useTranslation()
@@ -174,7 +156,6 @@ function GroupCard({ group, selected, disabled, onToggle }: {
             <input
               type="checkbox"
               checked={selected.has(f.path)}
-              disabled={disabled}
               onChange={() => onToggle(f.path)}
               aria-label={t('local.duplicates.selectCopy', { name: f.name })}
               className="flex-shrink-0 accent-red-500"

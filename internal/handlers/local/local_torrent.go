@@ -7,7 +7,6 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
-	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -66,21 +65,6 @@ func dropTorrentFromStreamer(ctx context.Context, s *streamer.Streamer, d downlo
 	if favs := s.Favorites(); favs != nil {
 		_ = favs.RemoveTorrent(ctx, d.Name, d.InfoHash, by)
 	}
-}
-
-// forgetTorrent clears what the caller had of a deleted copy's torrent, unless
-// somebody still has a download of it.
-func (p linkedPurge) forgetTorrent(gone downloadpurge.CopyRemoval) error {
-	if gone.Row == nil || !gone.Last || p.s == nil || gone.Row.Name == "" {
-		return nil
-	}
-	ctx, cancel := postOpCtx()
-	defer cancel()
-	_ = p.s.ClearEntry(gone.Row.Name) // refused for a favourite; evicted later anyway
-	if favs := p.s.Favorites(); favs != nil {
-		return favs.RemoveTorrent(ctx, gone.Row.Name, gone.Row.InfoHash, p.by)
-	}
-	return nil
 }
 
 // relinkMovedTorrents keeps the torrent↔file link intact after a local file or

@@ -525,7 +525,7 @@ func registerLocalRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.DELETE("/local/file", gate, lh.LocalDelete(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
 	api.POST("/local/clean-empty", gate, lh.LocalCleanEmptyDirs(deps.localBrowser))
 	api.GET("/local/duplicates", gate, lh.LocalDuplicates(deps.localBrowser, deps.streamSrv))
-	api.POST("/local/duplicates/delete", lh.LocalDuplicatesDelete(deps.localBrowser, copyPurger(deps), deps.streamSrv))
+	api.POST("/local/duplicates/delete", lh.LocalDuplicatesDelete(deps.localBrowser, deps.downloadsStore, deps.streamSrv))
 	api.POST("/local/promote", lh.LocalPromote(lh.LocalPromoteDeps{
 		Browser:    deps.localBrowser,
 		AIClient:   deps.aiClient,
@@ -627,27 +627,6 @@ const removalStopTimeout = 5 * time.Second
 
 // downloadRemovals runs the removals that also delete the files.
 func downloadRemovals(deps *appDeps) *handlers.Removals {
-	var mounts handlers.RemovalMounts
-	if b := deps.localBrowser; b != nil {
-		mounts.Rule = func(c *gin.Context) downloadpurge.Rule { return lh.NewDeleteRule(c, b, deps.streamSrv, deps.access) }
-		mounts.Changed = b.InvalidateAll
-	}
-	purger, stop := newPurger(deps), make(chan struct{})
-	removals := handlers.NewRemovals(purger, mounts)
-	go purger.LogLeftovers(stop)
-	deps.addCleanup(func() { close(stop); removals.Stop(removalStopTimeout) })
-	return removals
-}
-
-// copyPurger deletes duplicates; nil without the store that tells what is in use.
-func copyPurger(deps *appDeps) *downloadpurge.Purger {
-	if deps.downloadsStore == nil {
-		return nil
-	}
-	return newPurger(deps)
-}
-
-func newPurger(deps *appDeps) *downloadpurge.Purger {
 	cfg := downloadpurge.Config{
 		Store: deps.downloadsStore, Streamer: deps.streamSrv, DataDir: deps.streamCfg.DataDir,
 		DownloadDir: deps.cfg.Stream.DownloadDir, SharedDir: deps.cfg.Stream.SharedDir,
@@ -656,7 +635,16 @@ func newPurger(deps *appDeps) *downloadpurge.Purger {
 	if worker := downloadRemoverDep(deps); worker != nil {
 		cfg.Remover = worker
 	}
-	return downloadpurge.New(cfg)
+	var mounts handlers.RemovalMounts
+	if b := deps.localBrowser; b != nil {
+		mounts.Rule = func(c *gin.Context) downloadpurge.Rule { return lh.NewDeleteRule(c, b, deps.streamSrv, deps.access) }
+		mounts.Changed = b.InvalidateAll
+	}
+	purger, stop := downloadpurge.New(cfg), make(chan struct{})
+	removals := handlers.NewRemovals(purger, mounts)
+	go purger.LogLeftovers(stop)
+	deps.addCleanup(func() { close(stop); removals.Stop(removalStopTimeout) })
+	return removals
 }
 
 // downloadArchiverDep is downloadRemoverDep for the archive handlers (same

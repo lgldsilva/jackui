@@ -1,6 +1,8 @@
 package local
 
 import (
+	"context"
+	"github.com/lgldsilva/jackui/internal/downloads"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -174,5 +176,84 @@ func TestGroupBySize(t *testing.T) {
 	groups := groupBySize(entries)
 	if len(groups[100]) != 2 || len(groups[200]) != 1 {
 		t.Errorf("groups = %v", groups)
+	}
+}
+
+// deleteDuplicates reports (never panics on) every rejected path: escapes and
+// the mount root are "access denied", directories and missing files are "not a
+// file"; only real files inside the base are removed.
+func TestDeleteDuplicates_RejectsBadPaths(t *testing.T) {
+	b, dir := testDedupBrowser(t)
+	s := streamer.NewForTesting()
+	writeFile(t, filepath.Join(dir, "dup.txt"), []byte("x"))
+	if err := os.MkdirAll(filepath.Join(dir, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	baseAbs, _ := filepath.Abs(dir)
+
+	deleted, errs := deleteDuplicates(context.Background(), b, linkedPurge{s: s}, "Downloads", baseAbs, []string{
+		"../escape.txt", // ResolvePath rejects the traversal
+		"",              // resolves to the mount root itself
+		"folder",        // a directory
+		"missing.txt",   // stat fails
+		"dup.txt",       // the only legit target
+	})
+	if deleted != 1 {
+		t.Errorf("deleted = %d, want 1", deleted)
+	}
+	if len(errs) != 4 {
+		t.Fatalf("errs = %d %v, want 4", len(errs), errs)
+	}
+	for _, want := range []string{"../escape.txt: access denied", ": access denied", "folder: not a file", "missing.txt: not a file"} {
+		if !strings.Contains(strings.Join(errs, "\n"), want) {
+			t.Errorf("errs %v missing %q", errs, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dup.txt")); !os.IsNotExist(err) {
+		t.Errorf("dup.txt should have been removed, stat err=%v", err)
+	}
+}
+
+// A failed (here: cancelled) lookup of the torrents linked to a file must stop
+// the delete BEFORE it happens: reading it as "nothing linked" would remove the
+// file and leave its download rows dangling.
+func TestDeleteDuplicates_FailedLinkLookup_KeepsFile(t *testing.T) {
+	b, dir := testDedupBrowser(t)
+	s := streamer.NewForTesting()
+	dls, err := downloads.New(seededPool(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "dup.txt")
+	writeFile(t, target, []byte("x"))
+	baseAbs, _ := filepath.Abs(dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	deleted, errs := deleteDuplicates(ctx, b, linkedPurge{dls: dls, s: s}, "Downloads", baseAbs, []string{"dup.txt"})
+	if deleted != 0 || len(errs) != 1 {
+		t.Fatalf("deleted=%d errs=%v; want the delete refused", deleted, errs)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("file was deleted despite a failed link lookup: %v", err)
+	}
+}
+
+func TestDeleteDuplicatesInvalidatesListing(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "dup.txt")
+	if err := os.WriteFile(file, []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	b := lb.NewBrowser([]config.ExternalMount{{Name: "Downloads", Path: root}})
+	if entries, err := b.List("Downloads", ""); err != nil || len(entries) != 1 {
+		t.Fatalf("before: %v %v", entries, err)
+	}
+	n, errs := deleteDuplicates(context.Background(), b, linkedPurge{}, "Downloads", root, []string{"dup.txt"})
+	if n != 1 || len(errs) != 0 {
+		t.Fatalf("delete: %d %v", n, errs)
+	}
+	if entries, err := b.List("Downloads", ""); err != nil || len(entries) != 0 {
+		t.Fatalf("after: %v %v", entries, err)
 	}
 }

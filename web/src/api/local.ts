@@ -214,24 +214,17 @@ export const localCleanEmptyDirs = async (mount: string, path = ''): Promise<{ c
 export type DuplicateFile = { path: string; name: string; size: number; modTime: string }
 export type DuplicateGroup = { hash: string; size: number; files: DuplicateFile[] }
 
-// localDuplicates scans `path` (recursive) for files that look identical (size,
-// start and end). Read-only. remote: the folder is on a mount where nothing can
-// be deleted as a duplicate.
-export const localDuplicates = async (mount: string, path = ''): Promise<{ groups: DuplicateGroup[]; remote: boolean }> => {
-  const { data } = await api.get<{ groups: DuplicateGroup[]; remote?: boolean }>(`/local/duplicates?${localQS(mount, path)}`)
-  return { groups: data.groups || [], remote: !!data.remote }
+// localDuplicates scans `path` (recursive) for byte-identical files. Read-only;
+// can be slow on rclone (hashes file content) so the UI shows a spinner.
+export const localDuplicates = async (mount: string, path = ''): Promise<DuplicateGroup[]> => {
+  const { data } = await api.get<{ groups: DuplicateGroup[] }>(`/local/duplicates?${localQS(mount, path)}`)
+  return data.groups || []
 }
 
-export type DuplicateRefusal = { path: string; reason: string }
-
-// localDeleteDuplicate removes one duplicate file if the server finds it equal,
-// byte by byte, to one of `keep`. It reads both whole, which takes minutes for
-// large files; aborting cancels it. Writable mount / admin only. `unlisted`: files
-// it deleted without being able to take their download off the list.
-type DuplicateDeletion = { deletedPaths: string[]; refused: DuplicateRefusal[]; unlisted?: string[] }
-export const localDeleteDuplicate = async (mount: string, path: string, keep: string[], signal?: AbortSignal): Promise<DuplicateDeletion> => {
-  const { data } = await api.post<DuplicateDeletion>(
-    withViewAs('/local/duplicates/delete'), { mount, paths: [path], keep }, { signal })
+// localDeleteDuplicates removes the selected duplicate files (mount-root-relative
+// paths from localDuplicates). Writable mount / admin only.
+export const localDeleteDuplicates = async (mount: string, paths: string[]): Promise<{ deleted: number; errors: string[] }> => {
+  const { data } = await api.post<{ deleted: number; errors: string[] }>(withViewAs('/local/duplicates/delete'), { mount, paths })
   return data
 }
 

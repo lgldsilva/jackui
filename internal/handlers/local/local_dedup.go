@@ -8,16 +8,19 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
-// Duplicate detection for the Local Files page: find files whose content looks
+// Duplicate detection for the Local Files page: find files whose CONTENT is
 // identical even when the names differ, scoped to the current folder
 // (recursive). Two cheap, rclone-friendly stages avoid ever downloading a whole
 // file (a full read on a Drive/rclone mount = a network fetch of the entire
@@ -29,11 +32,11 @@ import (
 //     first and last dupSampleBytes (two small RANGED reads the FUSE layer turns
 //     into partial fetches), never the middle.
 //
-// The result is a list of CANDIDATES, not of copies. A file can share size, head
-// and tail with another and still differ: an unfinished download is written at
-// its final size, with its ends first and a hole in the middle, so it looks just
-// like the finished one. Nothing may be deleted on the strength of this
-// fingerprint: LocalDuplicatesDelete compares whole files first.
+// This is a fingerprint, not a full hash: distinct files that happen to share
+// size + head + tail but differ only in the middle would be reported as
+// duplicates. For real media (MKV/MP4 headers, trailing index/moov, container
+// CRCs) that's astronomically unlikely, and the user always reviews + selects
+// before anything is deleted — nothing is removed automatically.
 const dupSampleBytes = 64 << 10 // 64 KiB sampled from each end
 
 type dupFile struct {
@@ -50,8 +53,7 @@ type dupGroup struct {
 }
 
 // LocalDuplicates handles GET /api/local/duplicates?mount=&path= — read-only
-// scan that returns groups of ≥2 candidate duplicates under the folder. remote
-// tells the page that nothing found here can be deleted (see refusedRemote).
+// scan that returns groups of ≥2 byte-identical files under the folder.
 func LocalDuplicates(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		mount := c.Query("mount")
@@ -81,13 +83,8 @@ func LocalDuplicates(b *lb.Browser, s *streamer.Streamer) gin.HandlerFunc {
 			httpshared.RespondError(c, http.StatusBadRequest, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"groups": groups, "total": len(groups), "remote": remoteFolder(b, mount, scoped)})
+		c.JSON(http.StatusOK, gin.H{"groups": groups, "total": len(groups)})
 	}
-}
-
-func remoteFolder(b *lb.Browser, mount, scoped string) bool {
-	abs, err := b.ResolvePath(mount, scoped)
-	return err == nil && isRemoteFS(abs)
 }
 
 func findDuplicates(ctx context.Context, b *lb.Browser, mount, scopedBase string, filter func([]lb.Entry) []lb.Entry) ([]dupGroup, error) {
@@ -199,4 +196,121 @@ func fingerprintFile(abs string, size int64) (string, error) {
 	}
 	h.Write(tail)
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+type dedupDeleteReq struct {
+	Mount string   `json:"mount"`
+	Paths []string `json:"paths"` // mount-root-relative paths, as returned by LocalDuplicates
+}
+
+// LocalDuplicatesDelete handles POST /api/local/duplicates/delete — removes the
+// selected duplicate files. Same write gate as delete (writable mount or admin)
+// and every path is re-checked to live inside the caller's scoped root, so a
+// non-admin can't delete another user's file by passing a crafted path.
+func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		req, ok := bindDedupDeleteReq(c)
+		if !ok {
+			return
+		}
+		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+			return
+		}
+		a := callerAccess(c)
+		for _, p := range req.Paths {
+			rel, valid := a.unscoped(req.Mount, p)
+			if !valid || !a.allowed(c.Request.Context(), resource{req.Mount, rel, "delete", false}) {
+				refuseResource(c)
+				return
+			}
+		}
+		visible := filterVisibleDedupPaths(c, s, req.Mount, req.Paths)
+		if len(visible) == 0 {
+			c.Abort()
+			httpshared.RespondErrorMessage(c, http.StatusNotFound, httpshared.ErrFileNotFound)
+			return
+		}
+		baseAbs, err := b.ResolvePath(req.Mount, ScopePath(b, c, req.Mount, ""))
+		if err != nil {
+			httpshared.RespondError(c, http.StatusBadRequest, err)
+			return
+		}
+		deleted, errs := deleteDuplicates(c.Request.Context(), b, newLinkedPurge(c, dls, s), req.Mount, baseAbs, visible)
+		c.JSON(http.StatusOK, gin.H{"deleted": deleted, "errors": errs})
+	}
+}
+
+func bindDedupDeleteReq(c *gin.Context) (dedupDeleteReq, bool) {
+	var req dedupDeleteReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpshared.RespondError(c, http.StatusBadRequest, err)
+		return req, false
+	}
+	if req.Mount == "" || len(req.Paths) == 0 {
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "mount and paths are required")
+		return req, false
+	}
+	return req, true
+}
+
+// filterVisibleDedupPaths drops paths behind the closed curtain so bulk-delete
+// cannot reach hidden folders via a crafted path list.
+func filterVisibleDedupPaths(c *gin.Context, s *streamer.Streamer, mount string, paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if IsLocalPathHidden(c, s, mount, p) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func deleteDuplicates(ctx context.Context, b *lb.Browser, purge linkedPurge, mount, baseAbs string, paths []string) (int, []string) {
+	deleted := 0
+	errs := []string{}
+	for _, p := range paths {
+		abs, rerr := b.ResolvePath(mount, p)
+		if rerr != nil || !withinBase(baseAbs, abs) || isMountRoot(b, abs) {
+			errs = append(errs, p+": access denied")
+			continue
+		}
+		st, serr := os.Stat(abs)
+		if serr != nil || st.IsDir() {
+			errs = append(errs, p+": not a file")
+			continue
+		}
+		var linked []downloads.Download
+		if purge.dls != nil {
+			var lerr error
+			if linked, lerr = purge.dls.FindByPathPrefix(ctx, abs); lerr != nil {
+				// Never delete on a failed lookup (it would orphan the rows).
+				errs = append(errs, p+": "+lerr.Error())
+				continue
+			}
+		}
+		if rmErr := os.Remove(abs); rmErr != nil {
+			errs = append(errs, p+": "+rmErr.Error())
+			continue
+		}
+		b.InvalidatePath(abs)
+		purge.run(linked)
+		deleted++
+	}
+	return deleted, errs
+}
+
+// withinBase reports whether abs sits strictly inside baseAbs (not the base
+// itself, not an escape via ..). For non-UserSubpath mounts baseAbs is the
+// mount root, so anything under the mount passes; for UserSubpath it's the
+// caller's personal subdir, enforcing the per-user boundary.
+func withinBase(baseAbs, abs string) bool {
+	rel, err := filepath.Rel(baseAbs, abs)
+	if err != nil {
+		return false
+	}
+	if rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

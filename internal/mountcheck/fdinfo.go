@@ -21,28 +21,13 @@ var (
 // filesystem immutability; callers must retain the descriptor and separately
 // prevent remounts/writes at the OS/container layer.
 func VerifyOpenFileMount(file *os.File, expected Mount) error {
-	if expected.ID <= 0 {
+	if file == nil || expected.ID <= 0 {
 		return ErrDescriptorInfo
-	}
-	id, err := MountID(file)
-	if err != nil {
-		return err
-	}
-	if id != expected.ID {
-		return fmt.Errorf("%w: got %d want %d", ErrDescriptorMountMismatch, id, expected.ID)
-	}
-	return nil
-}
-
-// MountID returns the kernel's ID of the mount file was opened through.
-func MountID(file *os.File) (int, error) {
-	if file == nil {
-		return 0, ErrDescriptorInfo
 	}
 	path := fmt.Sprintf("/proc/self/fdinfo/%d", file.Fd())
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrDescriptorInfo, err)
+		return fmt.Errorf("%w: %v", ErrDescriptorInfo, err)
 	}
 	s := bufio.NewScanner(strings.NewReader(string(data)))
 	for s.Scan() {
@@ -52,12 +37,15 @@ func MountID(file *os.File) (int, error) {
 		}
 		id, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil || id <= 0 {
-			return 0, fmt.Errorf("%w: malformed mnt_id", ErrDescriptorInfo)
+			return fmt.Errorf("%w: malformed mnt_id", ErrDescriptorInfo)
 		}
-		return id, nil
+		if id != expected.ID {
+			return fmt.Errorf("%w: got %d want %d", ErrDescriptorMountMismatch, id, expected.ID)
+		}
+		return nil
 	}
 	if err := s.Err(); err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrDescriptorInfo, err)
+		return fmt.Errorf("%w: %v", ErrDescriptorInfo, err)
 	}
-	return 0, fmt.Errorf("%w: mnt_id absent", ErrDescriptorInfo)
+	return fmt.Errorf("%w: mnt_id absent", ErrDescriptorInfo)
 }

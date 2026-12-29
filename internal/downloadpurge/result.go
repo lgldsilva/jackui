@@ -34,9 +34,6 @@ var (
 	errFavorite       = errors.New("another user has the torrent among the favourites")
 	errBusy           = errors.New("the torrent client did not hold still")
 	errOffline        = errors.New("the mount does not answer or is empty")
-	errHardLink       = errors.New("the file has other names on the disk")
-	errCacheOnly      = errors.New("the copy that stays may be in the piece cache")
-	errRemoving       = errors.New("downloads are being removed right now")
 )
 
 // Reason is a stable code for why files stayed; it carries no path.
@@ -65,9 +62,6 @@ const (
 	ReasonDriveBlind Reason = "drive_unknown"
 	ReasonStopped    Reason = "interrupted"
 	ReasonFavorite   Reason = "favorite"
-	ReasonHardLink   Reason = "hard_link"  // this and the next two: only RemoveCopy
-	ReasonCacheOnly  Reason = "cache_only" // the copy that stays
-	ReasonRemoving   Reason = "removing"
 	ReasonFailed     Reason = "failed" // the disk or the database refused; the log says how
 )
 
@@ -81,7 +75,6 @@ var reasons = []struct {
 	{errReplaced, ReasonOtherFile}, {errPromoted, ReasonPromoted}, {errLive, ReasonActive}, {errDataInUse, ReasonInUse},
 	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse},
 	{errFavorite, ReasonFavorite}, {errBusy, ReasonActive}, {errOffline, ReasonOffline}, {boundedfs.ErrTimeout, ReasonOffline}, {syscall.ENOTCONN, ReasonOffline}, {syscall.ESTALE, ReasonOffline},
-	{errHardLink, ReasonHardLink}, {errCacheOnly, ReasonCacheOnly}, {errRemoving, ReasonRemoving},
 	{syscall.EROFS, ReasonReadOnly}, {os.ErrPermission, ReasonReadOnly},
 }
 

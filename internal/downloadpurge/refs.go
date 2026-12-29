@@ -60,8 +60,6 @@ type dataRefs struct {
 	stuck  bool            // the rule did not answer: it is not asked again
 	folder string          // their own in the download folder
 	stop   <-chan struct{} // closed when the server is going down
-
-	spare func(downloads.Download) bool // rows that do not count as a use; nil: all do
 }
 
 // interrupted reports whether the removal must stop where it is.
@@ -156,17 +154,15 @@ func (r *dataRefs) usedBy(f dataFile, real string, info os.FileInfo) error {
 	if r.unknown != nil {
 		return r.unknown
 	}
-	if err := r.published(f); err != nil {
-		return err
+	if publishing := r.publishing[f.hash]; publishing[f.index] || (f.index < 0 && len(publishing) > 0) {
+		return errPublishing
 	}
 	if r.moves.at[idOf(info)] || r.moves.touches(f.path) || r.moves.touches(real) {
 		return errMoving
 	}
 	for _, rows := range [][]downloads.Download{r.at[idOf(info)], r.byPath[strings.TrimSuffix(f.path, partSuffix)]} {
-		for _, d := range rows {
-			if !r.spared(d) {
-				return inUseBy(d.ID)
-			}
+		if len(rows) > 0 {
+			return inUseBy(rows[0].ID)
 		}
 	}
 	for _, path := range []string{f.path, real} {
@@ -177,15 +173,6 @@ func (r *dataRefs) usedBy(f dataFile, real string, info os.FileInfo) error {
 	return r.folderNeeded(f, real)
 }
 
-func (r *dataRefs) spared(d downloads.Download) bool { return r.spare != nil && r.spare(d) }
-
-func (r *dataRefs) published(f dataFile) error {
-	if publishing := r.publishing[f.hash]; publishing[f.index] || (f.index < 0 && len(publishing) > 0) {
-		return errPublishing
-	}
-	return nil
-}
-
 func inUseBy(id int) error { return fmt.Errorf("%w: download %d", errDataInUse, id) }
 
 // folderNeeded looks for a use of f through any of the folders above it.
@@ -193,9 +180,6 @@ func (r *dataRefs) folderNeeded(f dataFile, real string) error {
 	for dir := real; dir != filepath.Dir(dir); {
 		dir = filepath.Dir(dir)
 		id, err := r.dirID(dir)
-		if missing(err) {
-			continue // a name another mount hides
-		}
 		if err != nil {
 			return err
 		}
@@ -234,7 +218,7 @@ func (r *dataRefs) anyNeeds(rows []downloads.Download, folder, path string) int 
 	rel, _ := filepath.Rel(folder, path)
 	for _, d := range rows {
 		names := r.metainfo(d).namesOf(d.FileIndex)
-		if (names == nil || rel == "." || names[rel] || names[strings.TrimSuffix(rel, partSuffix)]) && !r.spared(d) {
+		if names == nil || rel == "." || names[rel] || names[strings.TrimSuffix(rel, partSuffix)] {
 			return d.ID
 		}
 	}
