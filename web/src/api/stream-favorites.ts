@@ -55,9 +55,10 @@ export type FavoriteBatchResult = {
  * passed to another torrent since. */
 export type FavoriteHashes = Record<string, string>
 
-const hashesFor = (names: string[], hashes?: FavoriteHashes) => {
-  const known = names.filter(n => hashes && Object.hasOwn(hashes, n) && hashes[n]).map(n => [n, hashes![n]])
-  return known.length > 0 ? { hashes: Object.fromEntries(known) as FavoriteHashes } : {}
+const hashesFor = (names: string[], hashes: FavoriteHashes = {}) => {
+  const asked = new Set(names)
+  const known = Object.entries(hashes).filter(([name, hash]) => hash && asked.has(name))
+  return known.length > 0 ? { hashes: Object.fromEntries(known) } : {}
 }
 
 /** Remove many favorites in ONE call (Perf #9 — no N DELETE /stream/favorite/:name). */
