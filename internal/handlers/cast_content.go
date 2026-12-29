@@ -24,6 +24,37 @@ type CastContent struct {
 	Downloads *downloads.Store // may be nil
 	HLS       *transcode.HLSSessionManager
 	Fetcher   SubtitleAutoFetcher
+	// Drive refuses the copies on Drive that the account may not play; nil: none.
+	Drive DriveGuard
+}
+
+// DriveGuard is driveplayback.Guard, for a playback the middleware does not see.
+type DriveGuard interface {
+	Allowed(ctx context.Context, user int, hash metainfo.Hash, file int, onDisk bool) (bool, error)
+}
+
+func (c CastContent) mayPlay(ctx context.Context, userID int, hash string, file int, onDisk bool) (bool, error) {
+	if c.Drive == nil {
+		return true, nil
+	}
+	h, err := parseHash(hash)
+	if err != nil {
+		return false, err
+	}
+	return c.Drive.Allowed(ctx, userID, h, file, onDisk)
+}
+
+// guarded is the torrent of a file the account may play now.
+func (c CastContent) guarded(ctx context.Context, userID int, hash string, file int) (metainfo.Hash, error) {
+	h, err := parseHash(hash)
+	if err != nil {
+		return h, err
+	}
+	ok, err := c.mayPlay(ctx, userID, hash, file, true)
+	if err == nil && !ok {
+		err = errCastForbidden
+	}
+	return h, err
 }
 
 func castOwner(userID int, session string) string {
@@ -74,7 +105,7 @@ func (c CastContent) completed(ctx context.Context, userID int, h metainfo.Hash,
 
 // Stat names and sizes the file, or fails when it cannot be served.
 func (c CastContent) Stat(ctx context.Context, userID int, hash string, file int) (cast.File, error) {
-	h, err := parseHash(hash)
+	h, err := c.guarded(ctx, userID, hash, file)
 	if err != nil {
 		return cast.File{}, err
 	}
@@ -91,7 +122,7 @@ func (c CastContent) Stat(ctx context.Context, userID int, hash string, file int
 
 // Open opens the file; reads that wait for the swarm end with ctx.
 func (c CastContent) Open(ctx context.Context, userID int, hash string, file int) (io.ReadSeekCloser, error) {
-	h, err := parseHash(hash)
+	h, err := c.guarded(ctx, userID, hash, file)
 	if err != nil {
 		return nil, err
 	}

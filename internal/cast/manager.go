@@ -42,9 +42,9 @@ type Content interface {
 	Open(ctx context.Context, userID int, hash string, file int) (io.ReadSeekCloser, error)
 }
 
-// Allowed answers whether the account may still play hash on the device. An
+// Allowed answers whether the account may still play a file of hash on the device. An
 // error means the answer could not be read, which is not a refusal.
-type Allowed func(ctx context.Context, claims *auth.Claims, device int64, hash string) (bool, error)
+type Allowed func(ctx context.Context, claims *auth.Claims, device int64, hash string, file int) (bool, error)
 
 // Config wires a Manager.
 type Config struct {

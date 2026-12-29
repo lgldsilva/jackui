@@ -35,10 +35,13 @@ type Cast struct {
 }
 
 // Allowed is the double check of a session, repeated while it lasts: the
-// content and the TV.
-func (h *Cast) Allowed(ctx context.Context, claims *auth.Claims, device int64, hash string) (bool, error) {
+// content, a private Drive copy of it included, and the TV.
+func (h *Cast) Allowed(ctx context.Context, claims *auth.Claims, device int64, hash string, file int) (bool, error) {
 	role, ok, err := h.Access.CastAllowed(ctx, claims, hash)
 	if err != nil || !ok {
+		return false, err
+	}
+	if ok, err := h.Content.mayPlay(ctx, claims.UserID, hash, file, false); err != nil || !ok {
 		return false, err
 	}
 	return h.Store.Granted(ctx, device, claims.UserID, role == auth.RoleAdmin)
@@ -140,7 +143,7 @@ func (h *Cast) request(ctx context.Context, c *gin.Context, body castStartBody, 
 	if !ok || !access.TorrentAllowed(c, hash) {
 		return cast.Request{}, errCastForbidden
 	}
-	allowed, err := h.Allowed(ctx, claims, body.DeviceID, hash)
+	allowed, err := h.Allowed(ctx, claims, body.DeviceID, hash, body.FileIndex)
 	if err != nil {
 		return cast.Request{}, err
 	}

@@ -11,8 +11,10 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,7 +45,7 @@ type castEnv struct {
 
 // newCastEnv has a finished download of ana's: 0 film.mkv, 1 sub.vtt, 2
 // clip.avi, 3 empty.srt.
-func newCastEnv(t *testing.T) *castEnv {
+func newCastEnv(t *testing.T, with ...func(*CastContent)) *castEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	e := &castEnv{t: t, db: dbtest.NewDB(t), tv: casttest.NewTV(t, "127.0.0.2"), ids: map[string]int{}, roles: map[string]auth.Role{"root": auth.RoleAdmin, "ana": auth.RoleUser, "bia": auth.RoleUser}}
@@ -72,6 +74,9 @@ func newCastEnv(t *testing.T) *castEnv {
 	e.api = &Cast{
 		Store: cast.NewStore(e.db), Client: cast.NewClient(netip.MustParsePrefix("127.0.0.0/8"), netip.MustParseAddr("127.0.0.1")),
 		Content: CastContent{Streamer: streamer.NewForTesting(), Downloads: store}, Access: access.New(e.db, nil),
+	}
+	for _, set := range with {
+		set(&e.api.Content)
 	}
 	e.api.Manager = cast.New(cast.Config{
 		Client: e.api.Client, MediaURL: "http://" + media.Listener.Addr().String(), Content: e.api.Content, Allowed: e.api.Allowed,
@@ -103,6 +108,55 @@ func castRouter(e *castEnv, h *Cast) *gin.Engine {
 		r.DELETE("/admin/:id", CastAdminDelete(h))
 	}
 	return r
+}
+
+// drivePolicy refuses the files in it; the error, if any, is every answer's.
+type drivePolicy struct {
+	mu      sync.Mutex
+	refused map[int]bool
+	err     error
+	asked   []bool // onDisk of each question
+}
+
+func (d *drivePolicy) Allowed(_ context.Context, _ int, _ metainfo.Hash, file int, onDisk bool) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.asked = append(d.asked, onDisk)
+	return !d.refused[file] && d.err == nil, d.err
+}
+
+func (d *drivePolicy) refuse(file int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.refused[file] = true
+}
+
+func TestCastAsksAboutPrivateDriveCopies(t *testing.T) {
+	policy := &drivePolicy{refused: map[int]bool{}}
+	e := newCastEnv(t, func(c *CastContent) { c.Drive = policy })
+	tv := e.register("ana")
+	policy.refuse(1)
+	e.want(422, "subtitle", "ana", "POST", "/sessions", body(tv, `,"sidecarIndex":1`))
+	id := e.want(202, "", "ana", "POST", "/sessions", body(tv, ""))["id"].(string)
+	e.until(id, "playing")
+	policy.refuse(0) // the grant is revoked while it plays
+	e.until(id, "ended")
+	e.want(403, "forbidden", "ana", "POST", "/sessions", body(tv, ""))
+	ctx := t.Context()
+	if _, err := e.api.Content.Open(ctx, e.ids["ana"], castHash, 0); !errors.Is(err, errCastForbidden) {
+		t.Errorf("open: %v, want refused", err)
+	}
+	if _, err := e.api.Content.Stat(ctx, e.ids["ana"], castHash, 0); !errors.Is(err, errCastForbidden) {
+		t.Errorf("stat: %v, want refused", err)
+	}
+	if _, err := e.api.Content.mayPlay(ctx, 1, "x", 0, false); err == nil {
+		t.Error("a bad hash was accepted")
+	}
+	if !slices.Contains(policy.asked, true) || !slices.Contains(policy.asked, false) {
+		t.Error("opening asks for the file on disk, watching does not")
+	}
+	policy.err = errors.New("no database")
+	e.want(500, "internal", "ana", "POST", "/sessions", body(tv, ""))
 }
 
 func (e *castEnv) exec(q string, args ...any) {

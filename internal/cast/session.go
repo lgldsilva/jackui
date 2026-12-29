@@ -146,7 +146,7 @@ func (s *session) watchPermission() {
 	last := time.Now()
 	for s.sleep(t.Poll) {
 		ctx, cancel := context.WithTimeout(s.ctx, t.Poll)
-		ok, err := s.m.cfg.Allowed(ctx, s.req.Claims, s.req.Device.ID, s.req.Hash)
+		ok, err := s.m.cfg.Allowed(ctx, s.req.Claims, s.req.Device.ID, s.req.Hash, s.req.File)
 		cancel()
 		switch {
 		case s.ctx.Err() != nil:
