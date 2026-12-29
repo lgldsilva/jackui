@@ -68,6 +68,7 @@ var quick = Timing{
 	Poll: 10 * time.Millisecond, Start: 1500 * time.Millisecond, Resend: 60 * time.Millisecond, Nudge: 60 * time.Millisecond,
 	Quarantine: 100 * time.Millisecond, Free: 2 * time.Second, Lost: 150 * time.Millisecond,
 	Stalled: time.Minute, Paused: time.Minute, Unread: 80 * time.Millisecond, Keep: time.Minute,
+	Save: 50 * time.Millisecond,
 }
 
 func newFixture(t *testing.T, change ...func(*Timing)) *fixture {

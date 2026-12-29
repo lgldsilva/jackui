@@ -57,6 +57,8 @@ type Config struct {
 	Content  Content
 	Allowed  Allowed
 	Timing   Timing
+	// Moved saves the address where a registered TV was found; may be nil.
+	Moved func(ctx context.Context, d Device, location string) error
 }
 
 // Manager owns the playback sessions: at most one per TV. Sessions live in
@@ -298,6 +300,20 @@ func (m *Manager) EndDevice(id int64) {
 	for _, s := range m.slots {
 		if s.req.Device.ID == id {
 			s.cancel(errRevoked)
+		}
+	}
+}
+
+// Redirect sends what is left to tell a TV to where it takes commands now: the
+// same TV, found on another port while something plays or just ended on it. A
+// registration may have passed to another TV since the session began: that one
+// is never commanded for it.
+func (m *Manager) Redirect(d Device, control string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.slots {
+		if on := s.req.Device; on.ID == d.ID && on.Host == d.Host && on.UDN == d.UDN {
+			s.redirect(control)
 		}
 	}
 }

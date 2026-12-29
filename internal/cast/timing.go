@@ -14,6 +14,7 @@ type Timing struct {
 	Stalled    time.Duration // playing without advancing
 	Paused     time.Duration
 	Unread     time.Duration // permission not readable
+	Save       time.Duration // to save the address of a TV that moved
 	Keep       time.Duration // an ended session stays readable
 }
 
@@ -25,7 +26,7 @@ func (t Timing) withDefaults() Timing {
 		{&t.Poll, 2 * time.Second}, {&t.Start, time.Minute}, {&t.Resend, 5 * time.Second},
 		{&t.Nudge, 8 * time.Second}, {&t.Quarantine, 45 * time.Second}, {&t.Free, 5 * time.Minute}, {&t.Lost, 2 * time.Minute},
 		{&t.Stalled, 3 * time.Minute}, {&t.Paused, time.Hour}, {&t.Unread, 10 * time.Second},
-		{&t.Keep, 10 * time.Minute},
+		{&t.Save, 3 * time.Second}, {&t.Keep, 10 * time.Minute},
 	} {
 		if *f.v <= 0 {
 			*f.v = f.def

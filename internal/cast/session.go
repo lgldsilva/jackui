@@ -3,6 +3,7 @@ package cast
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"path"
 	"strings"
@@ -80,7 +81,6 @@ type session struct {
 	req      Request
 	file     File
 	ext      string
-	control  string          // set by play, read by settle (same goroutine)
 	ctx      context.Context // NOSONAR: go:S8242 — the playback's lifetime, not a request's
 	cancel   context.CancelCauseFunc
 	commands chan command
@@ -92,6 +92,29 @@ type session struct {
 	mu      sync.Mutex
 	view    View
 	endedAt time.Time
+	control string // where the TV takes commands; empty until it gets one
+}
+
+func (s *session) controlURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.control
+}
+
+func (s *session) setControl(url string) {
+	s.mu.Lock()
+	s.control = url
+	s.mu.Unlock()
+}
+
+// redirect follows the TV to another port. One not commanded yet finds its own
+// way.
+func (s *session) redirect(url string) {
+	s.mu.Lock()
+	if s.control != "" {
+		s.control = url
+	}
+	s.mu.Unlock()
 }
 
 func (s *session) snapshot() View {
@@ -200,23 +223,41 @@ func (s *session) begin() (reading, error) {
 	c, t := s.m.cfg.Client, s.m.cfg.Timing
 	ctx, cancel := context.WithTimeout(s.ctx, t.Start)
 	defer cancel()
-	ep, err := c.Describe(ctx, s.req.Device.Location)
+	ep, location, err := c.Find(ctx, s.req.Device)
 	if err != nil {
 		return reading{}, errNoAnswer
 	}
 	if ep.UDN != s.req.Device.UDN {
 		return reading{}, errIdentity
 	}
-	s.control = ep.ControlURL
+	if location != s.req.Device.Location {
+		s.remember(ctx, location)
+	}
+	s.setControl(ep.ControlURL)
 	meta := metadata{title: s.snapshot().Title, mime: mimeByExt[s.ext], uri: s.videoURL(), size: s.file.Size}
 	if len(s.req.Subtitle) > 0 {
 		meta.subtitle = s.mediaURL(subtitleName)
 	}
-	if err := s.order(c.setURI(ctx, s.control, meta.uri, meta.didl())); err != nil && !delivered(err) {
+	if err := s.order(c.setURI(ctx, s.controlURL(), meta.uri, meta.didl())); err != nil && !delivered(err) {
 		return reading{}, errNoAnswer
 	}
-	_ = s.order(c.play(ctx, s.control))
+	_ = s.order(c.play(ctx, s.controlURL()))
 	return s.awaitPicture(ctx)
+}
+
+// remember keeps the TV's new address for the next time. Failing that, this
+// session plays all the same, so a stuck database may not use up its time.
+func (s *session) remember(ctx context.Context, location string) {
+	d := s.req.Device
+	slog.Info("cast: the TV moved to another port", "device", d.ID, "from", d.Location, "to", location)
+	if s.m.cfg.Moved == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.m.cfg.Timing.Save)
+	defer cancel()
+	if err := s.m.cfg.Moved(ctx, d, location); err != nil {
+		slog.Warn("cast: the TV's new address was not saved", "device", d.ID, "err", err)
+	}
 }
 
 // awaitPicture waits for PLAYING with an advancing position: a TV that cannot
@@ -226,7 +267,7 @@ func (s *session) awaitPicture(ctx context.Context) (reading, error) {
 	p := prodder{asked: time.Now()}
 	first := -1.0
 	for {
-		r, err := c.read(ctx, s.control)
+		r, err := c.read(ctx, s.controlURL())
 		if err == nil && r.uri == s.videoURL() {
 			if advanced(&first, r) {
 				return r, nil
@@ -262,20 +303,20 @@ func (s *session) prod(ctx context.Context, p *prodder, r reading) {
 		p.resent = true
 	case (r.state == tvPlaying || r.state == tvPaused) && r.position <= 0 && p.nudges < maxNudges && waited > t.Nudge:
 		p.nudges++
-		_ = s.order(c.pause(ctx, s.control))
+		_ = s.order(c.pause(ctx, s.controlURL()))
 		p.asked = time.Now()
 		if !s.sleep(t.Poll / 2) {
 			return
 		}
 		// Somebody may have used the TV meanwhile.
-		if now, err := c.read(ctx, s.control); err == nil && (now.idle() || now.uri != s.videoURL()) {
+		if now, err := c.read(ctx, s.controlURL()); err == nil && (now.idle() || now.uri != s.videoURL()) {
 			return
 		}
 	default:
 		return
 	}
 	p.asked = time.Now()
-	_ = s.order(c.play(ctx, s.control))
+	_ = s.order(c.play(ctx, s.controlURL()))
 }
 
 // advanced reports a position past the first one seen while playing.
@@ -293,9 +334,9 @@ func advanced(first *float64, r reading) bool {
 // where the TV is, and the client is told.
 func (s *session) seekStart() {
 	c, t := s.m.cfg.Client, s.m.cfg.Timing
-	_ = s.order(c.seek(s.ctx, s.control, s.req.Position))
+	_ = s.order(c.seek(s.ctx, s.controlURL(), s.req.Position))
 	for deadline := time.Now().Add(t.Start / 2); time.Now().Before(deadline); {
-		r, err := c.read(s.ctx, s.control)
+		r, err := c.read(s.ctx, s.controlURL())
 		if err == nil && r.uri == s.videoURL() && math.Abs(r.position-s.req.Position) <= seekSlack {
 			s.observe(r)
 			return
@@ -330,14 +371,14 @@ func (s *session) observe(r reading) {
 // our (now dead) URL, and keeps the TV reserved until it is quiet and any
 // command without a conclusive answer is old enough not to hit the next one.
 func (s *session) settle() {
-	if s.control == "" {
+	if s.controlURL() == "" {
 		return // never commanded
 	}
 	t := s.m.cfg.Timing
 	quiet := 0
 	var told time.Time
 	for deadline := time.Now().Add(t.Free); time.Now().Before(deadline); {
-		r, err := s.m.cfg.Client.read(s.m.base, s.control)
+		r, err := s.m.cfg.Client.read(s.m.base, s.controlURL())
 		known := err == nil && !r.unknown()
 		if known && (r.idle() || r.uri != s.videoURL()) {
 			quiet++
@@ -364,6 +405,6 @@ func (s *session) hush(ours bool, told *time.Time) {
 	blind := !ours && told.IsZero() && s.snapshot().Reason != errOtherMedia.Error()
 	if again || blind {
 		*told = time.Now()
-		_ = s.order(s.m.cfg.Client.stop(s.m.base, s.control))
+		_ = s.order(s.m.cfg.Client.stop(s.m.base, s.controlURL()))
 	}
 }

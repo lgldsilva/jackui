@@ -262,6 +262,7 @@ var castErrors = []struct {
 	{cast.ErrNotRenderer, http.StatusUnprocessableEntity, "not_renderer"},
 	{cast.ErrUnreachable, http.StatusBadGateway, "unreachable"},
 	{cast.ErrDuplicate, http.StatusConflict, "duplicate"},
+	{cast.ErrChanged, http.StatusConflict, "changed"},
 	{cast.ErrNoUser, http.StatusBadRequest, "user"},
 }
 

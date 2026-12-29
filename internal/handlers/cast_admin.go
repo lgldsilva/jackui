@@ -34,10 +34,16 @@ func CastAdminList(h *Cast) gin.HandlerFunc {
 const maxCastName = 80
 
 type castDeviceBody struct {
-	Name     string `json:"name"`
+	Name string `json:"name"`
+	// Location is left out when it was not edited: the TV may have been found
+	// on another port since the client read it.
 	Location string `json:"location"`
 	Users    []int  `json:"users"`
-	// Verify reads the TV again at the same address, approving what is there.
+	// Version is the one the edited registration came with. Without it (an
+	// older page) nobody can tell what the edit is based on: refused.
+	Version string `json:"version"`
+	// Verify reads the TV again, approving what is at its address; the TV
+	// already approved is looked for on the other ports first.
 	Verify bool `json:"verify"`
 }
 
@@ -68,31 +74,45 @@ func (h *Cast) saveDevice(ctx context.Context, id int64, body castDeviceBody) (c
 	var before cast.Device
 	var err error
 	if id != 0 {
-		if before, err = h.Store.Get(ctx, id); err != nil {
+		if before, err = h.Store.GetWithUsers(ctx, id); err != nil {
 			return cast.Device{}, err
 		}
+		if body.Version != before.Version { // Update holds it to before
+			return cast.Device{}, cast.ErrChanged
+		}
 	}
-	location := strings.TrimSpace(body.Location)
-	if id != 0 && location == before.Location && !body.Verify {
-		before.Name = cmp.Or(strings.TrimSpace(body.Name), before.Name)
-		before.Users = append([]int{}, body.Users...)
-		return h.Store.Save(ctx, before)
+	location := cmp.Or(strings.TrimSpace(body.Location), before.Location)
+	kept := id != 0 && location == before.Location
+	want := cast.Device{Name: strings.TrimSpace(body.Name), Location: location, Host: before.Host, UDN: before.UDN, Users: append([]int{}, body.Users...)}
+	if kept && !body.Verify {
+		want.Name = cmp.Or(want.Name, before.Name)
+		return h.Store.Update(ctx, before, want)
 	}
-	host, err := h.Client.Host(location)
+	if want.Host, err = h.Client.Host(location); err != nil {
+		return cast.Device{}, err
+	}
+	var found cast.Endpoint
+	if kept {
+		found, want.Location, err = h.Client.Find(ctx, before) // it may only have changed ports
+	} else {
+		found, err = h.Client.Describe(ctx, location)
+	}
 	if err != nil {
 		return cast.Device{}, err
 	}
-	found, err := h.Client.Describe(ctx, location)
+	want.Name = cmp.Or(want.Name, truncateRunes(found.Name, maxCastName), want.Host)
+	want.UDN = found.UDN
+	if id == 0 {
+		return h.Store.Create(ctx, want)
+	}
+	saved, err := h.Store.Update(ctx, before, want)
 	if err != nil {
 		return cast.Device{}, err
 	}
-	name := cmp.Or(strings.TrimSpace(body.Name), truncateRunes(found.Name, maxCastName), host)
-	saved, err := h.Store.Save(ctx, cast.Device{ID: id, Name: name, Location: location, Host: host, UDN: found.UDN, Users: append([]int{}, body.Users...)})
-	if err != nil {
-		return cast.Device{}, err
-	}
-	if id != 0 && (before.Host != saved.Host || before.UDN != saved.UDN) {
+	if before.Host != saved.Host || before.UDN != saved.UDN {
 		h.Manager.EndDevice(id) // another TV now: nothing keeps playing on the old one
+	} else {
+		h.Manager.Redirect(saved, found.ControlURL)
 	}
 	return saved, nil
 }

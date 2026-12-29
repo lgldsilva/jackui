@@ -26,8 +26,8 @@ describe('cast API', () => {
   })
 
   it('creates without an id and updates with one', async () => {
-    const d = { id: 0, name: 'a', location: 'l', users: [1] }
-    const body = { name: 'a', location: 'l', users: [1], verify: false }
+    const d = { id: 0, name: 'a', location: 'l', users: [1], version: 'v1' }
+    const body = { name: 'a', location: 'l', users: [1], version: 'v1', verify: false }
     await castAdminSave(d)
     expect(http.post).toHaveBeenLastCalledWith('/admin/cast/devices', body)
     await castAdminSave({ ...d, id: 4 })
