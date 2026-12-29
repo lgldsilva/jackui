@@ -226,6 +226,20 @@ const (
 	errSetStatusLog      = "downloads: failed to set error status for download %d: %v"
 )
 
+// failTakenIndex ends an automatic row whose file another row already has,
+// unless it was paused or sent back to the queue meanwhile. The boot may have
+// protected its torrent by name, and nothing else would release that.
+func (w *Worker) failTakenIndex(d *Download) {
+	changed, err := w.store.failDownloading(w.writeCtx(), *d, errFileAlreadyListed)
+	if err != nil {
+		log.Printf(errSetStatusLog, d.ID, err)
+		return
+	}
+	if changed && d.Name != "" {
+		w.releaseProtection(d.Name, parseHash(d.InfoHash), d.ID)
+	}
+}
+
 // resolveFileIndex resolves the target file index in a torrent. If index is out of bounds,
 // it auto-picks the best file. Returns the resolved index and true on success.
 func (w *Worker) resolveFileIndex(d *Download, files []*torrent.File) (int, bool) {
@@ -250,9 +264,7 @@ func (w *Worker) resolveFileIndex(d *Download, files []*torrent.File) (int, bool
 				// The owner already has this very file in another row. Keeping the
 				// index only in memory made every later write miss the row, which
 				// then started over for ever.
-				if serr := w.store.SetError(w.writeCtx(), d.UserID, d.ID, errFileAlreadyListed); serr != nil {
-					log.Printf(errSetStatusLog, d.ID, serr)
-				}
+				w.failTakenIndex(d)
 				return -1, false
 			}
 		}

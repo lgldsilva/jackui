@@ -749,13 +749,13 @@ func ensureTargetDir(targetDir string) error {
 	return os.MkdirAll(targetDir, 0755)
 }
 
-// neededByOthers reports whether another user's row needs d's torrent. A failed
-// read says yes: stopping someone else's transfer is the worse mistake.
-func neededByOthers(o *promoteOpts, d *downloads.Download) bool {
+// seededByOthers reports whether another user seeds d's torrent. A failed read
+// says yes: stopping someone else's seed is the worse mistake.
+func seededByOthers(o *promoteOpts, d *downloads.Download) bool {
 	if o.store == nil {
 		return false
 	}
-	other, err := o.store.OtherUserLiveRow(pendingCtx(), d.InfoHash, d.UserID)
+	other, err := o.store.OtherUserSeeds(pendingCtx(), d.InfoHash, d.UserID)
 	if err != nil {
 		log.Printf("promote: #%d: seed kept, other rows unknown: %v", d.ID, err)
 		return true
@@ -786,11 +786,11 @@ func applySeedingAfterPromote(o *promoteOpts, d *downloads.Download) {
 		if d.Status == downloads.StatusCompleted {
 			_ = o.store.StopSeed(pendingCtx(), d.UserID, d.ID)
 		}
-		if !neededByOthers(o, d) {
+		if !seededByOthers(o, d) {
 			_ = o.s.DropSeed(h)
 			return
 		}
-		// Someone else still seeds or downloads it: only reopen it below, so it
+		// Someone else still seeds it: only reopen it below, so it
 		// stops reading the file at its old place.
 	}
 	o.s.Drop(h)

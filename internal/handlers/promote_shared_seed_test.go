@@ -19,10 +19,12 @@ func TestPromoteWithoutSeedingKeepsTheSeedOfAnotherUser(t *testing.T) {
 	for name, tc := range map[string]struct {
 		otherUser int
 		stopped   bool
+		status    string
 		pinned    bool
 	}{
 		"another user seeds":        {otherUser: 7, pinned: true},
 		"another user stopped":      {otherUser: 7, stopped: true},
+		"another user waits":        {otherUser: 7, status: downloads.StatusQueued},
 		"only the user's own files": {otherUser: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -32,7 +34,11 @@ func TestPromoteWithoutSeedingKeepsTheSeedOfAnotherUser(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SetStatus(t.Context(), tc.otherUser, other.ID, downloads.StatusCompleted); err != nil {
+			status := downloads.StatusCompleted
+			if tc.status != "" {
+				status = tc.status
+			}
+			if err := store.SetStatus(t.Context(), tc.otherUser, other.ID, status); err != nil {
 				t.Fatal(err)
 			}
 			if tc.stopped {
