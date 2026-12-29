@@ -115,7 +115,7 @@ it('tells that a deleted file left its download on the list', async () => {
   post.mockResolvedValueOnce({ data: { deletedPaths: ['b.mkv'], refused: [], unlisted: ['b.mkv'] } })
   remove()
   expect(await screen.findByText('1 duplicate(s) removed.')).toBeInTheDocument()
-  expect(screen.getByText(/the download is still listed/).parentElement).toHaveTextContent('b.mkv')
+  expect(screen.getByText(/its download may still be listed/).parentElement).toHaveTextContent('b.mkv')
 })
 
 it('a reason this page does not know still reads as a refusal', async () => {

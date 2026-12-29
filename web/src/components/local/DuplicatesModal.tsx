@@ -21,12 +21,18 @@ type DuplicatesModalProps = {
 // helper that marks every copy except the first in each group ("keep one"). The
 // server compares each one whole before deleting it; the report says what it
 // deleted and what it refused.
-export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesModalProps) {
+export function DuplicatesModal(props: DuplicatesModalProps) {
+  // Another folder is another list: nothing found or picked in this one goes with it.
+  return <FolderDuplicates key={JSON.stringify([props.mount, props.path])} {...props} />
+}
+
+function FolderDuplicates({ mount, path, onClose, onDeleted }: DuplicatesModalProps) {
   const { t } = useTranslation()
   const [loading, setLoading] = useState(true)
   const [groups, setGroups] = useState<DuplicateGroup[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
+  const settled = !loading && !error // the list is what the folder has now
   const [remote, setRemote] = useState(false)
   const [report, setReport] = useState<CleanupReport | null>(null)
   const [round, setRound] = useState(0)
@@ -40,7 +46,6 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
     onDeleted(done.deleted.length, unsure)
   })
 
-  useEffect(() => { setReport(null) }, [mount, path])
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -93,7 +98,7 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
           </span>
           <button
             onClick={doDelete}
-            disabled={remote || selected.size === 0 || progress !== null}
+            disabled={!settled || remote || selected.size === 0 || progress !== null}
             className="inline-flex items-center gap-1.5 text-sm bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg transition-colors font-medium"
           >
             {progress ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
@@ -124,13 +129,13 @@ export function DuplicatesModal({ mount, path, onClose, onDeleted }: DuplicatesM
         </div>
       )}
 
-      {!loading && !error && !report && groups.length === 0 && (
+      {settled && !report && groups.length === 0 && (
         <div className="text-center py-12 text-text-secondary text-sm">
           {t('local.duplicates.empty')}
         </div>
       )}
 
-      {!loading && !error && groups.length > 0 && (
+      {settled && groups.length > 0 && (
         <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs text-text-secondary">
