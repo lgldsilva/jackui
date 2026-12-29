@@ -106,7 +106,7 @@ func (h *Cast) saveDevice(ctx context.Context, id int64, body castDeviceBody) (c
 	if before.Host != saved.Host || before.UDN != saved.UDN {
 		h.Manager.EndDevice(id) // another TV now: nothing keeps playing on the old one
 	} else {
-		h.Manager.Redirect(id, found.ControlURL)
+		h.Manager.Redirect(saved, found.ControlURL)
 	}
 	return saved, nil
 }

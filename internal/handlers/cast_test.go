@@ -493,6 +493,25 @@ func TestCastCheckTakesTheSessionAlong(t *testing.T) {
 	}
 }
 
+// The registration passes to another TV while the session on the first one is
+// still trying to tell it to stop: checking the new TV must not send it there.
+func TestCastOldSessionNeverCommandsTheNewTV(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	next := casttest.NewTV(t, "127.0.0.3")
+	v := e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string)
+	e.until(v, "playing")
+	e.tv.Do(func(s *casttest.State) { s.Off = true })
+	replaced := `{"location":"` + next.Location + `","users":[]`
+	e.want(200, "", "root", "PUT", "/admin/"+id, replaced+`}`)
+	e.until(v, "ended")
+	e.want(200, "", "root", "PUT", "/admin/"+id, replaced+`,"verify":true}`)
+	time.Sleep(200 * time.Millisecond) // twenty readings
+	if got := next.Now().Actions; len(got) != 0 {
+		t.Fatalf("the new TV was sent %v", got)
+	}
+}
+
 func TestCastGrantTakenAwayEndsTheSession(t *testing.T) {
 	e := newCastEnv(t)
 	id := e.register("ana")

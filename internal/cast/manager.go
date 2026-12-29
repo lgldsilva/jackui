@@ -305,12 +305,14 @@ func (m *Manager) EndDevice(id int64) {
 }
 
 // Redirect sends what is left to tell a TV to where it takes commands now: the
-// same TV, found on another port while something plays or just ended on it.
-func (m *Manager) Redirect(id int64, control string) {
+// same TV, found on another port while something plays or just ended on it. A
+// registration may have passed to another TV since the session began: that one
+// is never commanded for it.
+func (m *Manager) Redirect(d Device, control string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, s := range m.slots {
-		if s.req.Device.ID == id {
+		if on := s.req.Device; on.ID == d.ID && on.Host == d.Host && on.UDN == d.UDN {
 			s.redirect(control)
 		}
 	}

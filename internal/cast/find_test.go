@@ -128,9 +128,14 @@ func TestRedirectOnlyTheTVThatMoved(t *testing.T) {
 	v := f.playing()
 	s := f.m.sessions[v.ID]
 	was := s.controlURL()
-	f.m.Redirect(8, "http://127.0.0.2:1/other")
-	if s.controlURL() != was {
-		t.Fatal("another TV's session was redirected")
+	for name, change := range map[string]func(d *Device){
+		"registration": func(d *Device) { d.ID = 8 }, "address": func(d *Device) { d.Host = "127.0.0.3" }, "identity": func(d *Device) { d.UDN = "uuid:x" },
+	} {
+		d := f.device()
+		change(&d)
+		if f.m.Redirect(d, "http://127.0.0.2:1/other"); s.controlURL() != was {
+			t.Fatalf("redirected to a TV with another %s", name)
+		}
 	}
 	// Never commanded: settle must not start commanding it.
 	idle := &session{}

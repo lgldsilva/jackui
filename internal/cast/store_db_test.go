@@ -157,6 +157,52 @@ func TestStoreUpdateRefusesWhatChangedMeanwhile(t *testing.T) {
 	}
 }
 
+// Name and users always change together here: a reading that mixes two edits
+// would let Update undo one of them.
+func TestStoreReadsATVAsOfOneMoment(t *testing.T) {
+	db := dbtest.NewDB(t)
+	dbtest.SeedUsers(t, db, 2)
+	s := NewStore(db)
+	ctx := t.Context()
+	d, err := s.Create(ctx, Device{Name: "ana", Location: "http://127.0.0.2/d", Host: "127.0.0.2", UDN: "u", Users: []int{2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		shared, private := d, d
+		private.Name, private.Users = "nobody", []int{}
+		for {
+			for _, edit := range [][2]Device{{shared, private}, {private, shared}} {
+				if _, err := s.Update(ctx, edit[0], edit[1]); err != nil {
+					done <- err
+					return
+				}
+			}
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+		}
+	}()
+	for range 1500 {
+		got, err := s.GetWithUsers(ctx, d.ID)
+		if err != nil || (got.Name == "ana") != (len(got.Users) == 1) {
+			t.Errorf("mixed reading: %+v %v", got, err)
+			break
+		}
+	}
+	close(stop)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetWithUsers(ctx, 999); !errors.Is(err, ErrNoDevice) {
+		t.Fatalf("no such TV: %v", err)
+	}
+}
+
 func TestStoreReportsDatabaseFailures(t *testing.T) {
 	db := dbtest.NewDB(t)
 	_ = db.Close()

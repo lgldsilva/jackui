@@ -96,14 +96,32 @@ func (s *Store) Get(ctx context.Context, id int64) (Device, error) {
 	return scanDevice(s.db.QueryRowContext(ctx, `SELECT id, name, location, host, udn FROM cast_devices WHERE id = $1`, id))
 }
 
-// GetWithUsers returns one TV and its users, as Update wants it.
+// GetWithUsers returns one TV and its users as they were at one moment, for
+// Update to tell what changed since. Hence a single statement.
 func (s *Store) GetWithUsers(ctx context.Context, id int64) (Device, error) {
-	d, err := s.Get(ctx, id)
+	d := Device{Users: []int{}}
+	rows, err := s.db.QueryContext(ctx, `SELECT d.id, d.name, d.location, d.host, d.udn, g.user_id
+		FROM cast_devices d LEFT JOIN cast_device_grants g ON g.device_id = d.id WHERE d.id = $1 ORDER BY g.user_id`, id)
 	if err != nil {
 		return d, err
 	}
-	d.Users, err = usersOf(ctx, s.db, id)
-	return d, err
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var uid sql.NullInt64
+		if err := rows.Scan(&d.ID, &d.Name, &d.Location, &d.Host, &d.UDN, &uid); err != nil {
+			return d, err
+		}
+		if uid.Valid {
+			d.Users = append(d.Users, int(uid.Int64))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return d, err
+	}
+	if d.ID == 0 {
+		return d, ErrNoDevice
+	}
+	return d, nil
 }
 
 // Granted reports whether the TV exists and the user may use it.
@@ -191,12 +209,8 @@ func setUsers(ctx context.Context, tx *sql.Tx, d Device) error {
 	return nil
 }
 
-type querier interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}
-
-func usersOf(ctx context.Context, q querier, id int64) ([]int, error) {
-	rows, err := q.QueryContext(ctx, `SELECT user_id FROM cast_device_grants WHERE device_id = $1 ORDER BY user_id`, id)
+func usersOf(ctx context.Context, tx *sql.Tx, id int64) ([]int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT user_id FROM cast_device_grants WHERE device_id = $1 ORDER BY user_id`, id)
 	if err != nil {
 		return nil, err
 	}
