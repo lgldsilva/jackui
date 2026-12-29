@@ -228,8 +228,9 @@ func (m *managerCurtain) hiddenPackFolder(hash, dir string) bool {
 		return false
 	}
 	for part := range strings.SplitSeq(dir, "/") {
-		if name, ok := strings.CutSuffix(part, " ["+hash[:8]+"]"); ok {
-			return m.remote[strings.ToLower(name)] || curtainHidden(hash, name, m.curtain)
+		if name, ok := strings.CutSuffix(part, " ["+hash[:8]+"]"); ok &&
+			(m.remote[strings.ToLower(name)] || curtainHidden(hash, name, m.curtain)) {
+			return true // a folder the user chose above may end the same way
 		}
 	}
 	return false

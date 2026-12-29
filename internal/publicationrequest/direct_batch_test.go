@@ -203,6 +203,46 @@ func TestDirectBatchKeepsCancelledOnesNotNamed(t *testing.T) {
 	}
 }
 
+// cancelsOnRead cancels a publication right after its first read.
+type cancelsOnRead struct {
+	*publicationintent.Store
+	done bool
+}
+
+func (c *cancelsOnRead) Get(ctx context.Context, id string) (publicationintent.Intent, error) {
+	in, err := c.Store.Get(ctx, id)
+	if !c.done && err == nil {
+		c.done = true
+		_, err = c.Cancel(ctx, in.OwnerID, id)
+	}
+	return in, err
+}
+
+// Cancelled between two reads of the same request, a local publication (read
+// twice) must stay cancelled as well.
+func TestExistingDirectKeepsOneCancelledMeanwhile(t *testing.T) {
+	doc, hash, _ := syntheticPack(t, 2)
+	e := newBatchEnv(t, doc, hash, false)
+	ctx := context.Background()
+	in, err := e.svc.PublishDirect(ctx, 5, DirectRequest{InfoHash: hash.HexString(), Account: "a", Logical: "l"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.cfg.Intents = &cancelsOnRead{Store: e.store}
+	for range 2 { // the first read still finds it active
+		_, _ = e.svc.existingDirect(ctx, 5, in.ID, placement{node: "node-pub", keepCancelled: true})
+	}
+	if _, err := e.svc.existingIntent(ctx, 5, in.ID, placement{keepCancelled: true}); !errors.Is(err, errKeptCancelled) {
+		t.Errorf("err = %v, want it kept", err)
+	}
+	if got, err := e.store.Get(ctx, in.ID); err != nil || got.State != publicationintent.Failed {
+		t.Errorf("state = %s, %v; want it still cancelled", got.State, err)
+	}
+	if err := (placement{keepCancelled: true}).mayRestage(publicationintent.Intent{Failure: "other"}); !errors.Is(err, ErrFinal) {
+		t.Errorf("another failure: %v, want final", err)
+	}
+}
+
 // A file the torrent does not have is counted as failed (the first reason
 // kept); the others still go through.
 func TestDirectBatchCountsRefusedFiles(t *testing.T) {

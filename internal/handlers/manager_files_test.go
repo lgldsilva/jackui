@@ -61,6 +61,7 @@ func (f *managerRowsFake) OwnerRowsAfter(ctx context.Context, userID int, afterI
 // managerIntentsFake pages intents like publicationintent.OwnerRowsAfter.
 type managerIntentsFake struct {
 	archived []publicationintent.Intent // told by OwnerIdentities alone
+	unseen   int                        // last rows created after OwnerIdentities
 	rows     []publicationintent.Intent
 	owners   []int64
 	err      error
@@ -93,7 +94,7 @@ func (f *managerIntentsFake) OwnerRowsAfter(ctx context.Context, owner int64, af
 }
 
 func (f *managerIntentsFake) OwnerIdentities(context.Context, int64, string) ([]publicationintent.Intent, error) {
-	return slices.Concat(f.rows, f.archived), f.err
+	return slices.Concat(f.rows[:len(f.rows)-f.unseen], f.archived), f.err
 }
 
 // managerFavoritesFake is the favorites listing the manager consumes.

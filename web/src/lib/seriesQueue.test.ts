@@ -135,7 +135,7 @@ it('asks which folder to use when the torrent has several, then sends the choice
   expect((await send(job({}, { groups: one }))).conflicts).toEqual([])
 })
 it('leaves out what is owned, and what was cancelled unless asked', () => {
-  const owned = { files: [{ infoHash: 'A'.repeat(40), fileIndex: 1 }], dropped: [{ infoHash: 'c'.repeat(40), fileIndex: 2 }] }
+  const owned = { files: [{ infoHash: 'A'.repeat(40), fileIndex: 1 }], dropped: [{ infoHash: 'c'.repeat(40), fileIndex: 2, accountId: 'acc', logicalId: 'tv' }] }
   expect([...initialSelection(show, owned).keys()]).toEqual([1, 2, 3])
   expect([...initialSelection(show, owned, true).keys()]).toEqual([1, 2, 3, 4])
 })

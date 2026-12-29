@@ -64,7 +64,7 @@ export const listPublications = async (standalone = false): Promise<Publication[
   return data || []
 }
 
-export type PublishedFile = Pick<Publication, 'assetId' | 'state'>
+export type PublishedFile = Pick<Publication, 'assetId' | 'state'> & DestinationRef
 
 // Every file the user publishes of these torrents (up to 1000), archived and
 // cancelled ones included: unlike the lists, it leaves nothing out.

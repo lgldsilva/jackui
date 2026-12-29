@@ -8,13 +8,14 @@ import (
 // MaxFilesLookup bounds the torrents of one FilesOf.
 const MaxFilesLookup = 1000
 
-// FileState is one published file and how far it got.
+// FileState is one published file, where it goes and how far it got.
 type FileState struct {
-	AssetID string
-	State   State
+	AssetID              string
+	State                State
+	AccountID, LogicalID string
 }
 
-const qFilesOf = `SELECT asset_id, state FROM publication_intents WHERE owner_id=$1 AND asset_version = ANY($2)
+const qFilesOf = `SELECT asset_id, state, target_account_id, destination_id FROM publication_intents WHERE owner_id=$1 AND asset_version = ANY($2)
  AND ($3::text[] IS NULL OR id IN (SELECT unnest($3::text[]))) ORDER BY id`
 
 // FilesOf lists every file the owner publishes of the given torrents, to any
@@ -36,7 +37,7 @@ func (s *Store) FilesOf(ctx context.Context, owner int64, hashes, only []string)
 	out := []FileState{}
 	for rows.Next() {
 		var f FileState
-		if err := rows.Scan(&f.AssetID, &f.State); err != nil {
+		if err := rows.Scan(&f.AssetID, &f.State, &f.AccountID, &f.LogicalID); err != nil {
 			return nil, err
 		}
 		out = append(out, f)

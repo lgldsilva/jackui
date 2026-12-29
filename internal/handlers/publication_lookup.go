@@ -11,8 +11,10 @@ import (
 )
 
 type publishedFileView struct {
-	AssetID string `json:"assetId"`
-	State   string `json:"state"`
+	AssetID   string `json:"assetId"`
+	State     string `json:"state"`
+	AccountID string `json:"accountId"`
+	LogicalID string `json:"logicalId"`
 }
 
 // lookupPublishedFiles tells which files of some torrents the caller already
@@ -40,7 +42,7 @@ func lookupPublishedFiles(c *gin.Context, packs PublicationPacks, curtain Public
 	}
 	out := make([]publishedFileView, 0, len(files))
 	for _, f := range files {
-		out = append(out, publishedFileView{AssetID: f.AssetID, State: string(f.State)})
+		out = append(out, publishedFileView{AssetID: f.AssetID, State: string(f.State), AccountID: f.AccountID, LogicalID: f.LogicalID})
 	}
 	c.JSON(http.StatusOK, out)
 }

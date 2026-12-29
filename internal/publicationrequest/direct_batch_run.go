@@ -128,16 +128,12 @@ func (r *batchRun) resolveKnown(ctx context.Context, in, have publicationintent.
 }
 
 func (r *batchRun) existing(ctx context.Context, in publicationintent.Intent) (publicationintent.Intent, outcome, error) {
-	if r.b.req.keepsCancelled(in.Origin.FileIndex) {
-		have, err := r.b.s.cfg.Intents.Get(ctx, in.ID)
-		if err != nil {
-			return publicationintent.Intent{}, outcomeFailed, err
-		}
-		if have.OwnerID == r.b.userID && have.State == publicationintent.Failed && have.Failure == publicationintent.CancelledFailure {
-			return publicationintent.Intent{}, outcomeSkipped, nil
-		}
+	at := r.b.at
+	at.keepCancelled = r.b.req.keepsCancelled(in.Origin.FileIndex)
+	got, err := r.b.s.existingDirect(ctx, r.b.userID, in.ID, at)
+	if errors.Is(err, errKeptCancelled) {
+		return publicationintent.Intent{}, outcomeSkipped, nil
 	}
-	got, err := r.b.s.existingDirect(ctx, r.b.userID, in.ID, r.b.at)
 	if err != nil {
 		return publicationintent.Intent{}, outcomeFailed, err
 	}

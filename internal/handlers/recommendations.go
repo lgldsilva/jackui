@@ -64,6 +64,8 @@ type recCurtain struct {
 	open    bool // the request reveals hidden items
 	curtain streamer.HiddenCurtain
 	paths   []streamer.HiddenLocalPath
+	// noLocal: the local paths could not be read, so no local file is told about.
+	noLocal bool
 }
 
 func readRecCurtain(c *gin.Context, s *streamer.Streamer, userID int) (recCurtain, error) {
@@ -74,12 +76,12 @@ func readRecCurtain(c *gin.Context, s *streamer.Streamer, userID int) (recCurtai
 	if err != nil || s == nil || s.Favorites() == nil {
 		return recCurtain{}, err
 	}
+	r := recCurtain{curtain: curtain}
 	owned, err := collectHiddenLocalPaths(c.Request.Context(), s, userID, false)
 	if err != nil {
-		log.Printf("hidden curtain: local paths query failed (failing closed): %v", err)
-		return recCurtain{}, errCurtainUnavailable
+		log.Printf("hidden curtain: local paths query failed (leaving local files out): %v", err)
+		r.noLocal = true
 	}
-	r := recCurtain{curtain: curtain}
 	for _, p := range owned {
 		r.paths = append(r.paths, streamer.HiddenLocalPath{Mount: p.Mount, Path: p.Path})
 	}
@@ -97,7 +99,7 @@ func (r recCurtain) key() string {
 		local = append(local, fmt.Sprintf("%q/%q", p.Mount, p.Path))
 	}
 	slices.Sort(local)
-	return fmt.Sprintf("%q %q %q", slices.Sorted(maps.Keys(r.curtain.Hashes)), slices.Sorted(maps.Keys(r.curtain.Names)), local)
+	return fmt.Sprintf("%q %q %q %t", slices.Sorted(maps.Keys(r.curtain.Hashes)), slices.Sorted(maps.Keys(r.curtain.Names)), local, r.noLocal)
 }
 
 // visible drops the watched titles behind either curtain, the favourites' and the
@@ -105,6 +107,9 @@ func (r recCurtain) key() string {
 func (r recCurtain) visible(c *gin.Context, entries []library.Entry) []library.Entry {
 	if r.open {
 		return entries
+	}
+	if r.noLocal {
+		entries = slices.DeleteFunc(entries, isLocalEntry)
 	}
 	return dropUnderHiddenPaths(filterLocalLibrary(c, dropHiddenLibrary(entries, r.curtain)), r.paths)
 }
@@ -224,15 +229,15 @@ func Recommendations(lib *library.Store, s *streamer.Streamer, tc *tmdb.Client) 
 }
 
 // favoriteSeedEntries turns the user's favourites into seed candidates (Name is
-// enough — buildSeeds resolves it via TMDB). Hidden ones are left out by the
-// caller's reading, not by the folders as they are by now. Best-effort: a nil store / error → no
+// enough — buildSeeds resolves it via TMDB). Left out are those hidden
+// by now and those hidden in the caller's reading. Best-effort: a nil store / error → no
 // favourite seeds (recs fall back to the watched library). Kind is left empty so
 // buildSeeds' audio skip doesn't apply — a music favourite simply fails to match.
 func favoriteSeedEntries(ctx context.Context, s *streamer.Streamer, userID int, hidden recCurtain) []library.Entry {
 	if s == nil || s.Favorites() == nil {
 		return nil
 	}
-	favs, err := s.Favorites().List(ctx, userID, false, true)
+	favs, err := s.Favorites().List(ctx, userID, false, hidden.open)
 	if err != nil {
 		return nil
 	}

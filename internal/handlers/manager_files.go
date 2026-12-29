@@ -312,7 +312,6 @@ func managerCollectDownloads(ctx context.Context, src ManagerDownloadRows, userI
 // depth). The curtain needs the download rows, so it runs after them; a hidden
 // intent still marks its hash as represented, like a hidden row does.
 func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRows, progress PublicationProgress, represented map[string]bool, hidden *managerCurtain) ([]ManagerFile, error) {
-	var items []ManagerFile
 	if !hidden.empty() {
 		all, err := src.OwnerIdentities(ctx, owner, "")
 		if err != nil {
@@ -322,6 +321,20 @@ func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRo
 			return nil, err
 		}
 	}
+	rows, err := managerIntentRows(ctx, owner, src)
+	if err != nil {
+		return nil, err
+	}
+	// Again: a copy created meanwhile may tell about those read before it.
+	if err := hidden.learnAll(ctx, rows); err != nil {
+		return nil, err
+	}
+	return managerDriveItems(rows, progress, represented, hidden), nil
+}
+
+// managerIntentRows reads every page of the user's publications.
+func managerIntentRows(ctx context.Context, owner int64, src ManagerIntentRows) ([]publicationintent.Intent, error) {
+	var rows []publicationintent.Intent
 	var after string
 	for {
 		if err := ctx.Err(); err != nil {
@@ -331,18 +344,12 @@ func managerCollectIntents(ctx context.Context, owner int64, src ManagerIntentRo
 		if err != nil {
 			return nil, err
 		}
-		if len(page) == 0 {
-			return items, nil
+		rows = append(rows, page...)
+		if len(page) < managerIntentsPageSize {
+			return rows, nil
 		}
 		prev := after
 		after = page[len(page)-1].ID
-		if err := hidden.learn(ctx, page); err != nil {
-			return nil, err
-		}
-		items = append(items, managerDriveItems(page, progress, represented, hidden)...)
-		if len(page) < managerIntentsPageSize {
-			return items, nil
-		}
 		if after == prev {
 			return nil, errManagerPagingStuck
 		}

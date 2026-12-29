@@ -102,8 +102,8 @@ async function sendGroup(ctx: Context, group: readonly Picked[], folder: string)
   const { source } = group[0]
   const { seed, node } = job.options.dest
   const magnet = await pinnedMagnet(source, signal)
-  // One that was not shown as cancelled (it is hidden) is not sent again.
-  const shown = covers(job.dropped)
+  // One not shown as cancelled at this destination (it is hidden) is not sent again.
+  const shown = covers(job.dropped.filter(d => d.accountId === drive.accountId && d.logicalId === drive.logicalId))
   const first = await start(ctx, {
     magnet, infoHash: source.info.infoHash, accountId: drive.accountId, logicalId: drive.logicalId,
     fileIndices: group.map(p => p.source.file.index), subdir: folder,

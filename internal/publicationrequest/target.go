@@ -38,6 +38,23 @@ type placement struct {
 	node   string
 	picked bool
 	remote bool
+	// keepCancelled leaves a cancelled publication as it is (errKeptCancelled).
+	keepCancelled bool
+}
+
+// errKeptCancelled: the publication is cancelled and stays so.
+var errKeptCancelled = errors.New("publicationrequest: the cancelled publication was kept")
+
+// mayRestage is asked where a failed publication would be staged again, about
+// the very state that was read there.
+func (p placement) mayRestage(in publicationintent.Intent) error {
+	switch {
+	case !p.keepCancelled:
+		return nil
+	case in.Failure == publicationintent.CancelledFailure:
+		return errKeptCancelled
+	}
+	return ErrFinal
 }
 
 // place resolves the requested target node. "" is automatic: this node, as
@@ -108,14 +125,17 @@ func (s *Service) existingDirect(ctx context.Context, userID int64, id string, a
 				return lockLocalSource(ctx, userID, hash, index)
 			})
 		}
-		return s.existingIntent(ctx, userID, id)
+		return s.existingIntent(ctx, userID, id, at)
 	}
 	if existing.State == publicationintent.Failed {
+		if err := at.mayRestage(existing); err != nil {
+			return publicationintent.Intent{}, err
+		}
 		again, rerr := s.cfg.Intents.RestageOn(ctx, userID, id, at.intentPlacement())
 		if !errors.Is(rerr, publicationintent.ErrConflict) {
 			return again, rerr
 		}
-		return s.existingIntent(ctx, userID, id)
+		return s.existingIntent(ctx, userID, id, at)
 	}
 	if at.picked && existing.SourceNodeID != at.node && existing.State != publicationintent.RemoteVerified {
 		return publicationintent.Intent{}, ErrOtherNode

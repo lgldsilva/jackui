@@ -1,13 +1,16 @@
 import axios from 'axios'
 import { lookupDownloads, type DownloadEntry } from '../api/downloads'
 import { lookupPublishedFiles, type PublishedFile } from '../api/publication'
+import type { DestinationRef } from './publication'
 import type { SeriesPlan, SeriesSource } from './seriesSources'
 
 export type OwnedFile = Pick<DownloadEntry, 'infoHash' | 'fileIndex'>
 
 // What the user already has of a show. dropped are the Drive uploads they
-// cancelled (or that failed): not there, but not to be sent again unasked.
-export type Owned = { readonly files: readonly OwnedFile[]; readonly dropped: readonly OwnedFile[] }
+// cancelled (or that failed), each at its destination: not there, but not to be
+// sent again unasked.
+export type DroppedFile = OwnedFile & DestinationRef
+export type Owned = { readonly files: readonly OwnedFile[]; readonly dropped: readonly DroppedFile[] }
 
 // The most torrents one lookup takes.
 const PAGE = 1000
@@ -58,10 +61,12 @@ export async function ownedFiles(plan: SeriesPlan): Promise<Owned> {
   const hashes = [...new Set(plan.choices.flatMap(c => c.sources.map(s => s.info.infoHash.toLowerCase())))]
   const [rows, published] = await Promise.all([inParts(hashes, lookupDownloads), publicationsOf(hashes)])
   const files: OwnedFile[] = [...rows]
-  const dropped: OwnedFile[] = []
+  const dropped: DroppedFile[] = []
   for (const p of published) {
     const file = fileOf(p)
-    if (file) (p.state === 'failed' ? dropped : files).push(file)
+    if (!file) continue
+    if (p.state === 'failed') dropped.push({ ...file, accountId: p.accountId, logicalId: p.logicalId })
+    else files.push(file)
   }
   return { files, dropped }
 }

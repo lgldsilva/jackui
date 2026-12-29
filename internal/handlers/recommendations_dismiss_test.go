@@ -182,6 +182,25 @@ func TestRecommendations_OneReadingOfWhatIsHidden(t *testing.T) {
 	if got := names(before); got != "Public Movie,Seen" {
 		t.Errorf("seeds = %s, want only what was visible when the reading was made", got)
 	}
+	// One filed straight into a hidden folder after the reading.
+	if err := fav.Add(t.Context(), "New Secret", "newhash", "", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	vault, err := fav.CreateFolder(t.Context(), 0, "Vault 2", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fav.MoveFavoriteToFolder(t.Context(), 0, "New Secret", &vault.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(before); got != "Public Movie,Seen" {
+		t.Errorf("seeds = %s, want the new hidden one left out", got)
+	}
+	noLocal := before
+	noLocal.paths, noLocal.noLocal = nil, true
+	if got := names(noLocal); got != "Public Movie,Seen" || noLocal.key() == before.key() {
+		t.Errorf("local paths unknown: seeds = %s, want no local file and another key", got)
+	}
 	after, err := readRecCurtain(c, s, 0)
 	if err != nil || after.key() == before.key() {
 		t.Fatalf("the reading did not change: %v", err)
