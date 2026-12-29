@@ -33,8 +33,10 @@ func (m *HLSSessionManager) PeekPlayback(key, owner, id string) (*HLSSession, er
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, err := m.intentLocked(owner, id); err != nil {
+	if p, err := m.intentLocked(owner, id); err != nil {
 		return nil, err
+	} else if p != nil && p.track != "" && p.track != key {
+		return nil, ErrTrackReplaced
 	}
 	s, ok := m.sess[key]
 	if ok && !s.matchesPlayback(owner, id) {

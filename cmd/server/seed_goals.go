@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lgldsilva/jackui/internal/publicationseed"
 	"github.com/lgldsilva/jackui/internal/seedgoal"
 )
 
@@ -21,7 +20,9 @@ func seedGoalWatch(d *appDeps) *seedgoal.Watch {
 	if d.publication != nil && d.publication.progress != nil {
 		w.Read = d.publication.progress.BytesRead
 	}
-	w.HiddenActive = activeFilter(d)
+	if d.drivePlayback != nil {
+		w.HiddenActive = d.drivePlayback.CheckHiddenActive
+	}
 	w.Observe = func(wanted map[string]bool) map[string]seedgoal.Proof {
 		loaded := d.streamSrv.LoadedTorrents()
 		out := make(map[string]seedgoal.Proof, len(wanted))
@@ -42,7 +43,6 @@ func startSeedGoals(d *appDeps) {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.addCleanup(cancel)
 	w := seedGoalWatch(d)
-	lock := publicationseed.NamedLock(d.db, "jackui.seedgoal")
 	go func() {
 		timer := time.NewTicker(time.Minute)
 		defer timer.Stop()
@@ -51,23 +51,14 @@ func startSeedGoals(d *appDeps) {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
-				runGoalTick(ctx, d, w, lock)
+				runGoalTick(ctx, d, w)
 			}
 		}
 	}()
 }
 
-func runGoalTick(ctx context.Context, d *appDeps, w *seedgoal.Watch, lock *publicationseed.PGLock) {
-	release, ok, err := lock.TryLock(ctx)
-	if err != nil {
-		slog.Warn("seed goal election failed")
-		return
-	}
-	if !ok {
-		return
-	}
+func runGoalTick(ctx context.Context, d *appDeps, w *seedgoal.Watch) {
 	notices, err := w.Tick(ctx, time.Now())
-	release()
 	if err != nil {
 		slog.Warn("seed goal transaction failed")
 		return

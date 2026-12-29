@@ -74,7 +74,7 @@ func TestGoalPrivateDriveProof(t *testing.T) {
 	if !guard.HiddenActive(ctx, 1, []string{hash})[hash] || guard.HiddenActive(ctx, 2, []string{hash})[hash] {
 		t.Fatal("private fixture visible to wrong owner")
 	}
-	w := seedgoal.Watch{DB: db, HiddenActive: guard.HiddenActive, Observe: func(map[string]bool) map[string]seedgoal.Proof {
+	w := seedgoal.Watch{DB: db, HiddenActive: guard.CheckHiddenActive, Observe: func(map[string]bool) map[string]seedgoal.Proof {
 		t.Fatal("inspected another owner's private handle")
 		return nil
 	}}

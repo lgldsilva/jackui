@@ -16,6 +16,10 @@ type fakeHandle struct{ c streamer.TransferCounters }
 
 func (h *fakeHandle) Counters() streamer.TransferCounters { return h.c }
 
+func (h *fakeHandle) CoversSelection(files [][]int) bool {
+	return len(files) == 1 && len(files[0]) == 1 && files[0][0] == 0
+}
+
 type fakeStore struct {
 	mu       sync.Mutex // guards writes
 	writes   [][]Delta
@@ -65,7 +69,7 @@ func (f *fakeStore) Rows(_ context.Context, hashes []string) (map[string]Row, er
 		if !ok {
 			born = time.Unix(0, 0)
 		}
-		out[h] = Row{Since: born, Age: f.now().Sub(born), Finished: f.finished[h], SelectedBytes: 100}
+		out[h] = Row{Since: born, Age: f.now().Sub(born), Finished: f.finished[h], SelectedBytes: 100, Selections: [][]int{{0}}}
 	}
 	return out, f.rowsErr
 }

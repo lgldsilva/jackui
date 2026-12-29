@@ -70,8 +70,19 @@ func (m *HLSSessionManager) claimSession(ctx context.Context, key string, opts H
 	if err != nil {
 		return sessionClaim{}, err
 	}
+	if p != nil && m.singleTrackLocked(opts) {
+		if opts.Segment && p.track != key {
+			return sessionClaim{}, ErrTrackReplaced
+		}
+		if ch := m.starting[p.track]; ch != nil {
+			return sessionClaim{wait: ch}, nil
+		}
+	}
 	if s := m.sess[key]; s != nil {
 		return m.claimExistingLocked(opts, s)
+	}
+	if ch := m.retiring[key]; ch != nil {
+		return sessionClaim{wait: ch}, nil
 	}
 	if ch := m.starting[key]; ch != nil {
 		return sessionClaim{wait: ch}, nil
@@ -140,12 +151,20 @@ func (m *HLSSessionManager) finishBuild(effKey string, opts HLSStartOpts, s *HLS
 	ch := m.starting[effKey]
 	delete(m.starting, effKey)
 	delete(m.startingOwner, effKey)
+	var retire *HLSSession
 	if b, ok := m.pending[effKey]; ok {
+		retire = m.finishTrackLocked(b, ch, err)
 		b.cancel()
 		delete(m.pending, effKey)
 	}
 	m.mu.Unlock()
 	defer close(ch) // cancelled builders only wake replacements after teardown
+	if retire != nil {
+		retire.stop()
+		m.mu.Lock()
+		delete(m.retiring, retire.Key)
+		m.mu.Unlock()
+	}
 	switch {
 	case orphan != nil:
 		orphan.stop() // owns (and closes) opts.Source
@@ -158,6 +177,26 @@ func (m *HLSSessionManager) finishBuild(effKey string, opts HLSStartOpts, s *HLS
 		return nil, err
 	}
 	return s, nil
+}
+
+// Conversions hand off slots during the build. A stream copy instead
+// retires its predecessor here and fences its directory until stop returns.
+func (m *HLSSessionManager) finishTrackLocked(b pendingPlayback, done chan struct{}, err error) *HLSSession {
+	old := b.previous
+	if old == nil || m.sess[old.Key] != old {
+		return nil
+	}
+	if err != nil {
+		p := m.intents[b.id]
+		p.track, p.busy = old.Key, false
+		return nil
+	}
+	delete(m.sess, old.Key)
+	if m.retiring == nil {
+		m.retiring = make(map[string]chan struct{})
+	}
+	m.retiring[old.Key] = done
+	return old
 }
 
 // resolveDuration determines the total media duration for a new session.

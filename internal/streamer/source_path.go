@@ -1,6 +1,9 @@
 package streamer
 
-import "github.com/anacrolix/torrent/metainfo"
+import (
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
+)
 
 // SourceState says what is known about where an active torrent reads a file.
 type SourceState int
@@ -47,22 +50,30 @@ type activeSource struct {
 	layout map[int]string // read-only: the storage shares it
 }
 
-func (s *Streamer) handleSourceOf(hash metainfo.Hash) (activeSource, *metainfo.Info) {
+// registerOpen can replace the handle of an existing entry under s.mu.
+func (s *Streamer) activeHandle(hash metainfo.Hash) *torrent.Torrent {
 	if s == nil {
-		return activeSource{}, nil
+		return nil
 	}
 	s.mu.Lock()
-	e, ok := s.active[hash]
-	s.mu.Unlock()
-	if !ok || e.t == nil || e.t.Info() == nil {
+	defer s.mu.Unlock()
+	if e := s.active[hash]; e != nil {
+		return e.t
+	}
+	return nil
+}
+
+func (s *Streamer) handleSourceOf(hash metainfo.Hash) (activeSource, *metainfo.Info) {
+	t := s.activeHandle(hash)
+	if t == nil || t.Info() == nil {
 		return activeSource{}, nil
 	}
-	src, ok := s.sources.get(e.t)
+	src, ok := s.sources.get(t)
 	switch {
 	case !ok:
 		return activeSource{Source: Source{State: SourceUnknown}}, nil
 	case src.layout == nil:
 		return activeSource{Source: Source{State: SourceCache}}, nil
 	}
-	return activeSource{Source: Source{State: SourceDisk}, layout: src.layout}, e.t.Info()
+	return activeSource{Source: Source{State: SourceDisk}, layout: src.layout}, t.Info()
 }

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -237,6 +238,7 @@ func startHLSSession(hc *hlsCtx, source io.ReadSeekCloser, sourceSize int64, com
 	pr, probed := probeSource(hc)
 	opts := transcode.HLSStartOpts{
 		Playback:   httpshared.PlaybackSession(hc.c),
+		Segment:    hc.c.Param("seg") != "",
 		Key:        hlsSessionKeyFromReq(hc.c, hc.h, hc.fileIdx),
 		Source:     source,
 		SourceSize: sourceSize,
@@ -346,6 +348,9 @@ func resolveHLSSession(c *gin.Context, s *streamer.Streamer, mgr *transcode.HLSS
 	key := mgr.EffectiveKey(hlsSessionKeyFromReq(c, h, fileIdx), httpshared.NativeHLSParam(c))
 	if sess, err := mgr.PeekPlayback(key, auth.UserKey(c), httpshared.PlaybackSession(c)); err == nil {
 		return sess
+	} else if errors.Is(err, transcode.ErrTrackReplaced) {
+		httpshared.RespondError(c, http.StatusNotFound, err)
+		return nil
 	} else if httpshared.HLSStartStatus(err) == http.StatusGone {
 		c.Status(http.StatusGone)
 		return nil

@@ -15,9 +15,9 @@ import (
 // ErrFileIncomplete: the torrent is active here but this file is not whole.
 var ErrFileIncomplete = errors.New("file is not complete")
 
-// errSourceUnknown: nothing recorded where the handle reads from. It is
+// ErrSourceUnknown: nothing recorded where the handle reads from. It is
 // treated as a file this node does not have.
-var errSourceUnknown = errors.New("torrent source unknown")
+var ErrSourceUnknown = errors.New("torrent source unknown")
 
 // CompleteFile is a whole file of an active torrent. Reading it never asks the
 // swarm for anything: a piece that stops being complete fails the read.
@@ -32,8 +32,8 @@ type CompleteFile struct {
 	release func()
 }
 
-// Close must be called once the file is no longer read: until then its pieces
-// stay visible, also through a long pause (seedGate).
+// Close must be called once the file is no longer read: it releases the reader
+// held across pauses without ever advertising a hidden piece.
 func (c *CompleteFile) Close() error {
 	c.release()
 	return nil
@@ -107,38 +107,63 @@ func sourcePathOf(st storage.ClientImpl) func(*metainfo.Info, int) string {
 // ErrTorrentNotActive, ErrFileIncomplete or another error otherwise. The caller
 // closes it.
 func (s *Streamer) CompleteFile(hash metainfo.Hash, index int) (*CompleteFile, error) {
-	if s == nil {
+	return s.CompleteFileFor(hash, index, nil)
+}
+
+// CompleteFileFor checks the exact path of the captured handle before probing
+// its storage or holding any pieces. Cache files have no owner to check.
+func (s *Streamer) CompleteFileFor(hash metainfo.Hash, index int, authorize func(string) error) (*CompleteFile, error) {
+	t := s.activeHandle(hash)
+	if t == nil || t.Info() == nil {
 		return nil, ErrTorrentNotActive
 	}
-	s.mu.Lock()
-	e, ok := s.active[hash]
-	s.mu.Unlock()
-	if !ok || e.t == nil || e.t.Info() == nil {
-		return nil, ErrTorrentNotActive
-	}
-	files := e.t.Files()
+	files := t.Files()
 	if index < 0 || index >= len(files) {
 		return nil, ErrTorrentNotActive
 	}
-	src, ok := s.sources.get(e.t)
+	src, ok := s.sources.get(t)
 	if !ok {
-		return nil, errSourceUnknown
+		return nil, ErrSourceUnknown
+	}
+	var path string
+	if src.path != nil {
+		path = src.path(t.Info(), index)
+	}
+	if path != "" && authorize != nil {
+		if err := authorize(path); err != nil {
+			return nil, err
+		}
 	}
 	f := files[index]
-	// A file kept out of the seed reads as incomplete until it is shown.
-	release := s.offerPieces(e.t, spanOf(f))
-	for _, piece := range f.State() {
-		if !piece.Complete {
-			release()
+	for i, piece := range f.State() {
+		if !piece.Complete && !hiddenComplete(t, f.BeginPieceIndex()+i) {
 			return nil, ErrFileIncomplete
 		}
 	}
-	out := &CompleteFile{Name: f.Path(), Size: f.Length(), release: release,
-		ReadSeeker: io.NewSectionReader(completeFileAt{t: e.t, start: f.Offset(), track: &trackingReader{streamer: s, hash: hash}}, 0, f.Length())}
-	if src.path != nil {
-		out.Path = src.path(e.t.Info(), index)
-	}
+	out := &CompleteFile{Name: f.Path(), Path: path, Size: f.Length(), release: s.seedGateOf(t).holdExport(spanOf(f)),
+		ReadSeeker: io.NewSectionReader(completeFileAt{t: t, start: f.Offset(), track: &trackingReader{streamer: s, hash: hash}}, 0, f.Length())}
 	return out, nil
+}
+
+// Consult the storage verdict directly. Offering or hashing a piece here
+// would share it even when another piece turns out to be missing.
+func hiddenComplete(t *torrent.Torrent, index int) bool {
+	p, ok := t.Piece(index).Storage().PieceImpl.(gatedPiece)
+	if !ok || p.gate.offers(index) {
+		return false
+	}
+	c := p.stored.Completion()
+	return c.Ok && c.Complete && c.Err == nil
+}
+
+func (g *seedGate) holdExport(span pieceSpan) func() {
+	if g == nil {
+		return func() {}
+	}
+	g.mu.Lock()
+	g.open[span]++
+	g.mu.Unlock()
+	return sync.OnceFunc(func() { g.release(span, false) })
 }
 
 // completeFileAt reads a file's bytes straight from the torrent's storage.
@@ -173,7 +198,7 @@ func (r completeFileAt) readPiece(p []byte, at int64) (int, error) {
 	if index >= r.t.NumPieces() {
 		return 0, io.ErrUnexpectedEOF
 	}
-	if !r.t.PieceState(index).Complete {
+	if !r.t.PieceState(index).Complete && !hiddenComplete(r.t, index) {
 		return 0, ErrFileIncomplete
 	}
 	within := at % length

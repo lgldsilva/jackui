@@ -133,8 +133,17 @@ func TestRefusedQualityDoesNotEndThePlayback(t *testing.T) {
 }
 
 func TestEdgeSwitchesTorrentAudioTrack(t *testing.T) {
+	checkTorrentAudioSwitch(t, 24, 8)
+}
+
+func TestEdgeSwitchesTorrentAudioTrackAtCapacity(t *testing.T) {
+	checkTorrentAudioSwitch(t, 1, 1)
+}
+
+func checkTorrentAudioSwitch(t *testing.T, global, perUser int) {
+	t.Helper()
 	m, get := torrentHLSRig(t, "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3")
-	m.SetSessionLimits(24, 8)
+	m.SetSessionLimits(global, perUser)
 	m.SetConvertLimits(480, 2)
 	m.RegisterPlayback("u1", "p1-audio")
 	const q = "native_hls=1&playback=p1-audio"

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/access"
 	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/dbutil"
 	"github.com/lgldsilva/jackui/internal/privateroots"
 	"github.com/lgldsilva/jackui/internal/publicationintent"
 )
@@ -87,7 +88,7 @@ func (g *Guard) admin(ctx context.Context, user int) (bool, error) {
 	}
 	var role auth.Role
 	var status auth.Status
-	err := g.DB.QueryRowContext(ctx, `SELECT role, status FROM users WHERE id = $1`, user).Scan(&role, &status)
+	err := dbutil.ReaderFrom(ctx, g.DB).QueryRowContext(ctx, `SELECT role, status FROM users WHERE id = $1`, user).Scan(&role, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
