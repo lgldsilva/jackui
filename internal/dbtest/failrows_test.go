@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"database/sql"
 	"errors"
 	"io"
 	"testing"
@@ -173,5 +174,23 @@ func TestFailRowsDB_TransactionAndDriverOpen(t *testing.T) {
 	drv := (&failRowsConnector{}).Driver()
 	if _, err := drv.Open("dsn"); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("Open err = %v, want ErrUnexpectedEOF", err)
+	}
+}
+
+func TestFailRowsDB_TransactionsAndArrays(t *testing.T) {
+	f := NewFailRowsDB(t, [][]any{{"a"}}, nil)
+	if _, err := f.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelSerializable}); err == nil {
+		t.Error("isolation it cannot simulate must be refused")
+	}
+	tx, err := f.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := tx.QueryRow(`SELECT name FROM t WHERE name = ANY($1)`, []string{"a"}).Scan(&got); err != nil || got != "a" {
+		t.Fatalf("row = %q, %v", got, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -26,12 +26,12 @@ func TestRecheckMissingOwnFile(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	check := g.recheck(q)
-	if !check(t.Context()) || check(t.Context()) {
+	if first, later := check(t.Context()), check(t.Context()); !first || later {
 		t.Fatal("missing download kept the response open after revocation")
 	}
 	g.Edge = true
 	check = g.recheck(q)
-	if !check(t.Context()) || !check(t.Context()) {
+	if first, later := check(t.Context()), check(t.Context()); !first || !later {
 		t.Fatal("edge must still accept a download on the primary")
 	}
 }

@@ -23,15 +23,7 @@ type question struct {
 // error means nobody could tell; it never hides a yes.
 func (g *Guard) allowed(ctx context.Context, q question, onDisk bool) (bool, error) {
 	if q.target.export {
-		// Neither admin playback nor another copy grants a file export.
-		for _, copy := range q.copies {
-			one := q
-			one.copies = []driveCopy{copy}
-			if ok, err := g.granted(ctx, one); !ok {
-				return false, err
-			}
-		}
-		return true, nil
+		return g.exportable(ctx, q)
 	}
 	ok, grantErr := g.granted(ctx, q)
 	if ok {
@@ -48,21 +40,31 @@ func (g *Guard) allowed(ctx context.Context, q question, onDisk bool) (bool, err
 	return false, errors.Join(grantErr, adminErr, ownErr)
 }
 
+// exportable: every copy must be granted. Neither being an administrator nor
+// another copy grants a file export.
+func (g *Guard) exportable(ctx context.Context, q question) (bool, error) {
+	for _, held := range q.copies {
+		one := q
+		one.copies = []driveCopy{held}
+		if ok, err := g.granted(ctx, one); !ok {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func (g *Guard) granted(ctx context.Context, q question) (bool, error) {
 	asked := map[publicationintent.Authorization]bool{}
 	var outage error
 	private := false
 	for _, c := range q.copies {
-		if folder, ok := privateroots.Default.Folder(c.path); ok {
-			private = true
-			// The grant opens the destination, not everybody's folder in it.
-			mine, err := g.holds(ctx, q.user, folder)
-			if err != nil {
-				outage = err
-			}
-			if !mine {
-				continue
-			}
+		inside, mine, err := g.ownFolder(ctx, q.user, c.path)
+		private = private || inside
+		if err != nil {
+			outage = err
+		}
+		if inside && !mine {
+			continue
 		}
 		for _, d := range c.dests {
 			bind := publicationintent.Authorization{PrincipalID: int64(q.user), AccountID: d.account, DestinationID: d.logical}
@@ -84,6 +86,17 @@ func (g *Guard) granted(ctx context.Context, q question) (bool, error) {
 		return ok, errors.Join(outage, err)
 	}
 	return false, outage
+}
+
+// ownFolder reports whether path is in a private folder, and in the user's own:
+// the grant opens the destination, not everybody's folder in it.
+func (g *Guard) ownFolder(ctx context.Context, user int, path string) (inside, mine bool, err error) {
+	folder, inside := privateroots.Default.Folder(path)
+	if !inside {
+		return false, false, nil
+	}
+	mine, err = g.holds(ctx, user, folder)
+	return true, mine, err
 }
 
 // admin reads the account, never the token, and without the ceiling of a paired
