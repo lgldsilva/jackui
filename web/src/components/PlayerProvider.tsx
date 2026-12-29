@@ -22,6 +22,7 @@ import {
   type PlayUrlDeps,
 } from './player/providerHelpers'
 import { PLAY_HINT_PARAMS } from '../lib/cardNav'
+import { playbackKey, usePrivatePlayback } from './player/usePrivatePlayback'
 
 // Re-exported so the provider module keeps its original public surface.
 export { parsePositiveInt, parsePositiveFloat, parseFileIndex } from './player/providerHelpers'
@@ -94,6 +95,7 @@ export function usePlayer(): PlayerAPI {
 
 export default function PlayerProvider({ children }: { readonly children: ReactNode }) {
   const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number } | null>(null)
+  const privatePlayback = usePrivatePlayback(playbackKey(current?.result))
   const [playlist, setPlaylist] = useState<PlaylistState | null>(null)
   const [repeat, setRepeat] = useState<RepeatMode>('none')
   const [shuffle, setShuffle] = useState(false)
@@ -126,9 +128,9 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   // clear on close — reopening MUST resurrect the last list (a 7d TTL prunes old ones;
   // restoration only fires if the ?play=hash matches an item of the saved list).
   useEffect(() => {
-    if (!playlist) return
+    if (!playlist || privatePlayback) return
     savePlaylistSnapshot(playlist.name, playlist.items, playlist.order[playlist.position])
-  }, [playlist])
+  }, [playlist, privatePlayback])
 
   const playSingle = useCallback((result: SearchResult, initialFileIndex?: number, initialSeek?: number, expand = false, passive = false) => {
     setStartExpanded(expand)
@@ -254,13 +256,13 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     const key = `${item.infoHash || item.magnet}:${item.fileIndex}`
     if (prefetchedHashes.current.has(key)) return
     prefetchedHashes.current.add(key)
-    streamAdd(item.magnet, detectKind(item.title, 0, getMediaMode()), item.infoHash).catch(() => {
+    streamAdd(item.magnet, detectKind(item.title, 0, getMediaMode()), item.infoHash, privatePlayback).catch(() => {
       // Soft fail — main playback is unaffected. Remove the key so a retry
       // could happen on a future loop, but in practice we won't reach that
       // unless the user manually replays the playlist.
       prefetchedHashes.current.delete(key)
     })
-  }, [])
+  }, [privatePlayback])
   const prefetchNext = useCallback(() => prefetchUpcoming(1), [prefetchUpcoming])
   const prefetchNextNext = useCallback(() => prefetchUpcoming(2), [prefetchUpcoming])
 
@@ -510,6 +512,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
           onPlaylistAdvance={next}
           onAutoAdvance={() => goTo(1, true)}
           passive={current.passive}
+          privatePlayback={privatePlayback}
           onPlaylistPrevious={previous}
           onPlaylistJump={playPlaylistAt}
           repeat={repeat}

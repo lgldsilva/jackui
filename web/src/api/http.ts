@@ -52,6 +52,11 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+/** For a request about a playback that is private although incognito may be off by now
+ * (see usePrivatePlayback): the server must record it as incognito all the same. */
+export const privately = (isPrivate: boolean): AxiosRequestConfig | undefined =>
+  isPrivate ? { headers: { 'X-JackUI-Incognito': '1' } } : undefined
+
 // Retry idempotent GETs on transient failures (network blip, 429, 5xx) with
 // backoff so a momentary hiccup doesn't surface as a hard error on cards,
 // search, health probes, metadata, etc. POSTs are never retried (may mutate).

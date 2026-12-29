@@ -10,16 +10,16 @@ vi.mock('../../api/client', () => ({ libraryUpdateResume: m.save, libraryGetByHa
 const videoRef = { current: { currentTime: 5000, duration: 6000 } as HTMLVideoElement }
 const noop = () => {}
 
-function usePlayer({ incognito, hash }: { incognito: boolean; hash: string }) {
+function usePlayer({ privatePlayback, hash }: { privatePlayback: boolean; hash: string }) {
   const [libraryEntryID, setLibraryEntryID] = useState<number | null>(null)
   useResumePlayback({
-    info: { infoHash: hash } as TorrentInfo, incognito, selectedFile: 7, audioMode: false, blessed: true, videoRef, libraryEntryID,
+    info: { infoHash: hash } as TorrentInfo, privatePlayback, selectedFile: 7, audioMode: false, blessed: true, videoRef, libraryEntryID,
     resumePosition: null, setLibraryEntryID, setResumePosition: noop, setShowResumePrompt: noop,
   })
   return libraryEntryID
 }
 
-const play = (incognito: boolean, hash: string) => renderHook(usePlayer, { initialProps: { incognito, hash } })
+const play = (privatePlayback: boolean, hash: string) => renderHook(usePlayer, { initialProps: { privatePlayback, hash } })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -28,15 +28,11 @@ beforeEach(() => {
 const tick = () => act(() => new Promise<void>(done => setTimeout(done)))
 afterEach(async () => { cleanup(); await tick() })
 
-// Regression: with incognito turned off, here or in another tab, the position of the
-// incognito playback went over the normal record.
-it.each([true, false])('what played in incognito is not saved after it is turned off (from the start: %s)', async start => {
+// Until when it stays private is in PlayerProvider.private.test.tsx.
+it.each([true, false])('a private playback is not saved (from the start: %s)', async start => {
   const player = play(start, 'a')
   if (!start) await waitFor(() => expect(player.result.current).toBe(1))
-  player.rerender({ incognito: true, hash: 'a' })
-  expect(player.result.current).toBeNull()
-  player.rerender({ incognito: false, hash: 'a' })
-  await tick()
+  player.rerender({ privatePlayback: true, hash: 'a' })
   expect(player.result.current).toBeNull()
   player.unmount()
   expect(m.save).not.toHaveBeenCalled()
@@ -44,30 +40,8 @@ it.each([true, false])('what played in incognito is not saved after it is turned
 
 it('the next title is saved as usual', async () => {
   const player = play(true, 'a')
-  player.rerender({ incognito: false, hash: 'b' })
+  player.rerender({ privatePlayback: false, hash: 'b' })
   await waitFor(() => expect(player.result.current).toBe(1))
   player.unmount()
   expect(m.save).toHaveBeenCalledWith(1, 5000, 6000, 7)
-})
-
-it('stays private when the player changes between video and music', async () => {
-  const video = play(true, 'a')
-  video.rerender({ incognito: false, hash: 'a' })
-  video.unmount()
-  const music = play(false, 'a')
-  await tick()
-  expect(music.result.current).toBeNull()
-})
-
-it.each(['closed', 'another title played'])('is an ordinary title again once opened anew (%s)', async how => {
-  let player = play(true, 'a')
-  if (how === 'closed') {
-    player.unmount()
-    await tick()
-    player = play(false, 'a')
-  } else {
-    player.rerender({ incognito: false, hash: 'b' })
-    player.rerender({ incognito: false, hash: 'a' })
-  }
-  await waitFor(() => expect(player.result.current).toBe(1))
 })

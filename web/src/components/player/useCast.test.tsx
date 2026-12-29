@@ -32,7 +32,7 @@ let positionRef: ReturnType<typeof useCast>['positionRef']
 
 type Args = Partial<Parameters<typeof useCast>[0]>
 function Harness(over: Args) {
-  const cast = useCast({ info, selectedFile: 0, videoRef: { current: video }, libraryEntryID: 9, incognito: false, audioMode: false, subtitle: noSub, getPlayhead: () => 0, resumePosition: null, onStart: started, onReturn: returned, ...over })
+  const cast = useCast({ info, selectedFile: 0, videoRef: { current: video }, libraryEntryID: 9, privatePlayback: false, audioMode: false, subtitle: noSub, getPlayhead: () => 0, resumePosition: null, onStart: started, onReturn: returned, ...over })
   positionRef = cast.positionRef
   return <><CastBar cast={cast} /><CastMenu cast={cast} /></>
 }
@@ -61,7 +61,7 @@ function LibraryPlayer({ file, hash = HASH }: { file: number; hash?: string }) {
   const [id, setId] = useState<number | null>(null)
   const torrent = { ...info, infoHash: hash }
   useResumePlayback({
-    info: torrent, selectedFile: file, videoRef: { current: video }, libraryEntryID: id, incognito: false,
+    info: torrent, selectedFile: file, videoRef: { current: video }, libraryEntryID: id, privatePlayback: false,
     audioMode: false, blessed: true, resumePosition: position, setLibraryEntryID: setId,
     setResumePosition: setPosition, setShowResumePrompt: () => {},
   })
@@ -304,7 +304,7 @@ describe('play on TV', () => {
 
   it('has no button where it cannot work', async () => {
     const local = { ...info, infoHash: 'local-Zm9v' } as TorrentInfo
-    for (const over of [{ incognito: true }, { audioMode: true }, { info: null }, { info: local }, { selectedFile: 2 }] as Args[]) {
+    for (const over of [{ privatePlayback: true }, { audioMode: true }, { info: null }, { info: local }, { selectedFile: 2 }] as Args[]) {
       await open(over)
       expect(screen.queryByRole('button')).toBeNull()
       cleanup()

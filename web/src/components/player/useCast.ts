@@ -36,12 +36,12 @@ function usePolledSession(session: CastSession | null, setSession: React.Dispatc
 // useCast is "play on a TV" as the player sees it. It lives with the player,
 // not with the toolbar, so minimizing keeps it. The server owns the session:
 // closing the tab leaves the TV playing, and reopening finds it again.
-export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, subtitle, getPlayhead, resumePosition, onStart, onReturn }: {
+export function useCast({ info, selectedFile, videoRef, libraryEntryID, privatePlayback, audioMode, subtitle, getPlayhead, resumePosition, onStart, onReturn }: {
   info: TorrentInfo | null
   selectedFile: number
   videoRef: React.RefObject<HTMLVideoElement | null>
   libraryEntryID: number | null
-  incognito: boolean
+  privatePlayback: boolean
   audioMode: boolean
   subtitle: SubtitleChoice
   /** Last known position here, which survives a <video> that failed. */
@@ -59,7 +59,7 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const infoHash = info?.infoHash.toLowerCase() ?? ''
-  const eligible = !!infoHash && !audioMode && !incognito && !isLocalHash(infoHash) && !!info?.files[selectedFile]?.isVideo
+  const eligible = !!infoHash && !audioMode && !privatePlayback && !isLocalHash(infoHash) && !!info?.files[selectedFile]?.isVideo
   const here = !!session && session.infoHash === infoHash && session.fileIndex === selectedFile
   const live = !!session && session.state !== 'ended'
   const { body: subtitleBody, fate: subtitleFate } = castSubtitle(subtitle)
@@ -94,8 +94,8 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, incognit
   const lastSave = useRef(0)
   useEffect(() => {
     positionRef.current = here && session.position > 0 ? { position: session.position, duration: session.duration } : null
-    if (here && session.state !== 'starting') trySaveResume(session.position, incognito, libraryEntryID, lastSave, session.duration, selectedFile)
-  }, [here, session, incognito, libraryEntryID, selectedFile])
+    if (here && session.state !== 'starting') trySaveResume(session.position, privatePlayback, libraryEntryID, lastSave, session.duration, selectedFile)
+  }, [here, session, privatePlayback, libraryEntryID, selectedFile])
 
   const placed = useRef<HTMLVideoElement | null>(null)
   // One screen at a time: while the TV plays this file, the video here stays

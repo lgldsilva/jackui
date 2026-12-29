@@ -62,13 +62,13 @@ export function tryAutoFavorite(
 
 export function trySaveResume(
   now: number,
-  incognito: boolean,
+  privatePlayback: boolean,
   libraryEntryID: number | null,
   lastSave: { current: number },
   duration: number,
   fileIndex?: number,
 ) {
-  if (incognito || libraryEntryID === null || now <= 1) return
+  if (privatePlayback || libraryEntryID === null || now <= 1) return
   const elapsed = now - lastSave.current
   if (elapsed > 15 || elapsed < -1) {
     lastSave.current = now
@@ -112,12 +112,12 @@ export function autoDownloadNextFile(props: {
   selectedFile: number
   nextIdx: number
   doneRef: { current: Set<number> }
-  incognito: boolean
+  privatePlayback: boolean
   onEnqueue: (fileIndex: number) => void
 }): void {
-  const { info, selectedFile, nextIdx, doneRef, incognito, onEnqueue } = props
+  const { info, selectedFile, nextIdx, doneRef, privatePlayback, onEnqueue } = props
   if (!info || selectedFile < 0 || nextIdx < 0) return
-  if (incognito) return
+  if (privatePlayback) return
   if (isLocalHash(info.infoHash)) return
 
   const current = info.files.find(f => f.index === selectedFile)

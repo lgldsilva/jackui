@@ -14,7 +14,7 @@ function closePlayer(onTV: CastPosition | null) {
   video.currentTime = 50
   const noop = () => {}
   renderHook(() => useResumePlayback({
-    info: { infoHash: 'h' } as TorrentInfo, incognito: false, selectedFile: 2, audioMode: false, blessed: true,
+    info: { infoHash: 'h' } as TorrentInfo, privatePlayback: false, selectedFile: 2, audioMode: false, blessed: true,
     videoRef: { current: video }, libraryEntryID: 7, resumePosition: null,
     setLibraryEntryID: noop, setResumePosition: noop, setShowResumePrompt: noop, castPositionRef: { current: onTV },
   })).unmount()
