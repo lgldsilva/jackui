@@ -6,10 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
@@ -88,30 +90,93 @@ func TestPortableSource_RefusesAnotherTorrent(t *testing.T) {
 	}
 }
 
-// The node's metainfo cache answers without touching the (dead) link.
-func TestPortableSource_CacheFirst(t *testing.T) {
-	dir := t.TempDir()
-	s, err := newTestStreamer(t, Config{DataDir: dir})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer s.Close()
-	mi := portableTestMetainfo(t)
-	h := mi.HashInfoBytes()
-	f, err := os.Create(filepath.Join(dir, ".metainfo", h.HexString()+".torrent"))
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if err := mi.Write(f); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	_ = f.Close()
+// The live torrent and the cache are shared: somebody else's passkey may be in
+// them. The favorite gets the trackers of its own link or keeps the link.
+func TestPortableSource_NeverTakesTheTrackersOfAnotherAccount(t *testing.T) {
+	const theirs = "https://tracker.example/0123456789abcdef/announce"
+	public := publicTrackers[0][0]
+	for name, tc := range map[string]struct {
+		cached []string
+		dead   bool
+		want   []string // nil: the link is kept
+	}{
+		"the link answers":           {cached: []string{theirs, public}, want: []string{portableTracker}},
+		"dead link, their tracker":   {cached: []string{theirs, public}, dead: true},
+		"dead link, no tracker":      {dead: true},
+		"dead link, public trackers": {cached: []string{public}, dead: true, want: []string{public}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			s, err := newTestStreamer(t, Config{DataDir: dir})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer s.Close()
+			mi := portableTestMetainfo(t)
+			h := mi.HashInfoBytes()
+			link := torrentServer(t, s, mi)
+			if tc.dead {
+				link = "http://" + closedAddr(t) + "/dl/x"
+			}
+			held := metainfo.MetaInfo{InfoBytes: mi.InfoBytes, AnnounceList: [][]string{tc.cached}}
+			if err := s.writeCachedMetainfo(h, &held); err != nil {
+				t.Fatalf("cache: %v", err)
+			}
 
-	got, err := s.PortableSource(context.Background(), "http://"+closedAddr(t)+"/dl/x", h.HexString())
-	if err != nil {
-		t.Fatalf("PortableSource: %v", err)
+			got, err := s.PortableSource(context.Background(), link, h.HexString())
+			if tc.want == nil {
+				if err == nil {
+					t.Fatalf("got %q, want the link kept", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("PortableSource: %v", err)
+			}
+			m, err := metainfo.ParseMagnetUri(got)
+			if err != nil || m.InfoHash != h || !slices.Equal(m.Trackers, tc.want) {
+				t.Errorf("got %q (%v), want trackers %q", got, err, tc.want)
+			}
+		})
 	}
-	assertPortableMagnet(t, got, h)
+}
+
+// The source of a torrent just added from a link costs no second fetch; an
+// answer that got old does.
+func TestPortableSource_RemembersTheLink(t *testing.T) {
+	s := NewForTesting()
+	mi := portableTestMetainfo(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_ = mi.Write(w)
+	}))
+	defer srv.Close()
+	s.UpdateJackett(srv.URL, "KEY")
+	link := srv.URL + "/dl/x"
+	resolve := func(want int32) {
+		t.Helper()
+		got, err := s.PortableSource(context.Background(), link, mi.HashInfoBytes().HexString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPortableMagnet(t, got, mi.HashInfoBytes())
+		if hits.Load() != want {
+			t.Errorf("fetches = %d, want %d", hits.Load(), want)
+		}
+	}
+	if _, err := s.fetchTorrentURL(context.Background(), link); err != nil { // the add
+		t.Fatal(err)
+	}
+	resolve(1)
+	s.links.held[link] = linkMagnet{s.links.held[link].magnet, time.Now().Add(-linkMagnetTTL)}
+	resolve(2)
+	for i := range 2 * linkMagnetMax {
+		s.links.put(strconv.Itoa(i), "m")
+	}
+	if n := len(s.links.held); n > linkMagnetMax {
+		t.Errorf("%d links held", n)
+	}
 }
 
 func TestPortableSource_RedirectToMagnet(t *testing.T) {

@@ -426,6 +426,7 @@ type fetchedTorrent struct {
 // ErrTorrentFetch and name the host only.
 func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetchedTorrent, error) {
 	var capturedMagnet string
+	link := torrentURL
 
 	torrentURL = s.injectJackettAPIKey(torrentURL)
 	httpClient := newSSRFGuardedClient(s.TrustedFetchAddrs(), &capturedMagnet)
@@ -446,6 +447,7 @@ func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetc
 	defer resp.Body.Close()
 
 	if capturedMagnet != "" {
+		s.links.put(link, capturedMagnet)
 		return fetchedTorrent{magnet: capturedMagnet}, nil
 	}
 	host := responseHost(resp)
@@ -456,5 +458,7 @@ func (s *Streamer) fetchTorrentURL(ctx context.Context, torrentURL string) (fetc
 	if err != nil {
 		return fetchedTorrent{}, fmt.Errorf("%w from %s: parse: %w", ErrTorrentFetch, host, err)
 	}
-	return fetchedTorrent{mi: mi, host: host}, nil
+	got := fetchedTorrent{mi: mi, host: host}
+	s.links.put(link, got.portable())
+	return got, nil
 }

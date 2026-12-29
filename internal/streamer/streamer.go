@@ -142,6 +142,7 @@ type Streamer struct {
 	// announce by hash. Keep the hash (never the URL) for this client's life.
 	protectedHashes map[metainfo.Hash]bool
 	trackerHistory  map[metainfo.Hash]trackerHistory
+	links           linkMagnets
 	// bandwidthMu orders ApplyBandwidth calls; taken before mu.
 	bandwidthMu sync.Mutex
 	// seedHasDownload tells tickSeeds a hash has a download row (nil: unknown).
