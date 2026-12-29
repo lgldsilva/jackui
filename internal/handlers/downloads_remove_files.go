@@ -74,6 +74,11 @@ func NewRemovals(p filePurger, m RemovalMounts) *Removals {
 
 // start answers the request to remove the torrents of ids, its user's, with their
 // files. selection is what the user confirmed: see DownloadsRemovalPreview.
+const (
+	errSelectionRequired = "selection is required: ask for a preview first"
+	errSelectionChanged  = "the downloads changed since they were confirmed; nothing was removed"
+)
+
 func (r *Removals) start(c *gin.Context, ids []int, selection string) {
 	switch {
 	case r == nil || r.purger == nil:
@@ -83,7 +88,7 @@ func (r *Removals) start(c *gin.Context, ids []int, selection string) {
 		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "ids is required")
 		return
 	case selection == "":
-		httpshared.RespondErrorMessage(c, http.StatusBadRequest, "selection is required: ask for a preview first")
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, errSelectionRequired)
 		return
 	}
 	owner, _, _ := auth.UserIDFromCtx(c)
@@ -193,7 +198,7 @@ func (r *Removals) run(job *removal, req downloadpurge.Request) {
 	report, err := r.purger.RemoveOwned(req)
 	switch {
 	case errors.Is(err, downloadpurge.ErrSelectionChanged):
-		job.fail(http.StatusConflict, "the downloads changed since they were confirmed; nothing was removed")
+		job.fail(http.StatusConflict, errSelectionChanged)
 	case err != nil:
 		log.Printf("downloads: removal with files: user=%d: %v", job.owner, err)
 		job.fail(http.StatusInternalServerError, "the downloads could not be removed; no file was deleted")

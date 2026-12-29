@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/lgldsilva/jackui/internal/auth"
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	"github.com/lgldsilva/jackui/internal/streamer"
@@ -68,9 +70,11 @@ func DownloadsBatchResume(store *downloads.Store) gin.HandlerFunc {
 // DownloadsBatchDelete handles POST /api/downloads/batch/delete — delete
 // specific downloads by IDs. Body: { ids: [1, 2, 3], wholeTorrent?: true, deleteFiles?: true, selection?: "…" }
 //
-// With wholeTorrent the ids stand for the caller's torrents, which go whole (see
-// downloads.TorrentRows); deleteFiles implies it and deletes their files too (see
-// Removals), and then selection is required: the one of the confirmed preview. Without deleteFiles no file is touched, and it is as follows.
+// With wholeTorrent the ids stand for the caller's torrents, which go whole, all
+// or none (see downloads.TorrentRows); deleteFiles implies it and deletes their
+// files too (see Removals). Both require selection, the one of the confirmed
+// preview: 409 when it is not what would go now. Without deleteFiles no file is
+// touched. Without either, only the rows themselves go, as follows.
 //
 // Admin-aware (DeleteScoped honors isAdmin so the "all users" view can remove
 // any row) and authoritative: each successful delete tears down the worker's
@@ -95,12 +99,8 @@ func DownloadsBatchDelete(store *downloads.Store, worker DownloadRemover, remova
 		}
 		userID, isAdmin, _ := auth.UserIDFromCtx(c)
 		if req.WholeTorrent {
-			ids, err := store.TorrentRowIDs(c.Request.Context(), userID, req.IDs)
-			if err != nil {
-				httpshared.RespondError(c, http.StatusInternalServerError, err)
-				return
-			}
-			req.IDs, isAdmin = ids, false
+			removeWholeTorrents(c, store, worker, userID, req.IDs, req.Selection)
+			return
 		}
 		deleted := 0
 		failed := make([]int, 0)
@@ -118,6 +118,29 @@ func DownloadsBatchDelete(store *downloads.Store, worker DownloadRemover, remova
 		log.Printf("downloads: batchDelete user=%d total=%d deleted=%d failed=%v admin=%v", userID, len(req.IDs), deleted, httpshared.SanitizeIntSlice(failed), isAdmin)
 		c.JSON(http.StatusOK, gin.H{"deleted": deleted, "total": len(req.IDs), "failed": failed})
 	}
+}
+
+func removeWholeTorrents(c *gin.Context, store *downloads.Store, worker DownloadRemover, userID int, ids []int, selection string) {
+	if selection == "" {
+		httpshared.RespondErrorMessage(c, http.StatusBadRequest, errSelectionRequired)
+		return
+	}
+	ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+	defer cancel()
+	removed, _, err := store.RemoveTorrents(ctx, userID, ids, downloadpurge.Confirmed(selection))
+	switch {
+	case errors.Is(err, downloadpurge.ErrSelectionChanged):
+		httpshared.RespondErrorMessage(c, http.StatusConflict, errSelectionChanged)
+		return
+	case err != nil:
+		httpshared.RespondError(c, http.StatusInternalServerError, err)
+		return
+	}
+	for i := range removed {
+		notifyRemoved(worker, &removed[i])
+	}
+	log.Printf("downloads: removed whole torrents: user=%d rows=%d", userID, len(removed))
+	c.JSON(http.StatusOK, gin.H{"deleted": len(removed), "total": len(removed), "failed": []int{}})
 }
 
 // downloadsStopSeedBatchMax caps IDs per POST /downloads/batch/stop-seed (Perf #10).

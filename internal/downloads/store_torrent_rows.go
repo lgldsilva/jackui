@@ -30,12 +30,6 @@ func (s *Store) TorrentRows(ctx context.Context, userID int, ids []int) ([]Downl
 	return torrentRows(ctx, s.db, userID, ids, "")
 }
 
-// TorrentRowIDs is TorrentRows, ids only.
-func (s *Store) TorrentRowIDs(ctx context.Context, userID int, ids []int) ([]int, error) {
-	rows, err := s.TorrentRows(ctx, userID, ids)
-	return idsOf(rows), err
-}
-
 func idsOf(rows []Download) (ids []int) {
 	for _, d := range rows {
 		ids = append(ids, d.ID)

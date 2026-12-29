@@ -17,6 +17,11 @@ import { countTorrents } from '../../lib/downloadGroups'
 import { isRevealHidden } from '../../lib/reveal'
 import { mayOweSeed } from '../../lib/trackerScope'
 import { promotable } from '../../lib/drivePublications'
+import { removalChanged } from '../../api/downloadRemoval'
+
+/** The caller asked already. selection: what the server said would go; without
+ * it only the rows themselves are removed. */
+export type ConfirmedRemoval = { readonly selection?: string }
 
 type StatusGroups = {
   downloading: DownloadEntry[]
@@ -175,16 +180,15 @@ export function useDownloadActions(deps: {
   // removal: hide the rows, pause + drop stream sessions, fire the batch DELETE,
   // then surface any IDs the backend reported as failed (instead of letting the
   // poll silently re-show them). refused: live torrents the caller failed to
-  // drop just before, so a mixed removal still reports once. whole: the rows
-  // stand for their torrents, also for a row this page has not loaded yet.
-  const runBatchDelete = async (ids: number[], targets: DownloadEntry[], refused = 0, whole = false) => {
+  // drop just before, so a mixed removal still reports once.
+  const runBatchDelete = async (ids: number[], targets: DownloadEntry[], refused = 0) => {
     markDeleted(pendingDeletesRef.current, ids)
     setItems(prev => prev.filter(x => !ids.includes(x.id)))
     try {
       await downloadBatchPause(ids).catch(() => {}) // pause all before removing
       // Ends the stream/transcode sessions opened by Play — 1 batch (Perf #7).
       await dropStreamsForEntries(targets)
-      const res = await downloadBatchDelete(ids, whole)
+      const res = await downloadBatchDelete(ids)
       const failed = res.failed ?? []
       clearDeleted(pendingDeletesRef.current, failed) // let the survivors come back into view
       const count = refused + countTorrents(targets.filter(d => failed.includes(d.id)))
@@ -196,6 +200,26 @@ export function useDownloadActions(deps: {
       clearDeleted(pendingDeletesRef.current, ids)
       await reload().catch(() => {})
       notifyError(err)
+    }
+  }
+
+  // The torrents of these rows, whole, also what this page has not loaded: only
+  // if they still are what was confirmed, so nothing is touched before that.
+  const removeWhole = async (ids: number[], targets: DownloadEntry[], hashes: readonly string[], selection: string) => {
+    markDeleted(pendingDeletesRef.current, ids)
+    setItems(prev => prev.filter(x => !ids.includes(x.id)))
+    try {
+      await downloadBatchDelete(ids, selection)
+      await dropStreamsForEntries(targets)
+      const refused = await dropStreams(hashes)
+      if (refused > 0) notify(t('manager.menu.removeFailed', { count: refused }), 'error')
+      await reload(); await loadTorrents()
+      setSelected(new Set())
+    } catch (err) {
+      clearDeleted(pendingDeletesRef.current, ids)
+      await reload().catch(() => {})
+      if (removalChanged(err)) notify(t('manager.remove.changed'), 'error')
+      else notifyError(err)
     }
   }
 
@@ -257,15 +281,16 @@ export function useDownloadActions(deps: {
       : t('downloads.page.removeDownloadsMessage', { count, fileCount: ds.length })
     return { title: t('downloads.page.removeDownloadsTitle'), message }
   }
-  const onDeleteMany = async (ds: DownloadEntry[], hashes: readonly string[] = [], confirmed = false) => {
+  const onDeleteMany = async (ds: DownloadEntry[], hashes: readonly string[] = [], confirmed?: ConfirmedRemoval) => {
     const ids = ds.map(d => d.id)
     if (ids.length + hashes.length === 0) return
     const { title, message } = removal(ds, hashes)
     if (!confirmed && !await approveRemoval({ title, message, confirmLabel: t('downloads.page.remove') }, ds, hashes)) return
     setBulkBusy(true)
     try {
+      if (ids.length > 0 && confirmed?.selection) { await removeWhole(ids, ds, hashes, confirmed.selection); return }
       const refused = await dropStreams(hashes)
-      if (ids.length > 0) { await runBatchDelete(ids, ds, refused, confirmed); return }
+      if (ids.length > 0) { await runBatchDelete(ids, ds, refused); return }
       if (refused > 0) notify(t('manager.menu.removeFailed', { count: refused }), 'error')
       deps.goals?.invalidate()
       await loadTorrents()

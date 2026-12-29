@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestTorrentRowIDs(t *testing.T) {
+func TestTorrentRows(t *testing.T) {
 	s, ctx := newTestStore(t), context.Background()
 	add := func(user int, hash string, index int, status string) int {
 		d, err := s.Create(ctx, Download{UserID: user, InfoHash: hash, FileIndex: index, Magnet: "m"})
@@ -45,7 +45,8 @@ func TestTorrentRowIDs(t *testing.T) {
 		"another user's, unknown": {[]int{theirs, 999999}, nil},
 		"nothing asked, no query": {nil, nil},
 	} {
-		got, err := s.TorrentRowIDs(ctx, 1, tc.ids)
+		rows, err := s.TorrentRows(ctx, 1, tc.ids)
+		got := idsOf(rows)
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v %v, want %v", name, got, err, tc.want)
 		}

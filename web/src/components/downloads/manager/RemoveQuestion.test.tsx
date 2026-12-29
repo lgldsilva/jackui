@@ -63,7 +63,7 @@ it('names the torrent and its size, and leaves the files alone unless asked', as
   expect(box()).not.toBeChecked()
   expect(box()).toHaveAccessibleDescription(/deleted for good.*no trash/i)
   await user.click(accept())
-  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 1 })], [], true))
+  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 1 })], [], { selection: 'sel' }))
   expect(remove).not.toHaveBeenCalled()
 })
 
@@ -107,7 +107,7 @@ it('says what the tick covers in a mixed selection, and drops the streams too', 
 it('hands a mixed selection to the page when the files stay', async () => {
   const user = await open(row('a', [1]), stream)
   await user.click(accept())
-  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 1 })], ['s'], true))
+  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 1 })], ['s'], { selection: 'sel' }))
 })
 
 it('leaves a stream alone to the question the page already asks', async () => {
@@ -133,7 +133,7 @@ it.each([true, false])('takes the whole torrent, whatever the tab shows (files: 
   if (files) await user.click(box())
   await user.click(accept())
   if (files) await waitFor(() => expect(remove.mock.calls).toEqual([[[1, 2], 'sel']]))
-  else await waitFor(() => expect(page.onDeleteMany.mock.calls).toEqual([[[1, 2].map(id => expect.objectContaining({ id })), [], true]]))
+  else await waitFor(() => expect(page.onDeleteMany.mock.calls).toEqual([[[1, 2].map(id => expect.objectContaining({ id })), [], { selection: 'sel' }]]))
 })
 
 it('takes the archived items too from the archive, and says their files go', async () => {
@@ -201,7 +201,7 @@ it('offers no file removal without them, and counts once for a double click', as
   expect(await screen.findByRole('dialog')).toHaveTextContent('The files stay on disk')
   expect(screen.queryByRole('checkbox')).toBeNull()
   await user.click(accept())
-  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 1 })], [], true))
+  await waitFor(() => expect(page.onDeleteMany).toHaveBeenCalledWith([expect.objectContaining({ id: 1 })], [], { selection: undefined }))
 })
 
 it('leaves the streams alone when the removal was refused', async () => {

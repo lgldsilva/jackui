@@ -77,7 +77,7 @@ export function useRemoveRows(c: Content, risk: (d: DownloadEntry) => boolean, t
     const title = t(rows.length === 1 ? 'downloads.page.removeTorrentTitle' : 'downloads.page.removeDownloadsTitle')
     if (!await confirm({ title, message, confirmLabel: t('downloads.page.remove'), destructive: true })) return
     if (files && preview) await track(t('manager.remove.running'), () => removeWithFiles(rows, preview.selection), toolbar)
-    else c.onDeleteMany(rows.flatMap(r => r.files), streamsOf(rows), true)
+    else c.onDeleteMany(rows.flatMap(r => r.files), streamsOf(rows), { selection: preview?.selection })
   }
 
   return async function remove(shown: Row[], options: RemoveOptions = {}) {
