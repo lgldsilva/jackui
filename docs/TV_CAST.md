@@ -58,7 +58,9 @@ day. When the registered port refuses the connection, or something else
 answers there, JackUI asks for the same description on ports 1024-4999 of that
 same IP address, accepts only the approved identity (UDN) and saves the new
 address. This happens when somebody plays on the TV and on **Check the TV
-again**. A TV that is off is not searched, and a new IP address is not found:
+again**, which also takes along what is playing there. An edit saved by somebody
+else during the check is not overwritten: the check is refused (`changed`). A
+TV that is off is not searched, and a new IP address is not found:
 that is what the reservation in the router is for.
 
 ## Security
@@ -101,7 +103,7 @@ that is what the reservation in the router is for.
 | `GET /api/cast/sessions/:id` | `state`: `starting`, `playing`, `paused`, `ended` (+ `reason`) |
 | `POST /api/cast/sessions/:id/command` | `{action: pause\|resume\|seek, position}` → 202 |
 | `DELETE /api/cast/sessions/:id` | stop → 202 |
-| `GET/POST /api/admin/cast/devices`, `PUT/DELETE …/:id` | registration (administrators); `{name, location, users, verify?}` |
+| `GET/POST /api/admin/cast/devices`, `PUT/DELETE …/:id` | registration (administrators); `{name, location, users, verify?}`; a PUT without `location` keeps the address |
 
 Refusals carry a stable `code`. Where the feature is off, the two lists answer
 `enabled: false` and the other routes do not exist.

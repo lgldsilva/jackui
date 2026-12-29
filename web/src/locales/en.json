@@ -2978,6 +2978,7 @@
       "not_renderer": "That address does not describe a TV that takes videos (DLNA).",
       "unreachable": "The TV did not answer. Check that it is on, and the address.",
       "duplicate": "There is already a TV at that address.",
+      "changed": "This TV's registration changed while you were saving. Reload the page and check it before saving again.",
       "user": "One of the chosen people no longer exists."
     },
     "admin": {

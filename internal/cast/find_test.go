@@ -111,3 +111,31 @@ func TestSearchIsConfinedAndEnds(t *testing.T) {
 		t.Fatal("found after the end")
 	}
 }
+
+// Saving the address waits on a locked row: the film starts all the same.
+func TestStuckSaveDoesNotUseUpTheStart(t *testing.T) {
+	f := newFixture(t, func(tm *Timing) { tm.Start = 3 * time.Second })
+	f.m.cfg.Moved = func(ctx context.Context, _ Device, _ string) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	f.tv.Move(t)
+	f.playing()
+}
+
+func TestRedirectOnlyTheTVThatMoved(t *testing.T) {
+	f := newFixture(t)
+	v := f.playing()
+	s := f.m.sessions[v.ID]
+	was := s.controlURL()
+	f.m.Redirect(8, "http://127.0.0.2:1/other")
+	if s.controlURL() != was {
+		t.Fatal("another TV's session was redirected")
+	}
+	// Never commanded: settle must not start commanding it.
+	idle := &session{}
+	idle.redirect("http://127.0.0.2:1/x")
+	if idle.controlURL() != "" {
+		t.Fatal("a session that commanded nothing got a TV to command")
+	}
+}

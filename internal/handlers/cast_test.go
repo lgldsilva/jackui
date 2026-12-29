@@ -440,6 +440,59 @@ func TestCastFollowsATVThatMoved(t *testing.T) {
 	}
 }
 
+// The form was loaded before the TV was found on another port. It leaves out the
+// address nobody edited, and the TV may even be off by then.
+func TestCastUsersAreSavedAfterTheTVMoved(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	where := e.tv.Move(t)
+	e.until(e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string), "playing")
+	e.tv.Do(func(s *casttest.State) { s.Off = true })
+	out := e.want(200, "", "root", "PUT", "/admin/"+id, `{"name":"Quarto","users":[]}`)
+	if out["location"] != where || out["name"] != "Quarto" || len(out["users"].([]any)) != 0 {
+		t.Fatalf("saved %v, the TV is at %s", out, where)
+	}
+	e.want(400, "address", "root", "POST", "/admin", `{"users":[]}`)
+}
+
+// Somebody takes ana's access away while another administrator's check waits for
+// the TV: the check may not give it back.
+func TestCastCheckDoesNotUndoAnotherEdit(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	var once sync.Once
+	e.tv.Do(func(s *casttest.State) {
+		s.Described = func() {
+			once.Do(func() { e.want(200, "", "root", "PUT", "/admin/"+id, `{"location":"`+e.tv.Location+`","users":[]}`) })
+		}
+	})
+	e.want(409, "changed", "root", "PUT", "/admin/"+id, `{"verify":true,"location":"`+e.tv.Location+`","users":[`+strconv.Itoa(e.ids["ana"])+`]}`)
+	if len(e.devices("ana")) != 0 {
+		t.Fatal("the check gave the access back")
+	}
+}
+
+// The film goes on being commanded, and stopped, where the check found the TV.
+func TestCastCheckTakesTheSessionAlong(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	v := e.want(202, "", "ana", "POST", "/sessions", body(id, ""))["id"].(string)
+	e.until(v, "playing")
+	e.tv.Move(t)
+	e.want(200, "", "root", "PUT", "/admin/"+id, `{"verify":true,"location":"`+e.tv.Location+`","users":[`+strconv.Itoa(e.ids["ana"])+`]}`)
+	e.want(202, "", "ana", "POST", "/sessions/"+v+"/command", `{"action":"pause"}`)
+	e.until(v, "paused")
+	e.want(202, "", "ana", "DELETE", "/sessions/"+v, "")
+	for deadline := time.Now().Add(5 * time.Second); e.devices("ana")[0].(map[string]any)["busy"] == true; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the TV stays reserved")
+		}
+	}
+	if s := e.tv.Now(); s.Transport != "STOPPED" {
+		t.Fatalf("TV left %s", s.Transport)
+	}
+}
+
 func TestCastGrantTakenAwayEndsTheSession(t *testing.T) {
 	e := newCastEnv(t)
 	id := e.register("ana")

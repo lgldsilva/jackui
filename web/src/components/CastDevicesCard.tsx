@@ -30,7 +30,10 @@ function DeviceForm({ device, users, onSaved, onRemoved }: Readonly<{
     }
   }
   const save = (verify = false) => run(async () => {
-    const d = await castAdminSave(draft, verify)
+    // An address nobody edited is left out: the server may have found the TV on
+    // another port since this form was loaded.
+    const edited = draft.location.trim() !== device.location
+    const d = await castAdminSave(edited ? draft : { ...draft, location: undefined }, verify)
     setDraft(d); setSaved(true)
     onSaved(d)
   })

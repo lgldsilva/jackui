@@ -2,6 +2,7 @@ package cast
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -16,22 +17,30 @@ func TestStoreDevicesAndGrants(t *testing.T) {
 	if list, err := s.List(ctx); err != nil || list == nil || len(list) != 0 {
 		t.Fatalf("empty list: %v %v", list, err)
 	}
-	tv, err := s.Save(ctx, Device{Name: "Sala", Location: "http://127.0.0.2/d", Host: "127.0.0.2", UDN: "u", Users: []int{3, 2, 3}})
+	tv, err := s.Create(ctx, Device{Name: "Sala", Location: "http://127.0.0.2/d", Host: "127.0.0.2", UDN: "u", Users: []int{3, 2, 3}})
 	if err != nil || tv.ID == 0 {
 		t.Fatalf("create: %+v %v", tv, err)
 	}
+	stored := func(id int64) Device {
+		t.Helper()
+		d, err := s.GetWithUsers(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
 	// Two boxes of one model may share the UDN, never the address.
-	box, err := s.Save(ctx, Device{Name: "Caixa", Location: "http://127.0.0.3/d", Host: "127.0.0.3", UDN: "u"})
+	box, err := s.Create(ctx, Device{Name: "Caixa", Location: "http://127.0.0.3/d", Host: "127.0.0.3", UDN: "u"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Save(ctx, Device{Name: "x", Location: "http://127.0.0.2/e", Host: "127.0.0.2", UDN: "v"}); !errors.Is(err, ErrDuplicate) {
+	if _, err = s.Create(ctx, Device{Name: "x", Location: "http://127.0.0.2/e", Host: "127.0.0.2", UDN: "v"}); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("same address: %v", err)
 	}
-	if _, err = s.Save(ctx, Device{ID: 999, Name: "x", Host: "127.0.0.9"}); !errors.Is(err, ErrNoDevice) {
+	if _, err = s.Update(ctx, Device{ID: 999}, Device{Name: "x", Host: "127.0.0.9"}); !errors.Is(err, ErrNoDevice) {
 		t.Fatalf("update of nothing: %v", err)
 	}
-	if _, err = s.Save(ctx, Device{ID: tv.ID, Name: "x", Location: tv.Location, Host: tv.Host, UDN: "u", Users: []int{404}}); !errors.Is(err, ErrNoUser) {
+	if _, err = s.Update(ctx, stored(tv.ID), Device{Name: "x", Location: tv.Location, Host: tv.Host, UDN: "u", Users: []int{404}}); !errors.Is(err, ErrNoUser) {
 		t.Fatalf("unknown user: %v", err)
 	}
 	list, err := s.List(ctx)
@@ -49,7 +58,7 @@ func TestStoreDevicesAndGrants(t *testing.T) {
 		}
 	}
 	tv.Users = []int{3}
-	if _, err := s.Save(ctx, tv); err != nil {
+	if _, err := s.Update(ctx, stored(tv.ID), tv); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := s.Granted(ctx, tv.ID, 2, false); ok {
@@ -79,7 +88,7 @@ func TestStoreDevicesAndGrants(t *testing.T) {
 func TestStoreRelocateOnlyWhatWasRead(t *testing.T) {
 	s := NewStore(dbtest.NewDB(t))
 	ctx := t.Context()
-	read, err := s.Save(ctx, Device{Name: "Sala", Location: "http://127.0.0.2:1921/", Host: "127.0.0.2", UDN: "u"})
+	read, err := s.Create(ctx, Device{Name: "Sala", Location: "http://127.0.0.2:1921/", Host: "127.0.0.2", UDN: "u"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +109,54 @@ func TestStoreRelocateOnlyWhatWasRead(t *testing.T) {
 	}
 }
 
+func TestStoreUpdateRefusesWhatChangedMeanwhile(t *testing.T) {
+	const old, there, typed = "http://127.0.0.2:1921/", "http://127.0.0.2:1873/", "http://127.0.0.2:1500/"
+	for name, c := range map[string]struct {
+		meanwhile func(d *Device)
+		edit      func(d *Device)
+		want      string // the address saved; "" is a conflict
+	}{
+		"nothing":              {func(*Device) {}, func(*Device) {}, old},
+		"users":                {func(d *Device) { d.Users = []int{} }, func(*Device) {}, ""},
+		"name":                 {func(d *Device) { d.Name = "Quarto" }, func(*Device) {}, ""},
+		"identity":             {func(d *Device) { d.UDN = "v" }, func(*Device) {}, ""},
+		"port, not edited":     {func(d *Device) { d.Location = there }, func(d *Device) { d.Users = []int{} }, there},
+		"port, found twice":    {func(d *Device) { d.Location = there }, func(d *Device) { d.Location = there }, there},
+		"port, edited too":     {func(d *Device) { d.Location = there }, func(d *Device) { d.Location = typed }, ""},
+		"port, other identity": {func(d *Device) { d.Location = there }, func(d *Device) { d.UDN = "v" }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := dbtest.NewDB(t)
+			dbtest.SeedUsers(t, db, 2)
+			s := NewStore(db)
+			ctx := t.Context()
+			first, err := s.Create(ctx, Device{Name: "Sala", Location: old, Host: "127.0.0.2", UDN: "u", Users: []int{2}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, mine := first, first
+			c.meanwhile(&other)
+			if _, err := s.Update(ctx, first, other); err != nil {
+				t.Fatal(err)
+			}
+			c.edit(&mine)
+			_, err = s.Update(ctx, first, mine)
+			got, readErr := s.GetWithUsers(ctx, first.ID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if c.want == "" {
+				mine = other // untouched
+			} else {
+				mine.Location = c.want
+			}
+			if errors.Is(err, ErrChanged) != (c.want == "") || !reflect.DeepEqual(got, mine) {
+				t.Fatalf("%v; saved %+v, want %+v", err, got, mine)
+			}
+		})
+	}
+}
+
 func TestStoreReportsDatabaseFailures(t *testing.T) {
 	db := dbtest.NewDB(t)
 	_ = db.Close()
@@ -108,9 +165,11 @@ func TestStoreReportsDatabaseFailures(t *testing.T) {
 	_, list := s.List(ctx)
 	_, get := s.Get(ctx, 1)
 	_, granted := s.Granted(ctx, 1, 1, false)
-	_, save := s.Save(ctx, Device{})
+	_, save := s.Create(ctx, Device{})
+	_, update := s.Update(ctx, Device{}, Device{})
+	_, read := s.GetWithUsers(ctx, 1)
 	_, grants := s.grants(ctx)
-	for name, err := range map[string]error{"list": list, "get": get, "granted": granted, "save": save, "delete": s.Delete(ctx, 1), "relocate": s.Relocate(ctx, Device{}, ""), "grants": grants} {
+	for name, err := range map[string]error{"list": list, "get": get, "granted": granted, "save": save, "update": update, "read": read, "delete": s.Delete(ctx, 1), "relocate": s.Relocate(ctx, Device{}, ""), "grants": grants} {
 		if err == nil || errors.Is(err, ErrNoDevice) {
 			t.Errorf("%s: %v", name, err)
 		}

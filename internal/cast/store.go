@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -13,6 +14,7 @@ var (
 	ErrNoDevice  = errors.New("no such TV")
 	ErrDuplicate = errors.New("a TV with this address is already registered")
 	ErrNoUser    = errors.New("no such user")
+	ErrChanged   = errors.New("the registration of this TV changed meanwhile")
 )
 
 // Device is a registered renderer. Host is unique and UDN is not: two boxes
@@ -94,6 +96,16 @@ func (s *Store) Get(ctx context.Context, id int64) (Device, error) {
 	return scanDevice(s.db.QueryRowContext(ctx, `SELECT id, name, location, host, udn FROM cast_devices WHERE id = $1`, id))
 }
 
+// GetWithUsers returns one TV and its users, as Update wants it.
+func (s *Store) GetWithUsers(ctx context.Context, id int64) (Device, error) {
+	d, err := s.Get(ctx, id)
+	if err != nil {
+		return d, err
+	}
+	d.Users, err = usersOf(ctx, s.db, id)
+	return d, err
+}
+
 // Granted reports whether the TV exists and the user may use it.
 func (s *Store) Granted(ctx context.Context, id int64, userID int, admin bool) (bool, error) {
 	var ok bool
@@ -102,33 +114,102 @@ func (s *Store) Granted(ctx context.Context, id int64, userID int, admin bool) (
 	return ok, err
 }
 
-// Save creates (ID 0) or replaces a TV and its users in one transaction.
-func (s *Store) Save(ctx context.Context, d Device) (Device, error) {
+// Create registers a TV and its users.
+func (s *Store) Create(ctx context.Context, d Device) (Device, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return d, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if d.ID == 0 {
-		err = tx.QueryRowContext(ctx, `INSERT INTO cast_devices (name, location, host, udn) VALUES ($1,$2,$3,$4) RETURNING id`,
-			d.Name, d.Location, d.Host, d.UDN).Scan(&d.ID)
-	} else {
-		err = tx.QueryRowContext(ctx, `UPDATE cast_devices SET name=$2, location=$3, host=$4, udn=$5 WHERE id=$1 RETURNING id`,
-			d.ID, d.Name, d.Location, d.Host, d.UDN).Scan(&d.ID)
-	}
+	err = tx.QueryRowContext(ctx, `INSERT INTO cast_devices (name, location, host, udn) VALUES ($1,$2,$3,$4) RETURNING id`,
+		d.Name, d.Location, d.Host, d.UDN).Scan(&d.ID)
 	if err != nil {
+		return d, saveError(err)
+	}
+	if err := setUsers(ctx, tx, d); err != nil {
+		return d, err
+	}
+	return d, tx.Commit()
+}
+
+// Update replaces a TV and its users, unless somebody else changed them since
+// before was read (ErrChanged). The TV being found on another port meanwhile is
+// not a conflict for whoever is not changing its address.
+func (s *Store) Update(ctx context.Context, before, d Device) (Device, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return d, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The row lock also orders the edits of the users.
+	now, err := scanDevice(tx.QueryRowContext(ctx, `SELECT id, name, location, host, udn FROM cast_devices WHERE id = $1 FOR UPDATE`, before.ID))
+	if err != nil {
+		return d, err
+	}
+	if now.Users, err = usersOf(ctx, tx, now.ID); err != nil {
+		return d, err
+	}
+	d.ID = now.ID
+	if d.Location, err = settleLocation(now, before, d); err != nil {
+		return d, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE cast_devices SET name=$2, location=$3, host=$4, udn=$5 WHERE id=$1`,
+		d.ID, d.Name, d.Location, d.Host, d.UDN); err != nil {
 		return d, saveError(err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM cast_device_grants WHERE device_id = $1`, d.ID); err != nil {
 		return d, err
 	}
+	if err := setUsers(ctx, tx, d); err != nil {
+		return d, err
+	}
+	return d, tx.Commit()
+}
+
+// settleLocation returns the address to save, or ErrChanged when what is
+// registered now is not what d was made from.
+func settleLocation(now, before, d Device) (string, error) {
+	same := now.Name == before.Name && now.Host == before.Host && now.UDN == before.UDN && slices.Equal(now.Users, before.Users)
+	switch {
+	case !same:
+		return "", ErrChanged
+	case now.Location == before.Location || now.Location == d.Location:
+		return d.Location, nil
+	case d.Location == before.Location && d.UDN == before.UDN:
+		return now.Location, nil // Relocate came first
+	}
+	return "", ErrChanged
+}
+
+func setUsers(ctx context.Context, tx *sql.Tx, d Device) error {
 	sort.Ints(d.Users)
 	for _, uid := range d.Users {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO cast_device_grants (device_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, d.ID, uid); err != nil {
-			return d, saveError(err)
+			return saveError(err)
 		}
 	}
-	return d, tx.Commit()
+	return nil
+}
+
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func usersOf(ctx context.Context, q querier, id int64) ([]int, error) {
+	rows, err := q.QueryContext(ctx, `SELECT user_id FROM cast_device_grants WHERE device_id = $1 ORDER BY user_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	users := []int{}
+	for rows.Next() {
+		var uid int
+		if err := rows.Scan(&uid); err != nil {
+			return nil, err
+		}
+		users = append(users, uid)
+	}
+	return users, rows.Err()
 }
 
 // Relocate saves where a TV was found, unless its registration changed since d
@@ -142,8 +223,6 @@ func (s *Store) Relocate(ctx context.Context, d Device, location string) error {
 func saveError(err error) error {
 	var pg *pgconn.PgError
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return ErrNoDevice
 	case errors.As(err, &pg) && pg.Code == "23505":
 		return ErrDuplicate
 	case errors.As(err, &pg) && pg.Code == "23503":

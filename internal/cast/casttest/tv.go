@@ -47,6 +47,7 @@ type State struct {
 	Hang         map[string]bool   // action → no answer until the caller gives up, then runs
 	Description  string            // replaces the description
 	Reply        map[string]string // action → raw answer
+	Described    func()            // runs before each description is answered
 	HideURI      bool              // GetPositionInfo says NOT_IMPLEMENTED
 	ForgetOnStop bool
 	since        time.Time
@@ -154,6 +155,9 @@ func (tv *TV) serve(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	if r.Method == http.MethodGet {
+		if st.Described != nil {
+			st.Described()
+		}
 		if st.Description != "" {
 			_, _ = io.WriteString(w, st.Description)
 			return

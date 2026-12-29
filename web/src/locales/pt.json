@@ -2978,6 +2978,7 @@
       "not_renderer": "Esse endereço não descreve uma TV que aceite vídeos (DLNA).",
       "unreachable": "A TV não respondeu. Confira se ela está ligada e o endereço.",
       "duplicate": "Já existe uma TV com esse endereço.",
+      "changed": "O cadastro desta TV mudou enquanto você salvava. Recarregue a página e confira antes de salvar de novo.",
       "user": "Uma das pessoas escolhidas não existe mais."
     },
     "admin": {

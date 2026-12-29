@@ -304,6 +304,18 @@ func (m *Manager) EndDevice(id int64) {
 	}
 }
 
+// Redirect sends what is left to tell a TV to where it takes commands now: the
+// same TV, found on another port while something plays or just ended on it.
+func (m *Manager) Redirect(id int64, control string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.slots {
+		if s.req.Device.ID == id {
+			s.redirect(control)
+		}
+	}
+}
+
 // closeWait bounds how long Close waits for the TVs to be told to stop.
 const closeWait = 3 * time.Second
 

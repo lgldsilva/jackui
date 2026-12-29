@@ -55,7 +55,8 @@ export const castAdminList = async (): Promise<{ enabled: boolean; devices: Cast
   return { enabled: data.enabled, devices: data.devices ?? [] }
 }
 
-export const castAdminSave = async (d: Pick<CastAdminDevice, 'id' | 'name' | 'location' | 'users'>, verify = false): Promise<CastAdminDevice> => {
+/** Without a location the TV keeps the address the server has. */
+export const castAdminSave = async (d: Pick<CastAdminDevice, 'id' | 'name' | 'users'> & { location?: string }, verify = false): Promise<CastAdminDevice> => {
   const body = { name: d.name, location: d.location, users: d.users, verify }
   const { data } = d.id
     ? await api.put<CastAdminDevice>(`/admin/cast/devices/${d.id}`, body)
