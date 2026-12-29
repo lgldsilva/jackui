@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
@@ -40,7 +41,7 @@ const sqlHeldTorrents = `
 // heldTorrents is one reading of the holds.
 type heldTorrents struct {
 	hashes, names map[string]bool
-	entries       map[string]bool // those with a path the database names in them
+	paths         []string // files and folders the database names
 	favNames      map[string]bool
 	// nameless are the favourites no hash identifies, by normalized name.
 	nameless []string
@@ -50,21 +51,32 @@ type heldTorrents struct {
 // under an entry of any name, both ends of the moves not finished yet, and
 // where a Drive destination is mounted.
 const sqlHeldPaths = `
-	SELECT COALESCE(file_path, ''), '' FROM downloads WHERE file_path <> ''
-	UNION ALL SELECT src, dst FROM pending_transfers
-	UNION ALL SELECT seed_path, '' FROM publication_drive_destinations WHERE seed_path <> ''`
+	SELECT path, kind FROM (
+		SELECT seed_path AS path, 'seed' AS kind FROM publication_drive_destinations WHERE seed_path <> ''
+		UNION SELECT file_path, 'file' FROM downloads WHERE file_path <> ''
+		UNION SELECT src, 'file' FROM pending_transfers
+		UNION SELECT dst, 'file' FROM pending_transfers
+	) held ORDER BY kind DESC, path`
 
-func (c *CacheHolds) load(ctx context.Context, dataDir string, since time.Time, favorites bool) (*heldTorrents, error) {
-	h := &heldTorrents{entries: map[string]bool{}, hashes: map[string]bool{}, names: map[string]bool{}, favNames: map[string]bool{}}
+func (c *CacheHolds) load(ctx context.Context, since time.Time, favorites bool) (*heldTorrents, error) {
+	h := &heldTorrents{hashes: map[string]bool{}, names: map[string]bool{}, favNames: map[string]bool{}}
 	err := c.eachPair(ctx, func(hash, name string) {
 		h.hashes[hash], h.names[name] = true, true
 	}, sqlHeldTorrents, since)
 	if err != nil {
 		return nil, err
 	}
-	roots := cacheRoots(dataDir)
-	err = c.eachPair(ctx, func(a, b string) {
-		h.entries[entryOf(roots, a)], h.entries[entryOf(roots, b)] = true, true
+	drives := boundedfs.NewScoped(nil, nil)
+	var seeds []string
+	err = c.eachPair(ctx, func(path, kind string) {
+		// Not each of the thousands of files on a Drive: its folder says it all.
+		if kind == "seed" {
+			seeds = append(seeds, path)
+			drives.SetRoots(seeds)
+		} else if drives.Holds(path) {
+			return
+		}
+		h.paths = append(h.paths, path)
 	}, sqlHeldPaths)
 	if err != nil || !favorites {
 		return h, err
@@ -134,7 +146,7 @@ func (h *heldTorrents) holds(name string, hashes []string) bool {
 			return true
 		}
 	}
-	return h.entries[name] || h.names[name] || h.names[strings.TrimSuffix(name, partSuffix)] || h.favNames[normalizeEntryName(name)]
+	return h.names[name] || h.names[strings.TrimSuffix(name, partSuffix)] || h.favNames[normalizeEntryName(name)]
 }
 
 // normalizeEntryName reduces a title to its letters and digits, of any script,

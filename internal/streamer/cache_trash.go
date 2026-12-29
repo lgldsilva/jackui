@@ -13,20 +13,30 @@ import (
 )
 
 // trashMark names, beside a folder of expiredDir, the file that proves JackUI
-// made it. It is written first and removed last, so a crash at any point leaves
-// either a marked folder or none. Anything else in there is not ours: a torrent
-// or the user may have a folder of that name.
+// made it: it holds the folder's inode, which whoever only chooses names (a
+// torrent) cannot know. Written before anything is moved in and removed last;
+// what has no valid one stays, as a torrent or the user may use these names.
 const trashMark = ".jackui-expired"
 
-// expiredRoot is the real folder expiredDir; fs.ErrNotExist when there is none.
-func expiredRoot(dataDir string) (string, error) {
-	root := filepath.Join(dataDir, expiredDir)
-	fi, err := os.Lstat(root)
+// openTrash opens the real folder expiredDir: what is deleted through it is in
+// there even if the name is replaced by a link meanwhile.
+func openTrash(dataDir string) (*os.Root, error) {
+	data, err := os.OpenRoot(dataDir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if !fi.IsDir() {
-		return "", fmt.Errorf("%s is not a folder", expiredDir)
+	defer func() { _ = data.Close() }()
+	named, err := data.Lstat(expiredDir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := data.OpenRoot(expiredDir)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(named, opened) {
+		_ = root.Close()
+		return nil, fmt.Errorf("%s is not a folder of the cache", expiredDir)
 	}
 	return root, nil
 }
@@ -37,33 +47,50 @@ func newTrash(dataDir string) (string, error) {
 	if err := os.Mkdir(filepath.Join(dataDir, expiredDir), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
-	root, err := expiredRoot(dataDir)
+	root, err := openTrash(dataDir)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(root, strconv.FormatInt(time.Now().UnixNano(), 10))
-	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("%s: %w", dir, fs.ErrExist) // never mark what is there
+	defer func() { _ = root.Close() }()
+	name := strconv.FormatInt(time.Now().UnixNano(), 10)
+	if err := root.Mkdir(name, 0o700); err != nil {
+		return "", err
 	}
-	mark, err := os.OpenFile(dir+trashMark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- a fixed folder and a number
+	fi, err := root.Lstat(name)
 	if err != nil {
 		return "", err
 	}
-	if err := mark.Close(); err != nil {
+	mark, err := root.OpenFile(name+trashMark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
 		return "", err
 	}
-	return dir, os.Mkdir(dir, 0o700)
+	_, err = mark.WriteString(strconv.FormatUint(inodeOf(fi), 10))
+	return filepath.Join(dataDir, expiredDir, name), errors.Join(err, mark.Close())
+}
+
+// madeHere reports whether the folder name is the one its mark was written for.
+func madeHere(root *os.Root, name string) bool {
+	mark, err := root.ReadFile(name + trashMark)
+	if err != nil {
+		return false
+	}
+	fi, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true // deleted, but not its mark
+	}
+	return err == nil && fi.IsDir() && inodeOf(fi) != 0 && string(mark) == strconv.FormatUint(inodeOf(fi), 10)
 }
 
 // emptyExpired deletes the marked folders, those a crash left included.
 func (s *Streamer) emptyExpired() {
 	s.ttl.emptying.Lock()
 	defer s.ttl.emptying.Unlock()
-	root, err := expiredRoot(s.cfg.DataDir)
+	root, err := openTrash(s.cfg.DataDir)
 	if err != nil {
 		return
 	}
-	entries, err := os.ReadDir(root)
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		log.Printf("streamer: read expired cache entries: %v", err)
 		return
@@ -71,13 +98,12 @@ func (s *Streamer) emptyExpired() {
 	emptied := false
 	for _, e := range entries {
 		name, marked := strings.CutSuffix(e.Name(), trashMark)
-		if _, err := strconv.ParseInt(name, 10, 64); !marked || err != nil || !e.Type().IsRegular() {
+		if _, err := strconv.ParseInt(name, 10, 64); !marked || err != nil || !e.Type().IsRegular() || !madeHere(root, name) {
 			continue
 		}
-		dir := filepath.Join(root, name)
-		err := os.RemoveAll(dir)
+		err := root.RemoveAll(name)
 		if err == nil {
-			err = os.Remove(dir + trashMark)
+			err = root.Remove(name + trashMark)
 		}
 		if err != nil {
 			log.Printf("streamer: delete expired cache entries: %v", err)
@@ -86,6 +112,6 @@ func (s *Streamer) emptyExpired() {
 		emptied = true
 	}
 	if emptied {
-		_ = os.Remove(root) // only when nothing else is in it
+		_ = os.Remove(filepath.Join(s.cfg.DataDir, expiredDir)) // only when nothing else is in it
 	}
 }

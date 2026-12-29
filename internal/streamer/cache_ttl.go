@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -226,11 +227,7 @@ func (s *Streamer) withoutHeld(from []staleEntry, all []CacheEntry, holds *Cache
 	s.mu.Lock()
 	folders := s.ttl.reserved
 	s.mu.Unlock()
-	var reserved *reservedFolders
-	held, err := holds.load(ctx, s.cfg.DataDir, cutoff, keepFavorites)
-	if err == nil {
-		reserved, err = findReserved(s.cfg.DataDir, folders)
-	}
+	held, err := holds.load(ctx, cutoff, keepFavorites)
 	if err != nil {
 		log.Printf("streamer: cache expiry skipped: %v", err)
 		return nil
@@ -243,11 +240,30 @@ func (s *Streamer) withoutHeld(from []staleEntry, all []CacheEntry, holds *Cache
 	}
 	var out []staleEntry
 	for _, e := range from {
-		if !held.holds(e.Path, e.hashes) && !reserved.holds(e.Path) {
+		if !held.holds(e.Path, e.hashes) {
 			out = append(out, e)
 		}
 	}
-	return out
+	return s.withoutReserved(out, held.paths, folders)
+}
+
+func (s *Streamer) withoutReserved(from []staleEntry, paths []string, folders func() []string) []staleEntry {
+	if len(from) == 0 {
+		return nil
+	}
+	if folders != nil {
+		paths = append(paths, folders()...)
+	}
+	names := make([]string, len(from))
+	for i, e := range from {
+		names[i] = e.Path
+	}
+	reserved, err := reservedEntries(s.cfg.DataDir, paths, names)
+	if err != nil {
+		log.Printf("streamer: cache expiry skipped: %v", err)
+		return nil
+	}
+	return slices.DeleteFunc(from, func(e staleEntry) bool { return reserved[e.Path] })
 }
 
 func (s *Streamer) setUnidentified(n int) {

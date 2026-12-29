@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/ai"
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/gluetun"
 	"github.com/lgldsilva/jackui/internal/handlers"
@@ -167,9 +170,12 @@ func downloadsInCache(downloadDir, dataDir string) bool {
 	if downloadDir == "" || filepath.Clean(downloadDir) == filepath.Clean(dataDir) {
 		return true
 	}
-	a, errA := os.Stat(downloadDir)
-	b, errB := os.Stat(dataDir)
-	return errA == nil && errB == nil && os.SameFile(a, b)
+	a, err := boundedfs.Default.Stat(downloadDir)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist) // cannot tell: as if it were
+	}
+	b, err := os.Stat(dataDir)
+	return err == nil && os.SameFile(a, b)
 }
 
 // reservedFolders is every folder this node is configured to keep files in. The

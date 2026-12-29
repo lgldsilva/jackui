@@ -7,80 +7,97 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 )
 
-// reservedTimeout bounds the reading of the configured folders: one may be on a
-// mount that hangs.
+// reservedTimeout bounds the whole search for what others keep in the cache: a
+// path may be on a mount that hangs, and torrents may be waiting to open.
 const reservedTimeout = 10 * time.Second
 
-// reservedFolders tells which cache entries lead to a configured folder.
-type reservedFolders struct {
-	dataDir string
-	entries map[string]bool
-	// same are those folders and everything above them, to recognise one that
-	// has another path here (a bind mount).
-	same []os.FileInfo
-}
-
-// findReserved fails when a folder cannot be read, unless it does not exist:
-// then nobody can tell what an entry holds.
-func findReserved(dataDir string, folders func() []string) (*reservedFolders, error) {
-	r := &reservedFolders{dataDir: dataDir, entries: map[string]bool{}}
-	if folders == nil {
-		return r, nil
-	}
-	roots := cacheRoots(dataDir)
-	seen := map[string]bool{}
-	for _, folder := range folders() {
-		if folder == "" {
-			continue
-		}
-		real, err := boundedfs.Do(reservedTimeout, func(context.Context) (string, error) { return filepath.EvalSymlinks(folder) })
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+// reservedEntries tells which of these cache entries are, contain or are in one
+// of paths, by name, through a link or a bind mount. It fails when it cannot
+// tell, except for a path that does not exist.
+func reservedEntries(dataDir string, paths, entries []string) (map[string]bool, error) {
+	return boundedfs.Do(reservedTimeout, func(ctx context.Context) (map[string]bool, error) {
+		r := reservedSearch{ctx: ctx, seen: map[string]bool{}, same: map[uint64][]os.FileInfo{}, named: map[string]bool{}}
+		r.roots = []string{filepath.Clean(dataDir)}
+		if real, err := filepath.EvalSymlinks(dataDir); err != nil {
 			return nil, err
+		} else if real != r.roots[0] {
+			r.roots = append(r.roots, real)
 		}
-		for _, p := range []string{folder, real} {
-			if p == "" {
-				continue
-			}
-			if name := entryOf(roots, p); name != "" {
-				r.entries[name] = true
-			}
-			if err := r.addChain(p, seen); err != nil {
+		for _, p := range paths {
+			if err := r.add(p); err != nil {
 				return nil, err
 			}
 		}
-	}
-	return r, nil
+		out := map[string]bool{}
+		for _, name := range entries {
+			held, err := r.leadsThere(filepath.Join(dataDir, name))
+			if err != nil {
+				return nil, err
+			}
+			out[name] = held || r.named[name]
+		}
+		return out, nil
+	})
 }
 
-func (r *reservedFolders) addChain(p string, seen map[string]bool) error {
-	for p = filepath.Clean(p); !seen[p]; p = filepath.Dir(p) {
-		seen[p] = true
-		fi, err := boundedfs.Default.Stat(p)
-		if errors.Is(err, fs.ErrNotExist) {
+// missing: nothing can be at a path that goes through a file either.
+func missing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+type reservedSearch struct {
+	ctx   context.Context
+	roots []string // the cache folder, as configured and as it really is
+	named map[string]bool
+	seen  map[string]bool
+	// same are the paths and everything above them, by inode, to recognise one
+	// that has another name in the cache.
+	same map[uint64][]os.FileInfo
+}
+
+func (r *reservedSearch) add(p string) error {
+	if p == "" {
+		return nil
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil && !missing(err) {
+		return err
+	}
+	for _, p := range []string{p, real} {
+		if p == "" {
+			continue
+		}
+		r.named[entryOf(r.roots, p)] = true
+		if err := r.addChain(filepath.Clean(p)); err != nil {
+			return err
+		}
+	}
+	return r.ctx.Err()
+}
+
+func (r *reservedSearch) addChain(p string) error {
+	for ; !r.seen[p]; p = filepath.Dir(p) {
+		r.seen[p] = true
+		fi, err := os.Stat(p)
+		if missing(err) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		r.same = append(r.same, fi)
+		r.same[inodeOf(fi)] = append(r.same[inodeOf(fi)], fi)
 	}
 	return nil
 }
 
-func (r *reservedFolders) holds(name string) bool {
-	if r.entries[name] {
-		return true
-	}
-	fi, err := os.Stat(filepath.Join(r.dataDir, name))
-	if err != nil {
-		return true
-	}
-	for _, other := range r.same {
+func (r *reservedSearch) known(fi os.FileInfo) bool {
+	for _, other := range r.same[inodeOf(fi)] {
 		if os.SameFile(fi, other) {
 			return true
 		}
@@ -88,13 +105,31 @@ func (r *reservedFolders) holds(name string) bool {
 	return false
 }
 
-// cacheRoots is the cache folder as configured and as it really is.
-func cacheRoots(dataDir string) []string {
-	roots := []string{filepath.Clean(dataDir)}
-	if real, err := filepath.EvalSymlinks(dataDir); err == nil && real != roots[0] {
-		roots = append(roots, real)
+// leadsThere looks at the entry and at every folder in it.
+func (r *reservedSearch) leadsThere(entry string) (bool, error) {
+	fi, err := os.Stat(entry)
+	if err != nil || r.known(fi) {
+		return true, nil // gone or a broken link: not ours to expire now
 	}
-	return roots
+	found := false
+	err = filepath.WalkDir(entry, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil {
+			err = r.ctx.Err()
+		}
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if r.known(fi) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found, err
 }
 
 // entryOf is the cache entry that is path or contains it, "" when none does.
