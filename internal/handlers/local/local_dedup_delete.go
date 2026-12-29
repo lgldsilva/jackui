@@ -69,14 +69,8 @@ func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Stre
 		if !ok {
 			return
 		}
-		if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+		if !mayDeleteDups(b, c, req) {
 			return
-		}
-		for _, p := range req.Paths {
-			if !dedupAllowed(c, req.Mount, p, "delete") {
-				refuseResource(c)
-				return
-			}
 		}
 		visible := filterVisibleDedupPaths(c, s, req.Mount, req.Paths)
 		if len(visible) == 0 {
@@ -94,13 +88,32 @@ func LocalDuplicatesDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Stre
 		stop := keepResponseAlive(c)
 		res := d.run(c.Request.Context(), visible, keep)
 		stop()
-		for _, p := range req.Paths {
-			if !slices.Contains(visible, p) { // reads as a file that is not there
-				res.Refused = append(res.Refused, dedupRefusal{Path: p, Reason: refusedNotFile})
-			}
-		}
+		res.refuseHidden(req.Paths, visible)
 		c.JSON(http.StatusOK, res)
 	}
+}
+
+// refuseHidden reports the paths behind the curtain as files that are not there.
+func (r *dedupResult) refuseHidden(paths, visible []string) {
+	for _, p := range paths {
+		if !slices.Contains(visible, p) {
+			r.Refused = append(r.Refused, dedupRefusal{Path: p, Reason: refusedNotFile})
+		}
+	}
+}
+
+// mayDeleteDups answers the request itself when the caller may not.
+func mayDeleteDups(b *lb.Browser, c *gin.Context, req dedupDeleteReq) bool {
+	if !CheckMountAccess(b, c, req.Mount) || !canModifyMount(c, req.Mount) {
+		return false
+	}
+	for _, p := range req.Paths {
+		if !dedupAllowed(c, req.Mount, p, "delete") {
+			refuseResource(c)
+			return false
+		}
+	}
+	return true
 }
 
 func bindDedupDeleteReq(c *gin.Context) (dedupDeleteReq, bool) {
