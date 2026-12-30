@@ -174,7 +174,11 @@ func (c *Client) recordInterpretFailure(ctx context.Context, s Slot, err error) 
 		c.breaker.recordRateLimit(s.Provider, retryAfterOf(err))
 		return
 	}
-	// errModelNotFound included: never spawn healProvider from chat.
+	// Ordinary callers replace a missing model; opening its breaker from here
+	// would keep them from ever noticing.
+	if errors.Is(err, errModelNotFound) {
+		return
+	}
 	c.breaker.recordFailure(s.ID)
 }
 

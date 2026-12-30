@@ -172,9 +172,9 @@ func TestChatAccessActiveAndInactive(t *testing.T) {
 	check()
 
 	// Deny Search for bia (user) and caio (paired device) → 403 once policy is active.
-	e.want(t, call{"root", "PUT", "/api/auth/users/" + jsonInt(e.ids["bia"]) + "/permissions", `{"overrides":{"search":false}}`}, http.StatusOK)
+	e.want(t, call{"root", "PUT", "/api/auth/users/" + jsonInt(e.ids["bia"]) + "/permissions", `{"version":0,"overrides":{"search":false}}`}, http.StatusOK)
 	e.want(t, call{"bia", "POST", "/api/chat/interpret", body}, http.StatusForbidden)
-	e.want(t, call{"root", "PUT", "/api/auth/users/" + jsonInt(e.ids["caio"]) + "/permissions", `{"overrides":{"search":false}}`}, http.StatusOK)
+	e.want(t, call{"root", "PUT", "/api/auth/users/" + jsonInt(e.ids["caio"]) + "/permissions", `{"version":0,"overrides":{"search":false}}`}, http.StatusOK)
 	e.want(t, call{"tv", "POST", "/api/chat/interpret", body}, http.StatusForbidden)
 }
 

@@ -48,6 +48,7 @@ func TestReadOnlyGuard(t *testing.T) {
 		{http.MethodPost, "/api/auth/logout", http.StatusNoContent},
 		{http.MethodPost, "/api/auth/sessions", http.StatusNoContent},
 		{http.MethodPost, "/api/watchlists/schedule/parse", http.StatusNoContent},
+		{http.MethodPost, "/api/chat/interpret", http.StatusNoContent},
 		{http.MethodPost, "/api/auth/sessions/revoke-others", http.StatusServiceUnavailable},
 		{http.MethodPost, "/api/auth/media-token-x", http.StatusServiceUnavailable},
 	}

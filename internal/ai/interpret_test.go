@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -290,15 +291,16 @@ func TestInterpretDeadlineAndCancelDoNotTripBreaker(t *testing.T) {
 }
 
 func TestInterpretManyCancellationsDoNotAccumulateWait(t *testing.T) {
-	release := make(chan struct{})
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-release:
+		_, _ = io.Copy(io.Discard, r.Body) // else the server misses the disconnect
+		if calls.Add(1) == 1 {             // the cancelled chat message
+			<-r.Context().Done()
+			return
 		}
+		jsonChat(`{"title":"Duna","year":2021,"kind":"movie"}`, http.StatusOK)(w, r)
 	}))
 	defer srv.Close()
-	defer close(release)
 
 	c := freeClientForSlots(Slot{ID: "google:m", Provider: "google", Model: "m", BaseURL: srv.URL, Free: true})
 	c.limiter = newProviderLimiter(map[string]int{"google": 300}) // 200ms interval
@@ -320,11 +322,11 @@ func TestInterpretManyCancellationsDoNotAccumulateWait(t *testing.T) {
 		}
 	}
 
-	// A normal AI reserve immediately after must wait at most one interval (~200ms),
+	// An ordinary AI call immediately after must wait at most one interval (~200ms),
 	// never 30 * 200ms.
 	start := time.Now()
-	if err := c.limiter.reserve(context.Background(), "google"); err != nil {
-		t.Fatalf("reserve: %v", err)
+	if res, _, err := c.IdentifyTitle(context.Background(), "Duna.2021.mkv"); err != nil || res == nil || res.Title != "Duna" {
+		t.Fatalf("IdentifyTitle: %+v, %v", res, err)
 	}
 	if d := time.Since(start); d > 350*time.Millisecond {
 		t.Fatalf("normal AI call waited %v after cancelled chat burst", d)
@@ -374,6 +376,30 @@ func TestInterpretRedactsProviderErrorBodyAndDoesNotHeal(t *testing.T) {
 	}
 	if _, healing := c.healing.Load("groq"); healing {
 		t.Fatal("Interpret must not trigger healProvider")
+	}
+	// The next ordinary caller must still reach the slot: it is what heals it.
+	_, _ = c.Interpret(context.Background(), sentinel, nil)
+	if !c.breaker.available("groq", "groq:dead") {
+		t.Fatal("a missing model closed the slot to the callers that heal it")
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestInterpretSetsItsOwnDeadline(t *testing.T) {
+	c := freeClientForSlots(Slot{ID: "groq:m", Provider: "groq", Model: "m", BaseURL: "http://ai.test", Free: true})
+	var left time.Duration
+	c.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if at, ok := r.Context().Deadline(); ok {
+			left = time.Until(at)
+		}
+		return nil, errors.New("offline")
+	})}
+	_, _ = c.Interpret(context.Background(), "duna", nil)
+	if left <= InterpretTimeout-5*time.Second || left > InterpretTimeout {
+		t.Fatalf("deadline in %v, want about %v", left, InterpretTimeout)
 	}
 }
 

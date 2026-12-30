@@ -92,11 +92,11 @@ func (l *Limiter) blockedWait(b *userBucket, now time.Time) (time.Duration, bool
 	if b.inFlight {
 		return time.Second, true
 	}
+	if len(b.day) >= l.perDay { // the longer wait answers for both
+		return clampWait(b.day[0].Add(dayWindow).Sub(now)), true
+	}
 	if len(b.minute) >= l.perMinute {
 		return clampWait(b.minute[0].Add(minuteWindow).Sub(now)), true
-	}
-	if len(b.day) >= l.perDay {
-		return clampWait(b.day[0].Add(dayWindow).Sub(now)), true
 	}
 	return 0, false
 }

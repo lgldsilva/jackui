@@ -92,7 +92,14 @@ func TestChatPrivacyNoLeakInErrorOrLog(t *testing.T) {
 	tm := auth.NewTokenManager([]byte("test-secret-0123456789abcdef0123"), 15*time.Minute)
 	aiClient := newTestAIClient(t, "groq", "llama-test", srv.URL)
 	h := NewHandler(aiClient, func() bool { return true })
-	r := newChatRouter(h, tm)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	var ginErrs []string
+	r.Use(middleware.SlogAccessLog(slog.Default(), nil), auth.Required(tm), func(c *gin.Context) {
+		c.Next()
+		ginErrs = append(ginErrs, c.Errors.Errors()...)
+	})
+	r.POST("/api/chat/interpret", h.Interpret())
 	tok := signToken(t, tm, 7, auth.RoleUser)
 
 	// Attempting to pass extra sentinel fields (filename/result/magnet) must fail 400
@@ -116,13 +123,6 @@ func TestChatPrivacyNoLeakInErrorOrLog(t *testing.T) {
 
 	// Normal request whose provider echoes the user's message in an error must
 	// return 503 with a fixed message and log nothing about the message.
-	var ginErrs []string
-	r.POST("/api/chat/check-err", func(c *gin.Context) {
-		h.Interpret()(c)
-		for _, e := range c.Errors {
-			ginErrs = append(ginErrs, e.Error())
-		}
-	})
 	body, _ := json.Marshal(map[string]any{"message": msgSentinel})
 	req = httptest.NewRequest(http.MethodPost, "/api/chat/interpret", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+tok)
@@ -134,6 +134,9 @@ func TestChatPrivacyNoLeakInErrorOrLog(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), msgSentinel) {
 		t.Fatalf("response leaked message sentinel: %s", w.Body.String())
+	}
+	if !strings.Contains(logBuf.String(), "http request") {
+		t.Fatal("the access log is not under test")
 	}
 	if strings.Contains(logBuf.String(), msgSentinel) {
 		t.Fatalf("logs leaked message sentinel: %s", logBuf.String())
@@ -391,5 +394,20 @@ func TestRespondInterpretErrorBranches(t *testing.T) {
 		if w.Code != tc.want || !strings.Contains(w.Body.String(), tc.contain) {
 			t.Errorf("%v: status=%d body=%s, want %d containing %q", tc.err, w.Code, w.Body.String(), tc.want, tc.contain)
 		}
+	}
+}
+
+func TestLimiterReportsTheLongestWait(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	l := NewLimiter()
+	l.now = func() time.Time { return now }
+	l.perMinute, l.perDay = 1, 1
+	release, _, ok := l.acquire(1)
+	if !ok {
+		t.Fatal("first request refused")
+	}
+	release()
+	if _, wait, ok := l.acquire(1); ok || wait != dayWindow {
+		t.Fatalf("wait %v ok=%v, want the daily quota's %v", wait, ok, dayWindow)
 	}
 }

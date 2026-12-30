@@ -32,6 +32,7 @@ var readOnlyExact = map[string]bool{
 	"/api/auth/logout":               true,
 	"/api/auth/sessions":             true,
 	"/api/watchlists/schedule/parse": true,
+	"/api/chat/interpret":            true,
 }
 
 // ReadOnlyGuard answers 503 to state-changing requests while degraded() is true,
