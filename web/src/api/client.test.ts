@@ -54,7 +54,7 @@ describe('streamAdd info_hash hint', () => {
     await streamAdd('http://jackett:9117/dl/x', 'video', HASH.toUpperCase())
     expect(postMock).toHaveBeenCalledWith('/stream/add', {
       magnet: 'http://jackett:9117/dl/x', kind: 'video', infoHash: HASH.toUpperCase(),
-    })
+    }, undefined)
   })
 
   it('omits a missing or malformed infoHash (body unchanged for old callers)', async () => {
@@ -71,7 +71,7 @@ describe('streamAdd info_hash hint', () => {
     getMock.mockResolvedValue({ status: 404, data: {} })
     const miss = 'c'.repeat(40) // fresh hash: not in the peek cache
     await resolveTorrentInfo('http://jackett:9117/dl/y', miss)
-    expect(postMock).toHaveBeenCalledWith('/stream/add', { magnet: 'http://jackett:9117/dl/y', infoHash: miss })
+    expect(postMock).toHaveBeenCalledWith('/stream/add', { magnet: 'http://jackett:9117/dl/y', infoHash: miss }, undefined)
   })
 })
 
