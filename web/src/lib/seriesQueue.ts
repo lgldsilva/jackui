@@ -86,7 +86,11 @@ type Ticked = {
   readonly files: ReadonlyMap<string, { readonly episodes: ReadonlyMap<number, number>; readonly aligned: number }>
 }
 
-const releaseKey = (season: number, source: SeriesSource) => `${season}/${source.info.infoHash.toLowerCase()}`
+function releaseKey(season: number, { file, info }: SeriesSource) {
+  // Neither end of a bulk change can rely on the worker's automatic file pick.
+  if (!Number.isInteger(file.index) || file.index < 0 || !info.infoHash) return ''
+  return `${season}/${info.infoHash.toLowerCase()}`
+}
 
 function ticked(choices: readonly SeriesChoice[], selected: ReadonlyMap<number, number>): Ticked {
   const seasons = new Map<number, number>()
@@ -97,9 +101,8 @@ function ticked(choices: readonly SeriesChoice[], selected: ReadonlyMap<number, 
     const { season } = choice.episode
     seasons.set(season, (seasons.get(season) ?? 0) + 1)
     choice.sources.forEach((source, at) => {
-      // An automatic file, or a hash nobody knows, names no file of a torrent.
-      if (source.file.index < 0 || !source.info.infoHash) return
       const key = releaseKey(season, source)
+      if (!key) return
       const entry = files.get(key) ?? { episodes: new Map<number, number>(), aligned: 0 }
       entry.episodes.set(index, at)
       if (at === option) entry.aligned++
@@ -109,14 +112,12 @@ function ticked(choices: readonly SeriesChoice[], selected: ReadonlyMap<number, 
   return { seasons, files }
 }
 
-// The episode itself counts as on the release when its release has a file for it.
 function spreadOf(by: Ticked, { episode: { season } }: SeriesChoice, source: SeriesSource): Spread | undefined {
   const entry = by.files.get(releaseKey(season, source))
   if (!entry) return undefined
   const changes = entry.episodes.size - entry.aligned
   if (!changes) return undefined
-  const others = entry.episodes.size - (source.file.index >= 0 ? 1 : 0)
-  return { changes, keeps: (by.seasons.get(season) ?? 0) - 1 - others }
+  return { changes, keeps: (by.seasons.get(season) ?? 0) - entry.episodes.size }
 }
 
 // One entry per ticked episode with something to apply; the rest are left out.
@@ -142,7 +143,7 @@ export function applyRelease(choices: readonly SeriesChoice[], selected: Readonl
   const source = choice?.sources[selected.get(index) ?? -1]
   if (!choice || !source) return next
   const entry = ticked(choices, selected).files.get(releaseKey(choice.episode.season, source))
-  for (const [other, option] of entry?.episodes ?? new Map<number, number>()) if (other !== index) next.set(other, option)
+  if (entry) for (const [other, option] of entry.episodes) next.set(other, option)
   return next
 }
 

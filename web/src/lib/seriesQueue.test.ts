@@ -182,8 +182,16 @@ it('needs an identified file: an automatic source is neither a target nor a rele
   expect(releaseSpreads(choices, selected).get(0)).toEqual({ changes: 1, keeps: 2 })
   expect([...applyRelease(choices, selected, 0)]).toEqual([[0, 0], [1, 0], [2, 1], [3, 0]])
   // An automatic file names no file of a torrent: nothing follows from it.
-  expect(releaseSpreads(choices, selected).get(3)).toBeUndefined()
-  expect(applyRelease(choices, selected, 3)).toEqual(selected)
+  for (const index of [1, 3]) {
+    expect(releaseSpreads(choices, selected).get(index)).toBeUndefined()
+    expect(applyRelease(choices, selected, index)).toEqual(selected)
+  }
+})
+it('ignores incomplete file indices and missing torrent identities', () => {
+  const choices = [filmed(1, 1, ['a', 0]), filmed(1, 2, ['b', 0], ['a', Number.NaN]), filmed(1, 3, ['a', 2])]
+  Reflect.deleteProperty(choices[2].sources[0].info, 'infoHash')
+  expect(applyRelease(choices, all(choices), 0)).toEqual(all(choices))
+  expect(releaseSpreads(choices, all(choices)).size).toBe(0)
 })
 it('matches the torrent whatever the case of its hash, but never without one', () => {
   const upper = (c: SeriesChoice): SeriesChoice => ({ ...c, sources: c.sources.map(s => ({ ...s, info: { ...s.info, infoHash: s.info.infoHash.toUpperCase() } })) })

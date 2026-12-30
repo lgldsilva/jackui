@@ -165,7 +165,7 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
       {t('seriesDownload.partial', { search: plan.failedSearches, metadata: plan.failedMetadata })}
     </p>}
     {report && <SeriesReport report={report} folders={folders} choose={(hash, dest) => setFolders(prev => new Map(prev).set(hash, dest))} />}
-    <div className="sticky top-0 z-10 border border-default bg-surface-secondary p-3 rounded-xl flex gap-3 flex-wrap items-center">
+    <div className="sticky top-[calc(3rem+1px+env(safe-area-inset-top,0px))] md:top-0 z-10 border border-default bg-surface-secondary p-3 rounded-xl flex gap-3 flex-wrap items-center">
       <div className="flex-1 min-w-40">
         <p className="font-semibold">{t('seriesDownload.picked', { count: files.length, total: plan.choices.length })}</p>
         <p className="text-sm text-text-secondary">{t('seriesDownload.estimate', { size: formatBytesOrDash(bytes) })}</p>
@@ -187,6 +187,7 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
     </fieldset>}
     {large.info && <DriveLargeWarning info={large.info} confirmed={large.confirmed} onConfirm={large.setConfirmed} />}
     <p className="text-sm text-text-secondary">{t('seriesDownload.legend')}</p>
+    {!report && (spreads.size > 0 || undo) && <p className="text-sm text-text-secondary">{t('seriesDownload.applyHint')}</p>}
     {!drive && files.some(p => p.source.file.index < 0) && <p className="text-sm">{t('seriesDownload.autoHint')}</p>}
     <fieldset disabled={busy || !!report} className="min-w-0 space-y-3">
       {!report && <div className="flex gap-4 flex-wrap">

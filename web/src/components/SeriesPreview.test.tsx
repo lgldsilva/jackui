@@ -37,6 +37,7 @@ afterEach(cleanup)
 it('offers the release of an episode to the compatible episodes of its season, applies it and undoes it', () => {
   render(ui({ choices, failedMetadata: 0, failedSearches: 0 }))
   expect(apply(1, 1, 8)).toBeInTheDocument()
+  expect(screen.getByText(i18n.t('seriesDownload.applyHint'))).toBeInTheDocument()
   expect(row(1, 1)).toHaveTextContent(i18n.t('seriesDownload.applyKeeps', { count: 1 }))
   // A single and an owned episode have nothing to spread, and nothing else changed.
   expect(within(row(1, 2)).queryByRole('button')).toBeNull()
@@ -103,5 +104,6 @@ it('spreads within the season of the episode, whether one season or all were sea
 it('shows nothing new when no two episodes share a release', () => {
   render(ui({ choices: [filmed(1, 1, ['x', 1]), filmed(1, 2, ['y', 1])], failedMetadata: 0, failedSearches: 0 }, nothing))
   expect(document.querySelectorAll('li button')).toHaveLength(0)
+  expect(screen.queryByText(i18n.t('seriesDownload.applyHint'))).toBeNull()
   expect(undo()).toBeNull()
 })

@@ -63,6 +63,7 @@
     "keepOpen": "Keep this page open until it finishes.",
     "onlyMissing": "Select only missing",
     "toggleSeason": "Select or clear season {{season}}",
+    "applyHint": "Applying a source only guarantees the same torrent for selected episodes in this season with an identified file in it.",
     "apply_one": "Apply this source to {{count}} compatible episode",
     "apply_other": "Apply this source to {{count}} compatible episodes",
     "applyKeeps_one": "{{count}} episode will keep its current source.",
