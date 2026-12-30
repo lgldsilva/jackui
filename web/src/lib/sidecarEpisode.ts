@@ -22,11 +22,20 @@ function named(segment: string, stem: string): boolean {
   return stem !== '' && name.startsWith(stem) && !/^[\p{L}\p{N}]/u.test(name.slice(stem.length))
 }
 
-// The videos whose name the sidecar (or its folder) starts with, the longest
-// name winning; the one in the sidecar's own folder settles a tie.
+// The sidecar's path and a video's, without the folders both sit in: those
+// (Serie.S01E01-E10/) say nothing about either.
+function apart(sidecar: string, video: string): [string[], string[]] {
+  let a = split(sidecar)
+  let b = split(video)
+  if (a.length === 1) b = b.slice(-1) // local sidecars come without their folder
+  while (a.length > 1 && b.length > 1 && a[0] === b[0]) { a = a.slice(1); b = b.slice(1) }
+  return [a, b]
+}
+
+// The videos whose name the sidecar (or a folder of its own) starts with, the
+// longest name winning; the one in the sidecar's own folder settles a tie.
 function owners(sidecar: string, videos: readonly string[]): string[] {
-  const segments = split(sidecar)
-  const matches = videos.filter(v => segments.some(s => named(s, stemOf(v))))
+  const matches = videos.filter(v => apart(sidecar, v)[0].some(s => named(s, stemOf(v))))
   const longest = Math.max(0, ...matches.map(v => stemOf(v).length))
   const best = matches.filter(v => stemOf(v).length === longest)
   const beside = best.filter(v => folderOf(v) === folderOf(sidecar))
@@ -34,17 +43,14 @@ function owners(sidecar: string, videos: readonly string[]): string[] {
 }
 
 export function sidecarFitsVideo(sidecar: string, video: string, videos: readonly string[]): boolean {
+  const [a, b] = apart(sidecar, video)
+  const theirName = episodeIn(a.slice(-1))
+  const myName = episodeIn(b.slice(-1))
+  if (theirName && myName) return theirName === myName
   const found = owners(sidecar, videos)
-  if (found.length > 0) {
-    if (!found.includes(video)) return false
-    if (found.length === 1 && stemOf(video) !== '') return true
-  }
-  let a = split(sidecar)
-  let b = split(video)
-  if (a.length === 1) b = b.slice(-1) // local sidecars come without their folder
-  // A folder both share (S01E01-E10/) says nothing about either.
-  while (a.length > 1 && b.length > 1 && a[0] === b[0]) { a = a.slice(1); b = b.slice(1) }
-  const mine = episodeIn(b)
+  if (found.length > 0 && !found.includes(video)) return false
+  if (found.length === 1) return true
   const theirs = episodeIn(a)
+  const mine = episodeIn(b)
   return !mine || !theirs || mine === theirs
 }

@@ -519,6 +519,17 @@ describe('effective subtitle across the player, TV and saved choice', () => {
     await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3 }, { sidecar: 3 })
   })
 
+  it.each([[0, null], [1, 2]])('reads the episode in a Subs folder of a season torrent (file %s)', async (file, picked) => {
+    const root = 'Serie.S01E01-E10/'
+    const video = (index: number, path: string) => ({ index, path, size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' as const })
+    const files = [video(0, `${root}Serie.S01E01.mkv`), video(1, `${root}Serie.S01E02.mkv`)]
+    mocks.streamSidecars.mockResolvedValue([{ index: 2, path: `${root}Subs/S01E02.pt.srt`, size: 1, language: 'pt', format: 'srt' }])
+    const { result } = await player({ info: { ...torrentInfo(), files } })
+    await act(async () => result.current.switchFile(file))
+    expect(result.current.sidecars).toHaveLength(1)
+    expect(result.current.sidecarIdx).toBe(picked)
+  })
+
   it('still auto-picks a sidecar with no episode tag', async () => {
     const untagged = { index: 3, path: 'Serie.pt.srt', size: 1, language: 'pt', format: 'srt' as const }
     mocks.streamSidecars.mockResolvedValue([untagged])
