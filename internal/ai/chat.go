@@ -186,6 +186,10 @@ func httpResponseError(s Slot, status int, raw string, retryAfter time.Duration)
 }
 
 func (c *Client) chat(ctx context.Context, s Slot, system, user string, jsonMode bool) (content string, latency time.Duration, tokens int, err error) {
+	return c.chatPaced(ctx, s, system, user, jsonMode, true)
+}
+
+func buildChatHTTPRequest(ctx context.Context, s Slot, system, user string, jsonMode bool) (*http.Request, error) {
 	reqBody := chatReq{
 		Model:       s.Model,
 		Temperature: 0, // deterministic — we want the same title every time
@@ -209,17 +213,28 @@ func (c *Client) chat(ctx context.Context, s Slot, system, user string, jsonMode
 	body, _ := json.Marshal(reqBody)
 	req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL+"/chat/completions", bytes.NewReader(body))
 	if reqErr != nil {
-		return "", 0, 0, httpretry.RedactURL(reqErr)
+		return nil, httpretry.RedactURL(reqErr)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if s.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+s.apiKey)
 	}
+	return req, nil
+}
 
+// chatPaced sends one completion request. pace=false skips limiter.reserve for
+// callers that already claimed a non-blocking slot via tryReserve (never both).
+func (c *Client) chatPaced(ctx context.Context, s Slot, system, user string, jsonMode, pace bool) (content string, latency time.Duration, tokens int, err error) {
+	req, reqErr := buildChatHTTPRequest(ctx, s, system, user, jsonMode)
+	if reqErr != nil {
+		return "", 0, 0, reqErr
+	}
 	// Respect the provider's requests/min cap BEFORE starting the clock, so the throttle
 	// wait isn't charged to the model's measured latency. No-op for unthrottled providers.
-	if e := c.limiter.reserve(ctx, s.Provider); e != nil {
-		return "", 0, 0, e
+	if pace {
+		if e := c.limiter.reserve(ctx, s.Provider); e != nil {
+			return "", 0, 0, e
+		}
 	}
 	start := time.Now()
 	resp, doErr := c.http.Do(req)
@@ -233,16 +248,20 @@ func (c *Client) chat(ctx context.Context, s Slot, system, user string, jsonMode
 	if e := httpResponseError(s, resp.StatusCode, string(raw), parseRetryAfter(resp.Header.Get("Retry-After"))); e != nil {
 		return "", latency, 0, e
 	}
+	content, tokens, err = decodeChatResponse(s, raw)
+	return content, latency, tokens, err
+}
 
+func decodeChatResponse(s Slot, raw []byte) (string, int, error) {
 	var cr chatResp
 	if e := json.Unmarshal(raw, &cr); e != nil {
-		return "", latency, 0, fmt.Errorf("ai: %s bad json: %w", s.ID, e)
+		return "", 0, fmt.Errorf("ai: %s bad json: %w", s.ID, e)
 	}
 	if cr.Error != nil && cr.Error.Message != "" {
-		return "", latency, 0, fmt.Errorf("ai: %s error: %s", s.ID, cr.Error.Message)
+		return "", 0, fmt.Errorf("ai: %s error: %s", s.ID, cr.Error.Message)
 	}
 	if len(cr.Choices) == 0 {
-		return "", latency, 0, fmt.Errorf("ai: %s returned no choices", s.ID)
+		return "", 0, fmt.Errorf("ai: %s returned no choices", s.ID)
 	}
-	return cr.Choices[0].Message.Content, latency, cr.Usage.TotalTokens, nil
+	return cr.Choices[0].Message.Content, cr.Usage.TotalTokens, nil
 }

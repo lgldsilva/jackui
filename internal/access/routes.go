@@ -62,6 +62,7 @@ var routeRules = []routeRule{
 	{anyMethod, "/api/publication/drive/*", Admin},
 
 	// External search and discovery.
+	{"POST", "/api/chat/interpret", Search},
 	{get, "/api/search", Search},
 	{get, "/api/search/stream", Search},
 	{get, "/api/indexers", Search},

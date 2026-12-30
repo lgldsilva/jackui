@@ -16,6 +16,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/edgeproxy"
 	"github.com/lgldsilva/jackui/internal/gluetun"
 	"github.com/lgldsilva/jackui/internal/handlers"
+	"github.com/lgldsilva/jackui/internal/handlers/chat"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
 	"github.com/lgldsilva/jackui/internal/httpretry"
 	"github.com/lgldsilva/jackui/internal/logging"
@@ -189,7 +190,10 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	// shell script inside the gluetun netns, not a browser, so it can't carry a JWT.
 	router.POST("/api/stream/peer-port/refresh", peerPortRefreshHandler(os.Getenv("JACKUI_GLUETUN_CONTROL_URL"), deps.streamSrv, deps.restart))
 	router.GET("/api/auth/config", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"enabled": deps.cfg.Auth.Enabled})
+		c.JSON(http.StatusOK, gin.H{
+			"enabled":     deps.cfg.Auth.Enabled,
+			"chatEnabled": chat.Available(deps.cfg.ChatEnabled, deps.cfg.Auth.Enabled, deps.aiClient),
+		})
 	})
 
 	// Transmission RPC compatibility — so Sonarr/Radarr/Prowlarr can talk to
@@ -264,6 +268,10 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	api.Use(middleware.Incognito())
 	api.Use(middleware.RevealHidden())
 	{
+		chatHandler := chat.NewHandler(deps.aiClient, func() bool {
+			return deps.cfg.ChatEnabled && deps.cfg.Auth.Enabled
+		})
+		api.POST("/chat/interpret", middleware.BodyLimit(chat.MaxBodyBytes, nil), chatHandler.Interpret())
 		api.GET("/classify", handlers.ClassifyCategory(deps.aiClient))
 		api.POST("/diag/log", handlers.ClientLog())
 		api.GET("/search", seriesSearchRoute(deps, handlers.Search(deps.jackettClient, deps.historyStore, deps.streamSrv.Favorites(), deps.downloadsStore)))

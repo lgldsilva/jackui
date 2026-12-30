@@ -73,3 +73,24 @@ func (l *providerLimiter) reserve(ctx context.Context, provider string) error {
 		return ctx.Err()
 	}
 }
+
+// tryReserve claims the provider's next slot only when it is free right now,
+// without sleeping or queuing future callers (cancelled chat messages must not
+// pile up backoff for shared AI calls). Returns false when busy.
+func (l *providerLimiter) tryReserve(provider string) bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	iv, ok := l.intervals[provider]
+	if !ok || iv <= 0 {
+		return true
+	}
+	now := time.Now()
+	if l.nextFree[provider].After(now) {
+		return false
+	}
+	l.nextFree[provider] = now.Add(iv)
+	return true
+}

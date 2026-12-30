@@ -12,6 +12,8 @@ func TestClassify(t *testing.T) {
 		{"PUT", "/api/auth/users/:id/permissions", Admin},
 		{"POST", "/api/admin/permissions/activate", Admin},
 		{"GET", "/api/admin/audit", Admin},
+		{"POST", "/api/chat/interpret", Search},
+		{"GET", "/api/chat/interpret", Deny},
 		{"GET", "/api/search", Search},
 		{"GET", "/api/tmdb/trending", Search},
 		{"GET", "/api/tmdb/search/tv", Search},
