@@ -23,13 +23,14 @@ var packStatSlots = make(chan struct{}, 4)
 
 type packRetry struct {
 	file  int
+	read  segments.Extent // failed block within file, empty for a stat failure
 	delay time.Duration
 	next  time.Time
 }
 
 func (r packRetry) failed(i int, now time.Time) packRetry {
 	delay := min(time.Hour, max(2*time.Minute, 2*r.delay))
-	return packRetry{file: i, delay: delay, next: now.Add(delay)}
+	return packRetry{file: i, read: r.read, delay: delay, next: now.Add(delay)}
 }
 
 func (s *Streamer) setPackRetry(ctx context.Context, seed *torrent.Torrent, retry packRetry) {
@@ -122,6 +123,7 @@ type packStorage struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	failed     func()
+	failure    atomic.Pointer[packRetry]
 	open       func(string) (packFile, error)
 	timeout    time.Duration
 	layout     map[int]string
@@ -174,6 +176,7 @@ type packFile interface {
 // A Drive read under load often takes longer than a stat, and a failed one
 // closes the replacement. Stopping it never waits for this: closing cancels.
 const packReadTimeout = 30 * time.Second
+const packBlockSize = 64 << 10
 
 // A wedged syscall keeps its slot even after the caller stops waiting. Keep
 // peer reads independent of validation and bound them across all openings.
@@ -203,22 +206,25 @@ func (p packPiece) copyTo(w io.Writer, off, size int64) (int64, error) {
 	case packReadSlots <- struct{}{}:
 		go p.readChunks(ctx, segments.Extent{Start: p.p.Offset() + off, Length: size}, chunks)
 	case <-ctx.Done():
-		return 0, p.readError(ctx.Err())
+		return 0, ctx.Err() // no slot, no evidence against the file
 	}
 	var n int64
+	readError := func(err error) error {
+		return p.readError(err, segments.Extent{Start: p.p.Offset() + off + n, Length: min(size-n, packBlockSize)})
+	}
 	for n < size {
 		var c packChunk
 		var ok bool
 		select {
 		case <-ctx.Done():
-			return n, p.readError(ctx.Err())
+			return n, readError(ctx.Err())
 		case c, ok = <-chunks:
 		}
 		if !ok {
-			return n, p.readError(io.ErrUnexpectedEOF)
+			return n, readError(io.ErrUnexpectedEOF)
 		}
 		if c.err != nil {
-			return n, p.readError(c.err)
+			return n, readError(c.err)
 		}
 		p.st.read.Add(int64(len(c.data)))
 		count, err := w.Write(c.data)
@@ -233,8 +239,14 @@ func (p packPiece) copyTo(w io.Writer, off, size int64) (int64, error) {
 	return n, nil
 }
 
-func (p packPiece) readError(err error) error {
+func (p packPiece) readError(err error, remaining segments.Extent) error {
 	if p.st.ctx.Err() == nil {
+		for i, block := range p.st.index.LocateIter(remaining) {
+			if block.Length > 0 {
+				p.st.failure.CompareAndSwap(nil, &packRetry{file: i, read: block})
+				break
+			}
+		}
 		_ = p.MarkNotComplete()
 		p.st.failed()
 	}
@@ -272,7 +284,7 @@ func (st *packStorage) readExtent(ctx context.Context, i int, e segments.Extent,
 		defer func() { _ = f.Close() }()
 	}
 	for e.Length > 0 && ctx.Err() == nil {
-		b := make([]byte, min(e.Length, 64<<10))
+		b := make([]byte, min(e.Length, packBlockSize))
 		if err := readPackBlock(f, b, e.Start); err != nil {
 			return err
 		}

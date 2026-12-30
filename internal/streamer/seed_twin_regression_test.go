@@ -243,7 +243,7 @@ func TestTwinSharesSeedsUploadBudget(t *testing.T) {
 	}
 }
 
-func TestTwinReadFailureSuspendsUntilNextSync(t *testing.T) {
+func TestTwinReadFailureSuspendsUntilRetry(t *testing.T) {
 	f := newTwinFixture(t)
 	f.save(t)
 	f.sync(twinOwner)
@@ -285,6 +285,11 @@ func TestTwinReadFailureSuspendsUntilNextSync(t *testing.T) {
 	if err := os.Chmod(p, 0600); err != nil {
 		t.Fatal(err)
 	}
+	f.sync(twinOwner)
+	if f.running() != nil {
+		t.Fatal("reopened before the read backoff expired")
+	}
+	f.expirePackRetry()
 	f.sync(twinOwner)
 	if f.running() == nil || f.running() == tor {
 		t.Fatal("sync did not retry")

@@ -156,3 +156,112 @@ func TestIncompleteTwinDoesNotBlameCompleteOriginal(t *testing.T) {
 		t.Fatalf("N lost its own piece, got %q", status)
 	}
 }
+
+func (f *twinFixture) starts(t *testing.T) int {
+	t.Helper()
+	hash := f.again.HashInfoBytes()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, req := range f.requests {
+		if req.hash == hash && req.event == "started" {
+			if req.left != "0" {
+				t.Fatalf("started with left=%s", req.left)
+			}
+			n++
+		}
+	}
+	return n
+}
+
+func (f *twinFixture) failReadWithCachedStat(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	f.save(t)
+	f.sync(twinOwner)
+	eventually(t, "first announce", func() bool { return f.starts(t) == 1 })
+	tw := f.running()
+	// Cached metadata stays good. Only the last byte of the request is missing.
+	path := f.layout[1]
+	cached, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stats atomic.Int32
+	f.s.mountFS = boundedfs.NewWith(time.Second, func(p string) (os.FileInfo, error) {
+		stats.Add(1)
+		if p == path {
+			return cached, nil
+		}
+		return os.Stat(p)
+	}, os.Lstat)
+	if err := os.Truncate(path, 5); err != nil {
+		t.Fatal(err)
+	}
+	// Piece 2 starts at 32. Offset 11 is byte 3 of file 1.
+	if _, err := tw.Piece(2).Storage().ReadAt(make([]byte, 3), 11); err == nil {
+		t.Fatal("expected short read")
+	}
+	eventually(t, "N suspended", func() bool { return isClosed(tw) })
+	return &stats
+}
+
+func TestTwinRetriesFailedReadBeforeStats(t *testing.T) {
+	f := newTwinFixture(t)
+	stats := f.failReadWithCachedStat(t)
+	for _, delay := range []time.Duration{2, 4, 8, 16, 32, 60, 60} {
+		f.sync(twinOwner)
+		if f.running() != nil || stats.Load() != 0 || f.starts(t) != 1 {
+			t.Fatal("retried the pack before the read recovered")
+		}
+		retry := f.expirePackRetry()
+		if retry.file != 1 || retry.read.Start != 3 || retry.read.Length != 3 || retry.delay != delay*time.Minute {
+			t.Fatalf("retry %+v", retry)
+		}
+		f.sync(twinOwner)
+	}
+	if stats.Load() != 0 || f.running() != nil {
+		t.Fatal("rescanned with unreadable content")
+	}
+	if err := os.WriteFile(f.layout[1], f.content[1], 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.expirePackRetry()
+	t.Run("probe waits for a slot", func(t *testing.T) {
+		fillReadSlots(t)
+		f.sync(twinOwner)
+		if f.running() != nil || stats.Load() != 0 || !f.expirePackRetry().next.IsZero() {
+			t.Fatal("saturation cleared or extended the pending retry")
+		}
+	})
+	f.sync(twinOwner)
+	eventually(t, "reannounced after successful probe", func() bool { return f.starts(t) == 2 })
+	if f.running() == nil || f.expirePackRetry().delay != 0 || int(stats.Load()) != len(f.layout) {
+		t.Fatal("did not reset after recovery")
+	}
+	f.assertSeedComplete(t)
+}
+
+func TestTwinReadSlotTimeoutIsNotAFileFailure(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	f.sync(twinOwner)
+	tw := f.s.twinOf(f.old)
+	tw.storage.timeout = 10 * time.Millisecond
+	fillReadSlots(t)
+	if _, err := tw.t.Piece(0).Storage().ReadAt(make([]byte, 1), 0); err == nil {
+		t.Fatal("read should time out")
+	}
+	tw.t.Piece(0).UpdateCompletion()
+	f.sync(twinOwner)
+	if f.running() != tw.t || f.expirePackRetry().delay != 0 {
+		t.Fatal("blamed the file for saturation")
+	}
+}
+
+func fillReadSlots(t *testing.T) {
+	t.Helper()
+	for range cap(packReadSlots) {
+		packReadSlots <- struct{}{}
+		t.Cleanup(func() { <-packReadSlots })
+	}
+}

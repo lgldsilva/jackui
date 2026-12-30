@@ -63,7 +63,6 @@ func (s *Streamer) keepTwin(ctx context.Context, old metainfo.Hash, r replacemen
 		return "waiting"
 	}
 	if !s.verdictsKnown(seed) {
-		s.setPackRetry(ctx, seed, packRetry{})
 		return "incomplete"
 	}
 	tw := s.twinOf(old)
@@ -126,6 +125,9 @@ func (s *Streamer) startTwin(old metainfo.Hash, tw *seedTwin, spec *torrent.Torr
 		return "waiting"
 	}
 	s.closeTwinLocked(old)
+	if tw.ctx.Err() != nil {
+		return "unavailable"
+	}
 	if s.inClient(spec.InfoHash) {
 		return "busy"
 	}
@@ -267,6 +269,9 @@ func (s *Streamer) closeTwinLocked(old metainfo.Hash) {
 	s.mu.Unlock()
 	tw.storage.cancel()
 	s.dropOrphan(tw.t)
+	if failure := tw.storage.failure.Load(); failure != nil {
+		s.deferTwinRead(old, tw.seed, *failure)
+	}
 	s.refusals.forget(tw.t.InfoHash())
 }
 

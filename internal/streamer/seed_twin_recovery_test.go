@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/boundedfs"
@@ -146,5 +147,64 @@ func TestTwinDoesNotReopenPartialSeed(t *testing.T) {
 	}
 	if f.running() != nil || f.s.ReplacementStatus(f.old, twinOwner) != "incomplete" {
 		t.Fatal("partial layout must wait for S")
+	}
+}
+
+func largeTwinFixture(t *testing.T) *twinFixture {
+	t.Helper()
+	const count = 14_140
+	f := newTwinFixture(t)
+	if err := f.s.DropSeed(f.old); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	piece := metainfo.HashBytes(make([]byte, count))
+	f.info = &metainfo.Info{Name: "Pack", PieceLength: 16 << 10, Pieces: piece[:]}
+	for i := range count {
+		name := fmt.Sprintf("%05d", i)
+		f.layout[i] = dir + "/" + name
+		if err := os.WriteFile(f.layout[i], []byte{0}, 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.info.Files = append(f.info.Files, metainfo.FileInfo{Length: 1, Path: []string{name}})
+	}
+	raw, err := bencode.Marshal(f.info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mi.InfoBytes = raw
+	f.mu.Lock()
+	f.old = f.mi.HashInfoBytes()
+	f.mu.Unlock()
+	f.again = f.reissue(t, nil)
+	if err := f.s.writeCachedMetainfo(f.old, f.mi); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.dlPieceCompletion.Set(metainfo.PieceKey{InfoHash: f.old}, g.Some(true)); err != nil {
+		t.Fatal(err)
+	}
+	if !f.s.StartLocalSeed(f.old, -2, func() bool { return true }) {
+		t.Fatal("S did not start")
+	}
+	f.save(t)
+	return f
+}
+
+func TestTwin14140FilesOpensOnceWithoutReading(t *testing.T) {
+	f := largeTwinFixture(t)
+	var stats atomic.Int32
+	f.s.mountFS = boundedfs.NewWith(time.Second, func(path string) (os.FileInfo, error) {
+		stats.Add(1)
+		return os.Stat(path)
+	}, os.Lstat)
+	f.sync(twinOwner)
+	tw := f.s.twinOf(f.old)
+	if tw == nil || tw.t.BytesMissing() != 0 {
+		t.Fatal("N did not start complete")
+	}
+	eventually(t, "started with left=0", func() bool { return f.starts(t) == 1 })
+	f.sync(twinOwner)
+	if f.running() != tw.t || f.starts(t) != 1 || stats.Load() != 14_140 || tw.storage.read.Load() != 0 {
+		t.Fatalf("second tick: %d starts, %d stats, %d bytes read", f.starts(t), stats.Load(), tw.storage.read.Load())
 	}
 }

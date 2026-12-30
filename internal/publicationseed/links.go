@@ -62,7 +62,7 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 	if !ok {
 		return // a row could not be read: decide nothing this tick
 	}
-	r.Seeder.SyncTwins(twinsWanted(states, lv))
+	wanted := twinsWanted(states, lv)
 	released := map[int64]bool{}
 	refused := map[packKey]bool{}
 	for _, st := range states {
@@ -84,9 +84,13 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 		case !lv.wanted(st):
 			r.forget(ctx, st, lv)
 		default:
-			r.keepHealthy(ctx, st, refused)
+			if !r.keepHealthy(ctx, st, refused) {
+				// All replacements of this hash share the same seed layout.
+				delete(wanted, st.hash)
+			}
 		}
 	}
+	r.Seeder.SyncTwins(wanted)
 	r.sweepOrphans(ctx, lv)
 }
 
@@ -181,19 +185,19 @@ func (r *Reconciler) loadLink(ctx context.Context, l Link) (*linkState, error) {
 // torrent its tracker refuses keeps running and is reported on one link of the
 // pack (told holds the packs already reported this tick): one reason is enough
 // to stop it counting as seeded, and a pack may have thousands of files.
-func (r *Reconciler) keepHealthy(ctx context.Context, st linkState, told map[packKey]bool) {
+func (r *Reconciler) keepHealthy(ctx context.Context, st linkState, told map[packKey]bool) (available bool) {
 	r.unpark(st.hash)
 	r.Seeder.PinSeed(st.hash)
 	if !st.row.KeepSeeding {
-		return
+		return true
 	}
 	if err := checkFile(st.row.FilePath, st.row.FileSize, r.fs.Lstat); err != nil {
 		r.setError(ctx, st.IntentID, st.SeedError, errMountUnavailable.Error())
-		return
+		return false
 	}
 	if !r.Seeder.IsRelocated(st.hash) {
 		r.reactivate(ctx, st)
-		return
+		return true
 	}
 	reason := ""
 	if key := keyOf(st); !told[key] && r.Seeder.TrackerRefused(st.hash, st.OwnerID) {
@@ -201,6 +205,7 @@ func (r *Reconciler) keepHealthy(ctx context.Context, st linkState, told map[pac
 		reason = errTrackerRefused.Error()
 	}
 	r.setError(ctx, st.IntentID, st.SeedError, reason)
+	return true
 }
 
 // forget drops a request whose row the user removed or stopped: that is

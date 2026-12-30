@@ -2,6 +2,7 @@ package streamer
 
 import (
 	"context"
+	"os"
 	"slices"
 	"time"
 
@@ -114,9 +115,13 @@ func (s *Streamer) loadTwin(ctx context.Context, seed *torrent.Torrent, r replac
 	old := seed.InfoHash()
 	s.mu.Lock()
 	e := s.active[old]
-	ready := e != nil && e.t == seed && !time.Now().Before(e.twinRetry.next)
+	if e == nil || e.t != seed {
+		s.mu.Unlock()
+		return "unavailable"
+	}
+	retry := e.twinRetry
 	s.mu.Unlock()
-	if !ready {
+	if time.Now().Before(retry.next) || retry.read.Length > 0 && !s.retryTwinRead(ctx, seed, retry, layout[retry.file]) {
 		return "unavailable"
 	}
 	select {
@@ -134,4 +139,45 @@ func (s *Streamer) loadTwin(ctx context.Context, seed *torrent.Torrent, r replac
 	}
 	tw := &seedTwin{ctx: ctx, seed: seed, tiers: mi.UpvertedAnnounceList(), from: r}
 	return s.openTwin(old, tw, mi, layout)
+}
+
+// Whichever path closes N first must retain its failed block. Cancel any
+// concurrent opening so its earlier stat results cannot clear the failure.
+func (s *Streamer) deferTwinRead(old metainfo.Hash, seed *torrent.Torrent, failure packRetry) {
+	if job := s.twinJobs[old]; job != nil {
+		job.cancel()
+	}
+	s.setPackRetry(s.lifetimeCtx, seed, failure.failed(failure.file, time.Now()))
+}
+
+// Retry only the failed block before parsing metainfo or scanning the pack.
+// Saturation leaves the pending probe intact without increasing its delay.
+func (s *Streamer) retryTwinRead(ctx context.Context, seed *torrent.Torrent, retry packRetry, path string) bool {
+	select {
+	case packReadSlots <- struct{}{}:
+	default:
+		return false
+	}
+	probe, cancel := context.WithTimeout(ctx, packReadTimeout)
+	defer cancel()
+	done := make(chan bool, 1)
+	go func() {
+		defer func() { <-packReadSlots }()
+		f, err := os.Open(path)
+		if err == nil {
+			err = readPackBlock(f, make([]byte, retry.read.Length), retry.read.Start)
+			_ = f.Close()
+		}
+		done <- err == nil
+	}()
+	select {
+	case ok := <-done:
+		if ok && probe.Err() == nil {
+			s.setPackRetry(ctx, seed, packRetry{})
+			return true
+		}
+	case <-probe.Done():
+	}
+	s.setPackRetry(ctx, seed, retry.failed(retry.file, time.Now()))
+	return false
 }
