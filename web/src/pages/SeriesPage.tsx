@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, Download, Loader2 } from 'lucide-react'
+import { ArrowLeft, Download, Loader2, Search } from 'lucide-react'
 import { seriesCatalog, type SeriesCatalog } from '../api/tmdb'
-import { findSeriesSources, type SeriesPlan } from '../lib/seriesSources'
+import { findSeriesSources, seasonCounts, type SeriesPlan } from '../lib/seriesSources'
 import { ownedFiles, type Owned } from '../lib/seriesOwned'
 import { usePermissions } from '../auth/permissions'
 import NavHeader from '../components/NavHeader'
 import SeriesPreview from '../components/SeriesPreview'
+import SeriesSeasonSelect from '../components/SeriesSeasonSelect'
 
 type Preview = { plan: SeriesPlan; owned: Owned }
 
@@ -23,14 +24,14 @@ function usePreview() {
     setProgress('')
     setPreview(undefined)
   }
-  async function start(catalog: SeriesCatalog) {
+  async function start(catalog: SeriesCatalog, season?: number) {
     cancel()
     const task = new AbortController()
     active.current = task
     setError(false)
     setProgress('…')
     try {
-      const plan = await findSeriesSources(catalog, task.signal, (n, total) => setProgress(`${n}/${total}`))
+      const plan = await findSeriesSources(catalog, task.signal, (n, total) => setProgress(`${n}/${total}`), season)
       task.signal.throwIfAborted()
       const owned = await ownedFiles(plan)
       if (!task.signal.aborted) setPreview({ plan, owned })
@@ -46,21 +47,28 @@ function usePreview() {
 function CatalogView({ catalog }: { readonly catalog: SeriesCatalog }) {
   const { t } = useTranslation()
   const { preview, progress, error, start, cancel } = usePreview()
+  const [season, setSeason] = useState<number>()
+  const seasons = useMemo(() => seasonCounts(catalog), [catalog])
   const count = catalog.episodes.length
-  const seasons = new Set(catalog.episodes.map(e => e.season)).size
+  const intro = season === undefined ? t('seriesDownload.intro') : t('seriesDownload.introSeason', { season })
+  const ActionIcon = season === undefined ? Download : Search
   return <>
     <h1 className="text-3xl font-bold break-words">{catalog.title}</h1>
-    <p className="text-sm text-text-secondary">{t('seriesDownload.summary', { seasons, count })}</p>
+    <p className="text-sm text-text-secondary">{t('seriesDownload.summary', { seasons: seasons.length, count })}</p>
     {preview ? <SeriesPreview {...preview} catalog={catalog} close={cancel} /> : <section className="bg-surface-secondary border border-default rounded-xl p-5 space-y-4">
-      <p>{t(count ? 'seriesDownload.intro' : 'seriesDownload.empty')}</p>
+      <p>{count ? intro : t('seriesDownload.empty')}</p>
       {error && <p role="alert">{t('seriesDownload.error')}</p>}
-      {!!count && (progress ? <div className="flex items-center gap-3 flex-wrap">
-        <Loader2 className="animate-spin" aria-hidden />
-        <span role="status">{t('seriesDownload.finding')} {progress}</span>
-        <button className="underline p-2" onClick={cancel}>{t('seriesDownload.cancel')}</button>
-      </div> : <button onClick={() => void start(catalog)} className="inline-flex items-center gap-2 px-5 py-3 bg-emerald-700 text-white font-semibold rounded-lg">
-        <Download size={18} aria-hidden />{t('seriesDownload.all')}
-      </button>)}
+      {!!count && <>
+        {seasons.length > 1 && <SeriesSeasonSelect seasons={seasons} value={season} onChange={setSeason} disabled={progress !== ''} />}
+        {progress ? <div className="flex items-center gap-3 flex-wrap">
+          <Loader2 className="animate-spin" aria-hidden />
+          <span role="status">{t('seriesDownload.finding')} {progress}</span>
+          <button className="underline p-2" onClick={cancel}>{t('seriesDownload.cancel')}</button>
+        </div> : <button onClick={() => void start(catalog, season)} className="inline-flex items-center gap-2 px-5 py-3 bg-emerald-700 text-white font-semibold rounded-lg">
+          <ActionIcon size={18} aria-hidden />
+          {t(season === undefined ? 'seriesDownload.all' : 'seriesDownload.findSources')}
+        </button>}
+      </>}
     </section>}
   </>
 }
@@ -73,7 +81,12 @@ function SeriesBody({ id }: { readonly id: number }) {
   useEffect(() => {
     const request = new AbortController()
     seriesCatalog(id, request.signal).then(data => {
-      if (!request.signal.aborted) setCatalog(data)
+      if (request.signal.aborted) return
+      if (!Array.isArray(data?.episodes) || data.episodes.some(e => !Number.isSafeInteger(e?.season) || e.season <= 0)) {
+        setError(true)
+        return
+      }
+      setCatalog(data)
     }).catch(() => { if (!request.signal.aborted) setError(true) })
     return () => request.abort()
   }, [id, attempt])

@@ -79,6 +79,7 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
   const dropped = useMemo(() => covers(owned.dropped), [owned])
   const seasons = useMemo(() => bySeason(plan.choices), [plan.choices])
   const files = groups.flat()
+  const example = files[0]?.episode ?? plan.choices[0]?.episode
   const bytes = files.reduce((sum, p) => sum + (p.source.file.size || 0), 0)
   const { drive } = options.dest
   const large = useLargeDriveConfirm(drive ? { count: files.length, bytes } : null)
@@ -134,10 +135,10 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
         {busy ? `${done}/${groups.length}` : t(actionKey)}
       </button>}
     </div>
-    <fieldset disabled={busy || (!!report && !rejected)} className="min-w-0">
-      <SeriesOptionsPanel catalog={catalog} season={files[0]?.episode.season ?? 1} value={options} onChange={setOptions}
+    {example && <fieldset disabled={busy || (!!report && !rejected)} className="min-w-0">
+      <SeriesOptionsPanel catalog={catalog} season={example.season} value={options} onChange={setOptions}
         correctingDestination={!!rejected} />
-    </fieldset>
+    </fieldset>}
     {large.info && <DriveLargeWarning info={large.info} confirmed={large.confirmed} onConfirm={large.setConfirmed} />}
     <p className="text-sm text-text-secondary">{t('seriesDownload.legend')}</p>
     {!drive && files.some(p => p.source.file.index < 0) && <p className="text-sm">{t('seriesDownload.autoHint')}</p>}

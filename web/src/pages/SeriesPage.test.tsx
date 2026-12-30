@@ -1,5 +1,6 @@
 import i18n from '../lib/i18n'
-import { render, fireEvent, screen, cleanup, waitFor } from '@testing-library/react'
+import { act, render, fireEvent, screen, cleanup, waitFor } from '@testing-library/react'
+import { deferred } from '../lib/deferred.testutil'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { beforeEach, afterEach, vi, it, expect } from 'vitest'
 import SeriesPage from './SeriesPage'
@@ -11,7 +12,9 @@ const m = vi.hoisted(() => ({ catalog: vi.fn(), find: vi.fn(), list: vi.fn(), en
 vi.mock('../components/NavHeader', () => ({ default: () => null }))
 vi.mock('../auth/permissions', () => ({ usePermissions: () => ({ can: m.can }) }))
 vi.mock('../api/tmdb', () => ({ seriesCatalog: m.catalog }))
-vi.mock('../lib/seriesSources', () => ({ findSeriesSources: m.find }))
+vi.mock('../lib/seriesSources', async importOriginal => ({
+  ...await importOriginal<typeof import('../lib/seriesSources')>(), findSeriesSources: m.find,
+}))
 vi.mock('../api/publication', async importOriginal => ({
   ...await importOriginal<typeof import('../api/publication')>(), listPublicationDestinations: m.drives,
   lookupPublishedFiles: m.pubs, publishDirectBatch: m.batch, listPublicationNodes: async () => null,
@@ -47,7 +50,9 @@ beforeEach(async () => {
   vi.resetAllMocks()
   m.can.mockReturnValue(true)
   m.catalog.mockResolvedValue({ id: 7, title: 'Blue', episodes })
-  m.find.mockResolvedValue({ choices, failedSearches: 0, failedMetadata: 0 })
+  m.find.mockImplementation(async (_c, _signal, _progress, season) => ({
+    choices: choices.filter(({ episode }) => season === undefined || episode.season === season), failedSearches: 0, failedMetadata: 0,
+  }))
   m.list.mockResolvedValue([])
   m.drives.mockResolvedValue(null)
   m.pubs.mockResolvedValue([])
@@ -192,6 +197,15 @@ it('does not search without released episodes', async () => {
   page()
   await screen.findByText(/Ainda não há episódios/)
   expect(screen.queryByText('Baixar todos')).toBeNull()
+  expect(screen.queryByLabelText('Temporada')).toBeNull()
+  expect(m.find).not.toHaveBeenCalled()
+})
+
+it.each([undefined, [{ episode: 1 }]])('rejects missing episode or season data (%j)', async rows => {
+  m.catalog.mockResolvedValue({ id: 7, title: 'Blue', episodes: rows })
+  page()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível consultar as temporadas')
+  expect(screen.queryByLabelText('Temporada')).toBeNull()
   expect(m.find).not.toHaveBeenCalled()
 })
 
@@ -324,4 +338,118 @@ it('uploads to Drive, without queue options, and leaves cancelled uploads untick
   expect(m.enqueue).not.toHaveBeenCalled()
   expect(screen.getAllByRole('alert').length).toBeGreaterThan(0)
   fireEvent.click(screen.getByText('Voltar'))
+})
+
+it('offers the seasons and keeps the whole-show search by default', async () => {
+  page()
+  const select = await screen.findByLabelText<HTMLSelectElement>('Temporada')
+  expect(select.value).toBe('')
+  expect([...select.options].map(o => o.textContent)).toEqual(['Todas as temporadas', 'Temporada 1 · 3 ep.', 'Temporada 2 · 1 ep.'])
+  expect(screen.getByText(/Busque fontes para todas as temporadas/)).toBeTruthy()
+  fireEvent.click(screen.getByText('Baixar todos'))
+  await screen.findByText('Revisar downloads')
+  expect(m.find.mock.calls[0][0]).toEqual({ id: 7, title: 'Blue', episodes })
+  expect(m.find.mock.calls[0][3]).toBeUndefined()
+  fireEvent.click(screen.getByText('Voltar'))
+  expect(screen.getByLabelText('Temporada')).toHaveValue('')
+})
+
+it('narrows the search and the preview to the chosen season, and files it under that season', async () => {
+  page()
+  fireEvent.change(await screen.findByLabelText('Temporada'), { target: { value: '2' } })
+  expect(m.find).not.toHaveBeenCalled()
+  expect(screen.getByText(/Busque fontes para a temporada 2/)).toBeTruthy()
+  expect(screen.queryByText('Baixar todos')).toBeNull()
+  fireEvent.click(screen.getByText('Pesquisar fontes'))
+  await screen.findByText('Revisar downloads')
+  expect(m.find.mock.calls[0][0]).toMatchObject({ id: 7, title: 'Blue', episodes })
+  expect(m.find.mock.calls[0][3]).toBe(2)
+  expect(screen.queryByText(/Temporada 1/)).toBeNull()
+  expect(screen.getByText('1 de 1 selecionados')).toBeTruthy()
+  fireEvent.change((await screen.findByRole('option', { name: 'Mídia' })).closest('select')!, { target: { value: '/media' } })
+  await screen.findByText(/Blue\/Season 02/)
+  fireEvent.click(screen.getByText('Desmarcar todos'))
+  expect(screen.getByText(/Blue\/Season 02/)).toBeVisible()
+  fireEvent.click(screen.getByText('Marcar todos'))
+  fireEvent.click(screen.getByText('Confirmar downloads'))
+  await screen.findByText(/Na fila 1/)
+  expect(m.enqueue).toHaveBeenCalledTimes(1)
+  expect(m.enqueue.mock.calls[0][0]).toMatchObject({ infoHash: 'b', destBase: '/media', destSubdir: 'Blue/Season 02', files: [{ fileIndex: 4 }] })
+})
+
+it('offers no season choice for a show with a single season', async () => {
+  m.catalog.mockResolvedValue({ id: 7, title: 'Blue', episodes: episodes.filter(e => e.season === 1) })
+  page()
+  await screen.findByText('Baixar todos')
+  expect(screen.queryByLabelText('Temporada')).toBeNull()
+  expect(screen.getByText(/Busque fontes para todas as temporadas/)).toBeTruthy()
+})
+
+it('keeps the chosen season through a failed search', async () => {
+  m.find.mockRejectedValueOnce(new Error('No search answered'))
+  page()
+  fireEvent.change(await screen.findByLabelText('Temporada'), { target: { value: '2' } })
+  fireEvent.click(screen.getByText('Pesquisar fontes'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Falha ao consultar fontes')
+  expect(screen.getByLabelText('Temporada')).toHaveValue('2')
+  fireEvent.click(screen.getByText('Pesquisar fontes'))
+  await screen.findByText('Revisar downloads')
+  expect(m.find.mock.calls.map(c => c[3])).toEqual([2, 2])
+})
+
+it('keeps the new season preview when the cancelled search finishes last', async () => {
+  const season1 = deferred<typeof choices>()
+  const season2 = deferred<typeof choices>()
+  m.find.mockImplementation(async (_c, _signal, _progress, season) => ({
+    choices: await (season === 1 ? season1 : season2).promise, failedSearches: 0, failedMetadata: 0,
+  }))
+  page()
+  fireEvent.change(await screen.findByLabelText('Temporada'), { target: { value: '2' } })
+  fireEvent.click(screen.getByText('Pesquisar fontes'))
+  const select = screen.getByLabelText<HTMLSelectElement>('Temporada')
+  expect(select).toBeDisabled()
+  expect(select).toHaveValue('2')
+  expect(m.find.mock.calls[0][3]).toBe(2)
+  fireEvent.click(await screen.findByText('Cancelar'))
+  expect(m.find.mock.calls[0][1].aborted).toBe(true)
+  expect(select).toBeEnabled()
+  expect(select).toHaveValue('2')
+  fireEvent.change(select, { target: { value: '' } })
+  expect(screen.getByText('Baixar todos')).toBeTruthy()
+  fireEvent.change(select, { target: { value: '1' } })
+  fireEvent.click(screen.getByText('Pesquisar fontes'))
+  await act(async () => season1.resolve(choices.slice(0, 3)))
+  await screen.findByText('Revisar downloads')
+  await act(async () => season2.resolve(choices.slice(3)))
+  expect(screen.getByText('Temporada 1 · 3 ep.')).toBeVisible()
+  expect(screen.queryByText(/Temporada 2/)).toBeNull()
+  expect(m.enqueue).not.toHaveBeenCalled()
+})
+
+it('shows a season without sources as such, without the other seasons', async () => {
+  m.find.mockResolvedValue({ choices: [{ episode: episodes[3], sources: [] }], failedSearches: 0, failedMetadata: 0 })
+  page()
+  fireEvent.change(await screen.findByLabelText('Temporada'), { target: { value: '2' } })
+  fireEvent.click(screen.getByText('Pesquisar fontes'))
+  await screen.findByText('Revisar downloads')
+  expect(screen.getAllByText('Sem fonte identificada')).toHaveLength(1)
+  expect(screen.getByText('Episódios sem fonte disponível · 1. Apenas os selecionados entrarão na fila.')).toBeTruthy()
+  expect(screen.getByText('0 de 1 selecionados')).toBeTruthy()
+  expect(screen.queryByText('Confirmar downloads')).toBeNull()
+})
+
+it('sends a chosen season to Drive under that season', async () => {
+  m.drives.mockResolvedValue([{ accountId: 'conta', logicalId: 'series' }])
+  m.batch.mockResolvedValue({ id: 'j', status: 'finished', total: 1, done: 1, created: 1, existing: 0, skipped: 0, failed: 0, files: [] })
+  page()
+  fireEvent.change(await screen.findByLabelText('Temporada'), { target: { value: '2' } })
+  fireEvent.click(screen.getByText('Pesquisar fontes'))
+  await screen.findByText('Revisar downloads')
+  expect(screen.queryByText(/Temporada 1/)).toBeNull()
+  const option = await screen.findByRole<HTMLOptionElement>('option', { name: /series/ })
+  fireEvent.change(option.closest('select')!, { target: { value: option.value } })
+  fireEvent.click(screen.getByText('Confirmar downloads'))
+  await screen.findByText(/Na fila 1/)
+  expect(m.batch.mock.calls[0][0]).toMatchObject({ infoHash: 'b', fileIndices: [4], accountId: 'conta', logicalId: 'series', subdir: 'Blue/Season 02' })
+  expect(m.enqueue).not.toHaveBeenCalled()
 })

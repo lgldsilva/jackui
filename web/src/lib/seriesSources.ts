@@ -15,6 +15,13 @@ type Candidate = { result: SearchResult; hash: string; single: string }
 type Metadata = { infoHash: string; name?: string; files?: StreamFile[] }
 type Progress = (done: number, total: number) => void
 
+// Each season with its episodes, in order: what the page offers to narrow a search.
+export function seasonCounts(catalog: SeriesCatalog): [season: number, count: number][] {
+  const counts = new Map<number, number>()
+  for (const { season } of catalog.episodes) counts.set(season, (counts.get(season) ?? 0) + 1)
+  return [...counts].sort(([a], [b]) => a - b)
+}
+
 // A search already fans out across indexers. Limit both that and concurrent
 // uncached metadata requests, and never start the next job after cancellation.
 async function bounded<T, R>(items: T[], signal: AbortSignal, run: (item: T) => Promise<R>) {
@@ -63,11 +70,28 @@ function candidate(catalog: SeriesCatalog, result: SearchResult): Candidate | nu
   return { result: { ...result, link, magnetUri: magnetHash ? result.magnetUri : '' }, hash, single: match.single }
 }
 
-async function search(catalog: SeriesCatalog, signal: AbortSignal) {
+// One entry per torrent. Conflicting episode labels on one hash can never
+// use an auto-pick.
+function mergeReleases(catalog: SeriesCatalog, results: SearchResult[]): Candidate[] {
+  const episodeKeys = new Set(catalog.episodes.map(episodeKey))
+  const releaseMap = new Map<string, Candidate>()
+  for (const result of results) {
+    const item = candidate(catalog, result)
+    if (!item || (item.single && !episodeKeys.has(item.single))) continue
+    const key = item.hash || item.result.link
+    const previous = releaseMap.get(key)
+    const release = previous?.result.link ? previous : item
+    if (previous && previous.single !== item.single) release.single = ''
+    releaseMap.set(key, release)
+  }
+  return [...releaseMap.values()]
+}
+
+async function search(catalog: SeriesCatalog, scoped: SeriesCatalog, signal: AbortSignal) {
   const preferDual = load('search.preferDual', false)
   const dualOnly = load('search.dualOnly', false)
   let failedSearches = 0
-  const terms = queries(catalog)
+  const terms = queries(scoped)
   const searches = await bounded(terms, signal, async q => {
     const params = { q, seriesPreview: '1', prefer_dual: preferDual ? '1' : undefined, dual_only: dualOnly ? '1' : undefined }
     try {
@@ -80,19 +104,12 @@ async function search(catalog: SeriesCatalog, signal: AbortSignal) {
   })
   // Nothing was asked: an empty preview would claim the show has no sources.
   if (failedSearches === terms.length) throw new Error('No search answered')
-  const episodeKeys = new Set(catalog.episodes.map(episodeKey))
-  const releaseMap = new Map<string, Candidate>()
-  for (const result of searches.flat()) {
-    const item = candidate(catalog, result)
-    if (!item || (item.single && !episodeKeys.has(item.single))) continue
-    const key = item.hash || item.result.link
-    const previous = releaseMap.get(key)
-    const release = previous?.result.link ? previous : item
-    // Conflicting episode labels on one hash can never use an auto-pick.
-    if (previous && previous.single !== item.single) release.single = ''
-    releaseMap.set(key, release)
-  }
-  return { releases: [...releaseMap.values()], failedSearches }
+  // Merge against the full catalog first. A link without a hash may still
+  // resolve to the same torrent as a conflicting single from another season.
+  const releases = mergeReleases(catalog, searches.flat())
+  if (scoped === catalog) return { releases, failedSearches }
+  const wanted = new Set(scoped.episodes.map(episodeKey))
+  return { releases: releases.filter(r => !r.hash || !r.single || wanted.has(r.single)), failedSearches }
 }
 
 async function cachedMetadata(releases: Candidate[], signal: AbortSignal) {
@@ -130,7 +147,7 @@ async function linkMetadata(result: SearchResult, signal: AbortSignal) {
   }
 }
 
-async function resolve(item: Candidate, cache: Map<string, Metadata>, signal: AbortSignal) {
+async function resolve(item: Candidate, cache: Map<string, Metadata>, signal: AbortSignal, requireFile: boolean) {
   const { result, hash, single } = item
   let meta = cache.get(hash)
   let source = result.magnetUri || result.link
@@ -138,7 +155,7 @@ async function resolve(item: Candidate, cache: Map<string, Metadata>, signal: Ab
     meta = await linkMetadata(result, signal)
     if (meta) source = result.link
   }
-  if (!meta && !single) meta = await readMetadata({ magnet: result.magnetUri }, signal)
+  if (!meta && (requireFile || !single)) meta = await readMetadata({ magnet: result.magnetUri }, signal)
   const infoHash = meta ? canonicalInfoHash(meta.infoHash) : hash
   if (!infoHash || (hash && hash !== infoHash)) throw new Error('Inconsistent torrent identity')
   const files = meta?.files ?? []
@@ -179,17 +196,19 @@ function picks(catalog: SeriesCatalog, resolved: Omit<SeriesSource, 'file'>, sin
   return found
 }
 
-export async function findSeriesSources(catalog: SeriesCatalog, signal: AbortSignal, onProgress?: Progress): Promise<SeriesPlan> {
+export async function findSeriesSources(catalog: SeriesCatalog, signal: AbortSignal, onProgress?: Progress, season?: number): Promise<SeriesPlan> {
   signal.throwIfAborted()
-  if (!catalog.episodes.length) return { choices: [], failedMetadata: 0, failedSearches: 0 }
-  const { releases, failedSearches } = await search(catalog, signal)
+  const scoped = season === undefined ? catalog : { ...catalog, episodes: catalog.episodes.filter(e => e.season === season) }
+  if (!scoped.episodes.length) return { choices: [], failedMetadata: 0, failedSearches: 0 }
+  const { releases, failedSearches } = await search(catalog, scoped, signal)
   const cache = await cachedMetadata(releases, signal)
   let failedMetadata = 0
   let done = 0
   onProgress?.(done, releases.length)
   const sets = await bounded(releases, signal, async item => {
     try {
-      return picks(catalog, await resolve(item, cache, signal), item.single)
+      // A skipped season query could have labelled this same magnet differently.
+      return picks(catalog, await resolve(item, cache, signal, season !== undefined), item.single)
     } catch {
       failedMetadata++
       return new Map<string, SeriesSource>()
@@ -197,7 +216,7 @@ export async function findSeriesSources(catalog: SeriesCatalog, signal: AbortSig
       if (!signal.aborted) onProgress?.(++done, releases.length)
     }
   })
-  const choices = groupChoices(catalog, sets)
+  const choices = groupChoices(scoped, sets)
   return { choices, failedSearches, failedMetadata }
 }
 

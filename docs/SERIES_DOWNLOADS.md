@@ -4,7 +4,9 @@ To download any show, type its name in the field of the Discover page and pick i
 
 You can also open **View episodes** on a TV title in Discover or on a search result matched to TMDB. The page requires search, streaming, playback and download permissions.
 
-**Download all** looks up sources. It does not submit a download. Review each episode, switch sources or clear its checkbox, then choose **Confirm downloads**. The options below apply to the whole show. Missing sources are reported and left out. If a submission fails, retry sends only the failed groups.
+Leave **All seasons** selected and choose **Download all** to look up sources for the entire show. When several seasons have released episodes, you can also pick one season and choose **Find sources**. JackUI still searches by show title for multi-season packs, but only episodes from your chosen season appear in the preview.
+
+Review each episode, switch sources or clear its checkbox, then choose **Confirm downloads** to start the downloads. The options below apply to your selection. Missing sources are reported and left out. If a submission fails, retry sends only the failed groups.
 
 ## Options
 
@@ -18,7 +20,7 @@ You can also open **View episodes** on a TV title in Discover or on a search res
 
 - TMDB provides regular seasons and dated episodes through the server's current day. Specials, unknown air dates and future episodes are excluded. A failed season request fails the catalog instead of presenting it as complete.
 - Searches ask each TV indexer separately, for up to 15 seconds each and 40 seconds in all, and use what arrived. An indexer that is slower or stuck behind a challenge is left out. They use the existing audio preferences. Normal history and incognito rules apply. Metadata lookups can contact indexers, trackers and peers. They can populate the metadata cache without starting a video download or creating a library entry.
-- A season pack needs file metadata identifying individual episodes. A cold magnet for an explicitly named single episode can use automatic file selection. Its displayed size is an estimate for the release. Ambiguous ranges and unrecognized layouts may leave episodes without a source.
+- A season pack or a search for one season needs file metadata identifying individual episodes. Only **All seasons** allows automatic file selection for a cold magnet naming a single episode. Its displayed size is an estimate for the release. Ambiguous ranges and unrecognized layouts may leave episodes without a source.
 - Resolution and audio badges come from release metadata. Missing labels are shown as unknown. They are not a verification of the actual tracks.
 - A Jackett link is resolved by the server. Confirmation checks its hash again before caching the reviewed torrent and enqueuing by hash. A changed source needs a new preview.
 - Existing files of the same torrent, including paused and archived rows, are preserved. A different release of the same episode may have a different hash. An existing automatic or whole-torrent selection protects that torrent from another addition.
