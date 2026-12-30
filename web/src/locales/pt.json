@@ -3015,7 +3015,7 @@
     "dismiss": "Fechar aviso",
     "plain": "O vídeo vai pela rede local sem criptografia. O áudio e as legendas embutidas são trocados no controle da TV.",
     "subtitleSent": "A legenda escolhida vai junto.",
-  "subtitleOffsetSent": "O ajuste de sincronia dela é aplicado ao iniciar a transmissão.",
+    "subtitleOffsetSent": "O ajuste de sincronia dela é aplicado ao iniciar a transmissão.",
     "subtitleNotSent": "Esta legenda não pode ir para a TV: só SRT e WebVTT.",
     "notice": {
       "seek_failed": "A TV não aceitou mudar a posição."
