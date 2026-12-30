@@ -7,6 +7,8 @@ export type CleanupReport = {
   /** Of the deleted ones, those whose download is still listed. */
   unlisted: string[]
 }
+/** The file may be gone: nobody could tell. */
+export const isUnsure = (r: DuplicateRefusal) => r.reason === 'no_answer' || r.reason === 'unsettled'
 type Job = { file: DuplicateFile; keep: string[] }
 
 /** One job per selected file, with the copies of its group that stay. */

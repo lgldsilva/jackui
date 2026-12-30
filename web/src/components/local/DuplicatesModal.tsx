@@ -5,7 +5,7 @@ import { Sheet } from '../Sheet'
 import { localDuplicates, DuplicateGroup } from '../../api/client'
 import { formatSize } from '../player/playerFormat'
 import { DuplicatesReport } from './DuplicatesReport'
-import { cleanupJobs, useDuplicateCleanup, type CleanupReport } from './useDuplicateCleanup'
+import { cleanupJobs, isUnsure, useDuplicateCleanup, type CleanupReport } from './useDuplicateCleanup'
 
 type DuplicatesModalProps = {
   readonly mount: string
@@ -41,7 +41,7 @@ function FolderDuplicates({ mount, path, onClose, onDeleted }: DuplicatesModalPr
     setGroups(prev => prev.map(g => ({ ...g, files: g.files.filter(f => !gone.has(f.path)) })).filter(g => g.files.length > 1))
     setSelected(new Set())
     setReport(done)
-    const unsure = done.refused.some(r => r.reason === 'no_answer')
+    const unsure = done.refused.some(isUnsure)
     if (unsure) setRound(n => n + 1) // this list may name a file that is gone
     onDeleted(done.deleted.length, unsure)
   })

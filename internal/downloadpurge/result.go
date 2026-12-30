@@ -40,6 +40,9 @@ var (
 	errTooLong        = errors.New("whether something uses the file took too long to tell")
 )
 
+// ErrUnsettled: the disk stopped answering while RemoveCopy was deleting the file.
+var ErrUnsettled = errors.New("the disk does not tell whether the file was deleted")
+
 // Reason is a stable code for why files stayed; it carries no path.
 type Reason string
 
@@ -69,7 +72,8 @@ const (
 	ReasonHardLink   Reason = "hard_link"  // this and the next two: only RemoveCopy
 	ReasonCacheOnly  Reason = "cache_only" // the copy that stays
 	ReasonRemoving   Reason = "removing"
-	ReasonFailed     Reason = "failed" // the disk or the database refused; the log says how
+	ReasonUnsettled  Reason = "unsettled" // only RemoveCopy: it may be gone
+	ReasonFailed     Reason = "failed"    // the disk or the database refused; the log says how
 )
 
 var reasons = []struct {
@@ -80,7 +84,7 @@ var reasons = []struct {
 	{errDiffers, ReasonDiffers}, {errUnverified, ReasonUnverified}, {errNotOurs, ReasonOtherFile}, {errUnresolved, ReasonUnresolved},
 	{errDriveUnknown, ReasonDriveBlind}, {errInterrupted, ReasonStopped}, {errDrivePath, ReasonDriveCopy}, {errThroughSymlink, ReasonSymlink}, {errOtherFile, ReasonOtherFile},
 	{errReplaced, ReasonOtherFile}, {errPromoted, ReasonPromoted}, {errLive, ReasonActive}, {errDataInUse, ReasonInUse},
-	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse}, {errTooLong, ReasonUnknownUse},
+	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse}, {errTooLong, ReasonUnknownUse}, {ErrUnsettled, ReasonUnsettled},
 	{errFavorite, ReasonFavorite}, {errBusy, ReasonActive}, {errOffline, ReasonOffline}, {boundedfs.ErrTimeout, ReasonOffline}, {syscall.ENOTCONN, ReasonOffline}, {syscall.ESTALE, ReasonOffline},
 	{errHardLink, ReasonHardLink}, {errCacheOnly, ReasonCacheOnly}, {errRemoving, ReasonRemoving},
 	{syscall.EROFS, ReasonReadOnly}, {os.ErrPermission, ReasonReadOnly},

@@ -20,8 +20,8 @@ type copyFile struct {
 // namesOf lists the paths a file has in this process: a bind mount shows the same
 // one under another folder, which may be a download's or the cache. A variable only
 // because a test cannot mount.
-var namesOf = func(real string) ([]string, error) {
-	f, err := os.Open(real) //nolint:gosec // the caller read this file
+var namesOf = func(resolved string) ([]string, error) {
+	f, err := os.Open(resolved) //nolint:gosec // the caller read this file
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ var namesOf = func(real string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return mountcheck.Aliases(mounts, id, real)
+	return mountcheck.Aliases(mounts, id, resolved)
 }
 
 // free returns why something else may need the file. spare tells the rows that do
@@ -79,18 +79,21 @@ func links(info os.FileInfo) uint64 {
 }
 
 func (f *copyFile) unusedAs(name string, info os.FileInfo, p *Purger, refs *dataRefs) error {
-	real, err := refs.roots.resolveAny(name)
+	resolved, err := refs.roots.resolveAny(name)
 	if err != nil {
 		return err
 	}
-	if err := refs.drive.holds(name, real); err != nil {
+	if err := refs.drive.holds(name, resolved); err != nil {
 		return err
 	}
 	file := dataFile{path: name, index: downloads.FileIndexWholeTorrent}
-	if err := refs.usedBy(file, real, info); err != nil {
+	if err := refs.usedBy(file, resolved, info); err != nil {
 		return err
 	}
-	if p.isLive(downloads.Download{}, file, refs.roots.cacheName(real)) {
+	if p.streamer != nil && p.streamer.MayOpen(name) {
+		return errLive
+	}
+	if p.isLive(downloads.Download{}, file, refs.roots.cacheName(resolved)) {
 		return errLive
 	}
 	return nil

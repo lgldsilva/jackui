@@ -1,6 +1,8 @@
 package downloadpurge
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -60,14 +62,16 @@ func (h *held) letGo() {
 // section is what a step knows of its limits.
 type section struct {
 	held  held
-	until time.Time
+	ctx   context.Context // ends with the time the step has
 	state atomic.Int32
+	late  func() // runs when a committed step ends well after all, nobody waiting; may be nil
 }
 
 const (
 	sectionOpen int32 = iota
 	sectionCommitted
-	sectionOver
+	sectionOver // too long: the step changes nothing any more, or ended
+	sectionLeft // too long, after commit
 )
 
 // commit is asked right before the one change that cannot be undone: an error means
@@ -81,7 +85,8 @@ func (s *section) commit() error {
 
 // alone runs step while no file of a download is being removed, for copyLimit at
 // most: then errTooLong, and the removals go on even if step never ends. A step that
-// committed just before gets as long again to end.
+// committed just before gets as long again to end, and after that nobody knows what
+// becomes of it: ErrUnsettled.
 func alone(step func(s *section) error) error {
 	select {
 	case copying <- struct{}{}:
@@ -93,27 +98,40 @@ func alone(step func(s *section) error) error {
 		return errRemoving
 	}
 	letRemove := sync.OnceFunc(removing.Unlock)
-	s, done := &section{until: time.Now().Add(copyLimit)}, make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), copyLimit)
+	s, done := &section{ctx: ctx}, make(chan error, 1)
 	go func() {
 		defer func() { <-copying }()
+		defer cancel()
 		err := step(s)
+		if err != nil && ctx.Err() != nil {
+			err = errors.Join(errTooLong, err) // whatever the end of ctx made fail
+		}
 		letRemove()
 		s.held.letGo()
 		done <- err
+		if !s.state.CompareAndSwap(sectionCommitted, sectionOver) && s.state.Load() == sectionLeft && err == nil && s.late != nil {
+			s.late()
+		}
 	}()
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(copyLimit):
+	case <-ctx.Done():
 	}
+	why := errTooLong
 	if !s.state.CompareAndSwap(sectionOpen, sectionOver) {
 		select {
 		case err := <-done:
 			return err
 		case <-time.After(copyLimit):
 		}
+		if !s.state.CompareAndSwap(sectionCommitted, sectionLeft) {
+			return <-done
+		}
+		why = ErrUnsettled
 	}
 	letRemove() // first: the others may wait for the database
 	s.held.letGo()
-	return errTooLong
+	return why
 }

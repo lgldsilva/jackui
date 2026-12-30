@@ -12,10 +12,21 @@ import (
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/downloads"
+	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
 // A busy test machine is no reason to give up.
 func init() { copyLimit = time.Minute }
+
+// await fails instead of hanging when done never closes.
+func await(t *testing.T, what string, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatalf("no sign of %s", what)
+	}
+}
 
 func shortLimit(t *testing.T, d time.Duration) {
 	t.Helper()
@@ -50,7 +61,7 @@ func TestRemoveCopy_SlowLookupKeepsNobodyWaiting(t *testing.T) {
 	slowDisk(t, slow, sync.OnceFunc(func() { close(looking); <-answer }))
 	done := make(chan error, 1)
 	go func() { _, err := f.removeCopy(a, b); done <- err }()
-	<-looking
+	await(t, "the lookup", looking)
 	started, held := time.Now(), make(chan struct{})
 	go func() { HoldCopies()(); close(held) }()
 	select {
@@ -67,7 +78,7 @@ func TestRemoveCopy_SlowLookupKeepsNobodyWaiting(t *testing.T) {
 // A disk that dies during the last look holds nothing, and what the step finds out
 // once the disk is back changes nothing.
 func TestRemoveCopy_DeadDiskGivesUp(t *testing.T) {
-	shortLimit(t, 500*time.Millisecond)
+	shortLimit(t, 2*time.Second)
 	f := newFixture(t)
 	a, b := f.pair()
 	mine := f.file("a/mine.mkv")
@@ -77,6 +88,8 @@ func TestRemoveCopy_DeadDiskGivesUp(t *testing.T) {
 	f.must(err)
 	var hung atomic.Bool // only the first look
 	stuck, over := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(back) })
+	defer letGo()
 	slowDisk(t, a, func() {
 		if hung.CompareAndSwap(false, true) {
 			close(stuck)
@@ -90,7 +103,13 @@ func TestRemoveCopy_DeadDiskGivesUp(t *testing.T) {
 			return pair.unlink(t.Context(), s)
 		})
 	}()
-	<-stuck
+	select {
+	case <-stuck:
+	case err := <-done:
+		t.Fatalf("it never got to the disk: %v", err)
+	case <-time.After(time.Minute):
+		t.Fatal("it never got to the disk")
+	}
 	f.remove(d)
 	if waited := time.Since(started); waited > 5*copyLimit {
 		t.Errorf("an ordinary removal waited %v", waited)
@@ -102,8 +121,8 @@ func TestRemoveCopy_DeadDiskGivesUp(t *testing.T) {
 	if _, err := f.removeCopy(b, a); !errors.Is(err, errRemoving) { // the stuck one still counts on b
 		t.Errorf("another cleanup: %v", err)
 	}
-	close(back)
-	<-over
+	letGo()
+	await(t, "the stuck step", over)
 	f.want(true, a, b)
 }
 
@@ -143,6 +162,42 @@ func TestAlone_ACommittedStepEnds(t *testing.T) {
 	})
 	if err != nil || !let.Load() {
 		t.Errorf("err = %v, let go = %v", err, let.Load())
+	}
+}
+
+// Regression: a disk that died after the last question left the file as "kept", though
+// it went once the disk was back, and its download stayed on the list.
+func TestAlone_ACommittedStepThatHangs(t *testing.T) {
+	shortLimit(t, 200*time.Millisecond)
+	for name, tc := range map[string]struct {
+		end  error
+		late bool
+	}{"deleted in the end": {nil, true}, "not deleted": {os.ErrPermission, false}} {
+		t.Run(name, func(t *testing.T) {
+			var late atomic.Bool
+			back := make(chan struct{})
+			err := alone(func(s *section) error {
+				s.late = func() { late.Store(true) }
+				if err := s.commit(); err != nil {
+					return err
+				}
+				<-back
+				return tc.end
+			})
+			if !errors.Is(err, ErrUnsettled) || ReasonOf(err) != ReasonUnsettled {
+				t.Errorf("err = %v", err)
+			}
+			HoldCopies()() // nobody waits for it
+			if late.Load() {
+				t.Error("settled before its end")
+			}
+			close(back)
+			copying <- struct{}{} // the step is over
+			<-copying
+			if late.Load() != tc.late {
+				t.Errorf("settled = %v", late.Load())
+			}
+		})
 	}
 }
 
@@ -241,4 +296,39 @@ func TestForget_UnreadableListStopsNothing(t *testing.T) {
 	if f.hasRow(d) {
 		t.Error("the row is left")
 	}
+}
+
+// Regression: an Add between the client getting its torrent and the registration.
+func TestRemoveCopy_TorrentBeingOpened(t *testing.T) {
+	open := func(f *fixture, hash, base string) (cancel func()) {
+		cancel, err := f.s.OpenForTesting("magnet:?xt=urn:btih:"+hash, streamer.DownloadStorageSpec{BaseDir: base})
+		f.must(err)
+		return cancel
+	}
+	t.Run("its files are known", func(t *testing.T) {
+		f := newFixture(t)
+		a, b := f.pair()
+		cancel := open(f, f.torrent("a", "film.mkv", "x.nfo"), f.dl)
+		f.wantCopyKept(ReasonActive, a, b)
+		cancel()
+		_, err := f.removeCopy(a, b)
+		f.must(err)
+	})
+	t.Run("a dead magnet", func(t *testing.T) {
+		f := newFixture(t)
+		a, b := f.file("dead/a/film.mkv"), f.file("dead/b/film.mkv")
+		cancel := open(f, hash("d"), filepath.Join(f.dl, "dead"))
+		f.wantCopyKept(ReasonActive, a, b)
+		// Only there, and only the cleanup.
+		c, d := f.pair()
+		_, err := f.removeCopy(c, d)
+		f.must(err)
+		f.want(false, c)
+		mine := f.file("dead/c/mine.mkv")
+		f.remove(f.done(me, f.film("mine"), 0, mine))
+		f.want(false, mine)
+		cancel()
+		_, err = f.removeCopy(a, b)
+		f.must(err)
+	})
 }

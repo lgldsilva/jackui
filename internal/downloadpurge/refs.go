@@ -1,13 +1,13 @@
 package downloadpurge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 	"github.com/lgldsilva/jackui/internal/downloads"
@@ -52,7 +52,7 @@ type dataRefs struct {
 	records    map[string][]bool     // pieces the engine verified, by torrent
 	favorite   map[string]bool       // somebody else's favourites, by row
 	claim      *downloads.FilesClaim // held while files are deleted
-	until      time.Time             // ends every read, unless zero
+	within     context.Context       // of every read; nil: each has its own limit
 	shared     map[sharedKey]sharedPiece
 	readBytes  int64
 

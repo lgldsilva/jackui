@@ -212,9 +212,9 @@ func bind(t *testing.T, dir, alias string) {
 	t.Helper()
 	old := namesOf
 	t.Cleanup(func() { namesOf = old })
-	namesOf = func(real string) ([]string, error) {
-		names, err := old(real)
-		if rel, e := filepath.Rel(alias, real); e == nil && filepath.IsLocal(rel) {
+	namesOf = func(resolved string) ([]string, error) {
+		names, err := old(resolved)
+		if rel, e := filepath.Rel(alias, resolved); e == nil && filepath.IsLocal(rel) {
 			names = append(names, filepath.Join(dir, rel))
 		}
 		return names, err
@@ -303,10 +303,10 @@ func TestRemoveCopy_RemovalWaits(t *testing.T) {
 	f := newFixture(t)
 	a, b := f.file("a/film.mkv"), f.file("a/copy.mkv")
 	d := f.done(me, f.film("copy"), 0, b)
-	removed := make(chan Report)
+	removed := make(chan struct{})
 	p := New(f.cfg)
 	p.renamed = func() {
-		go func() { removed <- f.remove(d) }()
+		go func() { defer close(removed); f.remove(d) }()
 		for removing.TryRLock() { // fails as soon as the cleanup has it to itself
 			removing.RUnlock()
 			t.Error("removals do not wait")
@@ -324,7 +324,7 @@ func TestRemoveCopy_RemovalWaits(t *testing.T) {
 	}
 	_, err := p.RemoveCopy(t.Context(), f.copyOf(a), f.copyOf(b))
 	f.must(err)
-	<-removed
+	await(t, "the end of the removal", removed)
 	f.want(false, a, b) // both were asked for, one after the other
 	if f.hasRow(d) {
 		t.Error("the removal never happened")

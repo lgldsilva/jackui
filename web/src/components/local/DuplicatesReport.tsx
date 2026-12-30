@@ -1,20 +1,20 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DuplicateRefusal } from '../../api/client'
-import type { CleanupReport } from './useDuplicateCleanup'
+import { isUnsure, type CleanupReport } from './useDuplicateCleanup'
 
 const REASONS = new Set([
   'denied', 'not_file', 'no_copy', 'different', 'same_file', 'remote', 'downloading',
-  'hard_link', 'removing', 'unknown_use', 'cache', 'changed', 'unreadable', 'cancelled', 'no_answer',
+  'hard_link', 'removing', 'unknown_use', 'cache', 'changed', 'unreadable', 'cancelled', 'no_answer', 'unsettled',
 ])
 
 /** What the last cleanup deleted, and what it did not with the reason. */
 export function DuplicatesReport({ report }: Readonly<{ report: CleanupReport }>) {
   const { t } = useTranslation()
   const { deleted, refused, unlisted } = report
-  // One that got no answer may be gone: it is not among the ones that stayed.
-  const unknown = refused.filter(r => r.reason === 'no_answer')
-  const kept = refused.filter(r => r.reason !== 'no_answer')
+  // One that nobody could tell about may be gone: it is not among the ones that stayed.
+  const unknown = refused.filter(isUnsure)
+  const kept = refused.filter(r => !isUnsure(r))
   return (
     <div role="status" className="flex flex-col gap-3 mb-4 text-sm">
       {deleted.length > 0 && (

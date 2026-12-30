@@ -345,6 +345,30 @@ func TestDedupDelete_FailedLookupKeepsFile(t *testing.T) {
 	wantOnDisk(t, dir, "a.mkv", "b.mkv")
 }
 
+// hangingDisk stops answering halfway through the first removal.
+type hangingDisk struct{ asked []string }
+
+func (*hangingDisk) CheckCopy(_, _ downloadpurge.Copy) error { return nil }
+func (h *hangingDisk) RemoveCopy(_ context.Context, target, _ downloadpurge.Copy) (downloadpurge.CopyRemoval, error) {
+	h.asked = append(h.asked, filepath.Base(target.Path))
+	return downloadpurge.CopyRemoval{}, downloadpurge.ErrUnsettled
+}
+
+// Regression: a file nobody could tell about read as one that was kept, and the next
+// copy was tried.
+func TestDedupDelete_UnknownResult(t *testing.T) {
+	b, dir := testDedupBrowser(t)
+	for _, name := range []string{"a.mkv", "b.mkv", "c.mkv"} {
+		writeFile(t, filepath.Join(dir, name), media(false))
+	}
+	d, disk := testDeleter(t, b, dir), &hangingDisk{}
+	d.copies = disk
+	wantRefused(t, d.run(t.Context(), []string{"b.mkv"}, []string{"a.mkv", "c.mkv"}), dedupRefusal{"b.mkv", refusedUnsettled})
+	if len(disk.asked) != 1 {
+		t.Errorf("asked %v", disk.asked)
+	}
+}
+
 func TestDedupDelete_CancelledRequest(t *testing.T) {
 	b, dir := testDedupBrowser(t)
 	writeFile(t, filepath.Join(dir, "a.mkv"), media(false))

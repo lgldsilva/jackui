@@ -109,6 +109,18 @@ it.each([502, 504, 524])('a %i from the proxy is an unknown result, and the list
   expect(onDeleted).toHaveBeenCalledWith(0, true)
 })
 
+it('a disk that stopped answering is an unknown result too, not a file that was kept', async () => {
+  await open()
+  pick('b.mkv')
+  post.mockResolvedValueOnce(refuses('b.mkv', 'unsettled'))
+  remove()
+  const list = (await screen.findByText(/^1 file\(s\) without an answer/)).parentElement
+  expect(list).toHaveTextContent('b.mkv — the disk stopped answering during the removal, so it could not be confirmed')
+  expect(screen.queryByText(/not deleted:/)).toBeNull()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(onDeleted).toHaveBeenCalledWith(0, true)
+})
+
 it('tells that a deleted file left its download on the list', async () => {
   await open()
   pick('b.mkv')

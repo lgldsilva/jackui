@@ -37,6 +37,7 @@ const (
 	refusedRemoving   = "removing"    // downloads are being removed right now
 	refusedUnknown    = "unknown_use" // whether a download needs one of them is not known
 	refusedCancelled  = "cancelled"   // the request ended first
+	refusedUnsettled  = "unsettled"   // the disk stopped answering halfway: it may be gone
 	refusedFailed     = "failed"      // the lookup or the removal itself failed
 )
 
@@ -260,7 +261,7 @@ func (d dedupDeleter) remove(ctx context.Context, p string, copies []string) (un
 	refused := refusedNoCopy
 	for _, other := range copies {
 		unlisted, reason := d.removeCopyOf(ctx, target, other)
-		if reason == "" || reason == refusedCancelled {
+		if reason == "" || reason == refusedCancelled || reason == refusedUnsettled {
 			return unlisted, reason
 		}
 		if reason != refusedNotFile { // the copy is gone: as if not named
@@ -287,6 +288,11 @@ func (d dedupDeleter) removeCopyOf(ctx context.Context, target *comparedFile, ot
 		return false, reason
 	}
 	gone, err := d.copies.RemoveCopy(ctx, target.copy(), kept.copy())
+	if errors.Is(err, downloadpurge.ErrUnsettled) {
+		d.b.InvalidatePath(target.abs)
+		log.Printf("local: duplicate %q: %v", target.abs, err)
+		return false, refusedUnsettled
+	}
 	if err != nil {
 		return false, refusalOf(ctx, target, err)
 	}

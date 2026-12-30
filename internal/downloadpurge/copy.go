@@ -3,6 +3,7 @@ package downloadpurge
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,8 @@ func (p *Purger) CheckCopy(target, kept Copy) error {
 
 // RemoveCopy deletes target, which the caller found equal to kept, with its finished
 // download. Neither may be in use by anything else, by whatever name, and in doubt
-// target stays: see copyFile.free. An error means it was not deleted. Looking at every
+// target stays: see copyFile.free. An error means it was not deleted, but for
+// ErrUnsettled: then it may be, now or later. Looking at every
 // download takes as long as the disks do, so only the last look, at what changed since,
 // keeps removals of files waiting (see alone).
 func (p *Purger) RemoveCopy(ctx context.Context, target, kept Copy) (CopyRemoval, error) {
@@ -43,7 +45,16 @@ func (p *Purger) RemoveCopy(ctx context.Context, target, kept Copy) (CopyRemoval
 	if err != nil {
 		return CopyRemoval{}, err
 	}
-	if err := alone(func(s *section) error { return pair.unlink(ctx, s) }); err != nil {
+	err = alone(func(s *section) error {
+		s.late = func() {
+			log.Printf("downloads: duplicate %q was deleted late", target.Path)
+			if pair.own != nil {
+				p.forget(*pair.own)
+			}
+		}
+		return pair.unlink(ctx, s)
+	})
+	if err != nil {
 		return CopyRemoval{}, err // pair may still be in use
 	}
 	if pair.own == nil {
@@ -101,18 +112,18 @@ func (p *Purger) examineCopies(target, kept Copy) (*copyPair, error) {
 }
 
 func (c *copyPair) at(f Copy) (*copyFile, error) {
-	real, err := c.refs.roots.resolve(f.Path)
+	resolved, err := c.refs.roots.resolve(f.Path)
 	if err != nil {
 		return nil, err
 	}
-	names, err := namesOf(real)
+	names, err := namesOf(resolved)
 	if err != nil {
 		return nil, err
 	}
-	if real != f.Path {
+	if resolved != f.Path {
 		names = append(names, f.Path)
 	}
-	return &copyFile{Copy: f, real: real, names: names}, nil
+	return &copyFile{Copy: f, real: resolved, names: names}, nil
 }
 
 // items makes refresh read what concerns both files: one row for each name, as if a
@@ -133,7 +144,7 @@ func (c *copyPair) items() (out []item) {
 // unlink looks at both files once more while nothing can change, with every row
 // that is not as it was, and deletes target.
 func (c *copyPair) unlink(ctx context.Context, s *section) error {
-	c.refs.until = s.until
+	c.refs.within = s.ctx
 	if err := c.p.claimInto(&s.held, c.items(), c.refs); err != nil {
 		return err
 	}

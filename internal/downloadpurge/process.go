@@ -208,12 +208,10 @@ func (r *dataRefs) reads() context.Context {
 }
 
 func (r *dataRefs) limited() context.Context {
-	if r.until.IsZero() {
-		return callCtx()
+	if r.within != nil {
+		return r.within
 	}
-	ctx, cancel := context.WithDeadline(callCtx(), r.until)
-	_ = cancel // as in callCtx
-	return ctx
+	return callCtx()
 }
 
 // stillClaimed asks the database: with the connection the claim is gone too.

@@ -2061,6 +2061,7 @@
         "changed": "one of the files changed during the check.",
         "unreadable": "the whole file could not be read.",
         "cancelled": "the check stopped before reaching it.",
+        "unsettled": "the disk stopped answering during the removal, so it could not be confirmed. Check whether it is still in the folder.",
         "no_answer": "the server did not answer. Look in the folder to see if it is still there.",
         "failed": "the server could not delete it."
       }
