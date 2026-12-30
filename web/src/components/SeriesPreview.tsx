@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DownloadDest } from '../api/downloads'
 import type { SeriesCatalog } from '../api/tmdb'
@@ -56,7 +56,8 @@ const EpisodeRow = memo(function EpisodeRow({ choice: { episode, sources }, sele
       {reason && <p role="alert" className="mt-1 text-xs text-amber-700 dark:text-amber-300">{reason}</p>}
       {!saved && selected !== undefined && <p className="break-all mt-1 text-xs">{sources[selected]?.file.path || sources[selected]?.result.title}</p>}
       {!saved && compatible !== undefined && <p className="mt-1 flex gap-2 flex-wrap items-baseline">
-        <button className="underline" onClick={() => apply(index)}>{t('seriesDownload.apply', { count: compatible })}</button>
+        <button id={`series-apply-${index}`} className="underline" onClick={() => apply(index)}
+          aria-label={`${t('seriesDownload.apply', { count: compatible })} (${title})`}>{t('seriesDownload.apply', { count: compatible })}</button>
         {!!keeps && <span className="text-xs">{t('seriesDownload.applyKeeps', { count: keeps })}</span>}
       </p>}
     </div>
@@ -83,8 +84,10 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
   const { groups, report, selected, setSelected, done, submit } = useSeriesSubmit(missing, plan, catalog, owned.dropped)
   const [options, setOptions] = useState(DEFAULT_OPTIONS)
   const [folders, setFolders] = useState<ReadonlyMap<string, DownloadDest>>(new Map())
-  // The selection before the last release was applied, to offer undo.
-  const [undo, setUndo] = useState<{ readonly selection: Selection; readonly count: number }>()
+  // The selection before the last release was applied, and the episode it was applied from.
+  const [undo, setUndo] = useState<{ readonly selection: Selection; readonly count: number; readonly from: number }>()
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const backTo = useRef<number>()
   const now = useRef(selected)
   now.current = selected
   const spreads = useMemo(() => releaseSpreads(plan.choices, selected), [plan.choices, selected])
@@ -130,9 +133,22 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
   const apply = useCallback((index: number) => {
     const before = now.current
     const next = applyRelease(plan.choices, before, index)
-    setUndo({ selection: before, count: [...next].filter(([i, option]) => before.get(i) !== option).length })
+    setUndo({ selection: before, count: [...next].filter(([i, option]) => before.get(i) !== option).length, from: index })
     setSelected(next)
   }, [plan.choices, setSelected])
+  const restore = () => {
+    if (!undo) return
+    backTo.current = undo.from
+    setSelected(undo.selection)
+    setUndo(undefined)
+  }
+  // Applying removes the button that was pressed and undoing removes the header's: focus follows.
+  useEffect(() => { if (undo) undoButton.current?.focus() }, [undo])
+  useEffect(() => {
+    if (backTo.current === undefined) return
+    document.getElementById(`series-apply-${backTo.current}`)?.focus()
+    backTo.current = undefined
+  }, [selected])
   // Ticks what is missing of one season, or clears it when nothing is.
   const toggleSeason = (rows: readonly Entry[]) => edit(current => {
     const next = new Map(current)
@@ -153,10 +169,10 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
         <p className="font-semibold">{t('seriesDownload.picked', { count: files.length, total: plan.choices.length })}</p>
         <p className="text-sm text-text-secondary">{t('seriesDownload.estimate', { size: formatBytesOrDash(bytes) })}</p>
         {busy && drive && <p role="status" className="text-sm">{t('seriesDownload.keepOpen')}</p>}
-        {undo && <p className="text-sm">
-          <span role="status">{t('seriesDownload.applied', { count: undo.count })}</span>{' '}
-          <button disabled={busy} className="underline" onClick={() => { setSelected(undo.selection); setUndo(undefined) }}>{t('seriesDownload.undo')}</button>
-        </p>}
+        <p className="text-sm">
+          <span role="status">{undo ? t('seriesDownload.applied', { count: undo.count }) : ''}</span>
+          {undo && <>{' '}<button ref={undoButton} disabled={busy} className="underline" onClick={restore}>{t('seriesDownload.undo')}</button></>}
+        </p>
       </div>
       <button disabled={busy} onClick={close} className="px-2 py-2 underline">{t('seriesDownload.back')}</button>
       {!!selected.size && <button disabled={busy || unchanged || undecided || !large.confirmed} onClick={() => void send()}

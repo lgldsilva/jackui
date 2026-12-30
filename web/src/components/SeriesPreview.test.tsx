@@ -26,7 +26,9 @@ const ui = (plan: SeriesPlan, files: Owned = owned) => <SeriesPreview plan={plan
 const title = (season: number, n: number) => `S0${season}E${String(n).padStart(2, '0')} · Ep ${n}`
 const row = (season: number, n: number) => screen.getByRole('checkbox', { name: title(season, n) }).closest('li') as HTMLElement
 const source = (season: number, n: number) => within(row(season, n)).getByRole('combobox') as HTMLSelectElement
-const apply = (season: number, n: number, count: number) => within(row(season, n)).getByRole('button', { name: i18n.t('seriesDownload.apply', { count }) })
+const applyText = (count: number) => i18n.t('seriesDownload.apply', { count })
+// Named after the episode too, so that rows sharing a release read apart.
+const apply = (season: number, n: number, count: number) => within(row(season, n)).getByRole('button', { name: (accessible: string) => accessible.startsWith(applyText(count)) })
 const undo = () => screen.queryByRole('button', { name: i18n.t('seriesDownload.undo') })
 const estimate = (size: string) => screen.getByText(i18n.t('seriesDownload.estimate', { size }))
 
@@ -59,6 +61,27 @@ it('offers the release of an episode to the compatible episodes of its season, a
   expect(apply(1, 1, 8)).toBeInTheDocument()
 })
 
+it('keeps keyboard focus: the header undo takes it on apply, the episode\'s button takes it back on undo', () => {
+  render(ui({ choices, failedMetadata: 0, failedSearches: 0 }))
+  apply(1, 1, 8).focus()
+  fireEvent.click(apply(1, 1, 8))
+  expect(undo()).toHaveFocus()
+  fireEvent.click(undo()!)
+  expect(apply(1, 1, 8)).toHaveFocus()
+})
+
+it.each([
+  ['clear all', () => i18n.t('seriesDownload.none')],
+  ['select all', () => i18n.t('seriesDownload.select')],
+  ['toggle the season', () => i18n.t('seriesDownload.toggleSeason', { season: 1 })],
+])('hides the undo once the selection is edited by %s', (_, name) => {
+  render(ui({ choices, failedMetadata: 0, failedSearches: 0 }))
+  fireEvent.click(apply(1, 1, 8))
+  expect(undo()).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: name() }))
+  expect(undo()).toBeNull()
+})
+
 it('hides the undo once the selection is edited another way', () => {
   render(ui({ choices, failedMetadata: 0, failedSearches: 0 }))
   fireEvent.click(apply(1, 1, 8))
@@ -74,7 +97,7 @@ it('spreads within the season of the episode, whether one season or all were sea
   render(ui({ choices: both, failedMetadata: 0, failedSearches: 0 }, nothing))
   fireEvent.click(apply(1, 1, 1))
   expect([source(1, 2).value, source(2, 2).value]).toEqual(['1', '0'])
-  expect(within(row(2, 1)).getByRole('button', { name: i18n.t('seriesDownload.apply', { count: 1 }) })).toBeInTheDocument()
+  expect(apply(2, 1, 1)).toBeInTheDocument()
 })
 
 it('shows nothing new when no two episodes share a release', () => {
