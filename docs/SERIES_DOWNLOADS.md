@@ -4,7 +4,9 @@ To download any show, type its name in the field of the Discover page and pick i
 
 You can also open **View episodes** on a TV title in Discover or on a search result matched to TMDB. The page requires search, streaming, playback and download permissions.
 
-**Download all** looks up sources. It does not submit a download. Review each episode, switch sources or clear its checkbox, then choose **Confirm downloads**. The options below apply to the whole show. Missing sources are reported and left out. If a submission fails, retry sends only the failed groups.
+Leave **All seasons** selected and choose **Download all** to look up sources for the entire show. When several seasons have released episodes, you can also pick one season and choose **Find sources**. JackUI still searches by show title for multi-season packs, but only episodes from your chosen season appear in the preview.
+
+Review each episode, switch sources or clear its checkbox, then choose **Confirm downloads** to start the downloads. The options below apply to your selection. Missing sources are reported and left out. If a submission fails, retry sends only the failed groups.
 
 ## Options
 
