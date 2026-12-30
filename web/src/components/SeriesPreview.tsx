@@ -1,11 +1,11 @@
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DownloadDest } from '../api/downloads'
 import type { SeriesCatalog } from '../api/tmdb'
 import type { SeriesChoice, SeriesPlan, SeriesSource } from '../lib/seriesSources'
 import { DEFAULT_OPTIONS } from '../lib/seriesOptions'
 import { covers, type Owned } from '../lib/seriesOwned'
-import { initialSelection, sameDestination } from '../lib/seriesQueue'
+import { applyRelease, initialSelection, releaseSpreads, sameDestination, type Selection } from '../lib/seriesQueue'
 import { useSeriesSubmit } from '../lib/useSeriesSubmit'
 import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLargeWarning'
 import SeriesOptionsPanel from './SeriesOptionsPanel'
@@ -29,9 +29,13 @@ type RowProps = {
   readonly reason?: string
   readonly index: number
   readonly change: (i: number, n: number) => void
+  // What applying this episode's release to the ticked episodes of its season changes, and what stays.
+  readonly compatible?: number
+  readonly keeps?: number
+  readonly apply: (i: number) => void
 }
 
-const EpisodeRow = memo(function EpisodeRow({ choice: { episode, sources }, selected, saved, dropped, reason, change, index }: RowProps) {
+const EpisodeRow = memo(function EpisodeRow({ choice: { episode, sources }, selected, saved, dropped, reason, change, index, compatible, keeps, apply }: RowProps) {
   const { t } = useTranslation()
   const title = `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')} · ${episode.name}`
   const unavailableKey = saved ? 'seriesDownload.exists' : 'seriesDownload.missing'
@@ -51,6 +55,10 @@ const EpisodeRow = memo(function EpisodeRow({ choice: { episode, sources }, sele
       {dropped && !saved && <p className="mt-1 text-xs">{t('seriesDownload.dropped')}</p>}
       {reason && <p role="alert" className="mt-1 text-xs text-amber-700 dark:text-amber-300">{reason}</p>}
       {!saved && selected !== undefined && <p className="break-all mt-1 text-xs">{sources[selected]?.file.path || sources[selected]?.result.title}</p>}
+      {!saved && compatible !== undefined && <p className="mt-1 flex gap-2 flex-wrap items-baseline">
+        <button className="underline" onClick={() => apply(index)}>{t('seriesDownload.apply', { count: compatible })}</button>
+        {!!keeps && <span className="text-xs">{t('seriesDownload.applyKeeps', { count: keeps })}</span>}
+      </p>}
     </div>
   </li>
 })
@@ -75,6 +83,11 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
   const { groups, report, selected, setSelected, done, submit } = useSeriesSubmit(missing, plan, catalog, owned.dropped)
   const [options, setOptions] = useState(DEFAULT_OPTIONS)
   const [folders, setFolders] = useState<ReadonlyMap<string, DownloadDest>>(new Map())
+  // The selection before the last release was applied, to offer undo.
+  const [undo, setUndo] = useState<{ readonly selection: Selection; readonly count: number }>()
+  const now = useRef(selected)
+  now.current = selected
+  const spreads = useMemo(() => releaseSpreads(plan.choices, selected), [plan.choices, selected])
   const saved = useMemo(() => covers(owned.files), [owned])
   const dropped = useMemo(() => covers(owned.dropped), [owned])
   const seasons = useMemo(() => bySeason(plan.choices), [plan.choices])
@@ -92,6 +105,7 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
     return !chosen || !c.folders.some(d => sameDestination(d, chosen))
   })
   const send = () => {
+    setUndo(undefined)
     if (!rejected) return submit(options, folders)
     // A transient failure on another torrent must keep its chosen folder.
     const choices = new Map(folders)
@@ -100,16 +114,27 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
     return submit(options, choices)
   }
   const gaps = plan.choices.filter(c => !c.sources.length).length
-  const change = useCallback((index: number, value: number) => {
-    setSelected(current => {
-      const next = new Map(current)
-      if (value < 0) next.delete(index)
-      else next.set(index, value)
-      return next
-    })
+  // Any other edit forgets the undo: restoring would revert that edit too.
+  const edit = useCallback((update: (current: Selection) => Selection) => {
+    setUndo(undefined)
+    setSelected(update)
   }, [setSelected])
+  const change = useCallback((index: number, value: number) => edit(current => {
+    const next = new Map(current)
+    if (value < 0) next.delete(index)
+    else next.set(index, value)
+    return next
+  }), [edit])
+  const replace = (next: Selection) => edit(() => next)
+  // The release chosen for an episode goes to the ticked episodes of its season that have a file in it.
+  const apply = useCallback((index: number) => {
+    const before = now.current
+    const next = applyRelease(plan.choices, before, index)
+    setUndo({ selection: before, count: [...next].filter(([i, option]) => before.get(i) !== option).length })
+    setSelected(next)
+  }, [plan.choices, setSelected])
   // Ticks what is missing of one season, or clears it when nothing is.
-  const toggleSeason = (rows: readonly Entry[]) => setSelected(current => {
+  const toggleSeason = (rows: readonly Entry[]) => edit(current => {
     const next = new Map(current)
     const add = rows.filter(({ i }) => available.has(i) && !next.has(i))
     if (add.length) add.forEach(({ i }) => next.set(i, 0))
@@ -128,6 +153,10 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
         <p className="font-semibold">{t('seriesDownload.picked', { count: files.length, total: plan.choices.length })}</p>
         <p className="text-sm text-text-secondary">{t('seriesDownload.estimate', { size: formatBytesOrDash(bytes) })}</p>
         {busy && drive && <p role="status" className="text-sm">{t('seriesDownload.keepOpen')}</p>}
+        {undo && <p className="text-sm">
+          <span role="status">{t('seriesDownload.applied', { count: undo.count })}</span>{' '}
+          <button disabled={busy} className="underline" onClick={() => { setSelected(undo.selection); setUndo(undefined) }}>{t('seriesDownload.undo')}</button>
+        </p>}
       </div>
       <button disabled={busy} onClick={close} className="px-2 py-2 underline">{t('seriesDownload.back')}</button>
       {!!selected.size && <button disabled={busy || unchanged || undecided || !large.confirmed} onClick={() => void send()}
@@ -144,9 +173,9 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
     {!drive && files.some(p => p.source.file.index < 0) && <p className="text-sm">{t('seriesDownload.autoHint')}</p>}
     <fieldset disabled={busy || !!report} className="min-w-0 space-y-3">
       {!report && <div className="flex gap-4 flex-wrap">
-        <button className="underline" onClick={() => setSelected(available)}>{t('seriesDownload.select')}</button>
-        {available.size > missing.size && <button className="underline" onClick={() => setSelected(missing)}>{t('seriesDownload.onlyMissing')}</button>}
-        <button className="underline" onClick={() => setSelected(new Map())}>{t('seriesDownload.none')}</button>
+        <button className="underline" onClick={() => replace(available)}>{t('seriesDownload.select')}</button>
+        {available.size > missing.size && <button className="underline" onClick={() => replace(missing)}>{t('seriesDownload.onlyMissing')}</button>}
+        <button className="underline" onClick={() => replace(new Map())}>{t('seriesDownload.none')}</button>
       </div>}
       {seasons.map(([season, rows]) => <details key={season} open className="rounded-xl px-4 bg-surface-secondary border border-default">
         <summary className="cursor-pointer py-3 font-semibold">{t('seriesDownload.season', { season, count: rows.length })}</summary>
@@ -154,7 +183,8 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
           {t('seriesDownload.toggleSeason', { season })}
         </button>}
         <ul>{rows.map(({ choice, i }) => <EpisodeRow key={choice.episode.episode} choice={choice} selected={selected.get(i)}
-          saved={choice.sources.some(saved)} dropped={choice.sources.some(dropped)} reason={report?.reasons.get(i)} index={i} change={change} />)}</ul>
+          saved={choice.sources.some(saved)} dropped={choice.sources.some(dropped)} reason={report?.reasons.get(i)} index={i} change={change}
+          compatible={spreads.get(i)?.changes} keeps={spreads.get(i)?.keeps} apply={apply} />)}</ul>
       </details>)}
     </fieldset>
   </section>
