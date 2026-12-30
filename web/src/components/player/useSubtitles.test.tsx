@@ -473,18 +473,21 @@ describe('effective subtitle across the player, TV and saved choice', () => {
     await check(`/api/stream/sidecar/${HASH}/4`, { sidecarIndex: 4 }, { sidecar: 4 })
   })
 
-  it.each(['probe', 'sidecar'])('does not auto-pick another episode sidecar when this episode has an ass file (%s first)', async first => {
+  it.each([
+    ['probe', 'S01E01', 'S01E02'], ['sidecar', 'S01E01', 'S01E02'],
+    ['probe', '1x01', '1x02'], ['sidecar', '1x01', '1x02'],
+  ])('does not auto-pick another episode sidecar when this episode has an ass file (%s first, %s)', async (first, ep, other) => {
     const seasonInfo: TorrentInfo = {
       ...torrentInfo(),
       name: 'Serie',
       files: [
-        { index: 0, path: 'Serie.S01E01.mkv', size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' },
-        { index: 1, path: 'Serie.S01E02.mkv', size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' },
+        { index: 0, path: `Serie.${ep}.mkv`, size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' },
+        { index: 1, path: `Serie.${other}.mkv`, size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' },
       ],
     }
     const seasonSidecars = [
-      { index: 2, path: 'Serie.S01E01.pt.ass', size: 1, language: 'pt', format: 'ass' as const },
-      { index: 3, path: 'Serie.S01E02.pt.srt', size: 1, language: 'pt', format: 'srt' as const },
+      { index: 2, path: `Serie.${ep}.pt.ass`, size: 1, language: 'pt', format: 'ass' as const },
+      { index: 3, path: `Serie.${other}.pt.srt`, size: 1, language: 'pt', format: 'srt' as const },
     ]
     const embedded = { audio: [], subtitles: [{ index: 4, language: 'pt', image: false }] }
     const tracks = deferred<typeof embedded>()
@@ -504,6 +507,16 @@ describe('effective subtitle across the player, TV and saved choice', () => {
     expect.soft(result.current.sidecars).toEqual(seasonSidecars)
     expect.soft(result.current.sidecarIdx).toBeNull()
     await check(`/api/stream/subtrack/${HASH}/0/4`, {}, { embedded: 4 })
+  })
+
+  it('keeps this episode\'s sidecar when the folder names an episode range', async () => {
+    const files = [{ index: 0, path: '/tv/Serie.S01E01-E10/Serie.S01E02.mkv', size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' as const }]
+    mocks.streamSidecars.mockResolvedValue([
+      { index: 3, path: 'Serie.S01E02.pt.srt', size: 1, language: 'pt', format: 'srt' },
+      { index: 2, path: 'Serie.S01E01.pt.srt', size: 1, language: 'pt', format: 'srt' },
+    ])
+    const { check } = await player({ info: { ...torrentInfo(), files } })
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3 }, { sidecar: 3 })
   })
 
   it('still auto-picks a sidecar with no episode tag', async () => {
