@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import i18n from '../lib/i18n'
 import type { DedupCheckResult, DedupMatch, DownloadClient, SearchResult, TorrentInfo } from '../api/client'
@@ -112,9 +113,31 @@ describe('DownloadModal session guard', () => {
     await waitFor(() => expect(api.dedup).toHaveBeenCalled())
     act(() => { advanceSessionEpoch() })
     await act(async () => { finishDedup(null) })
-    await waitFor(() => expect(confirm).not.toBeDisabled())
+    expect(await screen.findByText(i18n.t('downloads.modal.interrupted'))).toBeInTheDocument()
+    expect(confirm).toBeDisabled()
     expect(api.create).not.toHaveBeenCalled()
     expect(api.batch).not.toHaveBeenCalled()
+
+    api.dedup.mockResolvedValue(null)
+    await user.click(screen.getByRole('button', { name: i18n.t('downloads.modal.reload') }))
+    await waitFor(async () => expect(await confirmButton()).not.toBeDisabled())
+    expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
+    await user.click(await confirmButton())
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1))
+  })
+
+  it('keeps a pending confirmation when only the access token is refreshed', async () => {
+    let finishDedup!: (value: DedupCheckResult | null) => void
+    api.dedup.mockImplementation(() => new Promise<DedupCheckResult | null>((resolve) => { finishDedup = resolve }))
+    const user = renderModal()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.dedup).toHaveBeenCalled())
+    localStorage.setItem('jackui:auth.access', JSON.stringify('rotated-access-token'))
+    await act(async () => { finishDedup(null) })
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
   })
 
   it('does not call streamAdd when the session changes during the metadata wait', async () => {
@@ -128,6 +151,7 @@ describe('DownloadModal session guard', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(api.streamAdd).not.toHaveBeenCalled()
+    expect(await screen.findByText(i18n.t('downloads.modal.interrupted'))).toBeInTheDocument()
   })
 
   it('does not call streamAdd when incognito mode changes during the metadata wait', async () => {
@@ -146,14 +170,26 @@ describe('DownloadModal session guard', () => {
     expect(api.streamAdd).not.toHaveBeenCalled()
   })
 
-  it('sends an external-client download and records the destination', async () => {
-    api.clients = [{ id: 'qb', name: 'qBittorrent', type: 'qbittorrent', default: true }]
-    const user = renderModal()
+  it('sends an external-client download, saves the client and restores it on reopen', async () => {
+    api.clients = [
+      { id: 'qb', name: 'qBittorrent', type: 'qbittorrent', default: true },
+      { id: 'tr', name: 'Transmission', type: 'transmission', default: false },
+    ]
+    const view = render(<MemoryRouter><DownloadModal result={result} onClose={vi.fn()} /></MemoryRouter>)
+    const user = userEvent.setup()
+    const select = await screen.findByRole('combobox', { name: i18n.t('downloads.modal.destination') })
+    await waitFor(() => expect(select).toHaveValue('qb'))
+    await user.selectOptions(select, 'tr')
     const confirm = await confirmButton()
     await waitFor(() => expect(confirm).not.toBeDisabled())
     await user.click(confirm)
-    await waitFor(() => expect(api.torrent).toHaveBeenCalledWith('qb', result.magnetUri, result.link, undefined))
+    await waitFor(() => expect(api.torrent).toHaveBeenCalledWith('tr', result.magnetUri, result.link, undefined))
     expect(await screen.findByText(i18n.t('downloads.modal.success'))).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('jackui:lastClientId') ?? 'null')).toBe('tr')
+    view.unmount()
+    render(<MemoryRouter><DownloadModal result={result} onClose={vi.fn()} /></MemoryRouter>)
+    const reopened = await screen.findByRole('combobox', { name: i18n.t('downloads.modal.destination') })
+    await waitFor(() => expect(reopened).toHaveValue('tr'))
   })
 
   it('closes the dedup prompt without linking when the session changes', async () => {
@@ -181,5 +217,55 @@ describe('DownloadModal session guard', () => {
     await user.click(downloadAll)
     await waitFor(() => expect(screen.queryByRole('button', { name: i18n.t('downloads.dedup.download_all') })).toBeNull())
     expect(api.create).not.toHaveBeenCalled()
+  })
+})
+
+const other = { ...result, title: 'Other' } as SearchResult
+
+function ModalHost({ first }: { readonly first: SearchResult }) {
+  const [target, setTarget] = useState<SearchResult | null>(first)
+  return (
+    <>
+      <button onClick={() => setTarget(null)}>close-modal</button>
+      <button onClick={() => setTarget(other)}>open-other</button>
+      <DownloadModal result={target} onClose={() => setTarget(null)} />
+    </>
+  )
+}
+
+describe('DownloadModal opening generation', () => {
+  it('ignores a previous opening dedup answer after closing and switching result', async () => {
+    let finishDedup!: (value: DedupCheckResult | null) => void
+    api.dedup.mockImplementation(() => new Promise<DedupCheckResult | null>((resolve) => { finishDedup = resolve }))
+    const user = userEvent.setup()
+    render(<MemoryRouter><ModalHost first={result} /></MemoryRouter>)
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.dedup).toHaveBeenCalled())
+    await user.click(screen.getByRole('button', { name: 'close-modal' }))
+    await user.click(screen.getByRole('button', { name: 'open-other' }))
+    expect(await screen.findByText('Other')).toBeInTheDocument()
+    await act(async () => { finishDedup({ matches: [match], totalFiles: 1 }) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(screen.queryByRole('button', { name: i18n.t('downloads.dedup.use_existing') })).toBeNull()
+  })
+
+  it('does not enqueue the previous opening after closing and switching result', async () => {
+    let finishDedup!: (value: DedupCheckResult | null) => void
+    api.dedup.mockImplementation(() => new Promise<DedupCheckResult | null>((resolve) => { finishDedup = resolve }))
+    const user = userEvent.setup()
+    render(<MemoryRouter><ModalHost first={result} /></MemoryRouter>)
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.dedup).toHaveBeenCalled())
+    await user.click(screen.getByRole('button', { name: 'close-modal' }))
+    await user.click(screen.getByRole('button', { name: 'open-other' }))
+    expect(await screen.findByText('Other')).toBeInTheDocument()
+    await act(async () => { finishDedup(null) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(api.create).not.toHaveBeenCalled()
+    expect(api.batch).not.toHaveBeenCalled()
   })
 })

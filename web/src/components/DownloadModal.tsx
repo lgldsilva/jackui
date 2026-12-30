@@ -4,10 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { Download, Loader2, Clock, Server, CheckCircle2 } from 'lucide-react'
 import {
-  SearchResult, DownloadClient, getClients, downloadTorrent, downloadCreate,
-  downloadBatchCreate, buildBatchFiles, isWholeTorrentSelection, WHOLE_TORRENT_FILE_INDEX,
-  createParamsWhenFilesUnknown,
-  streamAdd, StreamFile,
+  SearchResult, DownloadClient, getClients, downloadTorrent, StreamFile, isWholeTorrentSelection,
   dedupCheck, dedupLink, DedupCheckResult,
 } from '../api/client'
 import { Sheet } from './Sheet'
@@ -21,18 +18,19 @@ import { LargeSubsetWarning } from './files/LargeSubsetWarning'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { useTorrentFiles } from './files/useTorrentFiles'
 import DedupPrompt from './DedupPrompt'
+import { InterruptedNotice } from './InterruptedNotice'
 import { linkableItems, planAfterLink } from '../lib/dedup'
 import { errMessage } from '../lib/errMessage'
 import { canonicalInfoHash } from '../lib/magnet'
 import { pickInitialSelection } from '../lib/torrentSelect'
-import { getActiveTabEpoch, isSessionEpochCurrent } from '../auth/sessionLock'
+import {
+  downloadInternal, interruptionOf, useDownloadOpening,
+  type DownloadDest, type DownloadSession,
+} from './downloadSession'
 
 // Sentinel client id for "download inside JackUI itself" (anacrolix → /data),
 // as opposed to handing the torrent to an external qBittorrent/Transmission.
 const INTERNAL_ID = '__internal__'
-
-type DownloadDest = { destBase: string; destSubdir: string }
-const EMPTY_DEST: DownloadDest = { destBase: '', destSubdir: '' }
 
 type SuccessInfo = {
   fileCount: number
@@ -56,65 +54,6 @@ function internalDestLabel(dest: DownloadDest, t: TFn): string {
 // user-facing partial/validation messages with the component's `t`.
 type TFn = TFunction
 
-async function downloadInternal(
-  result: SearchResult,
-  files: StreamFile[] | null,
-  selectedFiles: Set<number>,
-  streamAdd: (source: string) => Promise<any>,
-  downloadCreate: (opts: any) => Promise<any>,
-  t: TFn,
-  dest: DownloadDest = EMPTY_DEST,
-): Promise<string | null> {
-  let magnet = result.magnetUri || (result.infoHash ? `magnet:?xt=urn:btih:${result.infoHash}` : '')
-  let infoHash = result.infoHash || canonicalInfoHash(result.infoHash, magnet)
-  if ((!infoHash || !magnet) && result.link) {
-    const info = await streamAdd(result.link)
-    infoHash = info.infoHash
-    magnet = result.link
-  }
-  if (!infoHash || !magnet) throw new Error('missing magnet/infoHash — cannot download internally')
-
-  if ((files?.length ?? 0) > 0) {
-    const all = files ?? []
-    const picks = all.filter(f => selectedFiles.has(f.index))
-    if (picks.length === 0) throw new Error(t('downloads.modal.selectAtLeastOne'))
-    // All files selected → ONE "whole torrent" row (fileIndex=-2):
-    // anacrolix downloads the whole torrent via file priorities, not N downloads.
-    // A 778-file pack becomes 1 row → ends the explosion that inflated the
-    // list and made /api/downloads slow. A subset falls to the batch (1 row
-    // per chosen file), preserving granularity.
-    if (isWholeTorrentSelection(all, selectedFiles)) {
-      await downloadCreate({
-        infoHash, fileIndex: WHOLE_TORRENT_FILE_INDEX, magnet, name: result.title,
-        filePath: '', fileSize: all.reduce((s, f) => s + (f.size || 0), 0),
-        tracker: result.tracker || undefined, category: result.category || undefined,
-        destBase: dest.destBase || undefined, destSubdir: dest.destSubdir || undefined,
-      })
-      return null
-    }
-    // ONE batch request (before: 1 POST per file). The backend inserts everything in an
-    // all-or-nothing transaction — no more partial success to report.
-    const res = await downloadBatchCreate({
-      infoHash, magnet, name: result.title,
-      tracker: result.tracker || undefined, category: result.category || undefined,
-      destBase: dest.destBase || undefined, destSubdir: dest.destSubdir || undefined,
-      files: buildBatchFiles(picks),
-    })
-    if (res.created.length !== picks.length) {
-      return t('downloads.modal.partialQueued', { created: res.created.length, total: picks.length })
-    }
-  } else {
-    // Without a file list: auto-pick on the backend (pickBestFile). Never fileIndex 0
-    // (usually .nfo spam) — see createParamsWhenFilesUnknown + tests.
-    await downloadCreate(createParamsWhenFilesUnknown({
-      infoHash, magnet, name: result.title,
-      tracker: result.tracker || undefined, category: result.category || undefined,
-      destBase: dest.destBase || undefined, destSubdir: dest.destSubdir || undefined,
-    }))
-  }
-  return null
-}
-
 type DownloadModalProps = {
   readonly result: SearchResult | null
   readonly onClose: () => void
@@ -125,6 +64,8 @@ type DownloadModalProps = {
   // holds the lock; useScrollLock isn't refcounted) and raises the z-index.
   readonly nested?: boolean
 }
+
+const DEFAULT_DEST: Picked = { destBase: '', destSubdir: '', drive: null, seed: false, node: '' }
 
 const KEY_CLIENT = 'lastClientId'
 const KEY_PATH = 'lastSavePath'
@@ -149,12 +90,13 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // or external destination (an external client downloads everything, no way to filter).
   const [selectedFiles, setSelectedFiles] = useState<Set<number>>(new Set())
   // Chosen destination for the internal download (#16); empty = default dir.
-  const [dest, setDest] = useState<Picked>({ destBase: '', destSubdir: '', drive: null, seed: false, node: '' })
+  const [dest, setDest] = useState<Picked>(DEFAULT_DEST)
   // A Drive destination is only offered by the internal picker, so it implies the internal client.
   const driveDest = selectedClientId === INTERNAL_ID ? dest.drive : null
   const submitDrive = useDriveDirectSubmit()
   const pathInputRef = useRef<HTMLInputElement>(null)
-  const sessionEpochRef = useRef<string | null>(null)
+  const { session, renew } = useDownloadOpening(result)
+  const [interrupted, setInterrupted] = useState(false)
   // clientsLoaded avoids the modal flash while the client list loads.
   const [clientsLoaded, setClientsLoaded] = useState(false)
   // Cross-torrent dedup (#23): set when /dedup-check finds files the user already
@@ -164,8 +106,9 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   useEffect(() => {
     if (!result) return
 
-    sessionEpochRef.current = getActiveTabEpoch()
     setClientsLoaded(false)
+    setLoading(false)
+    setInterrupted(false)
     setError('')
     setSuccess(false)
     setSuccessInfo(null)
@@ -174,8 +117,10 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     setRecentPaths(load<string[]>(KEY_RECENT_PATHS, []))
     setSavePath(load<string>(KEY_PATH, ''))
 
+    let cancelled = false
     getClients()
       .then((data) => {
+        if (cancelled || interruptionOf(session) === 'closed') return
         setClients(data)
         // Priority: last-used > default external > internal (always available)
         const lastId = load<string>(KEY_CLIENT, '')
@@ -184,28 +129,49 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
         setSelectedClientId(lastValid ? lastId : fallback)
       })
       .catch(() => {
+        if (cancelled || interruptionOf(session) === 'closed') return
         // Even with no external clients, internal download is always possible.
         setClients([])
         setSelectedClientId(INTERNAL_ID)
       })
-      .finally(() => setClientsLoaded(true))
-  }, [result])
+      .finally(() => {
+        if (!cancelled && interruptionOf(session) !== 'closed') setClientsLoaded(true)
+      })
+    return () => { cancelled = true }
+  }, [result, session])
 
-  const isSessionCurrent = () => {
-    const epoch = sessionEpochRef.current
-    return epoch !== null && isSessionEpochCurrent(epoch)
+  const showInterrupted = () => {
+    setDedup(null)
+    setInterrupted(true)
+  }
+
+  // A closed/replaced opening is ignored offline (no stale state leaks into a
+  // newer modal); a real session/privacy change is always shown to the user.
+  const stopIfInterrupted = (opening: DownloadSession | null): boolean => {
+    const why = interruptionOf(opening)
+    if (why === null) return false
+    if (why !== 'closed') showInterrupted()
+    return true
   }
 
   // Loads the file list when the destination becomes internal. Tries the metadata
   // cache first (instant if the torrent was played/downloaded before);
   // if empty, does streamAdd to resolve. Failures become a friendly notice — the user
   // can still click Confirm and the worker tries to resolve on the backend.
-  const { files, loading: filesLoading, error: filesError } = useTorrentFiles(
+  const {
+    files, loading: filesLoading, error: filesError,
+    invalidated: filesInvalidated,
+  } = useTorrentFiles(
     result,
     selectedClientId === INTERNAL_ID,
     { notYet: t('downloads.modal.metadataNotYet'), fallbackFailed: t('downloads.modal.metadataResolveFailed') },
     (resolved) => setSelectedFiles(pickInitialSelection(resolved, initialFileIndices)),
+    session,
   )
+  const needsReload = interrupted || filesInvalidated !== null
+  // The backend would pick a file on its own, not the folder asked for.
+  const awaitingFiles = (initialFileIndices?.length ?? 0) > 0 && filesLoading
+  const reload = () => { setDest(DEFAULT_DEST); renew() }
   // A big Drive request (thousands of files, or more than a day of Drive's
   // upload quota) is only sent once the user confirms the warning.
   const largeDrive = useLargeDriveConfirm(driveDest ? selectedTotals(files, selectedFiles) : null)
@@ -213,15 +179,17 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // finishInternal enqueues the internal download for `selection`. Clears the
   // dedup prompt either way so an error surfaces in the modal.
   const finishInternal = async (filesArg: StreamFile[] | null, selection: Set<number>) => {
-    if (!isSessionCurrent()) { setDedup(null); return }
-    const err = await downloadInternal(result!, filesArg, selection, streamAdd, downloadCreate, t, dest)
+    if (!result || !session || stopIfInterrupted(session)) return
+    const out = await downloadInternal(result, filesArg, selection, session, t, dest)
+    if (out.status === 'interrupted') { stopIfInterrupted(session); return }
+    if (stopIfInterrupted(session)) return
     setDedup(null)
-    if (err) { setError(err); return }
+    if (out.error) { setError(out.error); return }
     save(KEY_CLIENT, INTERNAL_ID)
     setSuccessInfo({
       fileCount: queuedFileCount(filesArg, selection),
       destLabel: internalDestLabel(dest, t),
-      category: result!.category || undefined,
+      category: result.category || undefined,
       external: false,
     })
     setSuccess(true)
@@ -230,10 +198,15 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // finishDrive streams the selected files from the swarm straight to Drive
   // (one publication per file); partial failures show next to the success.
   const finishDrive = async (drive: DestinationRef) => {
+    if (!result || !session || stopIfInterrupted(session)) return
     const out = await submitDrive({
-      result: result!, files, selected: selectedFiles, dest: drive, seed: dest.seed, node: dest.node,
-      onProgress: (done, total) => setDriveProgress({ done, total }),
+      result, files, selected: selectedFiles, dest: drive, seed: dest.seed, node: dest.node,
+      session,
+      onProgress: (done, total) => {
+        if (interruptionOf(session) === null) setDriveProgress({ done, total })
+      },
     })
+    if (stopIfInterrupted(session)) return
     if (out.error) setError(out.error)
     if (out.created === 0) return
     save(KEY_CLIENT, INTERNAL_ID)
@@ -247,13 +220,15 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   const internalDownload = async (res: SearchResult) => {
     const magnet = res.magnetUri || (res.infoHash ? `magnet:?xt=urn:btih:${res.infoHash}` : '')
     const dr = magnet ? await dedupCheck(magnet).catch(() => null) : null
-    if (!isSessionCurrent()) return
+    if (stopIfInterrupted(session)) return
     if (dr && dr.matches.length > 0) { setDedup(dr); return }
     await finishInternal(files, selectedFiles)
   }
 
   const externalDownload = async (res: SearchResult) => {
+    if (stopIfInterrupted(session)) return
     await downloadTorrent(selectedClientId, res.magnetUri || '', res.link || '', savePath || undefined)
+    if (stopIfInterrupted(session)) return
     save(KEY_CLIENT, selectedClientId)
     const trimmed = savePath.trim()
     if (trimmed) { save(KEY_PATH, trimmed); pushMRU(KEY_RECENT_PATHS, trimmed) }
@@ -267,7 +242,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   }
 
   const handleDownload = async () => {
-    if (!result || !isSessionCurrent()) return
+    if (!result || !session || stopIfInterrupted(session)) return
     setLoading(true)
     setError('')
     try {
@@ -275,18 +250,20 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       else if (selectedClientId === INTERNAL_ID) await internalDownload(result)
       else await externalDownload(result)
     } catch (err: unknown) {
+      if (stopIfInterrupted(session)) return
       setError(errMessage(err))
     } finally {
-      setLoading(false)
-      setDriveProgress(null)
+      if (interruptionOf(session) !== 'closed') {
+        setLoading(false)
+        setDriveProgress(null)
+      }
     }
   }
 
   // DedupPrompt → "use existing": link the mount-backed matches, then enqueue
   // only what's still missing (or nothing if it's all already here).
   const handleUseExisting = async () => {
-    if (!result || !dedup) return
-    if (!isSessionCurrent()) { setDedup(null); return }
+    if (!result || !dedup || !session || stopIfInterrupted(session)) return
     setLoading(true)
     setError('')
     try {
@@ -302,6 +279,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       const infoHash = result.infoHash || canonicalInfoHash(result.infoHash, magnet)
       const items = linkableItems(dedup.matches)
       if (items.length > 0) await dedupLink({ infoHash, magnet, name: result.title, items })
+      if (stopIfInterrupted(session)) return
       if (plan.kind === 'files') {
         await finishInternal(files, new Set(plan.indices))
       } else {
@@ -316,26 +294,30 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
         setSuccess(true)
       }
     } catch (err: unknown) {
+      if (stopIfInterrupted(session)) return
       setDedup(null)
       setError(errMessage(err))
     } finally {
-      setLoading(false)
-      setDriveProgress(null)
+      if (interruptionOf(session) !== 'closed') {
+        setLoading(false)
+        setDriveProgress(null)
+      }
     }
   }
 
   // DedupPrompt → "download anyway": ignore the matches, enqueue as usual.
   const handleDownloadAll = async () => {
-    if (!isSessionCurrent()) { setDedup(null); return }
+    if (!session || stopIfInterrupted(session)) return
     setLoading(true)
     setError('')
     try {
       await finishInternal(files, selectedFiles)
     } catch (err: unknown) {
+      if (stopIfInterrupted(session)) return
       setDedup(null)
       setError(errMessage(err))
     } finally {
-      setLoading(false)
+      if (interruptionOf(session) !== 'closed') setLoading(false)
     }
   }
 
@@ -391,7 +373,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
           </button>
           <button
             onClick={handleDownload}
-            disabled={loading || !selectedClientId || !largeDrive.confirmed}
+            disabled={loading || !selectedClientId || !largeDrive.confirmed || needsReload || awaitingFiles}
             className="btn-primary flex-1 flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
@@ -460,7 +442,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
 
           {/* Destination picker — internal download only (#16). */}
           {selectedClientId === INTERNAL_ID && (
-            <DownloadDestinationPicker onChange={setDest} />
+            <DownloadDestinationPicker key={session?.generation} onChange={setDest} />
           )}
           {largeDrive.info && (
             <DriveLargeWarning info={largeDrive.info} confirmed={largeDrive.confirmed} onConfirm={largeDrive.setConfirmed} />
@@ -511,6 +493,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
             )}
           </div>
 
+          {needsReload && <InterruptedNotice onReload={reload} />}
           {error && (
             <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg p-3">
               {error}

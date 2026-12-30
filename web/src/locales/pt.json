@@ -1329,7 +1329,9 @@
       "successDest": "Destino: {{dest}}",
       "successCategory": "Categoria: {{category}}",
       "selectAtLeastOne": "Selecione ao menos um arquivo",
-      "partialQueued": "{{created}}/{{total}} enfileirados"
+      "partialQueued": "{{created}}/{{total}} enfileirados",
+      "interrupted": "A conta ou o modo anônimo mudou e o pedido foi interrompido. Recarregue para continuar.",
+      "reload": "Recarregar"
     },
     "addTorrent": {
       "fetchingMetadata": "Buscando metadados...",

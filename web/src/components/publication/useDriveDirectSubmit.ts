@@ -12,6 +12,7 @@ import {
 import { failureOf, queuedOf, watchBatch } from '../../lib/driveBatch'
 import { usePublication } from './PublicationContext'
 import { useMountedRef } from '../../lib/useMountedRef'
+import { captureDownloadSession, interruptionOf, type DownloadSession } from '../downloadSession'
 
 export type DriveSubmitInput = {
   readonly result: SearchResult
@@ -25,6 +26,8 @@ export type DriveSubmitInput = {
   // Told after each publication request settles (done of total), so a big
   // selection can show its progress.
   readonly onProgress?: (done: number, total: number) => void
+  // Opening snapshot from the modal; absent callers guard from invocation.
+  readonly session?: DownloadSession
 }
 
 export type DriveSubmitOutcome = {
@@ -44,16 +47,21 @@ export type DriveSubmitOutcome = {
 // resolveSource finds the magnet + info hash to publish from. A result that
 // only carries a .torrent link is added first; the node then has its metainfo
 // cached, so a bare info-hash magnet is enough for the backend.
-async function resolveSource(result: SearchResult): Promise<DirectSource> {
+async function resolveSource(result: SearchResult, incognito: boolean): Promise<DirectSource> {
   let infoHash = canonicalInfoHash(result.infoHash, result.magnetUri)
   let magnet = result.magnetUri || ''
   if (!infoHash && result.link) {
-    const info = await streamAdd(result.link)
+    const info = await streamAdd(result.link, undefined, undefined, incognito)
     infoHash = canonicalInfoHash(info.infoHash)
   }
   if (!infoHash) throw new Error('missing magnet/infoHash — cannot upload to Drive')
   if (!magnet) magnet = `magnet:?xt=urn:btih:${infoHash}`
   return { magnet, infoHash }
+}
+
+function interruptedOutcome(t: TFunction, destLabel: string): DriveSubmitOutcome {
+  const error = t('downloads.modal.interrupted')
+  return { created: 0, failed: 0, destLabel, error, reason: error }
 }
 
 function failureText(t: TFunction, s: DirectSummary, reason: string): string {
@@ -70,14 +78,16 @@ async function publishOne(req: Parameters<typeof publishDirect>[0]): Promise<Dir
   }
 }
 
-type SubmitArgs = DriveSubmitInput & {
+type SubmitArgs = Omit<DriveSubmitInput, 'session'> & {
+  readonly session: DownloadSession
   readonly t: TFunction; readonly destLabel: string; readonly source: DirectSource; readonly indices: readonly number[]; readonly all: boolean
   // True once the hook's component unmounted (the modal closed).
   readonly stopped: () => boolean
 }
 
 // submitOne publishes a single file with one request.
-async function submitOne({ t, destLabel, source, indices, dest, seed = false, node = '' }: SubmitArgs): Promise<DriveSubmitOutcome> {
+async function submitOne({ t, destLabel, source, indices, dest, seed = false, node = '', session }: SubmitArgs): Promise<DriveSubmitOutcome> {
+  if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
   const [req] = buildDirectRequests(source, indices, dest, { seed, node })
   const summary = summariseDirectResults([await publishOne(req)])
   const reason = summary.failed > 0 ? failureReason(t, summary.firstFailure) : undefined
@@ -87,7 +97,8 @@ async function submitOne({ t, destLabel, source, indices, dest, seed = false, no
 // submitBatch hands every file to the server in one request and watches the
 // job it runs: the publications are created on the server even if the page
 // closes, and asking again resumes a job cut short.
-async function submitBatch({ t, destLabel, source, indices, all, dest, seed = false, node = '', onProgress, stopped }: SubmitArgs): Promise<DriveSubmitOutcome> {
+async function submitBatch({ t, destLabel, source, indices, all, dest, seed = false, node = '', onProgress, stopped, session }: SubmitArgs): Promise<DriveSubmitOutcome> {
+  if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
   let first
   try {
     first = await publishDirectBatch({
@@ -126,12 +137,24 @@ export function useDriveDirectSubmit() {
   const bump = publications?.bump
   return useCallback(async (input: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
     const destLabel = t('downloads.dest.driveOption', { name: input.dest.logicalId })
+    const session = input.session ?? captureDownloadSession()
+    if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
     const check = checkDirectSelection(input.files, input.selected)
     if (!check.ok) {
       return { created: 0, failed: 0, destLabel, error: t(`publication.direct.validation.${check.reason}`) }
     }
-    const source = await resolveSource(input.result)
-    const args: SubmitArgs = { ...input, t, destLabel, source, indices: check.indices, all: check.all, stopped: () => !mounted.current }
+    let source: DirectSource
+    try {
+      source = await resolveSource(input.result, session.incognito)
+    } catch (e) {
+      if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
+      throw e
+    }
+    if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
+    const args: SubmitArgs = {
+      ...input, session, t, destLabel, source, indices: check.indices, all: check.all,
+      stopped: () => !mounted.current || interruptionOf(session) !== null,
+    }
     const out = check.indices.length === 1 ? await submitOne(args) : await submitBatch(args)
     if (out.created > 0) bump?.()
     return out

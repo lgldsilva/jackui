@@ -75,7 +75,7 @@ describe('useTorrentFiles', () => {
 
   it('does nothing without a result', () => {
     const { result: h } = renderHook(() => useTorrentFiles(null, true, msgs, vi.fn()))
-    expect(h.current).toEqual({ files: null, loading: false, error: '' })
+    expect(h.current).toMatchObject({ files: null, loading: false, error: '', invalidated: null })
     expect(add).not.toHaveBeenCalled()
   })
 

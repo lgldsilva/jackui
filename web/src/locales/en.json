@@ -1329,7 +1329,9 @@
       "successDest": "Destination: {{dest}}",
       "successCategory": "Category: {{category}}",
       "selectAtLeastOne": "Select at least one file",
-      "partialQueued": "{{created}}/{{total}} queued"
+      "partialQueued": "{{created}}/{{total}} queued",
+      "interrupted": "The account or the incognito mode changed and the request was interrupted. Reload to continue.",
+      "reload": "Reload"
     },
     "addTorrent": {
       "fetchingMetadata": "Fetching metadata...",
