@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,98 @@ func TestActiveUses(t *testing.T) {
 		if got := s.ActiveUses(path); got != want {
 			t.Errorf("ActiveUses(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+// Regression: a pack written straight to its destination is checked there before any
+// row says where it is, and its files looked like nobody's meanwhile.
+func TestActiveUses_WrittenInItsDestination(t *testing.T) {
+	f := newPackFixture(t)
+	s, dir := newRealStreamer(t)
+	h := f.cacheMetainfo(t, dir)
+	base, alias := t.TempDir(), filepath.Join(t.TempDir(), "alias")
+	f.writeUnder(t, filepath.Join(base, "pack"))
+	if err := os.Symlink(base, alias); err != nil {
+		t.Fatal(err)
+	}
+	spec := DownloadStorageSpec{BaseDir: base, Sanitize: strings.ToLower}
+	if _, err := s.EnsureActiveForDownload(t.Context(), packMagnet(h), spec); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		filepath.Join(base, "pack", "sub", "b.srt"):        true,
+		filepath.Join(base, "pack", "a.mkv.part"):          true,
+		filepath.Join(alias, "pack", "a.mkv"):              true,
+		filepath.Join(base, "pack", "other.mkv"):           false,
+		filepath.Join(base, "other", "a.mkv"):              false,
+		filepath.Join(t.TempDir(), "pack", "sub", "b.srt"): false,
+	} {
+		if got := s.ActiveUses(path); got != want {
+			t.Errorf("ActiveUses(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// Regression: between the client getting a torrent and its registration nothing told
+// that it already checks, and trusts, the files in its destination.
+func TestActiveUses_StillBeingOpened(t *testing.T) {
+	f := newPackFixture(t)
+	s, _ := newRealStreamer(t)
+	base, alias := t.TempDir(), filepath.Join(t.TempDir(), "alias")
+	f.writeUnder(t, filepath.Join(base, "pack"))
+	if err := os.Symlink(base, alias); err != nil {
+		t.Fatal(err)
+	}
+	mine, loose, elsewhere := filepath.Join("pack", "a.mkv"), filepath.Join(base, "a.mkv"), filepath.Join(t.TempDir(), "pack", "a.mkv")
+	h := f.mi.HashInfoBytes()
+	tor, err := s.resolveMagnet(packMagnet(h), &DownloadStorageSpec{BaseDir: base, Sanitize: strings.ToLower})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(path string, may, uses bool) {
+		t.Helper()
+		if a, b := s.MayOpen(path), s.ActiveUses(path); a != may || b != uses {
+			t.Errorf("%q: MayOpen %v, ActiveUses %v, want %v, %v", path, a, b, may, uses)
+		}
+	}
+	want(filepath.Join(base, mine), true, false) // which files it has is not known yet
+	want(filepath.Join(alias, mine), true, false)
+	want(loose, false, false) // it makes a folder of its own
+	want(elsewhere, false, false)
+	if err := tor.SetInfoBytes(f.mi.InfoBytes); err != nil {
+		t.Fatal(err)
+	}
+	want(filepath.Join(base, mine), false, true)
+	want(filepath.Join(alias, mine), false, true)
+	want(filepath.Join(base, "pack", "other.mkv"), false, false)
+	s.cancelOpen(tor)
+	want(filepath.Join(base, mine), false, false)
+}
+
+// One that streams may turn out to have any file of the cache, and one that reads
+// finished files elsewhere has those.
+func TestActiveUses_StillBeingOpenedElsewhere(t *testing.T) {
+	f := newPackFixture(t)
+	s, dir := newRealStreamer(t)
+	tor, err := s.resolveMagnet(packMagnet(metainfo.Hash{1}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.MayOpen(filepath.Join(dir, "film.mkv")) || s.MayOpen("/elsewhere/film.mkv") {
+		t.Error("the cache, and nothing else, is where a stream goes")
+	}
+	s.cancelOpen(tor)
+	if s.MayOpen(filepath.Join(dir, "film.mkv")) {
+		t.Error("given up, and still in the way")
+	}
+	h := f.cacheMetainfo(t, dir)
+	layout := f.driveLayout(t, nil, nil)
+	s.SetFileLayoutResolver(func(metainfo.Hash, []string) map[int]string { return layout })
+	if _, err := s.resolveMagnet(packMagnet(h), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ActiveUses(layout[1]) || s.ActiveUses(layout[1]+"x") {
+		t.Error("a file it reads where the download was finished")
 	}
 }
 

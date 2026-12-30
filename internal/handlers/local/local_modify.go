@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
@@ -47,6 +48,7 @@ func LocalDelete(b *lb.Browser, dls *downloads.Store, s *streamer.Streamer) gin.
 		// matches on the on-disk file_path). Deleting a local file/folder must
 		// also tear down its torrent so it doesn't linger in Downloads, in the
 		// piece cache or among the caller's favorites.
+		defer downloadpurge.HoldCopies()()
 		linked, ok := linkedBeforeDelete(c, dls, abs)
 		if !ok {
 			return

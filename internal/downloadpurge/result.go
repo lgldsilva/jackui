@@ -34,7 +34,14 @@ var (
 	errFavorite       = errors.New("another user has the torrent among the favourites")
 	errBusy           = errors.New("the torrent client did not hold still")
 	errOffline        = errors.New("the mount does not answer or is empty")
+	errHardLink       = errors.New("the file has other names on the disk")
+	errCacheOnly      = errors.New("the copy that stays may be in the piece cache")
+	errRemoving       = errors.New("downloads are being removed right now")
+	errTooLong        = errors.New("whether something uses the file took too long to tell")
 )
+
+// ErrUnsettled: the disk stopped answering while RemoveCopy was deleting the file.
+var ErrUnsettled = errors.New("the disk does not tell whether the file was deleted")
 
 // Reason is a stable code for why files stayed; it carries no path.
 type Reason string
@@ -62,7 +69,11 @@ const (
 	ReasonDriveBlind Reason = "drive_unknown"
 	ReasonStopped    Reason = "interrupted"
 	ReasonFavorite   Reason = "favorite"
-	ReasonFailed     Reason = "failed" // the disk or the database refused; the log says how
+	ReasonHardLink   Reason = "hard_link"  // this and the next two: only RemoveCopy
+	ReasonCacheOnly  Reason = "cache_only" // the copy that stays
+	ReasonRemoving   Reason = "removing"
+	ReasonUnsettled  Reason = "unsettled" // only RemoveCopy: it may be gone
+	ReasonFailed     Reason = "failed"    // the disk or the database refused; the log says how
 )
 
 var reasons = []struct {
@@ -73,8 +84,9 @@ var reasons = []struct {
 	{errDiffers, ReasonDiffers}, {errUnverified, ReasonUnverified}, {errNotOurs, ReasonOtherFile}, {errUnresolved, ReasonUnresolved},
 	{errDriveUnknown, ReasonDriveBlind}, {errInterrupted, ReasonStopped}, {errDrivePath, ReasonDriveCopy}, {errThroughSymlink, ReasonSymlink}, {errOtherFile, ReasonOtherFile},
 	{errReplaced, ReasonOtherFile}, {errPromoted, ReasonPromoted}, {errLive, ReasonActive}, {errDataInUse, ReasonInUse},
-	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse},
+	{errPublishing, ReasonPublishing}, {errMoving, ReasonMoving}, {errUnknownUse, ReasonUnknownUse}, {errTooLong, ReasonUnknownUse}, {ErrUnsettled, ReasonUnsettled},
 	{errFavorite, ReasonFavorite}, {errBusy, ReasonActive}, {errOffline, ReasonOffline}, {boundedfs.ErrTimeout, ReasonOffline}, {syscall.ENOTCONN, ReasonOffline}, {syscall.ESTALE, ReasonOffline},
+	{errHardLink, ReasonHardLink}, {errCacheOnly, ReasonCacheOnly}, {errRemoving, ReasonRemoving},
 	{syscall.EROFS, ReasonReadOnly}, {os.ErrPermission, ReasonReadOnly},
 }
 

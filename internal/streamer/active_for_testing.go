@@ -71,6 +71,17 @@ func NewOfflineForTesting(dir string) (*Streamer, error) {
 	return newWithClientForTesting(dir, cfg)
 }
 
+// OpenForTesting stops an Add after the client got the torrent and before it is
+// registered; cancel gives it up as an Add does whose metadata never came. Test
+// scaffolding only.
+func (s *Streamer) OpenForTesting(magnet string, ds DownloadStorageSpec) (cancel func(), err error) {
+	t, err := s.resolveMagnet(magnet, &ds)
+	if err != nil {
+		return nil, err
+	}
+	return func() { s.cancelOpen(t) }, nil
+}
+
 // NewLoopbackForTesting is NewOfflineForTesting with TCP on the loopback
 // interface, so a test can feed it from its own seeder. The default storage is
 // st. Test scaffolding only.
