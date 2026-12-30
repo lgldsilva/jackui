@@ -27,6 +27,8 @@ import (
 // A piece shared by a selected file and another one cannot be split: it is
 // always offered, provided the other file's bytes are on disk to verify it.
 type seedGate struct {
+	repair  seedRepair
+	opening int // readers between finding this gate and calling show, under Streamer.mu
 	// use serializes show and hide as a whole, engine calls included, so a piece
 	// is never hidden or unwanted under a reader that just opened. The storage
 	// callbacks, which run inside the engine, take only mu.

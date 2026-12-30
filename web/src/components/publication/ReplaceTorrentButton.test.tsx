@@ -68,12 +68,31 @@ it.each([
   expect(screen.getByRole('status').textContent).toContain(text)
 })
 
-it('updates the saved message when the card refreshes', async () => {
+it('keeps the upload result alongside the live status until dismissed', async () => {
   vi.spyOn(api, 'post').mockResolvedValue({ data: { undone: false } })
   const current = { ...pack, replacementStatus: 'busy' as const }
   const view = render(<ReplaceTorrentButton pack={current} disabled={false} />)
   await userEvent.upload(screen.getByLabelText('Escolher o novo arquivo .torrent'), file)
   expect(screen.getByRole('status').textContent).toContain('salvo')
   view.rerender(<ReplaceTorrentButton pack={{ ...current }} disabled={false} />)
+  expect(screen.getByRole('status').textContent).toContain('salvo')
+  expect(screen.getByText(/em uso/)).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: 'Fechar' }))
   expect(screen.getByRole('status').textContent).toContain('em uso')
+})
+
+it('keeps a refusal across polls during and after the upload, only for this pack', async () => {
+  let reject!: (error: Error) => void
+  vi.spyOn(api, 'post').mockReturnValue(new Promise((_, fail) => { reject = fail }))
+  const view = render(<ReplaceTorrentButton pack={pack} disabled={false} />)
+  await userEvent.upload(screen.getByLabelText('Escolher o novo arquivo .torrent'), file)
+  view.rerender(<ReplaceTorrentButton pack={{ ...pack }} disabled={false} />)
+  reject(refusal('this .torrent does not describe the same files'))
+  expect((await screen.findByRole('alert')).textContent).toContain('mesmos arquivos')
+  view.rerender(<ReplaceTorrentButton pack={{ ...pack, logicalId: 'other' }} disabled={false} />)
+  expect(screen.queryByRole('alert')).toBeNull()
+  view.rerender(<ReplaceTorrentButton pack={{ ...pack }} disabled={false} />)
+  expect(screen.getByRole('alert').textContent).toContain('mesmos arquivos')
+  await userEvent.click(screen.getByRole('button', { name: 'Fechar' }))
+  expect(screen.queryByRole('alert')).toBeNull()
 })

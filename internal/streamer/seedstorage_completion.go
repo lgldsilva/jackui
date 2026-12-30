@@ -17,7 +17,8 @@ type layoutCompletion struct {
 	session storage.PieceCompletion
 	settled []bool // by piece: wholly relocated
 	// A twin borrows the original's verdicts but can only override them locally.
-	seed metainfo.Hash
+	seed   metainfo.Hash
+	repair *seedRepair
 }
 
 func newLayoutCompletion(info *metainfo.Info, relocated *fileIndexSet, durable storage.PieceCompletion) layoutCompletion {
@@ -57,6 +58,9 @@ func (c layoutCompletion) Set(k metainfo.PieceKey, complete g.Option[bool]) erro
 	store := c.of(k)
 	if err := store.Set(k, complete); err != nil {
 		return err
+	}
+	if c.repair != nil && k.Index >= 0 && k.Index < len(c.settled) && c.settled[k.Index] {
+		c.repair.record(k.Index, complete.Ok && !complete.Value)
 	}
 	if cp, ok := store.(storage.PieceCompletionCheckpointer); ok {
 		return cp.Checkpoint([]metainfo.PieceKey{k})

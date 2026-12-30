@@ -57,20 +57,3 @@ func (s *Streamer) suspendTwin(old metainfo.Hash, tw *seedTwin) {
 	}
 	s.twinStatus[tw.from] = "unavailable"
 }
-
-func (s *Streamer) finishTwins(keep map[metainfo.Hash]replacement, status map[replacement]string) {
-	s.twinMu.Lock()
-	defer s.twinMu.Unlock()
-	// A read can fail between checking a running twin and publishing this pass.
-	for old, r := range keep {
-		if s.twins[old] == nil && s.twinStatus[r] == "unavailable" {
-			status[r] = "unavailable"
-		}
-	}
-	s.twinStatus = status
-	for old := range s.twins {
-		if _, ok := keep[old]; !ok {
-			s.closeTwinLocked(old)
-		}
-	}
-}

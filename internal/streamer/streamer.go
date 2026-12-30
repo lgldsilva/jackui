@@ -233,9 +233,12 @@ type Streamer struct {
 	metainfoDir string
 	// relocatedLayouts is where each file of a relocatedTorrents handle is.
 	relocatedLayouts map[metainfo.Hash]map[int]string
+	// restoreMu excludes explicit stops only during the drop/re-add of S.
+	restoreMu sync.RWMutex
 	// twins are the replacement torrents running next to the seed they stand
-	// for, by its hash (seed_twin.go). twinMu comes before every other lock.
+	// for, by its hash. Lock order: restoreMu or replaceMu, twinMu, then mu.
 	twinMu     sync.Mutex
+	twinJobs   map[metainfo.Hash]*twinJob
 	twins      map[metainfo.Hash]*seedTwin
 	twinStatus map[replacement]string // last reconciliation, scoped to the saved file
 	// replaceMu serializes the writes of the saved replacements.

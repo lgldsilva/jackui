@@ -2,7 +2,9 @@ package streamer
 
 import (
 	"cmp"
+	"context"
 	"log/slog"
+	"os"
 	"reflect"
 	"slices"
 	"sync"
@@ -22,41 +24,16 @@ import (
 // the new torrent (addSpec): a download must not find itself complete in files
 // it does not own.
 type seedTwin struct {
-	t    *torrent.Torrent
-	gate *seedGate
+	t       *torrent.Torrent
+	gate    *seedGate
+	ctx     context.Context
+	storage *packStorage
 	// seed is the handle it stands next to: its files are read, and one opened
 	// again may have found them elsewhere.
 	seed *torrent.Torrent
 	// tiers is what the .torrent lists, announced the part of it in use.
 	tiers, announced [][]string
 	from             replacement
-}
-
-// SyncTwins runs the uploaded replacements (SaveReplacement) of the seeds in
-// wanted, by info hash, with the owners who seed them now, and closes the others.
-func (s *Streamer) SyncTwins(wanted map[metainfo.Hash][]int64) {
-	if s.client == nil {
-		return
-	}
-	saved := s.replacements()
-	keep := map[metainfo.Hash]replacement{}
-	status := map[replacement]string{}
-	for old, of := range saved {
-		for _, r := range of {
-			status[r] = "waiting"
-		}
-		for _, r := range s.usable(old, of, wanted[old]) {
-			if _, ok := keep[old]; ok {
-				status[r] = "busy"
-				continue
-			}
-			status[r] = s.keepTwin(old, r)
-			if status[r] == "seeding" {
-				keep[old] = r
-			}
-		}
-	}
-	s.finishTwins(keep, status)
 }
 
 // usable orders the replacements of the owners who seed old now. They hold the
@@ -80,12 +57,13 @@ func rank(r replacement, running *seedTwin) int {
 
 // A running twin must meet the same conditions on every pass. Never hide
 // pieces or start a second hash check on an already announced torrent.
-func (s *Streamer) keepTwin(old metainfo.Hash, r replacement) string {
+func (s *Streamer) keepTwin(ctx context.Context, old metainfo.Hash, r replacement) string {
 	seed, layout := s.relocatedSeed(old)
 	if seed == nil {
 		return "waiting"
 	}
-	if !s.verdictsKnown(seed) {
+	gate := s.seedGateOf(seed)
+	if gate == nil || gate.repair.incomplete() || !s.verdictsKnown(seed) {
 		return "incomplete"
 	}
 	tw := s.twinOf(old)
@@ -103,7 +81,7 @@ func (s *Streamer) keepTwin(old metainfo.Hash, r replacement) string {
 	if err != nil {
 		return "invalid"
 	}
-	tw = &seedTwin{seed: seed, tiers: mi.UpvertedAnnounceList(), from: r}
+	tw = &seedTwin{ctx: ctx, seed: seed, tiers: mi.UpvertedAnnounceList(), from: r}
 	return s.openTwin(old, tw, mi, layout)
 }
 
@@ -123,18 +101,39 @@ func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaIn
 		DisallowDataUpload:       true,
 		DisableInitialPieceCheck: true,
 	}}
-	st := s.storageFromLayout(&info, old, layout)
+	if tw.ctx == nil {
+		tw.ctx = context.Background()
+	}
+	if s.inClient(spec.InfoHash) && !s.isTwin(old, spec.InfoHash) {
+		return "busy"
+	}
+	if !s.checkPack(tw.ctx, tw.seed, info.UpvertedFiles(), layout) {
+		return "unavailable"
+	}
+	st := s.packStorage(&info, old, layout)
+	tw.storage = st.inner.(*packStorage)
 	st.completion.seed = old
 	st.readFailed = sync.OnceFunc(func() { go s.suspendTwin(old, tw) })
 	spec.Storage = st
 	tw.gate = st.gate
 
+	s.replaceMu.Lock()
+	defer s.replaceMu.Unlock()
+	if tw.from.path != "" {
+		file, err := os.Stat(tw.from.path)
+		if err != nil || file.ModTime().UnixNano() != tw.from.saved {
+			return "waiting"
+		}
+	}
 	return s.startTwin(old, tw, spec)
 }
 
 func (s *Streamer) startTwin(old metainfo.Hash, tw *seedTwin, spec *torrent.TorrentSpec) string {
 	s.twinMu.Lock()
 	defer s.twinMu.Unlock()
+	if tw.ctx.Err() != nil {
+		return "waiting"
+	}
 	s.closeTwinLocked(old)
 	if s.inClient(spec.InfoHash) {
 		return "busy"

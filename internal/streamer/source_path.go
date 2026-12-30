@@ -50,6 +50,12 @@ type activeSource struct {
 	layout map[int]string // read-only: the storage shares it
 }
 
+// ActiveTorrent returns the registered handle without touching lastAccess.
+// Client-only handles, including private replacements, are never public.
+func (s *Streamer) ActiveTorrent(hash metainfo.Hash) *torrent.Torrent {
+	return s.activeHandle(hash)
+}
+
 // registerOpen can replace the handle of an existing entry under s.mu.
 func (s *Streamer) activeHandle(hash metainfo.Hash) *torrent.Torrent {
 	if s == nil {

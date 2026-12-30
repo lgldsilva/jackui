@@ -121,16 +121,12 @@ func (h *Handler) activeTorrentObjects(all []downloads.Download) map[string]*tor
 	if h.streamer == nil {
 		return active
 	}
-	client := h.streamer.Client()
-	if client == nil {
-		return active
-	}
 	for _, d := range all {
 		var hh metainfo.Hash
 		if err := hh.FromHexString(d.InfoHash); err != nil {
 			continue
 		}
-		if t, ok := client.Torrent(hh); ok {
+		if t := h.streamer.ActiveTorrent(hh); t != nil {
 			active[d.InfoHash] = t
 		}
 	}

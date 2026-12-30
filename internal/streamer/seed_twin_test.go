@@ -17,6 +17,7 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/lgldsilva/jackui/internal/boundedfs"
 )
 
 const twinOwner = 7
@@ -43,9 +44,10 @@ func (f *twinFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.seen[h]++
 	q := r.URL.Query()
 	f.requests = append(f.requests, twinRequest{h, r.URL.Path, q.Get("left"), q.Get("event")})
+	old := f.old
 	f.mu.Unlock()
 	answer := map[string]any{"interval": 1800, "peers": ""}
-	if h == f.old {
+	if h == old {
 		answer = map[string]any{"failure reason": "Torrent não registrado neste tracker. " + refusalTestKey}
 	}
 	_ = bencode.NewEncoder(w).Encode(answer)
@@ -130,6 +132,12 @@ func (f *twinFixture) save(t *testing.T) {
 
 func (f *twinFixture) sync(owners ...int64) {
 	f.s.SyncTwins(map[metainfo.Hash][]int64{f.old: owners})
+	f.s.twinMu.Lock()
+	job := f.s.twinJobs[f.old]
+	f.s.twinMu.Unlock()
+	if job != nil {
+		<-job.done
+	}
 }
 
 // running is the new torrent's handle, nil when it is not open.
@@ -230,6 +238,9 @@ func TestATwinReadsNoFileToStart(t *testing.T) {
 		t.Fatal("not running")
 	}
 	<-tw.GotInfo()
+	if got := f.s.twinOf(f.old).storage.read.Load(); got != 0 {
+		t.Fatalf("opening N read %d bytes", got)
+	}
 	if missing := tw.BytesMissing(); missing != 0 {
 		t.Errorf("%d bytes would be read again", missing)
 	}
@@ -516,21 +527,24 @@ func TestTheIdleReaperTakesTheTwinToo(t *testing.T) {
 // The settings may change between choosing the trackers and opening the torrent.
 func TestATrackerRemovedWhileATwinOpensIsNotAnnounced(t *testing.T) {
 	f := newTwinFixture(t)
-	open := func(left ...string) (*torrent.Torrent, error) {
+	f.save(t)
+	open := func(left ...string) {
 		f.s.SetSeedTrackers([]string{"127.0.0.1", "other.test"})
-		spec := torrent.TorrentSpecFromMetaInfo(f.again)
-		tor, _, err := f.s.openSpec(spec, func() error {
-			f.s.installSeedTrackers(left) // what a save does, holding the same lock
-			return f.s.keepAllowed(spec)
-		})
-		return tor, err
+		change := sync.OnceFunc(func() { f.s.SetSeedTrackers(left) })
+		f.s.mountFS = boundedfs.NewWith(time.Second, func(path string) (os.FileInfo, error) {
+			change() // after checkReplacement, before announceTwin
+			return os.Stat(path)
+		}, os.Lstat)
+		f.sync(twinOwner)
 	}
-	if _, err := open(); !errors.Is(err, ErrReplacementTracker) || f.running() != nil {
-		t.Fatalf("opened with no tracker left (%v)", err)
+	open()
+	if f.running() != nil || f.s.ReplacementStatus(f.old, twinOwner) != "invalid" {
+		t.Fatal("opened with no tracker left")
 	}
-	tor, err := open("127.0.0.1")
-	if err != nil {
-		t.Fatal(err)
+	open("127.0.0.1")
+	tor := f.running()
+	if tor == nil {
+		t.Fatal("allowed tracker did not start")
 	}
 	if got := announcesOf(tor); len(got) != 1 || got[0] != f.announce {
 		t.Fatalf("%d trackers, want the one still allowed", len(got))
