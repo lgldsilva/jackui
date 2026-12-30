@@ -5,7 +5,7 @@ import type { SeriesCatalog } from '../api/tmdb'
 import { publishSeries } from './seriesDrive'
 import type { DroppedFile } from './seriesOwned'
 import { DEFAULT_OPTIONS } from './seriesOptions'
-import { groupsFor, type QueueReport } from './seriesQueue'
+import { applyRelease, groupsFor, type QueueReport } from './seriesQueue'
 import type { SeriesChoice, SeriesSource } from './seriesSources'
 
 const m = vi.hoisted(() => ({ start: vi.fn(), get: vi.fn(), post: vi.fn() }))
@@ -121,4 +121,15 @@ it('stops when the page is left', async () => {
   m.start.mockImplementation(() => { page.abort(); return Promise.resolve(job()) })
   await expect(publish([choice('a', 1, 1), choice('b', 1, 2)], page.signal)).rejects.toBeTruthy()
   expect(m.start).toHaveBeenCalledTimes(1)
+})
+it('uploads an applied release as one batch with every episode it now covers', async () => {
+  const both = (n: number, pack: number): SeriesChoice => ({ ...choice('b', 1, n), sources: [...choice('b', 1, n).sources, ...choice('a', 1, n, pack).sources] })
+  const choices = [choice('a', 1, 1), ...Array.from({ length: 8 }, (_, i) => both(i + 2, i + 2)), choice('c', 1, 10)]
+  const groups = groupsFor(choices, applyRelease(choices, new Map(choices.map((_, i) => [i, 0])), 0))
+  m.start.mockResolvedValueOnce(job({ total: 9, created: 9 })).mockResolvedValueOnce(job())
+  const options = { ...DEFAULT_OPTIONS, dest: { ...DEFAULT_OPTIONS.dest, drive } }
+  const report = await publishSeries({ catalog, groups, options, folders: new Map(), dropped: [] }, drive, { t, signal: new AbortController().signal, sleep, progress: vi.fn() })
+  expect(m.start.mock.calls.map(([p]) => [p.infoHash[0], p.fileIndices, p.subdir])).toEqual([
+    ['a', [1, 2, 3, 4, 5, 6, 7, 8, 9], 'Blue (2024)/Season 01'], ['c', [10], 'Blue (2024)/Season 01']])
+  expect([report.created, report.failures.size]).toEqual([10, 0])
 })
