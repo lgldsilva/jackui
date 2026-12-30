@@ -101,6 +101,20 @@ describe('PlayerControlsPanel toolbar', () => {
     expect(screen.queryByRole('button', { name: /\+0\.5s/ })).toBeNull()
   })
 
+  it('labels advance and delay according to the offset they apply', () => {
+    const props = setup({ subActive: 'blob:x', subOffset: 0, adjustSubOffset: vi.fn() })
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    const advance = within(dialog).getByRole('button', { name: 'Advance subtitle by 0.1s' })
+    const delay = within(dialog).getByRole('button', { name: 'Delay subtitle by 0.1s' })
+    expect(advance.getAttribute('title')).toBe('Advance subtitle by 0.1s')
+    expect(delay.getAttribute('title')).toBe('Delay subtitle by 0.1s')
+    fireEvent.click(advance)
+    expect(props.adjustSubOffset).toHaveBeenLastCalledWith(-0.1)
+    fireEvent.click(delay)
+    expect(props.adjustSubOffset).toHaveBeenLastCalledWith(0.1)
+  })
+
   it('download menu queues the torrent on the server', () => {
     const props = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Download' }))

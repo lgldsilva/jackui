@@ -205,3 +205,47 @@ func TestToSRTOffset(t *testing.T) {
 		t.Fatalf("a cue before the start survived: %q", got)
 	}
 }
+
+func TestToSRTResult(t *testing.T) {
+	short := "1\n00:00:00,200 --> 00:00:00,800\nantes\n"
+	if srt, cleared := ToSRTResult([]byte(short), 0); srt == nil || cleared {
+		t.Fatalf("valid subtitle: %q cleared=%v", srt, cleared)
+	}
+	if srt, cleared := ToSRTResult([]byte(short), -1500); srt != nil || !cleared {
+		t.Fatalf("cleared by offset: %q cleared=%v", srt, cleared)
+	}
+	for _, unreadable := range []string{"", "WEBVTT\n\n", "texto\n\nqualquer", "00:01.000 --> 00:02.000"} {
+		if srt, cleared := ToSRTResult([]byte(unreadable), -1500); srt != nil || cleared {
+			t.Errorf("unreadable %q: %q cleared=%v", unreadable, srt, cleared)
+		}
+	}
+}
+
+func TestToSRTRejectsInvalidClocks(t *testing.T) {
+	for _, bad := range []string{
+		"1\n00:00:65,000 --> 00:01:00,000\nx\n",
+		"1\n00:65:00,000 --> 01:00:00,000\nx\n",
+		"1\n00:00:01,000 --> 00:00:65,000\nx\n",
+		"1\n144115188075855872:00:01,000 --> 144115188075855872:00:02,000\nx\n",
+	} {
+		if got := ToSRT([]byte(bad), 1000); got != nil {
+			t.Errorf("invalid clock %q gave %q", bad, got)
+		}
+		if got := ToSRT([]byte(bad)); got != nil {
+			t.Errorf("invalid clock %q without offset gave %q", bad, got)
+		}
+	}
+	mixed := "1\n00:00:01,000 --> 00:00:02,000\nok\n\n2\n00:00:65,000 --> 00:00:66,000\nruim\n"
+	want := "1\n00:00:02,000 --> 00:00:03,000\nok\n\n"
+	if got := string(ToSRT([]byte(mixed), 1000)); got != want {
+		t.Fatalf("valid cue with an invalid neighbour: %q, want %q", got, want)
+	}
+	long := "1\n100:00:00,000 --> 100:00:01,000\nlonga\n\n"
+	if got := string(ToSRT([]byte(long))); got != long {
+		t.Fatalf("hours above 99: %q", got)
+	}
+	wantLong := "1\n100:00:01,000 --> 100:00:02,000\nlonga\n\n"
+	if got := string(ToSRT([]byte(long), 1000)); got != wantLong {
+		t.Fatalf("hours above 99 shifted: %q, want %q", got, wantLong)
+	}
+}

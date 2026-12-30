@@ -3018,7 +3018,8 @@
     "subtitleOffsetSent": "Its sync offset is applied when the transmission starts.",
     "subtitleNotSent": "This subtitle cannot go to the TV: only SRT and WebVTT can.",
     "notice": {
-      "seek_failed": "The TV did not accept the new position."
+      "seek_failed": "The TV did not accept the new position.",
+      "subtitle_offset_empty": "The sync offset removed every subtitle cue; the TV plays without subtitles."
     },
     "reasons": {
       "finished": "The video reached its end.",

@@ -113,6 +113,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     setSubActive(null)
     setSidecarIdx(null)
     setEmbeddedSub(null)
+    setSubOffset(0)
     setAutoSource(null)
   }
 
@@ -121,6 +122,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
   const clearCustomSub = () => {
     setCustomSubURL(prev => { if (prev) { URL.revokeObjectURL(prev) } return null })
     setCustomSubName(null)
+    setSubOffset(0)
   }
 
   // Fetch (with retry) the selected LOCAL embedded subtitle as a VTT blob. Polls
@@ -209,6 +211,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     setAutoFailed(false)
     setSubActive(s.id)
     clearCustomSub()
+    setSubOffset(0)
   }
 
   // Update offset and reapply to all cues
@@ -311,6 +314,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     setSidecarIdx(null)
     setEmbeddedSub(null)
     setSubActive(null)
+    setSubOffset(0)
     setSidecars([])
     setSubRestored(false)
     setAutoSub(null)
@@ -331,9 +335,9 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     // and drops the virtual auto subtitle. Internal effects (probe auto-pick,
     // choice restore) keep the raw setters.
     setSubOpen,
-    setSubActive: (v: SetStateAction<string | null>) => { setManualSubPicked(true); setAutoSub(null); setSubActive(v) },
-    setEmbeddedSub: (v: SetStateAction<number | null>) => { setManualSubPicked(true); setAutoSub(null); setEmbeddedSub(v) },
-    setSidecarIdx: (v: SetStateAction<number | null>) => { setManualSubPicked(true); setAutoSub(null); setSidecarIdx(v) },
+    setSubActive: (v: SetStateAction<string | null>) => { setManualSubPicked(true); setAutoSub(null); setSubActive(v); setSubOffset(0) },
+    setEmbeddedSub: (v: SetStateAction<number | null>) => { setManualSubPicked(true); setAutoSub(null); setEmbeddedSub(v); setSubOffset(0) },
+    setSidecarIdx: (v: SetStateAction<number | null>) => { setManualSubPicked(true); setAutoSub(null); setSidecarIdx(v); setSubOffset(0) },
     setAutoSource,
     // handlers
     handleCustomSubtitleUpload, clearCustomSub, openSubtitlePanel, pickSubtitle,

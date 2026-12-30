@@ -40,7 +40,7 @@ vi.mock('../Toast', () => ({
 }))
 
 import type { SearchResult, Subtitle, TorrentInfo } from '../../api/client'
-import { load } from '../../lib/storage'
+import { load, save } from '../../lib/storage'
 import { useSubtitles } from './useSubtitles'
 
 const HASH = 'a'.repeat(40)
@@ -278,6 +278,57 @@ describe('useSubtitles auto pipeline (lane W2)', () => {
     rerender({ v: makeOpts({ selectedFile: 1 }) })
     await drain()
     expect(result.current.autoSub).toEqual({ id: '88', language: 'pt-BR' })
+  })
+
+  it('resets the offset on a file switch and restores it only for a saved preference', async () => {
+    save(`sub.${HASH}.0`, { external: null, embedded: null, sidecar: 1, offset: 1.5 })
+    mocks.subtitleAutoStatus.mockResolvedValue({ status: 'none' })
+    const { result, rerender } = await renderSubs()
+    await drain()
+    expect(result.current.sidecarIdx).toBe(1)
+    expect(result.current.subOffset).toBe(1.5)
+
+    // Episode 2 has no saved preference: offset must not leak into it.
+    act(() => result.current.resetSubtitlesForFile())
+    rerender({ v: makeOpts({ selectedFile: 1 }) })
+    await drain()
+    expect(result.current.subOffset).toBe(0)
+    expect(load<Record<string, unknown> | null>(`sub.${HASH}.1`, null)?.offset).toBe(0)
+    // Episode 1's saved preference is untouched.
+    expect(load<Record<string, unknown> | null>(`sub.${HASH}.0`, null)?.offset).toBe(1.5)
+
+    // Episode 3 has its own saved preference: it is restored with its offset.
+    save(`sub.${HASH}.2`, { external: '42', embedded: null, sidecar: null, offset: -2 })
+    act(() => result.current.resetSubtitlesForFile())
+    rerender({ v: makeOpts({ selectedFile: 2 }) })
+    await drain()
+    expect(result.current.subActive).toBe('42')
+    expect(result.current.subOffset).toBe(-2)
+  })
+
+  it('resets the offset when switching subtitles of the same file', async () => {
+    mocks.subtitleAutoStatus.mockResolvedValue({ status: 'none' })
+    const { result } = await renderSubs()
+    act(() => {
+      result.current.setSidecarIdx(1)
+      result.current.adjustSubOffset(1.5)
+    })
+    await drain()
+    expect(result.current.subOffset).toBe(1.5)
+
+    act(() => result.current.setSidecarIdx(2))
+    await drain()
+    expect(result.current.subOffset).toBe(0)
+
+    act(() => {
+      result.current.setSidecarIdx(1)
+      result.current.adjustSubOffset(-0.5)
+    })
+    act(() => result.current.pickSubtitle({
+      id: '42', language: 'pt-BR', release: 'x', url: '/x', uploaderName: 'u', downloads: 1, hearingImpaired: false, trusted: true,
+    }))
+    await drain()
+    expect(result.current.subOffset).toBe(0)
   })
 
   // Cross-cutting review finding 5 (RF2): the manual panel must NOT hardcode

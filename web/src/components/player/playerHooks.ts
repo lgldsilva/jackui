@@ -324,6 +324,12 @@ type SubtitleOffsetOpts = {
 // Same reasoning covers customSubURL/autoSub (review F4): the auto src is built
 // only once the pipeline answers — always after mount.
 export function useSubtitleOffset({ videoRef, subActive, embeddedSub, sidecarIdx, customSubURL, localEmbeddedVttURL, autoSub, subOffset, origCuesRef }: SubtitleOffsetOpts) {
+  // Reset original cue timings when the active subtitle changes (any source,
+  // including the custom upload and the virtual auto subtitle).
+  useEffect(() => {
+    origCuesRef.current = []
+  }, [subActive, embeddedSub, sidecarIdx, customSubURL, localEmbeddedVttURL, autoSub])
+
   useEffect(() => {
     const v = videoRef.current
     const hasTrackSub = subActive !== null || embeddedSub !== null || sidecarIdx !== null || customSubURL !== null || autoSub !== null
@@ -343,7 +349,7 @@ export function useSubtitleOffset({ videoRef, subActive, embeddedSub, sidecarIdx
           end: c.endTime,
         }))
       }
-      Array.from(track.cues).forEach((cue: any, i) => {
+      Array.from(track.cues).forEach((cue: any, i: number) => {
         const orig = origCuesRef.current[i]
         if (!orig) return
         cue.startTime = Math.max(0, orig.start + subOffset)
@@ -351,25 +357,27 @@ export function useSubtitleOffset({ videoRef, subActive, embeddedSub, sidecarIdx
       })
     }
 
-    // Try now, and again when the track finishes loading
+    // Apply now, when a cue changes, and as soon as the <track> finishes loading
+    // (an async track may carry cues before cuechange fires).
     applyOffset()
-    const tracks = v.textTracks
     const onLoad = () => applyOffset()
+    const tracks = v.textTracks
     for (const track of tracks) {
       track.addEventListener('cuechange', onLoad)
+    }
+    const trackElements = v.querySelectorAll ? Array.from(v.querySelectorAll('track')) : []
+    for (const el of trackElements) {
+      el.addEventListener('load', onLoad)
     }
     return () => {
       for (const track of tracks) {
         track.removeEventListener('cuechange', onLoad)
       }
+      for (const el of trackElements) {
+        el.removeEventListener('load', onLoad)
+      }
     }
   }, [subActive, embeddedSub, sidecarIdx, customSubURL, localEmbeddedVttURL, autoSub, subOffset])
-
-  // Reset original cue timings when the active subtitle changes (any source,
-  // including the custom upload and the virtual auto subtitle).
-  useEffect(() => {
-    origCuesRef.current = []
-  }, [subActive, embeddedSub, sidecarIdx, customSubURL, autoSub])
 }
 
 type TrackProbeOpts = {
@@ -463,21 +471,34 @@ type SubtitleChoicePersistOpts = {
 // useSubtitleChoicePersist restores the saved subtitle choice for the current
 // file (before the pt auto-load can fire), then persists changes back to
 // localStorage. Extracted verbatim from PlayerModal — same deps & gating.
+function savedSubtitleChoice(hash: string, file: number): SubChoiceLite | null {
+  const saved = load<SubChoiceLite | null>(`sub.${hash}.${file}`, null)
+  if (!saved) return null
+  return saved.external !== null || saved.embedded !== null || saved.sidecar !== null ? saved : null
+}
+
 export function useSubtitleChoicePersist(opts: SubtitleChoicePersistOpts) {
   const { info, selectedFile, subRestored, subActive, embeddedSub, sidecarIdx, subOffset,
     setSubActive, setEmbeddedSub, setSidecarIdx, setSubOffset, setAutoSource, setSubRestored } = opts
+  const restoredKey = useRef('')
 
   useEffect(() => {
-    if (!info?.infoHash || selectedFile < 0 || subRestored) return
-    const saved = load<SubChoiceLite | null>(`sub.${info.infoHash}.${selectedFile}`, null)
+    if (!info?.infoHash || selectedFile < 0) return
+    const key = `${info.infoHash}:${selectedFile}`
+    if (restoredKey.current === key && subRestored) return
+    const saved = savedSubtitleChoice(info.infoHash, selectedFile)
+    restoredKey.current = key
     if (saved) {
       setSubActive(saved.external)
       setEmbeddedSub(saved.embedded)
       setSidecarIdx(saved.sidecar)
       setSubOffset(saved.offset || 0)
-      if (saved.external !== null || saved.embedded !== null || saved.sidecar !== null) {
-        setAutoSource(null)
-      }
+      setAutoSource(null)
+    } else {
+      setSubActive(null)
+      setEmbeddedSub(null)
+      setSidecarIdx(null)
+      setSubOffset(0)
     }
     setSubRestored(true)
   }, [info?.infoHash, selectedFile, subRestored])

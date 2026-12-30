@@ -3018,7 +3018,8 @@
     "subtitleOffsetSent": "O ajuste de sincronia dela é aplicado ao iniciar a transmissão.",
     "subtitleNotSent": "Esta legenda não pode ir para a TV: só SRT e WebVTT.",
     "notice": {
-      "seek_failed": "A TV não aceitou mudar a posição."
+      "seek_failed": "A TV não aceitou mudar a posição.",
+      "subtitle_offset_empty": "O ajuste de sincronia removeu todas as falas; a TV toca sem legenda."
     },
     "reasons": {
       "finished": "O vídeo chegou ao fim.",
