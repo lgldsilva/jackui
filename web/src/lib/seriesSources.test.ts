@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SearchResult } from '../api/client'
 import type { SeriesCatalog } from '../api/tmdb'
-import { findSeriesSources } from './seriesSources'
+import { findSeriesSources, seasonCounts } from './seriesSources'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('../api/http', () => ({ api }))
@@ -144,6 +144,130 @@ describe('candidate resolution', () => {
   })
 })
 
+describe('one season', () => {
+  // Fifteen seasons under two titles: the whole show asks 2 + 15 queries.
+  const show: SeriesCatalog = {
+    ...catalog, episodes: Array.from({ length: 15 }, (_, s) => s + 1)
+      .flatMap(season => [1, 2].map(episode => ({ name: 'Title', season, episode, airDate: '2024-03-01' }))),
+  }
+
+  // The whole show (undefined) or one season, as the page asks.
+  const search = (season?: number, onProgress?: (done: number, total: number) => void) =>
+    findSeriesSources(show, new AbortController().signal, onProgress, season)
+  const asked = () => api.get.mock.calls.map(c => c[1].params.q)
+
+  it('lists each season once with its episodes, in season order', () => {
+    expect(seasonCounts(show)).toEqual(Array.from({ length: 15 }, (_, i) => [i + 1, 2]))
+    const episodes = [{ ...show.episodes[0], season: 16 }, show.episodes[0], show.episodes[1]]
+    expect(seasonCounts({ ...show, episodes })).toEqual([[1, 2], [16, 1]])
+    expect(seasonCounts({ ...show, episodes: [] })).toEqual([])
+  })
+
+  it('still asks for every season when none was chosen', async () => {
+    api.get.mockResolvedValue({ data: [] })
+    await search()
+    expect(asked()).toEqual([
+      'Blue Show', 'Série Azul', ...Array.from({ length: 15 }, (_, i) => 'Blue Show S' + String(i + 1).padStart(2, '0')),
+    ])
+  })
+
+  it('asks only for the chosen season, keeping the general queries that find packs', async () => {
+    api.get.mockResolvedValue({ data: [] })
+    const progress = vi.fn()
+    const plan = await search(12, progress)
+    expect(asked()).toEqual(['Blue Show', 'Série Azul', 'Blue Show S12'])
+    expect(api.get.mock.calls.every(([, { params }]) => params.seriesPreview === '1')).toBe(true)
+    expect(plan.choices.map(c => c.episode.season)).toEqual([12, 12])
+    expect(plan.choices.every(c => c.sources.length === 0)).toBe(true)
+    expect(progress.mock.calls).toEqual([[0, 0]])
+  })
+
+  it('finds a pack of every season and keeps only the chosen season in the choices', async () => {
+    api.get.mockResolvedValueOnce({ data: [result('Blue Show S01-S15 COMPLETE'), result('Blue Show S03E01', other)] })
+      .mockResolvedValueOnce({ data: [] }).mockRejectedValueOnce(new Error('season search failed'))
+    const files = show.episodes.map((e, i) => video(`Season ${e.season}/S${String(e.season).padStart(2, '0')}E0${e.episode}.mkv`, i))
+    api.post.mockResolvedValue({ data: { results: { [hash]: { infoHash: hash, files } } } })
+    const plan = await search(12)
+    expect(plan.choices.map(c => [c.episode.season, c.episode.episode])).toEqual([[12, 1], [12, 2]])
+    expect(plan.choices.map(c => c.sources.map(s => s.file.index))).toEqual([[22], [23]])
+    expect(plan.failedSearches).toBe(1)
+    expect(plan.failedMetadata).toBe(0)
+    // Another season's single release costs no metadata request.
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/stream/metadata/batch', { hashes: [hash] }, expect.anything())
+  })
+
+  it('keeps the general pack but never trusts a single disputed only in another season query', async () => {
+    const answers: Record<string, SearchResult[]> = {
+      'Blue Show': [result('Blue Show S01-S15 COMPLETE')],
+      'Blue Show S12': [result('Blue Show S12E01', other)],
+      'Blue Show S13': [result('Blue Show S13E01', other)],
+    }
+    api.get.mockImplementation(async (_, { params }) => ({ data: answers[params.q] ?? [] }))
+    const files = show.episodes.map((e, i) => video(`S${String(e.season).padStart(2, '0')}E0${e.episode}.mkv`, i))
+    api.post.mockImplementation(async url => {
+      if (url.endsWith('batch')) return { data: { results: { [hash]: { infoHash: hash, files } } } }
+      throw new Error('metadata offline')
+    })
+    const full = await search()
+    expect(full.choices.map(c => c.sources.map(s => s.file.index))).toEqual(files.map(f => [f.index]))
+    for (let season = 1; season <= 15; season++) {
+      const scoped = await search(season)
+      expect(scoped.choices).toEqual(full.choices.filter(c => c.episode.season === season))
+    }
+  })
+
+  it('requires the exact episode file for a cold single only when a season is selected', async () => {
+    api.get.mockResolvedValue({ data: [result('Blue Show S12E01')] })
+    expect((await search()).choices.find(c => c.episode.season === 12)?.sources[0].file.index).toBe(-1)
+    const files = [video('S13E01.mkv'), video('S12E01.mkv', 7)]
+    api.post.mockResolvedValueOnce({ data: { results: {} } }).mockResolvedValueOnce({ data: { infoHash: hash, files } })
+    expect((await search(12)).choices[0].sources.map(s => s.file.index)).toEqual([7])
+  })
+
+  it.each([{}, { files: [] }])('skips a season single with incomplete metadata %j', async metadata => {
+    api.get.mockResolvedValue({ data: [result('Blue Show S12E01')] })
+    api.post.mockResolvedValueOnce({ data: { results: {} } }).mockResolvedValueOnce({ data: { infoHash: hash, ...metadata } })
+    expect(await search(12)).toMatchObject({ failedMetadata: 1, choices: [{ sources: [] }, { sources: [] }] })
+  })
+
+  it('refuses the auto-pick when another season labels the same torrent, as the whole-show search does', async () => {
+    api.get.mockResolvedValue({ data: [result('Blue Show S12E01'), result('Blue Show S13E01')] })
+    api.post.mockRejectedValue(new Error('metadata offline'))
+    const whole = (await search()).choices.filter(c => c.episode.season === 12).map(c => c.sources.length)
+    expect(whole).toEqual([0, 0])
+    api.post.mockClear()
+    const plan = await search(12)
+    expect(plan.choices.map(c => c.sources.map(s => s.file.index))).toEqual([[], []])
+    expect(plan.failedMetadata).toBe(1)
+    // Only the ambiguous torrent was asked about: the cache, then the magnet.
+    expect(api.post.mock.calls.map(c => c[1])).toEqual([{ hashes: [hash] }, { magnet: magnet(hash) }])
+  })
+
+  it('rejects an automatic pick contradicted by a different season once its link resolves', async () => {
+    const link = 'https://example.test/dl/episode'
+    api.get.mockResolvedValue({ data: [
+      result('Blue Show S12E01'), { ...result('Blue Show S13E01'), infoHash: '', magnetUri: '', link },
+    ] })
+    api.post.mockImplementation(async url => url.endsWith('batch') ? { data: { results: {} } }
+      : { data: { infoHash: hash, files: [video('S13E01.mkv')] } })
+    expect((await search()).choices.find(c => c.episode.season === 12)?.sources).toEqual([])
+    expect((await search(12)).choices[0].sources).toEqual([])
+  })
+
+  it('uses the localized title alone when the original title is unavailable', async () => {
+    api.get.mockResolvedValue({ data: [] })
+    await findSeriesSources({ ...show, originalTitle: '' }, new AbortController().signal, undefined, 12)
+    expect(asked()).toEqual(['Série Azul', 'Série Azul S12'])
+  })
+
+  it('makes no request for a season the catalog has no episode of', async () => {
+    expect(await search(16)).toEqual({ choices: [], failedMetadata: 0, failedSearches: 0 })
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+})
+
 describe('bounded work', () => {
   it('does not search without episodes or after cancellation', async () => {
     const controller = new AbortController()
@@ -263,11 +387,24 @@ it('does not trust bare filenames when the parent identifies another show or sea
   expect((await find()).choices.map(c => c.sources.map(s => s.file.index))).toEqual([[], [3]])
 })
 
-it('checks the complete season interval when a folder spans multiple seasons', async () => {
-  const episodes = [1, 2, 3].map(season => ({ ...catalog.episodes[0], season }))
-  const files = episodes.map(({ season }, index) => video('Blue Show S01-S02 Complete/S0' + season + 'E01.mp4', index))
-  api.get.mockResolvedValue({ data: [result('Blue Show S01-S02 Complete')] })
+it.each(['S01-S03', 'S01-03', 'S01-03-1080p', 'S01-03[1080p]'])('checks both bounds of a %s pack and requires an explicit season', async range => {
+  const episodes = [1, 2, 3, 4].map(season => ({ ...catalog.episodes[0], season }))
+  const root = `Blue Show ${range} Complete/`
+  const files = [video(root + 'Episode 01.mkv'), ...episodes.map(({ season }) =>
+    video(`${root}Season ${season}/S0${season}E01.mkv`, season))]
+  api.get.mockResolvedValue({ data: [result(`Blue Show ${range} Complete`)] })
   api.post.mockResolvedValue({ data: { results: { [hash]: { infoHash: hash, files } } } })
   const plan = await findSeriesSources({ ...catalog, episodes }, new AbortController().signal)
-  expect(plan.choices.map(c => c.sources.length)).toEqual([1, 1, 0])
+  expect(plan.choices.map(c => c.sources.map(s => s.file.index))).toEqual([[1], [2], [3], []])
+})
+
+it('does not read resolutions, dates or episode numbers as season ranges', async () => {
+  const folders = ['S01-1080p', 'S01-720p', 'S01-720', 'S01-480.WEB-DL', 'S01-2024-03-12', 'S01-03-2024', 'S01-03.12.24', 'S01-03_12_2024',
+    'S01 03', 'S01-E03', 'S01E01-03', 'S01-03E01']
+  const files = folders.map((folder, i) => video(`Blue Show ${folder}/S02E01.mkv`, i))
+  api.get.mockResolvedValue({ data: [result('Blue Show Complete')] })
+  api.post.mockResolvedValue({ data: { results: { [hash]: { infoHash: hash, files } } } })
+  const episodes = [{ ...catalog.episodes[0], season: 2 }]
+  const plan = await findSeriesSources({ ...catalog, episodes }, new AbortController().signal)
+  expect(plan.choices[0].sources).toEqual([])
 })

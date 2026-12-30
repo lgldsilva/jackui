@@ -1,38 +1,7 @@
-# Nightly mutation testing (gremlins) on jackui's pure business-logic packages.
-# Port of the archived Gitea Actions workflow (docs/archive/gitea-workflows/mutation.yml)
-# to GitHub Actions — issue #80, phase P1.2c.
-#
-# Mutation testing re-runs the tests per mutant, so it is too slow for a per-PR
-# gate; it runs on a schedule (and on demand) on GitHub-hosted x64 (this is
-# analysis, not a product gate — product CI stays on ARM).
-#
-# NON-BLOCKING by design: the old workflow had `--threshold-efficacy 50` as a
-# regression alarm. The threshold was dropped in this port because the baseline
-# efficacy on GitHub-hosted runners is not measured yet; the score is published
-# as an artifact + step summary for inspection, and thresholds return in a
-# follow-up once a stable baseline exists.
-#
-# Scope: gremlins mutates only packages with fast, self-contained unit tests.
-# The excludes below skip packages that need infra or drive external systems
-# (same rationale as the archived workflow):
-#   - DB-backed (need JACKUI_TEST_DATABASE_URL): db, dbtest, dbutil, streamer,
-#     nodedownloads, nodelease, publicationdrive, publicationintent,
-#     publicationrequest, publicationseed, publicationstream, publicationworker
-#   - ffmpeg / exec-driven: audiometa, transcode, localstream
-#   - HTTP handlers (httptest-driven, integration-shaped): handlers, middleware
-#   - auth (lockout test → 15 min timeout per mutant): auth
-#   - external APIs / IO: jackett, tmdb, imagesearch, lyrics, subtitles,
-#     musictrending, watchlist, transmissionrpc, downloader, downloads, mailer,
-#     push, gluetun, preview, transfer, library, playlists, history, stats, ai
-#   - non-Go / wiring: web, electron, cmd, ui
-# Covered set: pure/fast unit-tested internal packages (including boundedfs,
-# clientcaps, config, contentid, diskbudget, diskutil, edgeproxy, events,
-# fftest, httpretry, local, localcache, logging, mdns, metrics, mountcheck,
-# netguard, parser, publicationbridge, publicationpieces,
-# publicationpiecesstream, publicationverify, renamer, version). Expanding to
-# DB-backed downloads/streamer/publication* (PROJECT_ANALYSIS P2) is a
-# follow-up: it needs Postgres per mutant run, so it should only land after
-# this baseline's runtime is measured.
+# Nightly mutation analysis on GitHub-hosted x64. Product CI stays on ARM.
+# Scores are informational. Execution failures and missing reports fail the job.
+# cmd/mutation-matrix.go applies the original file exclusions and balances
+# packages by non-test lines. New packages enter without an allowlist.
 name: Mutation (nightly)
 
 on:
@@ -49,12 +18,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.split.outputs.packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - id: split
+        shell: bash
+        run: |
+          plan=$(git ls-files '*.go' | go run cmd/mutation-matrix.go)
+          jq -r '.empty[]? | "No mutation sites in \(.)."' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"packages=" + (.shards | map(join(" ")) | tojson)' <<< "$plan" >> "$GITHUB_OUTPUT"
+
   gremlins:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: ${{ fromJSON(needs.plan.outputs.packages) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
-    # gremlins first runs the whole module's tests to collect coverage. With
-    # CI=true the PG-backed packages refuse to skip, so the coverage run failed
-    # (18 packages) without a database. Same image/credentials as ci.yml.
+    # Some measured packages (including downloadpurge) require a real DB in CI.
     services:
       postgres:
         image: postgres:16.15-bookworm@sha256:60f4761b9035e0b8d5218f701a8c3382f641bf12b1604822574cf5be3baeb537
@@ -70,6 +62,7 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
+      PACKAGES: ${{ matrix.packages }}
       JACKUI_TEST_DATABASE_URL: postgres://jackui:jackui_ci_test_only@127.0.0.1:5432/jackui_test?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,96 +73,54 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # ui/embed.go embeds all:dist, so any package importing ui fails to
-      # compile without a frontend build. A one-file stub satisfies go:embed;
-      # unit tests never serve it.
-      - name: Stub embedded frontend dist
+      # v0.6.0 gathers coverage for ./package/... from the module root.
+      # Exclusions are relative to package: skip children measured separately.
+      - name: gremlins unleash
+        timeout-minutes: 220
+        shell: bash
         run: |
-          mkdir -p ui/dist
-          printf '<!doctype html><title>mutation stub</title>\n' > ui/dist/index.html
-
-      # gremlins runs go test across the full module to gather coverage before
-      # applying --exclude-files; cmd/server/local_cache_init_test.go requires
-      # ffmpeg on PATH (same install step as ci.yml).
-      - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
-
-      # No threshold: gremlins exits 0 even with live mutants (not a gate).
-      - name: gremlins unleash (business logic)
-        run: |
-          go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0 unleash \
-            --exclude-files 'internal/db/.*' \
-            --exclude-files 'internal/dbtest/.*' \
-            --exclude-files 'internal/dbutil/.*' \
-            --exclude-files 'internal/streamer/.*' \
-            --exclude-files 'internal/nodedownloads/.*' \
-            --exclude-files 'internal/nodelease/.*' \
-            --exclude-files 'internal/publicationdrive/.*' \
-            --exclude-files 'internal/publicationintent/.*' \
-            --exclude-files 'internal/publicationrequest/.*' \
-            --exclude-files 'internal/publicationseed/.*' \
-            --exclude-files 'internal/publicationstream/.*' \
-            --exclude-files 'internal/publicationworker/.*' \
-            --exclude-files 'internal/localstream/.*' \
-            --exclude-files 'internal/audiometa/.*' \
-            --exclude-files 'internal/transcode/.*' \
-            --exclude-files 'internal/handlers/.*' \
-            --exclude-files 'internal/middleware/.*' \
-            --exclude-files 'internal/jackett/.*' \
-            --exclude-files 'internal/tmdb/.*' \
-            --exclude-files 'internal/imagesearch/.*' \
-            --exclude-files 'internal/lyrics/.*' \
-            --exclude-files 'internal/subtitles/.*' \
-            --exclude-files 'internal/musictrending/.*' \
-            --exclude-files 'internal/watchlist/.*' \
-            --exclude-files 'internal/transmissionrpc/.*' \
-            --exclude-files 'internal/downloader/.*' \
-            --exclude-files 'internal/downloads/.*' \
-            --exclude-files 'internal/mailer/.*' \
-            --exclude-files 'internal/push/.*' \
-            --exclude-files 'internal/gluetun/.*' \
-            --exclude-files 'internal/preview/.*' \
-            --exclude-files 'internal/transfer/.*' \
-            --exclude-files 'internal/library/.*' \
-            --exclude-files 'internal/playlists/.*' \
-            --exclude-files 'internal/history/.*' \
-            --exclude-files 'internal/stats/.*' \
-            --exclude-files 'internal/auth/.*' \
-            --exclude-files 'internal/ai/.*' \
-            --exclude-files 'ui/.*' \
-            --exclude-files 'web/.*' \
-            --exclude-files 'electron/.*' \
-            --exclude-files 'cmd/.*' \
-            --output mutation-report.json
+          # Hard 3 GiB address-space limit per process, inherited by both workers' tests.
+          ulimit -v 3145728
+          read -ra packages <<< "$PACKAGES"
+          for pkg in "${packages[@]}"; do
+            echo "::group::$pkg"
+            mkdir -p "reports/$pkg"
+            if go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0 unleash "./$pkg" \
+                --workers 2 --exclude-files / --output "reports/$pkg/report.tmp"; then
+              mv "reports/$pkg/report.tmp" "reports/$pkg/report.json" || echo "::error::Missing report for $pkg"
+            else
+              echo "::error::gremlins failed for $pkg"
+            fi
+            echo "::endgroup::"
+          done
 
       - name: Mutation score summary
         if: always()
+        shell: bash
         run: |
-          if [ ! -f mutation-report.json ]; then
-            echo '## Mutation testing' >> "$GITHUB_STEP_SUMMARY"
-            echo '' >> "$GITHUB_STEP_SUMMARY"
-            echo '⚠️ gremlins did not produce `mutation-report.json` — see the log of the previous step.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          read -ra packages <<< "$PACKAGES"
+          failed=0
           {
             echo '## Mutation testing (gremlins)'
-            echo ''
-            echo '| Metric | Value |'
-            echo '| --- | --- |'
-            echo "| Test efficacy | $(jq -r '.test_efficacy' mutation-report.json)% |"
-            echo "| Mutant coverage | $(jq -r '.mutations_coverage' mutation-report.json)% |"
-            echo "| Mutants total | $(jq -r '.mutants_total' mutation-report.json) |"
-            echo "| Killed | $(jq -r '.mutants_killed' mutation-report.json) |"
-            echo "| Lived | $(jq -r '.mutants_lived' mutation-report.json) |"
-            echo "| Not covered | $(jq -r '.mutants_not_covered' mutation-report.json) |"
-            echo "| Not viable | $(jq -r '.mutants_not_viable' mutation-report.json) |"
-            echo ''
-            echo 'Full report in the `mutation-report` artifact. No gate in this PR — thresholds in a follow-up.'
+            echo '| Package | Efficacy | Coverage | Total | Killed | Lived | Not covered | Not viable |'
+            echo '| --- | --- | --- | --- | --- | --- | --- | --- |'
+            for pkg in "${packages[@]}"; do
+              if ! jq -er --arg pkg "$pkg" '
+                [.test_efficacy, .mutations_coverage, .mutants_total, .mutants_killed,
+                 .mutants_lived, .mutants_not_covered, .mutants_not_viable]
+                | select(all(type == "number"))
+                | "| \($pkg) | \(.[0])% | \(.[1])% | \(.[2:] | join(" | ")) |"
+              ' "reports/$pkg/report.json"; then
+                echo "| $pkg | ❌ Missing or invalid report |"
+                failed=1
+              fi
+            done
           } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: mutation-report
-          path: mutation-report.json
-          if-no-files-found: warn
+          name: mutation-report-${{ strategy.job-index }}
+          path: reports/**/*.json
+          if-no-files-found: error

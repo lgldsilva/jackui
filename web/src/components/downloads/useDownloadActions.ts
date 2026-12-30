@@ -17,6 +17,7 @@ import { countTorrents } from '../../lib/downloadGroups'
 import { isRevealHidden } from '../../lib/reveal'
 import { mayOweSeed } from '../../lib/trackerScope'
 import { promotable } from '../../lib/drivePublications'
+import { allListedSelected } from '../../lib/useVisibleSelection'
 import { removalChanged } from '../../api/downloadRemoval'
 
 /** The caller asked already. selection: what the server said would go; without
@@ -40,6 +41,8 @@ export function useDownloadActions(deps: {
   readonly risk?: (d: DownloadEntry) => boolean
   readonly riskHash?: (hash: string) => boolean
   readonly items: DownloadEntry[]
+  /** What the page lists now (tab and filters): "select all" takes only these. */
+  readonly listed: readonly DownloadEntry[]
   readonly setItems: Dispatch<SetStateAction<DownloadEntry[]>>
   readonly selected: Set<number>
   readonly setSelected: Dispatch<SetStateAction<Set<number>>>
@@ -230,9 +233,8 @@ export function useDownloadActions(deps: {
 
   const handleToggleSelectAll = () => {
     // Seed rows (hidden or tagged) never join a bulk selection.
-    const listed = promotable(items)
-    const next = selected.size === listed.length ? new Set<number>() : new Set(listed.map(d => d.id))
-    setSelected(next)
+    const ids = promotable(deps.listed).map(d => d.id)
+    setSelected(allListedSelected(selected, ids) ? new Set<number>() : new Set(ids))
   }
   const onPromoted = (result: { promoted: DownloadEntry[]; failed: { id: number; error: string }[] }) => {
     setPromoteTargets(null)

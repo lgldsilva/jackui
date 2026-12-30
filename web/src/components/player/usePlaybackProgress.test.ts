@@ -53,7 +53,7 @@ function buildDeps(
     videoRef: { current: video },
     info,
     selectedFile: 0,
-    incognito: false,
+    privatePlayback: false,
     serverReady: false,
     sidebarOpen: false,
     playbackSpeed: 1,

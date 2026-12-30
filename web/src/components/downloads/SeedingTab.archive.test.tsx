@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SeedingTab } from './SeedingTab'
+import { useGroupViews } from './useGroupViews'
 import i18n from '../../lib/i18n'
 import type { DownloadEntry } from '../../api/client'
 
@@ -13,6 +14,11 @@ vi.mock('../../auth/AuthContext', async () => {
 afterEach(cleanup)
 
 const at = '2026-12-01T00:00:00Z'
+
+// The page keeps which groups are open.
+function Tab(props: Omit<React.ComponentProps<typeof SeedingTab>, 'groupViews'>) {
+  return <SeedingTab {...props} groupViews={useGroupViews()} />
+}
 
 function entry(over: Partial<DownloadEntry> & { id: number }): DownloadEntry {
   return {
@@ -39,7 +45,7 @@ describe('SeedingTab — archive', () => {
   it('a live card archives its row', async () => {
     const onArchiveMany = vi.fn()
     const d = entry({ id: 1 })
-    render(<SeedingTab {...props([d], onArchiveMany)} />)
+    render(<Tab {...props([d], onArchiveMany)} />)
     expect(named('downloads.page.pause')).toBeInTheDocument()
     await userEvent.setup().click(named('archive.archive'))
     expect(onArchiveMany).toHaveBeenCalledWith([d], true)
@@ -48,7 +54,7 @@ describe('SeedingTab — archive', () => {
   it('an archived card offers unarchive and no transfer action', async () => {
     const onArchiveMany = vi.fn()
     const d = entry({ id: 2, archivedAt: at })
-    render(<SeedingTab {...props([d], onArchiveMany, true)} />)
+    render(<Tab {...props([d], onArchiveMany, true)} />)
     expect(screen.queryByRole('button', { name: i18n.t('downloads.page.pause') })).toBeNull()
     expect(screen.queryByRole('button', { name: i18n.t('downloads.page.play') })).toBeNull()
     await userEvent.setup().click(named('archive.unarchive'))
@@ -58,7 +64,7 @@ describe('SeedingTab — archive', () => {
   it('an archived multi-file group unarchives as a whole', async () => {
     const onArchiveMany = vi.fn()
     const files = [entry({ id: 3, archivedAt: at }), entry({ id: 4, fileIndex: 1, archivedAt: at })]
-    render(<SeedingTab {...props(files, onArchiveMany, true)} />)
+    render(<Tab {...props(files, onArchiveMany, true)} />)
     await userEvent.setup().click(named('archive.unarchiveAllTitle'))
     expect(onArchiveMany).toHaveBeenCalledWith(files, false)
   })
@@ -66,13 +72,13 @@ describe('SeedingTab — archive', () => {
   it('a live multi-file group archives as a whole', async () => {
     const onArchiveMany = vi.fn()
     const files = [entry({ id: 5 }), entry({ id: 6, fileIndex: 1 })]
-    render(<SeedingTab {...props(files, onArchiveMany)} />)
+    render(<Tab {...props(files, onArchiveMany)} />)
     await userEvent.setup().click(named('archive.archiveAllTitle'))
     expect(onArchiveMany).toHaveBeenCalledWith(files, true)
   })
 
   it('shows the archived empty state', () => {
-    render(<SeedingTab {...props([], vi.fn(), true)} />)
+    render(<Tab {...props([], vi.fn(), true)} />)
     expect(screen.getByText(i18n.t('archive.emptyTitle'))).toBeInTheDocument()
   })
 })

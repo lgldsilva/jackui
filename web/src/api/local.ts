@@ -9,7 +9,7 @@ import { videoCapsParam } from '../lib/videoCaps'
 // `export * from './local'`): it re-exports the sibling modules below so NO
 // external import breaks. The shared base (pseudo-hash + "view as user") lives
 // in ./local-base to avoid cycles with the siblings.
-import { api, withToken } from './http'
+import { api, privately, withToken } from './http'
 import { invalidateSWR, swrFetch } from '../lib/swrCache'
 import { audioCapsParam } from '../lib/audioCaps'
 import { isIOS } from './stream-browser'
@@ -34,13 +34,13 @@ const localPlayableURLCache = new Map<string, LocalPlayable>()
 // synthesizeLocalInfo builds a "fake" TorrentInfo for local files.
 // PlayerModal doesn't distinguish — it just reads the same fields (infoHash, name, files,
 // totalSize, primaryFile). File index is always 0 (the local file itself).
-export async function synthesizeLocalInfo(hash: string): Promise<TorrentInfo> {
+export async function synthesizeLocalInfo(hash: string, isPrivate = false): Promise<TorrentInfo> {
   const loc = parseLocalHash(hash)
   if (!loc) throw new Error('invalid local hash')
   const isVideo = !/\.(mp3|flac|ogg|wav|m4a|aac|opus)$/i.test(loc.path)
   // Local video on iOS → force HLS (WebKit chokes on progressive MP4). Audio and
   // desktop stay on direct.
-  const play = await localPlay(loc.mount, loc.path, isVideo && isIOS())
+  const play = await localPlay(loc.mount, loc.path, isVideo && isIOS(), isPrivate)
   // The URL from localPlay starts with /api/... (no token); withToken adds it.
   localPlayableURLCache.set(hash, { url: play.url, kind: play.kind })
   const name = loc.path.split('/').pop() || loc.path
@@ -74,10 +74,10 @@ export async function synthesizeLocalInfo(hash: string): Promise<TorrentInfo> {
 // transfer-status endpoint, mapping throughput onto the TorrentInfo the player
 // already understands (ratePerSec→downRate, bytesRead/size→progress). Falls
 // back to a full synthesize when the URL hasn't been resolved yet.
-export async function localStreamInfo(hash: string): Promise<TorrentInfo> {
+export async function localStreamInfo(hash: string, isPrivate = false): Promise<TorrentInfo> {
   const loc = parseLocalHash(hash)
   if (!loc) throw new Error('invalid local hash')
-  if (!localPlayableURLCache.has(hash)) return synthesizeLocalInfo(hash)
+  if (!localPlayableURLCache.has(hash)) return synthesizeLocalInfo(hash, isPrivate)
 
   const st = await localTransferStatus(loc.mount, loc.path)
   const playable = localPlayableURLCache.get(hash)!
@@ -214,17 +214,24 @@ export const localCleanEmptyDirs = async (mount: string, path = ''): Promise<{ c
 export type DuplicateFile = { path: string; name: string; size: number; modTime: string }
 export type DuplicateGroup = { hash: string; size: number; files: DuplicateFile[] }
 
-// localDuplicates scans `path` (recursive) for byte-identical files. Read-only;
-// can be slow on rclone (hashes file content) so the UI shows a spinner.
-export const localDuplicates = async (mount: string, path = ''): Promise<DuplicateGroup[]> => {
-  const { data } = await api.get<{ groups: DuplicateGroup[] }>(`/local/duplicates?${localQS(mount, path)}`)
-  return data.groups || []
+// localDuplicates scans `path` (recursive) for files that look identical (size,
+// start and end). Read-only. remote: the folder is on a mount where nothing can
+// be deleted as a duplicate.
+export const localDuplicates = async (mount: string, path = ''): Promise<{ groups: DuplicateGroup[]; remote: boolean }> => {
+  const { data } = await api.get<{ groups: DuplicateGroup[]; remote?: boolean }>(`/local/duplicates?${localQS(mount, path)}`)
+  return { groups: data.groups || [], remote: !!data.remote }
 }
 
-// localDeleteDuplicates removes the selected duplicate files (mount-root-relative
-// paths from localDuplicates). Writable mount / admin only.
-export const localDeleteDuplicates = async (mount: string, paths: string[]): Promise<{ deleted: number; errors: string[] }> => {
-  const { data } = await api.post<{ deleted: number; errors: string[] }>(withViewAs('/local/duplicates/delete'), { mount, paths })
+export type DuplicateRefusal = { path: string; reason: string }
+
+// localDeleteDuplicate removes one duplicate file if the server finds it equal,
+// byte by byte, to one of `keep`. It reads both whole, which takes minutes for
+// large files; aborting cancels it. Writable mount / admin only. `unlisted`: files
+// it deleted without being able to take their download off the list.
+type DuplicateDeletion = { deletedPaths: string[]; refused: DuplicateRefusal[]; unlisted?: string[] }
+export const localDeleteDuplicate = async (mount: string, path: string, keep: string[], signal?: AbortSignal): Promise<DuplicateDeletion> => {
+  const { data } = await api.post<DuplicateDeletion>(
+    withViewAs('/local/duplicates/delete'), { mount, paths: [path], keep }, { signal })
   return data
 }
 
@@ -360,7 +367,7 @@ export type LocalPlaySource = {
 // localPlay asks the server how to play a local file. The URL it returns is
 // ready to use — it already carries `?token=` so it works in <video src>
 // without the JS axios interceptor (which can't set headers on the element).
-export const localPlay = async (mount: string, path: string, forceHLS = false): Promise<LocalPlaySource> => {
+export const localPlay = async (mount: string, path: string, forceHLS = false, isPrivate = false): Promise<LocalPlaySource> => {
   const sp = new URLSearchParams({ mount, path })
   // Tell the server which non-universal audio codecs this browser can play
   // inline, so it transcodes (audio-only HLS) the ones it can't — Safari can't
@@ -374,7 +381,7 @@ export const localPlay = async (mount: string, path: string, forceHLS = false): 
   // path as torrent. Without this iOS loaded the <video src=mp4> and stalled at rs2.
   if (forceHLS) sp.set('transcode', 'hls')
   const params = appendViewAs(sp)
-  const { data } = await api.get<LocalPlaySource>(`/local/play?${params}`)
+  const { data } = await api.get<LocalPlaySource>(`/local/play?${params}`, privately(isPrivate))
   // The backend builds data.url (direct file or HLS playlist) without the
   // ?user= override; re-append it so the <video> request re-scopes correctly.
   return { ...data, url: withViewAs(data.url) }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { autoDownloadNextFile, buildErrorInfo, trySaveResume } from './playerEffects'
+import { autoDownloadNextFile, trySaveResume } from './playerEffects'
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client')
@@ -39,30 +39,30 @@ function mkFile(overrides: Partial<StreamFile> & { index: number }): StreamFile 
 describe('autoDownloadNextFile', () => {
   it('no-ops when info is null', () => {
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: null, selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: null, selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, privatePlayback: false, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
   it('no-ops when selectedFile is negative', () => {
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo([]), selectedFile: -1, nextIdx: 1, doneRef: { current: new Set() }, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo([]), selectedFile: -1, nextIdx: 1, doneRef: { current: new Set() }, privatePlayback: false, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
   it('no-ops when nextIdx is negative (last file)', () => {
     const files = [mkFile({ index: 0, downloaded: 1_000_000, size: 1_000_000 })]
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: -1, doneRef: { current: new Set() }, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: -1, doneRef: { current: new Set() }, privatePlayback: false, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
-  it('no-ops when incognito is true', () => {
+  it('no-ops when privatePlayback is true', () => {
     const files = [
       mkFile({ index: 0, downloaded: 1_000_000, size: 1_000_000 }),
       mkFile({ index: 1 }),
     ]
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, incognito: true, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, privatePlayback: true, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
@@ -72,14 +72,14 @@ describe('autoDownloadNextFile', () => {
       mkFile({ index: 1 }),
     ]
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files, 'local-mount1-/path'), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files, 'local-mount1-/path'), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, privatePlayback: false, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
   it('no-ops when current file is not found in info.files', () => {
     const files = [mkFile({ index: 1 })]
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, privatePlayback: false, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
@@ -89,7 +89,7 @@ describe('autoDownloadNextFile', () => {
       mkFile({ index: 1 }),
     ]
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, privatePlayback: false, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
@@ -99,7 +99,7 @@ describe('autoDownloadNextFile', () => {
       mkFile({ index: 1, downloaded: 2_000_000, size: 2_000_000 }),
     ]
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef: { current: new Set() }, privatePlayback: false, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
@@ -110,7 +110,7 @@ describe('autoDownloadNextFile', () => {
     ]
     const doneRef = { current: new Set([1]) }
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, privatePlayback: false, onEnqueue })
     expect(onEnqueue).not.toHaveBeenCalled()
   })
 
@@ -121,7 +121,7 @@ describe('autoDownloadNextFile', () => {
     ]
     const doneRef = { current: new Set<number>() }
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, privatePlayback: false, onEnqueue })
     expect(onEnqueue).toHaveBeenCalledTimes(1)
     expect(onEnqueue).toHaveBeenCalledWith(1)
     expect(doneRef.current.has(1)).toBe(true)
@@ -134,9 +134,9 @@ describe('autoDownloadNextFile', () => {
     ]
     const doneRef = { current: new Set<number>() }
     const onEnqueue = vi.fn()
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, privatePlayback: false, onEnqueue })
     // Second call with the same props should no-op.
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, privatePlayback: false, onEnqueue })
     expect(onEnqueue).toHaveBeenCalledTimes(1)
   })
 
@@ -153,37 +153,15 @@ describe('autoDownloadNextFile', () => {
     const doneRef = { current: new Set<number>() }
     const onEnqueue = vi.fn()
     // File 0 completes → enqueue file 1.
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 0, nextIdx: 1, doneRef, privatePlayback: false, onEnqueue })
     expect(onEnqueue).toHaveBeenCalledTimes(1)
     expect(onEnqueue).toHaveBeenCalledWith(1)
     // Later, file 1 completes → enqueue file 2 (different nextIdx, not in doneRef).
     // Update file 1's download progress to "done".
     files[1].downloaded = 2_000_000
-    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 1, nextIdx: 2, doneRef, incognito: false, onEnqueue })
+    autoDownloadNextFile({ info: mkInfo(files), selectedFile: 1, nextIdx: 2, doneRef, privatePlayback: false, onEnqueue })
     expect(onEnqueue).toHaveBeenCalledTimes(2)
     expect(onEnqueue).toHaveBeenLastCalledWith(2)
-  })
-})
-
-describe('buildErrorInfo', () => {
-  // Healthy swarm, enough data downloaded — the "codec" branch territory.
-  const healthy = mkInfo([mkFile({ index: 0, downloaded: 500 * 1024 * 1024, size: 1_000 * 1024 * 1024 })])
-
-  it('blames the browser codec on direct-play failures (unchanged)', () => {
-    const r = buildErrorInfo(5, false, healthy)
-    expect(r.title).toBe('Format not supported by the browser')
-  })
-
-  it('reports a server transcode failure when the transcoded stream is the one that died', () => {
-    const r = buildErrorInfo(5, false, healthy, true)
-    expect(r.title).toBe('Server transcode failed')
-    expect(r.detail).not.toMatch(/codec or container/i)
-  })
-
-  it('keeps swarm messages even when the transcode also failed (data starvation wins)', () => {
-    expect(buildErrorInfo(0, false, healthy, true).title).toBe('No seeds available')
-    const starving = mkInfo([mkFile({ index: 0, downloaded: 1024, size: 100 * 1024 * 1024 })])
-    expect(buildErrorInfo(5, true, starving, true).title).toBe('Download too slow for streaming')
   })
 })
 
@@ -192,7 +170,7 @@ describe('trySaveResume', () => {
     vi.mocked(libraryUpdateResume).mockClear()
   })
 
-  it('skips incognito, missing entry, and the first second', () => {
+  it('skips privatePlayback, missing entry, and the first second', () => {
     const last = { current: 0 }
     trySaveResume(0.5, false, 7, last, 100, 2)
     trySaveResume(20, true, 7, last, 100, 2)

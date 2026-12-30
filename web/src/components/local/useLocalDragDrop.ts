@@ -47,6 +47,7 @@ export function useLocalDragDrop({
     if (!activeMount || !canMove || paths.length === 0) return
     const valid = paths.filter((p) => p !== destDir && !destDir.startsWith(p + '/'))
     if (valid.length === 0) return
+    onError('')
     let moved = 0
     try {
       for (const srcPath of valid) {
@@ -81,6 +82,7 @@ export function useLocalDragDrop({
     const files = Array.from(e.dataTransfer.files ?? [])
     if (files.length === 0) return
     e.preventDefault()
+    onError('')
     let uploaded = 0
     for (const file of files) {
       setDropUploading(file.name)

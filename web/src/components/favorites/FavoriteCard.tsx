@@ -4,6 +4,7 @@ import { Trash2, Play, Clock, FileVideo, Folder, FolderOpen, Download, CheckCirc
 import { StreamFavorite, FavoriteFolder, DownloadEntry } from '../../api/client'
 import Thumbnail from '../Thumbnail'
 import SeedBadge from '../SeedBadge'
+import { ConfirmSelect } from '../ConfirmSelect'
 import { newTabProps, playHref } from '../../lib/cardNav'
 import { PlayLink } from '../PlayLink'
 import { formatDate } from '../../lib/format'
@@ -176,18 +177,22 @@ export default function FavoriteCard(p: FavoriteCardProps) {
             (HTML5 DnD doesn't work on touch). Native <select> is fully
             usable on iOS. Only shown when folders exist. */}
         {folders.length > 0 && (
-          <select
-            value={fav.folderId ?? ''}
-            onClick={e => e.stopPropagation()}
-            onChange={e => p.onMoveToFolder(e.target.value === '' ? null : Number(e.target.value))}
-            title={t('favorites.moveToFolder')}
-            className="text-xs px-2 py-1.5 rounded-lg bg-surface-tertiary/40 text-text-primary border border-default focus:outline-none focus:border-green-500 cursor-pointer max-w-[45%]"
-          >
-            <option value="">{t('favorites.rootNoFolder')}</option>
-            {folders.map(f => (
-              <option key={f.id} value={f.id}>{f.name}</option>
-            ))}
-          </select>
+          // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+          <span className="flex max-w-[45%] min-w-0" onClick={e => e.stopPropagation()}>
+            <ConfirmSelect
+              value={String(fav.folderId ?? '')}
+              onConfirm={v => p.onMoveToFolder(v === '' ? null : Number(v))}
+              confirmLabel={t('favorites.moveConfirm')}
+              label={t('favorites.moveToFolder')}
+              title={t('favorites.moveToFolder')}
+              className="text-xs px-2 py-1.5 rounded-lg bg-surface-tertiary/40 text-text-primary border border-default focus:outline-none focus:border-green-500 cursor-pointer max-w-full"
+            >
+              <option value="">{t('favorites.rootNoFolder')}</option>
+              {folders.map(f => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+            </ConfirmSelect>
+          </span>
         )}
       </div>
     </div>

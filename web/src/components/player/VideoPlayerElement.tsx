@@ -4,12 +4,12 @@ import { Volume2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo, streamArtworkURL, streamArtURL, resolveArt, isLocalHash, parseLocalHash, localAudioCoverURL, isIOS } from '../../api/client'
 import { clientLog } from '../../lib/diag'
-import type Hls from 'hls.js'
 import { useAirPlay } from './playerHooks'
 import { canPlayNativeHls, audioElementKey } from './playerFormat'
 import { shouldShowStartOverlay, shouldShowStartAudioOverlay } from './playerOverlay'
-import { recoverHlsFatal, tryAutoplayMutedFallback, kickPastStartGap } from './mediaUrls'
-import { wireHlsAudioSubs } from './hlsAudioTracks'
+import { kickPastStartGap } from './mediaUrls'
+import type { PlaybackFailure } from './playbackFailure'
+import { useHlsJs } from './useHlsJs'
 import { useSeamlessAudio } from './useSeamlessAudio'
 import { usePersistedVolume } from './usePersistedVolume'
 import { usePendingPlay } from './usePendingPlay'
@@ -71,6 +71,8 @@ type VideoPlayerElementProps = {
   readonly renderVideoError: () => React.ReactNode
   readonly formatTime: (s: number) => string
   readonly onVideoError: () => void
+  // hls.js gave up on the source. The <video> element says nothing by itself.
+  readonly onPlaybackFailure?: (failure: PlaybackFailure) => void
   readonly onTimeUpdate: () => void
   readonly onVideoEnded: () => void
   readonly onVideoCanPlay: () => void
@@ -182,62 +184,6 @@ function videoSrcAttr(iosNative: boolean, engineActive: boolean, useHlsJs: boole
   return streamURL || undefined
 }
 
-export function attachHlsJs(
-  video: HTMLVideoElement,
-  streamURL: string,
-  onHlsAudioCount: ((n: number) => void) | undefined,
-  hlsRef: React.MutableRefObject<Hls | null>,
-  onHls: (hls: Hls | null) => void,
-  HlsCtor: typeof Hls,
-): () => void {
-  // Modest forward buffer: on-demand transcode + seek-restart — requesting
-  // fragments far from the transcoder forces an expensive restart.
-  const hls = new HlsCtor({
-    enableWorker: true,
-    lowLatencyMode: false,
-    startPosition: 0,
-    // Lowest rung first: torrent pieces are still arriving; 1080p/5 Mbps
-    // cold-start is the stall users feel. hls.js sorts levels by bitrate.
-    startLevel: 0,
-    testBandwidth: false,
-    maxBufferLength: 20,
-    maxMaxBufferLength: 40,
-    backBufferLength: 30,
-    fragLoadingTimeOut: 60000,
-    manifestLoadingTimeOut: 30000,
-  })
-  let released = false
-  // Drop every reference to this instance exactly once — on an unrecoverable
-  // fatal error (hls.js already destroyed it) or on effect cleanup. Keeping a
-  // destroyed Hls in hlsRef/state let the quality menu and seamless-audio code
-  // call into it (#200).
-  const release = (destroy: boolean) => {
-    if (released) return
-    released = true
-    if (hlsRef.current === hls) hlsRef.current = null
-    onHls(null)
-    onHlsAudioCount?.(0)
-    if (destroy) hls.destroy()
-  }
-  hls.on(HlsCtor.Events.ERROR, (_evt, data) => {
-    if (released || !recoverHlsFatal(hls, data)) return
-    release(false)
-    const code = data.response?.code
-    if (code !== 410 && code !== 429) return
-    const playback = new URL(streamURL, document.baseURI).searchParams.get('playback')
-    if (playback) video.dispatchEvent(new CustomEvent('playback-blocked', {
-      bubbles: true, detail: { code, playback },
-    }))
-  })
-  hls.on(HlsCtor.Events.MANIFEST_PARSED, () => { tryAutoplayMutedFallback(video) })
-  wireHlsAudioSubs(hls, onHlsAudioCount)
-  hlsRef.current = hls
-  onHls(hls)
-  hls.loadSource(streamURL)
-  hls.attachMedia(video)
-  return () => release(true)
-}
-
 function nudgeOnGap(
   videoRef: React.RefObject<HTMLVideoElement | null>,
   suppressNudge: boolean,
@@ -277,6 +223,7 @@ export function VideoPlayerElement({
   renderVideoError,
   formatTime,
   onVideoError,
+  onPlaybackFailure,
   onTimeUpdate,
   onVideoEnded,
   onVideoCanPlay,
@@ -293,32 +240,20 @@ export function VideoPlayerElement({
   // HLS (.m3u8) plays natively only on WebKit. Chrome/Firefox/Edge use hls.js.
   // With the gapless engine the <video> has no src → hls.js never attaches.
   const timing = usePlaybackTiming()
-  const useHlsJs = !engineActive && shouldAttachHlsJs(streamURL)
-  const hlsRef = useRef<Hls | null>(null)
-  const [hlsInstance, setHlsInstance] = useState<Hls | null>(null)
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v || !useHlsJs || !streamURL) return
-    let cancelled = false
-    let cleanup: (() => void) | undefined
-    void import('hls.js').then(({ default: HlsCtor }) => {
-      if (cancelled || !HlsCtor.isSupported()) return
-      cleanup = attachHlsJs(v, streamURL, onHlsAudioCount, hlsRef, setHlsInstance, HlsCtor)
-    })
-    return () => {
-      cancelled = true
-      cleanup?.()
-    }
-  }, [videoRef, streamURL, useHlsJs, onHlsAudioCount])
+  const viaHlsJs = !engineActive && shouldAttachHlsJs(streamURL)
+  const { hlsRef, hlsInstance } = useHlsJs({
+    videoRef, streamURL, enabled: viaHlsJs, paused: videoError, onHlsAudioCount,
+    fileProgress: info?.files[selectedFile]?.progress ?? 0, onFailure: onPlaybackFailure,
+  })
 
-  useSeamlessAudio({ videoRef, hlsRef, engineActive, useHlsJs, streamURL, seamlessAudioIndex, probeAudioTracks, onHlsAudioCount })
+  useSeamlessAudio({ videoRef, hlsRef, hlsInstance, elementGone: videoError, engineActive, useHlsJs: viaHlsJs, streamURL, seamlessAudioIndex, probeAudioTracks, onHlsAudioCount })
   // Restore mute/volume onto this element — a new one is mounted on every
   // file/mode switch (see the `key` below), which used to reset both.
-  usePersistedVolume({ mediaRef: videoRef, forceMuted: engineActive, elementKey: audioElementKey(audioMode, isTranscoded) })
+  usePersistedVolume({ mediaRef: videoRef, forceMuted: engineActive, elementKey: `${audioElementKey(audioMode, isTranscoded)}:${videoError}` })
   const airplay = useAirPlay(videoRef, streamURL)
 
   const suppressNudge = disableNativeAutoplay && !isTranscoded
-  const iosNative = isIOS() && !engineActive && !useHlsJs
+  const iosNative = isIOS() && !engineActive && !viaHlsJs
   const attachedSrcRef = useRef('')
   useEffect(() => {
     const v = videoRef.current
@@ -389,7 +324,7 @@ export function VideoPlayerElement({
         <video
           key={audioElementKey(audioMode, isTranscoded)}
           ref={videoRef}
-          src={videoSrcAttr(iosNative, engineActive, useHlsJs, streamURL)}
+          src={videoSrcAttr(iosNative, engineActive, viaHlsJs, streamURL)}
           muted={engineActive}
           controls={!audioMode}
           autoPlay={!disableNativeAutoplay}

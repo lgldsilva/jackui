@@ -11,7 +11,7 @@ type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 // modal and passed in so the new-result reset can clear it in one place.
 export function useResumePlayback(deps: {
   info: TorrentInfo | null
-  incognito: boolean
+  privatePlayback: boolean
   selectedFile: number
   initialSeek?: number
   audioMode: boolean
@@ -26,7 +26,7 @@ export function useResumePlayback(deps: {
   castPositionRef?: React.RefObject<CastPosition | null>
 }) {
   const {
-    info, incognito, selectedFile, initialSeek, audioMode, blessed, videoRef,
+    info, privatePlayback, selectedFile, initialSeek, audioMode, blessed, videoRef,
     libraryEntryID, resumePosition, setLibraryEntryID, setResumePosition, setShowResumePrompt, castPositionRef,
   } = deps
 
@@ -38,9 +38,9 @@ export function useResumePlayback(deps: {
   // re-ran the cleanup the moment the library entry loaded mid-playback,
   // calling streamDrop() and KILLING the torrent we were actively streaming
   // (ffmpeg then died with "torrent closed" → "Sem seeds").
-  const cleanupRef = useRef<{ readonly infoHash: string; readonly libraryEntryID: number | null; readonly fileIndex: number; readonly incognito: boolean; readonly onTV?: CastPosition | null }>({ infoHash: '', libraryEntryID: null, fileIndex: -1, incognito: false })
+  const cleanupRef = useRef<{ readonly infoHash: string; readonly libraryEntryID: number | null; readonly fileIndex: number; readonly privatePlayback: boolean; readonly onTV?: CastPosition | null }>({ infoHash: '', libraryEntryID: null, fileIndex: -1, privatePlayback: false })
   useEffect(() => {
-    cleanupRef.current = { infoHash: info?.infoHash ?? '', libraryEntryID, fileIndex: selectedFile, incognito, onTV: castPositionRef?.current }
+    cleanupRef.current = { infoHash: info?.infoHash ?? '', libraryEntryID, fileIndex: selectedFile, privatePlayback, onTV: castPositionRef?.current }
   })
 
   // Persist final resume position — ONLY when the modal truly unmounts (user
@@ -49,9 +49,9 @@ export function useResumePlayback(deps: {
   // here, so switching A→B in the same instance releases A as well.
   useEffect(() => {
     return () => {
-      const { libraryEntryID: libID, fileIndex, incognito: wasIncognito, onTV } = cleanupRef.current
+      const { libraryEntryID: libID, fileIndex, privatePlayback: wasPrivate, onTV } = cleanupRef.current
       const v = onTV ? { currentTime: onTV.position, duration: onTV.duration } : videoRef.current
-      if (!wasIncognito && libID !== null && v && v.currentTime > 1) {
+      if (!wasPrivate && libID !== null && v && v.currentTime > 1) {
         // Persist which file was watched so reopening a season pack resumes the
         // same episode (not the torrent's primary file).
         libraryUpdateResume(libID, v.currentTime, v.duration || 0, fileIndex >= 0 ? fileIndex : undefined).catch(() => {})
@@ -63,7 +63,12 @@ export function useResumePlayback(deps: {
   const hash = info?.infoHash?.toLowerCase()
   useEffect(() => {
     setSaved(null)
-    if (!hash || incognito) return
+    if (!hash) return
+    // Without the entry ID nothing is saved over the normal record.
+    if (privatePlayback) {
+      setLibraryEntryID(null)
+      return
+    }
     let current = true
     libraryGetByHash(hash).then(entry => {
       if (!current || !entry || entry.infoHash.toLowerCase() !== hash) return
@@ -73,7 +78,7 @@ export function useResumePlayback(deps: {
       if (file >= 0 && seconds > 30 && seconds < durationSeconds - 30) setSaved({ hash, file, seconds })
     }).catch(() => {})
     return () => { current = false }
-  }, [hash, incognito, setLibraryEntryID])
+  }, [hash, privatePlayback, setLibraryEntryID])
 
   useEffect(() => {
     const matches = saved && saved.hash === hash && saved.file === selectedFile

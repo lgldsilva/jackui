@@ -1,7 +1,7 @@
 import { AlertCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo } from '../../api/client'
-import { buildErrorInfo } from './playerEffects'
+import { explainFailure, type PlaybackFailure } from './playbackFailure'
 
 // Frozen diagnostic snapshot type mirrors videoDiagnostic()'s return.
 type Diag = Record<string, unknown>
@@ -16,6 +16,7 @@ function renderDiagnosticChip(diag: Record<string, any>, t: ReturnType<typeof us
     <div className="mt-3 text-[10px] text-text-muted font-mono space-y-0.5">
       <div>MediaError: <span className="text-yellow-400">{codeName}</span> {diag.errorMsg ? `· ${diag.errorMsg}` : ''}</div>
       <div>ready={diag.readyState ?? '—'} net={diag.networkState ?? '—'} {diag.isTranscoded ? '· transcode ON' : '· direct play'}{diag.transcodeFallbackAttempted ? ' · fallback tried' : ''}</div>
+      {diag.failure && <div>HLS: {diag.failure.detail ?? diag.failure.reason}{diag.failure.status ? ` · HTTP ${diag.failure.status}` : ''}</div>}
       <div className="text-text-muted">{t('player.modal.fullLogHint')}</div>
     </div>
   )
@@ -30,21 +31,15 @@ export function VideoErrorOverlay(props: Readonly<{
 }>) {
   const { info, selectedFile, lastErrorDiag, videoDiagnostic, onRetry } = props
   const { t } = useTranslation()
-  const cf = info?.files?.[selectedFile]
-  const peers = info?.peers ?? 0
-  const fileDownloaded = cf?.downloaded ?? 0
-  const starving = fileDownloaded < 30 * 1024 * 1024
-  const kind: 'swarm' | 'codec' = (peers === 0 || starving) ? 'swarm' : 'codec'
   const diag = (lastErrorDiag ?? videoDiagnostic()) as Record<string, any>
-  // The source that died was already the transcoded HLS stream → the server
-  // encoder failed, not the browser codec.
-  const transcodeFailed = kind === 'codec' && !!diag.isTranscoded && !!diag.transcodeFallbackAttempted
-  const errorData = buildErrorInfo(peers, starving, info, transcodeFailed)
+  const { cause, swarm, values } = explainFailure({
+    failure: diag.failure as PlaybackFailure | undefined, info, selectedFile, isTranscoded: !!diag.isTranscoded,
+  })
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center text-text-primary p-6 text-center">
-      <AlertCircle className={`w-12 h-12 mb-3 ${kind === 'swarm' ? 'text-orange-400' : 'text-yellow-400'}`} />
-      <p className="font-medium">{errorData.title}</p>
-      <p className="text-sm text-text-muted mt-2 max-w-md">{errorData.detail}</p>
+    <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center text-text-primary p-6 text-center">
+      <AlertCircle className={`w-12 h-12 mb-3 ${swarm ? 'text-orange-400' : 'text-yellow-400'}`} />
+      <p className="font-medium">{t(`player.failure.${cause}.title`)}</p>
+      <p className="text-sm text-text-muted mt-2 max-w-md">{t(`player.failure.${cause}.detail`, values)}</p>
       {renderDiagnosticChip(diag, t)}
       <button
         onClick={onRetry}

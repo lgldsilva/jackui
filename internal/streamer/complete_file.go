@@ -46,6 +46,8 @@ type handleSource struct {
 	path func(info *metainfo.Info, index int) string
 	// layout is the finished files it reads, nil unless it is relocated.
 	layout map[int]string
+	// root is where it writes them, nil unless that is a download's destination.
+	root *rootedStorage
 }
 
 type handleSources struct {
@@ -59,7 +61,7 @@ func (h *handleSources) set(t *torrent.Torrent, st storage.ClientImpl) {
 	if h.byHash == nil {
 		h.byHash = map[metainfo.Hash]handleSource{}
 	}
-	h.byHash[t.InfoHash()] = handleSource{t: t, path: sourcePathOf(st), layout: layoutOf(st)}
+	h.byHash[t.InfoHash()] = handleSource{t: t, path: sourcePathOf(st), layout: layoutOf(st), root: rootOf(st)}
 }
 
 func (h *handleSources) get(t *torrent.Torrent) (handleSource, bool) {

@@ -91,6 +91,7 @@ type Deps = Parameters<typeof useStreamSession>[0]
 function makeDeps(): Deps {
   return {
     result: null,
+    privatePlayback: false,
     audioMode: true,
     initialFileIndex: undefined,
     t: ((k: string) => k) as Deps['t'],
@@ -155,7 +156,7 @@ describe('useStreamSession — progress poll staleness guard', () => {
     let resolveA: (v: TorrentInfo) => void = () => {}
     mocks.streamInfo.mockImplementationOnce(() => new Promise<TorrentInfo>(res => { resolveA = res }))
     await tick()
-    expect(mocks.streamInfo).toHaveBeenCalledWith(HASH_A)
+    expect(mocks.streamInfo).toHaveBeenCalledWith(HASH_A, false)
 
     // User switches to track B: streamAdd resolves B, parent state follows.
     mocks.streamAdd.mockResolvedValueOnce(torrent(HASH_B, 0.1))
@@ -242,7 +243,7 @@ describe('useStreamSession — failed streamAdd', () => {
 
     rerender({ ...deps, result: makeResult(HASH_A) })
     await flushMicrotasks()
-    expect(mocks.streamAdd).toHaveBeenCalledWith(`magnet:?xt=urn:btih:${HASH_A}`, 'video', HASH_A)
+    expect(mocks.streamAdd).toHaveBeenCalledWith(`magnet:?xt=urn:btih:${HASH_A}`, 'video', HASH_A, false)
     expect(deps.setError).toHaveBeenCalledWith('failed to fetch .torrent')
 
     // The metadata-cache preview lands (the parent re-renders with `info`).

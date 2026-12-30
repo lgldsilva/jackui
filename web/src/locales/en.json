@@ -12,8 +12,12 @@
     "open": "See episodes of {{title}}",
     "series": "View episodes",
     "all": "Download all",
+    "findSources": "Find sources",
     "summary": "Seasons · {{seasons}}  /  Released episodes · {{count}}",
     "intro": "Find sources for all released regular seasons. This may contact trackers and fetch metadata. Review your choices before confirming any downloads.",
+    "introSeason": "Find sources for season {{season}}. This may contact trackers and fetch metadata. Review your choices before confirming any downloads.",
+    "seasonLabel": "Season",
+    "allSeasons": "All seasons",
     "empty": "No episodes have a confirmed release date through today.",
     "error": "Could not load sources or the queue. No downloads started. Try again.",
     "finding": "Finding sources",
@@ -1163,7 +1167,8 @@
       "pauseTorrentTitle": "Pauses the torrent (resumable; what's downloaded stays in cache)",
       "stopStreamingTitle": "Ends and removes the torrent from streaming (different from Pause; the downloaded cache is not deleted)",
       "etaRemaining": "~{{time}} remaining",
-      "statusMoving": "Moving"
+      "statusMoving": "Moving",
+      "priorityApply": "Apply"
     },
     "queueCard": {
       "live": "live",
@@ -1501,6 +1506,36 @@
     "controlUnavailable": "Could not register playback. Please retry.",
     "capacityBusy": "The server is already converting or playing as many videos as it can. Try again when another playback ends.",
     "replaced": "Another video on your account took this playback slot.",
+    "failure": {
+      "noSeeds": {
+        "title": "No seeds available",
+        "detail": "Nobody is sharing this torrent right now, so there is nowhere to download the video from."
+      },
+      "tooSlow": {
+        "title": "Download too slow to watch now",
+        "detail": "The torrent is not delivering the video fast enough (speed now: {{rate}}, connected peers: {{peers}}). Try again in a while, or download the whole file before watching."
+      },
+      "conversion": {
+        "title": "The server could not convert this video",
+        "detail": "This file has to be converted to play here, and the conversion produced no video. Try again, or use the \"VLC\" option below."
+      },
+      "noAnswer": {
+        "title": "The server did not deliver the video",
+        "detail": "The server is unreachable or answered with an error. Check the connection and try again."
+      },
+      "unsupportedBrowser": {
+        "title": "This browser cannot play this video",
+        "detail": "It does not support the technology used for converted videos. Use another browser or the \"VLC\" option below."
+      },
+      "playback": {
+        "title": "The browser could not play this video",
+        "detail": "The video arrived, but the browser failed to process it. Try again, or use the \"VLC\" option below."
+      },
+      "format": {
+        "title": "Format not supported by the browser",
+        "detail": "Incompatible codec or container (probably HEVC/x265 or MKV). Use the \"VLC\" option below to play locally."
+      }
+    },
     "resumeHere": "Resume here",
     "loadErrorTitle": "The player could not be opened",
     "view_list": "List view",
@@ -1907,7 +1942,9 @@
     "sortSize": "Size",
     "sortBy": "Sort by",
     "sortDirAscTitle": "Ascending — click for descending",
-    "sortDirDescTitle": "Descending — click for ascending"
+    "sortDirDescTitle": "Descending — click for ascending",
+    "moveConfirm": "Move",
+    "moveCount": "Move {{count}}"
   },
   "local": {
     "cancel": "Cancel",
@@ -1928,7 +1965,7 @@
     "uploadButton": "Upload",
     "uploadTitle": "Upload a file to this folder",
     "duplicatesButton": "Duplicates",
-    "duplicatesTitle": "Find files with identical content (different names) and delete the copies",
+    "duplicatesTitle": "Find files that look identical (different names) and delete the confirmed copies",
     "reclassifyButton": "Reclassify folder",
     "reclassifyTitle": "Reclassify and organize this folder via AI (Plex-style), keeping the torrent link",
     "searchPlaceholder": "Search file...",
@@ -2028,19 +2065,43 @@
     "duplicates": {
       "title": "Clean duplicates",
       "fetchError": "Error fetching duplicates",
-      "deleteError": "Error deleting duplicates",
       "selectionSummary": "{{count}} selected · frees {{size}}",
       "noneSelected": "None selected",
-      "deleteSelected": "Delete selected",
-      "comparing": "Comparing file contents…",
-      "comparingHint": "On network mounts (rclone) this can take a while.",
+      "deleteSelected": "Check and delete",
+      "comparing": "Looking for similar files…",
+      "comparingHint": "Compares the size, start and end of each file. On network mounts (rclone) this can take a while.",
       "empty": "No duplicate files found in this folder.",
-      "groupsCount": "{{count}} duplicate group(s) (same content, different names)",
+      "groupsCount": "{{count}} group(s) of possible duplicates. The whole content is checked before deleting.",
       "markExtras": "Mark extras (keep 1 per group)",
       "copiesEach": "{{count}} copies · {{size}} each",
       "selectCopy": "Select copy {{name}}",
       "removedNotice": "{{count}} duplicate(s) removed.",
-      "noneRemoved": "No files removed."
+      "noneRemoved": "No files removed.",
+      "checking": "Checking the content: {{current}} of {{total}}…",
+      "interrupted": "The check was interrupted. Look in the folder to see if a file was deleted.",
+      "keptNotice": "{{count}} file(s) not deleted:",
+      "unknownNotice": "{{count}} file(s) without an answer, which may have been deleted. Look in the folder:",
+      "unlistedNotice": "{{count}} file(s) deleted, but its download may still be listed or seeding. Check it on the Downloads page:",
+      "remoteNotice": "This folder is on a remote disk (Drive or network). Here the list is for information only: checking the content would download the whole files, and a shortcut looks like a copy. Nothing will be deleted from this screen.",
+      "reason": {
+        "denied": "you may not delete this file.",
+        "not_file": "the file is gone or is a shortcut.",
+        "no_copy": "no other copy of the group would remain. Leave at least one unchecked.",
+        "different": "its content differs from the file that stays. One of the two may be incomplete.",
+        "same_file": "it is the same file on disk under another name. Deleting it would free no space.",
+        "remote": "it is on a remote disk, where the content cannot be checked safely.",
+        "downloading": "it or the copy that stays is still in use: a download, a seed, a publication to Drive or a move in progress.",
+        "hard_link": "it or the copy that stays has another name on the disk (hard link). JackUI does not delete in that case.",
+        "removing": "another removal is in progress. Try again in a moment.",
+        "unknown_use": "could not check whether it is in use.",
+        "cache": "the copy that would stay is only in the temporary cache of JackUI, which empties itself.",
+        "changed": "one of the files changed during the check.",
+        "unreadable": "the whole file could not be read.",
+        "cancelled": "the check stopped before reaching it.",
+        "unsettled": "the disk stopped answering during the removal, so it could not be confirmed. Check whether it is still in the folder.",
+        "no_answer": "the server did not answer. Look in the folder to see if it is still there.",
+        "failed": "the server could not delete it."
+      }
     },
     "move": {
       "error": "Error moving",

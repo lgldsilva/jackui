@@ -22,6 +22,8 @@ import { useTrackOrder } from './useTrackOrder'
 import { usePlaylistTracks } from './usePlaylistTracks'
 import { usePlayerDownloads } from './usePlayerDownloads'
 import type { PlaylistMeta } from './playerTypes'
+import type { PlaybackFailure } from './playbackFailure'
+import { usePlaybackRate } from './usePlaybackRate'
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 
@@ -100,6 +102,7 @@ export function ActiveStreamView(props: Readonly<{
   renderVideoError: () => React.ReactNode
   videoDiagnostic: () => Record<string, unknown>
   onVideoError: () => void
+  onPlaybackFailure?: (failure: PlaybackFailure) => void
   onTimeUpdate: () => void
   onVideoEnded: () => void
   onVideoCanPlay: () => void
@@ -134,6 +137,7 @@ export function ActiveStreamView(props: Readonly<{
     playFile, onToggleShuffle, onCycleRepeat, onPlaylistJump,
   } = props
   const { t } = useTranslation()
+  usePlaybackRate(videoRef, playbackSpeed, videoError)
   const [defaultProgressStore] = useState(createPlaybackProgressStore)
   const snapshot = usePlaybackProgressSnapshot(progressStore ?? defaultProgressStore)
   const { currentTime, duration, bufferedEnd, bufferedRanges } = progressStore ? snapshot : {
@@ -246,6 +250,7 @@ export function ActiveStreamView(props: Readonly<{
           renderVideoError={renderVideoError}
           formatTime={formatTime}
           onVideoError={onVideoError}
+          onPlaybackFailure={props.onPlaybackFailure}
           onTimeUpdate={onTimeUpdate}
           onVideoEnded={onVideoEnded}
           onVideoCanPlay={onVideoCanPlay}

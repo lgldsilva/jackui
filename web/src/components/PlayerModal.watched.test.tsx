@@ -75,7 +75,7 @@ vi.mock('./player/useCast', async () => {
   const actual = await vi.importActual<typeof import('./player/useCast')>('./player/useCast')
   return { useCast: (args: Parameters<typeof actual.useCast>[0]) => { tv.onReturn = args.onReturn; return actual.useCast(args) } }
 })
-vi.mock('./player/useVideoFallback', () => ({ useVideoFallback: () => ({ videoDiagnostic: null, handleVideoError: () => {} }) }))
+vi.mock('./player/useVideoFallback', () => ({ useVideoFallback: () => ({ videoDiagnostic: () => ({ isTranscoded: true }), handleVideoError: () => {} }) }))
 vi.mock('./player/usePlayerShellFocus', async () => {
   const { useRef } = await vi.importActual<typeof import('react')>('react')
   return { usePlayerShellFocus: () => useRef<HTMLDivElement>(null) }
@@ -96,6 +96,10 @@ type ViewProps = {
   videoRef: { current: Partial<HTMLVideoElement> | null }
   progressStore: { getSnapshot: () => { currentTime: number } }
   onVideoError: () => void
+  onPlaybackFailure: (failure: { reason: string }) => void
+  onVideoCanPlay: () => void
+  videoError: boolean
+  renderVideoError: () => { props: { lastErrorDiag: unknown; onRetry: () => void } }
 }
 const view = vi.hoisted(() => ({ props: null as unknown }))
 vi.mock('./player/ActiveStreamView', () => ({ ActiveStreamView: (props: unknown) => { view.props = props; return null } }))
@@ -156,22 +160,22 @@ describe('PlayerModal watched accumulator', () => {
 
   it('initialises the accumulator and resets it when the result changes', () => {
     const a = mkResult('a')
-    const { rerender } = render(<PlayerModal result={a} onClose={() => {}} />)
+    const { rerender } = render(<PlayerModal privatePlayback={false} result={a} onClose={() => {}} />)
     const afterMount = vi.mocked(emptyWatched).mock.calls.length
     expect(afterMount).toBeGreaterThanOrEqual(1) // lazy init (+ result-open reset)
 
     // Re-renders of the SAME result must not construct (and discard) a fresh
     // accumulator: the factory runs once for the init, not per render.
-    rerender(<PlayerModal result={a} onClose={() => {}} />)
+    rerender(<PlayerModal privatePlayback={false} result={a} onClose={() => {}} />)
     expect(vi.mocked(emptyWatched).mock.calls).toHaveLength(afterMount)
 
-    rerender(<PlayerModal result={mkResult('b')} onClose={() => {}} />)
+    rerender(<PlayerModal privatePlayback={false} result={mkResult('b')} onClose={() => {}} />)
     expect(vi.mocked(emptyWatched).mock.calls.length).toBeGreaterThan(afterMount)
     expect(consoleErrors).toEqual([])
   })
 
   it('resets the accumulator on the per-file reset too', () => {
-    render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    render(<PlayerModal privatePlayback={false} result={mkResult('a')} onClose={() => {}} />)
     const before = vi.mocked(emptyWatched).mock.calls.length
     act(() => { transportTrigger.triggerFileReset() })
     expect(vi.mocked(emptyWatched).mock.calls.length).toBeGreaterThan(before)
@@ -181,7 +185,7 @@ describe('PlayerModal watched accumulator', () => {
   // During a seek the last timeupdate is still the old position: the retry after
   // an error must start where the element was going.
   it('keeps the position of the element when the video fails', () => {
-    render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    render(<PlayerModal privatePlayback={false} result={mkResult('a')} onClose={() => {}} />)
     act(() => { session.open({ infoHash: 'a', name: 'a', files: [] }) })
     const props = view.props as ViewProps
     props.videoRef.current = { currentTime: 320, error: null }
@@ -191,7 +195,7 @@ describe('PlayerModal watched accumulator', () => {
 
   // Regression: the next episode offered to continue from the previous one's.
   it("the TV's position stays with its episode; the library's is not touched", () => {
-    render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    render(<PlayerModal privatePlayback={false} result={mkResult('a')} onClose={() => {}} />)
     act(() => { tv.onReturn(1200) })
     expect(resume.args?.resumePosition).toBe(1200)
     act(() => { transportTrigger.triggerFileReset() })
@@ -202,7 +206,7 @@ describe('PlayerModal watched accumulator', () => {
   })
 
   it('renders the shell and leaves nothing behind after unmount', () => {
-    const { unmount, queryByTestId } = render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    const { unmount, queryByTestId } = render(<PlayerModal privatePlayback={false} result={mkResult('a')} onClose={() => {}} />)
     expect(queryByTestId('player-modal-shell')).not.toBeNull()
     unmount()
     expect(queryByTestId('player-modal-shell')).toBeNull()
@@ -219,11 +223,11 @@ describe('PlayerModal watched accumulator', () => {
 
   it('keeps accumulated watch time across re-renders of the same result', () => {
     const a = mkResult('a') // same reference: the parent re-rendered, the result did not change
-    const { rerender } = render(<PlayerModal result={a} onClose={() => {}} />)
+    const { rerender } = render(<PlayerModal privatePlayback={false} result={a} onClose={() => {}} />)
     const ref = seen().watchedRef
     accumulateWatched(ref.current, 'a', 1.5)
     seen().lastTickRef.current = 42
-    rerender(<PlayerModal result={a} onClose={() => {}} />)
+    rerender(<PlayerModal privatePlayback={false} result={a} onClose={() => {}} />)
     expect(seen().watchedRef).toBe(ref) // the consumer keeps reading the same container
     expect(seen().watchedRef.current).toEqual({ hash: 'a', seconds: 1.5 })
     expect(seen().lastTickRef.current).toBe(42)
@@ -231,14 +235,14 @@ describe('PlayerModal watched accumulator', () => {
   })
 
   it("does not carry result A's watch time into result B", () => {
-    const { rerender } = render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    const { rerender } = render(<PlayerModal privatePlayback={false} result={mkResult('a')} onClose={() => {}} />)
     const ref = seen().watchedRef
     // Just under the 5-min auto-favorite threshold on A.
     for (let i = 0; i < 299; i++) accumulateWatched(ref.current, 'a', 1)
     seen().lastTickRef.current = 299
     expect(ref.current.seconds).toBe(299)
 
-    rerender(<PlayerModal result={mkResult('b')} onClose={() => {}} />)
+    rerender(<PlayerModal privatePlayback={false} result={mkResult('b')} onClose={() => {}} />)
     expect(seen().watchedRef).toBe(ref)
     expect(seen().watchedRef.current).toEqual(emptyWatched())
     expect(seen().lastTickRef.current).toBe(0)
@@ -249,11 +253,11 @@ describe('PlayerModal watched accumulator', () => {
   // in accumulateWatched cannot tell them apart: the explicit result-change
   // reset is the ONLY guard (see watchedAccumulator.ts).
   it('zeroes watch time between two consecutive hashless results', () => {
-    const { rerender } = render(<PlayerModal result={mkResult('')} onClose={() => {}} />)
+    const { rerender } = render(<PlayerModal privatePlayback={false} result={mkResult('')} onClose={() => {}} />)
     const ref = seen().watchedRef
     for (let i = 0; i < 299; i++) accumulateWatched(ref.current, '', 1)
     seen().lastTickRef.current = 299
-    rerender(<PlayerModal result={{ ...mkResult(''), title: 'Other' }} onClose={() => {}} />)
+    rerender(<PlayerModal privatePlayback={false} result={{ ...mkResult(''), title: 'Other' }} onClose={() => {}} />)
     expect(seen().watchedRef.current).toEqual(emptyWatched())
     expect(seen().lastTickRef.current).toBe(0)
     // Without that reset, 1s of the second result would cross 300s.
@@ -263,7 +267,7 @@ describe('PlayerModal watched accumulator', () => {
   })
 
   it('zeroes watch time and the tick baseline on a track switch within the torrent', () => {
-    render(<PlayerModal result={mkResult('a')} onClose={() => {}} />)
+    render(<PlayerModal privatePlayback={false} result={mkResult('a')} onClose={() => {}} />)
     accumulateWatched(seen().watchedRef.current, 'a', 1)
     seen().lastTickRef.current = 120
     act(() => { transportTrigger.triggerFileReset() })
@@ -273,4 +277,22 @@ describe('PlayerModal watched accumulator', () => {
     expect(seen().lastTickRef.current).toBe(0)
     expect(consoleErrors).toEqual([])
   })
+})
+
+it('explains a source that hls.js gave up on and tries again from the same position', async () => {
+  render(<PlayerModal privatePlayback={false} result={mkResult('a')} onClose={() => {}} />)
+  act(() => { session.open({ infoHash: 'a', name: 'a', files: [] }) })
+  const props = () => view.props as ViewProps
+  props().videoRef.current = { currentTime: 73 }
+  await act(async () => { props().onPlaybackFailure({ reason: 'no_seeds' }) })
+  expect(props().videoError).toBe(true)
+  const screen = props().renderVideoError()
+  expect(screen.props.lastErrorDiag).toEqual({ isTranscoded: true, failure: { reason: 'no_seeds' } })
+
+  act(() => { screen.props.onRetry() })
+  expect(props().videoError).toBe(false)
+  const fresh = { currentTime: 0 }
+  props().videoRef.current = fresh
+  act(() => { props().onVideoCanPlay() })
+  expect(fresh.currentTime).toBe(73)
 })

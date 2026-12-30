@@ -26,6 +26,20 @@ func unchanged(a, b os.FileInfo) bool {
 // name nobody else knows and is looked at once more, so what a program puts at rel
 // meanwhile is never what goes.
 func (p *Purger) unlink(ctx context.Context, root *os.Root, rel string, checked os.FileInfo) error {
+	return p.unlinkIf(ctx, place{root, rel, checked}, func() error { return nil })
+}
+
+// place is a checked file, named from a folder.
+type place struct {
+	root    *os.Root
+	rel     string
+	checked os.FileInfo
+}
+
+// unlinkIf is unlink, with a last question when only the removal itself is left: on
+// an error the file gets its name back.
+func (p *Purger) unlinkIf(ctx context.Context, at place, last func() error) error {
+	root, rel, checked := at.root, at.rel, at.checked
 	folder, err := root.OpenRoot(filepath.Dir(rel))
 	if err != nil {
 		return err
@@ -41,6 +55,9 @@ func (p *Purger) unlink(ctx context.Context, root *os.Root, rel string, checked 
 	}
 	p.renamed()
 	if err := stillAt(ctx, folder, private, checked); err != nil {
+		return errors.Join(err, putBack(folder, private, base))
+	}
+	if err := last(); err != nil {
 		return errors.Join(err, putBack(folder, private, base))
 	}
 	if err := removeAt(folder, private, 0); err != nil {

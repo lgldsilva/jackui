@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2, Wifi, CheckCircle, XCircle } from 'lucide-react'
 import { AppConfig, getStatus } from '../../api/client'
+import { TV_SELECT_ATTR } from '../../lib/tv/tvNavigation'
 import TvModeSection from './TvModeSection'
 import MagnetHandlerSection from './MagnetHandlerSection'
 
@@ -74,6 +75,7 @@ export default function GeneralTab({ config, setConfig, isAdmin, testing, testRe
         <div>
           <select
             value={i18n.language}
+            {...{ [TV_SELECT_ATTR]: 'ok' }}
             onChange={e => {
               const newLang = e.target.value
               i18n.changeLanguage(newLang)

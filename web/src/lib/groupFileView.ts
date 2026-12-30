@@ -9,6 +9,15 @@ export type GroupFileStatusFilter = 'all' | 'active' | 'completed'
 export type GroupFileSortKey = 'name' | 'size' | 'progress'
 export type GroupFileSortDir = 'asc' | 'desc'
 
+export type GroupView = {
+  readonly status: GroupFileStatusFilter
+  readonly sortKey: GroupFileSortKey
+  readonly sortDir: GroupFileSortDir
+}
+
+// Name ascending is the natural order the files come in.
+export const DEFAULT_GROUP_VIEW: GroupView = { status: 'all', sortKey: 'name', sortDir: 'asc' }
+
 const naturalCmp = (a: string, b: string) =>
   a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
 

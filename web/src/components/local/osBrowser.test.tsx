@@ -38,7 +38,7 @@ describe('LocalEntryGrid', () => {
     const onCardClick = vi.fn()
     const { container } = render(
       <LocalEntryGrid
-        visible={sampleEntries}
+        shown={sampleEntries} total={2}
         reveal={{ visible: 50, hasMore: false, remaining: 0, showMore: vi.fn(), sentinelRef: { current: null } }}
         activeMount="Media"
         thumbSize="lg"
@@ -81,7 +81,7 @@ describe('LocalEntryGrid', () => {
     const onContextMenu = vi.fn()
     render(
       <LocalEntryList
-        visible={sampleEntries}
+        shown={sampleEntries} total={2}
         reveal={{ visible: 50, hasMore: false, remaining: 0, showMore: vi.fn(), sentinelRef: { current: null } }}
         activeMount="Media"
         compact={true}

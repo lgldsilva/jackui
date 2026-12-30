@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const m = vi.hoisted(() => ({ bulk: vi.fn(), guest:false, admin:false, list: vi.fn(), pause: vi.fn(), del: vi.fn() }))
+const m = vi.hoisted(() => ({ bulk: vi.fn(), guest:false, admin:false, list: vi.fn(), pause: vi.fn(), del: vi.fn(), priority: vi.fn() }))
 
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
@@ -20,6 +20,7 @@ vi.mock('../api/client', async () => {
     downloadsListFiltered: (...a: unknown[]) => m.list(...a),
     downloadPause: (...a: unknown[]) => m.pause(...a),
     downloadDelete: (...a: unknown[]) => m.del(...a),
+    downloadSetPriority: (...a: unknown[]) => m.priority(...a),
     streamActive: vi.fn().mockResolvedValue([]),
     downloadTrackers: vi.fn().mockResolvedValue([]),
     downloadCategories: vi.fn().mockResolvedValue([]),
@@ -112,6 +113,29 @@ describe('DownloadsPage in TV mode', () => {
     within(itemCard('Moving Pictures')).getByRole('button', { name: /pause/i }).focus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(m.pause).toHaveBeenCalledWith(1))
+  })
+
+  // Regression: Left/Right on the way through wrote a new priority each time.
+  it('passing over the priority select changes nothing until it is confirmed', async () => {
+    m.priority.mockResolvedValue(undefined)
+    await renderDownloads()
+    const select = within(itemCard('Moving Pictures')).getByRole('combobox', { name: /priority/i })
+    select.focus()
+    for (const key of ['ArrowRight', 'ArrowLeft']) pressKey(key, select)
+    fireEvent.change(select, { target: { value: 'high' } })
+    expect(m.priority).not.toHaveBeenCalled()
+    fireEvent.click(within(itemCard('Moving Pictures')).getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(m.priority).toHaveBeenCalledWith(1, 'high'))
+  })
+
+  // Regression: rows picked in one tab were deleted from another.
+  it('changing tab empties the selection made in the previous one', async () => {
+    await renderDownloads()
+    fireEvent.click(within(itemCard('Moving Pictures')).getByRole('checkbox'))
+    expect(screen.getByText(/1 selected/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^paused/i }))
+    await waitFor(() => expect(screen.queryByText('Moving Pictures')).not.toBeInTheDocument())
+    expect(screen.queryByText(/1 selected/i)).not.toBeInTheDocument()
   })
 
   it('Back closes the remove confirmation without deleting or leaving the page', async () => {

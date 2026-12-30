@@ -32,6 +32,7 @@ type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 // hook doesn't need to thread every setter the reset touches.
 export function useStreamSession(deps: {
   result: SearchResult | null
+  privatePlayback: boolean
   audioMode: boolean
   initialFileIndex?: number
   t: TFn
@@ -51,7 +52,7 @@ export function useStreamSession(deps: {
   resetForNewResult: (warmHold: boolean) => void
 }) {
   const {
-    result, audioMode, initialFileIndex, t, info, selectedFile, caps, blessed,
+    result, privatePlayback, audioMode, initialFileIndex, t, info, selectedFile, caps, blessed,
     setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
   } = deps
@@ -64,6 +65,8 @@ export function useStreamSession(deps: {
   // switch (see the [result] effect) and suppresses the start overlay.
   const everReadyRef = useRef(false)
   const prevAudioModeRef = useRef(audioMode)
+  const privateRef = useRef(privatePlayback)
+  privateRef.current = privatePlayback
   // Staleness guard for the progress poll (mirrors DownloadsPage's loadSeqRef):
   // the hash the current poll belongs to. An in-flight streamInfo tick from the
   // PREVIOUS track resolves after the switch — without the guard it would stomp
@@ -136,7 +139,7 @@ export function useStreamSession(deps: {
     // the file list + name appear instantly. streamAdd still kicks off in
     // parallel to actually load the torrent client (required for playback).
     if (result.infoHash) {
-      streamMetadata(result.infoHash).then(cached => {
+      streamMetadata(result.infoHash, privateRef.current).then(cached => {
         // streamAddDoneRef (not `info`): under warm hold the old `info` is still
         // set, so the cache preview MUST be able to overwrite it; it just can't
         // stomp on the authoritative streamAdd if that one already resolved.
@@ -157,7 +160,7 @@ export function useStreamSession(deps: {
       }).catch(() => {}) // cache probe only — streamAdd below is authoritative
     }
 
-    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash)
+    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash, privateRef.current)
       .then(t => {
         // The player left while the add was in flight: the torrent became
         // active with no lease ever taken — take+release one to arm the
@@ -208,7 +211,7 @@ export function useStreamSession(deps: {
     if (prevAudioModeRef.current === audioMode) return
     prevAudioModeRef.current = audioMode
     let cancelled = false
-    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash)
+    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash, privateRef.current)
       .then(t => {
         if (cancelled) return
         streamAddDoneRef.current = true
@@ -244,7 +247,7 @@ export function useStreamSession(deps: {
   useVisiblePolling(() => {
     if (!activeHash) return
     const hash = activeHash
-    return streamInfo(hash)
+    return streamInfo(hash, privateRef.current)
       .then(latest => {
         if (pollHashRef.current !== hash) return
         setInfo(latest)

@@ -160,18 +160,21 @@ func (r dataRoots) holdsRoot(dir string, drive []driveRoot) bool {
 	return r.perUser != "" && filepath.Dir(dir) == r.perUser
 }
 
+// Variables only so a test can have a slow disk.
+var localStat, localLstat = os.Stat, os.Lstat
+
 // stat and lstat are bounded outside the local roots, where a mount may hang; a
 // slow local disk is waited for.
 func (r dataRoots) stat(p string) (os.FileInfo, error) {
 	if r.isLocal(p) {
-		return os.Stat(p)
+		return localStat(p)
 	}
 	return boundedfs.Default.Stat(p)
 }
 
 func (r dataRoots) lstat(p string) (os.FileInfo, error) {
 	if r.isLocal(p) {
-		return os.Lstat(p)
+		return localLstat(p)
 	}
 	return boundedfs.Default.Lstat(p)
 }

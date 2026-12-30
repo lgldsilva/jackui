@@ -26,13 +26,16 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); setRevealHidden(false); vi.clearAllMocks() })
 
-it('shows the folder path and moves on pick', async () => {
+it('shows the folder path and moves once confirmed', async () => {
   render(<FavoriteFolderPicker favorites={favorites(2)} />)
   await screen.findByText('Movies / Action')
   expect(select().value).toBe('2')
   fireEvent.change(select(), { target: { value: '3' } })
+  expect(setFolder).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }))
   expect(setFolder).toHaveBeenLastCalledWith(3)
   fireEvent.change(select(), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }))
   expect(setFolder).toHaveBeenLastCalledWith(null)
 })
 

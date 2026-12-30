@@ -8,23 +8,51 @@
 // server restart the in-memory TTL map is gone, so any leftover incognito rows
 // are purged at startup (see StartIncognitoReaper boot sweep).
 
-import { useEffect, useState } from 'react'
-import { load, save } from './storage'
+import { useEffect, useSyncExternalStore } from 'react'
+import { load, save, storageKey } from './storage'
 import api, { sessionLifecycle } from '../api/client'
 
 const KEY = 'incognito'
-const EVT = 'jackui:incognito'
 const HEARTBEAT_INTERVAL = 5 * 60 * 1000 // 5 min — well within the 1h server TTL
 
+// What this tab shows and what it sends are this one value, never localStorage read
+// again: another tab changes that first and tells this one a moment later, and a tab
+// that still shows the mask must not send as normal meanwhile.
+let current = load<boolean>(KEY, false)
+const listeners = new Set<() => void>()
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+function show(next: boolean): void {
+  if (next === current) return
+  current = next
+  listeners.forEach(l => l())
+}
+
+const readAgain = () => show(load<boolean>(KEY, false))
+// Another tab changed it; a null key means it cleared everything.
+globalThis.addEventListener?.('storage', e => {
+  if (e.key === null || e.key === storageKey(KEY)) readAgain()
+})
+// A page brought back by "Back" heard nothing while it was away.
+globalThis.addEventListener?.('pageshow', e => { if (e.persisted) readAgain() })
+
+function change(next: boolean): void {
+  save(KEY, next)
+  show(next)
+}
+
 export function isIncognito(): boolean {
-  return load<boolean>(KEY, false)
+  return current
 }
 
 /** Clears the client-side incognito flag (does not call the backend). Used on
  *  logout so the next user/session does not inherit "incognito still on". */
 export function resetIncognitoFlag(): void {
-  save(KEY, false)
-  globalThis.dispatchEvent(new CustomEvent<boolean>(EVT, { detail: false }))
+  change(false)
 }
 
 // clearIncognitoData calls the backend to delete all incognito entries for the user.
@@ -34,21 +62,8 @@ export async function clearIncognitoData(): Promise<void> {
   await api.delete('/user/incognito', sessionLifecycle())
 }
 
-// useIncognito mirrors the flag to localStorage + notifies same-tab listeners
-// so every consumer (axios interceptor, header indicator) sees the change
-// without waiting for the storage event (which fires across tabs only).
-
 export function useIncognito(): [boolean, (next: boolean) => void] {
-  const [on, setOn] = useState<boolean>(() => load<boolean>(KEY, false))
-
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent<boolean>).detail
-      setOn(!!detail)
-    }
-    globalThis.addEventListener(EVT, handler as EventListener)
-    return () => globalThis.removeEventListener(EVT, handler as EventListener)
-  }, [])
+  const on = useSyncExternalStore(subscribe, isIncognito)
 
   // Heartbeat while incognito is active
   useEffect(() => {
@@ -62,9 +77,7 @@ export function useIncognito(): [boolean, (next: boolean) => void] {
   }, [on])
 
   const set = (next: boolean) => {
-    save(KEY, next)
-    setOn(next)
-    globalThis.dispatchEvent(new CustomEvent<boolean>(EVT, { detail: next }))
+    change(next)
     // When turning OFF: trigger cleanup of incognito data
     if (!next) {
       clearIncognitoData().catch(() => {})

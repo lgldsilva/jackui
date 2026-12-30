@@ -5,6 +5,7 @@ import (
 	"crypto/sha1" //nolint:gosec // BitTorrent v1
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +13,15 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/downloads"
 )
+
+func TestNumbers(t *testing.T) {
+	if numbers(3, 3) != nil || numbers(4, 3) != nil {
+		t.Fatal("empty piece ranges must return nil")
+	}
+	if got := numbers(3, 6); !slices.Equal(got, []int64{3, 4, 5}) {
+		t.Fatalf("numbers(3, 6) = %v", got)
+	}
+}
 
 // mixed is a pack of a film of two pieces and, after it, two small files that share
 // the third.

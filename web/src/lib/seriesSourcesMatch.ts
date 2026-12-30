@@ -16,6 +16,10 @@ const PACK = /(?:^| )(?:s\d{1,3}|season \d{1,3}|temporada \d{1,3}|\d{1,3}a? temp
 const EXTRA = /(?:^| )(?:samples?|trailers?|extras?|bonus|featurettes?|preview|outtakes?)(?: |$)/
 const RANGE = /^(?:(?:to|a) )?e?\d{1,3}(?: |$)/
 const SEASON = /^(?:season |temporada |s)(\d{1,3})(?: |$)/
+const SEASON_RANGE = /^s(\d{1,3}) s(\d{1,3})(?: |$)/
+// Expand S01-03 before words() loses the dash. Require a second S for three
+// digits (e.g. 720 could be a resolution), and exclude dates like S01-03-2024.
+const SHORT_RANGE = /((?:^|[^\p{L}\p{N}])s\d{1,3})[-–—](\d{1,2})(?![\p{L}\p{N}]|[ ._-]\d{1,4}(?:\b|_))/iu
 
 // Remove the whole series name before identifying releases and extras.
 // "Extras" and "The Pack" are also legitimate show titles.
@@ -52,6 +56,7 @@ export function matchRelease(catalog: SeriesCatalog, result: SearchResult) {
 // Explicit Season 1/Episode 02 layouts. Bare file numbers can also be
 // absolute episode numbers or sort positions, so never guess from those.
 function folderEpisode(folder: string, name: string) {
+  if (SEASON_RANGE.test(folder)) return
   const season = SEASON.exec(folder)
   const episode = /^(?:e|ep ?|episode |episodio )(\d{1,3})(?: |$)/.exec(name)
   if (!season || !episode || multiple(name.slice(episode[0].length))) return
@@ -61,7 +66,7 @@ function folderEpisode(folder: string, name: string) {
 function validFolder(folder: string, key: string) {
   if (!folder) return true
   if (EXTRA.test(folder)) return false
-  const range = /^s(\d{1,3}) s(\d{1,3})(?: |$)/.exec(folder)
+  const range = SEASON_RANGE.exec(folder)
   if (range) {
     const n = Number(key.split(':', 1)[0])
     return Number(range[1]) <= n && n <= Number(range[2])
@@ -72,11 +77,12 @@ function validFolder(folder: string, key: string) {
 
 export function matchFile(catalog: SeriesCatalog, file: StreamFile): string | undefined {
   if (!file.isVideo || file.size <= 0) return
-  const parts = file.path.split(/[\\/]/).map(words)
-  const base = parts.pop()!
+  const parts = file.path.split(/[\\/]/)
+  const base = words(parts.pop()!)
   const name = afterTitle(catalog, base) ?? base
   if (EXTRA.test(name)) return
-  const folders = parts.map((folder, i) => {
+  const folders = parts.map((part, i) => {
+    const folder = words(part.replace(SHORT_RANGE, '$1-S$2'))
     if (i > 0 && EXTRA.test(folder)) return folder
     return afterTitle(catalog, folder) ?? folder
   })

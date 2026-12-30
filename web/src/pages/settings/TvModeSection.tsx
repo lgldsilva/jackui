@@ -2,6 +2,7 @@
 
 import { useTranslation } from 'react-i18next'
 import { useTvMode, type TvPreference } from '../../lib/tv/tvMode'
+import { TV_SELECT_ATTR } from '../../lib/tv/tvNavigation'
 
 const OPTIONS: readonly TvPreference[] = ['auto', 'on', 'off']
 
@@ -19,6 +20,7 @@ export default function TvModeSection() {
         <select
           id="tv-mode-select"
           value={pref}
+          {...{ [TV_SELECT_ATTR]: 'ok' }}
           onChange={e => setPreference(e.target.value as TvPreference)}
           className="bg-surface-tertiary border border-strong rounded-lg px-3 py-1.5 text-base sm:text-sm text-text-primary focus:outline-none focus:border-green-500 w-64"
         >

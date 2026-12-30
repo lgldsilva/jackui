@@ -13,6 +13,10 @@ import { probeAudioToPosition, applyAudioSelection, nativeAudioCount, type Video
 export function useSeamlessAudio(params: {
   videoRef: React.RefObject<HTMLVideoElement | null>
   hlsRef: React.MutableRefObject<Hls | null>
+  // A new instance or element starts on the default track: the choice is applied
+  // again as soon as it lists its tracks.
+  hlsInstance?: Hls | null
+  elementGone?: boolean
   engineActive: boolean
   useHlsJs: boolean
   streamURL: string
@@ -20,7 +24,7 @@ export function useSeamlessAudio(params: {
   probeAudioTracks?: readonly { index: number }[]
   onHlsAudioCount?: (n: number) => void
 }): void {
-  const { videoRef, hlsRef, engineActive, useHlsJs, streamURL, seamlessAudioIndex, probeAudioTracks, onHlsAudioCount } = params
+  const { videoRef, hlsRef, hlsInstance = null, elementGone = false, engineActive, useHlsJs, streamURL, seamlessAudioIndex, probeAudioTracks, onHlsAudioCount } = params
   // HLS nativo = Safari/iOS tocam o .m3u8 direto (sem hls.js e sem motor gapless).
   const nativeHlsActive = !engineActive && !useHlsJs && !!streamURL && streamURL.includes('.m3u8')
 
@@ -38,11 +42,22 @@ export function useSeamlessAudio(params: {
       at.removeEventListener?.('removetrack', report)
       onHlsAudioCount?.(0)
     }
-  }, [nativeHlsActive, streamURL, videoRef, onHlsAudioCount])
+  }, [nativeHlsActive, streamURL, videoRef, onHlsAudioCount, elementGone])
 
   useEffect(() => {
     const pos = probeAudioToPosition(seamlessAudioIndex, probeAudioTracks ?? [])
     if (pos === null) return
-    applyAudioSelection(hlsRef.current, videoRef.current as VideoWithAudioTracks | null, pos)
-  }, [seamlessAudioIndex, probeAudioTracks, videoRef, hlsRef])
+    const video = videoRef.current as VideoWithAudioTracks | null
+    const apply = () => applyAudioSelection(hlsRef.current, video, pos)
+    apply()
+    if (seamlessAudioIndex === null) return
+    if (hlsInstance) {
+      const updated = (hlsInstance.constructor as typeof Hls).Events.AUDIO_TRACKS_UPDATED
+      hlsInstance.on(updated, apply)
+      return () => hlsInstance.off(updated, apply)
+    }
+    const native = video?.audioTracks
+    native?.addEventListener?.('addtrack', apply)
+    return () => native?.removeEventListener?.('addtrack', apply)
+  }, [seamlessAudioIndex, probeAudioTracks, videoRef, hlsRef, hlsInstance, elementGone])
 }

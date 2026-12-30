@@ -4,6 +4,9 @@ import { useState, useEffect, type Dispatch, type SetStateAction } from 'react'
 
 const PREFIX = 'jackui:'
 
+/** The localStorage key behind a name, as a "storage" event carries it. */
+export const storageKey = (key: string) => PREFIX + key
+
 export function load<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(PREFIX + key)

@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library
 import { afterEach, expect, it, vi } from 'vitest'
 import { clientLog } from '../../lib/diag'
 import type { TFn } from './playerTypes'
+import TvNavigation from '../TvNavigation'
+import { bootstrapTvMode } from '../../lib/tv/tvMode'
 import { PlaybackMode } from './PlaybackMode'
 import { usePlaybackTiming } from './playbackTiming'
 
@@ -60,4 +62,17 @@ it('times completed waits once, excludes pauses and keeps private URLs out of me
     ['info', 'playback-timing', 'first_frame', { transport: 'progressive', ms: 10 }],
     ['info', 'playback-timing', 'first_frame', { transport: 'direct', ms: 30 }],
   ])
+})
+
+// Regression: passing over it with the remote saved another preference.
+it('arrows of the remote do not change the preference', () => {
+  bootstrapTvMode('?tv=1')
+  try {
+    render(<><TvNavigation /><PlaybackMode t={t} hls={false} /></>)
+    const select = screen.getByRole('combobox')
+    select.focus()
+    expect(fireEvent.keyDown(select, { key: 'ArrowRight' })).toBe(false)
+    expect(select).toHaveValue('auto')
+    expect(localStorage.getItem('jackui:player.videoPreference')).toBeNull()
+  } finally { localStorage.clear(); bootstrapTvMode('') }
 })

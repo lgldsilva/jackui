@@ -15,6 +15,7 @@ import { usePersistedState } from '../lib/storage'
 import { useScrollLock } from '../lib/useScrollLock'
 import { useSwipe } from '../lib/useSwipe'
 import { useIncognito } from '../lib/incognito'
+import { useHeldPrivacy } from './player/usePrivatePlayback'
 import { useAuth } from '../auth/AuthContext'
 import { detectViewerKind } from './viewer/viewerKind'
 import { previewRawURL } from '../api/preview'
@@ -43,6 +44,8 @@ import { emptyWatched } from './player/watchedAccumulator'
 import { useResumePlayback } from './player/useResumePlayback'
 import { useCast } from './player/useCast'
 import { useVideoFallback } from './player/useVideoFallback'
+import { useTokenRenewal } from './player/useTokenRenewal'
+import type { PlaybackFailure } from './player/playbackFailure'
 import { useFullscreen } from './player/useFullscreen'
 import { useFavorites } from './player/useFavorites'
 import { usePlayerTransport } from './player/usePlayerTransport'
@@ -61,6 +64,7 @@ export default function PlayerModal({
   onPlaylistAdvance,
   onAutoAdvance,
   passive = false,
+  privatePlayback: openingPrivate,
   onPlaylistPrevious,
   onPlaylistJump,
   repeat = 'none',
@@ -122,6 +126,8 @@ export default function PlayerModal({
   const [libraryEntryID, setLibraryEntryID] = useState<number | null>(null)
   const [resumePosition, setResumePosition] = useState<number | null>(null)
   const resumeFromTVRef = useRef(false)
+  // Where a new <video> starts after an error; 0 when there is nothing to restore.
+  const retryPosition = useRef(0)
   // When a saved resume point exists, ask on play whether to continue or restart.
   const [showResumePrompt, setShowResumePrompt] = useState(false)
   const lastResumeSaveRef = useRef(0)
@@ -139,6 +145,7 @@ export default function PlayerModal({
   }, [sidebarOpen])
   // Incognito mode: synced with the global toggle in the navbar (localStorage).
   const [incognito, setIncognito] = useIncognito()
+  const privatePlayback = useHeldPrivacy(info?.infoHash, openingPrivate)
   // Auth enabled on the server? With auth off the media routes are public.
   const { enabled: authEnabled } = useAuth()
 
@@ -320,7 +327,7 @@ export default function PlayerModal({
   // Session lifecycle: media-token, streamAdd (+cache preview), Cinema↔Music
   // re-send, 2s poll, viewer lease. handlePlaybackStarted marks iOS "blessed".
   const { handlePlaybackStarted } = useStreamSession({
-    result, audioMode, initialFileIndex, t, info, selectedFile, caps, blessed,
+    result, privatePlayback: openingPrivate, audioMode, initialFileIndex, t, info, selectedFile, caps, blessed,
     setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
   })
@@ -330,27 +337,31 @@ export default function PlayerModal({
 
   // Play on a TV: while it lasts, the TV's position is the one that counts.
   const cast = useCast({
-    info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, resumePosition,
+    info, selectedFile, videoRef, libraryEntryID, privatePlayback, audioMode, resumePosition,
     getPlayhead: () => progressStore.getSnapshot().currentTime,
     onStart: () => setShowResumePrompt(false),
     onReturn: position => {
       resumeFromTVRef.current = position !== null
       setResumePosition(position)
-      if (position !== null) setCurrentTime(position)
+      // The video here failed: trying again goes on from the TV, or from the
+      // beginning when the TV reached the end.
+      const failedHere = videoError || retryPosition.current > 0
+      if (failedHere) retryPosition.current = position ?? 0
+      if (position !== null || failedHere) setCurrentTime(position ?? 0)
     },
     subtitle: { subActive: subActive ?? subs.autoSub?.id ?? null, sidecarIdx, embeddedSub, customSubURL, sidecars: subs.sidecars },
   })
 
   // Resume-position plumbing (library fetch, final persist, seek/autoplay on canplay).
   const { handleVideoCanPlay } = useResumePlayback({
-    info, incognito, selectedFile, initialSeek, audioMode, blessed, videoRef,
+    info, privatePlayback, selectedFile, initialSeek, audioMode, blessed, videoRef,
     libraryEntryID, resumePosition, setLibraryEntryID, setResumePosition, setShowResumePrompt,
     castPositionRef: cast.positionRef,
   })
 
   // In-torrent queue + transport + audio engine + keyboard/media-session.
   const transport = usePlayerTransport({
-    info, selectedFile, shuffle, repeat, audioMode, minimized, mediaToken, serverReady, playlist, sidebarOpen,
+    info, selectedFile, privatePlayback, shuffle, repeat, audioMode, minimized, mediaToken, serverReady, playlist, sidebarOpen,
     onAutoAdvance,
     onPlaylistAdvance, onPlaylistPrevious, onProgress, videoRef, audioRef, handleRequestFullscreen,
     fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc, resetForFile, setCurrentTime, setDuration,
@@ -365,7 +376,7 @@ export default function PlayerModal({
   // Per-timeupdate work + playback-speed / auto-download / art / scroll effects.
   const { handleTimeUpdate } = usePlaybackProgress({
     castPositionRef: cast.positionRef,
-    videoRef, info, selectedFile, incognito, serverReady, sidebarOpen, playbackSpeed,
+    videoRef, info, selectedFile, privatePlayback, serverReady, sidebarOpen, playbackSpeed,
     mediaQueueNextIdx: mediaQueue.nextIdx, isFavorite, autoFavThreshold: AUTO_FAV_THRESHOLD,
     libraryEntryID, selectedFileRef, watchedRef, lastTickRef, lastResumeSaveRef,
     prefetchedNextEpRef, prefetchedPlaylistN1Ref, prefetchedPlaylistN2Ref, autoDownloadDoneRef,
@@ -384,7 +395,6 @@ export default function PlayerModal({
   const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
   const keepPosition = useCallback(() => savePlayhead(videoRef.current, setCurrentTime), [setCurrentTime])
   useCopyFallback(intent.status, mediaKey, keepPosition, setCopyFailure, setForceH264)
-  const retryPosition = useRef(0)
   const lastMedia = useRef(mediaKey)
   useEffect(() => {
     setVideoError(false)
@@ -394,6 +404,9 @@ export default function PlayerModal({
   const videoUrls = computeMediaUrls({ preference, info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, subActive, sidecarIdx, embeddedSub, customSubURL, localEmbeddedVttURL, autoSub: subs.autoSub, burnDefault: subtitleSettings?.burn_default === true, burnFailed, caps, authEnabled, probe, playbackID: intent.id })
   if (source && videoUrls.isTranscoded && !videoUrls.burnSubFileId && (!intent.id || intent.blocked)) videoUrls.streamURL = ''
   const { streamURL, isTranscoded, burnSubFileId } = videoUrls
+  const latestURL = useRef(streamURL)
+  latestURL.current = streamURL
+  const renewToken = useTokenRenewal(mediaToken, setMediaToken)
   const encoderLabel = intent.encoder || videoUrls.encoderLabel
 
   // Phase 8: unified audio selection. When the master exposes >1 rendition, the switch
@@ -454,10 +467,27 @@ export default function PlayerModal({
   // playback (blessed). The <video> on iOS suffers the same block as audio.
   const disableNativeAutoplay = isIOS() && !blessed
 
+  // The error screen replaced the <video>: the new one starts where that stopped.
+  // One that failed before getting there leaves the position still to restore.
+  const keepRetryPosition = () => { retryPosition.current ||= progressStore.getSnapshot().currentTime }
+  const retryHere = () => {
+    keepRetryPosition()
+    setVideoError(false)
+  }
+  const handlePlaybackFailure = async (failure: PlaybackFailure) => {
+    keepPosition()
+    keepRetryPosition()
+    const diag = { ...videoDiagnostic(), failure }
+    const failedSource = latestURL.current
+    if (await renewToken(failure) || latestURL.current !== failedSource) return
+    setLastErrorDiag(diag)
+    setVideoError(true)
+  }
+
   const renderVideoError = () => intent.blocked ? (
     <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/85 text-white p-6 text-center">
       <p>{t(intent.status === 'unavailable' ? 'player.controlUnavailable' : intent.status === 'busy' ? 'player.capacityBusy' : 'player.replaced')}</p>
-      <button className="rounded-lg bg-green-700 px-4 py-2" onClick={() => { retryPosition.current = progressStore.getSnapshot().currentTime; setVideoError(false); intent.resume() }}>{t('player.resumeHere')}</button>
+      <button className="rounded-lg bg-green-700 px-4 py-2" onClick={() => { retryHere(); intent.resume() }}>{t('player.resumeHere')}</button>
     </div>
   ) : (
     <VideoErrorOverlay
@@ -465,7 +495,7 @@ export default function PlayerModal({
       selectedFile={selectedFile}
       lastErrorDiag={lastErrorDiag}
       videoDiagnostic={videoDiagnostic}
-      onRetry={() => setVideoError(false)}
+      onRetry={retryHere}
     />
   )
 
@@ -605,6 +635,7 @@ export default function PlayerModal({
                 if (isTranscoded && videoRef.current?.error?.code === 3 && streamURL.includes('smart=1')) setCopyFailure(mediaKey)
                 handleVideoError()
               }}
+              onPlaybackFailure={handlePlaybackFailure}
               onTimeUpdate={handleTimeUpdate}
               onVideoEnded={handleVideoEnded}
               onVideoCanPlay={() => {

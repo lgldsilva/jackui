@@ -103,6 +103,7 @@ describe('stale session bootstrap (no refresh-token recursion)', () => {
     localStorage.setItem('jackui:auth.access', JSON.stringify('stale-access'))
     localStorage.setItem('jackui:auth.refresh', JSON.stringify('stale-refresh'))
     localStorage.setItem('jackui:incognito', JSON.stringify(true))
+    globalThis.dispatchEvent(new StorageEvent('storage', { key: 'jackui:incognito' }))
 
     // /auth/config answers 200 (auth enabled); EVERYTHING else 401 (dead
     // session — the post-deploy scenario that triggered the bug).
