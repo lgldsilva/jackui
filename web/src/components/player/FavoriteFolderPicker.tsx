@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { FavoriteFolder, folderCreate, folderList } from '../../api/client'
 import { folderPathOptions } from '../../lib/favoritesTree'
 import { isRevealHidden, useRevealHidden } from '../../lib/reveal'
+import { ConfirmSelect } from '../ConfirmSelect'
 import { notifyError } from '../Toast'
 import type { PlayerFavorites } from './useFavorites'
 
@@ -55,12 +56,13 @@ export function FavoriteFolderPicker({ favorites }: { readonly favorites: Player
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <select
+      <ConfirmSelect
         className={`${inputClass} max-w-full`}
-        aria-label={t('player.modal.info.favoriteFolder')}
-        value={newName === null ? current ?? '' : NEW}
-        onChange={e => {
-          const v = e.target.value
+        label={t('player.modal.info.favoriteFolder')}
+        confirmLabel={t('favorites.moveConfirm')}
+        value={newName === null ? String(current ?? '') : NEW}
+        instant={NEW}
+        onConfirm={v => {
           setNewName(v === NEW ? '' : null)
           if (v !== NEW) void setFolder(v === '' ? null : Number(v))
         }}
@@ -68,7 +70,7 @@ export function FavoriteFolderPicker({ favorites }: { readonly favorites: Player
         <option value="">{t('favorites.rootNoFolder')}</option>
         {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
         <option value={NEW}>{t('favorites.newSubfolder')}</option>
-      </select>
+      </ConfirmSelect>
       {newName !== null && (
         <form className="flex items-center gap-1.5 min-w-0" onSubmit={e => { e.preventDefault(); void create() }}>
           <input

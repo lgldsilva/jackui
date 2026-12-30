@@ -81,7 +81,7 @@ func TestStats_AggregatesSeededStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lib.UpdateResume(context.Background(), e.ID, 1, 95, 100, -1, false); err != nil {
+	if err := lib.UpdateResume(context.Background(), library.ResumeInput{ID: e.ID, UserID: 1, Position: 95, Duration: 100, FileIndex: -1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dl.Create(context.Background(), downloads.Download{UserID: 1, InfoHash: hgEHash, Magnet: "m"}); err != nil {

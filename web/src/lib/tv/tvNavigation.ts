@@ -14,6 +14,9 @@ export type TvKeyAction =
 
 /** Opt-out marker: arrows inside this subtree keep their native/own meaning. */
 export const TV_NATIVE_ARROWS_ATTR = 'data-tv-arrows'
+/** On a <select> whose value is written or acts at once (value "ok"): Left/Right
+ * leave it like any control, and only OK opens or steps it. */
+export const TV_SELECT_ATTR = 'data-tv-select'
 // A subtree spatial navigation never enters (e.g. the self-dismissing toast
 // stack: focus parked there would fall to <body> when it vanishes).
 export const TV_SKIP_ATTR = 'data-tv-skip'
@@ -129,10 +132,16 @@ function isBackKey(e: KeyboardEvent, target: Element | null): boolean {
   return e.key === 'Backspace' && (target === null || !isTypingTarget(target))
 }
 
+/** A <select> marked with TV_SELECT_ATTR "ok". */
+export function isConfirmedSelect(el: EventTarget | null): boolean {
+  return el instanceof HTMLSelectElement && el.getAttribute(TV_SELECT_ATTR) === 'ok'
+}
+
 // A closed <select>: OK opens it, Left/Right step its value (works without
 // showPicker on older TV engines), Up/Down leave it.
-function selectAction(key: string, dir: Direction | null): TvKeyAction | null {
+function selectAction(el: HTMLSelectElement, key: string, dir: Direction | null): TvKeyAction | null {
   if (key === 'Enter') return { kind: 'open' }
+  if (isConfirmedSelect(el)) return null
   if (dir === 'left' || dir === 'right') return { kind: 'cycle', delta: dir === 'right' ? 1 : -1 }
   return null
 }
@@ -143,7 +152,7 @@ export function interpretTvKey(e: KeyboardEvent, doc: Document = document): TvKe
   const target = e.target instanceof Element ? e.target : null
   if (isBackKey(e, target)) return e.repeat ? null : { kind: 'back' }
   const dir = directionFromKey(e.key)
-  const onSelect = target instanceof HTMLSelectElement ? selectAction(e.key, dir) : null
+  const onSelect = target instanceof HTMLSelectElement ? selectAction(target, e.key, dir) : null
   if (onSelect !== null) return onSelect
   if (dir === null) return null
   if (target !== null && fieldOwnsArrow(target, dir)) return null

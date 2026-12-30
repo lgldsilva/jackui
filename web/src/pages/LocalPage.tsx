@@ -60,6 +60,8 @@ import { useLocalDragDrop } from '../components/local/useLocalDragDrop'
 
 type NavEntry = { mount: string; path: string }
 
+const NONE: LocalEntry[] = [] // the list is not on the screen while it loads
+
 export default function LocalPage() {
   const { t } = useTranslation()
   const [searchParams] = useSearchParams()
@@ -69,7 +71,10 @@ export default function LocalPage() {
   const path = searchParams.get('path') || ''
   const [entries, setEntries] = useState<LocalEntry[]>([])
   const [loading, setLoading] = useState(false)
+  // What an operation could not do outlives the refresh that follows it, which has
+  // its own error.
   const [error, setError] = useState('')
+  const [listError, setListError] = useState('')
   const [notice, setNotice] = useState('')
   const [showDuplicates, setShowDuplicates] = useState(false)
   const [refreshNonce, setRefreshNonce] = useState(0)
@@ -183,6 +188,8 @@ export default function LocalPage() {
     visible.length,
     `${activeMount}|${path}|${kind}|${statusFilter}|${sortKey}|${sortDir}|${search}|${viewMode}`,
   )
+  // What is on the screen: what is only further down cannot be picked for a batch.
+  const shown = useMemo(() => visible.slice(0, reveal.visible), [visible, reveal.visible])
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
@@ -196,7 +203,7 @@ export default function LocalPage() {
     setLocalViewAsUser(viewAsUser)
     const seq = ++reqSeq.current
     setLoading(true)
-    setError('')
+    setListError('')
     localList(activeMount, path)
       .then((data) => {
         if (seq !== reqSeq.current) return
@@ -209,17 +216,20 @@ export default function LocalPage() {
           updateNavigation(activeMount, parentLocalPath(path), true)
           return
         }
-        setError(errMessage(e))
+        setListError(errMessage(e))
       })
       .finally(() => {
         if (seq === reqSeq.current) setLoading(false)
       })
   }, [activeMount, path, viewAsUser, updateNavigation])
 
+  useEffect(() => { setError('') }, [activeMount, path, viewAsUser])
+
   const refresh = useCallback(() => {
     setRefreshNonce((n) => n + 1)
     refreshListOnly()
   }, [refreshListOnly])
+  const refreshByHand = () => { setError(''); refresh() }
 
   const { requestDelete, requestCleanEmptyDirs, handleToggleLock, requestCacheFolder } =
     useLocalOps(activeMount, path, refresh, setError, setNotice)
@@ -227,11 +237,11 @@ export default function LocalPage() {
   const { upload, uploadError, setUploadError, uploadAbortRef, fileInputRef, handleUploadPick } =
     useLocalUpload(activeMount, path, viewAsUser, refresh)
   const {
-    selectMode, setSelectMode, selected, selectedEntries,
+    selectMode, setSelectMode, selected, allSelected, selectedEntries,
     batchRunning, batchMoveOpen, setBatchMoveOpen,
     clearSelection, toggleSelect, enterSelect, selectAllVisible, setSelected,
     runBatchDelete, runBatchPromote,
-  } = useLocalSelection(entries, visible, activeMount, path, refresh, setError, setPromoteEntries)
+  } = useLocalSelection(entries, loading ? NONE : shown, activeMount, path, refresh, setError, setPromoteEntries)
 
   const openPreview = useCallback((entry: LocalEntry, startEdit = false) => {
     setPreviewStartEdit(startEdit)
@@ -251,7 +261,7 @@ export default function LocalPage() {
   )
 
   const { focusedPath, setFocusedPath, focusedEntry, handleModifierClick } = useLocalKeyboardNav({
-    visible,
+    visible: shown,
     viewMode,
     gridCols,
     enabled: !modalOpen && !ctxMenu,
@@ -382,6 +392,7 @@ export default function LocalPage() {
   const handleViewAsUser = (username: string) => {
     setLocalViewAsUser(username)
     setViewAsUser(username)
+    clearSelection() // the same path is another file under another user
     updateNavigation(activeMount, '')
   }
 
@@ -450,7 +461,7 @@ export default function LocalPage() {
               onUp={handleGoUp}
               onNavigate={(p) => updateNavigation(activeMount, p)}
               onOpenMountSheet={() => setMountSheetOpen(true)}
-              onRefresh={refresh}
+              onRefresh={refreshByHand}
               loading={loading}
               activeMountObj={activeMountObj}
               onCacheFolder={requestCacheFolder}
@@ -516,7 +527,7 @@ export default function LocalPage() {
             />
           )}
 
-          {error && <StatusBanner variant="error">{error}</StatusBanner>}
+          {[error, listError].map((e, i) => e && <StatusBanner key={i} variant="error">{e}</StatusBanner>)}
 
           {notice && (
             <StatusBanner
@@ -530,7 +541,7 @@ export default function LocalPage() {
 
           {loading && <LoadingState size="sm" label={t('local.loading')} />}
 
-          {!loading && !error && activeMount && visible.length === 0 && (
+          {!loading && !listError && activeMount && visible.length === 0 && (
             <div
               role="listbox"
               tabIndex={-1}
@@ -544,7 +555,8 @@ export default function LocalPage() {
 
           {!loading && visible.length > 0 && viewMode === 'grid' && (
             <LocalEntryGrid
-              visible={visible}
+              shown={shown}
+              total={visible.length}
               reveal={reveal}
               activeMount={activeMount}
               thumbSize={thumbSize}
@@ -565,7 +577,8 @@ export default function LocalPage() {
 
           {!loading && visible.length > 0 && viewMode !== 'grid' && (
             <LocalEntryList
-              visible={visible}
+              shown={shown}
+              total={visible.length}
               reveal={reveal}
               activeMount={activeMount}
               compact={viewMode === 'compact'}
@@ -715,7 +728,7 @@ export default function LocalPage() {
         onDelete={requestDelete}
         onNewFolder={() => setNewEntryMode('folder')}
         onNewFile={() => setNewEntryMode('file')}
-        onRefresh={refresh}
+        onRefresh={refreshByHand}
         onSelectAll={() => { setSelectMode(true); selectAllVisible() }}
       />
 
@@ -723,8 +736,8 @@ export default function LocalPage() {
         <BatchActionBar
           count={selected.size}
           onCancel={clearSelection}
-          allSelected={visible.length > 0 && selected.size === visible.length}
-          onSelectAll={selected.size === visible.length ? () => setSelected(new Set()) : selectAllVisible}
+          allSelected={allSelected}
+          onSelectAll={allSelected ? () => setSelected(new Set()) : selectAllVisible}
           canMove={isAdmin}
           canPromote={canModify}
           onDelete={runBatchDelete}

@@ -1,5 +1,5 @@
 // Streaming core: add, metadata, info, drop, queue. Extracted from stream.ts (R3).
-import { api } from './http'
+import { api, privately } from './http'
 import { BATCH_CAPS, runChunked } from '../lib/batchChunk'
 import { extractBtihFromMagnet } from '../lib/magnet'
 import { downloadCreate, WHOLE_TORRENT_FILE_INDEX, type DownloadEntry } from './downloads'
@@ -13,8 +13,8 @@ import type { AudioMeta } from './local-audio'
 
 const metadataPeekCache = new Map<string, TorrentInfo | null>()
 
-export const streamMetadata = async (hash: string): Promise<TorrentInfo | null> => {
-  if (isLocalHash(hash)) return synthesizeLocalInfo(hash).catch(() => null)
+export const streamMetadata = async (hash: string, isPrivate = false): Promise<TorrentInfo | null> => {
+  if (isLocalHash(hash)) return synthesizeLocalInfo(hash, isPrivate).catch(() => null)
   const cached = metadataPeekCache.get(hash)
   if (cached !== undefined) return cached
   try {
@@ -72,16 +72,16 @@ const HEX40 = /^[0-9a-f]{40}$/i
  * .torrent URL can't be fetched — e.g. a favorite saved on another node keeps
  * that node's Jackett link. Only a 40-hex value is sent.
  */
-export const streamAdd = async (magnet: string, kind?: 'audio' | 'video', infoHash?: string): Promise<TorrentInfo> => {
+export const streamAdd = async (magnet: string, kind?: 'audio' | 'video', infoHash?: string, isPrivate = false): Promise<TorrentInfo> => {
   // extractBtihFromMagnet keeps the raw btih segment (incl. a `local-…`
   // pseudo-hash); extractInfoHashFromMagnet normalises to hex40 only, so the old
   // second check could never see a local hash — it was dead code.
   const rawBtih = extractBtihFromMagnet(magnet)
-  if (rawBtih && isLocalHash(rawBtih)) return synthesizeLocalInfo(rawBtih)
+  if (rawBtih && isLocalHash(rawBtih)) return synthesizeLocalInfo(rawBtih, isPrivate)
   const body: { magnet: string; kind?: string; infoHash?: string } = { magnet }
   if (kind) body.kind = kind
   if (infoHash && HEX40.test(infoHash)) body.infoHash = infoHash
-  const { data } = await api.post<TorrentInfo>('/stream/add', body)
+  const { data } = await api.post<TorrentInfo>('/stream/add', body, privately(isPrivate))
   return data
 }
 
@@ -94,8 +94,8 @@ export const streamAddTorrentFile = async (file: File): Promise<TorrentInfo> => 
   return data
 }
 
-export const streamInfo = async (hash: string): Promise<TorrentInfo> => {
-  if (isLocalHash(hash)) return localStreamInfo(hash)
+export const streamInfo = async (hash: string, isPrivate = false): Promise<TorrentInfo> => {
+  if (isLocalHash(hash)) return localStreamInfo(hash, isPrivate)
   const { data } = await api.get<TorrentInfo>(`/stream/info/${hash}`)
   return data
 }

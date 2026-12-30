@@ -15,6 +15,7 @@ import { usePersistedState } from '../lib/storage'
 import { useScrollLock } from '../lib/useScrollLock'
 import { useSwipe } from '../lib/useSwipe'
 import { useIncognito } from '../lib/incognito'
+import { useHeldPrivacy } from './player/usePrivatePlayback'
 import { useAuth } from '../auth/AuthContext'
 import { detectViewerKind } from './viewer/viewerKind'
 import { previewRawURL } from '../api/preview'
@@ -63,6 +64,7 @@ export default function PlayerModal({
   onPlaylistAdvance,
   onAutoAdvance,
   passive = false,
+  privatePlayback: openingPrivate,
   onPlaylistPrevious,
   onPlaylistJump,
   repeat = 'none',
@@ -143,6 +145,7 @@ export default function PlayerModal({
   }, [sidebarOpen])
   // Incognito mode: synced with the global toggle in the navbar (localStorage).
   const [incognito, setIncognito] = useIncognito()
+  const privatePlayback = useHeldPrivacy(info?.infoHash, openingPrivate)
   // Auth enabled on the server? With auth off the media routes are public.
   const { enabled: authEnabled } = useAuth()
 
@@ -324,7 +327,7 @@ export default function PlayerModal({
   // Session lifecycle: media-token, streamAdd (+cache preview), Cinema↔Music
   // re-send, 2s poll, viewer lease. handlePlaybackStarted marks iOS "blessed".
   const { handlePlaybackStarted } = useStreamSession({
-    result, audioMode, initialFileIndex, t, info, selectedFile, caps, blessed,
+    result, privatePlayback: openingPrivate, audioMode, initialFileIndex, t, info, selectedFile, caps, blessed,
     setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
   })
@@ -334,7 +337,7 @@ export default function PlayerModal({
 
   // Play on a TV: while it lasts, the TV's position is the one that counts.
   const cast = useCast({
-    info, selectedFile, videoRef, libraryEntryID, incognito, audioMode, resumePosition,
+    info, selectedFile, videoRef, libraryEntryID, privatePlayback, audioMode, resumePosition,
     getPlayhead: () => progressStore.getSnapshot().currentTime,
     onStart: () => setShowResumePrompt(false),
     onReturn: position => {
@@ -351,14 +354,14 @@ export default function PlayerModal({
 
   // Resume-position plumbing (library fetch, final persist, seek/autoplay on canplay).
   const { handleVideoCanPlay } = useResumePlayback({
-    info, incognito, selectedFile, initialSeek, audioMode, blessed, videoRef,
+    info, privatePlayback, selectedFile, initialSeek, audioMode, blessed, videoRef,
     libraryEntryID, resumePosition, setLibraryEntryID, setResumePosition, setShowResumePrompt,
     castPositionRef: cast.positionRef,
   })
 
   // In-torrent queue + transport + audio engine + keyboard/media-session.
   const transport = usePlayerTransport({
-    info, selectedFile, shuffle, repeat, audioMode, minimized, mediaToken, serverReady, playlist, sidebarOpen,
+    info, selectedFile, privatePlayback, shuffle, repeat, audioMode, minimized, mediaToken, serverReady, playlist, sidebarOpen,
     onAutoAdvance,
     onPlaylistAdvance, onPlaylistPrevious, onProgress, videoRef, audioRef, handleRequestFullscreen,
     fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc, resetForFile, setCurrentTime, setDuration,
@@ -373,7 +376,7 @@ export default function PlayerModal({
   // Per-timeupdate work + playback-speed / auto-download / art / scroll effects.
   const { handleTimeUpdate } = usePlaybackProgress({
     castPositionRef: cast.positionRef,
-    videoRef, info, selectedFile, incognito, serverReady, sidebarOpen, playbackSpeed,
+    videoRef, info, selectedFile, privatePlayback, serverReady, sidebarOpen, playbackSpeed,
     mediaQueueNextIdx: mediaQueue.nextIdx, isFavorite, autoFavThreshold: AUTO_FAV_THRESHOLD,
     libraryEntryID, selectedFileRef, watchedRef, lastTickRef, lastResumeSaveRef,
     prefetchedNextEpRef, prefetchedPlaylistN1Ref, prefetchedPlaylistN2Ref, autoDownloadDoneRef,

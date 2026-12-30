@@ -51,6 +51,7 @@ export function usePlaylistTracks(
   currentItemIndex: number,
   currentInfo: TorrentInfo | null,
   enabled: boolean,
+  privatePlayback: boolean,
 ): PlaylistTracksAPI {
   const [groups, setGroups] = useState<PlaylistGroup[]>([])
   const [batchWarmDone, setBatchWarmDone] = useState(false)
@@ -138,9 +139,9 @@ export function usePlaylistTracks(
     inFlight.current.add(idx)
     setGroup(idx, { status: 'loading' })
     try {
-      let info = await streamMetadata(it.infoHash)
+      let info = await streamMetadata(it.infoHash, privatePlayback)
       if (!info?.files?.length && !isLocalHash(it.infoHash)) {
-        info = await streamAdd(it.magnet, detectKind(it.title), it.infoHash)
+        info = await streamAdd(it.magnet, detectKind(it.title), it.infoHash, privatePlayback)
       }
       if (cancelled.current) return
       setGroup(idx, info?.files?.length
@@ -151,7 +152,7 @@ export function usePlaylistTracks(
     } finally {
       inFlight.current.delete(idx)
     }
-  }, [items, setGroup])
+  }, [items, setGroup, privatePlayback])
 
   // (3) Background driver: keep up to ACTIVATE_CONCURRENCY resolves running,
   // current-first. Re-runs on every `groups` change (a finished resolve frees a

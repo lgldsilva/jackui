@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SeedingTab } from './SeedingTab'
+import { useGroupViews } from './useGroupViews'
 import i18n from '../../lib/i18n'
 import type { DownloadEntry } from '../../api/client'
 
@@ -11,6 +12,11 @@ vi.mock('../../auth/AuthContext', async () => {
 })
 
 afterEach(cleanup)
+
+// The page keeps which groups are open.
+function Tab(props: Omit<React.ComponentProps<typeof SeedingTab>, 'groupViews'>) {
+  return <SeedingTab {...props} groupViews={useGroupViews()} />
+}
 
 function entry(over: Partial<DownloadEntry> & { id: number }): DownloadEntry {
   return {
@@ -56,7 +62,7 @@ describe('SeedingTab — stop & remove on a completed group', () => {
     const onStopSeedMany = vi.fn()
     const files = [entry({ id: 1 }), entry({ id: 2, fileIndex: 1 })]
     render(
-      <SeedingTab
+      <Tab
         {...noopProps()}
         torrents={[]}
         downloads={files}
@@ -74,7 +80,7 @@ describe('SeedingTab — stop & remove on a completed group', () => {
   it('keeps the action when the torrent is live ("Seeding" group)', () => {
     const files = [entry({ id: 1 }), entry({ id: 2, fileIndex: 1 })]
     render(
-      <SeedingTab
+      <Tab
         {...noopProps()}
         torrents={[]}
         liveTorrents={[{ infoHash: files[0].infoHash } as never]}
@@ -91,11 +97,11 @@ describe('SeedingTab — stop & remove on a completed group', () => {
 describe('SeedingTab — empty state', () => {
   const emptyTitle = () => screen.queryByText(i18n.t('downloads.page.nothingSeedingOrComplete'))
   it('shows the empty state with nothing to list', () => {
-    render(<SeedingTab {...noopProps()} torrents={[]} downloads={[]} onStopSeed={vi.fn()} onStopSeedMany={vi.fn()} />)
+    render(<Tab {...noopProps()} torrents={[]} downloads={[]} onStopSeed={vi.fn()} onStopSeedMany={vi.fn()} />)
     expect(emptyTitle()).toBeInTheDocument()
   })
   it('hides it when Drive publication cards are listed next to it', () => {
-    render(<SeedingTab {...noopProps()} torrents={[]} downloads={[]} extraItems={1} onStopSeed={vi.fn()} onStopSeedMany={vi.fn()} />)
+    render(<Tab {...noopProps()} torrents={[]} downloads={[]} extraItems={1} onStopSeed={vi.fn()} onStopSeedMany={vi.fn()} />)
     expect(emptyTitle()).toBeNull()
   })
 })

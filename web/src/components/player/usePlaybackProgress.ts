@@ -15,7 +15,7 @@ export function usePlaybackProgress(deps: {
   videoRef: React.RefObject<HTMLVideoElement | null>
   info: TorrentInfo | null
   selectedFile: number
-  incognito: boolean
+  privatePlayback: boolean
   serverReady: boolean
   sidebarOpen: boolean
   playbackSpeed: number
@@ -43,7 +43,7 @@ export function usePlaybackProgress(deps: {
   onAutoFavorite: () => void
 }) {
   const {
-    videoRef, info, selectedFile, incognito, serverReady, sidebarOpen, playbackSpeed, mediaQueueNextIdx,
+    videoRef, info, selectedFile, privatePlayback, serverReady, sidebarOpen, playbackSpeed, mediaQueueNextIdx,
     isFavorite, autoFavThreshold, libraryEntryID, selectedFileRef,
     watchedRef, lastTickRef, lastResumeSaveRef, prefetchedNextEpRef, prefetchedPlaylistN1Ref,
     prefetchedPlaylistN2Ref, autoDownloadDoneRef, enqueueNextDownloadRef,
@@ -59,16 +59,16 @@ export function usePlaybackProgress(deps: {
     if (!v) return
     const now = v.currentTime
     const delta = now - lastTickRef.current
-    accumulateWatched(watchedRef.current, info?.infoHash ?? null, delta)
+    if (!privatePlayback) accumulateWatched(watchedRef.current, info?.infoHash ?? null, delta)
     lastTickRef.current = now
     setCurrentTime(now)
     setDuration(v.duration || 0)
     onProgress?.(now)
     updateBufferedRanges(v, now, setBufferedRanges, setBufferedEnd)
-    tryAutoFavorite(watchedRef.current.seconds, isFavorite, autoFavThreshold, info, onAutoFavorite)
+    if (!privatePlayback) tryAutoFavorite(watchedRef.current.seconds, isFavorite, autoFavThreshold, info, onAutoFavorite)
     // On a TV, the paused video here says nothing about where the viewer is.
-    if (!deps.castPositionRef?.current) trySaveResume(now, incognito, libraryEntryID, lastResumeSaveRef, v.duration || 0, selectedFile)
-    trySyncUrlPlayhead(now, lastUrlSyncRef)
+    if (!deps.castPositionRef?.current) trySaveResume(now, privatePlayback, libraryEntryID, lastResumeSaveRef, v.duration || 0, selectedFile)
+    if (!privatePlayback) trySyncUrlPlayhead(now, lastUrlSyncRef)
     tryPrefetchNext({ v, now, nextVideoIdx: mediaQueueNextIdx, info, prefetchedNextEpRef, onPrefetchNextPlaylist, prefetchedPlaylistN1Ref, onPrefetchNextNextPlaylist, prefetchedPlaylistN2Ref })
   }
 
@@ -95,10 +95,10 @@ export function usePlaybackProgress(deps: {
       selectedFile,
       nextIdx: mediaQueueNextIdx,
       doneRef: autoDownloadDoneRef,
-      incognito,
+      privatePlayback,
       onEnqueue: (idx) => enqueueNextDownloadRef.current(idx),
     })
-  }, [info, selectedFile, mediaQueueNextIdx, incognito])
+  }, [info, selectedFile, mediaQueueNextIdx, privatePlayback])
 
   // Resolve + persist a per-torrent thumbnail once playback is live. Gated by
   // serverReady so the torrent is active (embedded image / frame capture need a

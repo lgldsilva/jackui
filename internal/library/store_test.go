@@ -77,7 +77,7 @@ func TestUpdateResume(t *testing.T) {
 		t.Errorf("fresh LastFileIndex: got %d want -1", e.LastFileIndex)
 	}
 
-	if err := s.UpdateResume(context.Background(), e.ID, 1, 123.5, 1800, 3, false); err != nil {
+	if err := s.UpdateResume(context.Background(), ResumeInput{ID: e.ID, UserID: 1, Position: 123.5, Duration: 1800, FileIndex: 3}); err != nil {
 		t.Fatalf("UpdateResume: %v", err)
 	}
 	got, _ := s.GetByID(context.Background(), e.ID, 1, false)
@@ -93,7 +93,7 @@ func TestUpdateResume(t *testing.T) {
 
 	// Updating with duration=0 should NOT clobber existing duration; fileIndex=-1
 	// must leave the tracked file untouched.
-	s.UpdateResume(context.Background(), e.ID, 1, 200, 0, -1, false)
+	s.UpdateResume(context.Background(), ResumeInput{ID: e.ID, UserID: 1, Position: 200, FileIndex: -1})
 	got2, _ := s.GetByID(context.Background(), e.ID, 1, false)
 	if got2.DurationSeconds != 1800 {
 		t.Errorf("duration overwritten: %v", got2.DurationSeconds)

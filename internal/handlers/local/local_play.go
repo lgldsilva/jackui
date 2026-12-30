@@ -442,7 +442,8 @@ func localInfoHash(mount, path string) string {
 
 // upsertLocalLibrary records the local file in the user's library and returns
 // the row id (0 when tracking is unavailable). Mirrors StreamAdd: still upserts
-// in incognito but flags the row so it stays out of normal listings.
+// in incognito but flags the row so it stays out of normal listings; a title the
+// normal session already tracks is left alone (0: no progress is saved).
 func upsertLocalLibrary(c *gin.Context, lib *library.Store, mount, path string, isAudio bool) int {
 	if lib == nil {
 		return 0
@@ -467,7 +468,7 @@ func upsertLocalLibrary(c *gin.Context, lib *library.Store, mount, path string, 
 		Kind:      kind,
 		Incognito: middleware.IsIncognito(c),
 	})
-	if err != nil {
+	if err != nil || e == nil { // nil: incognito over a title already tracked
 		return 0
 	}
 	return e.ID

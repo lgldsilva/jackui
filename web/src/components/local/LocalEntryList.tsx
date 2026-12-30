@@ -5,7 +5,9 @@ import { EntryRow } from './EntryRow'
 import { type IncrementalReveal } from '../player/useIncrementalReveal'
 
 type Props = {
-  readonly visible: LocalEntry[]
+  readonly shown: LocalEntry[]
+  /** With the ones still to be revealed. */
+  readonly total: number
   readonly reveal: IncrementalReveal
   readonly activeMount: string
   readonly compact?: boolean
@@ -33,7 +35,7 @@ type Props = {
 }
 
 export function LocalEntryList({
-  visible, reveal, activeMount, compact = false, focusedPath = null,
+  shown, total, reveal, activeMount, compact = false, focusedPath = null,
   selectMode, selected, canManipulate, isAdmin, hiddenSet,
   onOpen, onModifierClick, onContextMenu, onEmptyContextMenu, onDragStart, onDropIntoFolder,
   onEnterSelect, onToggleSelect, onRename, onPromote, onReclassify, onMove, onLock, onDelete, onToggleHidden,
@@ -48,7 +50,7 @@ export function LocalEntryList({
       }}
       className={`flex-1 min-h-0 overflow-y-auto divide-y divide-default bg-surface-secondary/50 rounded-xl border border-default ${selectMode ? 'pb-20' : ''}`}
     >
-      {visible.slice(0, reveal.visible).map((e) => (
+      {shown.map((e) => (
         <EntryRow
           key={e.path}
           entry={e}
@@ -84,7 +86,7 @@ export function LocalEntryList({
               className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-surface-tertiary/60 py-2 text-xs text-text-secondary hover:text-text-primary transition-colors"
             >
               <ChevronDown className="w-3.5 h-3.5" />
-              {t('player.files.showMore', { count: reveal.remaining, total: visible.length })}
+              {t('player.files.showMore', { count: reveal.remaining, total })}
             </button>
           </div>
         </li>

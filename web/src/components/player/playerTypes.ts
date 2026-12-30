@@ -24,6 +24,8 @@ export type PlayerModalProps = {
   readonly initialSeek?: number
   readonly playlist?: PlaylistMeta | null
   readonly passive?: boolean
+  /** See usePrivatePlayback: nothing here may record this playback as a normal one. */
+  readonly privatePlayback: boolean
   readonly onAutoAdvance?: () => void
   readonly onPlaylistAdvance?: () => void
   readonly onPlaylistPrevious?: () => void

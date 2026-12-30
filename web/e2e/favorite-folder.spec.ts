@@ -136,6 +136,7 @@ test('picking a folder favorites the video without creating the category folder'
   await page.getByRole('link', { name: TITLE }).click()
   await page.getByTitle('Torrent info').click()
   await picker(page).selectOption({ label: 'Weekend' })
+  await page.getByRole('button', { name: 'Move', exact: true }).click()
   await expect.poll(filed).toEqual({ [TORRENT]: 'Weekend' })
   expect((await folders()).map(f => f.name)).toEqual(['Weekend'])
 })

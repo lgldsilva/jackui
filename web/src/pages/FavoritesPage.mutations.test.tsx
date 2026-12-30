@@ -62,6 +62,7 @@ vi.mock('../components/favorites/FolderSidebar', () => ({
     tree: Node[]; newFolderInput: RefObject<HTMLInputElement>
     onCreateRoot: () => void; onRename: (id: number, name: string) => void
     onDeleteFolder: (id: number) => void; onCreateSub: (id: number) => void
+    setSelectedFolderId: (id: number) => void; setViewMode: (id: number) => void
   }) => (
     <div>
       <input aria-label="new folder name" ref={p.newFolderInput} />
@@ -69,6 +70,7 @@ vi.mock('../components/favorites/FolderSidebar', () => ({
       {flat(p.tree).map(f => (
         <div key={f.id}>
           <span data-testid="folder">{f.name}</span>
+          <button onClick={() => { p.setSelectedFolderId(f.id); p.setViewMode(f.id) }}>open {f.name}</button>
           <button onClick={() => p.onRename(f.id, ' Renamed ')}>rename {f.name}</button>
           <button onClick={() => p.onRename(f.id, '  ')}>blank {f.name}</button>
           <button onClick={() => p.onDeleteFolder(f.id)}>delete {f.name}</button>
@@ -232,6 +234,45 @@ describe('FavoritesPage — mutations', () => {
     })
   })
 
+  describe('the selection covers only what is listed', () => {
+    const start = async (...list: ReturnType<typeof fav>[]) => {
+      cleanup()
+      m.favorites.mockResolvedValue(list)
+      m.removeBatch.mockResolvedValue({ affected: 1, total: 1, failed: [] })
+      render(<MemoryRouter><FavoritesPage /></MemoryRouter>)
+      await waitFor(() => expect(favNames()).toHaveLength(list.length))
+    }
+    const search = async (text: string) => {
+      fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: text } })
+      await flush()
+    }
+
+    // Regression: the favorite picked before the search was deleted along.
+    it('a search takes the hidden ones out for good', async () => {
+      await start(fav('Alpha'), fav('Beta'))
+      await click('select Alpha')
+      await click('select Beta')
+      await search('beta')
+      await waitFor(() => expect(favNames()).toEqual(['Beta@root']))
+      expect(screen.getByText('1 selected')).toBeInTheDocument()
+      await search('')
+      await waitFor(() => expect(favNames()).toHaveLength(2))
+      await click('delete selected')
+      expect(m.removeBatch.mock.calls[0][0]).toEqual(['Beta'])
+    })
+
+    it('changing folder does the same, and "select all" selects this folder', async () => {
+      await start(fav('A'), fav('B', 5))
+      await click('select A')
+      await click('open Films')
+      expect(favNames()).toEqual(['B@5'])
+      expect(screen.queryByText(/ selected$/)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByTitle('Select all'))
+      await click('delete selected')
+      expect(m.removeBatch.mock.calls[0][0]).toEqual(['B'])
+    })
+  })
+
   describe('reload instead of patching when the curtain flipped mid-request', () => {
     // The request is held open, the curtain flips, and the list the server
     // returns afterwards is the only truth: the local patch must not run.
@@ -296,4 +337,45 @@ describe('FavoritesPage — mutations', () => {
       expect(screen.getByText('Error: db down')).toBeInTheDocument()
     })
   })
+})
+
+// Regression: "select all" also took the favorites further down, not on the page yet.
+it('"select all" takes only the favorites already on the page', async () => {
+  vi.clearAllMocks()
+  vi.stubGlobal('IntersectionObserver', class { observe = vi.fn(); disconnect = vi.fn() })
+  m.favorites.mockResolvedValue(Array.from({ length: 55 }, (_, i) => fav(`F${String(i).padStart(2, '0')}`)))
+  m.folders.mockResolvedValue([])
+  m.removeBatch.mockResolvedValue({ failed: [] })
+  render(<MemoryRouter><FavoritesPage /></MemoryRouter>)
+  await waitFor(() => expect(favNames()).toHaveLength(40))
+  const shown = favNames().map(n => n?.replace('@root', ''))
+  fireEvent.click(screen.getByTitle('Select all'))
+  expect(screen.getByText('40 selected')).toBeInTheDocument()
+  await click('delete selected')
+  expect(m.removeBatch.mock.calls[0][0]).toEqual(shown)
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+// Regression: a reload that fails puts its error over the cards, and the batch still
+// reached the favorites that had been there.
+it.each(['loading', 'failed'])('with the list hidden by a reload (%s), nothing can be picked', async how => {
+  vi.clearAllMocks()
+  m.favorites.mockResolvedValue([fav('A'), fav('B')])
+  m.folders.mockResolvedValue([])
+  render(<MemoryRouter><FavoritesPage /></MemoryRouter>)
+  await waitFor(() => expect(favNames()).toHaveLength(2))
+  await click('select A')
+  expect(screen.getByText('1 selected')).toBeInTheDocument()
+  if (how === 'failed') m.favorites.mockRejectedValue(new Error('db down'))
+  else m.favorites.mockReturnValue(new Promise(() => {}))
+  await act(async () => { setRevealHidden(true) })
+  await flush()
+  expect(favNames()).toEqual([])
+  expect(screen.queryByText(/ selected$/)).toBeNull()
+  expect(screen.getByTitle('Select all')).toBeDisabled()
+  fireEvent.click(screen.getByTitle('Select all'))
+  expect(screen.queryByText(/ selected$/)).toBeNull()
+  cleanup()
+  setRevealHidden(false)
 })

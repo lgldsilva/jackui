@@ -16,7 +16,7 @@ const noop = () => {}
 function usePlayer({ file }: { file: number }) {
   const [resumePosition, setResumePosition] = useState<number | null>(null)
   useResumePlayback({
-    info, incognito: false, selectedFile: file, audioMode: false, blessed: true, videoRef, libraryEntryID: 7,
+    info, privatePlayback: false, selectedFile: file, audioMode: false, blessed: true, videoRef, libraryEntryID: 7,
     resumePosition, setLibraryEntryID: noop, setResumePosition, setShowResumePrompt: noop,
   })
   return { resumePosition, setResumePosition }

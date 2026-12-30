@@ -8,6 +8,7 @@ import type { ConfirmedRemoval } from './useDownloadActions'
 import { DrivePublicationList } from '../publication/DrivePublicationList'
 import type { DriveTabPublications } from '../publication/useDrivePublications'
 import { publicationsForTab } from '../../lib/drivePublications'
+import type { GroupViews } from '../../lib/downloadGroups'
 import { packsForTab } from '../../lib/drivePacks'
 
 // DownloadsTabContent — the body under the tab bar: the completed-view filter
@@ -55,6 +56,7 @@ export function DownloadsTabContent(props: {
   readonly totalPeers: number
   readonly drive: DriveTabPublications
   readonly onArchiveMany?: (ds: DownloadEntry[], archived: boolean) => void
+  readonly groupViews: GroupViews
 }) {
   const {
     activeTab, torrentsLoaded, hasCompletedForTab, completedFilter, setCompletedFilter,
@@ -139,6 +141,7 @@ export function DownloadsTabContent(props: {
             extraItems={publicationsForTab(drive.items, activeTab).length + packsForTab(drive.packs, activeTab).length}
             onArchiveMany={onArchiveMany}
             archivedView={activeTab === 'archived'}
+            groupViews={props.groupViews}
           />
         </>
       )}

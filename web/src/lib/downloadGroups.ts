@@ -1,4 +1,5 @@
 import type { DownloadEntry, TorrentInfo } from '../api/client'
+import { viewGroupFiles, type GroupView } from './groupFileView'
 
 // CompletedGroup bundles all files of one torrent (same infoHash). The name is
 // kept generic ("Group") since groupByHash now feeds every lifecycle section
@@ -88,4 +89,62 @@ export function completedViewCounts(
     seeding: streamingOnly.length + groups.filter(g => g.seeding).length,
     onDisk: groups.filter(g => !g.seeding).length,
   }
+}
+
+/** The groups of a tab, by section. A torrent with files in several states is one
+ * group in each of theirs. */
+export type DownloadSections = {
+  readonly moving: DownloadEntry[]
+  readonly downloading: CompletedGroup[]
+  readonly queued: CompletedGroup[]
+  readonly seeding: CompletedGroup[]
+  readonly onDisk: CompletedGroup[]
+  readonly other: CompletedGroup[]
+}
+
+export function downloadSections(downloads: readonly DownloadEntry[], torrents: readonly TorrentInfo[]): DownloadSections {
+  const of = (...statuses: DownloadEntry['status'][]) => groupByHash(downloads.filter(d => statuses.includes(d.status)), torrents)
+  const completed = of('completed')
+  return {
+    moving: downloads.filter(d => d.status === 'moving'),
+    downloading: of('downloading'),
+    queued: of('queued'),
+    seeding: completed.filter(g => g.seeding),
+    onDisk: completed.filter(g => !g.seeding),
+    other: of('paused', 'failed'),
+  }
+}
+
+/** The sections the completed-view filter leaves on the page. filter is the effective
+ * one: 'all' when the tab has nothing completed. */
+export function filterSections(all: DownloadSections, filter: 'all' | 'seeding' | 'ondisk'): DownloadSections {
+  if (filter === 'all') return all
+  const none = { moving: [], downloading: [], queued: [], seeding: [], onDisk: [], other: [] }
+  return filter === 'seeding' ? { ...none, seeding: all.seeding } : { ...none, onDisk: all.onDisk }
+}
+
+/** The state of the cards of torrents with several files. */
+export type GroupViews = {
+  readonly isOpen: (key: string) => boolean
+  readonly toggle: (key: string) => void
+  /** id: see groupViewId. */
+  readonly view: (id: string) => GroupView
+  readonly setView: (id: string, view: GroupView) => void
+}
+
+/** One torrent has a card per section, each with its own filter. */
+export const groupViewId = (section: string, g: CompletedGroup) => `${section}:${g.key}`
+
+/** The files a group's card shows, and so the ones that can be picked: a file alone
+ * always, several only while the card is open, and as its own filter leaves them. */
+export function shownFiles(section: string, g: CompletedGroup, views: GroupViews): DownloadEntry[] {
+  if (g.files.length === 1) return g.files
+  if (!views.isOpen(g.key)) return []
+  const { status, sortKey, sortDir } = views.view(groupViewId(section, g))
+  return viewGroupFiles(g.files, status, sortKey, sortDir)
+}
+
+/** Every row with a card of its own on the page. */
+export function shownDownloads({ moving, ...groups }: DownloadSections, views: GroupViews): DownloadEntry[] {
+  return [...moving, ...Object.entries(groups).flatMap(([section, list]) => list.flatMap(g => shownFiles(section, g, views)))]
 }

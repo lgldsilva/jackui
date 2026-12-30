@@ -256,6 +256,11 @@ func StreamFavorite(s *streamer.Streamer) gin.HandlerFunc {
 		if req.Reason == "" {
 			req.Reason = "manual"
 		}
+		// Only the user's own click keeps something of an incognito session.
+		if req.Reason != "manual" && middleware.IsIncognito(c) {
+			httpshared.RespondErrorMessage(c, http.StatusForbidden, "no automatic favorites in incognito")
+			return
+		}
 		// Normalize the hash before storing: the hidden curtain (and the
 		// favorite↔library linkage generally) joins on lowercase 40-hex, so a
 		// hash saved with unusual casing — or garbage — could never be matched

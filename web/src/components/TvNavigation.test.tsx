@@ -436,3 +436,12 @@ describe('TvNavigation — gamepad', () => {
     expect(getTvState().padSeen).toBe(true)
   })
 })
+
+// Regression: with nothing further that way, the browser changed the value itself.
+it.each(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])('%s at the edge leaves a confirmed select alone', key => {
+  render(<><TvNavigation /><select data-tv-select="ok" aria-label="only"><option>a</option><option>b</option></select></>)
+  const select = screen.getByRole('combobox', { name: 'only' })
+  select.focus()
+  expect(press(key, select)).toBe(false) // cancelled
+  expect(select).toHaveFocus()
+})

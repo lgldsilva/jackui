@@ -1,4 +1,5 @@
 import type { StreamProbe } from '../../api/stream-types'
+import { TV_SELECT_ATTR } from '../../lib/tv/tvNavigation'
 import type { TFn } from './playerTypes'
 import { changePreference, usePlaybackPreference, type PlaybackPreference } from './playbackPreference'
 
@@ -23,6 +24,7 @@ export function PlaybackMode(props: Props) {
     <label title={details} className="relative rounded border border-default px-1.5 py-1 text-xs whitespace-nowrap text-text-secondary focus-within:ring-2">
       {label} ▾
       <select className="absolute inset-0 w-full cursor-pointer opacity-0"
+        {...{ [TV_SELECT_ATTR]: 'ok' }}
         aria-label={t('player.modal.videoPreference') + ' · ' + details}
         value={preference}
         onChange={event => changePreference(event.target.value as PlaybackPreference)}>

@@ -20,6 +20,7 @@ type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 export function usePlayerTransport(deps: {
   info: TorrentInfo | null
   selectedFile: number
+  privatePlayback: boolean
   shuffle: boolean
   repeat: 'none' | 'one' | 'all'
   audioMode: boolean
@@ -151,7 +152,7 @@ export function usePlayerTransport(deps: {
   // persists when the sidebar closes (doesn't re-resolve ~47 tracks on reopen); the
   // resolution burst is gated by `sidebarOpen`. The old `resolveEnabled`/blessed was
   // removed: with preload='none' on iOS there's no byte-stream to choke.
-  const aggregate = usePlaylistTracks(playlist?.items ?? [], playlist?.currentIndex ?? -1, info, inPlaylist && sidebarOpen)
+  const aggregate = usePlaylistTracks(playlist?.items ?? [], playlist?.currentIndex ?? -1, info, inPlaylist && sidebarOpen, deps.privatePlayback)
 
   // Mirrors the <audio>'s currentTime/duration/onProgress into the player state.
   const handleAudioTimeUpdate = useCallback((currentTime: number, duration: number) => {

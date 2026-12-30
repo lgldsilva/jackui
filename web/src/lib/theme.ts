@@ -1,7 +1,7 @@
 // Theme preference — Light / Dark / System. When the user picks 'system'
 // (the default), we honour the OS preference via `prefers-color-scheme`.
 //
-// Mirrors the incognito.ts pattern: a custom in-tab event lets every consumer
+// A custom in-tab event lets every consumer
 // see the change without waiting for the storage event (which only fires
 // across tabs).
 //

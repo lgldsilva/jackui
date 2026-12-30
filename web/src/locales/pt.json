@@ -1163,7 +1163,8 @@
       "pauseTorrentTitle": "Pausa o torrent (retomável; o que já baixou fica no cache)",
       "stopStreamingTitle": "Encerra e remove o torrent do streaming (diferente de Pausar; o cache já baixado não é apagado)",
       "etaRemaining": "~{{time}} restantes",
-      "statusMoving": "Movendo"
+      "statusMoving": "Movendo",
+      "priorityApply": "Aplicar"
     },
     "queueCard": {
       "live": "ao vivo",
@@ -1937,7 +1938,9 @@
     "sortSize": "Tamanho",
     "sortBy": "Ordenar por",
     "sortDirAscTitle": "Crescente — clique p/ decrescente",
-    "sortDirDescTitle": "Decrescente — clique p/ crescente"
+    "sortDirDescTitle": "Decrescente — clique p/ crescente",
+    "moveConfirm": "Mover",
+    "moveCount": "Mover {{count}}"
   },
   "local": {
     "cancel": "Cancelar",

@@ -105,6 +105,7 @@ describe('useDownloadActions', () => {
       },
       queuedDownloads: items.filter(d => d.status === 'queued'),
       ...overrides,
+      listed: overrides.listed ?? overrides.items ?? items,
     }
     const { result } = renderHook(() => useDownloadActions(state))
     return { result, state }
@@ -253,8 +254,22 @@ describe('useDownloadActions', () => {
     expect(state.setPromoteTargets).toHaveBeenLastCalledWith([done])
     act(() => result.current.onPromoteSelected())
     expect(state.setPromoteTargets).toHaveBeenLastCalledWith([done])
-    act(() => result.current.handleToggleSelectAll())
-    expect(state.setSelected).toHaveBeenLastCalledWith(new Set([4]))
+    const none = setup({ items: [seed, done] })
+    act(() => none.result.current.handleToggleSelectAll())
+    expect(none.state.setSelected).toHaveBeenLastCalledWith(new Set([4]))
+  })
+
+  // Regression: it took every row of every tab, archived ones included, and
+  // compared counts to tell whether all were selected.
+  it('"select all" takes the listed rows only', () => {
+    const [here, elsewhere] = [dl({ id: 1 }), dl({ id: 2, archivedAt: '2026-01-01T00:00:00Z' } as never)]
+    const page = { items: [here, elsewhere], listed: [here] }
+    const fresh = setup({ ...page, selected: new Set([2]) })
+    act(() => fresh.result.current.handleToggleSelectAll())
+    expect(fresh.state.setSelected).toHaveBeenLastCalledWith(new Set([1]))
+    const all = setup({ ...page, selected: new Set([1]) })
+    act(() => all.result.current.handleToggleSelectAll())
+    expect(all.state.setSelected).toHaveBeenLastCalledWith(new Set())
   })
 
   it('onDelete pausa, dropa stream e remove otimista', async () => {
