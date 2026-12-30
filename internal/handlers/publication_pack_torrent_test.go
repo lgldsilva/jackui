@@ -119,3 +119,22 @@ func TestReplacePackTorrent(t *testing.T) {
 		})
 	}
 }
+
+func (f *fakePackTorrents) ReplacementStatus(old metainfo.Hash, owner int64) string {
+	f.old, f.owner = old, owner
+	return "incomplete"
+}
+
+func TestPackListsReplacementForCaller(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	saver := &fakePackTorrents{}
+	RegisterPublicationUser(r.Group("/api"), PublicationUserDeps{
+		Publisher: &fakePublisher{}, Intents: &fakeOwnerIntents{}, Destinations: fakeGranted{},
+		Packs: &fakePacks{}, PackTorrents: saver, UserOf: func(*gin.Context) (int64, bool) { return 5, true },
+	})
+	code, body := call(t, r, http.MethodGet, "/api/publication/packs", "")
+	if code != 200 || saver.owner != 5 || saver.old.HexString() != packTestHash || !strings.Contains(body, `"replacementStatus":"incomplete"`) {
+		t.Fatalf("owner %d, status %d %s", saver.owner, code, body)
+	}
+}

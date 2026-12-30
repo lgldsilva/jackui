@@ -25,7 +25,7 @@ func (s *Streamer) Pause(hash metainfo.Hash) error {
 	if e.paused {
 		return nil // idempotent
 	}
-	e.t.SetMaxEstablishedConns(0)
+	e.setConns(0)
 	e.paused = true
 	return nil
 }
@@ -41,7 +41,7 @@ func (s *Streamer) Resume(hash metainfo.Hash) error {
 	if !e.paused {
 		return nil
 	}
-	e.t.SetMaxEstablishedConns(s.connsForLocked(e))
+	e.setConns(s.connsForLocked(e))
 	e.paused = false
 	return nil
 }
@@ -157,7 +157,7 @@ func (s *Streamer) PauseAll() int {
 		if e.paused {
 			continue
 		}
-		e.t.SetMaxEstablishedConns(0)
+		e.setConns(0)
 		e.paused = true
 		n++
 	}
@@ -173,7 +173,7 @@ func (s *Streamer) ResumeAll() int {
 		if !e.paused {
 			continue
 		}
-		e.t.SetMaxEstablishedConns(s.connsForLocked(e))
+		e.setConns(s.connsForLocked(e))
 		e.paused = false
 		n++
 	}

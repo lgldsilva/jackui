@@ -3,6 +3,7 @@ package streamer
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
 
 	g "github.com/anacrolix/generics"
@@ -26,10 +27,12 @@ var errRelocatedReadOnly = errors.New("relocated storage is read-only")
 // DataDir and remain writable, up to the piece they share with a relocated one
 // (borderPiece), and gate keeps them out of the seed.
 type readOnlyClient struct {
-	inner     storage.ClientImpl
-	relocated *fileIndexSet
-	layout    map[int]string
-	gate      *seedGate
+	inner      storage.ClientImpl
+	completion *layoutCompletion
+	readFailed func()
+	relocated  *fileIndexSet
+	layout     map[int]string
+	gate       *seedGate
 }
 
 // layoutOf is the real path of each file st reads, nil unless st is relocated.
@@ -49,11 +52,15 @@ func (c readOnlyClient) OpenTorrent(ctx context.Context, info *metainfo.Info, h 
 		stored := pi
 		i := p.Index()
 		if i >= 0 && i < len(locked) && locked[i] {
+			pi = relocatedPiece{PieceImpl: pi, completion: c.completion, key: metainfo.PieceKey{InfoHash: h, Index: i}}
 			if ranges := border[i]; ranges != nil {
 				pi = borderPiece{pi, ranges}
 			} else {
 				pi = readOnlyPiece{pi}
 			}
+		}
+		if c.readFailed != nil {
+			pi = twinPiece{pi, c.readFailed}
 		}
 		return gatedPiece{pi, c.gate, p, stored}
 	}
@@ -98,8 +105,33 @@ func lockedPieces(info *metainfo.Info, relocated *fileIndexSet) []bool {
 	return locked
 }
 
-// readOnlyPiece refuses writes; reads, completion and MarkComplete pass through
-// (MarkComplete only records a piece that already hash-checked).
+// The file backend trims oversized files on MarkComplete. Record only the
+// verdict, including on border pieces that also cover writable cache bytes.
+type relocatedPiece struct {
+	storage.PieceImpl
+	completion *layoutCompletion
+	key        metainfo.PieceKey
+}
+
+func (p relocatedPiece) MarkComplete() error {
+	return p.completion.Set(p.key, g.Some(true))
+}
+
+// A failed read need not change the file size. Report it even when a new
+// stat would still give the engine a complete piece.
+type twinPiece struct {
+	storage.PieceImpl
+	failed func()
+}
+
+func (p twinPiece) ReadAt(b []byte, off int64) (int, error) {
+	n, err := p.PieceImpl.ReadAt(b, off)
+	if n < len(b) || (err != nil && !errors.Is(err, io.EOF)) {
+		p.failed()
+	}
+	return n, err
+}
+
 type readOnlyPiece struct{ storage.PieceImpl }
 
 func (readOnlyPiece) WriteAt([]byte, int64) (int, error) { return 0, errRelocatedReadOnly }

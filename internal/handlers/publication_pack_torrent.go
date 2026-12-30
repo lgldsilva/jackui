@@ -18,6 +18,7 @@ import (
 // PackTorrents records the .torrent a tracker issued again for a pack that
 // seeds from Drive (streamer.SaveReplacement).
 type PackTorrents interface {
+	ReplacementStatus(old metainfo.Hash, owner int64) string
 	SaveReplacement(old metainfo.Hash, owner int64, mi *metainfo.MetaInfo) (undone bool, err error)
 }
 

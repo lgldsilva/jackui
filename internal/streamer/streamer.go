@@ -235,8 +235,9 @@ type Streamer struct {
 	relocatedLayouts map[metainfo.Hash]map[int]string
 	// twins are the replacement torrents running next to the seed they stand
 	// for, by its hash (seed_twin.go). twinMu comes before every other lock.
-	twinMu sync.Mutex
-	twins  map[metainfo.Hash]*seedTwin
+	twinMu     sync.Mutex
+	twins      map[metainfo.Hash]*seedTwin
+	twinStatus map[replacement]string // last reconciliation, scoped to the saved file
 	// replaceMu serializes the writes of the saved replacements.
 	replaceMu sync.Mutex
 	// miNames memoizes name→infohash per .torrent in metainfoDir (see

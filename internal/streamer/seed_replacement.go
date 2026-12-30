@@ -141,8 +141,10 @@ func (s *Streamer) checkReplacement(old metainfo.Hash, mi *metainfo.MetaInfo) er
 }
 
 func sameContent(a, b *metainfo.Info) bool {
-	if !a.HasV1() || !b.HasV1() || b.HasV2() || a.PieceLength != b.PieceLength || !bytes.Equal(a.Pieces, b.Pieces) {
+	if !a.HasV1() || !b.HasV1() || a.HasV2() || b.HasV2() || a.PieceLength != b.PieceLength || !bytes.Equal(a.Pieces, b.Pieces) {
 		return false
 	}
-	return slices.EqualFunc(a.UpvertedFiles(), b.UpvertedFiles(), func(x, y metainfo.FileInfo) bool { return x.Length == y.Length })
+	return slices.EqualFunc(a.UpvertedFiles(), b.UpvertedFiles(), func(x, y metainfo.FileInfo) bool {
+		return x.Length == y.Length && strings.Contains(x.Attr, "p") == strings.Contains(y.Attr, "p")
+	})
 }

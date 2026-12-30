@@ -203,6 +203,7 @@ export const getBatchJob = async (id: string): Promise<BatchJob> => {
 
 // A pack: every file of one multi-file torrent sent to one Drive destination.
 export type PublicationPack = {
+  replacementStatus?: 'saved' | 'waiting' | 'paused' | 'seeding' | 'incomplete' | 'unavailable' | 'busy' | 'invalid' | 'refused'
   trackerDomains?: string[]
   infoHash: string
   accountId: string

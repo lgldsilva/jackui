@@ -24,7 +24,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 it('sends the picked .torrent for the pack and says what happens next', async () => {
   const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { undone: false } })
   await send()
-  expect((await screen.findByRole('status')).textContent).toContain('Novo .torrent aceito')
+  expect((await screen.findByRole('status')).textContent).toContain('Novo .torrent salvo')
   const [url, form] = post.mock.calls[0] as [string, FormData]
   expect(url).toBe('/publication/packs/a%2Fb/torrent')
   expect([form.get('accountId'), form.get('logicalId'), (form.get('file') as File).name]).toEqual(['acct', 'lib', 'new.torrent'])
@@ -38,11 +38,13 @@ it('says that the original came back', async () => {
 
 it.each([
   ['this .torrent does not describe the same files', 'ele não descreve os mesmos arquivos deste pacote.'],
-  ['something new', 'something new'],
+  ['https://tracker.test/private-token', 'não foi possível salvar'],
 ])('explains the refusal %s', async (error, text) => {
   vi.spyOn(api, 'post').mockRejectedValue(refusal(error))
   await send()
-  expect((await screen.findByRole('alert')).textContent).toContain(text)
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain(text)
+  expect(alert.textContent).not.toContain('private-token')
 })
 
 it('opens the file picker from the button', async () => {
@@ -50,4 +52,28 @@ it('opens the file picker from the button', async () => {
   render(<ReplaceTorrentButton pack={pack} disabled={false} />)
   await userEvent.click(screen.getByRole('button', { name: /Trocar \.torrent/ }))
   expect(click).toHaveBeenCalled()
+})
+
+it.each([
+  ['saved', 'salvo'],
+  ['waiting', 'Aguardando'],
+  ['seeding', 'Semeando'],
+  ['busy', 'em uso'],
+  ['incomplete', 'peças incompletas'],
+  ['unavailable', 'ler os arquivos'],
+  ['paused', 'pausado'],
+] as const)('shows the current replacement status %s', (replacementStatus, text) => {
+  const current = { ...pack, replacementStatus }
+  render(<ReplaceTorrentButton pack={current} disabled={false} />)
+  expect(screen.getByRole('status').textContent).toContain(text)
+})
+
+it('updates the saved message when the card refreshes', async () => {
+  vi.spyOn(api, 'post').mockResolvedValue({ data: { undone: false } })
+  const current = { ...pack, replacementStatus: 'busy' as const }
+  const view = render(<ReplaceTorrentButton pack={current} disabled={false} />)
+  await userEvent.upload(screen.getByLabelText('Escolher o novo arquivo .torrent'), file)
+  expect(screen.getByRole('status').textContent).toContain('salvo')
+  view.rerender(<ReplaceTorrentButton pack={{ ...current }} disabled={false} />)
+  expect(screen.getByRole('status').textContent).toContain('em uso')
 })

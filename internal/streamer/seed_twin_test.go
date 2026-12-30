@@ -31,8 +31,9 @@ type twinFixture struct {
 	again    *metainfo.MetaInfo
 	announce string
 
-	mu   sync.Mutex
-	seen map[metainfo.Hash]int
+	mu       sync.Mutex
+	seen     map[metainfo.Hash]int
+	requests []twinRequest
 }
 
 func (f *twinFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +41,8 @@ func (f *twinFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	copy(h[:], r.URL.Query().Get("info_hash"))
 	f.mu.Lock()
 	f.seen[h]++
+	q := r.URL.Query()
+	f.requests = append(f.requests, twinRequest{h, r.URL.Path, q.Get("left"), q.Get("event")})
 	f.mu.Unlock()
 	answer := map[string]any{"interval": 1800, "peers": ""}
 	if h == f.old {
@@ -80,7 +83,19 @@ func newTwinFixture(t *testing.T) *twinFixture {
 	f.old = f.mi.HashInfoBytes()
 	f.mi.AnnounceList = [][]string{{f.announce}}
 	f.layout = f.driveLayout(t, nil, nil)
-	s, err := newTestStreamer(t, Config{DataDir: t.TempDir(), TrustedFetchAddrs: []string{strings.TrimPrefix(srv.URL, "http://")}})
+	f.start(t, Config{DataDir: t.TempDir(), TrustedFetchAddrs: []string{strings.TrimPrefix(srv.URL, "http://")}})
+	tor, _ := f.s.client.Torrent(f.old)
+	if err := tor.VerifyData(); err != nil {
+		t.Fatal(err)
+	}
+	waitComplete(tor)
+	f.again = f.reissue(t, nil)
+	return f
+}
+
+func (f *twinFixture) start(t *testing.T, cfg Config) {
+	t.Helper()
+	s, err := newTestStreamer(t, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,18 +110,15 @@ func newTwinFixture(t *testing.T) *twinFixture {
 		}
 		return out
 	})
-	f.s = s
-	if err := s.writeCachedMetainfo(f.old, f.mi); err != nil {
-		t.Fatal(err)
+	if f.s == nil {
+		if err := s.writeCachedMetainfo(f.old, f.mi); err != nil {
+			t.Fatal(err)
+		}
 	}
+	f.s = s
 	if !s.StartLocalSeed(f.old, -2, func() bool { return true }) {
 		t.Fatal("the pack does not seed")
 	}
-	tor, _ := s.client.Torrent(f.old)
-	tor.VerifyData()
-	waitComplete(tor)
-	f.again = f.reissue(t, nil)
-	return f
 }
 
 func (f *twinFixture) save(t *testing.T) {
@@ -403,7 +415,7 @@ func TestATwinDoesNotOpenOverAStoppedOrPartialSeed(t *testing.T) {
 	seed, layout := f.s.relocatedSeed(f.old)
 	open := func(layout map[int]string) bool {
 		tw := &seedTwin{seed: seed, tiers: f.again.UpvertedAnnounceList(), from: replacement{owner: twinOwner}}
-		return f.s.openTwin(f.old, tw, f.again, layout)
+		return f.s.openTwin(f.old, tw, f.again, layout) == "seeding"
 	}
 	if open(map[int]string{0: layout[0]}) {
 		t.Error("opened with files missing")

@@ -16,9 +16,8 @@ type layoutCompletion struct {
 	durable storage.PieceCompletion
 	session storage.PieceCompletion
 	settled []bool // by piece: wholly relocated
-	// as is the hash the verdicts are filed under: a twin shares those of the
-	// seed whose files it reads.
-	as metainfo.Hash
+	// A twin borrows the original's verdicts but can only override them locally.
+	seed metainfo.Hash
 }
 
 func newLayoutCompletion(info *metainfo.Info, relocated *fileIndexSet, durable storage.PieceCompletion) layoutCompletion {
@@ -37,14 +36,13 @@ func (c layoutCompletion) of(k metainfo.PieceKey) storage.PieceCompletion {
 }
 
 func (c layoutCompletion) Get(k metainfo.PieceKey) (storage.Completion, error) {
-	return c.of(k).Get(c.key(k))
-}
-
-func (c layoutCompletion) key(k metainfo.PieceKey) metainfo.PieceKey {
-	if !c.as.IsZero() {
-		k.InfoHash = c.as
+	if !c.seed.IsZero() {
+		if local, err := c.session.Get(k); local.Ok || err != nil {
+			return local, err
+		}
+		k.InfoHash = c.seed
 	}
-	return k
+	return c.of(k).Get(k)
 }
 
 // Set saves a verdict at once. The shared database holds a completed piece in
@@ -52,8 +50,11 @@ func (c layoutCompletion) key(k metainfo.PieceKey) metainfo.PieceKey {
 // again. Checkpoint is called here, not exposed: anacrolix would fsync the
 // piece's files before each one (see Persistent).
 func (c layoutCompletion) Set(k metainfo.PieceKey, complete g.Option[bool]) error {
+	if !c.seed.IsZero() {
+		// A cleared verdict must not fall back to the seed's positive one.
+		return c.session.Set(k, g.Some(complete.Ok && complete.Value))
+	}
 	store := c.of(k)
-	k = c.key(k)
 	if err := store.Set(k, complete); err != nil {
 		return err
 	}
@@ -68,4 +69,9 @@ func (c layoutCompletion) Set(k metainfo.PieceKey, complete g.Option[bool]) erro
 // never written, often on a Drive mount, and the others are not saved.
 func (c layoutCompletion) Persistent() bool { return false }
 
-func (c layoutCompletion) Close() error { return c.durable.Close() }
+func (c layoutCompletion) Close() error {
+	if !c.seed.IsZero() {
+		return c.session.Close()
+	}
+	return c.durable.Close()
+}

@@ -2811,10 +2811,21 @@
         "button": "Replace .torrent",
         "pick": "Choose the new .torrent file",
         "hint": "Use it when the tracker issued the .torrent of these same files again. Nothing is downloaded or uploaded again.",
-        "done": "New .torrent accepted. Seeding with it starts within a minute.",
+        "status": {
+          "saved": "New .torrent saved.",
+          "waiting": "Waiting for the original pack to seed.",
+          "paused": "Waiting for the paused pack to resume.",
+          "seeding": "Seeding with the new .torrent.",
+          "incomplete": "New .torrent blocked. Some pieces are incomplete or still being checked.",
+          "unavailable": "New .torrent blocked. Could not read the files. Will retry.",
+          "busy": "New .torrent blocked. A replacement is already running or the torrent is in use.",
+          "invalid": "New .torrent blocked. Check the file and allowed trackers.",
+          "refused": "New .torrent blocked. The tracker refused the announce."
+        },
         "undone": "Back to the original .torrent.",
         "failed": "The .torrent was not replaced: {{reason}}",
         "reasons": {
+          "unknown": "the file could not be saved.",
           "noOriginal": "the original .torrent is not on this server.",
           "mismatch": "it does not describe the same files as this pack.",
           "tracker": "it has none of the seed trackers in the settings.",

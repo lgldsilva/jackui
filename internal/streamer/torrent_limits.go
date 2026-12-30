@@ -128,6 +128,9 @@ func (s *Streamer) enforceLimitsLocked(e *entry, now time.Time) {
 	down, up := torrentLimiter(l.downTo, l.downNow), torrentLimiter(l.upTo, l.up)
 	if down != l.downTo || up != l.upTo || e.t != l.on {
 		e.t.SetRateLimiters(down, up)
+		if e.twin != nil {
+			e.twin.SetRateLimiters(down, up)
+		}
 		l.downTo, l.upTo, l.on = down, up, e.t
 	}
 }

@@ -2811,10 +2811,21 @@
         "button": "Trocar .torrent",
         "pick": "Escolher o novo arquivo .torrent",
         "hint": "Use quando o tracker reemitiu o .torrent destes mesmos arquivos. Nada é baixado nem enviado de novo.",
-        "done": "Novo .torrent aceito. O seed com ele começa em até um minuto.",
+        "status": {
+          "saved": "Novo .torrent salvo.",
+          "waiting": "Aguardando o seed do pacote original.",
+          "paused": "Aguardando a retomada do pacote pausado.",
+          "seeding": "Semeando com o novo .torrent.",
+          "incomplete": "Seed do novo .torrent impedido. Há peças incompletas ou em verificação.",
+          "unavailable": "Seed do novo .torrent impedido. Não foi possível ler os arquivos. Tentaremos novamente.",
+          "busy": "Seed do novo .torrent impedido. Já existe uma substituição ou o torrent está em uso.",
+          "invalid": "Seed do novo .torrent impedido. Confira o arquivo e os trackers permitidos.",
+          "refused": "Seed do novo .torrent impedido. O tracker recusou o anúncio."
+        },
         "undone": "Voltou ao .torrent original.",
         "failed": "O .torrent não foi trocado: {{reason}}",
         "reasons": {
+          "unknown": "não foi possível salvar o arquivo.",
           "noOriginal": "o .torrent original não está neste servidor.",
           "mismatch": "ele não descreve os mesmos arquivos deste pacote.",
           "tracker": "ele não tem nenhum dos trackers de seed das configurações.",
