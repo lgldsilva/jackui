@@ -121,9 +121,13 @@ func (r *dataRefs) pieceLimit(meta *torrentMeta) int {
 }
 
 // numbers returns first <= n < end.
-func numbers(first, end int64) (out []int64) {
-	for n := first; n < end; n++ {
-		out = append(out, n)
+func numbers(first, end int64) []int64 {
+	if first >= end {
+		return nil
+	}
+	out := make([]int64, end-first)
+	for i := range out {
+		out[i] = first + int64(i)
 	}
 	return out
 }
