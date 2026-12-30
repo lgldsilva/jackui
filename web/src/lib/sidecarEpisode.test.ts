@@ -12,7 +12,9 @@ describe('sidecarFitsVideo', () => {
     ['T01E02, Portuguese season mark', 'Serie.T01E01.mkv', [], 'Serie.T01E02.srt', false],
     ['episodes with no season mark', 'Anime - 01.mkv', ['Anime - 02.mkv'], 'Anime - 02.pt.srt', false],
     ['one stem is the start of another', 'Ep 1.mkv', ['Ep 10.mkv'], 'Ep 10.pt.srt', false],
-    ['longest stem wins', 'Film Part 2.mkv', ['Film.mkv'], 'Film Part 2.srt', true],
+    ['a longer title', 'Film Part 2.mkv', ['Film.mkv'], 'Film Part 2.srt', true],
+    ['a longer title whose video has more in its name', 'Alien.Romulus.1080p.mkv', ['Alien.mkv'], 'Alien.Romulus.pt-BR.srt', true],
+    ['language and kind after the name', 'Ep 1.mkv', ['Ep 2.mkv'], 'Ep 2.pt-BR.forced.srt', false],
     ['no mark at all', 'Serie.S01E01.mkv', [], 'pt.srt', true],
     ['range in the folder, local bare names', '/tv/Serie.S01E01-E10/Serie.S01E02.mkv', [], 'Serie.S01E02.pt.srt', true],
     ['range in the folder, another episode', '/tv/Serie.S01E01-E10/Serie.S01E02.mkv', [], 'Serie.S01E01.pt.srt', false],
@@ -28,7 +30,7 @@ describe('sidecarFitsVideo', () => {
     ['picture size is no episode', 'Serie.1920x1080.mkv', [], 'Serie.1280x720.pt.srt', true],
     ['codec after the audio channels is no episode', 'Film.5.1x264.mkv', [], 'Film.1x265.pt.srt', true],
   ])('%s', (_, selected, others, sidecar, fits) => {
-    expect(sidecarFitsVideo(sidecar, selected, [selected, ...others]) !== false).toBe(fits)
+    expect(sidecarFitsVideo(sidecar, selected, [selected, ...others])).toBe(fits)
   })
 })
 
@@ -42,7 +44,11 @@ describe('pickSidecar', () => {
     ['the same subtitle in another format', ['/a/Anime - 01.mkv'], ['Anime - 01.pt.ass', 'Anime - 02.pt.srt', 'Anime - 01.pt.srt'], 'Anime - 01.pt.srt'],
     ['the same subtitle, language spelt otherwise', ['x.mkv'], ['Film.pt.ass', 'Film.por.srt'], 'Film.por.srt'],
     ['a sequel is not the film', ['/a/Film.mkv'], ['Film.pt.ass', 'Film 2.pt.srt'], undefined],
-    ['numbered tracks of the episode folder', ['Serie.S01E01.mkv'], ['Subs/Serie.S01E01/2_por.ass', 'Subs/Serie.S01E01/3_por.srt'], 'Subs/Serie.S01E01/3_por.srt'],
+    ['a sequel named by a word', ['/a/Alien.mkv'], ['Alien.PT-BR.ass', 'Alien.Romulus.PT-BR.srt'], undefined],
+    ['the same episode number of another show', ['/a/Fallout.S01E01.mkv'], ['Fallout.S01E01.pt.ass', 'Andor.S01E01.pt.srt'], undefined],
+    ['another part of the episode', ['Show.S01E01.Part1.mkv', 'Show.S01E01.Part2.mkv'], ['Show.S01E01.Part1.pt.ass', 'Show.S01E01.Part2.pt.srt'], undefined],
+    ['the same name in another folder', ['S1/01.mkv'], ['S1/01.pt.ass', 'Other/01.pt.srt'], undefined],
+    ['a longer title listed first', ['Alien.Romulus.1080p.mkv', 'Alien.mkv'], ['Alien.Romulus.pt.srt', 'Zeta.pt.srt'], 'Alien.Romulus.pt.srt'],
     ['a readable first choice', ['/a/Anime - 01.mkv'], ['Anime - 01.pt.srt', 'Anime - 02.pt.srt'], 'Anime - 01.pt.srt'],
     ['another episode listed first', ['S01E02.mkv'], ['S01E01.pt.srt', 'S01E02.pt.srt'], 'S01E02.pt.srt'],
   ])('%s', (_, videos, sidecars, picked) => {
