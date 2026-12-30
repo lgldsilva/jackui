@@ -218,9 +218,10 @@ type fakeSeeder struct {
 	block     chan struct{} // ResolveMetainfo waits on it when set
 	entered   chan struct{} // ResolveMetainfo signals its entry when set (buffered)
 	relocated map[metainfo.Hash]bool
-	relocate  bool // EnsureActive opens on the relocated storage
-	tracker   bool // MatchesSeedTrackerCached
-	refused   bool // TrackerRefused
+	relocate  bool                        // EnsureActive opens on the relocated storage
+	tracker   bool                        // MatchesSeedTrackerCached
+	refused   bool                        // TrackerRefused
+	twins     []map[metainfo.Hash][]int64 // SyncTwins calls
 	// ensureErr fails EnsureActive; ensureBlock/ensureEntered gate it so a
 	// test can hold one activation in flight.
 	ensureErr     error
@@ -300,7 +301,14 @@ func (f *fakeSeeder) IsRelocated(h metainfo.Hash) bool {
 	}
 	return relocated
 }
-func (f *fakeSeeder) TrackerRefused(metainfo.Hash) bool           { return f.refused }
+func (f *fakeSeeder) TwinPaths(map[metainfo.Hash][]int64) map[metainfo.Hash]map[string]int64 {
+	return nil
+}
+func (f *fakeSeeder) WithdrawTwin(metainfo.Hash) {}
+func (f *fakeSeeder) SyncTwins(wanted map[metainfo.Hash][]int64) {
+	f.twins = append(f.twins, wanted)
+}
+func (f *fakeSeeder) TrackerRefused(metainfo.Hash, int64) bool    { return f.refused }
 func (f *fakeSeeder) MatchesSeedTrackerCached(metainfo.Hash) bool { return f.tracker }
 
 func (f *fakeSeeder) counts() (resolves, drops, ensured int) {

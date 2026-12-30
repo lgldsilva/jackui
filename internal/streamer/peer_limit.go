@@ -24,7 +24,7 @@ func (s *Streamer) SetPeerLimit(hash metainfo.Hash, limit int) error {
 	}
 	e.peerLimit = min(limit, MaxPeerLimit)
 	if !e.paused {
-		e.t.SetMaxEstablishedConns(e.peerLimit)
+		e.setConns(e.peerLimit)
 	}
 	return nil
 }
@@ -43,4 +43,11 @@ func (s *Streamer) connsForLocked(e *entry) int {
 		return e.peerLimit
 	}
 	return s.cfg.establishedConns()
+}
+
+func (e *entry) setConns(n int) {
+	e.t.SetMaxEstablishedConns(n)
+	if e.twin != nil {
+		e.twin.SetMaxEstablishedConns(n)
+	}
 }

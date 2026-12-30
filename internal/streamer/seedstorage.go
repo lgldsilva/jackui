@@ -38,7 +38,9 @@ func (s *Streamer) relocatedStorage(info *metainfo.Info, hash metainfo.Hash) sto
 	return nil
 }
 
-func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, layout map[int]string) storage.ClientImpl {
+// layoutClient: hash is whose selection and piece verdicts count, the
+// torrent being opened or the one it is a twin of.
+func (s *Streamer) layoutClient(info *metainfo.Info, hash metainfo.Hash, layout map[int]string) readOnlyClient {
 	relocated := newFileIndexSet()
 	for i, p := range layout {
 		if p != "" {
@@ -46,7 +48,14 @@ func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, la
 		}
 	}
 	active, _ := s.activeFiles(hash)
-	return readOnlyClient{relocated: relocated, layout: layout, gate: newSeedGate(info, layout, active), inner: storage.NewFileOpts(storage.NewFileClientOpts{
+	completion := newLayoutCompletion(info, relocated, s.relocatedPieceCompletion())
+	gate := newSeedGate(info, layout, active)
+	return readOnlyClient{completion: &completion, relocated: relocated, layout: layout, gate: gate}
+}
+
+func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, layout map[int]string) readOnlyClient {
+	st := s.layoutClient(info, hash, layout)
+	st.inner = storage.NewFileOpts(storage.NewFileClientOpts{
 		// ClientBaseDir only roots the FilePathMaker fallback below.
 		ClientBaseDir: s.cfg.DataDir,
 		// Completion must come from a real hash check ("verify passes"), never
@@ -57,7 +66,7 @@ func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, la
 		// default client's Bolt, so no lock clash), so only the first activation
 		// hashes the bulk file; later boots/reseeds reuse the verdict. Pieces with
 		// bytes in the piece cache are checked again on every activation.
-		PieceCompletion: newLayoutCompletion(info, relocated, s.relocatedPieceCompletion()),
+		PieceCompletion: st.completion,
 		UsePartFiles:    g.Some(false),
 		// These files may live on a Drive mount. A page fault on a mapped file
 		// keeps its scheduler slot (P) while the network answers, a read call
@@ -68,7 +77,8 @@ func (s *Streamer) storageFromLayout(info *metainfo.Info, hash metainfo.Hash, la
 		// verbatim (joined under "/", it stays a valid sub-path).
 		TorrentDirMaker: func(string, *metainfo.Info, metainfo.Hash) string { return string(os.PathSeparator) },
 		FilePathMaker:   s.layoutFilePathMaker(info, layout, nil),
-	})}
+	})
+	return st
 }
 
 // statFS stats relocated files: bounded only under the Drive seed roots

@@ -1,7 +1,6 @@
 import { useGoals } from '../../lib/seedGoals'
 import { DriveTorrentDetails } from './DriveTorrentDetails'
 import { amigos } from '../../lib/trackerScope'
-import axios from 'axios'
 import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Clock, FolderOpen, Loader2, Play, Radio, Square, Server, X } from 'lucide-react'
@@ -9,20 +8,14 @@ import { cancelPack, resumePack, setPackSeed, type PublicationPack } from '../..
 import { packActive, packDoneBytes, packFilterFor, packPercent, packTab, type PackThrottle } from '../../lib/drivePacks'
 import type { Tab } from '../downloads/tabs'
 import { formatBytes } from '../../lib/format'
-import { errMessage } from '../../lib/errMessage'
+import { serverText } from '../../lib/serverText'
 import { batchReason } from '../../lib/driveDirect'
-
-// serverText is the server's own error text when it sent one.
-function serverText(e: unknown): string {
-  const data: unknown = axios.isAxiosError(e) ? e.response?.data : undefined
-  const msg = typeof data === 'object' && data !== null ? (data as { error?: unknown }).error : undefined
-  return typeof msg === 'string' ? msg : errMessage(e)
-}
 import { ActionButton } from '../downloads/ActionButton'
 import { packSeedProblem, seedReasonText } from '../../lib/seedReason'
 import { DriveBadge, Notice, uploadEta, SeedLocation } from './DrivePublicationCard'
 import { CardProgress, CardShell, FileListContext, RateChips, type CardTone } from '../downloads/CardParts'
 import { DrivePackFiles } from './DrivePackFiles'
+import { ReplaceTorrentButton } from './ReplaceTorrentButton'
 
 // packTone is the card tone a download in the same state would have.
 function packTone(p: PublicationPack): CardTone {
@@ -160,6 +153,7 @@ export function DrivePackCard({ pack, tab, seedable, throttle, onChanged }: {
           <ActionButton onClick={() => action.run('stopAll')} disabled={action.busy !== null} variant="neutral"
             icon={<Square className="w-3.5 h-3.5" />} label={t('publication.pack.stopAll')} />
         )}
+        {seedable && pack.seedRequested > 0 && <ReplaceTorrentButton pack={pack} disabled={action.busy !== null} />}
         {pack.waiting + pack.running > 0 && (
           <ActionButton onClick={() => action.run('cancel')} disabled={action.busy !== null} variant="danger"
             icon={action.busy === 'cancel' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}

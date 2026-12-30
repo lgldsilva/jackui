@@ -115,12 +115,8 @@ func (h *Handler) methodTorrentReannounce(args map[string]interface{}, ident rpc
 		if err != nil {
 			return nil
 		}
-		client := h.streamer.Client()
-		if client == nil {
-			return nil
-		}
-		t, ok := client.Torrent(hh)
-		if !ok {
+		t := h.streamer.ActiveTorrent(hh)
+		if t == nil {
 			return nil
 		}
 		// Torrent.KnownSwarm() refreshes peer info; the internal tracker

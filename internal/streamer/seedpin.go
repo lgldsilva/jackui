@@ -44,13 +44,16 @@ func (s *Streamer) markRelocated(hash metainfo.Hash, t *torrent.Torrent, layout 
 	if layout == nil {
 		delete(s.relocatedTorrents, hash)
 		delete(s.relocatedFiles, hash)
+		delete(s.relocatedLayouts, hash)
 		return
 	}
 	if s.relocatedTorrents == nil {
 		s.relocatedTorrents = make(map[metainfo.Hash]*torrent.Torrent)
 		s.relocatedFiles = make(map[metainfo.Hash]map[string]bool)
+		s.relocatedLayouts = make(map[metainfo.Hash]map[int]string)
 	}
 	s.relocatedTorrents[hash] = t
+	s.relocatedLayouts[hash] = layout
 	files := make(map[string]bool, len(layout))
 	for _, p := range layout {
 		files[filepath.Clean(p)] = true
@@ -62,6 +65,7 @@ func (s *Streamer) markRelocated(hash metainfo.Hash, t *torrent.Torrent, layout 
 func (s *Streamer) forgetRelocatedLocked(hash metainfo.Hash) {
 	delete(s.relocatedTorrents, hash)
 	delete(s.relocatedFiles, hash)
+	delete(s.relocatedLayouts, hash)
 	delete(s.seedGates, hash)
 	s.refusals.forget(hash)
 	s.sources.forget(hash)

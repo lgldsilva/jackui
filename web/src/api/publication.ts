@@ -203,6 +203,7 @@ export const getBatchJob = async (id: string): Promise<BatchJob> => {
 
 // A pack: every file of one multi-file torrent sent to one Drive destination.
 export type PublicationPack = {
+  replacementStatus?: 'saved' | 'waiting' | 'paused' | 'seeding' | 'incomplete' | 'unavailable' | 'busy' | 'invalid' | 'refused'
   trackerDomains?: string[]
   infoHash: string
   accountId: string
@@ -281,6 +282,17 @@ export async function setPackSeed(pack: PackRef, start: boolean): Promise<number
   const data = { accountId: pack.accountId, logicalId: pack.logicalId }
   const response = await api.request<{ changed: number }>({ method: start ? 'POST' : 'DELETE', url, data })
   return response.data.changed
+}
+
+// replacePackTorrent gives a pack seeding from Drive the .torrent its tracker
+// issued again; the original one undoes it.
+export async function replacePackTorrent(pack: PackRef, file: File): Promise<{ undone: boolean }> {
+  const form = new FormData()
+  form.append('accountId', pack.accountId)
+  form.append('logicalId', pack.logicalId)
+  form.append('file', file)
+  const url = `/publication/packs/${encodeURIComponent(pack.infoHash)}/torrent`
+  return (await api.post<{ undone: boolean }>(url, form, { headers: { 'Content-Type': 'multipart/form-data' } })).data
 }
 
 /** Address of a published file's page in Google Drive. */

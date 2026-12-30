@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/anacrolix/torrent/metainfo"
 
@@ -61,6 +62,8 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 	if !ok {
 		return // a row could not be read: decide nothing this tick
 	}
+	wanted := twinsWanted(states, lv)
+	twins := twinScan{wanted, r.Seeder.TwinPaths(wanted), r.Seeder}
 	released := map[int64]bool{}
 	refused := map[packKey]bool{}
 	for _, st := range states {
@@ -82,10 +85,22 @@ func (r *Reconciler) reconcileLinks(ctx context.Context, links []Link, owners ma
 		case !lv.wanted(st):
 			r.forget(ctx, st, lv)
 		default:
-			r.keepHealthy(ctx, st, refused)
+			r.keepHealthy(ctx, st, refused, twins)
 		}
 	}
+	twins.finish(r.fs.Lstat)
 	r.sweepOrphans(ctx, lv)
+}
+
+// twinsWanted lists, by torrent, the owners with a live Drive seed of it.
+func twinsWanted(states []linkState, lv live) map[metainfo.Hash][]int64 {
+	out := map[metainfo.Hash][]int64{}
+	for _, st := range states {
+		if lv.wanted(st) && st.row.KeepSeeding && !slices.Contains(out[st.hash], st.OwnerID) {
+			out[st.hash] = append(out[st.hash], st.OwnerID)
+		}
+	}
+	return out
 }
 
 func (r *Reconciler) loadLinks(ctx context.Context, links []Link, owners map[int64]error) ([]linkState, live, bool) {
@@ -168,13 +183,15 @@ func (r *Reconciler) loadLink(ctx context.Context, l Link) (*linkState, error) {
 // torrent its tracker refuses keeps running and is reported on one link of the
 // pack (told holds the packs already reported this tick): one reason is enough
 // to stop it counting as seeded, and a pack may have thousands of files.
-func (r *Reconciler) keepHealthy(ctx context.Context, st linkState, told map[packKey]bool) {
+func (r *Reconciler) keepHealthy(ctx context.Context, st linkState, told map[packKey]bool, twins twinScan) {
 	r.unpark(st.hash)
 	r.Seeder.PinSeed(st.hash)
 	if !st.row.KeepSeeding {
 		return
 	}
-	if err := checkFile(st.row.FilePath, st.row.FileSize, r.fs.Lstat); err != nil {
+	err := checkFile(st.row.FilePath, st.row.FileSize, r.fs.Lstat)
+	twins.checked(st, err)
+	if err != nil {
 		r.setError(ctx, st.IntentID, st.SeedError, errMountUnavailable.Error())
 		return
 	}
@@ -183,7 +200,7 @@ func (r *Reconciler) keepHealthy(ctx context.Context, st linkState, told map[pac
 		return
 	}
 	reason := ""
-	if key := keyOf(st); !told[key] && r.Seeder.TrackerRefused(st.hash) {
+	if key := keyOf(st); !told[key] && r.Seeder.TrackerRefused(st.hash, st.OwnerID) {
 		told[key] = true
 		reason = errTrackerRefused.Error()
 	}

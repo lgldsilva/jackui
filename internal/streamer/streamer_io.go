@@ -233,6 +233,7 @@ func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
 	delete(s.active, hash)
 	s.forgetRelocatedLocked(hash)
 	s.mu.Unlock()
+	s.closeTwin(hash)
 	e.t.Drop()
 	s.applyAccessStamps([]accessStamp{stamp})
 	s.purgeVerifiedFiles(hash)

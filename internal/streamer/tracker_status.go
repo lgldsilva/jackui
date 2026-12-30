@@ -259,7 +259,12 @@ func (r *trackerRefusals) refused(h metainfo.Hash, among []endpoint) bool {
 
 // TrackerRefused reports whether the seed-trackers a torrent has now (they may
 // have been replaced) turn it down: it runs, but seeds nothing they count.
-func (s *Streamer) TrackerRefused(hash metainfo.Hash) bool {
+// An owner whose replacement .torrent runs is told about that one: it announces
+// to the tracker that turned the seed's own down.
+func (s *Streamer) TrackerRefused(hash metainfo.Hash, owner int64) bool {
+	if tw := s.twinOf(hash); tw != nil && tw.from.owner == owner {
+		hash = tw.t.InfoHash()
+	}
 	if !s.refusals.any(hash) {
 		return false
 	}

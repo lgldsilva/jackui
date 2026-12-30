@@ -9,6 +9,8 @@ import (
 // entry is the internal bookkeeping for one active torrent.
 type entry struct {
 	t          *torrent.Torrent
+	twin       *torrent.Torrent // control mirror only, guarded by s.mu
+	twinRetry  packRetry        // failed mount validation for this handle, guarded by s.mu
 	lastAccess time.Time
 	resolvedAt time.Time // last registration by previews alone, zero once in foreground use
 	// Rate sampling: anacrolix only exposes cumulative byte counters, so we cache the

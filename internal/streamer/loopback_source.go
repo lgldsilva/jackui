@@ -225,6 +225,13 @@ func (s *Streamer) EditTrackers(h metainfo.Hash, tiers [][]string, replace bool)
 	if s.client == nil {
 		return ErrTorrentNotActive
 	}
+	s.twinMu.Lock()
+	defer s.twinMu.Unlock()
+	for _, tw := range s.twins {
+		if tw.t.InfoHash() == h {
+			return ErrTorrentNotActive
+		}
+	}
 	return s.withTrackers([]metainfo.Hash{h}, tiers, func() error {
 		t, ok := s.client.Torrent(h)
 		if !ok {

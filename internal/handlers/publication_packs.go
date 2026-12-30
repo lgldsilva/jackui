@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
 
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
@@ -38,6 +39,9 @@ type PublicationPacks interface {
 
 // publicationPackView is what a user sees of a pack.
 type publicationPackView struct {
+	// ReplacementStatus is the caller's own upload, never a tracker URL.
+	ReplacementStatus string `json:"replacementStatus,omitempty"`
+
 	TrackerDomains []string `json:"trackerDomains,omitempty"`
 	InfoHash       string   `json:"infoHash"`
 	AccountID      string   `json:"accountId"`
@@ -178,6 +182,10 @@ func registerPublicationPacks(p *gin.RouterGroup, deps PublicationUserDeps, view
 		for _, pk := range list {
 			v := packViewOf(pk, deps.Progress)
 			v.TrackerDomains = domains[pk.InfoHash]
+			var old metainfo.Hash
+			if deps.PackTorrents != nil && old.FromHexString(pk.InfoHash) == nil {
+				v.ReplacementStatus = deps.PackTorrents.ReplacementStatus(old, c.GetInt64(publicationUserKey))
+			}
 			v.withThrottle(throttles)
 			out = append(out, v)
 		}

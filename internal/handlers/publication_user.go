@@ -44,6 +44,9 @@ type PublicationUserDeps struct {
 	// Packs lists and controls the caller's packs (nil: the pack routes are
 	// not mounted and GET /intents ignores ?standalone).
 	Packs PublicationPacks
+	// PackTorrents replaces the .torrent of a pack that seeds from Drive (nil,
+	// off the primary: the route says where to do it).
+	PackTorrents PackTorrents
 	// Throttles shows Drive throttles on the pack cards (nil: none shown).
 	Throttles PublicationThrottles
 	// Batches runs batch requests in the background (nil Runner: the batch
@@ -134,6 +137,7 @@ func RegisterPublicationUser(g *gin.RouterGroup, deps PublicationUserDeps) {
 	}
 	if deps.Packs != nil {
 		registerPublicationPacks(p, deps, view)
+		registerPackTorrent(p, deps)
 		if seeds, ok := deps.Seeds.(packSeeds); ok {
 			registerPackSeed(p, seeds)
 		}

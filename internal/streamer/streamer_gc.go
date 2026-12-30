@@ -196,6 +196,9 @@ func (s *Streamer) dropIdleTorrents(now time.Time) []metainfo.Hash {
 	// Drop takes the anacrolix client lock and waits for the storage to close
 	// (mmap unmap / file close); under s.mu that stalled every streaming Read,
 	// which takes s.mu in bumpAccess.
+	for _, h := range dropped {
+		s.closeTwin(h)
+	}
 	for _, t := range victims {
 		t.Drop()
 	}
@@ -214,7 +217,7 @@ func (s *Streamer) watchOrphans() {
 		return
 	}
 	// client.Torrents() takes the client's own lock — never call it under s.mu.
-	nClient := len(s.client.Torrents())
+	nClient := len(s.client.Torrents()) - s.twinCount()
 	s.mu.Lock()
 	active := len(s.active)
 	if nClient > active {

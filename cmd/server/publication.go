@@ -444,6 +444,10 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 	}
 	handlers.RegisterPublicationAdmin(adminAPI, deps.publication.registry)
 	var primary handlers.PublicationProgress
+	var packTorrents handlers.PackTorrents
+	if !deps.cfg.IsEdge() && deps.streamSrv != nil {
+		packTorrents = deps.streamSrv
+	}
 	if !deps.cfg.IsEdge() && deps.publication.progress != nil {
 		primary = deps.publication.progress
 	}
@@ -451,7 +455,7 @@ func registerPublicationRoutes(api, adminAPI *gin.RouterGroup, deps *appDeps) {
 		Intents: deps.publication.intents, Destinations: deps.publication.registry, Progress: deps.publication.userProgress(),
 		Seeds: deps.publication.seeds, Archive: limitsArchive{deps.publication.intents, deps.downloadsStore}, UserOf: publicationUser, Files: deps.publication.files,
 		Nodes: publicationNodesOf(deps.publication.nodes), NodeID: deps.publication.nodeID, Curtain: publicationCurtainOf(deps),
-		Packs: deps.publication.intents, Throttles: publicationThrottlesOf(deps.publication.nodes),
+		Packs: deps.publication.intents, PackTorrents: packTorrents, Throttles: publicationThrottlesOf(deps.publication.nodes),
 		Batches: publicationBatches(deps.publication.requests, deps.publication.batches)})
 }
 
