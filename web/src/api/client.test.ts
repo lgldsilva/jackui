@@ -8,6 +8,7 @@ const postMock = vi.fn()
 vi.mock('./http', () => ({
   api: { get: (...a: unknown[]) => getMock(...a), post: (...a: unknown[]) => postMock(...a), delete: vi.fn() },
   withToken: (u: string) => u,
+  privately: () => undefined,
   fetchMediaToken: vi.fn(),
   MAGNET_PREFIX: 'magnet:?xt=urn:btih:',
 }))
