@@ -147,7 +147,7 @@ async function linkMetadata(result: SearchResult, signal: AbortSignal) {
   }
 }
 
-async function resolve(item: Candidate, cache: Map<string, Metadata>, signal: AbortSignal) {
+async function resolve(item: Candidate, cache: Map<string, Metadata>, signal: AbortSignal, requireFile: boolean) {
   const { result, hash, single } = item
   let meta = cache.get(hash)
   let source = result.magnetUri || result.link
@@ -155,7 +155,7 @@ async function resolve(item: Candidate, cache: Map<string, Metadata>, signal: Ab
     meta = await linkMetadata(result, signal)
     if (meta) source = result.link
   }
-  if (!meta && !single) meta = await readMetadata({ magnet: result.magnetUri }, signal)
+  if (!meta && (requireFile || !single)) meta = await readMetadata({ magnet: result.magnetUri }, signal)
   const infoHash = meta ? canonicalInfoHash(meta.infoHash) : hash
   if (!infoHash || (hash && hash !== infoHash)) throw new Error('Inconsistent torrent identity')
   const files = meta?.files ?? []
@@ -207,7 +207,8 @@ export async function findSeriesSources(catalog: SeriesCatalog, signal: AbortSig
   onProgress?.(done, releases.length)
   const sets = await bounded(releases, signal, async item => {
     try {
-      return picks(catalog, await resolve(item, cache, signal), item.single)
+      // A skipped season query could have labelled this same magnet differently.
+      return picks(catalog, await resolve(item, cache, signal, season !== undefined), item.single)
     } catch {
       failedMetadata++
       return new Map<string, SeriesSource>()

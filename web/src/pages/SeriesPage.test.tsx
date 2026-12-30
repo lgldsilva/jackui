@@ -1,5 +1,6 @@
 import i18n from '../lib/i18n'
-import { render, fireEvent, screen, cleanup, waitFor } from '@testing-library/react'
+import { act, render, fireEvent, screen, cleanup, waitFor } from '@testing-library/react'
+import { deferred } from '../lib/deferred.testutil'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { beforeEach, afterEach, vi, it, expect } from 'vitest'
 import SeriesPage from './SeriesPage'
@@ -396,9 +397,13 @@ it('keeps the chosen season through a failed search', async () => {
   expect(m.find.mock.calls.map(c => c[3])).toEqual([2, 2])
 })
 
-it('cancels a season search and keeps the choice', async () => {
-  m.find.mockImplementation(() => new Promise(() => {}))
-  const view = page()
+it('keeps the new season preview when the cancelled search finishes last', async () => {
+  const season1 = deferred<typeof choices>()
+  const season2 = deferred<typeof choices>()
+  m.find.mockImplementation(async (_c, _signal, _progress, season) => ({
+    choices: await (season === 1 ? season1 : season2).promise, failedSearches: 0, failedMetadata: 0,
+  }))
+  page()
   fireEvent.change(await screen.findByLabelText('Temporada'), { target: { value: '2' } })
   fireEvent.click(screen.getByText('Pesquisar fontes'))
   const select = screen.getByLabelText<HTMLSelectElement>('Temporada')
@@ -411,7 +416,13 @@ it('cancels a season search and keeps the choice', async () => {
   expect(select).toHaveValue('2')
   fireEvent.change(select, { target: { value: '' } })
   expect(screen.getByText('Baixar todos')).toBeTruthy()
-  view.unmount()
+  fireEvent.change(select, { target: { value: '1' } })
+  fireEvent.click(screen.getByText('Pesquisar fontes'))
+  await act(async () => season1.resolve(choices.slice(0, 3)))
+  await screen.findByText('Revisar downloads')
+  await act(async () => season2.resolve(choices.slice(3)))
+  expect(screen.getByText('Temporada 1 · 3 ep.')).toBeVisible()
+  expect(screen.queryByText(/Temporada 2/)).toBeNull()
   expect(m.enqueue).not.toHaveBeenCalled()
 })
 
