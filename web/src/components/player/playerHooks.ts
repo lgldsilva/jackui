@@ -390,13 +390,12 @@ export function useTrackProbe(opts: TrackProbeOpts) {
     void run(false)
 
     const videoPath = info.files?.find(f => f.index === selectedFile)?.path ?? ''
-    const videoPaths = info.files?.filter(f => f.isVideo).map(f => f.path) ?? []
     // Sidecar subtitle files (separate .srt in the torrent) — cheap, parallel with probe
     streamSidecars(info.infoHash, selectedFile)
       .then(list => {
         if (cancelled) return
         setSidecars(list ?? [])
-        const pt = pickSidecar(list, videoPath, videoPaths)
+        const pt = pickSidecar(list, videoPath)
         if (pt) onDiscover('sidecar', pt.index)
       })
       .catch(() => { if (!cancelled) setSidecars([]) })
