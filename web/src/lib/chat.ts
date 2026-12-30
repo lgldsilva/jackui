@@ -2,6 +2,17 @@ import type { ChatAudio, ChatIntent, ChatPrevious, ChatResolution } from '../api
 import type { SearchResult } from '../api/client'
 import type { ManagerFile, ManagerFilesResponse } from '../components/downloads/manager/filesApi'
 import { groupByInfoHash } from './group'
+import { buildLibraryKeywords, matchesLibraryFile } from './chatMatch'
+
+export {
+  buildLibraryKeywords,
+  extractYears,
+  matchesLibraryFile,
+  normalizeText,
+  normalizeTokens,
+  pickSearchWord,
+  stripAccents,
+} from './chatMatch'
 
 export const MAX_CHAT_TURNS = 50
 export const MAX_CHAT_MESSAGE_LEN = 500
@@ -10,33 +21,7 @@ export const LIBRARY_PAGE_SIZE = 200
 export const LIBRARY_DISPLAY_STEP = 10
 export const SEARCH_DISPLAY_LIMIT = 10
 
-const NUMBER_WORDS: Readonly<Record<string, string>> = {
-  i: '1', ii: '2', iii: '3', iv: '4', v: '5',
-  vi: '6', vii: '7', viii: '8', ix: '9', x: '10',
-  xi: '11', xii: '12', xiii: '13', xiv: '14', xv: '15',
-  xvi: '16', xvii: '17', xviii: '18', xix: '19', xx: '20',
-  um: '1', uma: '1', dois: '2', duas: '2', tres: '3', quatro: '4', cinco: '5',
-  seis: '6', sete: '7', oito: '8', nove: '9', dez: '10',
-  onze: '11', doze: '12', treze: '13', quatorze: '14', catorze: '14', quinze: '15',
-  dezesseis: '16', dezessete: '17', dezoito: '18', dezenove: '19', vinte: '20',
-  one: '1', two: '2', three: '3', four: '4', five: '5',
-  six: '6', seven: '7', eight: '8', nine: '9', ten: '10',
-  eleven: '11', twelve: '12', thirteen: '13', fourteen: '14', fifteen: '15',
-  sixteen: '16', seventeen: '17', eighteen: '18', nineteen: '19', twenty: '20',
-}
-
-const STOP_WORDS: ReadonlySet<string> = new Set([
-  'a', 'o', 'as', 'os', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
-  'the', 'an', 'of', 'and', 'in', 'to', 'for', 'on', 'at', 'by', 'with',
-  'la', 'le', 'les', 'el', 'los', 'las', 'un', 'una',
-])
-
-// Regex keeps both EN/PT release markers in one matcher and avoids literal UI-word false positives in check-i18n.
-const MARKER_RE = /^(?:part[e]?|pt|temporada|season|temp|episodio|episode|ep|capitulo|chapter|volume|vol|filme|movie|serie|series|complete|completa|collection|trilogy)$/
-
-const YEAR_RE = /(?:^|[^0-9])(18[89]\d|19\d{2}|20\d{2})(?![0-9pPiI])/g
-const SE_RE = /\bs(\d{1,3})\s*e(\d{1,3})\b|\b(\d{1,2})x(\d{1,3})\b/gi
-const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)\s*(\d{1,3})\b/gi
+export type ChatStage = 'interpreting' | 'library' | 'search'
 
 export type LibrarySearchPageFetcher = (
   params: { limit: number; cursor?: string; search: string },
@@ -66,139 +51,6 @@ export type ChatErrorKind =
 export type ChatErrorInfo = {
   kind: ChatErrorKind
   retryAfterSec?: number
-}
-
-export function stripAccents(value: string): string {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-}
-
-function normalizeNumberToken(token: string): string {
-  if (/^\d+$/.test(token)) {
-    const n = Number(token)
-    if (n >= 1 && n <= 20) return String(n)
-    return token
-  }
-  return NUMBER_WORDS[token] ?? token
-}
-
-export function normalizeText(value: string): string {
-  return stripAccents(value)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-}
-
-export function normalizeTokens(value: string): string[] {
-  const clean = normalizeText(value)
-  if (!clean) return []
-  return clean.split(/\s+/).map(normalizeNumberToken)
-}
-
-function isIgnorableKeywordToken(raw: string): boolean {
-  const norm = stripAccents(raw).toLowerCase()
-  if (!norm || /^\d+$/.test(norm)) return true
-  return norm in NUMBER_WORDS || STOP_WORDS.has(norm) || MARKER_RE.test(norm)
-}
-
-export function pickSearchWord(phrase: string): string {
-  const trimmed = phrase.trim()
-  if (!trimmed) return ''
-  const rawWords = trimmed.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  let best = ''
-  for (const word of rawWords) {
-    if (isIgnorableKeywordToken(word)) continue
-    if (word.length > best.length) best = word
-  }
-  return (best || trimmed).toLowerCase()
-}
-
-function addKeywordWithAscii(out: string[], seen: Set<string>, word: string): void {
-  const lower = word.trim().toLowerCase()
-  if (!lower) return
-  for (const candidate of [lower, stripAccents(lower)]) {
-    if (candidate && !seen.has(candidate)) {
-      seen.add(candidate)
-      out.push(candidate)
-    }
-  }
-}
-
-export function buildLibraryKeywords(title: string, aliases: readonly string[] = []): string[] {
-  const out: string[] = []
-  const seen = new Set<string>()
-  for (const phrase of [title, ...aliases]) {
-    addKeywordWithAscii(out, seen, pickSearchWord(phrase))
-  }
-  return out
-}
-
-export function extractYears(name: string): number[] {
-  const years: number[] = []
-  YEAR_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = YEAR_RE.exec(name)) !== null) {
-    years.push(Number(match[1]))
-  }
-  return years
-}
-
-function matchesYear(name: string, targetYear: number): boolean {
-  if (targetYear <= 0) return true
-  const years = extractYears(name)
-  return years.length === 0 || years.includes(targetYear)
-}
-
-function extractSeasonEpisodes(name: string): Array<{ season: number; episode: number }> {
-  const found: Array<{ season: number; episode: number }> = []
-  SE_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = SE_RE.exec(name)) !== null) {
-    const s = Number(match[1] ?? match[3])
-    const e = Number(match[2] ?? match[4])
-    found.push({ season: s, episode: e })
-  }
-  return found
-}
-
-function extractSeasons(name: string): number[] {
-  const seasons = new Set<number>()
-  for (const pair of extractSeasonEpisodes(name)) seasons.add(pair.season)
-  SEASON_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = SEASON_RE.exec(name)) !== null) {
-    seasons.add(Number(match[1] ?? match[2]))
-  }
-  return [...seasons]
-}
-
-function matchesSeasonEpisode(name: string, season: number, episode: number): boolean {
-  if (season <= 0) return true
-  if (episode > 0) {
-    return extractSeasonEpisodes(name).some(p => p.season === season && p.episode === episode)
-  }
-  return extractSeasons(name).includes(season)
-}
-
-function matchTargetTokens(phrase: string): string[] {
-  const tokens = normalizeTokens(phrase)
-  const core = tokens.filter(t => !MARKER_RE.test(t))
-  return core.length > 0 ? core : tokens
-}
-
-function phraseMatchesCandidate(phrase: string, candidateTokens: ReadonlySet<string>): boolean {
-  const target = matchTargetTokens(phrase)
-  return target.length > 0 && target.every(tok => candidateTokens.has(tok))
-}
-
-export function matchesLibraryFile(
-  name: string,
-  intent: Pick<ChatIntent, 'title' | 'aliases' | 'year' | 'season' | 'episode'>,
-): boolean {
-  if (!matchesYear(name, intent.year)) return false
-  if (!matchesSeasonEpisode(name, intent.season, intent.episode)) return false
-  const candidateTokens = new Set(normalizeTokens(name))
-  const phrases = [intent.title, ...(intent.aliases ?? [])]
-  return phrases.some(p => phraseMatchesCandidate(p, candidateTokens))
 }
 
 export function dedupeManagerFiles(items: readonly ManagerFile[]): ManagerFile[] {

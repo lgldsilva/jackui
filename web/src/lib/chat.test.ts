@@ -5,17 +5,11 @@ import type { ManagerFile, ManagerFilesResponse } from '../components/downloads/
 import {
   MAX_CHAT_TURNS,
   appendTurn,
-  buildLibraryKeywords,
   buildSearchQuery,
   classifyChatError,
   dedupeManagerFiles,
-  extractYears,
   filterSearchResults,
   formatSeasonEpisode,
-  matchesLibraryFile,
-  normalizeText,
-  normalizeTokens,
-  pickSearchWord,
   searchLibraryRoundRobin,
   toPreviousIntent,
 } from './chat'
@@ -57,139 +51,6 @@ function makeResult(overrides: Partial<SearchResult>): SearchResult {
     ...overrides,
   }
 }
-
-describe('normalizeText / normalizeTokens', () => {
-  it.each([
-    ['Amélie', 'amelie', ['amelie']],
-    ['Duna.Parte.Dois.2024.mkv', 'duna parte dois 2024 mkv', ['duna', 'parte', '2', '2024', 'mkv']],
-    ['Dune.Part.Two.2024.mkv', 'dune part two 2024 mkv', ['dune', 'part', '2', '2024', 'mkv']],
-    ['Rocky.III.mkv', 'rocky iii mkv', ['rocky', '3', 'mkv']],
-    ['Rocky Three', 'rocky three', ['rocky', '3']],
-    ['Capítulo 02 - Vinte', 'capitulo 02 vinte', ['capitulo', '2', '20']],
-    ['   ', '', []],
-  ])('normalizes %j', (input, expectedText, expectedTokens) => {
-    expect(normalizeText(input)).toBe(expectedText)
-    expect(normalizeTokens(input)).toEqual(expectedTokens)
-  })
-})
-
-describe('pickSearchWord / buildLibraryKeywords', () => {
-  it.each([
-    ['Duna 2', ['duna']],
-    ['O Senhor dos Anéis', ['senhor']],
-    ['Os Anéis', ['anéis', 'aneis']],
-    ['Amélie', ['amélie', 'amelie']],
-    ['Parte Dois', ['parte dois']],
-    ['', []],
-  ])('builds keywords for %j', (title, expected) => {
-    expect(buildLibraryKeywords(title)).toEqual(expected)
-  })
-
-  it('deduplicates keywords across title and aliases and skips markers/numbers', () => {
-    expect(pickSearchWord('Dune Part Two')).toBe('dune')
-    expect(buildLibraryKeywords('Duna 2', ['Dune Part Two', 'Duna Parte Dois', 'Dúna'])).toEqual([
-      'duna',
-      'dune',
-      'dúna',
-    ])
-  })
-})
-
-describe('extractYears / matchesLibraryFile', () => {
-  it('ignores resolutions such as 1080p and 2160p when extracting years', () => {
-    expect(extractYears('Duna.2021.2160p.WEB-DL.mkv')).toEqual([2021])
-    expect(extractYears('Blade.Runner.1080p.mkv')).toEqual([])
-  })
-
-  it.each([
-    {
-      label: 'Duna 2 matches Duna.Parte.Dois.2024.mkv',
-      name: 'Duna.Parte.Dois.2024.mkv',
-      intent: { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 },
-      want: true,
-    },
-    {
-      label: 'Duna 2 matches Dune.Part.Two.2024.mkv',
-      name: 'Dune.Part.Two.2024.mkv',
-      intent: { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 },
-      want: true,
-    },
-    {
-      label: 'Duna 2 rejects Duna.2021.mkv',
-      name: 'Duna.2021.mkv',
-      intent: { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 },
-      want: false,
-    },
-    {
-      label: 'Rocky Three matches Rocky.III.mkv',
-      name: 'Rocky.III.mkv',
-      intent: { title: 'Rocky Three', aliases: [], year: 0, season: 0, episode: 0 },
-      want: true,
-    },
-    {
-      label: 'Rocky Three rejects Rocky.II.mkv',
-      name: 'Rocky.II.mkv',
-      intent: { title: 'Rocky Three', aliases: [], year: 0, season: 0, episode: 0 },
-      want: false,
-    },
-    {
-      label: 'Amélie matches Amelie.2001.mkv',
-      name: 'Amelie.2001.mkv',
-      intent: { title: 'Amélie', aliases: [], year: 0, season: 0, episode: 0 },
-      want: true,
-    },
-    {
-      label: 'Duna (2021) keeps file without year',
-      name: 'Duna.mkv',
-      intent: { title: 'Duna', aliases: [], year: 2021, season: 0, episode: 0 },
-      want: true,
-    },
-    {
-      label: 'Duna (2021) keeps file with matching year',
-      name: 'Duna.2021.1080p.mkv',
-      intent: { title: 'Duna', aliases: [], year: 2021, season: 0, episode: 0 },
-      want: true,
-    },
-    {
-      label: 'Duna (2021) rejects file with different year',
-      name: 'Duna.1984.1080p.mkv',
-      intent: { title: 'Duna', aliases: [], year: 2021, season: 0, episode: 0 },
-      want: false,
-    },
-    {
-      label: 'Season 2 matches S02E03 and rejects S01E03',
-      name: 'Ruptura.S02E03.1080p.mkv',
-      intent: { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 },
-      want: true,
-    },
-    {
-      label: 'Season 2 episode 3 matches 2x03',
-      name: 'Ruptura.2x03.mkv',
-      intent: { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 3 },
-      want: true,
-    },
-    {
-      label: 'Season 2 episode 3 rejects S02E04',
-      name: 'Ruptura.S02E04.mkv',
-      intent: { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 3 },
-      want: false,
-    },
-    {
-      label: 'Season 2 matches Temporada 2',
-      name: 'Ruptura Temporada 2 Completa.mkv',
-      intent: { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 },
-      want: true,
-    },
-    {
-      label: 'Empty title rejects',
-      name: 'Duna.mkv',
-      intent: { title: '', aliases: [], year: 0, season: 0, episode: 0 },
-      want: false,
-    },
-  ])('$label', ({ name, intent, want }) => {
-    expect(matchesLibraryFile(name, intent)).toBe(want)
-  })
-})
 
 describe('dedupeManagerFiles', () => {
   it('keeps the first occurrence per id', () => {

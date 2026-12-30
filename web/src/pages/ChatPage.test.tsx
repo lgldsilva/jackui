@@ -393,7 +393,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(screen.queryByText('Akira')).not.toBeInTheDocument())
   })
 
-  it('cancels previous turn when sending a new message and handles Stop button', async () => {
+  it('cancels previous turn when pressing Stop button before sending again', async () => {
     const first = deferred<ChatIntent>()
     m.interpret.mockReturnValueOnce(first.promise)
     m.interpret.mockResolvedValueOnce(intent({ action: 'unknown' }))
@@ -406,5 +406,101 @@ describe('ChatPage', () => {
 
     send('segundo')
     expect(await screen.findByText(/could not understand/i)).toBeInTheDocument()
+  })
+
+  it('replaces the previous loading card when clicking Search twice without pressing Stop', async () => {
+    const firstSearch = deferred<SearchResult[]>()
+    const secondSearch = deferred<SearchResult[]>()
+    let firstSignal: AbortSignal | undefined
+    m.interpret.mockResolvedValueOnce(intent({
+      action: 'suggest',
+      suggestions: [
+        { title: 'Duna', year: 2021, kind: 'movie' },
+        { title: 'Alien', year: 1979, kind: 'movie' },
+      ],
+    }))
+    m.search
+      .mockImplementationOnce((_q: string, _c: string[], _s: string, _o: unknown, sig?: AbortSignal) => {
+        firstSignal = sig
+        return firstSearch.promise
+      })
+      .mockImplementationOnce(() => secondSearch.promise)
+
+    renderChat()
+    await acceptNotice()
+    send('sugere sci-fi')
+    expect(await screen.findByText('Duna')).toBeInTheDocument()
+
+    const searchButtons = screen.getAllByRole('button', { name: /^search$/i })
+    fireEvent.click(searchButtons[0])
+    await waitFor(() => expect(screen.getAllByText(/searching sources/i)).toHaveLength(1))
+
+    fireEvent.click(searchButtons[1])
+    expect(firstSignal?.aborted).toBe(true)
+    expect(screen.getAllByText(/searching sources/i)).toHaveLength(1)
+
+    secondSearch.resolve([result({ title: 'Alien.1979.1080p' })])
+    expect(await screen.findByText('Alien.1979.1080p')).toBeInTheDocument()
+    expect(screen.queryByText(/searching sources/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument()
+  })
+
+  it('updates previous intent after valid interpretation even when search fails, names the failed stage, and retries only that stage', async () => {
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021 }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Alien', year: 1979 }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Alien', year: 1979, resolution: '2160p' }))
+    m.search
+      .mockResolvedValueOnce([result({ title: 'Duna.2021.1080p' })])
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockResolvedValueOnce([result({ title: 'Alien.1979.1080p' })])
+      .mockResolvedValueOnce([result({ title: 'Alien.1979.2160p' })])
+
+    renderChat()
+    await acceptNotice()
+
+    send('procura Duna')
+    expect(await screen.findByText('Duna.2021.1080p')).toBeInTheDocument()
+
+    send('procura Alien')
+    expect(await screen.findByText(/search sources are unavailable/i)).toBeInTheDocument()
+    expect(screen.queryByText(/the ai is busy/i)).not.toBeInTheDocument()
+
+    // Retry must repeat only the sources search, not call interpretChat again.
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(await screen.findByText('Alien.1979.1080p')).toBeInTheDocument()
+    expect(m.interpret).toHaveBeenCalledTimes(2)
+
+    // Follow-up must carry Alien (not Duna) as previous intent.
+    send('e em 4K?')
+    expect(await screen.findByText('Alien.1979.2160p')).toBeInTheDocument()
+    expect(m.interpret.mock.calls[2][1]).toMatchObject({ title: 'Alien', year: 1979 })
+  })
+
+  it('names library stage on failure and retries only library lookup without calling AI again', async () => {
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'Ruptura', season: 2, episode: 3 }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', season: 2, episode: 3 }))
+    m.fetchPage
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce({ items: [file('r1', 'Ruptura_S02E03_1080p.mkv')], total: 1 })
+    m.search.mockResolvedValueOnce([result({ title: 'Ruptura.S02E03.1080p' })])
+
+    renderChat()
+    await acceptNotice()
+
+    send('tenho Ruptura S02E03?')
+    expect(await screen.findByText(/library.*unavailable/i)).toBeInTheDocument()
+    expect(screen.queryByText(/the ai is busy/i)).not.toBeInTheDocument()
+
+    // Even before retrying, a follow-up receives the interpreted intent (Ruptura).
+    send('e nas fontes?')
+    expect(await screen.findByText('Ruptura.S02E03.1080p')).toBeInTheDocument()
+    expect(m.interpret.mock.calls[1][1]).toMatchObject({ title: 'Ruptura', season: 2, episode: 3 })
+
+    // Clicking retry on the failed library card calls fetchPage again, not interpret.
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(await screen.findByText('Ruptura_S02E03_1080p.mkv')).toBeInTheDocument()
+    expect(m.interpret).toHaveBeenCalledTimes(2)
   })
 })

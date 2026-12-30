@@ -2,7 +2,7 @@ import type { ChatIntent, ChatSuggestion } from '../../api/chat'
 import type { SearchResult } from '../../api/client'
 import type { TmdbMatch } from '../../api/tmdb'
 import type { ManagerFile } from '../downloads/manager/filesApi'
-import type { ChatErrorInfo } from '../../lib/chat'
+import type { ChatErrorInfo, ChatStage } from '../../lib/chat'
 
 export type ChatTurn =
   | {
@@ -14,7 +14,7 @@ export type ChatTurn =
       readonly id: number
       readonly role: 'assistant'
       readonly kind: 'loading'
-      readonly stage: 'interpreting' | 'library' | 'search'
+      readonly stage: ChatStage
     }
   | {
       readonly id: number
@@ -52,7 +52,9 @@ export type ChatTurn =
       readonly role: 'assistant'
       readonly kind: 'error'
       readonly error: ChatErrorInfo
+      readonly stage: ChatStage
       readonly retryText?: string
+      readonly retryIntent?: ChatIntent
     }
 
 export const CHAT_EXAMPLES = [

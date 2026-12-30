@@ -83,7 +83,7 @@ export default function ChatPage() {
                 onDownload={chat.setDownloadTarget}
                 onCheckLibrary={(s) => void chat.runDirectAction(chat.intentFromSuggestion('library', s), s.title)}
                 onSearchSuggestion={(s) => void chat.runDirectAction(chat.intentFromSuggestion('search', s), s.title)}
-                onRetry={(text) => void chat.sendMessage(text)}
+                onRetry={chat.retryTurn}
               />
             ))}
           </section>

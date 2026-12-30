@@ -3163,7 +3163,13 @@
       "rateLimitedWait": "Muitas mensagens seguidas. Aguarde {{seconds}}s e tente de novo.",
       "disabled": "O chat está desativado neste servidor agora. Recarregue a página ou confira a configuração com o administrador.",
       "unavailable": "A IA está ocupada ou indisponível agora. Tente de novo em alguns segundos.",
-      "network": "Falha ao falar com o servidor. Confira sua conexão e tente de novo."
+      "libraryUnavailable": "O acervo está indisponível agora. Tente de novo em alguns segundos.",
+      "searchUnavailable": "As fontes de busca estão indisponíveis agora. Tente de novo em alguns segundos.",
+      "network": "Falha ao falar com a IA no servidor. Confira sua conexão e tente de novo.",
+      "libraryNetwork": "Falha ao consultar o acervo no servidor. Confira sua conexão e tente de novo.",
+      "searchNetwork": "Falha ao consultar as fontes no servidor. Confira sua conexão e tente de novo.",
+      "libraryFailed": "Não foi possível consultar o acervo agora. Tente de novo em alguns segundos.",
+      "searchFailed": "Não foi possível consultar as fontes agora. Tente de novo em alguns segundos."
     }
   }
 }

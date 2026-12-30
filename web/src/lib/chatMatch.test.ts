@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildLibraryKeywords,
+  extractYears,
+  matchesLibraryFile,
+  normalizeText,
+  normalizeTokens,
+  pickSearchWord,
+} from './chatMatch'
+
+describe('normalizeText / normalizeTokens', () => {
+  it.each([
+    ['Amélie', 'amelie', ['amelie']],
+    ['Duna.Parte.Dois.2024.mkv', 'duna parte dois 2024 mkv', ['duna', 'parte', '2', '2024', 'mkv']],
+    ['Dune.Part.Two.2024.mkv', 'dune part two 2024 mkv', ['dune', 'part', '2', '2024', 'mkv']],
+    ['Rocky.III.mkv', 'rocky iii mkv', ['rocky', '3', 'mkv']],
+    ['Rocky Three', 'rocky three', ['rocky', '3']],
+    ['Capítulo 02 - Vinte', 'capitulo 02 vinte', ['capitulo', '2', '20']],
+    ['   ', '', []],
+  ])('normalizes %j', (input, expectedText, expectedTokens) => {
+    expect(normalizeText(input)).toBe(expectedText)
+    expect(normalizeTokens(input)).toEqual(expectedTokens)
+  })
+})
+
+describe('pickSearchWord / buildLibraryKeywords', () => {
+  it.each([
+    ['Duna 2', ['duna']],
+    ['O Senhor dos Anéis', ['senhor']],
+    ['Os Anéis', ['anéis', 'aneis']],
+    ['Amélie', ['amélie', 'amelie']],
+    ['Parte Dois', ['parte dois']],
+    ['', []],
+  ])('builds keywords for %j', (title, expected) => {
+    expect(buildLibraryKeywords(title)).toEqual(expected)
+  })
+
+  it('deduplicates keywords across title and aliases and skips markers/numbers', () => {
+    expect(pickSearchWord('Dune Part Two')).toBe('dune')
+    expect(buildLibraryKeywords('Duna 2', ['Dune Part Two', 'Duna Parte Dois', 'Dúna'])).toEqual([
+      'duna',
+      'dune',
+      'dúna',
+    ])
+  })
+})
+
+describe('extractYears', () => {
+  it.each([
+    ['Duna.2021.2160p.WEB-DL.mkv', [], [2021]],
+    ['Blade.Runner.1080p.mkv', [], []],
+    ['Duna.1920x1080.mkv', [], []],
+    ['Duna.2021.1920x1080.x264.mkv', [], [2021]],
+    ['Duna_1920×1080_mkv', [], []],
+    ['Duna.2048x858.mkv', [], []],
+    ['Duna.2000kbps.mkv', [], []],
+    ['Duna.2021.5GB.mkv', [], [2021]],
+    ['Duna.2021.10bit.mkv', [], [2021]],
+    ['Akira.1080p.[1984CAFE].mkv', [], []],
+    ['Blade.Runner.2049.1080p.mkv', [2049], []],
+    ['Blade.Runner.2049.2017.1080p.mkv', [2049], [2017]],
+    ['1984.1984.1080p.mkv', [1984], [1984]],
+  ])('%s (ignored=%j) -> %j', (name, ignored, expected) => {
+    expect(extractYears(name, ignored)).toEqual(expected)
+  })
+})
+
+const MATCH_CASES = [
+  // Dimensions & year-like numbers inside the title
+  ['Duna (2021) accepts 1920x1080', 'Duna.1920x1080.mkv', { title: 'Duna', aliases: [], year: 2021, season: 0, episode: 0 }, true],
+  ['Duna (2021) accepts 2021.10bit.5GB', 'Duna.2021.1920x1080.10bit.5GB.mkv', { title: 'Duna', aliases: [], year: 2021, season: 0, episode: 0 }, true],
+  ['Duna (2021) accepts yearless file', 'Duna.mkv', { title: 'Duna', aliases: [], year: 2021, season: 0, episode: 0 }, true],
+  ['Duna (2021) rejects 1984', 'Duna.1984.1080p.mkv', { title: 'Duna', aliases: [], year: 2021, season: 0, episode: 0 }, false],
+  ['Duna (2021) ignores 2000kbps', 'Duna.1080p.2000kbps.mkv', { title: 'Duna', aliases: [], year: 2021, season: 0, episode: 0 }, true],
+  ['Blade Runner 2049 (2017) accepts yearless', 'Blade.Runner.2049.1080p.mkv', { title: 'Blade Runner 2049', aliases: [], year: 2017, season: 0, episode: 0 }, true],
+  ['Blade Runner 2049 (2017) accepts 2017', 'Blade.Runner.2049.2017.1080p.mkv', { title: 'Blade Runner 2049', aliases: [], year: 2017, season: 0, episode: 0 }, true],
+  ['Blade Runner 2049 (2017) rejects 2020', 'Blade.Runner.2049.2020.1080p.mkv', { title: 'Blade Runner 2049', aliases: [], year: 2017, season: 0, episode: 0 }, false],
+  ['Blade Runner (1982) rejects 2049', 'Blade.Runner.2049.1080p.mkv', { title: 'Blade Runner', aliases: [], year: 1982, season: 0, episode: 0 }, false],
+  ['1917 (2019) accepts 1917.mkv', '1917.mkv', { title: '1917', aliases: [], year: 2019, season: 0, episode: 0 }, true],
+  ['1917 (2019) accepts 2019 UHD', '1917.2019.2160p.UHD.TrueHD.7.1.Atmos.mkv', { title: '1917', aliases: [], year: 2019, season: 0, episode: 0 }, true],
+  ['1917 (2019) rejects 2015', '1917.2015.1080p.mkv', { title: '1917', aliases: [], year: 2019, season: 0, episode: 0 }, false],
+  ['1984 (1984) accepts 1984.1984', '1984.1984.1080p.mkv', { title: '1984', aliases: [], year: 1984, season: 0, episode: 0 }, true],
+  ['1984 (1984) rejects 1956', '1984.1956.mkv', { title: '1984', aliases: [], year: 1984, season: 0, episode: 0 }, false],
+  ['2001 (1968) accepts alias', '2001.A.Space.Odyssey.1968.1080p.AAC.2.0.mkv', { title: '2001: Uma Odisseia no Espaço', aliases: ['2001: A Space Odyssey'], year: 1968, season: 0, episode: 0 }, true],
+  ['2012 (2009) accepts 2009', '2012.2009.1080p.mkv', { title: '2012', aliases: [], year: 2009, season: 0, episode: 0 }, true],
+  ['2012 (2009) rejects 2015', '2012.2015.1080p.mkv', { title: '2012', aliases: [], year: 2009, season: 0, episode: 0 }, false],
+  ['Akira (1988) ignores CRC32 hex tag', '[SubsPlease]_Akira_(1080p)_[1984CAFE].mkv', { title: 'Akira', aliases: [], year: 1988, season: 0, episode: 0 }, true],
+  // Tech metadata vs title numbers (preserving II / Dois / Two / IV)
+  ['Duna 2 rejects AAC.2.0', 'Duna.1080p.AAC.2.0.mkv', { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects AAC2.0 + x265 + 10bit', 'Duna.2021.1080p.BluRay.x265.10bit.AAC2.0.mkv', { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects AAC_2_0', 'Duna_2021_1080p_AAC_2_0.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects 2.5GB', 'Duna.2021.2.5GB.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects 2,5.GB', 'Duna.2021.2,5.GB.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects 2CH', 'Duna.2021.1080p.2CH.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects 2.1 audio', 'Duna.2021.1080p.2.1.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects MPEG-2', 'Duna.2021.MPEG-2.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects S02E01', 'Duna.S02E01.1080p.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects 2x01', 'Duna.2x01.1080p.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 rejects Duna.2021.mkv', 'Duna.2021.mkv', { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 2 accepts Parte.II with AAC.2.0', 'Duna.Parte.II.2024.1080p.AAC.2.0.H.264.mkv', { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 }, true],
+  ['Duna 2 accepts Parte.Dois', 'Duna.Parte.Dois.2024.mkv', { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 }, true],
+  ['Duna 2 accepts Part.Two alias', 'Dune.Part.Two.2024.mkv', { title: 'Duna 2', aliases: ['Dune Part Two'], year: 0, season: 0, episode: 0 }, true],
+  ['Duna 2 accepts Duna.2 with DDP5.1', 'Duna.2.2024.2160p.DDP5.1.10bit.mkv', { title: 'Duna 2', aliases: [], year: 0, season: 0, episode: 0 }, true],
+  ['Duna 2 accepts bracketed release', '[TRiP] Duna - 2 (2024) [1080p] [AAC 2.0].mkv', { title: 'Duna 2', aliases: [], year: 2024, season: 0, episode: 0 }, true],
+  ['Duna 5 rejects DDP.5.1', 'Duna.2021.DDP.5.1.Atmos.mkv', { title: 'Duna 5', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 7 rejects TrueHD.7.1.4', 'Duna.2021.TrueHD.7.1.4.mkv', { title: 'Duna 7', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 10 rejects 10bit H.265', 'Duna.2021.10bit.H.265.mkv', { title: 'Duna 10', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Duna 10 rejects 10-bit HDR10+', 'Duna.2021.10-bit.HDR10+.mkv', { title: 'Duna 10', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Alien 3 rejects E-AC-3', 'Alien.1979.1080p.E-AC-3.5.1.mkv', { title: 'Alien 3', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Jason X rejects DTS-X', 'Jason.1990.1080p.DTS-X.mkv', { title: 'Jason X', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Rocky Three accepts III', 'Rocky.III.1982.1080p.AAC.2.0.mkv', { title: 'Rocky Three', aliases: [], year: 0, season: 0, episode: 0 }, true],
+  ['Rocky Three rejects II', 'Rocky.II.1979.1080p.E-AC-3.5.1.mkv', { title: 'Rocky Three', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['O Poderoso Chefão 2 accepts II', 'O.Poderoso.Chefao.II.1974.1080p.x264.AC3.5.1.mkv', { title: 'O Poderoso Chefão 2', aliases: [], year: 0, season: 0, episode: 0 }, true],
+  ['O Poderoso Chefão 2 rejects first', 'O.Poderoso.Chefao.1972.1080p.x264.AAC.2.0.mkv', { title: 'O Poderoso Chefão 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Star Wars Episode 4 accepts IV', 'Star.Wars.Episode.IV.1977.1080p.mkv', { title: 'Star Wars Episode 4', aliases: [], year: 1977, season: 0, episode: 0 }, true],
+  ['Star Wars Episode 4 rejects V', 'Star.Wars.Episode.V.1980.1080p.mkv', { title: 'Star Wars Episode 4', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['John Wick 4 accepts Chapter 4', 'John.Wick.Chapter.4.2023.2160p.DDP5.1.H.265.mkv', { title: 'John Wick 4', aliases: [], year: 2023, season: 0, episode: 0 }, true],
+  ['John Wick 4 rejects 4.2GB', 'John.Wick.2014.1080p.4.2GB.mkv', { title: 'John Wick 4', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Kill Bill 2 accepts Vol.2', 'Kill.Bill.Vol.2.2004.1080p.AAC.2.0.mkv', { title: 'Kill Bill 2', aliases: [], year: 0, season: 0, episode: 0 }, true],
+  ['Kill Bill 2 rejects Vol.1', 'Kill.Bill.Vol.1.2003.1080p.AAC.2.0.mkv', { title: 'Kill Bill 2', aliases: [], year: 0, season: 0, episode: 0 }, false],
+  ['Amélie matches without accents', 'Amelie.2001.mkv', { title: 'Amélie', aliases: [], year: 0, season: 0, episode: 0 }, true],
+  // Separators, brackets & multi-episode
+  ['S02 accepts S02E03', 'Ruptura.S02E03.1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 }, true],
+  ['S02E03 accepts underscores', 'Ruptura_S02E03_1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 3 }, true],
+  ['S02E03 accepts hyphen + brackets', '[Sub]_Ruptura-S02E03_[1080p].mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 3 }, true],
+  ['S02E03 accepts 2x03 underscores', 'Ruptura_2x03_720p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 3 }, true],
+  ['S02E03 accepts S02.E03', 'Ruptura.S02.E03.1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 3 }, true],
+  ['S02E04 accepts S02E03E04', 'Ruptura.S02E03E04.1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 4 }, true],
+  ['S02E04 accepts S02E03.E04', 'Ruptura.S02E03.E04.1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 4 }, true],
+  ['S02E04 accepts S02E03-E05', 'Ruptura.S02E03-E05.1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 4 }, true],
+  ['S02E04 accepts S02E03-04 underscore', 'Ruptura_S02E03-04_1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 4 }, true],
+  ['S02E06 rejects S02E03-E05', 'Ruptura.S02E03-E05.1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 6 }, false],
+  ['S02E10 rejects S02E03-10bit', 'Ruptura.S02E03-10bit.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 10 }, false],
+  ['S02E03 rejects S02E04', 'Ruptura.S02E04.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 3 }, false],
+  ['S01E03 rejects S02E03', 'Ruptura.S02E03.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 1, episode: 3 }, false],
+  ['S02 accepts Temporada_2 underscore', 'Ruptura_Temporada_2_Completa.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 }, true],
+  ['S02 accepts Season-2 hyphen', 'Ruptura-Season-2-1080p.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 }, true],
+  ['S02 accepts Temporada 2', 'Ruptura Temporada 2 Completa.mkv', { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 }, true],
+  ['Anime S03E12 underscores + brackets', '[Erai-raws]_Shingeki_no_Kyojin_-_S03E12_[1080p].mkv', { title: 'Shingeki no Kyojin', aliases: [], year: 0, season: 3, episode: 12 }, true],
+  ['Game of Thrones (2011) S01E01 ignores 1920x1080', 'Game.of.Thrones.S01E01.1920x1080.x265.10bit.DDP5.1.mkv', { title: 'Game of Thrones', aliases: [], year: 2011, season: 1, episode: 1 }, true],
+  ['Empty title rejects', 'Duna.mkv', { title: '', aliases: [], year: 0, season: 0, episode: 0 }, false],
+] as const
+
+describe('matchesLibraryFile', () => {
+  it.each(MATCH_CASES)('%s', (_label, name, intent, want) => {
+    expect(matchesLibraryFile(name, intent)).toBe(want)
+  })
+})
+
+describe('season packs', () => {
+  it.each([
+    ['Friends.S01-S10.1080p', 5, true],
+    ['Friends.S01-S10.1080p', 11, false],
+    ['Friends Season 1-5', 3, true],
+    ['Friends Temporadas 1 a 5', 5, true],
+    ['Friends 2ª Temporada', 2, true],
+    ['Friends 2nd Season 1080p', 2, true],
+    ['Friends 2ª Temporada', 3, false],
+    ['Friends.S02E03-04.mkv', 4, false],
+    ['Friends.S01.10bit.mkv', 5, false],
+  ])('%s, season %i: %s', (name, season, expected) => {
+    expect(matchesLibraryFile(name, { title: 'Friends', aliases: [], year: 0, season, episode: 0 })).toBe(expected)
+  })
+})

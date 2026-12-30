@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { AlertCircle, Loader2, RefreshCw } from 'lucide-react'
 import type { ChatIntent, ChatSuggestion } from '../../api/chat'
 import type { SearchResult } from '../../api/client'
-import type { ChatErrorInfo } from '../../lib/chat'
+import type { ChatErrorInfo, ChatStage } from '../../lib/chat'
 import ChatLibraryCard from './ChatLibraryCard'
 import ChatSearchCard from './ChatSearchCard'
 import ChatSuggestCard from './ChatSuggestCard'
@@ -16,22 +16,36 @@ type ChatTurnViewProps = {
   readonly onDownload: (result: SearchResult) => void
   readonly onCheckLibrary: (suggestion: ChatSuggestion) => void
   readonly onSearchSuggestion: (suggestion: ChatSuggestion) => void
-  readonly onRetry: (text: string) => void
+  readonly onRetry: (turn: Extract<ChatTurn, { kind: 'error' }>) => void
 }
 
-function errorKey(error: ChatErrorInfo): string {
-  switch (error.kind) {
-    case 'forbidden':
-      return 'chat.errors.forbidden'
-    case 'rate_limited':
-      return error.retryAfterSec ? 'chat.errors.rateLimitedWait' : 'chat.errors.rateLimited'
-    case 'not_found':
-      return 'chat.errors.disabled'
-    case 'unavailable':
-      return 'chat.errors.unavailable'
-    default:
-      return 'chat.errors.network'
+const STAGE_ERROR_KEYS: Readonly<Record<'not_found' | 'unavailable' | 'network', Readonly<Record<ChatStage, string>>>> = {
+  not_found: {
+    interpreting: 'chat.errors.disabled',
+    library: 'chat.errors.libraryFailed',
+    search: 'chat.errors.searchFailed',
+  },
+  unavailable: {
+    interpreting: 'chat.errors.unavailable',
+    library: 'chat.errors.libraryUnavailable',
+    search: 'chat.errors.searchUnavailable',
+  },
+  network: {
+    interpreting: 'chat.errors.network',
+    library: 'chat.errors.libraryNetwork',
+    search: 'chat.errors.searchNetwork',
+  },
+}
+
+function errorKey(error: ChatErrorInfo, stage: ChatStage): string {
+  if (error.kind === 'forbidden') return 'chat.errors.forbidden'
+  if (error.kind === 'rate_limited') {
+    return error.retryAfterSec ? 'chat.errors.rateLimitedWait' : 'chat.errors.rateLimited'
   }
+  if (error.kind === 'not_found' || error.kind === 'unavailable') {
+    return STAGE_ERROR_KEYS[error.kind][stage]
+  }
+  return STAGE_ERROR_KEYS.network[stage]
 }
 
 export default function ChatTurnView({
@@ -125,19 +139,19 @@ export default function ChatTurnView({
     )
   }
 
-  const canRetry = Boolean(turn.retryText) && (
+  const canRetry = Boolean(turn.retryIntent || turn.retryText) && (
     turn.error.kind === 'rate_limited' || turn.error.kind === 'unavailable' || turn.error.kind === 'network'
   )
   return (
     <div role="alert" className="card border-red-500/40 bg-red-500/5 space-y-2.5">
       <div className="flex items-start gap-2.5 text-sm text-red-700 dark:text-red-300">
         <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden />
-        <span>{t(errorKey(turn.error), { seconds: turn.error.retryAfterSec ?? 0 })}</span>
+        <span>{t(errorKey(turn.error, turn.stage), { seconds: turn.error.retryAfterSec ?? 0 })}</span>
       </div>
-      {canRetry && turn.retryText && (
+      {canRetry && (
         <button
           type="button"
-          onClick={() => onRetry(turn.retryText!)}
+          onClick={() => onRetry(turn)}
           className="btn-secondary min-h-[40px] text-xs inline-flex items-center gap-1.5"
         >
           <RefreshCw className="w-3.5 h-3.5" aria-hidden />

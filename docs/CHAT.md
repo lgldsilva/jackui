@@ -49,9 +49,19 @@ responde `404`. Ao receber `404`, a tela relê `/api/auth/config`.
   reaparece porque a mensagem continua indo ao provedor.
 - **Gerenciador (`library`):** busca por palavra via `GET /api/downloads/manager/files`
   (`limit=200`), em rodízio entre a palavra principal e aliases até **8 páginas**.
-  A comparação na tela normaliza acentos, caixa, pontuação e números (algarismo,
-  romano e extenso de 1 a 20), além de ano e `SxxEyy`. Mostra 10 itens por vez e
-  indica quando a busca foi parcial.
+  A comparação na tela normaliza acentos, caixa, separadores (`.`, `_`, `-`) e
+  números (algarismo, romano e extenso de 1 a 20), além de ano e `SxxEyy`
+  (incluindo episódios duplos e faixas como `S02E03E04` e `S02E03-04`). Dimensões
+  (`1920x1080`), metadados técnicos (canais de áudio `2.0`/`5.1`/`7.1`, codecs
+  como `H.264`/`x265`/`E-AC-3`/`DTS-X`, `10bit`, resolução, tamanho, `SxxEyy`) e
+  números integrantes do título procurado (ex.: `Blade Runner 2049`, `1917`) não
+  geram falsos positivos nem descartes. Mostra 10 itens por vez e indica quando a
+  busca foi parcial.
+- **Erros e contexto:** após uma interpretação válida, a intenção anterior é
+  atualizada mesmo que a consulta seguinte falhe. Erros indicam qual etapa
+  falhou (IA, acervo ou fontes) e **Tentar de novo** repete apenas a etapa que
+  falhou sem chamar a IA outra vez quando ela já respondeu. Iniciar outra busca
+  cancela a anterior e remove o cartão de carregamento substituído.
 - **Fontes (`search`):** consulta `GET /api/search` (sem SSE), agrupa por
   `infoHash` e filtra por resolução e áudio (`dub`/`dual`). Se nada passar pelo
   filtro, mostra os grupos com aviso. O botão **Baixar** só aparece com permissão

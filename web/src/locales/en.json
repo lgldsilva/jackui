@@ -3163,7 +3163,13 @@
       "rateLimitedWait": "Too many messages in a row. Wait {{seconds}}s and try again.",
       "disabled": "Chat is currently disabled on this server. Reload the page or check the configuration with your administrator.",
       "unavailable": "The AI is busy or unavailable right now. Try again in a few seconds.",
-      "network": "Could not reach the server. Check your connection and try again."
+      "libraryUnavailable": "The library is unavailable right now. Try again in a few seconds.",
+      "searchUnavailable": "Search sources are unavailable right now. Try again in a few seconds.",
+      "network": "Could not reach the server to ask the AI. Check your connection and try again.",
+      "libraryNetwork": "Could not reach the server to check your library. Check your connection and try again.",
+      "searchNetwork": "Could not reach the server to query search sources. Check your connection and try again.",
+      "libraryFailed": "Could not query the library right now. Try again in a few seconds.",
+      "searchFailed": "Could not query search sources right now. Try again in a few seconds."
     }
   }
 }

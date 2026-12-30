@@ -10,6 +10,7 @@ import {
   filterSearchResults,
   searchLibraryRoundRobin,
   toPreviousIntent,
+  type ChatStage,
 } from '../../lib/chat'
 import { load, save } from '../../lib/storage'
 import type { ChatTurn } from './types'
@@ -22,6 +23,21 @@ type UseChatSessionOpts = {
   readonly canDownloads: boolean
   readonly canPlay: boolean
   readonly refreshAuthConfig: () => Promise<void>
+}
+
+type ErrorRetry = {
+  readonly text?: string
+  readonly intent?: ChatIntent
+}
+
+function withoutLoading(turns: readonly ChatTurn[]): ChatTurn[] {
+  return turns.filter((t) => !(t.role === 'assistant' && t.kind === 'loading'))
+}
+
+function isTrackableIntent(intent: ChatIntent): boolean {
+  if (intent.action === 'library') return true
+  if (intent.action === 'search') return Boolean(buildSearchQuery(intent))
+  return intent.action === 'suggest' && intent.suggestions.length > 0
 }
 
 function intentFromSuggestion(action: 'library' | 'search', s: ChatSuggestion): ChatIntent {
@@ -64,6 +80,7 @@ export function useChatSession({
     abortRef.current?.abort()
     abortRef.current = null
     setBusy(false)
+    setTurns(withoutLoading)
   }, [])
 
   const resetConversation = useCallback(() => {
@@ -90,7 +107,7 @@ export function useChatSession({
     setTurns((prev) => prev.map((t) => (t.id === loadingId ? next : t)))
   }, [])
 
-  const beginRun = useCallback((stage: 'interpreting' | 'library' | 'search', userText?: string) => {
+  const beginRun = useCallback((stage: ChatStage, userText?: string) => {
     cancelInFlight()
     const controller = new AbortController()
     abortRef.current = controller
@@ -99,7 +116,7 @@ export function useChatSession({
     const loadingId = nextIdRef.current++
     setBusy(true)
     setTurns((prev) => {
-      let next = [...prev]
+      let next = withoutLoading(prev)
       if (userText) {
         next = appendTurn(next, { id: nextIdRef.current++, role: 'user', text: userText })
       }
@@ -116,16 +133,17 @@ export function useChatSession({
     }
   }, [])
 
-  const handleFailure = useCallback((loadingId: number, err: unknown, retryText?: string) => {
+  const handleFailure = useCallback((loadingId: number, err: unknown, stage: ChatStage, retry?: ErrorRetry) => {
     const info = classifyChatError(err)
     if (info.kind === 'canceled') {
       setTurns((prev) => prev.filter((t) => t.id !== loadingId))
       return
     }
-    if (info.kind === 'not_found') {
-      void refreshAuthConfig()
-    }
-    replaceLoading(loadingId, { id: loadingId, role: 'assistant', kind: 'error', error: info, retryText })
+    if (info.kind === 'not_found' && stage === 'interpreting') void refreshAuthConfig()
+    replaceLoading(loadingId, {
+      id: loadingId, role: 'assistant', kind: 'error', error: info, stage,
+      retryText: retry?.text, retryIntent: retry?.intent,
+    })
   }, [refreshAuthConfig, replaceLoading])
 
   const fetchPosters = useCallback((loadingId: number, suggestions: ChatSuggestion[], myClear: number) => {
@@ -150,14 +168,13 @@ export function useChatSession({
   ) => {
     if (!canDownloads) {
       replaceLoading(ctx.loadingId, {
-        id: ctx.loadingId, role: 'assistant', kind: 'error', error: { kind: 'forbidden' },
+        id: ctx.loadingId, role: 'assistant', kind: 'error', stage: 'library', error: { kind: 'forbidden' },
       })
       return
     }
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'loading', stage: 'library' })
     const found = await searchLibraryRoundRobin(intent, fetchManagerFilesPage, ctx.controller.signal)
     if (!ctx.stillValid()) return
-    previousRef.current = toPreviousIntent(intent)
     replaceLoading(ctx.loadingId, {
       id: ctx.loadingId, role: 'assistant', kind: 'library', intent, items: found.items, partial: found.partial,
     })
@@ -176,7 +193,6 @@ export function useChatSession({
     const raw = await searchTorrents(query, ['all'], 'all', undefined, ctx.controller.signal)
     if (!ctx.stillValid()) return
     const filtered = filterSearchResults(raw, intent)
-    previousRef.current = toPreviousIntent(intent)
     replaceLoading(ctx.loadingId, {
       id: ctx.loadingId, role: 'assistant', kind: 'search', intent, query,
       items: filtered.items, totalGroups: filtered.totalGroups, filterRelaxed: filtered.filterRelaxed,
@@ -187,6 +203,7 @@ export function useChatSession({
     intent: ChatIntent,
     ctx: ReturnType<typeof beginRun>,
   ) => {
+    if (isTrackableIntent(intent)) previousRef.current = toPreviousIntent(intent)
     if (intent.action === 'library') {
       await runLibrary(intent, ctx)
       return
@@ -196,7 +213,6 @@ export function useChatSession({
       return
     }
     if (intent.action === 'suggest' && intent.suggestions.length > 0) {
-      previousRef.current = toPreviousIntent(intent)
       replaceLoading(ctx.loadingId, {
         id: ctx.loadingId, role: 'assistant', kind: 'suggest', intent,
         suggestions: intent.suggestions, posters: {},
@@ -212,28 +228,44 @@ export function useChatSession({
     if (!text) return
     setDraft('')
     const ctx = beginRun('interpreting', text)
+    let stage: ChatStage = 'interpreting'
+    let retry: ErrorRetry = { text }
     try {
       const intent = await interpretChat(text, previousRef.current, ctx.controller.signal)
       if (!ctx.stillValid()) return
+      if (intent.action === 'library' || intent.action === 'search') {
+        stage = intent.action
+        retry = { intent }
+      }
       await executeIntent(intent, ctx)
     } catch (err) {
-      if (ctx.stillValid()) handleFailure(ctx.loadingId, err, text)
+      if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, retry)
     } finally {
       finishRun(ctx.controller)
     }
   }, [beginRun, executeIntent, finishRun, handleFailure])
 
-  const runDirectAction = useCallback(async (intent: ChatIntent, label: string) => {
-    const stage = intent.action === 'library' ? 'library' : 'search'
+  const runDirectAction = useCallback(async (intent: ChatIntent, label?: string) => {
+    const stage: ChatStage = intent.action === 'library' ? 'library' : 'search'
     const ctx = beginRun(stage, label)
     try {
       await executeIntent(intent, ctx)
     } catch (err) {
-      if (ctx.stillValid()) handleFailure(ctx.loadingId, err)
+      if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, { intent })
     } finally {
       finishRun(ctx.controller)
     }
   }, [beginRun, executeIntent, finishRun, handleFailure])
+
+  const retryTurn = useCallback((turn: Extract<ChatTurn, { kind: 'error' }>) => {
+    if (turn.retryIntent) {
+      void runDirectAction(turn.retryIntent)
+      return
+    }
+    if (turn.retryText) {
+      void sendMessage(turn.retryText)
+    }
+  }, [runDirectAction, sendMessage])
 
   const acceptNotice = useCallback(() => {
     if (incognito) {
@@ -244,24 +276,11 @@ export function useChatSession({
     setStoredNotice(true)
   }, [incognito])
 
-  const stop = useCallback(() => {
-    cancelInFlight()
-    setTurns((prev) => prev.filter((t) => !(t.role === 'assistant' && t.kind === 'loading')))
-  }, [cancelInFlight])
-
   return {
-    turns,
-    draft,
-    setDraft,
-    busy,
+    turns, draft, setDraft, busy,
     noticeAccepted: incognito ? incognitoNotice : storedNotice,
-    acceptNotice,
-    downloadTarget,
-    setDownloadTarget,
-    sendMessage,
-    runDirectAction,
-    intentFromSuggestion,
-    resetConversation,
-    stop,
+    acceptNotice, downloadTarget, setDownloadTarget,
+    sendMessage, runDirectAction, retryTurn, intentFromSuggestion,
+    resetConversation, stop: cancelInFlight,
   }
 }
