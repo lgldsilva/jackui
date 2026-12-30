@@ -20,28 +20,30 @@ function episodeOf(path?: string): string | null {
   return m && `${Number(m[1] ?? m[3])}:${Number(m[2] ?? m[4])}`
 }
 
-// Beside the video and named after it, up to what only the video's name has
-// (Serie.S01E02.srt, Serie.S01E02.1080p.mkv) when that already says the episode.
-function namedAfter(sidecar: string | undefined, video: string): boolean {
+// Local sidecars come without their folder: the server only lists the video's.
+const beside = (sidecar: string, video: string) => !sidecar.includes('/') || folderOf(sidecar) === folderOf(video)
+
+// Named after the video up to what only the video's name has: Serie.S01E02.srt
+// for Serie.S01E02.1080p.mkv.
+function shortName(sidecar: string, video: string): boolean {
   const title = titleOf(sidecar)
   const stem = stemOf(video)
-  if (sidecar?.includes('/') && folderOf(sidecar) !== folderOf(video)) return false
-  if (title === stem) return true
   return episodeOf(sidecar) !== null && stem.startsWith(title) && /^[ ._[(-]/.test(stem.slice(title.length))
 }
 
-// The server's first Portuguese subtitle is its best guess for this video, and
-// is only left for one named after the video, or for none when its name states
-// another episode. In a format the player and the TV cannot use, only the same
-// subtitle in another format replaces it: the next in the list is usually
-// another video's.
+// The server's first Portuguese subtitle is its best guess for this video. It
+// is left only for one with exactly the video's name or, when its own name
+// states another episode, for a shorter form of that name, else for none.
+// In a format the player and the TV cannot use, only the same subtitle in
+// another format replaces it: the next in the list is usually another video's.
 export function pickSidecar(
   list: readonly SidecarSubtitle[] | null | undefined, video: string,
 ): SidecarSubtitle | undefined {
   const portuguese = (list ?? []).filter(s => /^(pt|por)/i.test(s.language || ''))
+  const near = portuguese.filter(s => beside(s.path ?? '', video))
   const [mine, theirs] = [episodeOf(video), episodeOf(portuguese[0]?.path)]
-  const guess = mine && theirs && mine !== theirs ? undefined : portuguese[0]
-  const best = portuguese.find(s => namedAfter(s.path, video)) ?? guess
+  const best = near.find(s => titleOf(s.path) === stemOf(video))
+    ?? (mine && theirs && mine !== theirs ? near.find(s => shortName(s.path, video)) : portuguese[0])
   if (!best) return undefined
   return portuguese.find(s => (s.format === 'srt' || s.format === 'vtt')
     && folderOf(s.path) === folderOf(best.path) && titleOf(s.path) === titleOf(best.path))

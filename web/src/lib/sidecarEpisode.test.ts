@@ -22,6 +22,8 @@ describe('pickSidecar', () => {
     ['a range in a shared folder, another episode', 'Serie.S01E01-E10/Serie.S01E01.mkv', ['Serie.S01E01-E10/Subs/S01E02.pt.srt'], undefined],
     ['the server knows the season folder', 'S02/01 [1080p].mkv', ['S02/01.pt.srt', 'S01/S01E01.pt.srt'], 'S02/01.pt.srt'],
     ['the same name in the wrong season folder', 'S02/01.mkv', ['S02/S02E01.pt.srt', 'S01/01.pt.srt'], 'S02/S02E01.pt.srt'],
+    ['a double episode, not the single one', 'Serie.S01E01-E02.mkv', ['Serie.S01E01-E02.pt.sdh.srt', 'Serie.S01E01.pt.srt'], 'Serie.S01E01-E02.pt.sdh.srt'],
+    ['an extended cut, not the plain one', 'Serie.S01E01.Extended.mkv', ['Serie.S01E01.Extended.pt.sdh.srt', 'Serie.S01E01.pt.srt'], 'Serie.S01E01.Extended.pt.sdh.srt'],
     ['a picture size is no episode', 'Serie.1920x1080.mkv', ['Serie.1280x720.pt.srt'], 'Serie.1280x720.pt.srt'],
     ['a codec after the audio channels is no episode', 'Film.5.1x264.mkv', ['Film.1x265.pt.srt'], 'Film.1x265.pt.srt'],
   ])('picks for the open video: %s', (_, video, sidecars, picked) => {
