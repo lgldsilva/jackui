@@ -89,8 +89,9 @@ type castStartBody struct {
 	FileIndex int     `json:"fileIndex"`
 	Position  float64 `json:"position"`
 	// At most one: a subtitle file of the torrent, or an OpenSubtitles file.
-	SidecarIndex   *int   `json:"sidecarIndex"`
-	SubtitleFileID string `json:"subtitleFileId"`
+	SidecarIndex     *int   `json:"sidecarIndex"`
+	SubtitleFileID   string `json:"subtitleFileId"`
+	SubtitleOffsetMs int    `json:"subtitleOffsetMs"`
 }
 
 // maxCastPosition refuses positions no film reaches.
@@ -98,6 +99,13 @@ const maxCastPosition = 48 * 3600
 
 func validCastPosition(p float64) bool {
 	return !math.IsNaN(p) && p >= 0 && p <= maxCastPosition
+}
+
+// maxCastSubtitleOffsetMs bounds a subtitle shift to the same span.
+const maxCastSubtitleOffsetMs = 48 * 3600 * 1000
+
+func validCastSubtitleOffset(ms int) bool {
+	return ms >= -maxCastSubtitleOffsetMs && ms <= maxCastSubtitleOffsetMs
 }
 
 // castStartTimeout bounds reading the subtitle and the file's metadata.
@@ -108,7 +116,7 @@ const castStartTimeout = 20 * time.Second
 func CastStart(h *Cast) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var body castStartBody
-		if err := c.ShouldBindJSON(&body); err != nil || body.FileIndex < 0 || !validCastPosition(body.Position) {
+		if err := c.ShouldBindJSON(&body); err != nil || body.FileIndex < 0 || !validCastPosition(body.Position) || !validCastSubtitleOffset(body.SubtitleOffsetMs) {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid request")
 			return
 		}
@@ -170,7 +178,7 @@ var openSubtitlesID = regexp.MustCompile(`^\d{1,20}$`)
 func (h *Cast) subtitle(ctx context.Context, userID int, hash string, body castStartBody) ([]byte, error) {
 	switch {
 	case body.SidecarIndex != nil:
-		return h.Content.castSidecar(ctx, userID, hash, *body.SidecarIndex)
+		return h.Content.castSidecar(ctx, userID, hash, *body.SidecarIndex, body.SubtitleOffsetMs)
 	case body.SubtitleFileID == "":
 		return nil, nil
 	case h.Subtitle == nil || !openSubtitlesID.MatchString(body.SubtitleFileID):
@@ -180,7 +188,7 @@ func (h *Cast) subtitle(ctx context.Context, userID int, hash string, body castS
 	if err != nil {
 		return nil, err
 	}
-	if srt := cast.ToSRT(raw); srt != nil {
+	if srt := cast.ToSRT(raw, body.SubtitleOffsetMs); srt != nil {
 		return srt, nil
 	}
 	return nil, errCastSubtitle

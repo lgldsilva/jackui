@@ -56,6 +56,7 @@ export function CastMenu({ cast }: { readonly cast: Cast }) {
           ))}
           <p className="px-3 py-1.5 text-[11px] text-text-muted border-t border-default mt-1">
             {cast.subtitleFate === 'sent' && <>{t('cast.subtitleSent')} </>}
+            {cast.subtitleFate === 'sent' && cast.subtitleOffsetMs !== 0 && <span className="text-text-secondary">{t('cast.subtitleOffsetSent')} </span>}
             {cast.subtitleFate === 'dropped' && <span className="text-amber-600 dark:text-amber-400">{t('cast.subtitleNotSent')} </span>}
             {t('cast.plain')}
           </p>

@@ -89,6 +89,18 @@ describe('PlayerControlsPanel toolbar', () => {
     expect(within(screen.getByRole('dialog', { name: 'Settings' })).getByText('+0.5s')).toBeInTheDocument()
   })
 
+  it('offers subtitle sync for a compatible sidecar, not for ASS', () => {
+    const sidecars = [
+      { index: 3, path: 'a.srt', size: 1, language: 'pt', format: 'srt' },
+      { index: 4, path: 'a.ass', size: 1, language: 'pt', format: 'ass' },
+    ] as Props['sidecars']
+    setup({ sidecarIdx: 3, sidecars, subOffset: 0.5 })
+    expect(screen.getByRole('button', { name: /\+0\.5s/ })).toBeInTheDocument()
+    cleanup()
+    setup({ sidecarIdx: 4, sidecars, subOffset: 0.5 })
+    expect(screen.queryByRole('button', { name: /\+0\.5s/ })).toBeNull()
+  })
+
   it('download menu queues the torrent on the server', () => {
     const props = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Download' }))

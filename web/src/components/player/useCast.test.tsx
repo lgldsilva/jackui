@@ -124,6 +124,16 @@ describe('play on TV', () => {
     expect(paused).toHaveBeenCalledOnce()
   })
 
+  it('sends the subtitle sync offset in whole milliseconds', async () => {
+    video.currentTime = 10
+    const sidecars = [{ index: 3, format: 'srt' }] as SubtitleChoice['sidecars']
+    await open({ subtitle: { ...noSub, sidecarIdx: 3, sidecars, subOffset: -1.5 } })
+    await click('Play on TV')
+    expect(screen.getByText(/sync offset is applied/)).toBeInTheDocument()
+    await click(/Sala/, 'menuitem')
+    expect(m.start).toHaveBeenCalledWith(expect.objectContaining({ sidecarIndex: 3, subtitleOffsetMs: -1500 }))
+  })
+
   // Regression: the TV began at zero and then overwrote the saved position.
   it.each([
     ['the saved position, while the resume prompt is open', { resumePosition: 3600 }, 3600],
@@ -330,6 +340,11 @@ describe('castSubtitle', () => {
     [{ sidecarIdx: 3 }, { sidecarIndex: 3 }, 'sent'],
     [{ sidecarIdx: 4 }, {}, 'dropped'],
     [{ customSubURL: 'blob:x', subActive: '5' }, {}, 'dropped'],
+    [{ subActive: '5', subOffset: 0 }, { subtitleFileId: '5' }, 'sent'],
+    [{ subActive: '5', subOffset: 1.5 }, { subtitleFileId: '5', subtitleOffsetMs: 1500 }, 'sent'],
+    [{ subActive: '5', subOffset: -1.5 }, { subtitleFileId: '5', subtitleOffsetMs: -1500 }, 'sent'],
+    [{ sidecarIdx: 3, subOffset: 1.5 }, { sidecarIndex: 3, subtitleOffsetMs: 1500 }, 'sent'],
+    [{ sidecarIdx: 4, subOffset: 1.5 }, {}, 'dropped'],
   ] as const)('%o', (over, body, fate) => {
     expect(castSubtitle({ ...noSub, sidecars, ...over })).toEqual({ body, fate })
   })

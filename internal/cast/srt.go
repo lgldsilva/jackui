@@ -2,6 +2,7 @@ package cast
 
 import (
 	"bytes"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,8 +15,14 @@ var (
 )
 
 // ToSRT turns WebVTT (or SRT, whatever its line endings) into the plain UTF-8
-// SRT a TV reads. nil when no cue is found.
-func ToSRT(sub []byte) []byte {
+// SRT a TV reads. nil when no cue is found. An optional offset in milliseconds
+// shifts every cue (positive delays the subtitle, negative advances it); cues
+// entirely before the start are dropped and no cue starts before zero.
+func ToSRT(sub []byte, offsetMs ...int) []byte {
+	offset := 0
+	if len(offsetMs) > 0 {
+		offset = offsetMs[0]
+	}
 	sub = bytes.TrimPrefix(sub, []byte("\xef\xbb\xbf"))
 	if !utf8.Valid(sub) {
 		sub = latin1(sub)
@@ -34,8 +41,23 @@ func ToSRT(sub []byte) []byte {
 		if body == "" {
 			continue
 		}
+		start, end := srtClock(m[1]), srtClock(m[2])
+		if offset != 0 {
+			startMs := parseSRTClock(m[1]) + int64(offset)
+			endMs := parseSRTClock(m[2]) + int64(offset)
+			if endMs <= 0 {
+				continue
+			}
+			if startMs < 0 {
+				startMs = 0
+			}
+			if endMs <= startMs {
+				continue
+			}
+			start, end = formatSRTClock(startMs), formatSRTClock(endMs)
+		}
 		n++
-		out.WriteString(strconv.Itoa(n) + "\n" + srtClock(m[1]) + " --> " + srtClock(m[2]) + "\n" + body + "\n\n")
+		out.WriteString(strconv.Itoa(n) + "\n" + start + " --> " + end + "\n" + body + "\n\n")
 	}
 	if n == 0 {
 		return nil
@@ -51,6 +73,38 @@ func timingLine(lines []string) int {
 		}
 	}
 	return -1
+}
+
+// parseSRTClock reads a cue timestamp (HH:MM:SS,mmm or VTT without hours) as
+// milliseconds. The timing regex already guarantees its shape.
+func parseSRTClock(v string) int64 {
+	v = strings.Replace(v, ".", ",", 1)
+	dot := strings.LastIndexByte(v, ',')
+	clock := strings.Split(v[:dot], ":")
+	parts := make([]int64, 3)
+	for i, p := range clock {
+		parts[3-len(clock)+i] = parseDigits(p)
+	}
+	return parts[0]*3600000 + parts[1]*60000 + parts[2]*1000 + parseDigits(v[dot+1:])
+}
+
+func parseDigits(v string) int64 {
+	var n int64
+	for i := range len(v) {
+		n = n*10 + int64(v[i]-'0')
+	}
+	return n
+}
+
+// formatSRTClock writes milliseconds as HH:MM:SS,mmm (hours may exceed two digits).
+func formatSRTClock(ms int64) string {
+	h := ms / 3600000
+	ms %= 3600000
+	m := ms / 60000
+	ms %= 60000
+	s := ms / 1000
+	ms %= 1000
+	return fmt.Sprintf("%02d:%02d:%02d,%03d", h, m, s, ms)
 }
 
 // srtClock writes a timestamp as HH:MM:SS,mmm (VTT may leave the hours out).

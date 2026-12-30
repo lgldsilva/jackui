@@ -349,7 +349,7 @@ export default function PlayerModal({
       if (failedHere) retryPosition.current = position ?? 0
       if (position !== null || failedHere) setCurrentTime(position ?? 0)
     },
-    subtitle: { subActive: subActive ?? subs.autoSub?.id ?? null, sidecarIdx, embeddedSub, customSubURL, sidecars: subs.sidecars },
+    subtitle: { subActive: subActive ?? subs.autoSub?.id ?? null, sidecarIdx, embeddedSub, customSubURL, sidecars: subs.sidecars, subOffset: subs.subOffset },
   })
 
   // Resume-position plumbing (library fetch, final persist, seek/autoplay on canplay).

@@ -173,3 +173,35 @@ func TestTimingDefaults(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+func TestToSRTOffset(t *testing.T) {
+	srt := "1\n00:00:00,200 --> 00:00:00,800\nantes\n\n2\n00:00:01,000 --> 00:00:02,000\nolá\n\n3\n00:59:59,800 --> 01:00:00,500\nhora\n\n"
+	if got := string(ToSRT([]byte(srt), 0)); got != srt {
+		t.Fatalf("zero changed the subtitle: %q", got)
+	}
+	for _, tc := range []struct {
+		name   string
+		offset int
+		want   string
+	}{
+		{
+			name:   "delay",
+			offset: 1500,
+			want:   "1\n00:00:01,700 --> 00:00:02,300\nantes\n\n2\n00:00:02,500 --> 00:00:03,500\nolá\n\n3\n01:00:01,300 --> 01:00:02,000\nhora\n\n",
+		},
+		{
+			name:   "advance",
+			offset: -1500,
+			want:   "1\n00:00:00,000 --> 00:00:00,500\nolá\n\n2\n00:59:58,300 --> 00:59:59,000\nhora\n\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := string(ToSRT([]byte(srt), tc.offset)); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if got := ToSRT([]byte("1\n00:00:00,200 --> 00:00:00,800\nantes\n"), -1500); got != nil {
+		t.Fatalf("a cue before the start survived: %q", got)
+	}
+}

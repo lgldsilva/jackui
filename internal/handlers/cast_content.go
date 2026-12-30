@@ -207,8 +207,8 @@ const maxCastSubtitle = 5 << 20
 
 var errCastSubtitle = errors.New("the subtitle could not be read as SRT or WebVTT")
 
-// castSidecar reads a subtitle file of the torrent as SRT.
-func (c CastContent) castSidecar(ctx context.Context, userID int, hash string, file int) ([]byte, error) {
+// castSidecar reads a subtitle file of the torrent as SRT, shifted by offsetMs.
+func (c CastContent) castSidecar(ctx context.Context, userID int, hash string, file, offsetMs int) ([]byte, error) {
 	f, err := c.Stat(ctx, userID, hash, file)
 	if err != nil {
 		return nil, err
@@ -225,7 +225,7 @@ func (c CastContent) castSidecar(ctx context.Context, userID int, hash string, f
 	if err != nil {
 		return nil, err
 	}
-	if srt := cast.ToSRT(raw); srt != nil {
+	if srt := cast.ToSRT(raw, offsetMs); srt != nil {
 		return srt, nil
 	}
 	return nil, errCastSubtitle

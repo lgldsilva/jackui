@@ -104,6 +104,8 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
   const hasTracks = !!probe && (probe.audio.length > 0 || probe.subtitles.length > 0)
   const multiAudio = (probe?.audio.length ?? 0) > 1
   const subOn = !!subActive || p.embeddedSub !== null || p.sidecarIdx !== null || !!p.autoSub
+  const sidecarFormat = p.sidecarIdx === null ? null : p.sidecars.find(s => s.index === p.sidecarIdx)?.format
+  const canSyncSub = !!subActive || sidecarFormat === 'srt' || sidecarFormat === 'vtt'
   return (
     <>
       <div className="px-3 sm:px-4 pt-2.5 pb-1 bg-surface">
@@ -149,7 +151,7 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
         </div>
 
         <div className="ml-auto flex items-center gap-0.5 sm:gap-1 flex-shrink-0">
-          {subActive && subOffset !== 0 && (
+          {canSyncSub && subOffset !== 0 && (
             <button
               type="button"
               onClick={p.resetSubOffset}
@@ -180,7 +182,7 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
             pop={settings}
             playbackSpeed={p.playbackSpeed}
             setPlaybackSpeed={p.setPlaybackSpeed}
-            subOffset={subActive ? { value: subOffset, adjust: p.adjustSubOffset, reset: p.resetSubOffset } : null}
+            subOffset={canSyncSub ? { value: subOffset, adjust: p.adjustSubOffset, reset: p.resetSubOffset } : null}
           >
             {hasTracks && (
               <EmbeddedTracksPanel

@@ -19,7 +19,9 @@ model before relying on it.
 - Audio tracks and embedded subtitles are switched with the TV's own remote.
   The subtitle chosen in the player goes along when it is a SRT/WebVTT file of
   the torrent or an OpenSubtitles one (converted to SRT). An uploaded file or
-  ASS does not.
+  ASS does not. The player's subtitle sync offset goes with it (positive delays
+  the cues, negative advances them), applied when a new transmission starts:
+  cues before the beginning are dropped and none starts before zero.
 
 ## Turning it on
 
@@ -100,7 +102,7 @@ that is what the reservation in the router is for.
 | Route | |
 |---|---|
 | `GET /api/cast/devices` | `{enabled, devices: [{id, name, busy, session?, mine}]}`; `session` only to its owner and to administrators, who may stop it |
-| `POST /api/cast/sessions` | `{deviceId, infoHash, fileIndex, position, sidecarIndex?, subtitleFileId?}` → 202 + session |
+| `POST /api/cast/sessions` | `{deviceId, infoHash, fileIndex, position, sidecarIndex?, subtitleFileId?, subtitleOffsetMs?}` → 202 + session; `subtitleOffsetMs` is an integer, positive delays the subtitle |
 | `GET /api/cast/sessions/:id` | `state`: `starting`, `playing`, `paused`, `ended` (+ `reason`) |
 | `POST /api/cast/sessions/:id/command` | `{action: pause\|resume\|seek, position}` → 202 |
 | `DELETE /api/cast/sessions/:id` | stop → 202 |
