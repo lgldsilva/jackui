@@ -172,6 +172,9 @@ services:
       - OPENCODE_API_KEY=${OPENCODE_API_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
+      # Natural-language chat interpreter (default off; needs auth + Free AI slot).
+      # Free classification comes from config; actual billing depends on the provider account.
+      - JACKUI_CHAT_ENABLED=${JACKUI_CHAT_ENABLED:-false}
       # SMTP for password reset / e-mail confirmation / invites (values in the local
       # .env, gitignored). Empty = those flows become admin-copyable links.
       - JACKUI_SMTP_HOST=${JACKUI_SMTP_HOST:-}

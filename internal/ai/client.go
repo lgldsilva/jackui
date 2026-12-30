@@ -123,8 +123,12 @@ func (c *Client) Providers() []string {
 }
 
 // slotList returns a snapshot of the live chain (safe to iterate without holding
-// the lock while making slow network calls).
+// the lock while making slow network calls). Nil-safe so callers such as
+// /api/auth/config can query Slots() when AI is disabled.
 func (c *Client) slotList() []Slot {
+	if c == nil {
+		return nil
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	out := make([]Slot, len(c.slots))
