@@ -1,4 +1,4 @@
-import type { ChatIntent, ChatSuggestion } from '../../api/chat'
+import type { ChatIntent, ChatPrevious, ChatSuggestion } from '../../api/chat'
 import type { SearchResult } from '../../api/client'
 import type { TmdbMatch } from '../../api/tmdb'
 import type { ManagerFile } from '../downloads/manager/filesApi'
@@ -54,6 +54,7 @@ export type ChatTurn =
       readonly error: ChatErrorInfo
       readonly stage: ChatStage
       readonly retryText?: string
+      readonly retryPrevious?: ChatPrevious
       readonly retryIntent?: ChatIntent
     }
 

@@ -503,4 +503,49 @@ describe('ChatPage', () => {
     expect(await screen.findByText('Ruptura_S02E03_1080p.mkv')).toBeInTheDocument()
     expect(m.interpret).toHaveBeenCalledTimes(2)
   })
+
+  it('retries an old question with its own context and keeps the draft', async () => {
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021 }))
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Alien', year: 1979 }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021, resolution: '2160p' }))
+    m.search
+      .mockResolvedValueOnce([result({ title: 'Duna.2021.1080p' })])
+      .mockResolvedValueOnce([result({ title: 'Alien.1979.1080p' })])
+      .mockResolvedValueOnce([result({ title: 'Duna.2021.2160p' })])
+
+    renderChat()
+    await acceptNotice()
+    send('procura Duna')
+    expect(await screen.findByText('Duna.2021.1080p')).toBeInTheDocument()
+    send('e em 4K?')
+    expect(await screen.findByText(/the ai is busy/i)).toBeInTheDocument()
+    send('procura Alien')
+    expect(await screen.findByText('Alien.1979.1080p')).toBeInTheDocument()
+
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: 'Tenho Ruptura S02?' } })
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(await screen.findByText('Duna.2021.2160p')).toBeInTheDocument()
+    expect(m.interpret.mock.calls[3][0]).toBe('e em 4K?')
+    expect(m.interpret.mock.calls[3][1]).toMatchObject({ title: 'Duna', year: 2021 })
+    expect(box).toHaveValue('Tenho Ruptura S02?')
+  })
+
+  it('answers a follow-up about the last question right after its search failed', async () => {
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Alien', year: 1979 }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Alien', year: 1979, resolution: '2160p' }))
+    m.search
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockResolvedValueOnce([result({ title: 'Alien.1979.2160p' })])
+    renderChat()
+    await acceptNotice()
+    send('procura Alien')
+    expect(await screen.findByText(/search sources are unavailable/i)).toBeInTheDocument()
+    send('e em 4K?')
+    expect(await screen.findByText('Alien.1979.2160p')).toBeInTheDocument()
+    expect(m.interpret.mock.calls[1][1]).toMatchObject({ title: 'Alien' })
+  })
 })

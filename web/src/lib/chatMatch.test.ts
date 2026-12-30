@@ -162,3 +162,29 @@ describe('season packs', () => {
     expect(matchesLibraryFile(name, { title: 'Friends', aliases: [], year: 0, season, episode: 0 })).toBe(expected)
   })
 })
+
+describe('numeric titles and channel layouts', () => {
+  it.each([
+    ['2012', 2009, '2012.mkv', true],
+    ['2012', 2009, '[Group] 2012 (2009) [1080p].mkv', true],
+    ['2012', 0, '2012.2009.1080p.mkv', true],
+    ['2012', 2009, 'Skyfall (2012).mkv', false],
+    ['2012', 2009, 'The.Avengers.2012.1080p.BluRay.mkv', false],
+    ['2012', 0, 'Django.Unchained.2012.720p.mkv', false],
+    ['2012', 0, '(2012) Skyfall.mkv', false],
+    ['1917', 2019, 'Filme 1917 (2019).mkv', true],
+    ['Duna 2', 0, 'Duna.2021.1080p.BluRay.2.0CH.x264.mkv', false],
+    ['Duna 2', 0, 'Duna.2021.1080p.DTS-HD.MA.2.0CH.mkv', false],
+    ['Duna 2', 0, 'Duna.2021.1080p.E-AC-3.2.0CH.mkv', false],
+    ['Duna 2', 0, 'Duna_2021_1080p_2_0CH.mkv', false],
+    ['Duna 5', 0, 'Duna.2021.1080p.5.1CH.mkv', false],
+    ['Duna 7', 0, 'Duna.2021.7.1.4CH.mkv', false],
+    ['Toy Story 4', 0, 'Toy.Story.4.2.0CH.mkv', true],
+  ])('%s (%i) in %s: %s', (title, year, name, expected) => {
+    expect(matchesLibraryFile(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(expected)
+  })
+
+  it.each(['Ruptura.Season2.1080p', 'Ruptura.Temporada2.1080p'])('season glued to its word: %s', (name) => {
+    expect(matchesLibraryFile(name, { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 })).toBe(true)
+  })
+})

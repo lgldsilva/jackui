@@ -25,10 +25,7 @@ type UseChatSessionOpts = {
   readonly refreshAuthConfig: () => Promise<void>
 }
 
-type ErrorRetry = {
-  readonly text?: string
-  readonly intent?: ChatIntent
-}
+type ErrorRetry = Pick<Extract<ChatTurn, { kind: 'error' }>, 'retryText' | 'retryPrevious' | 'retryIntent'>
 
 function withoutLoading(turns: readonly ChatTurn[]): ChatTurn[] {
   return turns.filter((t) => !(t.role === 'assistant' && t.kind === 'loading'))
@@ -141,8 +138,7 @@ export function useChatSession({
     }
     if (info.kind === 'not_found' && stage === 'interpreting') void refreshAuthConfig()
     replaceLoading(loadingId, {
-      id: loadingId, role: 'assistant', kind: 'error', error: info, stage,
-      retryText: retry?.text, retryIntent: retry?.intent,
+      id: loadingId, role: 'assistant', kind: 'error', error: info, stage, ...retry,
     })
   }, [refreshAuthConfig, replaceLoading])
 
@@ -223,19 +219,17 @@ export function useChatSession({
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'unknown' })
   }, [fetchPosters, replaceLoading, runLibrary, runSearch])
 
-  const sendMessage = useCallback(async (rawText: string) => {
-    const text = rawText.trim()
-    if (!text) return
-    setDraft('')
+  // A retried question keeps the context it was first asked in.
+  const ask = useCallback(async (text: string, previous: typeof previousRef.current) => {
     const ctx = beginRun('interpreting', text)
     let stage: ChatStage = 'interpreting'
-    let retry: ErrorRetry = { text }
+    let retry: ErrorRetry = { retryText: text, retryPrevious: previous }
     try {
-      const intent = await interpretChat(text, previousRef.current, ctx.controller.signal)
+      const intent = await interpretChat(text, previous, ctx.controller.signal)
       if (!ctx.stillValid()) return
       if (intent.action === 'library' || intent.action === 'search') {
         stage = intent.action
-        retry = { intent }
+        retry = { retryIntent: intent }
       }
       await executeIntent(intent, ctx)
     } catch (err) {
@@ -245,13 +239,20 @@ export function useChatSession({
     }
   }, [beginRun, executeIntent, finishRun, handleFailure])
 
+  const sendMessage = useCallback(async (rawText: string) => {
+    const text = rawText.trim()
+    if (!text) return
+    setDraft('')
+    await ask(text, previousRef.current)
+  }, [ask])
+
   const runDirectAction = useCallback(async (intent: ChatIntent, label?: string) => {
     const stage: ChatStage = intent.action === 'library' ? 'library' : 'search'
     const ctx = beginRun(stage, label)
     try {
       await executeIntent(intent, ctx)
     } catch (err) {
-      if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, { intent })
+      if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, { retryIntent: intent })
     } finally {
       finishRun(ctx.controller)
     }
@@ -263,9 +264,9 @@ export function useChatSession({
       return
     }
     if (turn.retryText) {
-      void sendMessage(turn.retryText)
+      void ask(turn.retryText, turn.retryPrevious)
     }
-  }, [runDirectAction, sendMessage])
+  }, [ask, runDirectAction])
 
   const acceptNotice = useCallback(() => {
     if (incognito) {
