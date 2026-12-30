@@ -143,6 +143,7 @@ export default function SeriesPreview({ plan, catalog, owned, close }: Props) {
     setUndo(undefined)
   }
   // Applying removes the button that was pressed and undoing removes the header's: focus follows.
+  // The ids are unique on the page: it mounts one preview.
   useEffect(() => { if (undo) undoButton.current?.focus() }, [undo])
   useEffect(() => {
     if (backTo.current === undefined) return

@@ -81,7 +81,8 @@ type Ticked = {
   // Ticked episodes per season.
   readonly seasons: ReadonlyMap<number, number>
   // Per season and torrent, the ticked episodes with an identified file in it and that option,
-  // with how many of them are already on it.
+  // with how many of them are already on it. An episode holds one source per torrent
+  // (groupChoices), so it counts once.
   readonly files: ReadonlyMap<string, { readonly episodes: ReadonlyMap<number, number>; readonly aligned: number }>
 }
 
