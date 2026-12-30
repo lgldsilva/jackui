@@ -1,6 +1,7 @@
+import type { SidecarSubtitle } from '../api/subtitles'
+
 // Which video a sidecar subtitle belongs to, for the automatic pick only: a
-// wrong guess is shown, saved and sent to the TV, so anything that names
-// another episode is refused. What names none is accepted.
+// wrong guess is shown, saved and sent to the TV.
 
 const split = (path: string) => path.split(/[\\/]/).filter(Boolean)
 const stemOf = (path: string) => (split(path).pop() ?? '').replace(/\.[^.]+$/, '').toLowerCase()
@@ -19,7 +20,8 @@ function episodeIn(segments: readonly string[]): string | null {
 
 function named(segment: string, stem: string): boolean {
   const name = segment.toLowerCase()
-  return stem !== '' && name.startsWith(stem) && !/^[\p{L}\p{N}]/u.test(name.slice(stem.length))
+  // "Film 2" is not a subtitle of "Film".
+  return stem !== '' && name.startsWith(stem) && !/^(?:\p{L}|[ ._-]*\p{N})/u.test(name.slice(stem.length))
 }
 
 // The sidecar's path and a video's, without the folders both sit in: those
@@ -42,7 +44,8 @@ function owners(sidecar: string, videos: readonly string[]): string[] {
   return beside.length > 0 ? beside : best
 }
 
-export function sidecarFitsVideo(sidecar: string, video: string, videos: readonly string[]): boolean {
+// true or false when the names settle it, null when they do not.
+export function sidecarFitsVideo(sidecar: string, video: string, videos: readonly string[]): boolean | null {
   const [a, b] = apart(sidecar, video)
   const theirName = episodeIn(a.slice(-1))
   const myName = episodeIn(b.slice(-1))
@@ -52,5 +55,23 @@ export function sidecarFitsVideo(sidecar: string, video: string, videos: readonl
   if (found.length === 1) return true
   const theirs = episodeIn(a)
   const mine = episodeIn(b)
-  return !mine || !theirs || mine === theirs
+  return mine && theirs ? mine === theirs : null
+}
+
+const LANGUAGE = /[ ._-](?:pt[-_]?br|pt[-_]?pt|pt|por|portuguese)$/
+
+// The server lists its best guess first. When that one has a format the player
+// and the TV cannot use, the next in the list is usually another episode's, so
+// only the same subtitle or one proven to be this video's may replace it.
+export function pickSidecar(
+  list: readonly SidecarSubtitle[] | null | undefined, video: string, videos: readonly string[],
+): SidecarSubtitle | undefined {
+  const candidates = (list ?? [])
+    .filter(s => /^(pt|por)/i.test(s.language || ''))
+    .map(s => ({ s, fits: sidecarFitsVideo(s.path || '', video, videos) }))
+    .filter(c => c.fits !== false)
+  const name = (s: SidecarSubtitle) => `${folderOf(s.path || '')}/${stemOf(s.path || '').replace(LANGUAGE, '')}`
+  const best = candidates[0]?.s
+  return candidates.find(({ s, fits }) =>
+    (s.format === 'srt' || s.format === 'vtt') && (s === best || fits === true || name(s) === name(best)))?.s
 }

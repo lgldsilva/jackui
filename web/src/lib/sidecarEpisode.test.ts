@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sidecarFitsVideo } from './sidecarEpisode'
+import { pickSidecar, sidecarFitsVideo } from './sidecarEpisode'
 
 describe('sidecarFitsVideo', () => {
   it.each([
@@ -28,6 +28,29 @@ describe('sidecarFitsVideo', () => {
     ['picture size is no episode', 'Serie.1920x1080.mkv', [], 'Serie.1280x720.pt.srt', true],
     ['codec after the audio channels is no episode', 'Film.5.1x264.mkv', [], 'Film.1x265.pt.srt', true],
   ])('%s', (_, selected, others, sidecar, fits) => {
-    expect(sidecarFitsVideo(sidecar, selected, [selected, ...others])).toBe(fits)
+    expect(sidecarFitsVideo(sidecar, selected, [selected, ...others]) !== false).toBe(fits)
+  })
+})
+
+describe('pickSidecar', () => {
+  const sub = (path: string, index: number, language = 'pt') =>
+    ({ index, path, size: 1, language, format: path.split('.').pop() as 'srt' })
+  it.each([
+    // [case, videos (the first is open), sidecars in the server's order, picked path]
+    ['a bare number, only the open video known', ['/a/Anime - 01.mkv'], ['Anime - 01.pt.ass', 'Anime - 02.pt.srt'], undefined],
+    ['a bare number, videos with a picture size', ['Anime - 01 [1080p].mkv', 'Anime - 02 [1080p].mkv'], ['Anime - 01.pt.ass', 'Anime - 02.pt.srt'], undefined],
+    ['the same subtitle in another format', ['/a/Anime - 01.mkv'], ['Anime - 01.pt.ass', 'Anime - 02.pt.srt', 'Anime - 01.pt.srt'], 'Anime - 01.pt.srt'],
+    ['the same subtitle, language spelt otherwise', ['x.mkv'], ['Film.pt.ass', 'Film.por.srt'], 'Film.por.srt'],
+    ['a sequel is not the film', ['/a/Film.mkv'], ['Film.pt.ass', 'Film 2.pt.srt'], undefined],
+    ['numbered tracks of the episode folder', ['Serie.S01E01.mkv'], ['Subs/Serie.S01E01/2_por.ass', 'Subs/Serie.S01E01/3_por.srt'], 'Subs/Serie.S01E01/3_por.srt'],
+    ['a readable first choice', ['/a/Anime - 01.mkv'], ['Anime - 01.pt.srt', 'Anime - 02.pt.srt'], 'Anime - 01.pt.srt'],
+    ['another episode listed first', ['S01E02.mkv'], ['S01E01.pt.srt', 'S01E02.pt.srt'], 'S01E02.pt.srt'],
+  ])('%s', (_, videos, sidecars, picked) => {
+    expect(pickSidecar(sidecars.map((p, i) => sub(p, i)), videos[0], videos)?.path).toBe(picked)
+  })
+
+  it('only considers Portuguese and tolerates an empty answer', () => {
+    expect(pickSidecar([sub('Film.en.srt', 1, 'en')], 'Film.mkv', [])).toBeUndefined()
+    expect(pickSidecar(null, 'Film.mkv', [])).toBeUndefined()
   })
 })

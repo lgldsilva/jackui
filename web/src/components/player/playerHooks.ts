@@ -4,7 +4,7 @@ import { shouldIgnorePlayerShortcut } from '../../lib/keyboardLayering'
 import { useFocusModality } from '../../lib/focusModality'
 import { useSpaceKeyUpGuard } from './useSpaceKeyUpGuard'
 import { SPEED_OPTIONS } from './playerFormat'
-import { sidecarFitsVideo } from '../../lib/sidecarEpisode'
+import { pickSidecar } from '../../lib/sidecarEpisode'
 import { findIntroSkip, shouldShowSkipIntro } from '../../lib/skipIntro'
 import type { MediaChapter } from '../../api/stream-types'
 import {
@@ -396,9 +396,7 @@ export function useTrackProbe(opts: TrackProbeOpts) {
       .then(list => {
         if (cancelled) return
         setSidecars(list ?? [])
-        // A sidecar skipped for its format must not fall through to another episode's.
-        const pt = list?.find(s => (s.format === 'srt' || s.format === 'vtt') && /^(pt|por)/i.test(s.language || '')
-          && sidecarFitsVideo(s.path || '', videoPath, videoPaths))
+        const pt = pickSidecar(list, videoPath, videoPaths)
         if (pt) onDiscover('sidecar', pt.index)
       })
       .catch(() => { if (!cancelled) setSidecars([]) })

@@ -476,6 +476,7 @@ describe('effective subtitle across the player, TV and saved choice', () => {
   it.each([
     ['probe', 'S01E01', 'S01E02'], ['sidecar', 'S01E01', 'S01E02'],
     ['probe', '1x01', '1x02'], ['sidecar', '1x01', '1x02'],
+    ['probe', '01', '02'], ['sidecar', '01', '02'],
   ])('does not auto-pick another episode sidecar when this episode has an ass file (%s first, %s)', async (first, ep, other) => {
     const seasonInfo: TorrentInfo = {
       ...torrentInfo(),
