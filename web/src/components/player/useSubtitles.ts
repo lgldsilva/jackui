@@ -72,6 +72,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
   // prop change. Invalidate on exit so A → B → A never revives A's work.
   useLayoutEffect(() => {
     clearSearch()
+    setSubOpen(false)
     return invalidateRequests
   }, [choice.key])
 
@@ -239,11 +240,11 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     invalidateRequests()
     clearSearch()
     setAutoFailed(false)
+    setSubOpen(false)
   }
 
   const resetSubtitles = () => {
     resetSubtitlesForFile()
-    setSubOpen(false)
   }
 
   const subtitleLabel = sub?.kind === 'sidecar' || sub?.kind === 'custom'

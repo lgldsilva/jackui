@@ -3,7 +3,7 @@ import { interpretPlayerKey, nextSpeed } from '../../lib/playerShortcuts'
 import { shouldIgnorePlayerShortcut } from '../../lib/keyboardLayering'
 import { useFocusModality } from '../../lib/focusModality'
 import { useSpaceKeyUpGuard } from './useSpaceKeyUpGuard'
-import { SPEED_OPTIONS } from './playerFormat'
+import { parseEpisodeTag, SPEED_OPTIONS } from './playerFormat'
 import { findIntroSkip, shouldShowSkipIntro } from '../../lib/skipIntro'
 import type { MediaChapter } from '../../api/stream-types'
 import {
@@ -388,12 +388,19 @@ export function useTrackProbe(opts: TrackProbeOpts) {
       })
     void run(false)
 
+    const videoEp = parseEpisodeTag(info.files?.find(f => f.index === selectedFile)?.path ?? '')
     // Sidecar subtitle files (separate .srt in the torrent) — cheap, parallel with probe
     streamSidecars(info.infoHash, selectedFile)
       .then(list => {
         if (cancelled) return
         setSidecars(list ?? [])
-        const pt = list?.find(s => (s.format === 'srt' || s.format === 'vtt') && /^(pt|por)/i.test(s.language || ''))
+        // Skip sidecars tagged for another episode so ignoring an unsupported
+        // format on this episode does not fall through to the next one.
+        const pt = list?.find(s => {
+          if ((s.format !== 'srt' && s.format !== 'vtt') || !/^(pt|por)/i.test(s.language || '')) return false
+          const subEp = parseEpisodeTag(s.path || '')
+          return !videoEp || !subEp || subEp === videoEp
+        })
         if (pt) onDiscover('sidecar', pt.index)
       })
       .catch(() => { if (!cancelled) setSidecars([]) })

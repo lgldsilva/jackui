@@ -326,11 +326,11 @@ describe('effective subtitle across the player, TV and saved choice', () => {
   const probe = { audio: [], subtitles: [{ index: 3, language: 'pt', image: false }] }
   const saved = (file = 0) => load(`sub.${HASH}.${file}`, null)
 
-  async function player() {
+  async function player(over: Partial<SubsOpts> = {}) {
     const cue = { startTime: 10, endTime: 12 }
     const track = { cues: [cue], addEventListener: vi.fn(), removeEventListener: vi.fn() }
     const videoRef = { current: { textTracks: [track], pause: vi.fn() } as unknown as HTMLVideoElement }
-    const opts = makeOpts({ autoFetchEnabled: false, videoRef, result: searchResult() })
+    const opts = makeOpts({ autoFetchEnabled: false, videoRef, result: searchResult(), ...over })
     mocks.castStart.mockReset().mockResolvedValue({ state: 'starting', infoHash: HASH, fileIndex: 0 })
     const { result } = renderHook(() => {
       const [selectedFile, setFile] = useState(0)
@@ -463,10 +463,65 @@ describe('effective subtitle across the player, TV and saved choice', () => {
     await check(`/api/stream/subtrack/${HASH}/0/3`, {}, { embedded: 3, offset: -1 })
   })
 
-  it('skips unsupported sidecars when choosing the automatic track', async () => {
-    mocks.streamSidecars.mockResolvedValue([{ ...sidecar, index: 2, format: 'ass' }, { ...sidecar, format: 'vtt' }])
+  it('skips unsupported sidecars for the current episode without picking another episode', async () => {
+    mocks.streamSidecars.mockResolvedValue([
+      { ...sidecar, index: 2, path: 'Show.S01E01.pt.ass', format: 'ass' },
+      { ...sidecar, index: 3, path: 'Show.S01E02.pt.srt', format: 'srt' },
+      { ...sidecar, index: 4, path: 'Show.S01E01.pt.vtt', format: 'vtt' },
+    ])
+    const { check } = await player()
+    await check(`/api/stream/sidecar/${HASH}/4`, { sidecarIndex: 4 }, { sidecar: 4 })
+  })
+
+  it.each(['probe', 'sidecar'])('does not auto-pick another episode sidecar when this episode has an ass file (%s first)', async first => {
+    const seasonInfo: TorrentInfo = {
+      ...torrentInfo(),
+      name: 'Serie',
+      files: [
+        { index: 0, path: 'Serie.S01E01.mkv', size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' },
+        { index: 1, path: 'Serie.S01E02.mkv', size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' },
+      ],
+    }
+    const seasonSidecars = [
+      { index: 2, path: 'Serie.S01E01.pt.ass', size: 1, language: 'pt', format: 'ass' as const },
+      { index: 3, path: 'Serie.S01E02.pt.srt', size: 1, language: 'pt', format: 'srt' as const },
+    ]
+    const embedded = { audio: [], subtitles: [{ index: 4, language: 'pt', image: false }] }
+    const tracks = deferred<typeof embedded>()
+    const files = deferred<typeof seasonSidecars>()
+    mocks.streamProbe.mockReturnValue(tracks.promise)
+    mocks.streamSidecars.mockReturnValue(files.promise)
+    const { result, check } = await player({ info: seasonInfo })
+    const deliverProbe = () => act(async () => tracks.resolve(embedded))
+    const deliverSidecar = () => act(async () => files.resolve(seasonSidecars))
+    if (first === 'probe') {
+      await deliverProbe()
+      await deliverSidecar()
+    } else {
+      await deliverSidecar()
+      await deliverProbe()
+    }
+    expect.soft(result.current.sidecars).toEqual(seasonSidecars)
+    expect.soft(result.current.sidecarIdx).toBeNull()
+    await check(`/api/stream/subtrack/${HASH}/0/4`, {}, { embedded: 4 })
+  })
+
+  it('still auto-picks a sidecar with no episode tag', async () => {
+    const untagged = { index: 3, path: 'Serie.pt.srt', size: 1, language: 'pt', format: 'srt' as const }
+    mocks.streamSidecars.mockResolvedValue([untagged])
     const { check } = await player()
     await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3 }, { sidecar: 3 })
+  })
+
+  it('closes the subtitle panel when switching episodes', async () => {
+    const { result, next, verify } = await episodes()
+    mocks.subtitlesAuto.mockResolvedValueOnce({ results: [external] })
+    await act(() => result.current.openSubtitlePanel())
+    expect(result.current.subOpen).toBe(true)
+    await next()
+    expect(result.current.subOpen).toBe(false)
+    expect(result.current.subResults).toEqual([])
+    await verify()
   })
 
   it('preserves an external offset when reselected and restores it after batched file switches', async () => {

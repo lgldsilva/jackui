@@ -52,8 +52,9 @@ describe('useTrackProbe', () => {
       initialProps: { file: 1 },
     })
     rerender({ file: 2 })
-    await act(async () => { sidecars.get(1)!([{ index: 9, language: 'pt' }]) })
+    await act(async () => { sidecars.get(1)!([{ index: 9, language: 'pt', format: 'srt' }]) })
     expect(setSidecars).not.toHaveBeenCalled()
+    expect(onDiscover).not.toHaveBeenCalled()
 
     await act(async () => { sidecars.get(2)!([{ index: 4, language: 'por', format: 'srt' }]) })
     expect(setSidecars).toHaveBeenCalledTimes(1)
