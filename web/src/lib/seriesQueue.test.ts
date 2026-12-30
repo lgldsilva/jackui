@@ -209,3 +209,17 @@ it('answers nothing for an empty selection, an index without a source or an opti
   expect(releaseSpreads(bare, new Map([[0, 0], [1, 0]])).size).toBe(0)
   expect(applyRelease(bare, new Map([[0, 0], [1, 0]]), 0)).toEqual(new Map([[0, 0], [1, 0]]))
 })
+it('sends an applied release as one torrent, leaving owned files out of it', async () => {
+  mocks.add.mockImplementation(p => Promise.resolve({ created: p.files }))
+  // E09 is already there from that very torrent: never selected, so never applied.
+  const selected = initialSelection(ten, { files: [{ infoHash: hashOf('a'), fileIndex: 9 }], dropped: [] })
+  expect([...selected.keys()]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 9])
+  const applied = applyRelease(ten, selected, 0)
+  expect(applied.has(8)).toBe(false)
+  const groups = groupsFor(ten, applied)
+  expect(groups.map(g => [g[0].source.info.infoHash[0], g.length])).toEqual([['a', 8], ['s', 1]])
+  const report = await send(job({}, { groups }))
+  expect(mocks.add.mock.calls.map(([p]) => [p.infoHash[0], p.files.map((f: { fileIndex: number }) => f.fileIndex)])).toEqual([
+    ['a', [1, 2, 3, 4, 5, 6, 7, 8]], ['s', [1]]])
+  expect(report).toMatchObject({ created: 9, failures: new Map() })
+})
