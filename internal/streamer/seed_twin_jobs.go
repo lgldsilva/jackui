@@ -18,6 +18,50 @@ type twinJob struct {
 	done       chan struct{}
 }
 
+// TwinPaths returns the non-empty files a wanted replacement actually reads.
+// The handle may still use a former owner's copy after their links are gone.
+func (s *Streamer) TwinPaths(wanted map[metainfo.Hash][]int64) map[metainfo.Hash]map[string]int64 {
+	var paths map[metainfo.Hash]map[string]int64
+	if len(wanted) == 0 {
+		return nil
+	}
+	for old, saved := range s.replacements() {
+		if !slices.ContainsFunc(saved, func(r replacement) bool { return slices.Contains(wanted[old], r.owner) }) {
+			continue
+		}
+		seed, layout := s.relocatedSeed(old)
+		if seed == nil {
+			continue
+		}
+		if paths == nil {
+			paths = make(map[metainfo.Hash]map[string]int64)
+		}
+		files := make(map[string]int64, len(layout))
+		for i, f := range seed.Files() {
+			if f.Length() > 0 {
+				files[layout[i]] = f.Length()
+			}
+		}
+		paths[old] = files
+	}
+	return paths
+}
+
+// WithdrawTwin stops both a pending opening and an existing twin immediately.
+func (s *Streamer) WithdrawTwin(old metainfo.Hash) {
+	s.twinMu.Lock()
+	defer s.twinMu.Unlock()
+	s.cancelTwinJobLocked(old)
+	s.closeTwinLocked(old)
+}
+
+func (s *Streamer) cancelTwinJobLocked(old metainfo.Hash) {
+	if job := s.twinJobs[old]; job != nil {
+		job.cancel()
+		delete(s.twinJobs, old)
+	}
+}
+
 // SyncTwins withdraws revoked replacements immediately. Layout checks run
 // off the publication tick, at most once per unchanged pack.
 func (s *Streamer) SyncTwins(wanted map[metainfo.Hash][]int64) {
@@ -42,8 +86,7 @@ func (s *Streamer) SyncTwins(wanted map[metainfo.Hash][]int64) {
 func (s *Streamer) withdrawTwinsLocked(saved map[metainfo.Hash][]replacement) {
 	for old, job := range s.twinJobs {
 		if !slices.Equal(job.candidates, saved[old]) {
-			job.cancel()
-			delete(s.twinJobs, old)
+			s.cancelTwinJobLocked(old)
 		}
 	}
 	for old, tw := range s.twins {

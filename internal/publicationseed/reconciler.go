@@ -129,6 +129,8 @@ type Seeder interface {
 	// TrackerRefused: the torrent runs, but the seed-trackers turn down the
 	// .torrent owner seeds it with.
 	TrackerRefused(hash metainfo.Hash, owner int64) bool
+	TwinPaths(wanted map[metainfo.Hash][]int64) map[metainfo.Hash]map[string]int64
+	WithdrawTwin(metainfo.Hash)
 	// SyncTwins runs the replacement .torrent files of the seeds wanted now,
 	// by torrent, with their owners, and stops the others.
 	SyncTwins(map[metainfo.Hash][]int64)

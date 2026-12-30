@@ -301,6 +301,10 @@ func (f *fakeSeeder) IsRelocated(h metainfo.Hash) bool {
 	}
 	return relocated
 }
+func (f *fakeSeeder) TwinPaths(map[metainfo.Hash][]int64) map[metainfo.Hash]map[string]int64 {
+	return nil
+}
+func (f *fakeSeeder) WithdrawTwin(metainfo.Hash) {}
 func (f *fakeSeeder) SyncTwins(wanted map[metainfo.Hash][]int64) {
 	f.twins = append(f.twins, wanted)
 }
