@@ -1,3 +1,4 @@
+import { effectiveSubtitle } from './effectiveSubtitle'
 import { Loader2, Subtitles, Maximize2, RotateCcw, AudioLines } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo, Subtitle, StreamProbe, SidecarSubtitle } from '../../api/client'
@@ -61,6 +62,7 @@ type PlayerControlsPanelProps = {
   readonly serverDownloadLoading: boolean
   readonly serverDownloadSuccess: boolean
   readonly subOpen: boolean
+  readonly customSubURL?: string | null
   readonly customSubName: string | null
   readonly subError: string
   readonly subResults: Subtitle[]
@@ -78,7 +80,6 @@ type PlayerControlsPanelProps = {
   readonly setSidecarIdx: (v: number | null) => void
   readonly setEmbeddedSub: (v: number | null) => void
   readonly setSubActive: (v: string | null) => void
-  readonly setAutoSource: (v: 'hash' | 'title' | 'embedded' | null) => void
   readonly openSubtitlePanel: () => void
   readonly handleRequestFullscreen: () => void
   readonly handleServerDownload: () => void
@@ -99,12 +100,13 @@ type PlayerControlsPanelProps = {
 export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
   const { t } = useTranslation()
   const settings = usePopover()
-  const { info, audioMode, probe, subActive, subOffset } = p
+  const { info, audioMode, probe, subOffset } = p
   const chapters = probe?.chapters ?? []
   const hasTracks = !!probe && (probe.audio.length > 0 || probe.subtitles.length > 0)
   const multiAudio = (probe?.audio.length ?? 0) > 1
-  const subOn = !!subActive || p.embeddedSub !== null || p.sidecarIdx !== null || !!p.autoSub
-  const sidecarFormat = p.sidecarIdx === null ? null : p.sidecars.find(s => s.index === p.sidecarIdx)?.format
+  const sub = effectiveSubtitle(p)
+  const subActive = sub?.kind === 'external' && !sub.auto ? sub.id : null
+  const sidecarFormat = sub?.kind === 'sidecar' && p.sidecars.find(s => s.index === sub.id)?.format
   const canSyncSub = !!subActive || sidecarFormat === 'srt' || sidecarFormat === 'vtt'
   return (
     <>
@@ -165,7 +167,7 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
           <ToolbarButton
             label={`${p.subtitleLabel} — ${subtitleButtonTitle(p.subEnabled, p.autoSource)}`}
             icon={p.subLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Subtitles className="w-4 h-4" />}
-            active={subOn}
+            active={!!sub}
             activeClass="text-emerald-500 dark:text-emerald-300 bg-emerald-500/15"
             onClick={p.openSubtitlePanel}
             disabled={!p.subEnabled}
@@ -194,15 +196,12 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
                 forceH264={p.forceH264}
                 burnSubTrack={p.burnSubTrack}
                 isTranscoded={p.isTranscoded}
-                sidecarIdx={p.sidecarIdx}
-                embeddedSub={p.embeddedSub}
-                clearCustomSub={p.clearCustomSub}
+                sidecarIdx={sub?.kind === 'sidecar' ? sub.id : null}
+                embeddedSub={sub?.kind === 'embedded' ? sub.id : null}
                 setForceH264={p.setForceH264}
                 setBurnSubTrack={p.setBurnSubTrack}
                 setSidecarIdx={p.setSidecarIdx}
                 setEmbeddedSub={p.setEmbeddedSub}
-                setSubActive={p.setSubActive}
-                setAutoSource={p.setAutoSource}
               />
             )}
             {chapters.length > 1 && (
@@ -262,7 +261,7 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
           subActive={subActive}
           pickSubtitle={p.pickSubtitle}
           setSubActive={p.setSubActive}
-          autoSub={p.autoSub}
+          autoSub={sub?.kind === 'external' && sub.auto ? p.autoSub : null}
           autoFailed={p.autoFailed}
         />
       </Sheet>

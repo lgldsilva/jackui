@@ -185,6 +185,7 @@ describe('burnsub routing (auto subtitle + burn_default)', () => {
 
   it('any manual pick replaces the auto subtitle as the active <track>', () => {
     const out = urls({ autoSub: { id: '77', language: 'pt-BR' }, burnDefault: true, subActive: '55' })
+    expect(out.burnSubFileId).toBeNull()
     expect(out.subtitleVttURL).toBe(subtitleDownloadURL('55', 'tok'))
     expect(out.subtitleVttURL).not.toContain('77')
   })

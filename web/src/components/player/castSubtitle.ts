@@ -1,11 +1,7 @@
 import type { SidecarSubtitle } from '../../api/client'
+import { effectiveSubtitle, type SubtitleSources } from './effectiveSubtitle'
 
-export type SubtitleChoice = {
-  /** OpenSubtitles file id. */
-  subActive: string | null
-  sidecarIdx: number | null
-  embeddedSub: number | null
-  customSubURL: string | null
+export type SubtitleChoice = SubtitleSources & {
   sidecars: SidecarSubtitle[]
   /** Player sync offset in seconds (positive delays the subtitle). */
   subOffset?: number
@@ -26,15 +22,15 @@ const offsetMs = (c: SubtitleChoice): number => {
 // castSubtitle says what of the player's subtitle choice a TV can get, in the
 // player's own order of precedence (mediaUrls).
 export function castSubtitle(c: SubtitleChoice): CastSubtitle {
-  if (c.customSubURL) return { body: {}, fate: 'dropped' }
-  if (c.sidecarIdx !== null) {
-    const format = c.sidecars.find(s => s.index === c.sidecarIdx)?.format
+  const sub = effectiveSubtitle(c)
+  if (!sub || sub.kind === 'embedded') return { body: {}, fate: 'none' }
+  if (sub.kind === 'custom') return { body: {}, fate: 'dropped' }
+  if (sub.kind === 'sidecar') {
+    const format = c.sidecars.find(s => s.index === sub.id)?.format
     if (format !== 'srt' && format !== 'vtt') return { body: {}, fate: 'dropped' }
-    const ms = offsetMs(c)
-    return { body: ms === 0 ? { sidecarIndex: c.sidecarIdx } : { sidecarIndex: c.sidecarIdx, subtitleOffsetMs: ms }, fate: 'sent' }
-  }
-  if (c.embeddedSub !== null || !c.subActive) return { body: {}, fate: 'none' }
-  if (!/^\d{1,20}$/.test(c.subActive)) return { body: {}, fate: 'dropped' }
+  } else if (!/^\d{1,20}$/.test(sub.id)) return { body: {}, fate: 'dropped' }
+  const body: CastSubtitle['body'] = sub.kind === 'sidecar' ? { sidecarIndex: sub.id } : { subtitleFileId: sub.id }
   const ms = offsetMs(c)
-  return { body: ms === 0 ? { subtitleFileId: c.subActive } : { subtitleFileId: c.subActive, subtitleOffsetMs: ms }, fate: 'sent' }
+  if (ms) body.subtitleOffsetMs = ms
+  return { body, fate: 'sent' }
 }

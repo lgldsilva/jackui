@@ -221,6 +221,17 @@ func TestToSRTResult(t *testing.T) {
 	}
 }
 
+func TestToSRTRejectsNonPositiveIntervals(t *testing.T) {
+	for _, end := range []string{"00:09.000", "00:10.000"} {
+		for _, offset := range []int{-1500, 0} {
+			srt, cleared := ToSRTResult([]byte("00:10.000 --> "+end+"\ninvalid\n"), offset)
+			if srt != nil || cleared {
+				t.Errorf("end=%s offset=%d: %q cleared=%v", end, offset, srt, cleared)
+			}
+		}
+	}
+}
+
 func TestToSRTRejectsInvalidClocks(t *testing.T) {
 	for _, bad := range []string{
 		"1\n00:00:65,000 --> 00:01:00,000\nx\n",

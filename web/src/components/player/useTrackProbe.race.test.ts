@@ -21,10 +21,10 @@ describe('useTrackProbe', () => {
   // to ep2 (tracks + auto-picked subtitle persisted under ep2's key).
   it('drops a probe that resolves after the file changed', async () => {
     const setProbe = vi.fn()
-    const setEmbeddedSub = vi.fn()
+    const onDiscover = vi.fn()
     const base = {
-      info, serverReady: true, subActive: null, embeddedSub: null,
-      setProbe, setEmbeddedSub, setAutoSource: vi.fn(), setSidecars: vi.fn(), setSidecarIdx: vi.fn(),
+      info, serverReady: true,
+      setProbe, onDiscover, setSidecars: vi.fn(),
     }
     const { rerender } = renderHook((p: { file: number }) => useTrackProbe({ ...base, selectedFile: p.file }), {
       initialProps: { file: 1 },
@@ -33,7 +33,7 @@ describe('useTrackProbe', () => {
 
     await act(async () => { probes.get(1)!(probeOf('por')) })
     expect(setProbe).not.toHaveBeenCalled()
-    expect(setEmbeddedSub).not.toHaveBeenCalled()
+    expect(onDiscover).not.toHaveBeenCalled()
 
     await act(async () => { probes.get(2)!({ ...probeOf('eng'), needsTranscode: false, videoCodec: 'h264' }) })
     expect(setProbe).toHaveBeenCalledTimes(1)
@@ -43,10 +43,10 @@ describe('useTrackProbe', () => {
 
   it('drops a sidecar list for the previous file and auto-picks pt for the current one', async () => {
     const setSidecars = vi.fn()
-    const setSidecarIdx = vi.fn()
+    const onDiscover = vi.fn()
     const base = {
-      info, serverReady: true, subActive: null, embeddedSub: null,
-      setProbe: vi.fn(), setEmbeddedSub: vi.fn(), setAutoSource: vi.fn(), setSidecars, setSidecarIdx,
+      info, serverReady: true,
+      setProbe: vi.fn(), setSidecars, onDiscover,
     }
     const { rerender } = renderHook((p: { file: number }) => useTrackProbe({ ...base, selectedFile: p.file }), {
       initialProps: { file: 1 },
@@ -57,6 +57,6 @@ describe('useTrackProbe', () => {
 
     await act(async () => { sidecars.get(2)!([{ index: 4, language: 'por' }]) })
     expect(setSidecars).toHaveBeenCalledTimes(1)
-    expect(setSidecarIdx).toHaveBeenCalledWith(4)
+    expect(onDiscover).toHaveBeenCalledWith('sidecar', 4)
   })
 })

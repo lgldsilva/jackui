@@ -51,7 +51,7 @@ func ToSRTResult(sub []byte, offset int) (srt []byte, cleared bool) {
 		}
 		startMs, okStart := parseSRTClock(m[1])
 		endMs, okEnd := parseSRTClock(m[2])
-		if !okStart || !okEnd {
+		if !okStart || !okEnd || endMs <= startMs {
 			continue
 		}
 		cues++

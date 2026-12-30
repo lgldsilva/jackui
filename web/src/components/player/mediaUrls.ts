@@ -1,3 +1,4 @@
+import { effectiveSubtitle } from './effectiveSubtitle'
 import type { PlaybackPreference } from './playbackPreference'
 import { localQS, parseLocalHash } from '../../api/local-base'
 import {
@@ -124,25 +125,15 @@ function appendNativeHLS(url: string): string {
 // <track> would render the same text twice on Chrome/Firefox. When the burn
 // fails, the burnFailed latch drops burnSubFileId and the auto branch comes
 // back — the <track> becomes the unburned fallback.
-function buildSubtitleVttURL(input: MediaUrlInput, tokenMissing: boolean, burnSubFileId: string | null): string {
-  const { info, selectedFile, customSubURL, sidecarIdx, embeddedSub, subActive, mediaToken, localEmbeddedVttURL, autoSub } = input
-  if (customSubURL) return customSubURL
-  if (tokenMissing) return ''
-  if (info && sidecarIdx !== null) return streamSidecarURL(info.infoHash, sidecarIdx, mediaToken)
-  if (info && embeddedSub !== null) {
-    // Local embedded subs ride the retry-fetched blob ('' until extracted); the
-    // torrent path serves the track URL directly.
-    if (isLocalHash(info.infoHash)) return localEmbeddedVttURL
-    return streamSubtrackURL(info.infoHash, selectedFile, embeddedSub, mediaToken)
-  }
-  if (subActive) return subtitleDownloadURL(subActive, mediaToken)
-  // Virtual auto subtitle LAST: every manual source above replaces it upstream
-  // (applying auto never sets those states), so this only fires when the auto
-  // pick is the active decision. Built per application from the id — never
-  // cached across media-token refreshes. Suppressed while the burn transcode
-  // carries the same subtitle in the picture (no double captions).
-  if (autoSub && !burnSubFileId) return subtitleDownloadURL(autoSub.id, mediaToken)
-  return ''
+function buildSubtitleVttURL(input: MediaUrlInput, sub: ReturnType<typeof effectiveSubtitle>, tokenMissing: boolean, burnSubFileId: string | null): string {
+  const { info, selectedFile, mediaToken, localEmbeddedVttURL } = input
+  if (sub?.kind === 'custom') return sub.id
+  if (!sub || tokenMissing || burnSubFileId) return ''
+  if (sub.kind === 'external') return subtitleDownloadURL(sub.id, mediaToken)
+  if (!info) return ''
+  if (sub.kind === 'sidecar') return streamSidecarURL(info.infoHash, sub.id, mediaToken)
+  if (isLocalHash(info.infoHash)) return localEmbeddedVttURL
+  return streamSubtrackURL(info.infoHash, selectedFile, sub.id, mediaToken)
 }
 
 function pickEncoderLabel(caps: TranscodeCapabilities | null): string {
@@ -179,7 +170,7 @@ export function computeIsTranscoded(input: {
 }
 
 export function computeMediaUrls(input: MediaUrlInput) {
-  const { info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, caps, authEnabled, probe, autoSub, burnDefault, burnFailed } = input
+  const { info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, caps, authEnabled, probe, burnDefault, burnFailed } = input
   // The media token is only MANDATORY with auth on (<video>/<track> can't send
   // headers → they load via ?token=). With auth off the media routes are public and
   // /auth/media-token answers 404 — gating on the token here would leave the streamURL
@@ -191,7 +182,8 @@ export function computeMediaUrls(input: MediaUrlInput) {
   // A latched burn failure (onError on the burn URL) drops the routing so the
   // stream falls back to direct/HLS with the subtitle unburned on the <track>.
   const preference = info?.files?.[selectedFile]?.isVideo ? input.preference : undefined
-  const burnSubFileId = preference !== 'direct' && burnDefault && !burnFailed && autoSub && info && !isLocalHash(info.infoHash) ? autoSub.id : null
+  const sub = effectiveSubtitle(input)
+  const burnSubFileId = preference !== 'direct' && burnDefault && !burnFailed && sub?.kind === 'external' && sub.auto && info && !isLocalHash(info.infoHash) ? sub.id : null
   const isTranscoded = computeIsTranscoded({ preference, info, selectedFile, transcodeAudio, forceH264, burnSubTrack, burnSubFileId, probe })
 
   const streamURL = buildStreamURL({
@@ -199,7 +191,7 @@ export function computeMediaUrls(input: MediaUrlInput) {
     preference, forceH264, playbackID: input.playbackID,
     burnSubFileId,
   })
-  const subtitleVttURL = buildSubtitleVttURL(input, tokenMissing, burnSubFileId)
+  const subtitleVttURL = buildSubtitleVttURL(input, sub, tokenMissing, burnSubFileId)
 
   // Readiness belongs to the torrent in `info`: these URLs are playback
   // exactly like the <video> src, so they appear only once the authoritative

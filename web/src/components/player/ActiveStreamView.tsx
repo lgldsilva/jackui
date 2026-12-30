@@ -148,7 +148,7 @@ export function ActiveStreamView(props: Readonly<{
     subOpen, subResults, subLoading, subError, subActive, subOffset, autoSource,
     embeddedSub, customSubName, sidecars, sidecarIdx, subtitleLabel,
     autoSub, autoFailed,
-    setSubOpen, setSubActive, setEmbeddedSub, setSidecarIdx, setAutoSource,
+    setSubOpen, setSubActive, setEmbeddedSub, setSidecarIdx,
     handleCustomSubtitleUpload, clearCustomSub, openSubtitlePanel, pickSubtitle,
     adjustSubOffset, resetSubOffset,
   } = subs
@@ -340,7 +340,7 @@ export function ActiveStreamView(props: Readonly<{
           setSidecarIdx={setSidecarIdx}
           setEmbeddedSub={setEmbeddedSub}
           setSubActive={setSubActive}
-          setAutoSource={setAutoSource}
+          customSubURL={subs.customSubURL}
           openSubtitlePanel={openSubtitlePanel}
           handleRequestFullscreen={handleRequestFullscreen}
           handleServerDownload={handleServerDownload}
