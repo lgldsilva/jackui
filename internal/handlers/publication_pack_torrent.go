@@ -67,7 +67,7 @@ func registerPackTorrent(p *gin.RouterGroup, deps PublicationUserDeps) {
 			respondReplacement(c, err)
 			return
 		}
-		slog.InfoContext(c.Request.Context(), "publication: a pack's .torrent was replaced", "torrent", key.InfoHash[:8], "undone", undone)
+		slog.InfoContext(c.Request.Context(), "publication: a pack's .torrent was replaced", "torrent", httpshared.SanitizeForLog(key.InfoHash[:8]), "undone", undone)
 		c.JSON(http.StatusOK, gin.H{"undone": undone})
 	})
 }
