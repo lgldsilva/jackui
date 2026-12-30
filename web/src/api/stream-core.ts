@@ -13,16 +13,20 @@ import type { AudioMeta } from './local-audio'
 
 const metadataPeekCache = new Map<string, TorrentInfo | null>()
 
-export const streamMetadata = async (hash: string, isPrivate = false): Promise<TorrentInfo | null> => {
+export const streamMetadata = async (hash: string, isPrivate = false, signal?: AbortSignal): Promise<TorrentInfo | null> => {
+  if (signal?.aborted) return null
   if (isLocalHash(hash)) return synthesizeLocalInfo(hash, isPrivate).catch(() => null)
   const cached = metadataPeekCache.get(hash)
   if (cached !== undefined) return cached
   try {
-    const { data, status } = await api.get<TorrentInfo>(`/stream/metadata/${hash}`, { validateStatus: () => true })
+    const config = { validateStatus: () => true, ...(signal ? { signal } : {}) }
+    const { data, status } = await api.get<TorrentInfo>(`/stream/metadata/${hash}`, config)
+    if (signal?.aborted) return null
     const result = status === 200 ? data : null
     metadataPeekCache.set(hash, result)
     return result
   } catch {
+    if (signal?.aborted) return null
     metadataPeekCache.set(hash, null)
     return null
   }
@@ -72,7 +76,7 @@ const HEX40 = /^[0-9a-f]{40}$/i
  * .torrent URL can't be fetched — e.g. a favorite saved on another node keeps
  * that node's Jackett link. Only a 40-hex value is sent.
  */
-export const streamAdd = async (magnet: string, kind?: 'audio' | 'video', infoHash?: string, isPrivate = false): Promise<TorrentInfo> => {
+export const streamAdd = async (magnet: string, kind?: 'audio' | 'video', infoHash?: string, isPrivate = false, signal?: AbortSignal): Promise<TorrentInfo> => {
   // extractBtihFromMagnet keeps the raw btih segment (incl. a `local-…`
   // pseudo-hash); extractInfoHashFromMagnet normalises to hex40 only, so the old
   // second check could never see a local hash — it was dead code.
@@ -81,7 +85,9 @@ export const streamAdd = async (magnet: string, kind?: 'audio' | 'video', infoHa
   const body: { magnet: string; kind?: string; infoHash?: string } = { magnet }
   if (kind) body.kind = kind
   if (infoHash && HEX40.test(infoHash)) body.infoHash = infoHash
-  const { data } = await api.post<TorrentInfo>('/stream/add', body, privately(isPrivate))
+  const base = privately(isPrivate)
+  const config = signal ? { ...(base ?? {}), signal } : base
+  const { data } = await api.post<TorrentInfo>('/stream/add', body, config)
   return data
 }
 

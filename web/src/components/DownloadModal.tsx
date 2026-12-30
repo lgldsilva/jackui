@@ -25,6 +25,7 @@ import { linkableItems, planAfterLink } from '../lib/dedup'
 import { errMessage } from '../lib/errMessage'
 import { canonicalInfoHash } from '../lib/magnet'
 import { pickInitialSelection } from '../lib/torrentSelect'
+import { getActiveTabEpoch, isSessionEpochCurrent } from '../auth/sessionLock'
 
 // Sentinel client id for "download inside JackUI itself" (anacrolix → /data),
 // as opposed to handing the torrent to an external qBittorrent/Transmission.
@@ -153,6 +154,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   const driveDest = selectedClientId === INTERNAL_ID ? dest.drive : null
   const submitDrive = useDriveDirectSubmit()
   const pathInputRef = useRef<HTMLInputElement>(null)
+  const sessionEpochRef = useRef<string | null>(null)
   // clientsLoaded avoids the modal flash while the client list loads.
   const [clientsLoaded, setClientsLoaded] = useState(false)
   // Cross-torrent dedup (#23): set when /dedup-check finds files the user already
@@ -162,6 +164,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   useEffect(() => {
     if (!result) return
 
+    sessionEpochRef.current = getActiveTabEpoch()
     setClientsLoaded(false)
     setError('')
     setSuccess(false)
@@ -188,6 +191,11 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       .finally(() => setClientsLoaded(true))
   }, [result])
 
+  const isSessionCurrent = () => {
+    const epoch = sessionEpochRef.current
+    return epoch !== null && isSessionEpochCurrent(epoch)
+  }
+
   // Loads the file list when the destination becomes internal. Tries the metadata
   // cache first (instant if the torrent was played/downloaded before);
   // if empty, does streamAdd to resolve. Failures become a friendly notice — the user
@@ -205,6 +213,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // finishInternal enqueues the internal download for `selection`. Clears the
   // dedup prompt either way so an error surfaces in the modal.
   const finishInternal = async (filesArg: StreamFile[] | null, selection: Set<number>) => {
+    if (!isSessionCurrent()) { setDedup(null); return }
     const err = await downloadInternal(result!, filesArg, selection, streamAdd, downloadCreate, t, dest)
     setDedup(null)
     if (err) { setError(err); return }
@@ -232,33 +241,39 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     setSuccess(true)
   }
 
+  // Probe for files already on disk before enqueuing. A match opens the
+  // DedupPrompt (the enqueue then happens there); a probe error or no match
+  // falls straight through to the normal download.
+  const internalDownload = async (res: SearchResult) => {
+    const magnet = res.magnetUri || (res.infoHash ? `magnet:?xt=urn:btih:${res.infoHash}` : '')
+    const dr = magnet ? await dedupCheck(magnet).catch(() => null) : null
+    if (!isSessionCurrent()) return
+    if (dr && dr.matches.length > 0) { setDedup(dr); return }
+    await finishInternal(files, selectedFiles)
+  }
+
+  const externalDownload = async (res: SearchResult) => {
+    await downloadTorrent(selectedClientId, res.magnetUri || '', res.link || '', savePath || undefined)
+    save(KEY_CLIENT, selectedClientId)
+    const trimmed = savePath.trim()
+    if (trimmed) { save(KEY_PATH, trimmed); pushMRU(KEY_RECENT_PATHS, trimmed) }
+    setSuccessInfo({
+      fileCount: 1,
+      destLabel: trimmed || t('downloads.modal.clientDefault'),
+      category: res.category || undefined,
+      external: true,
+    })
+    setSuccess(true)
+  }
+
   const handleDownload = async () => {
-    if (!result) return
+    if (!result || !isSessionCurrent()) return
     setLoading(true)
     setError('')
     try {
-      if (driveDest) {
-        await finishDrive(driveDest)
-      } else if (selectedClientId === INTERNAL_ID) {
-        // Probe for files already on disk before enqueuing. A match opens the
-        // DedupPrompt (the enqueue then happens there); a probe error or no match
-        // falls straight through to the normal download.
-        const magnet = result.magnetUri || (result.infoHash ? `magnet:?xt=urn:btih:${result.infoHash}` : '')
-        const dr = magnet ? await dedupCheck(magnet).catch(() => null) : null
-        if (dr && dr.matches.length > 0) { setDedup(dr); return }
-        await finishInternal(files, selectedFiles)
-      } else {
-        await downloadTorrent(selectedClientId, result.magnetUri || '', result.link || '', savePath || undefined)
-        save(KEY_CLIENT, selectedClientId)
-        if (savePath.trim()) { save(KEY_PATH, savePath.trim()); pushMRU(KEY_RECENT_PATHS, savePath.trim()) }
-        setSuccessInfo({
-          fileCount: 1,
-          destLabel: savePath.trim() || t('downloads.modal.clientDefault'),
-          category: result.category || undefined,
-          external: true,
-        })
-        setSuccess(true)
-      }
+      if (driveDest) await finishDrive(driveDest)
+      else if (selectedClientId === INTERNAL_ID) await internalDownload(result)
+      else await externalDownload(result)
     } catch (err: unknown) {
       setError(errMessage(err))
     } finally {
@@ -271,6 +286,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // only what's still missing (or nothing if it's all already here).
   const handleUseExisting = async () => {
     if (!result || !dedup) return
+    if (!isSessionCurrent()) { setDedup(null); return }
     setLoading(true)
     setError('')
     try {
@@ -310,6 +326,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
 
   // DedupPrompt → "download anyway": ignore the matches, enqueue as usual.
   const handleDownloadAll = async () => {
+    if (!isSessionCurrent()) { setDedup(null); return }
     setLoading(true)
     setError('')
     try {
