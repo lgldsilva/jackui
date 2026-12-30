@@ -227,15 +227,17 @@ func TestForget_UnreadableListStopsNothing(t *testing.T) {
 	seen, err := f.st.Get(t.Context(), me, d.ID)
 	f.must(err)
 	f.cfg.Remover = stopped
-	// Deleting works and reading the list afterwards does not.
+	// Deleting works and reading the list afterwards does not. Other tests get the
+	// same tables, so everything is put back.
+	t.Cleanup(func() { f.exec(`DROP FUNCTION IF EXISTS spoil() CASCADE`) })
 	f.exec(`CREATE FUNCTION spoil() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		ALTER TABLE downloads RENAME COLUMN tracker TO gone; RETURN NULL; END $$`)
 	f.exec(`CREATE CONSTRAINT TRIGGER spoil AFTER DELETE ON downloads DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION spoil()`)
 	got := New(f.cfg).forget(*seen)
+	f.exec(`ALTER TABLE downloads RENAME COLUMN gone TO tracker`)
 	if got.RowErr == nil || got.Last || got.Row == nil || len(*stopped) != 0 {
 		t.Errorf("got %+v, stopped %v", got, *stopped)
 	}
-	f.exec(`ALTER TABLE downloads RENAME COLUMN gone TO tracker`)
 	if f.hasRow(d) {
 		t.Error("the row is left")
 	}

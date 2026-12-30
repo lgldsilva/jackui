@@ -127,17 +127,17 @@ func (p *Purger) take(items []item, refs *dataRefs) {
 // client; always claimed in this order.
 func (p *Purger) claim(items []item, refs *dataRefs) (release func(), err error) {
 	h, claimed := &held{}, false
-	release = func() { h.letGo(); refs.claim = nil }
+	letGo := func() { h.letGo(); refs.claim = nil }
 	defer func() {
 		if !claimed { // also when something panics
-			release()
+			letGo()
 		}
 	}()
 	if err := p.claimInto(h, items, refs); err != nil {
 		return nil, err
 	}
 	claimed = true
-	return release, nil
+	return letGo, nil
 }
 
 func (p *Purger) claimInto(h *held, items []item, refs *dataRefs) error {
