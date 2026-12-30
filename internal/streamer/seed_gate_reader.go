@@ -13,14 +13,11 @@ import (
 // send again what the cache already has.
 func (s *Streamer) openReader(f *torrent.File) torrent.Reader {
 	t := f.Torrent()
-	g := s.reserveReader(t)
+	g := s.seedGateOf(t)
 	if g == nil {
 		return f.NewReader()
 	}
 	unchecked, release := g.show(t, spanOf(f))
-	s.mu.Lock()
-	g.opening--
-	s.mu.Unlock()
 	ctx, stop := context.WithCancel(s.lifetimeCtx)
 	r := &gatedReader{Reader: f.NewReader(), file: f, release: func() { stop(); release() }}
 	r.moved(0)
@@ -85,18 +82,4 @@ func (r *gatedReader) check(ctx context.Context, unchecked []int) {
 			return
 		}
 	}
-}
-
-// Reserve before releasing s.mu. A layout repair cannot retire this handle
-// between looking up its gate and registering the reader in g.open.
-func (s *Streamer) reserveReader(t *torrent.Torrent) *seedGate {
-	h := t.InfoHash()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g := s.seedGates[h]
-	if g == nil || s.relocatedTorrents[h] != t {
-		return nil
-	}
-	g.opening++
-	return g
 }

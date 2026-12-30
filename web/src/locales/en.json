@@ -2816,7 +2816,7 @@
           "waiting": "Waiting for the original pack to seed.",
           "paused": "Waiting for the paused pack to resume.",
           "seeding": "Seeding with the new .torrent.",
-          "incomplete": "New .torrent blocked. Some pieces are incomplete or still being checked.",
+          "incomplete": "The new .torrent is waiting for the original torrent to finish. Some pieces are incomplete or still being checked.",
           "unavailable": "New .torrent blocked. Could not read the files. Will retry.",
           "busy": "New .torrent blocked. A replacement is already running or the torrent is in use.",
           "invalid": "New .torrent blocked. Check the file and allowed trackers.",

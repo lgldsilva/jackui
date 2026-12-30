@@ -191,14 +191,9 @@ func (s *Streamer) Drop(hash metainfo.Hash) {
 // background-download protection still win over an explicit stop; the caller
 // surfaces the refusal.
 func (s *Streamer) drop(hash metainfo.Hash, explicit bool) error {
-	return s.dropIf(hash, explicit, nil)
-}
-
-// With expected set, only retire that exact, idle seed for layout recovery.
-func (s *Streamer) dropIf(hash metainfo.Hash, explicit bool, expected *torrent.Torrent) error {
 	s.mu.Lock()
 	e, ok := s.active[hash]
-	if !ok || (expected != nil && (e.t != expected || e.paused || s.closing || s.addWaiters[hash] != 0 || s.seedGates[hash].inUse())) {
+	if !ok {
 		s.mu.Unlock()
 		return ErrTorrentNotActive
 	}

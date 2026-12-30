@@ -92,6 +92,21 @@ func TestTwinRejectsKnownIncomplete(t *testing.T) {
 	if f.running() != nil || f.announces(f.again.HashInfoBytes()) != 0 {
 		t.Error("opened over a known incomplete seed")
 	}
+	key := metainfo.PieceKey{InfoHash: f.old, Index: 0}
+	for range 2 {
+		f.sync(twinOwner)
+		c, err := f.s.dlPieceCompletion.Get(key)
+		if err != nil || !c.Ok || c.Complete || seed.PieceState(0).Complete || f.running() != nil {
+			t.Fatalf("replacement changed S or opened early: %+v %v", c, err)
+		}
+	}
+	if err := seed.Piece(0).VerifyDataContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(twinOwner)
+	if f.running() == nil || f.s.activeHandle(f.old) != seed {
+		t.Fatal("N did not start on the next tick with the same S")
+	}
 }
 
 func TestTwinMissingFileDoesNotPoisonSeed(t *testing.T) {
@@ -115,6 +130,7 @@ func TestTwinMissingFileDoesNotPoisonSeed(t *testing.T) {
 	if f.announces(f.again.HashInfoBytes()) != 0 {
 		t.Error("announced with a missing file")
 	}
+	f.expirePackRetry()
 	for i := range 2 {
 		if i == 1 {
 			f.restart(t)

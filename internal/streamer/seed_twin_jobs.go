@@ -3,8 +3,11 @@ package streamer
 import (
 	"context"
 	"slices"
+	"time"
 
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/lgldsilva/jackui/internal/torrentcap"
 )
 
 type twinJob struct {
@@ -14,8 +17,8 @@ type twinJob struct {
 	done       chan struct{}
 }
 
-// SyncTwins withdraws revoked replacements immediately. Layout checks and
-// recovery run off the publication tick, at most once per unchanged pack.
+// SyncTwins withdraws revoked replacements immediately. Layout checks run
+// off the publication tick, at most once per unchanged pack.
 func (s *Streamer) SyncTwins(wanted map[metainfo.Hash][]int64) {
 	if s.client == nil {
 		return
@@ -84,16 +87,15 @@ func (s *Streamer) runTwinJob(old metainfo.Hash, job *twinJob) {
 			running = status[r] == "seeding"
 		}
 	}
-	if !running && job.ctx.Err() == nil {
-		s.closeFailedTwin(old, job)
-		s.recoverSeed(job.ctx, old)
-	}
 	s.twinMu.Lock()
 	defer s.twinMu.Unlock()
 	if s.twinJobs[old] != job {
 		return
 	}
 	delete(s.twinJobs, old)
+	if !running {
+		s.closeTwinLocked(old)
+	}
 
 	for r, reason := range status {
 		// A read can fail just before this worker publishes its verdict.
@@ -104,10 +106,32 @@ func (s *Streamer) runTwinJob(old metainfo.Hash, job *twinJob) {
 	}
 }
 
-func (s *Streamer) closeFailedTwin(old metainfo.Hash, job *twinJob) {
-	s.twinMu.Lock()
-	defer s.twinMu.Unlock()
-	if s.twinJobs[old] == job {
-		s.closeTwinLocked(old)
+// Bound the whole opening, including the raw .torrent buffers allocated
+// before torrentcap's large-parse gate. Healthy twins never need a slot.
+var twinOpenSlots = make(chan struct{}, 2)
+
+func (s *Streamer) loadTwin(ctx context.Context, seed *torrent.Torrent, r replacement, layout map[int]string) string {
+	old := seed.InfoHash()
+	s.mu.Lock()
+	e := s.active[old]
+	ready := e != nil && e.t == seed && !time.Now().Before(e.twinRetry.next)
+	s.mu.Unlock()
+	if !ready {
+		return "unavailable"
 	}
+	select {
+	case twinOpenSlots <- struct{}{}:
+		defer func() { <-twinOpenSlots }()
+	case <-ctx.Done():
+		return "waiting"
+	}
+	mi, err := r.load(ctx)
+	if err == torrentcap.ErrBusy {
+		return "waiting"
+	}
+	if err != nil {
+		return "invalid"
+	}
+	tw := &seedTwin{ctx: ctx, seed: seed, tiers: mi.UpvertedAnnounceList(), from: r}
+	return s.openTwin(old, tw, mi, layout)
 }

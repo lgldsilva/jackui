@@ -50,7 +50,6 @@ func (s *Streamer) layoutClient(info *metainfo.Info, hash metainfo.Hash, layout 
 	active, _ := s.activeFiles(hash)
 	completion := newLayoutCompletion(info, relocated, s.relocatedPieceCompletion())
 	gate := newSeedGate(info, layout, active)
-	completion.repair = &gate.repair
 	return readOnlyClient{completion: &completion, relocated: relocated, layout: layout, gate: gate}
 }
 

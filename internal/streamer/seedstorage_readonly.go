@@ -3,7 +3,6 @@ package streamer
 import (
 	"context"
 	"errors"
-	"io"
 	"sync"
 
 	g "github.com/anacrolix/generics"
@@ -29,7 +28,6 @@ var errRelocatedReadOnly = errors.New("relocated storage is read-only")
 type readOnlyClient struct {
 	inner      storage.ClientImpl
 	completion *layoutCompletion
-	readFailed func()
 	relocated  *fileIndexSet
 	layout     map[int]string
 	gate       *seedGate
@@ -58,9 +56,6 @@ func (c readOnlyClient) OpenTorrent(ctx context.Context, info *metainfo.Info, h 
 			} else {
 				pi = readOnlyPiece{pi}
 			}
-		}
-		if c.readFailed != nil {
-			pi = twinPiece{pi, c.readFailed}
 		}
 		return gatedPiece{pi, c.gate, p, stored}
 	}
@@ -115,21 +110,6 @@ type relocatedPiece struct {
 
 func (p relocatedPiece) MarkComplete() error {
 	return p.completion.Set(p.key, g.Some(true))
-}
-
-// A failed read need not change the file size. Report it even when a new
-// stat would still give the engine a complete piece.
-type twinPiece struct {
-	storage.PieceImpl
-	failed func()
-}
-
-func (p twinPiece) ReadAt(b []byte, off int64) (int, error) {
-	n, err := p.PieceImpl.ReadAt(b, off)
-	if n < len(b) || (err != nil && !errors.Is(err, io.EOF)) {
-		p.failed()
-	}
-	return n, err
 }
 
 type readOnlyPiece struct{ storage.PieceImpl }

@@ -2,13 +2,13 @@ package streamer
 
 import (
 	"io"
+	"net/url"
 	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/lgldsilva/jackui/internal/boundedfs"
 )
@@ -56,9 +56,28 @@ func TestTwinRetriesOnlyTheFailedStat(t *testing.T) {
 	f.sync(twinOwner)
 	calls.Store(0)
 	f.sync(twinOwner)
-	if got := calls.Load(); got != 1 || f.running() != nil {
+	if got := calls.Load(); got != 0 || f.running() != nil {
 		t.Fatalf("repeated %d stats", got)
 	}
+	for _, delay := range []time.Duration{2, 4, 8, 16, 32, 60, 60} {
+		retry := f.expirePackRetry()
+		if retry.file != 2 || retry.delay != delay*time.Minute || time.Until(retry.next) < retry.delay-time.Second {
+			t.Fatalf("retry %+v, want file 2 after %d minutes", retry, delay)
+		}
+		f.sync(twinOwner)
+		if got := calls.Swap(0); got != 1 || f.running() != nil {
+			t.Fatalf("did not probe failed file first: %d stats", got)
+		}
+	}
+}
+
+func (f *twinFixture) expirePackRetry() packRetry {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	retry := &f.s.active[f.old].twinRetry
+	prev := *retry
+	retry.next = time.Time{}
+	return prev
 }
 
 // Check the counter against the reader and the engine's WriteTo hash path.
@@ -84,70 +103,56 @@ func TestTwinReadCounterSeesBothPaths(t *testing.T) {
 	}
 }
 
-func TestTwinWaitsForAllInvalidatedSiblings(t *testing.T) {
+func TestPrivateTwinIgnoresAllowedFallbackOnNextTick(t *testing.T) {
 	f := newTwinFixture(t)
-	f.save(t)
-	seed := f.s.activeHandle(f.old)
-	for i, piece := range map[int]int{0: 0, 2: 3} {
-		p := f.layout[i]
-		if err := os.Truncate(p, 0); err != nil {
-			t.Fatal(err)
-		}
-		seed.Piece(piece).UpdateCompletion()
-		if err := os.WriteFile(p, f.content[i], 0600); err != nil {
-			t.Fatal(err)
-		}
+	u, err := url.Parse(publicTrackers[0][0])
+	if err != nil {
+		t.Fatal(err)
 	}
+	f.s.SetSeedTrackers([]string{"127.0.0.1", u.Hostname()})
+	f.again.AnnounceList = append(f.again.AnnounceList, publicTrackers[0])
+	f.save(t)
+	f.sync(twinOwner)
+	first := f.running()
 	var calls atomic.Int32
 	f.s.mountFS = boundedfs.NewWith(time.Second, func(path string) (os.FileInfo, error) {
 		calls.Add(1)
 		return os.Stat(path)
 	}, os.Lstat)
 	f.sync(twinOwner)
-	if !f.s.seedGateOf(seed).repair.incomplete() {
-		t.Fatal("exceeded repair batch")
-	}
-	f.sync(twinOwner)
-	if calls.Load() != 0 {
-		t.Fatal("scanned the layout before S recovered")
-	}
-	eventually(t, "all negatives rechecked", func() bool { return !f.s.seedGateOf(seed).repair.incomplete() })
-	f.sync(twinOwner)
-	if f.running() == nil {
-		t.Fatal("N did not recover")
+	if first == nil || first != f.running() || calls.Load() != 0 {
+		t.Fatalf("healthy private N reopened with %d stats", calls.Load())
 	}
 }
 
-func TestTwinRechecksShortFileWithoutBoltVerdict(t *testing.T) {
+func TestTwinBackoffSkipsMetainfo(t *testing.T) {
 	f := newTwinFixture(t)
 	f.save(t)
-	if err := f.s.DropSeed(f.old); err != nil {
-		t.Fatal(err)
-	}
-	key := metainfo.PieceKey{InfoHash: f.old, Index: 2}
-	if err := f.s.dlPieceCompletion.Set(key, g.None[bool]()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Truncate(f.layout[1], 0); err != nil {
-		t.Fatal(err)
-	}
-	f.activate(t)
-	seed := f.s.activeHandle(f.old)
-	if state := seed.PieceState(2); !state.Ok || state.Complete {
-		t.Fatalf("expected negative in S, got %+v", state)
-	}
-	if c, err := f.s.dlPieceCompletion.Get(key); err != nil || c.Ok {
-		t.Fatalf("unexpected stored verdict: %+v %v", c, err)
-	}
-	if err := os.WriteFile(f.layout[1], f.content[1], 0600); err != nil {
+	if err := os.Rename(f.layout[0], f.layout[0]+".away"); err != nil {
 		t.Fatal(err)
 	}
 	f.sync(twinOwner)
-	if !seed.PieceState(2).Complete {
-		t.Fatal("negative in S without Bolt verdict was skipped")
+	if err := os.Rename(f.s.metainfoPath(f.old), f.s.metainfoPath(f.old)+".away"); err != nil {
+		t.Fatal(err)
 	}
 	f.sync(twinOwner)
-	if f.running() == nil {
-		t.Fatal("N did not recover")
+	if status := f.s.ReplacementStatus(f.old, twinOwner); status != "unavailable" {
+		t.Fatalf("parsed metadata during backoff: %q", status)
+	}
+}
+
+func TestIncompleteTwinDoesNotBlameCompleteOriginal(t *testing.T) {
+	f := newTwinFixture(t)
+	f.save(t)
+	f.sync(twinOwner)
+	tw := f.running()
+	if err := tw.Piece(0).Storage().MarkNotComplete(); err != nil {
+		t.Fatal(err)
+	}
+	tw.Piece(0).UpdateCompletion()
+	f.sync(twinOwner)
+	f.assertSeedComplete(t)
+	if status := f.s.ReplacementStatus(f.old, twinOwner); status != "unavailable" {
+		t.Fatalf("N lost its own piece, got %q", status)
 	}
 }

@@ -31,7 +31,7 @@ type seedTwin struct {
 	// seed is the handle it stands next to: its files are read, and one opened
 	// again may have found them elsewhere.
 	seed *torrent.Torrent
-	// tiers is what the .torrent lists, announced the part of it in use.
+	// tiers excludes forbidden fallbacks, announced is the allowed subset.
 	tiers, announced [][]string
 	from             replacement
 }
@@ -62,27 +62,22 @@ func (s *Streamer) keepTwin(ctx context.Context, old metainfo.Hash, r replacemen
 	if seed == nil {
 		return "waiting"
 	}
-	gate := s.seedGateOf(seed)
-	if gate == nil || gate.repair.incomplete() || !s.verdictsKnown(seed) {
+	if !s.verdictsKnown(seed) {
+		s.setPackRetry(ctx, seed, packRetry{})
 		return "incomplete"
 	}
 	tw := s.twinOf(old)
 	if tw != nil && tw.from == r && tw.seed == seed && !isClosed(tw.t) && reflect.DeepEqual(s.seedTiers(tw.tiers), tw.announced) {
 		active, _ := s.activeFiles(old)
 		if slices.Contains(tw.gate.piecesOf(active, tw.t.NumPieces()), false) || !s.verdictsKnown(tw.t) {
-			return "incomplete"
+			return "unavailable"
 		}
 		return "seeding"
 	}
 	if s.seedPaused(old) {
 		return "waiting"
 	}
-	mi, err := r.load()
-	if err != nil {
-		return "invalid"
-	}
-	tw = &seedTwin{ctx: ctx, seed: seed, tiers: mi.UpvertedAnnounceList(), from: r}
-	return s.openTwin(old, tw, mi, layout)
+	return s.loadTwin(ctx, seed, r, layout)
 }
 
 // Open without trackers or uploads. Even when the seed is complete, a mount
@@ -93,7 +88,7 @@ func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaIn
 	}
 	info, err := mi.UnmarshalInfo()
 	if err != nil || !coversFiles(&info, layout) {
-		return "unavailable"
+		return "incomplete"
 	}
 	spec := &torrent.TorrentSpec{AddTorrentOpts: torrent.AddTorrentOpts{
 		InfoHash: mi.HashInfoBytes(), InfoBytes: mi.InfoBytes,
@@ -101,9 +96,6 @@ func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaIn
 		DisallowDataUpload:       true,
 		DisableInitialPieceCheck: true,
 	}}
-	if tw.ctx == nil {
-		tw.ctx = context.Background()
-	}
 	if s.inClient(spec.InfoHash) && !s.isTwin(old, spec.InfoHash) {
 		return "busy"
 	}
@@ -112,8 +104,7 @@ func (s *Streamer) openTwin(old metainfo.Hash, tw *seedTwin, mi *metainfo.MetaIn
 	}
 	st := s.packStorage(&info, old, layout)
 	tw.storage = st.inner.(*packStorage)
-	st.completion.seed = old
-	st.readFailed = sync.OnceFunc(func() { go s.suspendTwin(old, tw) })
+	tw.storage.failed = sync.OnceFunc(func() { go s.suspendTwin(old, tw) })
 	spec.Storage = st
 	tw.gate = st.gate
 
@@ -141,16 +132,23 @@ func (s *Streamer) startTwin(old metainfo.Hash, tw *seedTwin, spec *torrent.Torr
 	if seed, _ := s.relocatedSeed(old); seed != tw.seed || s.seedPaused(old) {
 		return "waiting"
 	}
-	t, fresh, err := s.openSpec(spec, func() error { return nil })
+	if !s.verdictsKnown(tw.seed) {
+		return "incomplete"
+	}
+	tw.storage.ctx, tw.storage.cancel = context.WithCancel(s.lifetimeCtx)
+	t, fresh, err := s.openSpec(spec)
 	if err != nil {
+		tw.storage.cancel()
 		return "unavailable"
 	}
 	s.endAddWait(spec.InfoHash)
 	if !fresh {
+		tw.storage.cancel()
 		return "busy"
 	}
 	tw.t = t
 	if reason := s.announceTwin(old, tw, spec); reason != "seeding" {
+		tw.storage.cancel()
 		s.dropOrphan(t)
 		s.refusals.forget(t.InfoHash())
 		return reason
@@ -165,16 +163,16 @@ func (s *Streamer) startTwin(old metainfo.Hash, tw *seedTwin, spec *torrent.Torr
 // twinMu serializes this with normal adds and EditTrackers. withTrackers
 // serializes the final allowlist check and attachment with policy changes.
 func (s *Streamer) announceTwin(old metainfo.Hash, tw *seedTwin, spec *torrent.TorrentSpec) string {
-	if !s.verdictsKnown(tw.t) {
-		return "unavailable"
-	}
 	if !s.verdictsKnown(tw.seed) {
 		return "incomplete"
 	}
-	spec.Trackers = tw.tiers
-	if protectedAnnounces(spec.Trackers) || privateInfoBytes(spec.InfoBytes) {
-		spec.Trackers = withoutFallbacks(spec.Trackers)
+	if !s.verdictsKnown(tw.t) {
+		return "unavailable"
 	}
+	if protectedAnnounces(tw.tiers) || privateInfoBytes(spec.InfoBytes) {
+		tw.tiers = withoutFallbacks(tw.tiers)
+	}
+	spec.Trackers = tw.tiers
 	err := s.withTrackers(specHashes(spec), spec.Trackers, func() error {
 		if err := s.keepAllowed(spec); err != nil {
 			return err
@@ -267,6 +265,7 @@ func (s *Streamer) closeTwinLocked(old metainfo.Hash) {
 		e.twin = nil
 	}
 	s.mu.Unlock()
+	tw.storage.cancel()
 	s.dropOrphan(tw.t)
 	s.refusals.forget(tw.t.InfoHash())
 }

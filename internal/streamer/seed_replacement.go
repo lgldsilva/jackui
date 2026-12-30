@@ -37,13 +37,13 @@ type replacement struct {
 	saved int64
 }
 
-func (r replacement) load() (*metainfo.MetaInfo, error) {
+func (r replacement) load(ctx context.Context) (*metainfo.MetaInfo, error) {
 	f, err := os.Open(r.path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	return torrentcap.Load(context.Background(), f)
+	return torrentcap.Load(ctx, f)
 }
 
 // replacements lists the saved ones by the hash they stand for: one per owner.

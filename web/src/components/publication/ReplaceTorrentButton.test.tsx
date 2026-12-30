@@ -59,7 +59,7 @@ it.each([
   ['waiting', 'Aguardando'],
   ['seeding', 'Semeando'],
   ['busy', 'em uso'],
-  ['incomplete', 'peças incompletas'],
+  ['incomplete', 'torrent original'],
   ['unavailable', 'ler os arquivos'],
   ['paused', 'pausado'],
 ] as const)('shows the current replacement status %s', (replacementStatus, text) => {

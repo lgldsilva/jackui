@@ -2,6 +2,7 @@ package streamer
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -425,7 +426,7 @@ func TestATwinDoesNotOpenOverAStoppedOrPartialSeed(t *testing.T) {
 	f := newTwinFixture(t)
 	seed, layout := f.s.relocatedSeed(f.old)
 	open := func(layout map[int]string) bool {
-		tw := &seedTwin{seed: seed, tiers: f.again.UpvertedAnnounceList(), from: replacement{owner: twinOwner}}
+		tw := &seedTwin{ctx: context.Background(), seed: seed, tiers: f.again.UpvertedAnnounceList(), from: replacement{owner: twinOwner}}
 		return f.s.openTwin(f.old, tw, f.again, layout) == "seeding"
 	}
 	if open(map[int]string{0: layout[0]}) {

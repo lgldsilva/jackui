@@ -107,8 +107,6 @@ func (s *Streamer) persistMetainfo(t *torrent.Torrent) {
 // answer 409 instead of faking success. ErrTorrentNotActive = idempotent
 // (already gone). It also lifts a PinSeed, so the stop sticks.
 func (s *Streamer) DropSeed(hash metainfo.Hash) error {
-	s.restoreMu.RLock()
-	defer s.restoreMu.RUnlock()
 	s.UnpinSeed(hash)
 	if s.seeds != nil {
 		// Explicit user action: the persisted record must go even if the caller

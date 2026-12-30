@@ -222,12 +222,11 @@ func (s *Streamer) addSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew
 	s.twinMu.Lock()
 	defer s.twinMu.Unlock()
 	s.yieldTwinLocked(specHashes(spec))
-	return s.openSpec(spec, func() error { return nil })
+	return s.openSpec(spec)
 }
 
-// openSpec is addSpec for a caller that holds twinMu. admit has the last word on
-// the spec, while the seed-tracker settings cannot change.
-func (s *Streamer) openSpec(spec *torrent.TorrentSpec, admit func() error) (t *torrent.Torrent, isNew bool, err error) {
+// openSpec is addSpec for a caller that holds twinMu.
+func (s *Streamer) openSpec(spec *torrent.TorrentSpec) (t *torrent.Torrent, isNew bool, err error) {
 	if spec.InfoHash.IsZero() && !spec.InfoHashV2.Ok {
 		return nil, false, errZeroInfoHash
 	}
@@ -238,9 +237,6 @@ func (s *Streamer) openSpec(spec *torrent.TorrentSpec, admit func() error) (t *t
 	defer s.addGate.RUnlock()
 	s.refusals.watch(specHashes(spec)...)
 	err = s.withTrackers(specHashes(spec), spec.Trackers, func() (aerr error) {
-		if aerr = admit(); aerr != nil {
-			return aerr
-		}
 		t, isNew, aerr = s.client.AddTorrentSpec(spec)
 		return aerr
 	})

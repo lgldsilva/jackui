@@ -2816,7 +2816,7 @@
           "waiting": "Aguardando o seed do pacote original.",
           "paused": "Aguardando a retomada do pacote pausado.",
           "seeding": "Semeando com o novo .torrent.",
-          "incomplete": "Seed do novo .torrent impedido. Há peças incompletas ou em verificação.",
+          "incomplete": "O novo .torrent aguarda a conclusão do torrent original. Há peças incompletas ou em verificação.",
           "unavailable": "Seed do novo .torrent impedido. Não foi possível ler os arquivos. Tentaremos novamente.",
           "busy": "Seed do novo .torrent impedido. Já existe uma substituição ou o torrent está em uso.",
           "invalid": "Seed do novo .torrent impedido. Confira o arquivo e os trackers permitidos.",
