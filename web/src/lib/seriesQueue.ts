@@ -72,6 +72,76 @@ export function groupsFor(choices: SeriesChoice[], selected: Selection) {
   return [...groups.values()]
 }
 
+// What applying the release chosen for an episode does to the other ticked
+// episodes of its season: `changes` of them have an identified file in that
+// torrent and take it, `keeps` have none and keep their source.
+export type Spread = { readonly changes: number; readonly keeps: number }
+
+type Ticked = {
+  // Ticked episodes per season.
+  readonly seasons: ReadonlyMap<number, number>
+  // Per season and torrent, each ticked episode with an identified file in it, and that option.
+  readonly files: ReadonlyMap<string, ReadonlyMap<number, number>>
+}
+
+const releaseKey = (season: number, source: SeriesSource) => `${season}/${source.info.infoHash.toLowerCase()}`
+
+function ticked(choices: readonly SeriesChoice[], selected: ReadonlyMap<number, number>): Ticked {
+  const seasons = new Map<number, number>()
+  const files = new Map<string, Map<number, number>>()
+  for (const index of selected.keys()) {
+    const choice = choices[index]
+    if (!choice) continue
+    const { season } = choice.episode
+    seasons.set(season, (seasons.get(season) ?? 0) + 1)
+    choice.sources.forEach((source, option) => {
+      // An automatic file, or a hash nobody knows, names no file of a torrent.
+      if (source.file.index < 0 || !source.info.infoHash) return
+      const key = releaseKey(season, source)
+      const bucket = files.get(key) ?? new Map<number, number>()
+      bucket.set(index, option)
+      files.set(key, bucket)
+    })
+  }
+  return { seasons, files }
+}
+
+// One entry per ticked episode with something to apply; the rest are left out.
+export function releaseSpreads(choices: readonly SeriesChoice[], selected: ReadonlyMap<number, number>): Map<number, Spread> {
+  const by = ticked(choices, selected)
+  const spreads = new Map<number, Spread>()
+  for (const [index, option] of selected) {
+    const choice = choices[index]
+    const source = choice?.sources[option]
+    if (!choice || !source) continue
+    const { season } = choice.episode
+    const bucket = by.files.get(releaseKey(season, source))
+    if (!bucket) continue
+    let changes = 0
+    let compatible = 0
+    for (const [other, at] of bucket) {
+      if (other === index) continue
+      compatible++
+      if (at !== selected.get(other)) changes++
+    }
+    if (changes) spreads.set(index, { changes, keeps: (by.seasons.get(season) ?? 0) - 1 - compatible })
+  }
+  return spreads
+}
+
+// The release chosen for an episode on every other ticked episode of its
+// season that has an identified file in it. Unticked episodes, other seasons
+// and episodes the torrent has no file for stay as they are.
+export function applyRelease(choices: readonly SeriesChoice[], selected: ReadonlyMap<number, number>, index: number): Selection {
+  const next = new Map(selected)
+  const choice = choices[index]
+  const source = choice?.sources[selected.get(index) ?? -1]
+  if (!choice || !source) return next
+  const bucket = ticked(choices, selected).files.get(releaseKey(choice.episode.season, source))
+  for (const [other, option] of bucket ?? new Map<number, number>()) if (other !== index) next.set(other, option)
+  return next
+}
+
 // The magnet to submit. A reviewed link is read again and must still be the
 // same torrent: its metadata is then cached and the hash alone is enough.
 export async function pinnedMagnet({ info, source }: SeriesSource, signal: AbortSignal) {

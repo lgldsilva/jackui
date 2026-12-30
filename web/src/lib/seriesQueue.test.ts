@@ -4,7 +4,7 @@ import type { DownloadEntry } from '../api/downloads'
 import type { SeriesCatalog } from '../api/tmdb'
 import { DEFAULT_OPTIONS, type SeriesOptions } from './seriesOptions'
 import { covers } from './seriesOwned'
-import { groupsFor, initialSelection, queueSeries, type SeriesJob } from './seriesQueue'
+import { applyRelease, groupsFor, initialSelection, queueSeries, releaseSpreads, type SeriesJob } from './seriesQueue'
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), add: vi.fn() }))
 vi.mock('../api/http', () => ({ api: { post: mocks.post } }))
@@ -138,4 +138,74 @@ it('leaves out what is owned, and what was cancelled unless asked', () => {
   const owned = { files: [{ infoHash: 'A'.repeat(40), fileIndex: 1 }], dropped: [{ infoHash: 'c'.repeat(40), fileIndex: 2, accountId: 'acc', logicalId: 'tv' }] }
   expect([...initialSelection(show, owned).keys()]).toEqual([1, 2, 3])
   expect([...initialSelection(show, owned, true).keys()]).toEqual([1, 2, 3, 4])
+})
+
+const hashOf = (tag: string) => tag.padEnd(40, '0')
+// One episode and the files it has in each release: the pack "a" and singles.
+function filmed(season: number, number: number, ...releases: readonly [tag: string, index: number][]): SeriesChoice {
+  return { episode: { season, episode: number, name: '', airDate: '' }, sources: releases.map(([tag, index]) => ({
+    info: { infoHash: hashOf(tag) }, result: { title: tag }, source: 'magnet:?xt=urn:btih:' + hashOf(tag),
+    file: { index, size: 5, path: `${tag}-${index}.mkv` } } as SeriesSource)) }
+}
+const all = (choices: readonly SeriesChoice[]) => new Map(choices.map((_, i) => [i, 0] as const))
+// Ten episodes, nine in the pack: E01 is the only one on it at first.
+const ten = [filmed(1, 1, ['a', 1]), ...Array.from({ length: 8 }, (_, i) => filmed(1, i + 2, [`s${i + 2}`, 1], ['a', i + 2])), filmed(1, 10, ['s10', 1])]
+
+it('applies a release to the other ticked episodes of its season that have a file in it', () => {
+  expect(releaseSpreads(ten, all(ten)).get(0)).toEqual({ changes: 8, keeps: 1 })
+  expect([...applyRelease(ten, all(ten), 0)]).toEqual([[0, 0], ...Array.from({ length: 8 }, (_, i) => [i + 1, 1]), [9, 0]])
+  // Once on it, there is nothing left to apply: no button, same selection.
+  const applied = applyRelease(ten, all(ten), 0)
+  expect(releaseSpreads(ten, applied).size).toBe(0)
+  expect(applyRelease(ten, applied, 0)).toEqual(applied)
+})
+it('finds the file whatever the order the sources are listed in', () => {
+  const choices = [filmed(1, 1, ['b', 1], ['a', 1]), filmed(1, 2, ['a', 2], ['b', 2]), filmed(1, 3, ['c', 3], ['a', 3], ['b', 3])]
+  expect(releaseSpreads(choices, new Map([[0, 1], [1, 1], [2, 0]])).get(0)).toEqual({ changes: 2, keeps: 0 })
+  expect([...applyRelease(choices, new Map([[0, 1], [1, 1], [2, 0]]), 0)]).toEqual([[0, 1], [1, 0], [2, 1]])
+})
+it('leaves unticked episodes and other seasons alone, and does not count an episode already on the release', () => {
+  const choices = [filmed(1, 1, ['a', 1]), filmed(1, 2, ['a', 2]), filmed(1, 3, ['b', 1], ['a', 3]), filmed(2, 1, ['a', 4]), filmed(2, 2, ['c', 1], ['a', 5])]
+  const selected = new Map([[0, 0], [2, 0], [3, 0], [4, 0]])
+  // E02 is compatible but unticked: neither changed nor counted.
+  expect(releaseSpreads(choices, selected).get(0)).toEqual({ changes: 1, keeps: 0 })
+  expect([...applyRelease(choices, selected, 0)]).toEqual([[0, 0], [2, 1], [3, 0], [4, 0]])
+  // From season 2 the same pack reaches season 2 only.
+  expect(releaseSpreads(choices, selected).get(3)).toEqual({ changes: 1, keeps: 0 })
+  expect([...applyRelease(choices, selected, 3)]).toEqual([[0, 0], [2, 0], [3, 0], [4, 1]])
+})
+it('needs an identified file: an automatic source is neither a target nor a release to spread', () => {
+  const automatic = (tag: string) => ({ ...filmed(1, 2, [tag, 1]).sources[0], file: { index: -1, size: 5, path: '' } }) as SeriesSource
+  const choices = [filmed(1, 1, ['a', 1]), { ...filmed(1, 2), sources: [automatic('a')] }, filmed(1, 3, ['b', 1], ['a', 3]),
+    { ...filmed(1, 4), sources: [automatic('d')] }]
+  const selected = new Map([[0, 0], [1, 0], [2, 0], [3, 0]])
+  expect(releaseSpreads(choices, selected).get(0)).toEqual({ changes: 1, keeps: 2 })
+  expect([...applyRelease(choices, selected, 0)]).toEqual([[0, 0], [1, 0], [2, 1], [3, 0]])
+  // An automatic file names no file of a torrent: nothing follows from it.
+  expect(releaseSpreads(choices, selected).get(3)).toBeUndefined()
+  expect(applyRelease(choices, selected, 3)).toEqual(selected)
+})
+it('matches the torrent whatever the case of its hash, but never without one', () => {
+  const upper = (c: SeriesChoice): SeriesChoice => ({ ...c, sources: c.sources.map(s => ({ ...s, info: { ...s.info, infoHash: s.info.infoHash.toUpperCase() } })) })
+  const choices = [filmed(1, 1, ['a', 1]), upper(filmed(1, 2, ['b', 1], ['a', 2]))]
+  expect(releaseSpreads(choices, all(choices)).get(0)).toEqual({ changes: 1, keeps: 0 })
+  const blind = (c: SeriesChoice): SeriesChoice => ({ ...c, sources: c.sources.map(s => ({ ...s, info: { ...s.info, infoHash: '' } })) })
+  const unknown = [filmed(1, 1, ['a', 1]), blind(filmed(1, 2, ['b', 1])), blind(filmed(1, 3, ['c', 1]))]
+  expect(releaseSpreads(unknown, all(unknown)).size).toBe(0)
+  expect(applyRelease(unknown, all(unknown), 1)).toEqual(all(unknown))
+})
+it('answers nothing for an empty selection, an index without a source or an option that is not there', () => {
+  expect(releaseSpreads(ten, new Map()).size).toBe(0)
+  expect(applyRelease(ten, new Map(), 0).size).toBe(0)
+  expect(releaseSpreads([], new Map([[0, 0]])).size).toBe(0)
+  expect(applyRelease([], new Map([[0, 0]]), 0)).toEqual(new Map([[0, 0]]))
+  // An index the plan does not have is neither changed nor counted.
+  const sparse = new Map([[0, 0], [1, 0], [42, 0]])
+  expect(releaseSpreads(ten, sparse).get(0)).toEqual({ changes: 1, keeps: 0 })
+  expect([...applyRelease(ten, sparse, 0)]).toEqual([[0, 0], [1, 1], [42, 0]])
+  // A choice without that option, or without any source.
+  expect(releaseSpreads(ten, new Map([[0, 9]])).size).toBe(0)
+  const bare = [{ ...ten[0], sources: [] }, ten[1]]
+  expect(releaseSpreads(bare, new Map([[0, 0], [1, 0]])).size).toBe(0)
+  expect(applyRelease(bare, new Map([[0, 0], [1, 0]]), 0)).toEqual(new Map([[0, 0], [1, 0]]))
 })
