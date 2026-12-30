@@ -22,7 +22,7 @@ import {
   type PlayUrlDeps,
 } from './player/providerHelpers'
 import { PLAY_HINT_PARAMS } from '../lib/cardNav'
-import { playbackKey, usePrivatePlayback } from './player/usePrivatePlayback'
+import { playbackKey, usePrivateList, usePrivatePlayback } from './player/usePrivatePlayback'
 
 // Re-exported so the provider module keeps its original public surface.
 export { parsePositiveInt, parsePositiveFloat, parseFileIndex } from './player/providerHelpers'
@@ -95,8 +95,9 @@ export function usePlayer(): PlayerAPI {
 
 export default function PlayerProvider({ children }: { readonly children: ReactNode }) {
   const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number } | null>(null)
-  const privatePlayback = usePrivatePlayback(playbackKey(current?.result))
+  const privatePlayback = usePrivatePlayback(playbackKey(current?.result), current?.passive)
   const [playlist, setPlaylist] = useState<PlaylistState | null>(null)
+  const privateList = usePrivateList(playlist?.items ?? null, privatePlayback)
   const [repeat, setRepeat] = useState<RepeatMode>('none')
   const [shuffle, setShuffle] = useState(false)
   // Cinema/Music preference, reactive (shared store). Tie-breaker for ambiguous
@@ -128,9 +129,9 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   // clear on close — reopening MUST resurrect the last list (a 7d TTL prunes old ones;
   // restoration only fires if the ?play=hash matches an item of the saved list).
   useEffect(() => {
-    if (!playlist || privatePlayback) return
+    if (!playlist || privateList) return
     savePlaylistSnapshot(playlist.name, playlist.items, playlist.order[playlist.position])
-  }, [playlist, privatePlayback])
+  }, [playlist, privateList])
 
   const playSingle = useCallback((result: SearchResult, initialFileIndex?: number, initialSeek?: number, expand = false, passive = false) => {
     setStartExpanded(expand)
@@ -149,7 +150,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       ? shuffledOrder(items.length, safeStart)
       : Array.from({ length: items.length }, (_, i) => i)
     const position = shuffle ? 0 : safeStart
-    setPlaylist({ name, items, order, position })
+    setPlaylist({ name, items: [...items], order, position }) // a copy tells this opening from another
     const first = playlistItemToResult(items[order[position]])
     setCurrent({ ...first, passive })
   }, [shuffle])
@@ -419,8 +420,10 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
 
   // state → URL
   useEffect(() => {
-    const newHash = current?.result?.infoHash || null
-    const newFile = fileParam(current?.fileIdx)
+    // A private playback leaves nothing a restored tab could open again as a normal one.
+    const shown = privatePlayback ? null : current
+    const newHash = shown?.result?.infoHash || null
+    const newFile = fileParam(shown?.fileIdx)
     if (newHash === lastSyncedHashRef.current && newFile === lastSyncedFileRef.current) return
     lastSyncedHashRef.current = newHash
     lastSyncedFileRef.current = newFile
@@ -444,13 +447,13 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // navigate between pages, not cycle through every play/close state change.
     setSearchParams(params, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current])
+  }, [current, privatePlayback])
 
   // player → URL: a file picked inside the open player (same torrent) updates
   // ?f= without touching `current` (that would re-init the stream session).
   const onFileSelected = useCallback((idx: number) => {
     const f = fileParam(idx)
-    if (!current || f === lastSyncedFileRef.current) return
+    if (!current || privatePlayback || f === lastSyncedFileRef.current) return
     lastSyncedFileRef.current = f
     const hash = current.result?.infoHash
     if (!hash || hash !== lastSyncedHashRef.current) return
@@ -459,7 +462,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     if (f === null) params.delete('f')
     else params.set('f', f)
     setSearchParams(params, { replace: true })
-  }, [current, setSearchParams])
+  }, [current, privatePlayback, setSearchParams])
 
   // Choose between AudioBar (persistent bottom bar) and PlayerModal (full-screen)
   // based on the current playback context.

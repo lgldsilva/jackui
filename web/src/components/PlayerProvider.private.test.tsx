@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { AxiosRequestConfig } from 'axios'
-import { MemoryRouter } from 'react-router-dom'
+import { BrowserRouter } from 'react-router-dom'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import http from '../api/client'
 import { setMediaMode } from '../lib/mediaMode'
 import { useIncognito } from '../lib/incognito'
-import type { SearchResult, TorrentInfo } from '../api/client'
+import { buildLocalHash } from '../api/client'
+import type { PlaylistItem, SearchResult, TorrentInfo } from '../api/client'
 import PlayerProvider, { usePlayer } from './PlayerProvider'
 import { ToastProvider } from './Toast'
 
@@ -34,6 +35,7 @@ function answer(url: string): unknown {
   const hash = url.includes(OTHER) ? OTHER : HASH
   if (/\/stream\/(info|metadata)\//.test(url)) return info(hash)
   if (/^\/library\/hash/.test(url)) return { id: hash === HASH ? 1 : 2, infoHash: hash, resumeSeconds: 0, durationSeconds: 0, lastFileIndex: -1, primaryFileIndex: 0 }
+  if (url.startsWith('/local/play')) return { kind: 'direct', url: `/api/local/file?${url.split('?')[1]}` }
   if (url === '/auth/media-token') return { token: 'media', expiresIn: 21600 }
   if (/favorites|folders|devices|sessions/.test(url)) return []
   return {}
@@ -75,9 +77,12 @@ const open = async (infoHash = HASH) => {
   await video()
   await waitFor(() => expect(sent.map(s => s.call)).toContain('post /stream/add'))
 }
-async function start(incognito: boolean) {
-  render(<MemoryRouter><ToastProvider><PlayerProvider><Page /></PlayerProvider></ToastProvider></MemoryRouter>)
+function mount(incognito: boolean) {
+  render(<BrowserRouter><ToastProvider><PlayerProvider><Page /></PlayerProvider></ToastProvider></BrowserRouter>)
   act(() => setIncognito(incognito))
+}
+async function start(incognito: boolean) {
+  mount(incognito)
   await open()
 }
 async function watch(from: number, seconds: number) {
@@ -91,7 +96,8 @@ async function watch(from: number, seconds: number) {
 const calls = () => sent.map(s => s.call)
 
 /** Everything the player does by itself: five minutes watched, the episode finishes
- * arriving, Cinema becomes Music and back, the player closes. */
+ * arriving, Cinema becomes Music and back, the player closes. Returns the address
+ * before that. */
 async function liveThroughIt() {
   await watch(10, 320)
   progress = 1
@@ -102,26 +108,28 @@ async function liveThroughIt() {
     await waitFor(() => expect(calls().filter(c => c === 'post /stream/add').length).toBeGreaterThan(adds), { timeout: 10_000 })
   }
   await watch(400, 20)
+  const address = new URLSearchParams(globalThis.location.search)
   act(() => player.close())
   await act(() => new Promise(done => setTimeout(done, 50)))
+  return address
 }
 
 // Requests that say nothing about what was watched, or only to the session itself.
 // Anything new has to be judged: carry the private mark, not be sent, or go in here.
 const NOT_A_RECORD = [
   /\/auth\/media-token$/, /\/user\/incognito/, /\/viewer$/, /\/(stream|local)\/playback$/, /\/stream\/prefetch\//,
+  /\/diag\/log$/, // positions and states, see below: never which title
   /\/stream\/metadata\/batch$/, /\/stream\/art\//, // art is the torrent's, the same for everyone
 ]
 /** What a request leaves behind for the user, if anything. GET /local/play writes too. */
 const records = () => sent.filter(s =>
   (!s.call.startsWith('get ') || s.call === 'get /local/play') && !s.incognito && !NOT_A_RECORD.some(r => r.test(s.call)))
-const playhead = () => new URLSearchParams(globalThis.location.search).get('t')
 
 it('records what it should of an ordinary playback', async () => {
   await start(false)
-  await liveThroughIt()
+  const address = await liveThroughIt()
   expect([...new Set(records().map(r => r.call))].sort()).toEqual(['patch /library/1', 'post /downloads', 'post /stream/add', 'post /stream/favorite'])
-  expect(playhead()).not.toBeNull()
+  expect([...address.keys()].sort()).toEqual(['f', 'play', 't'])
 })
 
 // Regression: only the switch was asked, so everything the player does by itself after
@@ -131,12 +139,13 @@ it.each(['from the start', 'halfway'])('a playback private %s leaves nothing onc
   if (when === 'halfway') act(() => setIncognito(true))
   await watch(4, 1)
   act(() => setIncognito(false))
-  globalThis.history.replaceState(null, '', '/')
+  // Nor an address a restored tab would open again as an ordinary playback.
+  await waitFor(() => expect(globalThis.location.search).toBe(''))
   sent = []
-  await liveThroughIt()
+  const address = await liveThroughIt()
   expect(calls()).toContain('post /stream/add')
   expect(records()).toEqual([])
-  expect(playhead()).toBeNull()
+  expect(address.toString()).toBe('')
 })
 
 it.each(['closed', 'after another title'])('is an ordinary title again once opened anew (%s)', async how => {
@@ -149,4 +158,49 @@ it.each(['closed', 'after another title'])('is an ordinary title again once open
   await waitFor(() => expect(calls()).toContain(`get /library/hash/${HASH}`))
   await watch(10, 30)
   await waitFor(() => expect(records().map(r => r.call)).toEqual(expect.arrayContaining(['post /stream/add', 'patch /library/1'])))
+})
+
+const FILES = ['s/E01.mp4', 's/E02.mp4']
+const folder = (): PlaylistItem[] => FILES.map((path, id) => {
+  const infoHash = buildLocalHash('Videos', path)
+  return { id, playlistId: 0, position: id, title: path, magnet: `magnet:?xt=urn:btih:${infoHash}`, infoHash, fileIndex: 0, addedAt: '' }
+})
+const plays = () => sent.filter(s => s.call === 'get /local/play').length
+/** The file ends, and the next one comes by itself. */
+async function ends() {
+  const before = plays()
+  await watch(5999, 1)
+  fireEvent.ended(await video())
+  await waitFor(() => expect(plays()).toBeGreaterThan(before), { timeout: 10_000 })
+  await watch(10, 30)
+}
+const stored = () => Object.entries(localStorage).filter(([, v]) => FILES.some(f => String(v).includes(f))).map(([k]) => k)
+
+// Regression: the next file of a folder played as an ordinary one, and the whole list,
+// with the file watched in private, was kept in the browser.
+it('a folder opened in incognito goes on in private by itself, also when it repeats', async () => {
+  mount(true)
+  act(() => player.playPlaylist('s', folder()))
+  await video()
+  await waitFor(() => expect(plays()).toBeGreaterThan(0))
+  act(() => { setIncognito(false); player.cycleRepeat() })
+  expect(player.repeat).toBe('all')
+  await ends()
+  expect(player.playlist?.currentIndex).toBe(1)
+  await ends()
+  expect(player.playlist?.currentIndex).toBe(0)
+  expect(records()).toEqual([])
+  const logged = JSON.stringify(sent.filter(s => s.call === 'post /diag/log').map(s => s.body))
+  for (const file of folder()) for (const name of [file.title, file.infoHash]) expect(logged).not.toContain(name)
+  expect(stored()).toEqual([])
+  expect(globalThis.location.search).toBe('')
+
+  // The user picks the other file: that one is ordinary, the list still names the first.
+  sent = []
+  act(() => player.playPlaylistAt(1))
+  await waitFor(() => expect(records().map(r => r.call)).toContain('get /local/play'))
+  expect(stored()).toEqual([])
+  // The same folder opened again is another list.
+  act(() => player.playPlaylist('s', folder()))
+  await waitFor(() => expect(stored()).toEqual(['jackui:player.playlistSnapshot']))
 })
