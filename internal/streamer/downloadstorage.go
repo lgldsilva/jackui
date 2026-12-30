@@ -100,6 +100,25 @@ func (r *rootedStorage) holds(info *metainfo.Info, path string) bool {
 	return false
 }
 
+// insideDir reports whether path is below dir, by whatever name.
+func insideDir(path, dir string) bool {
+	if rel, err := filepath.Rel(dir, path); err == nil && rel != "." && filepath.IsLocal(rel) {
+		return true
+	}
+	at, err := os.Stat(dir)
+	if err != nil {
+		return false // not made yet: nothing is in it
+	}
+	for up := filepath.Dir(path); ; up = filepath.Dir(up) {
+		if info, err := os.Stat(up); err == nil && os.SameFile(info, at) {
+			return true
+		}
+		if up == filepath.Dir(up) {
+			return false
+		}
+	}
+}
+
 func isSameDir(a, b string) bool {
 	if filepath.Clean(a) == filepath.Clean(b) {
 		return true

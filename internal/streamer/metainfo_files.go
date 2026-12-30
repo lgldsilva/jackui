@@ -106,7 +106,7 @@ func (s *Streamer) LiveFiles(hash metainfo.Hash) (active bool, outside map[strin
 	return true, outside
 }
 
-// ActiveUses reports whether any active torrent may use the file at path: it
+// ActiveUses reports whether any torrent of the client, active or still being opened, may use the file at path: it
 // reads it from outside the cache, it writes or verifies it straight in its
 // destination (which no download row tells before the check is over), or path is
 // in the cache under the torrent's name, which different torrents can share.
@@ -119,7 +119,7 @@ func (s *Streamer) ActiveUses(path string) bool {
 		return true
 	}
 	s.mu.Lock()
-	handles := make([]*torrent.Torrent, 0, len(s.active))
+	handles := s.clientTorrents()
 	for hash, e := range s.active {
 		if s.relocatedFiles[hash][path] || (top != "" && (e.t.Name() == top || e.t.Name()+".part" == top)) {
 			s.mu.Unlock()
@@ -129,11 +129,49 @@ func (s *Streamer) ActiveUses(path string) bool {
 	}
 	s.mu.Unlock()
 	for _, t := range handles {
-		if src, ok := s.sources.get(t); ok && src.root != nil && src.root.holds(t.Info(), path) {
+		if src, ok := s.sources.get(t); ok && src.uses(t.Info(), path) {
 			return true
 		}
 	}
 	return false
+}
+
+func (h handleSource) uses(info *metainfo.Info, path string) bool {
+	for _, p := range h.layout {
+		if p == path {
+			return true
+		}
+	}
+	return h.root != nil && h.root.holds(info, path)
+}
+
+// MayOpen reports whether a torrent whose files are not known yet could turn out to
+// have the one at path, being headed for the folder it is in. That ends with the wait
+// for the metadata, found or not. Ask before ActiveUses, which knows them afterwards.
+func (s *Streamer) MayOpen(path string) bool {
+	for _, t := range s.clientTorrents() {
+		if t.Info() != nil {
+			continue
+		}
+		src, ok := s.sources.get(t)
+		switch {
+		case !ok || src.layout != nil:
+		case src.root == nil:
+			if insideDir(path, s.cfg.DataDir) {
+				return true
+			}
+		case insideDir(filepath.Dir(path), src.root.dir): // it makes a folder there
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Streamer) clientTorrents() []*torrent.Torrent {
+	if s.client == nil {
+		return nil
+	}
+	return s.client.Torrents()
 }
 
 // inClient reports whether the client has the torrent, which it does from before it
@@ -147,10 +185,7 @@ func (s *Streamer) inClient(hash metainfo.Hash) bool {
 }
 
 func (s *Streamer) nameInClient(top string) bool {
-	if s.client == nil {
-		return false
-	}
-	for _, t := range s.client.Torrents() {
+	for _, t := range s.clientTorrents() {
 		if name := t.Name(); name == top || name+".part" == top {
 			return true
 		}
