@@ -55,7 +55,7 @@ describe('useTrackProbe', () => {
     await act(async () => { sidecars.get(1)!([{ index: 9, language: 'pt' }]) })
     expect(setSidecars).not.toHaveBeenCalled()
 
-    await act(async () => { sidecars.get(2)!([{ index: 4, language: 'por' }]) })
+    await act(async () => { sidecars.get(2)!([{ index: 4, language: 'por', format: 'srt' }]) })
     expect(setSidecars).toHaveBeenCalledTimes(1)
     expect(onDiscover).toHaveBeenCalledWith('sidecar', 4)
   })

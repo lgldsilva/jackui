@@ -393,7 +393,7 @@ export function useTrackProbe(opts: TrackProbeOpts) {
       .then(list => {
         if (cancelled) return
         setSidecars(list ?? [])
-        const pt = list?.find(s => /^(pt|por)/i.test(s.language || ''))
+        const pt = list?.find(s => (s.format === 'srt' || s.format === 'vtt') && /^(pt|por)/i.test(s.language || ''))
         if (pt) onDiscover('sidecar', pt.index)
       })
       .catch(() => { if (!cancelled) setSidecars([]) })
@@ -417,7 +417,7 @@ function savedSubtitleChoice(key: string) {
 
 function restoreChoice(key: string) {
   const saved = key && savedSubtitleChoice(key)
-  const choice = { ...emptySubtitle, key, manual: false, subOffset: 0 }
+  const choice = { ...emptySubtitle, key, manual: !!saved, subOffset: 0 }
   if (!saved) return choice
   const { sub, offset } = saved
   if (sub.kind === 'sidecar') choice.sidecarIdx = sub.id

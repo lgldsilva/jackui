@@ -1,4 +1,4 @@
-import { Dispatch, RefObject, SetStateAction, useEffect, useRef, useState } from 'react'
+import { Dispatch, RefObject, SetStateAction, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Subtitle,
@@ -56,7 +56,27 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
   const [sidecars, setSidecars] = useState<SidecarSubtitle[]>([])
   const [autoFailed, setAutoFailed] = useState(false)
 
+  const searchVersion = useRef(0)
+  const uploadVersion = useRef(0)
+  const invalidateRequests = () => {
+    searchVersion.current++
+    uploadVersion.current++
+  }
+  const clearSearch = () => {
+    setSubResults([])
+    setSubLoading(false)
+    setSubError('')
+    setSearchSource(null)
+  }
+  // Use the same torrent/file identity as restoration, even on a direct
+  // prop change. Invalidate on exit so A → B → A never revives A's work.
+  useLayoutEffect(() => {
+    clearSearch()
+    return invalidateRequests
+  }, [choice.key])
+
   const select = (source: Partial<typeof emptySubtitle>) => {
+    uploadVersion.current++
     setChoice(prev => {
       const next = { ...emptySubtitle, ...source }
       const before = effectiveSubtitle(prev)
@@ -75,13 +95,15 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     const file = e.target.files?.[0]
     if (!file) return
 
+    const version = ++uploadVersion.current
     let text: string
     try {
       text = await file.text()
     } catch {
-      notify(t('player.modal.subtitleReadError'), 'error')
+      if (version === uploadVersion.current) notify(t('player.modal.subtitleReadError'), 'error')
       return
     }
+    if (version !== uploadVersion.current) return
 
     const vttContent = file.name.endsWith('.srt')
       ? 'WEBVTT\n\n' + text.replaceAll(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')
@@ -139,6 +161,8 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
   const openSubtitlePanel = async () => {
     setSubOpen(true)
     if (subResults.length > 0 || !result || !info) return
+    const version = ++searchVersion.current
+    const current = () => version === searchVersion.current
     setSubLoading(true)
     setSubError('')
     try {
@@ -146,27 +170,31 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
       // No explicit langs (RF2): the backend default (settings-driven DefaultLanguages) applies,
       // so an admin-configured language list reaches the manual panel too.
       const resp = await subtitlesAuto(info.infoHash, selectedFile)
+      if (!current()) return
       setSubResults(resp.results || [])
-      if (resp.osHash && !resp.hashErr) setSearchSource('hash')
-      else setSearchSource('title')
+      setSearchSource(resp.osHash && !resp.hashErr ? 'hash' : 'title')
     } catch {
+      if (!current()) return
       // Fall back to plain title search if auto endpoint fails
       try {
         const baseTitle = info.name || result.title
         const { season, episode, cleanQuery } = parseSeasonEpisode(baseTitle)
         // Same RF2 rule as the auto search: omit langs, let the settings-driven backend default apply.
         const data = await subtitlesSearch(cleanQuery || baseTitle, { season, episode })
+        if (!current()) return
         setSubResults(data || [])
         setSearchSource('title')
       } catch (error_: any) {
+        if (!current()) return
         setSubError(error_?.response?.data?.error || error_.message || t('player.modal.subtitleSearchError'))
       }
     } finally {
-      setSubLoading(false)
+      if (current()) setSubLoading(false)
     }
   }
 
   const adjustSubOffset = (delta: number) => {
+    uploadVersion.current++
     setChoice(prev => ({ ...prev, manual: true, subOffset: Math.round((prev.subOffset + delta) * 10) / 10 }))
   }
 
@@ -176,11 +204,10 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     info, selectedFile, serverReady, setProbe, setSidecars,
     onDiscover: (kind, index) => setChoice(prev => {
       // Check the latest state, including other responses in this React batch.
-      // Only the virtual fallback yields to a track from the file.
-      const current = effectiveSubtitle(prev)
-      if (prev.manual || (current && !(current.kind === 'external' && current.auto))) return prev
+      if (prev.manual) return prev
       const track = kind === 'embedded' ? { embeddedSub: index } : { sidecarIdx: index }
-      return { ...prev, ...track, autoSub: null }
+      if (effectiveSubtitle({ ...prev, ...track })?.kind !== kind) return prev
+      return { ...prev, ...emptySubtitle, ...track }
     }),
   })
 
@@ -209,14 +236,13 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     setProbe(null)
     setChoice({ ...emptySubtitle, key: '', manual: false, subOffset: 0 })
     setSidecars([])
-    setSearchSource(null)
+    invalidateRequests()
+    clearSearch()
     setAutoFailed(false)
   }
 
   const resetSubtitles = () => {
     resetSubtitlesForFile()
-    setSubResults([])
-    setSubError('')
     setSubOpen(false)
   }
 
