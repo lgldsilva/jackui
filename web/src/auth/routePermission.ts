@@ -2,7 +2,7 @@
 // settings, pairing) only need an authenticated session. The server enforces
 // the same keys on every request; this only avoids dead-end screens.
 const gates: Record<string, string> = {
-  series: 'search', search: 'search', discover: 'search', downloads: 'downloads', history: 'history',
+  chat: 'search', series: 'search', search: 'search', discover: 'search', downloads: 'downloads', history: 'history',
   local: 'play', library: 'play', stats: 'history', playlists: 'lists',
   favorites: 'lists', watchlist: 'lists',
 }

@@ -435,6 +435,7 @@
   },
   "nav": {
     "search": "Buscar",
+    "chat": "Chat",
     "discover": "Em alta",
     "playlists": "Playlists",
     "continue": "Continuar",
@@ -3090,6 +3091,79 @@
       "saved": "Salvo.",
       "verify": "Conferir a TV de novo",
       "identity": "Um endereço novo é lido pela rede, e a TV encontrada nele passa a ser a aprovada. Se a TV foi trocada, use “Conferir a TV de novo”."
+    }
+  },
+  "chat": {
+    "title": "Chat",
+    "subtitle": "Pergunte com suas palavras o que já tem, o que buscar ou o que assistir.",
+    "clear": "Limpar",
+    "conversationLabel": "Conversa do chat",
+    "notice": {
+      "title": "Antes de começar",
+      "body": "O que você escreve aqui é enviado ao provedor de IA para entender seu pedido. Seus arquivos, resultados, magnets e caminhos não saem do JackUI.",
+      "bodyIncognito": "No modo incógnito, a mensagem que você escreve continua sendo enviada ao provedor de IA para entender seu pedido. Seus arquivos e resultados não saem do JackUI.",
+      "accept": "Entendi, usar o chat"
+    },
+    "examples": {
+      "title": "Experimente perguntar",
+      "library": "Tenho Duna 2?",
+      "search": "Procura a 2ª temporada de Ruptura em 1080p dublada",
+      "suggest": "Me sugere uma ficção científica dos anos 80",
+      "followUpHint": "Depois de um resultado, você pode continuar com algo como “e em 4K?”."
+    },
+    "composer": {
+      "label": "Mensagem para o chat",
+      "placeholder": "Ex.: tenho Duna 2? ou procura Ruptura S02 1080p dublada",
+      "placeholderLocked": "Aceite o aviso acima para enviar uma mensagem",
+      "send": "Enviar",
+      "stop": "Parar"
+    },
+    "loading": {
+      "interpreting": "Entendendo seu pedido…",
+      "library": "Consultando o gerenciador…",
+      "search": "Buscando nas fontes…"
+    },
+    "library": {
+      "heading": "Encontrado no gerenciador para “{{title}}” ({{count}})",
+      "empty": "Não encontrei “{{title}}” no gerenciador.",
+      "partial": "A procura parou no limite de páginas; outros arquivos podem existir no gerenciador. Abra Downloads para filtrar a lista completa.",
+      "searchSources": "Procurar nas fontes",
+      "openDownloads": "Abrir em Downloads",
+      "showMore": "Mostrar mais {{count}}",
+      "origin": {
+        "local": "Local",
+        "stream": "Streaming",
+        "drive": "Drive"
+      }
+    },
+    "search": {
+      "heading": "Resultados para “{{query}}”",
+      "empty": "Nenhum resultado encontrado nas fontes para “{{query}}”. Tente outro título ou abra a busca completa.",
+      "fullSearch": "Buscar na página completa",
+      "filterRelaxed": "Nenhum resultado bateu exatamente com a resolução ou o áudio pedido; mostrando todos os grupos encontrados.",
+      "download": "Baixar",
+      "seeders": "{{count}} seeders",
+      "moreAvailable": "Mostrando {{shown}} de {{total}} grupos. Use “Buscar na página completa” para ver todos.",
+      "audioDubbed": "Dublado",
+      "audioDual": "Dual áudio"
+    },
+    "suggest": {
+      "heading": "Sugestões",
+      "movie": "Filme",
+      "tv": "Série",
+      "haveIt": "Tenho?",
+      "search": "Procurar"
+    },
+    "unknown": {
+      "body": "Não entendi o pedido. Tente pedir de um destes jeitos:"
+    },
+    "errors": {
+      "forbidden": "Você não tem permissão para esta ação. Peça acesso a um administrador ou tente buscar outra coisa permitida.",
+      "rateLimited": "Muitas mensagens seguidas. Aguarde um instante e tente de novo.",
+      "rateLimitedWait": "Muitas mensagens seguidas. Aguarde {{seconds}}s e tente de novo.",
+      "disabled": "O chat está desativado neste servidor agora. Recarregue a página ou confira a configuração com o administrador.",
+      "unavailable": "A IA está ocupada ou indisponível agora. Tente de novo em alguns segundos.",
+      "network": "Falha ao falar com o servidor. Confira sua conexão e tente de novo."
     }
   }
 }

@@ -1,0 +1,410 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatIntent } from '../api/chat'
+import type { SearchResult } from '../api/client'
+import type { ManagerFile } from '../components/downloads/manager/filesApi'
+
+const m = vi.hoisted(() => ({
+  interpret: vi.fn(),
+  fetchPage: vi.fn(),
+  search: vi.fn(),
+  tmdb: vi.fn(),
+  refreshAuthConfig: vi.fn(() => Promise.resolve()),
+  can: vi.fn((_key: string) => true),
+  user: { id: 1, username: 'ana', role: 'user' as const, createdAt: '2026-01-01' },
+  incognito: false,
+  reveal: false,
+  modalDownloads: [] as SearchResult[],
+}))
+
+vi.mock('../api/chat', () => ({
+  interpretChat: (...a: unknown[]) => m.interpret(...a),
+}))
+vi.mock('../components/downloads/manager/filesApi', () => ({
+  fetchManagerFilesPage: (...a: unknown[]) => m.fetchPage(...a),
+}))
+vi.mock('../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
+  return {
+    ...actual,
+    searchTorrents: (...a: unknown[]) => m.search(...a),
+  }
+})
+vi.mock('../api/tmdb', () => ({
+  tmdbMatch: (...a: unknown[]) => m.tmdb(...a),
+}))
+vi.mock('../auth/AuthContext', () => ({
+  useAuth: () => ({
+    user: m.user,
+    enabled: true,
+    chatEnabled: true,
+    isAdmin: false,
+    isGuest: false,
+    isAuthenticated: true,
+    refreshAuthConfig: m.refreshAuthConfig,
+  }),
+  useAuthOptional: () => ({
+    user: m.user,
+    enabled: true,
+    chatEnabled: true,
+    isAdmin: false,
+    isGuest: false,
+    isAuthenticated: true,
+  }),
+}))
+vi.mock('../auth/permissions', () => ({
+  usePermissions: () => ({ can: m.can, loading: false, failed: false, view: null, refresh: vi.fn(), retry: vi.fn() }),
+}))
+vi.mock('../lib/incognito', () => ({
+  isIncognito: () => m.incognito,
+  useIncognito: () => [m.incognito, vi.fn()],
+}))
+vi.mock('../lib/reveal', () => ({
+  isRevealHidden: () => m.reveal,
+  useRevealHidden: () => [m.reveal, vi.fn()],
+}))
+vi.mock('../components/NavHeader', () => ({ default: () => <nav aria-label="nav" /> }))
+vi.mock('../components/DownloadModal', () => ({
+  default: ({ result, onClose }: { result: SearchResult; onClose: () => void }) => (
+    <div data-testid="download-modal">
+      <span>{result.title}</span>
+      <button type="button" onClick={onClose}>Close modal</button>
+    </div>
+  ),
+}))
+
+import ChatPage from './ChatPage'
+
+function intent(overrides: Partial<ChatIntent>): ChatIntent {
+  return {
+    action: 'unknown',
+    title: '',
+    aliases: [],
+    year: 0,
+    kind: 'unknown',
+    season: 0,
+    episode: 0,
+    resolution: '',
+    audio: '',
+    suggestions: [],
+    ...overrides,
+  }
+}
+
+function file(id: string, name: string, kind: ManagerFile['kind'] = 'local'): ManagerFile {
+  return { id, kind, infoHash: 'aaa', name, size: 2_048_000, status: 'completed' }
+}
+
+function result(overrides: Partial<SearchResult>): SearchResult {
+  return {
+    title: 'Ruptura.S02.1080p.DUAL',
+    tracker: 'TrackerA',
+    categoryId: 5000,
+    category: 'TV',
+    size: 5_000_000_000,
+    seeders: 42,
+    leechers: 3,
+    age: '2d',
+    magnetUri: 'magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    link: '',
+    infoHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    publishDate: '2026-01-01',
+    quality: { resolution: '1080p' },
+    audioFlags: { dual: true, dub: false, ptbr: true, multi: false, legendado: false, latino: false },
+    ...overrides,
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (err: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+function renderChat() {
+  return render(
+    <MemoryRouter initialEntries={['/chat']}>
+      <ChatPage />
+    </MemoryRouter>,
+  )
+}
+
+async function acceptNotice() {
+  fireEvent.click(screen.getByRole('button', { name: /got it/i }))
+}
+
+function send(text: string) {
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: text } })
+  fireEvent.submit(input.closest('form')!)
+}
+
+describe('ChatPage', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    m.interpret.mockReset()
+    m.fetchPage.mockReset()
+    m.search.mockReset()
+    m.tmdb.mockReset()
+    m.refreshAuthConfig.mockReset()
+    m.can.mockReset().mockReturnValue(true)
+    m.user = { id: 1, username: 'ana', role: 'user', createdAt: '2026-01-01' }
+    m.incognito = false
+    m.reveal = false
+    m.tmdb.mockResolvedValue(null)
+  })
+
+  afterEach(cleanup)
+
+  it('requires accepting the privacy notice before sending and re-shows it in incognito', async () => {
+    const view = renderChat()
+    expect(screen.getByText(/sent to the ai provider/i)).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toBeDisabled()
+
+    await acceptNotice()
+    expect(screen.getByRole('textbox')).toBeEnabled()
+
+    // Turning incognito on clears conversation and shows the notice again.
+    m.incognito = true
+    view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+    expect(screen.getByText(/in incognito mode/i)).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toBeDisabled()
+  })
+
+  it('renders library card with normalized dot/english/roman matches, multi-page notice, and show more', async () => {
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Duna 2', aliases: ['Dune Part Two'] }))
+    const page1 = Array.from({ length: 12 }, (_, i) => file(`f${i}`, `Duna.Parte.Dois.2024.part${i}.mkv`, i === 0 ? 'drive' : 'local'))
+    m.fetchPage
+      .mockResolvedValueOnce({ items: page1, total: 13, nextCursor: 'c1' })
+      .mockResolvedValueOnce({ items: [file('en1', 'Dune.Part.Two.2024.mkv', 'stream')], total: 1 })
+      .mockResolvedValueOnce({ items: [], total: 13 })
+
+    renderChat()
+    await acceptNotice()
+    send('tenho Duna 2?')
+
+    expect(await screen.findByText('Duna.Parte.Dois.2024.part0.mkv')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /show 3 more/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /show 3 more/i }))
+    expect(screen.getByText('Duna.Parte.Dois.2024.part11.mkv')).toBeInTheDocument()
+    expect(screen.getByText('Dune.Part.Two.2024.mkv')).toBeInTheDocument()
+  })
+
+  it('offers searching sources when library is empty and marks partial scans', async () => {
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Duna' }))
+    let cursorSeq = 0
+    m.fetchPage.mockImplementation(async () => ({ items: [], total: 2000, nextCursor: `next-${++cursorSeq}` }))
+    m.search.mockResolvedValueOnce([result({ title: 'Duna.2021.1080p' })])
+
+    renderChat()
+    await acceptNotice()
+    send('tenho Duna?')
+
+    expect(await screen.findByText(/could not find/i)).toBeInTheDocument()
+    expect(screen.getByText(/page limit/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /search sources/i }))
+    expect(await screen.findByText('Duna.2021.1080p')).toBeInTheDocument()
+  })
+
+  it('renders search card, shows filter-relaxed warning, opens DownloadModal only on click', async () => {
+    m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', season: 2, resolution: '2160p', audio: 'dual' }))
+    m.search.mockResolvedValueOnce([result({ title: 'Ruptura.S02.1080p', quality: { resolution: '1080p' }, audioFlags: undefined })])
+
+    renderChat()
+    await acceptNotice()
+    send('procura Ruptura S02 em 4K dual')
+
+    expect(await screen.findByText('Ruptura.S02.1080p')).toBeInTheDocument()
+    expect(screen.getByText(/no result matched/i)).toBeInTheDocument()
+    expect(screen.queryByTestId('download-modal')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /search on full page/i })).toHaveAttribute('href', '/search?q=Ruptura%20S02')
+
+    fireEvent.click(screen.getByRole('button', { name: /^download$/i }))
+    expect(screen.getByTestId('download-modal')).toHaveTextContent('Ruptura.S02.1080p')
+    fireEvent.click(screen.getByRole('button', { name: /close modal/i }))
+    expect(screen.queryByTestId('download-modal')).not.toBeInTheDocument()
+  })
+
+  it('renders empty search card, retries transient errors, and launches search from suggestions and empty examples', async () => {
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [{ title: 'Alien', year: 1979, kind: 'movie' }] }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Raro' }))
+    m.search
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+
+    renderChat()
+    await acceptNotice()
+    fireEvent.click(screen.getByRole('button', { name: /suggest an 80s/i }))
+    expect(await screen.findByText('Alien')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^search$/i }))
+    expect(await screen.findByText(/no results found in sources/i)).toBeInTheDocument()
+
+    send('tenta de novo')
+    expect(await screen.findByText(/could not reach the server/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(await screen.findByText(/no results found in sources for “raro”/i)).toBeInTheDocument()
+  })
+
+  it('cancels in-flight search when incognito changes', async () => {
+    const searchWait = deferred<SearchResult[]>()
+    m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Duna' }))
+    m.search.mockReturnValueOnce(searchWait.promise)
+
+    const view = renderChat()
+    await acceptNotice()
+    send('procura Duna')
+    await waitFor(() => expect(m.search).toHaveBeenCalled())
+
+    m.incognito = true
+    view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+    searchWait.resolve([result({ title: 'Duna.2021.1080p' })])
+    await waitFor(() => expect(screen.queryByText('Duna.2021.1080p')).not.toBeInTheDocument())
+    expect(screen.getByText(/in incognito mode/i)).toBeInTheDocument()
+  })
+
+  it('renders suggest card with TMDB posters and wires Have it? / Search buttons', async () => {
+    m.interpret.mockResolvedValueOnce(intent({
+      action: 'suggest',
+      suggestions: [{ title: 'Blade Runner', year: 1982, kind: 'movie' }],
+    }))
+    m.tmdb.mockResolvedValueOnce({ tmdbId: 78, title: 'Blade Runner', year: 1982, posterUrl: 'https://img/br.jpg', overview: '', voteAverage: 8, kind: 'movie' })
+    m.fetchPage.mockResolvedValueOnce({ items: [], total: 0 })
+
+    renderChat()
+    await acceptNotice()
+    send('me sugere ficção científica dos anos 80')
+
+    expect(await screen.findByText('Blade Runner')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('img', { name: 'Blade Runner' })).toHaveAttribute('src', 'https://img/br.jpg'))
+
+    fireEvent.click(screen.getByRole('button', { name: /have it/i }))
+    expect(await screen.findByText(/could not find/i)).toBeInTheDocument()
+  })
+
+  it('hides Have it?/Download without downloads permission and skips TMDB without play permission', async () => {
+    m.can.mockImplementation((key: string) => key === 'search')
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [{ title: 'Alien', year: 1979, kind: 'movie' }] }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Alien' }))
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'Alien' }))
+    m.search.mockResolvedValueOnce([result({ title: 'Alien.1979.1080p' })])
+
+    renderChat()
+    await acceptNotice()
+    send('sugere sci-fi')
+    expect(await screen.findByText('Alien')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /have it/i })).not.toBeInTheDocument()
+    expect(m.tmdb).not.toHaveBeenCalled()
+
+    send('procura Alien')
+    expect(await screen.findByText('Alien.1979.1080p')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^download$/i })).not.toBeInTheDocument()
+
+    send('tenho Alien?')
+    expect(await screen.findByText(/do not have permission/i)).toBeInTheDocument()
+    expect(m.fetchPage).not.toHaveBeenCalled()
+  })
+
+  it('shows actionable error messages for 403, 429, 503 and refreshes auth config on 404', async () => {
+    m.interpret
+      .mockRejectedValueOnce({ response: { status: 403 } })
+      .mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '15' } } })
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockRejectedValueOnce({ response: { status: 404 } })
+
+    renderChat()
+    await acceptNotice()
+
+    send('a')
+    expect(await screen.findByText(/do not have permission/i)).toBeInTheDocument()
+    send('b')
+    expect(await screen.findByText(/15s/i)).toBeInTheDocument()
+    send('c')
+    expect(await screen.findByText(/busy or unavailable/i)).toBeInTheDocument()
+    send('d')
+    expect(await screen.findByText(/currently disabled/i)).toBeInTheDocument()
+    expect(m.refreshAuthConfig).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders unknown card with clickable examples', async () => {
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'Duna 2' }))
+    m.fetchPage.mockResolvedValueOnce({ items: [], total: 0 })
+
+    renderChat()
+    await acceptNotice()
+    send('oi tudo bem')
+    expect(await screen.findByText(/could not understand/i)).toBeInTheDocument()
+    const btns = screen.getAllByRole('button', { name: /do i have dune 2/i })
+    fireEvent.click(btns[0])
+    expect(await screen.findByText(/could not find/i)).toBeInTheDocument()
+  })
+
+  it('cancels and discards late responses when account, incognito, or curtain changes mid-flight', async () => {
+    const step1 = deferred<ChatIntent>()
+    m.interpret.mockReturnValueOnce(step1.promise)
+
+    const view = renderChat()
+    await acceptNotice()
+    send('tenho Duna?')
+
+    // Account switch while interpret is in flight.
+    m.user = { id: 2, username: 'bia', role: 'user', createdAt: '2026-01-01' }
+    view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+
+    step1.resolve(intent({ action: 'library', title: 'Duna' }))
+    await waitFor(() => expect(m.fetchPage).not.toHaveBeenCalled())
+    expect(screen.queryByText('tenho Duna?')).not.toBeInTheDocument()
+
+    // Curtain change while search is in flight.
+    const libWait = deferred<{ items: ManagerFile[]; total: number }>()
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Matrix' }))
+    m.fetchPage.mockReturnValueOnce(libWait.promise)
+    send('tenho Matrix?')
+    await waitFor(() => expect(m.fetchPage).toHaveBeenCalled())
+
+    m.reveal = true
+    view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+    libWait.resolve({ items: [file('m1', 'Matrix.1999.mkv')], total: 1 })
+    await waitFor(() => expect(screen.queryByText('Matrix.1999.mkv')).not.toBeInTheDocument())
+  })
+
+  it('discards late TMDB poster after conversation clear without throwing', async () => {
+    const posterWait = deferred<{ tmdbId: number; title: string; year: number; posterUrl: string; overview: string; voteAverage: number; kind: 'movie' } | null>()
+    m.interpret.mockResolvedValueOnce(intent({
+      action: 'suggest',
+      suggestions: [{ title: 'Akira', year: 1988, kind: 'movie' }],
+    }))
+    m.tmdb.mockReturnValueOnce(posterWait.promise)
+
+    renderChat()
+    await acceptNotice()
+    send('sugere anime')
+    expect(await screen.findByText('Akira')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+    posterWait.resolve({ tmdbId: 149, title: 'Akira', year: 1988, posterUrl: 'https://img/akira.jpg', overview: '', voteAverage: 8, kind: 'movie' })
+    await waitFor(() => expect(screen.queryByText('Akira')).not.toBeInTheDocument())
+  })
+
+  it('cancels previous turn when sending a new message and handles Stop button', async () => {
+    const first = deferred<ChatIntent>()
+    m.interpret.mockReturnValueOnce(first.promise)
+    m.interpret.mockResolvedValueOnce(intent({ action: 'unknown' }))
+
+    renderChat()
+    await acceptNotice()
+    send('primeiro')
+    fireEvent.click(screen.getByRole('button', { name: /stop/i }))
+    expect(screen.queryByText(/understanding your request/i)).not.toBeInTheDocument()
+
+    send('segundo')
+    expect(await screen.findByText(/could not understand/i)).toBeInTheDocument()
+  })
+})

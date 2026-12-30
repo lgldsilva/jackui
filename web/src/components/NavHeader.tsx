@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Heart, History, Settings, ListMusic, Search, Library as LibraryIcon, Home,
   Bell, HardDrive, Download, Menu, X, PanelLeftClose, PanelLeftOpen, Flame,
-  Eye, EyeOff, BarChart3, Film, Music2, MoreHorizontal, ChevronDown,
+  Eye, EyeOff, BarChart3, Film, Music2, MoreHorizontal, ChevronDown, MessageSquare,
 } from 'lucide-react'
 import { useSearchShortcut } from './useSearchShortcut'
 import UserBadge from './UserBadge'
@@ -18,6 +18,7 @@ import { useSwipe } from '../lib/useSwipe'
 import { useDrawerFocus, useIsDesktop } from './useDrawerA11y'
 import { usePermissions } from '../auth/permissions'
 import { routeAllowed } from '../auth/routePermission'
+import { useAuthOptional } from '../auth/AuthContext'
 
 type Props = {
   readonly desktopHome?: boolean
@@ -31,6 +32,7 @@ const STORAGE_KEY = 'jackui.sidebar.collapsed'
 export const PRIMARY_LINKS = [
   { to: '/', icon: Home, labelKey: 'nav.home', hover: 'hover:!text-green-400' },
   { to: '/search', icon: Search, labelKey: 'nav.search', hover: 'hover:!text-text-primary' },
+  { to: '/chat', icon: MessageSquare, labelKey: 'nav.chat', hover: 'hover:!text-emerald-400' },
   { to: '/discover', icon: Flame, labelKey: 'nav.discover', hover: 'hover:!text-orange-400' },
   { to: '/library', icon: LibraryIcon, labelKey: 'nav.continue', hover: 'hover:!text-purple-400' },
   { to: '/downloads', icon: Download, labelKey: 'nav.downloads', hover: 'hover:!text-green-400' },
@@ -79,9 +81,11 @@ function NavLinks({
 }) {
   const { t } = useTranslation()
   const { can } = usePermissions()
+  const auth = useAuthOptional()
+  const chatVisible = auth?.enabled === true && !auth.isGuest && auth.chatEnabled === true
   const isActive = (to: string) => isRouteActive(to, pathname)
   // Screens the account cannot use are not offered (the server refuses them anyway).
-  const primary = PRIMARY_LINKS.filter(l => routeAllowed(l.to, can))
+  const primary = PRIMARY_LINKS.filter(l => (l.to !== '/chat' || chatVisible) && routeAllowed(l.to, can))
   const groups = SECONDARY_GROUPS
     .map(g => ({ ...g, links: g.links.filter(l => routeAllowed(l.to, can)) }))
     .filter(g => g.links.length > 0)
