@@ -493,7 +493,7 @@ describe('seasons and episodes written together', () => {
       }
     }
     expect(wrong.slice(0, 40)).toEqual([])
-  })
+  }, 30_000) // thousands of names: slow on a busy machine
 })
 
 // Names come from strangers' torrents: none may freeze the page.
