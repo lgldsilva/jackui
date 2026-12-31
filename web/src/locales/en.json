@@ -1362,6 +1362,7 @@
       "dropSubtitle": "or click to browse your computer",
       "orPasteMagnet": "or paste magnet links",
       "magnetPlaceholder": "Paste Magnet links here (one per line)\ne.g.: magnet:?xt=urn:btih:...",
+      "magnetLabel": "Magnet links",
       "magnetHint": "Supports multiple Magnet links (one per line). The system will load each one's metadata so you can choose what to download.",
       "destination": "Download destination",
       "internalOption": "JackUI (server — watch here)",
@@ -1371,7 +1372,9 @@
       "recentFolders": "Recent folders",
       "queuedToLoad": "Torrents queued to load ({{count}})",
       "configureFiles": "Configure individual files",
+      "configureFilesFor": "Configure files for {{name}}",
       "removeTorrent": "Remove torrent",
+      "removeTorrentFor": "Remove {{name}}",
       "fileList": "File List",
       "driveQueued": "{{count}} publication(s) created on Google Drive — track them in Downloads.",
       "driveNoSource": "This torrent has no magnet or info hash to publish from.",
@@ -1444,7 +1447,10 @@
     "fileTree": {
       "noFilesMatch": "No files match this filter",
       "ariaLabel": "File selection",
-      "showMore": "Show more ({{shown}} of {{total}})"
+      "selectFolder": "Select folder {{name}}",
+      "selectFile": "Select file {{name}}",
+      "showMore_one": "Show more ({{count}} of {{total}} left)",
+      "showMore_other": "Show more ({{count}} of {{total}} left)"
     },
     "rename": {
       "errorGeneric": "Failed to rename",

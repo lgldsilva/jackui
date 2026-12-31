@@ -224,11 +224,11 @@ func TestChatLimiterQuotasAndCleanup(t *testing.T) {
 	l.now = func() time.Time { return cur }
 
 	// Concurrent limit = 1; entry must stay in map while in flight.
-	rel, _, ok := l.acquire(1)
+	rel, _, ok := l.Acquire(1)
 	if !ok {
 		t.Fatal("first acquire must succeed")
 	}
-	if _, wait, ok := l.acquire(1); ok || wait < time.Second {
+	if _, wait, ok := l.Acquire(1); ok || wait < time.Second {
 		t.Fatalf("concurrent acquire should fail with >=1s wait, got ok=%v wait=%v", ok, wait)
 	}
 	l.pruneIdleLocked(cur.Add(2*time.Hour), 0)
@@ -240,13 +240,13 @@ func TestChatLimiterQuotasAndCleanup(t *testing.T) {
 
 	// Minute limit = 10 (1 already consumed, even if cancelled).
 	for i := 1; i < defaultPerMinute; i++ {
-		r, _, ok := l.acquire(1)
+		r, _, ok := l.Acquire(1)
 		if !ok {
 			t.Fatalf("acquire %d within minute limit failed", i+1)
 		}
 		r()
 	}
-	if _, wait, ok := l.acquire(1); ok || wait <= 0 {
+	if _, wait, ok := l.Acquire(1); ok || wait <= 0 {
 		t.Fatalf("11th acquire within minute should fail, got ok=%v wait=%v", ok, wait)
 	}
 
@@ -265,7 +265,7 @@ func TestChatLimiterQuotasAndCleanup(t *testing.T) {
 	for admitted < defaultPerDay {
 		cur = cur.Add(minuteWindow + time.Second)
 		for i := 0; i < defaultPerMinute && admitted < defaultPerDay; i++ {
-			r, _, ok := l.acquire(1)
+			r, _, ok := l.Acquire(1)
 			if !ok {
 				t.Fatalf("day acquire %d failed unexpectedly", admitted+1)
 			}
@@ -274,7 +274,7 @@ func TestChatLimiterQuotasAndCleanup(t *testing.T) {
 		}
 	}
 	cur = cur.Add(minuteWindow + time.Second)
-	if _, wait, ok := l.acquire(1); ok || wait <= time.Hour {
+	if _, wait, ok := l.Acquire(1); ok || wait <= time.Hour {
 		t.Fatalf("201st acquire within day should fail with long wait, got ok=%v wait=%v", ok, wait)
 	}
 
@@ -402,12 +402,12 @@ func TestLimiterReportsTheLongestWait(t *testing.T) {
 	l := NewLimiter()
 	l.now = func() time.Time { return now }
 	l.perMinute, l.perDay = 1, 1
-	release, _, ok := l.acquire(1)
+	release, _, ok := l.Acquire(1)
 	if !ok {
 		t.Fatal("first request refused")
 	}
 	release()
-	if _, wait, ok := l.acquire(1); ok || wait != dayWindow {
+	if _, wait, ok := l.Acquire(1); ok || wait != dayWindow {
 		t.Fatalf("wait %v ok=%v, want the daily quota's %v", wait, ok, dayWindow)
 	}
 }

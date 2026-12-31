@@ -79,9 +79,9 @@ func (h *Handler) Interpret() gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, status, errMsg)
 			return
 		}
-		release, retryAfter, admitted := h.limiter.acquire(uid)
+		release, retryAfter, admitted := h.limiter.Acquire(uid)
 		if !admitted {
-			setRetryAfter(c, retryAfter)
+			SetRetryAfter(c, retryAfter)
 			httpshared.RespondErrorMessage(c, http.StatusTooManyRequests, "chat rate limit exceeded")
 			return
 		}
@@ -152,7 +152,8 @@ func respondInterpretError(c *gin.Context, err error) {
 	}
 }
 
-func setRetryAfter(c *gin.Context, wait time.Duration) {
+// SetRetryAfter tells a rate-limited client how long to wait, in whole seconds.
+func SetRetryAfter(c *gin.Context, wait time.Duration) {
 	secs := int(math.Ceil(wait.Seconds()))
 	if secs < 1 {
 		secs = 1
