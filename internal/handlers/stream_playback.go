@@ -54,7 +54,10 @@ func StreamFileOr(s *streamer.Streamer, store *downloads.Store, missing gin.Hand
 			// NumFiles, not Get: this runs on EVERY Range request and Get builds
 			// the whole per-file snapshot under the anacrolix client lock.
 			if n, ok := s.NumFiles(h); ok && fileIdx >= 0 && fileIdx < n {
-				auto[0].Fetcher.StartTorrent(auto[0].Meta, h, fileIdx)
+				// Native and external players cannot say whether playback is private,
+				// and a mark in the URL would end up in logs and playlists. So opening a
+				// stream never asks for the check; the player's own status poll does.
+				auto[0].Fetcher.StartTorrent(auto[0].Meta, h, fileIdx, true)
 			}
 		}
 		serveFromStreamer(c, s, h, fileIdx, missing)

@@ -11,6 +11,7 @@ import i18n from '../../lib/i18n'
 
 const mocks = vi.hoisted(() => ({
   castStart: vi.fn(),
+  checkSubtitle: vi.fn(),
   streamProbe: vi.fn(),
   streamSidecars: vi.fn(),
   subtitlesAuto: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock('../../api/client', async (importOriginal) => ({
   // Real module otherwise (URL builders, types) — only the network surface is faked.
   ...(await importOriginal<typeof import('../../api/client')>()),
   streamProbe: mocks.streamProbe,
+  checkSubtitle: mocks.checkSubtitle,
   streamSidecars: mocks.streamSidecars,
   subtitlesAuto: mocks.subtitlesAuto,
   subtitlesSearch: mocks.subtitlesSearch,
@@ -41,7 +43,7 @@ vi.mock('../Toast', () => ({
   useToast: () => ({ notify: mocks.notify, notifyError: mocks.notifyError }),
 }))
 
-import type { SearchResult, Subtitle, TorrentInfo } from '../../api/client'
+import type { SearchResult, Subtitle, TorrentInfo, StreamProbe } from '../../api/client'
 import { load, save } from '../../lib/storage'
 import { deferred } from '../../lib/deferred.testutil'
 import { useSubtitles } from './useSubtitles'
@@ -104,6 +106,7 @@ function makeOpts(over: Partial<SubsOpts> = {}): SubsOpts {
     info: torrentInfo(),
     selectedFile: 0,
     serverReady: true,
+    privatePlayback: false,
     result: null,
     mediaToken: 'tok',
     setProbe: vi.fn(),
@@ -130,6 +133,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   localStorage.clear()
+  mocks.checkSubtitle.mockReset().mockResolvedValue({ language: 'unknown', video: 'unknown' })
   mocks.streamProbe.mockReset().mockResolvedValue({ audio: [], subtitles: [] })
   mocks.streamSidecars.mockReset().mockResolvedValue([])
   mocks.subtitlesAuto.mockReset()
@@ -322,6 +326,7 @@ describe('effective subtitle across the player, TV and saved choice', () => {
   const external: Subtitle = {
     id: '42', language: 'pt-BR', release: 'x', url: '/x', uploaderName: 'u', downloads: 1, hearingImpaired: false, trusted: true,
   }
+  const picked = { language: external.language, release: external.release }
   const sidecar = { index: 3, language: 'pt', format: 'srt', path: 'show.srt', size: 1 }
   const probe = { audio: [], subtitles: [{ index: 3, language: 'pt', image: false }] }
   const saved = (file = 0) => load(`sub.${HASH}.${file}`, null)
@@ -554,7 +559,7 @@ describe('effective subtitle across the player, TV and saved choice', () => {
     act(() => result.current.pickSubtitle(external))
     act(() => result.current.adjustSubOffset(1.5))
     act(() => result.current.pickSubtitle(external))
-    const verify = () => check('/api/subtitles/download/42', { subtitleFileId: '42', subtitleOffsetMs: 1500 }, { external: '42', offset: 1.5 })
+    const verify = () => check('/api/subtitles/download/42', { subtitleFileId: '42', subtitleOffsetMs: 1500 }, { external: '42', picked, offset: 1.5 })
     await verify()
     act(() => result.current.switchFile(1))
     expect(result.current.subOffset).toBe(0)
@@ -572,7 +577,7 @@ describe('effective subtitle across the player, TV and saved choice', () => {
       result.current.setSidecarIdx(null)
       result.current.clearCustomSub()
     })
-    await check('/api/subtitles/download/42', { subtitleFileId: '42', subtitleOffsetMs: 1000 }, { external: '42', offset: 1 })
+    await check('/api/subtitles/download/42', { subtitleFileId: '42', subtitleOffsetMs: 1000 }, { external: '42', picked, offset: 1 })
   })
 
   it('restores only the effective saved track and never transfers its offset to another track or file', async () => {
@@ -614,7 +619,7 @@ describe('effective subtitle across the player, TV and saved choice', () => {
     act(() => result.current.adjustSubOffset(1.5))
     const pick = async () => {
       act(() => result.current.pickSubtitle(external))
-      await check('/api/subtitles/download/42', { subtitleFileId: '42' }, { external: '42' })
+      await check('/api/subtitles/download/42', { subtitleFileId: '42' }, { external: '42', picked })
     }
     await pick()
     act(() => result.current.adjustSubOffset(-1))
@@ -685,4 +690,288 @@ describe('useSubtitles blob URL lifetime', () => {
     unmount()
     expect(revoke).toHaveBeenCalledWith('blob:custom')
   })
+})
+
+describe('checks only obtained subtitles', () => {
+  const ready = { status: 'ready', subtitle: { id: '71', language: 'pt' } }
+  const wrong = { language: 'no', video: 'unknown' }
+  const embedded = { audio: [], subtitles: [{ index: 4, language: 'por', title: 'Voice' }] }
+  const cues = [{ startTime: 1, endTime: 4, text: 'My silver kite is over the field.' }] as unknown as TextTrackCueList
+  const sidecar = { index: 2, language: 'pt', format: 'srt', path: 'show.srt', size: 124 }
+
+  it.each(['forced', 'FORÇADA', 'forcada', 'unforced'])('detects sidecar marker %s with auto fetch off', async marker => {
+    const path = `Show S01E01.pt.${marker}.srt`
+    const info = torrentInfo()
+    info.files.push({ ...info.files[0], index: 2, path, isVideo: false, size: 124, downloaded: 124 })
+    mocks.streamSidecars.mockResolvedValue([{ ...sidecar, path }])
+    const { result } = await renderSubs({ info, autoFetchEnabled: false })
+    expect(result.current.sidecarIdx).toBe(2)
+    act(() => result.current.subtitleLoaded(cues))
+    await drain()
+    expect(mocks.checkSubtitle).toHaveBeenCalledTimes(1)
+    expect(mocks.checkSubtitle.mock.calls[0][0].forced).toBe(marker === 'unforced' ? undefined : true)
+    expect(mocks.subtitleAutoStatus).not.toHaveBeenCalled()
+  })
+
+  it.each(['rejection', 'probe'])('accepts the embedded track when %s arrives first', async first => {
+    const check = deferred<typeof wrong>()
+    const tracks = deferred<typeof embedded>()
+    const good = { language: 'yes', video: 'unknown' }
+    mocks.streamProbe.mockReturnValueOnce(tracks.promise)
+    mocks.subtitleAutoStatus.mockResolvedValue(ready)
+    mocks.checkSubtitle.mockReturnValueOnce(check.promise).mockResolvedValue(good)
+    const { result } = await renderSubs()
+    expect(result.current.autoSub).toEqual(ready.subtitle)
+    expect(mocks.checkSubtitle.mock.calls[0][0]).toMatchObject({ id: '71' })
+    const reject = () => act(async () => check.resolve(wrong))
+    const discover = () => act(async () => tracks.resolve(embedded))
+    if (first === 'rejection') {
+      await reject()
+      expect(result.current.subtitleCheck).toEqual(wrong)
+      await discover()
+    } else {
+      await discover()
+      await reject()
+    }
+    expect(result.current.embeddedSub).toBe(4)
+    expect(result.current.autoSub).toBeNull()
+    expect(result.current.subtitleCheck).toBeNull()
+    act(() => result.current.subtitleLoaded(cues))
+    await drain()
+    expect(result.current.subtitleCheck).toEqual(good)
+    expect(mocks.checkSubtitle).toHaveBeenCalledTimes(2)
+    expect(mocks.subtitleAutoStatus).toHaveBeenCalledTimes(1)
+    expect(mocks.subtitlesAuto).not.toHaveBeenCalled()
+    expect(mocks.subtitlesSearch).not.toHaveBeenCalled()
+  })
+
+  it.each(['rejection', 'probe'])('keeps the independent probe after sidecar rejection with %s first', async first => {
+    const probed = { ...embedded, durationSec: 3020 }
+    const tracks = deferred<typeof probed>()
+    const check = deferred<typeof wrong>()
+    const info = torrentInfo()
+    info.files.push({ ...info.files[0], index: 2, isVideo: false, size: 124, downloaded: 124 })
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    mocks.streamProbe.mockReturnValueOnce(tracks.promise)
+    const good = { language: 'yes', video: 'unknown' }
+    mocks.checkSubtitle.mockImplementation(request => request.fileName === sidecar.path ? check.promise : Promise.resolve(good))
+    mocks.subtitleAutoStatus.mockResolvedValue({ status: 'pending' })
+    const { result } = renderHook(() => {
+      const [probe, setProbe] = useState<StreamProbe | null>(null)
+      return useSubtitles(makeOpts({ info, probe, setProbe }))
+    })
+    await drain()
+    expect(result.current.sidecarIdx).toBe(2)
+    const polls = mocks.subtitleAutoStatus.mock.calls.length
+    act(() => result.current.subtitleLoaded(cues))
+    if (first === 'probe') {
+      await act(async () => tracks.resolve(probed))
+      expect(mocks.checkSubtitle.mock.calls[0][1].aborted).toBe(true)
+      expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ fileName: sidecar.path, duration: 3020 })
+    }
+    await act(async () => check.resolve(wrong))
+    if (first === 'rejection') await act(async () => tracks.resolve(probed))
+    expect(result.current.sidecarIdx).toBeNull()
+    expect(result.current.embeddedSub).toBe(4)
+    expect(result.current.subtitleCheck).toBeNull()
+    act(() => result.current.subtitleLoaded(cues))
+    await drain()
+    expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ fileName: 'Voice', duration: 3020 })
+    expect(result.current.subtitleCheck).toEqual(good)
+    expect(mocks.subtitleAutoStatus).toHaveBeenCalledTimes(polls)
+    expect(mocks.streamProbe).toHaveBeenCalledTimes(1)
+  })
+
+  it('never writes private manual picks or offsets over public choices', async () => {
+    const key = `sub.${HASH}.0`
+    const original = { external: '12', sidecar: null, embedded: null, offset: 1.5 }
+    save(key, original)
+    const opts = { privatePlayback: true, autoFetchEnabled: false }
+    const { result, rerender, unmount } = await renderSubs(opts)
+    const pick = { id: '71', fileName: 'Private.pt.srt', release: 'Private', language: 'pt', season: 3, episode: 4 }
+    act(() => result.current.pickSubtitle(pick as Subtitle))
+    act(() => result.current.adjustSubOffset(1))
+    expect(result.current.subActive).toBe('71')
+    expect.soft(load(key, null)).toEqual(original)
+    rerender({ v: makeOpts({ ...opts, selectedFile: 1 }) })
+    act(() => result.current.setEmbeddedSub(5))
+    unmount()
+    expect(load(`sub.${HASH}.1`, null)).toBeNull()
+    const reopened = await renderSubs()
+    expect(reopened.result.current.subActive).toBe('12')
+    expect(reopened.result.current.subOffset).toBe(1.5)
+  })
+
+  it.each([wrong, { language: 'yes', video: 'other' }])('drops a wrong auto track once (%j)', async verdict => {
+    mocks.subtitleAutoStatus.mockResolvedValue(ready)
+    mocks.checkSubtitle.mockResolvedValue(verdict)
+    const { result } = await renderSubs()
+    expect(result.current.autoSub).toBeNull()
+    expect(result.current.subtitleCheck).toEqual(verdict)
+    expect(mocks.subtitleAutoStatus).toHaveBeenCalledTimes(1)
+    expect(mocks.checkSubtitle).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a suspect duration and checks only the selected cached file', async () => {
+    mocks.subtitleAutoStatus.mockResolvedValue(ready)
+    mocks.checkSubtitle.mockResolvedValue({ language: 'unknown', video: 'suspect' })
+    const { result } = await renderSubs({ selectedFile: 1 })
+    expect(result.current.autoSub).toEqual(ready.subtitle)
+    expect(result.current.subtitleCheck?.video).toBe('suspect')
+    expect(mocks.checkSubtitle.mock.calls[0][0]).toMatchObject({ id: '71', video: 'Show S01E02.mp4', language: 'pt' })
+  })
+
+  it('reports both reasons even when the server rejects before ready', async () => {
+    mocks.subtitleAutoStatus.mockResolvedValue({ status: 'failed', reason: 'wrong_both' })
+    const { result } = await renderSubs()
+    expect(result.current.subtitleCheck).toEqual({ language: 'no', video: 'other' })
+    expect(mocks.checkSubtitle).not.toHaveBeenCalled()
+  })
+
+  it('waits for complete torrent sidecar and loaded cues, then respects a manual offset', async () => {
+    const info = torrentInfo()
+    const file = { ...info.files[0], index: 2, path: sidecar.path, isVideo: false, size: 124, downloaded: 1 }
+    info.files.push(file)
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    const response = deferred<typeof wrong>()
+    mocks.checkSubtitle.mockReturnValue(response.promise)
+    const { result, opts, rerender } = await renderSubs({ info })
+    act(() => result.current.subtitleLoaded(cues))
+    expect(mocks.checkSubtitle).not.toHaveBeenCalled()
+    file.downloaded = 124
+    rerender({ v: { ...opts, info: { ...info } } })
+    expect(mocks.checkSubtitle).toHaveBeenCalledTimes(1)
+    act(() => result.current.adjustSubOffset(-0.4))
+    await act(async () => response.resolve(wrong))
+    expect(result.current.sidecarIdx).toBe(2)
+    expect(result.current.subOffset).toBe(-0.4)
+    expect(result.current.subtitleCheck).toBeNull()
+  })
+
+  it('checks extracted cues, suppresses fallback after rejection', async () => {
+    mocks.streamProbe.mockResolvedValue(embedded)
+    mocks.checkSubtitle.mockResolvedValue(wrong)
+    const { result } = await renderSubs()
+    expect(mocks.checkSubtitle).not.toHaveBeenCalled()
+    const pollsBeforeCheck = mocks.subtitleAutoStatus.mock.calls.length
+    act(() => result.current.subtitleLoaded(cues))
+    await drain()
+    expect(mocks.checkSubtitle.mock.calls[0][0].text).toContain('silver kite')
+    expect(result.current.embeddedSub).toBeNull()
+    expect(mocks.subtitleAutoStatus).toHaveBeenCalledTimes(pollsBeforeCheck)
+  })
+
+  it('discards a late result after switching tracks or files, even on return', async () => {
+    const response = deferred<typeof wrong>()
+    mocks.checkSubtitle.mockReturnValueOnce(response.promise)
+    mocks.streamProbe.mockResolvedValue(embedded)
+    const { result, opts, rerender } = await renderSubs()
+    act(() => result.current.subtitleLoaded(cues))
+    act(() => result.current.setSubActive('99'))
+    rerender({ v: { ...opts, selectedFile: 1 } })
+    rerender({ v: opts })
+    await act(async () => response.resolve(wrong))
+    expect(result.current.subActive).toBe('99')
+    expect(result.current.subtitleCheck).toBeNull()
+  })
+})
+
+it('checks a manual pick against its own metadata without removing it', async () => {
+  mocks.checkSubtitle.mockResolvedValue({ language: 'no', video: 'other' })
+  const { result } = await renderSubs()
+  const pick = { id: '44', language: 'es', fileName: 'S01E07.srt', release: 'Coast', episode: 7, season: 1 }
+  act(() => result.current.pickSubtitle(pick as Subtitle))
+  expect(mocks.checkSubtitle).not.toHaveBeenCalled()
+  act(() => result.current.subtitleLoaded([] as unknown as TextTrackCueList))
+  await drain()
+  expect(mocks.checkSubtitle.mock.calls[0][0]).toMatchObject(pick)
+  expect(result.current.subActive).toBe('44')
+  act(() => result.current.adjustSubOffset(0.1))
+  expect(result.current.subtitleCheck).toEqual({ language: 'no', video: 'other' })
+  act(() => result.current.resetSubOffset())
+  expect(result.current.subtitleCheck).toEqual({ language: 'no', video: 'other' })
+  expect(result.current.subtitleCheck).toEqual({ language: 'no', video: 'other' })
+  act(() => result.current.pickSubtitle(pick as Subtitle))
+  expect(result.current.subtitleCheck).toEqual({ language: 'no', video: 'other' })
+})
+
+it('updates the check when the probe becomes available after the track', async () => {
+  const { result, opts, rerender } = await renderSubs()
+  act(() => result.current.setEmbeddedSub(6))
+  const cues = [{ startTime: 2, endTime: 10, text: 'Nunca achei que a ponte fosse cair na hora da festa.' }]
+  act(() => result.current.subtitleLoaded(cues as unknown as TextTrackCueList))
+  await drain()
+  const probe: StreamProbe = {
+    durationSec: 3040, audio: [],
+    subtitles: [{ index: 6, language: 'por', type: 'subtitle', codec: 'srt', default: true }],
+  }
+  rerender({ v: { ...opts, probe } })
+  await drain()
+  expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ duration: 3040, language: 'por' })
+})
+
+it('binds offset to the replacement track on media token renewal', async () => {
+  const first = document.createElement('track')
+  let element = first
+  const firstTrack = { cues: [{ startTime: 5, endTime: 7 }], addEventListener: vi.fn(), removeEventListener: vi.fn() }
+  const tracks = [firstTrack]
+  const video = { textTracks: tracks, querySelectorAll: () => [element] } as unknown as HTMLVideoElement
+  const { result, opts, rerender } = await renderSubs({ videoRef: { current: video } })
+  act(() => result.current.setSubActive('15'))
+  act(() => result.current.adjustSubOffset(1.2))
+  expect(firstTrack.cues[0].startTime).toBe(6.2)
+  element = document.createElement('track')
+  tracks[0] = { ...firstTrack, cues: [] }
+  rerender({ v: { ...opts, mediaToken: 'renewed' } })
+  tracks[0].cues.push({ startTime: 7, endTime: 9 })
+  fireEvent.load(element)
+  expect(tracks[0].cues[0].startTime).toBe(8.2)
+})
+
+it('checks a restored manual subtitle with its original language and episode', async () => {
+  const pick: Subtitle = {
+    id: '64', language: 'en', fileName: 'Cove.S02E03.srt', release: 'Cove', season: 2, episode: 3,
+    uploaderName: 'not stored', url: '/unused', trusted: true, hearingImpaired: false, downloads: 3,
+  }
+  const first = await renderSubs()
+  act(() => first.result.current.pickSubtitle(pick))
+  first.unmount()
+  const { result } = await renderSubs()
+  act(() => result.current.subtitleLoaded([] as unknown as TextTrackCueList))
+  await drain()
+  const { id, language, fileName, release, season, episode } = pick
+  expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ id, language, fileName, release, season, episode })
+  expect(JSON.stringify(load(`sub.${HASH}.0`, null))).not.toContain('not stored')
+})
+
+it('forwards the forced flag for embedded, auto and manual subtitles', async () => {
+  const embedded = {
+    audio: [],
+    subtitles: [{ index: 5, language: 'pt', type: 'subtitle', codec: 'srt', default: false, forced: true }],
+  } as StreamProbe
+  mocks.streamProbe.mockResolvedValueOnce(embedded)
+  const emb = await renderSubs({ probe: embedded })
+  act(() => emb.result.current.subtitleLoaded([{ startTime: 1, endTime: 4, text: 'Where are you going with that box?' }] as unknown as TextTrackCueList))
+  await drain()
+  expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ language: 'pt', forced: true })
+  emb.unmount()
+
+  localStorage.clear()
+  mocks.checkSubtitle.mockClear()
+  mocks.subtitleAutoStatus.mockResolvedValueOnce({ status: 'ready', subtitle: { id: '91', language: 'pt', forced: true } })
+  const auto = await renderSubs()
+  expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ id: '91', language: 'pt', forced: true })
+  auto.unmount()
+
+  localStorage.clear()
+  mocks.checkSubtitle.mockClear()
+  const pick = {
+    id: '92', language: 'pt', fileName: 'Show.S01E01.pt.srt', release: 'Show', forced: true,
+    uploaderName: 'u', url: '/unused', trusted: true, hearingImpaired: false, downloads: 1,
+  } as Subtitle
+  const manual = await renderSubs()
+  act(() => manual.result.current.pickSubtitle(pick))
+  act(() => manual.result.current.subtitleLoaded([] as unknown as TextTrackCueList))
+  await drain()
+  expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ id: '92', language: 'pt', forced: true })
 })

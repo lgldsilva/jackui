@@ -217,3 +217,17 @@ describe('desktop after the resume prompt', () => {
     expect(request).not.toHaveBeenCalled()
   })
 })
+
+it('delivers only the current track cues after switching from a custom blob', () => {
+  const subtitleLoaded = vi.fn()
+  const { rerender, container } = render(<VideoPlayerElement {...props({ subtitleVttURL: 'blob:custom', subtitleLoaded })} />)
+  const old = container.querySelector('track')!
+  rerender(<VideoPlayerElement {...props({ subtitleVttURL: 'blob:extracted', subtitleLoaded })} />)
+  const current = container.querySelector('track')!
+  expect(current).not.toBe(old)
+  Object.defineProperty(current, 'track', { value: { cues: ['extracted'] } })
+  fireEvent.load(old)
+  fireEvent.load(current)
+  expect(subtitleLoaded).toHaveBeenCalledTimes(1)
+  expect(subtitleLoaded).toHaveBeenCalledWith(['extracted'])
+})

@@ -30,6 +30,8 @@ func TestClassify(t *testing.T) {
 		{"GET", "/api/stream/:hash/:file", Play},
 		{"GET", "/api/stream/hls/:hash/:file/:seg", Play},
 		{"POST", "/api/stream/:hash/viewer", Play},
+		{"POST", "/api/subtitles/check", Play},
+		{"POST", "/api/subtitles/download/12", Deny},
 		{"GET", "/api/stream/favorites", Lists},
 		{"DELETE", "/api/stream/favorite/:name", Lists},
 		{"DELETE", "/api/stream/cache", Admin},

@@ -15,6 +15,7 @@ import (
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lb "github.com/lgldsilva/jackui/internal/local"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/subtitles"
 )
 
@@ -23,8 +24,8 @@ import (
 // handlers (they import it — import cycle), so the small interface is
 // duplicated here, same as the test helpers and localSubtitleExtensions.
 type subtitleAutoFetcher interface {
-	StartLocal(hashKey string, fileIdx int, name, path string)
-	Status(ctx context.Context, hashKey string, fileIdx int) subtitles.AutoStatus
+	StartLocal(hashKey string, fileIdx int, name, path string, private ...bool)
+	Status(ctx context.Context, hashKey string, fileIdx int, private ...bool) subtitles.AutoStatus
 }
 
 // errInvalidLocalPseudoHash is the 400 message for a :hash that is not a
@@ -128,7 +129,7 @@ func LocalSubtitlesAutoStatus(b *lb.Browser, links *subtitles.LinksStore, client
 			return
 		}
 		hashKey := localInfoHash(cacheMount(c, target.mount), target.path)
-		status := fetcher.Status(c.Request.Context(), hashKey, target.fileIdx)
+		status := fetcher.Status(c.Request.Context(), hashKey, target.fileIdx, middleware.IsIncognito(c))
 		if status.Status == subtitleStatusNone && cfg != nil && cfg.SubtitlesSnapshot().AutoFetch && client.Enabled() {
 			// No decision yet + auto-fetch on + OpenSubtitles configured → kick
 			// StartLocal (async, hashes the complete file directly) and answer
@@ -136,7 +137,7 @@ func LocalSubtitlesAutoStatus(b *lb.Browser, links *subtitles.LinksStore, client
 			// is always 0 here (enforced above); the auto-fetch gate is read
 			// through the synchronized config snapshot, never the raw field —
 			// the settings POST swaps it concurrently (audit §1).
-			fetcher.StartLocal(hashKey, target.fileIdx, filepath.Base(target.abs), target.abs)
+			fetcher.StartLocal(hashKey, target.fileIdx, filepath.Base(target.abs), target.abs, middleware.IsIncognito(c))
 			respondLocalSubtitleAutoStatus(c, subtitles.AutoStatus{Status: subtitles.StatusPending})
 			return
 		}

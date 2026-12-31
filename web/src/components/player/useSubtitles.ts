@@ -8,15 +8,19 @@ import {
   TorrentInfo,
   subtitlesSearch,
   subtitlesAuto,
+  streamSidecarURL,
   isLocalHash,
   localSubtrackBlobURL,
 } from '../../api/client'
 import { getSubtitleLabel } from './playerFormat'
 import { useSubtitleOffset, useTrackProbe, useSubtitleChoicePersist, useSubtitleAutoFetch, emptySubtitle } from './playerHooks'
 import { effectiveSubtitle } from './effectiveSubtitle'
+import { rejectionCheck, useSubtitleCheck } from './useSubtitleCheck'
 import { useToast } from '../Toast'
 
 type UseSubtitlesOpts = {
+  readonly privatePlayback: boolean
+  readonly probe?: StreamProbe | null
   readonly videoError?: boolean
   readonly videoRef: RefObject<HTMLVideoElement>
   readonly info: TorrentInfo | null
@@ -34,6 +38,13 @@ type UseSubtitlesOpts = {
   readonly autoFetchEnabled: boolean
 }
 
+// Keep only what a restored manual selection needs to be checked again.
+function subtitleMetadata({ language, fileName, release, season, episode, forced }: Subtitle) {
+  return forced
+    ? { language, fileName, release, season, episode, forced }
+    : { language, fileName, release, season, episode }
+}
+
 export function useSubtitles(opts: UseSubtitlesOpts) {
   const { videoRef, info, selectedFile, serverReady, result, mediaToken, setProbe, autoFetchEnabled } = opts
   const { t } = useTranslation()
@@ -43,7 +54,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
   const [subResults, setSubResults] = useState<Subtitle[]>([])
   const [subLoading, setSubLoading] = useState(false)
   const [subError, setSubError] = useState('')
-  const [choice, setChoice] = useSubtitleChoicePersist(info, selectedFile)
+  const [choice, setChoice] = useSubtitleChoicePersist(info, selectedFile, opts.privatePlayback)
   const { subActive, embeddedSub, sidecarIdx, subOffset, autoSub, customSubURL, customSubName } = choice
   const [searchSource, setSearchSource] = useState<'hash' | 'title' | null>(null)
   const sub = effectiveSubtitle(choice)
@@ -76,14 +87,16 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     return invalidateRequests
   }, [choice.key])
 
-  const select = (source: Partial<typeof emptySubtitle>) => {
+  const select = (source: Partial<typeof emptySubtitle>, result?: Subtitle) => {
+    const picked = result && subtitleMetadata(result)
     uploadVersion.current++
     setChoice(prev => {
       const next = { ...emptySubtitle, ...source }
       const before = effectiveSubtitle(prev)
       const after = effectiveSubtitle(next)
       const same = before?.kind === after?.kind && before?.id === after?.id
-      return { ...next, key: prev.key, manual: true, subOffset: same ? prev.subOffset : 0 }
+      const check = same && prev === choice ? verification.subtitleCheck ?? undefined : undefined
+      return { ...next, picked, check, key: prev.key, manual: true, subOffset: same ? prev.subOffset : 0 }
     })
     setAutoFailed(false)
   }
@@ -194,33 +207,44 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     }
   }
 
-  const adjustSubOffset = (delta: number) => {
+  const changeOffset = (delta?: number) => {
     uploadVersion.current++
-    setChoice(prev => ({ ...prev, manual: true, subOffset: Math.round((prev.subOffset + delta) * 10) / 10 }))
+    setChoice(prev => ({
+      ...prev,
+      manual: true,
+      check: prev === choice ? verification.subtitleCheck ?? undefined : prev.check,
+      subOffset: delta === undefined ? 0 : Math.round((prev.subOffset + delta) * 10) / 10,
+    }))
   }
 
-  useSubtitleOffset({ videoRef, videoError: opts.videoError, ...choice, fileKey: choice.key, localEmbeddedVttURL })
+  const trackKey = sub?.kind === 'sidecar' && info ? streamSidecarURL(info.infoHash, sub.id, mediaToken) : ''
+  const originals = useSubtitleOffset({ videoRef, mediaToken, trackKey, videoError: opts.videoError, ...choice, fileKey: choice.key, localEmbeddedVttURL })
+
+  const verification = useSubtitleCheck({
+    choice, setChoice, info, selectedFile, probe: opts.probe, sidecars, originals: originals.current,
+    privatePlayback: opts.privatePlayback,
+  })
 
   useTrackProbe({
     info, selectedFile, serverReady, setProbe, setSidecars,
-    onDiscover: (kind, index) => setChoice(prev => {
-      // Check the latest state, including other responses in this React batch.
-      if (prev.manual) return prev
-      const track = kind === 'embedded' ? { embeddedSub: index } : { sidecarIdx: index }
-      if (effectiveSubtitle({ ...prev, ...track })?.kind !== kind) return prev
-      return { ...prev, ...emptySubtitle, ...track }
-    }),
+    onDiscover: verification.onDiscover,
   })
 
   useSubtitleAutoFetch({
+    privatePlayback: opts.privatePlayback,
     info, selectedFile, serverReady,
     isVideoFile: !!info?.files[selectedFile]?.isVideo,
-    autoFetchEnabled, manualPicked: choice.manual,
+    autoFetchEnabled: autoFetchEnabled && !choice.autoSettled, manualPicked: choice.manual,
     subActive, embeddedSub, sidecarIdx, customSubURL,
     onReady: (sub) => {
       setChoice(prev => prev.manual || effectiveSubtitle(prev) ? prev : { ...prev, autoSub: sub })
     },
     onFailed: (reason) => {
+      const check = rejectionCheck(reason)
+      if (check) {
+        setChoice(prev => prev.manual || effectiveSubtitle(prev) ? prev : { ...prev, check })
+        return
+      }
       setAutoFailed(true)
       // Quota is worth a toast (it affects every future fetch today); other
       // failures stay a quiet hint inside the picker.
@@ -252,20 +276,20 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     : getSubtitleLabel(embeddedSub, subActive, autoSource, subLoading, autoSub !== null)
 
   return {
-    // state
+    subtitleLoaded: verification.subtitleLoaded, subtitleCheck: verification.subtitleCheck,
     subOpen, subResults, subLoading, subError, subActive, subOffset, autoSource,
     embeddedSub, customSubURL, customSubName, localEmbeddedVttURL, sidecars, sidecarIdx,
     autoSub, autoFailed,
     subtitleLabel,
     setSubOpen,
-    setSubActive: (id: string | null) => id === null ? remove('external') : select({ subActive: id }),
+    setSubActive: (id: string | null) => id === null ? remove('external') : select({ subActive: id }, subResults.find(s => s.id === id)),
     setEmbeddedSub: (index: number | null) => index === null ? remove('embedded') : select({ embeddedSub: index }),
     setSidecarIdx: (index: number | null) => index === null ? remove('sidecar') : select({ sidecarIdx: index }),
     handleCustomSubtitleUpload, openSubtitlePanel,
     clearCustomSub: () => remove('custom'),
-    pickSubtitle: (s: Subtitle) => select({ subActive: s.id }),
-    adjustSubOffset,
-    resetSubOffset: () => setChoice(prev => ({ ...prev, subOffset: 0 })),
+    pickSubtitle: (s: Subtitle) => select({ subActive: s.id }, s),
+    adjustSubOffset: changeOffset,
+    resetSubOffset: () => changeOffset(),
     // resets
     resetSubtitles, resetSubtitlesForFile,
   }

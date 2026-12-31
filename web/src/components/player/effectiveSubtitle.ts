@@ -3,7 +3,7 @@ export type SubtitleSources = {
   sidecarIdx: number | null
   embeddedSub: number | null
   subActive: string | null
-  autoSub?: { id: string; language: string } | null
+  autoSub?: { id: string; language: string; forced?: boolean } | null
 }
 
 // Auto and manual OpenSubtitles picks share a file id. Only the virtual
