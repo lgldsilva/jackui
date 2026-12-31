@@ -6,10 +6,14 @@ import (
 )
 
 // credentialParams are the query names whose values the access log must never
-// carry (see tokenRe for why each one is sensitive). Compared after decoding
-// and lower-casing the name.
+// carry (see tokenRe for why each credential is sensitive). Free-text search,
+// pagination cursors (which encode filenames in Base64URL), and lookup params
+// ("q", "search", "cursor", "title", "artist", "album") are masked too so
+// query terms and filenames (including incognito chat lookups) do not land in logs.
+// Compared after decoding and lower-casing the name.
 var credentialParams = map[string]bool{
 	"token": true, "apikey": true, "passkey": true, "url": true, "magnet": true,
+	"q": true, "search": true, "cursor": true, "title": true, "artist": true, "album": true,
 }
 
 // RedactURI masks credential query values in a request URI for the access log.

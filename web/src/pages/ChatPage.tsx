@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MessageSquare, Trash2 } from 'lucide-react'
 import NavHeader from '../components/NavHeader'
@@ -19,16 +20,29 @@ export default function ChatPage() {
   const [incognito] = useIncognito()
   const [revealHidden] = useRevealHidden()
   const canDownloads = can('downloads')
-  const canPlay = can('play')
+  const canSearch = can('search')
   const sessionKey = `${user?.id ?? 'anon'}|${incognito ? '1' : '0'}|${revealHidden ? '1' : '0'}`
+  const composerInputRef = useRef<HTMLInputElement | null>(null)
+  const focusComposerAfterAcceptRef = useRef(false)
 
   const chat = useChatSession({
     sessionKey,
     incognito,
     canDownloads,
-    canPlay,
+    canSearch,
     refreshAuthConfig,
   })
+
+  useEffect(() => {
+    if (!chat.noticeAccepted || !focusComposerAfterAcceptRef.current) return
+    focusComposerAfterAcceptRef.current = false
+    composerInputRef.current?.focus()
+  }, [chat.noticeAccepted])
+
+  const handleAcceptNotice = () => {
+    focusComposerAfterAcceptRef.current = true
+    chat.acceptNotice()
+  }
 
   const handleExample = (text: string) => {
     if (!chat.noticeAccepted) return
@@ -61,7 +75,7 @@ export default function ChatPage() {
           </div>
 
           {!chat.noticeAccepted && (
-            <ChatNotice incognito={incognito} onAccept={chat.acceptNotice} />
+            <ChatNotice incognito={incognito} onAccept={handleAcceptNotice} />
           )}
 
           {chat.turns.length === 0 && (
@@ -78,11 +92,18 @@ export default function ChatPage() {
                 key={turn.id}
                 turn={turn}
                 canDownloads={canDownloads}
+                shouldFocus={chat.focusTurnId === turn.id}
+                canFocus={chat.canFocusTurn}
+                onFocused={chat.clearFocusTurn}
                 onExample={handleExample}
-                onSearchSources={(intent) => void chat.runDirectAction({ ...intent, action: 'search' }, intent.title)}
+                onSearchSources={(intent, resolved) => void chat.runDirectAction({ ...intent, action: 'search' }, intent.title, resolved)}
                 onDownload={chat.setDownloadTarget}
-                onCheckLibrary={(s) => void chat.runDirectAction(chat.intentFromSuggestion('library', s), s.title)}
-                onSearchSuggestion={(s) => void chat.runDirectAction(chat.intentFromSuggestion('search', s), s.title)}
+                onCheckLibrary={(s, originYear) => void chat.runDirectAction(chat.intentFromSuggestion('library', s, originYear), s.title)}
+                onSearchSuggestion={(s, originYear) => void chat.runDirectAction(chat.intentFromSuggestion('search', s, originYear), s.title)}
+                onPick={(turnId, key) => void chat.choosePick(turnId, key)}
+                onCancelPick={(turnId) => {
+                  if (chat.cancelPick(turnId)) composerInputRef.current?.focus()
+                }}
                 onRetry={chat.retryTurn}
               />
             ))}
@@ -96,6 +117,7 @@ export default function ChatPage() {
           onStop={chat.stop}
           busy={chat.busy}
           disabled={!chat.noticeAccepted}
+          inputRef={composerInputRef}
         />
       </main>
 

@@ -542,6 +542,28 @@ describe('the catalog tells same-title series apart', () => {
     const movie = rankSearchResults(results, { ...INTENT, title: 'The Office', kind: 'movie', year: 2005 }, catalog)
     expect(movie.uncertain.map(r => r.rank.reason)).toEqual(['noYear'])
   })
+
+  it('matches other same-title series by originalTitle when localized titles differ', () => {
+    const localizedCatalog: readonly ChatRankCandidate[] = [
+      { title: 'Escritorio Britanico', originalTitle: 'The Office', year: 2001, kind: 'tv' },
+      { title: 'Escritorio Americano', originalTitle: 'The Office', year: 2005, kind: 'tv' },
+    ]
+    const results = [
+      toResult({ name: 'The.Office.2001.S01E01.1080p', verdict: 'serve', categoryId: 5000 }),
+      toResult({ name: 'The.Office.2005.S01E01.1080p', verdict: 'serve', categoryId: 5000 }),
+      toResult({ name: 'The.Office.S01E01.1080p', verdict: 'serve', categoryId: 5000 }),
+    ]
+    const ranked = rankSearchResults(
+      results,
+      { ...INTENT, title: 'Escritorio Britanico', aliases: ['The Office'], year: 2001, kind: 'tv', season: 1, episode: 1 },
+      localizedCatalog,
+    )
+    expect(ranked.serve.map(r => r.title)).toEqual(['The.Office.2001.S01E01.1080p'])
+    expect(ranked.uncertain.map(r => [r.title, r.rank.reason]).sort()).toEqual([
+      ['The.Office.2005.S01E01.1080p', 'otherSeries'],
+      ['The.Office.S01E01.1080p', 'otherSeries'],
+    ])
+  })
 })
 
 describe('audio', () => {

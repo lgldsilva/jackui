@@ -3135,8 +3135,8 @@
     "conversationLabel": "Chat conversation",
     "notice": {
       "title": "Before you start",
-      "body": "What you type here is sent to the AI provider to understand your request. Your files, results, magnets, and paths never leave JackUI.",
-      "bodyIncognito": "In incognito mode, the message you type is still sent to the AI provider to understand your request. Your files and results never leave JackUI.",
+      "body": "What you type here is sent to the AI provider to understand your request. The understood title (not the full sentence) is sent to TMDB to confirm which movie or show it is. Source searches follow the current search history, and the conversation itself is not saved. Your files, results, magnets, and paths never leave JackUI.",
+      "bodyIncognito": "In incognito mode, the message you type is still sent to the AI provider to understand your request, and the understood title (not the full sentence) goes to TMDB. In the app's history, source searches go only to this mode's temporary history, and the conversation is not saved. Your files and results never leave JackUI.",
       "accept": "Got it, use chat"
     },
     "examples": {
@@ -3155,8 +3155,24 @@
     },
     "loading": {
       "interpreting": "Understanding your request…",
+      "catalog": "Checking the catalog…",
       "library": "Checking the download manager…",
       "search": "Searching sources…"
+    },
+    "pick": {
+      "heading": "Which one?",
+      "announce": "Which one? Pick a title for “{{title}}” or search for what you typed.",
+      "useTyped": "Search for what I typed",
+      "optionLabel": "{{title}} ({{year}}), {{kind}}",
+      "optionLabelNoYear": "{{title}}, {{kind}}",
+      "chosenLabel": "Selected title",
+      "expiredLabel": "Question expired",
+      "canceledLabel": "Question canceled",
+      "cancel": "Cancel",
+      "tmdbRating": "TMDB rating: {{rating}}",
+      "tmdbOverview": "Synopsis (TMDB)",
+      "openImdb": "View on IMDb",
+      "unchecked": "The title was not checked in the catalog."
     },
     "library": {
       "heading": "Found in manager for “{{title}}” ({{count}})",
@@ -3175,6 +3191,8 @@
     "search": {
       "heading": "Results for “{{query}}”",
       "empty": "No results found in sources for “{{query}}”. Try another title or open the full search page.",
+      "alsoSearched": "We also searched for “{{query}}”.",
+      "secondFailed": "Partial search: could not also search for “{{query}}” right now.",
       "fullSearch": "Search on full page",
       "noneMatched": "Nothing here seems to be what you asked for.",
       "section": {
@@ -3188,6 +3206,7 @@
       "seeders": "{{count}} seeders",
       "seenBefore": "seen before",
       "moreAvailable": "Showing {{shown}} of {{total}} groups. Use “Search on full page” to see all.",
+      "moreAvailableQueries": "Showing {{shown}} of {{total}} groups. Open the full search to see all:",
       "audioDubbed": "Dubbed",
       "audioDual": "Dual audio",
       "dubbed": "dubbed",
@@ -3222,7 +3241,9 @@
       }
     },
     "suggest": {
-      "heading": "Suggestions",
+      "heading": "It could be one of these",
+      "unchecked": "The catalog is unavailable right now; suggestions were not checked.",
+      "emptyFromCatalog": "We could not find those suggestions in the catalog.",
       "movie": "Movie",
       "tv": "TV show",
       "haveIt": "Have it?",
