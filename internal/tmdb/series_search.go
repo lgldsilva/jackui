@@ -15,7 +15,7 @@ func (c *Client) SearchSeries(ctx context.Context, name string) ([]Match, error)
 	if c == nil || c.apiKey == "" {
 		return nil, ErrDisabled
 	}
-	found, _, err := searchPages(name, "tv", func(page int) (*multiSearchResp, error) {
+	found, _, err := searchPages("tv", nil, func(page int) (*multiSearchResp, error) {
 		q := searchQuery(name, 0)
 		q.Set("page", strconv.Itoa(page))
 		var out multiSearchResp
@@ -26,9 +26,8 @@ func (c *Client) SearchSeries(ctx context.Context, name string) ([]Match, error)
 }
 
 // searchPages keeps useful results after a later failure. Only a search that
-// reached its stopping condition can be cached. TV always scans the bounded
-// set because even a later namesake may match the requested year.
-func searchPages(title, kind string, fetch func(int) (*multiSearchResp, error)) (found []Match, complete bool, err error) {
+// reached its stopping condition can be cached.
+func searchPages(kind string, enough func([]Match) bool, fetch func(int) (*multiSearchResp, error)) (found []Match, complete bool, err error) {
 	for page := 1; page <= maxSeriesPages; page++ {
 		out, err := fetch(page)
 		if err != nil {
@@ -38,7 +37,7 @@ func searchPages(title, kind string, fetch func(int) (*multiSearchResp, error)) 
 			return found, false, nil
 		}
 		found = dedupeMatches(append(found, candidatesOf(out, kind)...))
-		if page >= out.TotalPages || (kind != "tv" && enoughExactTitles(found, title)) {
+		if page >= out.TotalPages || (enough != nil && enough(found)) {
 			break
 		}
 	}
