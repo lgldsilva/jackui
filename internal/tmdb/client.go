@@ -253,29 +253,10 @@ type multiSearchResp struct {
 	Results []tmdbResult `json:"results"`
 }
 
-// fetchImdbID resolves the IMDb id for a TMDB movie/tv via the external_ids
-// endpoint. Returns "" on any error — the caller treats it as "not available".
+// fetchImdbID is ImdbID for Match, which treats any failure as "no id".
 func (c *Client) fetchImdbID(ctx context.Context, kind string, tmdbID int) string {
-	if kind != "movie" && kind != "tv" {
-		return ""
-	}
-	u := fmt.Sprintf("%s/%s/%d/external_ids?api_key=%s", apiBase, kind, tmdbID, url.QueryEscape(c.apiKey))
-	req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
-	resp, err := httpretry.Do(ctx, c.http, req, httpretry.Policy{})
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return ""
-	}
-	var out struct {
-		ImdbID string `json:"imdb_id"`
-	}
-	if decodeJSON(resp.Body, &out) != nil {
-		return ""
-	}
-	return out.ImdbID
+	id, _ := c.ImdbID(ctx, kind, tmdbID)
+	return id
 }
 
 // fetchImdbRating resolves the real IMDb rating (0-10) for an IMDb id via the
