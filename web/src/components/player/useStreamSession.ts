@@ -35,6 +35,7 @@ export function useStreamSession(deps: {
   privatePlayback: boolean
   audioMode: boolean
   initialFileIndex?: number
+  fileGeneration?: number
   t: TFn
   info: TorrentInfo | null
   selectedFile: number
@@ -84,26 +85,20 @@ export function useStreamSession(deps: {
   // lease at all and nothing to release when the player closes (BUG C).
   const [leaseHash, setLeaseHash] = useState('')
 
-  // Asks for a media token when this effect runs (player mount or hash change),
-  // refreshing it when less than 30 min remain. Same-torrent track switches while
-  // mounted do not renew; warm-hold switches may restart the outgoing track once.
-  // It is not refreshed mid-playback of the current result.
+  // Duration isn't known until the video loads. Give each video the full server TTL.
+  const [tokenFailed, setTokenFailed] = useState(false)
+  const videoGeneration = audioMode ? null : deps.fileGeneration ?? 0
   useEffect(() => {
     if (!result) return
     let cancelled = false
-    // Renewal pending: drop the old token synchronously, before the POST
-    // resolves, so no <video src> is built with it and swapped right after.
-    if (mediaTokenRenewalPending()) setMediaToken('')
-    fetchMediaToken()
+    setTokenFailed(false)
+    const fresh = videoGeneration !== null
+    if (fresh || mediaTokenRenewalPending()) setMediaToken('')
+    fetchMediaToken({ fresh })
       .then(t => { if (!cancelled) setMediaToken(t) })
-      .catch(() => {
-        // Without a token the streamURL stays empty and the UI would sit on
-        // "loading" forever — surface the failure through the error state the
-        // modal already renders (existing i18n key, same as streamAdd's).
-        if (!cancelled) setError(t('player.modal.streamStartFailed'))
-      })
+      .catch(() => { if (!cancelled) setTokenFailed(true) })
     return () => { cancelled = true }
-  }, [result?.infoHash])
+  }, [result?.infoHash, videoGeneration])
 
   // Add the torrent when modal opens
   useEffect(() => {
@@ -273,5 +268,5 @@ export function useStreamSession(deps: {
     setBlessed(true)
   }
 
-  return { handlePlaybackStarted }
+  return { handlePlaybackStarted, tokenError: tokenFailed ? t('player.modal.streamStartFailed') : '' }
 }

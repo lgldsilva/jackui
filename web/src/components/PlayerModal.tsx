@@ -83,7 +83,7 @@ export default function PlayerModal({
   const { notifyError } = useToast()
   const [info, setInfo] = useState<TorrentInfo | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [streamError, setError] = useState('')
   // blessed (iOS): the user ALREADY started playback in this session via a gesture (tap
   // on "Play"). Apple then allows programmatic load()/play() for the
   // following tracks ("once the user has started playing the first media element").
@@ -152,8 +152,7 @@ export default function PlayerModal({
   // serverReady — flips true the moment streamAdd resolves and the streamer has
   // actually loaded the torrent.
   const [serverReady, setServerReady] = useState(false)
-  // Media token: scope="media" JWT with a long TTL (6h backend). Fetched once
-  // when the player opens and used in ALL media URLs.
+  // Access-token refreshes must not change the playing URL.
   const [mediaToken, setMediaToken] = useState('')
 
   // Frozen snapshot of the diagnostic at the moment onVideoError fired.
@@ -298,6 +297,7 @@ export default function PlayerModal({
   const [fileOrigin, setFileOrigin] = useState<{ result: typeof result; passive: boolean }>()
   const resetForFile = (idx: number, automatic = false) => {
     setFileOrigin({ result, passive: automatic })
+    if (!audioMode) setMediaToken('')
     setFileGeneration(n => n + 1)
     setForceH264(false)
     setTranscodeFallbackAttempted(false)
@@ -322,11 +322,13 @@ export default function PlayerModal({
 
   // Session lifecycle: media-token, streamAdd (+cache preview), Cinema↔Music
   // re-send, 2s poll, viewer lease. handlePlaybackStarted marks iOS "blessed".
-  const { handlePlaybackStarted } = useStreamSession({
-    result, privatePlayback: openingPrivate, audioMode, initialFileIndex, t, info, selectedFile, caps, blessed,
+  const { handlePlaybackStarted, tokenError } = useStreamSession({
+    result, privatePlayback: openingPrivate, audioMode, initialFileIndex, fileGeneration, t, info, selectedFile, caps, blessed,
     setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
   })
+
+  const error = streamError || tokenError
 
   // iOS: a slow swarm must not let the phone auto-lock before there is a player.
   useScreenWakeLock(isIOS() && loading && !audioMode)
@@ -402,7 +404,11 @@ export default function PlayerModal({
   const { streamURL, isTranscoded, burnSubFileId } = videoUrls
   const latestURL = useRef(streamURL)
   latestURL.current = streamURL
-  const renewToken = useTokenRenewal(mediaToken, setMediaToken)
+  const renewToken = useTokenRenewal(mediaToken, token => {
+    // A buffered source can advance or fire canplay while the POST is pending.
+    retryPosition.current = videoRef.current?.currentTime || retryPosition.current
+    setMediaToken(token)
+  }, mediaKey, streamURL)
   const encoderLabel = intent.encoder || videoUrls.encoderLabel
 
   // Phase 8: unified audio selection. When the master exposes >1 rendition, the switch

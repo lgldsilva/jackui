@@ -128,11 +128,12 @@ export function usePendingPlay({ videoRef, streamURL, ownsSrc, fileKey, failed, 
     startAt.current = position
   }
 
-  // A file switch while waiting also unloads the old source: its play() is still
-  // live and would start the previous file under the new one's UI.
+  // Removing src alone leaves the old file playing while the next token is pending.
   useEffect(() => () => {
     const v = videoRef.current
-    if (!v || !wanted.current) return
+    if (!v) return
+    const detached = !v.src && v.currentSrc && !v.currentSrc.startsWith('blob:')
+    if (!attachedSrcRef.current && !detached) return
     attachedSrcRef.current = ''
     v.removeAttribute('src')
     v.load()

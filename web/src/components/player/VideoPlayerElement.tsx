@@ -9,6 +9,7 @@ import { canPlayNativeHls, audioElementKey } from './playerFormat'
 import { shouldShowStartOverlay, shouldShowStartAudioOverlay } from './playerOverlay'
 import { kickPastStartGap } from './mediaUrls'
 import type { PlaybackFailure } from './playbackFailure'
+import { useNativeTokenRecovery } from './useTokenRenewal'
 import { useHlsJs } from './useHlsJs'
 import { useSeamlessAudio } from './useSeamlessAudio'
 import { usePersistedVolume } from './usePersistedVolume'
@@ -71,7 +72,6 @@ type VideoPlayerElementProps = {
   readonly renderVideoError: () => React.ReactNode
   readonly formatTime: (s: number) => string
   readonly onVideoError: () => void
-  // hls.js gave up on the source. The <video> element says nothing by itself.
   readonly onPlaybackFailure?: (failure: PlaybackFailure) => void
   readonly onTimeUpdate: () => void
   readonly onVideoEnded: () => void
@@ -263,8 +263,12 @@ export function VideoPlayerElement({
     v.src = streamURL
   }, [videoRef, iosNative, streamURL, disableNativeAutoplay])
 
+  const fileKey = `${info?.infoHash ?? ''}:${selectedFile}`
+  const native = useNativeTokenRecovery({
+    videoRef, fileKey, token: viaHlsJs ? '' : mediaToken, onFailure: onPlaybackFailure,
+  })
   const pendingPlay = usePendingPlay({
-    videoRef, streamURL, attachedSrcRef, fileKey: `${info?.infoHash ?? ''}:${selectedFile}`,
+    videoRef, streamURL, attachedSrcRef, fileKey,
     failed: videoError || sessionFailed, ownsSrc: iosNative, autoStart: !disableNativeAutoplay, promptOpen: showResumePrompt,
   })
   const needsTap = disableNativeAutoplay || pendingPlay.refused
@@ -327,19 +331,22 @@ export function VideoPlayerElement({
           src={videoSrcAttr(iosNative, engineActive, viaHlsJs, streamURL)}
           muted={engineActive}
           controls={!audioMode}
-          autoPlay={!disableNativeAutoplay}
+          autoPlay={!disableNativeAutoplay && !native.paused}
           preload={iosNative ? 'none' : audioPreload(audioMode)}
           playsInline
           {...{ 'webkit-playsinline': 'true', 'x-webkit-airplay': 'allow' } as any}
           className={`max-h-full max-w-full${audioMode ? ' w-full h-full' : ''}`}
-          onError={() => { if (!pendingPlay.absorbError()) onVideoError() }}
+          onError={() => { if (!native.recover() && !pendingPlay.absorbError()) onVideoError() }}
           onLoadStart={() => { timing.load(); clientLog('info', 'player', 'loadstart', { src: streamURL.split('?')[0] }) }}
-          onPause={() => { timing.pause(); pendingPlay.onPause() }}
+          onPlay={native.onPlay}
+          onPause={() => { native.onPause(); timing.pause(); pendingPlay.onPause() }}
           onStalled={() => {
+            native.onWait()
             clientLog('warn', 'player', 'stalled', videoDiagnostic())
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (stalled)')
           }}
           onWaiting={() => {
+            native.onWait()
             timing.wait(videoRef.current?.paused ?? true)
             clientLog('info', 'player', 'waiting (buffering)', { readyState: videoRef.current?.readyState })
             nudgeOnGap(videoRef, suppressNudge, 'start-gap nudge (waiting)')

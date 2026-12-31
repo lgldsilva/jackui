@@ -11,6 +11,7 @@ export type PlaybackFailure = {
   // itself can explain it. server: it did answer, without a reason we know.
   readonly reason: ServerReason | 'timeout' | 'server' | 'unsupported' | 'playback'
   readonly status?: number
+  readonly tokenExpired?: boolean
   readonly detail?: string
 }
 
