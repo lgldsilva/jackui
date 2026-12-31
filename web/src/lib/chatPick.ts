@@ -3,7 +3,7 @@ import type { SearchResult } from '../api/client'
 import type { TmdbMatch, TmdbTitlesRequest } from '../api/tmdb'
 import { buildSearchQuery, isAbortError } from './chat'
 import { extractSeasonEpisodes, extractSeasons, loneEpisodes } from './chatEpisodes'
-import { extractYears, normalizeText, phraseMatches } from './chatMatch'
+import { extractYears, normalizeText, onlyTitleWords, phraseMatches } from './chatMatch'
 import {
   RANK_SECTION_LIMIT,
   rankSearchResults,
@@ -54,6 +54,16 @@ function titleMatchesCandidate(query: string, candidate: TmdbMatch): boolean {
   if (!asked) return false
   const names = [candidate.title, candidate.originalTitle ?? ''].map(normalizeText).filter(Boolean)
   return names.includes(asked)
+}
+
+function titleVariantMatchesCandidate(query: string, candidate: TmdbMatch): boolean {
+  const trimmed = query.trim()
+  if (!normalizeText(trimmed)) return false
+  if (titleMatchesCandidate(trimmed, candidate)) return true
+  return [candidate.title, candidate.originalTitle ?? ''].some((raw) => {
+    const name = raw.trim()
+    return Boolean(name) && phraseMatches(trimmed, name) && onlyTitleWords(name, [trimmed])
+  })
 }
 
 export function isExactCatalogMatch(
@@ -120,14 +130,17 @@ export function applyChosenTitle(intent: ChatIntent, chosen: TmdbMatch): Applied
   }
 }
 
-/** Applies a chosen catalog title for library lookup: keep the user's year so
- * e.g. a 2025 episode file still matches a show that premiered in 2022. */
+/** Applies a chosen catalog title for library lookup: keep the user's year except
+ * when it equals the chosen series's premiere year, so e.g. a 2025 episode file
+ * still matches a show that premiered in 2022. */
 export function applyChosenLibraryTitle(intent: ChatIntent, chosen: TmdbMatch): ChatIntent {
   const baseNorm = new Set([normalizeText(intent.title), ...intent.aliases.map(normalizeText)])
   const added = dedupeAliases([chosen.title, chosen.originalTitle ?? ''], baseNorm)
+  const isSeriesPremiereYear = chosen.kind === 'tv' && chosen.year > 0 && intent.year === chosen.year
   return {
     ...intent,
     aliases: [...intent.aliases, ...added],
+    year: isSeriesPremiereYear ? 0 : intent.year,
   }
 }
 
@@ -186,14 +199,22 @@ function hasOtherHomonym(
   ))
 }
 
-function otherSeriesPremieres(
+type SeriesYearRules = {
+  readonly chosenYear: number
+  readonly otherPremieres: readonly number[]
+  readonly movieYears: readonly number[]
+  readonly hasMovieHomonym: boolean
+}
+
+function otherHomonymYears(
   chosen: TmdbMatch,
   phrases: readonly string[],
   candidates: readonly TmdbMatch[],
+  kind: TmdbMatch['kind'],
 ): number[] {
   return candidates
     .filter((c) => (
-      c.kind === 'tv'
+      c.kind === kind
       && c.tmdbId !== chosen.tmdbId
       && c.year > 0
       && c.year !== chosen.year
@@ -204,27 +225,28 @@ function otherSeriesPremieres(
 
 function matchesChosenSeriesYear(
   name: string,
-  chosenYear: number,
   phrases: readonly string[],
-  otherPremieres: readonly number[],
-  hasMovieHomonym: boolean,
+  rules: SeriesYearRules,
 ): boolean {
   const matched = phrases.filter((p) => phraseMatches(p, name))
   const pool = matched.length > 0 ? matched : phrases
+  const isSeriesFile = hasSeriesMarkers(name, phrases)
   return pool.some((p) => {
     const years = extractYears(name, extractYears(p))
     if (years.length === 0) {
-      if (otherPremieres.length > 0) return false
-      return !hasMovieHomonym || hasSeriesMarkers(name, phrases)
+      if (rules.otherPremieres.length > 0) return false
+      return !rules.hasMovieHomonym || isSeriesFile
     }
-    return !years.some((y) => y < chosenYear || otherPremieres.includes(y))
+    if (years.some((y) => y < rules.chosenYear || rules.otherPremieres.includes(y))) return false
+    return isSeriesFile || !years.some((y) => rules.movieYears.includes(y))
   })
 }
 
 /** Demote library files whose filename contradicts or leaves ambiguous the chosen release:
  * for movies, series markers, any different year, or no year when homonyms are known;
- * for series, any year before the chosen premiere, any other known homonym's premiere year,
- * or no year when homonyms are known without series markers. */
+ * for series, any year before the chosen premiere, any other known series homonym's premiere year,
+ * any known movie homonym's year without series markers, or no year when homonyms are known
+ * (unless it has series markers and no other series homonym). */
 export function partitionByChosenMovieYear<T extends { readonly name: string }>(
   items: readonly T[],
   maybe: readonly T[],
@@ -236,12 +258,16 @@ export function partitionByChosenMovieYear<T extends { readonly name: string }>(
     return { items: [...items], maybe: [...maybe] }
   }
   const phrases = [intent.title, ...intent.aliases]
-  const otherPremieres = chosen.kind === 'tv' ? otherSeriesPremieres(chosen, phrases, candidates) : []
-  const movieHomonymForSeries = chosen.kind === 'tv' && hasOtherHomonym(chosen, phrases, candidates, 'movie')
+  const rules: SeriesYearRules = {
+    chosenYear: chosen.year,
+    otherPremieres: chosen.kind === 'tv' ? otherHomonymYears(chosen, phrases, candidates, 'tv') : [],
+    movieYears: chosen.kind === 'tv' ? otherHomonymYears(chosen, phrases, candidates, 'movie') : [],
+    hasMovieHomonym: chosen.kind === 'tv' && hasOtherHomonym(chosen, phrases, candidates, 'movie'),
+  }
   const anyHomonymForMovie = chosen.kind === 'movie' && hasOtherHomonym(chosen, phrases, candidates)
   const fits = (name: string) => (
     chosen.kind === 'tv'
-      ? matchesChosenSeriesYear(name, chosen.year, phrases, otherPremieres, movieHomonymForSeries)
+      ? matchesChosenSeriesYear(name, phrases, rules)
       : matchesChosenMovieYear(name, chosen.year, phrases, anyHomonymForMovie)
   )
   const confirmed: T[] = []
@@ -413,7 +439,7 @@ function resolveSuggestionOutcome(
     }
     return { state: 'ok', suggestion: next, match: exact }
   }
-  if (candidates.some((c) => titleMatchesCandidate(suggestion.title, c))) {
+  if (candidates.some((c) => titleVariantMatchesCandidate(suggestion.title, c))) {
     return { state: 'ambiguous', suggestion }
   }
   return { state: 'missing' }

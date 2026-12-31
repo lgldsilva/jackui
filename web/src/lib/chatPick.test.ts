@@ -73,6 +73,92 @@ function makeRelease(title: string, overrides: Partial<SearchResult> = {}): Sear
   }
 }
 
+type ChoiceKind = 'movie' | 'tv'
+type HomonymCell = 'none' | 'earlier-movie' | 'later-movie' | 'earlier-tv' | 'later-tv'
+type FileYearCell = 'no-year' | 'choice-year' | 'earlier' | 'later-unowned' | 'homonym-year'
+
+type MatrixCell = {
+  choice: ChoiceKind
+  homonym: HomonymCell
+  fileYear: FileYearCell
+  hasMarker: boolean
+  filename: string
+  expected: 'yes' | 'maybe'
+}
+
+const MATRIX_CHOSEN_YEAR = 2010
+const MATRIX_EARLIER_HOM_YEAR = 2005
+const MATRIX_LATER_HOM_YEAR = 2019
+const MATRIX_EARLIER_OTHER_YEAR = 2008
+const MATRIX_LATER_OTHER_YEAR = 2015
+
+const MATRIX_HOMONYMS: Readonly<Record<HomonymCell, TmdbMatch | null>> = {
+  none: null,
+  'earlier-movie': makeMatch({ tmdbId: 201, title: 'Abbey', originalTitle: 'Abbey', year: MATRIX_EARLIER_HOM_YEAR, kind: 'movie' }),
+  'later-movie': makeMatch({ tmdbId: 202, title: 'Abbey', originalTitle: 'Abbey', year: MATRIX_LATER_HOM_YEAR, kind: 'movie' }),
+  'earlier-tv': makeMatch({ tmdbId: 203, title: 'Abbey', originalTitle: 'Abbey', year: MATRIX_EARLIER_HOM_YEAR, kind: 'tv' }),
+  'later-tv': makeMatch({ tmdbId: 204, title: 'Abbey', originalTitle: 'Abbey', year: MATRIX_LATER_HOM_YEAR, kind: 'tv' }),
+}
+
+function expectedMovieCell(homonym: HomonymCell, fileYear: FileYearCell, hasMarker: boolean): 'yes' | 'maybe' {
+  if (hasMarker) return 'maybe'
+  if (fileYear === 'choice-year') return 'yes'
+  return fileYear === 'no-year' && homonym === 'none' ? 'yes' : 'maybe'
+}
+
+function expectedSeriesCell(homonym: HomonymCell, fileYear: FileYearCell, hasMarker: boolean): 'yes' | 'maybe' {
+  if (fileYear === 'earlier') return 'maybe'
+  if (fileYear === 'no-year') {
+    if (homonym === 'none') return 'yes'
+    if (homonym === 'earlier-tv' || homonym === 'later-tv') return 'maybe'
+    return hasMarker ? 'yes' : 'maybe'
+  }
+  if (fileYear === 'homonym-year') {
+    return homonym === 'later-movie' && hasMarker ? 'yes' : 'maybe'
+  }
+  return 'yes'
+}
+
+function expectedFullCell(choice: ChoiceKind, homonym: HomonymCell, fileYear: FileYearCell, hasMarker: boolean): 'yes' | 'maybe' {
+  if (choice === 'movie') return expectedMovieCell(homonym, fileYear, hasMarker)
+  return expectedSeriesCell(homonym, fileYear, hasMarker)
+}
+
+function yearSuffixForCell(fileYear: FileYearCell, homMatch: TmdbMatch | null): string {
+  const byCell: Record<FileYearCell, string> = {
+    'no-year': '',
+    'choice-year': `.${MATRIX_CHOSEN_YEAR}`,
+    earlier: `.${MATRIX_EARLIER_OTHER_YEAR}`,
+    'later-unowned': `.${MATRIX_LATER_OTHER_YEAR}`,
+    'homonym-year': homMatch ? `.${homMatch.year}` : '',
+  }
+  return byCell[fileYear]
+}
+
+function buildFullMatrixCells(): MatrixCell[] {
+  const choices: readonly ChoiceKind[] = ['movie', 'tv']
+  const homonyms: readonly HomonymCell[] = ['none', 'earlier-movie', 'later-movie', 'earlier-tv', 'later-tv']
+  const fileYears: readonly FileYearCell[] = ['no-year', 'choice-year', 'earlier', 'later-unowned', 'homonym-year']
+
+  return choices.flatMap((choice) => (
+    homonyms.flatMap((homonym) => {
+      const homMatch = MATRIX_HOMONYMS[homonym]
+      const validYears = fileYears.filter((fileYear) => fileYear !== 'homonym-year' || homMatch !== null)
+      return validYears.flatMap((fileYear) => {
+        const yearPart = yearSuffixForCell(fileYear, homMatch)
+        return [false, true].map((hasMarker): MatrixCell => ({
+          choice,
+          homonym,
+          fileYear,
+          hasMarker,
+          filename: `Abbey${hasMarker ? '.S01E01' : ''}${yearPart}.mkv`,
+          expected: expectedFullCell(choice, homonym, fileYear, hasMarker),
+        }))
+      })
+    })
+  ))
+}
+
 describe('chatPick', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -155,6 +241,25 @@ describe('chatPick', () => {
     expect(next.year).toBe(0)
     expect(next.aliases).toEqual(['Severance'])
     expect(next.title).toBe('Ruptura')
+
+    const withSeriesYear = applyChosenLibraryTitle(
+      makeIntent({ action: 'library', title: 'Ruptura', aliases: [], year: 2022, kind: 'tv', season: 2, episode: 4 }),
+      chosen,
+    )
+    expect(withSeriesYear.year).toBe(0)
+
+    const withEpisodeYear = applyChosenLibraryTitle(
+      makeIntent({ action: 'library', title: 'Ruptura', aliases: [], year: 2025, kind: 'tv', season: 2, episode: 4 }),
+      chosen,
+    )
+    expect(withEpisodeYear.year).toBe(2025)
+
+    const duna = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    const withMovieYear = applyChosenLibraryTitle(
+      makeIntent({ action: 'library', title: 'Duna', aliases: [], year: 2021, kind: 'movie' }),
+      duna,
+    )
+    expect(withMovieYear.year).toBe(2021)
   })
 
   it('requests a second search by original title only when query differs and no live full serve hit exists', () => {
@@ -250,6 +355,30 @@ describe('chatPick', () => {
     expect(out.matches['Duna']).toBeUndefined()
     expect(out.matches['Alien 1979']).toEqual(alien)
     expect(out.unchecked).toBe(false)
+  })
+
+  it.each([
+    ['numeric -> spelled-out', 'Duna 2', 'Duna: Parte Dois', 'Dune: Part Two'],
+    ['roman numeral -> spelled-out', 'Duna II', 'Duna: Parte Dois', 'Dune: Part Two'],
+    ['part + roman -> spelled-out', 'Duna: Parte II', 'Duna: Parte Dois', 'Dune: Part Two'],
+    ['spelled-out -> numeric', 'Duna: Parte Dois', 'Duna 2', 'Dune 2'],
+    ['english numeric -> originalTitle', 'Dune 2', 'Duna: Parte Dois', 'Dune: Part Two'],
+  ])('keeps suggestion with recognizable title variant as ambiguous (%s)', async (_label, suggested, title, originalTitle) => {
+    const candidate = makeMatch({ tmdbId: 693134, title, originalTitle, year: 2024, kind: 'movie' })
+    const list: ChatSuggestion[] = [{ title: suggested, year: 2024, kind: 'movie' }]
+    const out = await enrichSuggestions(list, async () => [candidate])
+    expect(out.suggestions).toEqual(list)
+    expect(out.filteredEmpty).toBe(false)
+    expect(out.matches[`${suggested} 2024`]).toBeUndefined()
+    expect(out.unchecked).toBe(false)
+  })
+
+  it('drops suggestion when catalog only returns a sequel or unrelated title', async () => {
+    const list: ChatSuggestion[] = [{ title: 'Duna', year: 2024, kind: 'movie' }]
+    const sequel = makeMatch({ tmdbId: 693134, title: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', year: 2024, kind: 'movie' })
+    const out = await enrichSuggestions(list, async () => [sequel])
+    expect(out.suggestions).toEqual([])
+    expect(out.filteredEmpty).toBe(true)
   })
 
   it('preserves original suggestion keys when earlier suggestions are dropped and later ones gain a year', async () => {
@@ -454,6 +583,7 @@ describe('chatPick', () => {
       ['movie with tv homonym | choice year', { title: 'Watchmen', aliases: [], chosen: watchmenMovie, candidates: [watchmenMovie, watchmenTv] }, 'Watchmen.2009.mkv', 'yes'],
       ['movie with Episode N in own title', { title: 'Star Wars: Episode 4', aliases: [], chosen: starWarsEp4, candidates: [starWarsEp4] }, 'Star.Wars.Episode.4.1977.mkv', 'yes'],
       ['series with later movie homonym | SxxEyy with movie year', { title: 'Foo', aliases: [], chosen: fooTv2009, candidates: [fooTv2009, fooMovie2015] }, 'Foo.S07E01.2015.mkv', 'yes'],
+      ['series with later movie homonym | movie year without markers', { title: 'Foo', aliases: [], chosen: fooTv2009, candidates: [fooTv2009, fooMovie2015] }, 'Foo.2015.mkv', 'maybe'],
       ['series with movie homonym | no year no markers', { title: 'Foo', aliases: [], chosen: fooTv2009, candidates: [fooTv2009, fooMovie2015] }, 'Foo.mkv', 'maybe'],
       ['series with movie homonym | SxxEyy no year', { title: 'Foo', aliases: [], chosen: fooTv2009, candidates: [fooTv2009, fooMovie2015] }, 'Foo.S01E01.mkv', 'yes'],
     ]
@@ -467,6 +597,35 @@ describe('chatPick', () => {
           makeIntent({ action: 'library', title: cfg.title, aliases: cfg.aliases, year: 0, kind: cfg.chosen.kind }),
           cfg.chosen,
           cfg.candidates,
+        )
+        if (expected === 'yes') {
+          expect(out.items.map((x) => x.name)).toEqual([filename])
+          expect(out.maybe).toEqual([])
+        } else {
+          expect(out.items).toEqual([])
+          expect(out.maybe.map((x) => x.name)).toEqual([filename])
+        }
+      },
+    )
+
+    const fullCells = buildFullMatrixCells()
+
+    it('generates all 96 valid cells of choice × homonym × filename year × SxxEyy', () => {
+      expect(fullCells).toHaveLength(96)
+    })
+
+    it.each(fullCells)(
+      'full matrix: $choice | hom=$homonym | year=$fileYear | SxxEyy=$hasMarker ($filename) -> $expected',
+      ({ choice, homonym, filename, expected }) => {
+        const chosen = makeMatch({ tmdbId: 200, title: 'Abbey', originalTitle: 'Abbey', year: MATRIX_CHOSEN_YEAR, kind: choice })
+        const homMatch = MATRIX_HOMONYMS[homonym]
+        const candidates = homMatch ? [chosen, homMatch] : [chosen]
+        const out = partitionByChosenMovieYear(
+          [{ name: filename }],
+          [],
+          makeIntent({ action: 'library', title: 'Abbey', aliases: [], year: 0, kind: choice }),
+          chosen,
+          candidates,
         )
         if (expected === 'yes') {
           expect(out.items.map((x) => x.name)).toEqual([filename])
