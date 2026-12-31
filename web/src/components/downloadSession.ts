@@ -148,21 +148,23 @@ async function enqueueWithFiles(
 }
 
 async function enqueueWithoutFiles(
+  whole: boolean,
   result: SearchResult,
   session: DownloadSession,
   dest: DownloadDest,
   source: InternalSource,
 ): Promise<InternalDownloadOutcome> {
   if (interruptionOf(session)) return INTERRUPTED
-  await downloadCreate(createParamsWhenFilesUnknown({
-    ...source, ...commonFields(result, dest), name: result.title,
-  }))
+  const base = { ...source, ...commonFields(result, dest), name: result.title }
+  await downloadCreate(whole
+    ? { ...base, fileIndex: WHOLE_TORRENT_FILE_INDEX, filePath: '', fileSize: 0 }
+    : createParamsWhenFilesUnknown(base))
   return changeAfterSend(session) ? { status: 'done', error: null, acceptedAfterChange: 'creation' } : DONE
 }
 
 export async function downloadInternal(
   result: SearchResult,
-  files: StreamFile[] | null,
+  files: StreamFile[] | null | 'whole',
   selectedFiles: ReadonlySet<number>,
   session: DownloadSession,
   t: TFunction,
@@ -171,6 +173,8 @@ export async function downloadInternal(
   if (interruptionOf(session)) return INTERRUPTED
   const source = await resolveInternalSource(result, session)
   if (!source) return INTERRUPTED
-  if (!files || files.length === 0) return enqueueWithoutFiles(result, session, dest, source)
+  if (files === 'whole' || !files?.length) {
+    return enqueueWithoutFiles(files === 'whole', result, session, dest, source)
+  }
   return enqueueWithFiles(result, files, selectedFiles, session, t, dest, source)
 }

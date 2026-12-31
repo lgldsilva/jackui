@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { interpretChat, type ChatIntent, type ChatPrevious, type ChatSuggestion } from '../../api/chat'
-import { searchTorrents, type SearchResult } from '../../api/client'
+import { searchTorrents } from '../../api/client'
 import { fetchManagerFilesPage } from '../downloads/manager/filesApi'
 import {
   appendTurn,
@@ -28,7 +28,7 @@ import {
   type SavedTurnContext,
 } from '../../lib/chatQueries'
 import { load, save } from '../../lib/storage'
-import type { ChatTurn, ResolvedTitle } from './types'
+import type { ChatDownload, ChatTurn, ResolvedTitle } from './types'
 import { useChatCatalog } from './useChatCatalog'
 
 type UseChatSessionOpts = {
@@ -92,7 +92,7 @@ export function useChatSession({
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
-  const [downloadTarget, setDownloadTarget] = useState<SearchResult | null>(null)
+  const [downloadTarget, setDownloadTarget] = useState<ChatDownload | null>(null)
   const [storedNotice, setStoredNotice] = useState(() => isNoticeAccepted(load<unknown>(NOTICE_KEY, null)))
   const [incognitoNotice, setIncognitoNotice] = useState(false)
 

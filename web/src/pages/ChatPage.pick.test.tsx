@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   user: { id: 1, username: 'ana', role: 'user' as const, createdAt: '2026-01-01' },
   incognito: false,
   reveal: false,
+  lastIntent: undefined as ChatIntent | undefined,
   lastDownload: null as SearchResult | null,
 }))
 
@@ -60,7 +61,8 @@ vi.mock('../lib/reveal', () => ({
 }))
 vi.mock('../components/NavHeader', () => ({ default: () => <nav aria-label="nav" /> }))
 vi.mock('../components/DownloadModal', () => ({
-  default: ({ result, onClose }: { result: SearchResult; onClose: () => void }) => {
+  default: ({ result, chatIntent, onClose }: { result: SearchResult; chatIntent?: ChatIntent; onClose: () => void }) => {
+    m.lastIntent = chatIntent
     m.lastDownload = result
     return (
       <div data-testid="download-modal">
@@ -139,6 +141,7 @@ describe('ChatPage title picking (PR 3)', () => {
     m.user = { id: 1, username: 'ana', role: 'user', createdAt: '2026-01-01' }
     m.incognito = false
     m.reveal = false
+    m.lastIntent = undefined
     m.lastDownload = null
   })
 
@@ -220,6 +223,7 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(m.search).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: /^download$/i }))
+    expect(m.lastIntent).toMatchObject({ title: 'Duna', kind: 'movie', year: 2021, aliases: ['Dune'] })
     expect(m.lastDownload?.infoHash).toBe(targetHash)
   })
 
@@ -252,6 +256,7 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(m.search.mock.calls[1][0]).toBe('Severance S02E03')
 
     fireEvent.click(screen.getAllByRole('button', { name: /^download$/i })[0])
+    expect(m.lastIntent).toMatchObject({ title: 'Ruptura', aliases: ['Severance'], kind: 'tv', season: 2, episode: 3 })
     expect(m.lastDownload).toMatchObject({ tracker: 'PrivTracker', link: 'https://priv.example/dl/42' })
   })
 

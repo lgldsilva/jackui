@@ -1319,6 +1319,17 @@
       "internalOption": "JackUI (server — watch here)",
       "internalHint": "Downloads on the server and shows up in Downloads — ready to watch without re-downloading.",
       "loadingMetadata": "Loading metadata...",
+      "chatFiles": {
+        "retry": "Try again",
+        "whole": "Download the entire torrent",
+        "failed": "Could not load the file list.",
+        "drive": "Google Drive needs a file list. Retry or choose a local folder to download the entire torrent.",
+        "external": "The external client will receive the entire torrent.",
+        "ambiguous": "More than one video could match. Select the files you want.",
+        "missing": "Could not identify the requested video. Select the files you want.",
+        "total_one": "{{count}} file · {{size}}",
+        "total_other": "{{count}} files · {{size}}"
+      },
       "metadataResolveFailed": "failed to resolve metadata",
       "metadataNotYet": "Metadata not available yet — the worker will resolve it later.",
       "destFolder": "Destination Folder",

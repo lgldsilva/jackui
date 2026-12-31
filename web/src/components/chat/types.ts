@@ -1,3 +1,4 @@
+import type { SearchResult } from '../../api/client'
 import type { ChatIntent, ChatPrevious, ChatSuggestion } from '../../api/chat'
 import type { TmdbMatch } from '../../api/tmdb'
 import type { ManagerFile } from '../downloads/manager/filesApi'
@@ -13,6 +14,8 @@ export type ResolvedTitle = {
   readonly candidates: readonly TmdbMatch[]
   readonly catalogUnchecked: boolean
 }
+
+export type ChatDownload = { readonly result: SearchResult; readonly intent: ChatIntent }
 
 export type PickStatus = 'open' | 'chosen' | 'expired' | 'canceled'
 

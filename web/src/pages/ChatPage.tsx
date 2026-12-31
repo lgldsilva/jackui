@@ -123,7 +123,8 @@ export default function ChatPage() {
 
       {chat.downloadTarget && (
         <DownloadModal
-          result={chat.downloadTarget}
+          result={chat.downloadTarget.result}
+          chatIntent={chat.downloadTarget.intent}
           onClose={() => chat.setDownloadTarget(null)}
         />
       )}
