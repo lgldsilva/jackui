@@ -597,7 +597,6 @@ describe('packs of several seasons', () => {
 
   it.each([
     'S02 - 10 de 10 - Cold Harbor 1080p WEB-DL.mkv', 'S02 - 10 of 10 - Cold Harbor 1080p WEB-DL.mkv', 'S02 - 10/10 - Cold Harbor.mkv', 'S02 - 10 de 10 [1080p].mkv', 'S02 - 10 de 10.mp4',
-    'S02 - 10 de 10 - Cold Harbor 1080p WEB-DL', 'Temporada 2 - 10 de 10 - Cold Harbor', 'S02 - 10 de 10 - Legacy', 'S02 - 10 de 10 - Endings', 'S02 - 10 de 10 - Maximum', 'S02 - 10 de 10 - Água',
   ])('the last episode is only itself: %s', form => {
     for (const dash of DASHES) {
       const name = `Friends ${form}`.replaceAll(' - ', ` ${dash} `)
@@ -608,6 +607,9 @@ describe('packs of several seasons', () => {
 
   it.each([
     'S02 - 10 de 10 episódios.mkv', 'S02 - 10 de 10 episódios - Dublado', 'S02 - 10 de 10', 'S02 - 10/10 [1080p]', 'S02 - 10 de 10 - Completa', 'S02 - 10 de 10 - 1080p WEB-DL', 'S02 - 10 de 10 - Dual Áudio', 'S02 (10 of 10) WEB-DL',
+    'S02 Completa - 10 de 10 - PTBR', 'S02 Completa - 10/10 - Full HD', 'S02 - 10 de 10 - Pack Completo', 'S02 - 10 de 10 - ATVP WEB-DL', 'S02 - 10 de 10 - Netflix', 'S02 Completa - 10 de 10.mkv',
+    // It could be the tenth: nothing says so, and it is not lost.
+    'S02 - 10 de 10 - Cold Harbor 1080p WEB-DL', 'S02 - 10 de 10 - A Rainha Negra', 'S02 - 10 de 10 - Legacy',
   ])('all of them is the season: %s', form => {
     for (const dash of DASHES) expect(libraryFit(`Friends ${form}`.replaceAll(' - ', ` ${dash} `), { title: 'Friends', year: 0, season: 2, episode: 3 })).toBe('maybe')
   })
