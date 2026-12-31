@@ -1,7 +1,29 @@
 package config
 
+import (
+	"os"
+	"strings"
+)
+
+// ChatAIConfig is an OpenAI-compatible provider used only by the chat, apart
+// from the title-identification chain.
+type ChatAIConfig struct {
+	BaseURL string
+	Model   string
+	APIKey  string
+}
+
+// Set reports whether any part was given, so that a half-written setting is
+// seen as a mistake and not as "use the title chain".
+func (c ChatAIConfig) Set() bool { return c != ChatAIConfig{} }
+
 func applyChatEnv(cfg *Config) {
 	if b, ok := envBool("JACKUI_CHAT_ENABLED"); ok {
 		cfg.ChatEnabled = b
+	}
+	cfg.ChatAI = ChatAIConfig{
+		BaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("JACKUI_CHAT_AI_BASE_URL")), "/"),
+		Model:   strings.TrimSpace(os.Getenv("JACKUI_CHAT_AI_MODEL")),
+		APIKey:  strings.TrimSpace(os.Getenv("JACKUI_CHAT_AI_API_KEY")),
 	}
 }

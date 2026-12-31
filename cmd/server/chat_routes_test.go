@@ -140,6 +140,10 @@ func TestChatAuthConfigWithPaidOnlyChainAndNilClient(t *testing.T) {
 	if authConfigChatEnabled(t, setupRouter(deps)) {
 		t.Fatal("chatEnabled must be false with paid-only AI chain")
 	}
+	deps.cfg.ChatAI = config.ChatAIConfig{BaseURL: "http://127.0.0.1:1/v1", Model: "m"}
+	if !authConfigChatEnabled(t, setupRouter(deps)) {
+		t.Fatal("chatEnabled must be true with a provider set for the chat")
+	}
 }
 
 // Full router access matrix with policy inactive and active (requires JACKUI_TEST_DATABASE_URL).
