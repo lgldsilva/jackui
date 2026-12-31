@@ -584,7 +584,8 @@ export type DedupCheckResult = { matches: DedupMatch[]; totalFiles: number }
 
 export type DedupLinkItem = { fileIndex: number; mount: string; relPath: string }
 export type DedupLinkParams = { infoHash: string; magnet: string; name: string; items: DedupLinkItem[] }
-export type DedupLinkResult = { linked: number; errors: string[] }
+// linkedFiles are the file indices that were linked; the rest failed.
+export type DedupLinkResult = { linked: number; linkedFiles: number[]; errors: string[] }
 
 // dedupCheck probes (read-only) which of a torrent's files are already on disk
 // before enqueuing, so the UI can offer to link them. The backend briefly

@@ -1,14 +1,7 @@
 import { useState, useRef, DragEvent, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  UploadCloud, Link2, Loader2, AlertCircle, Trash2,
-  ChevronDown, ChevronUp, CheckCircle2, Server, Clock,
-} from 'lucide-react'
-import {
-  streamAdd, streamAddTorrentFile, streamMetadata,
-  getClients,
-  DownloadClient
-} from '../api/client'
+import { UploadCloud, Link2, Loader2, AlertCircle, Trash2, ChevronDown, ChevronUp, CheckCircle2, Server, Clock } from 'lucide-react'
+import { streamAdd, streamAddTorrentFile, streamMetadata, getClients, DownloadClient } from '../api/client'
 import { Sheet } from './Sheet'
 import { load, save, pushMRU } from '../lib/storage'
 import { uid } from '../lib/uid'
@@ -21,11 +14,8 @@ import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLarg
 import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
 import type { DestinationRef } from '../lib/publication'
 import { driveProgressLabel, type DriveProgress } from '../lib/driveDirect'
-import {
-  TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID,
-  renderItemStatus, confirmDownloads, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive,
-  batchFailureMessage, itemsFromText,
-} from './AddTorrentModal.helpers'
+import { TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID, downloadQueuedItems, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive, batchFailureMessage, itemsFromText, sessionStopMessage, driveStopMessage, renderItemStatus } from './AddTorrentModal.helpers'
+import { captureDownloadSession, type DownloadSession } from './downloadSession'
 
 // No destination chosen yet: the server's default download dir, no Drive.
 const EMPTY_DEST: Picked = { destBase: '', destSubdir: '', drive: null, seed: false, node: '' }
@@ -50,7 +40,6 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
   const [dragActive, setDragActive] = useState(false)
-  
   // Client selection states
   const [clients, setClients] = useState<DownloadClient[]>([])
   const [selectedClientId, setSelectedClientId] = useState('')
@@ -72,6 +61,9 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
   // Auto-close timer of a successful Drive publish or local batch: cleared on
   // unmount/reopen so a stale one cannot close a modal opened right after.
   const closeTimer = useRef<ReturnType<typeof setTimeout>>()
+  // One session per opening, kept across the whole submit sequence even if the
+  // user closes the modal (only account/mode changes stop the rest).
+  const openingSession = useRef<DownloadSession | null>(null)
   // alive guards state updates and the auto-close after an await: the user can
   // close the modal (Sheet X/backdrop/Escape) while a submit is in flight, and
   // a timer armed after unmount would close the NEXT modal.
@@ -95,6 +87,7 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = undefined }
     if (!isOpen) return
 
+    openingSession.current = captureDownloadSession()
     setView('drop_paste')
     setMagnets(preloadText)
     setItems([])
@@ -242,6 +235,8 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
 
   // submitToDrive publishes each torrent's selected files straight to Drive:
   // no local download — the publications show up as cards on the Downloads list.
+  const activeSession = () => openingSession.current ?? (openingSession.current = captureDownloadSession())
+
   const submitToDrive = async (readyItems: TorrentItem[], drive: DestinationRef) => {
     const plan = planDriveItems(readyItems)
     if (!plan.ok) {
@@ -249,10 +244,11 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
       return
     }
     const out = await submitItemsToDrive(submitDrive, readyItems, drive, {
-      seed: dest.seed, node: dest.node,
+      seed: dest.seed, node: dest.node, session: activeSession(),
       onProgress: (done, total) => { if (alive.current) setDriveProgress({ done, total }) },
     })
     if (!alive.current) return
+    if (out.stop) { setError(driveStopMessage(t, out.stop)); return }
     if (out.failed > 0) { setError(batchFailureMessage(t, out)); return }
     if (out.created === 0) { setError(t('publication.errors.generic')); return }
     save(KEY_CLIENT, INTERNAL_ID)
@@ -281,8 +277,9 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
         await submitToDrive(readyItems, driveDest)
         return
       }
-      await confirmDownloads(readyItems, selectedClientId, savePath, dest)
+      const out = await downloadQueuedItems(readyItems, selectedClientId, savePath, dest, activeSession())
       if (!alive.current) return
+      if (out.stop) { setError(sessionStopMessage(t, out.stop)); return }
       save(KEY_CLIENT, selectedClientId)
       if (savePath.trim()) { save(KEY_PATH, savePath.trim()); pushMRU(KEY_RECENT_PATHS, savePath.trim()) }
       setSuccess(true)

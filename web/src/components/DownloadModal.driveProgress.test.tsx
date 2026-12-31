@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, waitFor, act } from '@testing-library/react'
+import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import i18n from '../lib/i18n'
@@ -84,5 +85,40 @@ describe('DownloadModal — Drive submit', () => {
     await waitFor(() => expect(confirm()).not.toBeDisabled())
     await user.click(confirm())
     await waitFor(() => expect(pubApi.publishDirectBatch).toHaveBeenCalledTimes(1))
+  })
+})
+
+function ProgressHost({ first, second }: { readonly first: SearchResult; readonly second: SearchResult }) {
+  const [target, setTarget] = useState<SearchResult | null>(first)
+  return (
+    <>
+      <button onClick={() => setTarget(null)}>close-progress</button>
+      <button onClick={() => setTarget(second)}>open-next</button>
+      <DownloadModal result={target} onClose={() => setTarget(null)} />
+    </>
+  )
+}
+
+describe('DownloadModal — Drive progress reset', () => {
+  it('drops the progress of a closed Drive batch when another torrent opens', async () => {
+    torrent.count = 3
+    vi.mocked(pubApi.publishDirectBatch).mockReset().mockResolvedValue(job({ total: 3, done: 1, created: 1 }))
+    vi.mocked(pubApi.getBatchJob).mockReset().mockImplementation(() => new Promise(() => {}))
+    const first = { title: 'S01', infoHash: hash, magnetUri: `magnet:?xt=urn:btih:${hash}` } as SearchResult
+    const second = { ...first, title: 'Another' } as SearchResult
+    render(<MemoryRouter><ProgressHost first={first} second={second} /></MemoryRouter>)
+    const user = userEvent.setup()
+    const option = await screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) })
+    await user.selectOptions(screen.getByRole('combobox', { name: i18n.t('downloads.dest.label') }), option)
+    await waitFor(() => expect(screen.getByRole('button', { name: i18n.t('downloads.modal.confirm') })).not.toBeDisabled())
+    await user.click(screen.getByRole('button', { name: i18n.t('downloads.modal.confirm') }))
+    const label = i18n.t('publication.direct.submitting', { done: 1, total: 3 })
+    expect(await screen.findByText(label)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'close-progress' }))
+    await user.click(screen.getByRole('button', { name: 'open-next' }))
+    expect(await screen.findByText('Another')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: i18n.t('downloads.modal.confirm') })).toBeInTheDocument()
+    expect(screen.queryByText(label)).toBeNull()
   })
 })

@@ -41,6 +41,11 @@ describe('watchBatch', () => {
 })
 
 describe('watchBatch once the page is gone', () => {
+  it('keeps a final answer that arrives after the caller stopped', async () => {
+    const last = job({ status: 'finished', total: 3, done: 3 })
+    expect(await watchBatch(last, vi.fn(), { stopped: () => true, sleep: noSleep })).toEqual({ job: last, detached: false })
+  })
+
   it('stops polling and tells no more progress', async () => {
     let gone = false
     const get = vi.fn().mockImplementation(async () => { gone = true; return job({ total: 9, done: 2 }) })

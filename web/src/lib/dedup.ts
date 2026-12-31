@@ -1,4 +1,4 @@
-import type { DedupMatch, DedupLinkItem } from '../api/client'
+import type { DedupLinkItem, DedupMatch } from '../api/client'
 
 // linkableItems are the matches the backend can turn into completed links: files
 // living on a browsable mount (library/cloud), which carry mount + relPath. A
@@ -35,4 +35,21 @@ export function planAfterLink(
   }
   const remaining = wanted.filter((i) => !matched.has(i))
   return remaining.length === 0 ? { kind: 'none' } : { kind: 'files', indices: remaining }
+}
+
+export type LinkedMatches = {
+  readonly matches: DedupMatch[]
+  readonly failed: number
+}
+
+// effectiveMatchesAfterLink drops the matches whose link failed: those files
+// still have to be downloaded, and only those.
+export function effectiveMatchesAfterLink(
+  matches: DedupMatch[],
+  linkable: DedupLinkItem[],
+  linkedFiles: readonly number[],
+): LinkedMatches {
+  const linked = new Set(linkedFiles)
+  const failed = new Set(linkable.map(item => item.fileIndex).filter(index => !linked.has(index)))
+  return { matches: matches.filter(match => !failed.has(match.fileIndex)), failed: failed.size }
 }

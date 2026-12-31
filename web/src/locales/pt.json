@@ -983,7 +983,9 @@
       "source_download": "na fila",
       "source_library": "biblioteca",
       "source_cloud": "nuvem",
-      "probable": "provável"
+      "probable": "provável",
+      "linkFailedRetry": "Falha ao vincular {{count}} arquivo(s): {{errors}}. Nada foi baixado; tente de novo para conferir o que falta.",
+      "linkFailed": "Falha ao vincular {{count}} arquivo(s): {{errors}}. Os que você selecionou voltaram para a fila de download."
     },
     "page": {
       "sectionAriaLabel": "Gerenciador de downloads — arraste arquivos .torrent ou links magnet",
@@ -1329,7 +1331,14 @@
       "successDest": "Destino: {{dest}}",
       "successCategory": "Categoria: {{category}}",
       "selectAtLeastOne": "Selecione ao menos um arquivo",
-      "partialQueued": "{{created}}/{{total}} enfileirados"
+      "partialQueued": "{{created}}/{{total}} enfileirados",
+      "interrupted": "A conta ou o modo anônimo mudou e o pedido foi interrompido. Recarregue para continuar.",
+      "acceptedCreate": "A conta ou o modo anônimo mudou depois do envio. O pedido foi enviado e pode continuar no servidor; confira Downloads antes de repetir.",
+      "acceptedBatch": "A conta ou o modo anônimo mudou depois do envio. O lote foi enviado e pode continuar no servidor; confira Downloads antes de repetir.",
+      "changedAfterAnswer": "A conta ou o modo anônimo mudou durante o pedido. Recarregue para continuar.",
+      "acceptedLink": "A conta ou o modo anônimo mudou durante o vínculo. Os arquivos podem ter sido vinculados, mas o restante não foi pedido; confira Downloads antes de repetir.",
+      "acceptedExternal": "A conta ou o modo anônimo mudou depois do envio. O pedido foi enviado ao cliente externo e pode continuar no servidor; confira Downloads antes de repetir.",
+      "reload": "Recarregar"
     },
     "addTorrent": {
       "fetchingMetadata": "Buscando metadados...",
@@ -1365,7 +1374,9 @@
       "fileList": "Lista de Arquivos",
       "driveQueued": "{{count}} publicação(ões) criada(s) no Google Drive — acompanhe em Downloads.",
       "driveNoSource": "Este torrent não tem magnet nem info hash para publicar.",
-      "driveItemInvalid": "\"{{name}}\": {{reason}}"
+      "driveItemInvalid": "\"{{name}}\": {{reason}}",
+      "sessionChanged": "A conta ou o modo anônimo mudou. Enviado(s): {{sent}}. Não enviado(s): {{skipped}}. O que já foi enviado pode continuar no servidor.",
+      "sessionNone": "nenhum"
     },
     "torrentContents": {
       "downloadPickTitle": "Baixar (escolher destino e arquivos)",

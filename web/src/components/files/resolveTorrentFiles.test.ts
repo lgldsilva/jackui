@@ -64,3 +64,46 @@ describe('resolveTorrentFiles', () => {
     expect(r.files).toHaveLength(1)
   })
 })
+
+
+describe('resolveTorrentFiles cancellation guard', () => {
+  it('skips metadata and streamAdd when already cancelled', async () => {
+    const metadata = vi.fn(async () => withFiles)
+    const add = vi.fn(async () => withFiles)
+    const controller = new AbortController()
+    controller.abort()
+    const r = await resolveTorrentFiles({ infoHash: hash }, { metadata, add }, msgs, { signal: controller.signal })
+    expect(r).toEqual({ cancelled: true })
+    expect(metadata).not.toHaveBeenCalled()
+    expect(add).not.toHaveBeenCalled()
+  })
+
+  it('does not call streamAdd when the wait is aborted after metadata', async () => {
+    let resolveMetadata!: (v: TorrentInfo | null) => void
+    const metadata = vi.fn(() => new Promise<TorrentInfo | null>(r => { resolveMetadata = r }))
+    const add = vi.fn(async () => withFiles)
+    const controller = new AbortController()
+    const pending = resolveTorrentFiles({ infoHash: hash }, { metadata, add }, msgs, { signal: controller.signal })
+    controller.abort()
+    resolveMetadata(null)
+    await expect(pending).resolves.toEqual({ cancelled: true })
+    expect(add).not.toHaveBeenCalled()
+  })
+
+  it('does not call streamAdd when the operation is no longer current', async () => {
+    let resolveMetadata!: (v: TorrentInfo | null) => void
+    const metadata = vi.fn(() => new Promise<TorrentInfo | null>(r => { resolveMetadata = r }))
+    const add = vi.fn(async () => withFiles)
+    let current = true
+    const pending = resolveTorrentFiles(
+      { infoHash: hash },
+      { metadata, add },
+      msgs,
+      { isCurrent: () => current },
+    )
+    current = false
+    resolveMetadata({ files: [] } as unknown as TorrentInfo)
+    await expect(pending).resolves.toEqual({ cancelled: true })
+    expect(add).not.toHaveBeenCalled()
+  })
+})
