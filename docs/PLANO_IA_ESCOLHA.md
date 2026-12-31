@@ -11,8 +11,9 @@ não resolvem; na dúvida, dizer a dúvida.** Nada é baixado, trocado ou apagad
   vídeo, ajuste manual de tempo. Ninguém lê o conteúdo: idioma e episódio vêm dos metadados e do nome.
 - A busca por `moviehash` ordena por downloads e **não diz se a legenda escolhida casou** com o hash.
 
-**Depende de:** chat v2, partes 1 a 3 (seções "Serve/Incerto/Outros" e intenção) e do provedor exclusivo do chat (PR #560:
-`JACKUI_CHAT_AI_*`, sem voltar à cadeia geral; faltando configuração, desliga).
+**Depende de:** chat v2, partes 1 a 3 (seções "Serve/Incerto/Outros" e intenção) e do provedor exclusivo do chat (PR #560,
+`JACKUI_CHAT_AI_*`). Sem essas variáveis, o chat comum segue usando a cadeia geral; **as opiniões da IA deste plano não**: elas têm
+condição própria e só existem com o provedor exclusivo válido, mesmo que o chat esteja funcionando.
 
 ## Parte A: torrent e arquivos
 ### A1. Arquivos do pedido (primeira entrega)
@@ -20,7 +21,7 @@ O cartão do chat entrega ao `DownloadModal` o resultado **e a intenção** (tip
 - pedido de episódio: marca o episódio (inclusive o duplo que o contém) e as legendas inequivocamente dele; desmarca os
   outros, extras e amostras. Pedido de temporada: os episódios dela. Filme: o filme, sem extras;
 - mostra quantos arquivos e o tamanho; a pessoa muda antes de confirmar;
-- **sem a lista de arquivos, não confirma** um pedido de episódio ou temporada: "Tentar de novo" ou "Baixar o torrent
+- **sem a lista de arquivos, não confirma** um pedido de episódio, temporada ou filme específico: "Tentar de novo" ou "Baixar o torrent
   inteiro", escolha explícita. Nunca o índice automático do servidor;
 - nenhum ou mais de um candidato: nada marcado, com o motivo;
 - cliente externo: avisa que ele recebe o torrent inteiro, antes de confirmar.
@@ -63,7 +64,8 @@ Nomes de lançamento e falas passariam à IA em A3 e na opinião sobre a legenda
 exclusivo do chat, sem outro destino em nenhuma falha; só quando a pessoa pede; aviso novo e aceite versionado; desligado no
 modo anônimo e para itens ocultos. Nunca vão: caminho, magnet, hash, usuário ou lista do acervo. Nome e fala são texto
 hostil: vão como dado e a resposta fechada é validada. Teste com provedores falsos: nada chega ao destino errado, inclusive
-após troca de conta, de modo ou ocultação.
+após troca de conta, de modo ou ocultação; e, com a cadeia geral disponível e sem provedor exclusivo, o chat comum funciona,
+as opiniões ficam indisponíveis e a cadeia geral recebe zero nomes e zero falas.
 
 ## Custos e limites
 As opiniões da IA entram no limite do chat (10 por minuto, 200 por dia). A conferência lê no máximo 2 MB por legenda, com cache pelo
@@ -74,13 +76,16 @@ hash do texto mais o do arquivo.
 5. Opiniões da IA, se os números das anteriores mostrarem o que ainda falta.
 
 ## Provas
-- **A1:** confere os **índices enviados** para download: pacote de temporada, episódio duplo, filme com extras, coleção, metadados que
-  demoram ou falham, troca de resultado, cliente externo; e que as outras entradas do modal não mudam.
+- **A1:** confere os **índices enviados** para download: pacote de temporada, episódio duplo, filme com extras, coleção (também com
+  falha de metadados), metadados que demoram ou falham, troca de resultado, cliente externo; e que as outras entradas do modal não mudam.
 - **Legenda:** 40 pares reais e independentes (traduções diferentes, abertura igual em episódios seguidos, versão estendida, só
   forçadas, outra edição) mais os sintéticos. Mede-se acerto, rejeição indevida e **proporção conclusiva**: responder sempre
   "não sei" reprova. Metas: zero "não é"/"outro" errado, zero "alinhada" errada, 70% conclusivos no idioma e 50% no tempo.
+  Pelo menos um terço dos casos é negativo (idioma ou episódio errado) e 80% deles precisam ser apontados: responder
+  sempre "é" ou sempre "não sei" reprova.
 - **Tempo:** confere o horário final **exibido** depois do ajuste, com tolerância de 0,3 s.
-- **IA de verdade:** 30 casos cada, meta de zero erro afirmado como certo.
+- **IA de verdade:** 30 casos cada que as regras deixaram em dúvida: zero erro afirmado como certo e pelo menos metade
+  resolvida corretamente. Sem esse ganho, a opinião não entra.
 
 ## Depois, se valer
 Traduzir legenda quando não há em português; "o que ver hoje" a partir do acervo; explicar em palavras por que um
