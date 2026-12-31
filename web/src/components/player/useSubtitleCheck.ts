@@ -58,14 +58,20 @@ function sidecarReady(opts: Options, index: number) {
   if (file && file.size === sidecar.size && file.downloaded >= file.size) return sidecar
 }
 
+function withForced<T extends object>(request: T, forced?: boolean): T & { forced?: boolean } {
+  return forced ? { ...request, forced: true } : request
+}
+
 function requestFor(choice: SubtitleChoice, cues: TextTrackCueList | undefined, source: {
-  video: string; duration?: number; language?: string; fileName?: string
+  video: string; duration?: number; language?: string; fileName?: string; forced?: boolean
 }, originals: Options['originals']): CheckRequest | null {
-  if (choice.autoSub) return { ...source, id: choice.autoSub.id, language: choice.autoSub.language }
+  if (choice.autoSub) {
+    return withForced({ ...source, id: choice.autoSub.id, language: choice.autoSub.language }, choice.autoSub.forced)
+  }
   if (!cues) return null
   if (choice.subActive) {
-    const { language, fileName, release, season, episode } = choice.picked ?? {}
-    return { ...source, id: choice.subActive, language, fileName, release, season, episode }
+    const { language, fileName, release, season, episode, forced } = choice.picked ?? {}
+    return withForced({ ...source, id: choice.subActive, language, fileName, release, season, episode }, forced)
   }
   const text = loadedVtt(cues, originals)
   return text ? { ...source, text } : null
@@ -82,11 +88,13 @@ export function useSubtitleCheck(opts: Options) {
   const duration = probe?.durationSec
   const language = sidecar?.language ?? track?.language
   const fileName = sidecar?.path.split(/[\\/]/).pop() ?? track?.title
+  const forced = sub?.kind === 'embedded' ? track?.forced : undefined
   const ready = sub?.kind !== 'sidecar' || !!sidecar
   const cues = loaded?.choice === choice ? loaded.cues : undefined
   useEffect(() => {
     if (!video || !ready) return
-    const request = requestFor(choice, cues, { video, duration, language, fileName }, originals)
+    const source = withForced({ video, duration, language, fileName }, forced)
+    const request = requestFor(choice, cues, source, originals)
     if (!request) return
     const controller = new AbortController()
     checkSubtitle(request, controller.signal).then(check => {
@@ -99,7 +107,7 @@ export function useSubtitleCheck(opts: Options) {
       setChoice(prev => prev !== choice ? prev : { ...emptySubtitle, key: prev.key, subOffset: 0, manual: true, check })
     }).catch(() => { /* Playback does not depend on verification. */ })
     return () => controller.abort()
-  }, [choice, cues, ready, video, duration, language, fileName, originals, setChoice])
+  }, [choice, cues, ready, video, duration, language, fileName, forced, originals, setChoice])
   return {
     subtitleCheck: answer?.choice === choice ? answer.check : choice.check ?? null,
     subtitleLoaded: (cues: TextTrackCueList | null) => {

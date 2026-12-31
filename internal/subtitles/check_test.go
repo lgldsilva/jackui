@@ -6,7 +6,9 @@ import (
 	"testing"
 )
 
-// Original dialogue. Each row has independent truth labels for both axes.
+// Original synthetic single-cue dialogue. Each row has independent truth labels
+// for both axes. This does NOT replace the 40 real independent pairs proof
+// required by docs/PLANO_IA_ESCOLHA.md, which remains pending.
 var checkPairs = []struct {
 	declared, spoken, video, sub, line string
 	other                              bool
@@ -169,5 +171,306 @@ func TestCheckSharedWordsDoNotReject(t *testing.T) {
 		if v.Language == "no" {
 			t.Errorf("false rejection %q", tc.line)
 		}
+	}
+}
+
+func vttFromCues(lines ...string) []byte {
+	var b strings.Builder
+	b.WriteString("WEBVTT\n\n")
+	for i, line := range lines {
+		fmt.Fprintf(&b, "00:%02d.000 --> 00:%02d.500\n%s\n\n", i*3+1, i*3+3, line)
+	}
+	return []byte(b.String())
+}
+
+func TestCheckMultiCueOriginalSynthetic(t *testing.T) {
+	cases := []struct {
+		name, lang, want string
+		cues             []string
+	}{
+		{
+			name: "bilingual EN and PT short dialogue",
+			lang: "pt",
+			want: "unknown",
+			cues: []string{
+				"Where are you?\nCadê você?",
+				"I am right here, with you.\nAqui, ao seu lado.",
+			},
+		},
+		{
+			name: "bilingual EN and PT multi-cue dialogue",
+			lang: "pt",
+			want: "unknown",
+			cues: []string{
+				"We need to leave before dark.\nPrecisamos sair antes do escuro.",
+				"She left the keys on the table.\nEla deixou as chaves na mesa.",
+				"Do you know where my coat is?\nVocê sabe onde está o meu casaco?",
+			},
+		},
+		{
+			name: "bilingual ES and PT dialogue",
+			lang: "pt",
+			want: "unknown",
+			cues: []string{
+				"No quiero salir ahora porque estoy cansado.\nNão quero sair agora porque estou cansado.",
+				"Ella tiene las llaves de la puerta.\nEla tem as chaves da porta.",
+			},
+		},
+		{
+			name: "short signs plus English song",
+			lang: "pt",
+			want: "unknown",
+			cues: []string{
+				"SAÍDA",
+				"PROIBIDO ENTRAR",
+				"♪ I know you are here with me ♪",
+			},
+		},
+		{
+			name: "music only in another language",
+			lang: "pt",
+			want: "unknown",
+			cues: []string{
+				"♪ We are walking through the rain tonight ♪",
+				"♫ She will never know where we went ♫",
+			},
+		},
+		{
+			name: "single foreign cue among signs without music note",
+			lang: "pt",
+			want: "unknown",
+			cues: []string{
+				"SAÍDA",
+				"PROIBIDO ENTRAR",
+				"I know you are here with me",
+			},
+		},
+		{
+			name: "proper nouns across multiple cues",
+			lang: "pt",
+			want: "unknown",
+			cues: []string{
+				"No centro de Los Angeles",
+				"Hotel La Paz",
+				"El Paso, Texas",
+				"Del Rio, Texas",
+			},
+		},
+		{
+			name: "proper nouns in single cue",
+			lang: "pt",
+			want: "unknown",
+			cues: []string{
+				"No centro de Los Angeles, Hotel La Paz, El Paso, Texas, Del Rio, Texas",
+			},
+		},
+		{
+			name: "clear wrong language across multiple cues",
+			lang: "pt",
+			want: "no",
+			cues: []string{
+				"We left the harbor early and did not tell anyone.",
+				"Do you know where she hid the keys to our boat?",
+				"They will be back before the wind changes again.",
+			},
+		},
+		{
+			name: "clear wrong Spanish across multiple cues",
+			lang: "pt",
+			want: "no",
+			cues: []string{
+				"Yo no quiero volver sin las cartas de mi hermana.",
+				"¿Dónde están los zapatos que dejé en la puerta?",
+				"Ella tiene que hablar con el dueño antes de salir.",
+			},
+		},
+		{
+			name: "clear matching Portuguese across multiple cues",
+			lang: "pt",
+			want: "yes",
+			cues: []string{
+				"Eu não sei onde você deixou a chave do portão.",
+				"Ela vai voltar mais cedo quando a chuva parar.",
+				"Nós temos que fechar todas as janelas agora.",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Check(vttFromCues(tc.cues...), CheckTarget{Language: tc.lang})
+			if got.Language != tc.want {
+				t.Errorf("got %q, want %q", got.Language, tc.want)
+			}
+		})
+	}
+	t.Run("forced subtitle stays unknown for language but still checks episode", func(t *testing.T) {
+		enCues := vttFromCues(
+			"We left the harbor early and did not tell anyone.",
+			"Do you know where she hid the keys to our boat?",
+		)
+		got := Check(enCues, CheckTarget{
+			Video: "Show.S01E01.mkv", FileName: "Show.S01E02.pt.srt",
+			Language: "pt", Forced: true,
+		})
+		if got.Language != "unknown" || got.Video != "other" {
+			t.Errorf("got %+v, want {Language:unknown Video:other}", got)
+		}
+	})
+}
+
+func TestCheckAbsoluteNumberingAndContradictions(t *testing.T) {
+	text := vttFromCues(
+		"Eu não sei se você viu o sinal na torre.",
+		"A gente precisa descer antes da maré subir.",
+	)
+	cases := []struct {
+		name   string
+		target CheckTarget
+		want   string
+	}{
+		{
+			name: "matching filename beats divergent absolute metadata",
+			target: CheckTarget{
+				Video: "Anime.S02E01.mkv", FileName: "Anime.S02E01.pt.srt",
+				Season: 1, Episode: 13, Language: "pt",
+			},
+			want: "unknown",
+		},
+		{
+			name: "matching release beats divergent absolute metadata",
+			target: CheckTarget{
+				Video: "Anime.S02E01.mkv", FileName: "Anime.pt.srt", Release: "Anime.S02E01.WEBRip",
+				Season: 1, Episode: 13, Language: "pt",
+			},
+			want: "unknown",
+		},
+		{
+			name: "contradiction between filename and release is unknown",
+			target: CheckTarget{
+				Video: "Anime.S02E01.mkv", FileName: "Anime.S02E01.pt.srt", Release: "Anime.S01E13.WEBRip",
+				Language: "pt",
+			},
+			want: "unknown",
+		},
+		{
+			name: "contradiction between absolute filename and matching metadata is unknown",
+			target: CheckTarget{
+				Video: "Anime.S02E01.mkv", FileName: "Anime.S01E13.pt.srt",
+				Season: 2, Episode: 1, Language: "pt",
+			},
+			want: "unknown",
+		},
+		{
+			name: "matching name keeps duration suspect signal",
+			target: CheckTarget{
+				Video: "Anime.S02E01.mkv", FileName: "Anime.S02E01.pt.srt",
+				Season: 1, Episode: 13, Duration: 1200, Language: "pt",
+			},
+			want: "suspect",
+		},
+		{
+			name: "consistent mismatch still reports other",
+			target: CheckTarget{
+				Video: "Anime.S02E01.mkv", FileName: "Anime.S02E02.pt.srt",
+				Season: 2, Episode: 2, Language: "pt",
+			},
+			want: "other",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Check(text, tc.target)
+			if got.Video != tc.want {
+				t.Errorf("got video=%q, want %q", got.Video, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckRegionalVariantsMultiCue(t *testing.T) {
+	cases := []struct {
+		name, lang, want string
+		cues             []string
+	}{
+		{
+			name: "Brazilian comboio militar and troco miúdo stay unknown",
+			lang: "pt-BR",
+			want: "unknown",
+			cues: []string{
+				"Eu não sei quando o comboio militar vai atravessar a ponte.",
+				"Você tem algum troco miúdo para pagar o bilhete da balsa?",
+			},
+		},
+		{
+			name: "Brazilian letra miúda and rapariga stay unknown",
+			lang: "pt-BR",
+			want: "unknown",
+			cues: []string{
+				"Ela leu a letra miúda do contrato antes de assinar.",
+				"A rapariga da fazenda não vai vender o cavalo hoje.",
+			},
+		},
+		{
+			name: "European trem de cozinha and garoto stay unknown",
+			lang: "pt-PT",
+			want: "unknown",
+			cues: []string{
+				"Eu vou guardar o trem de cozinha antes que eles cheguem.",
+				"Você quer um garoto depois do jantar ou prefere chá?",
+			},
+		},
+		{
+			name: "PT-PT terms concentrated in a single cue stay unknown",
+			lang: "pt-BR",
+			want: "unknown",
+			cues: []string{
+				"Eu não sei se ele disse que o telemóvel ficou no autocarro.",
+				"Nós temos que fechar a porta antes que a chuva comece.",
+			},
+		},
+		{
+			name: "single PT-PT term repeated across cues stays unknown",
+			lang: "pt-BR",
+			want: "unknown",
+			cues: []string{
+				"Eu não sei onde deixei o meu autocarro ontem.",
+				"Você vai pegar o mesmo autocarro amanhã cedo?",
+			},
+		},
+		{
+			name: "mixed PT-PT and PT-BR terms stay unknown",
+			lang: "pt-BR",
+			want: "unknown",
+			cues: []string{
+				"Eu deixei o telemóvel em cima da mesa antes de sair.",
+				"Ele abriu o frigorífico e depois foi para o ponto de ônibus.",
+			},
+		},
+		{
+			name: "distinct PT-PT terms across different cues reject pt-BR",
+			lang: "pt-BR",
+			want: "no",
+			cues: []string{
+				"Eu não sei onde deixei o meu telemóvel hoje cedo.",
+				"Você vai esperar o autocarro na esquina do parque?",
+			},
+		},
+		{
+			name: "distinct PT-BR terms across different cues reject pt-PT",
+			lang: "pt-PT",
+			want: "no",
+			cues: []string{
+				"Eu não sei onde deixei o meu celular hoje cedo.",
+				"Você vai pegar o ônibus na esquina do parque?",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Check(vttFromCues(tc.cues...), CheckTarget{Language: tc.lang})
+			if got.Language != tc.want {
+				t.Errorf("got %q, want %q", got.Language, tc.want)
+			}
+		})
 	}
 }

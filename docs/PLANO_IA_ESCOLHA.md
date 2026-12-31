@@ -83,6 +83,9 @@ hash do texto mais o do arquivo.
   "não sei" reprova. Metas: zero "não é"/"outro" errado, zero "alinhada" errada, 70% conclusivos no idioma e 50% no tempo.
   Para **idioma e episódio, medidos separadamente**, pelo menos um terço dos casos de cada avaliação deve ser
   negativo e pelo menos 80% dos negativos de cada uma devem ser apontados. Responder sempre "é" ou sempre "não sei" reprova.
+  **Status atual:** a meta com 40 pares reais independentes **segue pendente**. Os testes existentes em
+  `internal/subtitles/check_test.go` cobrem apenas exemplos sintéticos (incluindo diálogos originais de várias falas
+  para mistura de idiomas, música, nomes próprios, faixas forçadas, variantes regionais e numeração absoluta).
 - **Tempo:** confere o horário final **exibido** depois do ajuste, com tolerância de 0,3 s.
 - **IA de verdade:** 30 casos cada que as regras deixaram em dúvida: zero erro afirmado como certo e pelo menos metade
   resolvida corretamente. Sem esse ganho, a opinião não entra.

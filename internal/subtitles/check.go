@@ -19,6 +19,7 @@ type CheckTarget struct {
 	Release  string  `json:"release"`
 	Season   int     `json:"season"`
 	Episode  int     `json:"episode"`
+	Forced   bool    `json:"forced,omitempty"`
 }
 
 type Verdict struct {
@@ -30,8 +31,8 @@ func Check(text []byte, target CheckTarget) Verdict {
 	if len(text) == 0 || len(text) > MaxCheckBytes {
 		return Verdict{unknown, unknown}
 	}
-	words, end := readCues(text)
-	return Verdict{words.compare(target.Language), target.videoSignal(end)}
+	ev, end := readCues(text)
+	return Verdict{ev.compareTarget(target), target.videoSignal(end)}
 }
 
 func (v Verdict) rejection() string {
@@ -49,14 +50,20 @@ func (v Verdict) rejection() string {
 
 var timing = regexp.MustCompile(`^(?:[0-9]{1,3}:)?[0-5][0-9]:[0-5][0-9][.,][0-9]{3}[ \t]+-->[ \t]+(?:([0-9]{1,3}):)?([0-5][0-9]):([0-5][0-9])[.,]([0-9]{3})(?:[ \t]|$)`)
 
-func readCues(text []byte) (wordSet, float64) {
-	words := make(wordSet)
+func readCues(text []byte) (cueEvidence, float64) {
+	ev := newCueEvidence()
 	var end float64
 	var cue, skip bool
+	var lines []string
+	flush := func() {
+		ev.addCue(lines)
+		lines = lines[:0]
+	}
 	for line := range bytes.Lines(bytes.TrimPrefix(text, []byte(utf8BOM))) {
 		line = bytes.TrimSpace(line)
 		switch {
 		case len(line) == 0:
+			flush()
 			cue, skip = false, false
 		case skip:
 			continue
@@ -69,10 +76,11 @@ func readCues(text []byte) (wordSet, float64) {
 				end = max(end, endSeconds(match))
 			}
 		case cue:
-			words.add(string(line))
+			lines = append(lines, string(line))
 		}
 	}
-	return words, end
+	flush()
+	return ev, end
 }
 
 func endSeconds(groups [][]byte) float64 {
@@ -85,7 +93,7 @@ func endSeconds(groups [][]byte) float64 {
 
 func (t CheckTarget) videoSignal(end float64) string {
 	season, episode := episodeOf(t.Video)
-	if episode > 0 && (different(t, season, episode) || differentName(t.FileName, season, episode) || differentName(t.Release, season, episode)) {
+	if episode > 0 && t.hasConsistentEpisodeMismatch(season, episode) {
 		return "other"
 	}
 	// Sparse or forced tracks often end early. Allow short credit overruns too.
@@ -95,13 +103,24 @@ func (t CheckTarget) videoSignal(end float64) string {
 	return unknown
 }
 
+func (t CheckTarget) hasConsistentEpisodeMismatch(season, episode int) bool {
+	fileMatch, fileDiff := nameSignal(t.FileName, season, episode)
+	relMatch, relDiff := nameSignal(t.Release, season, episode)
+	metaMatch := t.Season > 0 && t.Episode > 0 && t.Season == season && t.Episode == episode
+	metaDiff := different(t, season, episode)
+	return (fileDiff || relDiff || metaDiff) && !(fileMatch || relMatch || metaMatch)
+}
+
 func different(t CheckTarget, season, episode int) bool {
 	return t.Season > 0 && t.Season != season || t.Episode > 0 && t.Episode != episode
 }
 
-func differentName(name string, season, episode int) bool {
+func nameSignal(name string, season, episode int) (matched, differed bool) {
 	s, e := episodeOf(name)
-	return e > 0 && (s != season || e != episode)
+	if e <= 0 {
+		return false, false
+	}
+	return s == season && e == episode, s != season || e != episode
 }
 
 var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._-]*e([0-9]{1,4})|([0-9]{1,2})x([0-9]{2,3}))`)

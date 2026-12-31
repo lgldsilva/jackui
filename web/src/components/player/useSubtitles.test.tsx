@@ -839,3 +839,35 @@ it('checks a restored manual subtitle with its original language and episode', a
   expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ id, language, fileName, release, season, episode })
   expect(JSON.stringify(load(`sub.${HASH}.0`, null))).not.toContain('not stored')
 })
+
+it('forwards the forced flag for embedded, auto and manual subtitles', async () => {
+  const embedded = {
+    audio: [],
+    subtitles: [{ index: 5, language: 'pt', type: 'subtitle', codec: 'srt', default: false, forced: true }],
+  } as StreamProbe
+  mocks.streamProbe.mockResolvedValueOnce(embedded)
+  const emb = await renderSubs({ probe: embedded })
+  act(() => emb.result.current.subtitleLoaded([{ startTime: 1, endTime: 4, text: 'Where are you going with that box?' }] as unknown as TextTrackCueList))
+  await drain()
+  expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ language: 'pt', forced: true })
+  emb.unmount()
+
+  localStorage.clear()
+  mocks.checkSubtitle.mockClear()
+  mocks.subtitleAutoStatus.mockResolvedValueOnce({ status: 'ready', subtitle: { id: '91', language: 'pt', forced: true } })
+  const auto = await renderSubs()
+  expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ id: '91', language: 'pt', forced: true })
+  auto.unmount()
+
+  localStorage.clear()
+  mocks.checkSubtitle.mockClear()
+  const pick = {
+    id: '92', language: 'pt', fileName: 'Show.S01E01.pt.srt', release: 'Show', forced: true,
+    uploaderName: 'u', url: '/unused', trusted: true, hearingImpaired: false, downloads: 1,
+  } as Subtitle
+  const manual = await renderSubs()
+  act(() => manual.result.current.pickSubtitle(pick))
+  act(() => manual.result.current.subtitleLoaded([] as unknown as TextTrackCueList))
+  await drain()
+  expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ id: '92', language: 'pt', forced: true })
+})

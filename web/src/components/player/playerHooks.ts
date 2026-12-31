@@ -26,7 +26,7 @@ import { effectiveSubtitle, type SubtitleSources } from './effectiveSubtitle'
 
 // Per-file subtitle choice persisted in localStorage (mirrors the type in
 // PlayerModal). Kept local to avoid a circular import.
-type SubtitleMetadata = Pick<Subtitle, 'language' | 'fileName' | 'release' | 'season' | 'episode'>
+type SubtitleMetadata = Pick<Subtitle, 'language' | 'fileName' | 'release' | 'season' | 'episode' | 'forced'>
 
 type SubChoiceLite = {
   readonly picked?: SubtitleMetadata
@@ -303,6 +303,7 @@ type SubtitleOffsetOpts = SubtitleSources & {
   readonly videoError?: boolean
   readonly fileKey?: string
   readonly mediaToken?: string
+  readonly trackKey?: string
   readonly videoRef: RefObject<HTMLVideoElement>
   readonly localEmbeddedVttURL: string
   readonly subOffset: number
@@ -356,7 +357,7 @@ export function useSubtitleOffset(opts: SubtitleOffsetOpts) {
         el.removeEventListener('load', onLoad)
       }
     }
-  }, [videoRef, opts.videoError, opts.fileKey, opts.mediaToken, sub?.kind, sub?.id, localEmbeddedVttURL, subOffset])
+  }, [videoRef, opts.videoError, opts.fileKey, opts.mediaToken, opts.trackKey, sub?.kind, sub?.id, localEmbeddedVttURL, subOffset])
   return originals
 }
 
@@ -473,6 +474,11 @@ export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile:
 export type AutoSubPick = {
   readonly id: string
   readonly language: string
+  readonly forced?: boolean
+}
+
+function toAutoSubPick(best: AutoSubCandidate): AutoSubPick {
+  return best.forced ? { id: best.id, language: best.language, forced: true } : { id: best.id, language: best.language }
 }
 
 export type AutoSubCandidate = {
@@ -602,7 +608,7 @@ export function useSubtitleAutoFetch(opts: SubtitleAutoFetchOpts): void {
         if (status.status === 'ready') {
           const best = rankAutoSubtitles(status.subtitle ? [status.subtitle] : [])[0]
           settle()
-          if (best) onReady({ id: best.id, language: best.language })
+          if (best) onReady(toAutoSubPick(best))
           return
         }
         if (status.status === 'failed') {

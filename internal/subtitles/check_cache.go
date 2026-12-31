@@ -12,7 +12,7 @@ func (c *Client) downloadChecked(pick *Subtitle, video string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	target := CheckTarget{Video: video, Language: pick.Language, FileName: pick.FileName, Release: pick.Release, Season: pick.Season, Episode: pick.Episode}
+	target := CheckTarget{Video: video, Language: pick.Language, FileName: pick.FileName, Release: pick.Release, Season: pick.Season, Episode: pick.Episode, Forced: pick.Forced}
 	return Check(vtt, target).rejection(), nil
 }
 
@@ -39,8 +39,8 @@ func (c *Client) CachedText(id string) []byte {
 }
 
 type evidence struct {
-	words wordSet
-	end   float64
+	ev  cueEvidence
+	end float64
 }
 
 type evidenceKey struct {
@@ -59,16 +59,16 @@ func (c *CheckCache) Check(text []byte, target CheckTarget) Verdict {
 	}
 	key := evidenceKey{sha256.Sum256(text), sha256.Sum256([]byte(target.Video))}
 	c.mu.Lock()
-	ev, ok := c.entries[key]
+	cached, ok := c.entries[key]
 	c.mu.Unlock()
 	if !ok {
-		ev.words, ev.end = readCues(text)
+		cached.ev, cached.end = readCues(text)
 		c.mu.Lock()
 		if c.entries == nil || len(c.entries) >= 256 {
 			c.entries = make(map[evidenceKey]evidence)
 		}
-		c.entries[key] = ev
+		c.entries[key] = cached
 		c.mu.Unlock()
 	}
-	return Verdict{ev.words.compare(target.Language), target.videoSignal(ev.end)}
+	return Verdict{cached.ev.compareTarget(target), target.videoSignal(cached.end)}
 }

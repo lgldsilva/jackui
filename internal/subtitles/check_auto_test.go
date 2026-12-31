@@ -90,3 +90,35 @@ func TestNoRefineAfterRejection(t *testing.T) {
 		t.Errorf("HTTP after rejection: %d", n)
 	}
 }
+
+func TestAutoForcedSubtitleNotRejectedForLanguage(t *testing.T) {
+	f := newPipeFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		body := searchPayload("pt", 81, "Show.S01E02.pt.srt")
+		body["data"].([]any)[0].(map[string]any)["attributes"].(map[string]any)["foreign_parts_only"] = true
+		writeJSON(w, body)
+	})
+	cached := "WEBVTT\n\n00:01.000 --> 00:04.000\nI know that you have the last map but we are still here.\n\n00:05.000 --> 00:08.000\nWe can take the bus when she comes back with our keys."
+	if err := os.WriteFile(f.c.CachePath("81"), []byte(cached), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.a.StartTorrent(f.meta, f.hash, 0)
+	st := waitForFakeStatus(t, f, 0)
+	if st.Status != StatusReady || st.FileID != "81" || !st.Forced {
+		t.Fatalf("forced subtitle rejected: %+v", st)
+	}
+}
+
+func TestAutoDoesNotRejectMatchingNameWithAbsoluteMetadata(t *testing.T) {
+	f := newPipeFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		body := searchPayload("pt", 82, "Anime.S02E01.pt.srt")
+		attrs := body["data"].([]any)[0].(map[string]any)["attributes"].(map[string]any)
+		attrs["feature_details"] = map[string]int{"season_number": 1, "episode_number": 13}
+		writeJSON(w, body)
+	})
+	f.meta.name = "Anime.S02E01.mkv"
+	f.a.StartTorrent(f.meta, f.hash, 0)
+	st := waitForFakeStatus(t, f, 0)
+	if st.Status != StatusReady || st.FileID != "82" {
+		t.Fatalf("matching episode rejected due to absolute metadata: %+v", st)
+	}
+}

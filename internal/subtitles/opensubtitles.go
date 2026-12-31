@@ -134,6 +134,12 @@ func (c *Client) Enabled() bool {
 	return c != nil && c.apiKey != ""
 }
 
+// SetTransport replaces the underlying HTTP transport (used by tests to
+// intercept or refuse outbound requests).
+func (c *Client) SetTransport(rt http.RoundTripper) {
+	c.http.Transport = rt
+}
+
 type Subtitle struct {
 	FileName     string `json:"fileName,omitempty"`
 	Season       int    `json:"season,omitempty"`

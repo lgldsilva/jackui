@@ -64,6 +64,7 @@ export type Subtitle = {
   uploaderName: string
   downloads: number
   hearingImpaired: boolean
+  forced?: boolean
   trusted: boolean
 }
 
@@ -198,6 +199,7 @@ export type CheckRequest = {
   release?: string
   season?: number
   episode?: number
+  forced?: boolean
 } & ({ id: string } | { text: string })
 
 export async function checkSubtitle(request: CheckRequest, signal: AbortSignal) {

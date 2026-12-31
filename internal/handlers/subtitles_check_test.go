@@ -1,17 +1,34 @@
 package handlers
 
 import (
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/subtitles"
 )
 
+type refusingTransport struct {
+	calls atomic.Int32
+}
+
+func (r *refusingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.calls.Add(1)
+	return nil, fmt.Errorf("unexpected outbound HTTP call: %s %s", req.Method, req.URL)
+}
+
 func TestSubtitleCheckCacheOnly(t *testing.T) {
-	client := subtitles.New("", "", "", t.TempDir())
+	client := subtitles.New("test-api-key", "test-user", "test-pass", t.TempDir())
+	if !client.Enabled() {
+		t.Fatal("expected enabled client")
+	}
+	transport := &refusingTransport{}
+	client.SetTransport(transport)
 	text := "WEBVTT\n\n00:01.000 --> 00:03.000\nWe have the last copy of your book in our shop."
 	if err := os.WriteFile(client.CachePath("11"), []byte(text), 0600); err != nil {
 		t.Fatal(err)
@@ -38,5 +55,11 @@ func TestSubtitleCheckCacheOnly(t *testing.T) {
 		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.contains) {
 			t.Errorf("got %d %s, want %d %s", rec.Code, rec.Body, tc.status, tc.contains)
 		}
+	}
+	if calls := transport.calls.Load(); calls != 0 {
+		t.Fatalf("expected 0 outbound HTTP calls on cache check, got %d", calls)
+	}
+	if _, err := client.Download("12"); err == nil || transport.calls.Load() != 1 {
+		t.Fatalf("expected refusing transport to intercept Download fallback, err=%v calls=%d", err, transport.calls.Load())
 	}
 }

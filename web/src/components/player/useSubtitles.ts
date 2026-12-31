@@ -8,6 +8,7 @@ import {
   TorrentInfo,
   subtitlesSearch,
   subtitlesAuto,
+  streamSidecarURL,
   isLocalHash,
   localSubtrackBlobURL,
 } from '../../api/client'
@@ -37,8 +38,10 @@ type UseSubtitlesOpts = {
 }
 
 // Keep only what a restored manual selection needs to be checked again.
-function subtitleMetadata({ language, fileName, release, season, episode }: Subtitle) {
-  return { language, fileName, release, season, episode }
+function subtitleMetadata({ language, fileName, release, season, episode, forced }: Subtitle) {
+  return forced
+    ? { language, fileName, release, season, episode, forced }
+    : { language, fileName, release, season, episode }
 }
 
 export function useSubtitles(opts: UseSubtitlesOpts) {
@@ -213,7 +216,8 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     }))
   }
 
-  const originals = useSubtitleOffset({ videoRef, mediaToken, videoError: opts.videoError, ...choice, fileKey: choice.key, localEmbeddedVttURL })
+  const trackKey = sub?.kind === 'sidecar' && info ? streamSidecarURL(info.infoHash, sub.id, mediaToken) : ''
+  const originals = useSubtitleOffset({ videoRef, mediaToken, trackKey, videoError: opts.videoError, ...choice, fileKey: choice.key, localEmbeddedVttURL })
 
   const verification = useSubtitleCheck({ choice, setChoice, info, selectedFile, probe: opts.probe, sidecars, originals: originals.current })
 
