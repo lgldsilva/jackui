@@ -21,7 +21,10 @@ const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|esp
 // "Episódio 10 de 10" the tenth.
 const FULL_COUNT_RE = /(?:^|[^a-z0-9])((?:epis[oó]dio|episode|ep?)[._\s]*)?(\d{1,3})[._\s]?(?:de|of|\/)[._\s]?\2(?:[._\s](?:epis[oó]dios|episodes|eps))?(?=$|[^a-z0-9])/gi
 // "1 a 10 episódios": which ones, so they are rewritten the way ranges are read.
-const COUNTED_RANGE_RE = /(^|[^a-z0-9])((?:season|temporada)s?[._\s]*(?:\d{1,2}[._\s]*(?:e|,|&)[._\s]*)?)?(\d{1,3})(?:[._\s]?-[._\s]?|[._\s](?:ao?|to|at[eé])[._\s])(\d{1,3})[._\s]*(?:epis[oó]dios|episodes|eps)(?=$|[^a-z0-9])/gi
+const COUNTED_RANGE_RE = /(^|[^a-z0-9])(\d{1,3})(?:[._\s]?-[._\s]?|[._\s](?:ao?|to|at[eé])[._\s])(\d{1,3})[._\s]*(?:epis[oó]dios|episodes|eps)(?=$|[^a-z0-9])/gi
+// What comes before a number that is still a season: "Temporada |2", "S01-|10",
+// "Temporadas 1 a |10". In "S02 - |1 - 10 episódios" the number is an episode.
+const SEASON_BEFORE_RE = /(?:^|[^a-z0-9])(?:(?:seasons|temporadas)[._\s]*(?:\d{1,2}[._\s]*(?:[-,&e]|ao?|to|at[eé])[._\s]*)*|(?:(?:season|temporada)[._\s]*|s)(?:\d{1,2}(?:-|[._\s](?:e|ao?|to|at[eé])[._\s]))?)$/i
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
 // The expressions below read what plainNumbers() returns: single spaces, and a
@@ -80,9 +83,10 @@ function stripMeasures(name: string): string {
     CODEC_RE, AUDIO_CODEC_CH_RE,
   ].reduce((rest, re) => rest.replace(re, ' '), spaceOpening(name))
     // "Temporada 2 - 24 Episódios" is a season and how many it has.
-    .replace(COUNTED_RANGE_RE, (all, before, season, first, last) => (
-      season || Number(first) >= Number(last) ? all : `${before}eps ${first}-${last} `
-    ))
+    .replace(COUNTED_RANGE_RE, (all: string, before: string, first: string, last: string, at: number, text: string) => {
+      const ofSeason = SEASON_BEFORE_RE.test(text.slice(Math.max(0, at - 60), at) + before)
+      return ofSeason || Number(first) >= Number(last) ? all : `${before}eps ${first}-${last} `
+    })
     .replace(FULL_COUNT_RE, (all, word) => (word ? all : ' '))
     // Twice: in "24 Episódios - 4 DVDs" the second count hides the first.
     .replace(COUNT_RE, ' ').replace(COUNT_RE, ' ')
@@ -94,6 +98,8 @@ function plainNumbers(name: string): string {
   return oneSpace(normalizeSeparators(stripMeasures(name.replace(/[–—]/g, '-')), true))
     .replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
     .replace(/ ?[,&+] ?/g, ',')
+    // "Temporadas 1 - 10": more than one, so the 10 is no episode.
+    .replace(/\b((?:seasons|temporadas) \d{1,2}) - (?=\d{1,2}(?!\d))/gi, '$1-')
     .replace(/ (?:e|and) (?=[se]?\d|ep)/gi, ',')
 }
 

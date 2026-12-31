@@ -344,6 +344,14 @@ describe('episodes named without SxxEyy', () => {
       [`Friends S02 ${dash} 11 ${dash} 20 episódios [1080p]`, 2, 3, 'no'],
       [`Friends Temporadas 1 e 2 ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
       [`Friends 2ª Temporada ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
+      ...[
+        'Temporadas 1 a 10', 'Temporadas 1-10', 'Temporadas 1 - 10', 'Temporadas 1 – 10', 'Seasons 1 - 10', 'Temporadas 01 a 10', 'Temporadas 1 ao 10', 'Temporadas 1 até 10', 'Temporada 1 a 10', 'Temporada 1-10',
+        'Seasons 1-10', 'Seasons 1 to 10', 'Season 1-10', 'S01-10', 'S01-S10', 'S01 a S10', 'S01 a 10', '1ª a 10ª Temporada', '10 Temporadas',
+      ].flatMap(seasons => ['236 Episódios', '236 eps', '(236 Episódios)', 'Completa'].map(count => [`Friends ${seasons} ${dash} ${count} [1080p]`, 2, 3, 'maybe'] as [string, number, number, string])),
+      ...['Temporadas 1 a 3', 'Temporadas 1-3', 'Temporadas 1, 2 e 3', 'S01-03', 'S01-S03'].map(seasons => [`Friends ${seasons} ${dash} 72 Episódios [1080p]`, 7, 3, 'no'] as [string, number, number, string]),
+      ...['S02', 'Temporada 2', 'Temporada 02', '2ª Temporada'].flatMap(season => [
+        [`Friends ${season} ${dash} 1 ${dash} 10 episódios [1080p]`, 2, 3, 'maybe'] as [string, number, number, string], [`Friends ${season} ${dash} 1 a 10 episódios [1080p]`, 2, 11, 'no'] as [string, number, number, string],
+      ]),
       [`Friends Temporada 2 ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
       [`Friends Temporada 02 ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
       [`Friends Temporadas 01 e 02 ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],

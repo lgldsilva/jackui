@@ -1326,7 +1326,7 @@ describe('what one name proves is not lost beside another', () => {
   it('every way of naming a part, in every season form, is a part', () => {
     const parts = [
       'Part 1', 'Part.2', 'Part2', 'Part 2 of 2', 'Part.2.of.2', 'Parte 2 de 2', 'Part 2/2', 'Parte 1', 'Pt.1', 'Pt1', 'Part II', 'Part.II', 'Vol.II', 'Vol II', 'Volume Two', 'Parte Dois',
-      'Vol 1', 'Vol.2', 'Vol1', 'Volume 2', 'Disc 1', 'Disco 2', 'Disc1', 'CD1', 'CD 2', 'DVD1', 'DVD2', 'DVD3', 'DVD4', 'DVD 1', 'DVD.2', 'DVD 1 de 4', 'Pt 2', 'Pt.10', '1ª Parte', '2nd Part', 'Primeira Parte', 'Final Part', 'Segunda Metade',
+      'Vol 1', 'Vol.2', 'Vol1', 'Volume 2', 'Disc 1', 'Disco 2', 'Disc1', 'CD1', 'CD 2', 'DVD1', 'DVD2', 'DVD3', 'DVD4', 'DVD01', 'DVD04', 'DVD-1', 'DVD 02', 'DVD 1', 'DVD.2', 'DVD 1 de 4', 'Pt 2', 'Pt.10', '1ª Parte', '2nd Part', 'Primeira Parte', 'Final Part', 'Segunda Metade',
     ]
     for (const season of ['S04', 'Season 4', '4ª Temporada', 'Temporada 4']) for (const part of parts) for (const shape of [`${season} ${part}`, `${season} - ${part}`, `${season} [${part}]`, `${season} ${part} COMPLETE`]) {
       const name = `Stranger Things ${shape} 1080p NF WEB-DL`
@@ -1339,7 +1339,7 @@ describe('what one name proves is not lost beside another', () => {
 
   it.each([
     'Stranger.Things.S04.1080p.WEB-DL.PT-BR.5.1', 'Stranger Things S04 PT 5.1 1080p', 'Stranger Things S04 DVD9', 'Stranger Things S04 2 CDs', 'Stranger Things 4ª Temporada - 9 Episódios',
-    'Stranger Things Temporada 4 - 9 Episódios', 'Stranger.Things.S04.DVDRip.x264', 'Stranger.Things.S04.DVD5', 'Stranger.Things.S04.NTSC.DVD', 'Stranger.Things.S04.DVD.480p',
+    'Stranger Things Temporada 4 - 9 Episódios', 'Stranger.Things.S04.DVDRip.x264', 'Stranger.Things.S04.DVD5', 'Stranger.Things.S04.COMPLETE.NTSC.DVD-5', 'Stranger.Things.S04.COMPLETE.NTSC.DVD-9', 'Stranger.Things.S04.NTSC.DVD', 'Stranger.Things.S04.DVD.480p',
     'Stranger Things S04 Completa PT 10 bits 1080p', 'Stranger Things S04 1080p WEB-DL PT 10-bit', 'Stranger Things S04 PT 2 Áudios 1080p', 'Stranger Things S04 PT 24 Episódios 1080p',
     'Stranger Things S04 PT 2 legendas', 'Stranger Things S04 PT 16 GB', 'Stranger.Things.S04.PT.2.0', 'Stranger Things S04 PT 6ch', 'Stranger Things S04 PT 60 fps',
   ])('is not taken for a part: %s', name => {
