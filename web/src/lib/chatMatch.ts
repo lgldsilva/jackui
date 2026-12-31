@@ -1,6 +1,7 @@
 import type { ChatIntent } from '../api/chat'
 import { MARKER_RE, NUMBER_WORDS, STOP_WORDS, normalizeText, normalizeTokens, stripAccents } from './chatText'
 import {
+  PREFIX_RE,
   DEC_UNIT_RE, DIMENSION_RE, INT_UNIT_RE, normalizeSeparators, seasonEpisodeFit, stripTechMetadata, type LibraryFit,
 } from './chatEpisodes'
 
@@ -108,7 +109,6 @@ function matchTargetTokens(phrase: string): string[] {
   return core.length > 0 ? core : tokens
 }
 
-const PREFIX_RE = /^[\s._-]*(?:(?:\[[^\]]*\]|\([^)]*\)|www\.[\w-]+(?:\.[a-z]{2,4}){1,2}(?![a-z]))[\s._-]*)+/i
 const TITLE_END_RE = /[|[(]|(?:^|[^a-z0-9])(?:18[89]\d|19\d{2}|20\d{2}|(?:\d{1,2}(?:\s?[aªº°])?(?:\s?,\s?|\s(?:a|e|to)\s|-))*\d{1,2}\s?(?:[aªº°]|st|nd|rd|th)?\s(?:temporada|season|temp)s?|(?:temporada|season)s?\s?\d*|ep(?:is[oó]dio|isode)?\s?\d{1,3}|complet[ao]|dual|dub(?:lado|bed)?|leg(?:endado)?|nacional|multi|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|hdrip|dvd(?:rip)?|remux|remaster(?:ed|izado)?|extended|unrated|imax|uhd|hdr|mkv|mp4|avi|m4v|ts|webm)(?=$|[^a-z0-9])|\s-\s*\d{2,4}(?!\d)/i
 
 const withoutPrefix = (name: string) => name.replace(PREFIX_RE, '')
@@ -123,14 +123,14 @@ function startsWithTokens(name: string, target: readonly string[]): boolean {
 
 // "Up" is also a word of "Up in the Air". Words that belong neither to the title
 // nor to its aliases may be a translated title or another film: only a person can tell.
-function onlyTitleWords(name: string, phrases: readonly string[]): boolean {
+export function onlyTitleWords(name: string, phrases: readonly string[]): boolean {
   const marked = normalizeSeparators(stripTechMetadata(withoutPrefix(name), '|'), true)
   const known = new Set(['1', 'us', 'uk', ...phrases.flatMap(normalizeTokens)])
   return normalizeTokens(marked.split(TITLE_END_RE)[0])
     .every(tok => known.has(tok) || STOP_WORDS.has(tok) || MARKER_RE.test(tok))
 }
 
-function phraseMatches(phrase: string, name: string): boolean {
+export function phraseMatches(phrase: string, name: string): boolean {
   const target = matchTargetTokens(phrase)
   if (target.length === 0) return false
   const plain = stripTechMetadata(name)
@@ -161,6 +161,41 @@ const BONUS_WORD_RE = /\b(?:extras?|bonus|behind the scenes|deleted scenes|makin
 // Whether the name has a word that marks an extra and is not in the title.
 const marks = (re: RegExp, name: string, phrases: readonly string[]) =>
   re.test(normalizeText(name)) && !phrases.some(p => re.test(normalizeText(p)))
+
+export type ExtraKind = 'none' | 'extra' | 'bonus' | 'audio'
+
+export function classifyExtra(name: string, phrases: readonly string[]): ExtraKind {
+  if (EXTRA_FILE_RE.test(name) || marks(EXTRA_WORD_RE, name, phrases)) return 'extra'
+  if (AUDIO_ENDING_RE.test(name)) return 'audio'
+  if (marks(BONUS_WORD_RE, name, phrases)) return 'bonus'
+  return 'none'
+}
+
+// Slice the title portion before year/metadata boundaries while allowing 4-digit
+// numbers that are part of the requested title itself (e.g. "Blade Runner 2049").
+export function extractTitlePart(name: string, allowedYears: readonly string[] = []): string {
+  let rest = normalizeSeparators(stripTechMetadata(withoutPrefix(name), '|'), true)
+  const kept = new Set(allowedYears)
+  const parts: string[] = []
+  while (rest) {
+    const match = TITLE_END_RE.exec(rest)
+    if (!match) {
+      parts.push(rest)
+      break
+    }
+    const token = match[0].replace(/[^a-z0-9]/gi, '')
+    const end = match.index + match[0].length
+    if (kept.has(token)) {
+      parts.push(rest.slice(0, end))
+      rest = rest.slice(end)
+      kept.delete(token)
+      continue
+    }
+    parts.push(rest.slice(0, match.index))
+    break
+  }
+  return parts.join(' ')
+}
 
 export function libraryFit(
   name: string,

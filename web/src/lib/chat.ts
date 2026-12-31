@@ -1,7 +1,5 @@
-import type { ChatAudio, ChatIntent, ChatPrevious, ChatResolution } from '../api/chat'
-import type { SearchResult } from '../api/client'
+import type { ChatIntent, ChatPrevious } from '../api/chat'
 import type { ManagerFile, ManagerFilesResponse } from '../components/downloads/manager/filesApi'
-import { groupByInfoHash } from './group'
 import { buildLibraryKeywords, buildSpareKeywords, libraryFit } from './chatMatch'
 
 export {
@@ -19,7 +17,6 @@ export const MAX_CHAT_MESSAGE_LEN = 500
 export const MAX_LIBRARY_PAGES = 8
 export const LIBRARY_PAGE_SIZE = 200
 export const LIBRARY_DISPLAY_STEP = 10
-export const SEARCH_DISPLAY_LIMIT = 10
 
 export type ChatStage = 'interpreting' | 'library' | 'search'
 
@@ -34,12 +31,6 @@ export type LibrarySearchResult = {
   maybe: ManagerFile[]
   pagesFetched: number
   partial: boolean
-}
-
-export type FilteredSearchResult = {
-  items: SearchResult[]
-  totalGroups: number
-  filterRelaxed: boolean
 }
 
 export type ChatErrorKind =
@@ -115,49 +106,21 @@ export function formatSeasonEpisode(season: number, episode: number): string {
   return episode > 0 ? `${s}E${pad2(episode)}` : s
 }
 
+// An episode asked without its season is most often of the first or only one;
+// the card and the ranker share this effective season.
+export function effectiveSeason(intent: Pick<ChatIntent, 'season' | 'episode'>): number {
+  if (intent.season > 0) return intent.season
+  return intent.episode > 0 ? 1 : 0
+}
+
 export function buildSearchQuery(
   intent: Pick<ChatIntent, 'title' | 'year' | 'season' | 'episode'>,
 ): string {
   const base = intent.title.trim()
   if (!base) return ''
-  // An episode asked without its season is most often of the first or only one;
-  // the card shows the query that was used.
-  const season = intent.season || (intent.episode > 0 ? 1 : 0)
-  const tag = formatSeasonEpisode(season, intent.episode)
+  const tag = formatSeasonEpisode(effectiveSeason(intent), intent.episode)
   if (tag) return `${base} ${tag}`
   return intent.year > 0 ? `${base} ${intent.year}` : base
-}
-
-function normalizeResolution(value?: string): ChatResolution | '' {
-  const low = (value ?? '').trim().toLowerCase()
-  if (low === '4k' || low === 'uhd' || low === '2160p') return '2160p'
-  if (low === '1080p' || low === '720p') return low
-  return ''
-}
-
-function matchesAudioFlag(result: SearchResult, audio: ChatAudio): boolean {
-  if (!audio) return true
-  if (audio === 'dual') return result.audioFlags?.dual === true
-  return result.audioFlags?.dub === true || result.audioFlags?.dual === true
-}
-
-export function filterSearchResults(
-  results: readonly SearchResult[],
-  intent: Pick<ChatIntent, 'resolution' | 'audio'>,
-): FilteredSearchResult {
-  const grouped = groupByInfoHash([...results])
-  const hasFilter = Boolean(intent.resolution || intent.audio)
-  if (!hasFilter) {
-    return { items: grouped.slice(0, SEARCH_DISPLAY_LIMIT), totalGroups: grouped.length, filterRelaxed: false }
-  }
-  const filtered = grouped.filter(r => {
-    const resOk = !intent.resolution || normalizeResolution(r.quality?.resolution) === intent.resolution
-    return resOk && matchesAudioFlag(r, intent.audio)
-  })
-  if (filtered.length === 0 && grouped.length > 0) {
-    return { items: grouped.slice(0, SEARCH_DISPLAY_LIMIT), totalGroups: grouped.length, filterRelaxed: true }
-  }
-  return { items: filtered.slice(0, SEARCH_DISPLAY_LIMIT), totalGroups: filtered.length, filterRelaxed: false }
 }
 
 export function toPreviousIntent(intent: ChatIntent): ChatPrevious {
