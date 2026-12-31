@@ -3,10 +3,10 @@ import {
   buildLibraryKeywords,
   extractYears,
   libraryFit,
-  type LibraryFit,
   normalizeText,
   normalizeTokens,
   pickSearchWord,
+  type LibraryFit,
 } from './chatMatch'
 
 describe('normalizeText / normalizeTokens', () => {
@@ -335,42 +335,70 @@ describe('episodes named without SxxEyy', () => {
   })
 })
 
-// What a name holds, against every season and episode asked for: "found" is
-// never said of something else, and what is there is never hidden.
+// What a name holds, against every season and episode asked for. The last
+// column is the answer for an episode it holds; any other must be 'no'.
 describe('names against every season and episode', () => {
   const all = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-  it.each<[string, number[], number[]]>([
-    ['Friends.1994.S02E03.mkv', [2], [3]],
-    ['Friends.1994.2x03.mkv', [2], [3]],
-    ['Friends.1994.S02E03-05.mkv', [2], [3, 4, 5]],
-    ['Friends (1994) - 2ª Temporada - 03.mkv', [2], [3]],
-    ['Friends (1994) - 2ª Temp. - 03.mkv', [2], [3]],
-    ['Friends (1994) - 2a Temporada - 03.mkv', [2], [3]],
-    ['Friends (1994) 2nd Season - 03.mkv', [2], [3]],
-    ['Friends (1994) - Temporada 2 - 03.mkv', [2], [3]],
-    ['Friends (1994) - S02 - 03.mkv', [2], [3]],
-    ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', [2], [3]],
-    ['Friends (1994) - 2ª Temporada Ep 03.mkv', [2], [3]],
-    ['Friends (1994) - 03 - 2ª Temporada.mkv', [2], [3]],
-    ['Friends (1994) - 2ª Temporada - 01-05', [2], [1, 2, 3, 4, 5]],
-    ['Friends.1994.S02.1080p', [2], all],
-    ['Friends (1994) - 2ª Temporada Completa', [2], all],
-    ['Friends.1994.S01-10.Complete.1080p', all, all],
-    ['Friends.1994.S01-S10.1080p', all, all],
-    ['Friends (1994) - Temporadas 1 a 5', [1, 2, 3, 4, 5], all],
-    ['Friends (1994) - 1ª a 5ª Temporada', [1, 2, 3, 4, 5], all],
-    ['Friends (1994) - 1ª e 2ª Temporada', [1, 2], all],
-    ['Friends (1994) - 10 Temporadas', all, all],
-  ])('%s', (name, seasons, episodes) => {
+  const holds = (list: number[], n: number) => n === 0 || list.includes(n)
+  it.each<[string, number[], number[], LibraryFit]>([
+    ['Friends.1994.S02E03.mkv', [2], [3], 'yes'],
+    ['Friends.1994.2x03.mkv', [2], [3], 'yes'],
+    ['Friends.1994.S02E03-05.mkv', [2], [3, 4, 5], 'yes'],
+    ['Friends (1994) - S02E03 - E04.mkv', [2], [3, 4], 'yes'],
+    ['Friends (1994) S02 E03.mkv', [2], [3], 'yes'],
+    ['Friends (1994) S02 E 03.mkv', [2], [3], 'yes'],
+    ['Friends.1994.S02E03-10-bit.mkv', [2], [3], 'yes'],
+    ['Friends.1994.S02E03-10bit.mkv', [2], [3], 'yes'],
+    ['Friends.1994.S02E03.5.1.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - S02E03 - 5.1 Dublado.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódio 03 - 5.1 Dublado.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódio 03 - 7.1.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódio 03 - 2.0.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódio 03 - 1080p.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - 2ª Temporada Ep 03.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - 2ª Temporada - 03.mkv', [2], [3], 'maybe'],
+    ['Friends (1994) - 2ª Temporada - 03 - 5.1.mkv', [2], [3], 'maybe'],
+    ['Friends (1994) - 2ª Temp. - 03.mkv', [2], [3], 'maybe'],
+    ['Friends (1994) - 2a Temporada - 03.mkv', [2], [3], 'maybe'],
+    ['Friends (1994) 2nd Season - 03.mkv', [2], [3], 'maybe'],
+    ['Friends (1994) - Temporada 2 - 03.mkv', [2], [3], 'maybe'],
+    ['Friends (1994) - S02 - 03.mkv', [2], [3], 'maybe'],
+    ['Friends (1994) - 03 - 2ª Temporada.mkv', [2], [3], 'maybe'],
+    ['Friends (1994) - 2ª Temporada - 01-05', [2], [1, 2, 3, 4, 5], 'maybe'],
+    ['Friends.1994.S02.1080p', [2], all, 'maybe'],
+    ['Friends.1994.S02.5.1.1080p', [2], all, 'maybe'],
+    ['Friends.1994.S01-10bit', [1], all, 'maybe'],
+    ['Friends (1994) - 2ª Temporada Completa', [2], all, 'maybe'],
+    ['Friends (1994) - 2ª Temporada - 5.1 Dublado', [2], all, 'maybe'],
+    ['Friends.1994.Temporada.2.5.1.Dublado', [2], all, 'maybe'],
+    ['Friends.1994.S01-10.Complete.1080p', all, all, 'maybe'],
+    ['Friends.1994.S01-S10.1080p', all, all, 'maybe'],
+    ['Friends (1994) - Temporadas 1 a 5', [1, 2, 3, 4, 5], all, 'maybe'],
+    ['Friends (1994) - Temporadas 1 e 3', [1, 3], all, 'maybe'],
+    ['Friends (1994) - 1ª a 5ª Temporada', [1, 2, 3, 4, 5], all, 'maybe'],
+    ['Friends (1994) - 1ª e 2ª Temporada', [1, 2], all, 'maybe'],
+    ['Friends (1994) - 1ª e 3ª Temporadas', [1, 3], all, 'maybe'],
+    ['Friends (1994) - 1ª, 2ª e 5ª Temporadas', [1, 2, 5], all, 'maybe'],
+    ['Friends (1994) - S01 e S03', [1, 3], all, 'maybe'],
+    ['Friends (1994) - 10 Temporadas', all, all, 'maybe'],
+  ])('%s', (name, seasons, episodes, held) => {
     const wrong: string[] = []
-    const holds = (list: number[], n: number) => n === 0 || list.includes(n)
     for (const season of [0, ...all]) {
       for (const episode of [0, ...all]) {
         const fit = libraryFit(name, { title: 'Friends', aliases: [], year: 1994, season, episode })
-        const bad = holds(seasons, season) && holds(episodes, episode) ? 'no' : 'yes'
-        if (fit === bad) wrong.push(`S${season}E${episode}: ${fit}`)
+        const holding = episode === 0 ? 'yes' : held
+        const want = holds(seasons, season) && holds(episodes, episode) ? holding : 'no'
+        if (fit !== want) wrong.push(`S${season}E${episode}: ${fit}`)
       }
     }
     expect(wrong).toEqual([])
+  })
+
+  it('only offers what is inside a range of named episodes', () => {
+    const fit = (name: string, episode: number) =>
+      libraryFit(name, { title: 'Friends', aliases: [], year: 1994, season: 0, episode })
+    expect([1, 5, 12, 13].map(n => fit('Friends (1994) - Episódios 01 - 12', n))).toEqual(['yes', 'maybe', 'maybe', 'no'])
+    expect([3, 4].map(n => fit('Friends (1994) - Episódio 03 - 12 Homens.mkv', n))).toEqual(['yes', 'maybe'])
   })
 })
