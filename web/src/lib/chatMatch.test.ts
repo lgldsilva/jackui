@@ -346,6 +346,8 @@ describe('names against every season and episode', () => {
     ['Friends.1994.S02E03-05.mkv', [2], [3, 4, 5], 'yes'],
     ['Friends (1994) - S02E03 - E04.mkv', [2], [3, 4], 'yes'],
     ['Friends (1994) S02 E03.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - S02E03 e E04.mkv', [2], [3, 4], 'yes'],
+    ['Friends (1994) - S02E03 + E04.mkv', [2], [3, 4], 'yes'],
     ['Friends (1994) S02 E 03.mkv', [2], [3], 'yes'],
     ['Friends.1994.S02E03-10-bit.mkv', [2], [3], 'yes'],
     ['Friends.1994.S02E03-10bit.mkv', [2], [3], 'yes'],
@@ -427,6 +429,8 @@ describe('names against every season and episode', () => {
     ['Temporadas 1 a 3', [1, 2, 3], []],
     ['1ª a 3ª Temporada', [1, 2, 3], []],
     ['S01-03', [1], [2, 3]],
+    ['S01 e 03', [1], [3]],
+    ['5 Temporadas', [1, 2, 3, 4, 5], []],
   ])('%s: which seasons are sure', (tail, sure, likely) => {
     const got = { sure: [] as number[], likely: [] as number[] }
     for (let season = 1; season <= 12; season++) {
@@ -442,5 +446,48 @@ describe('names against every season and episode', () => {
       libraryFit(name, { title: 'Friends', aliases: [], year: 1994, season: 0, episode })
     expect([1, 5, 12, 13].map(n => fit('Friends (1994) - Episódios 01 - 12', n))).toEqual(['yes', 'maybe', 'maybe', 'no'])
     expect([3, 4].map(n => fit('Friends (1994) - Episódio 03 - 12 Homens.mkv', n))).toEqual(['yes', 'maybe'])
+  })
+})
+
+// Every way of writing the season with every way of writing the episodes: two
+// readings that work alone must not get in each other's way.
+describe('seasons and episodes written together', () => {
+  const seasons: Array<[string, number[], number[]]> = [
+    ['Temporada 2', [2], []], ['Season 2', [2], []], ['2ª Temporada', [2], []], ['2nd Season', [2], []],
+    ['S02', [2], []], ['Temporada 02', [2], []], ['Temporadas 1 e 2', [1], [2]], ['S01-S03', [1, 2, 3], []],
+    ['1ª a 3ª Temporada', [1, 2, 3], []],
+  ]
+  const episodes: Array<[string, number[], number[]]> = [
+    ['Episódio 04', [4], []], ['Ep 04', [4], []], ['EP04', [4], []], ['E04', [4], []], ['Episode 4', [4], []],
+    ['Episódios 04 e 06', [4, 6], []], ['Episódios 04, 05 e 06', [4, 5, 6], []], ['Episodes 4 & 6', [4, 6], []],
+    ['Episódio 04 e Episódio 05', [4, 5], []], ['Episódios 4 a 6', [4], [5, 6]], ['Episodes 04-06', [4], [5, 6]],
+    ['Eps 04-06', [4], [5, 6]], ['- 04', [], [4]], ['- 04-06', [], [4, 5, 6]],
+    ['6 Episódios', [], [1, 2, 3, 4, 5, 6, 7]], ['Completa 6 eps', [], [1, 2, 3, 4, 5, 6, 7]],
+    ['Completa', [], [1, 2, 3, 4, 5, 6, 7]],
+  ]
+  const tails = ['', '.mkv', ' - 5.1 Dublado.mkv', ' 1080p x265 10bit', ' [Dual Áudio]']
+  const fitOf = (sure: number[], likely: number[], n: number): LibraryFit => {
+    if (n === 0 || sure.includes(n)) return 'yes'
+    return likely.includes(n) ? 'maybe' : 'no'
+  }
+  const worst = (a: LibraryFit, b: LibraryFit): LibraryFit =>
+    (['no', 'maybe', 'yes'] as const).find(fit => fit === a || fit === b)!
+  const names = seasons.flatMap(s => episodes.flatMap(e => [' ', ' - ', ', '].flatMap(sep =>
+    tails.map(tail => ({ name: `Friends (1994) - ${s[0]}${sep}${e[0]}${tail}`.replace(/[-,] - /, '- '), s, e })))))
+    // "S01-S03 E04" reads as S03E04, and rightly so.
+    .filter(({ name }) => !/S03\W+E04/.test(name))
+
+  it(`reads all ${names.length} names`, () => {
+    const wrong: string[] = []
+    for (const { name, s, e } of names) {
+      for (let season = 0; season <= 7; season++) {
+        for (let episode = 0; episode <= 7; episode++) {
+          const want = worst(fitOf(s[1], s[2], season), fitOf(e[1], e[2], episode))
+          const fit = libraryFit(name, { title: 'Friends', aliases: [], year: 1994, season, episode })
+          if (fit !== want) wrong.push(`${name} | S${season}E${episode}: ${fit}, not ${want}`)
+        }
+      }
+    }
+    expect(wrong.slice(0, 40)).toEqual([])
   })
 })

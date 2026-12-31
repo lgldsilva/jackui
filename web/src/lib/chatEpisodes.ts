@@ -14,14 +14,15 @@ const CH_LAYOUT_RE = /(?:^|[^a-z0-9])(?:[579][._\s]1[._\s][246]|[1-9][._\s]\d)[.
 const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.[0-9](?:\.[0-9])?(?:ch)?(?=$|[^a-z0-9])/gi
 // The usual layouts written alone ("5.1", "2.0"), told apart from "Temporada.2.5.1".
 const BARE_LAYOUT_RE = /(?:^|[^a-z0-9])[1-9]\.[01](?:\.[246])?(?=$|[^a-z0-9])/gi
-// "6 episódios", "2 OVAs": how many, not which.
-const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s-]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|dvds)(?=$|[^a-z0-9])/gi
+// "6 episódios", "2 OVAs": how many, not which. A number after the word, as in
+// "Temporada 2 Episódios 3 e 4", means the one before it is no count.
+const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|dvds)(?=$|[^a-z0-9])(?![._\s-]*\d)/gi
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
-const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[\s-]*(e\d{1,3}(?:\s*e\d{1,3})*)(?:(?:-e?|\s+-\s*e)(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
+const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[\s-]*(e\d{1,3}(?:(?:\s*[,&+]?\s*|\s+(?:e|and)\s+)e\d{1,3})*)(?:(?:-e?|\s+-\s*e)(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
 // Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
-const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episodios?|episodes?)\s?)(\d{1,3})((?:(?:\s*[,&+]\s*|\s+(?:e|and)\s+)\d{1,3})+)?(?:\s*(?:-|a|to)\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
+const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episodios?|episodes?)\s?)(\d{1,3})((?:(?:\s*[,&+]\s*|\s+(?:e|and)\s+)(?:e|(?:eps?|episodios?|episodes?)\s?)?\d{1,3})+)?(?:\s*(?:-|a|to)\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
 const DASHED_EPISODE_RE = /\s-\s*(\d{1,3})(?:\s*-\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
 const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)(?:\s*|-)(\d{1,3})\b/gi
 // "2nd season", "2ª temporada", "2ª temp"; "2 temporada" unless a number follows.
@@ -59,8 +60,9 @@ function expandEpisodeList(epGroup: string, rangeEnd?: string): number[] {
 function stripMeasures(name: string): string {
   return [
     DIMENSION_RE, CH_LAYOUT_RE, BARE_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
-    CODEC_RE, AUDIO_CODEC_CH_RE, COUNT_RE,
+    CODEC_RE, AUDIO_CODEC_CH_RE,
   ].reduce((rest, re) => rest.replace(re, ' '), name)
+    .replace(COUNT_RE, ' ')
 }
 
 function spaced(name: string): string {

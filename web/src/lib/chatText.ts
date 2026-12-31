@@ -41,8 +41,8 @@ export function normalizeText(value: string): string {
     .replace(/['’]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     // The apostrophe left out or turned into a separator: Schindler.s, Don.t, L.A.
-    .replace(/(?<=[a-z]) (s|t|re|ve|ll|m)(?= |$)/g, '$1')
-    .replace(/(?<=^| )([ld]) (?=[aeiouh])/g, '$1')
+    .replace(/([a-z]) (s|t|re|ve|ll|m)(?= |$)/g, '$1$2')
+    .replace(/(^| )([ld]) (?=[aeiouh])/g, '$1$2')
     .trim()
 }
 
