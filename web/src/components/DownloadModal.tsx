@@ -1,13 +1,14 @@
 import type { TFunction } from 'i18next'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { Download, Loader2, Clock, Server } from 'lucide-react'
+import { Download, Loader2, Server } from 'lucide-react'
 import {
   SearchResult, DownloadClient, getClients, downloadTorrent, StreamFile, isWholeTorrentSelection,
   dedupCheck, DedupCheckResult,
 } from '../api/client'
 import { Sheet } from './Sheet'
+import { RecentPathsInput } from './RecentPathsInput'
 import { load, save, pushMRU } from '../lib/storage'
 import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
 import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
@@ -79,7 +80,6 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
   const [successInfo, setSuccessInfo] = useState<SuccessInfo | null>(null)
-  const [showRecent, setShowRecent] = useState(false)
   // Torrent files preview — when destination = internal JackUI, the picker shows
   // the list for the user to check/uncheck what to download. null = still loading
   // or external destination (an external client downloads everything, no way to filter).
@@ -89,7 +89,6 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // A Drive destination is only offered by the internal picker, so it implies the internal client.
   const driveDest = selectedClientId === INTERNAL_ID ? dest.drive : null
   const submitDrive = useDriveDirectSubmit()
-  const pathInputRef = useRef<HTMLInputElement>(null)
   const { session, renew } = useDownloadOpening(result)
   const [notice, setNotice] = useState<SessionNoticeKind | null>(null)
   // clientsLoaded avoids the modal flash while the client list loads.
@@ -357,12 +356,6 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     }
   }
 
-  const pickRecentPath = (p: string) => {
-    setSavePath(p)
-    setShowRecent(false)
-    pathInputRef.current?.focus()
-  }
-
   if (!result) return null
   // Still deciding (loading clients) — don't flash the modal.
   if (!clientsLoaded) return null
@@ -464,54 +457,20 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
             <DriveLargeWarning info={largeDrive.info} confirmed={largeDrive.confirmed} onConfirm={largeDrive.setConfirmed} />
           )}
 
-          <div className={`relative ${selectedClientId === INTERNAL_ID ? 'hidden' : ''}`}>
-            <label className="block text-sm font-medium text-text-primary mb-1.5">
-              {t('downloads.modal.destFolder')}{' '}
-              <span className="text-text-muted font-normal">{t('downloads.modal.optional')}</span>
-            </label>
-            <div className="relative">
-              <input
-                ref={pathInputRef}
-                type="text"
-                value={savePath}
-                onChange={(e) => setSavePath(e.target.value)}
-                onFocus={() => setShowRecent(recentPaths.length > 0)}
-                onBlur={() => setTimeout(() => setShowRecent(false), 150)}
-                placeholder="/downloads/movies"
-                className="input-field pr-10"
-              />
-              {recentPaths.length > 0 && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => { e.preventDefault(); setShowRecent(s => !s) }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
-                  title={t('downloads.modal.recentFolders')}
-                >
-                  <Clock className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            {showRecent && recentPaths.length > 0 && (
-              <div className="absolute z-10 left-0 right-0 mt-1 bg-surface border border-default rounded-lg shadow-xl max-h-48 overflow-y-auto">
-                {recentPaths.map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onMouseDown={(e) => { e.preventDefault(); pickRecentPath(p) }}
-                    className="w-full text-left px-3 py-2 text-sm text-text-primary hover:bg-surface-secondary transition-colors truncate"
-                    title={p}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <RecentPathsInput
+            id="download-save-path"
+            label={t('downloads.modal.destFolder')}
+            optionalLabel={t('downloads.modal.optional')}
+            recentLabel={t('downloads.modal.recentFolders')}
+            value={savePath}
+            onChange={setSavePath}
+            recentPaths={recentPaths}
+            className={selectedClientId === INTERNAL_ID ? 'hidden' : ''}
+          />
 
           {needsReload && !success && <InterruptedNotice kind={notice ?? 'interrupted'} onReload={reload} />}
           {error && (
-            <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg p-3">
+            <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg p-3">
               {error}
             </div>
           )}

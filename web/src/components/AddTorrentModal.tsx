@@ -1,8 +1,9 @@
 import { useState, useRef, DragEvent, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { UploadCloud, Link2, Loader2, AlertCircle, Trash2, ChevronDown, ChevronUp, CheckCircle2, Server, Clock } from 'lucide-react'
+import { UploadCloud, Link2, Loader2, AlertCircle, Trash2, ChevronDown, ChevronUp, CheckCircle2, Server } from 'lucide-react'
 import { streamAdd, streamAddTorrentFile, streamMetadata, getClients, DownloadClient } from '../api/client'
 import { Sheet } from './Sheet'
+import { RecentPathsInput } from './RecentPathsInput'
 import { load, save, pushMRU } from '../lib/storage'
 import { uid } from '../lib/uid'
 import { errMessage } from '../lib/errMessage'
@@ -45,7 +46,6 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
   const [selectedClientId, setSelectedClientId] = useState('')
   const [savePath, setSavePath] = useState('')
   const [recentPaths, setRecentPaths] = useState<string[]>([])
-  const [showRecent, setShowRecent] = useState(false)
   // Where an internal download lands: a homelab folder or a Drive destination.
   const [dest, setDest] = useState<Picked>(EMPTY_DEST)
   // Bumped on every reset so the picker remounts with an empty selection; a
@@ -80,7 +80,6 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
     !largeDrive.confirmed
   
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const pathInputRef = useRef<HTMLInputElement>(null)
 
   // Load clients and paths when modal opens
   useEffect(() => {
@@ -303,12 +302,6 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
     }
   }
 
-  const pickRecentPath = (p: string) => {
-    setSavePath(p)
-    setShowRecent(false)
-    pathInputRef.current?.focus()
-  }
-
   return (
     <Sheet
       open
@@ -368,7 +361,7 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
     >
       <div className="space-y-4">
           {error && (
-            <div className="flex items-start gap-2 bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5 text-xs">
+            <div role="alert" className="flex items-start gap-2 bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-3 py-2.5 text-xs">
               <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
               <span>{error}</span>
             </div>
@@ -395,7 +388,6 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
                 onDragLeave={handleDrag}
                 onDrop={handleDrop}
                 onClick={() => fileInputRef.current?.click()}
-                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click() }}
                 className={`
                   w-full border-2 border-dashed rounded-xl p-8 flex flex-col items-center justify-center gap-3 cursor-pointer transition-all duration-200
                   ${dragActive
@@ -427,11 +419,15 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
 
               {/* Paste Magnets Area */}
               <div className="space-y-2">
+                <label htmlFor="magnet-links" className="sr-only">
+                  {t('downloads.addTorrent.magnetLabel')}
+                </label>
                 <textarea
+                  id="magnet-links"
                   value={magnets}
                   onChange={e => setMagnets(e.target.value)}
                   placeholder={t('downloads.addTorrent.magnetPlaceholder')}
-                  className="w-full h-36 bg-surface border border-default rounded-xl px-3.5 py-2.5 text-sm text-text-primary placeholder-gray-600 focus:outline-none focus:border-cyan-500 transition-colors font-mono resize-none"
+                  className="w-full h-36 bg-surface border border-default rounded-xl px-3.5 py-2.5 text-base text-text-primary placeholder-gray-600 focus:outline-none focus:border-cyan-500 transition-colors font-mono resize-none"
                 />
                 <p className="text-[10px] text-text-muted">
                   {t('downloads.addTorrent.magnetHint')}
@@ -451,7 +447,7 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
                     id="download-dest"
                     value={selectedClientId}
                     onChange={(e) => setSelectedClientId(e.target.value)}
-                    className="w-full bg-surface border border-default rounded-lg px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-cyan-500 transition-colors cursor-pointer"
+                    className="w-full bg-surface border border-default rounded-lg px-3 py-2 text-text-primary text-base focus:outline-none focus:border-cyan-500 transition-colors cursor-pointer"
                   >
                     <option value={INTERNAL_ID}>{t('downloads.addTorrent.internalOption')}</option>
                     {clients.map((c) => (
@@ -469,51 +465,18 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
 
                 </div>
 
-                <div className={`relative ${selectedClientId === INTERNAL_ID ? 'opacity-50 pointer-events-none' : ''}`}>
-                  <label htmlFor="save-path" className="block text-xs font-medium text-text-secondary mb-1.5 uppercase tracking-wider">
-                    {t('downloads.addTorrent.destFolder')} <span className="text-text-muted font-normal">{t('downloads.addTorrent.optional')}</span>
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="save-path"
-                      ref={pathInputRef}
-                      type="text"
-                      value={savePath}
-                      disabled={selectedClientId === INTERNAL_ID}
-                      onChange={(e) => setSavePath(e.target.value)}
-                      onFocus={() => setShowRecent(recentPaths.length > 0)}
-                      onBlur={() => setTimeout(() => setShowRecent(false), 150)}
-                      placeholder="/downloads/movies"
-                      className="w-full bg-surface border border-default rounded-lg px-3 py-2 pr-10 text-text-primary text-sm focus:outline-none focus:border-cyan-500 transition-colors"
-                    />
-                    {recentPaths.length > 0 && selectedClientId !== INTERNAL_ID && (
-                      <button
-                        type="button"
-                        onMouseDown={(e) => { e.preventDefault(); setShowRecent(s => !s) }}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
-                        title={t('downloads.addTorrent.recentFolders')}
-                      >
-                        <Clock className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-
-                  {showRecent && recentPaths.length > 0 && (
-                    <div className="absolute z-10 left-0 right-0 mt-1 bg-surface border border-default rounded-lg shadow-xl max-h-48 overflow-y-auto">
-                      {recentPaths.map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onMouseDown={(e) => { e.preventDefault(); pickRecentPath(p) }}
-                          className="w-full text-left px-3 py-2 text-sm text-text-primary hover:bg-surface-secondary transition-colors truncate"
-                          title={p}
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <RecentPathsInput
+                  id="save-path"
+                  label={t('downloads.addTorrent.destFolder')}
+                  optionalLabel={t('downloads.addTorrent.optional')}
+                  labelClassName="block text-xs font-medium text-text-secondary mb-1.5 uppercase tracking-wider"
+                  recentLabel={t('downloads.addTorrent.recentFolders')}
+                  value={savePath}
+                  onChange={setSavePath}
+                  recentPaths={recentPaths}
+                  disabled={selectedClientId === INTERNAL_ID}
+                  className={selectedClientId === INTERNAL_ID ? 'opacity-50 pointer-events-none' : ''}
+                />
               </div>
 
               {/* Destination picker (homelab folder or Google Drive) — internal
@@ -549,19 +512,24 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1">
                           {(item.files?.length ?? 0) > 0 && selectedClientId === INTERNAL_ID && (
                             <button
+                              type="button"
                               onClick={() => toggleExpandItem(item.id)}
-                              className="text-text-secondary hover:text-text-primary p-1 rounded-lg hover:bg-surface-secondary transition-colors"
+                              aria-label={t('downloads.addTorrent.configureFilesFor', { name: item.name })}
+                              aria-expanded={Boolean(item.expanded)}
+                              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-text-secondary hover:text-text-primary rounded-lg hover:bg-surface-secondary transition-colors"
                               title={t('downloads.addTorrent.configureFiles')}
                             >
                               {item.expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                             </button>
                           )}
                           <button
+                            type="button"
                             onClick={() => handleRemoveItem(item.id)}
-                            className="text-text-muted hover:text-red-400 p-1 rounded-lg hover:bg-surface-secondary transition-colors"
+                            aria-label={t('downloads.addTorrent.removeTorrentFor', { name: item.name })}
+                            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-text-muted hover:text-red-400 rounded-lg hover:bg-surface-secondary transition-colors"
                             title={t('downloads.addTorrent.removeTorrent')}
                           >
                             <Trash2 className="w-4 h-4" />
