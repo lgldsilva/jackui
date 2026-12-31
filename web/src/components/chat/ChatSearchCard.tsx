@@ -1,20 +1,45 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Download, ExternalLink } from 'lucide-react'
+import { Download, ExternalLink } from 'lucide-react'
 import type { ChatIntent } from '../../api/chat'
 import type { SearchResult } from '../../api/client'
 import { formatBytes } from '../../lib/format'
 import { searchHref } from '../../lib/cardNav'
-import { audioFlagBadgeList } from '../ResultCard'
+import { resultIdentity, type RankedResult, type RankedSearch, type RankReason } from '../../lib/chatRank'
 
 type ChatSearchCardProps = {
   readonly intent: ChatIntent
   readonly query: string
-  readonly items: SearchResult[]
-  readonly totalGroups: number
-  readonly filterRelaxed: boolean
+  readonly ranked: RankedSearch
   readonly canDownload: boolean
   readonly onDownload: (result: SearchResult) => void
+}
+
+type RowProps = {
+  readonly canDownload: boolean
+  readonly onDownload: (result: SearchResult) => void
+}
+
+type ListProps = RowProps & { readonly items: readonly RankedResult[] }
+
+const REASON_KEY: Readonly<Record<RankReason, string>> = {
+  title: 'chat.search.reason.title',
+  titleWords: 'chat.search.reason.titleWords',
+  year: 'chat.search.reason.year',
+  noYear: 'chat.search.reason.noYear',
+  oddYear: 'chat.search.reason.oddYear',
+  otherSeries: 'chat.search.reason.otherSeries',
+  season: 'chat.search.reason.season',
+  noSeason: 'chat.search.reason.noSeason',
+  seasonPack: 'chat.search.reason.seasonPack',
+  loneEpisode: 'chat.search.reason.loneEpisode',
+  episode: 'chat.search.reason.episode',
+  noEpisode: 'chat.search.reason.noEpisode',
+  episodePack: 'chat.search.reason.episodePack',
+  episodeUnmarked: 'chat.search.reason.episodeUnmarked',
+  dualDub: 'chat.search.dualUnknown',
+  conflict: 'chat.search.reason.conflict',
 }
 
 function filterSummary(intent: ChatIntent, t: (k: string) => string): string[] {
@@ -25,121 +50,184 @@ function filterSummary(intent: ChatIntent, t: (k: string) => string): string[] {
   return tags
 }
 
-export default function ChatSearchCard({
-  intent,
-  query,
-  items,
-  totalGroups,
-  filterRelaxed,
-  canDownload,
-  onDownload,
-}: ChatSearchCardProps) {
+export default function ChatSearchCard({ intent, query, ranked, canDownload, onDownload }: ChatSearchCardProps) {
   const { t } = useTranslation()
-  const tags = filterSummary(intent, t)
-
+  const { serve, uncertain, other, total } = ranked
+  const found = total.serve + total.uncertain + total.other
   return (
     <div className="card space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-1 min-w-0">
-          <h3 className="text-sm font-semibold text-text-primary break-words">
-            {t('chat.search.heading', { query })}
-          </h3>
-          {tags.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {tags.map((tag) => (
-                <span key={tag} className="text-[11px] px-1.5 py-0.5 rounded bg-surface-tertiary text-text-secondary">
-                  {tag}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-        <Link
-          to={searchHref(query)}
-          className="text-xs font-medium text-[var(--accent)] hover:underline inline-flex items-center gap-1 min-h-[36px] whitespace-nowrap"
-        >
-          <ExternalLink className="w-3.5 h-3.5" aria-hidden />
-          {t('chat.search.fullSearch')}
-        </Link>
-      </div>
-
-      {filterRelaxed && (
-        <p className="flex items-start gap-2 text-xs rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 px-3 py-2">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden />
-          <span>{t('chat.search.filterRelaxed')}</span>
-        </p>
-      )}
-
-      {items.length === 0 ? (
+      <CardHeader query={query} tags={filterSummary(intent, t)} />
+      {found === 0 && (
         <p className="text-sm text-text-secondary">{t('chat.search.empty', { query })}</p>
-      ) : (
-        <ul className="divide-y divide-default">
-          {items.map((result, idx) => (
-            <SearchResultRow
-              key={result.infoHash || `${result.tracker}-${idx}`}
-              result={result}
-              canDownload={canDownload}
-              onDownload={onDownload}
-            />
-          ))}
-        </ul>
       )}
-
-      {totalGroups > items.length && (
-        <p className="text-xs text-text-muted">
-          {t('chat.search.moreAvailable', { shown: items.length, total: totalGroups })}
-        </p>
+      {found > 0 && total.serve + total.uncertain === 0 && (
+        <p className="text-sm text-text-secondary">{t('chat.search.noneMatched')}</p>
       )}
+      <Section heading={t('chat.search.section.serve')} items={serve} total={total.serve} canDownload={canDownload} onDownload={onDownload} />
+      <Section heading={t('chat.search.section.uncertain')} items={uncertain} total={total.uncertain} canDownload={canDownload} onDownload={onDownload} />
+      <OthersSection items={other} total={total.other} canDownload={canDownload} onDownload={onDownload} />
     </div>
   )
 }
 
-function SearchResultRow({
-  result,
-  canDownload,
-  onDownload,
-}: {
-  readonly result: SearchResult
-  readonly canDownload: boolean
-  readonly onDownload: (r: SearchResult) => void
-}) {
+function CardHeader({ query, tags }: { readonly query: string; readonly tags: readonly string[] }) {
   const { t } = useTranslation()
-  const badges = audioFlagBadgeList(result.audioFlags)
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="space-y-1 min-w-0">
+        <h3 className="text-sm font-semibold text-text-primary break-words">
+          {t('chat.search.heading', { query })}
+        </h3>
+        {tags.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {tags.map((tag) => (
+              <span key={tag} className="text-[11px] px-1.5 py-0.5 rounded bg-surface-tertiary text-text-secondary">
+                {tag}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      <Link
+        to={searchHref(query)}
+        className="text-xs font-medium text-[var(--accent)] hover:underline inline-flex items-center gap-1 min-h-[36px] whitespace-nowrap"
+      >
+        <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+        {t('chat.search.fullSearch')}
+      </Link>
+    </div>
+  )
+}
+
+function Section({ heading, items, total, canDownload, onDownload }: ListProps & {
+  readonly heading: string
+  readonly total: number
+}) {
+  if (items.length === 0) return null
+  return (
+    <section className="space-y-1">
+      <SectionHeading>{heading}</SectionHeading>
+      <ResultList items={items} canDownload={canDownload} onDownload={onDownload} />
+      <MoreLine shown={items.length} total={total} />
+    </section>
+  )
+}
+
+// Collapsed by default: the person asked for one thing, these are others.
+function OthersSection({ items, total, canDownload, onDownload }: ListProps & { readonly total: number }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  if (total === 0) return null
+  return (
+    <section className="space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SectionHeading>{t('chat.search.section.other', { count: total })}</SectionHeading>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="btn-secondary min-h-[36px] text-xs"
+        >
+          {open ? t('chat.search.hideOthers') : t('chat.search.showOthers')}
+        </button>
+      </div>
+      {open && (
+        <>
+          <ResultList items={items} canDownload={canDownload} onDownload={onDownload} />
+          <MoreLine shown={items.length} total={total} />
+        </>
+      )}
+    </section>
+  )
+}
+
+const SectionHeading = ({ children }: { readonly children: React.ReactNode }) => (
+  <h3 className="text-xs font-semibold uppercase tracking-wide text-text-secondary">{children}</h3>
+)
+
+function MoreLine({ shown, total }: { readonly shown: number; readonly total: number }) {
+  const { t } = useTranslation()
+  if (shown >= total) return null
+  return (
+    <p className="text-xs text-text-muted">
+      {t('chat.search.moreAvailable', { shown, total })}
+    </p>
+  )
+}
+
+function ResultList({ items, canDownload, onDownload }: ListProps) {
+  return (
+    <ul className="divide-y divide-default">
+      {items.map((item) => (
+        <SearchResultRow key={resultIdentity(item)} item={item} canDownload={canDownload} onDownload={onDownload} />
+      ))}
+    </ul>
+  )
+}
+
+function SearchResultRow({ item, canDownload, onDownload }: RowProps & { readonly item: RankedResult }) {
+  const { t } = useTranslation()
   return (
     <li className="py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 space-y-1">
-        <p className="text-sm text-text-primary break-words">{result.title}</p>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
-          {result.tracker && <span>{result.tracker}</span>}
-          <span>{formatBytes(result.size)}</span>
-          <span className="text-green-700 dark:text-green-400">
-            {t('chat.search.seeders', { count: result.seeders })}
-          </span>
-          {result.quality?.resolution && (
-            <span className="text-[10px] uppercase font-medium px-1.5 py-0.5 rounded bg-surface-tertiary text-text-primary">
-              {result.quality.resolution}
-            </span>
-          )}
-          {badges.map((b) => (
-            <span
-              key={b.key}
-              className={`text-[10px] uppercase font-medium border px-1.5 py-0.5 rounded whitespace-nowrap ${b.className}`}
-            >
-              {b.label}
-            </span>
-          ))}
-        </div>
+        <p className="text-sm text-text-primary break-words">{item.title}</p>
+        <RowFacts item={item} />
+        {item.rank.reason && (
+          <p className={`text-xs ${item.rank.verdict === 'other' ? 'text-text-muted' : 'text-amber-700 dark:text-amber-300'}`}>
+            {t(REASON_KEY[item.rank.reason])}
+          </p>
+        )}
       </div>
-      {canDownload && (
-        <button
-          type="button"
-          onClick={() => onDownload(result)}
-          className="btn-primary min-h-[40px] text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap self-start sm:self-center"
-        >
-          <Download className="w-3.5 h-3.5" aria-hidden />
-          {t('chat.search.download')}
-        </button>
-      )}
+      {canDownload && <DownloadButton onClick={() => onDownload(item)} />}
     </li>
+  )
+}
+
+function RowFacts({ item }: { readonly item: RankedResult }) {
+  const { t } = useTranslation()
+  const flags = item.audioFlags
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
+      {item.tracker && <span>{item.tracker}</span>}
+      <span>{formatBytes(item.size)}</span>
+      {item.rank.seenBefore
+        ? <Chip label={t('chat.search.seenBefore')} />
+        : (
+          <span className="text-green-700 dark:text-green-400">
+            {t('chat.search.seeders', { count: item.rank.seeds })}
+          </span>
+        )}
+      {item.quality?.resolution && (
+        <span className="text-[10px] uppercase font-medium px-1.5 py-0.5 rounded bg-surface-tertiary text-text-primary">
+          {item.quality.resolution}
+        </span>
+      )}
+      {flags?.dub && <Chip label={t('chat.search.dubbed')} />}
+      {/* The uncertain reason already says it: do not print the same sentence twice. */}
+      {!flags?.dub && flags?.dual && item.rank.reason !== 'dualDub' && (
+        <Chip label={t('chat.search.dualUnknown')} className="normal-case" />
+      )}
+      {item.rank.complete && <Chip label={t('chat.search.completeSeason')} />}
+    </div>
+  )
+}
+
+const Chip = ({ label, className = '' }: { readonly label: string; readonly className?: string }) => (
+  <span className={`text-[10px] uppercase font-medium border border-default rounded px-1.5 py-0.5 whitespace-nowrap ${className}`}>
+    {label}
+  </span>
+)
+
+function DownloadButton({ onClick }: { readonly onClick: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="btn-primary min-h-[40px] text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap self-start sm:self-center"
+    >
+      <Download className="w-3.5 h-3.5" aria-hidden />
+      {t('chat.search.download')}
+    </button>
   )
 }

@@ -123,14 +123,14 @@ function startsWithTokens(name: string, target: readonly string[]): boolean {
 
 // "Up" is also a word of "Up in the Air". Words that belong neither to the title
 // nor to its aliases may be a translated title or another film: only a person can tell.
-function onlyTitleWords(name: string, phrases: readonly string[]): boolean {
+export function onlyTitleWords(name: string, phrases: readonly string[]): boolean {
   const marked = normalizeSeparators(stripTechMetadata(withoutPrefix(name), '|'), true)
   const known = new Set(['1', 'us', 'uk', ...phrases.flatMap(normalizeTokens)])
   return normalizeTokens(marked.split(TITLE_END_RE)[0])
     .every(tok => known.has(tok) || STOP_WORDS.has(tok) || MARKER_RE.test(tok))
 }
 
-function phraseMatches(phrase: string, name: string): boolean {
+export function phraseMatches(phrase: string, name: string): boolean {
   const target = matchTargetTokens(phrase)
   if (target.length === 0) return false
   const plain = stripTechMetadata(name)

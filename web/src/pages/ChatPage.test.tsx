@@ -209,7 +209,7 @@ describe('ChatPage', () => {
     expect(await screen.findByText('Duna.2021.1080p')).toBeInTheDocument()
   })
 
-  it('renders search card, shows filter-relaxed warning, opens DownloadModal only on click', async () => {
+  it('renders search card with the requested tags, and opens DownloadModal only on click', async () => {
     m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', season: 2, resolution: '2160p', audio: 'dual' }))
     m.search.mockResolvedValueOnce([result({ title: 'Ruptura.S02.1080p', quality: { resolution: '1080p' }, audioFlags: undefined })])
 
@@ -218,7 +218,12 @@ describe('ChatPage', () => {
     send('procura Ruptura S02 em 4K dual')
 
     expect(await screen.findByText('Ruptura.S02.1080p')).toBeInTheDocument()
-    expect(screen.getByText(/no result matched/i)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Matches' })).toBeInTheDocument()
+    // The 1080p season pack still serves: not meeting the asked tags is not a reason to hide it.
+    expect(screen.queryByText(/no result matched/i)).not.toBeInTheDocument()
+    expect(screen.getByText('2160p')).toBeInTheDocument()
+    expect(screen.getByText('Dual audio')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /uncertain|others/i })).not.toBeInTheDocument()
     expect(screen.queryByTestId('download-modal')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /search on full page/i })).toHaveAttribute('href', '/search?q=Ruptura%20S02')
 
@@ -226,6 +231,37 @@ describe('ChatPage', () => {
     expect(screen.getByTestId('download-modal')).toHaveTextContent('Ruptura.S02.1080p')
     fireEvent.click(screen.getByRole('button', { name: /close modal/i }))
     expect(screen.queryByTestId('download-modal')).not.toBeInTheDocument()
+  })
+
+  it('keeps what serves, what is uncertain and the others apart: seeds never outrank the verdict', async () => {
+    m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', aliases: ['Severance'], year: 2022, kind: 'tv', season: 2, episode: 3 }))
+    const hash = (c: string) => c.repeat(40)
+    const release = (id: string, title: string, extra: Partial<SearchResult>) =>
+      result({ title, infoHash: hash(id), magnetUri: `magnet:?xt=urn:btih:${hash(id)}`, audioFlags: undefined, ...extra })
+    m.search.mockResolvedValueOnce([
+      release('1', 'Ruptura.S02E03.2025.1080p.WEB-DL', { seeders: 38 }),
+      release('2', 'Severance.S02.1080p.WEB-DL', { seeders: 70 }),
+      release('3', 'Severance.S01E03.1080p', { seeders: 90 }),
+      release('4', 'Ruptura.S02E03.1080p.WEB-DL', { seeders: 900, cached: true }),
+    ])
+
+    renderChat()
+    await acceptNotice()
+    send('procura Ruptura S02E03')
+
+    expect(await screen.findByText('Ruptura.S02E03.2025.1080p.WEB-DL')).toBeInTheDocument()
+    expect(screen.getByText('38 seeders')).toBeInTheDocument()
+    // Only the history knows this one: it is shown, without claiming its old seeds.
+    expect(screen.getByText('Ruptura.S02E03.1080p.WEB-DL')).toBeInTheDocument()
+    expect(screen.getByText('seen before')).toBeInTheDocument()
+    expect(screen.queryByText('900 seeders')).not.toBeInTheDocument()
+    expect(screen.getByText('Season pack: it should be inside')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Others (1)' })).toBeInTheDocument()
+    expect(screen.queryByText('Severance.S01E03.1080p')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }))
+    expect(screen.getByText('Severance.S01E03.1080p')).toBeInTheDocument()
+    expect(screen.getByText('Another season')).toBeInTheDocument()
   })
 
   it('renders empty search card, retries transient errors, and launches search from suggestions and empty examples', async () => {

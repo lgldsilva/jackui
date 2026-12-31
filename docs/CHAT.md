@@ -62,9 +62,58 @@ responde `404`. Ao receber `404`, a tela relê `/api/auth/config`.
   falhou (IA, acervo ou fontes) e **Tentar de novo** repete apenas a etapa que
   falhou sem chamar a IA outra vez quando ela já respondeu. Iniciar outra busca
   cancela a anterior e remove o cartão de carregamento substituído.
-- **Fontes (`search`):** consulta `GET /api/search` (sem SSE), agrupa por
-  `infoHash` e filtra por resolução e áudio (`dub`/`dual`). Se nada passar pelo
-  filtro, mostra os grupos com aviso. O botão **Baixar** só aparece com permissão
+- **Fontes (`search`):** consulta `GET /api/search` (sem SSE). Cada resultado é
+  **avaliado antes** de agrupar por `infoHash` (`web/src/lib/chatRank.ts`), para
+  a evidência de cada linha sobreviver à junção: o grupo fica com o melhor membro
+  compatível (nome, resolução, áudio e o maior nº de seeds das linhas ao vivo);
+  linhas do mesmo torrent que se contradizem (outro título, temporada, episódio
+  ou ano) deixam o grupo **incerto**. Sem hash (tracker privado, só link), a
+  identidade é nome, tamanho, tracker e link. A avaliação reutiliza os
+  extratores do acervo (`extractSeasons`, `extractSeasonEpisodes`, `loneEpisodes`,
+  `extractYears`, `phraseMatches`, `onlyTitleWords`); a única regex nova é
+  `complet[ao|e]`. `libraryFit` e o agrupamento das outras telas não mudam.
+
+  A tela mostra três seções, nesta ordem, e seeds nunca ultrapassam o veredito:
+
+  - **Serve**: o que foi pedido. Episódio marcado (`S02E03`, `E03`,
+    `Temporada 2 Episódio 03`, faixas como `S02E03E04` e `S02E03-04`) ou pacote da
+    temporada pedida. Diz **temporada completa** só quando o nome diz
+    (`Complete`, `Completa`).
+  - **Incerto** (com o motivo): pode ser, mas o nome não garante.
+  - **Outros** (recolhido, com a contagem e **Mostrar**): outra temporada,
+    outro episódio, outro título, outro ano.
+
+  | Pedido | Serve | Incerto | Outros |
+  |---|---|---|---|
+  | Temporada | pacote da temporada, marcada e sem episódio | nome sem temporada; pacote de várias temporadas que inclui a pedida | episódio avulso; outra temporada |
+  | Episódio | episódio marcado | pacote da temporada (deve estar nele); nome sem episódio; número sem a palavra "episódio" dentro da faixa | outro episódio; outra temporada |
+  | Só a série | qualquer coisa da série | — | — |
+
+  Ano: filme com ano diferente é **outro**; ano pedido e ausente no nome é
+  **incerto**; número que parece ano mas pertence a outro título
+  (`Blade.Runner.2049.2017`, ou ano futuro sem ano pedido) é **incerto**. Em série
+  o ano do nome pode ser o da temporada: só ano **anterior à estreia** é outro;
+  igual ou posterior serve — vira incerto quando o catálogo (parâmetro opcional
+  `candidates`, PR 3) mostra outra série de mesmo título com aquele ano, e nome
+  sem ano vira incerto quando existe essa outra série. Dublagem: `DUAL` não prova
+  português (`DUAL RU-EN` existe); pedido "dublado", `DUAL` sem `DUB` é incerto.
+  Resolução e áudio pedidos não escondem nada: quem não atende fica depois, na
+  mesma seção.
+
+  Ordem dentro das seções: atende ao pedido (resolução, áudio) → não é cópia de
+  cinema (`CAM`, `TS`) → tem seeds atuais → 1080p, 2160p, 720p, resto → faixa de
+  seeds (≥20, 5–19, 1–4, 0) → menor tamanho → `infoHash`. O limite de 10 é por
+  seção e vem **depois** da ordenação; o que ficou de fora aparece como
+  "Mostrando X de Y grupos". Resultado que só o histórico conhece (`cached`, sem
+  linha ao vivo) aparece com **visto antes**, sem contar os seeds antigos como
+  disponíveis.
+
+  Provas em `chatRank.test.ts`: tabela com 106 nomes reais de release em 20
+  pedidos (seção e primeiro lugar esperados, por hash), e as propriedades — a
+  ordem de entrada não muda o resultado; nenhum "outro" fica acima de um
+  "serve"; nada some sem contagem; nome hostil não trava.
+
+  O botão **Baixar** só aparece com permissão
   `downloads` e apenas abre o `DownloadModal` existente — nada é enfileirado sem
   confirmação.
 - **Encontrado ou "pode ser":** se o nome do arquivo, até o ano ou a primeira marca

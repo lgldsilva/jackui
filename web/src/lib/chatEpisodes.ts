@@ -78,7 +78,7 @@ function plainNumbers(name: string): string {
     .replace(/ (?:e|and) (?=[se]?\d|ep)/gi, ',')
 }
 
-function extractSeasonEpisodes(name: string): Array<{ season: number; episode: number }> {
+export function extractSeasonEpisodes(name: string): Array<{ season: number; episode: number }> {
   // Preserve hyphens so S02E03-04 keeps its range boundary while underscores/dots become spaces.
   const prepared = plainNumbers(name)
   const found: Array<{ season: number; episode: number }> = []
@@ -101,7 +101,7 @@ function numbersIn(list: string): number[] {
   return (list.match(/\d+/g) ?? []).map(Number)
 }
 
-type Seasons = { all: Set<number>; sure: Set<number>; rest: string }
+export type Seasons = { all: Set<number>; sure: Set<number>; rest: string }
 
 // The seasons a name states, and the name without them. Each number is read
 // once, the longest form first, so none is left to pass for an episode. `sure`
@@ -135,7 +135,7 @@ function takeSeasons(name: string): Seasons {
   return { all, sure, rest }
 }
 
-function extractSeasons(name: string): Seasons {
+export function extractSeasons(name: string): Seasons {
   const found = takeSeasons(name)
   for (const { season } of extractSeasonEpisodes(name)) {
     found.all.add(season)
@@ -145,7 +145,7 @@ function extractSeasons(name: string): Seasons {
 }
 
 // `sure` are the numbers called episodes; the rest up to `last` is only likely.
-function loneEpisodes(name: string): { first: number; last: number; sure: number[] } | null {
+export function loneEpisodes(name: string): { first: number; last: number; sure: number[] } | null {
   const plain = oneSpace(stripAccents(takeSeasons(name).rest))
   const named = NAMED_EPISODE_RE.exec(plain)
   if (named) {
