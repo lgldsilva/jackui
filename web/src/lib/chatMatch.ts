@@ -123,7 +123,7 @@ function startsWithTokens(name: string, target: readonly string[]): boolean {
 
 // "Up" is also a word of "Up in the Air". Words that belong neither to the title
 // nor to its aliases may be a translated title or another film: only a person can tell.
-const ARTICLES = new Set(['the', 'a', 'an', 'o', 'os', 'as', 'um', 'uma'])
+const ARTICLES = new Set(['the', 'a', 'an', 'o', 'os', 'as', 'um', 'uma', 'la', 'le', 'les', 'el', 'los', 'las', 'un', 'una'])
 
 export function onlyTitleWords(name: string, phrases: readonly string[]): boolean {
   const marked = normalizeSeparators(stripTechMetadata(withoutPrefix(name), '|'), true)

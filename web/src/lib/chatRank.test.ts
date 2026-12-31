@@ -1483,6 +1483,9 @@ describe('real names', () => {
     ['Ruptura 2ª Temporada 3º Episódio 720p', 'serve', undefined],
     ['Ruptura 2ª Temporada 4º Episódio 1080p', 'other', 'episode'],
     ['Ruptura 2ª Temporada 01º e 02º Episódio', 'other', 'episode'],
+    ['Ruptura Temporada 2 - 03º Episódio', 'serve', undefined],
+    ['Ruptura Temporada 2 - 04º Episódio', 'other', 'episode'],
+    ['Ruptura 2ª Temporada 03º Episódio 5.1 1080p', 'serve', undefined],
     ['Ruptura 2ª Temporada 1º ao 5º Episódio', 'uncertain', 'episodeUnmarked'],
   ])('%s', (title, expected, reason) => {
     expect(verdict(title, { title: 'Ruptura', season: 2, episode: 3 })).toEqual([expected, reason])
@@ -1491,7 +1494,12 @@ describe('real names', () => {
     expect(verdict('Dark Side [1080p]', { title: 'Dark' }, { categoryId: 6000 })).toEqual(['other', 'adult'])
     expect(verdict('Dark S01 1080p', { title: 'Dark', season: 1 }, { categoryId: 6040 })).toEqual(['other', 'adult'])
   })
+  it.each([[6040, 0], [0, 6040]])('believes the source that says adult: %d, %d', (...categories) => {
+    const rows = categories.map((categoryId, i) => ({ title: 'Dark S01 1080p', infoHash: 'a'.repeat(40), seeders: 5, tracker: `t${i}`, categoryId } as SearchResult))
+    expect(rankSearchResults(rows, ask({ title: 'Dark', season: 1 })).other.map(r => r.rank.reason)).toEqual(['adult'])
+  })
   it('does not take a longer title for the requested one', () => {
+    expect(verdict('La.Casa.de.Papel.S01.1080p', { title: 'Casa de Papel', season: 1 })[0]).toBe('serve')
     expect(verdict('In.The.Dark.S01.1080p', { title: 'Dark', season: 1 })).toEqual(['uncertain', 'titleWords'])
     expect(verdict('In.The.Dark.S01.1080p', { title: 'In the Dark', season: 1 })[0]).toBe('serve')
     expect(verdict('The.Office.S01.1080p', { title: 'Office', season: 1 })[0]).toBe('serve')

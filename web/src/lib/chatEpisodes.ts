@@ -175,7 +175,7 @@ function spellSeasons(name: string): string {
 const oneSpace = (text: string) => text.replace(/\s+/g, ' ')
 
 // "03º Episódio" and "1º ao 5º Episódio": the number before its word.
-const ORDINAL_EPISODE_RE = /(^|[^a-z0-9])(?:(\d{1,3})[._\s]?[aªº°]?[._\s]?(?:-|ao?|e|at[eé])[._\s]?)?(\d{1,3})[._\s]?[ªº°][._\s]?epis[oó]dios?(?![a-z0-9]|[._\s]?\d{1,3}(?![a-z0-9]))/gi
+const ORDINAL_EPISODE_RE = /(^|[^a-z0-9])(?:(\d{1,3})[._\s]?[ªº°](?:-|[._\s]{1,2}(?:ao?|e|at[eé])[._\s]{1,2}))?(\d{1,3})[._\s]?[ªº°][._\s]?epis[oó]dios?(?![a-z0-9]|[._\s]?\d{1,3}(?!\.\d|[a-z0-9]))/gi
 
 function spellOrdinalEpisodes(name: string): string {
   return name.replace(ORDINAL_EPISODE_RE, (_, before: string, first: string | undefined, last: string) => (

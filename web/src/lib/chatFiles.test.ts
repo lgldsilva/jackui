@@ -203,6 +203,11 @@ it.each([
   expect(pick([name], { ...episode, episode: wanted }).indices.size).toBe(0)
 })
 
+it('does not read the season before an ordinal episode as another episode', () => {
+  expect(pick(['Ruptura S02/Ruptura Temporada 2 - 03º Episódio.mkv'], { ...episode, episode: 2 }).indices.size).toBe(0)
+  expect(pick(['Ruptura S02/Ruptura Temporada 2 - 03º Episódio.mkv']).indices).toEqual(new Set([8]))
+})
+
 it('keeps a double subtitle away from a single episode', () => {
   expect(pick(['Severance.2x03.mkv', 'Subs/Severance.2x03-04.1080p.pt.srt']).indices).toEqual(new Set([8]))
 })

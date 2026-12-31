@@ -231,6 +231,9 @@ function groupAssessment(
   intent: RankIntent,
   audioFlags: AudioFlags | undefined,
 ): Assessment {
+  // Few sources label it, so one that does is enough.
+  const adult = sorted.find(m => m.assessment.reason === 'adult')
+  if (adult) return adult.assessment
   const [best, ...rest] = sorted
   const verdict = best.assessment.verdict
   const contradicts = rest.some(m => (verdict !== 'other' && m.assessment.verdict === 'other')
