@@ -102,27 +102,31 @@ export function useChatSession({
   const clearVersionRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
 
-  const catalog = useChatCatalog({ sessionKey, canSearch, clearVersionRef, setTurns })
+  const {
+    focusTurnId, beginFocusTurn, canFocusTurn, clearFocusTurn, abortSideCalls,
+    expirePendingPick, clearCatalogState, openPendingPick, consumePendingPick,
+    cancelPendingPick, lookupCatalog, loadImdbForTurn, enrichSuggestTurn,
+  } = useChatCatalog({ sessionKey, canSearch, clearVersionRef, setTurns })
 
   const cancelInFlight = useCallback(() => {
     runIdRef.current += 1
     abortRef.current?.abort()
     abortRef.current = null
-    catalog.abortSideCalls()
-    catalog.expirePendingPick()
+    abortSideCalls()
+    expirePendingPick()
     setBusy(false)
     setTurns(withoutLoading)
-  }, [catalog.abortSideCalls, catalog.expirePendingPick])
+  }, [abortSideCalls, expirePendingPick])
 
   const resetConversation = useCallback(() => {
     clearVersionRef.current += 1
     cancelInFlight()
-    catalog.clearCatalogState()
+    clearCatalogState()
     turnMemoryRef.current = EMPTY_TURN_MEMORY
     setTurns([])
     setDraft('')
     setDownloadTarget(null)
-  }, [cancelInFlight, catalog.clearCatalogState])
+  }, [cancelInFlight, clearCatalogState])
 
   useEffect(() => {
     resetConversation()
@@ -133,8 +137,8 @@ export function useChatSession({
     clearVersionRef.current += 1
     runIdRef.current += 1
     abortRef.current?.abort()
-    catalog.abortSideCalls()
-  }, [catalog.abortSideCalls])
+    abortSideCalls()
+  }, [abortSideCalls])
 
   const replaceLoading = useCallback((loadingId: number, next: ChatTurn) => {
     setTurns((prev) => prev.map((t) => (t.id === loadingId ? next : t)))
@@ -224,8 +228,8 @@ export function useChatSession({
       resolved: resolved.catalogUnchecked ? undefined : resolved,
       chosen: resolved.chosen, catalogUnchecked: resolved.catalogUnchecked,
     })
-    if (resolved.chosen) catalog.loadImdbForTurn(ctx.loadingId, resolved.chosen, ctx.myClear)
-  }, [canDownloads, catalog.loadImdbForTurn, commitTurnContext, replaceLoading])
+    if (resolved.chosen) loadImdbForTurn(ctx.loadingId, resolved.chosen, ctx.myClear)
+  }, [canDownloads, loadImdbForTurn, commitTurnContext, replaceLoading])
 
   const runSearch = useCallback(async (
     intent: ChatIntent,
@@ -258,26 +262,26 @@ export function useChatSession({
       catalogUnchecked: resolved.catalogUnchecked, secondQuery: out.secondQuery,
       secondQueryFailed: out.secondQueryFailed, resultQueries: out.resultQueries,
     })
-    if (resolved.chosen) catalog.loadImdbForTurn(ctx.loadingId, resolved.chosen, ctx.myClear)
-  }, [catalog.loadImdbForTurn, commitTurnContext, replaceLoading])
+    if (resolved.chosen) loadImdbForTurn(ctx.loadingId, resolved.chosen, ctx.myClear)
+  }, [loadImdbForTurn, commitTurnContext, replaceLoading])
 
   const resolveCatalog = useCallback(async (
     intent: ChatIntent,
     ctx: RunContext,
   ): Promise<ResolvedTitle | null> => {
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'loading', stage: 'catalog' })
-    const looked = await catalog.lookupCatalog(intent, ctx.controller.signal)
+    const looked = await lookupCatalog(intent, ctx.controller.signal)
     if (!ctx.stillValid()) return null
     if (looked.candidates.length === 0) {
       return { candidates: [], catalogUnchecked: looked.unchecked }
     }
     const exact = pickExactCandidate(intent, looked.candidates)
     if (!exact) {
-      catalog.openPendingPick(ctx.loadingId, ctx.myClear, intent, looked.candidates)
+      openPendingPick(ctx.loadingId, ctx.myClear, intent, looked.candidates)
       return null
     }
     return { chosen: exact, candidates: looked.candidates, catalogUnchecked: false }
-  }, [catalog.lookupCatalog, catalog.openPendingPick, replaceLoading])
+  }, [lookupCatalog, openPendingPick, replaceLoading])
 
   const runWithCatalog = useCallback(async (
     intent: ChatIntent,
@@ -313,11 +317,11 @@ export function useChatSession({
         id: ctx.loadingId, role: 'assistant', kind: 'suggest', intent,
         suggestions: initial, suggestionKeys, originYears, posters: {},
       })
-      catalog.enrichSuggestTurn(ctx.loadingId, initial, suggestionKeys, ctx.myClear)
+      enrichSuggestTurn(ctx.loadingId, initial, suggestionKeys, ctx.myClear)
       return
     }
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'unknown' })
-  }, [catalog.enrichSuggestTurn, replaceLoading, runWithCatalog, updatePreviousMemory])
+  }, [enrichSuggestTurn, replaceLoading, runWithCatalog, updatePreviousMemory])
 
   const ask = useCallback(async (text: string, previous: ChatPrevious | undefined) => {
     const ctx = beginRun('interpreting', text)
@@ -380,11 +384,11 @@ export function useChatSession({
   }, [beginRun, executeIntent, finishRun, handleFailure])
 
   const choosePick = useCallback(async (turnId: number, choiceKey: string) => {
-    const consumed = catalog.consumePendingPick(turnId, choiceKey)
+    const consumed = consumePendingPick(turnId, choiceKey)
     if (!consumed) return
     const stage: ChatStage = consumed.intent.action === 'library' ? 'library' : 'search'
     const ctx = beginRun(stage)
-    catalog.beginFocusTurn(ctx.loadingId)
+    beginFocusTurn(ctx.loadingId)
     const resolved = { chosen: consumed.chosen ?? undefined, candidates: consumed.candidates, catalogUnchecked: false }
     try {
       await runWithCatalog(consumed.intent, ctx, { resolved })
@@ -393,7 +397,7 @@ export function useChatSession({
     } finally {
       finishRun(ctx.controller)
     }
-  }, [beginRun, catalog.beginFocusTurn, catalog.consumePendingPick, finishRun, handleFailure, runWithCatalog])
+  }, [beginRun, beginFocusTurn, consumePendingPick, finishRun, handleFailure, runWithCatalog])
 
   const retryTurn = useCallback((turn: Extract<ChatTurn, { kind: 'error' }>) => {
     if (turn.retryIntent) {
@@ -418,8 +422,8 @@ export function useChatSession({
     turns, draft, setDraft, busy,
     noticeAccepted: incognito ? incognitoNotice : storedNotice,
     acceptNotice, downloadTarget, setDownloadTarget,
-    focusTurnId: catalog.focusTurnId, canFocusTurn: catalog.canFocusTurn, clearFocusTurn: catalog.clearFocusTurn,
-    sendDraft, sendExample, runDirectAction, choosePick, cancelPick: catalog.cancelPendingPick,
+    focusTurnId, canFocusTurn, clearFocusTurn,
+    sendDraft, sendExample, runDirectAction, choosePick, cancelPick: cancelPendingPick,
     retryTurn, intentFromSuggestion,
     resetConversation, stop: cancelInFlight,
   }
